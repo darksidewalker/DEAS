@@ -1154,7 +1154,7 @@ pub(crate) async fn defaults_post(
         // The same mode/family walls a ROW answers, applied to what the SHEET stores
         // (P7: verify at the door; the canvas-law ruling that a stored poison shapes every
         // dial-free row of its scope).
-        fill_plane::sheet_key_refusal(family, mode, entry)?;
+        fill_plane::sheet_key_refusal(family, mode, entry, state.models_roots().as_deref())?;
         defaults::validate_dials(&format!("combos.{}", write.key), entry)
     })
     .map_err(|problem| match problem {

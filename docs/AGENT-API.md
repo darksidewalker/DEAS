@@ -688,6 +688,16 @@ The walls, in the door's own words (all measured at the write, never in a render
   on this backend: <name>`. `interpolation` is exempt (a regenerate-only take pins the kernel, not a
   file); when no models root is readable the row is refused as `MAINTENANCE_ACTIVE`, because the door
   cannot prove the file is there.
+- the same shelf law also answers at the **defaults write**: storing an `upscaleModel`, a
+  `refine.upscaleModel` or a `latentUpscale.model` the library provably does not have is refused where it
+  is typed (`dials.upscaleModel: <name> … looked in \`<models root>/upscale_models/\``), because a stored
+  default is the shape of every dial-free row of its scope. One deliberate asymmetry: at the write an
+  unreadable models root is **not** a refusal — the settings surface must not require the owned
+  environment to be open — while the queue wall keeps the strict posture;
+- the queue **receipt** names what the row will actually run: a row that supplies its own `upscaleModel`,
+  `refine` or `latentUpscale` at compiler level is echoed with source `request` (it used to read
+  `none null`, because the ladder only carries the dial seat), and a value that came from the sheet keeps
+  `combo` so the operator can see a stored default riding in;
 
 Two laws worth knowing before you rely on a stored key. A stored `upscaleModel` makes the
 `upscale` leg possible, and because stock demands `inputResize` whose dimensions plus

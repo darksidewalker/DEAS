@@ -1031,7 +1031,12 @@ fn stored_latent_pass_is_legal(family: &str, value: &Value) -> bool {
 /// # Errors
 ///
 /// Names the stored key with the reason an operator can act on.
-pub(crate) fn sheet_key_refusal(family: &str, mode: &str, dials: &Dials) -> Result<(), String> {
+pub(crate) fn sheet_key_refusal(
+    family: &str,
+    mode: &str,
+    dials: &Dials,
+    roots: Option<&[std::path::PathBuf]>,
+) -> Result<(), String> {
     let spec = MODE_SPECS
         .iter()
         .find(|spec| spec.mode == mode)
@@ -1079,7 +1084,10 @@ pub(crate) fn sheet_key_refusal(family: &str, mode: &str, dials: &Dials) -> Resu
             ));
         }
     }
-    Ok(())
+    // The shelf law, last: the mode/shape walls above are cheaper to answer and name a narrower
+    // fault, so a block that breaks both keeps the narrower sentence. A stored model name the library
+    // does not have is refused HERE, where it is typed, rather than at the first row that pays for it.
+    check_stored_model_names(dials, roots)
 }
 
 /// Accessors for the sheet knobs, one table for the ladder and for the write gate so the
@@ -1386,6 +1394,28 @@ pub(crate) fn fill_at(
                 "inputResize".to_owned(),
                 json!({ "width": width, "height": height, "crop": "disabled" }),
             );
+        }
+    }
+
+    // The receipt must say what the ROW will actually do. These three keys are compiler intent keys as
+    // well as sheet knobs, and the ladder only carries the DIAL side, so the seat's ladder entry can
+    // disagree with the row: a row that supplied its own `upscaleModel` / `refine` / `latentUpscale` at
+    // intent level used to echo `none null` (measured live on 0.3.97), and with a value stored on the
+    // sheet for the same combo it echoed the SHEET's value while the row ran its own (measured live on
+    // the build that first fixed the first case - the worse lie). So the rule is the row's own value:
+    // keep the tier word only when that tier's value IS what the row will run; otherwise echo the row's
+    // value under the request tier's word. A default that actually rides in keeps `combo`, which is how
+    // the operator sees a stored knob at work.
+    for key in IMAGE_SHEET_KNOBS {
+        let Some(value) = extras.get(key) else {
+            continue;
+        };
+        let carried = fields
+            .iter()
+            .find(|field| field.field == key)
+            .is_some_and(|field| field.source != Tier::Unsupplied.word() && field.value == *value);
+        if !carried {
+            set_dial(&mut fields, key, value.clone(), Tier::Request.word());
         }
     }
 
@@ -2615,6 +2645,95 @@ const MODEL_FILE_SEATS: [(&str, &str); 3] = [
     ("latentUpscale.model", "latent_upscale_models"),
 ];
 
+/// The seats that name a model FILE, read from whatever carries them (a row's intent extras, or a
+/// stored sheet block). Order kept as `(seat, name, folder)`; `interpolation` never appears, because
+/// a regenerate-only take pins the interpolation kernel instead of loading a file
+/// (`validate_latent_upscale`), so there is nothing on the shelf to stat.
+fn named_model_files(
+    top_model: Option<&str>,
+    refine: Option<&Value>,
+    latent: Option<&Value>,
+) -> Vec<(&'static str, String, &'static str)> {
+    [
+        ("upscaleModel", top_model.map(str::to_owned)),
+        (
+            "refine.upscaleModel",
+            refine
+                .and_then(|block| block.get("upscaleModel"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        ),
+        (
+            "latentUpscale.model",
+            latent
+                .and_then(|block| block.get("model"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(seat, name)| {
+        let name = name?;
+        if name == "interpolation" {
+            return None;
+        }
+        let folder = MODEL_FILE_SEATS
+            .into_iter()
+            .find(|(here, _)| *here == seat)
+            .map(|(_, folder)| folder)
+            .unwrap_or("upscale_models");
+        Some((seat, name, folder))
+    })
+    .collect()
+}
+
+/// The shelf law, in one sentence, so the queue wall and the sheet-write wall cannot drift apart.
+const MODEL_SHELF_LAW: &str = "An upscale model must sit at `<models root>/upscale_models/<name>`, a latent upscaler at `<models root>/latent_upscale_models/<name>`, and `interpolation` is the only legal non-file model value (a regenerate-only take). Read the names that resolve from the Workbench's model library; ";
+
+/// The words the backend uses when the file is not there - quoted, never restated, so the door's
+/// hint and the failure it prevents are visibly the same fault.
+const BACKEND_MISSING_MODEL: &str = "Diagnostic upscaleModels are not available on this backend: <name>";
+
+/// The same law one step EARLIER, at the sheet WRITE (owner ruling 2026-12-06): a stored default is
+/// the shape of every dial-free row of its scope, so a name the library does not have is caught where
+/// it is typed. Deliberately softer than the queue wall in exactly one way: when no models root is
+/// readable the write is accepted, because the settings surface must not depend on the owned
+/// environment being open - the queue wall stays strict, proves nothing, and refuses the row with the
+/// remedy named.
+pub(crate) fn check_stored_model_names(
+    dials: &defaults::Dials,
+    roots: Option<&[std::path::PathBuf]>,
+) -> Result<(), String> {
+    let named = named_model_files(
+        dials.upscale_model.as_deref(),
+        dials.refine.as_ref(),
+        dials.latent_upscale.as_ref(),
+    );
+    if named.is_empty() {
+        return Ok(());
+    }
+    let Some(roots) = roots.filter(|roots| !roots.is_empty()) else {
+        return Ok(());
+    };
+    let missing = named
+        .iter()
+        .filter(|(_, name, folder)| !model_file_resolves(roots, folder, name))
+        .map(|(seat, name, folder)| format!("dials.{seat}: {name} (looked in `<models root>/{folder}/`)"))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let seats = named
+        .iter()
+        .map(|(seat, name, _)| format!("dials.{seat}: {name}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(format!(
+        "{seats}: none of these files is in the engine's models library - {}. {MODEL_SHELF_LAW}the sheet stores this key, so every dial-free row of this combo would reach the backend and fail there ('{BACKEND_MISSING_MODEL}') before the door could answer. Fix the stored name, or clear the key with null",
+        missing.join("; ")
+    ))
+}
+
 /// The model-file seat check at the queue door (owner ruling 2026-12-06: the agent must be able to
 /// fix this before it calls generate). A row - or a value stored on the defaults sheet, which
 /// becomes the shape of every dial-free row of its scope - naming an upscale model the engine does
@@ -2628,43 +2747,11 @@ pub(crate) fn check_upscale_model_files(
     plan: &IntentPlan,
     roots: Option<&[std::path::PathBuf]>,
 ) -> Result<(), ApiError> {
-    let named: Vec<(&str, &str, &str)> = [
-        (
-            "upscaleModel",
-            plan.extras().get("upscaleModel").and_then(Value::as_str),
-        ),
-        (
-            "refine.upscaleModel",
-            plan.extras()
-                .get("refine")
-                .and_then(|block| block.get("upscaleModel"))
-                .and_then(Value::as_str),
-        ),
-        (
-            "latentUpscale.model",
-            plan.extras()
-                .get("latentUpscale")
-                .and_then(|block| block.get("model"))
-                .and_then(Value::as_str),
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(seat, name)| {
-        let name = name?;
-        // A regenerate-only take pins the interpolation kernel instead of loading a file
-        // (`validate_latent_upscale`: `model == "interpolation"` when `target` is `Original`),
-        // so there is nothing on the shelf to stat.
-        if name == "interpolation" {
-            return None;
-        }
-        let folder = MODEL_FILE_SEATS
-            .into_iter()
-            .find(|(here, _)| *here == seat)
-            .map(|(_, folder)| folder)
-            .unwrap_or("upscale_models");
-        Some((seat, name, folder))
-    })
-    .collect();
+    let named = named_model_files(
+        plan.extras().get("upscaleModel").and_then(Value::as_str),
+        plan.extras().get("refine"),
+        plan.extras().get("latentUpscale"),
+    );
     if named.is_empty() {
         return Ok(());
     }
@@ -2687,7 +2774,7 @@ pub(crate) fn check_upscale_model_files(
         return Ok(());
     }
     Err(ApiError::new(ErrorKind::ModelMissing).with_hint(format!(
-        "{seats}: none of these files is in the engine's models library - {}. An upscale model must sit at `<models root>/upscale_models/<name>`, a latent upscaler at `<models root>/latent_upscale_models/<name>`, and `interpolation` is the only legal non-file model value (a regenerate-only take). Read the names that resolve from the Workbench's model library; this row would otherwise have reached the backend and failed there ('Diagnostic upscaleModels are not available on this backend: <name>') after the cycle had already bought the card",
+        "{seats}: none of these files is in the engine's models library - {}. {MODEL_SHELF_LAW}this row would otherwise have reached the backend and failed there ('{BACKEND_MISSING_MODEL}') after the cycle had already bought the card",
         missing.join("; ")
     )))
 }
@@ -5049,7 +5136,7 @@ mod tests {
             let (family, mode) = combo.split_once(':').expect("test combo");
             let dials: Dials =
                 serde_json::from_str(&format!("{{{key}}}")).expect("test dials parse");
-            let problem = sheet_key_refusal(family, mode, &dials)
+            let problem = sheet_key_refusal(family, mode, &dials, None)
                 .expect_err("{combo} must refuse {key}");
             assert!(
                 problem.contains(needle),
@@ -5162,23 +5249,152 @@ mod tests {
         check_upscale_model_files(&still, Some(&roots)).expect("`interpolation` is never stat-ed");
     }
 
+    /// The write-gate half of the shelf law (owner ruling 2026-12-06, the second ask): a stored
+    /// default is the shape of every dial-free row of its scope, so a model name the library does not
+    /// have is refused where it is TYPED. One deliberate softness: no readable models root is not a
+    /// refusal here - the settings surface must not require the owned environment to be open - while
+    /// the queue wall keeps the strict posture and refuses the row it cannot prove.
+    #[test]
+    fn a_stored_model_name_the_library_does_not_have_refuses_at_the_write() {
+        let shelf = tempfile::TempDir::new().expect("a temp models root");
+        std::fs::create_dir_all(shelf.path().join("upscale_models")).expect("the shelf folder");
+        std::fs::write(
+            shelf.path().join("upscale_models/2x-AnimeSharpV4_RCAN.safetensors"),
+            b"x",
+        )
+        .expect("a listed model file");
+        let roots = vec![shelf.path().to_path_buf()];
+        let block = |text: &str| -> Dials {
+            serde_json::from_str(text).expect("a stored sheet block parses")
+        };
+        sheet_key_refusal(
+            "anima",
+            "upscale",
+            &block(r#"{"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"}"#),
+            Some(&roots),
+        )
+        .expect("the file sits on the shelf, so the write is nobody's business");
+        let problem = sheet_key_refusal(
+            "anima",
+            "upscale",
+            &block(r#"{"upscaleModel":"4x-UltraSharp.safetensors"}"#),
+            Some(&roots),
+        )
+        .expect_err("a stored default shapes every dial-free row of its scope");
+        assert!(
+            problem.contains("dials.upscaleModel: 4x-UltraSharp.safetensors"),
+            "{problem}"
+        );
+        assert!(problem.contains("upscale_models"), "{problem}");
+        // The second seat, and the softness in both directions.
+        sheet_key_refusal(
+            "anima",
+            "refine",
+            &block(r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"upscaleModel":"nope.safetensors"}}"#),
+            None,
+        )
+        .expect("an unreadable shelf is not PROVEN wrong at the write");
+        let problem = sheet_key_refusal(
+            "anima",
+            "refine",
+            &block(r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"upscaleModel":"nope.safetensors"}}"#),
+            Some(&roots),
+        )
+        .expect_err("a proven absence is");
+        assert!(
+            problem.contains("dials.refine.upscaleModel: nope.safetensors"),
+            "{problem}"
+        );
+        // A narrower fault keeps its own sentence: a key the mode cannot run is refused by the mode
+        // wall, not by the shelf, even when the name is also absent.
+        let problem = sheet_key_refusal(
+            "minimax-h3",
+            "t2v",
+            &block(r#"{"upscaleModel":"4x-UltraSharp.safetensors"}"#),
+            Some(&roots),
+        )
+        .expect_err("the arm wall answers first");
+        assert!(problem.contains("image-arm vocabulary"), "{problem}");
+    }
+
+    /// The receipt half of the same law: a row that supplied its own compiler-level `upscaleModel`
+    /// / `refine` / `latentUpscale` was accepted and then echoed the seat as `none null` (measured
+    /// live on 0.3.97), because the ladder only carries the DIAL seat. The envelope must name what the
+    /// row will actually run; a value that came from the sheet keeps `combo`.
+    #[test]
+    fn a_row_that_names_its_own_model_sees_it_on_its_own_receipt() {
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"inputImage":"in/seed.png","upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors","inputResize":{"width":1024,"height":1024,"crop":"disabled"}}"#,
+        );
+        let dials = Dials {
+            width: Some(1024),
+            height: Some(1024),
+            ..Dials::default()
+        };
+        let plan = fill("anima", "upscale", Some(&dials), &sheet("{}"), Some(&request))
+            .expect("the row carries its own model and resize")
+            .plan();
+        assert_eq!(dial_source(&plan.fields, "upscaleModel"), "request");
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"inputImage":"in/seed.png","refine":{"width":1536,"height":1536,"denoise":0.4}}"#,
+        );
+        let dials = Dials {
+            denoise: Some(0.4),
+            ..Dials::default()
+        };
+        let plan = fill("sdxl", "refine", Some(&dials), &sheet("{}"), Some(&request))
+            .expect("the row carries its own refine")
+            .plan();
+        assert_eq!(dial_source(&plan.fields, "refine"), "request");
+        // The worse case, measured live on the build that fixed only the first one: the combo carries a
+        // stored model AND the row names its own. The row wins, so the receipt must name the ROW's
+        // model - echoing the sheet's would describe a render that will not happen.
+        let stored = sheet(
+            r#"{"combos":{"anima:upscale":{"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"}}}"#,
+        );
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"inputImage":"in/seed.png","upscaleModel":"RealESRGAN_x4plus.pth","inputResize":{"width":1024,"height":1024,"crop":"disabled"}}"#,
+        );
+        let dials = Dials {
+            width: Some(1024),
+            height: Some(1024),
+            denoise: Some(0.5),
+            ..Dials::default()
+        };
+        let plan = fill("anima", "upscale", Some(&dials), &stored, Some(&request))
+            .expect("the row overrides the stored model")
+            .plan();
+        assert_eq!(dial_source(&plan.fields, "upscaleModel"), "request");
+        assert_eq!(
+            dial_value(&plan.fields, "upscaleModel"),
+            Some(json!("RealESRGAN_x4plus.pth")),
+            "the receipt names the model the row will actually run"
+        );
+    }
+
     #[test]
     fn the_write_gate_accepts_the_knobs_a_combo_can_run() {
         let dials: Dials = serde_json::from_str(
             r#"{"imageCompression":2,"refine":{"width":1536,"height":1536,"denoise":0.35,"upscaleModel":"4x-UltraSharp.safetensors","tiled":{"tileWidth":512,"tileHeight":512,"overlap":64}}}"#,
         )
         .expect("test dials parse");
-        sheet_key_refusal("anima", "refine", &dials).expect("a refine combo runs both keys");
+        sheet_key_refusal("anima", "refine", &dials, None).expect("a refine combo runs both keys");
         let film: Dials = serde_json::from_str(
             r#"{"videoCompression":19,"latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2,"steps":8,"denoise":0.5}}"#,
         )
         .expect("test dials parse");
-        sheet_key_refusal("minimax-h3", "t2v", &film).expect("an H3 film runs both keys");
+        sheet_key_refusal("minimax-h3", "t2v", &film, None).expect("an H3 film runs both keys");
         let still: Dials = serde_json::from_str(
             r#"{"latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","regenerate":{"lora":"Minimax\\open_h3_regenerate_2k_native_svd_e0999_comfyui.safetensors","target":"2K","start":0.4}}}"#,
         )
         .expect("test dials parse");
-        sheet_key_refusal("minimax-h3", "i2i", &still)
+        sheet_key_refusal("minimax-h3", "i2i", &still, None)
             .expect("a Hi-Res Regenerate recipe is storable on an H3 still combo");
     }
 
