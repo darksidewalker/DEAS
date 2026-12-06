@@ -6,14 +6,14 @@
 - **References stop piling up in the backend's input folder.** The same picture is now stored once, no matter how often you re-run it, because uploaded references are named after their content instead of a fresh random name per run.
 
 
-## 0.3.90
+## 0.3.90 (untagged; shipped in 0.3.91)
 
 - **Continuity plans survive a backend restart.** The owned backend gets a new port every time it starts, and a pinned source checkpoint used to be treated as foreign, blocking **Run next**/**Run all** with *Backend changed*. The checkpoint lives under the session on the same disk, so a run now re-attaches it after one explicit check and tells you it did; the plan keeps its session, steps and clips.
 - **The Continuity mode lock is accurate.** DEAS now reads each checkpoint's own latent family (REF2VA or the frame modes) from the node pack instead of guessing from the pipeline you were looking at, so adding a reference to a REF2VA chain is allowed and the refusal names both families when a change really would break the chain.
 - **Stems install works on Windows again.** The audio Stems runtime installs PyTorch 2.12.1+cpu instead of 2.8.0+cpu, which fixes the `c10.lib` linker failure (LNK1120) during install on Windows; the newer torchaudio reads and writes audio through a launcher that uses `soundfile` instead of requiring FFmpeg libraries. Separation output is unchanged. An existing Stems runtime is reinstalled automatically — no manual cleanup.
 
 
-## 0.3.89
+## 0.3.89 (untagged; shipped in 0.3.91)
 
 - **New: RelayVSR video upscale** in post-processing for every video model and the TVE tab: ComfyUI's built-in generative ×2/×4 video upscaler, made to keep generated video free of upscaling flicker. Pick ×2 or ×4 and DEAS offers the matching model and decoder from Comfy-Org/RelayVSR. In the TVE tab it streams clips of any length window by window; in generation pipelines it needs a lot of RAM for long clips (the ×2 result alone is four times the decoded video). Missing files are one click away in the Library.
 
