@@ -364,7 +364,9 @@ fn valid_regenerate(r: &Value) -> bool {
 /// `DaSiWaH3HiResRegenerate` in place of the Enhanced Upscale node: the refiner LoRA goes on a clone of
 /// the loaded base (node `1`, or the card's own `model`) with the Workbench options but without the
 /// generation LoRAs, because the merged regenerate LoRA already carries Turbo and Sharp.
-fn h3_regenerate_node(g: &mut Value, i: &Value, conditioning: Value, latent: Value) -> Value {
+/// Visibility-only widening (`pub(crate)`): the H3 still arm composes the same leg on the still latent
+/// it already samples; the recipe, the chain and every input below are unchanged.
+pub(crate) fn h3_regenerate_node(g: &mut Value, i: &Value, conditioning: Value, latent: Value) -> Value {
     let u = &i["latentUpscale"];
     let r = &u["regenerate"];
     let base = match r.get("model") {
@@ -536,11 +538,12 @@ pub(crate) fn validate_latent_upscale(i: &Value, family: &str) -> Result<(), Str
     };
     let settings = match family {
         "ltx-2" => keys_in(u, &["model", "scale"]) && u["scale"].as_f64() == Some(2.0),
-        // Hi-Res Regenerate replaces the upscale settings with its pinned recipe; H3 video only.
+        // Hi-Res Regenerate replaces the upscale settings with its pinned recipe. It runs on H3
+        // video and on H3 image edits alike: the still arm composes the same `U` leg after its
+        // sampler (`jobs::h3_edit`), and the image-side wall in `jobs` already refuses it for a
+        // masked edit, which is the node's own limit (it rejects masked source latents).
         "minimax-h3" if u.get("regenerate").is_some() => {
-            is_video(i)
-                && keys_in(u, &["model", "regenerate"])
-                && valid_regenerate(&u["regenerate"])
+            keys_in(u, &["model", "regenerate"]) && valid_regenerate(&u["regenerate"])
         }
         "minimax-h3" => {
             keys_in(u, &["model", "scale", "steps", "denoise", "advanced"])
@@ -1257,6 +1260,24 @@ pub(crate) fn validate_refmods(r: &Value) -> Result<(), String> {
         slots.extend(slot);
     }
     Ok(())
+}
+
+/// The Director's RefMod wire form: the BARE library name. The library read
+/// (`jobs::refmod_entries` proxies the backend's `dasiwa/refmods` listing) and the studio pane
+/// both speak BARE names (`Lenna`, `alko-iris`), and the bundle file is
+/// `<configured models root>/refmods/<name>.safetensors` — the Director resolves the name
+/// INSIDE that folder, so the extension is not part of the name it looks up. A row may be
+/// WRITTEN either way (the grammar above never refuses the file-name spelling an existing
+/// caller already sends), so every compose site funnels the row's name through this one home:
+/// a trailing `.safetensors` (any case) drops, nothing else in the name moves.
+#[must_use]
+pub(crate) fn refmod_bundle_name(name: &str) -> String {
+    match name.rfind('.') {
+        Some(index) if name[index..].eq_ignore_ascii_case(".safetensors") => {
+            name[..index].to_owned()
+        }
+        _ => name.to_owned(),
+    }
 }
 
 /// Empty media is valid with RefMods or a continuation that ignores references; present items still validate.
@@ -2681,10 +2702,12 @@ fn h3(i: &Value) -> Value {
         .unwrap_or(json!("Fill and crop"));
     let mut timeline = json!({"version":1,"items":items,"prompt_blocks":[],"resolution":{"input_scaling":scaling},"continuity":continuity});
     // RefMods (saved REF2VA references in models/refmods), loaded by the Director itself.
+    // The name the Director resolves is the BARE library name; a row written as a file name is
+    // normalized here, at the one compose home (`refmod_bundle_name` above).
     if let Some(rows) = h["refmods"].as_array() {
         timeline["refmods"] = rows
             .iter()
-            .map(|r| json!({"slot":r["slot"],"name":r["name"],"enabled":true,"strength":r["strength"],"description":r.get("description").cloned().unwrap_or(json!(""))}))
+            .map(|r| json!({"slot":r["slot"],"name":refmod_bundle_name(r["name"].as_str().unwrap_or_default()),"enabled":true,"strength":r["strength"],"description":r.get("description").cloned().unwrap_or(json!(""))}))
             .collect();
     }
     let mut g = json!({

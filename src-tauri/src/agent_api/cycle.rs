@@ -134,6 +134,31 @@ pub(crate) const ROW_DEADLINE_MS: u64 = 3_600_000;
 /// [`ROW_DEADLINE_MS`] law is untouched: the first non-queued word closes this
 /// deadline for good.
 pub(crate) const QUEUED_STALL_MS: u64 = 600_000;
+/// The blind-word stall bound (LEG AF3-D1, review rework): `unknown` is the word this
+/// plane answers when it cannot see its own job at all — the poll's history correlation
+/// was rejected, or the outputs door rejected, so every tick comes back the same blind
+/// word. Three minutes of that is never a healthy render, and it is exactly the class
+/// that would otherwise sit out the full [`ROW_DEADLINE_MS`] in silence (measured live:
+/// `Prompt executed in 37.63 seconds`, the PNG on disk, the poll blind for minutes). It
+/// sits BESIDE [`QUEUED_STALL_MS`] and arms ONLY on `unknown` — see
+/// [`ROW_RUNNING_STALL_MS`] for why `running` carries no such bound.
+pub(crate) const ROW_UNKNOWN_STALL_MS: u64 = 180_000;
+/// The `running`-word policy (LEG AF3-D1, review rework): `running` is deliberately NOT
+/// bounded by any progress bound. A long render is legitimately at that word — one H3
+/// film row on this box runs 5-15 minutes without its word moving — and this poll has no
+/// usable render-progress signal to tell slow-but-live from stuck (sampler progress
+/// exists only as a websocket display field, jobs.rs:427/:486), so a bound here would
+/// scoped-cancel HEALTHY work: a regression against stock behaviour, not a fix. For
+/// `running` the law stays the hour [`ROW_DEADLINE_MS`] plus the AF-12b watchdog. The
+/// const carries `0` = NO BOUND, mapped to `None` by [`progress_bound_for_word`] and
+/// never compared as a duration, so the policy is explicit and pinned by test rather
+/// than merely absent.
+pub(crate) const ROW_RUNNING_STALL_MS: u64 = 0;
+/// The journal cadence for the same law (LEG AF3-D1): while the observed word does not
+/// change, `poll_row` names it at most once per this many ticks — 30 ticks at
+/// [`ROW_POLL_GAP_MS`] is one line per ~60 s, enough to read a stuck row off the log
+/// without drowning it. A word CHANGE always logs immediately, exactly once.
+pub(crate) const ROW_WORD_STALL_LOG_POLLS: u32 = 30;
 /// The unload-bat budget (LEG AF2-M18a W1). A hung unload leg used to wait forever in
 /// `.output()`, parking the cycle in `unloading` with the fence held while the
 /// watchdog stands down under that same phase — nobody drives it, a deterministic
@@ -536,6 +561,14 @@ struct CellState {
     /// restore, so the drain records the sever as the cycle's fault instead of
     /// re-running legs that would re-load the engine the arm just restored.
     sever: Option<Value>,
+    /// LEG AF3-URB: the cycle whose unwound-leg hand-back has already been taken. Keyed
+    /// on the cycle id, so it can never veto a later cycle's own hand-back (one hand-back
+    /// per cycle, never a second bat stacked onto the first).
+    hand_back: Option<String>,
+    /// LEG AF3-URB: a hand-back leg is running RIGHT NOW. The owed-restore watchdog arm
+    /// disqualifies under it: its bat stacked onto this one is the double-load the latch
+    /// law exists to close.
+    hand_back_running: bool,
 }
 
 /// The fence plus the persisted answer. One instance per plane, shared through
@@ -633,6 +666,8 @@ impl CycleCell {
                 cycle_id,
                 terminal,
                 sever: None,
+                hand_back: None,
+                hand_back_running: false,
             }),
         }
     }
@@ -748,6 +783,14 @@ impl CycleCell {
             }
             state.terminal = Some(report.clone());
         }
+        self.persist_terminal(&cycle_id, completed_at, &report);
+        report
+    }
+
+    /// The durability idiom, one home (staging write + rename, the spool's atomic
+    /// idiom): `finish` and the hand-back's amend write the SAME record shape, so a
+    /// report amended after the cycle closed is as durable as the cycle's own answer.
+    fn persist_terminal(&self, cycle_id: &str, completed_at: u64, report: &Value) {
         let path = self.app_data.join(FILE);
         let staging = path.with_file_name(format!("{FILE}.{}.tmp", std::process::id()));
         let record = json!({
@@ -776,17 +819,79 @@ impl CycleCell {
                 &format!("agent-api: cycle terminal report could not persist: {problem}"),
             );
         }
-        report
+    }
+
+    /// `true` while `cycle_id` is still the cell's terminal cycle AND nothing is in
+    /// flight: the guard every post-terminal leg runs its legs under, so an unwound
+    /// cycle's hand-back can never touch a later cycle's card posture (requirement: a
+    /// cell that is idle because a LATER cycle is in flight must not be handed back).
+    #[must_use]
+    pub(crate) fn terminal_is_ours(&self, cycle_id: &str) -> bool {
+        let state = self.lock();
+        state.phase == CyclePhase::Idle
+            && state.cycle_id.as_deref() == Some(cycle_id)
+            && state.terminal.is_some()
+    }
+
+    /// The one-hand-back-per-cycle latch (LEG AF3-URB): `true` for the taker, `false`
+    /// when this cycle's hand-back already ran. Keyed on the cycle id, so a later
+    /// cycle's unwind still gets its own hand-back.
+    pub(crate) fn take_hand_back(&self, cycle_id: &str) -> bool {
+        let mut state = self.lock();
+        if state.hand_back.as_deref() == Some(cycle_id) {
+            return false;
+        }
+        state.hand_back = Some(cycle_id.to_owned());
+        true
+    }
+
+    /// Whether a hand-back leg is running right now (the owed-restore watchdog's
+    /// disqualifier).
+    #[must_use]
+    pub(crate) fn hand_back_running(&self) -> bool {
+        self.lock().hand_back_running
+    }
+
+    /// Publishes the running flag. The leg wraps it in an RAII hold, so an unwinding
+    /// hand-back still clears it and the watchdog is never locked out.
+    pub(crate) fn set_hand_back_running(&self, running: bool) {
+        self.lock().hand_back_running = running;
+    }
+
+    /// Fold the hand-back's facts into the terminal report of the cycle that faulted
+    /// (LEG AF3-URB). Refuses - and touches NOTHING - unless that report is still the
+    /// cell's terminal answer for this cycle id: an unwound leg never rewrites a later
+    /// cycle's record, and no fence moves (the unwind already lowered it once).
+    pub(crate) fn amend_terminal(&self, cycle_id: &str, changes: &Value) -> Option<Value> {
+        let report = {
+            let mut state = self.lock();
+            if state.phase != CyclePhase::Idle
+                || state.cycle_id.as_deref() != Some(cycle_id)
+            {
+                return None;
+            }
+            let mut report = state.terminal.clone()?;
+            if let (Some(map), Some(changes)) = (report.as_object_mut(), changes.as_object()) {
+                for (key, value) in changes {
+                    map.insert(key.clone(), value.clone());
+                }
+            }
+            state.terminal = Some(report.clone());
+            report
+        };
+        self.persist_terminal(cycle_id, now_ms(), &report);
+        Some(report)
     }
 
     /// Wrap a claimed cycle's drive leg in a [`DriveGuard`]. The guard is the drive's
     /// own abort path: if any seam panics and the leg unwinds before `finish` runs, the
     /// guard closes the cell so the stock-facing fence is never stranded and `/v1/cycle`
     /// shows a failed terminal cycle instead of a phase no driver will ever advance.
-    pub(crate) fn begin(self: &Arc<CycleCell>) -> DriveGuard {
+    pub(crate) fn begin(self: &Arc<CycleCell>, legs: HandBack) -> DriveGuard {
         DriveGuard {
             cell: Arc::clone(self),
             done: false,
+            legs,
         }
     }
 
@@ -816,10 +921,45 @@ impl Drop for CycleCell {
 /// `done == false` and finalizes: a minimal free-fault terminal report (`maintenanceActive`
 /// / "drive leg unwound"), the fence lowered, the cell parked at idle. A crashed driver
 /// can never strand the card nor leave a cycle in flight that will never answer.
+///
+/// Parking the cell is only half the job (LEG AF3-URB, owner law: an unwound leg must
+/// "return the card to the model via the restore, so that it doesn't require my direct
+/// intervention to free vram and bring you back"). A faulted cycle that leaves the owned
+/// backend holding the card strands the AGENT, not just the fence. So the guard then runs
+/// the SAME hand-back the normal cycle end runs - idle proof, the bounded free leg, the
+/// settle verdict, the bounded restore leg - as a detached task, and folds its real
+/// `freed` / `modelRestored` into the persisted report: a proved hand-back CLEARS the
+/// restore debt, a failed one leaves it owed for resume and the watchdog's owed-restore
+/// arm. With the watchdog arm's latch already on the cell the hand-back does NOT run:
+/// that is the `ArmOwns` posture, exactly the drain's.
+/// The kit an unwound drive leg must be able to run its hand-back on: the same handles
+/// the cycle itself ran under, handed to [`DriveGuard`] by [`CycleCell::begin`] from the
+/// [`CycleRun`] that claimed the cycle. The hand-back reaches the operator's commands and
+/// the owned backend through THESE and nothing else - never a static, never a borrowed
+/// global.
+pub(crate) struct HandBack {
+    pub(crate) seams: Arc<CycleSeams>,
+    pub(crate) guard: GuardConfig,
+}
+
+/// `CycleSeams` is trait-object kit with no `Debug` (an upstream type this leg does not
+/// widen), so the kit's own debug shape names what it can and elides the seams.
+impl std::fmt::Debug for HandBack {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HandBack")
+            .field("guard", &self.guard)
+            .field("seams", &format_args!("<cycle seams>"))
+            .finish()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct DriveGuard {
     cell: Arc<CycleCell>,
     done: bool,
+    /// LEG AF3-URB: what the unwound path needs to run the cycle's own end legs.
+    legs: HandBack,
 }
 
 impl DriveGuard {
@@ -837,12 +977,19 @@ impl Drop for DriveGuard {
         if self.done {
             return;
         }
+        // The arm's latch is the ONE fact that must be read BEFORE `finish`: `finish`
+        // clears the latch along with the cycle, so a latch read after it would always
+        // say "no arm". Captured here, it turns the hand-back into the `ArmOwns` posture
+        // the drain already knows - the arm owns the card legs from its latch onward, and
+        // a second free/restore pair stacked onto the arm's is the double-load the
+        // provisional latch exists to close.
+        let arm_owns = self.cell.sever_latched();
+        let cycle_id = self.cell.lock().cycle_id.clone().unwrap_or_default();
         // The leg unwound before it could answer. Close honestly with a minimal free-fault
         // report so the resume posture reads a failed cycle; `finish` lowers the fence and
         // parks the cell at idle in one step. The row list cannot be reconstructed from an
         // unwound leg, so it is empty - the fault word, not the rows, carries the truth.
-        let cycle_id = self.cell.lock().cycle_id.clone().unwrap_or_default();
-        let report = json!({
+        let mut report = json!({
             "ok": false,
             "cycleId": cycle_id,
             "completedAt": now_ms(),
@@ -851,8 +998,285 @@ impl Drop for DriveGuard {
             "rows": [],
             "fault": { "reason": FAULT_CYCLE, "detail": "drive leg unwound" },
         });
+        if arm_owns {
+            // Skip-when-absent: the report says WHO owns the hand-back from here. The
+            // debt stays owed until the arm answers it.
+            report["restoreHandedTo"] = json!("watchdogArm");
+        }
         self.cell.finish(report);
+        if arm_owns {
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: drive leg unwound on cycle {cycle_id} with the watchdog arm latched - the arm owns the free and restore legs, no bat spawns here, the restore debt stays owed until the arm answers"
+                ),
+            );
+            return;
+        }
+        // `Drop` is synchronous and must never wait on a bat (or on a settle), so the legs
+        // go to a task on the runtime that was running the leg.
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn(run_hand_back(
+                    Arc::clone(&self.cell),
+                    Arc::clone(&self.legs.seams),
+                    self.legs.guard.clone(),
+                    cycle_id.clone(),
+                ));
+                logs::push(
+                    Source::Deas,
+                    &format!(
+                        "agent-api: drive leg unwound on cycle {cycle_id}; the cell parked idle with the fence lowered, and the card hand-back (idle proof, free, restore) runs as a detached leg"
+                    ),
+                );
+            }
+            Err(_) => logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: drive leg unwound on cycle {cycle_id} with no tokio runtime at the unwind point - the free/restore hand-back could not run, so the restore debt is owed and GET /v1/resume answers it"
+                ),
+            ),
+        }
     }
+}
+
+/// What one unwound-leg hand-back decided (LEG AF3-URB). The persisted terminal report is
+/// the answer the doors read; this is the in-process mirror the log line carries.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HandBackFacts {
+    /// The idle proof's verdict word: `ok`, `queueLive` or `backendDown`.
+    idle_proof: Option<&'static str>,
+    freed: bool,
+    /// The free-fault settle's verdict (W4-A): `true` = never proved the queue idle.
+    settle_unproven: bool,
+    /// A restore bat actually spawned. Never inferred from config - the posture derives
+    /// from DID-RESTORE (W3-9 law).
+    bat_ran: bool,
+    model_restored: bool,
+    card_at_risk: bool,
+    detail: Option<String>,
+}
+
+impl HandBackFacts {
+    /// The report-side shape: the top-level `freed` / `modelRestored` the resume law
+    /// reads, plus a `handBack` object naming how the values got there. `cardAtRisk` is
+    /// skip-when-absent, the W3-9 idiom.
+    fn changes(&self) -> Value {
+        let mut changes = json!({
+            "freed": self.freed,
+            "modelRestored": self.model_restored,
+            "handBack": {
+                "idleProof": self.idle_proof,
+                "freed": self.freed,
+                "settleUnproven": self.settle_unproven,
+                "restoreBat": self.bat_ran,
+                "modelRestored": self.model_restored,
+            },
+        });
+        if self.card_at_risk {
+            changes["cardAtRisk"] = json!(true);
+        }
+        if let Some(detail) = &self.detail {
+            changes["handBack"]["detail"] = json!(detail);
+        }
+        changes
+    }
+}
+
+/// RAII holder for the cell's hand-back flag: whatever unwinds mid-leg the flag leaves
+/// with the leg, so the owed-restore watchdog is never locked out by a leg that died.
+struct HandBackHold {
+    cell: Arc<CycleCell>,
+}
+
+impl Drop for HandBackHold {
+    fn drop(&mut self) {
+        self.cell.set_hand_back_running(false);
+    }
+}
+
+/// The detached task an unwound drive leg spawns. Panic-contained the way the watchdog
+/// tick is (the W3 idiom): a panicking seam inside a hand-back leg becomes a logged
+/// `JoinError` the plane names, never a silent loss of the one leg that was meant to
+/// return the card. The cycle's report still says `modelRestored:false`, so an unwound
+/// hand-back leaves the debt owed and visible - resume answers it and the watchdog's
+/// owed-restore arm is the retry path.
+pub(crate) async fn run_hand_back(
+    cell: Arc<CycleCell>,
+    seams: Arc<CycleSeams>,
+    guard: GuardConfig,
+    cycle_id: String,
+) {
+    if !cell.take_hand_back(&cycle_id) {
+        logs::push(
+            Source::Deas,
+            &format!(
+                "agent-api: unwound-leg hand-back refused for cycle {cycle_id}: this cycle already ran its hand-back (one hand-back per cycle, never a second bat)"
+            ),
+        );
+        return;
+    }
+    cell.set_hand_back_running(true);
+    let _hold = HandBackHold {
+        cell: Arc::clone(&cell),
+    };
+    let legs = tokio::spawn(unwound_hand_back(
+        Arc::clone(&cell),
+        Arc::clone(&seams),
+        guard,
+        cycle_id.clone(),
+    ))
+    .await;
+    let facts = match legs {
+        Ok(facts) => facts,
+        Err(problem) => {
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: unwound-leg hand-back for cycle {cycle_id} unwound and was contained; the restore debt stays owed and the watchdog's owed-restore arm is the retry path: {problem}"
+                ),
+            );
+            return;
+        }
+    };
+    logs::push(
+        Source::Deas,
+        &format!(
+            "agent-api: unwound-leg hand-back answered for cycle {cycle_id}: idleProof {} freed {} bat {} modelRestored {}{}",
+            facts.idle_proof.unwrap_or("none"),
+            facts.freed,
+            facts.bat_ran,
+            facts.model_restored,
+            facts.detail.as_deref().map_or_else(String::new, |detail| format!(" - {detail}")),
+        ),
+    );
+}
+
+/// The hand-back an unwound drive leg owes the card (LEG AF3-URB): the cycle's own end
+/// legs in the cycle's own order - the idle proof with its cause classes (W3-2), the
+/// bounded free leg with its fault-path settle verdict (W4-A), then the bounded restore
+/// leg - and the real outcome folded back into the persisted report.
+///
+/// Two deliberate differences from the drain's end legs, both cited:
+/// * NO phase re-arm. The faulted cycle is already terminal and parked at idle; setting
+///   `Freeing`/`Restoring` here would put a cycle back in flight that no driver advances
+///   if this task dies - the exact property [`DriveGuard`] exists to protect. The legs are
+///   serialized instead by the compute permit (the same handle the drain holds across its
+///   own free/restore legs, which is why a cycle claimed during the hand-back faults
+///   honestly on `reserve` rather than racing the card) and by the cell's
+///   one-hand-back-per-cycle latch.
+/// * the posture starts FAILED. The drain opens `model_restored:true` because nothing has
+///   gone down yet; this leg amends a report that already says `false`, so only a PROVED
+///   restore may write `true` back. Fail-closed by construction.
+///
+/// The NEVER-co-resident law is unchanged: an idle proof that says `queueLive`, or a
+/// settle that never proved the queue idle, forbids the bat exactly as it forbids the
+/// drain's - the debt stays owed and `cardAtRisk` rides.
+pub(crate) async fn unwound_hand_back(
+    cell: Arc<CycleCell>,
+    seams: Arc<CycleSeams>,
+    guard: GuardConfig,
+    cycle_id: String,
+) -> HandBackFacts {
+    let mut facts = HandBackFacts::default();
+    if !cell.terminal_is_ours(&cycle_id) {
+        logs::push(
+            Source::Deas,
+            &format!(
+                "agent-api: unwound-leg hand-back skipped for cycle {cycle_id}: it is no longer the terminal cycle (a later cycle owns the card, and its own end legs run its own hand-back)"
+            ),
+        );
+        return facts;
+    }
+    // The compute permit, taken the way the sever arm takes it: surfaced honestly, never
+    // a block on the recovery the card needs.
+    let _permit = seams.gate.reserve().ok();
+    let idle_proof = seams.door.queue_idle_proof().await;
+    let mut restore_forbidden = false;
+    match &idle_proof {
+        Ok(()) => facts.idle_proof = Some("ok"),
+        Err(fault) => {
+            facts.idle_proof = Some(fault.class.word());
+            if fault.class == ProofFault::QueueLive {
+                // W3-2, the unwound path: the backend answers with work on the card, so
+                // NEITHER free nor bat runs. `backendDown` keeps the crash-recovery
+                // posture - the bat is how the engine comes back.
+                restore_forbidden = true;
+                facts.detail = Some(format!(
+                    "restore skipped: the backend is still answering with a live queue ({fault}) - no free and no restore bat beside it, debt owed"
+                ));
+            }
+        }
+    }
+    if guard.free_on_queue_end && idle_proof.is_ok() {
+        let mut result = BatchResult {
+            rows: Vec::new(),
+            model_restored: true,
+            freed: false,
+            card_at_risk: false,
+            restore_forbidden: false,
+            fault: None,
+            blocked_on: None,
+            stability_problems: Vec::new(),
+        };
+        free_leg(&cell, &seams, &guard, &mut result).await;
+        facts.freed = result.freed;
+        facts.settle_unproven = result.restore_forbidden;
+        if result.restore_forbidden {
+            restore_forbidden = true;
+            facts.detail = Some(
+                "restore skipped: the free-fault settle never proved the queue idle - no restore bat beside an unproven queue, debt owed"
+                    .to_owned(),
+            );
+        }
+    }
+    if facts.freed && !guard.auto_cycle_vram {
+        // W3-9: a free took the models off the card and the operator's words run no bat.
+        facts.card_at_risk = true;
+        facts.detail =
+            Some("the free took the models off the card and the guard runs no restore bat".to_owned());
+    }
+    if guard.auto_cycle_vram && !restore_forbidden {
+        if cell.sever_latched() {
+            // Defensive: `finish` cleared the latch this cycle could carry, so a latch
+            // seen here belongs to an arm that took the cell again. Its legs own the bat.
+            facts.detail = Some(
+                "the watchdog arm owns the free and restore legs from here; no bat spawns in the hand-back"
+                    .to_owned(),
+            );
+            return commit_hand_back(&cell, &cycle_id, facts);
+        }
+        facts.bat_ran = true;
+        facts.model_restored =
+            matches!(restore_leg(&seams, &guard, None).await, RestoreOutcome::Restored);
+        if !facts.model_restored {
+            facts.card_at_risk = true;
+            facts.detail = Some(format!(
+                "restore attempts exhausted ({RESTORE_ATTEMPT_BOUND} attempts, {RESTORE_GAP_MS} ms apart); the readiness target never answered 200 - the debt stays owed"
+            ));
+        }
+    }
+    if !facts.model_restored && guard.auto_cycle_vram && !facts.card_at_risk {
+        // The legs never proved the model back up while the cycle's own unload took it
+        // down: unknown posture is card-at-risk, the W3-9 law.
+        facts.card_at_risk = true;
+    }
+    commit_hand_back(&cell, &cycle_id, facts)
+}
+
+/// Writes the hand-back's facts into the faulted cycle's report, one home. `None` back
+/// means the amend refused (a later cycle owns the cell now) - the facts stay in the log
+/// line and the debt rides whoever's record is current.
+fn commit_hand_back(cell: &CycleCell, cycle_id: &str, facts: HandBackFacts) -> HandBackFacts {
+    if cell.amend_terminal(cycle_id, &facts.changes()).is_none() {
+        logs::push(
+            Source::Deas,
+            &format!(
+                "agent-api: unwound-leg hand-back could not amend cycle {cycle_id}'s report: a later cycle owns the cell; the facts are in this line only"
+            ),
+        );
+    }
+    facts
 }
 
 /// The wire word for a phase; mirrors the serde vocabulary of [`CyclePhase`] without
@@ -970,7 +1394,13 @@ pub(crate) async fn refuse_uncorrelated(seams: &CycleSeams) -> Result<(), ApiErr
 /// owns the claim; this function owns every leg and always finishes the cell — the
 /// report is the answer the held caller and the persisted cell share.
 pub(crate) async fn drive(run: CycleRun) -> Value {
-    let guard = run.cell.begin();
+    // The kit the guard needs if the leg unwinds, taken from the run that claimed the
+    // cycle - the honest route to the seams and the guard, never a static.
+    let legs = HandBack {
+        seams: Arc::clone(&run.seams),
+        guard: run.guard.clone(),
+    };
+    let guard = run.cell.begin(legs);
     let report = drive_inner(&run).await;
     guard.finish(report)
 }
@@ -1202,7 +1632,7 @@ async fn drive_inner(run: &CycleRun) -> Value {
             }
         };
         if permit.is_some() {
-            free_leg(run, &mut result).await;
+            free_leg(&run.cell, &run.seams, guard, &mut result).await;
         }
     }
 
@@ -1961,19 +2391,28 @@ async fn stability_leg(run: &CycleRun, result: &mut BatchResult) {
 /// §8.4 posture: surface, answer the caller, never a silent loop. Only after the
 /// bound is it the terminal cycle fault; the restore leg still runs so the card
 /// never stays down.
-async fn free_leg(run: &CycleRun, result: &mut BatchResult) {
-    run.cell.set_phase(CyclePhase::Freeing);
-    run.seams.pacer.pause(SETTLE_MS).await;
+/// The cycle's free leg, one home for BOTH end paths (LEG AF3-URB widened the callers):
+/// it takes the cell, the seams and the guard by reference so an unwound leg's hand-back
+/// runs the exact same bounded attempts, the exact same settle verdict and the exact same
+/// startup-preset cause - not a copy that can drift.
+async fn free_leg(
+    cell: &CycleCell,
+    seams: &CycleSeams,
+    guard: &GuardConfig,
+    result: &mut BatchResult,
+) {
+    cell.set_phase(CyclePhase::Freeing);
+    seams.pacer.pause(SETTLE_MS).await;
     // The FREE wire law: the body is exactly these two keys (resources.rs:313-325).
     // Every retry re-sends that exact body; only the attempt count moves.
     let body = json!({ "unload_models": true, "free_memory": true });
     let mut last_problem = String::new();
     for attempt in 1..=FREE_ATTEMPT_BOUND {
-        match run.seams.door.free(body.clone()).await {
+        match seams.door.free(body.clone()).await {
             Ok(()) => {
                 result.freed = true;
-                run.seams.pacer.pause(DOWN_HOLD_MS).await;
-                run.seams.pacer.pause(PATIENCE_MS).await;
+                seams.pacer.pause(DOWN_HOLD_MS).await;
+                seams.pacer.pause(PATIENCE_MS).await;
                 return;
             }
             Err(problem) => {
@@ -1998,10 +2437,7 @@ async fn free_leg(run: &CycleRun, result: &mut BatchResult) {
     // symptom, so the operator's next move is a preset switch rather than a guess.
     // The read is best-effort and CANNOT fail this path: unreadable or clean args
     // leave the fault exactly as the exhaustion alone described it.
-    if let Some(flag) = run
-        .seams
-        .startup
-        .effective_args()
+    if let Some(flag) = seams.startup.effective_args()
         .as_deref()
         .and_then(startup_preset_cause)
     {
@@ -2015,13 +2451,13 @@ async fn free_leg(run: &CycleRun, result: &mut BatchResult) {
     // restore bat beside it is the last co-residency window the law exists to
     // close. The verdict rides the result: the drive's restore gate reads
     // `result.restore_forbidden` and skips the bat.
-    if !free_fault_settle(&run.seams).await {
+    if !free_fault_settle(seams).await {
         logs::push(
             Source::Deas,
             "agent-api: free fault settle never proved the queue idle - restore skipped, debt owed",
         );
         result.restore_forbidden = true;
-        if run.guard.auto_cycle_vram {
+        if guard.auto_cycle_vram {
             // The cycle's own unload took the model down; nothing brings it back
             // beside an unproven queue. The debt rides the report and resume.
             result.model_restored = false;
@@ -2540,6 +2976,33 @@ enum RowPoll {
     /// [`QUEUED_STALL_MS`] — a submit-stuck job the judge cannot watch and the
     /// running-row deadline would hold the fence for an hour.
     QueuedStalled,
+    /// LEG AF3-D1 (review rework): the word `unknown` — this plane cannot see its own job
+    /// — was answered unchanged past its class bound, which the hour bound would
+    /// otherwise wait out in silence. `running` NEVER reaches this arm
+    /// ([`ROW_RUNNING_STALL_MS`]: a long render legitimately holds that word). Carries the
+    /// LAST observed word, the elapsed window and the BOUND that ended the wait, so the
+    /// row's detail names what the poll saw and the number it broke.
+    WordStalled(&'static str, u64, u64),
+}
+
+/// The word-class law in ONE place: which observed word carries a progress bound, and how
+/// long. A class const of `0` means NO BOUND and becomes `None` here, once, so no
+/// comparison inside [`poll_row`] can ever read a `0` as "trip at once". Words this plane
+/// has no honest progress bound for answer `None` and are carried by the row deadline
+/// alone: `running` by policy ([`ROW_RUNNING_STALL_MS`] — a 5-15 minute H3 film row is a
+/// healthy row at that word), `queued` (the [`QUEUED_STALL_MS`] law's own) and anything
+/// outside the closed vocabulary. `unknown_stall_ms`/`running_stall_ms` are injected so
+/// the drills stay fast while production passes the pinned consts.
+fn progress_bound_for_word(
+    unknown_stall_ms: u64,
+    running_stall_ms: u64,
+    word: &str,
+) -> Option<u64> {
+    match word {
+        "unknown" if unknown_stall_ms > 0 => Some(unknown_stall_ms),
+        "running" if running_stall_ms > 0 => Some(running_stall_ms),
+        _ => None,
+    }
 }
 
 /// Poll a row driver to its terminal word, bounded by `deadline_ms`. Split from
@@ -2549,13 +3012,26 @@ enum RowPoll {
 /// so fact two never goes quiet) and the fence's lease can never be indefinite.
 /// `terminal_words` is the vocabulary that ENDS this poll: [`TERMINAL_ROW_WORDS`]
 /// for the Workbench row driver, [`TERMINAL_REFMOD_WORDS`] for the RefMod status
-/// verb (LEG AF2-M24b) — the physics (cadence, deadline, queued-stall) stay ONE
-/// home, only the words differ.
+/// verb (LEG AF2-M24b) — the physics (cadence, deadline, queued-stall, word-stall) stay
+/// ONE home, only the words differ. `queued_stall_ms`, `unknown_stall_ms` and
+/// `running_stall_ms` are the progress bounds BY WORD CLASS (see
+/// [`progress_bound_for_word`]), injected so the drills stay fast while production passes
+/// [`QUEUED_STALL_MS`], [`ROW_UNKNOWN_STALL_MS`] and [`ROW_RUNNING_STALL_MS`] — the last
+/// is `0`, because `running` carries no progress bound at all.
+///
+/// LEG AF3-D1 also makes the wait SPEAK: one journal line when the observed word
+/// CHANGES, at most one per [`ROW_WORD_STALL_LOG_POLLS`] ticks while it does not, and a
+/// final line naming the bound that ended the wait. `subject` is the correlated id the
+/// line names (a stock job id, or a RefMod export prompt id) — a `&str`, so the silent
+/// path costs no allocation beyond formatting the line it is allowed to write.
 async fn poll_row<Read, ReadFut>(
     mut read: Read,
     gap_ms: u64,
     deadline_ms: u64,
     queued_stall_ms: u64,
+    unknown_stall_ms: u64,
+    running_stall_ms: u64,
+    subject: &str,
     terminal_words: &[&str],
 ) -> RowPoll
 where
@@ -2568,6 +3044,14 @@ where
     // stall clock only runs while the job has NEVER been seen running, so a live
     // render keeps its full [`ROW_DEADLINE_MS`] lease.
     let mut queued_since: Option<Instant> = None;
+    // D1 (LEG AF3-D1, review rework): the last observed non-terminal word, and when the
+    // poll first saw it. The progress clock RESTARTS on every word change, so only a word
+    // whose CLASS carries a bound ([`progress_bound_for_word`]) and never moves can trip
+    // it — `running` has no bound, so it can never trip one. Held as a `&'static str`
+    // (the driver's vocabulary is closed), so tracking it costs no allocation per tick.
+    let mut last_word: Option<&'static str> = None;
+    let mut word_since: Option<Instant> = None;
+    let mut same_word_ticks: u32 = 0;
     loop {
         let snapshot = match read().await {
             Ok(snapshot) => snapshot,
@@ -2576,9 +3060,60 @@ where
         let Some(word) = snapshot["state"].as_str() else {
             return RowPoll::NoStateWord;
         };
+        // The driver's vocabulary is closed, so the observed word is carried as a
+        // `&'static str`: tracking it costs no borrow of the snapshot (the Terminal
+        // arm moves the snapshot out) and no per-tick work beyond one small copy.
+        let observed = match snapshot["state"].clone() {
+            Value::String(w) => match w.as_str() {
+                "queued" => "queued",
+                "running" => "running",
+                "unknown" => "unknown",
+                _ => "other",
+            },
+            _ => "other",
+        };
         if terminal_words.contains(&word) {
             return RowPoll::Terminal(snapshot);
         }
+        // D1 (review rework): the progress bound is a law of the WORD CLASS, resolved once
+        // per tick in one place. `None` = this word has no progress bound by policy, so
+        // the wait can only end on a terminal word, another bound, or the deadline.
+        let bound_ms = progress_bound_for_word(unknown_stall_ms, running_stall_ms, observed);
+        // D1: the wait speaks. One line per word CHANGE, then at most one per
+        // ROW_WORD_STALL_LOG_POLLS ticks of the unchanged word.
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let changed = last_word != Some(observed);
+        if changed {
+            last_word = Some(observed);
+            word_since = Some(started);
+            same_word_ticks = 0;
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: row poll {subject} word '{observed}' at {elapsed_ms} ms (waiting on a non-terminal word)"
+                ),
+            );
+        } else if same_word_ticks > 0 && same_word_ticks.is_multiple_of(ROW_WORD_STALL_LOG_POLLS) {
+            // The line names the bound that actually governs this word class. A word with
+            // no progress bound (`running`) is JOURNAL ONLY here, so the honest note names
+            // the deadline that carries it instead of inventing a bound that is not there.
+            let unchanged_ms = word_since.unwrap_or(started).elapsed().as_millis();
+            let note = match bound_ms {
+                Some(bound) => format!(
+                    "unchanged for {unchanged_ms} ms of the {bound} ms progress bound"
+                ),
+                None => format!(
+                    "unchanged for {unchanged_ms} ms; the {deadline_ms} ms row deadline is this word's only bound"
+                ),
+            };
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: row poll {subject} still on word '{observed}' at {elapsed_ms} ms ({note})"
+                ),
+            );
+        }
+        same_word_ticks += 1;
         if word == "queued" {
             // The first queued sighting starts the stall clock; later queued ticks
             // read it. Any non-queued word leaves the stamp frozen — a job that
@@ -2587,6 +3122,12 @@ where
             queued_since = Some(queued_since.unwrap_or(started));
         }
         if started.elapsed() >= Duration::from_millis(deadline_ms) {
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: row poll {subject} ended on the {deadline_ms} ms row deadline with the word last '{observed}' at {elapsed_ms} ms"
+                ),
+            );
             return RowPoll::Expired;
         }
         // W4-E: the stall bound sits behind the row-decline check on purpose — a
@@ -2595,7 +3136,29 @@ where
         if queued_since
             .is_some_and(|since| since.elapsed() >= Duration::from_millis(queued_stall_ms))
         {
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: row poll {subject} ended on the {queued_stall_ms} ms queued-stall bound with the word last '{observed}' at {elapsed_ms} ms"
+                ),
+            );
             return RowPoll::QueuedStalled;
+        }
+        // D1 (review rework): the progress bound arms only for a word CLASS the plane has
+        // an honest bound for — `unknown`, where the poll cannot see its own job. `running`
+        // answers `None` here and is carried by the deadline check above, so a 5-15 minute
+        // film row is never scoped-cancelled by a progress bound. Still behind the same two
+        // checks for the same reason (an injected shorter deadline answers W2/W4-E first).
+        if let Some(bound) = bound_ms {
+            if word_since.is_some_and(|since| since.elapsed() >= Duration::from_millis(bound)) {
+                logs::push(
+                    Source::Deas,
+                    &format!(
+                        "agent-api: row poll {subject} ended on the {bound} ms word-stall bound with the word unchanged at '{observed}' for {elapsed_ms} ms"
+                    ),
+                );
+                return RowPoll::WordStalled(observed, elapsed_ms, bound);
+            }
         }
         tokio::time::sleep(Duration::from_millis(gap_ms)).await;
     }
@@ -2654,6 +3217,37 @@ fn queued_stall_outcome(job_id: &str, cancel_problems: &[String]) -> RowOutcome 
     }
 }
 
+/// LEG AF3-D1 (review rework): the blind-word stall posture. The detail keeps the named
+/// word `rowStalled` and carries the LAST observed word, the elapsed window AND the bound
+/// that ended the wait, naming the class the bound belongs to (a job this plane cannot
+/// see) so the answer states what was actually seen — the `unknown`-forever class the live
+/// incident measured — rather than an hour the caller never waited. `running` never
+/// reaches this posture at all. Same render-side family as the deadline and queued-stall
+/// rows: the row reached the backend (it carries a correlation), so it is never
+/// poison-guard fuel.
+fn word_stall_outcome(
+    job_id: &str,
+    last_word: &str,
+    elapsed_ms: u64,
+    bound_ms: u64,
+    cancel_problems: &[String],
+) -> RowOutcome {
+    let mut detail = format!(
+        "rowStalled: job {job_id} answered the word '{last_word}' unchanged for {elapsed_ms} ms, past the {bound_ms} ms bound for a job this plane cannot see; the row was failed and scoped-cancelled so the cycle could reach its free/restore legs"
+    );
+    if !cancel_problems.is_empty() {
+        detail.push_str(&format!("; cancel problem: {}", cancel_problems.join("; ")));
+    }
+    RowOutcome {
+        succeeded: false,
+        detail: Some(detail),
+        error_kind: None,
+        submit_failed: false,
+        job_id: Some(job_id.to_owned()),
+        outputs: None,
+    }
+}
+
 /// The arm-order law applied to one correlated job (F2): the `{"delete"}` pending
 /// cancel first, then the scoped running interrupt — both aimed at the row's own stock
 /// id, never a global interrupt, never a queue clear (the §8.3 posture). Both verbs
@@ -2673,7 +3267,8 @@ async fn scope_cancel_expired(control: &dyn ScopedCancel, job_id: &str) -> Vec<S
 
 /// Map one ended row poll to the row's outcome. The arms carry the shipped wire
 /// texts; the Expired arm runs the F2 scoped cancel through `cancel` before the
-/// deadline posture, and every other arm sends no mutation anywhere. Split from the
+/// deadline posture, and every other arm sends no mutation anywhere (the D1 arm's
+/// detail carries the words its own poll observed). Split from the
 /// production chain so the deadline law, the cancel order, and the cancel-on-expiry-
 /// ONLY law are all pinned by test with no live backend.
 async fn poll_outcome(poll: RowPoll, job_id: &str, cancel: &dyn ScopedCancel) -> RowOutcome {
@@ -2730,6 +3325,13 @@ async fn poll_outcome(poll: RowPoll, job_id: &str, cancel: &dyn ScopedCancel) ->
             // running interrupt, which refuses honestly and rides the detail).
             let problems = scope_cancel_expired(cancel, job_id).await;
             queued_stall_outcome(job_id, &problems)
+        }
+        RowPoll::WordStalled(word, elapsed_ms, bound_ms) => {
+            // D1 (LEG AF3-D1): the same scoped-cancel drill — a stalled row must not
+            // leave a live render behind it before the end legs — and a detail that
+            // names the stall, the word class, the window and the bound, never the hour.
+            let problems = scope_cancel_expired(cancel, job_id).await;
+            word_stall_outcome(job_id, word, elapsed_ms, bound_ms, &problems)
         }
     }
 }
@@ -2836,6 +3438,13 @@ async fn refmod_poll_outcome(
         RowPoll::QueuedStalled => {
             let problems = scope_cancel_export(bridge, prompt_id).await;
             queued_stall_outcome(prompt_id, &problems)
+        }
+        RowPoll::WordStalled(word, elapsed_ms, bound_ms) => {
+            // D1 (LEG AF3-D1): the export poll shares the physics, so it shares the
+            // arm — cancel the export this plane submitted, then fail the row with the
+            // named stall.
+            let problems = scope_cancel_export(bridge, prompt_id).await;
+            word_stall_outcome(prompt_id, word, elapsed_ms, bound_ms, &problems)
         }
     }
 }
@@ -2972,6 +3581,9 @@ impl SubmitChain for StockSubmitChain {
                 ROW_POLL_GAP_MS,
                 ROW_DEADLINE_MS,
                 QUEUED_STALL_MS,
+                ROW_UNKNOWN_STALL_MS,
+                ROW_RUNNING_STALL_MS,
+                &job_id,
                 &TERMINAL_ROW_WORDS,
             )
             .await;
@@ -3419,6 +4031,9 @@ where
         ROW_POLL_GAP_MS,
         ROW_DEADLINE_MS,
         QUEUED_STALL_MS,
+        ROW_UNKNOWN_STALL_MS,
+        ROW_RUNNING_STALL_MS,
+        &prompt_id,
         &TERMINAL_REFMOD_WORDS,
     )
     .await;
@@ -3937,6 +4552,42 @@ mod fakes {
         }
     }
 
+    /// A row driver that PARKS: it announces the row is in flight, then waits for the
+    /// release watch. This is the seam the aborted-wait law needs — the drive leg must
+    /// be provably mid-drain at the moment the waiting caller is dropped. Every other
+    /// fake answers at once, so nothing could ever be caught mid-drain.
+    pub(crate) struct ParkedChain {
+        pub(crate) in_flight: tokio::sync::mpsc::UnboundedSender<()>,
+        pub(crate) release: tokio::sync::watch::Receiver<bool>,
+    }
+
+    impl SubmitChain for ParkedChain {
+        fn run_row(&self, _row_id: &str, _intent: Value) -> BoxFuture<'static, RowOutcome> {
+            let in_flight = self.in_flight.clone();
+            let mut release = self.release.clone();
+            Box::pin(async move {
+                // Announce, then park: the drive leg is now inside the drain.
+                let _ = in_flight.send(());
+                loop {
+                    if release.changed().await.is_err() {
+                        break;
+                    }
+                    if *release.borrow_and_update() {
+                        break;
+                    }
+                }
+                RowOutcome {
+                    succeeded: true,
+                    detail: None,
+                    error_kind: None,
+                    submit_failed: false,
+                    job_id: Some("stock-parked".to_owned()),
+                    outputs: None,
+                }
+            })
+        }
+    }
+
     /// Scripted ack postures; records the free body bytes for the wire-law test.
     /// `free_postures` is consumed one entry per attempt, in order; when the script
     /// runs out, `free_fallback` answers (an accepting door needs no script).
@@ -4313,9 +4964,15 @@ mod fakes {
 
 #[cfg(test)]
 pub(crate) use fakes::{
-    FixedStartupPreset, ScriptChain, ScriptCommands, ScriptCorrelation, ScriptDoor, ScriptGate,
-    ScriptHealth, ScriptPacer, ScriptRefmodChain,
+    FixedStartupPreset, ParkedChain, ScriptChain, ScriptCommands, ScriptCorrelation, ScriptDoor,
+    ScriptGate, ScriptHealth, ScriptPacer, ScriptRefmodChain,
 };
+
+/// The door-shaped spool row the cycle harness drives, shared with the route tests
+/// (LEG AF3-D2): a handler-level drill needs a row that survives `Spool::append`, and
+/// there is exactly ONE honest way to build one in this crate.
+#[cfg(test)]
+pub(crate) use tests::queued_row;
 
 #[cfg(test)]
 mod tests {
@@ -4325,7 +4982,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     /// A door-complete row for the tempdir spool (same fixture shape as spool.rs).
-    fn queued_row(id: &str) -> QueueRow {
+    pub(crate) fn queued_row(id: &str) -> QueueRow {
         let extras: serde_json::Map<String, Value> = serde_json::from_value(json!({
             "checkpoint": "anima/something.safetensors",
             "positivePrompt": format!("row {id}"),
@@ -4478,6 +5135,78 @@ mod tests {
         assert_eq!(
             QUEUED_STALL_MS, 600_000,
             "10 min: a job never seen running in 10 minutes is stuck, not slow"
+        );
+        // D1 (LEG AF3-D1, review rework): the progress bound is a WORD-CLASS law. Only
+        // `unknown` (this plane cannot see its own job) is bounded, and that bound sits
+        // strictly INSIDE the untouched hour deadline; `running` is explicitly UNBOUNDED,
+        // because a 5-15 minute H3 film row is a HEALTHY row at that word. The journal
+        // cadence stays one line per ~60 s at the shipped poll gap for either class.
+        assert_eq!(
+            ROW_UNKNOWN_STALL_MS, 180_000,
+            "3 min answered `unknown` is a plane that cannot see its own job, never a slow render"
+        );
+        assert_eq!(
+            ROW_RUNNING_STALL_MS, 0,
+            "`running` carries NO progress bound by policy (0 maps to None in progress_bound_for_word): the hour ROW_DEADLINE_MS and the AF-12b watchdog remain its law"
+        );
+        assert!(
+            ROW_UNKNOWN_STALL_MS < ROW_DEADLINE_MS,
+            "the blind-word bound is inside the hour bound, never a replacement for it"
+        );
+        // The POLICY, not just the numbers: the law resolves `running` to no bound at all,
+        // `unknown` to the pinned bound, and `queued` to QUEUED_STALL_MS's law alone.
+        assert_eq!(
+            progress_bound_for_word(ROW_UNKNOWN_STALL_MS, ROW_RUNNING_STALL_MS, "running"),
+            None,
+            "a long render legitimately holds the word `running`: no progress bound arms on it"
+        );
+        assert_eq!(
+            progress_bound_for_word(ROW_UNKNOWN_STALL_MS, ROW_RUNNING_STALL_MS, "unknown"),
+            Some(ROW_UNKNOWN_STALL_MS),
+            "the blind word is bounded, by the pinned number and no other"
+        );
+        assert_eq!(
+            progress_bound_for_word(ROW_UNKNOWN_STALL_MS, ROW_RUNNING_STALL_MS, "queued"),
+            None,
+            "the queued class stays QUEUED_STALL_MS's law alone"
+        );
+        assert_eq!(
+            ROW_WORD_STALL_LOG_POLLS,
+            30,
+            "30 ticks x {ROW_POLL_GAP_MS} ms = one journal line per ~60 s while the word does not move"
+        );
+        // The bound is WIRED at both production poll sites (the drills inject their own
+        // short bounds, so only the call sites prove production runs the law). Source
+        // lift, the idiom fill_plane/results.rs use for call-site laws.
+        // Only the two PRODUCTION sites pass the pinned blind-word bound (drills inject
+        // their own short one), so it marks the sites; the unbounded-`running` policy must
+        // travel as the very next argument at each of them, or that call site silently
+        // dropped the law. The drills pass [ROW_RUNNING_STALL_MS] too, so counting it alone
+        // proves nothing - the PAIR at the pinned-bound site is the wiring.
+        const SOURCE: &str = include_str!("cycle.rs");
+        let site_lines: Vec<&str> = SOURCE.lines().collect();
+        let wired_pairs = site_lines
+            .iter()
+            .enumerate()
+            .filter(|(i, line)| {
+                line.trim() == "ROW_UNKNOWN_STALL_MS,"
+                    && site_lines
+                        .get(i + 1)
+                        .is_some_and(|next| next.trim() == "ROW_RUNNING_STALL_MS,")
+            })
+            .count();
+        assert_eq!(
+            wired_pairs, 2,
+            "the render arm and the export arm each pass [ROW_UNKNOWN_STALL_MS] and then [ROW_RUNNING_STALL_MS] - production runs the pinned word-class policy, not a drill value"
+        );
+        assert!(
+            SOURCE.lines().any(|line| line.trim() == "ROW_DEADLINE_MS,")
+                && SOURCE
+                    .lines()
+                    .filter(|line| line.trim() == "ROW_DEADLINE_MS,")
+                    .count()
+                    >= 2,
+            "the hour deadline stays passed at both production poll sites (outer bound)"
         );
     }
 
@@ -4729,6 +5458,340 @@ mod tests {
         assert_eq!(report["ok"], false);
         assert_eq!(report["fault"]["reason"], FAULT_CYCLE);
         assert_eq!(report["fault"]["detail"], "drive leg unwound", "{report}");
+    }
+
+    /* ---------- LEG AF3-D2: an aborted WAIT is not an aborted cycle ---------- */
+
+    /// Polls a future exactly once with a noop waker: the observer's own park point.
+    /// Polling the joiner is what starts it (and therefore spawns the drive leg); the
+    /// noop waker guarantees it stays parked, so the abort below happens mid-drain.
+    fn poll_once_parked<F: std::future::Future + ?Sized>(future: std::pin::Pin<&mut F>) {
+        let waker = futures_util::task::noop_waker();
+        let mut context = std::task::Context::from_waker(&waker);
+        if future.poll(&mut context).is_ready() {
+            panic!("the waiter finished before the drain was released");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_aborted_wait_still_drains_the_cycle_and_records_no_unwound_fault() {
+        let _gate = crate::resources::fence_test_gate();
+        // D2 (measured live): `wait:"cycle"` drove the legs INLINE in the request
+        // future, so an operator aborting the blocking POST dropped that future, which
+        // dropped `drive`'s frame, which dropped the DriveGuard with `done == false` -
+        // the cell parked idle on a `"drive leg unwound"` fault with `rows: []` while
+        // the backend kept the row it was already rendering. The law at the door
+        // (routes.rs): "socket death is not a cancel", and `wait:"poll"` already
+        // honours it. The fix shape is the poll arm's: the drive leg runs on its own
+        // task and the request only OBSERVES it, so dropping the waiter drops the
+        // joiner, never the legs.
+        //
+        // The seam is `drive` under a joiner, not the axum handler: this test pins the
+        // machine-side half of the law (a leg on its own task survives the death of the
+        // future that was watching it). The handler plane is pinned in routes.rs, at the
+        // door itself, by `an_aborted_cycle_wait_at_the_door_never_unwinds_the_drive_leg`.
+        let (in_flight_tx, mut in_flight_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (release_tx, release_rx) = tokio::sync::watch::channel(false);
+        let harness = Harness::new();
+        harness.spool.append(&queued_row("row-a")).expect("queued");
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let seams = Arc::new(CycleSeams {
+            chain: Arc::new(fakes::ParkedChain {
+                in_flight: in_flight_tx,
+                release: release_rx,
+            }),
+            ..seams_of(&harness)
+        });
+        // The joiner is the request-side waiter at the exact point the fix moves the
+        // boundary: BEFORE the fix it held `drive` inline (the `wait:"cycle"` arm's
+        // shape), so dropping it unwound the drive leg; AFTER the fix it holds only a
+        // JoinHandle and the legs live on their own task (the `wait:"poll"` shape).
+        // The waiter is the request-side OBSERVER at the boundary the fix moved: before
+        // the fix it held `drive` inline (the `wait:"cycle"` arm's shape), so dropping it
+        // unwound the leg; now it holds only a JoinHandle and the legs live on their own
+        // task (the `wait:"poll"` shape).
+        let cell = Arc::clone(&harness.cell);
+        let wait_cell = Arc::clone(&cell);
+        let wait_spool = Arc::clone(&harness.spool);
+        let mut joiner = Box::pin(async move {
+            let joined = tokio::spawn(drive(CycleRun {
+                cell: Arc::clone(&wait_cell),
+                seams,
+                spool: wait_spool,
+                guard: guard(true, true),
+                cycle_id,
+                sessions: Arc::new(fakes::ScriptSessions::idle()),
+            }));
+            match joined.await {
+                Ok(report) => report,
+                // The route's fallback, the same read helper the door uses.
+                Err(_problem) => wait_cell.live().report.expect("the cell carries a report"),
+            }
+        });
+        poll_once_parked(joiner.as_mut()); // the waiter starts the leg and parks in the drain
+        in_flight_rx.recv().await.expect("the drain reached the row");
+        drop(joiner); // the aborted wait: only the waiter dies here
+        release_tx.send(true).expect("release the parked row");
+
+        // Wait for the cycle to answer (the fakes never sleep, so this is scheduler
+        // patience, not a wall-clock law - the `poll_for_hand_back` idiom).
+        let mut report = None;
+        for _ in 0..400 {
+            if let Some(answer) = cell.live().report {
+                report = Some(answer);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let report = report.expect("the cycle answered after the waiter died");
+
+        // (b) the cell's answer is the cycle's NORMAL terminal report: no unwound
+        // fault, the fence free, the rows carried (the unwound report writes
+        // `"rows": []`, so the row list is part of the proof, not an afterthought).
+        assert_eq!(
+            report["fault"],
+            Value::Null,
+            "an aborted wait must not fault the cycle: {report}"
+        );
+        assert_eq!(report["ok"], true, "{report}");
+        assert_eq!(
+            report["rows"].as_array().expect("rows").len(),
+            1,
+            "the terminal report carries the row, never the unwound empty list"
+        );
+        assert_eq!(report["rows"][0]["status"], "done", "{report}");
+        assert!(
+            crate::resources::fence_claim(),
+            "the finished cycle lowered the fence"
+        );
+        crate::resources::fence_release();
+        assert_eq!(
+            cell.live().phase,
+            CyclePhase::Idle,
+            "the finished cycle parked idle"
+        );
+
+        // (a) the drain finished the row durably: it reached a terminal row state in
+        // the spool, and the cycle's own report names that same terminal fact (the
+        // spool write alone is not the proof - the unwound path still lets the
+        // in-flight row finish its own write, but it loses it from the report).
+        let mut reached = None;
+        for _ in 0..400 {
+            let rows = harness.spool.snapshot().expect("spool readable");
+            let row = rows.iter().find(|row| row.id == "row-a").expect("row still spooled");
+            if row.status == RowStatus::Done {
+                reached = Some(row.status);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            reached,
+            Some(RowStatus::Done),
+            "the aborted wait must not strand the row in the drain"
+        );
+    }
+    /* ---------- LEG AF3-URB: an unwound drive leg owes the card a hand-back ---------- */
+
+    /// A seam that latches a watchdog sever onto the cell and THEN unwinds: the arm
+    /// owns the card legs from its provisional latch onward, so the unwound leg's
+    /// hand-back must hand them over instead of stacking a second free/restore pair.
+    struct LatchingPanickingChain {
+        cell: Arc<CycleCell>,
+    }
+
+    impl SubmitChain for LatchingPanickingChain {
+        fn run_row(&self, _row_id: &str, _intent: Value) -> BoxFuture<'static, RowOutcome> {
+            self.cell.note_sever(json!({
+                "provisional": true,
+                "severedRow": "row-a",
+                "freed": false,
+                "restored": false,
+                "phase": "arm-running",
+            }));
+            panic!("test seam: the drive leg unwinds with the watchdog arm latched");
+        }
+    }
+
+    /// The unwound leg exactly as the route's detached driver runs it: a spawned drive
+    /// whose seam panics. Returns the cycle id the claim minted.
+    async fn spawn_unwound_leg(
+        harness: &Harness,
+        chain: Arc<dyn SubmitChain>,
+        run_guard: GuardConfig,
+    ) -> String {
+        harness.spool.append(&queued_row("row-a")).expect("queued");
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let seams = Arc::new(CycleSeams {
+            chain,
+            ..seams_of(harness)
+        });
+        let cell = Arc::clone(&harness.cell);
+        let spool = Arc::clone(&harness.spool);
+        let for_task = cycle_id.clone();
+        let joined = tokio::spawn(async move {
+            drive(CycleRun {
+                cell,
+                seams,
+                spool,
+                guard: run_guard,
+                cycle_id: for_task,
+                sessions: Arc::new(fakes::ScriptSessions::idle()),
+            })
+            .await
+        });
+        let join_error = joined.await.expect_err("the drive task panicked");
+        assert!(join_error.is_panic(), "the seam panic surfaces as a JoinError");
+        cycle_id
+    }
+
+    /// Polls the terminal report until the hand-back has written its own word into it
+    /// (or handed the legs over). The fakes never sleep, so this is a bounded
+    /// task-scheduling grace - 2 s of scheduler patience, never a wall-clock law.
+    async fn poll_for_hand_back(cell: &CycleCell) -> Value {
+        for _ in 0..400 {
+            if let Some(report) = cell.live().report {
+                if report.get("handBack").is_some() || report.get("restoreHandedTo").is_some() {
+                    return report;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        cell.live().report.expect("a terminal report to poll")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unwound_drive_leg_hands_the_card_back_through_free_and_restore() {
+        let _gate = crate::resources::fence_test_gate();
+        // The owner law: an unwound leg returns the card to the model through the SAME
+        // hand-back the normal cycle end runs - idle proof, free, restore - so the plane
+        // never waits on a human to free VRAM and bring the agent back.
+        let harness = Harness::new();
+        let cycle_id = spawn_unwound_leg(&harness, Arc::new(PanickingChain), guard(true, true)).await;
+        let report = poll_for_hand_back(&harness.cell).await;
+        assert_eq!(report["ok"], false, "the cycle still faulted");
+        assert_eq!(
+            report["cycleId"].as_str().expect("cycle id"),
+            cycle_id,
+            "the hand-back amended ITS OWN cycle's report"
+        );
+        assert_eq!(
+            report["fault"]["detail"],
+            "drive leg unwound",
+            "the fault words stay exactly as the unwind wrote them"
+        );
+        assert_eq!(report["freed"], true, "the owned backend was freed: {report}");
+        assert_eq!(
+            report["modelRestored"], true,
+            "the restore proved: the card is back with the model: {report}"
+        );
+        assert_eq!(report["handBack"]["idleProof"], "ok", "{report}");
+        assert_eq!(
+            harness.door.free_calls.load(Ordering::SeqCst),
+            1,
+            "exactly one free, the hand-back's"
+        );
+        let bats: Vec<String> = harness
+            .commands
+            .runs
+            .lock()
+            .expect("bat log")
+            .iter()
+            .filter(|command| command.contains("restore.bat"))
+            .cloned()
+            .collect();
+        assert_eq!(bats, vec!["restore.bat /agent".to_owned()], "one restore bat");
+        // Fence discipline: the unwind lowered the mirror once and the hand-back never
+        // re-claimed it, so stock admission is open and the cycle is not in flight.
+        assert!(
+            crate::resources::fence_claim(),
+            "the fence stayed free through the hand-back"
+        );
+        crate::resources::fence_release();
+        assert_eq!(
+            harness.cell.live().phase,
+            CyclePhase::Idle,
+            "the hand-back re-armed no phase: no cycle can stay in flight"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unwound_leg_with_the_arm_latched_hands_the_restore_to_the_watchdog() {
+        let _gate = crate::resources::fence_test_gate();
+        // The ArmOwns posture, the unwound path: the arm's provisional latch is in the
+        // cell when the leg unwinds, so the unwound leg runs NO free and NO bat - a
+        // second pair stacked onto the arm's is the double-load the latch law closes.
+        let harness = Harness::new();
+        let chain = Arc::new(LatchingPanickingChain {
+            cell: Arc::clone(&harness.cell),
+        });
+        let cycle_id = spawn_unwound_leg(&harness, chain, guard(true, true)).await;
+        let report = poll_for_hand_back(&harness.cell).await;
+        assert_eq!(report["cycleId"].as_str().expect("cycle id"), cycle_id);
+        assert_eq!(report["restoreHandedTo"], "watchdogArm", "{report}");
+        assert_eq!(report["freed"], false, "the arm owns the free leg");
+        assert_eq!(report["modelRestored"], false, "nothing has proved a restore yet");
+        assert_eq!(
+            harness.door.free_calls.load(Ordering::SeqCst),
+            0,
+            "no free from the unwound leg beside the arm's"
+        );
+        assert!(
+            !harness
+                .commands
+                .runs
+                .lock()
+                .expect("bat log")
+                .iter()
+                .any(|command| command.contains("restore.bat")),
+            "no restore bat spawns while the arm owns the legs"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unwound_leg_whose_settle_never_proves_the_queue_idle_keeps_the_debt_owed() {
+        let _gate = crate::resources::fence_test_gate();
+        // The NEVER-co-resident law holds on the unwound path too: a free that was never
+        // acked and a settle that never proved the queue idle means NO bat. The debt
+        // stays visible for resume and the watchdog.
+        let harness = Harness::new();
+        let proofs: Vec<Result<(), IdleProofFault>> = std::iter::once(Ok(()))
+            .chain((0..FREE_FAULT_SETTLE_PROBE_BOUND).map(|_| {
+                Err(IdleProofFault::new(
+                    ProofFault::QueueLive,
+                    "scripted: a foreign row landed after the proof",
+                ))
+            }))
+            .collect();
+        *harness.door.proof_script.lock().expect("proof script") = proofs.into();
+        *harness.door.free_postures.lock().expect("free script") =
+            vec![false; FREE_ATTEMPT_BOUND as usize].into();
+        let cycle_id = spawn_unwound_leg(&harness, Arc::new(PanickingChain), guard(true, true)).await;
+        let report = poll_for_hand_back(&harness.cell).await;
+        assert_eq!(report["cycleId"].as_str().expect("cycle id"), cycle_id);
+        assert_eq!(report["handBack"]["idleProof"], "ok", "{report}");
+        assert_eq!(report["handBack"]["settleUnproven"], true, "{report}");
+        assert_eq!(report["freed"], false, "the free was never acknowledged");
+        assert_eq!(
+            report["modelRestored"], false,
+            "the restore stays owed beside an unproven queue"
+        );
+        assert_eq!(report["cardAtRisk"], true, "and the card is flagged at risk");
+        assert_eq!(
+            harness.door.free_calls.load(Ordering::SeqCst),
+            FREE_ATTEMPT_BOUND,
+            "the hand-back ran the cycle's own bounded free leg"
+        );
+        assert!(
+            !harness
+                .commands
+                .runs
+                .lock()
+                .expect("bat log")
+                .iter()
+                .any(|command| command.contains("restore.bat")),
+            "no restore bat beside an unproven queue"
+        );
     }
 
     #[tokio::test]
@@ -6733,6 +7796,9 @@ mod tests {
             0,
             20,
             600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-job",
             &TERMINAL_ROW_WORDS,
         )
         .await;
@@ -6757,6 +7823,9 @@ mod tests {
             0,
             60_000,
             600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-job",
             &TERMINAL_ROW_WORDS,
         )
         .await;
@@ -6775,6 +7844,9 @@ mod tests {
             0,
             60_000,
             600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-job",
             &TERMINAL_ROW_WORDS,
         )
         .await;
@@ -6792,6 +7864,9 @@ mod tests {
             0,
             60_000,
             600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-job",
             &TERMINAL_ROW_WORDS,
         )
         .await;
@@ -6817,6 +7892,9 @@ mod tests {
             0,
             60_000,
             20,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-job",
             &TERMINAL_ROW_WORDS,
         )
         .await;
@@ -6824,6 +7902,259 @@ mod tests {
         assert!(
             polls > 1,
             "the loop polled the queued word {polls} times first"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_row_whose_word_never_moves_off_unknown_stalls_at_the_three_minute_bound() {
+        let _gate = crate::resources::fence_test_gate();
+        // D1 (measured live): the backend logged `Prompt executed in 37.63 seconds`
+        // and the PNG existed, yet the poll kept answering the BLIND word `unknown` -
+        // no log line, no escape, minutes of silence against a 60-min bound. The
+        // blind-word bound ends that: `unknown` held for [ROW_UNKNOWN_STALL_MS] is a
+        // plane that cannot see its own job, never a slow render.
+        //
+        // The injected blind-word bound keeps the drill fast (the queued-stall drill's
+        // idiom); production passes [ROW_UNKNOWN_STALL_MS], pinned in
+        // `timing_consts_are_pinned_to_the_measured_numbers` and asserted wired at BOTH
+        // production call sites there, and the row deadline is passed at its SHIPPED
+        // value - so the bound provably wins the race against the hour. `running` is
+        // passed at its PRODUCTION policy (no bound), so this drill cannot drift back
+        // into stalling a live render: that law has its own drill in
+        // `a_running_row_is_never_stalled_by_the_progress_bound_however_long_it_runs`.
+        let mut polls: u32 = 0;
+        let poll = poll_row(
+            || {
+                polls += 1;
+                async move { Ok(json!({ "state": "unknown" })) }
+            },
+            0,
+            ROW_DEADLINE_MS,
+            600_000,
+            20,
+            ROW_RUNNING_STALL_MS,
+            "progress-drill",
+            &TERMINAL_ROW_WORDS,
+        )
+        .await;
+        assert!(
+            matches!(poll, RowPoll::WordStalled("unknown", _, 20)),
+            "a word blind on `unknown` must stall at its class bound, not ride the hour: {poll:?}"
+        );
+        assert!(polls > 1, "the loop polled the word {polls} times first");
+
+        // The arm runs the SAME scoped-cancel drill the deadline arm runs (a stalled row
+        // must not leave a render behind it before the end legs), and the row's detail
+        // names the stall, the last observed word and the elapsed window.
+        let cancel = ScriptCancel::default();
+        let outcome = poll_outcome(
+            RowPoll::WordStalled("unknown", 25, ROW_UNKNOWN_STALL_MS),
+            "stock-wedge",
+            &cancel,
+        )
+        .await;
+        assert_eq!(
+            cancel.calls.lock().expect("cancel log").as_slice(),
+            [
+                "cancel-pending stock-wedge",
+                "interrupt-running stock-wedge",
+            ],
+            "both verbs, in the arm's order, scoped to the correlated id"
+        );
+        assert!(!outcome.succeeded, "the stalled row lands failed");
+        assert!(
+            !outcome.submit_failed,
+            "the row reached the backend: not poison-guard fuel"
+        );
+        assert_eq!(outcome.job_id.as_deref(), Some("stock-wedge"));
+        let detail = outcome
+            .detail
+            .as_ref()
+            .expect("the detail names the stall")
+            .to_owned();
+        assert!(detail.contains("rowStalled"), "{detail}");
+        assert!(
+            detail.contains("unknown"),
+            "{detail} names the word it waited on"
+        );
+        assert!(
+            detail.contains(&ROW_UNKNOWN_STALL_MS.to_string()),
+            "{detail} names the bound that ended the wait"
+        );
+        assert!(
+            detail.contains("a job this plane cannot see"),
+            "{detail} names the word CLASS its bound belongs to"
+        );
+        assert!(
+            !detail.contains("row deadline"),
+            "the hour-bound wording belongs to the running law alone: {detail}"
+        );
+
+        // The cycle side: a stalled row is batch semantics, so the drain proceeds to its
+        // free/restore legs instead of holding the fence for an hour.
+        let harness = Harness::new();
+        let chain = ScriptChain::scripted(vec![outcome]);
+        let report = harness.run(chain, guard(true, true)).await;
+        assert_eq!(report["ok"], true, "{report}");
+        assert!(
+            report.get("fault").is_none(),
+            "a stalled row is a failed row, not a faulted cycle: {report}"
+        );
+        let rows = harness.spool.snapshot().expect("spool readable");
+        assert!(
+            rows.iter()
+                .any(|row| row.id == "row-a" && row.status == RowStatus::Failed),
+            "the stalled row is failed, not left draining"
+        );
+        let runs = harness.commands.runs.lock().expect("bat log");
+        assert!(
+            runs.iter().any(|bat| bat.contains("restore")),
+            "the restore leg ran: {runs:?}"
+        );
+        assert_eq!(harness.door.free_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_running_row_is_never_stalled_by_the_progress_bound_however_long_it_runs() {
+        let _gate = crate::resources::fence_test_gate();
+        // THE REGRESSION THIS DRILL GUARDS (review, LEG AF3-D1): a single H3 film row on
+        // this box runs 5-15 MINUTES at the word `running` with nothing else this poll can
+        // read (sampler progress exists only as a websocket display field, jobs.rs:427/
+        // :486), so a progress bound that arms on `running` scoped-cancels a HEALTHY
+        // render - a stock-behavior regression, not a fix. The bound is therefore bound to
+        // the WORD CLASS: `running` carries none ([ROW_RUNNING_STALL_MS]) and is carried
+        // by [ROW_DEADLINE_MS] and the AF-12b watchdog, however long the word holds.
+        //
+        // The pacer, honestly named: a drill cannot wait an hour of wall clock, so this
+        // drill injects its OWN 40 ms deadline as the thing that ends it, under an
+        // injected 20 ms blind-word bound the window comfortably passes. If the running
+        // word were bound, the poll would end on WordStalled at ~20 ms - which is exactly
+        // the RED this drill caught before the law was reworked. The elapsed-window half
+        // of the law (every window out to the hour) is walked on a virtual clock in
+        // `the_running_word_carries_no_progress_bound_across_the_whole_hour`.
+        let mut polls: u32 = 0;
+        let poll = poll_row(
+            || {
+                polls += 1;
+                async move { Ok(json!({ "state": "running" })) }
+            },
+            0,
+            40,
+            600_000,
+            20,
+            ROW_RUNNING_STALL_MS,
+            "film-drill",
+            &TERMINAL_ROW_WORDS,
+        )
+        .await;
+        assert!(
+            matches!(poll, RowPoll::Expired),
+            "a row at the word `running` rides the row deadline; no progress bound may stall it: {poll:?}"
+        );
+        assert!(
+            polls > 1,
+            "the loop polled the running word {polls} times first"
+        );
+
+        // The paired half: the SAME driver shape, the SAME injected bounds, the SAME
+        // window, and the BLIND word instead - which trips the progress arm. Only the word
+        // class differs, which is precisely the law the review asked for.
+        let mut polls: u32 = 0;
+        let poll = poll_row(
+            || {
+                polls += 1;
+                async move { Ok(json!({ "state": "unknown" })) }
+            },
+            0,
+            40,
+            600_000,
+            20,
+            ROW_RUNNING_STALL_MS,
+            "film-drill",
+            &TERMINAL_ROW_WORDS,
+        )
+        .await;
+        assert!(
+            matches!(poll, RowPoll::WordStalled("unknown", _, 20)),
+            "the same window on `unknown` is the blind class the bound exists for: {poll:?}"
+        );
+    }
+
+    #[test]
+    fn the_running_word_carries_no_progress_bound_across_the_whole_hour() {
+        let _gate = crate::resources::fence_test_gate();
+        // The "however long it runs" half, walked on a VIRTUAL clock: every second from 0
+        // to the shipped [ROW_DEADLINE_MS] asks the word-class law whether each word is
+        // armed. `running` never is - an H3 film row legitimately holds that word for
+        // 5-15 minutes, and the hour deadline plus the AF-12b watchdog remain its law -
+        // while `unknown` arms exactly past [ROW_UNKNOWN_STALL_MS] and never before.
+        for elapsed_ms in (0..=ROW_DEADLINE_MS).step_by(1_000) {
+            let armed = |word: &str| {
+                progress_bound_for_word(ROW_UNKNOWN_STALL_MS, ROW_RUNNING_STALL_MS, word)
+                    .is_some_and(|bound| elapsed_ms >= bound)
+            };
+            assert!(
+                !armed("running"),
+                "`running` carries no progress bound: not armed at {elapsed_ms} ms either"
+            );
+            assert_eq!(
+                armed("unknown"),
+                elapsed_ms >= ROW_UNKNOWN_STALL_MS,
+                "`unknown` arms past its bound and never before ({elapsed_ms} ms)"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stalled_row_names_the_word_it_was_waiting_on_in_the_journal() {
+        let _gate = crate::resources::fence_test_gate();
+        // D1's second half: `poll_row` waited minutes and never said a word. The wait
+        // must speak — one line when the word CHANGES, a rate-limited line while it
+        // does not, and a final line naming the bound that ended the wait.
+        // Cursor idiom as in install_update_tests: read only what this test pushed.
+        let cursor = crate::logs::after(0).last().map_or(0, |entry| entry.seq);
+        let mut polls: u32 = 0;
+        let poll = poll_row(
+            || {
+                polls += 1;
+                let snapshot = match polls {
+                    0..=3 => json!({ "state": "running" }),
+                    4..=10 => json!({ "state": "unknown" }),
+                    _ => json!({ "state": "succeeded" }),
+                };
+                async move { Ok(snapshot) }
+            },
+            1,
+            60_000,
+            600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "journal-drill",
+            &TERMINAL_ROW_WORDS,
+        )
+        .await;
+        assert!(matches!(poll, RowPoll::Terminal(_)), "{poll:?}");
+        let lines: Vec<String> = crate::logs::after(cursor)
+            .into_iter()
+            .filter(|entry| entry.source == Source::Deas && entry.text.contains("journal-drill"))
+            .map(|entry| entry.text)
+            .collect();
+        assert!(
+            polls > 10,
+            "the drill needs more ticks than lines to prove the rate limit"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("'running'")),
+            "the journal names the word: {lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("'unknown'")),
+            "the journal names the changed word: {lines:?}"
+        );
+        assert_eq!(
+            lines.len(),
+            2,
+            "one line per word CHANGE, never one per tick: {lines:?}"
         );
     }
 
@@ -6848,6 +8179,9 @@ mod tests {
             0,
             20,
             20,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-job",
             &TERMINAL_ROW_WORDS,
         )
         .await;
@@ -7448,6 +8782,9 @@ mod tests {
             0,
             60_000,
             600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-export",
             &TERMINAL_REFMOD_WORDS,
         )
         .await;
@@ -7465,6 +8802,9 @@ mod tests {
             0,
             20,
             600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-job",
             &TERMINAL_ROW_WORDS,
         )
         .await;

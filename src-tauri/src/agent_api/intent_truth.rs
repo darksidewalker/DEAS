@@ -232,6 +232,17 @@ impl Kit {
         }
     }
 
+    /// The model root(s) the fake library index points at: the RefMod existence law stats
+    /// `<root>/refmods/<name>.safetensors` against exactly these (`PlaneState::models_roots` is
+    /// the same vector), so `door()` places a fixture bundle for every name a body names.
+    pub(super) fn models_roots(&self) -> Vec<std::path::PathBuf> {
+        self.plane
+            .library
+            .as_ref()
+            .map(|source| source.roots.clone())
+            .unwrap_or_default()
+    }
+
     /// The spool row the door appended for `id`, read back off the durable file.
     pub(super) fn row(&self, id: &str) -> QueueRow {
         let rows = self.plane.spool.snapshot().expect("spool readable");
@@ -271,6 +282,23 @@ pub(super) async fn door(kit: &Kit, body: &Value) -> Result<Value, Value> {
             }
         }
     }
+    // REFMOD BUNDLE EXISTENCE LAW (2026-12-06): the queue door now stats every RefMod bundle the
+    // body NAMES against the configured models roots. The harness is about the INTENT, so this
+    // helper physically places each named bundle inside the model root the fake index already
+    // points at - the honest stand-in for "the library has it", exactly as the loop above stands
+    // in for an uploaded reference.
+    for name in refmod_row_names(body) {
+        let bare = crate::jobs_video::refmod_bundle_name(&name);
+        for root in kit.models_roots() {
+            let target = root.join("refmods").join(format!("{bare}.safetensors"));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("refmod folder");
+            }
+            if !target.exists() {
+                std::fs::write(&target, b"fixture-bundle").expect("placed fixture bundle");
+            }
+        }
+    }
     let request = Request::builder()
         .method("POST")
         .uri("http://127.0.0.1:8790/v1/queue")
@@ -281,6 +309,25 @@ pub(super) async fn door(kit: &Kit, body: &Value) -> Result<Value, Value> {
         Ok(answer) => Ok(answer.0.clone()),
         Err(error) => Err(error.body_json()),
     }
+}
+
+/// Every RefMod row name a request body carries: the video arm's top-level bag and any arm's
+/// bag nested one level inside a block (`h3Edit.refmods`). The law reads the FILLED plan; this
+/// is the harness-side scan that keeps the two in step for the fixture.
+fn refmod_row_names(body: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(object) = body.as_object() {
+        for value in std::iter::once(body).chain(object.values()) {
+            if let Some(rows) = value.get("refmods").and_then(Value::as_array) {
+                names.extend(
+                    rows.iter()
+                        .filter_map(|row| row["name"].as_str())
+                        .map(str::to_owned),
+                );
+            }
+        }
+    }
+    names
 }
 
 /// The full pipeline: envelope in, compile-ready flat intent out, read back through the

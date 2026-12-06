@@ -1170,6 +1170,15 @@ pub(crate) fn fill_at(
         extras.insert(key.clone(), value.clone());
     }
 
+    // The Director still arm (`h3Edit.ref2img: true`) has no strength dial to honour: its scheduler is
+    // built at denoise 1 (`jobs_video::h3_schedule`), so the door WRITES the value the graph will use and
+    // names the law that wrote it — for the whole ARM, whether or not the row carries RefMod rows.
+    // Refusing a row the engine can serve would be the worse answer, and promising a strength the graph
+    // ignores would be the worst one: the preview says `pinned`.
+    if crate::jobs::h3_ref2img_engaged(extras.get("h3Edit")) {
+        set_dial(&mut fields, "denoise", json!(1.0), Tier::Pinned.word());
+    }
+
     // Dials the mode or family law cannot emit: cleared to `none` and recorded, never
     // silently carried into an intent compile would refuse.
     for (field, reason) in mode_dial_drops(spec, &refusals) {
@@ -2250,6 +2259,92 @@ fn build_h3_block(
         h3.insert("refmods".to_owned(), rows.clone());
     }
     Ok(Value::Object(h3))
+}
+
+/// REFMOD BUNDLE EXISTENCE LAW (owner ruling 2026-12-06, the silent-skip bug). A row that
+/// named a RefMod the engine does not have used to RENDER: the backend logged
+/// `RefMod '…' not found in refmods folders`, the Director logged
+/// `RefMod 1 '…' skipped`, and the job finished GREEN with the identity/pose lane simply
+/// absent — a warning where the caller paid for a reference. The door refuses that row
+/// instead, the sibling of the queue door's input-reference EXISTENCE LAW (LEG MEDIA-1, owner
+/// ruling E21): nothing enters the spool while a resource the body NAMES is absent on disk.
+///
+/// The bundle home is the stock one, spelled by the RefMod export's own placement word
+/// (`cycle.rs`: `{filename:"<name>.safetensors", subfolder:"refmods"}`): a file at
+/// `<configured models root>/refmods/<name>.safetensors`, the roots being the configured model
+/// folders the library index already walks ([`PlaneState::models_roots`] — `boot`'s honest
+/// settings read, never a guessed path, and no new global). BOTH spellings satisfy the law and
+/// BOTH stay legal in the row: [`crate::jobs_video::refmod_bundle_name`] strips the extension
+/// at compose, so this wall never newly refuses the file-name form a caller already sends.
+///
+/// Empty/absent `roots` is the honest "no approved environment readable": the door cannot
+/// PROVE the bundle exists, so it refuses rather than admitting a row that would render blind —
+/// the same posture the input law takes when no input root is derivable. The hint stays inside
+/// the E26 privacy law: it names the `refmods` FOLDER and both spellings, never a root path.
+pub(crate) fn check_refmod_bundles(
+    plan: &IntentPlan,
+    roots: Option<&[std::path::PathBuf]>,
+) -> Result<(), ApiError> {
+    // The two arms that carry the rows: the video arm's family block (`h3.refmods`) and the
+    // still arm's edit block (`h3Edit.refmods`). The row grammar has ONE home
+    // (`jobs_video::validate_refmods`) and ran before this; what is left to prove is that the
+    // bundle the name points at is on disk.
+    let mut arms: Vec<(&str, Vec<String>)> = Vec::new();
+    for key in [crate::jobs_video::block(plan.family()), "h3Edit"] {
+        let Some(rows) = plan
+            .extras()
+            .get(key)
+            .and_then(|block| block.get("refmods"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        let missing: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row["name"].as_str())
+            .filter(|name| !refmod_bundle_resolves(roots.unwrap_or(&[]), name))
+            .map(str::to_owned)
+            .collect();
+        if !missing.is_empty() {
+            arms.push((key, missing));
+        }
+    }
+    if arms.is_empty() {
+        return Ok(());
+    }
+    let listed = arms
+        .iter()
+        .map(|(key, names)| format!("{key}.refmods: {}", names.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if roots.is_none_or(|roots| roots.is_empty()) {
+        return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+            "{listed}: no configured models folder is readable, so the door cannot stat the engine's `refmods` folder (`<models root>/refmods`) — open the owned DEAS environment, or drop the `refmods` rows rather than queue a render that would skip them"
+        )));
+    }
+    let example = arms[0]
+        .1
+        .first()
+        .map(String::as_str)
+        .unwrap_or("bundle");
+    let bare = crate::jobs_video::refmod_bundle_name(example);
+    Err(ApiError::new(ErrorKind::RefmodMissing).with_hint(format!(
+        "{listed}: no such bundle in the engine's `refmods` folder. The file must sit at `<models root>/refmods/<name>.safetensors` and the row may name it EITHER bare (\"{bare}\") OR with the file extension (\"{bare}.safetensors\"); the Workbench's Read RefMod library lists the names that resolve, and POST /v1/refmods builds a missing one from pictures"
+    )))
+}
+
+/// One bundle's honest stat: the name normalized at the compose home
+/// (`jobs_video::refmod_bundle_name`), joined INSIDE `<root>/refmods` with the extension the
+/// export placement word carries. A name that would leave that folder — empty, absolute, or a
+/// `.`/`..` component — never resolves: `validate_refmods`' `model_name` law already refuses
+/// those, this is the defense in depth the stat itself needs.
+fn refmod_bundle_resolves(roots: &[std::path::PathBuf], name: &str) -> bool {
+    let bare = crate::jobs_video::refmod_bundle_name(name);
+    let contained = bare.split(['/', '\\'])
+        .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+    let within = format!("refmods/{bare}.safetensors")
+        .replace('/', std::path::MAIN_SEPARATOR_STR);
+    contained && roots.iter().any(|root| root.join(&within).is_file())
 }
 
 /// REF2VA media items from the reference arrays: lane order images, then videos,
@@ -3865,6 +3960,17 @@ fn check_family_grid(family: &str, extras: &Map<String, Value>) -> Result<(), Ap
 
 /// The mode and family pairing laws, evaluated over exactly the keys the flat intent will
 /// carry, so a plan this plane calls complete cannot trip compile's shape refusals.
+/// The arm predicate has ONE home (`jobs::h3_ref2img_engaged`): the door's denoise pin, every law below
+/// and the compiler's dispatch can never disagree about which arm a row asked for. The refusal prose is
+/// in ONE home each, in named declarations, so the source-lift pin
+/// (`the_ref2img_refusal_words_are_lifted_from_the_production_source`) can grep it: the door and the
+/// stock compiler must tell the same story, and a row's hint is the only diagnosis a bot gets.
+const H3_REF2IMG_ROWS_LAW: &str = "the stock picture-edit node has no reference lane: RefMod latents are loaded only by MiniMaxH3Director, so h3Edit.ref2img must be true to carry them";
+const H3_REF2IMG_AUDIO_LAW: &str = "travels with h3Edit.ref2img: a listed ComfyUI model name for the Director guide's audio VAE";
+const H3_REF2IMG_AUDIO_ORPHAN_LAW: &str = "travels with h3Edit.ref2img: it is the Director's component, and the stock picture-edit arm has no audio VAE to load";
+const H3_REF2IMG_SHAPE_LAW: &str = "is a JSON boolean: true engages the Director still arm (its RefMod lane and a free canvas at the requested width/height), false or absent stays the stock picture-edit arm";
+const H3_REF2IMG_ROWS_SHAPE_LAW: &str = "is an array of {slot, name, strength, description?} rows, or absent entirely";
+
 fn check_pairing_laws(
     plan: &IntentPlan,
     input_root: Option<&std::path::Path>,
@@ -4047,6 +4153,90 @@ fn check_pairing_laws(
                 key,
                 "needs an unmasked MiniMax H3 edit on the minimax-h3 family",
             ));
+        }
+    }
+    // H3 stills: the stock DEAS picture-edit arm (`MiniMaxH3ReferenceToVideo`, canvas matched to the
+    // input picture) is the DEFAULT, and the Director-based still arm — which buys the RefMod lane AND a
+    // free custom canvas — engages only on the NAMED switch, `h3Edit.ref2img: true` (owner ruling
+    // 2026-12-06). The switch is legal with no `refmods` at all: what it carries is the arm, not the bag.
+    // The rows' GRAMMAR has one home: they are the video arm's `h3.refmods` rows, so
+    // `jobs_video::validate_refmods` answers a bad row with the same words it answers a video row. What
+    // this door owns is what only the door can see: the audio VAE the Director guide's audio socket needs
+    // travels with the SWITCH (both `MiniMaxH3DirectorGuide` and `DaSiWaH3ContinuitySegmentDecode` take
+    // one, rows or no rows); the arm runs in mode `i2i` (the Director's timeline has no masked edit, and
+    // `inpaint` is the mode that supplies one); the Director pins its own schedule, so a partial denoise
+    // is a different job; and the keys whose legs this path does not compose refuse here instead of
+    // vanishing from the row. The stock compiler mirrors every wall (`jobs.rs`'s `h3Edit` law, the one
+    // home for the studio too), so a bot row that breaks one answers at the door with the stock words
+    // rather than as a failed job.
+    if let Some(edit) = extras.get("h3Edit") {
+        // Every match below is on the KEY, never on a filtered view of it: a `ref2img` that is present and
+        // not a boolean must answer as a shape rather than read as `false`, and a `refmods` that is
+        // present and not an array must answer as a shape rather than read as absent (a filter makes both
+        // shape arms unreachable and lets the stray value through).
+        match edit.get("ref2img") {
+            None | Some(Value::Bool(_)) => {}
+            Some(_) => {
+                return Err(ApiError::new(ErrorKind::BodyInvalid)
+                    .with_hint(format!("'h3Edit.ref2img': {H3_REF2IMG_SHAPE_LAW}")));
+            }
+        }
+        let director = crate::jobs::h3_ref2img_engaged(Some(edit));
+        // Rows are the arm's own lane: without the switch there is no node to load them. Written as an
+        // if/else rather than a guarded match — a guard that fails falls THROUGH to the next arm, and the
+        // shape arm would then answer a legal array with the shape law.
+        if let Some(rows) = edit.get("refmods") {
+            if rows.is_array() {
+                if !director {
+                    return Err(refusal("h3Edit.refmods", H3_REF2IMG_ROWS_LAW));
+                }
+            } else {
+                // `refmods` present but not an array would read as no rows at all: refuse rather than
+                // drop, and stay the word the stock compiler answers with for the same shape.
+                return Err(refusal("h3Edit.refmods", H3_REF2IMG_ROWS_SHAPE_LAW));
+            }
+        }
+        if director {
+            // The audio VAE is REQUIRED by the arm, not by the bag: the switch alone still composes the
+            // Director guide and the continuity decode, and both take an audio VAE.
+            if !edit
+                .get("audioVae")
+                .and_then(Value::as_str)
+                .is_some_and(crate::jobs::comfy_model_name)
+            {
+                return Err(refusal("h3Edit.audioVae", H3_REF2IMG_AUDIO_LAW));
+            }
+            // Which word the arm's laws name: the rows when they ride, the switch when they do not.
+            let arm = if edit.get("refmods").is_some() {
+                "h3Edit.refmods"
+            } else {
+                "h3Edit.ref2img"
+            };
+            if plan.mode != "i2i" {
+                return Err(refusal(
+                    arm,
+                    "belongs to mode i2i: the Director's timeline has no masked edit and no inpaint leg",
+                ));
+            }
+            // `denoise` is not refused and not asked for: the fill plane has already written the value the
+            // Director's scheduler is built at (`Tier::Pinned`, above). Only the keys with no leg on this
+            // path refuse; the latent upscale and the face refiner ride the Director's prepared latent
+            // exactly as they ride a film's.
+            for key in ["inputMask", "imageReference"] {
+                if has(key) {
+                    return Err(refusal(
+                        arm,
+                        &format!("the Director encodes this still's own references and has no masked-edit form: {key} is not composed on the path"),
+                    ));
+                }
+            }
+            if let Some(rows @ Value::Array(_)) = edit.get("refmods") {
+                crate::jobs_video::validate_refmods(rows)
+                    .map_err(|law| ApiError::new(ErrorKind::BodyInvalid).with_hint(law))?;
+            }
+        } else if edit.get("audioVae").is_some() {
+            // An audio VAE with no arm has nothing to load: the pair travels together, either way.
+            return Err(refusal("h3Edit.audioVae", H3_REF2IMG_AUDIO_ORPHAN_LAW));
         }
     }
     // Skip Layer Guidance is MOSS-Image only; SDXL ReVision needs the plain checkpoint.
@@ -5055,6 +5245,498 @@ mod tests {
         );
         assert_eq!(body["reason"], "modeUnsupported");
         assert!(hint_names(&body, "h3Edit"));
+    }
+
+    /// Hi-Res Regenerate is a valid option on an H3 Image→Image row (owner scope 2026-12-05).
+    /// The door's own mirror of the stock latent-upscale law owns only the scale range and the
+    /// family, and returns early when `regenerate` is present: the recipe itself (target grid,
+    /// `start` inside the published schedule, `Original` pinning `interpolation`) stays the stock
+    /// compiler's single home. What the door DOES own is the pairing: the node rejects masked
+    /// source latents, so a masked H3 edit refuses at the door, not in the drain.
+    #[test]
+    fn an_h3_image_to_image_row_admits_hi_res_regenerate_and_refuses_it_masked() {
+        let row = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
+            "latentUpscale": {"model": "interpolation", "regenerate": {
+                "lora": "minimax_h3/open_h3_regenerate_native.safetensors", "target": "2K", "start": 0.6
+            }}
+        }"#;
+        let plan = fill("minimax-h3", "i2i", None, &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#), Some(&extras(row)))
+            .expect("an unmasked H3 i2i row admits the regenerate block")
+            .plan();
+        assert_eq!(plan.extras["latentUpscale"]["regenerate"]["target"], "2K");
+        assert_eq!(plan.extras["latentUpscale"]["model"], "interpolation");
+        let masked = row.replace(
+            "\"h3Edit\": {\"shiftVideo\": 1.0, \"shiftAudio\": 1.0}",
+            "\"h3Edit\": {\"shiftVideo\": 1.0, \"shiftAudio\": 1.0}, \"inputMask\": \"deas-inputs/mask.png\"",
+        );
+        let refused = body(fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(&masked)),
+        ).expect_err("a masked H3 edit never reaches the regenerate node"));
+        assert_eq!(refused["reason"], "modeUnsupported");
+        // The mask dies at a stronger wall first: mode `i2i` never runs `inputMask` at all (a
+        // masked H3 edit is mode `inpaint`), so the `latentUpscale` + mask pairing law is the
+        // wall for the modes that DO run a mask, not the one this row answers with.
+        assert!(hint_names(&refused, "inputMask"), "{refused}");
+    }
+
+    /// RefMods on an H3 Image→Image row (owner scope 2026-12-05), now behind the NAMED switch
+    /// `h3Edit.ref2img: true` (owner ruling 2026-12-06, pinned in
+    /// `the_director_still_arm_engages_only_on_the_named_ref2img_switch`). The door passes the Director's
+    /// rows through to compile, but it owns what the door can see: the audio VAE the Director guide's
+    /// socket needs travels with the switch, they run in mode `i2i` (the Director's timeline has no masked
+    /// form and `inpaint` supplies one), their own pinned schedule means no partial denoise, and the keys
+    /// whose legs this path does not compose refuse rather than vanish. Row GRAMMAR is not a second home:
+    /// it is the stock `jobs_video::validate_refmods` answering the same words it answers for
+    /// `h3.refmods`. `jobs.rs`' `h3Edit` law mirrors every wall below for the studio.
+    #[test]
+    fn an_h3_image_to_image_row_admits_refmods_at_the_door_and_refuses_what_the_director_cannot_run() {
+        let row = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "nativeImageReference": {"method": "minimax-h3", "images": ["deas-inputs/a.png", "deas-inputs/b.png"]},
+            "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0, "audioVae": "minimax_h3/audio_vae.safetensors", "ref2img": true, "refmods": [{"slot": 1, "name": "refmods/set.safetensors", "strength": 0.7, "description": "the same cat"}]}
+        }"#;
+        let loaded = || sheet(r#"{"families":{"minimax-h3":{"denoise":1.0}}}"#);
+        let plan = fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(row)))
+            .expect("an unmasked H3 i2i row at denoise 1 admits the Director's rows")
+            .plan();
+        assert_eq!(plan.extras["h3Edit"]["refmods"][0]["name"], "refmods/set.safetensors");
+        assert_eq!(
+            plan.extras["h3Edit"]["audioVae"],
+            "minimax_h3/audio_vae.safetensors"
+        );
+        assert_eq!(plan.extras["nativeImageReference"]["images"].as_array().unwrap().len(), 2);
+        // Same rows as `h3.refmods`, same single home: the stock grammar answers a slot outside the
+        // Director's eight lanes with its own words.
+        let bad_slot = row.replace("\"slot\": 1", "\"slot\": 9");
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&bad_slot)))
+                .expect_err("slot 9 is outside the Director's eight lanes"),
+        );
+        assert_eq!(refused["reason"], "bodyInvalid");
+        assert!(hint_names(&refused, "refmods"), "{refused}");
+        // A `refmods` that is not an array would read as "no rows at all", leaving the audio VAE to
+        // ride a still with nothing to load: the shape refuses BY NAME, the same words the stock
+        // compile law answers with, rather than vanishing from the row.
+        let not_rows = row.replace(
+            "\"refmods\": [{\"slot\": 1, \"name\": \"refmods/set.safetensors\", \"strength\": 0.7, \"description\": \"the same cat\"}]",
+            "\"refmods\": \"the same cat\"",
+        );
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&not_rows)))
+                .expect_err("refmods is an array of rows, or absent entirely"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(
+            hint_names(&refused, "h3Edit.refmods") && hint_names(&refused, "array"),
+            "{refused}: the SHAPE must be named, not the companion key"
+        );
+        // And it refuses with nothing else in the block to blame: a stray string beside a plain
+        // shift pair is still a row that cannot be read, not an absent row.
+        let bare_not_rows = not_rows.replace(
+            ", \"audioVae\": \"minimax_h3/audio_vae.safetensors\"",
+            "",
+        );
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&bare_not_rows)))
+                .expect_err("a stray string cannot read as no rows"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(hint_names(&refused, "h3Edit.refmods"), "{refused}");
+        // The guide's audio socket has no other source: the pair travels together, either way.
+        let no_audio = row.replace(", \"audioVae\": \"minimax_h3/audio_vae.safetensors\"", "");
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&no_audio)))
+                .expect_err("refmods without the audio VAE cannot load"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(hint_names(&refused, "h3Edit.audioVae"), "{refused}");
+        // The guide's audio socket has no other source on the arm either: an audio VAE that never names
+        // the switch is the Director's component riding a stock still, and the pair refuses by name
+        // whether the switch is absent or written `false`.
+        let audio_only = row
+            .replace(", \"refmods\": [{\"slot\": 1, \"name\": \"refmods/set.safetensors\", \"strength\": 0.7, \"description\": \"the same cat\"}]", "")
+            .replace(", \"ref2img\": true", "");
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&audio_only)))
+                .expect_err("an audio VAE on a plain still has nothing to load"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(
+            hint_names(&refused, "h3Edit.audioVae") && hint_names(&refused, "ref2img"),
+            "{refused}: the orphan pairs with the switch, not with the rows"
+        );
+        // The Director's scheduler is built at denoise 1, so the door WRITES that value instead of
+        // refusing a row it can serve: a sheet asking for a partial denoise is answered with the
+        // strength the graph will actually use, and the preview names the law that wrote it.
+        let pinned = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(row)),
+        )
+        .expect("a RefMod still is served at the Director's pinned schedule, not refused")
+        .plan();
+        assert_eq!(
+            pinned.dial("denoise"),
+            Some(json!(1.0)),
+            "a row's denoise cannot override the Director's schedule"
+        );
+        // Only the keys whose legs this path does not compose refuse instead of vanishing: the Director
+        // encodes the still's own references and a still it composes has no masked-edit form.
+        for (key, extra) in [
+            ("inputMask", r#""inputMask":"deas-inputs/mask.png""#),
+            (
+                "imageReference",
+                r#""imageReference":{"visionModel":"clip_vision.safetensors","images":["deas-inputs/c.png"]}"#,
+            ),
+        ] {
+            let with_key = row.replace(
+                "\"inputImage\": \"deas-inputs/pic.png\",",
+                &format!("\"inputImage\": \"deas-inputs/pic.png\", {extra},"),
+            );
+            let refused = body(
+                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_key)))
+                    .expect_err("{key} is not composed on the RefMod still path"),
+            );
+            assert_eq!(refused["reason"], "modeUnsupported", "{key}: {refused}");
+            assert!(hint_names(&refused, key), "{key}: {refused}");
+        }
+        // Post-processing rides the Director's prepared latent exactly as it rides a film's: the latent
+        // upscale (either shape) and the face refiner are admitted, not refused.
+        for (key, extra) in [
+            (
+                "latentUpscale",
+                r#""latentUpscale":{"model":"MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","regenerate":{"lora":"MiniMaxH3/open_h3_regenerate_native.safetensors","target":"2K","start":0.6}}"#,
+            ),
+            ("faceRefine", r#""faceRefine":{"samCheckpoint":"sam.safetensors"}"#),
+        ] {
+            let with_key = row.replace(
+                "\"inputImage\": \"deas-inputs/pic.png\",",
+                &format!("\"inputImage\": \"deas-inputs/pic.png\", {extra},"),
+            );
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_key)))
+                .unwrap_or_else(|error| panic!("{key} must ride the RefMod still: {error:?}"));
+        }
+    }
+
+    /// THE SWITCH IS NAMED (owner ruling 2026-12-06): the Director-based still arm engages only when
+    /// the row says so — `h3Edit.ref2img: true` — and stock DEAS picture-edit behaviour stays the
+    /// DEFAULT. The switch buys the RefMod lane AND a free canvas at the requested width/height, and it
+    /// is legal with NO `refmods` at all. Pinned here: rows without the switch refuse and the hint names
+    /// the switch; the audio VAE pairs with the SWITCH rather than with the rows; a non-boolean
+    /// `ref2img` is a SHAPE refusal and is reachable because the match is on the key; the denoise pin
+    /// follows the ARM, not the rows; and a stock row is left exactly as it is.
+    #[test]
+    fn the_director_still_arm_engages_only_on_the_named_ref2img_switch() {
+        let base = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "h3Edit": __EDIT__
+        }"#;
+        let row = |edit: &str| base.replace("__EDIT__", &format!("{{ {edit} }}"));
+        let with_top = |edit: &str, extra: &str| {
+            row(edit).replace(
+                "\"inputImage\": \"deas-inputs/pic.png\",",
+                &format!("\"inputImage\": \"deas-inputs/pic.png\", {extra},"),
+            )
+        };
+        let loaded = || sheet(r#"{"families":{"minimax-h3":{"denoise":1.0}}}"#);
+        let partial = || sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#);
+        let audio = r#""shiftVideo": 1.0, "shiftAudio": 1.0, "audioVae": "minimax_h3/audio_vae.safetensors""#;
+        let plain = r#""shiftVideo": 1.0, "shiftAudio": 1.0"#;
+        let rows = r#""refmods": [{"slot": 1, "name": "docG2-keeper", "strength": 1.0}]"#;
+        let switched = format!("{audio}, \"ref2img\": true");
+
+        // (1) The switch ALONE — no RefMod rows at all — engages the arm, and the arm pins the schedule:
+        // a sheet asking a partial denoise is answered with the strength the graph actually uses.
+        let plan = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &partial(),
+            Some(&extras(&row(&switched))),
+        )
+        .expect("ref2img with no rows is the arm: a free canvas and the pinned Director schedule")
+        .plan();
+        assert_eq!(plan.extras["h3Edit"]["ref2img"], json!(true));
+        assert_eq!(
+            plan.dial("denoise"),
+            Some(json!(1.0)),
+            "the pin follows the ARM, not the rows"
+        );
+
+        // (2) The same row WITHOUT the switch is the stock arm: the requested denoise survives, so the
+        // do-no-harm half of the ruling holds at the door too.
+        let stock = fill("minimax-h3", "i2i", None, &partial(), Some(&extras(&row(plain))))
+            .expect("a plain H3 picture edit stays the stock arm")
+            .plan();
+        assert_eq!(stock.dial("denoise"), Some(json!(0.6)), "no switch, no pin");
+
+        // (3) Rows WITHOUT the switch refuse, and the hint names the switch and says why.
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&row(&format!("{audio}, {rows}")))))
+                .expect_err("the stock picture-edit node has no reference lane"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
+        assert!(
+            hint_names(&refused, "h3Edit.ref2img")
+                && hint_names(&refused, "h3Edit.refmods")
+                && hint_names(&refused, "MiniMaxH3Director"),
+            "{refused}: the switch and the reason must both be named"
+        );
+
+        // (4) The audio VAE pairs with the SWITCH: required whenever the arm engages, rows or no rows...
+        let no_vae = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &loaded(),
+            Some(&extras(&row(r#""shiftVideo": 1.0, "shiftAudio": 1.0, "ref2img": true"#))),
+        )
+        .expect_err("the Director guide's audio socket has no other source");
+        let refused = body(no_vae);
+        assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
+        assert!(hint_names(&refused, "h3Edit.audioVae"), "{refused}");
+        // ...and refused when it rides a row that never engages the arm, absent or explicit false.
+        for edit in [
+            format!("{plain}, \"audioVae\": \"minimax_h3/audio_vae.safetensors\""),
+            format!("{plain}, \"audioVae\": \"minimax_h3/audio_vae.safetensors\", \"ref2img\": false"),
+        ] {
+            let refused = body(
+                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&row(&edit))))
+                    .expect_err("the audio VAE is the Director's component, not the stock arm's"),
+            );
+            assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
+            assert!(
+                hint_names(&refused, "h3Edit.audioVae") && hint_names(&refused, "ref2img"),
+                "{refused}: the pairing is named by both words"
+            );
+        }
+
+        // (5) `ref2img` is a JSON boolean. Each non-boolean answers as a SHAPE, never as `false`, and
+        // the arm is reachable because the match is on the KEY rather than on a filtered view of it.
+        for stray in [r#""yes""#, "1", "null", "[true]", "{\"on\": true}"] {
+            let refused = body(
+                fill(
+                    "minimax-h3",
+                    "i2i",
+                    None,
+                    &loaded(),
+                    Some(&extras(&row(&format!("{audio}, \"ref2img\": {stray}")))),
+                )
+                .expect_err("ref2img is a JSON boolean, or absent entirely"),
+            );
+            assert_eq!(refused["reason"], "bodyInvalid", "ref2img {stray}: {refused}");
+            assert!(hint_names(&refused, "h3Edit.ref2img"), "{refused}");
+        }
+
+        // (6) What stays refused on the arm: the keys with no leg, and any mode but i2i — the last one
+        // named by the SWITCH alone, with no rows to blame.
+        for (key, extra) in [
+            ("inputMask", r#""inputMask":"deas-inputs/mask.png""#),
+            (
+                "imageReference",
+                r#""imageReference":{"visionModel":"clip_vision.safetensors","images":["deas-inputs/c.png"]}"#,
+            ),
+        ] {
+            let refused = body(
+                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_top(&switched, extra))))
+                    .expect_err("{key} is not composed on the Director still arm"),
+            );
+            assert_eq!(refused["reason"], "modeUnsupported", "{key}: {refused}");
+            assert!(hint_names(&refused, key), "{key}: {refused}");
+        }
+        let masked = with_top(
+            &switched,
+            r#""inputMask":"deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png""#,
+        );
+        let refused = body(
+            fill("minimax-h3", "inpaint", None, &loaded(), Some(&extras(&masked)))
+                .expect_err("the Director's timeline has no masked-edit mode"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
+        assert!(
+            hint_names(&refused, "h3Edit.ref2img") && hint_names(&refused, "mode i2i"),
+            "{refused}: the mode law names the switch when no rows ride"
+        );
+
+        // (7) Post-processing rides the arm whether or not rows do: both latent-upscale shapes and the
+        // face refiner stay admitted (no regression on the switch-without-rows path).
+        for extra in [
+            r#""latentUpscale":{"model":"MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","regenerate":{"lora":"MiniMaxH3/open_h3_regenerate_native.safetensors","target":"2K","start":0.6}}"#,
+            r#""latentUpscale":{"model":"MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2.0,"steps":8,"denoise":0.5}"#,
+            r#""faceRefine":{"samCheckpoint":"sam.safetensors"}"#,
+        ] {
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&with_top(&switched, extra))),
+            )
+            .unwrap_or_else(|error| panic!("the switch alone must carry {extra}: {error:?}"));
+        }
+    }
+
+    /// SOURCE-LIFT (law): every word the door serves for the `ref2img` law is production prose, not test
+    /// prose — the pin greps this file for the declaration each served hint is built from, so the hints
+    /// cannot rot into the tests alone. And the stock compiler's mirror must keep telling the SAME story:
+    /// it names both the node that loads the latents and the field that engages it.
+    #[test]
+    fn the_ref2img_refusal_words_are_lifted_from_the_production_source() {
+        const DOOR: &str = include_str!("fill_plane.rs");
+        const COMPILE: &str = include_str!("../jobs.rs");
+        for (name, law) in [
+            ("H3_REF2IMG_ROWS_LAW", H3_REF2IMG_ROWS_LAW),
+            ("H3_REF2IMG_AUDIO_LAW", H3_REF2IMG_AUDIO_LAW),
+            ("H3_REF2IMG_AUDIO_ORPHAN_LAW", H3_REF2IMG_AUDIO_ORPHAN_LAW),
+            ("H3_REF2IMG_SHAPE_LAW", H3_REF2IMG_SHAPE_LAW),
+            ("H3_REF2IMG_ROWS_SHAPE_LAW", H3_REF2IMG_ROWS_SHAPE_LAW),
+        ] {
+            let declaration = format!("const {name}: &str = \"{law}\";");
+            assert!(
+                DOOR.contains(&declaration),
+                "{name}: the served words must live in the door's own source, not only in a test"
+            );
+        }
+        assert!(
+            COMPILE.contains("h3Edit.ref2img")
+                && COMPILE.contains("MiniMaxH3Director")
+                && COMPILE.contains("audio VAE")
+                && DOOR.contains("MiniMaxH3Director"),
+            "compile and door must name the same node, the same field and the same missing component"
+        );
+        assert!(
+            COMPILE.contains("pub(crate) const H3_REF2IMG_ROWS_LAW: &str =")
+                && COMPILE.contains("pub(crate) const H3_REF2IMG_AUDIO_LAW: &str =")
+                && COMPILE.contains("pub(crate) const H3_REF2IMG_AUDIO_ORPHAN_LAW: &str =")
+                && COMPILE.contains("pub(crate) const H3_REF2IMG_ROWS_SHAPE_LAW: &str =")
+                && COMPILE.contains(H3_REF2IMG_ROWS_SHAPE_LAW),
+            "compile's mirror words are named declarations in its own source, and the rows' shape sentence is the SAME bytes on both sides"
+        );
+    }
+
+    /// REFMOD BUNDLE EXISTENCE LAW (owner ruling 2026-12-06, the silent-skip bug): a row naming a
+    /// bundle the engine does not have is refused at the door instead of rendering with the
+    /// identity lane silently skipped (the live failure: the Director logged `RefMod 1 '...'`
+    /// skipped and the job finished GREEN with no reference). The hint is actionable: it names
+    /// the `refmods` folder, where the file must sit, and BOTH accepted spellings.
+    #[test]
+    fn a_refmod_row_naming_a_missing_bundle_refuses_naming_the_folder_and_both_spellings() {
+        let shelf = tempfile::tempdir().expect("models root");
+        let roots = vec![shelf.path().to_path_buf()];
+        // The video arm's bag, written as a FILE name - the spelling that broke live.
+        let video = ref2va(
+            "minimax-h3",
+            r#"{"refmods":[{"slot":1,"name":"mannequin-poses-generic.safetensors","strength":1}]}"#,
+        )
+        .expect("the grammar admits both spellings");
+        let refused = body(
+            check_refmod_bundles(&video, Some(&roots))
+                .expect_err("a bundle that is not on the shelf never renders blind"),
+        );
+        assert_eq!(refused["reason"], "refmodMissing", "{refused}");
+        let hint = refused["hint"].as_str().expect("an actionable hint");
+        assert!(hint.contains("h3.refmods"), "{hint}");
+        assert!(hint.contains("refmods` folder"), "{hint}: the folder is named");
+        assert!(
+            hint.contains("<models root>/refmods/<name>.safetensors"),
+            "{hint}: the placement is named, and no root path is uttered (E26)"
+        );
+        assert!(hint.contains("\"mannequin-poses-generic\""), "{hint}: the bare spelling");
+        assert!(
+            hint.contains("\"mannequin-poses-generic.safetensors\""),
+            "{hint}: the file-name spelling"
+        );
+        // The still arm's rows ride the same law under their own key.
+        let still = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":1.0}}}"#),
+            Some(&extras(r#"{
+                "checkpoint": "minimax_h3/model.safetensors",
+                "positivePrompt": "a marble bust",
+                "outputPrefix": "doc/run",
+                "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+                "inputImage": "deas-inputs/pic.png",
+                "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0, "audioVae": "minimax_h3/audio_vae.safetensors", "ref2img": true, "refmods": [{"slot": 1, "name": "docG2-keeper", "strength": 1.0}]}
+            }"#)),
+        )
+        .expect("a RefMod still fills")
+        .plan();
+        let refused = body(
+            check_refmod_bundles(&still, Some(&roots)).expect_err("the still arm refuses too"),
+        );
+        assert_eq!(refused["reason"], "refmodMissing", "{refused}");
+        assert!(hint_names(&refused, "h3Edit.refmods"), "{refused}");
+        assert!(
+            hint_names(&refused, "\"docG2-keeper.safetensors\""),
+            "{refused}: both spellings ride the hint even when the row wrote the bare one"
+        );
+    }
+
+    /// A bundle that IS on the shelf satisfies the law whichever spelling the row used: the row's
+    /// name and the file's name are one bundle to the Director, which resolves the BARE name
+    /// inside `refmods` (the compose home strips a trailing extension in any case).
+    #[test]
+    fn a_refmod_row_whose_bundle_is_on_the_shelf_passes_in_either_spelling() {
+        let shelf = tempfile::tempdir().expect("models root");
+        let bundles = shelf.path().join("refmods");
+        std::fs::create_dir_all(&bundles).expect("refmods folder");
+        std::fs::write(bundles.join("mannequin-poses-generic.safetensors"), b"fixture-bundle")
+            .expect("fixture bundle");
+        let roots = vec![shelf.path().to_path_buf()];
+        for name in [
+            "mannequin-poses-generic",
+            "mannequin-poses-generic.safetensors",
+            "mannequin-poses-generic.SAFETENSORS",
+        ] {
+            let plan = ref2va(
+                "minimax-h3",
+                &format!(r#"{{"refmods":[{{"slot":1,"name":"{name}","strength":1}}]}}"#),
+            )
+            .unwrap_or_else(|error| panic!("a row naming {name} fills: {error:?}"));
+            check_refmod_bundles(&plan, Some(&roots)).unwrap_or_else(|error| {
+                panic!("{name} resolves on disk: {:?}", error.body_json())
+            });
+        }
+    }
+
+    /// A models folder that cannot be read is not a free pass: the door cannot PROVE the bundle
+    /// exists, so it refuses - the posture the input-reference law takes when no input root is
+    /// derivable. A row with no `refmods` rows never touches the law, environment or not.
+    #[test]
+    fn a_refmod_row_over_no_readable_models_folder_refuses_rather_than_rendering_blind() {
+        let video = ref2va("minimax-h3", r#"{"refmods":[{"slot":1,"name":"keeper","strength":1}]}"#)
+            .expect("the bag fills");
+        let refused = body(
+            check_refmod_bundles(&video, None)
+                .expect_err("an unstatable bundle cannot be admitted"),
+        );
+        assert_eq!(refused["reason"], "maintenanceActive", "{refused}");
+        assert!(hint_names(&refused, "refmods"), "{refused}");
+        let plain = ref2va("minimax-h3", r#"{"images":["deas-inputs/a.png"]}"#)
+            .expect("ref2va fills");
+        check_refmod_bundles(&plain, None).expect("a row with no RefMod rows is untouched");
     }
 
     // --- LEG M9c: the video recipe arms (ref2va / video) ---------------------

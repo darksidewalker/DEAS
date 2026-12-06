@@ -78,6 +78,14 @@ pub(crate) enum ErrorKind {
     /// enters the spool while any input reference it names is missing. The hint
     /// names every missing reference.
     InputMissing,
+    /// A queue body named a RefMod bundle that is NOT in the engine's `refmods` folder (owner
+    /// ruling 2026-12-06, the silent-skip bug): such a row used to RENDER — the Director logged
+    /// `RefMod '…' not found in refmods folders`, skipped the lane, and the job finished GREEN
+    /// with no identity reference in the picture. No row enters the spool while a bundle it
+    /// names is absent. The hint names the folder and BOTH accepted spellings (bare library
+    /// name, or the file name with `.safetensors`). The sibling of [`Self::InputMissing`]:
+    /// that word is the INPUT plane, this one is the models plane.
+    RefmodMissing,
     /// A byte crossing the network (or leaving the process through a byte door)
     /// breached a configured cap from the guard file's `caps` block (LEG MEDIA-1,
     /// owner ruling E21: caps are NETWORK caps). The canonical status is 413 —
@@ -88,7 +96,7 @@ pub(crate) enum ErrorKind {
 }
 
 /// All taxonomy members; keeps the enum closed and drives the errors surface.
-pub(crate) const ALL_KINDS: [ErrorKind; 25] = [
+pub(crate) const ALL_KINDS: [ErrorKind; 26] = [
     ErrorKind::OriginDenied,
     ErrorKind::HostDenied,
     ErrorKind::KeyMissing,
@@ -113,6 +121,7 @@ pub(crate) const ALL_KINDS: [ErrorKind; 25] = [
     ErrorKind::PrepareRefused,
     ErrorKind::SpoolFull,
     ErrorKind::InputMissing,
+    ErrorKind::RefmodMissing,
     ErrorKind::CapExceeded,
 ];
 
@@ -144,6 +153,7 @@ impl ErrorKind {
             Self::PrepareRefused => "prepareRefused",
             Self::SpoolFull => "spoolFull",
             Self::InputMissing => "inputMissing",
+            Self::RefmodMissing => "refmodMissing",
             Self::CapExceeded => "capExceeded",
         }
     }
@@ -175,6 +185,7 @@ impl ErrorKind {
             Self::PrepareRefused => "PREPARE_REFUSED",
             Self::SpoolFull => "SPOOL_FULL",
             Self::InputMissing => "INPUT_MISSING",
+            Self::RefmodMissing => "REFMOD_MISSING",
             Self::CapExceeded => "CAP_EXCEEDED",
         }
     }
@@ -210,7 +221,9 @@ impl ErrorKind {
             Self::SpoolFull => StatusCode::CONFLICT,
             // An input reference the queue named is an intent-class 422: the
             // remedy lives in the request (place the file, or drop the reference).
-            Self::InputMissing => StatusCode::UNPROCESSABLE_ENTITY,
+            // A RefMod bundle the engine does not have is the same intent-class 422: the
+            // remedy lives in the request (drop the row) or in the refmods folder (place it).
+            Self::InputMissing | Self::RefmodMissing => StatusCode::UNPROCESSABLE_ENTITY,
             // The canonical home of the cap word is the upload wall: bytes that
             // arrived over the network past a configured cap. The byte doors
             // re-state it as 409 via `ApiError::with_status` (the payload is

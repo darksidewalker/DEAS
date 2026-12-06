@@ -147,6 +147,18 @@ impl PlaneState {
             .or_else(|| self.app.as_ref().and_then(boot::from_app))
     }
 
+    /// The configured MODELS roots — the SAME vector the library index walks (the saved
+    /// `deas-settings.json` folders: primary `models` or the `{environment root}/ComfyUI/models`
+    /// fallback, then `extraModels` verbatim; [`boot`]'s honest read, never a guessed path).
+    /// The RefMod bundle existence law stats `<root>/refmods/<name>.safetensors` against these
+    /// (LEG 2026-12-06, the silent-skip fix): that is where the RefMod export's own placement
+    /// word puts a bundle (`cycle.rs`: `{filename:"<name>.safetensors", subfolder:"refmods"}`).
+    /// `None` is the honest "no approved environment readable" posture, exactly as
+    /// [`Self::input_root`] and [`Self::output_root`] — the caller refuses, it does not guess.
+    pub(crate) fn models_roots(&self) -> Option<Vec<std::path::PathBuf>> {
+        self.index_source().map(|source| source.roots)
+    }
+
     /// The input root `GET /v1/inputs` walks: the injected one when set, else the stock
     /// input-root law ([`crate::media::intake::input_root`]: the approved environment's
     /// saved `input` folder, or its `ComfyUI/input` fallback) read per request, never a

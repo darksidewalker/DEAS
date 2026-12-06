@@ -571,6 +571,9 @@ pub(crate) enum Tier {
     Stock,
     /// Hard floor (seed=random, format=png, batch=1, compression=44; §6.5).
     Floor,
+    /// A compile law owns this dial: the fill plane wrote the value the graph is built at, over any
+    /// tier that asked for another (a RefMod still's `denoise`, which the Director's scheduler pins).
+    Pinned,
     /// No tier supplied a value; the queue-door resolver or compile validation owns it.
     Unsupplied,
 }
@@ -585,6 +588,7 @@ impl Tier {
             Self::Global => "global",
             Self::Stock => "stock",
             Self::Floor => "floor",
+            Self::Pinned => "pinned",
             Self::Unsupplied => "none",
         }
     }

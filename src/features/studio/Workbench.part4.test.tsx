@@ -439,6 +439,229 @@ test('IPC fixture: MiniMax H3 picture edits offer the H3 latent upscale after sa
  await waitFor(()=>expect(document.querySelector('[data-post-unavailable="latent"]')?.textContent).toContain('masked latents'));
 });
 
+// The owner's scope 2026-12-05: Regenerate must be a valid option for an H3 picture edit too. The
+// card is the same node, the same dials and the same recipe the film path sends, so the picture's
+// intent carries the SAME block; only the node list the card checks is the arm's own (a picture runs
+// no video post gate).
+test('IPC fixture: MiniMax H3 picture edits offer Hi-Res Regenerate in place of the latent upscale; Inpaint refuses it with a reason',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'diffusion_models',name:'MiniMaxH3/h3.safetensors',path:'/m/diffusion_models/MiniMaxH3/h3.safetensors',size:1,info:null,family:'minimax-h3'},
+  {category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',path:'/m/t.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_video_vae_fp16.safetensors',path:'/m/v.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors',path:'/m/a.safetensors',size:1,info:null}]);
+ vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string}).path,parent:'/env',entries:mediaEntries,truncated:false}));
+ vi.mocked(runWorkbenchJob).mockImplementation(async()=>({id:'job-r',baseUrl:'http://127.0.0.1:7801/',promptId:'p',state:'queued',outputs:[],error:null,generationReady:false} as JobStatus));
+ const d3='minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors',lora='H3/open_h3_regenerate_2k_h3.safetensors';
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'LoadImage','DaSiWaH3HiResRegenerate'],h3LatentUpscaleModels:[d3],h3RegenerateTuning:true,h3RegenerateStart:true,loras:[...videoEvidence.allowlist.loras,lora]}});
+ render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
+ await waitFor(()=>expect(pipe('Image → Image').disabled).toBe(false));
+ choosePipe('Image → Image');
+ fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+ fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));adopt();
+ const img=(await screen.findAllByRole('img',{name:'ref.png'})).find(e=>e.classList.contains('wb-zoomable'))!;
+ Object.defineProperties(img,{naturalWidth:{value:1024},naturalHeight:{value:768}});fireEvent.load(img);
+ fireEvent.click(screen.getByRole('tab',{name:'Post-Processing'}));
+ expect(document.querySelector('[data-post-unavailable="regenerate"]')).toBeNull();
+ fireEvent.click(document.querySelector('[data-regenerate-enabled]')!);
+ expect(document.querySelector('[data-latent-upscale-enabled]')).toHaveProperty('disabled',true);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const intent=vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as Record<string,unknown>;
+ expect(intent).toMatchObject({family:'minimax-h3',h3Edit:{shiftVideo:expect.any(Number)},latentUpscale:{model:d3,regenerate:{lora,target:'2K',start:0.6,spatialTiling:false}}});
+ expect((intent.latentUpscale as Record<string,unknown>).scale).toBeUndefined();
+ // A masked picture edit feeds the node a latent it refuses: the card explains instead of sending it.
+ fireEvent.click(screen.getByRole('tab',{name:'Media'}));
+ fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));
+ fireEvent.click(document.querySelector('.wb-stage > [data-media-tools] [data-edit="inpaint"]')!);
+ fireEvent.click(screen.getByRole('tab',{name:'Post-Processing'}));
+ await waitFor(()=>expect(document.querySelector('[data-post-unavailable="regenerate"]')?.textContent).toContain('masked'));
+});
+
+// RefMods on a picture edit (owner scope 2026-12-05). Refmod latents load inside the Director and
+// REF2VA is the only mode that loads them, so the engine runs a refmod still through the Director;
+// the studio sends the SAME rows the film sends, in the SAME words, plus the audio VAE the Director
+// guide's audio socket needs (the family's own, the same picker the video arm uses).
+test('IPC fixture: MiniMax H3 picture edits carry RefMods as h3Edit rows with the family audio VAE',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'diffusion_models',name:'MiniMaxH3/h3.safetensors',path:'/m/diffusion_models/MiniMaxH3/h3.safetensors',size:1,info:null,family:'minimax-h3'},
+  {category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',path:'/m/t.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_video_vae_fp16.safetensors',path:'/m/v.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors',path:'/m/a.safetensors',size:1,info:null}]);
+ vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string}).path,parent:'/env',entries:mediaEntries,truncated:false}));
+ vi.mocked(runWorkbenchJob).mockImplementation(async()=>({id:'job-m',baseUrl:'http://127.0.0.1:7801/',promptId:'p',state:'queued',outputs:[],error:null,generationReady:false} as JobStatus));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'LoadImage','MiniMaxH3ReferenceToVideo'],vaes:['MiniMaxH3/minimax_h3_video_vae_fp16.safetensors','MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors']}});
+ render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
+ await waitFor(()=>expect(pipe('Image → Image').disabled).toBe(false));
+ choosePipe('Image → Image');
+ fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+ fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));adopt();
+ const img=(await screen.findAllByRole('img',{name:'ref.png'})).find(e=>e.classList.contains('wb-zoomable'))!;
+ Object.defineProperties(img,{naturalWidth:{value:1024},naturalHeight:{value:768}});fireEvent.load(img);
+ // Do no harm: a picture edit without RefMods sends no `audioVae` and no rows beside its shifts.
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({h3Edit:{shiftVideo:expect.any(Number),shiftAudio:expect.any(Number)}});
+ const off=(vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as {h3Edit:Record<string,unknown>}).h3Edit;
+ expect(off).not.toHaveProperty('refmods');
+ // The Director still is the NAMED switch (`h3Edit.ref2img`): a default picture edit sends none of the
+ // Director's fields at all — no switch, no audio VAE, no rows. That is the do-no-harm wire shape.
+ expect(off).not.toHaveProperty('ref2img');
+ expect(off).not.toHaveProperty('audioVae');
+ fireEvent.click(document.querySelector('[data-open-references]')!);
+ // The RefMod lane exists only behind the switch: with it off there is no lane to fill (the door refuses
+ // rows without `ref2img`), so the surface must not offer one. Turning it on opens the pane.
+ expect(document.querySelector('[data-refmods]')).toBeNull();
+ fireEvent.click(document.querySelector('[data-ref2img]')!);
+ expect(document.querySelector('[data-refmods]')).not.toBeNull();
+ vi.mocked(readRefMods).mockResolvedValue([{name:'chars/hero',kinds:['image'],description:'the hero'}]);
+ fireEvent.click(await screen.findByRole('button',{name:'Read RefMod library'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Add RefMod'}));
+ expect(readRefMods).toHaveBeenCalledWith('http://127.0.0.1:7801');
+ fireEvent.change(screen.getByLabelText('Strength of chars/hero'),{target:{value:'0.6'}});
+ // The pref holds a partial denoise until a RefMod arrives: the Director's scheduler is built at
+ // denoise 1, so the row writes 1 and locks the control (its title names the law) instead of blocking
+ // Run, and the intent sends the value the graph is built at.
+ fireEvent.change(screen.getByLabelText('Denoise'),{target:{value:'0.5'}});
+ const denoise=screen.getByLabelText('Denoise') as HTMLInputElement;
+ fireEvent.blur(denoise); // NumberField never rewrites a box under the caret
+ await waitFor(()=>expect(denoise.value).toBe('1'));
+ expect(denoise.disabled).toBe(true);
+ expect(denoise.title).toContain('Director');
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ // The still's References pane builds a bundle from its own pictures too: *Create RefMod* is there.
+ expect(screen.getByRole('button',{name:/Create RefMod/})).not.toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(2));
+ const edit=(vi.mocked(runWorkbenchJob).mock.calls[1][1] as unknown as {h3Edit:{ref2img?:boolean;audioVae:string;refmods:{slot:number;name:string;strength:number;description:string}[]}}).h3Edit;
+ expect(edit.refmods).toEqual([{slot:1,name:'chars/hero',strength:0.6,description:'the hero'}]);
+ expect(edit.audioVae).toBe('MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors');
+ expect(edit.ref2img).toBe(true); // the rows travel with the named switch, exactly as the door requires
+ expect((vi.mocked(runWorkbenchJob).mock.calls[1][1] as unknown as {denoise:number}).denoise).toBe(1); // the pinned schedule is what the row sends
+});
+
+// The switch alone (owner ruling 2026-12-06): `h3Edit.ref2img: true` is what engages the Director still arm,
+// with or without rows. On with an empty lane still sends the Director's audio VAE (its guide needs the
+// component) and no `refmods`; the canvas is the one the user chose, not the source picture's.
+test('IPC fixture: the H3 Reference-model still switch emits ref2img with the family audio VAE, no rows, at the chosen canvas',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'diffusion_models',name:'MiniMaxH3/h3.safetensors',path:'/m/diffusion_models/MiniMaxH3/h3.safetensors',size:1,info:null,family:'minimax-h3'},
+  {category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',path:'/m/t.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_video_vae_fp16.safetensors',path:'/m/v.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors',path:'/m/a.safetensors',size:1,info:null}]);
+ vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string}).path,parent:'/env',entries:mediaEntries,truncated:false}));
+ vi.mocked(runWorkbenchJob).mockImplementation(async()=>({id:'job-s',baseUrl:'http://127.0.0.1:7801/',promptId:'p',state:'queued',outputs:[],error:null,generationReady:false} as JobStatus));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'LoadImage','MiniMaxH3ReferenceToVideo'],vaes:['MiniMaxH3/minimax_h3_video_vae_fp16.safetensors','MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors']}});
+ render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
+ await waitFor(()=>expect(pipe('Image → Image').disabled).toBe(false));
+ choosePipe('Image → Image');
+ fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+ fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));adopt();
+ const img=(await screen.findAllByRole('img',{name:'ref.png'})).find(e=>e.classList.contains('wb-zoomable'))!;
+ Object.defineProperties(img,{naturalWidth:{value:1024},naturalHeight:{value:768}});fireEvent.load(img);
+ // A canvas the user chose, not the source's 1024x768: the picture-edit path honours the chosen canvas
+ // through Input scaling, and the switch does not lock it back to the source picture.
+ fireEvent.change(screen.getByLabelText('Input scaling'),{target:{value:'target'}});
+ fireEvent.change(screen.getByLabelText('Width'),{target:{value:'1024'}});
+ fireEvent.change(screen.getByLabelText('Height'),{target:{value:'512'}});
+ fireEvent.click(document.querySelector('[data-open-references]')!);
+ fireEvent.click(await screen.findByRole('checkbox',{name:'Reference-model still (RefMods, free canvas)'}));
+ // The lane is open but empty; Denoise pins to 1 for the switch alone, and its title names that reason.
+ const denoise=screen.getByLabelText('Denoise') as HTMLInputElement;
+ expect(denoise.disabled).toBe(true);
+ expect(denoise.title).toContain('Director');
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const intent=vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as {h3Edit:Record<string,unknown>;width:number;height:number;denoise:number};
+ expect(intent.h3Edit).toEqual({shiftVideo:expect.any(Number),shiftAudio:expect.any(Number),ref2img:true,audioVae:'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors'});
+ expect(intent.h3Edit).not.toHaveProperty('refmods');
+ expect([intent.width,intent.height]).toEqual([1024,512]);
+ expect(intent.denoise).toBe(1);
+});
+
+// Turning the switch off is an explicit user action, so it clears the lane it just closed rather than
+// leaving rows that the door would refuse; the RefMod pane and *Create RefMod* disappear with it.
+test('IPC fixture: turning the H3 Reference-model still switch off clears the RefMod rows and closes the lane',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'diffusion_models',name:'MiniMaxH3/h3.safetensors',path:'/m/diffusion_models/MiniMaxH3/h3.safetensors',size:1,info:null,family:'minimax-h3'},
+  {category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',path:'/m/t.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_video_vae_fp16.safetensors',path:'/m/v.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors',path:'/m/a.safetensors',size:1,info:null}]);
+ vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string}).path,parent:'/env',entries:mediaEntries,truncated:false}));
+ vi.mocked(runWorkbenchJob).mockImplementation(async()=>({id:'job-o',baseUrl:'http://127.0.0.1:7801/',promptId:'p',state:'queued',outputs:[],error:null,generationReady:false} as JobStatus));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'LoadImage','MiniMaxH3ReferenceToVideo'],vaes:['MiniMaxH3/minimax_h3_video_vae_fp16.safetensors','MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors']}});
+ render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
+ await waitFor(()=>expect(pipe('Image → Image').disabled).toBe(false));
+ choosePipe('Image → Image');
+ fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+ fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));adopt();
+ const img=(await screen.findAllByRole('img',{name:'ref.png'})).find(e=>e.classList.contains('wb-zoomable'))!;
+ Object.defineProperties(img,{naturalWidth:{value:1024},naturalHeight:{value:768}});fireEvent.load(img);
+ fireEvent.click(document.querySelector('[data-open-references]')!);
+ const toggle=await screen.findByRole('checkbox',{name:'Reference-model still (RefMods, free canvas)'});
+ // The help line travels with the switch: it is the arm's only explanation, and the manager (not the
+ // Workbench fallback) is the row's only home, so the hook stays covered here.
+ expect(document.querySelector('[data-ref2img-help]')).not.toBeNull();
+ fireEvent.click(toggle);
+ vi.mocked(readRefMods).mockResolvedValue([{name:'chars/hero',kinds:['image'],description:'the hero'}]);
+ fireEvent.click(await screen.findByRole('button',{name:'Read RefMod library'}));
+ fireEvent.click(await screen.findByRole('button',{name:'Add RefMod'}));
+ expect(document.querySelectorAll('[data-refmod]')).toHaveLength(1);
+ fireEvent.click(toggle); // off: the lane closes with it
+ expect(document.querySelector('[data-refmods]')).toBeNull();
+ expect(document.querySelector('[data-refmod-create]')).toBeNull();
+ expect(document.querySelectorAll('[data-refmod]')).toHaveLength(0);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const h3Edit=(vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as {h3Edit:Record<string,unknown>}).h3Edit;
+ for(const key of ['ref2img','audioVae','refmods'])expect(h3Edit).not.toHaveProperty(key);
+});
+
+// A masked H3 edit (Inpaint) never composes the Director: the compiler refuses `ref2img` beside a mask, so
+// the lane must not be offered at all - no switch, no help line, no RefMod pane, no *Create RefMod* - and
+// the run carries none of the arm's fields.
+test('IPC fixture: an H3 Inpaint edit offers no Reference-model still lane and emits no ref2img',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'diffusion_models',name:'MiniMaxH3/h3.safetensors',path:'/m/diffusion_models/MiniMaxH3/h3.safetensors',size:1,info:null,family:'minimax-h3'},
+  {category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',path:'/m/t.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_video_vae_fp16.safetensors',path:'/m/v.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors',path:'/m/a.safetensors',size:1,info:null}]);
+ vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string}).path,parent:'/env',entries:mediaEntries,truncated:false}));
+ vi.mocked(runWorkbenchJob).mockImplementation(async()=>({id:'job-mi',baseUrl:'http://127.0.0.1:7801/',promptId:'p',state:'queued',outputs:[],error:null,generationReady:false} as JobStatus));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'LoadImage','VAEEncode','ImageScale','LoadImageMask','SetLatentNoiseMask','ImageCompositeMasked','MiniMaxH3ReferenceToVideo'],vaes:['MiniMaxH3/minimax_h3_video_vae_fp16.safetensors','MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors']}});
+ vi.mocked(uploadMask).mockResolvedValue('deas-masks/1f2e3d4c-5b6a-4978-8c7d-0e1f2a3b4c5d.png');
+ const ctx={canvas:{width:1024,height:768},save:vi.fn(),restore:vi.fn(),getImageData:vi.fn(()=>({data:new Uint8ClampedArray([255,255,255,255])})),arc:vi.fn(),fill:vi.fn(),beginPath:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),stroke:vi.fn(),clearRect:vi.fn(),fillRect:vi.fn(),drawImage:vi.fn()};
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+ vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue({left:0,top:0,width:512,height:384} as DOMRect);
+ vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(cb=>cb({arrayBuffer:async()=>new Uint8Array([137,80,78,71]).buffer} as Blob)); // jsdom's canvas has no encoder
+ render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
+ await waitFor(()=>expect(pipe('Image → Image').disabled).toBe(false));
+ choosePipe('Image → Image');
+ fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+ fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));adopt();
+ const img=(await screen.findAllByRole('img',{name:'ref.png'})).find(e=>e.classList.contains('wb-zoomable'))!;
+ Object.defineProperties(img,{naturalWidth:{value:1024},naturalHeight:{value:768}});fireEvent.load(img);
+ fireEvent.click(document.querySelector('[data-edit="inpaint"]')!);
+ expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(true); // nothing painted yet
+ const viewport=document.querySelector<HTMLElement>('[data-editor-viewport]')!;
+ viewport.setPointerCapture=vi.fn();
+ fireEvent(viewport,new MouseEvent('pointerdown',{clientX:256,clientY:192,buttons:1,bubbles:true}));
+ fireEvent(viewport,new MouseEvent('pointerup',{clientX:256,clientY:192,bubbles:true}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(document.querySelector('[data-open-references]')!);
+ for(const lane of ['[data-ref2img]','[data-ref2img-help]','[data-refmods]','[data-refmod-create]'])expect(document.querySelector(lane)).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const run=vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as {h3Edit:Record<string,unknown>;inputMask?:string};
+ expect(run.inputMask).toBe('deas-masks/1f2e3d4c-5b6a-4978-8c7d-0e1f2a3b4c5d.png'); // the run really is masked
+ const edit=run.h3Edit;
+ expect(edit).toMatchObject({shiftVideo:expect.any(Number),shiftAudio:expect.any(Number)});
+ for(const key of ['ref2img','refmods','audioVae'])expect(edit).not.toHaveProperty(key);
+});
+
 test('IPC fixture: MiniMax H3 offers Image → Image as the Director-style edit: shifts, denoise 1 by default, references from <Picture 2>, no refine pass',async()=>{
  vi.mocked(scanModels).mockResolvedValue([
   {category:'diffusion_models',name:'MiniMaxH3/h3.safetensors',path:'/m/diffusion_models/MiniMaxH3/h3.safetensors',size:1,info:null,family:'minimax-h3'},

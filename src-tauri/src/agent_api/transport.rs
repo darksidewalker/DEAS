@@ -1710,8 +1710,8 @@ mod tests {
         assert_eq!(body["count"], ALL_KINDS.len());
         assert_eq!(
             ALL_KINDS.len(),
-            25,
-            "the closed taxonomy is 25 words (LEG M12 grew prepareRefused + spoolFull; LEG MEDIA-1 grew inputMissing + capExceeded)"
+            26,
+            "the closed taxonomy is 26 words (LEG M12 grew prepareRefused + spoolFull; LEG MEDIA-1 grew inputMissing + capExceeded; the 2026-12-06 RefMod existence law grew refmodMissing — a RefMod bundle absent from the refmods folder is its own refusal class, not an absent input placement)"
         );
         let kinds = body["kinds"].as_array().expect("kinds array");
         assert_eq!(kinds.len(), ALL_KINDS.len());
