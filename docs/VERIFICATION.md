@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.93 (published)
+
+Rolls up 0.3.92 (untagged). Source `cb8df0a9130ebbe06afe22aef946547841e03e1a`, tree `e2ae4cc1cd2e1e9f23b6ec5af8dc080e94aec1bd`, built locally with `build-linux.sh --release` (rustc 1.97.0, node v22.23.5), unsigned; GitHub Actions Verify/Release are disabled, so no CI run exists. Release: https://github.com/darksidewalker/DEAS/releases/tag/v0.3.93
+
+Assets (sha256 of the re-downloaded release, `sha256sum -c SHA256SUMS` OK, bytes identical to the staged set):
+
+- `deas-linux-amd64` `4a88937443bf60808826a75805c33b9beca9484ebd7316eceeb833604fbd5b67`
+- `deas.exe` `93189f6b47c76f59de04ad379d8364e6eea173f8ddead5be70cc8fa16e5b8799`
+- `BUILD-MANIFEST.json` `9c7ea36185a46fdac7181510e88166f49cedccb8b7c247332cd065e5e2e7747b`
+- `SHA256SUMS` `27186b5d73b73638fc70a1849568c0b9f52d9354fc6a1e2b19b0031383dd8fd4`
+
+Linux binary: glibc floor 2.39 (`objdump -T`), `ldd` without `not found`; the current `dist/assets/index-C4D-v-Ay.js` is embedded in both binaries. `deas.exe` is cross-built with cargo-xwin and was not executed on Windows.
+
+Gates: on `3ae3307c` — `tsc`, `npm run test:core` 300/300, Vitest 154 files / 2670 tests with 2 load-timing failures (`LayoutStudio` MOSS send, H3 continuity ref2v IPC fixture) green alone (18/18), `cargo clippy --all-targets -D warnings`, `cargo test --lib --test-threads=1` 2154 passed with the two documented backend shutdown timing fixtures failing in the serial suite (green alone on the 0.3.92 tree earlier the same day; `src/backend.rs` untouched). On `cb8df0a9` (adds release notes + the `msvc_environment` clippy fix) — `cargo fmt --check`, `cargo xwin clippy --all-features --all-targets --target x86_64-pc-windows-msvc -D warnings` (failed on `needless_return` before the fix, clean after), Linux strict clippy, `cargo test --lib audio_runtime` 4 passed. Not run on a GPU.
+
 ## 0.3.93
 
 - **LoRA strength memory.** `Workbench.dials.test.tsx` (Advanced tile off/on keeps 0.6; the memory is not captured as a Studio setting) and `Workbench.part5.test.tsx` (Beginner remove/re-add keeps 0.4). Both fail on 0.3.92 (`Workbench.tsx` reverted) and pass with the change.
