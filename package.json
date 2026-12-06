@@ -1,7 +1,7 @@
 {
   "name": "deas",
   "private": true,
-  "version": "0.3.91",
+  "version": "0.3.92",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {

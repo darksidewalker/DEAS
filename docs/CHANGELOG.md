@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.92
+
+- **A Continuity chain keeps its clips when the latent family is unknown (issue #88).** To attach a step's clip, `resolveClip()` matches the session clip made from the pinned imported video by `sourceId`, frame size and latent family (`mode_family`). A session listing from an older node pack, or a plan saved before DEAS recorded the family, carried no family: the comparison failed and resolution returned nothing, so the step silently had no clip and the panel showed fewer clips than the session contained. A known family must still match; an unknown one matches, exactly like the role guard added in 0.3.90. Unit-tested in `src/lib/continuity.test.ts` (same family, different family, unknown on either side).
+
 ## 0.3.91
 
 - **New: the RTX disk tier is a choice instead of a crash (issue #86, with @NexTGenioN).** A long clip can make the RTX Upscaler & Refiner's complete output batch bigger than the machine's RAM; the node then stopped with a message that only said "sufficient temp disk space". Its **Disk output** setting in the TVE post-processing card now offers **Off** (default: refuse, with the GiB the batch needs, the directory it checked and the GiB free there), **Automatic** (fall back to a disk-backed output for that batch and say where it went) and **Always** (use the disk tier from the start). Needs DaSiWa node pack **0.5.71** for Automatic — an older backend says so in the option and refuses the run with the update path instead of sending an input the node does not know; Off and Always keep working there through the node's older `use_mmap` switch, which is what a saved graph with *Disk fallback* still means. The node itself names the real disk budget in its refusal (node pack CHANGELOG).

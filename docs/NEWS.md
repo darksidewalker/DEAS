@@ -1,5 +1,9 @@
 # News
 
+## 0.3.92 (unreleased)
+
+- **Continuity: fewer clips than the session has (issue #88).** A chain now resolves its clips even when the latent family is unknown on one side — a session made by an older backend, or a plan saved before DEAS stored the family. Continuing into a *different* family is still refused. If a step still shows no clip, send us the plan and the session name; the rule is unit-tested now.
+
 ## 0.3.91
 
 - **RTX out-of-memory is now a setting, not a dead end.** For very long clips the RTX upscaler's output batch can exceed your RAM. The TVE post-processing card's **Disk output** now says what happens then: refuse with real numbers (Off, the default), fall back to disk automatically (Automatic, needs node pack 0.5.71), or always write that batch to disk (Always).

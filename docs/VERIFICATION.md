@@ -1,5 +1,9 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## 0.3.92
+
+- **Continuity clip resolution with an unknown latent family (issue #88).** `src/lib/continuity.test.ts` pins `resolveClip()`: the clip continued from the pinned source is found; a session clip from a *different* family is refused; when either the session listing or the saved plan records no `mode_family`, resolution still returns the clip. Vitest 154 files / 2668 tests green, `npm run test:core` green, `tsc --noEmit` clean.
+
 ## RelayVSR video upscale (0.3.89, 2026-12-06)
 
 - **Scope:** P-07 in [the plan](PLAN.md); STUDIO.md "RelayVSR video upscale".

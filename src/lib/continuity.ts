@@ -57,7 +57,11 @@ export function nextLtxStep(plan:ContinuityPlan):{index:number;continuity:LtxCon
 export function resolveClip(clips:readonly H3Clip[],previous:string|undefined,imported?:H3ImportedVideo):string|undefined{
  if(imported){
   // shortcut: parent must be in the bounded session listing; add targeted lookup if cached parents are omitted.
-  const parents=clips.filter(c=>c.importedVideo?.sourceId===imported.sourceId&&c.importedVideo.width===imported.width&&c.importedVideo.height===imported.height&&c.importedVideo.modeFamily===imported.modeFamily);
+  // A chain continues inside one latent family, so a known family must match. A session clip or a plan from
+  // before `mode_family` existed records no family: that stays unknown and still matches, exactly like the
+  // role guard, instead of silently resolving nothing and losing the step's clip.
+  const sameFamily=(clip?:ModeFamily)=>clip===undefined||imported.modeFamily===undefined||clip===imported.modeFamily;
+  const parents=clips.filter(c=>c.importedVideo?.sourceId===imported.sourceId&&c.importedVideo.width===imported.width&&c.importedVideo.height===imported.height&&sameFamily(c.importedVideo?.modeFamily));
   if(parents.length!==1)return undefined;
   previous=parents[0].clipId;
  }

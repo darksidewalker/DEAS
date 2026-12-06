@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "deas"
-version = "0.3.91"
+version = "0.3.92"
 dependencies = [
  "axum",
  "base64 0.22.1",
