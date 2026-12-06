@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "ファイルを選択して役割を割り当ててください。",
   "studio.run.video.roles.media": "この役割には対応する種類の画像またはソース動画が必要です。",
   "studio.run.video.roles.mixing": "このモデルでは参照と最初・最後のフレームを併用できません。既存の役割を先に削除してください。",
-  "studio.run.video.roles.continuity": "このセッションの Continuity チェックポイントは別の動画モードで作成されています。参照を追加・削除するとモードが変わりチェーンが壊れます。モードを変えるには Continuity を開いて「新しいセッション」を選んでください（完成したクリップはバックエンドに残ります）。",
+  "studio.run.video.roles.continuity": "このContinuityチェーンは{chain}で続きます。この変更では{mode}が実行されますが、別の潜在ファミリーでありチェーンを続けられません。そのモードを維持するか、Continuityで「新しいセッション」を選んでください（完了済みクリップはバックエンドに残ります）。",
   "studio.run.video.roles.remove": "{role}を削除",
   "studio.samVideo.cuts": "ハードカットを検出",
   "studio.samVideo.sceneThreshold": "フレーム差分しきい値",
@@ -1617,5 +1617,7 @@
   "studio.run.story.outputHint": "「新しいセグメントのみ」は続きで追加された部分だけを書き出します。チェックポイントは常に全体を保持します。",
   "studio.run.story.secondsShort": "{seconds} 秒",
   "studio.run.video.roles.sourceAsReference": "このモデルにはソース動画の入力がありません。代わりに動画を参照として追加してください（動画の参照を読み込めます）。",
-  "studio.run.video.roles.noInput": "このモデルにはこの役割の入力がありません。"
+  "studio.run.video.roles.noInput": "このモデルにはこの役割の入力がありません。",
+  "studio.run.cont.sourceForeign": "ソースチェックポイントが別のバックエンドエンドポイントで選択されました。このバックエンドがセッション下に保持していれば、「次を実行」または「すべて実行」で再接続されます。保持されていない場合は実行時に理由が表示されます。",
+  "studio.run.cont.sourceRebound": "ソースをこのバックエンドに再接続しました：チェックポイントは引き続きこのセッション下に保存されています。"
 }

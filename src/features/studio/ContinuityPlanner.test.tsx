@@ -81,11 +81,18 @@ test('external session changes resynchronize the unsubmitted draft',()=>{
  expect(input.value).toBe('external-session');expect(onChange).not.toHaveBeenCalled();
 });
 
-test('selected source enables the first action but a different endpoint blocks Run',()=>{
+test('a source pinned on another endpoint keeps Run available and says the run re-attaches it',()=>{
  mount({...plan,source:{clipId:'root',endpoint:'http://127.0.0.1:7801'}});
  expect((screen.getByRole('textbox',{name:'Next action'}) as HTMLTextAreaElement).disabled).toBe(false);
- expect((screen.getByRole('button',{name:'Run next'}) as HTMLButtonElement).disabled).toBe(true);
- expect(screen.getByRole('alert').textContent).toContain('Backend changed');
+ expect((screen.getByRole('button',{name:'Run next'}) as HTMLButtonElement).disabled).toBe(false);
+ expect(document.querySelector('[data-cont-source-foreign]')?.textContent).toContain('another backend endpoint');
+});
+
+test('the re-attached source is reported instead of the foreign-endpoint note',()=>{
+ localStorage.setItem('deas.locale.v1','en');
+ render(<I18nProvider><ContinuityPlanner plan={{...plan,source:{clipId:'root',endpoint:'http://127.0.0.1:7801'}}} sourceRebound running={false} disabled={false} onChange={vi.fn()} onRun={vi.fn()}/></I18nProvider>);
+ expect(document.querySelector('[data-cont-source-rebound]')?.textContent).toContain('re-attached');
+ expect(document.querySelector('[data-cont-source-foreign]')).toBeNull();
 });
 
 test.each(['checkpoint','video'].flatMap(kind=>[{kind,allowReferences:false,useReferences:true},{kind,allowReferences:true,useReferences:undefined},{kind,allowReferences:true,useReferences:false},{kind,allowReferences:true,useReferences:true}]))('Next action Forge uses references only with explicit supported opt-in (%j)',async({kind,allowReferences,useReferences})=>{

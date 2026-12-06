@@ -45,6 +45,10 @@ const REQUIREMENTS: &str = include_str!("audio_runtime_requirements.txt");
 const REQUIREMENTS: &str = include_str!("audio_runtime_requirements_windows.txt");
 #[cfg(not(windows))]
 const GPU_REQUIREMENTS: &str = include_str!("audio_gpu_requirements.txt");
+// DEAS's own launcher for the CPU Stems CLI: torchaudio 2.10+ reads and writes through TorchCodec (shared
+// FFmpeg libraries), which the isolated CPU runtime neither ships nor has a checked Windows wheel for.
+// soundfile is already in the CPU lock and carries libsndfile, so the two I/O calls go through it.
+const IO_SHIM: &str = include_str!("audio_io_shim.py");
 // The Windows provisioner is a no-op until a checked GPU profile exists there.
 #[cfg_attr(windows, allow(dead_code))]
 const GPU_BOOTSTRAP: &str = include_str!("audio_gpu_bootstrap.py");
@@ -123,6 +127,24 @@ fn runtime_dir(mode: &str) -> PathBuf {
 }
 fn snapshot(dir: &Path) -> PathBuf {
     dir.join("smule")
+}
+fn io_shim(dir: &Path) -> PathBuf {
+    dir.join("audio-io-shim.py")
+}
+/// Written on launch too, so a runtime installed by an older DEAS gets it without a reinstall.
+fn ensure_io_shim(dir: &Path) {
+    let path = io_shim(dir);
+    if fs::read_to_string(&path).is_ok_and(|text| text == IO_SHIM) {
+        return;
+    }
+    if let Err(error) = fs::write(&path, IO_SHIM) {
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!(
+                "WARN: audio-enhance operation=stems stage=io-shim outcome=failed reason={error}"
+            ),
+        );
+    }
 }
 fn python(dir: &Path) -> PathBuf {
     dir.join(if cfg!(windows) {
@@ -613,6 +635,8 @@ async fn install(mode: &str, preferred_uv: Option<PathBuf>) -> Result<(), String
         }
         fs::write(stage.path().join("requirements.txt"), REQUIREMENTS)
             .map_err(|_| "AUDIO_INSTALL: Cannot write package lock")?;
+        fs::write(stage.path().join("audio-io-shim.py"), IO_SHIM)
+            .map_err(|_| "AUDIO_INSTALL: Cannot write audio I/O launcher")?;
         status(mode, "python-environment", 0, 0);
         // Specialized upstream CLI only: this venv never touches ComfyUI or a user Python.
         let dir = stage.path().to_owned();
@@ -1145,8 +1169,10 @@ fn smule_command(
             .env("HF_HUB_OFFLINE", "1");
         return cmd;
     }
+    ensure_io_shim(runtime);
     let mut cmd = Command::new(python(runtime));
     cmd.args(["-s", "-E"])
+        .arg(io_shim(runtime))
         .arg(snapshot(runtime).join("main.py"))
         .arg("--checkpoint")
         .arg(&model)
@@ -1341,7 +1367,7 @@ mod tests {
     #[test]
     fn smule_pins_and_cli_are_explicit_cpu_not_ignored_overlap() {
         assert!(!REQUIREMENTS.contains("demucs"));
-        assert!(REQUIREMENTS.contains("torch-2.8.0"));
+        assert!(REQUIREMENTS.contains("torch-2.12.1"));
         assert_eq!(MODEL_SHA.len(), 64);
         assert!(SOURCES.iter().all(|(_, sha)| sha.len() == 64));
         let cmd = smule_command(
@@ -1356,6 +1382,9 @@ mod tests {
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(args.windows(2).any(|a| a == ["--device", "cpu"]));
+        // The CPU CLI runs through DEAS's soundfile launcher (issue #85: torchaudio 2.10+ needs TorchCodec).
+        assert!(IO_SHIM.contains("torchaudio.load = _load") && IO_SHIM.contains("soundfile.read"));
+        assert!(args[2].ends_with("audio-io-shim.py") && args[3].ends_with("main.py"));
         assert!(args.windows(2).any(|a| a == ["--batch_size", "1"]));
         assert!(!args.iter().any(|a| a == "--overlap"));
         // CUDA launches the read-only bootstrap around the pinned upstream CLI, never main.py directly.

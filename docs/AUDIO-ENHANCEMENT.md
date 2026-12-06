@@ -57,6 +57,16 @@ Stems accepts a device choice `auto | cpu | cuda` (older saved settings behave a
 
 GPU inference reuses the approved owned DEAS environment's CUDA PyTorch **read-only** through a small bootstrap that imports the pinned upstream Smule sources from the isolated runtime; nothing is installed into that environment. Only a GPU codec bridge absent there (currently `torchcodec`) is installed into a separate hash-locked `gpu-extras` directory. The binding is published only after an ABI-matched probe and one real CUDA inference window succeed during install; otherwise the runtime stays CPU-only and the UI shows GPU as unavailable. The binding records only a CPython ABI and relative site path, so an incompatible environment change invalidates it instead of mixing binaries.
 
+The isolated CPU Stems environment is hash-locked: **torch 2.12.1+cpu**, **torchaudio 2.11.1+cpu** and
+`setuptools 81.0.0` (issue #85: PyTorch 2.8.0+cpu omitted `c10.lib` from the Windows link command of the C++
+extensions its inductor compiles, so installing Stems failed with `LNK1120` even with MSVC installed; upstream added
+`c10` in 2.12.0). Because torchaudio 2.10 and newer read and write audio through TorchCodec — which needs shared
+FFmpeg libraries that this runtime does not ship and has no checked Windows wheel for — DEAS launches the pinned
+upstream CLI through its own small launcher (`audio-io-shim.py`, written next to the lock and refreshed at launch),
+which replaces only `torchaudio.load`/`torchaudio.save` with the already-locked `soundfile` (its wheel carries
+libsndfile). Models, resampling and the real FlexAttention compile stay upstream, and the GPU path keeps TorchCodec
+from its checked extras. The install receipt hashes the package lock, so an older Stems runtime reinstalls by itself.
+
 Before any Deep/Stems processing, and before the GPU smoke, native admission measures host RAM and GPU VRAM. If the reserve is insufficient, the owned ComfyUI backend is asked to release **its own** model/VRAM caches (`/free`, models + empty-cache) — but only while that backend is owned, running and queue-idle. HTTP acknowledgement is never trusted alone: memory is re-measured afterwards. Foreign services, running backend jobs and unrelated processes are never stopped, and no service is restarted. Insufficient resources fail with `AUDIO_MEMORY`/`AUDIO_DEVICE` instead of unbounded fallbacks.
 
 One shared native compute gate serializes audio processing with owned-backend release requests and submission windows, so an admission decision cannot be invalidated by an interleaved start. The automatic post stage defers (bounded waits) while the gate is busy instead of interrupting other work.

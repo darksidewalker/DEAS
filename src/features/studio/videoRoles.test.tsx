@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import builtin from '../../families/builtin.json';
-import { videoRoleBlock, videoRolePipeline, type VideoRoles } from './videoRoles';
+import { continuityRoleBlock, videoRoleBlock, videoRolePipeline, type VideoRoles } from './videoRoles';
 import type { MediaItem } from '../../lib/media';
 const image:MediaItem={name:'frame.png',path:'/input/frame.png',src:'asset://frame',media:'image'};
 const video:MediaItem={name:'clip.mp4',path:'/input/clip.mp4',src:'asset://clip',media:'video'};
@@ -39,4 +39,20 @@ test('missing files, mismatched media and unsupported family roles are explained
  expect(videoRoleBlock(cap,'reference',image,empty)).toBe('studio.run.video.roles.noInput');
  expect(videoRoleBlock(undefined,'first',image,empty)).toBe('studio.run.pipe.noRecipe');
  expect(cap.lastAlone).toBe(false);
+});
+
+test('a recorded chain family blocks only edits that switch the latent family (issue #87)',()=>{
+ // A REF2VA chain keeps taking references even while the controls still show a frame pipeline, and refuses frame slots.
+ expect(continuityRoleBlock('ref2va','reference','ref2va',false)).toBe('');
+ expect(continuityRoleBlock('ref2va','first','ref2va',false)).toBe('studio.run.video.roles.continuity');
+ // A frame-mode chain is the mirror image: frame slots are fine, a reference would switch the family.
+ expect(continuityRoleBlock('fl2va','first','fl2va',false)).toBe('');
+ expect(continuityRoleBlock('fl2va','reference','fl2va',false)).toBe('studio.run.video.roles.continuity');
+ // Dropping the last reference leaves the chain's family, so the edit is refused even from a matching pipeline.
+ expect(continuityRoleBlock('ref2va','reference','fl2va',true)).toBe('studio.run.video.roles.continuity');
+ // Plans saved before the family was recorded keep the older reference-versus-pipeline rule.
+ expect(continuityRoleBlock(undefined,'reference','ref2va',true)).toBe('');
+ expect(continuityRoleBlock(undefined,'first','ref2va',true)).toBe('studio.run.video.roles.continuity');
+ expect(continuityRoleBlock(undefined,'reference','fl2va',false)).toBe('studio.run.video.roles.continuity');
+ expect(continuityRoleBlock(undefined,'first','fl2va',false)).toBe('');
 });

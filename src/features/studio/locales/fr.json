@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "Choisissez un fichier, puis attribuez son rôle.",
   "studio.run.video.roles.media": "Ce rôle nécessite une image ou une vidéo source du type correspondant.",
   "studio.run.video.roles.mixing": "Ce modèle ne permet pas de mélanger les références et les images de début/fin. Retirez d’abord les rôles existants.",
-  "studio.run.video.roles.continuity": "Les checkpoints Continuity de cette session ont été créés dans un autre mode vidéo ; ajouter ou retirer une référence changerait de mode et casserait la chaîne. Pour changer de mode, ouvrez Continuity et choisissez Nouvelle session (les clips terminés restent sur le backend).",
+  "studio.run.video.roles.continuity": "Cette chaîne Continuity se poursuit en {chain}. Ce changement lancerait {mode}, une autre famille latente incapable de poursuivre la chaîne. Gardez ce mode, ou ouvrez Continuity et choisissez Nouvelle session (les clips terminés restent sur le backend).",
   "studio.run.video.roles.remove": "Retirer {role}",
   "studio.samVideo.cuts": "Détecter les coupes franches",
   "studio.samVideo.sceneThreshold": "Seuil de différence entre images",
@@ -1617,5 +1617,7 @@
   "studio.run.story.outputHint": "« Nouveau segment seulement » n’exporte que ce qu’une suite ajoute ; le checkpoint garde toujours toute la chronologie.",
   "studio.run.story.secondsShort": "{seconds} s",
   "studio.run.video.roles.sourceAsReference": "Ce modèle n’a pas d’entrée vidéo source. Ajoutez plutôt la vidéo comme Référence ; il lit les références vidéo.",
-  "studio.run.video.roles.noInput": "Ce modèle n’a pas d’entrée pour ce rôle."
+  "studio.run.video.roles.noInput": "Ce modèle n’a pas d’entrée pour ce rôle.",
+  "studio.run.cont.sourceForeign": "Le checkpoint source a été choisi sur un autre endpoint backend. Exécuter la suite ou Tout exécuter le rattache si ce backend le conserve toujours sous la session ; sinon l'exécution explique pourquoi.",
+  "studio.run.cont.sourceRebound": "Source rattachée à ce backend : le checkpoint est toujours stocké sous cette session."
 }

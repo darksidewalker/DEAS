@@ -14,7 +14,7 @@ const mount=(sourceId?:string)=>{
  const view=render(<I18nProvider><ContinuitySources {...props}/></I18nProvider>);
  return {...view,props};
 };
-const clip=(clipId:string,frames:number|null=5)=>({clipId,frames,parent:null,completed:0,export:null});
+const clip=(clipId:string,frames:number|null=5,modeFamily?:'fl2va'|'ref2va')=>({clipId,frames,parent:null,completed:0,export:null,...(modeFamily?{modeFamily}:{})});
 const load=()=>screen.getByRole('button');
 const clickLoad=async()=>{await act(async()=>{fireEvent.click(load());});};
 
@@ -36,11 +36,11 @@ test('loading never automatically selects latest when there is no saved source',
 const select=()=>screen.getByRole('combobox') as HTMLSelectElement;
 
 test('choosing a source and New first take only emit explicit callbacks',async()=>{
- vi.mocked(readH3Session).mockResolvedValue({latestId:'newest',clips:[clip('newest')]});
+ vi.mocked(readH3Session).mockResolvedValue({latestId:'newest',clips:[clip('newest',5,'ref2va')]});
  const {props,rerender}=mount('saved');await clickLoad();
  fireEvent.change(select(),{target:{value:'newest'}});
- // The clip's frame count (5 in this fixture) travels with the id.
- expect(props.onSelect).toHaveBeenCalledExactlyOnceWith('newest',5);
+ // The clip's frame count (5 in this fixture) and its own continuity family travel with the id (issue #87).
+ expect(props.onSelect).toHaveBeenCalledExactlyOnceWith('newest',5,'ref2va');
  expect(select().value).toBe('saved');
  rerender(<I18nProvider><ContinuitySources {...props} sourceId="newest"/></I18nProvider>);
  fireEvent.change(select(),{target:{value:'newest'}});
@@ -178,11 +178,11 @@ test('a picked clip carries its cumulative frame count when it is a legal H3 len
  vi.mocked(readH3Session).mockResolvedValue({latestId:'long',clips:[clip('long',243),clip('odd',240),clip('short',5)]});
  const {props}=mount();await clickLoad();
  fireEvent.change(select(),{target:{value:'long'}});
- expect(props.onSelect).toHaveBeenLastCalledWith('long',243);
+ expect(props.onSelect).toHaveBeenLastCalledWith('long',243,undefined);
  fireEvent.change(select(),{target:{value:'odd'}});
  expect(props.onSelect).toHaveBeenLastCalledWith('odd');
  fireEvent.change(select(),{target:{value:'short'}});
- expect(props.onSelect).toHaveBeenLastCalledWith('short',5);
+ expect(props.onSelect).toHaveBeenLastCalledWith('short',5,undefined);
 });
 
 test('reading the sources again reports the current clip\'s count when none is kept or it changed, and nothing otherwise',async()=>{

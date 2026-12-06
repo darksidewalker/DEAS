@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "Bir dosya seçin, ardından rolünü atayın.",
   "studio.run.video.roles.media": "Bu rol için uygun türde bir görüntü veya kaynak video gerekir.",
   "studio.run.video.roles.mixing": "Bu modelde referanslar ile ilk/son kareler birlikte kullanılamaz. Önce mevcut rolleri kaldırın.",
-  "studio.run.video.roles.continuity": "Bu oturumdaki Continuity checkpoint’leri başka bir video modunda oluşturuldu; referans eklemek veya kaldırmak modu değiştirip zinciri bozar. Modu değiştirmek için Continuity’yi açıp Yeni oturum’u seçin (bitmiş klipler backend’de kalır).",
+  "studio.run.video.roles.continuity": "Bu Continuity zinciri {chain} ile devam ediyor. Bu değişiklik {mode} çalıştırırdı; zincire devam edemeyecek farklı bir latent ailedir. Bu modu koruyun veya Continuity'yi açıp Yeni oturum'u seçin (bitmiş klipler backend'de kalır).",
   "studio.run.video.roles.remove": "{role} rolünü kaldır",
   "studio.samVideo.cuts": "Sert kesmeleri algıla",
   "studio.samVideo.sceneThreshold": "Kare farkı eşiği",
@@ -1617,5 +1617,7 @@
   "studio.run.story.outputHint": "“Yalnızca yeni segment” devamın eklediğini dışa aktarır; checkpoint her zaman tüm zaman çizelgesini tutar.",
   "studio.run.story.secondsShort": "{seconds} sn",
   "studio.run.video.roles.sourceAsReference": "Bu modelin kaynak video girişi yok. Videoyu bunun yerine Referans olarak ekleyin; model video referanslarını okur.",
-  "studio.run.video.roles.noInput": "Bu modelin bu rol için girişi yok."
+  "studio.run.video.roles.noInput": "Bu modelin bu rol için girişi yok.",
+  "studio.run.cont.sourceForeign": "Kaynak checkpoint başka bir backend uç noktasından seçilmiş. Bu backend onu oturum altında hâlâ saklıyorsa Sonrakini çalıştır veya Tümünü çalıştır onu yeniden bağlar; aksi hâlde çalıştırma nedeni bildirir.",
+  "studio.run.cont.sourceRebound": "Kaynak bu backend'e yeniden bağlandı: checkpoint bu oturum altında saklanmaya devam ediyor."
 }

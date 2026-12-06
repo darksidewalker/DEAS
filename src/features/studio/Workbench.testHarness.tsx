@@ -248,7 +248,9 @@ export const navJobs=()=>[
 export const h3UploadCases=['t2v','i2v','v2v','ref2v'].flatMap(pipeline=>['new','checkpoint','video'].flatMap(sourceMode=>
  (pipeline==='ref2v'?[false,true]:[false]).map(useReferences=>({pipeline,sourceMode,useReferences}))));
 export const h3UploadTitle='IPC fixture: MiniMax H3 uploads dock references and pins continuity clips ($pipeline / $sourceMode / references=$useReferences)';
-export const h3UploadTimeout=10000;
+// Three planned generations plus the re-attach-and-run step (#87): under a full-suite load this fixture needs more
+// than the old 10 s per case, and the chain's own waits are what take the time.
+export const h3UploadTimeout=20000;
 export const h3UploadCase=async({pipeline,sourceMode,useReferences}:typeof h3UploadCases[number])=>{
  const selected=sourceMode!=='new';const video=sourceMode==='video';const videoId='a'.repeat(64);
  const ref2va=pipeline==='v2v'||pipeline==='ref2v';const mode=ref2va?'REF2VA':pipeline==='i2v'?'I2VA':'T2VA';
@@ -385,8 +387,17 @@ export const h3UploadCase=async({pipeline,sourceMode,useReferences}:typeof h3Upl
   fireEvent.click(screen.getByRole('button',{name:'Add step'}));
   expect((screen.getByRole('button',{name:'Run next'}) as HTMLButtonElement).disabled).toBe(false);
   view.rerender(<I18nProvider><Workbench endpoint="http://127.0.0.1:7802" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
-  expect((screen.getByRole('button',{name:'Run next'}) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByRole('alert').textContent).toContain('Backend changed');
+  // Issue #87: the owned backend listens on a new loopback port after every restart. A pinned checkpoint is stored under
+  // the session on that backend's disk, so the plan is not thrown away: the panel says the source came from another
+  // endpoint, Run stays available, and the explicit run re-attaches it and starts the step there.
+  expect((screen.getByRole('button',{name:'Run next'}) as HTMLButtonElement).disabled).toBe(false);
+  expect(document.querySelector('[data-cont-source-foreign]')?.textContent).toContain('another backend endpoint');
   expect(runWorkbenchJob).toHaveBeenCalledTimes(3);
+  await act(async()=>{}); // the endpoint change settles through effects before a run ticket becomes current
+  fireEvent.click(screen.getByRole('button',{name:'Run next'}));
+  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(4),{timeout:5000});
+  expect(readH3Session).toHaveBeenCalledWith('http://127.0.0.1:7802','Named_session-1');
+  await waitFor(()=>expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).source?.endpoint).toBe('http://127.0.0.1:7802'),{timeout:5000});
+  expect(document.querySelector('[data-cont-source-rebound]')?.textContent).toContain('re-attached');
  }
 };

@@ -3,7 +3,10 @@ import { isSegments } from './ltxTimeline.ts';
 import { isH3OverlapFrames, isLtxOverlapFrames, type H3Continuity, type H3OverlapFrames, type LtxContinuity, type LtxOverlapFrames } from './videoIntent.ts';
 /** DEAS-owned MiniMax H3 continuity plan: step 0 is a captured first take, later steps extend the clip the previous step produced. */
 /** `segments` (LTX storyboard): consecutive prompt segments of this generation; `seconds` is their total and `action` the single segment's prompt. */
-export interface ContinuityStep { id:string; seconds:number; action:string; segments?:{id:string;seconds:number;prompt:string;/** A Reference image (by path) pinned at this segment's first or last frame. */guide?:{path:string;at:'start'|'end'}}[]; clipId?:string; jobId?:string }
+/** MiniMax H3 latent continuity keeps two conditioning families; a checkpoint can only continue inside its own (node pack `mode_family`). */
+export type ModeFamily='fl2va'|'ref2va';
+export const isModeFamily=(v:unknown):v is ModeFamily=>v==='fl2va'||v==='ref2va';
+export interface ContinuityStep { id:string; seconds:number; action:string; /** The model family this step's checkpoint was captured in (`mode_family` from the node pack), when known. */ modeFamily?:ModeFamily; segments?:{id:string;seconds:number;prompt:string;/** A Reference image (by path) pinned at this segment's first or last frame. */guide?:{path:string;at:'start'|'end'}}[]; clipId?:string; jobId?:string }
 /** Continuity is off unless `enabled:true`; switching it never touches session, source, steps or clips. */
 /**
  * `source.frames` is the picked checkpoint clip's cumulative frame count as the session list gave it when the clip was picked (or when the
@@ -12,7 +15,7 @@ export interface ContinuityStep { id:string; seconds:number; action:string; segm
  * pinned clip's count again when it prepares the job and refuses a curve when it differs from the one the lanes were laid out with
  * (`jobs_video.rs::confirm_source_frames`).
  */
-export interface ContinuityPlan { enabled?:boolean; session:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; /** LTX 2.x tail overlap (8k+1); kept apart from the H3 grid so switching family never invalidates the plan. */ ltxOverlapFrames?:LtxOverlapFrames; /** LTX storyboard Prompt Relay transition softness (default 0.001). */ ltxEpsilon?:number; useReferences?:boolean; source?:{clipId:string;endpoint:string;kind?:'video';frames?:number}; steps:ContinuityStep[] }
+export interface ContinuityPlan { enabled?:boolean; session:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; /** LTX 2.x tail overlap (8k+1); kept apart from the H3 grid so switching family never invalidates the plan. */ ltxOverlapFrames?:LtxOverlapFrames; /** LTX storyboard Prompt Relay transition softness (default 0.001). */ ltxEpsilon?:number; useReferences?:boolean; source?:{clipId:string;endpoint:string;kind?:'video';frames?:number;modeFamily?:ModeFamily}; steps:ContinuityStep[] }
 /** A session clip's cumulative frame count as native accepts `h3.continuity.sourceFrames`: 17k + 5. */
 /** LTX clip lengths are 8k+1 pixel frames (a continuation needs at least the 9-frame minimum overlap). */
 export const isLtxClipFrames=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=9&&(n-1)%8===0;
@@ -30,8 +33,8 @@ export const isContinuityPlan=(v:unknown):v is ContinuityPlan=>{
   &&(p.ltxEpsilon===undefined||typeof p.ltxEpsilon==='number'&&p.ltxEpsilon>=0.0001&&p.ltxEpsilon<=0.99)
   &&(p.enabled===undefined||typeof p.enabled==='boolean')
   &&(p.useReferences===undefined||typeof p.useReferences==='boolean')
-  &&(p.source===undefined||!!p.source&&typeof p.source==='object'&&idOk(p.source.clipId)&&(p.source.kind===undefined||p.source.kind==='video'&&/^[a-f0-9]{64}$/.test(p.source.clipId))&&typeof p.source.endpoint==='string'&&p.source.endpoint.length>0&&p.source.endpoint.length<=2048&&(p.source.frames===undefined||p.source.kind===undefined&&(isClipFrames(p.source.frames)||isLtxClipFrames(p.source.frames))))
-  &&p.steps.every(s=>!!s&&typeof s.id==='string'&&typeof s.seconds==='number'&&s.seconds>0&&s.seconds<=(s.segments?60:15)&&typeof s.action==='string'&&(s.segments===undefined||isSegments(s.segments))&&(s.clipId===undefined||idOk(s.clipId))&&(s.jobId===undefined||typeof s.jobId==='string'));
+  &&(p.source===undefined||!!p.source&&typeof p.source==='object'&&idOk(p.source.clipId)&&(p.source.kind===undefined||p.source.kind==='video'&&/^[a-f0-9]{64}$/.test(p.source.clipId))&&typeof p.source.endpoint==='string'&&p.source.endpoint.length>0&&p.source.endpoint.length<=2048&&(p.source.modeFamily===undefined||isModeFamily(p.source.modeFamily))&&(p.source.frames===undefined||p.source.kind===undefined&&(isClipFrames(p.source.frames)||isLtxClipFrames(p.source.frames))))
+  &&p.steps.every(s=>!!s&&typeof s.id==='string'&&typeof s.seconds==='number'&&s.seconds>0&&s.seconds<=(s.segments?60:15)&&typeof s.action==='string'&&(s.segments===undefined||isSegments(s.segments))&&(s.clipId===undefined||idOk(s.clipId))&&(s.modeFamily===undefined||isModeFamily(s.modeFamily))&&(s.jobId===undefined||typeof s.jobId==='string'));
 };
 export const continuitySource=(plan:ContinuityPlan,index:number):string|undefined=>index>0?plan.steps[index-1]?.clipId:plan.source?.clipId;
 /** The first step without a clip, with the intent's continuity block: step 0 captures a new take; later steps pin the previous clip and send their action. Null when done or when the previous step has no clip yet. */
@@ -61,4 +64,14 @@ export function resolveClip(clips:readonly H3Clip[],previous:string|undefined,im
  return clips.filter(c=>(c.parent??'')===(previous??'')).sort((a,b)=>b.completed-a.completed)[0]?.clipId;
 }
 /** The plan after a step's job produced `clipId`: that step records the clip and the job that made it; nothing else changes. */
-export const pinStep=(plan:ContinuityPlan,index:number,clipId:string,jobId:string):ContinuityPlan=>({...plan,steps:plan.steps.map((x,i)=>i===index?{...x,clipId,jobId}:x)});
+export const pinStep=(plan:ContinuityPlan,index:number,clipId:string,jobId:string,modeFamily?:ModeFamily):ContinuityPlan=>({...plan,steps:plan.steps.map((x,i)=>i===index?{...x,clipId,jobId,...(modeFamily===undefined?{}:{modeFamily})}:x)});
+/**
+ * The model family this plan's chain actually continues: the last step that produced a checkpoint, or the pinned source
+ * when the chain has not run yet. Undefined for plans saved before the family was recorded, where the caller keeps its
+ * own proxy for the mode (issue #87).
+ */
+export function chainModeFamily(plan:ContinuityPlan):ModeFamily|undefined{
+ const last=[...plan.steps].reverse().find(s=>s.clipId);
+ if(last?.modeFamily)return last.modeFamily;
+ return plan.source?.modeFamily;
+}

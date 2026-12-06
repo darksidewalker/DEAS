@@ -257,11 +257,23 @@ async fn h3_session_imported_video_metadata_identifies_backend_parent_without_le
         json!({"sourceId":"a".repeat(64),"width":640,"height":352,"modeFamily":"fl2va"})
     );
     assert_eq!(value["clips"][1]["parent"], "backend-chosen-parent");
-    for clip in &value["clips"].as_array().unwrap()[1..8] {
+    // A row still carries the family its checkpoint was made in when its provenance is rejected (issue #87): the chain
+    // guard needs it to keep the mode. A malformed family is dropped, and the row keeps the older five-key shape.
+    let rows = value["clips"].as_array().unwrap().clone();
+    for clip in &rows[1..8] {
         assert!(clip.get("importedVideo").is_none());
-        assert_eq!(clip.as_object().unwrap().len(), 5);
+        assert_eq!(
+            clip.as_object().unwrap().len(),
+            if clip["modeFamily"].is_null() { 5 } else { 6 }
+        );
+    }
+    assert!(rows[1]["modeFamily"].is_null()); // the extension clip reported no family
+    assert!(rows[6]["modeFamily"].is_null()); // "T2VA" is not a continuity family
+    for clip in [&rows[2], &rows[3], &rows[4], &rows[5], &rows[7]] {
+        assert_eq!(clip["modeFamily"], "fl2va");
     }
     assert_eq!(value["clips"][8]["importedVideo"]["modeFamily"], "ref2va");
+    assert_eq!(value["clips"][8]["modeFamily"], "ref2va");
     assert!(!value.to_string().contains("secret-"));
     task.abort();
 }

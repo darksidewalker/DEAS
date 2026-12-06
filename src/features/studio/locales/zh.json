@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "选择文件，然后分配角色。",
   "studio.run.video.roles.media": "此角色需要相应类型的图像或源视频。",
   "studio.run.video.roles.mixing": "此模型不能同时使用参考与首尾帧。请先移除现有角色。",
-  "studio.run.video.roles.continuity": "此会话的 Continuity 检查点是在另一种视频模式下生成的；添加或移除参考会切换模式并中断链条。要切换模式，请打开 Continuity 并选择“新会话”（已完成的片段仍保留在后端）。",
+  "studio.run.video.roles.continuity": "此 Continuity 链以 {chain} 继续。此更改将改为 {mode}，属于不同的潜在族，无法继续该链。请保持该模式，或打开 Continuity 选择“新建会话”（已完成的片段保留在后端）。",
   "studio.run.video.roles.remove": "移除{role}",
   "studio.samVideo.cuts": "检测硬切",
   "studio.samVideo.sceneThreshold": "帧差阈值",
@@ -1617,5 +1617,7 @@
   "studio.run.story.outputHint": "“仅新片段”只导出续写新增的部分；检查点始终保留完整时间线。",
   "studio.run.story.secondsShort": "{seconds} 秒",
   "studio.run.video.roles.sourceAsReference": "此模型没有源视频输入。请改为把视频添加为参考；它可以读取视频参考。",
-  "studio.run.video.roles.noInput": "此模型没有该角色的输入。"
+  "studio.run.video.roles.noInput": "此模型没有该角色的输入。",
+  "studio.run.cont.sourceForeign": "源检查点是在另一个后端端点上选择的。如果此后端仍在该会话中保存它，“运行下一段”或“全部运行”会重新绑定它；否则运行时将说明原因。",
+  "studio.run.cont.sourceRebound": "源已重新绑定到此后端：该检查点仍保存在此会话下。"
 }

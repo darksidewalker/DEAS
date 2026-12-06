@@ -3834,6 +3834,11 @@ async fn read_continuity_session(
             let mut clip = json!({"clipId":c["clip_id"],"parent":c["parent_id"].as_str().filter(|p| crate::jobs_video::continuity_id(p)),
                 "frames":c["frames"].as_u64(),"completed":c["completed_ns"].as_u64().unwrap_or(0),
                 "export":c["export"].as_object().filter(|e| e["filename"].as_str().is_some_and(|f| safe_path(f, false))).map(|e| json!({"filename":e["filename"],"subfolder":e["subfolder"].as_str().unwrap_or(""),"type":e["type"]}))});
+            // The checkpoint's own continuity family: a chain continues inside it and cannot switch (issue #87). Kept
+            // out of the row when the pack did not report one, so older listings keep the shape the UI already knows.
+            if let Some(family) = c["mode_family"].as_str().filter(|m| ["fl2va", "ref2va"].contains(m)) {
+                clip["modeFamily"] = json!(family);
+            }
             // ClipStore lists provenance at the clip root; its clip_id is the backend's VAE cache identity.
             let provenance = &c["provenance"];
             if provenance["kind"] == "imported_video"

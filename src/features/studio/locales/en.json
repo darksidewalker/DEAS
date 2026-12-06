@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "Pick a file, then assign its role.",
   "studio.run.video.roles.media": "This role needs an image or a source video of the matching type.",
   "studio.run.video.roles.mixing": "References and first/last frames cannot be mixed with this model. Remove the existing roles first.",
-  "studio.run.video.roles.continuity": "Continuity checkpoints in this session were made in another video mode; adding or removing a reference would switch modes and break the chain. To change modes, open Continuity and choose New session (finished clips stay on the backend).",
+  "studio.run.video.roles.continuity": "This Continuity chain continues in {chain}. This change would run {mode} instead, a different latent family that cannot continue the chain. Keep that mode, or open Continuity and choose New session (finished clips stay on the backend).",
   "studio.run.video.roles.remove": "Remove {role}",
   "studio.samVideo.cuts": "Detect hard cuts",
   "studio.samVideo.sceneThreshold": "Frame-difference threshold",
@@ -1617,5 +1617,7 @@
   "studio.run.story.outputHint": "New segment only exports just what a continuation adds; the checkpoint always keeps the whole timeline.",
   "studio.run.story.secondsShort": "{seconds} s",
   "studio.run.video.roles.sourceAsReference": "This model has no source-video input. Add the video as a Reference instead; it reads video references.",
-  "studio.run.video.roles.noInput": "This model has no input for this role."
+  "studio.run.video.roles.noInput": "This model has no input for this role.",
+  "studio.run.cont.sourceForeign": "The source checkpoint was picked on another backend endpoint. Run next or Run all re-attaches it when this backend still stores it under the session; otherwise the run says why.",
+  "studio.run.cont.sourceRebound": "Source re-attached to this backend: the checkpoint is still stored under this session."
 }

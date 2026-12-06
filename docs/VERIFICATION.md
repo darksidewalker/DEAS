@@ -6750,3 +6750,75 @@ nothing in `deas-plan.json` / `deas-install.json` is rewritten at start.
 on Linux or Windows. The gate, the floor table, the log line and the read-only Backend notice are verified
 with fixtures plus the live probe; the real driver-update acceptance stays open in
 [PLAN B-04](PLAN.md#b-04--selective-backend-updates).
+
+## 0.3.90 — Continuity across a backend restart, family-aware mode lock (#87), Stems PyTorch 2.12.1 (#85)
+
+**Continuity source re-attach (#87).**
+- Root cause read from the current tree: the owned backend binds `127.0.0.1:0` (`backend.rs`, port `0`), so every start
+  publishes a new loopback endpoint, while the plan pinned `source.endpoint`; `ContinuityPlanner` disabled
+  **Run next**/**Run all** and `runVideo` refused before building an intent. The checkpoint itself is a file under the
+  session directory on that same disk, so the block was unnecessary in the common case.
+- `Workbench.testHarness.tsx` (`h3UploadCase`, all nine `selected` cases) now re-renders the same Workbench with
+  `…:7802`, asserts Run stays enabled, the `[data-cont-source-foreign]` note appears, the click reads
+  `readH3Session('http://127.0.0.1:7802','Named_session-1')`, a fourth job is admitted, the persisted plan pref records
+  `source.endpoint = http://127.0.0.1:7802`, and `[data-cont-source-rebound]` is shown. The case timeout moved
+  10 s → 20 s: with four admitted generations the fixture exceeded 10 s under a full-suite load (documented in the
+  harness comment); the same 15 cases pass alone.
+- The rebind deliberately runs **only** inside an explicit run (no background session read), and re-checks the clip ID
+  or, for a prepared video source, the session's `importedVideo.sourceId`.
+
+**Family-aware mode lock (#87).**
+- `read_continuity_session` forwards the node pack's per-clip `mode_family` only when it is `fl2va`/`ref2va`, so an
+  older listing keeps its five-key shape (`jobs::tests::h3_session_imported_video_metadata_identifies_backend_parent_without_leaks`
+  now pins both shapes, plus that a rejected provenance still carries the family and that `"T2VA"` is dropped).
+- `chainModeFamily()`/`continuityRoleBlock()` are pure; `videoRoles.test.tsx` pins the matrix (REF2VA chain accepts a
+  reference even in a frame pipeline and refuses frame slots, frame chain is the mirror, dropping the last reference is
+  refused, and an unrecorded family reproduces the old reference-versus-pipeline rule).
+- `ContinuitySources.test.tsx` pins that the family travels with the picked clip; `ContinuityPlanner.test.tsx` pins the
+  foreign-endpoint status line and the re-attached line instead of the old blocking alert.
+
+**Stems package lock (#85).**
+- Upstream fix read at source, not assumed: `torch/_inductor/cpp_builder.py::_get_torch_related_args` appends `c10`
+  under `if _IS_WINDOWS:` in the installed **2.12.1+cpu** wheel; the currently installed **2.8.0+cpu** wheel in this
+  host's Stems runtime has no `c10` line at all (its block is `torch`, `torch_cpu`, `torch_python` — exactly the
+  reporter's linker command). Upstream pytorch/pytorch#178976 (`f2faf682a8`) first shipped in 2.12.0.
+- The lock was regenerated, not hand-edited: the existing pins plus `torch==2.12.1+cpu` / `torchaudio==2.11.1+cpu`
+  re-resolved with `uv pip compile` (`--python-version 3.12`, per-platform, `--generate-hashes`) for Linux and Windows;
+  the only drift besides torch/torchaudio is `setuptools 84.2.1 → 81.0.0`, because torch 2.12 requires
+  `setuptools<82`. torch/torchaudio stay direct-URL pins with one sha256 each (the installer runs with
+  `--index-url https://pypi.org/simple` only, and hashes come from the official PyTorch CPU index fragments).
+- Install gate on this host, mirroring `audio_runtime.rs`: `uv --no-config venv --python 3.12 --managed-python
+  --relocatable` plus `uv --no-config pip install --require-hashes … --build-constraint requirements.txt -r
+  requirements.txt` → 38 packages installed and `import torch, torchaudio` answers **2.12.1+cpu / 2.11.1+cpu**.
+- Install gate on a Windows host with the same two commands and the Windows lock: 38 packages, `torch
+  2.12.1+cpu`/`torchaudio 2.11.1+cpu` import, and on Windows
+  `_get_torch_related_args(include_pytorch=True, aot_mode=False)` reports the libraries
+  **`['torch', 'torch_cpu', 'c10', 'torch_python', 'sleef']`** — the reporter's link line with `c10` present. The
+  same call under the installed 2.8.0 has no `c10` on either platform.
+- The torchaudio bump is not free: from 2.10 on, `torchaudio.load`/`save` route through TorchCodec, and the CPU
+  runtime ships no shared FFmpeg (and there is no checked Windows TorchCodec profile — `audio_gpu_requirements.txt`
+  keeps that Linux-only). The failure was reproduced before fixing it: the install-time inference check stopped with
+  `ImportError: TorchCodec is required for load_with_torchcodec`. The fix is DEAS's `audio-io-shim.py` launcher
+  (written beside the lock at install and refreshed at launch, so older runtimes need no manual cleanup) using the
+  already-locked `soundfile`. `soundfile 0.14.0` is installed by the Windows lock too, so the launcher's imports are
+  available there.
+- End-to-end Stems gate with the new environment and the launcher, against the existing 920 MB checkpoint: the real
+  install-time CPU check (44.1 kHz, `--chunk_size 8 --batch_size 1`) completes and, on a 27 s real audio input
+  (1 190 700 samples × 2), the new runtime is **sample-identical** to the installed torch 2.8.0 runtime
+  (`max_abs_diff 0.0`, peak 0.248775 both). Of the two WAV files, only 2 bytes differ, inside the `PEAK` chunk
+  (float peak rounding); container, `fact` and sample data match.
+- Rust: `audio_runtime::tests::smule_pins_and_cli_are_explicit_cpu_not_ignored_overlap` now pins the lock version, the
+  launcher's presence, and that the CPU command is `python -s -E audio-io-shim.py smule/main.py …`; the CUDA branch
+  still runs the upstream CLI directly through `gpu_bootstrap.py`.
+
+**Gates.** `npm run typecheck` clean; `npm run test:core` **300/300**; full Vitest **153 files / all tests passed**;
+serial `cargo test --lib -- --test-threads=1` in a private `TMPDIR` → **2 150 passed / 2 failed / 88 ignored**, the two
+failures being the documented load-timing shutdown fixtures
+(`backend::tests::no_console_python_shutdown_pipe_wakes_asyncio_and_runs_finally`,
+`…stop_allows_python_finally_and_drains_shutdown_output_before_restarting`), green when the module is run alone
+(**37 passed / 0 failed**, 16 s). `cargo clippy --all-targets -- -D warnings` clean, `rustfmt --check` clean for the
+three changed Rust files, `git diff --check` clean, `./build-linux.sh` built `artifacts/deas-linux-amd64`.
+
+**Not measured:** the actual MSVC link/inference stage of the Stems install on Windows (the Windows host used here has
+no Visual Studio Build Tools, so `torch.compile`'s C++ build cannot run there — the missing `c10` in the link command
+is what was measured), and a Continuity chain run against a real backend after this change.

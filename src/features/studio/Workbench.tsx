@@ -35,12 +35,12 @@ import { ContinuityOverlay } from './ContinuityOverlay';
 import { ReferencesOverlay } from './ReferencesOverlay';
 import { ReferenceEditorDialog } from './ReferenceEditorDialog';
 import { ReferenceThumbnail } from './ReferenceThumbnail';
-import { videoRoles, videoRoleBlock, videoRolePipeline, type VideoRole, type VideoRoles } from './videoRoles';
+import { continuityRoleBlock, videoRoles, videoRoleBlock, videoRolePipeline, type VideoRole, type VideoRoles } from './videoRoles';
 import { isMaskBlur, isMaskGrow, isNumber, isUnit, clamp } from './studioGuards';
 import { wizardDraft } from './wizardDraft';
 import { guidePlacements, joinedPrompt, storyTimelineBlock } from '../../lib/ltxTimeline';
 import { h3PlanKey, ltxPlanKey, splitContinuityPlans } from '../../lib/continuityPlans';
-import { defaultPlan, isContinuityPlan, nextStep, resolveClip, continuitySource, pinStep, type ContinuityPlan } from '../../lib/continuity';
+import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, resolveClip, continuitySource, pinStep, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
 import { LyingSigmaControls } from './LyingSigmaControls';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
@@ -427,6 +427,8 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  // MiniMax H3 Continuity and the LTX Storyboard keep separate plans (one shared plan showed LTX generations in the H3 panel).
  useState(splitContinuityPlans);
  const [userPlan,setUserPlan]=usePref(h3PlanKey,defaultPlan(),isContinuityPlan);
+ // Set when a step run re-attached the pinned source to the current backend endpoint (#87); cleared when the plan's source changes.
+ const [sourceRebound,setSourceRebound]=useState(false);
  const [ltxPlan,setLtxPlan]=usePref(ltxPlanKey,defaultPlan(),isContinuityPlan);
  // Movie Maker chains run on their own in-memory plan: while it is held, the planner, Run all and clip pinning work on it and the user's saved plan is untouched.
  const [moviePlan,setMoviePlan]=useState<{n:number;plan:ContinuityPlan;shotIds:string[]}|null>(null);
@@ -697,6 +699,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const regenerateSharpness=!regenerateOriginal&&/2d_conv/i.test(regenerateModel);
  const sharedSharpness=h3Latent.advanced?.sharpness??1;
  const latentNodes=[...(isVideo&&!(isH3Video(videoFamily)&&streamDecode)?['DEAS_VideoPostprocessGate']:[]),...(videoFamily==='minimax-h3'?['DaSiWaH3TiledUpscale']:['LatentUpscaleModelLoader','LTXVLatentUpsampler'])];
+ useEffect(()=>setSourceRebound(false),[endpoint,userPlan.source?.clipId,userPlan.session]); // not the endpoint: re-attaching the source is what sets the note
  useEffect(()=>{setLatentDownload(null);},[videoFamily,isVideo,planVisible]);
  // The backend may still be booting, or optional models were added since the last probe: re-read when their controls open.
  // Re-read on every open: files placed into model folders after the first read must appear without a restart.
@@ -1336,7 +1339,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  }
  async function runVideo(naming:string,out:VideoOutput,capturedSeed:number,step?:{index:number;all:boolean}):Promise<{job:JobStatus;intent:VideoIntentV1}|undefined>{
   if(!videoFamily||!family||!split||!model)return;
-  if(step&&plan.source&&plan.source.endpoint!==endpoint){setError(t('studio.run.cont.sourceEndpointChanged'));setAutoPlan(false);return;}
+  // A restart of the owned backend listens on a new loopback port, which makes the pinned source look foreign. The
+  // checkpoint itself is stored under the session on that backend's disk, so an explicit run re-attaches it when this
+  // backend still lists it and only blocks when the checkpoint is genuinely gone (issue #87).
+  if(step&&plan.source&&plan.source.endpoint!==endpoint){
+   if(!await rebindSource()){setAutoPlan(false);return;}
+  }
   // Issue #80: a plain Run with Continuity active and no picked source is a new take. It must capture its checkpoint like planner step 0 does.
   if(continuityLtx&&plan.source?.kind==='video'){setError(t('studio.run.cont.ltxNoVideoSource'));setAutoPlan(false);return;}
   const freshTake:ReturnType<typeof nextStep>=!step&&continuityOn&&!plan.source&&!plan.steps.some(s=>s.clipId)?{index:0,continuity:{session:plan.session,sourceId:'',capture:true,action:'',outputMode:plan.outputMode}}:null;
@@ -1358,7 +1366,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const job=await runWorkbenchJob(endpoint,Object.freeze(intent),ticket.admissionEpoch);
    if(activeRun(ticket)){
     setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));
-    if(cont&&step){planRun.current={jobId:job.id,...step,ltx:intent.family==='ltx-2',...(cont.continuity.sourceKind==='video'&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?{imported:{sourceId:cont.continuity.sourceId,width:intent.width,height:intent.height,modeFamily:intent.h3.mode==='REF2VA'?'ref2va' as const:'fl2va' as const}}:{})};setPlan({...plan,steps:plan.steps.map((x,i)=>i===cont.index?{...x,jobId:job.id}:x)});
+    if(cont&&step){planRun.current={jobId:job.id,...step,ltx:intent.family==='ltx-2',...(cont.continuity.sourceKind==='video'&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?{imported:{sourceId:cont.continuity.sourceId,width:intent.width,height:intent.height,modeFamily:intent.h3.mode==='REF2VA'?'ref2va' as const:'fl2va' as const}}:{})};setPlan(p=>({...p,steps:p.steps.map((x,i)=>i===cont.index?{...x,jobId:job.id}:x)}));
      if(moviePlan&&moviePlan.shotIds[cont.index]){const info={n:moviePlan.n,index:cont.index,shotId:moviePlan.shotIds[cont.index],total:moviePlan.shotIds.length};if(job.state==='queued'||job.state==='running'){movieJobs.current.set(job.id,{...info,intent,last:job});onWizardApplied?.(info.n,undefined,{state:job.state,job,step:{index:info.index,shotId:info.shotId,total:info.total}});}else movieJobs.current.set(job.id,{...info,intent});}}
    }
    if(cont&&step&&activeRun(ticket)){
@@ -1368,6 +1376,20 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    return activeRun(ticket)?{job,intent}:undefined;
   }catch(e){if(activeRun(ticket)){setError(e instanceof Error?e.message:String(e));setAutoPlan(false);}}
   finally{finishRun(ticket,admitted);}
+ }
+ // Re-attach the plan's pinned source to the current backend endpoint. The read happens only on an explicit run, keeps
+ // the plan's clip id, and says so when the session no longer lists that checkpoint.
+ async function rebindSource():Promise<boolean>{
+  const source=plan.source;
+  if(!source||source.endpoint===endpoint)return true;
+  try{
+   const session=await (continuityLtx?readLtxSession:readH3Session)(endpoint,plan.session);
+   const found=(source.kind==='video'
+    ? session.clips.some(c=>c.importedVideo?.sourceId===source.clipId)
+    : session.clips.some(c=>c.clipId===source.clipId));
+   if(!found||!live.current){setError(t('studio.run.cont.sourceEndpointChanged'));return false;}
+   setPlan(plan=>({...plan,source:{...plan.source!,endpoint}}));setSourceRebound(true);return true;
+  }catch(e){if(live.current)setError(e instanceof Error?e.message:String(e));return false;}
  }
  // Planner: after a step's job succeeded, read the session once and pin the newest clip that continues the previous one.
  async function pinClip(job:JobStatus){
@@ -1383,7 +1405,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const clipId=resolveClip(session.clips,continuitySource(owner,step.index),step.imported);
    if(!live.current||generation!==preparationGeneration.current)return;
    if(!clipId)throw new Error(t('studio.run.cont.noClip'));
-   setPlanOf(step.ltx,pinStep(owner,step.index,clipId,job.id));
+   // The clip's own family is what the next step must continue in; recorded with the pin (issue #87).
+   const family=session.clips.find(c=>c.clipId===clipId)?.modeFamily;
+   setPlanOf(step.ltx,pinStep(owner,step.index,clipId,job.id,family));
   }catch(e){if(live.current&&generation===preparationGeneration.current){const message=e instanceof Error?e.message:String(e);setError(message);setAutoPlan(false);if(activeChain&&step.index<activeChain.shotIds.length-1)abortMovieChain(activeChain.n,step.index+1,activeChain.shotIds,message);}}
   finally{if(live.current&&generation===preparationGeneration.current)setResolving(false);}
  }
@@ -1724,23 +1748,37 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // Role edits share the existing media/reference drafts; only LTX's independent source needs another handle.
  const roleReferenceCounts=useRef({refs:refs.length,mods:refmods.length});roleReferenceCounts.current={refs:refs.length,mods:refmods.length};
  const videoRoleState=()=>({first:!!firstFrame,last:!!lastFrame,source:!!videoSource&&!!family?.video?.roles.includes('source'),references:refs.length+refmods.length+(pipeline==='v2v'&&!sourceVideo&&!family?.video?.roles.includes('source')&&!!videoSource?1:0)});
+ // A Continuity chain continues inside the checkpoint's own latent family (`mode_family` in the node pack). When the plan
+ // recorded it — picking a source reads it from the session listing, a finished step pins it with its clip — the guard
+ // compares the family the controls would produce with the chain's real family instead of guessing from the pipeline
+ // (issue #87). Plans saved before the family was recorded keep the older reference/pipeline proxy.
+ const continuityChain=continuityH3&&!!(plan.source||plan.steps.some(s=>s.clipId));
+ const chainFamily:ModeFamily|undefined=chainModeFamily(plan);
+ const prospectiveFamily=(state:{references:number}):ModeFamily=>state.references>0||pipeline==='ref2v'||pipeline==='v2v'?'ref2va':'fl2va';
  const videoModeBlocked=(changes:Partial<ReturnType<typeof videoRoleState>>)=>{
   const state={...videoRoleState(),...changes};
-  return continuityH3&&(plan.source||plan.steps.some(s=>s.clipId))&&((state.references>0)!==(pipeline==='ref2v'||pipeline==='v2v'))?'studio.run.video.roles.continuity':'';
+  if(!continuityChain)return '';
+  if(chainFamily)return chainFamily!==prospectiveFamily(state)?'studio.run.video.roles.continuity':'';
+  return (state.references>0)!==(pipeline==='ref2v'||pipeline==='v2v')?'studio.run.video.roles.continuity':'';
+ };
+ const roleBlock=(role:VideoRole,item:MediaItem|null,count=videoRoleState().references)=>{
+  const state={...videoRoleState(),references:count};
+  const reason=continuityChain?continuityRoleBlock(chainFamily,role,prospectiveFamily(state),pipeline==='ref2v'||pipeline==='v2v'):'';
+  if(reason)return reason;
+  return videoRoleBlock(family?.video,role,item,state);
  };
  const updateVideoMode=(changes:Partial<ReturnType<typeof videoRoleState>>,edit:()=>void)=>{
-  const reason=videoModeBlocked(changes);if(reason){setError(t(reason));return false;}
+  const reason=videoModeBlocked(changes);if(reason){setError(blockMessage(reason));return false;}
   const state={...videoRoleState(),...changes};
   edit();const next=videoRolePipeline(state);
   setPipeline(next==='t2v'&&!family?.pipelines.includes('t2v')?'i2v':next);return true;
  };
- const roleBlocked=(role:VideoRole,item:MediaItem|null,count=videoRoleState().references)=>{
-  const state={...videoRoleState(),references:count};
-  if(continuityH3&&(plan.source||plan.steps.some(s=>s.clipId))&&((role==='reference')!==(pipeline==='ref2v'||pipeline==='v2v')))return 'studio.run.video.roles.continuity';
-  return videoRoleBlock(family?.video,role,item,state);
- };
+ const roleBlocked=roleBlock;
+ // The blocked message names both families: the chain's, and the one this change would switch the run to.
+ const continuityFamilies=()=>{const chain=chainFamily??prospectiveFamily(videoRoleState());const frame=firstFrame&&lastFrame?'FL2VA':firstFrame?'I2VA':lastFrame?'L2VA':'T2VA';return{chain:chain==='ref2va'?'REF2VA':frame,mode:chain==='ref2va'?frame:'REF2VA'};};
+ const blockMessage=(key:string)=>key==='studio.run.video.roles.continuity'?t(key,continuityFamilies()):t(key);
  const assignVideoRole=(role:VideoRole,item:MediaItem)=>{
-  const reason=role==='reference'?refBlock(item):roleBlocked(role,item);if(reason){setError(t(reason));return false;}
+  const reason=role==='reference'?refBlock(item):roleBlocked(role,item);if(reason){setError(blockMessage(reason));return false;}
   if(role==='reference')return addRefs([{item}]);
   if(role==='source')return updateVideoMode({source:true},()=>{setSourceVideo(item);if(media?.media!=='image')select(item);if(historyDraft)setHistorySourceSelected(true);});
   if(role==='first'||role==='both')return updateVideoMode({first:true,last:role==='both'||!!lastFrame&&lastFrame.src!==item.src},()=>{select(item);setLastOnlySrc(null);if(role==='both')setLastFrame(item);else if(lastFrame?.src===item.src)setLastFrame(null);});
@@ -1759,7 +1797,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  });
  const videoRoleEditor=(compact=false)=>compact?<ReferenceAssignmentBar selected={rolePick} actions={videoAssignmentActions(rolePick)}>{([['source',sourceVideo??(family?.video?.roles.includes('source')?videoSource:null)]] as const).map(([role,item])=>item&&<div className="reference-role-chip" key={role} data-video-role-card={role}><span>{t(`studio.run.video.roles.${role}`)}</span><strong title={item.name}>{item.name}</strong><button type="button" data-video-role-remove={role} aria-label={t('studio.run.video.roles.remove',{role:t(`studio.run.video.roles.${role}`)})} onClick={()=>removeVideoRole(role)}>×</button></div>)}{pipeline==='v2v'&&!sourceVideo&&!family?.video?.roles.includes('source')&&videoSource&&<div className="reference-role-chip"><span>{t('studio.run.video.roles.reference')}</span><strong title={videoSource.name}>{videoSource.name}</strong><button type="button" aria-label={t('studio.run.video.roles.remove',{role:t('studio.run.video.roles.reference')})} onClick={()=>updateVideoMode({references:refs.length+refmods.length},()=>{clearSource();setSourceVideo(null);})}>×</button></div>}</ReferenceAssignmentBar>:<fieldset className="wb-group" data-video-roles><legend>{t('studio.run.video.roles.title')}</legend>
   <p className="field-help">{rolePick?.name??t('studio.run.video.roles.pick')}</p>{rolePick&&<div className="reference-thumb"><ReferenceThumbnail reference={{item:rolePick,second:0,strength:1,mediaMode:'video'}}/></div>}
-  <div className="wb-ref-toolbar">{videoRoles.map(role=>{const reason=role==='reference'&&rolePick?refBlock(rolePick):roleBlocked(role,rolePick);return <button key={role} type="button" className="wb-dock-action" data-video-role={role} disabled={!!reason} title={reason?t(reason):undefined} onClick={()=>{if(rolePick)assignVideoRole(role,rolePick);}}>{t(`studio.run.video.roles.${role}`)}</button>;})}</div>
+  <div className="wb-ref-toolbar">{videoRoles.map(role=>{const reason=role==='reference'&&rolePick?refBlock(rolePick):roleBlocked(role,rolePick);return <button key={role} type="button" className="wb-dock-action" data-video-role={role} disabled={!!reason} title={reason?blockMessage(reason):undefined} onClick={()=>{if(rolePick)assignVideoRole(role,rolePick);}}>{t(`studio.run.video.roles.${role}`)}</button>;})}</div>
   {([['first',firstFrame],['last',lastFrame],['source',sourceVideo??(family?.video?.roles.includes('source')?videoSource:null)]] as const).map(([role,item])=>item&&<div className="wb-ref" key={role} data-video-role-card={role}>
    <div className="reference-thumb"><ReferenceThumbnail reference={{item,second:0,strength:1,mediaMode:'video'}}/></div>
    <strong>{t(`studio.run.video.roles.${role}`)} · {item.name}</strong>
@@ -1780,7 +1818,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const ref:VideoRef={item,second:next.length?video.seconds:0,strength:1,mediaMode:'video',...rest,uiKey:crypto.randomUUID()};
    // Limits count the reference as it will be used (a pack may bring a sound-only video).
    const why=refBlock(item,next,mods)||(isH3Video(videoFamily)&&over(refCounts([...next,ref]))?'studio.run.video.refFull':'');
-   if(why)refused.push(`${item.name}: ${t(why)}`);else next=[...next,ref];}
+   if(why)refused.push(`${item.name}: ${blockMessage(why)}`);else next=[...next,ref];}
   if((replace||packMods)&&refused.length){setError(refused.join(' · '));return false;}
   if(packMods){const why=(next.length&&!family?.video?.roles.includes('reference')||next.some(r=>!family?.video?.referenceMedia.includes(r.item.media as 'image'|'video'|'audio')))?'studio.run.video.roles.unsupported':isH3Video(videoFamily)?refsProblem(next):'';if(why){setError(t(why));return false;}}
   if(next.length!==refs.length||replace||packMods){const changed=updateVideoMode({references:next.length+(packMods?mods.length:roleReferenceCounts.current.mods)},()=>{roleReferenceCounts.current.refs=next.length;setRefs(next);if(packMods){roleReferenceCounts.current.mods=mods.length;setRefmods(mods);}if(legacy){setSourceVideo(null);clearSource();}});if(!changed)return false;}setError(refused.join(' · '));return true;
@@ -1834,7 +1872,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  </ReferenceEditorDialog>:null;
  const clearH3Source=()=>{const[first,...rest]=imageRefs;if(!first){clearSource();return;}setImageRefs(rest);select(first.item);};
  const changeMusicSource=(item:MediaItem|null)=>{setMusicSource(item);if(item)setPipeline('cover');else if(model&&!blocked(model,'t2m'))setPipeline('t2m');if(historyDraft)setHistorySourceSelected(!!item);};
- const inputActions=(item:MediaItem):MediaAction[]=>!item.path?[]:isVideo?[...(lastFrame?.src===item.src?[{label:t('studio.run.video.removeLast'),input:true,onClick:()=>removeVideoRole('last')}]:[]),...(isRef(item)?[{label:t('studio.run.video.removeRef',{name:item.name}),input:true,onClick:()=>toggleRef(item)}]:[]),...videoRoles.filter(role=>role==='reference'||(role==='source'?item.media==='video':item.media==='image')).map(role=>({label:t(`studio.run.video.${({first:'useFirst',last:'useLast',both:'useBoth',reference:'addRef',source:'useSource'} as const)[role]}`),input:true,onClick:()=>assignVideoRole(role,item),blocked:(role==='reference'?refBlock(item):roleBlocked(role,item))?t(role==='reference'?refBlock(item):roleBlocked(role,item)):undefined}))]
+ const inputActions=(item:MediaItem):MediaAction[]=>!item.path?[]:isVideo?[...(lastFrame?.src===item.src?[{label:t('studio.run.video.removeLast'),input:true,onClick:()=>removeVideoRole('last')}]:[]),...(isRef(item)?[{label:t('studio.run.video.removeRef',{name:item.name}),input:true,onClick:()=>toggleRef(item)}]:[]),...videoRoles.filter(role=>role==='reference'||(role==='source'?item.media==='video':item.media==='image')).map(role=>({label:t(`studio.run.video.${({first:'useFirst',last:'useLast',both:'useBoth',reference:'addRef',source:'useSource'} as const)[role]}`),input:true,onClick:()=>assignVideoRole(role,item),blocked:(role==='reference'?refBlock(item):roleBlocked(role,item))?blockMessage(role==='reference'?refBlock(item):roleBlocked(role,item)):undefined}))]
   // Cover sources are audio files or videos with an audio track (core LoadAudio reads the first stream); images cannot be covered.
   :isMusic&&(item.media==='audio'||item.media==='video')?[musicSource?.path===item.path?{label:t('studio.music.removeSource'),input:true,onClick:()=>changeMusicSource(null)}:{label:t('studio.music.useSource'),input:true,onClick:()=>changeMusicSource(item),blocked:model&&blocked(model,'cover')?t(blocked(model,'cover')):undefined}]
   :isImagePipe(pipeline)&&item.media==='image'?[
@@ -2997,6 +3035,6 @@ const promptTools=forgeContext&&<>
       const names=new Map(await Promise.all([...uploads].map(async path=>[path,await uploadInput(capturedEndpoint,path)] as const)));
       return JSON.parse(JSON.stringify(intent),(key,value:unknown)=>['image','file','sourceVideo','firstFrame','lastFrame'].includes(key)&&typeof value==='string'&&names.has(value)?names.get(value):value) as VideoIntentV1;
     }};
-  }:undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} passes={video.passes} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runPlan} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
+  }:undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} passes={video.passes} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runPlan} sourceRebound={sourceRebound} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
  </div></>;
 }
