@@ -84,8 +84,10 @@ If your tooling collapses `\\` to `\`, write bodies with a serializer, not strin
 `width`, `height`, `steps`, `cfg`, `sampler`, `scheduler`, `negativePrompt`,
 `denoise` (i2i-family rows), `imageFormat` (`png`|`webp`, never jpg), `seedMode`
 (`fixed`|`random`), `options`. Nothing else; there is no `batch` dial — queue several
-rows instead. `imageCompression` is NOT a dial: it is a top-level control key **[IMG]**,
-integer `0..=100` (see §3.3).
+rows instead. `imageCompression` is NOT a row dial: on a ROW it is a top-level control key
+**[IMG]**, integer `0..=100` (see §3.3) — but it IS a defaults-sheet key (§5.4), together
+with `videoCompression`, `refine`, `upscaleModel` and `latentUpscale`, so the knobs you
+reuse every job are set once instead of stamped on every row.
 
 ### Canvas law [ALL]
 
@@ -263,8 +265,16 @@ Tested all three forms (name / handle / sha all rendered):
 belong to the family — a moss-family option on an sdxl row is refused. Tested on moss
 (`cacd158728a1`): `"skipLayers": "2,4"` renders.
 
-`imageCompression` (top-level control key, NOT a dial): webp quality `0..=100`
-(default floor 44). Tested: `imageFormat:"webp"` + `imageCompression: 10` → 9.7 KB file.
+`imageCompression` (top-level control key on a row; a defaults-sheet key too, §5.4): the
+encode dial, integer `0..=100`, default floor 44. **The scale runs the opposite way from a
+quality knob: 0 is lossless, 100 is maximum loss.** The node pack's own mapping is the one
+home for it: webp `quality = 100 − imageCompression` (saved lossless only at 0), PNG
+`compress_level = imageCompression / 11` (0 → no compression, 100 → level 9). So `2` is a
+near-lossless webp (quality 98) and `44` is a middling one. The video encoder's dial runs the
+same direction (`output.quality`, `0..=51`, stock 20 — "0 is no compression (largest files);
+higher values increase compression and reduce quality"; on the sheet the key is
+`videoCompression`). Tested: `imageFormat:"webp"` + `imageCompression: 10` → 9.7 KB file;
+`imageCompression: 2` → 1024×1024 webp at 28.7 KB.
 
 ```json
 { "model": "bd43b7cffe1e", "mode": "t2i",
@@ -614,6 +624,70 @@ the story already joined your film.
   key-removal verb — the emptied `"krea-2:t2i":{}` entry stays in the sheet, behaviorally
   identical to absent.
 
+### 5.4b Sheet knobs — encode dials and post-leg switches [ALL]
+
+Besides the ten dials, `POST /v1/defaults` stores five KNOBS. They ride the same ladder
+(combo → family → global), obey the same three-state merge, are range- and shape-checked AT
+THE WRITE, and appear in the preview with the tier word that supplied them:
+
+| key | arm | value | what it does |
+|---|---|---|---|
+| `imageCompression` | [IMG] | int `0..=100` (floor 44) | the webp encode dial; **0 lossless, 100 maximum loss** |
+| `videoCompression` | [VID] | int `0..=51` (stock 20) | the video combine block's `quality`; same direction |
+| `refine` | [IMG] | object `{width,height,denoise,upscaleModel?,sigmas?,tiled?}`; `tiled` is `{tileWidth,tileHeight,overlap}`, not a boolean | storing it ENABLES the refine pass, `null` disables it |
+| `upscaleModel` | [IMG `upscale` mode] | a listed upscale model name | the model the `upscale` mode REQUIRES, so a dial-free upscale row becomes possible |
+| `latentUpscale` | [H3 still + VID] | the family's own recipe: `{model, scale, steps, denoise}` on minimax-h3, or `{model, regenerate{…}}` for Hi-Res Regenerate (`ltx-2`: `{model, scale}` at exactly 2) | storing it ENABLES the latent pass, `null` disables it |
+
+```json
+{"confirm":true,"key":"minimax-h3:t2v",
+ "dials":{"imageFormat":"webp","videoCompression":19,
+          "latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2,"steps":8,"denoise":0.5}}}
+```
+
+The walls, in the door's own words (all measured at the write, never in a render):
+
+- a knob the combo cannot run is refused naming the arm: `dials.imageCompression is
+  image-arm vocabulary; 'minimax-h3:t2v' runs the video-arm recipe, so the key has no
+  meaning in this combo`;
+- a knob the mode forbids is refused naming the key: `mode 't2i' does not run key
+  'upscaleModel'; it would trip the stock compiler's pairing laws`;
+- a stored block is held to the SAME shape law a row's block answers (`refine keys are
+  width, height, denoise, upscaleModel, sigmas, tiled`);
+- a latent pass that is not the family's recipe is refused naming the recipe: `dials.latentUpscale
+  cannot be stored for 'minimax-h3:i2i': latentUpscale: the stock compiler owns this key's recipe
+  per family - minimax-h3 runs either {model, regenerate{...}} (Hi-Res Regenerate) or {model,
+  scale, steps, denoise}, ltx-2 runs {model, scale} at exactly 2`. This is the compiler's OWN
+  predicate (`jobs_video::latent_upscale_settings_valid`), not a copy: before it, a half block
+  such as `{model, scale}` queued, bought the VRAM card and only then died at PREPARE with
+  `Invalid latentUpscale: learned .safetensors/.sft model and family-specific settings required`.
+  The same law answers a ROW's block on both arms, and a value a sheet stored before it is
+  dropped from the row with its reason named (`the stored latent pass is not a recipe this
+  family's compiler admits …`) rather than turned into a doomed render;
+- an out-of-range encode dial is refused naming the direction: `dials.imageCompression must
+  be an integer 0..=100 (0 lossless, 100 maximum loss)`, `dials.videoCompression must be an
+  integer 0..=51 (the video combine block's quality: 0 best, 51 worst)`;
+- a refine block is held to the compiler's whole VALUE law, not just its key set: `Invalid refine:
+  aligned size, denoise in (0, 1], optional listed upscale model, sigmas exactly with the first
+  pass, tiled {tileWidth, tileHeight, overlap} aligned to 8 with overlap below the tile`. Those
+  are the words of `jobs::valid_refine`, the predicate PREPARE applies; `tiled: true` was the live
+  trap (stored, queued, died after the card was bought). The door's narrower sentences (edges,
+  the 16.7M ceiling, `refine.denoise`, the listed model name) still answer first when they are the
+  fault.
+
+Two laws worth knowing before you rely on a stored key. A stored `upscaleModel` makes the
+`upscale` leg possible, and because stock demands `inputResize` whose dimensions plus
+padding equal the canvas, the door WRITES that resize for a model that came from the sheet
+(the resolved canvas, unpadded, `crop:"disabled"`); a row that names its own model still
+owes its own resize. A stored `latentUpscale` rides only the rows that carry the `h3Edit`
+partner stock pairs it with — on the others the door drops it and the row's `resolved`
+envelope says so (`the sheet stores the H3 latent pass, but this row carries no h3Edit to
+pair it with`).
+
+**What is deliberately NOT on the sheet:** prompts, input images, masks, reference files,
+RefMod bags, model identity and `outputPrefix`. Those are content, and content is sent
+intentionally with each queue — a stored default would render a row against material nobody
+sent it.
+
 ---
 
 ## 6. APPENDICES
@@ -646,7 +720,11 @@ job records, NOT cycles) · `/v1/inputs`,`/v1/outputs` · `/v1/files/*` ·
 | `imageFormat` | [ALL] | dials | `png` \| `webp` |
 | `seedMode` | [ALL] | dials | `fixed` \| `random` |
 | `options` | — | dials | door-served grammar (`attention|sage|cache|compile|vaeTile`) is backend-patch vocabulary, not stable row API — leave unset |
-| `imageCompression` | [IMG webp] | top-level | int 0..=100 (floor 44) |
+| `imageCompression` | [IMG webp] | top-level on a row, **dials on the sheet** | int 0..=100 (floor 44); 0 lossless, 100 maximum loss |
+| `videoCompression` | [VID] | **sheet only** | int 0..=51 (stock 20); the row's `output.quality`, same direction |
+| `refine` | [IMG `refine` mode] | top-level on a row, **dials on the sheet** | `{width,height,denoise,upscaleModel?,sigmas?,tiled?}`; storing it enables the pass |
+| `upscaleModel` | [IMG `upscale` mode] | top-level on a row, **dials on the sheet** | a listed upscale model; the door derives the paired `inputResize` for a sheet-supplied model |
+| `latentUpscale` | [H3 still, VID] | top-level on a row, **dials on the sheet** | the family's recipe: `{model, scale 1..=8, steps, denoise}` or `{model, regenerate{…}}` (ltx-2: scale exactly 2); storing it enables the pass |
 | `seed` | [ALL] | top-level | integer |
 | `loras` | [ALL] | top-level | ≤8 `{name FULL/handle/sha, strength}` — strength REQUIRED |
 | `sigmas` | [IMG] | top-level | length = steps+1, validated at prepare |

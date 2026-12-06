@@ -1151,6 +1151,10 @@ pub(crate) async fn defaults_post(
     let outcome = defaults::merge_write(&state.app_data, |sheet| {
         let entry = sheet.combos.entry(write.key.clone()).or_default();
         defaults::apply_patch(&write.dials, entry)?;
+        // The same mode/family walls a ROW answers, applied to what the SHEET stores
+        // (P7: verify at the door; the canvas-law ruling that a stored poison shapes every
+        // dial-free row of its scope).
+        fill_plane::sheet_key_refusal(family, mode, entry)?;
         defaults::validate_dials(&format!("combos.{}", write.key), entry)
     })
     .map_err(|problem| match problem {

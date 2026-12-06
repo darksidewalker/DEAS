@@ -82,6 +82,29 @@ pub(crate) struct Dials {
     /// Attention/sage/cache/compile/vaeTile bag (§SR8), kept as an opaque object.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) options: Option<Value>,
+    /// The webp encoder's loss dial (0..=100, REVERSED: 0 lossless, 100 maximum loss).
+    /// The row's own word is the top-level control key `imageCompression`; the sheet lets
+    /// an operator store it once instead of stamping every row (owner ruling 2026-12-06).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) image_compression: Option<u64>,
+    /// The video combine block's encode dial (0..=51, same reversed direction: 0 best,
+    /// 51 worst). The row's seat is `output.quality`; the sheet stores the number so a
+    /// dial-free film rides the operator's encode choice instead of stock's 20.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) video_compression: Option<u64>,
+    /// The image refine pass (`{width, height, denoise, upscaleModel?, sigmas?, tiled?}`).
+    /// Storing it ENABLES the pass for every dial-free row of the scope; `null` disables it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) refine: Option<Value>,
+    /// The `upscale` leg's model name — the key mode `upscale` REQUIRES, so a stored value
+    /// is what makes a dial-free `upscale` row possible at all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) upscale_model: Option<String>,
+    /// The MiniMax H3 latent upscale pass (image `i2i` edits and the video arms).
+    /// Storing it ENABLES the pass; `null` disables it. Its pairing law still runs at the
+    /// queue door, so an H3 still without the `h3Edit` it belongs to simply does not get it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) latent_upscale: Option<Value>,
 }
 
 impl Dials {
@@ -117,6 +140,30 @@ impl Dials {
         }
         if self.seed_mode.as_deref() == Some("") {
             problems.push(format!("{block}.seedMode must not be empty when present"));
+        }
+        // The encode dials are range-checked AT THE WRITE, with the direction named: the
+        // scale runs the OPPOSITE way from a quality knob (0 lossless, the top of the range
+        // maximum loss), which is exactly what a stale sheet value silently mis-renders on.
+        if self.image_compression.is_some_and(|value| value > 100) {
+            problems.push(format!(
+                "{block}.imageCompression must be an integer 0..=100 (0 lossless, 100 maximum loss)"
+            ));
+        }
+        if self.video_compression.is_some_and(|value| value > 51) {
+            problems.push(format!(
+                "{block}.videoCompression must be an integer 0..=51 (the video combine block's quality: 0 best, 51 worst)"
+            ));
+        }
+        if self.upscale_model.as_deref() == Some("") {
+            problems.push(format!("{block}.upscaleModel must not be empty when present"));
+        }
+        for (key, value) in [
+            ("refine", self.refine.as_ref()),
+            ("latentUpscale", self.latent_upscale.as_ref()),
+        ] {
+            if value.is_some_and(|value| !value.is_object()) {
+                problems.push(format!("{block}.{key} must be a JSON object"));
+            }
         }
         if self
             .options
@@ -607,7 +654,7 @@ pub(crate) struct ResolvedField {
 }
 
 /// Dial accessor: name-side getter into any [`Dials`] block.
-type DialAccessor = fn(&Dials) -> Option<Value>;
+pub(crate) type DialAccessor = fn(&Dials) -> Option<Value>;
 
 /// Dial accessors in preview order: name plus a getter into any [`Dials`] block.
 const DIAL_FIELDS: [(&str, DialAccessor); 11] = [
@@ -642,11 +689,40 @@ pub(crate) const DIAL_NAMES: [&str; 11] = [
     "options",
 ];
 
-/// The §6.5 hard floors for dial fields; non-dial floors are appended by [`resolve`].
+/// Sheet keys that ride the SAME ladder as the dials but land as compile
+/// control/passthrough keys instead of dial fields (owner ruling 2026-12-06: the knobs an
+/// operator reuses every job belong on the sheet; content — prompts, inputs, reference
+/// files — never does, so it stays intentional per row). A row still carries its own word
+/// and wins (the request tier), and `null` on the sheet means the key is absent.
+pub(crate) const SHEET_EXTRA_NAMES: [&str; 5] = [
+    "imageCompression",
+    "videoCompression",
+    "refine",
+    "upscaleModel",
+    "latentUpscale",
+];
+
+/// Accessors for [`SHEET_EXTRA_NAMES`], in preview order.
+const SHEET_EXTRA_FIELDS: [(&str, DialAccessor); 5] = [
+    ("imageCompression", |d| {
+        d.image_compression.map(|value| json!(value))
+    }),
+    ("videoCompression", |d| {
+        d.video_compression.map(|value| json!(value))
+    }),
+    ("refine", |d| d.refine.clone()),
+    ("upscaleModel", |d| {
+        d.upscale_model.clone().map(Value::String)
+    }),
+    ("latentUpscale", |d| d.latent_upscale.clone()),
+];
+
+/// The §6.5 hard floors for dial fields and for the encode dial the stock plane fixed at 44.
 fn floor_value(field: &str) -> Option<Value> {
     match field {
         "seedMode" => Some(json!("random")),
         "imageFormat" => Some(json!("png")),
+        "imageCompression" => Some(json!(44)),
         _ => None,
     }
 }
@@ -684,10 +760,20 @@ pub(crate) fn apply_patch(
                     _ => return Err(format!("dials.{key} must be a JSON object or null")),
                 };
             }
+            "imageCompression" => target.image_compression = optional_typed(key, value)?,
+            "videoCompression" => target.video_compression = optional_typed(key, value)?,
+            "upscaleModel" => target.upscale_model = optional_string(key, value)?,
+            "refine" => {
+                target.refine = optional_object(key, value)?;
+            }
+            "latentUpscale" => {
+                target.latent_upscale = optional_object(key, value)?;
+            }
             other => {
                 return Err(format!(
                     "dials.{other} is not a dial key; the closed set is seedMode, imageFormat, \
-                     steps, cfg, sampler, scheduler, width, height, negativePrompt, denoise, options"
+                     steps, cfg, sampler, scheduler, width, height, negativePrompt, denoise, \
+                     options, imageCompression, videoCompression, refine, upscaleModel, latentUpscale"
                 ));
             }
         }
@@ -735,6 +821,16 @@ fn optional_string(key: &str, value: &Value) -> Result<Option<String>, String> {
         Value::Null => Ok(None),
         Value::String(text) => Ok(Some(text.clone())),
         _ => Err(format!("dials.{key} must be a string or null")),
+    }
+}
+
+/// A patch value for an object-valued sheet key (`refine`, `latentUpscale`): `null` clears,
+/// an object sets, anything else refuses with the key named.
+fn optional_object(key: &str, value: &Value) -> Result<Option<Value>, String> {
+    match value {
+        Value::Null => Ok(None),
+        Value::Object(_) => Ok(Some(value.clone())),
+        _ => Err(format!("dials.{key} must be a JSON object or null")),
     }
 }
 
@@ -791,8 +887,11 @@ pub(crate) fn resolve(
         (Tier::Global, Some(&sheet.global)),
         (Tier::Stock, stock.as_ref()),
     ];
-    let mut fields = Vec::with_capacity(DIAL_FIELDS.len() + 2);
-    for (name, get) in DIAL_FIELDS {
+    let mut fields = Vec::with_capacity(DIAL_FIELDS.len() + SHEET_EXTRA_FIELDS.len() + 1);
+    for (name, get) in DIAL_FIELDS
+        .into_iter()
+        .chain(SHEET_EXTRA_FIELDS.into_iter())
+    {
         let hit = tiers
             .iter()
             .find_map(|(tier, block)| block.and_then(get).map(|value| (*tier, value)));
@@ -809,16 +908,13 @@ pub(crate) fn resolve(
             value,
         });
     }
-    // Non-dial floors (§6.5): batch is fixed 1 stock-side, compression defaults 44.
+    // Non-dial floors (§6.5): batch is fixed 1 stock-side. `imageCompression` keeps its
+    // 44 floor, but it is now a SHEET key, so the ladder above answers it from the
+    // combo/family/global tiers and falls to the floor only when no tier did.
     fields.push(ResolvedField {
         field: "batch",
         source: Tier::Floor.word(),
         value: json!(1),
-    });
-    fields.push(ResolvedField {
-        field: "imageCompression",
-        source: Tier::Floor.word(),
-        value: json!(44),
     });
     fields
 }
@@ -1294,6 +1390,88 @@ mod tests {
             serde_json::from_str(r#"{ "width": null }"#).expect("parses");
         apply_patch(&clear, &mut tall).expect("null clears the dial");
         assert_eq!(tall.width, None);
+    }
+
+    /// The sheet knobs (owner ruling 2026-12-06): the encode dials and the post-leg switches
+    /// ride the sheet so an operator sets them ONCE; both encode scales run REVERSED from a
+    /// quality knob (0 lossless, the top of the range maximum loss), so the refusal sentences
+    /// say the direction rather than trusting the reader to know it.
+    #[test]
+    fn the_sheet_knobs_merge_clear_and_are_range_checked_at_the_write() {
+        let mut target = Dials::default();
+        let set: serde_json::Map<String, Value> = serde_json::from_str(
+            r#"{"imageCompression":2,"videoCompression":19,"upscaleModel":"4x-UltraSharp.safetensors","refine":{"width":1536,"height":1536,"denoise":0.35},"latentUpscale":{"model":"up.safetensors","scale":2}}"#,
+        )
+        .expect("parses");
+        apply_patch(&set, &mut target).expect("every knob lands");
+        assert_eq!(target.image_compression, Some(2));
+        assert_eq!(target.video_compression, Some(19));
+        assert_eq!(
+            target.upscale_model.as_deref(),
+            Some("4x-UltraSharp.safetensors")
+        );
+        assert!(target.refine.as_ref().is_some_and(Value::is_object));
+        assert!(target
+            .latent_upscale
+            .as_ref()
+            .is_some_and(Value::is_object));
+
+        // Three-state merge on a knob: `null` clears it, absence keeps it.
+        let clear: serde_json::Map<String, Value> =
+            serde_json::from_str(r#"{"imageCompression":null}"#).expect("parses");
+        apply_patch(&clear, &mut target).expect("null clears the encode dial");
+        assert_eq!(target.image_compression, None);
+        assert_eq!(target.video_compression, Some(19), "absent keeps what was stored");
+
+        // Out of range, in both directions of the reversed scale, naming the key and the law.
+        // A malformed SHAPE answers at the patch leg; a bad RANGE answers at the validation
+        // leg — either way the refusal names the key the operator must fix.
+        for (body, needle) in [
+            (r#"{"imageCompression":101}"#, "imageCompression must be an integer 0..=100"),
+            (r#"{"videoCompression":52}"#, "videoCompression must be an integer 0..=51"),
+            (r#"{"refine":[1,2]}"#, "dials.refine must be a JSON object or null"),
+            (r#"{"latentUpscale":3}"#, "dials.latentUpscale must be a JSON object or null"),
+        ] {
+            let patch: serde_json::Map<String, Value> =
+                serde_json::from_str(body).expect("parses");
+            let mut fresh = Dials::default();
+            let problem = match apply_patch(&patch, &mut fresh) {
+                Ok(()) => validate_dials("combos.anima:t2i", &fresh)
+                    .expect_err("{body} is out of range"),
+                Err(problem) => problem,
+            };
+            assert!(problem.contains(needle), "names the law: {problem}");
+        }
+    }
+
+    #[test]
+    fn the_ladder_reports_a_stored_knob_with_its_tier_and_the_floor_otherwise() {
+        let mut sheet = DefaultsSheet::default();
+        let stored: Dials =
+            serde_json::from_str(r#"{"imageCompression":2,"videoCompression":19}"#)
+                .expect("parses");
+        sheet.combos.insert("anima:t2i".to_owned(), stored);
+        let fields = resolve(Some("anima"), Some("t2i"), None, &sheet);
+        let source = |name: &str| {
+            fields
+                .iter()
+                .find(|field| field.field == name)
+                .map(|field| (field.source, field.value.clone()))
+        };
+        assert_eq!(source("imageCompression"), Some(("combo", json!(2))));
+        assert_eq!(source("videoCompression"), Some(("combo", json!(19))));
+        let bare = resolve(Some("anima"), Some("t2i"), None, &DefaultsSheet::default());
+        let floor = bare
+            .iter()
+            .find(|field| field.field == "imageCompression")
+            .expect("the compression floor still rides");
+        assert_eq!((floor.source, floor.value.clone()), ("floor", json!(44)));
+        assert!(
+            bare.iter()
+                .find(|field| field.field == "videoCompression")
+                .is_some_and(|field| field.value.is_null()),
+            "no tier supplies the video encode: the stock 20 owns it, honestly tagged"
+        );
     }
 
     #[test]

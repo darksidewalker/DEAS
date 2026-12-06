@@ -1908,7 +1908,7 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     Ok(())
 }
 
-fn valid_refine(r: &Value, first_sigmas: bool) -> bool {
+pub(crate) fn valid_refine(r: &Value, first_sigmas: bool) -> bool {
     let edge = |k: &str| {
         r[k].as_u64()
             .is_some_and(|n| (CANVAS_MIN..=MAX_CANVAS_EDGE).contains(&n) && n % 8 == 0)

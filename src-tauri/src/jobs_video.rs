@@ -532,11 +532,15 @@ pub(crate) fn regenerate_only(i: &Value) -> bool {
     i["family"] == "minimax-h3" && i["latentUpscale"]["regenerate"]["target"] == "Original"
 }
 
-pub(crate) fn validate_latent_upscale(i: &Value, family: &str) -> Result<(), String> {
-    let Some(u) = i.get("latentUpscale") else {
-        return Ok(());
-    };
-    let settings = match family {
+/// The latent pass's recipe law, per family, split out of [`validate_latent_upscale`] so the
+/// Agent API door can hold a row's or the defaults sheet's block to the SAME law the compiler
+/// applies at PREPARE. A block that is not a family recipe used to ride the queue and die only
+/// when it reached compile - after the VRAM handoff had already bought the card.
+///
+/// This is the shape half only: the model-name half (`h3_latent_model`, `ltx_latent_model`, the
+/// `interpolation` pin for a regenerate-only take) stays with [`validate_latent_upscale`].
+pub(crate) fn latent_upscale_settings_valid(u: &Value, family: &str) -> bool {
+    match family {
         "ltx-2" => keys_in(u, &["model", "scale"]) && u["scale"].as_f64() == Some(2.0),
         // Hi-Res Regenerate replaces the upscale settings with its pinned recipe. It runs on H3
         // video and on H3 image edits alike: the still arm composes the same `U` leg after its
@@ -553,7 +557,14 @@ pub(crate) fn validate_latent_upscale(i: &Value, family: &str) -> Result<(), Str
                 && u.get("advanced").is_none_or(valid_h3_latent_advanced)
         }
         _ => false,
+    }
+}
+
+pub(crate) fn validate_latent_upscale(i: &Value, family: &str) -> Result<(), String> {
+    let Some(u) = i.get("latentUpscale") else {
+        return Ok(());
     };
+    let settings = latent_upscale_settings_valid(u, family);
     let model_valid = if regenerate_only(i) {
         u["model"] == "interpolation"
     } else {
@@ -2076,16 +2087,24 @@ fn decode(g: &mut Value, id: &str, samples: Value, vae: Value, i: &Value) {
 
 /// Effective native combine settings, shared by execution and immutable history projection.
 pub(crate) fn effective_output(i: &Value) -> Value {
-    let mut output = json!({
-        "codec":"Auto","container":"Auto","bitDepth":"Auto","quality":20,
-        "audioCodec":"Auto","audioBitrate":"192k","saveFirstFrame":false,"saveLastFrame":false
-    });
+    let mut output = output_defaults();
     if let Some(selected) = i["output"].as_object() {
         for (key, value) in selected {
             output[key] = value.clone();
         }
     }
     output
+}
+
+/// The stock combine block's default row: the values an absent `output` rides (the ONE
+/// home — `effective_output` merges onto it, and the agent plane's defaults sheet writes
+/// this same complete block when an operator stores only an encode quality, because stock
+/// counts the block all-keys-or-absent and refuses a partial one).
+pub(crate) fn output_defaults() -> Value {
+    json!({
+        "codec":"Auto","container":"Auto","bitDepth":"Auto","quality":20,
+        "audioCodec":"Auto","audioBitrate":"192k","saveFirstFrame":false,"saveLastFrame":false
+    })
 }
 
 pub(crate) fn effective_output_prefix(i: &Value) -> Value {

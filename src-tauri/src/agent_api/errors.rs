@@ -282,6 +282,13 @@ impl ApiError {
         }
     }
 
+    /// Reads the hint back. The defaults-sheet write gate re-quotes the fill plane's own
+    /// refusal sentence (visibility-only widening, the `refmod`-mod precedent), so the
+    /// operator hears the law's words rather than a paraphrase of them.
+    pub(crate) fn hint(&self) -> Option<&str> {
+        self.hint.as_deref()
+    }
+
     /// Attaches the numeric `retryAfterMs` cadence: when the caller should come back.
     /// Only the `cycleInFlight` collision answers carry it (§10 double-generate row);
     /// no other answer grows the field.

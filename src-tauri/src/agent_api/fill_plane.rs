@@ -954,6 +954,148 @@ impl IntentPlan {
     }
 }
 
+/// The value one sheet knob carries at fill time: a non-null resolved field whose name is
+/// a [`defaults::SHEET_EXTRA_NAMES`] key. Sheet knobs never have a floor, so a present
+/// value always came from a sheet tier (combo/family/global) — the request tier already ran
+/// in the row loop, which is why a row's own key is never reached here.
+fn sheet_extra_value(fields: &[ResolvedField], key: &str) -> Option<Value> {
+    fields
+        .iter()
+        .find(|field| field.field == key && !field.value.is_null())
+        .map(|field| field.value.clone())
+}
+
+/// The compiler's own sentence for a refine block whose VALUES break its law
+/// (`jobs.rs:973`); the door quotes it rather than restating the arithmetic.
+const REFINE_VALUE_LAW: &str = "Invalid refine: aligned size, denoise in (0, 1], optional listed upscale model, sigmas exactly with the first pass, tiled {tileWidth, tileHeight, overlap} aligned to 8 with overlap below the tile";
+
+/// The keys the defaults sheet may store as KNOBS for an image combo, in injection order.
+const IMAGE_SHEET_KNOBS: [&str; 3] = ["refine", "upscaleModel", "latentUpscale"];
+
+/// The knob an image row cannot run without its partner key: `latentUpscale` is the H3
+/// still's latent pass and compile demands the unmasked `h3Edit` beside it (`jobs.rs:687`,
+/// mirrored by the pairing law below), which only the ROW can supply — content keys stay
+/// per-row by ruling, so a stored latent pass rides the rows that ask for its partner and
+/// is honestly dropped from the ones that do not.
+fn latent_upscale_partner_present(extras: &Map<String, Value>, family: &str) -> bool {
+    family == "minimax-h3" && extras.contains_key("h3Edit") && !extras.contains_key("inputMask")
+}
+
+/// The compiler's own sentence for a latent pass that is not a family recipe
+/// (`jobs_video::validate_latent_upscale`); the door quotes the recipe half of it so a row or a
+/// stored block that could only ever die at PREPARE is refused where the writer can still fix it.
+const LATENT_RECIPE_LAW: &str = "latentUpscale: the stock compiler owns this key's recipe per family - minimax-h3 runs either {model, regenerate{...}} (Hi-Res Regenerate) or {model, scale, steps, denoise}, ltx-2 runs {model, scale} at exactly 2";
+
+/// The latent pass's RECIPE law, one call to the predicate compile applies at PREPARE
+/// (`jobs_video::latent_upscale_settings_valid`). Before this the door checked only "an object
+/// with a scale in range", so `{model, scale}` on an H3 still queued, bought the VRAM card and
+/// then died with the compiler's own words. The scale-range sentences below stay where they are
+/// (they name the narrower fault); this closes the shape hole behind them.
+///
+/// # Errors
+///
+/// `bodyInvalid` naming the key and the family's recipe, or `modeUnsupported` for a family that
+/// has no latent pass at all.
+fn check_latent_pass_shape(family: &str, value: &Value) -> Result<(), ApiError> {
+    // A family with no latent pass at all is the pairing wall's business, not this one's: the
+    // stock sentence "needs an unmasked MiniMax H3 edit on the minimax-h3 family" (mirrored at
+    // `jobs.rs:4315`) is the one the differential truth test holds the door to, so this helper
+    // stays silent and lets that stronger wall answer.
+    if !matches!(family, "ltx-2" | "minimax-h3") {
+        return Ok(());
+    }
+    if !value.is_object() {
+        return Err(ApiError::new(ErrorKind::BodyInvalid)
+            .with_hint("latentUpscale must be an object".to_owned()));
+    }
+    if !crate::jobs_video::latent_upscale_settings_valid(value, family) {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(LATENT_RECIPE_LAW.to_owned()));
+    }
+    Ok(())
+}
+
+/// Whether a latent pass is stored in a form the family's compiler accepts. The write gate runs
+/// [`sheet_key_refusal`] with this law, so the only way an unfinished block reaches the injection
+/// loop is a sheet written by an earlier build; such a value is dropped with its reason named
+/// rather than turned into a row that dies after the card is bought.
+fn stored_latent_pass_is_legal(family: &str, value: &Value) -> bool {
+    matches!(family, "ltx-2" | "minimax-h3")
+        && value.is_object()
+        && crate::jobs_video::latent_upscale_settings_valid(value, family)
+}
+
+/// The sheet's share of the mode and family laws, run at the WRITE (the canvas-law ruling:
+/// a stored value becomes the shape of every dial-free row of its scope, so the door
+/// validates with the same predicates a row is held to, and refuses by naming the key).
+///
+/// # Errors
+///
+/// Names the stored key with the reason an operator can act on.
+pub(crate) fn sheet_key_refusal(family: &str, mode: &str, dials: &Dials) -> Result<(), String> {
+    let spec = MODE_SPECS
+        .iter()
+        .find(|spec| spec.mode == mode)
+        .ok_or_else(|| format!("mode '{mode}' has no fill-plane law"))?;
+    let video_arm = spec.target == ModeTarget::Video;
+    for name in defaults::SHEET_EXTRA_NAMES {
+        let Some(value) = SHEET_ACCESSORS
+            .iter()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, get)| get(dials))
+        else {
+            continue;
+        };
+        let key_is_video = name == "videoCompression" || (name == "latentUpscale" && video_arm);
+        if key_is_video != video_arm {
+            return Err(format!(
+                "dials.{name} is {}-arm vocabulary; '{family}:{mode}' runs the {}-arm recipe, so the key has no meaning in this combo",
+                if key_is_video { "video" } else { "image" },
+                if video_arm { "video" } else { "image" }
+            ));
+        }
+        if spec.forbids.contains(&name) {
+            return Err(format!(
+                "dials.{name} cannot be stored for '{family}:{mode}': mode '{mode}' does not run key '{name}'; it would trip the stock compiler's pairing laws"
+            ));
+        }
+        let shape = if video_arm && name == "latentUpscale" {
+            check_video_passthrough_shape(name, family, &value)
+        } else if matches!(name, "refine" | "upscaleModel" | "latentUpscale") {
+            check_passthrough_shape(name, &value)
+                .and_then(|()| {
+                    if name == "latentUpscale" {
+                        check_latent_pass_shape(family, &value)
+                    } else {
+                        Ok(())
+                    }
+                })
+        } else {
+            Ok(())
+        };
+        if let Err(problem) = shape {
+            return Err(format!(
+                "dials.{name} cannot be stored for '{family}:{mode}': {}",
+                problem.hint().unwrap_or("the value breaks the key's own shape law")
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Accessors for the sheet knobs, one table for the ladder and for the write gate so the
+/// two can never disagree about what a stored block carries.
+const SHEET_ACCESSORS: [(&str, defaults::DialAccessor); 5] = [
+    ("imageCompression", |d| {
+        d.image_compression.map(|value| json!(value))
+    }),
+    ("videoCompression", |d| {
+        d.video_compression.map(|value| json!(value))
+    }),
+    ("refine", |d| d.refine.clone()),
+    ("upscaleModel", |d| d.upscale_model.clone().map(Value::String)),
+    ("latentUpscale", |d| d.latent_upscale.clone()),
+];
+
 /// The fill dispatcher's verdict (LEG AF2-M24c, manager ruling 2): a mode word with
 /// a render arm fills an [`IntentPlan`]; the mode-`refmod` word fills a RefMod
 /// EXPORT MAP instead — the closed `jobs_refmod::compile`-shaped request the queue
@@ -1167,7 +1309,68 @@ pub(crate) fn fill_at(
             )));
         }
         check_passthrough_shape(key, value)?;
+        if key == "latentUpscale" {
+            check_latent_pass_shape(family, value)?;
+        }
         extras.insert(key.clone(), value.clone());
+    }
+
+    // The sheet knobs an operator reuses every job (owner ruling 2026-12-06): the refine
+    // pass, the `upscale` leg's model and the H3 latent pass may be STORED on the defaults
+    // sheet, so enabling an post-leg is one write instead of a stamp on every row. A row's
+    // own key always wins (the request tier ran in the loop above), `null` on the sheet
+    // means the key is absent, and a stored key this mode or family cannot run is DROPPED
+    // with a named reason rather than poisoning a row the engine could otherwise serve —
+    // the sheet outlives the row that made it. Shape is the door's own predicate, so a
+    // stored block is held to exactly the law a row's block answers.
+    let mut resize_from_sheet = false;
+    for key in IMAGE_SHEET_KNOBS {
+        if extras.contains_key(key) {
+            continue;
+        }
+        let Some(value) = sheet_extra_value(&fields, key) else {
+            continue;
+        };
+        if spec.forbids.contains(&key) {
+            dropped.push(DroppedField {
+                field: key,
+                reason: "the defaults sheet stores this key for the scope, but the mode does not run it",
+            });
+            continue;
+        }
+        if key == "latentUpscale" && !latent_upscale_partner_present(&extras, family) {
+            dropped.push(DroppedField {
+                field: key,
+                reason: "the sheet stores the H3 latent pass, but this row carries no h3Edit to pair it with (the stock compiler demands an unmasked minimax-h3 edit)",
+            });
+            continue;
+        }
+        if key == "latentUpscale" && !stored_latent_pass_is_legal(family, &value) {
+            dropped.push(DroppedField {
+                field: key,
+                reason: "the stored latent pass is not a recipe this family's compiler admits (minimax-h3 runs {model, regenerate{...}} or {model, scale, steps, denoise}); it was stored before the door learned to check it at the write",
+            });
+            continue;
+        }
+        check_passthrough_shape(key, &value)?;
+        resize_from_sheet |= key == "upscaleModel";
+        extras.insert(key.to_owned(), value);
+    }
+    // compile demands `inputResize` beside `upscaleModel`, and its dimensions plus padding
+    // must equal the intent's canvas (`jobs.rs:1141-1172`). The door owns the canvas, so a
+    // model that came from the SHEET gets the only value the law admits: the resolved canvas
+    // itself, unpadded, crop disabled. A row that named its own model still answers its own
+    // missing resize, exactly as before this leg.
+    if resize_from_sheet && !extras.contains_key("inputResize") {
+        if let (Some(width), Some(height)) = (
+            dial_value(&fields, "width"),
+            dial_value(&fields, "height"),
+        ) {
+            extras.insert(
+                "inputResize".to_owned(),
+                json!({ "width": width, "height": height, "crop": "disabled" }),
+            );
+        }
     }
 
     // The Director still arm (`h3Edit.ref2img: true`) has no strength dial to honour: its scheduler is
@@ -1517,6 +1720,7 @@ fn fill_video(
     let mut references = ReferenceArrays::default();
     let mut request_block: Option<Map<String, Value>> = None;
     let mut request_refmods: Option<Value> = None;
+    let mut dropped: Vec<DroppedField> = Vec::new();
     let block_key = crate::jobs_video::block(family);
 
     for (key, value) in request_extras.into_iter().flatten() {
@@ -1567,6 +1771,35 @@ fn fill_video(
                     VIDEO_PASSTHROUGH_KEYS.join(", ")
                 )));
             }
+        }
+    }
+
+    // The film arm's sheet knobs (one ruling, both arms): `latentUpscale` enables the latent
+    // pass, `videoCompression` writes the encode quality. A row's own key won in the loop
+    // above; a stored key the family cannot run is dropped with the reason rather than
+    // refusing a render the engine serves.
+    if !extras.contains_key("latentUpscale") {
+        if let Some(value) = sheet_extra_value(&fields, "latentUpscale") {
+            match check_video_passthrough_shape("latentUpscale", family, &value) {
+                Ok(()) => {
+                    extras.insert("latentUpscale".to_owned(), value);
+                }
+                Err(_) => dropped.push(DroppedField {
+                    field: "latentUpscale",
+                    reason: "the defaults sheet stores the latent pass, but this family's law refuses the stored block; the same key on the row answers the family's own sentence",
+                }),
+            }
+        }
+    }
+    if !extras.contains_key("output") {
+        if let Some(quality) = sheet_extra_value(&fields, "videoCompression") {
+            // The stock combine block is all-keys-or-absent, so the door writes the
+            // complete default block (`jobs_video::output_defaults`, the same home
+            // `effective_output` fills) with the operator's quality in it — never a partial
+            // block, which stock refuses.
+            let mut block = crate::jobs_video::output_defaults();
+            block["quality"] = quality;
+            extras.insert("output".to_owned(), block);
         }
     }
 
@@ -1637,7 +1870,7 @@ fn fill_video(
         seed_value_source,
         extras,
         slots,
-        dropped: Vec::new(),
+        dropped,
         recipe_id: VIDEO_RECIPE_ID,
         recipe_version: VIDEO_RECIPE_VERSION,
         key_law: KeyLaw::Video,
@@ -1997,6 +2230,11 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
             // are known.
             let upscale = value.as_object().expect("gated above");
             if upscale.get("regenerate").is_some() {
+                // The regenerate recipe is the compiler's own (`valid_regenerate`); the door now
+                // answers for it instead of leaving a malformed block to die at PREPARE.
+                if !crate::jobs_video::latent_upscale_settings_valid(value, family) {
+                    return Err(invalid(LATENT_RECIPE_LAW.to_owned()));
+                }
                 return Ok(());
             }
             let scale = upscale["scale"].as_f64();
@@ -2013,6 +2251,11 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
                     "latentUpscale.scale must be a finite number 1..=8 (the stock minimax-h3 law)"
                         .to_owned(),
                 ));
+            }
+            // Behind the scale sentences sits the recipe law: `{model, scale}` alone is not a
+            // minimax-h3 latent pass, and the compiler says so at PREPARE.
+            if !crate::jobs_video::latent_upscale_settings_valid(value, family) {
+                return Err(invalid(LATENT_RECIPE_LAW.to_owned()));
             }
         }
         "faceRefine" => {
@@ -3745,6 +3988,17 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
                     ));
                 }
             }
+            // Behind the door's own narrower sentences sits the compiler's whole VALUE law
+            // (`jobs::valid_refine`), asked here so a block cannot be accepted at the write and
+            // then refused at PREPARE. What the mirror above does not cover is `tiled` (the live
+            // trap: `tiled: true` was stored, queued and only died at PREPARE; the node wants
+            // `{tileWidth, tileHeight, overlap}` aligned to 8 with the overlap below the tile)
+            // and the shape of a `sigmas` schedule inside the block. `first_sigmas` is read from
+            // the block itself because this call carries no row; pairing that schedule against
+            // the row's own is the pairing wall below (`jobs.rs:1927`).
+            if !crate::jobs::valid_refine(value, object.contains_key("sigmas")) {
+                return Err(invalid(REFINE_VALUE_LAW.to_owned()));
+            }
         }
         "componentOverrides" => {
             let slots = ["textEncoders", "vaes", "audioVaes", "textProjections"];
@@ -4424,6 +4678,295 @@ mod tests {
         assert_eq!(dial_value(&plan.fields, "steps"), Some(json!(35)));
         assert_eq!(dial_source(&plan.fields, "steps"), "combo");
     }
+
+    // The sheet KNOBS (owner ruling 2026-12-06): the encode dials and the post-leg switches
+    // an operator reuses every job belong on the sheet, so enabling them is ONE write; the
+    // content keys (prompts, inputs, reference files) stay per-row on purpose, so a row is
+    // never rendered against material nobody sent it.
+
+    #[test]
+    fn a_stored_image_encode_dial_rides_a_dial_free_row_with_its_source_tag() {
+        let sheet = sheet(r#"{"combos":{"anima:t2i":{"imageCompression":2}}}"#);
+        let plan = fill("anima", "t2i", None, &sheet, Some(&full_slots()))
+            .expect("bare t2i fills")
+            .plan();
+        assert_eq!(dial_value(&plan.fields, "imageCompression"), Some(json!(2)));
+        assert_eq!(dial_source(&plan.fields, "imageCompression"), "combo");
+        assert_eq!(
+            plan.complete_or_refuse().expect("complete")["imageCompression"],
+            json!(2),
+            "the stored dial lands in the compile-ready intent, not just the preview"
+        );
+    }
+
+    #[test]
+    fn the_compression_floor_still_answers_when_no_tier_stores_the_key() {
+        let plan = fill("anima", "t2i", None, &DefaultsSheet::default(), None)
+            .expect("bare t2i fills")
+            .plan();
+        assert_eq!(dial_value(&plan.fields, "imageCompression"), Some(json!(44)));
+        assert_eq!(dial_source(&plan.fields, "imageCompression"), "floor");
+    }
+
+    #[test]
+    fn a_row_sending_its_own_compression_beats_the_stored_one() {
+        let sheet = sheet(r#"{"combos":{"anima:t2i":{"imageCompression":2}}}"#);
+        let mut request = full_slots();
+        extend(&mut request, r#"{"imageCompression": 90}"#);
+        let plan = fill("anima", "t2i", None, &sheet, Some(&request))
+            .expect("the row's own control key fills")
+            .plan();
+        assert_eq!(dial_value(&plan.fields, "imageCompression"), Some(json!(90)));
+        assert_eq!(dial_source(&plan.fields, "imageCompression"), "request");
+    }
+
+    #[test]
+    fn a_stored_upscale_model_enables_the_leg_and_the_door_derives_the_resize() {
+        // Mode `upscale` REQUIRES `upscaleModel` and `inputResize`; the sheet supplies the
+        // model, and the door writes the only resize the stock pairing law admits
+        // (`jobs.rs:1141-1172`: the dimensions plus padding equal the canvas — unpadded, that
+        // IS the canvas). The row still names its own input image: content is never defaulted.
+        let sheet = sheet(r#"{"combos":{"anima:upscale":{"upscaleModel":"4x-UltraSharp.safetensors"}}}"#);
+        let mut request = full_slots();
+        extend(&mut request, r#"{"inputImage":"in/seed.png"}"#);
+        let dials = Dials {
+            width: Some(1024),
+            height: Some(1024),
+            ..Dials::default()
+        };
+        let plan = fill("anima", "upscale", Some(&dials), &sheet, Some(&request))
+            .expect("the sheet supplies the model the mode requires")
+            .plan();
+        let intent = plan.complete_or_refuse().expect("complete");
+        assert_eq!(intent["upscaleModel"], json!("4x-UltraSharp.safetensors"));
+        assert_eq!(
+            intent["inputResize"],
+            json!({ "width": 1024, "height": 1024, "crop": "disabled" }),
+            "the resize the pairing law admits, derived from the resolved canvas"
+        );
+        assert_eq!(dial_source(&plan.fields, "upscaleModel"), "combo");
+    }
+
+    #[test]
+    fn a_row_naming_its_own_upscale_model_still_answers_its_missing_resize() {
+        // The derived resize is a SHEET convenience only: a row that carried the model by hand
+        // keeps the refusal it always got, so this leg cannot hide a pairing the operator must see.
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"inputImage":"in/seed.png","upscaleModel":"4x-UltraSharp.safetensors"}"#,
+        );
+        let dials = Dials {
+            width: Some(1024),
+            height: Some(1024),
+            ..Dials::default()
+        };
+        let error = fill("anima", "upscale", Some(&dials), &DefaultsSheet::default(), Some(&request))
+            .expect_err("the row owes its own inputResize");
+        let refusal = body(error);
+        assert!(
+            hint_names(&refusal, "inputResize"),
+            "the refusal names the missing key: {}",
+            refusal["hint"]
+        );
+    }
+
+    #[test]
+    fn a_latent_pass_that_is_not_a_family_recipe_refuses_at_the_door_on_both_arms() {
+        let still = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
+            "latentUpscale": {"model": "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors", "scale": 2}
+        }"#;
+        let refused = body(fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(still)),
+        )
+        .expect_err("`{model, scale}` is not a minimax-h3 latent pass"));
+        assert_eq!(refused["reason"], "bodyInvalid");
+        assert!(
+            hint_names(&refused, "owns this key's recipe per family"),
+            "{refused}"
+        );
+        let mut film = h3_slots("minimax_h3");
+        extend(
+            &mut film,
+            r#"{"latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2}}"#,
+        );
+        let refused = body(
+            fill("minimax-h3", "video", None, &sheet("{}"), Some(&film))
+                .expect_err("the film arm holds the same recipe law"),
+        );
+        assert_eq!(refused["reason"], "bodyInvalid");
+        assert!(hint_names(&refused, "steps, denoise"), "{refused}");
+    }
+
+    #[test]
+    fn a_latent_pass_stored_before_the_recipe_law_is_dropped_not_queued() {
+        let sheet = sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}},"combos":{"minimax-h3:i2i":{"latentUpscale":{"model":"up.safetensors","scale":2}}}}"#);
+        let row = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0}
+        }"#;
+        let plan = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet,
+            Some(&extras(row)),
+        )
+        .expect("the row still renders without the stored pass")
+        .plan();
+        assert!(
+            !plan.extras.contains_key("latentUpscale"),
+            "an illegal stored block never rides the row"
+        );
+        assert!(
+            plan.dropped.iter().any(|drop| {
+                drop.field == "latentUpscale" && drop.reason.contains("not a recipe this family")
+            }),
+            "the envelope names the reason: {:?}",
+            plan.dropped
+        );
+    }
+
+    #[test]
+    fn a_stored_latent_pass_is_dropped_from_a_row_that_carries_no_h3_edit() {
+        let sheet = sheet(r#"{"combos":{"minimax-h3:i2i":{"latentUpscale":{"model":"up.safetensors","scale":2,"steps":8,"denoise":0.5}}}}"#);
+        let mut request = full_slots();
+        extend(&mut request, r#"{"inputImage":"in/seed.png"}"#);
+        let dials = Dials {
+            denoise: Some(0.6),
+            width: Some(768),
+            height: Some(768),
+            ..Dials::default()
+        };
+        let plan = fill("minimax-h3", "i2i", Some(&dials), &sheet, Some(&request))
+            .expect("the row renders on the stock arm")
+            .plan();
+        assert!(
+            !plan.extras.contains_key("latentUpscale"),
+            "the latent pass needs the row's own h3Edit; it is not smuggled in"
+        );
+        assert!(
+            plan.dropped.iter().any(|drop| drop.field == "latentUpscale"
+                && drop.reason.contains("carries no h3Edit to pair it with")),
+            "the envelope says so: {:?}",
+            plan.dropped
+                .iter()
+                .map(|drop| drop.field)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_stored_video_encode_quality_writes_the_stock_complete_output_block() {
+        let spec = MODE_SPECS
+            .iter()
+            .find(|spec| spec.mode == "t2v")
+            .expect("every MODES word has a spec row");
+        let sheet = sheet(r#"{"combos":{"minimax-h3:t2v":{"videoCompression":19}}}"#);
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"h3":{"mode":"T2VA","audioVae":"Minimax\\minimax_h3_audio_vae_fp32.safetensors","shiftVideo":1,"shiftAudio":1}}"#,
+        );
+        let plan = fill_video(spec, "minimax-h3", None, &sheet, Some(&request))
+            .expect("a dial-free film fills");
+        let output = &plan.extras["output"];
+        assert_eq!(output["quality"], json!(19));
+        assert_eq!(output["codec"], json!("Auto"), "the block is the stock default row");
+        assert!(
+            crate::jobs_video::valid_output(output),
+            "stock counts the combine block all-keys-or-absent: {output}"
+        );
+        assert_eq!(dial_source(&plan.fields, "videoCompression"), "combo");
+    }
+
+    #[test]
+    fn the_write_gate_refuses_a_stored_key_the_combo_cannot_run() {
+        for (key, combo, needle) in [
+            (r#""imageCompression":2"#, "minimax-h3:t2v", "image-arm vocabulary"),
+            (r#""videoCompression":19"#, "anima:t2i", "video-arm vocabulary"),
+            (
+                r#""upscaleModel":"4x-UltraSharp.safetensors""#,
+                "anima:t2i",
+                "does not run key 'upscaleModel'",
+            ),
+            (
+                r#""refine":{"notAKey":1}"#,
+                "anima:refine",
+                "refine keys are width, height, denoise, upscaleModel, sigmas, tiled",
+            ),
+            (
+                r#""refine":{"width":1536,"height":1536,"denoise":0.35,"tiled":true}"#,
+                "anima:refine",
+                "Invalid refine: aligned size, denoise in (0, 1]",
+            ),
+            (
+                r#""latentUpscale":{"model":"up.safetensors","scale":9}"#,
+                "minimax-h3:t2v",
+                "latentUpscale.scale must be a finite number 1..=8",
+            ),
+            (
+                r#""latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2}"#,
+                "minimax-h3:i2i",
+                "owns this key's recipe per family",
+            ),
+            (
+                r#""latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2,"regenerate":{"target":"2K"}}"#,
+                "minimax-h3:t2v",
+                "owns this key's recipe per family",
+            ),
+        ] {
+            let (family, mode) = combo.split_once(':').expect("test combo");
+            let dials: Dials =
+                serde_json::from_str(&format!("{{{key}}}")).expect("test dials parse");
+            let problem = sheet_key_refusal(family, mode, &dials)
+                .expect_err("{combo} must refuse {key}");
+            assert!(
+                problem.contains(needle),
+                "{combo} storing {key}: expected the refusal to carry '{needle}', got '{problem}'"
+            );
+        }
+    }
+
+    #[test]
+    fn the_write_gate_accepts_the_knobs_a_combo_can_run() {
+        let dials: Dials = serde_json::from_str(
+            r#"{"imageCompression":2,"refine":{"width":1536,"height":1536,"denoise":0.35,"upscaleModel":"4x-UltraSharp.safetensors","tiled":{"tileWidth":512,"tileHeight":512,"overlap":64}}}"#,
+        )
+        .expect("test dials parse");
+        sheet_key_refusal("anima", "refine", &dials).expect("a refine combo runs both keys");
+        let film: Dials = serde_json::from_str(
+            r#"{"videoCompression":19,"latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2,"steps":8,"denoise":0.5}}"#,
+        )
+        .expect("test dials parse");
+        sheet_key_refusal("minimax-h3", "t2v", &film).expect("an H3 film runs both keys");
+        let still: Dials = serde_json::from_str(
+            r#"{"latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","regenerate":{"lora":"Minimax\\open_h3_regenerate_2k_native_svd_e0999_comfyui.safetensors","target":"2K","start":0.4}}}"#,
+        )
+        .expect("test dials parse");
+        sheet_key_refusal("minimax-h3", "i2i", &still)
+            .expect("a Hi-Res Regenerate recipe is storable on an H3 still combo");
+    }
+
+    /// The hole this leg closes (live, 2026-12-06): a stored or supplied `{model, scale}` on an H3
+    /// combo passed the door, queued, and died at PREPARE with the compiler's own words after the
+    /// VRAM handoff had bought the card. Both arms now answer at the door with the compiler's own
+    /// predicate (`jobs_video::latent_upscale_settings_valid`), and a value a sheet stored before
+    /// the law was an injection-time drop with its reason named.
 
     #[test]
     fn request_dial_beats_the_combo_tier() {
@@ -5249,9 +5792,9 @@ mod tests {
 
     /// Hi-Res Regenerate is a valid option on an H3 Image→Image row (owner scope 2026-12-05).
     /// The door's own mirror of the stock latent-upscale law owns only the scale range and the
-    /// family, and returns early when `regenerate` is present: the recipe itself (target grid,
-    /// `start` inside the published schedule, `Original` pinning `interpolation`) stays the stock
-    /// compiler's single home. What the door DOES own is the pairing: the node rejects masked
+    /// family, and the recipe itself is answered by the compiler's OWN predicate
+    /// (`jobs_video::latent_upscale_settings_valid`), so a half block is refused at the door
+    /// instead of at PREPARE. What the door adds on top is the pairing: the node rejects masked
     /// source latents, so a masked H3 edit refuses at the door, not in the drain.
     #[test]
     fn an_h3_image_to_image_row_admits_hi_res_regenerate_and_refuses_it_masked() {
