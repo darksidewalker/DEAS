@@ -1,11 +1,11 @@
 # News
 
-## 0.3.93 (unreleased)
+## 0.3.93
 
 - **LoRA strength survives off/on.** Switch a LoRA off and back on and it comes back at the strength you set, not 1 — in Advanced, Beginner and when adding from the Library.
 - **RTX Disk output is now simply Off or Automatic.** Automatic keeps the batch in RAM while it fits and uses the disk only when it does not — on every node pack, no update needed. The old *Always* did exactly the same, so it is gone; saved settings with it become Automatic. The setting can now also be found through search.
 
-## 0.3.92 (untagged; ships in 0.3.93)
+## 0.3.92 (untagged; shipped in 0.3.93)
 
 - **Continuity: fewer clips than the session has (issue #88).** A chain now resolves its clips even when the latent family is unknown on one side — a session made by an older backend, or a plan saved before DEAS stored the family. Continuing into a *different* family is still refused. If a step still shows no clip, send us the plan and the session name; the rule is unit-tested now.
 

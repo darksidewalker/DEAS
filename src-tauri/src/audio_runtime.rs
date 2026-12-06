@@ -1236,7 +1236,7 @@ fn msvc_environment() -> Vec<(String, String)> {
     #[cfg(windows)]
     {
         static CACHED: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-        return CACHED
+        CACHED
             .get_or_init(|| {
                 let installer = ["ProgramFiles(x86)", "ProgramFiles"]
                     .iter()
@@ -1293,10 +1293,12 @@ fn msvc_environment() -> Vec<(String, String)> {
                     .map(|out| parse_msvc_env(&String::from_utf8_lossy(&out.stdout)))
                     .unwrap_or_default()
             })
-            .clone();
+            .clone()
     }
     #[cfg(not(windows))]
-    Vec::new()
+    {
+        Vec::new()
+    }
 }
 
 fn overlap(previous: &[f32], current: &mut [f32]) {

@@ -1,6 +1,11 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
-## 0.3.92
+## 0.3.93
+
+- **LoRA strength memory.** `Workbench.dials.test.tsx` (Advanced tile off/on keeps 0.6; the memory is not captured as a Studio setting) and `Workbench.part5.test.tsx` (Beginner remove/re-add keeps 0.4). Both fail on 0.3.92 (`Workbench.tsx` reverted) and pass with the change.
+- **RTX Disk output Off/Automatic.** `jobs_video_post::tests::rtx_disk_tier_is_one_request_on_every_node_pack` (auto, 0.3.91 always+useMmap and legacy useMmap all compile to `disk_output: auto` on the refiner and `use_mmap` on Frame Generation; `legacy_disk_output` rewrites the refiner to `use_mmap` for a backend without the 0.5.71 input; off sends neither) and `TveBackendEnhance.test.tsx` (two options with nothing gated, 0.3.91 Always preferences load as Automatic). Node side unchanged: node pack 0.5.71 `_disk_output_mode` resolves always/use_mmap like auto (read from `nodes/nodes_rtx_upscaler_refiner.py`). Not run on a GPU.
+
+## 0.3.92 (shipped in 0.3.93)
 
 - **Continuity clip resolution with an unknown latent family (issue #88).** `src/lib/continuity.test.ts` pins `resolveClip()`: the clip continued from the pinned source is found; a session clip from a *different* family is refused; when either the session listing or the saved plan records no `mode_family`, resolution still returns the clip. Vitest 154 files / 2668 tests green, `npm run test:core` green, `tsc --noEmit` clean.
 

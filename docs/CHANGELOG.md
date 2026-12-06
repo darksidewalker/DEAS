@@ -6,8 +6,9 @@
 - **Changed: RTX Disk output is Off / Automatic, on every node pack (issue #86 follow-up).** 0.3.91 offered Off / Automatic / Always, but DaSiWa node pack 0.5.71 resolves `always` (and the legacy `use_mmap`) exactly like `auto`: the complete output batch stays in RAM while it fits and is written disk-backed only when it does not. *Always* was therefore a duplicate labelled *Always on disk*, and Automatic was refused on older packs although their `use_mmap` does the same. Now the refiner always receives `disk_output: auto` (the node logs the fallback with its disk budget), and native rewrites it to `use_mmap` when the backend lacks the 0.5.71 input — no update gate, no refusal. Saved preferences and history intents with `always`/`useMmap` load and run as Automatic. No node pack change.
 - **Fixed: the Disk output select was missing from settings search.** It now has a `searchIndex` entry (aliases memory, disk, mmap, RAM).
 - Internal: `package-lock.json` carries the app version again (0.3.92 had left it at 0.3.91).
+- Internal: the Windows-only MSVC environment lookup from 0.3.91 (`audio_runtime::msvc_environment`) no longer trips the Windows-target strict clippy gate (`needless_return`); behaviour unchanged.
 
-## 0.3.92
+## 0.3.92 (untagged; shipped in 0.3.93)
 
 - **A Continuity chain keeps its clips when the latent family is unknown (issue #88).** To attach a step's clip, `resolveClip()` matches the session clip made from the pinned imported video by `sourceId`, frame size and latent family (`mode_family`). A session listing from an older node pack, or a plan saved before DEAS recorded the family, carried no family: the comparison failed and resolution returned nothing, so the step silently had no clip and the panel showed fewer clips than the session contained. A known family must still match; an unknown one matches, exactly like the role guard added in 0.3.90. Unit-tested in `src/lib/continuity.test.ts` (same family, different family, unknown on either side).
 
