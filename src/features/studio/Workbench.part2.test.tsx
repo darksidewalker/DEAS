@@ -370,6 +370,23 @@ test.each(['cancel','download'] as const)('missing latent model opens the actual
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
 
+test('Linux Slider compare plays both videos from blob copies, never asset:// (WebKitGTK cannot)',async()=>{
+ vi.spyOn(navigator,'userAgent','get').mockReturnValue('Linux');
+ const job:JobStatus={...heldJob('video-pair','succeeded'),outputRoot:'/old/output',outputs:[{filename:'processed.mp4',subfolder:'',type:'output',format:'video/mp4',role:'processed'},{filename:'original.mp4',subfolder:'',type:'output',format:'video/mp4',role:'original'}]};
+ vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([job]));
+ const fetched:string[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(src:string)=>{fetched.push(src);return new Response(new Blob([src]));}));
+ vi.stubGlobal('URL',Object.assign(class extends URL {},{createObjectURL:vi.fn((b:Blob)=>`blob:${b.size}-${Math.random()}`),revokeObjectURL:vi.fn()}));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl}/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector('[data-edit-compare]')).toBeTruthy());
+ fireEvent.click(document.querySelector('[data-edit-compare]')!);
+ await waitFor(()=>expect(document.querySelectorAll('.wb-compare video')).toHaveLength(2));
+ const [original,edited]=[...document.querySelectorAll<HTMLVideoElement>('.wb-compare video')];
+ expect(original.getAttribute('src')).toMatch(/^blob:/);expect(edited.getAttribute('src')).toMatch(/^blob:/);
+ expect(fetched).toEqual(expect.arrayContaining(['asset://localhost//old/output/original.mp4','asset://localhost//old/output/processed.mp4']));
+ expect(original.getAttribute('src')).not.toBe(edited.getAttribute('src'));
+});
+
 test.each([true,false])('paired video role selection renders one player even without output root (%s)',async owned=>{
  const job:JobStatus={...heldJob('video-pair','succeeded'),...(owned?{outputRoot:'/old/output'}:{}),outputs:[{filename:'processed.mp4',subfolder:'',type:'output',format:'video/mp4',role:'processed'},{filename:'original.mp4',subfolder:'',type:'output',format:'video/mp4',role:'original'},{filename:'processed-first.png',subfolder:'frames',type:'output',role:'processed'},{filename:'original-last.png',subfolder:'frames',type:'output',role:'original'}]};
  vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([job]));

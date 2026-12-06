@@ -423,6 +423,17 @@ fn untagged_progressive_h3_output_blocks_post_processing_but_not_a_join() {
     let result = parse(&v).unwrap();
     assert_eq!(result.blockers, ["fieldOrderUnknown", "colorUnknown"]);
     assert!(result.join_blockers.is_empty());
+    // Node pack 0.5.72+ exports: BT.709 primaries/transfer with the BT.601 matrix they were always
+    // encoded with. Still not BT.709 for post-processing, but joinable like the untagged ones.
+    let mut v = metadata();
+    let stream = v["streams"][0].as_object_mut().unwrap();
+    stream.remove("field_order");
+    stream.insert("color_space".into(), json!("smpte170m"));
+    stream.insert("r_frame_rate".into(), json!("24/1"));
+    stream.insert("avg_frame_rate".into(), json!("24/1"));
+    let result = parse(&v).unwrap();
+    assert_eq!(result.blockers, ["fieldOrderUnknown", "colorUnknown"]);
+    assert!(result.join_blockers.is_empty());
     // Explicitly tagged non-BT.709 colour still blocks a join (the clips would be read differently).
     let mut v = metadata();
     v["streams"][0]["color_primaries"] = json!("bt470bg");

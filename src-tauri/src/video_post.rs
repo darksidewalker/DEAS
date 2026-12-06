@@ -709,7 +709,10 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
         block("colorUnknown");
     }
     let untagged = |v: &str| matches!(v, "unknown" | "unspecified");
-    let colour_untagged = untagged(transfer) && untagged(primaries) && untagged(space);
+    // DaSiWa node pack 0.5.72+ tags its exports with what they always were (BT.601 matrix on
+    // BT.709 primaries/transfer); the pack's assembly joins them with its older untagged exports.
+    let colour_untagged = (untagged(transfer) && untagged(primaries) && untagged(space))
+        || (transfer == "bt709" && primaries == "bt709" && space == "smpte170m");
     match v.get("sample_aspect_ratio") {
         None => block("pixelAspectUnknown"),
         Some(Value::String(s)) if matches!(s.as_str(), "N/A" | "0:1" | "0:0") => {

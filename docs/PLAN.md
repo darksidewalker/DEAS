@@ -808,7 +808,7 @@ Acceptance:
 **Type:** ACCEPT · **Needs:** NATIVE, WIN
 
 **Slider compare for videos. Status: implemented in 0.2.40** — `CompareView.tsx` `video` mode renders the Original/Processed pair as two muted HTML `<video>` elements under one divider/zoom; the original drives playback and the processed copy re-seeks when it drifts more than 60 ms; one play/pause button. Audio-only outputs keep the disabled Slider with its reason.
-- [ ] Linux: the compare pair uses WebKit `<video>`, not the libmpv `NativeVideo` path the rest of Workbench video uses (WebKit `<video>` previously froze on NVDEC caps). Verify real TVE/latent-upscale pairs in the shipped WebKitGTK app; if playback freezes, switch to a native two-surface/clip layout or a still-frame compare.
+- [ ] Linux: the compare pair uses WebKit `<video>`, not the libmpv `NativeVideo` path the rest of Workbench video uses. Since 0.3.94 both sides load from `blob:` copies (0.3.93 and earlier passed `asset://` URLs, which WebKitGTK never plays, so the Slider was empty). Still open: verify real TVE/latent-upscale pairs in the shipped WebKitGTK app (decode, sync, memory for long clips); if playback freezes, switch to a native two-surface/clip layout or a still-frame compare.
 - [ ] Mismatched geometry/fps/duration (TVE upscale, frame generation) is unverified on real pairs; frame-accurate start, loop and audio choice are not implemented. Windows WebView2 playback acceptance separately.
 
 #### UX-08 · Dock tabs changed/active count

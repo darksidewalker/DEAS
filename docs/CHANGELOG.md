@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.94
+
+- **Fixed: the Slider compare for an Original/Processed video pair stayed empty on Linux.** The two layered compare videos were loaded from `asset://` file URLs, which WebKitGTK never plays (it fails before reading the file), so nothing appeared inside the preview. On Linux both sides now play from in-memory `blob:` copies of the files (one copy per side while the Slider is open); a load failure shows its error in the preview caption. Windows and images are unchanged.
+- **Fixed: HD video outputs played greener and cooler than they are (needs DaSiWa node pack 0.5.72, Backend → Upgrade).** The node pack encodes every video with the BT.601 colour matrix but did not say so in the file; players then guess BT.709 for HD sizes, so an upscaled result (e.g. RelayVSR ×2 to 1600×896) looked differently coloured than its 448p original, most visibly in the Slider compare. Pack 0.5.72 tags its outputs (BT.709 primaries/transfer, BT.601 matrix, limited range); pixels are unchanged. DEAS' Join clips check accepts those tags like the untagged older outputs, and the pack's assembly joins old and new clips. Outputs written before the upgrade stay untagged and keep the old colour guess.
+- Docs: RelayVSR **Detail** below 1 reduces the bright halos the decoder adds along high-contrast edges in fast motion (measured on an 800×448 H3 clip: edge overshoot 1.8 levels at 1.0, 0.68 at 0.6, 0.30 at 0.4).
+
 ## 0.3.93
 
 - **New: a LoRA keeps its strength when you switch it off and on again.** Deselecting a LoRA removed it from the selection, so selecting it again started at 1. DEAS now remembers the last strength per LoRA (`studio.loraStrengths`, up to 256 LoRAs, 1 is not stored) and uses it when the LoRA is selected again — Advanced LoRA tiles, Beginner LoRAs and Library → Add to Studio. The memory sits outside the `studio.run.` settings, so presets, project drafts and Reset neither carry nor clear it. UI-tested in Advanced and Beginner.
