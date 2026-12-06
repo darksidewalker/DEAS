@@ -1503,7 +1503,10 @@ pub(crate) async fn queue_post(
     // live in `fill_plane::check_refmod_bundles`; `PlaneState::models_roots` is the same vector
     // the library index walks (boot's settings read).
     fill_plane::check_refmod_bundles(&plan, state.models_roots().as_deref())?;
-    // P7: only a complete intent becomes a row; the refusal names every open slot.
+    // MODEL-FILE EXISTENCE LAW (owner ruling 2026-12-06): an `upscaleModel`, a `refine.upscaleModel`
+    // or a `latentUpscale.model` the models library does not have is refused HERE, not at the backend
+    // after the cycle bought the card. Same wall shape and the same roots as the RefMod law above.
+    fill_plane::check_upscale_model_files(&plan, state.models_roots().as_deref())?;
     if let Err(missing) = plan.complete_or_refuse() {
         return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
             "the row would not be drain-ready; supply {} in the request (slot resolution from the library ships with M3b)",
@@ -2037,6 +2040,9 @@ pub(crate) async fn video_story(
     // rides the BASE body (a step's key set is closed and adds none), so the probe fill answers
     // for the whole story before any step is expanded.
     fill_plane::check_refmod_bundles(&probe_plan, state.models_roots().as_deref())?;
+    // MODEL-FILE EXISTENCE LAW (2026-12-06), same wall as the queue door: the seats ride the BASE
+    // body too, so the probe fill answers for the whole story before any step is expanded.
+    fill_plane::check_upscale_model_files(&probe_plan, state.models_roots().as_deref())?;
     if let Err(missing) = probe_plan.complete_or_refuse() {
         return Err(invalid(format!(
             "the story rows would not be drain-ready; supply {} in base (the ordinary queue door's P7 law)",

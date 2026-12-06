@@ -1356,6 +1356,22 @@ pub(crate) fn fill_at(
         resize_from_sheet |= key == "upscaleModel";
         extras.insert(key.to_owned(), value);
     }
+    // A temporal-latent image recipe has no tiled refine: the stock compiler refuses it at PREPARE
+    // (`jobs.rs:1224`), which is after the cycle has already bought the VRAM card. The recipe is
+    // what the row's own `family` / `diffusion` resolve to, so the door asks the compiler's OWN
+    // chain (`jobs::image_recipe_of`) the moment both sides are known, and answers with the
+    // compiler's sentence. A `refine` stored on the defaults sheet is therefore caught by the first
+    // row that resolves to such a recipe - with the fix named - instead of poisoning every row of
+    // that scope (owner ruling 2026-12-06: check it at the queue, before generate).
+    if extras
+        .get("refine")
+        .is_some_and(|block| block.get("tiled").is_some())
+        && crate::jobs::image_recipe_of(Some(family), extras.get("diffusion")).temporal_latent
+    {
+        return Err(ApiError::new(ErrorKind::ModeUnsupported).with_hint(
+            "Invalid refine.tiled: tiled diffusion does not support temporal latent families - this row resolves to a temporal-latent image recipe; drop refine.tiled (the refine pass runs untiled) or pick a family whose image recipe is not temporal".to_owned(),
+        ));
+    }
     // compile demands `inputResize` beside `upscaleModel`, and its dimensions plus padding
     // must equal the intent's canvas (`jobs.rs:1141-1172`). The door owns the canvas, so a
     // model that came from the SHEET gets the only value the law admits: the resolved canvas
@@ -2588,6 +2604,106 @@ fn refmod_bundle_resolves(roots: &[std::path::PathBuf], name: &str) -> bool {
     let within = format!("refmods/{bare}.safetensors")
         .replace('/', std::path::MAIN_SEPARATOR_STR);
     contained && roots.iter().any(|root| root.join(&within).is_file())
+}
+
+/// The seats that name a model FILE in the engine's models library, each with the folder it
+/// resolves against. Measured on this box: the backend takes a bare file name and looks inside the
+/// category folder, so `2x-AnimeSharpV4_RCAN.safetensors` is `upscale_models/<name>`.
+const MODEL_FILE_SEATS: [(&str, &str); 3] = [
+    ("upscaleModel", "upscale_models"),
+    ("refine.upscaleModel", "upscale_models"),
+    ("latentUpscale.model", "latent_upscale_models"),
+];
+
+/// The model-file seat check at the queue door (owner ruling 2026-12-06: the agent must be able to
+/// fix this before it calls generate). A row - or a value stored on the defaults sheet, which
+/// becomes the shape of every dial-free row of its scope - naming an upscale model the engine does
+/// not have used to queue cleanly, buy the VRAM card in the cycle's handoff, and only then reach the
+/// backend: `Diagnostic upscaleModels are not available on this backend: <name>`, a failed row and a
+/// spent cycle. Same posture as [`check_refmod_bundles`]: the door stats the folder and refuses by
+/// naming the seat and the name; when no models root is readable it refuses too, because it cannot
+/// PROVE the file is there. The hint stays inside the E26 privacy law: it names the FOLDER, never a
+/// root path.
+pub(crate) fn check_upscale_model_files(
+    plan: &IntentPlan,
+    roots: Option<&[std::path::PathBuf]>,
+) -> Result<(), ApiError> {
+    let named: Vec<(&str, &str, &str)> = [
+        (
+            "upscaleModel",
+            plan.extras().get("upscaleModel").and_then(Value::as_str),
+        ),
+        (
+            "refine.upscaleModel",
+            plan.extras()
+                .get("refine")
+                .and_then(|block| block.get("upscaleModel"))
+                .and_then(Value::as_str),
+        ),
+        (
+            "latentUpscale.model",
+            plan.extras()
+                .get("latentUpscale")
+                .and_then(|block| block.get("model"))
+                .and_then(Value::as_str),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(seat, name)| {
+        let name = name?;
+        // A regenerate-only take pins the interpolation kernel instead of loading a file
+        // (`validate_latent_upscale`: `model == "interpolation"` when `target` is `Original`),
+        // so there is nothing on the shelf to stat.
+        if name == "interpolation" {
+            return None;
+        }
+        let folder = MODEL_FILE_SEATS
+            .into_iter()
+            .find(|(here, _)| *here == seat)
+            .map(|(_, folder)| folder)
+            .unwrap_or("upscale_models");
+        Some((seat, name, folder))
+    })
+    .collect();
+    if named.is_empty() {
+        return Ok(());
+    }
+    let seats = named
+        .iter()
+        .map(|(seat, name, _)| format!("{seat}: {name}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if roots.is_none_or(|roots| roots.is_empty()) {
+        return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+            "{seats}: no configured models folder is readable, so the door cannot stat the engine's model folders (`<models root>/upscale_models`, `<models root>/latent_upscale_models`) - open the owned DEAS environment, or drop the key rather than queue a render the backend would refuse"
+        )));
+    }
+    let missing = named
+        .into_iter()
+        .filter(|(_, name, folder)| !model_file_resolves(roots.unwrap_or(&[]), folder, name))
+        .map(|(seat, name, folder)| format!("{seat}: {name} (looked in `<models root>/{folder}/`)"))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(ErrorKind::ModelMissing).with_hint(format!(
+        "{seats}: none of these files is in the engine's models library - {}. An upscale model must sit at `<models root>/upscale_models/<name>`, a latent upscaler at `<models root>/latent_upscale_models/<name>`, and `interpolation` is the only legal non-file model value (a regenerate-only take). Read the names that resolve from the Workbench's model library; this row would otherwise have reached the backend and failed there ('Diagnostic upscaleModels are not available on this backend: <name>') after the cycle had already bought the card",
+        missing.join("; ")
+    )))
+}
+
+/// One model file's honest stat: tried as `<folder>/<name>` (the seat's own folder, which is how the
+/// backend resolves a bare name) and as `<name>` verbatim (a row that already carries its folder).
+/// A name with an empty, `.` or `..` component never resolves - `comfy_model_name` refuses those at
+/// the shape wall, this is the defense in depth the stat itself needs.
+fn model_file_resolves(roots: &[std::path::PathBuf], folder: &str, name: &str) -> bool {
+    [format!("{folder}/{name}"), name.to_owned()].iter().any(|relative| {
+        let contained = relative
+            .split(['/', '\\'])
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+        let within = relative.replace('/', std::path::MAIN_SEPARATOR_STR);
+        contained && roots.iter().any(|root| root.join(&within).is_file())
+    })
 }
 
 /// REF2VA media items from the reference arrays: lane order images, then videos,
@@ -4940,6 +5056,110 @@ mod tests {
                 "{combo} storing {key}: expected the refusal to carry '{needle}', got '{problem}'"
             );
         }
+    }
+
+    /// The queue-time half of the two model-library traps found live on 0.3.97: a `refine.tiled`
+    /// on a family whose image recipe is temporal-latent (`anima`, `krea-2`, `minimax-h3`) died at
+    /// PREPARE, and a model FILE the library does not have died at the BACKEND - in both cases after
+    /// the cycle's handoff had bought the card. The door now answers both, by asking the compiler's
+    /// own recipe chain (`jobs::image_recipe_of`) and by stat-ing the shelf (the RefMod law's shape).
+    #[test]
+    fn a_tiled_refine_on_a_temporal_latent_family_refuses_at_the_queue() {
+        let tiled = r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"tiled":{"tileWidth":512,"tileHeight":512,"overlap":64}}}"#;
+        let refused = body(
+            fill("anima", "refine", None, &sheet("{}"), Some(&extras(tiled)))
+                .expect_err("anima's recipe is temporal-latent: tiled refine never reaches the spool"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(
+            hint_names(&refused, "tiled diffusion does not support temporal latent families"),
+            "{refused}"
+        );
+        let admitted = fill("sdxl", "refine", None, &sheet("{}"), Some(&extras(tiled)))
+            .expect("sdxl's recipe is not temporal-latent, so the same block is admitted")
+            .plan();
+        assert!(admitted.extras.contains_key("refine"));
+        // The same family with an untiled refine is untouched by this wall.
+        fill(
+            "anima",
+            "refine",
+            None,
+            &sheet("{}"),
+            Some(&extras(r#"{"refine":{"width":1536,"height":1536,"denoise":0.4}}"#)),
+        )
+        .expect("untiled refine on a temporal family stays legal");
+    }
+
+    #[test]
+    fn a_model_file_the_library_does_not_have_refuses_at_the_queue() {
+        let shelf = tempfile::TempDir::new().expect("a temp models root");
+        std::fs::create_dir_all(shelf.path().join("upscale_models")).expect("the shelf folder");
+        std::fs::write(
+            shelf.path().join("upscale_models/2x-AnimeSharpV4_RCAN.safetensors"),
+            b"x",
+        )
+        .expect("a listed model file");
+        let roots = vec![shelf.path().to_path_buf()];
+        let listed = fill(
+            "sdxl",
+            "refine",
+            None,
+            &sheet("{}"),
+            Some(&extras(
+                r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"}}"#,
+            )),
+        )
+        .expect("the refine leg fills")
+        .plan();
+        check_upscale_model_files(&listed, Some(&roots))
+            .expect("the file sits in <models root>/upscale_models");
+        let absent = fill(
+            "sdxl",
+            "refine",
+            None,
+            &sheet("{}"),
+            Some(&extras(
+                r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"upscaleModel":"4x-UltraSharp.safetensors"}}"#,
+            )),
+        )
+        .expect("the shape wall admits a plausible name; the shelf is the question")
+        .plan();
+        let problem = check_upscale_model_files(&absent, Some(&roots))
+            .expect_err("a name the shelf does not have is a queue refusal, not a spent cycle");
+        let hint = problem.hint().unwrap_or_default().to_owned();
+        assert!(hint.contains("refine.upscaleModel: 4x-UltraSharp.safetensors"), "{hint}");
+        assert!(hint.contains("upscale_models"), "{hint}");
+        // No readable models root is the honest "cannot prove it" answer, same as the RefMod law.
+        let blind = check_upscale_model_files(&absent, None)
+            .expect_err("a shelf that cannot be stat-ed never admits the row");
+        assert!(
+            blind.hint().unwrap_or_default().contains("no configured models folder is readable"),
+            "{}",
+            blind.hint().unwrap_or_default()
+        );
+        // `interpolation` is a kernel, not a file: a regenerate-only take has nothing to stat.
+        let still = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(
+                r#"{
+                    "checkpoint": "minimax_h3/model.safetensors",
+                    "positivePrompt": "a lighthouse at dusk",
+                    "outputPrefix": "agent/run",
+                    "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+                    "inputImage": "deas-inputs/pic.png",
+                    "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
+                    "latentUpscale": {"model": "interpolation", "regenerate": {
+                        "lora": "minimax_h3/open_h3_regenerate_native.safetensors", "target": "Original", "start": 0.6
+                    }}
+                }"#,
+            )),
+        )
+        .expect("the regenerate-only take pins the interpolation kernel")
+        .plan();
+        check_upscale_model_files(&still, Some(&roots)).expect("`interpolation` is never stat-ed");
     }
 
     #[test]

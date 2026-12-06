@@ -1203,23 +1203,10 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         }
     }
     // The family declares latent/negative/sampling patch; unknown architectures keep the plain graph.
-    let recipe = object
-        .get("family")
-        .and_then(Value::as_str)
-        .and_then(crate::model_families::image_recipe_by_id)
-        .or_else(|| {
-            diffusion.and_then(|d| {
-                d.get("family")
-                    .and_then(Value::as_str)
-                    .and_then(crate::model_families::image_recipe_by_id)
-                    .or_else(|| {
-                        d["clipType"]
-                            .as_str()
-                            .map(crate::model_families::image_recipe)
-                    })
-            })
-        })
-        .unwrap_or_default();
+    let recipe = image_recipe_of(
+        object.get("family").and_then(Value::as_str),
+        diffusion,
+    );
     if recipe.temporal_latent && refine.is_some_and(|r| r.get("tiled").is_some()) {
         return Err(
             "Invalid refine.tiled: tiled diffusion does not support temporal latent families"
@@ -1906,6 +1893,32 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
         graph["7"]["inputs"]["images"] = json!(["PG", 0]);
     }
     Ok(())
+}
+
+/// The image recipe an intent resolves to: the chain (intent `family` → `diffusion.family` →
+/// `diffusion.clipType`) that decides `temporal_latent`, negative/sampling patches and the encode
+/// node. Split out of the image validator so the Agent API door can answer the laws that read this
+/// recipe (tiled refine on a temporal-latent family) at the QUEUE, where the caller can still fix
+/// the row, instead of at PREPARE - after the cycle's VRAM handoff had already bought the card.
+pub(crate) fn image_recipe_of(
+    family: Option<&str>,
+    diffusion: Option<&Value>,
+) -> crate::model_families::ImageRecipe {
+    family
+        .and_then(crate::model_families::image_recipe_by_id)
+        .or_else(|| {
+            diffusion.and_then(|d| {
+                d.get("family")
+                    .and_then(Value::as_str)
+                    .and_then(crate::model_families::image_recipe_by_id)
+                    .or_else(|| {
+                        d["clipType"]
+                            .as_str()
+                            .map(crate::model_families::image_recipe)
+                    })
+            })
+        })
+        .unwrap_or_default()
 }
 
 pub(crate) fn valid_refine(r: &Value, first_sigmas: bool) -> bool {

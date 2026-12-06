@@ -299,6 +299,26 @@ pub(super) async fn door(kit: &Kit, body: &Value) -> Result<Value, Value> {
             }
         }
     }
+    // MODEL-FILE EXISTENCE LAW (2026-12-06): the queue door stats every model FILE the row names
+    // (`upscaleModel`, `refine.upscaleModel`, `latentUpscale.model`) inside its category folder, so
+    // a name the library does not have is refused at the queue instead of at the backend after the
+    // cycle bought the card. The harness is about the INTENT, so it places each named file on the
+    // fixture shelf - the honest stand-in for "the library has it", exactly as the loops above stand
+    // in for an uploaded reference and a trained bundle. The ABSENCE refusal itself is pinned at the
+    // unit wall (`fill_plane::a_model_file_the_library_does_not_have_refuses_at_the_queue`).
+    for (folder, name) in model_file_names(body) {
+        for root in kit.models_roots() {
+            let target = root
+                .join(folder)
+                .join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("model folder");
+            }
+            if !target.exists() {
+                std::fs::write(&target, b"fixture-model").expect("placed fixture model file");
+            }
+        }
+    }
     let request = Request::builder()
         .method("POST")
         .uri("http://127.0.0.1:8790/v1/queue")
@@ -314,6 +334,36 @@ pub(super) async fn door(kit: &Kit, body: &Value) -> Result<Value, Value> {
 /// Every RefMod row name a request body carries: the video arm's top-level bag and any arm's
 /// bag nested one level inside a block (`h3Edit.refmods`). The law reads the FILLED plan; this
 /// is the harness-side scan that keeps the two in step for the fixture.
+/// The model FILES a queue body names, each with the models-library folder the door stats it in
+/// (`fill_plane::check_upscale_model_files` keeps the same three seats). `interpolation` is the
+/// regenerate-only kernel, not a file, so the shelf has nothing to hold for it.
+fn model_file_names(body: &Value) -> Vec<(&'static str, String)> {
+    let Some(object) = body.as_object() else {
+        return Vec::new();
+    };
+    let mut seats: Vec<(&'static str, String)> = Vec::new();
+    if let Some(name) = object.get("upscaleModel").and_then(Value::as_str) {
+        seats.push(("upscale_models", name.to_owned()));
+    }
+    if let Some(name) = object
+        .get("refine")
+        .and_then(|block| block.get("upscaleModel"))
+        .and_then(Value::as_str)
+    {
+        seats.push(("upscale_models", name.to_owned()));
+    }
+    if let Some(name) = object
+        .get("latentUpscale")
+        .and_then(|block| block.get("model"))
+        .and_then(Value::as_str)
+        .filter(|name| *name != "interpolation")
+    {
+        seats.push(("latent_upscale_models", name.to_owned()));
+    }
+    seats.retain(|(_, name)| !name.is_empty());
+    seats
+}
+
 fn refmod_row_names(body: &Value) -> Vec<String> {
     let mut names = Vec::new();
     if let Some(object) = body.as_object() {

@@ -86,6 +86,16 @@ pub(crate) enum ErrorKind {
     /// name, or the file name with `.safetensors`). The sibling of [`Self::InputMissing`]:
     /// that word is the INPUT plane, this one is the models plane.
     RefmodMissing,
+    /// A queue body (or a value stored on the defaults sheet, which becomes the shape of every
+    /// dial-free row of its scope) named a model FILE the engine's models library does not have:
+    /// the `upscale` leg's `upscaleModel`, a `refine.upscaleModel`, or a `latentUpscale.model`.
+    /// Such a row used to queue, buy the VRAM card in the cycle's handoff, and only then reach the
+    /// backend, which answered `Diagnostic upscaleModels are not available on this backend: <name>`
+    /// and failed the row (owner ruling 2026-12-06: the agent must be able to fix this before it
+    /// calls generate). The hint names the seat, the folder the file must sit in and the name that
+    /// did not resolve. Sibling of [`Self::RefmodMissing`] and [`Self::InputMissing`]: the models
+    /// plane, the reference plane and the input plane each keep one word.
+    ModelMissing,
     /// A byte crossing the network (or leaving the process through a byte door)
     /// breached a configured cap from the guard file's `caps` block (LEG MEDIA-1,
     /// owner ruling E21: caps are NETWORK caps). The canonical status is 413 —
@@ -96,7 +106,7 @@ pub(crate) enum ErrorKind {
 }
 
 /// All taxonomy members; keeps the enum closed and drives the errors surface.
-pub(crate) const ALL_KINDS: [ErrorKind; 26] = [
+pub(crate) const ALL_KINDS: [ErrorKind; 27] = [
     ErrorKind::OriginDenied,
     ErrorKind::HostDenied,
     ErrorKind::KeyMissing,
@@ -122,6 +132,7 @@ pub(crate) const ALL_KINDS: [ErrorKind; 26] = [
     ErrorKind::SpoolFull,
     ErrorKind::InputMissing,
     ErrorKind::RefmodMissing,
+    ErrorKind::ModelMissing,
     ErrorKind::CapExceeded,
 ];
 
@@ -154,6 +165,7 @@ impl ErrorKind {
             Self::SpoolFull => "spoolFull",
             Self::InputMissing => "inputMissing",
             Self::RefmodMissing => "refmodMissing",
+            Self::ModelMissing => "modelMissing",
             Self::CapExceeded => "capExceeded",
         }
     }
@@ -186,6 +198,7 @@ impl ErrorKind {
             Self::SpoolFull => "SPOOL_FULL",
             Self::InputMissing => "INPUT_MISSING",
             Self::RefmodMissing => "REFMOD_MISSING",
+            Self::ModelMissing => "MODEL_MISSING",
             Self::CapExceeded => "CAP_EXCEEDED",
         }
     }
@@ -223,7 +236,9 @@ impl ErrorKind {
             // remedy lives in the request (place the file, or drop the reference).
             // A RefMod bundle the engine does not have is the same intent-class 422: the
             // remedy lives in the request (drop the row) or in the refmods folder (place it).
-            Self::InputMissing | Self::RefmodMissing => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::InputMissing | Self::RefmodMissing | Self::ModelMissing => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             // The canonical home of the cap word is the upload wall: bytes that
             // arrived over the network past a configured cap. The byte doors
             // re-state it as 409 via `ApiError::with_status` (the payload is

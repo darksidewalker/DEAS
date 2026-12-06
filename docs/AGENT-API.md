@@ -176,6 +176,7 @@ is judgment: `BODY_INVALID` = you, missing-library words = owner). Common ones:
 | `JOB_UNKNOWN` | 503 | that job id aged out of the recent window |
 | `INPUT_MISSING` | 422 | placement name not on the shelf — see §4 uploads |
 | `REFMOD_MISSING` | 422 | a `refmods` row names no bundle in the engine's `refmods` folder — place it or drop the row (see §3.7) |
+| `MODEL_MISSING` | 422 | an `upscaleModel`, `refine.upscaleModel` or `latentUpscale.model` names no file in the engine's models library — the hint names the seat, the folder it must sit in and the name; `interpolation` (a regenerate-only take) is the only legal non-file value (see §5.4b) |
 
 ---
 
@@ -672,7 +673,21 @@ The walls, in the door's own words (all measured at the write, never in a render
   are the words of `jobs::valid_refine`, the predicate PREPARE applies; `tiled: true` was the live
   trap (stored, queued, died after the card was bought). The door's narrower sentences (edges,
   the 16.7M ceiling, `refine.denoise`, the listed model name) still answer first when they are the
-  fault.
+  fault. Two more walls answer at the QUEUE, before `generate` is ever called (owner ruling
+  2026-12-06), because both used to cost a spent cycle:
+- a `refine.tiled` on a family whose **image recipe is temporal-latent** (`anima`, `krea-2`,
+  `minimax-h3`, `minimax-h3-hyperflow`) is `MODE_UNSUPPORTED`: `Invalid refine.tiled: tiled diffusion
+  does not support temporal latent families - this row resolves to a temporal-latent image recipe;
+  drop refine.tiled (the refine pass runs untiled) or pick a family whose image recipe is not
+  temporal`. The recipe is resolved by the compiler's own chain (`jobs::image_recipe_of`), so the door
+  cannot disagree with PREPARE;
+- a model **file** the models library does not have — the `upscale` leg's `upscaleModel`, a
+  `refine.upscaleModel`, or a `latentUpscale.model` — is `MODEL_MISSING` (422), naming the seat, the
+  folder (`<models root>/upscale_models`, `<models root>/latent_upscale_models`) and the name. It used
+  to queue, buy the VRAM card, and die at the backend with `Diagnostic upscaleModels are not available
+  on this backend: <name>`. `interpolation` is exempt (a regenerate-only take pins the kernel, not a
+  file); when no models root is readable the row is refused as `MAINTENANCE_ACTIVE`, because the door
+  cannot prove the file is there.
 
 Two laws worth knowing before you rely on a stored key. A stored `upscaleModel` makes the
 `upscale` leg possible, and because stock demands `inputResize` whose dimensions plus
