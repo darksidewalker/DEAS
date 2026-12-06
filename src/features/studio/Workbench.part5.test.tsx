@@ -1541,6 +1541,25 @@ test('Beginner Music on ACE-Step 1.5 offers exactly the LoRAs of its LoRA family
  await waitFor(()=>expect([...add.options].map(o=>o.value)).toEqual(['','ace/lofi.safetensors']));
 });
 
+test('Beginner LoRAs: removing and adding a LoRA again keeps its strength',async()=>{
+ const ace=aceModel('ace-step-1-5-turbo');
+ const lofi={category:'loras',name:'ace/lofi.safetensors',path:'/m/loras/ace/lofi.safetensors',size:1,info:null,family:'ace-step-1-5'};
+ vi.mocked(scanModels).mockResolvedValue([ace,lofi] as never);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(musicEvidence({nodes:[...aceNodes,'LoraLoaderModelOnly'],checkpoints:[ace.name],loras:[lofi.name]}));
+ vi.mocked(invoke).mockImplementation(async command=>command==='native_media_star_status'?{starred:false,unavailable:null}:command==='native_jobs_history'?{schemaVersion:1,records:[],readOnly:false,error:null}:{path:'/env/ComfyUI/input',parent:'/env',entries:[],truncated:false});
+ render(beginnerView());
+ await waitFor(()=>expect(document.querySelector<HTMLSelectElement>('#beginner-mode')!.options[2].disabled).toBe(false));
+ fireEvent.change(document.querySelector('#beginner-mode')!,{target:{value:'music'}});
+ const add=await waitFor(()=>{const el=document.querySelector<HTMLSelectElement>('[data-beginner-loras] select');expect(el).toBeTruthy();return el!;});
+ await waitFor(()=>expect([...add.options].map(o=>o.value)).toEqual(['','ace/lofi.safetensors']));
+ fireEvent.change(add,{target:{value:'ace/lofi.safetensors'}});
+ fireEvent.change(await screen.findByLabelText('Strength of ace/lofi.safetensors'),{target:{value:'0.4'}});
+ fireEvent.click(screen.getByRole('button',{name:'Remove ace/lofi.safetensors'}));
+ await waitFor(()=>expect(screen.queryByLabelText('Strength of ace/lofi.safetensors')).toBeNull());
+ fireEvent.change(document.querySelector<HTMLSelectElement>('[data-beginner-loras] select')!,{target:{value:'ace/lofi.safetensors'}});
+ expect(await screen.findByLabelText('Strength of ace/lofi.safetensors')).toHaveProperty('value','0.4');
+});
+
 test('ACE model in unet remains selectable for Text to Music',async()=>{
  await mountAce('unet');changeAceModel('ace-step-1-5-turbo');
  expect(screen.getByRole('combobox',{name:'Checkpoint'})).toHaveProperty('value','ace-step-1-5-turbo.safetensors');

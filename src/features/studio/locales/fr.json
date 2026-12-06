@@ -1207,8 +1207,6 @@
   "studio.tve.post.diskOutput": "Sortie sur disque",
   "studio.tve.post.diskOutput.off": "Désactivée (refuser si la RAM ne suffit pas)",
   "studio.tve.post.diskOutput.auto": "Automatique (repli sur disque)",
-  "studio.tve.post.diskOutput.always": "Toujours sur disque",
-  "studio.tve.post.diskOutputMissing": "Le mode automatique nécessite le pack de nœuds DaSiWa 0.5.71 ou plus récent — mettez-le à jour via Backend → Mise à niveau. Désactivée et Toujours fonctionnent avec les packs plus anciens.",
   "studio.tve.post.chunkFrames": "Images par bloc",
   "studio.tve.post.rtxMemoryHint": "Uniquement pour les vidéos longues : le palier disque écrit toute la série RTX sur le disque quand la RAM manque ; les images par bloc limitent le travail du SDK, la série complète a quand même besoin d’espace.",
   "studio.plan.tve": "Post-traitement TVE",

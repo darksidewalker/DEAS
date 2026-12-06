@@ -1207,8 +1207,6 @@
   "studio.tve.post.diskOutput": "磁盘输出",
   "studio.tve.post.diskOutput.off": "关闭（内存不足时拒绝）",
   "studio.tve.post.diskOutput.auto": "自动（改用磁盘）",
-  "studio.tve.post.diskOutput.always": "始终使用磁盘",
-  "studio.tve.post.diskOutputMissing": "自动需要 DaSiWa 节点包 0.5.71 或更新 — 在 Backend → Upgrade 中更新。关闭和始终在旧节点包上也可用。",
   "studio.tve.post.chunkFrames": "每块帧数",
   "studio.tve.post.rtxMemoryHint": "仅用于长视频：磁盘层级会在内存不足时把完整的 RTX 批次写入磁盘；每块帧数只限制 SDK 的工作量，整个批次仍需要存储空间。",
   "studio.plan.tve": "TVE 后期处理",

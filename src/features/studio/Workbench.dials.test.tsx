@@ -622,3 +622,19 @@ test('a MiniMax H3 video file brings back the Dial Rack rows its graph ran; a ra
  await waitFor(()=>expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.dials')!)).toEqual([]));
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 }, 30_000);
+
+test('switching a LoRA tile off and on again keeps its strength', async () => {
+ localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify([{name:'style.safetensors',strength:0.6}]));
+ const view=await mount([]);
+ view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ dock('LoRAs');
+ const tile=()=>within(document.querySelector<HTMLElement>('.wb-loras')!).getByRole('button',{name:'style.safetensors'});
+ await waitFor(()=>expect(tile()).toHaveProperty('ariaPressed','true'));
+ fireEvent.click(tile());
+ await waitFor(()=>expect(captureStudioSettings()['studio.run.loras']).toEqual([]));
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.loraStrengths')!)).toEqual({'style.safetensors':0.6});
+ fireEvent.click(tile());
+ await waitFor(()=>expect(captureStudioSettings()['studio.run.loras']).toEqual([{name:'style.safetensors',strength:0.6}]));
+ // The memory is not a run setting: presets and drafts do not carry it.
+ expect(Object.keys(captureStudioSettings())).not.toContain('studio.loraStrengths');
+});

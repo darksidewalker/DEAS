@@ -67,16 +67,29 @@ fn multiplier_ok(v: &Value) -> bool {
 /// The RTX Upscaler & Refiner's `disk_output` values (DaSiWa node pack 0.5.71, issue #86).
 pub(crate) const DISK_OUTPUT_MODES: &[&str] = &["off", "auto", "always"];
 
-/// The legacy `useMmap` boolean plus the newer `disk_output` mode of one chain, as the nodes receive them:
-/// "always" needs the boolean too so a backend with an older node pack still gets a disk tier, while "auto"
-/// only exists on 0.5.71+ and RTX Frame Generation never had the mode input.
-fn rtx_disk_inputs(p: &Value) -> (bool, Option<&'static str>) {
-    let mode = match p["diskOutput"].as_str() {
-        Some("auto") => Some("auto"),
-        Some("always") => Some("always"),
-        _ => None,
+/// Whether this chain allows the RTX disk tier. Studio offers Off/Automatic; `always` (0.3.91 intents) and the
+/// legacy `useMmap` boolean are the same request, because the node resolves all three identically: the batch
+/// stays in RAM while it fits and is written disk-backed only when it does not (node pack 0.5.71).
+fn rtx_disk_tier(p: &Value) -> bool {
+    p["useMmap"] == true || matches!(p["diskOutput"].as_str(), Some("auto" | "always"))
+}
+
+/// A backend without the 0.5.71 `disk_output` input gets the disk tier through the legacy `use_mmap` boolean,
+/// which that node resolves the same way, so Automatic works on every node pack instead of being refused.
+pub(crate) fn legacy_disk_output(graph: &mut Value) {
+    let Some(nodes) = graph.as_object_mut() else {
+        return;
     };
-    (p["useMmap"] == true || p["diskOutput"] == "always", mode)
+    for node in nodes.values_mut() {
+        if node["class_type"] != "DaSiWa_RTX_UpscalerRefiner" {
+            continue;
+        }
+        if let Some(inputs) = node["inputs"].as_object_mut() {
+            if inputs.remove("disk_output").is_some() {
+                inputs.insert("use_mmap".into(), json!(true));
+            }
+        }
+    }
 }
 
 /// `videoPost`: at least one stage; each stage only with the node's own enum/range values.
@@ -329,12 +342,10 @@ pub(crate) fn chain_with_context(
         });
         // Node optional inputs, only when selected: the complete IMAGE batch is still allocated up front,
         // so these bound SDK work / move the batch to disk, they never shrink the required storage.
-        let (mmap, mode) = rtx_disk_inputs(p);
-        if mmap {
-            inputs["use_mmap"] = json!(true);
-        }
-        if let Some(mode) = mode {
-            inputs["disk_output"] = json!(mode);
+        // Sent as `auto` (not the legacy boolean) so the node logs the fallback with its disk budget; an
+        // older backend gets `use_mmap` instead (`legacy_disk_output`).
+        if rtx_disk_tier(p) {
+            inputs["disk_output"] = json!("auto");
         }
         if let Some(frames) = r["chunkFrames"].as_u64() {
             inputs["chunking"] = json!(true);
@@ -354,7 +365,7 @@ pub(crate) fn chain_with_context(
             });
             // RTX Frame Generation has no `disk_output` input (only the Upscaler & Refiner gained it in 0.5.71),
             // so a disk tier there stays the legacy boolean.
-            if rtx_disk_inputs(p).0 {
+            if rtx_disk_tier(p) {
                 inputs["use_mmap"] = json!(true);
             }
             g["PF"] = json!({"class_type":"DaSiWa_RTX_FrameGeneration","inputs":inputs});
@@ -673,25 +684,38 @@ mod tests {
     }
 
     #[test]
-    fn rtx_disk_output_tiers_reach_the_refiner_and_keep_the_legacy_boolean() {
-        // #86: "auto" exists only on node pack 0.5.71+; "always" also carries the legacy boolean so a backend
-        // with an older pack still gets its disk tier, and RTX Frame Generation only ever had the boolean.
-        let post = |mode: &str| {
-            json!({"diskOutput":mode,
-                "rtx":{"denoise":"Low"},
-                "frameGeneration":{"engine":"rtx","multiplier":2,"mode":"HIGH"}})
+    fn rtx_disk_tier_is_one_request_on_every_node_pack() {
+        // #86: Automatic, the 0.3.91 `always` and the legacy boolean all reach the refiner as `auto` (the node
+        // logs the fallback); RTX Frame Generation only ever had the boolean. An older backend gets `use_mmap`.
+        let post = |extra: Value| {
+            let mut p = json!({"rtx":{"denoise":"Low"},
+                "frameGeneration":{"engine":"rtx","multiplier":2,"mode":"HIGH"}});
+            p.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            p
         };
+        for request in [
+            json!({"diskOutput":"auto"}),
+            json!({"diskOutput":"always","useMmap":true}),
+            json!({"useMmap":true}),
+        ] {
+            let mut g = json!({});
+            chain(&mut g, json!(["6", 0]), &post(request.clone()));
+            assert_eq!(g["PR"]["inputs"]["disk_output"], "auto", "{request}");
+            assert!(g["PR"]["inputs"].get("use_mmap").is_none(), "{request}");
+            assert_eq!(g["PF"]["inputs"]["use_mmap"], true, "{request}");
+            assert!(g["PF"]["inputs"].get("disk_output").is_none(), "{request}");
+            legacy_disk_output(&mut g);
+            assert!(g["PR"]["inputs"].get("disk_output").is_none(), "{request}");
+            assert_eq!(g["PR"]["inputs"]["use_mmap"], true, "{request}");
+        }
         let mut g = json!({});
-        chain(&mut g, json!(["6", 0]), &post("auto"));
-        assert_eq!(g["PR"]["inputs"]["disk_output"], "auto");
+        chain(&mut g, json!(["6", 0]), &post(json!({"diskOutput":"off"})));
+        legacy_disk_output(&mut g);
+        assert!(g["PR"]["inputs"].get("disk_output").is_none());
         assert!(g["PR"]["inputs"].get("use_mmap").is_none());
         assert!(g["PF"]["inputs"].get("use_mmap").is_none());
-        assert!(g["PF"]["inputs"].get("disk_output").is_none());
-        let mut g = json!({});
-        chain(&mut g, json!(["6", 0]), &post("always"));
-        assert_eq!(g["PR"]["inputs"]["disk_output"], "always");
-        assert_eq!(g["PR"]["inputs"]["use_mmap"], true);
-        assert_eq!(g["PF"]["inputs"]["use_mmap"], true);
         assert!(validate(&json!({"rtx":{"denoise":"Low"},"diskOutput":"maybe"})).is_err());
         assert!(validate(&json!({"rtx":{"denoise":"Low"},"diskOutput":"auto"})).is_ok());
     }
@@ -711,13 +735,14 @@ mod tests {
         let mut g = json!({});
         chain(&mut g, json!(["6", 0]), &json!({"rtx":{"denoise":"Low"}}));
         assert!(g["PR"]["inputs"].get("use_mmap").is_none());
+        assert!(g["PR"]["inputs"].get("disk_output").is_none());
         assert!(g["PR"]["inputs"].get("chunk_frames").is_none());
         let p = json!({"useMmap":true,
             "rtx":{"denoise":"Low","chunkFrames":8},
             "frameGeneration":{"engine":"rtx","multiplier":2,"mode":"HIGH"}});
         let mut g = json!({});
         chain(&mut g, json!(["6", 0]), &p);
-        assert_eq!(g["PR"]["inputs"]["use_mmap"], true);
+        assert_eq!(g["PR"]["inputs"]["disk_output"], "auto");
         assert_eq!(g["PR"]["inputs"]["chunking"], true);
         assert_eq!(g["PR"]["inputs"]["chunk_frames"], 8);
         assert_eq!(g["PF"]["inputs"]["use_mmap"], true);

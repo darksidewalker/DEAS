@@ -2127,10 +2127,8 @@ impl Jobs {
             {
                 return Err("H3 Hi-Res Regenerate refine strength (start noise) needs DaSiWa node pack 0.5.68 or newer (refine_start input on DaSiWaH3HiResRegenerate). Use Backend → Upgrade → ComfyUI and node packs, then restart the backend".into());
             }
-            if intent["videoPost"].get("diskOutput").and_then(Value::as_str) == Some("auto")
-                && allow["rtxDiskOutput"] != true
-            {
-                return Err("RTX disk fallback Automatic needs DaSiWa node pack 0.5.71 or newer (disk_output input on DaSiWa_RTX_UpscalerRefiner). Use Backend → Upgrade → ComfyUI and node packs, then restart the backend, or choose Off/Always".into());
+            if allow["rtxDiskOutput"] != true {
+                crate::jobs_video_post::legacy_disk_output(&mut graph);
             }
             if intent["latentUpscale"]["regenerate"].get("temporalChunking").is_some()
                 && allow["h3RegenerateTemporal"] != true

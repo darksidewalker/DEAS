@@ -1207,8 +1207,6 @@
   "studio.tve.post.diskOutput": "Disk-Ausgabe",
   "studio.tve.post.diskOutput.off": "Aus (ablehnen, wenn RAM nicht reicht)",
   "studio.tve.post.diskOutput.auto": "Automatisch (auf Disk ausgewichen)",
-  "studio.tve.post.diskOutput.always": "Immer auf Disk",
-  "studio.tve.post.diskOutputMissing": "Automatisch braucht das DaSiWa-Node-Pack 0.5.71 oder neuer — unter Backend → Aktualisieren einspielen. Aus und Immer funktionieren auch mit älteren Node-Packs.",
   "studio.tve.post.chunkFrames": "Frames pro Block",
   "studio.tve.post.rtxMemoryHint": "Nur für lange Videos: Die Disk-Stufe schreibt den kompletten RTX-Batch auf die Platte, wenn der RAM knapp ist; Frames pro Block begrenzen die SDK-Arbeit, der ganze Batch braucht trotzdem Speicher.",
   "studio.plan.tve": "TVE-Nachbearbeitung",

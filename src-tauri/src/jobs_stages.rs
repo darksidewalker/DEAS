@@ -340,6 +340,7 @@ fn settings(inputs: &Value) -> String {
         "chunking",
         "chunk_frames",
         "use_mmap",
+        "disk_output",
         "multiplier",
         "automatic_shot_change_detection",
         "shot_change",

@@ -1207,8 +1207,6 @@
   "studio.tve.post.diskOutput": "ディスク出力",
   "studio.tve.post.diskOutput.off": "オフ（RAM 不足では中止）",
   "studio.tve.post.diskOutput.auto": "自動（ディスクへ切替）",
-  "studio.tve.post.diskOutput.always": "常にディスク",
-  "studio.tve.post.diskOutputMissing": "自動には DaSiWa ノードパック 0.5.71 以降が必要です。Backend → Upgrade で更新してください。オフと常には以前のパックでも使えます。",
   "studio.tve.post.chunkFrames": "チャンクあたりのフレーム",
   "studio.tve.post.rtxMemoryHint": "長い動画のみ：ディスク段階は RAM が足りないとき RTX バッチ全体をディスクへ書き込みます。チャンクあたりのフレーム数は SDK の処理量だけを抑え、バッチ全体はやはり保存領域が必要です。",
   "studio.plan.tve": "TVE ポスト処理",

@@ -145,10 +145,11 @@ test('RTX memory options reach the intent only when a stage is selected', () => 
   const post = toVideoPost(pref)!;
   expect(post).toEqual({ rtx: { upscale, chunkFrames: 8 }, diskOutput: 'auto', frameGeneration: { engine: 'rtx', multiplier: 2, mode: 'HIGH' } });
   expect(fromVideoPost(post)).toEqual(pref);
-  // "Always" also carries the legacy use_mmap boolean, so a backend with an older node pack gets its disk tier.
-  expect(toVideoPost({ ...defaultTve, rtxUpscale: true, diskOutput: 'always' as const })).toEqual({ rtx: { upscale }, diskOutput: 'always', useMmap: true });
-  // A preference saved before the disk tier knew only the boolean, which meant "always".
-  expect(toVideoPost({ ...defaultTve, rtxUpscale: true, diskOutput: undefined, useMmap: true })).toEqual({ rtx: { upscale }, diskOutput: 'always', useMmap: true });
+  // 0.3.91's "Always" and a preference that knew only the legacy boolean are Automatic: the node resolves them identically.
+  expect(toVideoPost({ ...defaultTve, rtxUpscale: true, diskOutput: 'always' as const, useMmap: true })).toEqual({ rtx: { upscale }, diskOutput: 'auto' });
+  expect(toVideoPost({ ...defaultTve, rtxUpscale: true, diskOutput: undefined, useMmap: true })).toEqual({ rtx: { upscale }, diskOutput: 'auto' });
+  expect(fromVideoPost({ rtx: { upscale } as never, diskOutput: 'always', useMmap: true })).toMatchObject({ diskOutput: 'auto', useMmap: false });
+  expect(fromVideoPost({ rtx: { upscale } as never, useMmap: true })).toMatchObject({ diskOutput: 'auto', useMmap: false });
   // Node default chunk size and no RTX stage leave the intent unchanged.
   expect(toVideoPost({ ...defaultTve, rtxUpscale: true })).toEqual({ rtx: { upscale } });
   expect(toVideoPost({ ...defaultTve, diskOutput: 'auto', frameGen: true, engine: 'rife' as const, rifeModel: 'rife.safetensors' })).toEqual({ frameGeneration: { engine: 'rife', multiplier: 2, model: 'rife.safetensors' } });
@@ -321,19 +322,20 @@ test.each([
   expect(invoke).not.toHaveBeenCalledWith('native_video_post_upload', expect.anything());
 });
 
-test('the RTX disk tier offers Automatic only where the node pack has disk_output', () => {
-  // Issue #86: `auto` is node pack 0.5.71+; Off/Always work on older packs (the legacy boolean).
+test('the RTX disk tier is Off or Automatic on every node pack', () => {
+  // Issue #86: native compiles Automatic as use_mmap for a pack without disk_output, so nothing is gated in the UI.
   const allow = { nodes: ['DaSiWa_RTX_UpscalerRefiner', 'DaSiWa_RTX_FrameGeneration'], rtxDiskOutput: false };
-  const { unmount } = render(<I18nProvider><TvePostControls value={{ ...defaultTve, rtxUpscale: true }} onChange={() => undefined} allow={allow as never}/></I18nProvider>);
+  const changes: unknown[] = [];
+  const { unmount } = render(<I18nProvider><TvePostControls value={{ ...defaultTve, rtxUpscale: true }} onChange={v => changes.push(v)} allow={allow as never}/></I18nProvider>);
   const older = document.querySelector<HTMLSelectElement>('[data-tve-post="diskOutput"]')!;
   expect(older.value).toBe('off');
-  expect(Array.from(older.options).map(o => o.value)).toEqual(['off', 'auto', 'always']);
-  expect(older.options[1].disabled).toBe(true);
+  expect(Array.from(older.options).map(o => [o.value, o.disabled])).toEqual([['off', false], ['auto', false]]);
+  fireEvent.change(older, { target: { value: 'auto' } });
+  expect(changes.at(-1)).toMatchObject({ diskOutput: 'auto', useMmap: false });
   unmount();
-  render(<I18nProvider><TvePostControls value={{ ...defaultTve, rtxUpscale: true, diskOutput: 'auto' }} onChange={() => undefined} allow={{ ...allow, rtxDiskOutput: true } as never}/></I18nProvider>);
-  const newer = document.querySelector<HTMLSelectElement>('[data-tve-post="diskOutput"]')!;
-  expect(newer.value).toBe('auto');
-  expect(newer.options[1].disabled).toBe(false);
+  // A 0.3.91 preference saved with "Always" shows as Automatic.
+  render(<I18nProvider><TvePostControls value={{ ...defaultTve, rtxUpscale: true, diskOutput: 'always', useMmap: true }} onChange={() => undefined} allow={{ ...allow, rtxDiskOutput: true } as never}/></I18nProvider>);
+  expect(document.querySelector<HTMLSelectElement>('[data-tve-post="diskOutput"]')!.value).toBe('auto');
 });
 
 test('a missing RelayVSR file of the chosen scale offers its download: the host dialog, else the Library search', () => {

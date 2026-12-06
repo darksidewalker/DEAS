@@ -158,6 +158,9 @@ const supportedModelFormat=(m:LocalModel)=>/\.(safetensors|sft|ckpt|pt|pth|gguf)
 // LoRAs stay safetensors-only: a GGUF LoRA needs a proven LoRA loader first.
 const supportedLoraFormat=(m:LocalModel)=>/\.safetensors$/i.test(m.name);
 type Lora=SelectedLora&{target?:'high'|'low'};
+/** Last strength per LoRA (backend name key), so switching a LoRA off and on again keeps it; 1 is not stored. */
+const LORA_STRENGTH_MEMORY=256;
+const isLoraStrengths=(v:unknown):v is Record<string,number>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length<=LORA_STRENGTH_MEMORY&&Object.values(v).every(x=>typeof x==='number'&&Number.isFinite(x)&&Math.abs(x)<=10);
 const isLoras=(v:unknown):v is Lora[]=>Array.isArray(v)&&v.every(l=>l&&typeof l.name==='string'&&typeof l.strength==='number'&&(l.enabled===undefined||typeof l.enabled==='boolean')&&(l.target===undefined||l.target==='high'||l.target==='low'));
 const isFaceRefineSettings=(v:unknown):v is FaceRefineSettings=>!!v&&typeof v==='object'&&typeof (v as FaceRefineSettings).auto==='boolean'&&typeof (v as FaceRefineSettings).prompt==='string'&&(['denoise','cropFactor','feather'] as const).every(k=>typeof (v as FaceRefineSettings)[k]==='number')&&((v as FaceRefineSettings).minFace===undefined||typeof (v as FaceRefineSettings).minFace==='number')&&((v as FaceRefineSettings).primaryOnly===undefined||typeof (v as FaceRefineSettings).primaryOnly==='boolean');
 /** Locale keys of the Director scaling modes (shared with the image input-scaling labels). */
@@ -311,6 +314,13 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const identity=(m:LocalModel)=>JSON.stringify([m.category,m.path,m.name]);
  const [loraSetsOpen,setLoraSetsOpen]=useState(false);
  const [loras,setLoras]=usePref<Lora[]>('studio.run.loras',[],isLoras);
+ // Outside `studio.run.`: a per-LoRA memory, not a run setting, so presets, drafts and Reset leave it alone.
+ const [loraStrengths,setLoraStrengths]=usePref<Record<string,number>>('studio.loraStrengths',{},isLoraStrengths);
+ const loraStrengthsRef=useRef(loraStrengths);loraStrengthsRef.current=loraStrengths;
+ const rememberedStrength=(name:string)=>loraStrengthsRef.current[backendModelNameKey(name)]??1;
+ const rememberLoraStrengths=(gone:readonly {name:string;strength:number}[])=>{if(gone.length)setLoraStrengths(old=>{
+  const next={...old};for(const l of gone){const key=backendModelNameKey(l.name);delete next[key];if(l.strength!==1&&Number.isFinite(l.strength)&&Math.abs(l.strength)<=10)next[key]=l.strength;}
+  const keys=Object.keys(next);for(const key of keys.slice(0,Math.max(0,keys.length-LORA_STRENGTH_MEMORY)))delete next[key];return next;});};
  // Manual picks for split-checkpoint companion slots (Wan 2.2 low noise), keyed by slot id.
  const [slotModels,setSlotModels]=usePref<Record<string,string>>('studio.run.video.slotModels',{},(v:unknown):v is Record<string,string>=>!!v&&!Array.isArray(v)&&typeof v==='object'&&Object.values(v).every(x=>typeof x==='string'));
  const [animaLoraRemap,setAnimaLoraRemap]=usePref('studio.run.animaLoraRemap',false,isBoolean);
@@ -849,7 +859,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
 
  const beginnerLoraModels=loraModels.filter(m=>!!family&&m.family===(family.loraFamily??family.id)&&supportedLoraFormat(m)&&!m.metadataError);
  const beginnerLoraDraft=useRef<BeginnerLoraDraft|null>(readPref('beginner.loras',null,isBeginnerLoraDraft));
- const changeBeginnerLoras=(next:BeginnerLora[])=>{if(!model)return;const allowed=new Set(beginnerLoraModels.map(m=>m.name));const safe=next.filter(l=>allowed.has(l.name));setLoras(safe);beginnerLoraDraft.current={model:identity(model),loras:safe};writePref('beginner.loras',beginnerLoraDraft.current);};
+ const changeBeginnerLoras=(next:BeginnerLora[])=>{if(!model)return;const allowed=new Set(beginnerLoraModels.map(m=>m.name));const before=new Set(loras.map(l=>l.name)),after=new Set(next.map(l=>l.name));rememberLoraStrengths(loras.filter(l=>!after.has(l.name)));const safe=next.filter(l=>allowed.has(l.name)).map(l=>before.has(l.name)?l:{...l,strength:rememberedStrength(l.name)});setLoras(safe);beginnerLoraDraft.current={model:identity(model),loras:safe};writePref('beginner.loras',beginnerLoraDraft.current);};
 
  const animaImage=!isVideo&&!isMusic&&family?.id==='anima';
  const animaLoraRequested=animaImage&&animaLoraRemap&&activeLoras.length>0;
@@ -1932,7 +1942,8 @@ const promptTools=forgeContext&&<>
   const key=backendModelNameKey(name);
   const model=loraByName.get(key);
   const others=loras.filter(l=>backendModelNameKey(l.name)!==key);
-  setLoras(on?[...others,{name,strength:1,...(model&&!loraMatchesFamily(model)?{enabled:true}:{})}]:others);
+  if(!on)rememberLoraStrengths(loras.filter(l=>backendModelNameKey(l.name)===key));
+  setLoras(on?[...others,{name,strength:rememberedStrength(name),...(model&&!loraMatchesFamily(model)?{enabled:true}:{})}]:others);
  };
  // Session drafts are independent of persisted global defaults and immutable submitted jobs.
  const scope=JSON.stringify([root,modelsDir,extraModelsKey,endpoint,roots.input,outputDir,project?.id]);
@@ -2650,7 +2661,7 @@ const promptTools=forgeContext&&<>
  useEffect(()=>{
   const apply=()=>{if(!models||!modelsDir||scanning)return;const adds=takeStudioLoras(modelsDir);if(!adds.length)return;
    setModels(old=>{if(!old)return old;const missing=adds.filter(m=>!old.some(existing=>existing.path===m.path||existing.name===m.name));return missing.length?[...old,...missing]:old;});
-   setLoras(old=>{const missing=adds.filter(m=>!old.some(l=>l.name===m.name));const enabled=old.map(l=>l.enabled!==true&&adds.some(m=>m.name===l.name)?{...l,enabled:true}:l);return missing.length?[...enabled,...missing.map(m=>({name:m.name,strength:1,enabled:true}))]:enabled.some((l,i)=>l!==old[i])?enabled:old;});
+   setLoras(old=>{const missing=adds.filter(m=>!old.some(l=>l.name===m.name));const enabled=old.map(l=>l.enabled!==true&&adds.some(m=>m.name===l.name)?{...l,enabled:true}:l);return missing.length?[...enabled,...missing.map(m=>({name:m.name,strength:rememberedStrength(m.name),enabled:true}))]:enabled.some((l,i)=>l!==old[i])?enabled:old;});
   };
   apply();window.addEventListener(STUDIO_LORA_ADD,apply);return()=>window.removeEventListener(STUDIO_LORA_ADD,apply);
  },[models,modelsDir,scanning,setLoras]);

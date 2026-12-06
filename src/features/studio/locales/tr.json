@@ -1207,8 +1207,6 @@
   "studio.tve.post.diskOutput": "Disk çıkışı",
   "studio.tve.post.diskOutput.off": "Kapalı (RAM yetmezse reddet)",
   "studio.tve.post.diskOutput.auto": "Otomatik (diske geç)",
-  "studio.tve.post.diskOutput.always": "Her zaman diskte",
-  "studio.tve.post.diskOutputMissing": "Otomatik için DaSiWa node paketi 0.5.71 veya yenisi gerekir — Backend → Upgrade ile güncelleyin. Kapalı ve Her zaman eski paketlerde de çalışır.",
   "studio.tve.post.chunkFrames": "Blok başına kare",
   "studio.tve.post.rtxMemoryHint": "Yalnızca uzun videolar için: disk kademesi RAM yetmediğinde tüm RTX toplu işini diske yazar; kare başına yığın yalnızca SDK işini sınırlar, toplu işin yine depolamaya ihtiyacı var.",
   "studio.plan.tve": "TVE son işleme",

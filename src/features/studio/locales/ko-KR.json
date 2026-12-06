@@ -1207,8 +1207,6 @@
   "studio.tve.post.diskOutput": "디스크 출력",
   "studio.tve.post.diskOutput.off": "끄기(RAM이 부족하면 중단)",
   "studio.tve.post.diskOutput.auto": "자동(디스크로 대체)",
-  "studio.tve.post.diskOutput.always": "항상 디스크",
-  "studio.tve.post.diskOutputMissing": "자동은 DaSiWa 노드 팩 0.5.71 이상이 필요합니다. Backend → Upgrade에서 업데이트하세요. 끄기와 항상은 이전 팩에서도 동작합니다.",
   "studio.tve.post.chunkFrames": "청크당 프레임",
   "studio.tve.post.rtxMemoryHint": "긴 영상에만: 디스크 단계는 RAM이 부족할 때 RTX 배치 전체를 디스크에 씁니다. 청크당 프레임은 SDK 처리량만 줄이고 배치 전체는 여전히 저장 공간이 필요합니다.",
   "studio.plan.tve": "TVE 후처리",

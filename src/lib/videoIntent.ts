@@ -52,9 +52,9 @@ export interface VideoPost {
  upscaleModel?:string;
  /** RelayVSR (core ComfyUI): one-step Wan keyframes + Flash decoder, exactly ×2/×4 by the files' header scale; replaces upscaleModel and RTX upscale. `detail` absent = 1. */
  relayVsr?:{ scale:2|4; model:string; vae:string; detail?:number };
- /** RTX disk fallback (`use_mmap`) for both RTX nodes; only for batches that exceed available RAM. Legacy switch: the node lets it win over `diskOutput`. */
+ /** RTX disk fallback (`use_mmap`) for both RTX nodes; only for batches that exceed available RAM. Legacy switch, compiled like `diskOutput: auto`. */
  useMmap?:boolean;
- /** RTX output disk tier (`disk_output`, node pack 0.5.71): off = refuse with the real numbers, auto = fall back to a disk-backed output, always = disk tier from the start. */
+ /** RTX output disk tier (`disk_output`, node pack 0.5.71; native sends `use_mmap` to older packs): off = refuse with the real numbers, auto = disk-backed only when RAM cannot hold the batch. `always` (0.3.91 intents) is accepted and means the same: the node resolves it like auto. */
  diskOutput?:typeof diskOutputModes[number];
  rtx?:{ denoise?:RtxQuality; deblur?:RtxQuality; upscale?:{ mode:typeof rtxUpscaleModes[number]; quality:RtxQuality; scale:number }; chunkFrames?:number };
  frameGeneration?:{ engine:'rtx'; multiplier:number; mode:typeof frameGenModes[number] }|{ engine:'rife'; multiplier:number; model:string };

@@ -1,16 +1,19 @@
 import { useI18n } from '../../i18n/I18nProvider';
 import { findInLibrary } from '../../lib/wizards';
 import type { RecipeAllowlist } from '../../lib/execution';
-import { diskOutputModes, frameGenModes, rtxQualities, rtxUpscaleModes, type DiskOutputMode, type LoopAudio, type RtxQuality, type VideoPost } from '../../lib/videoIntent';
+import { frameGenModes, rtxQualities, rtxUpscaleModes, type DiskOutputMode, type LoopAudio, type RtxQuality, type VideoPost } from '../../lib/videoIntent';
 
 /** Remembered TVE post-processing controls; `toVideoPost` keeps only enabled stages so untouched intents stay byte-identical. */
-export interface TvePref { upscaleModel:string; denoise:boolean; denoiseQuality:RtxQuality; deblur:boolean; deblurQuality:RtxQuality; rtxUpscale:boolean; rtxMode:typeof rtxUpscaleModes[number]; rtxQuality:RtxQuality; rtxScale:number; useMmap:boolean; /** RTX output disk tier; absent in a preference saved before it (then `useMmap` decides). */ diskOutput?:DiskOutputMode; chunkFrames:number; frameGen:boolean; engine:'rtx'|'rife'; multiplier:number; mode:typeof frameGenModes[number]; rifeModel:string; loop:boolean; loopBackend:'rife'|'rtx'; loopModel:string; loopAudio:LoopAudio; relayVsr:boolean; relayScale:number; relayModel:string; relayVae:string; relayDetail:number }
+export interface TvePref { upscaleModel:string; denoise:boolean; denoiseQuality:RtxQuality; deblur:boolean; deblurQuality:RtxQuality; rtxUpscale:boolean; rtxMode:typeof rtxUpscaleModes[number]; rtxQuality:RtxQuality; rtxScale:number; useMmap:boolean; /** RTX output disk tier (Studio offers off/auto; `always` from 0.3.91 means auto); absent in a preference saved before it (then `useMmap` decides). */ diskOutput?:DiskOutputMode; chunkFrames:number; frameGen:boolean; engine:'rtx'|'rife'; multiplier:number; mode:typeof frameGenModes[number]; rifeModel:string; loop:boolean; loopBackend:'rife'|'rtx'; loopModel:string; loopAudio:LoopAudio; relayVsr:boolean; relayScale:number; relayModel:string; relayVae:string; relayDetail:number }
 export const defaultTve:TvePref={upscaleModel:'',denoise:false,denoiseQuality:'Ultra',deblur:false,deblurQuality:'Ultra',rtxUpscale:false,rtxMode:'VSR',rtxQuality:'Ultra',rtxScale:2,useMmap:false,diskOutput:'off',chunkFrames:16,frameGen:false,engine:'rtx',multiplier:2,mode:'HIGH',rifeModel:'',loop:false,loopBackend:'rife',loopModel:'',loopAudio:'crossfade',relayVsr:false,relayScale:2,relayModel:'',relayVae:'',relayDetail:1};
 /** Absent fields (a preference saved before the RTX memory controls) keep their defaults. */
 export const isTvePref=(v:unknown):v is TvePref=>{const o=v as Record<string,unknown>;return !!o&&typeof o==='object'&&['rtx','rife'].includes(o.engine as string)&&Object.entries(defaultTve).every(([k,d])=>o[k]===undefined||typeof o[k]===typeof d);};
+/** Studio's two disk tier choices (#86). The node resolves `always` and the legacy `use_mmap` exactly like `auto`. */
+const diskChoices=['off','auto'] as const;
+/** Off or Automatic: `always` (0.3.91) and a preference that knew only the `useMmap` boolean both mean Automatic. */
+const diskChoice=(d:DiskOutputMode|undefined,mmap:boolean|undefined):typeof diskChoices[number]=>(d===undefined?!!mmap:d!=='off')?'auto':'off';
 export function toVideoPost(p:TvePref):VideoPost|undefined{
- // The node's disk tier (#86). A preference saved before it knew only the boolean, which meant "always".
- const disk=p.diskOutput??(p.useMmap?'always':'off');
+ const disk=diskChoice(p.diskOutput,p.useMmap);
  const rtx={...(p.denoise?{denoise:p.denoiseQuality}:{}),...(p.deblur?{deblur:p.deblurQuality}:{}),...(p.rtxUpscale?{upscale:{mode:p.rtxMode,quality:p.rtxQuality,scale:p.rtxScale}}:{}),
   // The node's own default is 16; only a changed value reaches the intent.
   ...(p.rtxUpscale&&p.chunkFrames!==undefined&&p.chunkFrames!==16?{chunkFrames:p.chunkFrames}:{})};
@@ -18,8 +21,8 @@ export function toVideoPost(p:TvePref):VideoPost|undefined{
   ...(p.upscaleModel?{upscaleModel:p.upscaleModel}:{}),
   ...(p.relayVsr?{relayVsr:{scale:p.relayScale===4?4 as const:2 as const,model:p.relayModel,vae:p.relayVae,...(p.relayDetail!==undefined&&p.relayDetail!==1?{detail:p.relayDetail}:{})}}:{}),
   ...(Object.keys(rtx).length?{rtx}:{}),
-  // A disk tier only acts where an RTX node runs; `always` also reaches older node packs as use_mmap.
-  ...(disk!=='off'&&(Object.keys(rtx).length||(p.frameGen&&p.engine==='rtx'))?{diskOutput:disk,...(disk==='always'?{useMmap:true}:{})}:{}),
+  // A disk tier only acts where an RTX node runs; native compiles it for older node packs as use_mmap.
+  ...(disk==='auto'&&(Object.keys(rtx).length||(p.frameGen&&p.engine==='rtx'))?{diskOutput:disk}:{}),
   ...(p.frameGen?{frameGeneration:p.engine==='rife'?{engine:'rife' as const,multiplier:p.multiplier,model:p.rifeModel}:{engine:'rtx' as const,multiplier:p.multiplier,mode:p.mode}}:{})};
  return Object.keys(post).length?post:undefined;
 }
@@ -28,14 +31,14 @@ export function fromVideoPost(v:VideoPost|undefined):TvePref{
  if(!v)return defaultTve;
  const u=v.rtx?.upscale,f=v.frameGeneration,l=v.loop,r=v.relayVsr;
  return {...defaultTve,upscaleModel:v.upscaleModel??'',denoise:!!v.rtx?.denoise,denoiseQuality:v.rtx?.denoise??'Ultra',deblur:!!v.rtx?.deblur,deblurQuality:v.rtx?.deblur??'Ultra',
-  rtxUpscale:!!u,rtxMode:u?.mode??'VSR',rtxQuality:u?.quality??'Ultra',rtxScale:u?.scale??2,useMmap:!!v.useMmap,diskOutput:v.diskOutput??(v.useMmap?'always':'off'),chunkFrames:v.rtx?.chunkFrames??16,
+  rtxUpscale:!!u,rtxMode:u?.mode??'VSR',rtxQuality:u?.quality??'Ultra',rtxScale:u?.scale??2,useMmap:false,diskOutput:diskChoice(v.diskOutput,v.useMmap),chunkFrames:v.rtx?.chunkFrames??16,
   frameGen:!!f,engine:f?.engine??'rtx',multiplier:f?.multiplier??2,mode:f?.engine==='rtx'?f.mode:'HIGH',rifeModel:f?.engine==='rife'?f.model:'',
   loop:!!l,loopBackend:l?.backend??'rife',loopModel:l?.backend==='rife'?l.model:'',loopAudio:l?.audio??'crossfade',
   relayVsr:!!r,relayScale:r?.scale??2,relayModel:r?.model??'',relayVae:r?.vae??'',relayDetail:r?.detail??1};
 }
 /** One-line summary of the enabled stages for Run Plan and metadata. */
 export function describeVideoPost(v:VideoPost):string{
- return [v.derope&&`De-rope ${v.derope.preset} inject ${v.derope.inject} ${v.derope.lora??(v.derope.distilled?'distilled generation model':'base model')}${v.derope.keepBackground?' · keep static background':''}`,v.loop&&`Seamless loop ${v.loop.backend==='rife'?v.loop.model:'RTX'} ${v.loop.audio==='beat'?'beat-aware':'crossfade'}`,v.upscaleModel,v.relayVsr&&`RelayVSR ×${v.relayVsr.scale} ${v.relayVsr.model} + ${v.relayVsr.vae}${v.relayVsr.detail!==undefined?` detail ${v.relayVsr.detail}`:''}`,v.rtx?.denoise&&`Denoise ${v.rtx.denoise}`,v.rtx?.deblur&&`Deblur ${v.rtx.deblur}`,v.rtx?.upscale&&`RTX ${v.rtx.upscale.mode} ${v.rtx.upscale.quality} ×${v.rtx.upscale.scale}`,(v.diskOutput&&v.diskOutput!=='off'?`RTX disk ${v.diskOutput}`:v.useMmap?'RTX disk always':false),
+ return [v.derope&&`De-rope ${v.derope.preset} inject ${v.derope.inject} ${v.derope.lora??(v.derope.distilled?'distilled generation model':'base model')}${v.derope.keepBackground?' · keep static background':''}`,v.loop&&`Seamless loop ${v.loop.backend==='rife'?v.loop.model:'RTX'} ${v.loop.audio==='beat'?'beat-aware':'crossfade'}`,v.upscaleModel,v.relayVsr&&`RelayVSR ×${v.relayVsr.scale} ${v.relayVsr.model} + ${v.relayVsr.vae}${v.relayVsr.detail!==undefined?` detail ${v.relayVsr.detail}`:''}`,v.rtx?.denoise&&`Denoise ${v.rtx.denoise}`,v.rtx?.deblur&&`Deblur ${v.rtx.deblur}`,v.rtx?.upscale&&`RTX ${v.rtx.upscale.mode} ${v.rtx.upscale.quality} ×${v.rtx.upscale.scale}`,(diskChoice(v.diskOutput,v.useMmap)==='auto'&&'RTX disk auto'),
   v.frameGeneration&&(v.frameGeneration.engine==='rife'?`RIFE ${v.frameGeneration.model} ×${v.frameGeneration.multiplier}`:`RTX FrameGen ${v.frameGeneration.mode} ×${v.frameGeneration.multiplier}`)].filter(Boolean).join(' → ');
 }
 
@@ -71,9 +74,7 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
  const rifeNode=!allow||allow.nodes.includes('FrameInterpolate');
  const loopNode=!allow||allow.nodes.includes('DaSiWa_SeamlessLoop');
  const relayNode=!allow||(allow.nodes.includes('RelayVSRConditioning')&&allow.nodes.includes('VSRDecode'));
- // Node pack 0.5.71 added the off/auto/always tier; Automatic is unreachable on an older backend.
- const diskTier=!allow||allow.rtxDiskOutput!==false;
- const disk=(value.diskOutput??(value.useMmap?'always':'off')) as DiskOutputMode;
+ const disk=diskChoice(value.diskOutput,value.useMmap);
  // Enabling or rescaling keeps a still-valid pick, else takes the first header-identified file of that scale.
  const relayPick=(scale:number,keep:TvePref)=>{const models=relayFiles(allow,'models',scale),vaes=relayFiles(allow,'vaes',scale);
   return {relayScale:scale,relayModel:models.includes(keep.relayModel)?keep.relayModel:models[0]??'',relayVae:vaes.includes(keep.relayVae)?keep.relayVae:vaes[0]??''};};
@@ -127,9 +128,8 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
   </div>
   {(value.denoise||value.deblur||value.rtxUpscale||(value.frameGen&&value.engine==='rtx'))&&<div className="wb-option" data-tve-post="rtxMemory"><span>{t('studio.tve.post.rtxMemory')}{badge}</span>
    <label className="wb-option-row">{t('studio.tve.post.diskOutput')}
-    <select data-tve-post="diskOutput" disabled={disabled} value={disk} onChange={e=>set({diskOutput:e.target.value as DiskOutputMode,useMmap:e.target.value==='always'})}>{diskOutputModes.map(m=><option key={m} value={m} disabled={m==='auto'&&!diskTier}>{t(`studio.tve.post.diskOutput.${m}`)}</option>)}</select>
+    <select data-tve-post="diskOutput" disabled={disabled} value={disk} onChange={e=>set({diskOutput:e.target.value as DiskOutputMode,useMmap:false})}>{diskChoices.map(m=><option key={m} value={m}>{t(`studio.tve.post.diskOutput.${m}`)}</option>)}</select>
    </label>
-   {!diskTier&&<small>{t('studio.tve.post.diskOutputMissing')}</small>}
    {(value.denoise||value.deblur||value.rtxUpscale)&&<label className="wb-option-row">{t('studio.tve.post.chunkFrames')}<input type="number" data-tve-post="chunkFrames" disabled={disabled} min={1} max={1024} step={1} value={value.chunkFrames??16} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n))set({chunkFrames:Math.min(1024,Math.max(1,n))});}}/></label>}
    <small>{t('studio.tve.post.rtxMemoryHint')}</small>
   </div>}

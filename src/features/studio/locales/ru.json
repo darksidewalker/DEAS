@@ -1212,8 +1212,6 @@
   "studio.tve.post.diskOutput": "Вывод на диск",
   "studio.tve.post.diskOutput.off": "Выключен (отказ, если ОЗУ не хватает)",
   "studio.tve.post.diskOutput.auto": "Авто (переход на диск)",
-  "studio.tve.post.diskOutput.always": "Всегда на диске",
-  "studio.tve.post.diskOutputMissing": "Авто требует пакет узлов DaSiWa 0.5.71 или новее — обновите его в Backend → Upgrade. «Выключен» и «Всегда» работают и со старыми пакетами.",
   "studio.tve.post.chunkFrames": "Кадры в чанке",
   "studio.tve.post.rtxMemoryHint": "Только для длинных видео: дисковый уровень записывает весь пакет RTX на диск, когда ОЗУ не хватает; кадров на чанк ограничивает только работу SDK, пакету по-прежнему нужно место.",
   "studio.plan.tve": "TVE-постобработка",
