@@ -249,6 +249,22 @@ fn h3_regenerate_start_ready(nodes: &Value) -> bool {
         && spec[1]["max"].as_f64() == Some(crate::jobs_video::REGENERATE_FULL_START)
 }
 
+/// DaSiWa node pack 0.5.71 (issue #86): the RTX Upscaler & Refiner's `disk_output` tier input.
+fn rtx_disk_output_ready(nodes: &Value) -> bool {
+    let spec = &nodes["DaSiWa_RTX_UpscalerRefiner"]["input"]["optional"]["disk_output"];
+    let list = if spec[0] == "COMBO" {
+        &spec[1]["options"]
+    } else {
+        &spec[0]
+    };
+    crate::jobs_video_post::DISK_OUTPUT_MODES
+        .iter()
+        .all(|mode| {
+            list.as_array()
+                .is_some_and(|values| values.iter().any(|value| value == mode))
+        })
+}
+
 fn h3_regenerate_temporal_ready(nodes: &Value) -> bool {
     nodes["DaSiWaH3HiResRegenerate"]["input"]["optional"]["temporal_chunking"][0] == "BOOLEAN"
 }
@@ -623,6 +639,7 @@ fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
     });
     // Outside the literal above: it sits at serde_json's macro recursion limit.
     evidence["allowlist"]["relayVsrStream"] = json!(relay_vsr_stream_ready(nodes));
+    evidence["allowlist"]["rtxDiskOutput"] = json!(rtx_disk_output_ready(nodes));
     Ok(evidence)
 }
 
@@ -1252,6 +1269,29 @@ mod tests {
         info["DaSiWaH3TiledUpscale"]["input"]["optional"]["temporal_join"][0] =
             json!(["crossfade"]);
         assert!(!ready(&info));
+    }
+
+    #[test]
+    fn rtx_disk_output_requires_the_0_5_71_disk_output_combo() {
+        let base = crate::validate_base_url("http://127.0.0.1:8188/").unwrap();
+        let mut info = nodes();
+        let ready =
+            |info: &Value| parse(&base, info).unwrap()["allowlist"]["rtxDiskOutput"].clone();
+        assert_eq!(ready(&info), false);
+        // DaSiWa node pack 0.5.71: nodes/nodes_rtx_upscaler_refiner.py::INPUT_TYPES.
+        info["DaSiWa_RTX_UpscalerRefiner"]["input"]["optional"]["disk_output"] =
+            json!([["off", "auto", "always"], {"default": "off"}]);
+        assert_eq!(ready(&info), true);
+        for bad in [
+            // A mode list without "auto" cannot answer the Automatic choice.
+            json!([["off", "always"], {}]),
+            json!(["BOOLEAN", {"default": false}]),
+            Value::Null,
+        ] {
+            let mut missing = info.clone();
+            missing["DaSiWa_RTX_UpscalerRefiner"]["input"]["optional"]["disk_output"] = bad;
+            assert_eq!(ready(&missing), false);
+        }
     }
 
     #[test]
@@ -1953,6 +1993,14 @@ mod tests {
                 .as_object_mut()
                 .unwrap()
                 .remove("relayVsrStream"),
+            Some(json!(false))
+        );
+        // Also outside the literal above: the exact-equality fixture predates the newer capability flags.
+        assert_eq!(
+            result["allowlist"]
+                .as_object_mut()
+                .unwrap()
+                .remove("rtxDiskOutput"),
             Some(json!(false))
         );
         assert_eq!(

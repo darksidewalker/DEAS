@@ -52,18 +52,23 @@ export interface VideoPost {
  upscaleModel?:string;
  /** RelayVSR (core ComfyUI): one-step Wan keyframes + Flash decoder, exactly ×2/×4 by the files' header scale; replaces upscaleModel and RTX upscale. `detail` absent = 1. */
  relayVsr?:{ scale:2|4; model:string; vae:string; detail?:number };
- /** RTX disk fallback (`use_mmap`) for both RTX nodes; only for batches that exceed available RAM. */
+ /** RTX disk fallback (`use_mmap`) for both RTX nodes; only for batches that exceed available RAM. Legacy switch: the node lets it win over `diskOutput`. */
  useMmap?:boolean;
+ /** RTX output disk tier (`disk_output`, node pack 0.5.71): off = refuse with the real numbers, auto = fall back to a disk-backed output, always = disk tier from the start. */
+ diskOutput?:typeof diskOutputModes[number];
  rtx?:{ denoise?:RtxQuality; deblur?:RtxQuality; upscale?:{ mode:typeof rtxUpscaleModes[number]; quality:RtxQuality; scale:number }; chunkFrames?:number };
  frameGeneration?:{ engine:'rtx'; multiplier:number; mode:typeof frameGenModes[number] }|{ engine:'rife'; multiplier:number; model:string };
  /** MiniMax H3 de-rope second pass (generation only, never TVE); `lora` = turbo pass, absent = base model. */
  derope?:{ preset:DeropePreset; inject:typeof deropeInjects[number]; lora?:string; keepBackground?:boolean; distilled?:true };
 }
+/** `DaSiWa_RTX_UpscalerRefiner.disk_output` (issue #86). */
+export const diskOutputModes=['off','auto','always'] as const;
+export type DiskOutputMode=typeof diskOutputModes[number];
 const multiplierOk=(m:unknown)=>Number.isInteger(m)&&(m as number)>=2&&(m as number)<=16;
 const chunkFramesOk=(n:unknown)=>Number.isInteger(n)&&(n as number)>=1&&(n as number)<=1024;
 export const isVideoPost=(v:unknown):v is VideoPost=>{
  const p=v as VideoPost;
- if(!p||typeof p!=='object'||!Object.keys(p).length||Object.keys(p).some(k=>!['upscaleModel','relayVsr','rtx','frameGeneration','useMmap','loop','derope'].includes(k)))return false;
+ if(!p||typeof p!=='object'||!Object.keys(p).length||Object.keys(p).some(k=>!['upscaleModel','relayVsr','rtx','frameGeneration','useMmap','diskOutput','loop','derope'].includes(k)))return false;
  const rv=p.relayVsr;
  if(rv!==undefined&&!(rv&&typeof rv==='object'&&Object.keys(rv).every(k=>['scale','model','vae','detail'].includes(k))&&(rv.scale===2||rv.scale===4)&&typeof rv.model==='string'&&typeof rv.vae==='string'&&(rv.detail===undefined||(Number.isFinite(rv.detail)&&rv.detail>=0&&rv.detail<=1))))return false;
  const d=p.derope;
@@ -72,6 +77,7 @@ export const isVideoPost=(v:unknown):v is VideoPost=>{
  if(l!==undefined&&!(l&&inList(loopAudios,l.audio)&&(l.backend==='rtx'||(l.backend==='rife'&&typeof l.model==='string'))))return false;
  if(p.upscaleModel!==undefined&&typeof p.upscaleModel!=='string')return false;
  if(p.useMmap!==undefined&&typeof p.useMmap!=='boolean')return false;
+ if(p.diskOutput!==undefined&&!inList(diskOutputModes,p.diskOutput))return false;
  const r=p.rtx;
  if(r!==undefined&&(!r||typeof r!=='object'||!Object.keys(r).length||(r.denoise!==undefined&&!inList(rtxQualities,r.denoise))||(r.deblur!==undefined&&!inList(rtxQualities,r.deblur))
   ||(r.chunkFrames!==undefined&&!chunkFramesOk(r.chunkFrames))

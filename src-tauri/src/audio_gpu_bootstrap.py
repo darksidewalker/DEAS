@@ -6,6 +6,28 @@ import runpy
 import sys
 import sysconfig
 
+def _match_compiler_codepage() -> None:
+    """Decode MSVC output in the OEM code page it is written in (issue #85, see audio_io_shim.py)."""
+    if os.name != "nt":
+        return
+    try:
+        import codecs
+        import ctypes
+
+        oem = ctypes.windll.kernel32.GetOEMCP()
+        if not oem:
+            return
+        name = "cp%u" % oem
+        codecs.lookup(name)
+    except (AttributeError, ImportError, LookupError, OSError, ValueError):
+        return
+    import locale
+
+    locale.getpreferredencoding = lambda do_setlocale=True: name
+
+
+_match_compiler_codepage()
+
 extras, abi, source, operation, *arguments = sys.argv[1:]
 if sysconfig.get_config_var("SOABI") != abi:
     raise RuntimeError("AUDIO_GPU_INCOMPATIBLE: managed and extras CPython ABI differ")

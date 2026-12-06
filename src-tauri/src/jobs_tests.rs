@@ -3879,6 +3879,28 @@ fn reference_files_are_sniffed_by_magic_bytes() {
     }
 }
 
+#[test]
+fn reference_uploads_are_content_addressed_not_uuid_per_run() {
+    // #89: picking the same reference again must reuse one backend copy, not accumulate a UUID file per run.
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n fake";
+    let again = content_addressed_name(png, "png");
+    assert_eq!(again, content_addressed_name(png, "png"));
+    assert_eq!(
+        again,
+        "ddad34e3b30a4dcd916d2b61c2d0b78bbbbb7ed5ffea73f387cb0a4a65421a60.png"
+    );
+    assert_ne!(
+        again,
+        content_addressed_name(b"\x89PNG\r\n\x1a\n other", "png")
+    );
+    // A hash name is 64 hex chars plus the sniffed extension - no uuid, no spaces, no parentheses - so it is a
+    // portable identifier inside the deas-inputs plane and never a ` (N)` collision variant. Masks keep their
+    // per-edit fresh name (they are edited results, not picked references).
+    assert_eq!(again.len(), 64 + ".png".len());
+    assert!(model_name(&format!("{INPUT_FOLDER}/{again}")));
+    assert!(!collision_variant(&again, &again, "png"));
+}
+
 #[tokio::test]
 async fn mask_upload_posts_a_fresh_png_name_into_the_mask_folder() {
     assert!(

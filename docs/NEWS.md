@@ -1,5 +1,11 @@
 # News
 
+## 0.3.91
+
+- **RTX out-of-memory is now a setting, not a dead end.** For very long clips the RTX upscaler's output batch can exceed your RAM. The TVE post-processing card's **Disk output** now says what happens then: refuse with real numbers (Off, the default), fall back to disk automatically (Automatic, needs node pack 0.5.71), or always write that batch to disk (Always).
+- **References stop piling up in the backend's input folder.** The same picture is now stored once, no matter how often you re-run it, because uploaded references are named after their content instead of a fresh random name per run.
+
+
 ## 0.3.90
 
 - **Continuity plans survive a backend restart.** The owned backend gets a new port every time it starts, and a pinned source checkpoint used to be treated as foreign, blocking **Run next**/**Run all** with *Backend changed*. The checkpoint lives under the session on the same disk, so a run now re-attaches it after one explicit check and tells you it did; the plan keeps its session, steps and clips.

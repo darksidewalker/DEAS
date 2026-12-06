@@ -11,9 +11,40 @@ as a checked extra.
 Usage: python -s -E audio-io-shim.py <snapshot>/main.py <cli arguments…>
 """
 
+import codecs
 import os
 import runpy
 import sys
+
+
+def _match_compiler_codepage() -> None:
+    """Make PyTorch decode the MSVC tools the way they actually write.
+
+    `torch/_inductor/cpp_builder.py` builds `SUBPROCESS_DECODE_ARGS = (locale.getpreferredencoding(),)` and
+    decodes `cl /help` plus the compiler banner strictly. On a non-English Windows locale those localized
+    tool messages arrive in the OEM code page (cp850 on de-DE, where `ausw\xe4hlen` carries 0x84) while the
+    ANSI code page is cp1252, so the compiler probe dies with `UnicodeDecodeError` before anything compiles.
+    Name the OEM code page the tools write in. Only the child's own decoding is touched: no compiler flag,
+    no upstream file, no environment change.
+    """
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        oem = ctypes.windll.kernel32.GetOEMCP()
+        if not oem:
+            return
+        name = "cp%u" % oem
+        codecs.lookup(name)
+    except (AttributeError, ImportError, LookupError, OSError, ValueError):
+        return
+    import locale
+
+    locale.getpreferredencoding = lambda do_setlocale=True: name
+
+
+_match_compiler_codepage()
 
 import numpy as np
 import soundfile

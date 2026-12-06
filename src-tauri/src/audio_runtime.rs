@@ -713,6 +713,13 @@ async fn install(mode: &str, preferred_uv: Option<PathBuf>) -> Result<(), String
             .arg(&input);
             run(cmd, &CANCEL)?;
             // Compile the real upstream CPU FlexAttention path before advertising readiness.
+            #[cfg(windows)]
+            if msvc_environment().is_empty() {
+                crate::logs::push(
+                    crate::logs::Source::Deas,
+                    "WARN: audio-enhance operation=install mode=stems stage=compiler outcome=missing reason=no Visual Studio C++ build tools found; install Build Tools with the Desktop C++ workload and press Install again",
+                );
+            }
             run(smule_command(&dir, &input, &output, "cpu", None), &CANCEL)?;
             fs::remove_file(input).map_err(|_| "AUDIO_INSTALL: Cannot clean smoke input")?;
             fs::remove_file(output).map_err(|_| "AUDIO_INSTALL: Cannot clean smoke output")?;
@@ -1194,7 +1201,102 @@ fn smule_command(
         .env("TORCHINDUCTOR_CACHE_DIR", runtime.join("inductor"))
         .env("NUMBA_CACHE_DIR", runtime.join("numba"))
         .env("HF_HUB_OFFLINE", "1");
+    for (name, value) in msvc_environment() {
+        cmd.env(name, value);
+    }
     cmd
+}
+
+/// The variables a Visual Studio developer shell adds that a C++ compile and link actually need. A full
+/// `vcvars64.bat` dump carries much more; passing the rest to the child would only widen what it inherits.
+#[cfg_attr(not(windows), allow(dead_code))] // only the Windows branch calls it
+const MSVC_BUILD_VARS: &[&str] = &["PATH", "INCLUDE", "LIB", "LIBPATH"];
+
+/// Read the build variables out of a developer shell's `set` dump (`NAME=VALUE` per line). Names are
+/// normalised to upper case because the dump spells `Path`/`PATH` depending on the shell.
+#[cfg_attr(not(windows), allow(dead_code))] // only the Windows branch calls it
+fn parse_msvc_env(dump: &str) -> Vec<(String, String)> {
+    dump.lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .filter(|(name, _)| {
+            MSVC_BUILD_VARS
+                .iter()
+                .any(|wanted| wanted.eq_ignore_ascii_case(name))
+        })
+        .map(|(name, value)| (name.to_uppercase(), value.to_owned()))
+        .collect()
+}
+
+/// PyTorch's inductor compiles the FlexAttention extension with `cl`, which needs the compiler directory on
+/// PATH plus the MSVC and Windows SDK `INCLUDE`/`LIB`. A GUI process never inherits a developer prompt, so
+/// DEAS asks the Visual Studio installer where its C++ tools are and reads that shell's environment once.
+/// Empty means "no C++ toolchain found" (Linux/macOS use the compiler in PATH and never call this).
+fn msvc_environment() -> Vec<(String, String)> {
+    #[cfg(windows)]
+    {
+        static CACHED: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+        return CACHED
+            .get_or_init(|| {
+                let installer = ["ProgramFiles(x86)", "ProgramFiles"]
+                    .iter()
+                    .filter_map(|key| std::env::var(key).ok())
+                    .map(|root| {
+                        PathBuf::from(root)
+                            .join("Microsoft Visual Studio")
+                            .join("Installer")
+                            .join("vswhere.exe")
+                    })
+                    .find(|path| path.is_file());
+                let Some(installer) = installer else {
+                    return Vec::new();
+                };
+                // The same query torch's own helper uses: the newest install (including prereleases) that
+                // really has the x64 C++ toolset, not just the installer itself.
+                let found = Command::new(&installer)
+                    .args([
+                        "-latest",
+                        "-prerelease",
+                        "-products",
+                        "*",
+                        "-requires",
+                        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                        "-property",
+                        "installationPath",
+                    ])
+                    .output()
+                    .ok()
+                    .filter(|out| out.status.success())
+                    .and_then(|out| {
+                        String::from_utf8_lossy(&out.stdout)
+                            .lines()
+                            .next()
+                            .map(|line| line.trim().to_owned())
+                    })
+                    .filter(|path| !path.is_empty());
+                let Some(found) = found else {
+                    return Vec::new();
+                };
+                let vcvars = PathBuf::from(&found)
+                    .join("VC")
+                    .join("Auxiliary")
+                    .join("Build")
+                    .join("vcvars64.bat");
+                if !vcvars.is_file() {
+                    return Vec::new();
+                }
+                Command::new("cmd")
+                    .args(["/C", "call", &vcvars.to_string_lossy(), ">nul", "&&", "set"])
+                    .output()
+                    .ok()
+                    .filter(|out| out.status.success())
+                    .map(|out| parse_msvc_env(&String::from_utf8_lossy(&out.stdout)))
+                    .unwrap_or_default()
+            })
+            .clone();
+    }
+    #[cfg(not(windows))]
+    Vec::new()
 }
 
 fn overlap(previous: &[f32], current: &mut [f32]) {
@@ -1362,6 +1464,33 @@ mod tests {
         let mut same = old.clone();
         overlap(&old, &mut same);
         assert!(same.iter().all(|v| (*v - 1.0).abs() < f32::EPSILON));
+    }
+
+    #[test]
+    fn msvc_env_dump_keeps_only_the_build_variables() {
+        let dump = "Command Prompt=C:\\Windows\\system32\r\n".to_owned()
+            + "Path=C:\\MSVC\\bin\\Hostx64\\x64;C:\\Windows\r\n"
+            + " INCLUDE = C:\\MSVC\\include;C:\\SDK\\include \r\n"
+            + "LIB=C:\\MSVC\\lib\\x64;C:\\SDK\\lib\\x64\r\n"
+            + "LIBPATH=C:\\MSVC\\lib\\x64\r\n"
+            + "VSINSTALLDIR=C:\\VS\r\n";
+        let kept = parse_msvc_env(&dump);
+        assert_eq!(
+            kept.iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["PATH", "INCLUDE", "LIB", "LIBPATH"]
+        );
+        assert!(kept
+            .iter()
+            .any(|(name, value)| name == "INCLUDE" && value.contains("SDK")));
+        assert!(!kept.iter().any(|(name, _)| name == "VSINSTALLDIR"));
+        // An unrelated or empty dump never invents variables for the child.
+        assert_eq!(parse_msvc_env("PATH=C:\\Windows\r\nNOPE=1").len(), 1);
+        assert!(parse_msvc_env("").is_empty());
+        // Windows without a C++ toolchain leaves the child environment untouched.
+        #[cfg(not(windows))]
+        assert!(msvc_environment().is_empty());
     }
 
     #[test]

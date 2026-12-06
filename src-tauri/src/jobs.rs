@@ -2127,6 +2127,11 @@ impl Jobs {
             {
                 return Err("H3 Hi-Res Regenerate refine strength (start noise) needs DaSiWa node pack 0.5.68 or newer (refine_start input on DaSiWaH3HiResRegenerate). Use Backend → Upgrade → ComfyUI and node packs, then restart the backend".into());
             }
+            if intent["videoPost"].get("diskOutput").and_then(Value::as_str) == Some("auto")
+                && allow["rtxDiskOutput"] != true
+            {
+                return Err("RTX disk fallback Automatic needs DaSiWa node pack 0.5.71 or newer (disk_output input on DaSiWa_RTX_UpscalerRefiner). Use Backend → Upgrade → ComfyUI and node packs, then restart the backend, or choose Off/Always".into());
+            }
             if intent["latentUpscale"]["regenerate"].get("temporalChunking").is_some()
                 && allow["h3RegenerateTemporal"] != true
             {
@@ -3437,8 +3442,10 @@ pub(crate) fn sniff_media(head: &[u8]) -> Option<(&'static str, &'static str)> {
 }
 
 /// Copy a reference file the user picked in the media dock into the backend's input folder (the H3 Director
-/// and core `LoadVideo` resolve input-folder names only). Images/audio go to `deas-inputs/`; videos to the input
-/// root as `deas-input-<uuid>.<ext>`, because core `LoadVideo` lists top-level input files only.
+/// and core `LoadVideo` resolve input-folder names only). Images/audio go to `deas-inputs/` under their content
+/// hash (#89: the same file re-picked for the next run reuses the one backend copy instead of minting a UUID per
+/// generation attempt); videos to the input root as `deas-input-<uuid>.<ext>`, because core `LoadVideo` lists
+/// top-level input files only and the root plane keeps its own naming law (LEG M17a: sibling over refactor).
 #[tauri::command]
 pub async fn native_input_upload(base_url: String, path: String) -> Result<String, String> {
     upload_input(&base_url, &path, false)
@@ -3510,8 +3517,19 @@ pub(crate) async fn upload_input(
     if kind == "video" {
         upload(base_url, "", "deas-input-", ext, bytes).await
     } else {
-        upload(base_url, INPUT_FOLDER, "", ext, bytes).await
+        let name = content_addressed_name(&bytes, ext);
+        let (name, folder) = upload_scoped(base_url, bytes, ext, INPUT_FOLDER, &name).await?;
+        Ok(format!("{folder}/{name}"))
     }
+}
+
+/// The `deas-inputs/` name of a reference is the hash of its bytes (#89). ComfyUI's upload law keeps an
+/// existing file whose content hash matches, so uploading the same picture again returns the same file; and
+/// because a hash name cannot be produced by different bytes, the backend's ` (N)` rename loop is never
+/// entered. UUID-per-call naming left one copy of every reference behind per generation attempt.
+fn content_addressed_name(bytes: &[u8], ext: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}.{ext}", Sha256::digest(bytes))
 }
 
 async fn upload(
