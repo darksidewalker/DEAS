@@ -1,5 +1,11 @@
 # News
 
+## 0.3.98
+
+- **RefMods on H3 picture edits.** An Image → Image edit can now run through the Director: a named *Reference-model still* switch opens the RefMod lane (up to 8 trained identity/pose bundles with strength and description, built in-app with *Create RefMod…*) and lets you pick any canvas size — denoise pins to 1, the ordinary picture edit stays exactly as before while the switch is off. The switch is a button switch in the References pane.
+- **Hi-Res Regenerate on picture edits.** The video drafts' generative refine chain (learned latent upscale to 1080P/2K/4K + regenerate LoRA) is a Post-Processing card on unmasked H3 picture edits too — one recipe builder serves both arms. Needs node pack 0.5.68+ for Refine Start and a native-key regenerate LoRA.
+- **Agent API: encode dials and post-legs on the defaults sheet.** `imageCompression`, `videoCompression`, `refine`, `upscaleModel` and `latentUpscale` can now be stored per combo (`POST /v1/defaults`) — set/clear/keep per key, checked where they are typed — so dial-free rows finally work end to end.
+- **Agent API: fewer spent cycles.** Missing model files (`modelMissing`) and missing RefMod bundles (`refmodMissing`) are refused at the queue instead of dying at the backend after the VRAM handoff; tiled refine on temporal-latent families refuses at queue time too; a stalled row fails at 3 minutes with a journal trail instead of waiting an hour in silence, and a dropped client socket no longer unwinds a running drain.
 ## 0.3.93
 
 - **LoRA strength survives off/on.** Switch a LoRA off and back on and it comes back at the strength you set, not 1 — in Advanced, Beginner and when adding from the Library.
