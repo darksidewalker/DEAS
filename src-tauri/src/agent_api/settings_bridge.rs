@@ -548,6 +548,13 @@ pub(crate) fn defaults_write(
     let merge = |sheet: &mut defaults::DefaultsSheet| -> Result<(), String> {
         let entry = sheet.combos.entry(key.to_owned()).or_default();
         defaults::apply_patch(dials, entry)?;
+        // The same mode/family walls a row answers, on what the sheet stores — the bridge
+        // and `POST /v1/defaults` refuse the same key for the same reason. The shelf stat is passed
+        // `None` HERE, not disabled: this bridge has no plane and no library index to stat against,
+        // and guessing a models path would be worse than not checking. The queue door keeps the strict
+        // posture and refuses the row, naming the seat and the folder, so a name typed through the
+        // studio path is still caught before it costs a render.
+        super::fill_plane::sheet_key_refusal(family, mode, entry, None)?;
         defaults::validate_dials(&format!("combos.{key}"), entry)
     };
     let outcome = if confirm == Some(true) {

@@ -2875,6 +2875,46 @@ fn h3_ref2va_refmods_reach_the_timeline_and_may_stand_alone() {
     assert!(compile(&i).is_err());
 }
 
+/// The row grammar accepts BOTH spellings (a caller that names the FILE is never refused), but
+/// the Director resolves the BARE library name inside `<models root>/refmods`. So the
+/// file-name spelling normalizes at the ONE compose home (`jobs_video::refmod_bundle_name`):
+/// the timeline carries the bare name and nothing else in the name moves.
+#[test]
+fn h3_ref2va_refmod_rows_accept_both_spellings_and_the_timeline_carries_the_bare_name() {
+    for (written, expected) in [
+        ("Lenna", "Lenna"),
+        ("Lenna.safetensors", "Lenna"),
+        ("Lenna.SAFETENSORS", "Lenna"),
+        ("chars/hero.safetensors", "chars/hero"),
+        ("keeper.v2", "keeper.v2"),
+        // Only a TRAILING `.safetensors` drops: an embedded one is part of the name.
+        ("keeper.safetensors.v2", "keeper.safetensors.v2"),
+    ] {
+        assert_eq!(refmod_bundle_name(written), expected, "name normalization");
+    }
+    let mut i = h3();
+    i["h3"]["mode"] = json!("REF2VA");
+    i["h3"]["references"] = json!([]);
+    i["h3"]["media"] = json!([{"type":"image","file":"deas-inputs/a.png","slot":0}]);
+    i["h3"]["refmods"] = json!([
+        {"slot":1,"name":"mannequin-poses-generic.safetensors","strength":1,"description":"poses"},
+        {"slot":2,"name":"chars/hero.SAFETENSORS","strength":0.8},
+        {"slot":3,"name":"keeper.v2","strength":0.5}
+    ]);
+    let g = compile(&i).unwrap();
+    let t: Value =
+        serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        t["refmods"],
+        json!([
+            {"slot":1,"name":"mannequin-poses-generic","enabled":true,"strength":1,"description":"poses"},
+            {"slot":2,"name":"chars/hero","enabled":true,"strength":0.8,"description":""},
+            {"slot":3,"name":"keeper.v2","enabled":true,"strength":0.5,"description":""}
+        ]),
+        "the Director is handed the bare library name, never the file name"
+    );
+}
+
 #[test]
 fn h3_ref2va_first_take_keeps_media_requirements_even_when_capture_is_enabled() {
     let mut i = h3();

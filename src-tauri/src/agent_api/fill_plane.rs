@@ -954,6 +954,156 @@ impl IntentPlan {
     }
 }
 
+/// The value one sheet knob carries at fill time: a non-null resolved field whose name is
+/// a [`defaults::SHEET_EXTRA_NAMES`] key. Sheet knobs never have a floor, so a present
+/// value always came from a sheet tier (combo/family/global) — the request tier already ran
+/// in the row loop, which is why a row's own key is never reached here.
+fn sheet_extra_value(fields: &[ResolvedField], key: &str) -> Option<Value> {
+    fields
+        .iter()
+        .find(|field| field.field == key && !field.value.is_null())
+        .map(|field| field.value.clone())
+}
+
+/// The compiler's own sentence for a refine block whose VALUES break its law
+/// (`jobs.rs:973`); the door quotes it rather than restating the arithmetic.
+const REFINE_VALUE_LAW: &str = "Invalid refine: aligned size, denoise in (0, 1], optional listed upscale model, sigmas exactly with the first pass, tiled {tileWidth, tileHeight, overlap} aligned to 8 with overlap below the tile";
+
+/// The keys the defaults sheet may store as KNOBS for an image combo, in injection order.
+const IMAGE_SHEET_KNOBS: [&str; 3] = ["refine", "upscaleModel", "latentUpscale"];
+
+/// The knob an image row cannot run without its partner key: `latentUpscale` is the H3
+/// still's latent pass and compile demands the unmasked `h3Edit` beside it (`jobs.rs:687`,
+/// mirrored by the pairing law below), which only the ROW can supply — content keys stay
+/// per-row by ruling, so a stored latent pass rides the rows that ask for its partner and
+/// is honestly dropped from the ones that do not.
+fn latent_upscale_partner_present(extras: &Map<String, Value>, family: &str) -> bool {
+    family == "minimax-h3" && extras.contains_key("h3Edit") && !extras.contains_key("inputMask")
+}
+
+/// The compiler's own sentence for a latent pass that is not a family recipe
+/// (`jobs_video::validate_latent_upscale`); the door quotes the recipe half of it so a row or a
+/// stored block that could only ever die at PREPARE is refused where the writer can still fix it.
+const LATENT_RECIPE_LAW: &str = "latentUpscale: the stock compiler owns this key's recipe per family - minimax-h3 runs either {model, regenerate{...}} (Hi-Res Regenerate) or {model, scale, steps, denoise}, ltx-2 runs {model, scale} at exactly 2";
+
+/// The latent pass's RECIPE law, one call to the predicate compile applies at PREPARE
+/// (`jobs_video::latent_upscale_settings_valid`). Before this the door checked only "an object
+/// with a scale in range", so `{model, scale}` on an H3 still queued, bought the VRAM card and
+/// then died with the compiler's own words. The scale-range sentences below stay where they are
+/// (they name the narrower fault); this closes the shape hole behind them.
+///
+/// # Errors
+///
+/// `bodyInvalid` naming the key and the family's recipe, or `modeUnsupported` for a family that
+/// has no latent pass at all.
+fn check_latent_pass_shape(family: &str, value: &Value) -> Result<(), ApiError> {
+    // A family with no latent pass at all is the pairing wall's business, not this one's: the
+    // stock sentence "needs an unmasked MiniMax H3 edit on the minimax-h3 family" (mirrored at
+    // `jobs.rs:4315`) is the one the differential truth test holds the door to, so this helper
+    // stays silent and lets that stronger wall answer.
+    if !matches!(family, "ltx-2" | "minimax-h3") {
+        return Ok(());
+    }
+    if !value.is_object() {
+        return Err(ApiError::new(ErrorKind::BodyInvalid)
+            .with_hint("latentUpscale must be an object".to_owned()));
+    }
+    if !crate::jobs_video::latent_upscale_settings_valid(value, family) {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(LATENT_RECIPE_LAW.to_owned()));
+    }
+    Ok(())
+}
+
+/// Whether a latent pass is stored in a form the family's compiler accepts. The write gate runs
+/// [`sheet_key_refusal`] with this law, so the only way an unfinished block reaches the injection
+/// loop is a sheet written by an earlier build; such a value is dropped with its reason named
+/// rather than turned into a row that dies after the card is bought.
+fn stored_latent_pass_is_legal(family: &str, value: &Value) -> bool {
+    matches!(family, "ltx-2" | "minimax-h3")
+        && value.is_object()
+        && crate::jobs_video::latent_upscale_settings_valid(value, family)
+}
+
+/// The sheet's share of the mode and family laws, run at the WRITE (the canvas-law ruling:
+/// a stored value becomes the shape of every dial-free row of its scope, so the door
+/// validates with the same predicates a row is held to, and refuses by naming the key).
+///
+/// # Errors
+///
+/// Names the stored key with the reason an operator can act on.
+pub(crate) fn sheet_key_refusal(
+    family: &str,
+    mode: &str,
+    dials: &Dials,
+    roots: Option<&[std::path::PathBuf]>,
+) -> Result<(), String> {
+    let spec = MODE_SPECS
+        .iter()
+        .find(|spec| spec.mode == mode)
+        .ok_or_else(|| format!("mode '{mode}' has no fill-plane law"))?;
+    let video_arm = spec.target == ModeTarget::Video;
+    for name in defaults::SHEET_EXTRA_NAMES {
+        let Some(value) = SHEET_ACCESSORS
+            .iter()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, get)| get(dials))
+        else {
+            continue;
+        };
+        let key_is_video = name == "videoCompression" || (name == "latentUpscale" && video_arm);
+        if key_is_video != video_arm {
+            return Err(format!(
+                "dials.{name} is {}-arm vocabulary; '{family}:{mode}' runs the {}-arm recipe, so the key has no meaning in this combo",
+                if key_is_video { "video" } else { "image" },
+                if video_arm { "video" } else { "image" }
+            ));
+        }
+        if spec.forbids.contains(&name) {
+            return Err(format!(
+                "dials.{name} cannot be stored for '{family}:{mode}': mode '{mode}' does not run key '{name}'; it would trip the stock compiler's pairing laws"
+            ));
+        }
+        let shape = if video_arm && name == "latentUpscale" {
+            check_video_passthrough_shape(name, family, &value)
+        } else if matches!(name, "refine" | "upscaleModel" | "latentUpscale") {
+            check_passthrough_shape(name, &value)
+                .and_then(|()| {
+                    if name == "latentUpscale" {
+                        check_latent_pass_shape(family, &value)
+                    } else {
+                        Ok(())
+                    }
+                })
+        } else {
+            Ok(())
+        };
+        if let Err(problem) = shape {
+            return Err(format!(
+                "dials.{name} cannot be stored for '{family}:{mode}': {}",
+                problem.hint().unwrap_or("the value breaks the key's own shape law")
+            ));
+        }
+    }
+    // The shelf law, last: the mode/shape walls above are cheaper to answer and name a narrower
+    // fault, so a block that breaks both keeps the narrower sentence. A stored model name the library
+    // does not have is refused HERE, where it is typed, rather than at the first row that pays for it.
+    check_stored_model_names(dials, roots)
+}
+
+/// Accessors for the sheet knobs, one table for the ladder and for the write gate so the
+/// two can never disagree about what a stored block carries.
+const SHEET_ACCESSORS: [(&str, defaults::DialAccessor); 5] = [
+    ("imageCompression", |d| {
+        d.image_compression.map(|value| json!(value))
+    }),
+    ("videoCompression", |d| {
+        d.video_compression.map(|value| json!(value))
+    }),
+    ("refine", |d| d.refine.clone()),
+    ("upscaleModel", |d| d.upscale_model.clone().map(Value::String)),
+    ("latentUpscale", |d| d.latent_upscale.clone()),
+];
+
 /// The fill dispatcher's verdict (LEG AF2-M24c, manager ruling 2): a mode word with
 /// a render arm fills an [`IntentPlan`]; the mode-`refmod` word fills a RefMod
 /// EXPORT MAP instead — the closed `jobs_refmod::compile`-shaped request the queue
@@ -1167,7 +1317,115 @@ pub(crate) fn fill_at(
             )));
         }
         check_passthrough_shape(key, value)?;
+        if key == "latentUpscale" {
+            check_latent_pass_shape(family, value)?;
+        }
         extras.insert(key.clone(), value.clone());
+    }
+
+    // The sheet knobs an operator reuses every job (owner ruling 2026-12-06): the refine
+    // pass, the `upscale` leg's model and the H3 latent pass may be STORED on the defaults
+    // sheet, so enabling an post-leg is one write instead of a stamp on every row. A row's
+    // own key always wins (the request tier ran in the loop above), `null` on the sheet
+    // means the key is absent, and a stored key this mode or family cannot run is DROPPED
+    // with a named reason rather than poisoning a row the engine could otherwise serve —
+    // the sheet outlives the row that made it. Shape is the door's own predicate, so a
+    // stored block is held to exactly the law a row's block answers.
+    let mut resize_from_sheet = false;
+    for key in IMAGE_SHEET_KNOBS {
+        if extras.contains_key(key) {
+            continue;
+        }
+        let Some(value) = sheet_extra_value(&fields, key) else {
+            continue;
+        };
+        if spec.forbids.contains(&key) {
+            dropped.push(DroppedField {
+                field: key,
+                reason: "the defaults sheet stores this key for the scope, but the mode does not run it",
+            });
+            continue;
+        }
+        if key == "latentUpscale" && !latent_upscale_partner_present(&extras, family) {
+            dropped.push(DroppedField {
+                field: key,
+                reason: "the sheet stores the H3 latent pass, but this row carries no h3Edit to pair it with (the stock compiler demands an unmasked minimax-h3 edit)",
+            });
+            continue;
+        }
+        if key == "latentUpscale" && !stored_latent_pass_is_legal(family, &value) {
+            dropped.push(DroppedField {
+                field: key,
+                reason: "the stored latent pass is not a recipe this family's compiler admits (minimax-h3 runs {model, regenerate{...}} or {model, scale, steps, denoise}); it was stored before the door learned to check it at the write",
+            });
+            continue;
+        }
+        check_passthrough_shape(key, &value)?;
+        resize_from_sheet |= key == "upscaleModel";
+        extras.insert(key.to_owned(), value);
+    }
+    // A temporal-latent image recipe has no tiled refine: the stock compiler refuses it at PREPARE
+    // (`jobs.rs:1224`), which is after the cycle has already bought the VRAM card. The recipe is
+    // what the row's own `family` / `diffusion` resolve to, so the door asks the compiler's OWN
+    // chain (`jobs::image_recipe_of`) the moment both sides are known, and answers with the
+    // compiler's sentence. A `refine` stored on the defaults sheet is therefore caught by the first
+    // row that resolves to such a recipe - with the fix named - instead of poisoning every row of
+    // that scope (owner ruling 2026-12-06: check it at the queue, before generate).
+    if extras
+        .get("refine")
+        .is_some_and(|block| block.get("tiled").is_some())
+        && crate::jobs::image_recipe_of(Some(family), extras.get("diffusion")).temporal_latent
+    {
+        return Err(ApiError::new(ErrorKind::ModeUnsupported).with_hint(
+            "Invalid refine.tiled: tiled diffusion does not support temporal latent families - this row resolves to a temporal-latent image recipe; drop refine.tiled (the refine pass runs untiled) or pick a family whose image recipe is not temporal".to_owned(),
+        ));
+    }
+    // compile demands `inputResize` beside `upscaleModel`, and its dimensions plus padding
+    // must equal the intent's canvas (`jobs.rs:1141-1172`). The door owns the canvas, so a
+    // model that came from the SHEET gets the only value the law admits: the resolved canvas
+    // itself, unpadded, crop disabled. A row that named its own model still answers its own
+    // missing resize, exactly as before this leg.
+    if resize_from_sheet && !extras.contains_key("inputResize") {
+        if let (Some(width), Some(height)) = (
+            dial_value(&fields, "width"),
+            dial_value(&fields, "height"),
+        ) {
+            extras.insert(
+                "inputResize".to_owned(),
+                json!({ "width": width, "height": height, "crop": "disabled" }),
+            );
+        }
+    }
+
+    // The receipt must say what the ROW will actually do. These three keys are compiler intent keys as
+    // well as sheet knobs, and the ladder only carries the DIAL side, so the seat's ladder entry can
+    // disagree with the row: a row that supplied its own `upscaleModel` / `refine` / `latentUpscale` at
+    // intent level used to echo `none null` (measured live on 0.3.97), and with a value stored on the
+    // sheet for the same combo it echoed the SHEET's value while the row ran its own (measured live on
+    // the build that first fixed the first case - the worse lie). So the rule is the row's own value:
+    // keep the tier word only when that tier's value IS what the row will run; otherwise echo the row's
+    // value under the request tier's word. A default that actually rides in keeps `combo`, which is how
+    // the operator sees a stored knob at work.
+    for key in IMAGE_SHEET_KNOBS {
+        let Some(value) = extras.get(key) else {
+            continue;
+        };
+        let carried = fields
+            .iter()
+            .find(|field| field.field == key)
+            .is_some_and(|field| field.source != Tier::Unsupplied.word() && field.value == *value);
+        if !carried {
+            set_dial(&mut fields, key, value.clone(), Tier::Request.word());
+        }
+    }
+
+    // The Director still arm (`h3Edit.ref2img: true`) has no strength dial to honour: its scheduler is
+    // built at denoise 1 (`jobs_video::h3_schedule`), so the door WRITES the value the graph will use and
+    // names the law that wrote it — for the whole ARM, whether or not the row carries RefMod rows.
+    // Refusing a row the engine can serve would be the worse answer, and promising a strength the graph
+    // ignores would be the worst one: the preview says `pinned`.
+    if crate::jobs::h3_ref2img_engaged(extras.get("h3Edit")) {
+        set_dial(&mut fields, "denoise", json!(1.0), Tier::Pinned.word());
     }
 
     // Dials the mode or family law cannot emit: cleared to `none` and recorded, never
@@ -1508,6 +1766,7 @@ fn fill_video(
     let mut references = ReferenceArrays::default();
     let mut request_block: Option<Map<String, Value>> = None;
     let mut request_refmods: Option<Value> = None;
+    let mut dropped: Vec<DroppedField> = Vec::new();
     let block_key = crate::jobs_video::block(family);
 
     for (key, value) in request_extras.into_iter().flatten() {
@@ -1558,6 +1817,35 @@ fn fill_video(
                     VIDEO_PASSTHROUGH_KEYS.join(", ")
                 )));
             }
+        }
+    }
+
+    // The film arm's sheet knobs (one ruling, both arms): `latentUpscale` enables the latent
+    // pass, `videoCompression` writes the encode quality. A row's own key won in the loop
+    // above; a stored key the family cannot run is dropped with the reason rather than
+    // refusing a render the engine serves.
+    if !extras.contains_key("latentUpscale") {
+        if let Some(value) = sheet_extra_value(&fields, "latentUpscale") {
+            match check_video_passthrough_shape("latentUpscale", family, &value) {
+                Ok(()) => {
+                    extras.insert("latentUpscale".to_owned(), value);
+                }
+                Err(_) => dropped.push(DroppedField {
+                    field: "latentUpscale",
+                    reason: "the defaults sheet stores the latent pass, but this family's law refuses the stored block; the same key on the row answers the family's own sentence",
+                }),
+            }
+        }
+    }
+    if !extras.contains_key("output") {
+        if let Some(quality) = sheet_extra_value(&fields, "videoCompression") {
+            // The stock combine block is all-keys-or-absent, so the door writes the
+            // complete default block (`jobs_video::output_defaults`, the same home
+            // `effective_output` fills) with the operator's quality in it — never a partial
+            // block, which stock refuses.
+            let mut block = crate::jobs_video::output_defaults();
+            block["quality"] = quality;
+            extras.insert("output".to_owned(), block);
         }
     }
 
@@ -1628,7 +1916,7 @@ fn fill_video(
         seed_value_source,
         extras,
         slots,
-        dropped: Vec::new(),
+        dropped,
         recipe_id: VIDEO_RECIPE_ID,
         recipe_version: VIDEO_RECIPE_VERSION,
         key_law: KeyLaw::Video,
@@ -1988,6 +2276,11 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
             // are known.
             let upscale = value.as_object().expect("gated above");
             if upscale.get("regenerate").is_some() {
+                // The regenerate recipe is the compiler's own (`valid_regenerate`); the door now
+                // answers for it instead of leaving a malformed block to die at PREPARE.
+                if !crate::jobs_video::latent_upscale_settings_valid(value, family) {
+                    return Err(invalid(LATENT_RECIPE_LAW.to_owned()));
+                }
                 return Ok(());
             }
             let scale = upscale["scale"].as_f64();
@@ -2004,6 +2297,11 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
                     "latentUpscale.scale must be a finite number 1..=8 (the stock minimax-h3 law)"
                         .to_owned(),
                 ));
+            }
+            // Behind the scale sentences sits the recipe law: `{model, scale}` alone is not a
+            // minimax-h3 latent pass, and the compiler says so at PREPARE.
+            if !crate::jobs_video::latent_upscale_settings_valid(value, family) {
+                return Err(invalid(LATENT_RECIPE_LAW.to_owned()));
             }
         }
         "faceRefine" => {
@@ -2250,6 +2548,249 @@ fn build_h3_block(
         h3.insert("refmods".to_owned(), rows.clone());
     }
     Ok(Value::Object(h3))
+}
+
+/// REFMOD BUNDLE EXISTENCE LAW (owner ruling 2026-12-06, the silent-skip bug). A row that
+/// named a RefMod the engine does not have used to RENDER: the backend logged
+/// `RefMod '…' not found in refmods folders`, the Director logged
+/// `RefMod 1 '…' skipped`, and the job finished GREEN with the identity/pose lane simply
+/// absent — a warning where the caller paid for a reference. The door refuses that row
+/// instead, the sibling of the queue door's input-reference EXISTENCE LAW (LEG MEDIA-1, owner
+/// ruling E21): nothing enters the spool while a resource the body NAMES is absent on disk.
+///
+/// The bundle home is the stock one, spelled by the RefMod export's own placement word
+/// (`cycle.rs`: `{filename:"<name>.safetensors", subfolder:"refmods"}`): a file at
+/// `<configured models root>/refmods/<name>.safetensors`, the roots being the configured model
+/// folders the library index already walks ([`PlaneState::models_roots`] — `boot`'s honest
+/// settings read, never a guessed path, and no new global). BOTH spellings satisfy the law and
+/// BOTH stay legal in the row: [`crate::jobs_video::refmod_bundle_name`] strips the extension
+/// at compose, so this wall never newly refuses the file-name form a caller already sends.
+///
+/// Empty/absent `roots` is the honest "no approved environment readable": the door cannot
+/// PROVE the bundle exists, so it refuses rather than admitting a row that would render blind —
+/// the same posture the input law takes when no input root is derivable. The hint stays inside
+/// the E26 privacy law: it names the `refmods` FOLDER and both spellings, never a root path.
+pub(crate) fn check_refmod_bundles(
+    plan: &IntentPlan,
+    roots: Option<&[std::path::PathBuf]>,
+) -> Result<(), ApiError> {
+    // The two arms that carry the rows: the video arm's family block (`h3.refmods`) and the
+    // still arm's edit block (`h3Edit.refmods`). The row grammar has ONE home
+    // (`jobs_video::validate_refmods`) and ran before this; what is left to prove is that the
+    // bundle the name points at is on disk.
+    let mut arms: Vec<(&str, Vec<String>)> = Vec::new();
+    for key in [crate::jobs_video::block(plan.family()), "h3Edit"] {
+        let Some(rows) = plan
+            .extras()
+            .get(key)
+            .and_then(|block| block.get("refmods"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        let missing: Vec<String> = rows
+            .iter()
+            .filter_map(|row| row["name"].as_str())
+            .filter(|name| !refmod_bundle_resolves(roots.unwrap_or(&[]), name))
+            .map(str::to_owned)
+            .collect();
+        if !missing.is_empty() {
+            arms.push((key, missing));
+        }
+    }
+    if arms.is_empty() {
+        return Ok(());
+    }
+    let listed = arms
+        .iter()
+        .map(|(key, names)| format!("{key}.refmods: {}", names.join(", ")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if roots.is_none_or(|roots| roots.is_empty()) {
+        return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+            "{listed}: no configured models folder is readable, so the door cannot stat the engine's `refmods` folder (`<models root>/refmods`) — open the owned DEAS environment, or drop the `refmods` rows rather than queue a render that would skip them"
+        )));
+    }
+    let example = arms[0]
+        .1
+        .first()
+        .map(String::as_str)
+        .unwrap_or("bundle");
+    let bare = crate::jobs_video::refmod_bundle_name(example);
+    Err(ApiError::new(ErrorKind::RefmodMissing).with_hint(format!(
+        "{listed}: no such bundle in the engine's `refmods` folder. The file must sit at `<models root>/refmods/<name>.safetensors` and the row may name it EITHER bare (\"{bare}\") OR with the file extension (\"{bare}.safetensors\"); the Workbench's Read RefMod library lists the names that resolve, and POST /v1/refmods builds a missing one from pictures"
+    )))
+}
+
+/// One bundle's honest stat: the name normalized at the compose home
+/// (`jobs_video::refmod_bundle_name`), joined INSIDE `<root>/refmods` with the extension the
+/// export placement word carries. A name that would leave that folder — empty, absolute, or a
+/// `.`/`..` component — never resolves: `validate_refmods`' `model_name` law already refuses
+/// those, this is the defense in depth the stat itself needs.
+fn refmod_bundle_resolves(roots: &[std::path::PathBuf], name: &str) -> bool {
+    let bare = crate::jobs_video::refmod_bundle_name(name);
+    let contained = bare.split(['/', '\\'])
+        .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+    let within = format!("refmods/{bare}.safetensors")
+        .replace('/', std::path::MAIN_SEPARATOR_STR);
+    contained && roots.iter().any(|root| root.join(&within).is_file())
+}
+
+/// The seats that name a model FILE in the engine's models library, each with the folder it
+/// resolves against. Measured on this box: the backend takes a bare file name and looks inside the
+/// category folder, so `2x-AnimeSharpV4_RCAN.safetensors` is `upscale_models/<name>`.
+const MODEL_FILE_SEATS: [(&str, &str); 3] = [
+    ("upscaleModel", "upscale_models"),
+    ("refine.upscaleModel", "upscale_models"),
+    ("latentUpscale.model", "latent_upscale_models"),
+];
+
+/// The seats that name a model FILE, read from whatever carries them (a row's intent extras, or a
+/// stored sheet block). Order kept as `(seat, name, folder)`; `interpolation` never appears, because
+/// a regenerate-only take pins the interpolation kernel instead of loading a file
+/// (`validate_latent_upscale`), so there is nothing on the shelf to stat.
+fn named_model_files(
+    top_model: Option<&str>,
+    refine: Option<&Value>,
+    latent: Option<&Value>,
+) -> Vec<(&'static str, String, &'static str)> {
+    [
+        ("upscaleModel", top_model.map(str::to_owned)),
+        (
+            "refine.upscaleModel",
+            refine
+                .and_then(|block| block.get("upscaleModel"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        ),
+        (
+            "latentUpscale.model",
+            latent
+                .and_then(|block| block.get("model"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(seat, name)| {
+        let name = name?;
+        if name == "interpolation" {
+            return None;
+        }
+        let folder = MODEL_FILE_SEATS
+            .into_iter()
+            .find(|(here, _)| *here == seat)
+            .map(|(_, folder)| folder)
+            .unwrap_or("upscale_models");
+        Some((seat, name, folder))
+    })
+    .collect()
+}
+
+/// The shelf law, in one sentence, so the queue wall and the sheet-write wall cannot drift apart.
+const MODEL_SHELF_LAW: &str = "An upscale model must sit at `<models root>/upscale_models/<name>`, a latent upscaler at `<models root>/latent_upscale_models/<name>`, and `interpolation` is the only legal non-file model value (a regenerate-only take). Read the names that resolve from the Workbench's model library; ";
+
+/// The words the backend uses when the file is not there - quoted, never restated, so the door's
+/// hint and the failure it prevents are visibly the same fault.
+const BACKEND_MISSING_MODEL: &str = "Diagnostic upscaleModels are not available on this backend: <name>";
+
+/// The same law one step EARLIER, at the sheet WRITE (owner ruling 2026-12-06): a stored default is
+/// the shape of every dial-free row of its scope, so a name the library does not have is caught where
+/// it is typed. Deliberately softer than the queue wall in exactly one way: when no models root is
+/// readable the write is accepted, because the settings surface must not depend on the owned
+/// environment being open - the queue wall stays strict, proves nothing, and refuses the row with the
+/// remedy named.
+pub(crate) fn check_stored_model_names(
+    dials: &defaults::Dials,
+    roots: Option<&[std::path::PathBuf]>,
+) -> Result<(), String> {
+    let named = named_model_files(
+        dials.upscale_model.as_deref(),
+        dials.refine.as_ref(),
+        dials.latent_upscale.as_ref(),
+    );
+    if named.is_empty() {
+        return Ok(());
+    }
+    let Some(roots) = roots.filter(|roots| !roots.is_empty()) else {
+        return Ok(());
+    };
+    let missing = named
+        .iter()
+        .filter(|(_, name, folder)| !model_file_resolves(roots, folder, name))
+        .map(|(seat, name, folder)| format!("dials.{seat}: {name} (looked in `<models root>/{folder}/`)"))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let seats = named
+        .iter()
+        .map(|(seat, name, _)| format!("dials.{seat}: {name}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(format!(
+        "{seats}: none of these files is in the engine's models library - {}. {MODEL_SHELF_LAW}the sheet stores this key, so every dial-free row of this combo would reach the backend and fail there ('{BACKEND_MISSING_MODEL}') before the door could answer. Fix the stored name, or clear the key with null",
+        missing.join("; ")
+    ))
+}
+
+/// The model-file seat check at the queue door (owner ruling 2026-12-06: the agent must be able to
+/// fix this before it calls generate). A row - or a value stored on the defaults sheet, which
+/// becomes the shape of every dial-free row of its scope - naming an upscale model the engine does
+/// not have used to queue cleanly, buy the VRAM card in the cycle's handoff, and only then reach the
+/// backend: `Diagnostic upscaleModels are not available on this backend: <name>`, a failed row and a
+/// spent cycle. Same posture as [`check_refmod_bundles`]: the door stats the folder and refuses by
+/// naming the seat and the name; when no models root is readable it refuses too, because it cannot
+/// PROVE the file is there. The hint stays inside the E26 privacy law: it names the FOLDER, never a
+/// root path.
+pub(crate) fn check_upscale_model_files(
+    plan: &IntentPlan,
+    roots: Option<&[std::path::PathBuf]>,
+) -> Result<(), ApiError> {
+    let named = named_model_files(
+        plan.extras().get("upscaleModel").and_then(Value::as_str),
+        plan.extras().get("refine"),
+        plan.extras().get("latentUpscale"),
+    );
+    if named.is_empty() {
+        return Ok(());
+    }
+    let seats = named
+        .iter()
+        .map(|(seat, name, _)| format!("{seat}: {name}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if roots.is_none_or(|roots| roots.is_empty()) {
+        return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+            "{seats}: no configured models folder is readable, so the door cannot stat the engine's model folders (`<models root>/upscale_models`, `<models root>/latent_upscale_models`) - open the owned DEAS environment, or drop the key rather than queue a render the backend would refuse"
+        )));
+    }
+    let missing = named
+        .into_iter()
+        .filter(|(_, name, folder)| !model_file_resolves(roots.unwrap_or(&[]), folder, name))
+        .map(|(seat, name, folder)| format!("{seat}: {name} (looked in `<models root>/{folder}/`)"))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::new(ErrorKind::ModelMissing).with_hint(format!(
+        "{seats}: none of these files is in the engine's models library - {}. {MODEL_SHELF_LAW}this row would otherwise have reached the backend and failed there ('{BACKEND_MISSING_MODEL}') after the cycle had already bought the card",
+        missing.join("; ")
+    )))
+}
+
+/// One model file's honest stat: tried as `<folder>/<name>` (the seat's own folder, which is how the
+/// backend resolves a bare name) and as `<name>` verbatim (a row that already carries its folder).
+/// A name with an empty, `.` or `..` component never resolves - `comfy_model_name` refuses those at
+/// the shape wall, this is the defense in depth the stat itself needs.
+fn model_file_resolves(roots: &[std::path::PathBuf], folder: &str, name: &str) -> bool {
+    [format!("{folder}/{name}"), name.to_owned()].iter().any(|relative| {
+        let contained = relative
+            .split(['/', '\\'])
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+        let within = relative.replace('/', std::path::MAIN_SEPARATOR_STR);
+        contained && roots.iter().any(|root| root.join(&within).is_file())
+    })
 }
 
 /// REF2VA media items from the reference arrays: lane order images, then videos,
@@ -3650,6 +4191,17 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
                     ));
                 }
             }
+            // Behind the door's own narrower sentences sits the compiler's whole VALUE law
+            // (`jobs::valid_refine`), asked here so a block cannot be accepted at the write and
+            // then refused at PREPARE. What the mirror above does not cover is `tiled` (the live
+            // trap: `tiled: true` was stored, queued and only died at PREPARE; the node wants
+            // `{tileWidth, tileHeight, overlap}` aligned to 8 with the overlap below the tile)
+            // and the shape of a `sigmas` schedule inside the block. `first_sigmas` is read from
+            // the block itself because this call carries no row; pairing that schedule against
+            // the row's own is the pairing wall below (`jobs.rs:1927`).
+            if !crate::jobs::valid_refine(value, object.contains_key("sigmas")) {
+                return Err(invalid(REFINE_VALUE_LAW.to_owned()));
+            }
         }
         "componentOverrides" => {
             let slots = ["textEncoders", "vaes", "audioVaes", "textProjections"];
@@ -3865,6 +4417,17 @@ fn check_family_grid(family: &str, extras: &Map<String, Value>) -> Result<(), Ap
 
 /// The mode and family pairing laws, evaluated over exactly the keys the flat intent will
 /// carry, so a plan this plane calls complete cannot trip compile's shape refusals.
+/// The arm predicate has ONE home (`jobs::h3_ref2img_engaged`): the door's denoise pin, every law below
+/// and the compiler's dispatch can never disagree about which arm a row asked for. The refusal prose is
+/// in ONE home each, in named declarations, so the source-lift pin
+/// (`the_ref2img_refusal_words_are_lifted_from_the_production_source`) can grep it: the door and the
+/// stock compiler must tell the same story, and a row's hint is the only diagnosis a bot gets.
+const H3_REF2IMG_ROWS_LAW: &str = "the stock picture-edit node has no reference lane: RefMod latents are loaded only by MiniMaxH3Director, so h3Edit.ref2img must be true to carry them";
+const H3_REF2IMG_AUDIO_LAW: &str = "travels with h3Edit.ref2img: a listed ComfyUI model name for the Director guide's audio VAE";
+const H3_REF2IMG_AUDIO_ORPHAN_LAW: &str = "travels with h3Edit.ref2img: it is the Director's component, and the stock picture-edit arm has no audio VAE to load";
+const H3_REF2IMG_SHAPE_LAW: &str = "is a JSON boolean: true engages the Director still arm (its RefMod lane and a free canvas at the requested width/height), false or absent stays the stock picture-edit arm";
+const H3_REF2IMG_ROWS_SHAPE_LAW: &str = "is an array of {slot, name, strength, description?} rows, or absent entirely";
+
 fn check_pairing_laws(
     plan: &IntentPlan,
     input_root: Option<&std::path::Path>,
@@ -4047,6 +4610,90 @@ fn check_pairing_laws(
                 key,
                 "needs an unmasked MiniMax H3 edit on the minimax-h3 family",
             ));
+        }
+    }
+    // H3 stills: the stock DEAS picture-edit arm (`MiniMaxH3ReferenceToVideo`, canvas matched to the
+    // input picture) is the DEFAULT, and the Director-based still arm — which buys the RefMod lane AND a
+    // free custom canvas — engages only on the NAMED switch, `h3Edit.ref2img: true` (owner ruling
+    // 2026-12-06). The switch is legal with no `refmods` at all: what it carries is the arm, not the bag.
+    // The rows' GRAMMAR has one home: they are the video arm's `h3.refmods` rows, so
+    // `jobs_video::validate_refmods` answers a bad row with the same words it answers a video row. What
+    // this door owns is what only the door can see: the audio VAE the Director guide's audio socket needs
+    // travels with the SWITCH (both `MiniMaxH3DirectorGuide` and `DaSiWaH3ContinuitySegmentDecode` take
+    // one, rows or no rows); the arm runs in mode `i2i` (the Director's timeline has no masked edit, and
+    // `inpaint` is the mode that supplies one); the Director pins its own schedule, so a partial denoise
+    // is a different job; and the keys whose legs this path does not compose refuse here instead of
+    // vanishing from the row. The stock compiler mirrors every wall (`jobs.rs`'s `h3Edit` law, the one
+    // home for the studio too), so a bot row that breaks one answers at the door with the stock words
+    // rather than as a failed job.
+    if let Some(edit) = extras.get("h3Edit") {
+        // Every match below is on the KEY, never on a filtered view of it: a `ref2img` that is present and
+        // not a boolean must answer as a shape rather than read as `false`, and a `refmods` that is
+        // present and not an array must answer as a shape rather than read as absent (a filter makes both
+        // shape arms unreachable and lets the stray value through).
+        match edit.get("ref2img") {
+            None | Some(Value::Bool(_)) => {}
+            Some(_) => {
+                return Err(ApiError::new(ErrorKind::BodyInvalid)
+                    .with_hint(format!("'h3Edit.ref2img': {H3_REF2IMG_SHAPE_LAW}")));
+            }
+        }
+        let director = crate::jobs::h3_ref2img_engaged(Some(edit));
+        // Rows are the arm's own lane: without the switch there is no node to load them. Written as an
+        // if/else rather than a guarded match — a guard that fails falls THROUGH to the next arm, and the
+        // shape arm would then answer a legal array with the shape law.
+        if let Some(rows) = edit.get("refmods") {
+            if rows.is_array() {
+                if !director {
+                    return Err(refusal("h3Edit.refmods", H3_REF2IMG_ROWS_LAW));
+                }
+            } else {
+                // `refmods` present but not an array would read as no rows at all: refuse rather than
+                // drop, and stay the word the stock compiler answers with for the same shape.
+                return Err(refusal("h3Edit.refmods", H3_REF2IMG_ROWS_SHAPE_LAW));
+            }
+        }
+        if director {
+            // The audio VAE is REQUIRED by the arm, not by the bag: the switch alone still composes the
+            // Director guide and the continuity decode, and both take an audio VAE.
+            if !edit
+                .get("audioVae")
+                .and_then(Value::as_str)
+                .is_some_and(crate::jobs::comfy_model_name)
+            {
+                return Err(refusal("h3Edit.audioVae", H3_REF2IMG_AUDIO_LAW));
+            }
+            // Which word the arm's laws name: the rows when they ride, the switch when they do not.
+            let arm = if edit.get("refmods").is_some() {
+                "h3Edit.refmods"
+            } else {
+                "h3Edit.ref2img"
+            };
+            if plan.mode != "i2i" {
+                return Err(refusal(
+                    arm,
+                    "belongs to mode i2i: the Director's timeline has no masked edit and no inpaint leg",
+                ));
+            }
+            // `denoise` is not refused and not asked for: the fill plane has already written the value the
+            // Director's scheduler is built at (`Tier::Pinned`, above). Only the keys with no leg on this
+            // path refuse; the latent upscale and the face refiner ride the Director's prepared latent
+            // exactly as they ride a film's.
+            for key in ["inputMask", "imageReference"] {
+                if has(key) {
+                    return Err(refusal(
+                        arm,
+                        &format!("the Director encodes this still's own references and has no masked-edit form: {key} is not composed on the path"),
+                    ));
+                }
+            }
+            if let Some(rows @ Value::Array(_)) = edit.get("refmods") {
+                crate::jobs_video::validate_refmods(rows)
+                    .map_err(|law| ApiError::new(ErrorKind::BodyInvalid).with_hint(law))?;
+            }
+        } else if edit.get("audioVae").is_some() {
+            // An audio VAE with no arm has nothing to load: the pair travels together, either way.
+            return Err(refusal("h3Edit.audioVae", H3_REF2IMG_AUDIO_ORPHAN_LAW));
         }
     }
     // Skip Layer Guidance is MOSS-Image only; SDXL ReVision needs the plain checkpoint.
@@ -4234,6 +4881,528 @@ mod tests {
         assert_eq!(dial_value(&plan.fields, "steps"), Some(json!(35)));
         assert_eq!(dial_source(&plan.fields, "steps"), "combo");
     }
+
+    // The sheet KNOBS (owner ruling 2026-12-06): the encode dials and the post-leg switches
+    // an operator reuses every job belong on the sheet, so enabling them is ONE write; the
+    // content keys (prompts, inputs, reference files) stay per-row on purpose, so a row is
+    // never rendered against material nobody sent it.
+
+    #[test]
+    fn a_stored_image_encode_dial_rides_a_dial_free_row_with_its_source_tag() {
+        let sheet = sheet(r#"{"combos":{"anima:t2i":{"imageCompression":2}}}"#);
+        let plan = fill("anima", "t2i", None, &sheet, Some(&full_slots()))
+            .expect("bare t2i fills")
+            .plan();
+        assert_eq!(dial_value(&plan.fields, "imageCompression"), Some(json!(2)));
+        assert_eq!(dial_source(&plan.fields, "imageCompression"), "combo");
+        assert_eq!(
+            plan.complete_or_refuse().expect("complete")["imageCompression"],
+            json!(2),
+            "the stored dial lands in the compile-ready intent, not just the preview"
+        );
+    }
+
+    #[test]
+    fn the_compression_floor_still_answers_when_no_tier_stores_the_key() {
+        let plan = fill("anima", "t2i", None, &DefaultsSheet::default(), None)
+            .expect("bare t2i fills")
+            .plan();
+        assert_eq!(dial_value(&plan.fields, "imageCompression"), Some(json!(44)));
+        assert_eq!(dial_source(&plan.fields, "imageCompression"), "floor");
+    }
+
+    #[test]
+    fn a_row_sending_its_own_compression_beats_the_stored_one() {
+        let sheet = sheet(r#"{"combos":{"anima:t2i":{"imageCompression":2}}}"#);
+        let mut request = full_slots();
+        extend(&mut request, r#"{"imageCompression": 90}"#);
+        let plan = fill("anima", "t2i", None, &sheet, Some(&request))
+            .expect("the row's own control key fills")
+            .plan();
+        assert_eq!(dial_value(&plan.fields, "imageCompression"), Some(json!(90)));
+        assert_eq!(dial_source(&plan.fields, "imageCompression"), "request");
+    }
+
+    #[test]
+    fn a_stored_upscale_model_enables_the_leg_and_the_door_derives_the_resize() {
+        // Mode `upscale` REQUIRES `upscaleModel` and `inputResize`; the sheet supplies the
+        // model, and the door writes the only resize the stock pairing law admits
+        // (`jobs.rs:1141-1172`: the dimensions plus padding equal the canvas — unpadded, that
+        // IS the canvas). The row still names its own input image: content is never defaulted.
+        let sheet = sheet(r#"{"combos":{"anima:upscale":{"upscaleModel":"4x-UltraSharp.safetensors"}}}"#);
+        let mut request = full_slots();
+        extend(&mut request, r#"{"inputImage":"in/seed.png"}"#);
+        let dials = Dials {
+            width: Some(1024),
+            height: Some(1024),
+            ..Dials::default()
+        };
+        let plan = fill("anima", "upscale", Some(&dials), &sheet, Some(&request))
+            .expect("the sheet supplies the model the mode requires")
+            .plan();
+        let intent = plan.complete_or_refuse().expect("complete");
+        assert_eq!(intent["upscaleModel"], json!("4x-UltraSharp.safetensors"));
+        assert_eq!(
+            intent["inputResize"],
+            json!({ "width": 1024, "height": 1024, "crop": "disabled" }),
+            "the resize the pairing law admits, derived from the resolved canvas"
+        );
+        assert_eq!(dial_source(&plan.fields, "upscaleModel"), "combo");
+    }
+
+    #[test]
+    fn a_row_naming_its_own_upscale_model_still_answers_its_missing_resize() {
+        // The derived resize is a SHEET convenience only: a row that carried the model by hand
+        // keeps the refusal it always got, so this leg cannot hide a pairing the operator must see.
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"inputImage":"in/seed.png","upscaleModel":"4x-UltraSharp.safetensors"}"#,
+        );
+        let dials = Dials {
+            width: Some(1024),
+            height: Some(1024),
+            ..Dials::default()
+        };
+        let error = fill("anima", "upscale", Some(&dials), &DefaultsSheet::default(), Some(&request))
+            .expect_err("the row owes its own inputResize");
+        let refusal = body(error);
+        assert!(
+            hint_names(&refusal, "inputResize"),
+            "the refusal names the missing key: {}",
+            refusal["hint"]
+        );
+    }
+
+    #[test]
+    fn a_latent_pass_that_is_not_a_family_recipe_refuses_at_the_door_on_both_arms() {
+        let still = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
+            "latentUpscale": {"model": "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors", "scale": 2}
+        }"#;
+        let refused = body(fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(still)),
+        )
+        .expect_err("`{model, scale}` is not a minimax-h3 latent pass"));
+        assert_eq!(refused["reason"], "bodyInvalid");
+        assert!(
+            hint_names(&refused, "owns this key's recipe per family"),
+            "{refused}"
+        );
+        let mut film = h3_slots("minimax_h3");
+        extend(
+            &mut film,
+            r#"{"latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2}}"#,
+        );
+        let refused = body(
+            fill("minimax-h3", "video", None, &sheet("{}"), Some(&film))
+                .expect_err("the film arm holds the same recipe law"),
+        );
+        assert_eq!(refused["reason"], "bodyInvalid");
+        assert!(hint_names(&refused, "steps, denoise"), "{refused}");
+    }
+
+    #[test]
+    fn a_latent_pass_stored_before_the_recipe_law_is_dropped_not_queued() {
+        let sheet = sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}},"combos":{"minimax-h3:i2i":{"latentUpscale":{"model":"up.safetensors","scale":2}}}}"#);
+        let row = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0}
+        }"#;
+        let plan = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet,
+            Some(&extras(row)),
+        )
+        .expect("the row still renders without the stored pass")
+        .plan();
+        assert!(
+            !plan.extras.contains_key("latentUpscale"),
+            "an illegal stored block never rides the row"
+        );
+        assert!(
+            plan.dropped.iter().any(|drop| {
+                drop.field == "latentUpscale" && drop.reason.contains("not a recipe this family")
+            }),
+            "the envelope names the reason: {:?}",
+            plan.dropped
+        );
+    }
+
+    #[test]
+    fn a_stored_latent_pass_is_dropped_from_a_row_that_carries_no_h3_edit() {
+        let sheet = sheet(r#"{"combos":{"minimax-h3:i2i":{"latentUpscale":{"model":"up.safetensors","scale":2,"steps":8,"denoise":0.5}}}}"#);
+        let mut request = full_slots();
+        extend(&mut request, r#"{"inputImage":"in/seed.png"}"#);
+        let dials = Dials {
+            denoise: Some(0.6),
+            width: Some(768),
+            height: Some(768),
+            ..Dials::default()
+        };
+        let plan = fill("minimax-h3", "i2i", Some(&dials), &sheet, Some(&request))
+            .expect("the row renders on the stock arm")
+            .plan();
+        assert!(
+            !plan.extras.contains_key("latentUpscale"),
+            "the latent pass needs the row's own h3Edit; it is not smuggled in"
+        );
+        assert!(
+            plan.dropped.iter().any(|drop| drop.field == "latentUpscale"
+                && drop.reason.contains("carries no h3Edit to pair it with")),
+            "the envelope says so: {:?}",
+            plan.dropped
+                .iter()
+                .map(|drop| drop.field)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_stored_video_encode_quality_writes_the_stock_complete_output_block() {
+        let spec = MODE_SPECS
+            .iter()
+            .find(|spec| spec.mode == "t2v")
+            .expect("every MODES word has a spec row");
+        let sheet = sheet(r#"{"combos":{"minimax-h3:t2v":{"videoCompression":19}}}"#);
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"h3":{"mode":"T2VA","audioVae":"Minimax\\minimax_h3_audio_vae_fp32.safetensors","shiftVideo":1,"shiftAudio":1}}"#,
+        );
+        let plan = fill_video(spec, "minimax-h3", None, &sheet, Some(&request))
+            .expect("a dial-free film fills");
+        let output = &plan.extras["output"];
+        assert_eq!(output["quality"], json!(19));
+        assert_eq!(output["codec"], json!("Auto"), "the block is the stock default row");
+        assert!(
+            crate::jobs_video::valid_output(output),
+            "stock counts the combine block all-keys-or-absent: {output}"
+        );
+        assert_eq!(dial_source(&plan.fields, "videoCompression"), "combo");
+    }
+
+    #[test]
+    fn the_write_gate_refuses_a_stored_key_the_combo_cannot_run() {
+        for (key, combo, needle) in [
+            (r#""imageCompression":2"#, "minimax-h3:t2v", "image-arm vocabulary"),
+            (r#""videoCompression":19"#, "anima:t2i", "video-arm vocabulary"),
+            (
+                r#""upscaleModel":"4x-UltraSharp.safetensors""#,
+                "anima:t2i",
+                "does not run key 'upscaleModel'",
+            ),
+            (
+                r#""refine":{"notAKey":1}"#,
+                "anima:refine",
+                "refine keys are width, height, denoise, upscaleModel, sigmas, tiled",
+            ),
+            (
+                r#""refine":{"width":1536,"height":1536,"denoise":0.35,"tiled":true}"#,
+                "anima:refine",
+                "Invalid refine: aligned size, denoise in (0, 1]",
+            ),
+            (
+                r#""latentUpscale":{"model":"up.safetensors","scale":9}"#,
+                "minimax-h3:t2v",
+                "latentUpscale.scale must be a finite number 1..=8",
+            ),
+            (
+                r#""latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2}"#,
+                "minimax-h3:i2i",
+                "owns this key's recipe per family",
+            ),
+            (
+                r#""latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2,"regenerate":{"target":"2K"}}"#,
+                "minimax-h3:t2v",
+                "owns this key's recipe per family",
+            ),
+        ] {
+            let (family, mode) = combo.split_once(':').expect("test combo");
+            let dials: Dials =
+                serde_json::from_str(&format!("{{{key}}}")).expect("test dials parse");
+            let problem = sheet_key_refusal(family, mode, &dials, None)
+                .expect_err("{combo} must refuse {key}");
+            assert!(
+                problem.contains(needle),
+                "{combo} storing {key}: expected the refusal to carry '{needle}', got '{problem}'"
+            );
+        }
+    }
+
+    /// The queue-time half of the two model-library traps found live on 0.3.97: a `refine.tiled`
+    /// on a family whose image recipe is temporal-latent (`anima`, `krea-2`, `minimax-h3`) died at
+    /// PREPARE, and a model FILE the library does not have died at the BACKEND - in both cases after
+    /// the cycle's handoff had bought the card. The door now answers both, by asking the compiler's
+    /// own recipe chain (`jobs::image_recipe_of`) and by stat-ing the shelf (the RefMod law's shape).
+    #[test]
+    fn a_tiled_refine_on_a_temporal_latent_family_refuses_at_the_queue() {
+        let tiled = r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"tiled":{"tileWidth":512,"tileHeight":512,"overlap":64}}}"#;
+        let refused = body(
+            fill("anima", "refine", None, &sheet("{}"), Some(&extras(tiled)))
+                .expect_err("anima's recipe is temporal-latent: tiled refine never reaches the spool"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(
+            hint_names(&refused, "tiled diffusion does not support temporal latent families"),
+            "{refused}"
+        );
+        let admitted = fill("sdxl", "refine", None, &sheet("{}"), Some(&extras(tiled)))
+            .expect("sdxl's recipe is not temporal-latent, so the same block is admitted")
+            .plan();
+        assert!(admitted.extras.contains_key("refine"));
+        // The same family with an untiled refine is untouched by this wall.
+        fill(
+            "anima",
+            "refine",
+            None,
+            &sheet("{}"),
+            Some(&extras(r#"{"refine":{"width":1536,"height":1536,"denoise":0.4}}"#)),
+        )
+        .expect("untiled refine on a temporal family stays legal");
+    }
+
+    #[test]
+    fn a_model_file_the_library_does_not_have_refuses_at_the_queue() {
+        let shelf = tempfile::TempDir::new().expect("a temp models root");
+        std::fs::create_dir_all(shelf.path().join("upscale_models")).expect("the shelf folder");
+        std::fs::write(
+            shelf.path().join("upscale_models/2x-AnimeSharpV4_RCAN.safetensors"),
+            b"x",
+        )
+        .expect("a listed model file");
+        let roots = vec![shelf.path().to_path_buf()];
+        let listed = fill(
+            "sdxl",
+            "refine",
+            None,
+            &sheet("{}"),
+            Some(&extras(
+                r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"}}"#,
+            )),
+        )
+        .expect("the refine leg fills")
+        .plan();
+        check_upscale_model_files(&listed, Some(&roots))
+            .expect("the file sits in <models root>/upscale_models");
+        let absent = fill(
+            "sdxl",
+            "refine",
+            None,
+            &sheet("{}"),
+            Some(&extras(
+                r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"upscaleModel":"4x-UltraSharp.safetensors"}}"#,
+            )),
+        )
+        .expect("the shape wall admits a plausible name; the shelf is the question")
+        .plan();
+        let problem = check_upscale_model_files(&absent, Some(&roots))
+            .expect_err("a name the shelf does not have is a queue refusal, not a spent cycle");
+        let hint = problem.hint().unwrap_or_default().to_owned();
+        assert!(hint.contains("refine.upscaleModel: 4x-UltraSharp.safetensors"), "{hint}");
+        assert!(hint.contains("upscale_models"), "{hint}");
+        // No readable models root is the honest "cannot prove it" answer, same as the RefMod law.
+        let blind = check_upscale_model_files(&absent, None)
+            .expect_err("a shelf that cannot be stat-ed never admits the row");
+        assert!(
+            blind.hint().unwrap_or_default().contains("no configured models folder is readable"),
+            "{}",
+            blind.hint().unwrap_or_default()
+        );
+        // `interpolation` is a kernel, not a file: a regenerate-only take has nothing to stat.
+        let still = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(
+                r#"{
+                    "checkpoint": "minimax_h3/model.safetensors",
+                    "positivePrompt": "a lighthouse at dusk",
+                    "outputPrefix": "agent/run",
+                    "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+                    "inputImage": "deas-inputs/pic.png",
+                    "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
+                    "latentUpscale": {"model": "interpolation", "regenerate": {
+                        "lora": "minimax_h3/open_h3_regenerate_native.safetensors", "target": "Original", "start": 0.6
+                    }}
+                }"#,
+            )),
+        )
+        .expect("the regenerate-only take pins the interpolation kernel")
+        .plan();
+        check_upscale_model_files(&still, Some(&roots)).expect("`interpolation` is never stat-ed");
+    }
+
+    /// The write-gate half of the shelf law (owner ruling 2026-12-06, the second ask): a stored
+    /// default is the shape of every dial-free row of its scope, so a model name the library does not
+    /// have is refused where it is TYPED. One deliberate softness: no readable models root is not a
+    /// refusal here - the settings surface must not require the owned environment to be open - while
+    /// the queue wall keeps the strict posture and refuses the row it cannot prove.
+    #[test]
+    fn a_stored_model_name_the_library_does_not_have_refuses_at_the_write() {
+        let shelf = tempfile::TempDir::new().expect("a temp models root");
+        std::fs::create_dir_all(shelf.path().join("upscale_models")).expect("the shelf folder");
+        std::fs::write(
+            shelf.path().join("upscale_models/2x-AnimeSharpV4_RCAN.safetensors"),
+            b"x",
+        )
+        .expect("a listed model file");
+        let roots = vec![shelf.path().to_path_buf()];
+        let block = |text: &str| -> Dials {
+            serde_json::from_str(text).expect("a stored sheet block parses")
+        };
+        sheet_key_refusal(
+            "anima",
+            "upscale",
+            &block(r#"{"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"}"#),
+            Some(&roots),
+        )
+        .expect("the file sits on the shelf, so the write is nobody's business");
+        let problem = sheet_key_refusal(
+            "anima",
+            "upscale",
+            &block(r#"{"upscaleModel":"4x-UltraSharp.safetensors"}"#),
+            Some(&roots),
+        )
+        .expect_err("a stored default shapes every dial-free row of its scope");
+        assert!(
+            problem.contains("dials.upscaleModel: 4x-UltraSharp.safetensors"),
+            "{problem}"
+        );
+        assert!(problem.contains("upscale_models"), "{problem}");
+        // The second seat, and the softness in both directions.
+        sheet_key_refusal(
+            "anima",
+            "refine",
+            &block(r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"upscaleModel":"nope.safetensors"}}"#),
+            None,
+        )
+        .expect("an unreadable shelf is not PROVEN wrong at the write");
+        let problem = sheet_key_refusal(
+            "anima",
+            "refine",
+            &block(r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"upscaleModel":"nope.safetensors"}}"#),
+            Some(&roots),
+        )
+        .expect_err("a proven absence is");
+        assert!(
+            problem.contains("dials.refine.upscaleModel: nope.safetensors"),
+            "{problem}"
+        );
+        // A narrower fault keeps its own sentence: a key the mode cannot run is refused by the mode
+        // wall, not by the shelf, even when the name is also absent.
+        let problem = sheet_key_refusal(
+            "minimax-h3",
+            "t2v",
+            &block(r#"{"upscaleModel":"4x-UltraSharp.safetensors"}"#),
+            Some(&roots),
+        )
+        .expect_err("the arm wall answers first");
+        assert!(problem.contains("image-arm vocabulary"), "{problem}");
+    }
+
+    /// The receipt half of the same law: a row that supplied its own compiler-level `upscaleModel`
+    /// / `refine` / `latentUpscale` was accepted and then echoed the seat as `none null` (measured
+    /// live on 0.3.97), because the ladder only carries the DIAL seat. The envelope must name what the
+    /// row will actually run; a value that came from the sheet keeps `combo`.
+    #[test]
+    fn a_row_that_names_its_own_model_sees_it_on_its_own_receipt() {
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"inputImage":"in/seed.png","upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors","inputResize":{"width":1024,"height":1024,"crop":"disabled"}}"#,
+        );
+        let dials = Dials {
+            width: Some(1024),
+            height: Some(1024),
+            ..Dials::default()
+        };
+        let plan = fill("anima", "upscale", Some(&dials), &sheet("{}"), Some(&request))
+            .expect("the row carries its own model and resize")
+            .plan();
+        assert_eq!(dial_source(&plan.fields, "upscaleModel"), "request");
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"inputImage":"in/seed.png","refine":{"width":1536,"height":1536,"denoise":0.4}}"#,
+        );
+        let dials = Dials {
+            denoise: Some(0.4),
+            ..Dials::default()
+        };
+        let plan = fill("sdxl", "refine", Some(&dials), &sheet("{}"), Some(&request))
+            .expect("the row carries its own refine")
+            .plan();
+        assert_eq!(dial_source(&plan.fields, "refine"), "request");
+        // The worse case, measured live on the build that fixed only the first one: the combo carries a
+        // stored model AND the row names its own. The row wins, so the receipt must name the ROW's
+        // model - echoing the sheet's would describe a render that will not happen.
+        let stored = sheet(
+            r#"{"combos":{"anima:upscale":{"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"}}}"#,
+        );
+        let mut request = full_slots();
+        extend(
+            &mut request,
+            r#"{"inputImage":"in/seed.png","upscaleModel":"RealESRGAN_x4plus.pth","inputResize":{"width":1024,"height":1024,"crop":"disabled"}}"#,
+        );
+        let dials = Dials {
+            width: Some(1024),
+            height: Some(1024),
+            denoise: Some(0.5),
+            ..Dials::default()
+        };
+        let plan = fill("anima", "upscale", Some(&dials), &stored, Some(&request))
+            .expect("the row overrides the stored model")
+            .plan();
+        assert_eq!(dial_source(&plan.fields, "upscaleModel"), "request");
+        assert_eq!(
+            dial_value(&plan.fields, "upscaleModel"),
+            Some(json!("RealESRGAN_x4plus.pth")),
+            "the receipt names the model the row will actually run"
+        );
+    }
+
+    #[test]
+    fn the_write_gate_accepts_the_knobs_a_combo_can_run() {
+        let dials: Dials = serde_json::from_str(
+            r#"{"imageCompression":2,"refine":{"width":1536,"height":1536,"denoise":0.35,"upscaleModel":"4x-UltraSharp.safetensors","tiled":{"tileWidth":512,"tileHeight":512,"overlap":64}}}"#,
+        )
+        .expect("test dials parse");
+        sheet_key_refusal("anima", "refine", &dials, None).expect("a refine combo runs both keys");
+        let film: Dials = serde_json::from_str(
+            r#"{"videoCompression":19,"latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2,"steps":8,"denoise":0.5}}"#,
+        )
+        .expect("test dials parse");
+        sheet_key_refusal("minimax-h3", "t2v", &film, None).expect("an H3 film runs both keys");
+        let still: Dials = serde_json::from_str(
+            r#"{"latentUpscale":{"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","regenerate":{"lora":"Minimax\\open_h3_regenerate_2k_native_svd_e0999_comfyui.safetensors","target":"2K","start":0.4}}}"#,
+        )
+        .expect("test dials parse");
+        sheet_key_refusal("minimax-h3", "i2i", &still, None)
+            .expect("a Hi-Res Regenerate recipe is storable on an H3 still combo");
+    }
+
+    /// The hole this leg closes (live, 2026-12-06): a stored or supplied `{model, scale}` on an H3
+    /// combo passed the door, queued, and died at PREPARE with the compiler's own words after the
+    /// VRAM handoff had bought the card. Both arms now answer at the door with the compiler's own
+    /// predicate (`jobs_video::latent_upscale_settings_valid`), and a value a sheet stored before
+    /// the law was an injection-time drop with its reason named.
 
     #[test]
     fn request_dial_beats_the_combo_tier() {
@@ -5055,6 +6224,498 @@ mod tests {
         );
         assert_eq!(body["reason"], "modeUnsupported");
         assert!(hint_names(&body, "h3Edit"));
+    }
+
+    /// Hi-Res Regenerate is a valid option on an H3 Image→Image row (owner scope 2026-12-05).
+    /// The door's own mirror of the stock latent-upscale law owns only the scale range and the
+    /// family, and the recipe itself is answered by the compiler's OWN predicate
+    /// (`jobs_video::latent_upscale_settings_valid`), so a half block is refused at the door
+    /// instead of at PREPARE. What the door adds on top is the pairing: the node rejects masked
+    /// source latents, so a masked H3 edit refuses at the door, not in the drain.
+    #[test]
+    fn an_h3_image_to_image_row_admits_hi_res_regenerate_and_refuses_it_masked() {
+        let row = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
+            "latentUpscale": {"model": "interpolation", "regenerate": {
+                "lora": "minimax_h3/open_h3_regenerate_native.safetensors", "target": "2K", "start": 0.6
+            }}
+        }"#;
+        let plan = fill("minimax-h3", "i2i", None, &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#), Some(&extras(row)))
+            .expect("an unmasked H3 i2i row admits the regenerate block")
+            .plan();
+        assert_eq!(plan.extras["latentUpscale"]["regenerate"]["target"], "2K");
+        assert_eq!(plan.extras["latentUpscale"]["model"], "interpolation");
+        let masked = row.replace(
+            "\"h3Edit\": {\"shiftVideo\": 1.0, \"shiftAudio\": 1.0}",
+            "\"h3Edit\": {\"shiftVideo\": 1.0, \"shiftAudio\": 1.0}, \"inputMask\": \"deas-inputs/mask.png\"",
+        );
+        let refused = body(fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(&masked)),
+        ).expect_err("a masked H3 edit never reaches the regenerate node"));
+        assert_eq!(refused["reason"], "modeUnsupported");
+        // The mask dies at a stronger wall first: mode `i2i` never runs `inputMask` at all (a
+        // masked H3 edit is mode `inpaint`), so the `latentUpscale` + mask pairing law is the
+        // wall for the modes that DO run a mask, not the one this row answers with.
+        assert!(hint_names(&refused, "inputMask"), "{refused}");
+    }
+
+    /// RefMods on an H3 Image→Image row (owner scope 2026-12-05), now behind the NAMED switch
+    /// `h3Edit.ref2img: true` (owner ruling 2026-12-06, pinned in
+    /// `the_director_still_arm_engages_only_on_the_named_ref2img_switch`). The door passes the Director's
+    /// rows through to compile, but it owns what the door can see: the audio VAE the Director guide's
+    /// socket needs travels with the switch, they run in mode `i2i` (the Director's timeline has no masked
+    /// form and `inpaint` supplies one), their own pinned schedule means no partial denoise, and the keys
+    /// whose legs this path does not compose refuse rather than vanish. Row GRAMMAR is not a second home:
+    /// it is the stock `jobs_video::validate_refmods` answering the same words it answers for
+    /// `h3.refmods`. `jobs.rs`' `h3Edit` law mirrors every wall below for the studio.
+    #[test]
+    fn an_h3_image_to_image_row_admits_refmods_at_the_door_and_refuses_what_the_director_cannot_run() {
+        let row = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "nativeImageReference": {"method": "minimax-h3", "images": ["deas-inputs/a.png", "deas-inputs/b.png"]},
+            "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0, "audioVae": "minimax_h3/audio_vae.safetensors", "ref2img": true, "refmods": [{"slot": 1, "name": "refmods/set.safetensors", "strength": 0.7, "description": "the same cat"}]}
+        }"#;
+        let loaded = || sheet(r#"{"families":{"minimax-h3":{"denoise":1.0}}}"#);
+        let plan = fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(row)))
+            .expect("an unmasked H3 i2i row at denoise 1 admits the Director's rows")
+            .plan();
+        assert_eq!(plan.extras["h3Edit"]["refmods"][0]["name"], "refmods/set.safetensors");
+        assert_eq!(
+            plan.extras["h3Edit"]["audioVae"],
+            "minimax_h3/audio_vae.safetensors"
+        );
+        assert_eq!(plan.extras["nativeImageReference"]["images"].as_array().unwrap().len(), 2);
+        // Same rows as `h3.refmods`, same single home: the stock grammar answers a slot outside the
+        // Director's eight lanes with its own words.
+        let bad_slot = row.replace("\"slot\": 1", "\"slot\": 9");
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&bad_slot)))
+                .expect_err("slot 9 is outside the Director's eight lanes"),
+        );
+        assert_eq!(refused["reason"], "bodyInvalid");
+        assert!(hint_names(&refused, "refmods"), "{refused}");
+        // A `refmods` that is not an array would read as "no rows at all", leaving the audio VAE to
+        // ride a still with nothing to load: the shape refuses BY NAME, the same words the stock
+        // compile law answers with, rather than vanishing from the row.
+        let not_rows = row.replace(
+            "\"refmods\": [{\"slot\": 1, \"name\": \"refmods/set.safetensors\", \"strength\": 0.7, \"description\": \"the same cat\"}]",
+            "\"refmods\": \"the same cat\"",
+        );
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&not_rows)))
+                .expect_err("refmods is an array of rows, or absent entirely"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(
+            hint_names(&refused, "h3Edit.refmods") && hint_names(&refused, "array"),
+            "{refused}: the SHAPE must be named, not the companion key"
+        );
+        // And it refuses with nothing else in the block to blame: a stray string beside a plain
+        // shift pair is still a row that cannot be read, not an absent row.
+        let bare_not_rows = not_rows.replace(
+            ", \"audioVae\": \"minimax_h3/audio_vae.safetensors\"",
+            "",
+        );
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&bare_not_rows)))
+                .expect_err("a stray string cannot read as no rows"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(hint_names(&refused, "h3Edit.refmods"), "{refused}");
+        // The guide's audio socket has no other source: the pair travels together, either way.
+        let no_audio = row.replace(", \"audioVae\": \"minimax_h3/audio_vae.safetensors\"", "");
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&no_audio)))
+                .expect_err("refmods without the audio VAE cannot load"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(hint_names(&refused, "h3Edit.audioVae"), "{refused}");
+        // The guide's audio socket has no other source on the arm either: an audio VAE that never names
+        // the switch is the Director's component riding a stock still, and the pair refuses by name
+        // whether the switch is absent or written `false`.
+        let audio_only = row
+            .replace(", \"refmods\": [{\"slot\": 1, \"name\": \"refmods/set.safetensors\", \"strength\": 0.7, \"description\": \"the same cat\"}]", "")
+            .replace(", \"ref2img\": true", "");
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&audio_only)))
+                .expect_err("an audio VAE on a plain still has nothing to load"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(
+            hint_names(&refused, "h3Edit.audioVae") && hint_names(&refused, "ref2img"),
+            "{refused}: the orphan pairs with the switch, not with the rows"
+        );
+        // The Director's scheduler is built at denoise 1, so the door WRITES that value instead of
+        // refusing a row it can serve: a sheet asking for a partial denoise is answered with the
+        // strength the graph will actually use, and the preview names the law that wrote it.
+        let pinned = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(row)),
+        )
+        .expect("a RefMod still is served at the Director's pinned schedule, not refused")
+        .plan();
+        assert_eq!(
+            pinned.dial("denoise"),
+            Some(json!(1.0)),
+            "a row's denoise cannot override the Director's schedule"
+        );
+        // Only the keys whose legs this path does not compose refuse instead of vanishing: the Director
+        // encodes the still's own references and a still it composes has no masked-edit form.
+        for (key, extra) in [
+            ("inputMask", r#""inputMask":"deas-inputs/mask.png""#),
+            (
+                "imageReference",
+                r#""imageReference":{"visionModel":"clip_vision.safetensors","images":["deas-inputs/c.png"]}"#,
+            ),
+        ] {
+            let with_key = row.replace(
+                "\"inputImage\": \"deas-inputs/pic.png\",",
+                &format!("\"inputImage\": \"deas-inputs/pic.png\", {extra},"),
+            );
+            let refused = body(
+                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_key)))
+                    .expect_err("{key} is not composed on the RefMod still path"),
+            );
+            assert_eq!(refused["reason"], "modeUnsupported", "{key}: {refused}");
+            assert!(hint_names(&refused, key), "{key}: {refused}");
+        }
+        // Post-processing rides the Director's prepared latent exactly as it rides a film's: the latent
+        // upscale (either shape) and the face refiner are admitted, not refused.
+        for (key, extra) in [
+            (
+                "latentUpscale",
+                r#""latentUpscale":{"model":"MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","regenerate":{"lora":"MiniMaxH3/open_h3_regenerate_native.safetensors","target":"2K","start":0.6}}"#,
+            ),
+            ("faceRefine", r#""faceRefine":{"samCheckpoint":"sam.safetensors"}"#),
+        ] {
+            let with_key = row.replace(
+                "\"inputImage\": \"deas-inputs/pic.png\",",
+                &format!("\"inputImage\": \"deas-inputs/pic.png\", {extra},"),
+            );
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_key)))
+                .unwrap_or_else(|error| panic!("{key} must ride the RefMod still: {error:?}"));
+        }
+    }
+
+    /// THE SWITCH IS NAMED (owner ruling 2026-12-06): the Director-based still arm engages only when
+    /// the row says so — `h3Edit.ref2img: true` — and stock DEAS picture-edit behaviour stays the
+    /// DEFAULT. The switch buys the RefMod lane AND a free canvas at the requested width/height, and it
+    /// is legal with NO `refmods` at all. Pinned here: rows without the switch refuse and the hint names
+    /// the switch; the audio VAE pairs with the SWITCH rather than with the rows; a non-boolean
+    /// `ref2img` is a SHAPE refusal and is reachable because the match is on the key; the denoise pin
+    /// follows the ARM, not the rows; and a stock row is left exactly as it is.
+    #[test]
+    fn the_director_still_arm_engages_only_on_the_named_ref2img_switch() {
+        let base = r#"{
+            "checkpoint": "minimax_h3/model.safetensors",
+            "positivePrompt": "a lighthouse at dusk",
+            "outputPrefix": "agent/run",
+            "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+            "inputImage": "deas-inputs/pic.png",
+            "h3Edit": __EDIT__
+        }"#;
+        let row = |edit: &str| base.replace("__EDIT__", &format!("{{ {edit} }}"));
+        let with_top = |edit: &str, extra: &str| {
+            row(edit).replace(
+                "\"inputImage\": \"deas-inputs/pic.png\",",
+                &format!("\"inputImage\": \"deas-inputs/pic.png\", {extra},"),
+            )
+        };
+        let loaded = || sheet(r#"{"families":{"minimax-h3":{"denoise":1.0}}}"#);
+        let partial = || sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#);
+        let audio = r#""shiftVideo": 1.0, "shiftAudio": 1.0, "audioVae": "minimax_h3/audio_vae.safetensors""#;
+        let plain = r#""shiftVideo": 1.0, "shiftAudio": 1.0"#;
+        let rows = r#""refmods": [{"slot": 1, "name": "docG2-keeper", "strength": 1.0}]"#;
+        let switched = format!("{audio}, \"ref2img\": true");
+
+        // (1) The switch ALONE — no RefMod rows at all — engages the arm, and the arm pins the schedule:
+        // a sheet asking a partial denoise is answered with the strength the graph actually uses.
+        let plan = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &partial(),
+            Some(&extras(&row(&switched))),
+        )
+        .expect("ref2img with no rows is the arm: a free canvas and the pinned Director schedule")
+        .plan();
+        assert_eq!(plan.extras["h3Edit"]["ref2img"], json!(true));
+        assert_eq!(
+            plan.dial("denoise"),
+            Some(json!(1.0)),
+            "the pin follows the ARM, not the rows"
+        );
+
+        // (2) The same row WITHOUT the switch is the stock arm: the requested denoise survives, so the
+        // do-no-harm half of the ruling holds at the door too.
+        let stock = fill("minimax-h3", "i2i", None, &partial(), Some(&extras(&row(plain))))
+            .expect("a plain H3 picture edit stays the stock arm")
+            .plan();
+        assert_eq!(stock.dial("denoise"), Some(json!(0.6)), "no switch, no pin");
+
+        // (3) Rows WITHOUT the switch refuse, and the hint names the switch and says why.
+        let refused = body(
+            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&row(&format!("{audio}, {rows}")))))
+                .expect_err("the stock picture-edit node has no reference lane"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
+        assert!(
+            hint_names(&refused, "h3Edit.ref2img")
+                && hint_names(&refused, "h3Edit.refmods")
+                && hint_names(&refused, "MiniMaxH3Director"),
+            "{refused}: the switch and the reason must both be named"
+        );
+
+        // (4) The audio VAE pairs with the SWITCH: required whenever the arm engages, rows or no rows...
+        let no_vae = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &loaded(),
+            Some(&extras(&row(r#""shiftVideo": 1.0, "shiftAudio": 1.0, "ref2img": true"#))),
+        )
+        .expect_err("the Director guide's audio socket has no other source");
+        let refused = body(no_vae);
+        assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
+        assert!(hint_names(&refused, "h3Edit.audioVae"), "{refused}");
+        // ...and refused when it rides a row that never engages the arm, absent or explicit false.
+        for edit in [
+            format!("{plain}, \"audioVae\": \"minimax_h3/audio_vae.safetensors\""),
+            format!("{plain}, \"audioVae\": \"minimax_h3/audio_vae.safetensors\", \"ref2img\": false"),
+        ] {
+            let refused = body(
+                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&row(&edit))))
+                    .expect_err("the audio VAE is the Director's component, not the stock arm's"),
+            );
+            assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
+            assert!(
+                hint_names(&refused, "h3Edit.audioVae") && hint_names(&refused, "ref2img"),
+                "{refused}: the pairing is named by both words"
+            );
+        }
+
+        // (5) `ref2img` is a JSON boolean. Each non-boolean answers as a SHAPE, never as `false`, and
+        // the arm is reachable because the match is on the KEY rather than on a filtered view of it.
+        for stray in [r#""yes""#, "1", "null", "[true]", "{\"on\": true}"] {
+            let refused = body(
+                fill(
+                    "minimax-h3",
+                    "i2i",
+                    None,
+                    &loaded(),
+                    Some(&extras(&row(&format!("{audio}, \"ref2img\": {stray}")))),
+                )
+                .expect_err("ref2img is a JSON boolean, or absent entirely"),
+            );
+            assert_eq!(refused["reason"], "bodyInvalid", "ref2img {stray}: {refused}");
+            assert!(hint_names(&refused, "h3Edit.ref2img"), "{refused}");
+        }
+
+        // (6) What stays refused on the arm: the keys with no leg, and any mode but i2i — the last one
+        // named by the SWITCH alone, with no rows to blame.
+        for (key, extra) in [
+            ("inputMask", r#""inputMask":"deas-inputs/mask.png""#),
+            (
+                "imageReference",
+                r#""imageReference":{"visionModel":"clip_vision.safetensors","images":["deas-inputs/c.png"]}"#,
+            ),
+        ] {
+            let refused = body(
+                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_top(&switched, extra))))
+                    .expect_err("{key} is not composed on the Director still arm"),
+            );
+            assert_eq!(refused["reason"], "modeUnsupported", "{key}: {refused}");
+            assert!(hint_names(&refused, key), "{key}: {refused}");
+        }
+        let masked = with_top(
+            &switched,
+            r#""inputMask":"deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png""#,
+        );
+        let refused = body(
+            fill("minimax-h3", "inpaint", None, &loaded(), Some(&extras(&masked)))
+                .expect_err("the Director's timeline has no masked-edit mode"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
+        assert!(
+            hint_names(&refused, "h3Edit.ref2img") && hint_names(&refused, "mode i2i"),
+            "{refused}: the mode law names the switch when no rows ride"
+        );
+
+        // (7) Post-processing rides the arm whether or not rows do: both latent-upscale shapes and the
+        // face refiner stay admitted (no regression on the switch-without-rows path).
+        for extra in [
+            r#""latentUpscale":{"model":"MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","regenerate":{"lora":"MiniMaxH3/open_h3_regenerate_native.safetensors","target":"2K","start":0.6}}"#,
+            r#""latentUpscale":{"model":"MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2.0,"steps":8,"denoise":0.5}"#,
+            r#""faceRefine":{"samCheckpoint":"sam.safetensors"}"#,
+        ] {
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&with_top(&switched, extra))),
+            )
+            .unwrap_or_else(|error| panic!("the switch alone must carry {extra}: {error:?}"));
+        }
+    }
+
+    /// SOURCE-LIFT (law): every word the door serves for the `ref2img` law is production prose, not test
+    /// prose — the pin greps this file for the declaration each served hint is built from, so the hints
+    /// cannot rot into the tests alone. And the stock compiler's mirror must keep telling the SAME story:
+    /// it names both the node that loads the latents and the field that engages it.
+    #[test]
+    fn the_ref2img_refusal_words_are_lifted_from_the_production_source() {
+        const DOOR: &str = include_str!("fill_plane.rs");
+        const COMPILE: &str = include_str!("../jobs.rs");
+        for (name, law) in [
+            ("H3_REF2IMG_ROWS_LAW", H3_REF2IMG_ROWS_LAW),
+            ("H3_REF2IMG_AUDIO_LAW", H3_REF2IMG_AUDIO_LAW),
+            ("H3_REF2IMG_AUDIO_ORPHAN_LAW", H3_REF2IMG_AUDIO_ORPHAN_LAW),
+            ("H3_REF2IMG_SHAPE_LAW", H3_REF2IMG_SHAPE_LAW),
+            ("H3_REF2IMG_ROWS_SHAPE_LAW", H3_REF2IMG_ROWS_SHAPE_LAW),
+        ] {
+            let declaration = format!("const {name}: &str = \"{law}\";");
+            assert!(
+                DOOR.contains(&declaration),
+                "{name}: the served words must live in the door's own source, not only in a test"
+            );
+        }
+        assert!(
+            COMPILE.contains("h3Edit.ref2img")
+                && COMPILE.contains("MiniMaxH3Director")
+                && COMPILE.contains("audio VAE")
+                && DOOR.contains("MiniMaxH3Director"),
+            "compile and door must name the same node, the same field and the same missing component"
+        );
+        assert!(
+            COMPILE.contains("pub(crate) const H3_REF2IMG_ROWS_LAW: &str =")
+                && COMPILE.contains("pub(crate) const H3_REF2IMG_AUDIO_LAW: &str =")
+                && COMPILE.contains("pub(crate) const H3_REF2IMG_AUDIO_ORPHAN_LAW: &str =")
+                && COMPILE.contains("pub(crate) const H3_REF2IMG_ROWS_SHAPE_LAW: &str =")
+                && COMPILE.contains(H3_REF2IMG_ROWS_SHAPE_LAW),
+            "compile's mirror words are named declarations in its own source, and the rows' shape sentence is the SAME bytes on both sides"
+        );
+    }
+
+    /// REFMOD BUNDLE EXISTENCE LAW (owner ruling 2026-12-06, the silent-skip bug): a row naming a
+    /// bundle the engine does not have is refused at the door instead of rendering with the
+    /// identity lane silently skipped (the live failure: the Director logged `RefMod 1 '...'`
+    /// skipped and the job finished GREEN with no reference). The hint is actionable: it names
+    /// the `refmods` folder, where the file must sit, and BOTH accepted spellings.
+    #[test]
+    fn a_refmod_row_naming_a_missing_bundle_refuses_naming_the_folder_and_both_spellings() {
+        let shelf = tempfile::tempdir().expect("models root");
+        let roots = vec![shelf.path().to_path_buf()];
+        // The video arm's bag, written as a FILE name - the spelling that broke live.
+        let video = ref2va(
+            "minimax-h3",
+            r#"{"refmods":[{"slot":1,"name":"mannequin-poses-generic.safetensors","strength":1}]}"#,
+        )
+        .expect("the grammar admits both spellings");
+        let refused = body(
+            check_refmod_bundles(&video, Some(&roots))
+                .expect_err("a bundle that is not on the shelf never renders blind"),
+        );
+        assert_eq!(refused["reason"], "refmodMissing", "{refused}");
+        let hint = refused["hint"].as_str().expect("an actionable hint");
+        assert!(hint.contains("h3.refmods"), "{hint}");
+        assert!(hint.contains("refmods` folder"), "{hint}: the folder is named");
+        assert!(
+            hint.contains("<models root>/refmods/<name>.safetensors"),
+            "{hint}: the placement is named, and no root path is uttered (E26)"
+        );
+        assert!(hint.contains("\"mannequin-poses-generic\""), "{hint}: the bare spelling");
+        assert!(
+            hint.contains("\"mannequin-poses-generic.safetensors\""),
+            "{hint}: the file-name spelling"
+        );
+        // The still arm's rows ride the same law under their own key.
+        let still = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":1.0}}}"#),
+            Some(&extras(r#"{
+                "checkpoint": "minimax_h3/model.safetensors",
+                "positivePrompt": "a marble bust",
+                "outputPrefix": "doc/run",
+                "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+                "inputImage": "deas-inputs/pic.png",
+                "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0, "audioVae": "minimax_h3/audio_vae.safetensors", "ref2img": true, "refmods": [{"slot": 1, "name": "docG2-keeper", "strength": 1.0}]}
+            }"#)),
+        )
+        .expect("a RefMod still fills")
+        .plan();
+        let refused = body(
+            check_refmod_bundles(&still, Some(&roots)).expect_err("the still arm refuses too"),
+        );
+        assert_eq!(refused["reason"], "refmodMissing", "{refused}");
+        assert!(hint_names(&refused, "h3Edit.refmods"), "{refused}");
+        assert!(
+            hint_names(&refused, "\"docG2-keeper.safetensors\""),
+            "{refused}: both spellings ride the hint even when the row wrote the bare one"
+        );
+    }
+
+    /// A bundle that IS on the shelf satisfies the law whichever spelling the row used: the row's
+    /// name and the file's name are one bundle to the Director, which resolves the BARE name
+    /// inside `refmods` (the compose home strips a trailing extension in any case).
+    #[test]
+    fn a_refmod_row_whose_bundle_is_on_the_shelf_passes_in_either_spelling() {
+        let shelf = tempfile::tempdir().expect("models root");
+        let bundles = shelf.path().join("refmods");
+        std::fs::create_dir_all(&bundles).expect("refmods folder");
+        std::fs::write(bundles.join("mannequin-poses-generic.safetensors"), b"fixture-bundle")
+            .expect("fixture bundle");
+        let roots = vec![shelf.path().to_path_buf()];
+        for name in [
+            "mannequin-poses-generic",
+            "mannequin-poses-generic.safetensors",
+            "mannequin-poses-generic.SAFETENSORS",
+        ] {
+            let plan = ref2va(
+                "minimax-h3",
+                &format!(r#"{{"refmods":[{{"slot":1,"name":"{name}","strength":1}}]}}"#),
+            )
+            .unwrap_or_else(|error| panic!("a row naming {name} fills: {error:?}"));
+            check_refmod_bundles(&plan, Some(&roots)).unwrap_or_else(|error| {
+                panic!("{name} resolves on disk: {:?}", error.body_json())
+            });
+        }
+    }
+
+    /// A models folder that cannot be read is not a free pass: the door cannot PROVE the bundle
+    /// exists, so it refuses - the posture the input-reference law takes when no input root is
+    /// derivable. A row with no `refmods` rows never touches the law, environment or not.
+    #[test]
+    fn a_refmod_row_over_no_readable_models_folder_refuses_rather_than_rendering_blind() {
+        let video = ref2va("minimax-h3", r#"{"refmods":[{"slot":1,"name":"keeper","strength":1}]}"#)
+            .expect("the bag fills");
+        let refused = body(
+            check_refmod_bundles(&video, None)
+                .expect_err("an unstatable bundle cannot be admitted"),
+        );
+        assert_eq!(refused["reason"], "maintenanceActive", "{refused}");
+        assert!(hint_names(&refused, "refmods"), "{refused}");
+        let plain = ref2va("minimax-h3", r#"{"images":["deas-inputs/a.png"]}"#)
+            .expect("ref2va fills");
+        check_refmod_bundles(&plain, None).expect("a row with no RefMod rows is untouched");
     }
 
     // --- LEG M9c: the video recipe arms (ref2va / video) ---------------------

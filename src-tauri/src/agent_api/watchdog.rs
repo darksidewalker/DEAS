@@ -456,6 +456,12 @@ impl Journal {
 /// ships already (§8.2's word), so no taxonomy word is coined here.
 pub(crate) const FAULT_SEVER: &str = "jobWedged";
 
+/// W3-11 added the closed trigger vocabulary (`judge`, `manual`, `manual-explicit`);
+/// LEG AF3-URB adds `owedRestore`: the arm ran because a terminal cycle left the restore
+/// unproved while the plane keeps running, not because a render wedged. It rides the
+/// journal's sever row, and it is the flag the clear leg reads (§3 below).
+pub(crate) const TRIGGER_OWED_RESTORE: &str = "owedRestore";
+
 /* ------------------------------ the live state ------------------------------ */
 
 /// What one tick decided. Closed: the loop either stands down, keeps watching, or
@@ -514,6 +520,13 @@ struct LoopState {
     latched: Option<String>,
     /// The trip awaiting the arm (cleared when the arm has answered).
     trip: Option<Trip>,
+    /// LEG AF3-URB: the last owed-restore posture the loop acted on, keyed
+    /// `arm:<cycleId>` / `deferred:<cycleId>`. One latch per faulted cycle: the arm runs
+    /// once and a deferral logs once, so the loop never hammers the restore bat (§8.4,
+    /// surface-then-answer). Deliberately SEPARATE from `latched`: the wedge law is a
+    /// per-row latch and this is a per-cycle posture - sharing one slot would let an
+    /// owed-restore arm erase a row's wedge latch.
+    restore_latched: Option<String>,
 }
 
 impl LoopState {
@@ -703,7 +716,26 @@ impl Watchdog {
         self.lock().latched().map(str::to_owned)
     }
 
-    /// The judge stands down: no eligible subject, so no window is kept.
+    /// The owed-restore latch (LEG AF3-URB): `true` when `key` is NEW for the loop, so
+    /// one posture arms once and one deferral logs once. Keyed on the faulted cycle's id,
+    /// so a later faulted cycle gets its own posture.
+    pub(crate) fn note_owed_restore(&self, key: &str) -> bool {
+        let mut state = self.lock();
+        if state.restore_latched.as_deref() == Some(key) {
+            return false;
+        }
+        state.restore_latched = Some(key.to_owned());
+        true
+    }
+
+    /// The owed-restore latch as it stands (test read: the posture the loop took).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn owed_restore_latch(&self) -> Option<String> {
+        self.lock().restore_latched.clone()
+    }
+
+    /// The operator's stand-down (the door that closes a window without severing).
     pub(crate) fn stand_down(&self) {
         self.lock().stand_down();
     }
@@ -741,6 +773,82 @@ pub(crate) struct LoopPlane {
     pub(crate) spool: Arc<Spool>,
     pub(crate) seams: Arc<CycleSeams>,
 }
+
+/// What the owed-restore posture asks of the loop (LEG AF3-URB).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum OwedRestore {
+    /// Nothing owed, or nothing the machine may act on.
+    None,
+    /// A restore is owed but a LATER cycle owns queued rows: stand down and say so once.
+    Deferred { cycle_id: String },
+    /// A restore is owed, nothing is left to drive and the readiness target is down: run
+    /// the arm's own legs (idle proof, free, restore) under `owedRestore`.
+    Arm { cycle_id: String },
+}
+
+/// The owed-restore read (LEG AF3-URB, owner law: an unwound/faulted cycle must not
+/// require the operator to free VRAM and bring the agent back). Every fact here is one
+/// the plane already owns: the cell's terminal report (the same record resume derives
+/// `debtOutstanding` from), the cell's live phase, the hand-back flag the unwound leg
+/// publishes, the readiness probe the restore leg uses, and the spool.
+///
+/// Two deliberate gates:
+/// * `freed == true` is NOT owed-restore. The card is then not held by the owned backend,
+///   and a restore that ran and exhausted is a surfaced §8.4 exhaustion - the law there
+///   is surface-then-answer, never a silent retry loop.
+/// * `fault.reason == jobWedged` is NOT eligible. That report is the arm's OWN answer;
+///   arming on it is an unbounded bat-hammer, one arm per second forever.
+async fn owed_restore_posture(
+    plane: &LoopPlane,
+    guard: &GuardConfig,
+) -> OwedRestore {
+    if !guard.auto_cycle_vram {
+        // The operator's words run no cycle legs, so the machine owns no restore bat: an
+        // arm that invented one would spawn a command the guard never named.
+        return OwedRestore::None;
+    }
+    let live = plane.cell.live();
+    if live.phase != CyclePhase::Idle {
+        return OwedRestore::None;
+    }
+    let Some(report) = live.report.as_ref() else {
+        return OwedRestore::None;
+    };
+    if report.get("modelRestored").and_then(Value::as_bool) == Some(true) {
+        return OwedRestore::None;
+    }
+    if report.get("freed").and_then(Value::as_bool) == Some(true) {
+        return OwedRestore::None;
+    }
+    if report.pointer("/fault/reason").and_then(Value::as_str) == Some(FAULT_SEVER) {
+        return OwedRestore::None;
+    }
+    let Some(cycle_id) = live.cycle_id.clone() else {
+        return OwedRestore::None;
+    };
+    if plane.cell.hand_back_running() {
+        // The unwound leg's own hand-back owns the legs right now; its bat stacked onto
+        // this one is the double-load the latch law exists to close.
+        return OwedRestore::None;
+    }
+    if plane.seams.health.probe(&guard.ready_url).await {
+        // The readiness target answers 200: the model came back by some other route, so
+        // the debt is settled in fact and no bat is owed.
+        return OwedRestore::None;
+    }
+    let queued = match plane.spool.snapshot() {
+        Ok(rows) => rows.iter().any(|row| row.status == RowStatus::Queued),
+        // An unreadable spool is read as "work may be pending": the arm's clear leg is
+        // the destructive half, so an unreadable fact fails closed on that side.
+        Err(_) => true,
+    };
+    if queued {
+        OwedRestore::Deferred { cycle_id }
+    } else {
+        OwedRestore::Arm { cycle_id }
+    }
+}
+
 
 /// Spawns the watchdog loop when the plane starts. The loop owns its own 1 s tick and
 /// never calls `monitoring::spawn_job_sampler`: one sampler slot (§2 physics).
@@ -814,6 +922,61 @@ pub(crate) async fn tick(watchdog: &Arc<Watchdog>, plane: &LoopPlane) {
         }
     };
     let config = guard.watchdog;
+    // LEG AF3-URB: the owed-restore posture, actionable while the plane runs. It rides
+    // the loop's own 1 s tick - no second timer, no second worker (§8.2: the loop is the
+    // watchdog's only worker) - and it runs the SAME sever machinery (idle proof, free,
+    // bounded restore) under its own trigger word. The wedge window below stays untouched
+    // by it: an owed restore is a card posture, not a wedge subject.
+    match owed_restore_posture(plane, &guard).await {
+        OwedRestore::None => {}
+        OwedRestore::Deferred { cycle_id } => {
+            // A later cycle owns those queued rows and its own end legs run its own
+            // hand-back; arming here could only let the arm's clear leg cancel the
+            // operator's pending work. One honest log per cycle, never one per tick.
+            if watchdog.note_owed_restore(&format!("deferred:{cycle_id}")) {
+                logs::push(
+                    Source::Deas,
+                    &format!(
+                        "agent-api: cycle {cycle_id} owes a restore with rows still queued; the owed-restore arm stands down so its clear leg cannot cancel a later cycle's pending work - re-POST /v1/generate and that cycle's end legs run the hand-back"
+                    ),
+                );
+            }
+        }
+        OwedRestore::Arm { cycle_id } => {
+            if !watchdog.note_owed_restore(&format!("arm:{cycle_id}")) {
+                // Already armed for this cycle: the arm's answer is a surfaced terminal
+                // fact, never a silent retry loop (§8.4).
+                return;
+            }
+            let mut pre_journal_problems = Vec::new();
+            if let Err(problem) = watchdog.journal().record(
+                JournalEvent::Trip,
+                json!({ "reason": TRIGGER_OWED_RESTORE, "cycle": cycle_id }),
+            ) {
+                pre_journal_problems.push(problem);
+            }
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: cycle {cycle_id} left the restore unproved with the owned backend still holding the card; the watchdog's owed-restore arm runs the free and restore legs now"
+                ),
+            );
+            sever(&SeverRun {
+                cell: Arc::clone(&plane.cell),
+                spool: Arc::clone(&plane.spool),
+                cycle_seams: Arc::clone(&plane.seams),
+                watchdog: Arc::clone(watchdog),
+                guard,
+                guard_corrupt,
+                trigger: TRIGGER_OWED_RESTORE,
+                pre_journal_problems,
+                // No row is wedged in this posture; the arm is scoped to the card.
+                row_id: None,
+            })
+            .await;
+            return;
+        }
+    }
     let subject = attributed_subject(&watchdog.seams.control, &plane.spool, &config).await;
     let facts = watchdog.seams.sampler.sample().await;
     let decision = watchdog.observe_tick(subject, &facts, &config, now_ms());
@@ -1238,16 +1401,29 @@ async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
     //    latched row itself goes to the `wedged` wire word.
     let mut cancelled_rows: Vec<String> = Vec::new();
     let mut clear_errors: Vec<String> = Vec::new();
+    let mut queued_left: usize = 0;
     match run.spool.snapshot() {
         Ok(rows) => {
-            for row in rows.iter().filter(|row| row.status == RowStatus::Queued) {
-                match run
-                    .spool
-                    .set_status(&row.id, RowStatus::Queued, RowStatus::Cancelled)
-                {
-                    Ok(true) => cancelled_rows.push(row.id.clone()),
-                    Ok(false) => clear_errors.push(format!("{}: no longer queued", row.id)),
-                    Err(problem) => clear_errors.push(format!("{}: {problem}", row.id)),
+            // LEG AF3-URB: the owed-restore arm runs NO queued-row sweep. Its whole
+            // purpose is the card, not a batch - with rows still Queued the detector
+            // already deferred (so a sweep here could only destroy work a later cycle
+            // would have driven), and the arm's `row_id` is `None`, so the wedged-row CAS
+            // below touches nothing either. The wedge and manual triggers are unchanged.
+            if run.trigger == TRIGGER_OWED_RESTORE {
+                queued_left = rows
+                    .iter()
+                    .filter(|row| row.status == RowStatus::Queued)
+                    .count();
+            } else {
+                for row in rows.iter().filter(|row| row.status == RowStatus::Queued) {
+                    match run
+                        .spool
+                        .set_status(&row.id, RowStatus::Queued, RowStatus::Cancelled)
+                    {
+                        Ok(true) => cancelled_rows.push(row.id.clone()),
+                        Ok(false) => clear_errors.push(format!("{}: no longer queued", row.id)),
+                        Err(problem) => clear_errors.push(format!("{}: {problem}", row.id)),
+                    }
                 }
             }
         }
@@ -1265,15 +1441,17 @@ async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
             Err(problem) => clear_errors.push(format!("{row_id}: {problem}")),
         }
     }
-    if let Err(problem) = journal.record(
-        JournalEvent::Clear,
-        json!({
-            "reason": FAULT_SEVER,
-            "cancelled": cancelled_rows,
-            "wedged": run.row_id,
-            "errors": clear_errors,
-        }),
-    ) {
+    let mut clear_row = json!({
+        "reason": FAULT_SEVER,
+        "cancelled": cancelled_rows,
+        "wedged": run.row_id,
+        "errors": clear_errors,
+    });
+    if queued_left > 0 {
+        // Skip-when-absent: a wedge trigger's Clear row stays byte-identical.
+        clear_row["queuedLeftForNextCycle"] = json!(queued_left);
+    }
+    if let Err(problem) = journal.record(JournalEvent::Clear, clear_row) {
         journal_problems.push(problem);
     }
 
@@ -2493,6 +2671,199 @@ mod tests {
             "not attributed, so not even read: the user's own render is invisible to the arm"
         );
         assert!(harness.watchdog.journal().rows().expect("empty").is_empty());
+    }
+    /* ---------- LEG AF3-URB: the owed-restore arm (the loop's own timer) ---------- */
+
+    /// A guard file whose words RUN the cycle legs, so the owed-restore arm has a real
+    /// restore command to spawn and a readiness URL to probe.
+    fn vram_guard_harness() -> Harness {
+        let harness = Harness::new();
+        std::fs::write(
+            harness.dir.path().join(super::super::guard::FILE),
+            r#"{"autoCycleVram": true, "unloadCommand": "unload.bat /agent", "restoreCommand": "restore.bat /agent", "readyUrl": "http://127.0.0.1:18502/health", "watchdog": {"windowSec": 30, "graceSec": 0}}"#,
+        )
+        .expect("guard file");
+        harness
+    }
+
+    /// The posture an unwound leg - or a restore the cause law skipped - leaves behind:
+    /// the cycle is idle and terminal, it never freed and never restored, and nothing is
+    /// left to drive. Returns the cycle id its report carries.
+    fn owe_the_restore(harness: &Harness) -> String {
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        harness.cell.finish(json!({
+            "ok": false,
+            "cycleId": cycle_id,
+            "completedAt": 1_700_000_000_000_u64,
+            "freed": false,
+            "modelRestored": false,
+            "rows": [],
+            "fault": { "reason": "maintenanceActive", "detail": "drive leg unwound" },
+        }));
+        cycle_id
+    }
+
+    /// The model-down posture: every readiness probe answers nothing, so the debt the
+    /// report carries is also the fact on the card.
+    fn model_down(harness: &mut Harness) {
+        harness.health = Arc::new(ScriptHealth::scripted((0..64).map(|_| false)));
+    }
+
+    /// Restore bats the plane has actually spawned.
+    fn bat_spawns(harness: &Harness) -> usize {
+        harness
+            .commands
+            .runs
+            .lock()
+            .expect("bat log")
+            .iter()
+            .filter(|command| command.contains("restore.bat"))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn an_owed_restore_arms_the_watchdog_restore_on_the_loops_own_tick() {
+        let _gate = crate::resources::fence_test_gate();
+        // The owner law: a faulted cycle must never need a human to free VRAM and bring
+        // the agent back. The loop is already the plane's only 1 s worker, so the owed
+        // restore rides THAT timer - no second timer, no second worker - and it runs the
+        // SAME sever machinery under its own trigger word.
+        let mut harness = vram_guard_harness();
+        model_down(&mut harness);
+        let cycle_id = owe_the_restore(&harness);
+        let plane = LoopPlane {
+            cell: Arc::clone(&harness.cell),
+            spool: Arc::clone(&harness.spool),
+            seams: harness.cycle_seams(),
+        };
+        drive_ticks(&harness.watchdog, &plane, 2).await;
+        // One arm, one bounded restore leg: the attempts are the shipped bound, and the
+        // bat count is exactly that leg - never a second leg stacked onto it.
+        let one_leg = usize::try_from(cycle::RESTORE_ATTEMPT_BOUND).expect("bound fits");
+        assert_eq!(
+            bat_spawns(&harness),
+            one_leg,
+            "the arm ran ONE bounded restore leg"
+        );
+        let words = harness.journal_words();
+        assert!(
+            words.contains(&"watchdog-restore".to_owned()),
+            "the arm's legs journal themselves: {words:?}"
+        );
+        let rows = harness.watchdog.journal().rows().expect("journal");
+        let trip = rows
+            .iter()
+            .find(|row| row["event"] == "watchdog-trip")
+            .expect("the owed-restore arm journals its own trip");
+        assert_eq!(trip["detail"]["reason"].as_str(), Some("owedRestore"), "{trip}");
+        assert_eq!(trip["detail"]["cycle"].as_str(), Some(cycle_id.as_str()), "{trip}");
+        // The arm claimed its own fence and closed it: the plane is drivable again.
+        assert_eq!(harness.cell.live().phase, CyclePhase::Idle);
+        // §8.4, the never-a-silent-loop law: the arm's own answer is a surfaced terminal
+        // fact, so the loop does NOT arm a second bat on top of it.
+        drive_ticks(&harness.watchdog, &plane, 4).await;
+        assert_eq!(
+            bat_spawns(&harness),
+            one_leg,
+            "one owed-restore arm per faulted posture, never a retry hammer"
+        );
+        assert_eq!(
+            harness.watchdog.owed_restore_latch().as_deref(),
+            Some(format!("arm:{cycle_id}").as_str()),
+            "the latch names the cycle it armed for"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_healthy_readiness_target_settles_the_owed_restore_without_a_bat() {
+        let _gate = crate::resources::fence_test_gate();
+        // The debt is owed only while the model is actually down. A readiness target that
+        // answers 200 means somebody already brought it back: the arm runs no bat.
+        let harness = vram_guard_harness();
+        owe_the_restore(&harness);
+        let plane = LoopPlane {
+            cell: Arc::clone(&harness.cell),
+            spool: Arc::clone(&harness.spool),
+            seams: harness.cycle_seams(),
+        };
+        drive_ticks(&harness.watchdog, &plane, 3).await;
+        assert_eq!(bat_spawns(&harness), 0, "the model is up: nothing to restore");
+        assert!(
+            harness.watchdog.journal().rows().expect("journal").is_empty(),
+            "and nothing is journaled"
+        );
+    }
+
+    #[tokio::test]
+    async fn rows_still_queued_defer_the_owed_restore_arm_and_say_so_once() {
+        let _gate = crate::resources::fence_test_gate();
+        // A later cycle owns those rows and its own end legs run its own hand-back; the
+        // arm's clear leg would cancel the operator's pending work, so it stands down -
+        // and names the deferral exactly once, never once per tick.
+        let mut harness = vram_guard_harness();
+        model_down(&mut harness);
+        owe_the_restore(&harness);
+        harness
+            .spool
+            .append(&row("row-next", RowStatus::Queued))
+            .expect("row queued");
+        let plane = LoopPlane {
+            cell: Arc::clone(&harness.cell),
+            spool: Arc::clone(&harness.spool),
+            seams: harness.cycle_seams(),
+        };
+        drive_ticks(&harness.watchdog, &plane, 5).await;
+        assert_eq!(bat_spawns(&harness), 0, "the arm never ran");
+        assert_eq!(
+            harness
+                .spool
+                .snapshot()
+                .expect("spool")
+                .iter()
+                .filter(|entry| entry.status == RowStatus::Queued)
+                .count(),
+            1,
+            "the operator's queued row is untouched"
+        );
+        assert!(
+            harness.watchdog.journal().rows().expect("journal").is_empty(),
+            "a deferral is a log word, not an audit row"
+        );
+        assert_eq!(
+            harness.watchdog.owed_restore_latch().as_deref().map(str::to_owned),
+            harness
+                .cell
+                .live()
+                .cycle_id
+                .map(|id| format!("deferred:{id}")),
+            "the loop took the deferred posture once, so it logged it once"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_owed_restore_arm_never_stacks_onto_a_running_hand_back() {
+        let _gate = crate::resources::fence_test_gate();
+        // The unwound leg's own hand-back owns the legs while it runs; the arm stacked
+        // onto it is the double-load the latch law exists to close.
+        let mut harness = vram_guard_harness();
+        model_down(&mut harness);
+        owe_the_restore(&harness);
+        harness.cell.set_hand_back_running(true);
+        let plane = LoopPlane {
+            cell: Arc::clone(&harness.cell),
+            spool: Arc::clone(&harness.spool),
+            seams: harness.cycle_seams(),
+        };
+        drive_ticks(&harness.watchdog, &plane, 3).await;
+        assert_eq!(bat_spawns(&harness), 0, "the hand-back owns the bat");
+        assert_eq!(
+            harness
+                .door
+                .free_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "and the free leg"
+        );
     }
 
     #[test]

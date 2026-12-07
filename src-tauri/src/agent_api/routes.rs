@@ -1151,6 +1151,10 @@ pub(crate) async fn defaults_post(
     let outcome = defaults::merge_write(&state.app_data, |sheet| {
         let entry = sheet.combos.entry(write.key.clone()).or_default();
         defaults::apply_patch(&write.dials, entry)?;
+        // The same mode/family walls a ROW answers, applied to what the SHEET stores
+        // (P7: verify at the door; the canvas-law ruling that a stored poison shapes every
+        // dial-free row of its scope).
+        fill_plane::sheet_key_refusal(family, mode, entry, state.models_roots().as_deref())?;
         defaults::validate_dials(&format!("combos.{}", write.key), entry)
     })
     .map_err(|problem| match problem {
@@ -1493,7 +1497,16 @@ pub(crate) async fn queue_post(
         fill_plane::FillOutcome::Plan(plan) => plan,
         fill_plane::FillOutcome::Export(_) => unreachable!("the export arm returned above"),
     };
-    // P7: only a complete intent becomes a row; the refusal names every open slot.
+    // REFMOD BUNDLE EXISTENCE LAW (owner ruling 2026-12-06, the silent-skip bug): a row naming
+    // a RefMod the engine does not have is refused HERE — the Director's own skip is a log line
+    // and a GREEN render, which is the bug. The wall, its words and the roots' honest home all
+    // live in `fill_plane::check_refmod_bundles`; `PlaneState::models_roots` is the same vector
+    // the library index walks (boot's settings read).
+    fill_plane::check_refmod_bundles(&plan, state.models_roots().as_deref())?;
+    // MODEL-FILE EXISTENCE LAW (owner ruling 2026-12-06): an `upscaleModel`, a `refine.upscaleModel`
+    // or a `latentUpscale.model` the models library does not have is refused HERE, not at the backend
+    // after the cycle bought the card. Same wall shape and the same roots as the RefMod law above.
+    fill_plane::check_upscale_model_files(&plan, state.models_roots().as_deref())?;
     if let Err(missing) = plan.complete_or_refuse() {
         return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
             "the row would not be drain-ready; supply {} in the request (slot resolution from the library ships with M3b)",
@@ -2023,6 +2036,13 @@ pub(crate) async fn video_story(
             ));
         }
     };
+    // REFMOD BUNDLE EXISTENCE LAW (2026-12-06), same wall as the queue door: the `refmods` bag
+    // rides the BASE body (a step's key set is closed and adds none), so the probe fill answers
+    // for the whole story before any step is expanded.
+    fill_plane::check_refmod_bundles(&probe_plan, state.models_roots().as_deref())?;
+    // MODEL-FILE EXISTENCE LAW (2026-12-06), same wall as the queue door: the seats ride the BASE
+    // body too, so the probe fill answers for the whole story before any step is expanded.
+    fill_plane::check_upscale_model_files(&probe_plan, state.models_roots().as_deref())?;
     if let Err(missing) = probe_plan.complete_or_refuse() {
         return Err(invalid(format!(
             "the story rows would not be drain-ready; supply {} in base (the ordinary queue door's P7 law)",
@@ -3719,12 +3739,56 @@ async fn generate(State(state): State<PlaneState>, request: Request) -> Result<R
                 .into_response())
         }
         Wait::Cycle => {
-            let report = cycle_machine::drive(run).await;
-            // The generate-side completion hook (M6b, one home for both wait
-            // words): the drive answered terminal, so the key's row flips to
-            // terminal here — a later re-POST with the key answers the (c)
-            // duplicate posture, never a re-drain.
-            ledger_mark_terminal(&state.ledger, &cycle_id);
+            // LEG AF3-D2 (the dropped-socket law, measured): the drive leg runs on ITS
+            // OWN task and this handler only OBSERVES it. Driven inline, an aborted
+            // client wait dropped the handler future, which dropped `drive`'s frame,
+            // which dropped the DriveGuard with `done == false` — the cell parked idle
+            // on a `"drive leg unwound"` fault with `rows: []` while the backend kept
+            // rendering the row it already had, exactly the posture the law above ("
+            // socket death is not a cancel") forbids. Spawning makes the poll arm's
+            // detached driver and this held caller share ONE physics: dropping the
+            // waiter drops the joiner, never the legs. The response body for a caller
+            // that DOES wait to the end is the byte-identical report `drive` returns.
+            let cell = Arc::clone(&state.cycle);
+            let ledger = Arc::clone(&state.ledger);
+            let marked = cycle_id.clone();
+            let joined = tokio::spawn(async move {
+                let report = cycle_machine::drive(run).await;
+                // The completion hook (M6b) rides the legs, not the socket: the legs
+                // answered terminal, so the key's row flips to terminal here — a later
+                // re-POST with the key answers the (c) duplicate posture, never a
+                // re-drain, whether or not this caller is still connected.
+                ledger_mark_terminal(&ledger, &marked);
+                report
+            });
+            let report = match joined.await {
+                Ok(report) => report,
+                Err(problem) => {
+                    // The leg itself ended without a report (a panic inside the machine
+                    // — the DriveGuard has already parked the cell, lowered the fence
+                    // and spawned the hand-back — or the runtime went down under it).
+                    // NEVER invent an answer: serve the SAME persisted terminal report
+                    // `GET /v1/cycle` answers, read through the cell's own live view.
+                    logs::push(
+                        Source::Deas,
+                        &format!(
+                            "agent-api: the held cycle wait lost its drive task ({problem}); the answer served is the cell's persisted terminal report for cycle {cycle_id}"
+                        ),
+                    );
+                    match cell.live().report {
+                        Some(report) => report,
+                        None => {
+                            // No report to read back is the honest refusal, on the
+                            // cycle-fault word the door already carries: the caller is
+                            // told to read the resume doors rather than trust a body
+                            // this plane never wrote.
+                            return Err(ApiError::new(fault_kind(FAULT_CYCLE)).with_hint(format!(
+                                "the cycle's drive leg ended without a report ({problem}) and the cell carries no terminal report for cycle {cycle_id}; GET /v1/cycle and GET /v1/resume answer the card posture, re-POSTing never starts a second drain"
+                            )));
+                        }
+                    }
+                }
+            };
             if let Some(reason) = report.pointer("/fault/reason").and_then(Value::as_str) {
                 let kind = fault_kind(reason);
                 let detail = report["fault"]["detail"].as_str().unwrap_or_default();
@@ -4092,6 +4156,213 @@ mod tests {
         assert_eq!(
             fault_kind("whateverTheCycleSaid").reason(),
             "maintenanceActive"
+        );
+    }
+
+    /// A plane whose cycle seams PARK the drain: the drive leg announces it is inside a
+    /// row and waits for the release watch. Every shipped fake answers at once, so
+    /// without this seam nothing can ever be caught mid-drain.
+    fn plane_with_parked_drain(
+        dir: &std::path::Path,
+        in_flight: tokio::sync::mpsc::UnboundedSender<()>,
+        release: tokio::sync::watch::Receiver<bool>,
+    ) -> PlaneState {
+        use super::super::cycle::{
+            self as cm, FixedStartupPreset, ParkedChain, ScriptCommands, ScriptCorrelation,
+            ScriptDoor, ScriptGate, ScriptHealth, ScriptPacer,
+        };
+        let plane = PlaneState {
+            settings: super::super::config::AgentSettings {
+                enabled: true,
+                port: 8790,
+                standing_key: None,
+                origin_allowlist: vec!["http://localhost:1420".to_owned()],
+                component_overrides: Default::default(),
+            },
+            app_data: dir.to_path_buf(),
+            lanes: Arc::new(super::super::lanes::Lanes::new()),
+            spool: Arc::new(super::super::spool::Spool::new(dir)),
+            cycle: Arc::new(cm::CycleCell::new(dir)),
+            cycle_seams: Arc::new(cm::CycleSeams {
+                commands: Arc::new(ScriptCommands::clean()),
+                chain: Arc::new(ParkedChain {
+                    in_flight,
+                    release,
+                }),
+                door: Arc::new(ScriptDoor::accepting()),
+                correlation: Arc::new(ScriptCorrelation::clean()),
+                gate: Arc::new(ScriptGate::open()),
+                health: Arc::new(ScriptHealth::always_healthy()),
+                pacer: Arc::new(ScriptPacer::recording()),
+                startup: Arc::new(FixedStartupPreset::unreadable()),
+            }),
+            watchdog: Arc::new(super::super::watchdog::Watchdog::new(
+                dir,
+                Arc::new(super::super::watchdog::WatchdogSeams::defaults_for_tests()),
+            )),
+            ledger: Arc::new(super::super::idempotency::Ledger::new(dir)),
+            resume: Arc::new(super::super::resume::ResumeWatch::scripted_for_tests(
+                Arc::new(super::super::resume::ScriptProbe::always(true)),
+            )),
+            results: Arc::new(super::super::results::FakeResultsBridge::healthy()),
+            refmods: Arc::new(super::super::results::FakeRefmodBridge::healthy()),
+            library: None,
+            input_root: None,
+            output_root: None,
+            batch: Arc::new(super::super::caps::BatchLedger::new()),
+            app: None,
+            scan: Arc::new(super::super::scan::FakeScanBridge::idle()),
+            uploads: Arc::new(super::super::uploads::RecordingUploadBridge::accepting()),
+        };
+        plane
+            .spool
+            .append(&super::super::cycle::queued_row("row-a"))
+            .expect("row queued");
+        std::fs::write(
+            dir.join(guard::FILE),
+            r#"{"autoCycleVram": false}"#,
+        )
+        .expect("guard file");
+        plane
+    }
+
+    /// A `POST /v1/generate` request (the door's closed `{wait, key}` grammar).
+    fn generate_request(body_text: &str) -> Request {
+        Request::builder()
+            .method("POST")
+            .uri("http://127.0.0.1:8790/v1/generate")
+            .header("host", "127.0.0.1:8790")
+            .header("origin", "http://localhost:1420")
+            .header("content-type", "application/json")
+            .body(body::Body::from(body_text.to_owned()))
+            .expect("valid request")
+    }
+
+    /// Polls a future once with a noop waker and asserts it parked.
+    fn assert_parked<F: std::future::Future + ?Sized>(future: std::pin::Pin<&mut F>) {
+        let waker = futures_util::task::noop_waker();
+        let mut context = std::task::Context::from_waker(&waker);
+        if future.poll(&mut context).is_ready() {
+            panic!("the handler answered before the drain was released");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_aborted_cycle_wait_at_the_door_never_unwinds_the_drive_leg() {
+        let _gate = crate::resources::fence_test_gate();
+        // D2, at the door: the operator aborts the blocking `wait:"cycle"` POST, which
+        // drops the HANDLER future mid-drain (hyper 1.12 drops the dispatcher on EOF).
+        // Driven inline, that drop unwound the drive leg: the cell parked idle on
+        // `"drive leg unwound"` with `rows: []` while the backend kept the row it was
+        // already rendering. The door's own law says socket death is not a cancel — this
+        // is that law, measured.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (in_flight_tx, mut in_flight_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (release_tx, release_rx) = tokio::sync::watch::channel(false);
+        let plane = plane_with_parked_drain(dir.path(), in_flight_tx, release_rx);
+        let cell = Arc::clone(&plane.cycle);
+        let spool = Arc::clone(&plane.spool);
+        let mut handler = Box::pin(generate(State(plane), generate_request(r#"{"wait": "cycle"}"#)));
+        assert_parked(handler.as_mut());
+        in_flight_rx.recv().await.expect("the drain reached the row");
+        drop(handler); // the aborted client: the handler future dies mid-drain
+        release_tx.send(true).expect("release the parked row");
+
+        // The cycle answers on its own, with its NORMAL terminal report.
+        let mut report = None;
+        for _ in 0..400 {
+            if let Some(answer) = cell.live().report {
+                report = Some(answer);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let report = report.expect("the cycle answered after the client aborted");
+        assert_eq!(
+            report["fault"],
+            Value::Null,
+            "an aborted wait must not fault the cycle: {report}"
+        );
+        assert_eq!(report["ok"], true, "{report}");
+        assert_eq!(
+            report["rows"].as_array().expect("rows").len(),
+            1,
+            "the report carries the row, never the unwound empty list"
+        );
+        assert_eq!(report["rows"][0]["status"], "done", "{report}");
+        let rows = spool.snapshot().expect("spool readable");
+        assert_eq!(
+            rows[0].status,
+            super::super::spool::RowStatus::Done,
+            "the aborted wait did not strand the row"
+        );
+        assert!(
+            crate::resources::fence_claim(),
+            "the finished cycle lowered the fence"
+        );
+        crate::resources::fence_release();
+    }
+
+    #[test]
+    fn the_held_cycle_wait_watches_a_spawned_drive_leg_and_the_poll_wait_keeps_its_own()
+    {
+        // LEG AF3-D2 ("socket death is not a cancel", cited on the door): the held
+        // `wait:"cycle"` arm must OBSERVE a drive leg that lives on its own task, so an
+        // aborted client cannot unwind the machine mid-drain. The detached `wait:"poll"`
+        // arm keeps its own shape. Source lift (the idiom `results.rs` uses for
+        // call-site laws): this pins the CODE SHAPE, which is what the law is about.
+        const SOURCE: &str = include_str!("routes.rs");
+        let poll_at = SOURCE
+            .find("Wait::Poll => {")
+            .expect("the poll arm exists");
+        let cycle_at = SOURCE
+            .find("Wait::Cycle => {")
+            .expect("the cycle arm exists");
+        let tail_at = SOURCE
+            .find("/// The one home of the ledger terminal mark")
+            .expect("the ledger-mark home follows the generate door");
+        let poll_arm = &SOURCE[poll_at..cycle_at];
+        let cycle_arm = &SOURCE[cycle_at..tail_at];
+
+        // The held arm: spawned leg, observed join, persisted-report fallback.
+        assert!(
+            cycle_arm.contains("let joined = tokio::spawn("),
+            "the cycle arm spawns the drive leg"
+        );
+        assert!(
+            cycle_arm.contains("joined.await"),
+            "the cycle arm only OBSERVES the leg"
+        );
+        assert_eq!(
+            cycle_arm.matches("cycle_machine::drive(run).await").count(),
+            1,
+            "the held arm drives the legs exactly once"
+        );
+        assert!(
+            cycle_arm.find("tokio::spawn").expect("the spawn")
+                < cycle_arm
+                    .find("cycle_machine::drive(run).await")
+                    .expect("the one drive call"),
+            "the held arm's ONE drive call sits INSIDE the spawned leg, never inline (D2)"
+        );
+        assert!(
+            cycle_arm.contains("cell.live().report"),
+            "a lost drive task answers the cell's PERSISTED terminal report, never an invented body"
+        );
+        assert!(
+            cycle_arm.contains("ledger_mark_terminal(&ledger, &marked)"),
+            "the ledger terminal mark rides the legs, not the socket (M6b, one home)"
+        );
+
+        // The detached arm: still spawns and never joins.
+        assert!(
+            poll_arm.contains("tokio::spawn(async move {")
+                && poll_arm.contains("cycle_machine::drive(run).await;"),
+            "the poll arm stays exactly as shipped: detached driver, 202 answer"
+        );
+        assert!(
+            !poll_arm.contains("joined.await"),
+            "the poll arm never joins the leg (its answer shape must not move)"
         );
     }
 

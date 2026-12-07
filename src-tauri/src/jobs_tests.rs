@@ -3294,6 +3294,530 @@ fn h3_face_block() -> Value {
     crate::jobs_face_refine::tests::block()
 }
 
+/// H3 Image→Image carries Hi-Res Regenerate: the same pinned recipe the video arm runs
+/// (`DaSiWaH3HiResRegenerate` in place of `DaSiWaH3TiledUpscale`), on the still latent the
+/// still arm already samples. The video arm's laws ride unchanged: the refiner chain keeps the
+/// Workbench options but not the generation LoRAs, `refine_start` is always sent, and the
+/// image-side wall (`jobs.rs`) still refuses a masked edit because the node rejects masked source.
+#[test]
+fn minimax_h3_still_edits_run_hi_res_regenerate_in_place_of_the_tiled_upscale() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["loras"] = json!([{"name":"MiniMaxH3/generation.safetensors","strength":0.7}]);
+    i["latentUpscale"] = json!({"model":"interpolation","regenerate":{
+        "lora":"MiniMaxH3/open_h3_regenerate_native.safetensors","target":"Original","strength":1.0,"start":0.6}});
+    let g = compile(&i).unwrap();
+    assert_eq!(g["U"]["class_type"], "DaSiWaH3HiResRegenerate");
+    assert_eq!(g["U"]["inputs"]["target"], "Original");
+    assert_eq!(g["U"]["inputs"]["upscale_model"], "interpolation");
+    assert_eq!(
+        g["U"]["inputs"]["lora_name"],
+        "MiniMaxH3/open_h3_regenerate_native.safetensors"
+    );
+    assert_eq!(g["U"]["inputs"]["refine_start"], json!(0.6));
+    assert_eq!(g["U"]["inputs"]["latent"], json!(["5", 0]));
+    assert_eq!(g["U"]["inputs"]["conditioning"], json!(["HR", 0]));
+    assert_eq!(g["U"]["inputs"]["noise"], json!(["N", 0]));
+    // The merged regenerate LoRA already carries Turbo and Sharp, so the generation LoRA stays
+    // off the refiner chain and on the base chain (the video arm's law).
+    assert!(g.get("RL1").is_none(), "generation LoRA rode the refiner chain");
+    assert!(g.get("L1").is_some(), "generation LoRA left the base chain");
+    // The still decode tail keeps its shape: upscale leg in, separate, decode, frame 0.
+    assert_eq!(g["SEP"]["inputs"]["av_latent"], json!(["U", 0]));
+    assert_eq!(g["6"]["inputs"]["samples"], json!(["SEP", 0]));
+    assert_eq!(g["F"]["inputs"]["image"], json!(["6", 0]));
+    for (label, mut bad) in [
+        ("masked edit", {
+            let mut m = i.clone();
+            m["inputMask"] = json!("deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png");
+            m
+        }),
+        ("Original with a learned upscale model", {
+            let mut m = i.clone();
+            m["latentUpscale"]["model"] =
+                json!("minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors");
+            m
+        }),
+        ("regenerate start with denoise", {
+            let mut m = i.clone();
+            m["latentUpscale"]["regenerate"]["denoise"] = json!(0.4);
+            m
+        }),
+        ("a target outside the pack's grid", {
+            let mut m = i.clone();
+            m["latentUpscale"]["regenerate"]["target"] = json!("8K");
+            m
+        }),
+    ] {
+        assert!(compile(&bad).is_err(), "accepted a regenerate on a {label}");
+        bad.as_object_mut().unwrap().remove("latentUpscale");
+        if label == "masked edit" {
+            continue;
+        }
+    }
+    // Do no harm: the same intent without the regenerate block compiles the plain still graph.
+    let mut plain = i.clone();
+    plain.as_object_mut().unwrap().remove("latentUpscale");
+    let g = compile(&plain).unwrap();
+    assert!(g.get("U").is_none(), "an upscale leg rode a plain still");
+    assert!(g.get("RM").is_none(), "a refiner model loader rode a plain still");
+}
+
+/// RefMods on an H3 Image→Image row. The node that carries the still today
+/// (`MiniMaxH3ReferenceToVideo`) has no refmod input, and the pack loads refmod latents inside
+/// `MiniMaxH3Director` — REF2VA is the only Director mode that does. So a refmod still composes
+/// the Director at five frames: the same latent the plain still arm hand-builds (`align_frame_count(5)
+/// == 5`, `video_latent_t(5) == 2` = the `LatentCut amount:2` result), the Director's own decode
+/// pair, and frame 0 into the ordinary image saver. The plain still arm is untouched.
+#[test]
+fn minimax_h3_refmods_on_a_still_compose_the_director_and_save_frame_zero() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["h3Edit"] = json!({
+        "shiftVideo": 10,
+        "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+        "ref2img": true,
+        "refmods": [{"slot": 1, "name": "Lenna", "strength": 0.8, "description": "a face"}]
+    });
+    let g = compile(&i).unwrap();
+    // The Director owns the take: REF2VA, five frames at the pack's still grid, the row's canvas.
+    assert_eq!(g["D"]["class_type"], "MiniMaxH3Director");
+    assert_eq!(g["D"]["inputs"]["mode"], "REF2VA");
+    assert_eq!(g["D"]["inputs"]["width"], json!(1024));
+    assert_eq!(g["D"]["inputs"]["height"], json!(768));
+    assert_eq!(g["D"]["inputs"]["frame_rate"], json!(24));
+    assert_eq!(
+        g["D"]["inputs"]["duration"].as_f64().unwrap(),
+        5.0 / 24.0,
+        "five frames on the 24 fps grid"
+    );
+    assert_eq!(g["D"]["inputs"]["ref_image_size"], "match");
+    assert_eq!(g["D"]["inputs"]["prompt"], "a cat");
+    assert_eq!(g["D"]["inputs"]["ref2va_model"], json!(["1", 0]));
+    let timeline: Value = serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap())
+        .expect("the Director takes its timeline as a string");
+    assert_eq!(timeline["version"], json!(1));
+    assert_eq!(
+        timeline["items"],
+        json!([
+            {"id":"src","type":"image","value":"src.png","slot":0,"order":0,"enabled":true},
+            {"id":"ref1","type":"image","value":"jacket.png","slot":1,"order":1,"enabled":true},
+            {"id":"ref2","type":"image","value":"pose.png","slot":2,"order":2,"enabled":true}
+        ]),
+        "the picture being edited leads, its references follow"
+    );
+    assert_eq!(
+        timeline["refmods"],
+        json!([{"slot":1,"name":"Lenna","enabled":true,"strength":0.8,"description":"a face"}])
+    );
+    assert_eq!(timeline["continuity"]["capture"], json!(false));
+    // The mode's guide socket carries the conditioning, the still latent and the decode context.
+    assert_eq!(
+        g["DG"]["inputs"],
+        json!({"clip":["C",0],"vae":["V",0],"guide":["D",0],"audio_vae":["AV",0]})
+    );
+    assert_eq!(
+        g["AV"]["inputs"]["vae_name"],
+        "MiniMaxH3/h3_audio_vae_fp32.safetensors"
+    );
+    // The Director supplies its own patched model at socket 5; the shift pair rides the row.
+    assert_eq!(
+        g["SS"]["inputs"],
+        json!({"model":["D",5],"shift_video":10,"shift_audio":3})
+    );
+    assert_eq!(
+        g["Z"]["inputs"],
+        json!({"model":["SS",0],"scheduler":"simple","steps":8,"denoise":1.0})
+    );
+    assert_eq!(g["B"]["inputs"]["conditioning"], json!(["DG", 0]));
+    assert_eq!(g["5"]["inputs"]["latent_image"], json!(["DG", 1]));
+    // The Director's decode pair (plain decode without capture) and frame 0 as the picture.
+    assert_eq!(
+        g["SP"]["inputs"],
+        json!({"sampled":["5",0],"context":["DG",2]})
+    );
+    assert_eq!(
+        g["SD"]["inputs"],
+        json!({"latent":["SP",0],"vae":["V",0],"audio_vae":["AV",0],"context":["SP",1]})
+    );
+    assert_eq!(g["F"]["inputs"], json!({"image":["SD",0],"batch_index":0,"length":1}));
+    assert_eq!(g["7"]["inputs"]["images"], json!(["F", 0]));
+    // Nothing of the plain still arm survives next to the Director, and no video container enters.
+    for gone in ["2", "3", "6", "8", "9", "HE", "HR", "AS", "AC", "CA", "SEP"] {
+        assert!(g.get(gone).is_none(), "{gone} left in the refmod still graph");
+    }
+    for video in ["DaSiWa_EnhancedVideoCombine", "VHS_VideoCombine", "SaveVideo"] {
+        assert!(
+            g.as_object()
+                .unwrap()
+                .values()
+                .all(|node| node["class_type"] != json!(video)),
+            "{video} rode a still"
+        );
+    }
+    // What the Director's own schedule imposes. The schedule is PINED, not requested: a row that
+    // asks for a partial denoise is served at the Director's own denoise, because the graph has no
+    // strength dial on that path (`jobs_video::h3_schedule` builds the scheduler at denoise 1). The
+    // door and the studio write the same 1 so no preview can promise a strength the graph ignores.
+    let mut partial = i.clone();
+    partial["denoise"] = json!(0.6);
+    let pinned = compile(&partial)
+        .expect("a partial denoise is served at the Director's pinned schedule, not refused");
+    assert_eq!(
+        pinned["Z"]["inputs"]["denoise"],
+        json!(1.0),
+        "the row's denoise cannot override the Director's schedule"
+    );
+    let mut noaudio = i.clone();
+    noaudio["h3Edit"]
+        .as_object_mut()
+        .unwrap()
+        .remove("audioVae");
+    assert!(compile(&noaudio).is_err(), "the guide's audio socket needs a named VAE");
+    let mut badslot = i.clone();
+    badslot["h3Edit"]["refmods"][0]["slot"] = json!(9);
+    assert!(compile(&badslot).is_err(), "refmod slots stay 1-8");
+    let mut strength = i.clone();
+    strength["h3Edit"]["refmods"][0]["strength"] = json!(1.5);
+    assert!(compile(&strength).is_err(), "refmod strength stays (0, 1]");
+    // Only the two keys with no leg on this path refuse, and they name the RefMod law rather than a
+    // generic shape error: the Director encodes its own references (no second reference mechanism) and
+    // a still this composed has no masked-edit form.
+    for (key, value) in [
+        ("inputMask", json!("mask.png")),
+        ("imageReference", json!({"images": ["extra.png"]})),
+    ] {
+        let mut extra = i.clone();
+        extra[key] = value;
+        assert!(
+            compile(&extra).is_err(),
+            "{key} has no leg on the Director's still path"
+        );
+    }
+    let mut masked = i.clone();
+    masked["inputImage"] = json!("out.png [output]");
+    assert!(
+        compile(&masked).is_err(),
+        "an output-sourced picture has no input-relative file for the Director's timeline"
+    );
+}
+
+/// THE SWITCH, COMPILE SIDE (owner ruling 2026-12-06): the Director still arm is an EXPLICIT, NAMED
+/// opt-in — `h3Edit.ref2img: true` — and it engages WHETHER OR NOT the row carries RefMod rows. With no
+/// rows the arm is still worth having: a free canvas at the row's own width/height and the pinned
+/// Director schedule. Every arm shape the leg promises is pinned here.
+#[test]
+fn minimax_h3_ref2img_without_refmods_composes_the_director_at_the_row_canvas() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["denoise"] = json!(0.6);
+    i["h3Edit"] = json!({
+        "shiftVideo": 10,
+        "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+        "ref2img": true
+    });
+    i.as_object_mut().unwrap().remove("nativeImageReference");
+    let g = compile(&i).expect("the switch alone engages the Director: no RefMod row is required");
+    assert_eq!(g["D"]["class_type"], "MiniMaxH3Director");
+    assert_eq!(g["D"]["inputs"]["mode"], "REF2VA");
+    assert_eq!(g["D"]["inputs"]["width"], json!(1024), "the canvas is the row's own");
+    assert_eq!(g["D"]["inputs"]["height"], json!(768));
+    let timeline: Value = serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap())
+        .expect("the Director takes its timeline as a string");
+    assert_eq!(timeline["refmods"], json!([]), "the RefMod lane is empty, not absent");
+    assert_eq!(
+        timeline["items"],
+        json!([{"id":"src","type":"image","value":"src.png","slot":0,"order":0,"enabled":true}]),
+        "the picture being edited still leads the timeline"
+    );
+    assert_eq!(
+        g["DG"]["inputs"],
+        json!({"clip":["C",0],"vae":["V",0],"guide":["D",0],"audio_vae":["AV",0]})
+    );
+    assert_eq!(
+        g["AV"]["inputs"]["vae_name"],
+        "MiniMaxH3/h3_audio_vae_fp32.safetensors"
+    );
+    assert_eq!(g["SS"]["inputs"], json!({"model":["D",5],"shift_video":10,"shift_audio":3}));
+    assert_eq!(
+        g["Z"]["inputs"],
+        json!({"model":["SS",0],"scheduler":"simple","steps":8,"denoise":1.0}),
+        "the arm pins the schedule on the SWITCH, not on the rows"
+    );
+    assert_eq!(g["SP"]["inputs"], json!({"sampled":["5",0],"context":["DG",2]}));
+    assert_eq!(
+        g["SD"]["inputs"],
+        json!({"latent":["SP",0],"vae":["V",0],"audio_vae":["AV",0],"context":["SP",1]})
+    );
+    assert_eq!(g["F"]["inputs"], json!({"image":["SD",0],"batch_index":0,"length":1}));
+    assert_eq!(g["7"]["inputs"]["images"], json!(["F", 0]));
+    for gone in ["HR", "HE", "AS", "AC", "CA", "SEP"] {
+        assert!(g.get(gone).is_none(), "{gone} survived the switch");
+    }
+    for video in ["DaSiWa_EnhancedVideoCombine", "VHS_VideoCombine", "SaveVideo"] {
+        assert!(
+            g.as_object().unwrap().values().all(|node| node["class_type"] != json!(video)),
+            "{video} rode a still"
+        );
+    }
+}
+
+/// THE DO-NO-HARM GATE (the most important pin of the leg): a row that does not name the switch keeps
+/// the stock DEAS picture-edit arm EXACTLY as it compiles today — `MiniMaxH3ReferenceToVideo`, the row's
+/// own denoise honoured, no Director node anywhere. Written `false` is the same graph as absent.
+#[test]
+fn minimax_h3_still_edits_without_ref2img_keep_the_stock_picture_edit_arm() {
+    let plain = || {
+        let mut i = h3_still_intent();
+        i["family"] = json!("minimax-h3");
+        i["denoise"] = json!(0.6);
+        i
+    };
+    let g = compile(&plain()).expect("the default H3 still is stock DEAS picture-edit");
+    assert_eq!(g["HR"]["class_type"], "MiniMaxH3ReferenceToVideo");
+    for absent in ["D", "DG", "AV", "SP", "SD"] {
+        assert!(g.get(absent).is_none(), "{absent} entered the stock arm");
+    }
+    assert_eq!(g["Z"]["inputs"]["denoise"], json!(0.6), "the stock arm honours the row's strength");
+    assert_eq!(g["SEP"]["inputs"]["av_latent"], json!(["5", 0]));
+    assert_eq!(g["F"]["inputs"]["image"], json!(["6", 0]));
+    assert_eq!(g["7"]["inputs"]["images"], json!(["F", 0]));
+    let mut explicit = plain();
+    explicit["h3Edit"]["ref2img"] = json!(false);
+    assert_eq!(
+        compile(&explicit).expect("ref2img false is the stock arm by name"),
+        g,
+        "an explicit false changes nothing at all"
+    );
+}
+
+/// The compile mirror of the door's switch law: rows without the switch refuse with the words that NAME
+/// the switch and the node that loads the latents; `audioVae` pairs with the switch in both directions;
+/// and `ref2img` is a JSON boolean, never a value to interpret.
+#[test]
+fn minimax_h3_still_switch_laws_mirror_the_door() {
+    let mut rows_only = h3_still_intent();
+    rows_only["family"] = json!("minimax-h3");
+    rows_only["h3Edit"] = json!({
+        "shiftVideo": 10,
+        "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+        "refmods": [{"slot": 1, "name": "Lenna", "strength": 0.8}]
+    });
+    let error = compile(&rows_only).expect_err("the stock picture-edit node has no reference lane");
+    assert_eq!(error, H3_REF2IMG_ROWS_LAW);
+    assert!(
+        error.contains("MiniMaxH3Director") && error.contains("h3Edit.ref2img"),
+        "{error}: the hint must name the node and the switch"
+    );
+
+    let mut orphan = h3_still_intent();
+    orphan["family"] = json!("minimax-h3");
+    orphan["h3Edit"] = json!({
+        "shiftVideo": 10,
+        "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors"
+    });
+    assert_eq!(
+        compile(&orphan).expect_err("the audio VAE is the Director's component"),
+        H3_REF2IMG_AUDIO_ORPHAN_LAW
+    );
+
+    let mut no_vae = h3_still_intent();
+    no_vae["family"] = json!("minimax-h3");
+    no_vae["h3Edit"] = json!({"shiftVideo": 10, "shiftAudio": 3, "ref2img": true});
+    assert_eq!(
+        compile(&no_vae).expect_err("the Director guide's audio socket has no other source"),
+        H3_REF2IMG_AUDIO_LAW
+    );
+
+    for stray in [json!("yes"), json!(1), json!(null), json!([true]), json!({"on": true})] {
+        let mut bad = h3_still_intent();
+        bad["family"] = json!("minimax-h3");
+        bad["h3Edit"]["ref2img"] = stray.clone();
+        assert!(
+            compile(&bad).is_err(),
+            "ref2img {stray} is a JSON boolean, not a value to interpret"
+        );
+    }
+}
+
+/// SOURCE-LIFT (law): the compile side's refusal prose is a named declaration in `jobs.rs` itself, and
+/// the arm is chosen by the SWITCH — the old bag predicate is gone from the source.
+#[test]
+fn the_h3_ref2img_compile_laws_are_named_declarations_in_jobs_source() {
+    const SOURCE: &str = include_str!("jobs.rs");
+    for (name, law) in [
+        ("H3_REF2IMG_ROWS_LAW", H3_REF2IMG_ROWS_LAW),
+        ("H3_REF2IMG_AUDIO_LAW", H3_REF2IMG_AUDIO_LAW),
+        ("H3_REF2IMG_AUDIO_ORPHAN_LAW", H3_REF2IMG_AUDIO_ORPHAN_LAW),
+    ] {
+        let declaration = format!("pub(crate) const {name}: &str = \"{law}\";");
+        assert!(
+            SOURCE.contains(&declaration),
+            "{name}: the compile words must live as a named declaration in jobs.rs"
+        );
+    }
+    assert!(
+        SOURCE.contains("let h3_ref2img = h3_ref2img_engaged(h3);"),
+        "the arm predicate has one home and the compiler calls it"
+    );
+    assert!(
+        !SOURCE.contains("r.as_array().is_some_and(|rows| !rows.is_empty())"),
+        "the arm is no longer chosen by the presence of a bag"
+    );
+    assert!(
+        SOURCE.contains("\"shiftVideo\", \"shiftAudio\", \"audioVae\", \"refmods\", \"ref2img\""),
+        "the h3Edit whitelist names the switch"
+    );
+}
+
+/// Post-processing is not married to the plain still arm: the video arm rides the SAME upscale and
+/// face-refiner legs on the Director's prepared latent, so a RefMod still gets them too. The pins are
+/// the video arm's contract (`jobs_video`): `U` takes the prepared latent plus the continuity context
+/// and the guide, and the Director's own decode follows it. With a face refiner in the picture the
+/// decode order matters: the refiner reads the PRE-upscale frame (the baseline the gate reports), and
+/// the refined picture is re-encoded into `U`, whose own decode chain supplies the saved picture - if
+/// `U` were pushed through `SD` in that shape the chain would close a cycle.
+/// The same normalization on the STILL arm's own timeline: the door admits both spellings, the
+/// Director is handed the bare library name (`jobs_video::refmod_bundle_name`, the one home the
+/// video arm and this arm share).
+#[test]
+fn minimax_h3_refmod_still_rows_accept_both_spellings_and_the_timeline_carries_the_bare_name() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["h3Edit"] = json!({
+        "shiftVideo": 10,
+        "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+        "ref2img": true,
+        "refmods": [
+            {"slot": 1, "name": "docG2-keeper.safetensors", "strength": 1.0, "description": "keeper identity"},
+            {"slot": 2, "name": "Lenna.SAFETENSORS", "strength": 0.5}
+        ]
+    });
+    let g = compile(&i).unwrap();
+    let timeline: Value = serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap())
+        .expect("the Director takes its timeline as a string");
+    assert_eq!(
+        timeline["refmods"],
+        json!([
+            {"slot":1,"name":"docG2-keeper","enabled":true,"strength":1.0,"description":"keeper identity"},
+            {"slot":2,"name":"Lenna","enabled":true,"strength":0.5,"description":""}
+        ]),
+        "the still arm hands the Director the bare library name too"
+    );
+}
+
+#[test]
+fn minimax_h3_refmods_on_a_still_run_the_upscale_and_the_face_refiner_on_the_director() {
+    let face = || {
+        json!({"samCheckpoint":"SAM3/sam3.1_multiplex_fp16.safetensors","prompt":"a detailed face","threshold":0.5,
+            "maxObjects":4,"detectInterval":1,"denoise":0.35,"cropFactor":2.5,"feather":6})
+    };
+    let base = || {
+        let mut i = h3_still_intent();
+        i["family"] = json!("minimax-h3");
+        i["h3Edit"] = json!({
+            "shiftVideo": 10,
+            "shiftAudio": 3,
+            "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+            "ref2img": true,
+            "refmods": [{"slot": 1, "name": "Lenna", "strength": 0.8, "description": "a face"}]
+        });
+        i
+    };
+    // (a) The learned upscaler: the Director's prepared latent, the continuity context and the guide,
+    // and the Director's decode now decodes the upscaled latent.
+    let mut tiled = base();
+    tiled["latentUpscale"] = json!({
+        "model": "MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+        "scale": 2.0, "steps": 8, "denoise": 0.5
+    });
+    let g = compile(&tiled).expect("the tiled upscale rides the Director's prepared latent");
+    assert_eq!(g["U"]["class_type"], "DaSiWaH3TiledUpscale");
+    assert_eq!(g["U"]["inputs"]["latent"], json!(["SP", 0]));
+    assert_eq!(g["U"]["inputs"]["conditioning"], json!(["DG", 0]));
+    assert_eq!(g["U"]["inputs"]["model"], json!(["SS", 0]));
+    assert_eq!(g["U"]["inputs"]["sampler"], json!(["Q", 0]));
+    assert_eq!(g["U"]["inputs"]["noise"], json!(["N", 0]));
+    assert_eq!(g["U"]["inputs"]["continuity_context"], json!(["SP", 1]));
+    assert_eq!(g["U"]["inputs"]["director_guide"], json!(["D", 0]));
+    assert_eq!(g["U"]["inputs"]["vae"], json!(["V", 0]));
+    assert_eq!(g["SD"]["inputs"]["latent"], json!(["U", 0]));
+    assert_eq!(g["F"]["inputs"]["image"], json!(["SD", 0]));
+    assert_eq!(g["7"]["inputs"]["images"], json!(["F", 0]));
+    assert!(g.get("FR").is_none() && g.get("PG").is_none(), "no refiner was asked for");
+    // (b) Hi-Res Regenerate replaces the same leg with the same inputs, and the generation LoRAs stay
+    // off its refiner chain (the `RL1`/`L1` shape `h3_regenerate_node` builds).
+    let mut regen = base();
+    regen["loras"] = json!([{"name": "MiniMaxH3/generation.safetensors", "strength": 0.7}]);
+    regen["latentUpscale"] = json!({"model": "MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+        "regenerate": {"lora": "MiniMaxH3/open_h3_regenerate_native.safetensors", "target": "2K", "start": 0.6}});
+    let g = compile(&regen).expect("Hi-Res Regenerate rides the Director's prepared latent");
+    assert_eq!(g["U"]["class_type"], "DaSiWaH3HiResRegenerate");
+    assert_eq!(g["U"]["inputs"]["latent"], json!(["SP", 0]));
+    assert_eq!(g["U"]["inputs"]["continuity_context"], json!(["SP", 1]));
+    assert_eq!(g["U"]["inputs"]["director_guide"], json!(["D", 0]));
+    assert_eq!(g["U"]["inputs"]["vae"], json!(["V", 0]));
+    assert_eq!(
+        g["U"]["inputs"]["upscale_model"],
+        "MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"
+    );
+    assert!(g.get("RL1").is_none() && g.get("L1").is_some(), "generation LoRAs stay off the refiner chain");
+    assert_eq!(g["SD"]["inputs"]["latent"], json!(["U", 0]));
+    // (c) The face refiner alone reads the Director's own frame and keeps the unrefined picture as the
+    // gate's baseline.
+    let mut refined = base();
+    refined["faceRefine"] = face();
+    let g = compile(&refined).expect("the face refiner reads the Director's own frame");
+    assert_eq!(g["FR"]["inputs"]["images"], json!(["F", 0]));
+    assert_eq!(g["FR"]["inputs"]["still_image"], json!(true));
+    assert_eq!(g["F"]["inputs"]["image"], json!(["SD", 0]));
+    assert!(
+        g["B7"]["inputs"]["filename_prefix"]
+            .as_str()
+            .unwrap()
+            .ends_with("_original"),
+        "the unrefined picture is the baseline the gate reports"
+    );
+    assert_eq!(g["PG"]["inputs"]["baseline"], json!(["B7", 0]));
+    assert_eq!(g["PG"]["inputs"]["image"], json!(["FR", 0]));
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
+    // (d) Refiner plus upscale: the refiner still reads the pre-upscale frame, the refined picture is
+    // re-encoded into the upscale's latent, and the upscaled result reaches the saver through its own
+    // decode - `SD` stays on the prepared latent so nothing closes a cycle.
+    let mut both = base();
+    both["faceRefine"] = face();
+    both["latentUpscale"] = json!({
+        "model": "MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+        "scale": 2.0, "steps": 8, "denoise": 0.5
+    });
+    let g = compile(&both).expect("the refiner and the upscale ride a RefMod still together");
+    assert_eq!(g["SD"]["inputs"]["latent"], json!(["SP", 0]), "the refiner's decode stays pre-upscale");
+    assert_eq!(g["F"]["inputs"]["image"], json!(["SD", 0]));
+    assert_eq!(g["FR"]["inputs"]["images"], json!(["F", 0]));
+    assert_eq!(g["RS"]["inputs"]["av_latent"], json!(["SP", 0]));
+    assert_eq!(g["RC"]["inputs"]["audio_latent"], json!(["RS", 1]));
+    assert_eq!(g["U"]["inputs"]["latent"], json!(["RC", 0]), "the refined picture is what gets upscaled");
+    assert_eq!(g["USEP"]["inputs"]["av_latent"], json!(["U", 0]));
+    assert_eq!(g["U6"]["inputs"]["samples"], json!(["USEP", 0]));
+    assert_eq!(g["UF"]["inputs"]["image"], json!(["U6", 0]));
+    assert_eq!(g["PG"]["inputs"]["image"], json!(["UF", 0]));
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
+    for video in ["DaSiWa_EnhancedVideoCombine", "VHS_VideoCombine", "SaveVideo"] {
+        assert!(
+            g.as_object()
+                .unwrap()
+                .values()
+                .all(|node| node["class_type"] != json!(video)),
+            "{video} rode a still"
+        );
+    }
+}
+
 #[test]
 fn h3_image_face_refine_preserves_metadata_format_options_and_validation() {
     let mut i = h3_still_intent();
@@ -4918,6 +5442,77 @@ async fn paired_history_preserves_terminal_partial_outputs_but_never_partial_suc
     }
 }
 
+#[test]
+fn graph_equality_tolerates_the_backends_float_drift_and_nothing_else() {
+    // Measured live on the RefMod still: this plane sent `duration` as 5 frames / 24 fps
+    // (0.20833333333333334) and the backend's echo carried the same quotient one unit in the last
+    // place away. Demanding identical digits refused our own job: it parked at `unknown`, and one
+    // `unknown` row blocks every later submit in the session.
+    assert!(
+        same(&json!(5.0 / 24.0), &json!(0.20833333333333337)),
+        "one ULP of drift is the backend speaking our number in its own precision"
+    );
+    // The validator's cosmetic rewrite is the same fault class.
+    assert!(same(&json!(1), &json!(1.0)));
+    // What the check exists for: a value that actually moved is still refused, at any scale.
+    assert!(!same(&json!(1), &json!(999)) && !same(&json!(8), &json!(30)));
+    assert!(!same(&json!(0.1), &json!(0.2)));
+    assert!(
+        !same(&json!(1_000_000.0), &json!(1_000_001.0)),
+        "a relative tolerance is not an absolute one"
+    );
+}
+
+#[test]
+fn the_graph_diagnostic_names_the_first_place_the_echo_parts_company() {
+    let ours = json!({
+        "5": {"class_type": "KSampler", "inputs": {"seed": 1, "sigmas": ["Z", 0], "text": "a cat"}},
+        "7": {"class_type": "SaveImage", "inputs": {"images": ["5", 0]}}
+    });
+    // The backend's validator rewrites FLOAT inputs; a rewrite is not a mismatch.
+    let echoed = json!({
+        "5": {"class_type": "KSampler", "inputs": {"seed": 1.0, "sigmas": ["Z", 0], "text": "a cat"}},
+        "7": {"class_type": "SaveImage", "inputs": {"images": ["5", 0]}}
+    });
+    assert_eq!(graph_diff(&ours, &echoed, "graph"), None, "the FLOAT rewrite is tolerated");
+    // A value that moved: the path and both sides, so the next live cycle names the fix.
+    let echoed = json!({
+        "5": {"class_type": "KSampler", "inputs": {"seed": 999, "sigmas": ["Z", 0], "text": "a cat"}},
+        "7": {"class_type": "SaveImage", "inputs": {"images": ["5", 0]}}
+    });
+    let diff = graph_diff(&ours, &echoed, "graph").unwrap();
+    assert!(
+        diff.contains("graph.5.inputs.seed") && diff.contains("999"),
+        "the moved input is named: {diff}"
+    );
+    // A node or a key that exists on only one side is a different fault than a moved value, so
+    // each is measured against an echo that agrees everywhere else.
+    let mut clean = echoed.clone();
+    clean["5"]["inputs"]["seed"] = json!(1.0);
+    let mut extra = clean.clone();
+    extra["9"] = json!({"class_type": "PreviewImage", "inputs": {}});
+    let diff = graph_diff(&ours, &extra, "graph").unwrap();
+    assert!(diff.contains("graph.9") && diff.contains("no such key"), "an echo-invented node: {diff}");
+    let mut dropped = clean.clone();
+    dropped["7"]["inputs"].as_object_mut().unwrap().remove("images");
+    let diff = graph_diff(&ours, &dropped, "graph").unwrap();
+    assert!(diff.contains("graph.7.inputs.images") && diff.contains("no such key"), "a key the echo lost: {diff}");
+    // Item counts, because a link list that grew is the shape of an inserted node.
+    let mut longer = clean.clone();
+    longer["5"]["inputs"]["sigmas"] = json!(["Z", 0, 1]);
+    let diff = graph_diff(&ours, &longer, "graph").unwrap();
+    assert!(diff.contains("graph.5.inputs.sigmas") && diff.contains("2 items") && diff.contains("3"), "item counts: {diff}");
+    // A long value keeps both ends: a timeline that changed in its middle still reads as changed.
+    let long = "x".repeat(400);
+    let diff = graph_diff(
+        &json!({"timeline_data": long}),
+        &json!({"timeline_data": format!("{long}y")}),
+        "graph.D.inputs"
+    )
+    .unwrap();
+    assert!(diff.contains(" chars…") && diff.matches('x').count() > 40, "both ends of a long string: {diff}");
+}
+
 #[tokio::test]
 async fn history_and_queue_refuse_foreign_identity_and_unsafe_outputs() {
     for (case, expected) in [
@@ -5014,6 +5609,20 @@ async fn history_and_queue_refuse_foreign_identity_and_unsafe_outputs() {
             .unwrap();
         assert_eq!(job["state"], expected, "case {case}: {job}");
         assert_eq!(job["generationReady"], false);
+        if case == "foreign_graph" {
+            let id = job["id"].as_str().unwrap();
+            let entries = crate::logs::native_logs(0);
+            let warned: Vec<_> = entries
+                .iter()
+                .filter(|entry| entry.text.contains(&format!("WARN: job correlation: job={id}")))
+                .collect();
+            assert_eq!(warned.len(), 1, "one line per poisoned job, not one per poll");
+            assert!(
+                warned[0].text.contains("graph.5.inputs.seed") && warned[0].text.contains("999"),
+                "the journal names the input that moved: {}",
+                warned[0].text
+            );
+        }
         if expected != "succeeded" && !["error", "error_newline", "loader_error"].contains(&case) {
             assert_eq!(job["outputs"], json!([]));
         }

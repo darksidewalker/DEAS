@@ -96,7 +96,33 @@
 .reference-icon-remove:hover:not(:disabled),.reference-icon-remove:focus-visible { color:var(--danger); border-color:var(--danger); }
 .reference-icon-button:disabled { opacity:.3; cursor:default; }
 .reference-mod-actions { grid-column:2; grid-row:1; display:flex; align-items:center; gap:.15rem; }
-.reference-manager-mods { grid-template-rows:2rem 2.5rem minmax(0,1fr); }
+/* The still row owns the lower half of the pane: picture references on the left, RefMods on the right,
+   matching the film's lower row, and with no RefMod pane the list takes the whole row (thumbnails go 2x4
+   so eight references still fit a portrait column). Every part of the pane gets a row of its own - the
+   pinned-schedule note is a grid child too, so an implicit row used to push the list over the pane's own
+   tools - and the note's row is `auto`, so it costs nothing while no rows are on. */
+.image-reference-lower { flex:1; display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:.5rem; min-height:0; min-width:0; }
+.image-reference-lower:not(:has([data-refmods])) { grid-template-columns:minmax(0,1fr); }
+.image-reference-lower > .reference-manager-image > .reference-pane-list { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(4,minmax(0,1fr)); }
+/* The Director still switch reads like the pane headings it opens: its label line, the help line under it,
+   and a full-width row of its own under the panes, so it never lands in a pane's track. */
+.image-reference-lower > .reference-ref2img { grid-column:1/-1; grid-row:2; display:grid; gap:.15rem; min-width:0; padding:.35rem .55rem; border:1px solid var(--line); border-radius:.5rem; background:var(--field); }
+.image-reference-lower > .reference-ref2img > .wb-option { gap:0; padding:0; border:0; }
+.image-reference-lower > .reference-ref2img > .wb-option > span { font-size:.77rem; }
+.image-reference-lower > .reference-ref2img > small { color:var(--muted); font-size:.65rem; line-height:1.25; }
+@container (max-width:850px) {
+ .image-reference-lower { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1.4fr) minmax(0,1fr); }
+ /* Stacked, the switch keeps a row of its own under whichever panes are on: an open RefMod lane
+    adds the third row so the two panes keep theirs. */
+ .image-reference-lower:has([data-refmods]) { grid-template-rows:minmax(0,1.4fr) minmax(0,1fr) auto; }
+ .image-reference-lower:has([data-refmods]) > .reference-ref2img { grid-row:3; }
+}
+
+.reference-manager-mods { grid-template-rows:2rem auto 2.5rem minmax(0,1fr); }
+.reference-manager-mods > .reference-pane-heading { grid-row:1; }
+.reference-manager-mods > .media-help { grid-row:2; margin:0; padding:0 .4rem .15rem; font-size:.62rem; line-height:1.25; }
+.reference-mod-tools { grid-row:3; }
+.reference-manager-mods > .reference-pane-list { grid-row:4; }
 .reference-mod-tools { padding:.35rem .4rem; display:flex; align-items:center; gap:.3rem; min-width:0; }
 .reference-mod-tools > div { flex:1; }
 .reference-mod-tools > div { display:flex; align-items:center; gap:.3rem; min-width:0; overflow:hidden; }
@@ -104,11 +130,20 @@
 .reference-mod-tools select { flex:1; width:0; text-overflow:ellipsis; }
 .reference-mod-tools > div > button:first-child { flex:1; }
 .reference-mod-tools span { font-size:.65rem; color:var(--muted); }
-.references-overlay[data-reference-manager] .reference-manager-mod.wb-ref { flex:none; display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:1.4rem 1.8rem; min-width:0; gap:.35rem; padding:.5rem; background:var(--panel); border:1px solid var(--line); border-radius:.4rem; }
+/* One compact row per RefMod: the name with its actions beside it, then Strength and the
+   description side by side under it. The card used to repeat the description as a paragraph, so each
+   row grew to three lines and the pane's tools were pushed out of the way. */
+.references-overlay[data-reference-manager] .reference-manager-mod.wb-ref { flex:none; display:grid; grid-template-columns:minmax(0,1fr) auto auto; grid-template-rows:1.35rem 1.75rem; min-width:0; gap:.25rem .4rem; padding:.4rem .5rem; background:var(--panel); border:1px solid var(--line); border-radius:.4rem; }
 .reference-manager-mod > strong { display:flex; align-items:center; gap:.4rem; grid-column:1; grid-row:1; min-width:0; font-size:.7rem; overflow:hidden; }
 .reference-manager-mod > strong > span:last-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.references-overlay[data-reference-manager] .reference-manager-mod.wb-ref > label { grid-column:1; grid-row:2; display:flex; flex-wrap:nowrap; align-items:center; gap:.4rem; width:auto; font-size:.66rem; min-width:0; }
-.reference-manager-mod input[type="number"] { width:4rem; max-width:100%; min-width:0; height:1.7rem; box-sizing:border-box; padding:.2rem .35rem; font-size:.72rem; }
+/* Strength keeps its own column so the label never sits under the number, and the description
+   takes the rest of the line. */
+.references-overlay[data-reference-manager] .reference-manager-mod.wb-ref > .reference-mod-actions { grid-column:2 / span 2; grid-row:1; align-self:center; }
+.references-overlay[data-reference-manager] .reference-manager-mod.wb-ref > label { grid-column:1; grid-row:2; display:flex; flex-wrap:nowrap; align-items:center; gap:.3rem; width:auto; font-size:.66rem; min-width:0; white-space:nowrap; }
+.references-overlay[data-reference-manager] .reference-manager-mod.wb-ref > label > span { flex:none; }
+.references-overlay[data-reference-manager] .reference-manager-mod.wb-ref > .reference-mod-desc { grid-column:2 / span 2; grid-row:2; min-width:0; }
+.references-overlay[data-reference-manager] .reference-manager-mod.wb-ref > .reference-mod-desc > input { flex:1; width:auto; min-width:0; height:1.6rem; box-sizing:border-box; padding:.2rem .35rem; font-size:.68rem; }
+.reference-manager-mod input[type="number"] { width:3.4rem; max-width:100%; min-width:0; height:1.6rem; box-sizing:border-box; padding:.2rem .35rem; font-size:.72rem; }
 .reference-manager-mod > .reference-icon-button { grid-column:2; grid-row:2; justify-self:end; align-self:center; }
 .references-overlay[data-reference-manager] .reference-manager-card > .reference-thumb { box-shadow:none; }
 .references-overlay[data-reference-manager] :is(.reference-manager-video,.reference-manager-audio) .reference-manager-card { height:4rem; grid-template-columns:.6rem 2.5rem minmax(0,1fr) auto; grid-template-rows:1rem .8rem 1.2rem; gap:.1rem .35rem; padding:.3rem; }

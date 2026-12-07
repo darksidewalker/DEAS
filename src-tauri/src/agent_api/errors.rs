@@ -78,6 +78,24 @@ pub(crate) enum ErrorKind {
     /// enters the spool while any input reference it names is missing. The hint
     /// names every missing reference.
     InputMissing,
+    /// A queue body named a RefMod bundle that is NOT in the engine's `refmods` folder (owner
+    /// ruling 2026-12-06, the silent-skip bug): such a row used to RENDER — the Director logged
+    /// `RefMod '…' not found in refmods folders`, skipped the lane, and the job finished GREEN
+    /// with no identity reference in the picture. No row enters the spool while a bundle it
+    /// names is absent. The hint names the folder and BOTH accepted spellings (bare library
+    /// name, or the file name with `.safetensors`). The sibling of [`Self::InputMissing`]:
+    /// that word is the INPUT plane, this one is the models plane.
+    RefmodMissing,
+    /// A queue body (or a value stored on the defaults sheet, which becomes the shape of every
+    /// dial-free row of its scope) named a model FILE the engine's models library does not have:
+    /// the `upscale` leg's `upscaleModel`, a `refine.upscaleModel`, or a `latentUpscale.model`.
+    /// Such a row used to queue, buy the VRAM card in the cycle's handoff, and only then reach the
+    /// backend, which answered `Diagnostic upscaleModels are not available on this backend: <name>`
+    /// and failed the row (owner ruling 2026-12-06: the agent must be able to fix this before it
+    /// calls generate). The hint names the seat, the folder the file must sit in and the name that
+    /// did not resolve. Sibling of [`Self::RefmodMissing`] and [`Self::InputMissing`]: the models
+    /// plane, the reference plane and the input plane each keep one word.
+    ModelMissing,
     /// A byte crossing the network (or leaving the process through a byte door)
     /// breached a configured cap from the guard file's `caps` block (LEG MEDIA-1,
     /// owner ruling E21: caps are NETWORK caps). The canonical status is 413 —
@@ -88,7 +106,7 @@ pub(crate) enum ErrorKind {
 }
 
 /// All taxonomy members; keeps the enum closed and drives the errors surface.
-pub(crate) const ALL_KINDS: [ErrorKind; 25] = [
+pub(crate) const ALL_KINDS: [ErrorKind; 27] = [
     ErrorKind::OriginDenied,
     ErrorKind::HostDenied,
     ErrorKind::KeyMissing,
@@ -113,6 +131,8 @@ pub(crate) const ALL_KINDS: [ErrorKind; 25] = [
     ErrorKind::PrepareRefused,
     ErrorKind::SpoolFull,
     ErrorKind::InputMissing,
+    ErrorKind::RefmodMissing,
+    ErrorKind::ModelMissing,
     ErrorKind::CapExceeded,
 ];
 
@@ -144,6 +164,8 @@ impl ErrorKind {
             Self::PrepareRefused => "prepareRefused",
             Self::SpoolFull => "spoolFull",
             Self::InputMissing => "inputMissing",
+            Self::RefmodMissing => "refmodMissing",
+            Self::ModelMissing => "modelMissing",
             Self::CapExceeded => "capExceeded",
         }
     }
@@ -175,6 +197,8 @@ impl ErrorKind {
             Self::PrepareRefused => "PREPARE_REFUSED",
             Self::SpoolFull => "SPOOL_FULL",
             Self::InputMissing => "INPUT_MISSING",
+            Self::RefmodMissing => "REFMOD_MISSING",
+            Self::ModelMissing => "MODEL_MISSING",
             Self::CapExceeded => "CAP_EXCEEDED",
         }
     }
@@ -210,7 +234,11 @@ impl ErrorKind {
             Self::SpoolFull => StatusCode::CONFLICT,
             // An input reference the queue named is an intent-class 422: the
             // remedy lives in the request (place the file, or drop the reference).
-            Self::InputMissing => StatusCode::UNPROCESSABLE_ENTITY,
+            // A RefMod bundle the engine does not have is the same intent-class 422: the
+            // remedy lives in the request (drop the row) or in the refmods folder (place it).
+            Self::InputMissing | Self::RefmodMissing | Self::ModelMissing => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             // The canonical home of the cap word is the upload wall: bytes that
             // arrived over the network past a configured cap. The byte doors
             // re-state it as 409 via `ApiError::with_status` (the payload is
@@ -267,6 +295,13 @@ impl ApiError {
             retry_after_ms: self.retry_after_ms,
             status_override: self.status_override,
         }
+    }
+
+    /// Reads the hint back. The defaults-sheet write gate re-quotes the fill plane's own
+    /// refusal sentence (visibility-only widening, the `refmod`-mod precedent), so the
+    /// operator hears the law's words rather than a paraphrase of them.
+    pub(crate) fn hint(&self) -> Option<&str> {
+        self.hint.as_deref()
     }
 
     /// Attaches the numeric `retryAfterMs` cadence: when the caller should come back.

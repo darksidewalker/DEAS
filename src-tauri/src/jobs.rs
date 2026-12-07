@@ -633,6 +633,23 @@ async fn get(client: &reqwest::Client, base: &reqwest::Url, path: &str) -> Resul
 pub(crate) const MAX_RUN_LORAS: usize = 1024;
 pub(crate) const ANIMA_LORA_NODE: &str = "DEAS_AnimaLoraLoader";
 
+/// Does this row engage the Director-based H3 still arm? ONE predicate for the whole box — the compiler,
+/// the Agent API door and its denoise pin: the switch is `h3Edit.ref2img: true`; absent or `false` is the
+/// stock picture-edit arm (owner ruling 2026-12-06).
+pub(crate) fn h3_ref2img_engaged(h3: Option<&Value>) -> bool {
+    h3.and_then(|h| h.get("ref2img"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// The compile-side mirror of the door's `ref2img` law, in named declarations so the door's source-lift
+/// pin (`fill_plane::tests::the_ref2img_refusal_words_are_lifted_from_the_production_source`) can prove
+/// the words live here, and a row is never told two different stories.
+pub(crate) const H3_REF2IMG_ROWS_LAW: &str = "Invalid h3Edit.refmods: RefMod latents are loaded only by MiniMaxH3Director and the stock picture-edit node has no reference lane, so h3Edit.ref2img must be true to carry them";
+pub(crate) const H3_REF2IMG_AUDIO_LAW: &str = "Invalid h3Edit.audioVae: a listed ComfyUI model name for the Director guide's audio VAE - it travels with h3Edit.ref2img";
+pub(crate) const H3_REF2IMG_AUDIO_ORPHAN_LAW: &str = "Invalid h3Edit.audioVae: it travels with h3Edit.ref2img, because it is the Director's component and the stock picture-edit arm has no audio VAE to load";
+pub(crate) const H3_REF2IMG_ROWS_SHAPE_LAW: &str = "Invalid h3Edit.refmods: is an array of {slot, name, strength, description?} rows, or absent entirely";
+
 pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     if let Some(overrides) = i.get("componentOverrides") {
         let slots = ["textEncoders", "vaes", "audioVaes", "textProjections"];
@@ -859,19 +876,88 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     let reference = object.get("imageReference");
     let native_reference = object.get("nativeImageReference");
     let h3_family = diffusion.is_some_and(|d| d["clipType"] == "minimax");
+    // The Director-based still arm is an EXPLICIT, NAMED opt-in: `h3Edit.ref2img: true` (owner ruling
+    // 2026-12-06). Stock DEAS picture-edit behaviour — `MiniMaxH3ReferenceToVideo`, canvas matched to the
+    // input picture — stays the DEFAULT and compiles exactly as it always did. The switch buys the RefMod
+    // lane (which only `MiniMaxH3Director` loads) AND a free canvas at the requested width/height, and it
+    // is legal with NO `refmods` at all. The rows are the SAME rows as the video arm's `h3.refmods`, so the
+    // SAME law answers them, in one home: `jobs_video::validate_refmods`. The Agent API door mirrors every
+    // wall below (`agent_api::fill_plane::check_pairing_laws`) so a bot row answers with these words at the
+    // door instead of as a failed job in the drain.
     if h3_family != h3.is_some()
         || h3.is_some_and(|h| {
-            h.as_object().is_none_or(|o| o.len() != 2)
-                || !["shiftVideo", "shiftAudio"].iter().all(|k| {
-                    h[*k]
-                        .as_f64()
-                        .is_some_and(|n| n.is_finite() && (0.01..=100.0).contains(&n))
-                })
+            h.as_object().is_none_or(|o| {
+                !o.keys().all(|k| {
+                    ["shiftVideo", "shiftAudio", "audioVae", "refmods", "ref2img"].contains(&k.as_str())
+                }) || !["shiftVideo", "shiftAudio"]
+                    .iter()
+                    .all(|k| {
+                        h[*k]
+                            .as_f64()
+                            .is_some_and(|n| n.is_finite() && (0.01..=100.0).contains(&n))
+                    })
+                    // `ref2img` is a JSON boolean: a stray value would otherwise read silently as "not
+                    // engaged", which is the shape law's job to refuse, not the compiler's to interpret.
+                    || o.get("ref2img").is_some_and(|switch| !switch.is_boolean())
+            })
         })
     {
         return Err(
-            "Invalid h3Edit: {shiftVideo, shiftAudio} exactly for the MiniMax H3 encoder".into(),
+            "Invalid h3Edit: {shiftVideo, shiftAudio} for the MiniMax H3 encoder, plus {ref2img, audioVae, refmods} for a Director still"
+                .into(),
         );
+    }
+    let h3_ref2img = h3_ref2img_engaged(h3);
+    let h3_refmods = h3.and_then(|h| h.get("refmods").filter(|rows| rows.is_array()));
+    // Shape first: a `refmods` that is not an array would read as no rows at all. Then the SWITCH law: rows
+    // ask for the Director and only `ref2img: true` engages it. Then the pairing: `audioVae` is the
+    // Director's component, so it travels with the SWITCH rather than with the rows (the arm is legal with
+    // no rows and still loads the guide), and a still that never engages the arm has no audio VAE to load.
+    // Refusing beats dropping, in every direction.
+    if h3.is_some_and(|h| h.get("refmods").is_some_and(|rows| !rows.is_array())) {
+        return Err(H3_REF2IMG_ROWS_SHAPE_LAW.into());
+    }
+    if h3.is_some_and(|h| h.get("refmods").is_some()) && !h3_ref2img {
+        return Err(H3_REF2IMG_ROWS_LAW.into());
+    }
+    if h3_ref2img != h3.is_some_and(|h| h.get("audioVae").is_some()) {
+        return Err(if h3_ref2img {
+            H3_REF2IMG_AUDIO_LAW
+        } else {
+            H3_REF2IMG_AUDIO_ORPHAN_LAW
+        }
+        .into());
+    }
+    if h3_ref2img {
+        if !h3
+            .and_then(|h| h.get("audioVae"))
+            .and_then(Value::as_str)
+            .is_some_and(comfy_model_name)
+        {
+            return Err(H3_REF2IMG_AUDIO_LAW.into());
+        }
+        if let Some(rows) = h3_refmods {
+            crate::jobs_video::validate_refmods(rows)?;
+        }
+        // `denoise` is not a choice on this path: the Director's scheduler is built at denoise 1
+        // (`jobs_video::h3_schedule`), so the door and the studio WRITE that value and name the law that
+        // wrote it, instead of refusing a row the engine can serve. Nothing on the path reads the row's
+        // value, so a request for a partial denoise cannot smuggle a second strength in.
+        //
+        // What genuinely has no leg here stays refused rather than silently dropped: the Director
+        // encodes the references of this still itself (no second reference mechanism beside its own
+        // timeline) and a still composed this way has no masked-edit form. Post-processing is NOT in
+        // that list - the latent upscale and the face refiner ride the Director's prepared latent
+        // exactly as the video arm rides them (`h3_refmod_still` below).
+        if ["inputMask", "imageReference"]
+            .iter()
+            .any(|k| object.contains_key(*k))
+        {
+            return Err(
+                "Invalid h3Edit.ref2img: the Director encodes this still's own references and has no masked-edit form; inputMask and imageReference are not composed on the path"
+                    .into(),
+            );
+        }
     }
     if h3.is_some()
         && (image.is_none() || object.contains_key("sigmas") || object.contains_key("refine"))
@@ -1171,23 +1257,10 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         }
     }
     // The family declares latent/negative/sampling patch; unknown architectures keep the plain graph.
-    let recipe = object
-        .get("family")
-        .and_then(Value::as_str)
-        .and_then(crate::model_families::image_recipe_by_id)
-        .or_else(|| {
-            diffusion.and_then(|d| {
-                d.get("family")
-                    .and_then(Value::as_str)
-                    .and_then(crate::model_families::image_recipe_by_id)
-                    .or_else(|| {
-                        d["clipType"]
-                            .as_str()
-                            .map(crate::model_families::image_recipe)
-                    })
-            })
-        })
-        .unwrap_or_default();
+    let recipe = image_recipe_of(
+        object.get("family").and_then(Value::as_str),
+        diffusion,
+    );
     if recipe.temporal_latent && refine.is_some_and(|r| r.get("tiled").is_some()) {
         return Err(
             "Invalid refine.tiled: tiled diffusion does not support temporal latent families"
@@ -1514,7 +1587,13 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         graph["7"]["inputs"]["images"] = json!(["PG", 0]);
     }
     if let Some(h) = h3 {
-        h3_edit(&mut graph, i, h)?;
+        // The SWITCH decides the arm, never the presence of a bag: `ref2img: true` composes the Director
+        // with or without RefMod rows, and a row that does not name it keeps the stock still arm.
+        if h3_ref2img {
+            h3_refmod_still(&mut graph, i, h)?;
+        } else {
+            h3_edit(&mut graph, i, h)?;
+        }
     }
     if let Some(tile) = o.get("vaeTile") {
         // Spatial tiles; the temporal values are the node defaults (used by video VAEs only).
@@ -1670,18 +1749,23 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
         "SEP".into(),
         json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":["5",0]}}),
     );
+    // The upscale leg. Hi-Res Regenerate replaces the tiled upscale exactly as the video arm does
+    // (`jobs_video`), and it builds its refiner model chain into the graph, so it takes the graph
+    // itself: the object borrow above ends here and the rest of this arm works on `graph`.
     if i.get("latentUpscale").is_some() {
-        g.insert(
-            "U".into(),
-            crate::jobs_video::h3_upscale_node(i, cond, json!(["5", 0])),
-        );
+        let upscale = if i["latentUpscale"].get("regenerate").is_some() {
+            crate::jobs_video::h3_regenerate_node(graph, i, cond, json!(["5", 0]))
+        } else {
+            crate::jobs_video::h3_upscale_node(i, cond, json!(["5", 0]))
+        };
+        graph["U"] = upscale;
         // Face refinement keeps the base separator; its re-encode reuses the untouched audio latent.
         if i.get("faceRefine").is_none() {
-            g.get_mut("SEP").unwrap()["inputs"]["av_latent"] = json!(["U", 0]);
+            graph["SEP"]["inputs"]["av_latent"] = json!(["U", 0]);
         }
     }
-    g.get_mut("6").unwrap()["inputs"]["samples"] = json!(["SEP", 0]);
-    g.insert("F".into(), json!({"class_type":"ImageFromBatch","inputs":{"image":["6",0],"batch_index":0,"length":1}}));
+    graph["6"]["inputs"]["samples"] = json!(["SEP", 0]);
+    graph["F"] = json!({"class_type":"ImageFromBatch","inputs":{"image":["6",0],"batch_index":0,"length":1}});
     if let Some(f) = i.get("faceRefine") {
         let images = graph["7"]["inputs"]["images"].clone();
         graph["B7"] = graph["7"].clone();
@@ -1716,7 +1800,182 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn valid_refine(r: &Value, first_sigmas: bool) -> bool {
+/// The RefMod still. Refmod latents are loaded inside `MiniMaxH3Director`, and REF2VA is the only
+/// Director mode that loads them, so an H3 image edit that carries refmods runs the Director at five
+/// frames. That is the same latent the plain still arm hand-builds: five frames align to five frames
+/// and their video latent is t=2, which is the `LatentCut amount:2` result the plain arm cuts to. The
+/// picture being edited leads the Director's timeline and its references follow, laid out exactly as a
+/// `ref2v` row lays them out; the Director's own decode pair (a plain decode, capture off) supplies
+/// the frames, and frame 0 becomes the saved picture. The plain still arm above is untouched.
+fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
+    let (w, hgt) = (
+        i["width"].as_u64().unwrap_or(0),
+        i["height"].as_u64().unwrap_or(0),
+    );
+    if w % 32 != 0 || hgt % 32 != 0 {
+        return Err("MiniMax H3 edits need a canvas on its 32 px grid".into());
+    }
+    let source = i["inputImage"].as_str().unwrap_or_default();
+    if source.contains(" [output]") {
+        return Err(
+            "A RefMod still edits an uploaded picture: the Director's timeline names input-relative files"
+                .into(),
+        );
+    }
+    // The Director's item contract (as `h3()` lays it out for REF2VA): value is the input-relative
+    // file, `order` is the sequence the prompt's <Picture N> follows, `slot` the reference lane slot.
+    let mut items = vec![json!({"id":"src","type":"image","value":source,"slot":0,"order":0,"enabled":true})];
+    for (n, image) in i["nativeImageReference"]["images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        items.push(json!({"id":format!("ref{}", n + 1),"type":"image","value":image,"slot":n + 1,"order":n + 1,"enabled":true}));
+    }
+    let timeline = json!({
+        "version": 1,
+        "items": items,
+        "prompt_blocks": [],
+        "resolution": {"input_scaling": "Fill and crop"},
+        "continuity": {"version": 3, "session": "deas", "capture": false, "output_mode": "full"},
+        // The Director resolves the BARE library name inside `<models root>/refmods`, so the
+        // row's name passes the one normalization home (`jobs_video::refmod_bundle_name`): a
+        // row written as a file name reaches the same Director lane as one written bare.
+        "refmods": h["refmods"].as_array().into_iter().flatten().map(|r| json!({"slot":r["slot"],"name":crate::jobs_video::refmod_bundle_name(r["name"].as_str().unwrap_or_default()),"enabled":true,"strength":r["strength"],"description":r.get("description").cloned().unwrap_or(json!(""))})).collect::<Vec<_>>(),
+    });
+    let model = graph["5"]["inputs"]["model"].clone();
+    let clip = graph["2"]["inputs"]["clip"].clone();
+    let vae = graph["6"]["inputs"]["vae"].clone();
+    graph["AV"] = json!({"class_type":"VAELoader","inputs":{"vae_name":h["audioVae"]}});
+    // The Director encodes its own references and the picture arrives as a timeline file, so the text
+    // encoders, the source encode and the plain still chain all leave the graph.
+    for id in ["2", "3", "6", "8", "9", "X", "IS", "Y"] {
+        graph.as_object_mut().unwrap().remove(id);
+    }
+    graph["D"] = json!({"class_type":"MiniMaxH3Director","inputs":{"mode":"REF2VA","prompt":i["positivePrompt"],"width":w,"height":hgt,
+        "duration":5.0 / 24.0,"ref_image_size":"match","timeline_data":timeline.to_string(),"builder_state":"","frame_rate":24,"ref2va_model":model}});
+    graph["DG"] = json!({"class_type":"MiniMaxH3DirectorGuide","inputs":{"clip":clip,"vae":vae,"guide":["D",0],"audio_vae":["AV",0]}});
+    // The Director supplies its own patched model at socket 5; the shift pair rides the row and the
+    // scheduler pins denoise at 1, which is why the row's `denoise` is written rather than honoured.
+    let sampling = crate::jobs_video::h3_schedule(
+        graph,
+        json!(["D", 5]),
+        i["family"].as_str().unwrap_or_default(),
+        i,
+        &h["shiftVideo"],
+        &h["shiftAudio"],
+    );
+    graph["N"] = json!({"class_type":"RandomNoise","inputs":{"noise_seed":i["seed"]}});
+    graph["Q"] = json!({"class_type":"KSamplerSelect","inputs":{"sampler_name":i["sampler"]}});
+    graph["B"] = json!({"class_type":"BasicGuider","inputs":{"model":sampling,"conditioning":["DG",0]}});
+    graph["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":["DG",1]}});
+    graph["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":["5",0],"context":["DG",2]}});
+    graph["SD"] = json!({"class_type":"DaSiWaH3ContinuitySegmentDecode","inputs":{"latent":["SP",0],"vae":vae,"audio_vae":["AV",0],"context":["SP",1]}});
+    // Frame 0 of that decode is the picture; every former consumer of the image decode follows it,
+    // exactly as the plain still arm re-homes its own decode.
+    for node in graph.as_object_mut().unwrap().values_mut() {
+        for v in node["inputs"].as_object_mut().unwrap().values_mut() {
+            if *v == json!(["6", 0]) {
+                *v = json!(["F", 0]);
+            }
+        }
+    }
+    graph["F"] = json!({"class_type":"ImageFromBatch","inputs":{"image":["SD",0],"batch_index":0,"length":1}});
+    // Post-processing rides the Director as the video arm rides it (`jobs_video`): the upscale leg takes
+    // the PREPARED latent and is handed the continuity context, the guide and the vae, and the Director's
+    // own decode then decodes the upscaled latent. With a face refiner the order matters, so the refiner
+    // reads the Director's own frame first (that unrefined frame is the baseline the gate reports), the
+    // refined picture is re-encoded into the upscale's latent, and the upscaled latent gets its own
+    // decode: pushing `U` through `SD` in that shape would close a cycle through the refiner.
+    let refined = i.get("faceRefine").map(|f| {
+        let images = graph["7"]["inputs"]["images"].clone();
+        graph["B7"] = graph["7"].clone();
+        graph["B7"]["inputs"]["filename_prefix"] =
+            json!(format!("{}_original", i["outputPrefix"].as_str().unwrap()));
+        let refined = crate::jobs_face_refine::insert(
+            graph,
+            images,
+            None,
+            json!(24),
+            sampling.clone(),
+            f,
+            (clip.clone(), vae.clone()),
+        );
+        graph["FR"]["inputs"]["still_image"] = json!(true);
+        refined
+    });
+    if i.get("latentUpscale").is_some() {
+        let latent = match &refined {
+            Some(picture) => {
+                // The refined picture re-enters the AV latent the upscale reads, keeping the Director's
+                // own audio track beside it.
+                graph["RS"] = json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":["SP",0]}});
+                graph["RE"] = json!({"class_type":"VAEEncode","inputs":{"pixels":picture.clone(),"vae":vae.clone()}});
+                graph["RC"] = json!({"class_type":"LTXVConcatAVLatent","inputs":{"video_latent":["RE",0],"audio_latent":["RS",1]}});
+                json!(["RC", 0])
+            }
+            None => json!(["SP", 0]),
+        };
+        graph["U"] = if i["latentUpscale"].get("regenerate").is_some() {
+            crate::jobs_video::h3_regenerate_node(graph, i, json!(["DG", 0]), latent)
+        } else {
+            crate::jobs_video::h3_upscale_node(i, json!(["DG", 0]), latent)
+        };
+        for (input, link) in [
+            ("continuity_context", json!(["SP", 1])),
+            ("director_guide", json!(["D", 0])),
+            ("vae", vae.clone()),
+        ] {
+            graph["U"]["inputs"][input] = link;
+        }
+        match &refined {
+            Some(_) => {
+                graph["USEP"] =
+                    json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":["U",0]}});
+                graph["U6"] = json!({"class_type":"VAEDecode","inputs":{"samples":["USEP",0],"vae":vae.clone()}});
+                graph["UF"] = json!({"class_type":"ImageFromBatch","inputs":{"image":["U6",0],"batch_index":0,"length":1}});
+                graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":["UF",0]}});
+                graph["7"]["inputs"]["images"] = json!(["PG", 0]);
+            }
+            None => {
+                graph["SD"]["inputs"]["latent"] = json!(["U", 0]);
+            }
+        }
+    } else if let Some(picture) = refined {
+        graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":picture}});
+        graph["7"]["inputs"]["images"] = json!(["PG", 0]);
+    }
+    Ok(())
+}
+
+/// The image recipe an intent resolves to: the chain (intent `family` → `diffusion.family` →
+/// `diffusion.clipType`) that decides `temporal_latent`, negative/sampling patches and the encode
+/// node. Split out of the image validator so the Agent API door can answer the laws that read this
+/// recipe (tiled refine on a temporal-latent family) at the QUEUE, where the caller can still fix
+/// the row, instead of at PREPARE - after the cycle's VRAM handoff had already bought the card.
+pub(crate) fn image_recipe_of(
+    family: Option<&str>,
+    diffusion: Option<&Value>,
+) -> crate::model_families::ImageRecipe {
+    family
+        .and_then(crate::model_families::image_recipe_by_id)
+        .or_else(|| {
+            diffusion.and_then(|d| {
+                d.get("family")
+                    .and_then(Value::as_str)
+                    .and_then(crate::model_families::image_recipe_by_id)
+                    .or_else(|| {
+                        d["clipType"]
+                            .as_str()
+                            .map(crate::model_families::image_recipe)
+                    })
+            })
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn valid_refine(r: &Value, first_sigmas: bool) -> bool {
     let edge = |k: &str| {
         r[k].as_u64()
             .is_some_and(|n| (CANVAS_MIN..=MAX_CANVAS_EDGE).contains(&n) && n % 8 == 0)
@@ -1891,6 +2150,16 @@ fn civitai_saver(graph: &mut Value, nodes: &Value, intent: &Value) {
         let prompt = h3["inputs"]["prompt"].clone();
         graph["M"]["inputs"]["node_positive"] = json!([id, 0]);
         graph["M"]["inputs"]["text_positive"] = prompt;
+        graph["M"]["inputs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("node_negative");
+    }
+    if graph.get("D").is_some() && graph.get("DG").is_some() {
+        // The RefMod still removed both text encoders too: the Director carries this run's prompt and
+        // its guide's first socket is the conditioning. There is no negative, as in the plain still.
+        graph["M"]["inputs"]["node_positive"] = json!(["DG", 0]);
+        graph["M"]["inputs"]["text_positive"] = graph["D"]["inputs"]["prompt"].clone();
         graph["M"]["inputs"]
             .as_object_mut()
             .unwrap()
@@ -2332,6 +2601,18 @@ impl Jobs {
             if !video && !music && !sam3 {
                 if let Some(sam) = intent["faceRefine"]["samCheckpoint"].as_str() {
                     required.push(("checkpoints", vec![sam]));
+                }
+                // A RefMod still adds the Director guide's audio VAE; a still that regenerates adds
+                // the refiner's model and LoRA. The same names the video arm requires, so the same
+                // "not available on this backend" diagnostic answers before the graph runs.
+                if let Some(audio) = intent["h3Edit"]["audioVae"].as_str() {
+                    required.push(("vaes", vec![audio]));
+                }
+                let regenerate = &intent["latentUpscale"]["regenerate"];
+                for (field, key) in [("loras", "lora"), ("diffusionModels", "model")] {
+                    if let Some(name) = regenerate[key].as_str() {
+                        required.push((field, vec![name]));
+                    }
                 }
             }
             required.extend([
@@ -2785,10 +3066,18 @@ fn canonical_uuid(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
 }
 
-/// Graph equality as ComfyUI stores it: its validator rewrites FLOAT inputs (`1` → `1.0`).
+/// Graph equality as ComfyUI stores it. The backend speaks our numbers back in its own precision:
+/// its validator rewrites FLOAT inputs (`1` → `1.0`), and a node that recomputes one — the Director
+/// hands back `duration` as frames over frame rate — returns it a unit in the last place away. Both
+/// are the same fault class, and exact digits refuse a job of our own: the row parks at `unknown`,
+/// and one `unknown` row blocks every later submit in the session. The tolerance is therefore
+/// relative, not absolute — a seed, a step count or a canvas that really moved is still refused,
+/// which is what this check exists to catch.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
-        (Value::Number(x), Value::Number(y)) => x == y || x.as_f64() == y.as_f64(),
+        (Value::Number(x), Value::Number(y)) => x == y
+            || matches!((x.as_f64(), y.as_f64()), (Some(x), Some(y))
+                if (x - y).abs() <= x.abs().max(y.abs()).max(1.0) * 1e-9),
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
         }
@@ -2797,6 +3086,76 @@ fn same(a: &Value, b: &Value) -> bool {
         }
         _ => a == b,
     }
+}
+
+/// A value short enough for one journal line. A long string keeps both ends, because the ends are
+/// what tell a re-serialised value from a truncated one (a timeline that only changed in its middle
+/// still has to read as changed).
+fn brief_value(value: &Value) -> String {
+    const EDGE: usize = 40;
+    let text = value.to_string();
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= EDGE * 2 + 1 {
+        return text;
+    }
+    let head: String = chars[..EDGE].iter().collect();
+    let tail: String = chars[chars.len() - EDGE..].iter().collect();
+    format!("{head}…{} chars…{tail}", chars.len() - EDGE * 2)
+}
+
+/// The first place two graphs part company, as a path plus a short look at each side. `same` is a
+/// bare bool, and it is the one correlation check a graph can fail while the render itself succeeds
+/// — a row that parks at `unknown` on this check alone blocks every later submit in the session and
+/// leaves nothing behind but a refusal. Names the key sets before the values: "the backend has a key
+/// we never sent" and "a value moved" are different faults with different fixes.
+fn graph_diff(ours: &Value, theirs: &Value, path: &str) -> Option<String> {
+    match (ours, theirs) {
+        (Value::Object(x), Value::Object(y)) => {
+            if let Some(k) = x.keys().find(|k| !y.contains_key(k.as_str())) {
+                return Some(format!(
+                    "{path}.{k}: this plane sent {}, the backend has no such key",
+                    brief_value(&x[k])
+                ));
+            }
+            if let Some(k) = y.keys().find(|k| !x.contains_key(k.as_str())) {
+                return Some(format!(
+                    "{path}.{k}: the backend has {}, this plane sent no such key",
+                    brief_value(&y[k])
+                ));
+            }
+            x.iter()
+                .find_map(|(k, v)| graph_diff(v, &y[k], &format!("{path}.{k}")))
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() != y.len() => Some(format!(
+            "{path}: this plane sent {} items, the backend has {}",
+            x.len(),
+            y.len()
+        )),
+        (Value::Array(x), Value::Array(y)) => x
+            .iter()
+            .zip(y)
+            .enumerate()
+            .find_map(|(n, (u, v))| graph_diff(u, v, &format!("{path}[{n}]"))),
+        _ if same(ours, theirs) => None,
+        _ => Some(format!(
+            "{path}: this plane sent {}, the backend has {}",
+            brief_value(ours),
+            brief_value(theirs)
+        )),
+    }
+}
+
+/// True the first time a job's mismatch is seen and false afterwards. Status polls re-read the same
+/// history every cycle, so an unguarded warning would shout for as long as the row is polled.
+fn correlation_warned(job_id: &str) -> bool {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let seen = SEEN.get_or_init(std::sync::Mutex::default);
+    let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if seen.len() > 128 {
+        seen.clear();
+    }
+    seen.insert(job_id.to_owned())
 }
 
 /// Decode one ComfyUI binary preview frame (`u32 event=1`, `u32 format`, image) into a data URL.
@@ -2814,20 +3173,53 @@ fn preview_frame(frame: &[u8]) -> Option<String> {
     ))
 }
 
+/// The checks that prove a history entry or queue row belongs to this plane's job. The wording is
+/// one refusal with one reason appended: a foreign job is refused, and a mismatch of our own making
+/// says where it hurts, because both otherwise read identically from the outside.
 fn correlate(tuple: &Value, job: &Job) -> Result<(), String> {
+    const REFUSAL: &str = "Backend prompt/client/graph correlation failed; foreign job refused";
     let tuple = tuple
         .as_array()
         .filter(|t| (5..=6).contains(&t.len()))
         .ok_or("Malformed backend prompt tuple")?;
-    if !tuple[0].as_f64().is_some_and(|n| n.is_finite() && n >= 0.0)
-        || tuple[1].as_str() != job.prompt_id.as_deref()
-        || !same(&tuple[2], &job.plan.graph)
-        || tuple[3]["client_id"].as_str() != Some(job.client_id.as_str())
-        || !tuple[4]
-            .as_array()
-            .is_some_and(|v| v.iter().all(Value::is_string))
+    if !tuple[0].as_f64().is_some_and(|n| n.is_finite() && n >= 0.0) {
+        return Err(format!(
+            "{REFUSAL}: the history number is not a finite non-negative count"
+        ));
+    }
+    if tuple[1].as_str() != job.prompt_id.as_deref() {
+        return Err(format!(
+            "{REFUSAL}: the entry's prompt id {} is not this job's {}",
+            brief_value(&tuple[1]),
+            job.prompt_id.as_deref().unwrap_or("(none)")
+        ));
+    }
+    if let Some(diff) = graph_diff(&job.plan.graph, &tuple[2], "graph") {
+        if correlation_warned(&job.id) {
+            crate::logs::push(
+                crate::logs::Source::Deas,
+                &format!(
+                    "WARN: job correlation: job={} the backend's graph echo is not the graph this plane submitted — {diff}",
+                    job.id
+                ),
+            );
+        }
+        return Err(format!("{REFUSAL}: {diff}"));
+    }
+    if tuple[3]["client_id"].as_str() != Some(job.client_id.as_str()) {
+        return Err(format!(
+            "{REFUSAL}: the entry's client id {} is not this job's {}",
+            brief_value(&tuple[3]["client_id"]),
+            job.client_id
+        ));
+    }
+    if !tuple[4]
+        .as_array()
+        .is_some_and(|v| v.iter().all(Value::is_string))
     {
-        return Err("Backend prompt/client/graph correlation failed; foreign job refused".into());
+        return Err(format!(
+            "{REFUSAL}: the output node list is not a list of node ids"
+        ));
     }
     Ok(())
 }
