@@ -1,5 +1,43 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## 0.3.97 — the published request-body ceiling is read in both forms (0.3.96 follow-up, issue #92)
+
+0.3.96 asks a backend its real request-body ceiling before uploading a reference above the stock 100 MB, but
+`upload_cap` read `max_upload_size` with `as_u64()`. ComfyUI's `--max-upload-size` is `type=float`
+(`comfy/cli_args.py:68`) and `comfy_api/feature_flags.py:125` multiplies it, so a backend started with
+`--max-upload-size 528` answers **`553648128.0`** — a JSON float. `as_u64()` returns `None` for that, the pre-flight
+fell back to the stock 100 MB law and refused a clip the backend would have accepted. The backend DEAS itself now
+starts that way, so the broken path was exactly "an external 130 MB clip into the owned backend".
+
+- **Measured with the shipped code, not inferred.** `AI-Ressources/deas-verification/upload_ceiling_0396.py` runs the
+  owned environment's own ComfyUI: it sets `comfy.options.args_parsing = True` (the way `main.py` parses argv),
+  imports `comfy.cli_args`, rebuilds the aiohttp application with the verbatim `server.py:294-295` line and serves
+  `/features` through `get_server_features()`. Two cases, no model, no inference:
+  - `argv=[]` → `client_max_size=104857600`, a 150 MiB multipart body → **413 `Maximum request body size
+    104857600 exceeded.`** and the upload handler never received a byte (`bytes_at_handler=[]`) — the reporter's
+    symptom, on the shipped code;
+  - `argv=['--max-upload-size','528']` → `client_max_size=553648128`, same body → **200**, handler received
+    `157286400` bytes, and `/features` publishes `553648128.0` (JSON `{"max_upload_size": 553648128.0}`).
+- Fix: `published_upload_cap` accepts either JSON form (finite, ≥ 1) and `upload_cap` uses it.
+- Fixtures: `jobs::tests::a_published_ceiling_is_read_in_whatever_form_the_backend_sends_it` (float `553648128.0`,
+  integer `104857600`, and `None` for missing/zero/negative/null/text); the existing oversized-reference test now
+  drives the **float** answer end-to-end (a sparse 130 MiB file against a 1 MiB float ceiling is refused with both
+  sizes after exactly one request — the probe) and adds the opposite case (a 528 MiB float ceiling does **not**
+  trigger the size law, the later failure is the fixture's upload answer).
+
+**Gates at 0.3.97.** `cargo fmt -- --check` clean; `cargo clippy --locked --all-targets -- -D warnings` clean;
+`cargo xwin clippy --locked --all-features --all-targets --target x86_64-pc-windows-msvc -- -D warnings` clean;
+serial `cargo test --lib -- --test-threads=1` in a private owned `TMPDIR` → **2 163 passed / 2 failed / 88 ignored**,
+again only the two documented load-timing shutdown fixtures (green alone **2/2 in 0.62 s** on this tree);
+`npm run typecheck` clean; `npm run test:core` **300/300**; `npm run test:ui` 154 files / **2 673 tests** with the same
+load-timing `Workbench.dials.test.tsx` failure, green alone **26/26**.
+
+**Not measured:** the same as 0.3.96 — no live owned-backend run and no Windows execution (the configured Windows test
+host was unreachable; this host's GPU and RAM stayed held by an unrelated live inference service, with `earlyoom -m 5`
+one threshold away). The ceiling law above is measured against the shipped ComfyUI server code rather than a running
+DEAS backend.
+
+
 ## Release 0.3.96 (published)
 
 Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.96>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built commit `2c35dc06fc63e5972248fb3113c96ba33f57d413`; tag `v0.3.96` (annotated) resolves to that commit on both remotes (pushed with `anonymization gate: clean`). Rolls up the untagged **0.3.94** and **0.3.95** work, as the changelog and release notes say. Local unsigned build (`build-linux.sh --release` inside a `systemd-run --user --scope -p MemoryMax=10G` bound so the host's live inference service stayed up); the *Verify DEAS*/*Release DEAS* workflows are `disabled_manually`, so the tag push fired no CI run.
@@ -11,6 +49,7 @@ Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.96>, **Late
   - `SHA256SUMS` `d6cf2fde4337dff5edc4ee41ae206eb42ba5d967afbe21f1ced609d007bcbe72` (the same four-line set; excluded from its own check by design)
 - glibc floor `GLIBC_2.39` straight from `objdump -T`; `ldd` zero `not found`; the current frontend bundle `dist/assets/index-CS_4EcNO.js` is embedded in both binaries (grep of the asset name in each). `patchelf` and `makensis` are absent on this host, so deb/AppImage/NSIS bundles are skipped as documented.
 - Gates recorded in the 0.3.96 section above: fmt, strict Linux clippy, strict Windows-target clippy (`cargo xwin clippy --locked --all-features --all-targets --target x86_64-pc-windows-msvc`), serial `cargo test --lib` 2 162 passed with the two documented load-timing shutdown fixtures, `--ignored audio_post` 9/9 with real FFmpeg, `npm run typecheck`, `test:core` 300/300, `test:ui` 2 673 tests with one green-alone load-timing flake, `npm run build`.
+- **Superseded by 0.3.97** for one thing: the 0.3.96 pre-flight read the backend's published request-body ceiling as an integer, and the backend DEAS starts answers it as a float (`553648128.0`), so an external reference between 100 MiB and the backend's real ceiling was refused with `UPLOAD_TOO_LARGE` although that backend accepted it. [0.3.97](#0397--the-published-request-body-ceiling-is-read-in-both-forms-0396-follow-up-issue-92) fixes and measures it; the two issue #92 symptoms themselves are fixed in 0.3.96.
 - Issue #92: the reporter's two reports are answered in <https://github.com/darksidewalker/DEAS/issues/92#issuecomment-7485109974> (what the old bar really measured, why the 413 was the **source** crossing ComfyUI's 100 MB request-body law and not an output-name collision, what 0.3.96 changes, and the one backend restart the new ceiling needs), then closed as `completed` with an explicit invitation to comment/reopen if a sub-100 MB source still 413s or an audio stage still looks stalled.
 - **Live acceptance of this release did not run.** The configured Windows test host was unreachable for this session (`ssh: connect to host … port 22: No route to host`), so `deas.exe` is unexecuted and the reported Windows symptom is unverified by us; on this Linux host the owned backend was not running, the GPU stayed held by an unrelated live inference service (31.4/32.6 GiB, 98 % util) and RAM left ~5 GiB available under `earlyoom -m 5`, so starting ComfyUI to re-enhance a >100 MB product, or re-provisioning the Stems runtime (this host's install is pinned to torch 2.8.0 against the current 2.12.1 lock), was not attempted. The open rows in the 0.3.96 section (*Not measured*) and in PLAN A-03/P-01 stay open for exactly that reason.
 

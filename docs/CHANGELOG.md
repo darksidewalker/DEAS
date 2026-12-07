@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.97
+
+- **Fixed: a large reference could be refused with `UPLOAD_TOO_LARGE` although the backend accepted it (0.3.96 follow-up, issue #92).** 0.3.96 asks the backend its real request-body ceiling (`GET /features` → `max_upload_size`) before uploading a reference over 100 MB. ComfyUI's `--max-upload-size` is parsed as a *float*, so the backend DEAS starts (with `--max-upload-size 528`) answers `553648128.0`, and 0.3.96 read only whole-number answers — it then assumed the stock 100 MB law and refused a clip its own backend would have taken. Both forms are read now. Measured with the shipped ComfyUI code: an untouched backend answers `104857600` and a 150 MB body is refused with `413 Maximum request body size 104857600 exceeded`, the backend DEAS starts answers `553648128.0` and the same body uploads fine.
+
 ## 0.3.96
 
 - **Fixed: a job no longer looks stuck at 100 % while its audio enhancement runs (issue #92).** The backend pass can finish while the optional audio stage (Clean/Deep/**Stems**) still has minutes of work — Stems measured around 73 s of CPU per second of audio — and the queue, the TVE panel and the Workbench kept showing the finished backend counter (e.g. `957/957`) with *Your backend is generating…*. The job snapshot now carries the running **phase** (`backend`/`audio`) and what the stage is, and the finished counter is dropped the moment the stage takes over. The stage reports real progress instead: the separator advances window by window across the media, so the queue and the TVE panel show e.g. **Enhancing audio (Stems)… 12 sec / 40 sec** (the step-time ETA is not shown for that phase, it models sampler steps). No settings, intents or outputs changed.

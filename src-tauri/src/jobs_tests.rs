@@ -19,6 +19,30 @@ fn oversized_references_name_both_sizes_instead_of_a_bare_413() {
     assert!(!error.contains('/'), "no path reaches the message: {error}");
 }
 
+#[test]
+fn a_published_ceiling_is_read_in_whatever_form_the_backend_sends_it() {
+    // The owned backend is started with `--max-upload-size 528` and ComfyUI parses that flag as a float,
+    // so `/features` answers `553648128.0`; an untouched backend answers the integer `104857600`.
+    assert_eq!(
+        published_upload_cap(&json!({"max_upload_size": 553_648_128.0})),
+        Some(553_648_128),
+        "the float form must not throw a working ceiling away"
+    );
+    assert_eq!(
+        published_upload_cap(&json!({"max_upload_size": 104_857_600})),
+        Some(104_857_600)
+    );
+    for unusable in [
+        json!({}),
+        json!({"max_upload_size": 0}),
+        json!({"max_upload_size": -1}),
+        json!({"max_upload_size": null}),
+        json!({"max_upload_size": "100 MB"}),
+    ] {
+        assert_eq!(published_upload_cap(&unusable), None, "{unusable}");
+    }
+}
+
 #[tokio::test]
 async fn an_oversized_reference_is_refused_before_its_body_is_uploaded() {
     // Issue #92: ComfyUI's aiohttp layer answers 413 for any body above `--max-upload-size` (100 MiB by
@@ -39,7 +63,8 @@ async fn an_oversized_reference_is_refused_before_its_body_is_uploaded() {
     let (base, task) = server(move |path, _| {
         counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if path.starts_with("GET ") {
-            return (200, json!({"max_upload_size": 1 << 20}).to_string());
+            // The float form an owned backend started with `--max-upload-size 1` really answers.
+            return (200, json!({"max_upload_size": 1_048_576.0}).to_string());
         }
         (200, "{}".to_string())
     })
@@ -66,6 +91,23 @@ async fn an_oversized_reference_is_refused_before_its_body_is_uploaded() {
         error.contains("130 MiB") && error.contains("at most 100 MiB"),
         "{error}"
     );
+    // A backend whose published ceiling fits the file uploads it: the pre-flight must not refuse what the
+    // backend accepts, so the failure that follows is the fixture's upload answer, never the size law.
+    let (generous, task) = server(move |path, _| {
+        if path.starts_with("GET ") {
+            return (200, json!({"max_upload_size": 553_648_128.0}).to_string());
+        }
+        (200, "{}".to_string())
+    })
+    .await;
+    let error = upload_input(&generous, file.to_str().unwrap(), true)
+        .await
+        .unwrap_err();
+    assert!(
+        !error.starts_with("UPLOAD_TOO_LARGE"),
+        "a 130 MiB reference fits a 528 MiB backend: {error}"
+    );
+    task.abort();
 }
 
 #[tokio::test]

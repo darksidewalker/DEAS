@@ -3613,7 +3613,17 @@ async fn upload_cap(base_url: &str) -> Option<u64> {
     let base = crate::validate_base_url(base_url).ok()?;
     let client = client().ok()?;
     let value = get(&client, &base, "features").await.ok()?;
-    value["max_upload_size"].as_u64().filter(|n| *n > 0)
+    published_upload_cap(&value)
+}
+
+/// `max_upload_size` arrives as a JSON number in either form: the flag is `type=float` in ComfyUI's
+/// parser, so the owned backend started with `--max-upload-size 528` answers `553648128.0`, while an
+/// untouched backend answers the integer `104857600` (both measured with the owned environment's own
+/// `server.py` + `feature_flags`). Reading only the integer form would have thrown a working backend's
+/// real ceiling away and refused a reference it accepts.
+fn published_upload_cap(features: &Value) -> Option<u64> {
+    let bytes = features["max_upload_size"].as_f64()?;
+    (bytes.is_finite() && bytes >= 1.0).then_some(bytes as u64)
 }
 
 /// The honest refusal for an oversized reference: the two sizes and what the user can do about them.
