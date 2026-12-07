@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.96 (published)
+
+Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.96>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built commit `2c35dc06fc63e5972248fb3113c96ba33f57d413`; tag `v0.3.96` (annotated) resolves to that commit on both remotes (pushed with `anonymization gate: clean`). Rolls up the untagged **0.3.94** and **0.3.95** work, as the changelog and release notes say. Local unsigned build (`build-linux.sh --release` inside a `systemd-run --user --scope -p MemoryMax=10G` bound so the host's live inference service stayed up); the *Verify DEAS*/*Release DEAS* workflows are `disabled_manually`, so the tag push fired no CI run.
+
+- Assets (re-downloaded into a scratch directory: `sha256sum -c SHA256SUMS` OK there, and each file byte-identical to the staged copy — `cmp` against `artifacts/releases/v0.3.96/`):
+  - `deas-linux-amd64` `bdaa8f27dd4441390483f288153f680ab5cf2811cb219369f264634f79602415` (42 757 472 bytes; identical to the loose `artifacts/deas-linux-amd64`)
+  - `deas.exe` `387dc003ae4f342dbd16ab907886b58079d2db91b6e2b69babde9424a52d8d4c` (49 438 720 bytes; cross-built with cargo-xwin, `PE32+ … GUI x86-64`, **never executed on Windows** — see below)
+  - `BUILD-MANIFEST.json` `4f59b8b299c1dd7d5c750e667f68ac4ce3ef175086527c478e0a6967004fef58` (sourceTree `2eeefd96d2431e739a58ca72dcc5c6830f67bac9`, rustc 1.97.0, node v22.23.5, `linuxDirectGlibcMinimum 2.39`)
+  - `SHA256SUMS` `d6cf2fde4337dff5edc4ee41ae206eb42ba5d967afbe21f1ced609d007bcbe72` (the same four-line set; excluded from its own check by design)
+- glibc floor `GLIBC_2.39` straight from `objdump -T`; `ldd` zero `not found`; the current frontend bundle `dist/assets/index-CS_4EcNO.js` is embedded in both binaries (grep of the asset name in each). `patchelf` and `makensis` are absent on this host, so deb/AppImage/NSIS bundles are skipped as documented.
+- Gates recorded in the 0.3.96 section above: fmt, strict Linux clippy, strict Windows-target clippy (`cargo xwin clippy --locked --all-features --all-targets --target x86_64-pc-windows-msvc`), serial `cargo test --lib` 2 162 passed with the two documented load-timing shutdown fixtures, `--ignored audio_post` 9/9 with real FFmpeg, `npm run typecheck`, `test:core` 300/300, `test:ui` 2 673 tests with one green-alone load-timing flake, `npm run build`.
+- Issue #92: the reporter's two reports are answered in <https://github.com/darksidewalker/DEAS/issues/92#issuecomment-7485109974> (what the old bar really measured, why the 413 was the **source** crossing ComfyUI's 100 MB request-body law and not an output-name collision, what 0.3.96 changes, and the one backend restart the new ceiling needs), then closed as `completed` with an explicit invitation to comment/reopen if a sub-100 MB source still 413s or an audio stage still looks stalled.
+- **Live acceptance of this release did not run.** The configured Windows test host was unreachable for this session (`ssh: connect to host … port 22: No route to host`), so `deas.exe` is unexecuted and the reported Windows symptom is unverified by us; on this Linux host the owned backend was not running, the GPU stayed held by an unrelated live inference service (31.4/32.6 GiB, 98 % util) and RAM left ~5 GiB available under `earlyoom -m 5`, so starting ComfyUI to re-enhance a >100 MB product, or re-provisioning the Stems runtime (this host's install is pinned to torch 2.8.0 against the current 2.12.1 lock), was not attempted. The open rows in the 0.3.96 section (*Not measured*) and in PLAN A-03/P-01 stay open for exactly that reason.
+
+
 ## 0.3.96 — issue #92: an audio stage no longer looks like a stuck 100 %, and a source inside the backend's own folders is placed instead of uploaded
 
 Reported on 0.3.94 (Windows): a TrueVideoEnhancer job whose progress read `957/957` while the job stayed *Running*
