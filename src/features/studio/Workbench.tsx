@@ -846,7 +846,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // TVE post stages ride on every video pipeline; the chain is omitted when nothing is enabled.
  // De-rope re-renders a plain MiniMax H3 generation from its own latent (not HyperFlow, not TVE).
  const derope=videoFamily==='minimax-h3'?deropePref:defaultDerope;
- const videoPost=isVideo?withDerope(toVideoPost(tve),derope):undefined;
+ const videoPost=isVideo?withDerope(toVideoPost(tve,{relayMemorySaverAvailable:!choices||choices.nodes.includes('DaSiWa_RelayVSRMemorySaver')}),derope):undefined;
  // Offered for adding: the dial files of the list, less those the pack's catalog says were made for another model family (the node refuses them on
  // MiniMax H3). Without a catalog every dial file is offered, as before.
  const dialFiles=dialCatalog(dialListed??[]).filter(f=>!dialOtherFamily(dialInfo.map?.[f]));

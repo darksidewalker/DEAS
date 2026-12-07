@@ -50,8 +50,8 @@ export interface VideoPost {
  /** DaSiWa Seamless Loop, first in the chain: trims the frames to a loop at unchanged fps and loops the audio. */
  loop?:{ backend:'rife'; model:string; audio:LoopAudio }|{ backend:'rtx'; audio:LoopAudio };
  upscaleModel?:string;
- /** RelayVSR (core ComfyUI): one-step Wan keyframes + Flash decoder, exactly ×2/×4 by the files' header scale; replaces upscaleModel and RTX upscale. `detail` absent = 1. */
- relayVsr?:{ scale:2|4; model:string; vae:string; detail?:number };
+ /** RelayVSR (core ComfyUI): one-step Wan keyframes + Flash decoder, exactly ×2/×4 by the files' header scale; replaces upscaleModel and RTX upscale. `detail` absent = 1. `memorySaver` absent = ON: the graph runs the keyframe model through `DaSiWa_RelayVSRMemorySaver` (node pack 0.5.73+; preflight drops the node on older packs). */
+ relayVsr?:{ scale:2|4; model:string; vae:string; detail?:number; memorySaver?:boolean };
  /** RTX disk fallback (`use_mmap`) for both RTX nodes; only for batches that exceed available RAM. Legacy switch, compiled like `diskOutput: auto`. */
  useMmap?:boolean;
  /** RTX output disk tier (`disk_output`, node pack 0.5.71; native sends `use_mmap` to older packs): off = refuse with the real numbers, auto = disk-backed only when RAM cannot hold the batch. `always` (0.3.91 intents) is accepted and means the same: the node resolves it like auto. */
@@ -70,7 +70,7 @@ export const isVideoPost=(v:unknown):v is VideoPost=>{
  const p=v as VideoPost;
  if(!p||typeof p!=='object'||!Object.keys(p).length||Object.keys(p).some(k=>!['upscaleModel','relayVsr','rtx','frameGeneration','useMmap','diskOutput','loop','derope'].includes(k)))return false;
  const rv=p.relayVsr;
- if(rv!==undefined&&!(rv&&typeof rv==='object'&&Object.keys(rv).every(k=>['scale','model','vae','detail'].includes(k))&&(rv.scale===2||rv.scale===4)&&typeof rv.model==='string'&&typeof rv.vae==='string'&&(rv.detail===undefined||(Number.isFinite(rv.detail)&&rv.detail>=0&&rv.detail<=1))))return false;
+ if(rv!==undefined&&!(rv&&typeof rv==='object'&&Object.keys(rv).every(k=>['scale','model','vae','detail','memorySaver'].includes(k))&&(rv.scale===2||rv.scale===4)&&typeof rv.model==='string'&&typeof rv.vae==='string'&&(rv.detail===undefined||(Number.isFinite(rv.detail)&&rv.detail>=0&&rv.detail<=1))&&(rv.memorySaver===undefined||typeof rv.memorySaver==='boolean')))return false;
  const d=p.derope;
  if(d!==undefined&&!(d&&inList(deropePresets,d.preset)&&deropeInjects.some(v=>v===d.inject)&&(d.lora===undefined||typeof d.lora==='string')&&(d.keepBackground===undefined||typeof d.keepBackground==='boolean')&&(d.distilled===undefined||(d.distilled===true&&d.lora===undefined))))return false;
  const l=p.loop;

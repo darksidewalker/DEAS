@@ -52,7 +52,7 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
     }, () => undefined); }, 1500);
     return () => { on = false; clearInterval(timer); };
   }, [job?.id, job?.state]); // eslint-disable-line react-hooks/exhaustive-deps
-  const videoPost = toVideoPost(tve);
+  const videoPost = toVideoPost(tve, { relayMemorySaverAvailable: !choices || choices.nodes.includes('DaSiWa_RelayVSRMemorySaver') });
   const fps = source ? source.fpsNumerator / source.fpsDenominator : undefined;
   const modelChecks = [
     { name: tve.upscaleModel, available: choices?.upscaleModels, loader: 'UpscaleModelLoader' },

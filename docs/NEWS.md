@@ -1,5 +1,9 @@
 # News
 
+## 0.3.99
+
+- **RelayVSR finishes on small GPUs: Low-VRAM chunking, on by default.** Core's native RelayVSR pushes a whole short clip through the GPU in one pass, which overflows 8 GB cards into system RAM at a crawl (23.5 min for a 5 s ×4 clip). The RelayVSR card now carries a **Low-VRAM chunking** switch (default on): the same model runs in small chunks — 118 s on the same 8 GB laptop, lower VRAM peak on big cards, output visually identical. Chunking constants and bench by **lonecatone23** (*LC Relay VSR Upscale*, civitai.red/articles/38504). Older node packs keep the native behaviour automatically; generation, continuity and every other pipeline are untouched.
+
 ## 0.3.98
 
 - **RefMods on H3 picture edits.** An Image → Image edit can now run through the Director: a named *Reference-model still* switch opens the RefMod lane (up to 8 trained identity/pose bundles with strength and description, built in-app with *Create RefMod…*) and lets you pick any canvas size — denoise pins to 1, the ordinary picture edit stays exactly as before while the switch is off. The switch is a button switch in the References pane.

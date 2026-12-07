@@ -1106,6 +1106,35 @@ def enhance_windows(path, length, interrupt):
 
 RELAY_WINDOW_FRAMES = 16  # one Flash window: keyframe interval (15) + the shared end keyframe
 
+# The chunking of DaSiWa_RelayVSRMemorySaver (node pack 0.5.73+), kept here because the stream
+# saver is DEAS-bundled and must not depend on that pack being installed. Constants and bench by
+# lonecatone23 (LC Relay VSR Upscale, ComfyUI_LC_MaskMaker_nodes; civitai.red/articles/38504).
+RELAY_SAVER_CHUNK_TOKENS = 8192
+RELAY_SAVER_CACHE_KEYFRAMES = 0
+
+
+@contextlib.contextmanager
+def relay_memory_saver(enabled=True):
+    """Runs the RelayVSR keyframe forward with the low-VRAM chunking: smaller passes keep the VRAM
+    flat (lonecatone23's bench: 23.5 min → 118 s for a 5 s ×4 clip on an 8 GB laptop, 21 GB → 14.4 GB
+    peak on a 32 GB card, output within 0.2/255 of native). Degrades to a no-op when the Core
+    module or the constants are missing; the previous values are restored even on an error."""
+    if not enabled:
+        yield
+        return
+    try:
+        import comfy.ldm.wan.model_vsr as vsr
+    except Exception:
+        yield
+        return
+    saved = (vsr.RELAY_WAN_CHUNK_TOKENS, vsr.RELAY_WAN_CACHE_KEYFRAMES)
+    vsr.RELAY_WAN_CHUNK_TOKENS = RELAY_SAVER_CHUNK_TOKENS
+    vsr.RELAY_WAN_CACHE_KEYFRAMES = RELAY_SAVER_CACHE_KEYFRAMES
+    try:
+        yield
+    finally:
+        vsr.RELAY_WAN_CHUNK_TOKENS, vsr.RELAY_WAN_CACHE_KEYFRAMES = saved
+
 
 def relay_memory(width, height, scale, frames, length):
     """Bytes the streamed RelayVSR path holds: the float keyframes (every 15th frame), one decode
@@ -1186,7 +1215,7 @@ def relay_windows(vae, latent, path, count, length, detail, interrupt):
 
 
 def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, multiplier=1,
-                        relay_model=None, relay_vae=None, relay_detail=1.0):
+                        relay_model=None, relay_vae=None, relay_detail=1.0, memory_saver=True):
     """Model upscale and/or RIFE interpolation of a whole managed input video, window by window.
 
     Each window is decoded, upscaled in small GPU batches and interpolated, then encoded; only one
@@ -1239,7 +1268,8 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
                               f"{total} frames at {width}x{height} (keyframes + one window); free memory or trim the clip")
         # Pass 1: the exact decoded count and the keyframes; the one-step keyframe model runs once.
         total, keyframes = relay_keyframe_batch(path, length, interrupt)
-        relay_latent = relay_keyframe_latent(relay_model, keyframes)
+        with relay_memory_saver(memory_saver):
+            relay_latent = relay_keyframe_latent(relay_model, keyframes)
         _log.info("%s RelayVSR x%d keyframes=%d frames=%d", ENHANCE_TAG, scale, keyframes.shape[0], total)
         del keyframes
     frames_out = enhance_total_frames(total, multiplier)
@@ -1345,7 +1375,8 @@ class VideoEnhanceStreamSave:
                               "multiplier": ("INT", {"default": 1, "min": 1, "max": 16}),
                               "relay_model": ("MODEL",),
                               "relay_vae": ("VAE",),
-                              "relay_detail": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01})}
+                              "relay_detail": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01}),
+                              "relay_memory_saver": ("BOOLEAN", {"default": True})}
         return schema
     RETURN_TYPES = ("IMAGE", "STRING")
     RETURN_NAMES = ("frames", "filename")
@@ -1358,12 +1389,12 @@ class VideoEnhanceStreamSave:
         return float("nan")
 
     def save(self, video, upscale_model=None, interp_model=None, multiplier=1, relay_model=None,
-             relay_vae=None, relay_detail=1.0, **saver):
+             relay_vae=None, relay_detail=1.0, relay_memory_saver=True, **saver):
         unknown = set(saver) - set(SAVER_KEYS)
         if unknown:
             raise ValueError(f"{ENHANCE_TAG}: unknown inputs {sorted(unknown)}")
         return stream_enhance_save(video, saver, upscale_model, interp_model, multiplier,
-                                   relay_model, relay_vae, relay_detail)
+                                   relay_model, relay_vae, relay_detail, relay_memory_saver)
 
 
 NODE_CLASS_MAPPINGS = {"DEAS_SAM3VideoWindow": SAM3VideoWindow, "DEAS_SAM3ShotMask": SAM3ShotMask,

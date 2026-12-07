@@ -219,6 +219,55 @@ class WindowTests(unittest.TestCase):
             list(window.checked_frames(iter([Frame()]),64,48,1,cancelled))
 
 
+class RelayMemorySaverTests(unittest.TestCase):
+    """The streamed RelayVSR memory saver (same constants as DaSiWa_RelayVSRMemorySaver, node
+    pack 0.5.73+): set around the keyframe forward, restored afterwards, no-op without Core."""
+    @staticmethod
+    def _stub_vsr():
+        module = type(sys)("comfy.ldm.wan.model_vsr")
+        module.RELAY_WAN_CHUNK_TOKENS = 32768
+        module.RELAY_WAN_CACHE_KEYFRAMES = 7
+        return module
+
+    @staticmethod
+    def _stub_modules(vsr):
+        comfy, ldm, wan = type(sys)("comfy"), type(sys)("comfy.ldm"), type(sys)("comfy.ldm.wan")
+        comfy.ldm, ldm.wan, wan.model_vsr = ldm, wan, vsr
+        return {"comfy": comfy, "comfy.ldm": ldm, "comfy.ldm.wan": wan, "comfy.ldm.wan.model_vsr": vsr}
+
+    def test_the_helper_sets_the_saver_constants_and_restores_afterwards(self):
+        vsr = self._stub_vsr()
+        with patch.dict(sys.modules, self._stub_modules(vsr)):
+            with window.relay_memory_saver(True):
+                self.assertEqual((vsr.RELAY_WAN_CHUNK_TOKENS, vsr.RELAY_WAN_CACHE_KEYFRAMES),
+                                 (window.RELAY_SAVER_CHUNK_TOKENS, window.RELAY_SAVER_CACHE_KEYFRAMES))
+            self.assertEqual((vsr.RELAY_WAN_CHUNK_TOKENS, vsr.RELAY_WAN_CACHE_KEYFRAMES), (32768, 7))
+
+    def test_restore_happens_even_when_the_body_raises(self):
+        vsr = self._stub_vsr()
+        with patch.dict(sys.modules, self._stub_modules(vsr)):
+            with self.assertRaises(RuntimeError):
+                with window.relay_memory_saver(True):
+                    raise RuntimeError("oom")
+            self.assertEqual((vsr.RELAY_WAN_CHUNK_TOKENS, vsr.RELAY_WAN_CACHE_KEYFRAMES), (32768, 7))
+
+    def test_disabled_and_missing_core_are_noops(self):
+        vsr = self._stub_vsr()
+        with patch.dict(sys.modules, self._stub_modules(vsr)):
+            with window.relay_memory_saver(False):
+                self.assertEqual(vsr.RELAY_WAN_CHUNK_TOKENS, 32768)
+        # No comfy.ldm.wan.model_vsr in sys.modules at all: the helper must not touch anything.
+        with patch.dict(sys.modules, {"comfy": None, "comfy.ldm": None, "comfy.ldm.wan": None}):
+            with window.relay_memory_saver(True):
+                pass
+
+    def test_stream_saver_schema_offers_the_memory_saver_input(self):
+        with patch.object(window, "_saver_schema", return_value={"required": {}, "optional": {}}):
+            node = window.VideoEnhanceStreamSave.INPUT_TYPES()
+        self.assertEqual(node["optional"]["relay_memory_saver"],
+                         ("BOOLEAN", {"default": True}))
+
+
 def torch_equal(a, b):
     import torch
     return a.shape == b.shape and bool(torch.equal(a, b))

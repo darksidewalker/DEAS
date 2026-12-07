@@ -10,12 +10,15 @@ pub(crate) const RTX_QUALITIES: [&str; 4] = ["Low", "Medium", "High", "Ultra"];
 pub(crate) const RTX_UPSCALE_MODES: [&str; 4] =
     ["VSR", "High Bitrate", "Streaming Medium", "Streaming Ultra"];
 pub(crate) const FRAME_GEN_MODES: [&str; 3] = ["LOW", "MEDIUM", "HIGH"];
-pub(crate) const POST_NODES: [&str; 15] = [
+pub(crate) const POST_NODES: [&str; 16] = [
     "UpscaleModelLoader",
     "ImageUpscaleWithModel",
     // Core RelayVSR (ComfyUI `comfy_extras/nodes_wan.py`); its loaders/sampler are core nodes listed elsewhere.
     "RelayVSRConditioning",
     "VSRDecode",
+    // Node pack 0.5.73+: MODEL pass-through that runs the RelayVSR keyframe model in small
+    // chunks; preflight drops it from the graph on older packs (native chunking stays).
+    "DaSiWa_RelayVSRMemorySaver",
     // Prepends the source-tail context to a continued H3 segment before RelayVSR (core, deprecated alias kept by Core).
     "ImageBatch",
     "DaSiWa_RTX_UpscalerRefiner",
@@ -92,6 +95,25 @@ pub(crate) fn legacy_disk_output(graph: &mut Value) {
     }
 }
 
+/// A backend whose node pack predates 0.5.73 has no `DaSiWa_RelayVSRMemorySaver`: drop it from
+/// the compiled graph (the sampler goes straight back to the loader) so the RelayVSR run keeps
+/// its native chunking instead of failing on an unknown node. The memory saver is a performance
+/// detail, never a correctness one.
+pub(crate) fn drop_relay_memory_saver(graph: &mut Value) {
+    let Some(nodes) = graph.as_object_mut() else {
+        return;
+    };
+    if !nodes.contains_key("RVS") {
+        return;
+    }
+    for node in nodes.values_mut() {
+        if node["class_type"] == "KSampler" && node["inputs"]["model"] == json!(["RVS", 0]) {
+            node["inputs"]["model"] = json!(["RVM", 0]);
+        }
+    }
+    nodes.remove("RVS");
+}
+
 /// `videoPost`: at least one stage; each stage only with the node's own enum/range values.
 pub(crate) fn validate(p: &Value) -> Result<(), String> {
     if !keys_in(
@@ -112,17 +134,18 @@ pub(crate) fn validate(p: &Value) -> Result<(), String> {
         );
     }
     if let Some(r) = p.get("relayVsr") {
-        let ok = keys_in(r, &["scale", "model", "vae", "detail"])
+        let ok = keys_in(r, &["scale", "model", "vae", "detail", "memorySaver"])
             && matches!(r["scale"].as_u64(), Some(2 | 4))
             && r["model"].as_str().is_some_and(comfy_model_name)
             && r["vae"].as_str().is_some_and(comfy_model_name)
             && r.get("detail").is_none_or(|d| {
                 d.as_f64()
                     .is_some_and(|d| d.is_finite() && (0.0..=1.0).contains(&d))
-            });
+            })
+            && r.get("memorySaver").is_none_or(Value::is_boolean);
         if !ok {
             return Err(
-                "Invalid videoPost.relayVsr: {scale 2|4, model, vae, optional detail 0..1}".into(),
+                "Invalid videoPost.relayVsr: {scale 2|4, model, vae, optional detail 0..1, optional memorySaver bool}".into(),
             );
         }
         // One spatial upscaler per chain: RelayVSR already sets the output size.
@@ -281,12 +304,23 @@ pub(crate) fn seamless_loop(
 /// (1 step, cfg 1, euler/simple, its baked positive conditioning), the Flash decoder restores
 /// every frame from those keyframes plus the low-quality frames. Pixels in, exactly x2/x4 out;
 /// ComfyUI pads to its patch grid and crops back, so any size/frame count is exact.
+/// The memory saver (default ON, node pack 0.5.73+) is a MODEL pass-through between the loader
+/// and the sampler: it runs the keyframe model in small chunks so the VRAM stays flat on small
+/// GPUs. Chunking constants and bench by lonecatone23 (LC Relay VSR Upscale,
+/// ComfyUI_LC_MaskMaker_nodes; civitai.red/articles/38504). `memorySaver: false` (or an older
+/// pack, dropped by preflight) keeps the native chunking.
 fn relay_vsr(g: &mut Value, images: Value, r: &Value) -> Value {
     g["RVM"] = json!({"class_type":"UNETLoader","inputs":{"unet_name":r["model"],"weight_dtype":"default"}});
+    let sampled = if r.get("memorySaver").and_then(Value::as_bool) != Some(false) {
+        g["RVS"] = json!({"class_type":"DaSiWa_RelayVSRMemorySaver","inputs":{"model":["RVM",0]}});
+        json!(["RVS", 0])
+    } else {
+        json!(["RVM", 0])
+    };
     g["RVC"] = json!({"class_type":"RelayVSRConditioning","inputs":{"model":["RVM",0],"images":images.clone()}});
     // cfg 1 never evaluates the negative; the template feeds the same conditioning to both.
     // A fixed seed keeps a re-run of the same clip identical (the step starts from pure noise).
-    g["RVK"] = json!({"class_type":"KSampler","inputs":{"model":["RVM",0],"seed":0,"steps":1,"cfg":1.0,
+    g["RVK"] = json!({"class_type":"KSampler","inputs":{"model":sampled,"seed":0,"steps":1,"cfg":1.0,
         "sampler_name":"euler","scheduler":"simple","positive":["RVC",0],"negative":["RVC",0],"latent_image":["RVC",1],"denoise":1.0}});
     g["RVV"] = json!({"class_type":"VAELoader","inputs":{"vae_name":r["vae"]}});
     g["RVD"] = json!({"class_type":"VSRDecode","inputs":{"vae":["RVV",0],"samples":["RVK",0],"images":images,
@@ -452,6 +486,9 @@ fn compile_stream(i: &Value) -> Value {
         g["7"]["inputs"]["relay_model"] = json!(["RVM", 0]);
         g["7"]["inputs"]["relay_vae"] = json!(["RVV", 0]);
         g["7"]["inputs"]["relay_detail"] = r.get("detail").cloned().unwrap_or(json!(1.0));
+        // The saver is a node input on the stream saver (optional, default true), not a graph node.
+        g["7"]["inputs"]["relay_memory_saver"] =
+            r.get("memorySaver").cloned().unwrap_or(json!(true));
     }
     if let Some(f) = p.get("frameGeneration") {
         g["7"]["inputs"]["interp_model"] = json!(["PFL", 0]);
@@ -591,6 +628,12 @@ mod tests {
             g["RVC"]["inputs"],
             json!({"model":["RVM",0],"images":["6",0]})
         );
+        // Default ON: the sampler pulls the model through the memory saver pass-through.
+        assert_eq!(
+            g["RVS"],
+            json!({"class_type":"DaSiWa_RelayVSRMemorySaver","inputs":{"model":["RVM",0]}})
+        );
+        assert_eq!(g["RVK"]["inputs"]["model"], json!(["RVS", 0]));
         let k = &g["RVK"]["inputs"];
         assert_eq!(g["RVK"]["class_type"], "KSampler");
         for (key, value) in [
@@ -643,6 +686,39 @@ mod tests {
     }
 
     #[test]
+    fn relay_memory_saver_defaults_on_and_drops_for_older_packs() {
+        // Explicitly off: no saver node, the sampler keeps the loader.
+        let mut off = relay();
+        off["memorySaver"] = json!(false);
+        let mut g = json!({});
+        chain(&mut g, json!(["6", 0]), &json!({"relayVsr":off}));
+        assert!(g.get("RVS").is_none());
+        assert_eq!(g["RVK"]["inputs"]["model"], json!(["RVM", 0]));
+        // Validation accepts the boolean and rejects everything else.
+        let mut ok = relay();
+        ok["memorySaver"] = json!(true);
+        assert!(validate(&json!({"relayVsr":ok})).is_ok());
+        let mut bad = relay();
+        bad["memorySaver"] = json!("yes");
+        assert!(validate(&json!({"relayVsr":bad})).is_err());
+        // Preflight downgrade for node packs older than 0.5.73: drop the node, keep the run.
+        let mut g = json!({});
+        chain(&mut g, json!(["6", 0]), &json!({"relayVsr":relay()}));
+        drop_relay_memory_saver(&mut g);
+        assert!(g.get("RVS").is_none());
+        assert_eq!(g["RVK"]["inputs"]["model"], json!(["RVM", 0]));
+        // The streamed path carries the flag as a node input, default true.
+        let enhance = json!({"recipeId":"video-enhance","version":1,"sourceVideo":"clip.mp4","frameRate":24.0,
+            "seed":1,"videoPost":{"relayVsr":relay()}});
+        let g = compile_enhance(&enhance).unwrap();
+        assert_eq!(g["7"]["inputs"]["relay_memory_saver"], true);
+        let mut off_stream = enhance.clone();
+        off_stream["videoPost"]["relayVsr"]["memorySaver"] = json!(false);
+        let g = compile_enhance(&off_stream).unwrap();
+        assert_eq!(g["7"]["inputs"]["relay_memory_saver"], false);
+    }
+
+    #[test]
     fn relay_vsr_validation_keeps_one_spatial_upscaler_and_exact_values() {
         let with = |extra: Value| {
             let mut p = json!({"relayVsr":relay()});
@@ -673,6 +749,7 @@ mod tests {
         assert_eq!(g["7"]["inputs"]["relay_model"], json!(["RVM", 0]));
         assert_eq!(g["7"]["inputs"]["relay_vae"], json!(["RVV", 0]));
         assert_eq!(g["7"]["inputs"]["relay_detail"], 1.0);
+        assert_eq!(g["7"]["inputs"]["relay_memory_saver"], true);
         assert_eq!(g["RVM"]["inputs"]["unet_name"], relay()["model"]);
         assert!(g.get("RVC").is_none() && g.get("SVC").is_none());
         // With RTX refine it keeps the whole-clip core chain.

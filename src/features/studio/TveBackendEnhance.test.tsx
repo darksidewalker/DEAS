@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../../i18n/I18nProvider';
 import { TveBackendEnhance } from './TveBackendEnhance';
 import { TvePostControls, defaultTve, describeVideoPost, fromVideoPost, isTvePref, toVideoPost } from './TvePostControls';
+import { isVideoPost } from '../../lib/videoIntent';
 import { librarySearchEvent } from '../../lib/wizards';
 import type { VideoPostInspection } from '../../lib/videoPost';
 
@@ -284,7 +285,7 @@ test('enhance uploads the retained source natively and submits a video-enhance j
   expect(document.querySelector('[data-tve-enhance-job]')?.getAttribute('data-state')).toBe('queued');
 });
 
-const relayAllow = { nodes: ['RelayVSRConditioning', 'VSRDecode', 'UNETLoader', 'VAELoader', 'KSampler', 'UpscaleModelLoader', 'DaSiWa_RTX_UpscalerRefiner'], checkpoints: [], samplers: [], schedulers: [], upscaleModels: ['2x.safetensors'],
+const relayAllow = { nodes: ['RelayVSRConditioning', 'VSRDecode', 'UNETLoader', 'VAELoader', 'KSampler', 'UpscaleModelLoader', 'DaSiWa_RTX_UpscalerRefiner', 'DaSiWa_RelayVSRMemorySaver'], checkpoints: [], samplers: [], schedulers: [], upscaleModels: ['2x.safetensors'],
   diffusionModels: ['wan.safetensors', 'relayvsr_x2.safetensors', 'relayvsr_x4.safetensors'], vaes: ['wan_vae.safetensors', 'flash_x2.safetensors', 'flash_x4.safetensors'],
   relayVsr: { models: [{ name: 'relayvsr_x2.safetensors', scale: 2 }, { name: 'relayvsr_x4.safetensors', scale: 4 }], vaes: [{ name: 'flash_x2.safetensors', scale: 2 }, { name: 'flash_x4.safetensors', scale: 4 }] } };
 const relayBackend = (allowlist: Record<string, unknown>, calls: [string, unknown][] = []) => vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -306,6 +307,34 @@ test('RelayVSR round-trips through the intent block and omits the default detail
   expect(toVideoPost({ ...pref, relayDetail: 1, deblur: false })).toEqual({ relayVsr: { scale: 4, model: 'm4.safetensors', vae: 'v4.safetensors' } });
   // Off leaves an untouched intent byte-identical.
   expect(toVideoPost({ ...defaultTve, relayModel: 'm4.safetensors' })).toBeUndefined();
+});
+
+test('the RelayVSR memory saver defaults on, turns off explicitly and degrades on older packs', () => {
+  const pref = { ...defaultTve, relayVsr: true, relayModel: 'm2.safetensors', relayVae: 'v2.safetensors' };
+  // ON is the default: the intent stays byte-identical.
+  expect(toVideoPost(pref)).toEqual({ relayVsr: { scale: 2, model: 'm2.safetensors', vae: 'v2.safetensors' } });
+  // Off is explicit in the intent.
+  expect(toVideoPost({ ...pref, relayMemorySaver: false })!.relayVsr).toMatchObject({ memorySaver: false });
+  // An older node pack forces it off even when the preference says on.
+  expect(toVideoPost(pref, { relayMemorySaverAvailable: false })!.relayVsr).toMatchObject({ memorySaver: false });
+  // Round-trip from an intent that carries the flag.
+  const post = { relayVsr: { scale: 2 as const, model: 'm2.safetensors', vae: 'v2.safetensors', memorySaver: false } };
+  expect(fromVideoPost(post).relayMemorySaver).toBe(false);
+  expect(describeVideoPost(post)).toContain('saver off');
+  expect(isVideoPost(post)).toBe(true);
+  expect(isVideoPost({ relayVsr: { scale: 2, model: 'm', vae: 'v', memorySaver: 'yes' } })).toBe(false);
+  // The switch renders in the RelayVSR card, checked by default (absent pref field = on).
+  const { unmount } = render(<I18nProvider><TvePostControls value={{ ...defaultTve, relayVsr: true }} onChange={() => undefined} allow={relayAllow as never} section="relayVsr"/></I18nProvider>);
+  const saver = document.querySelector('[data-tve-post="relayMemorySaver"]') as HTMLInputElement;
+  expect(saver).toHaveProperty('checked', true);
+  expect(saver.disabled).toBe(false);
+  unmount();
+  // Without the pack node the switch greys out and names the upgrade.
+  const { unmount: unmount2 } = render(<I18nProvider><TvePostControls value={{ ...defaultTve, relayVsr: true }} onChange={() => undefined} allow={{ ...relayAllow, nodes: ['RelayVSRConditioning', 'VSRDecode', 'UNETLoader', 'VAELoader'] } as never} section="relayVsr"/></I18nProvider>);
+  const oldPack = document.querySelector('[data-tve-post="relayMemorySaver"]') as HTMLInputElement;
+  expect(oldPack.disabled).toBe(true);
+  expect(document.querySelector('[data-tve-post="relayVsr"]')!.textContent).toContain('DaSiWa_RelayVSRMemorySaver');
+  unmount2();
 });
 
 test('enabling RelayVSR picks header-identified files of the chosen scale, clears the other upscalers and submits', async () => {

@@ -2489,6 +2489,10 @@ impl Jobs {
                 if streamed && allow["relayVsrStream"] != true {
                     return Err("The streamed TVE RelayVSR path needs the updated DEAS stream saver (relay_model input). Restart the backend once to install it".into());
                 }
+                // Node pack < 0.5.73: no memory saver node; the graph keeps the native chunking.
+                if !listed("DaSiWa_RelayVSRMemorySaver") {
+                    crate::jobs_video_post::drop_relay_memory_saver(&mut graph);
+                }
             }
             let music = crate::jobs_music::is_music(&intent);
             let sam3_video = crate::jobs_sam3_video::is_video_mask(&intent);
