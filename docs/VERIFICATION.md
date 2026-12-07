@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.98 (published)
+
+Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.98>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built commit `c394f0df265de9b243e4a83e65ce9da87404419a`; tag `v0.3.98` (annotated) resolves to that commit. *Verify DEAS*/*Release DEAS* remain `disabled_manually`, so no CI run exists. Local unsigned build (`build-linux.sh --release`, staged set re-downloaded and `sha256sum -c SHA256SUMS` OK; every file byte-identical to `artifacts/releases/v0.3.98/`).
+
+Content: external PR #91 (@gogood73) adopted — H3 picture-edit RefMods + Hi-Res Regenerate behind the named `h3Edit.ref2img` switch, Agent API defaults-sheet encode dials/post-legs, queue-door model/RefMod existence walls, cycle drain + stalled-row fixes — renumbered to 0.3.98 (0.3.96/0.3.97 were already released), with the adoption review's fixes: `searchIndex` entries for the five new controls, `inputResize` refusal beside `ref2img`, exact integer correlation, wrong-folder model admission closed, masked-edit row clearing, and `cargo fmt`/clippy debt over the contributor's files. The PR is closed with the review comment; the contributor branch is preserved.
+
+- Assets (downloaded back, checksums verified):
+  - `deas-linux-amd64` `4ec2e5c98bdcb027ddb2e538d6f6902041e94f299ee3c329f08759541c2a7ec5` (the loose `artifacts/deas-linux-amd64` carries this exact build)
+  - `deas.exe` `912c4c181e4481da0d352ac41d505378c23809fe242fa72b5ad18feea711920c` (cargo-xwin, **not executed on Windows**)
+  - `BUILD-MANIFEST.json` `f114bdc4e273e5a899c27a90f48cd0e3406193eab0b2d5d6a49e40d82add35f2` (sourceTree `9f0eaff9f17dcf31fa087ad25a67d16b7cdce274`, rustc 1.97.0, node v22.23.5, `linuxDirectGlibcMinimum 2.39`)
+  - `SHA256SUMS` `abaf657802118068441d0cddb7a6b185a2d897137275a11890a18d04e5129ce7`
+- glibc floor `GLIBC_2.39` from `objdump -T`; `ldd` zero `not found`; the frontend bundle `dist/assets/index-BmQ0oze3.js` is present in both binaries.
+- Gates (fresh on `c394f0df`, this checkout): typecheck, `test:core` 300/300, `test:ui` **2678/2678 (154 files, no flake this run)**, `cargo fmt --check`, strict clippy (Linux and xwin Windows-target `--all-targets -D warnings`), xwin check; serial Rust suite 2212 passed / 2 failed — the two documented `backend::` load-timing shutdown fixtures, adjudicated **38/38 green module-scoped** (`backend.rs` untouched). NSIS/portable and deb/AppImage bundles skipped on this host (no `makensis`/`patchelf`).
+- Not run for this build: any Windows execution; live owned-backend acceptance of the picture-edit RefMod/Hi-Res paths (the author's GPU numbers were on his box; the owner's local 0.3.98 test builds passed functional checks).
+
 ## Release 0.3.97 (published)
 
 Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.97>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built commit `14202f2f262d55ed46a9b9572657efda401397e4`; tag `v0.3.97` (annotated) resolves to that commit on both remotes (pushed with `anonymization gate: clean`). The 0.3.96 release note carries a pointer here for the one path this fixes. Local unsigned build (`build-linux.sh --release` inside `systemd-run --user --scope -p MemoryMax=10G` so the host's live inference service stayed up); *Verify DEAS*/*Release DEAS* remain `disabled_manually`, so no CI run exists.
