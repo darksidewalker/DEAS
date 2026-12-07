@@ -670,6 +670,7 @@
   "studio.run.resolution.aspectHeight": "比率の高さ",
   "studio.run.resolution.megapixels": "メガピクセル",
   "studio.run.resolution.scaling": "入力の拡大縮小",
+  "studio.run.resolution.scalingDirector": "Directorスチルは画像をキャンバスに直接配置します（独自のスケール設定）。このピッカーは通常の画像編集にのみ適用されます。",
   "studio.run.resolution.invalid": "64～8192 px、8の倍数、最大16 MPにしてください。",
   "studio.run.resolution.waiting": "参照サイズの読み込み待ちです。プレビューを確認してください。",
   "studio.run.resolution.scale.off": "オフ",

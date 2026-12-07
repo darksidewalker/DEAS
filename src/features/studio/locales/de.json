@@ -670,6 +670,7 @@
   "studio.run.resolution.aspectHeight": "Verhältnis Höhe",
   "studio.run.resolution.megapixels": "Megapixel",
   "studio.run.resolution.scaling": "Eingangsskalierung",
+  "studio.run.resolution.scalingDirector": "Der Director platziert das Bild selbst auf Ihrer Leinwand (eigene Skalierung); diese Auswahl gilt nur für die gewöhnliche Bildbearbeitung.",
   "studio.run.resolution.invalid": "64–8192 px, Vielfache von 8, höchstens 16 MP verwenden.",
   "studio.run.resolution.waiting": "Referenzmaße fehlen. Prüfe, ob die Vorschau lädt.",
   "studio.run.resolution.scale.off": "Aus",

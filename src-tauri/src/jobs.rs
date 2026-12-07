@@ -946,15 +946,19 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         //
         // What genuinely has no leg here stays refused rather than silently dropped: the Director
         // encodes the references of this still itself (no second reference mechanism beside its own
-        // timeline) and a still composed this way has no masked-edit form. Post-processing is NOT in
-        // that list - the latent upscale and the face refiner ride the Director's prepared latent
-        // exactly as the video arm rides them (`h3_refmod_still` below).
-        if ["inputMask", "imageReference"]
+        // timeline) and a still composed this way has no masked-edit form. `inputResize` belongs to
+        // that list too: the plain still arm applies it with an ImageScale node, but the Director
+        // arm composes no such node - the timeline's own `input_scaling` scales the source into the
+        // row's canvas - so an `inputResize` here would validate, ride the queue and be silently
+        // ignored, the exact class this arm refuses by name. Post-processing is NOT in that list -
+        // the latent upscale and the face refiner ride the Director's prepared latent exactly as the
+        // video arm rides them (`h3_refmod_still` below).
+        if ["inputMask", "imageReference", "inputResize"]
             .iter()
             .any(|k| object.contains_key(*k))
         {
             return Err(
-                "Invalid h3Edit.ref2img: the Director encodes this still's own references and has no masked-edit form; inputMask and imageReference are not composed on the path"
+                "Invalid h3Edit.ref2img: the Director encodes this still's own references and has no masked-edit form; inputMask, imageReference and inputResize are not composed on the path (the Director's own input_scaling places the picture on the row's canvas)"
                     .into(),
             );
         }
@@ -3075,9 +3079,16 @@ fn canonical_uuid(id: &str) -> bool {
 /// which is what this check exists to catch.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
+        // The tolerance exists for ONE measured drift: a float the backend re-serialises by value
+        // (`duration = 5/24` echoed `0.20833333333333337` where the plane sent `...34`). It must
+        // never soften an integer-to-integer comparison: seeds, steps and canvas edges are integers
+        // on both sides, and a relative epsilon would let e.g. two seeds a step apart at magnitude
+        // ~1e9 read as equal. Integers answer exactly (serde's own `==`); the epsilon path opens
+        // only when at least one side is already a float, which is where representation drift lives.
         (Value::Number(x), Value::Number(y)) => x == y
-            || matches!((x.as_f64(), y.as_f64()), (Some(x), Some(y))
-                if (x - y).abs() <= x.abs().max(y.abs()).max(1.0) * 1e-9),
+            || (x.is_f64() || y.is_f64())
+                && matches!((x.as_f64(), y.as_f64()), (Some(x), Some(y))
+                    if (x - y).abs() <= x.abs().max(y.abs()).max(1.0) * 1e-9),
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
         }

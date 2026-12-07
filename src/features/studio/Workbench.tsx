@@ -713,6 +713,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // exist while the switch is on - the toggle-off clears them and a history restore puts the switch back
  // when rows come with the draft - so the one engaged-arm predicate pins the schedule for both reasons.
  const denoisePinned=h3Director;
+ // A masked edit composes no Director (the compiler refuses the switch beside a mask), so the lane
+ // closes with it — and closing the lane clears the rows it closed, the switch's own toggle-off law.
+ // Otherwise filled rows would sit hidden in state while the run silently emitted a stock `h3Edit`
+ // without them: the one case the pane cannot express by refusing at the door, because the rows never
+ // reach the intent to be refused in.
+ useEffect(()=>{if(h3MaskedEdit&&imageRefmods.length)setImageRefmods([]);},[h3MaskedEdit]);
  const regenerateEnabled=regenerateAvailable&&regeneratePref.enabled&&!latentEnabled;
  // shortcut: name filter for the converted Open-H3-Regenerate-2K LoRA; upgrade to header metadata if converter names vary.
  const regenerateLoras=(choices?.loras??[]).filter(l=>/regenerat/i.test(l));
@@ -1034,7 +1040,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const snap=(n:number)=>Math.max(grid,Math.round(n/grid)*grid);
  const tiled=postTiled&&!family?.temporalLatent&&choices?.nodes?.includes('DaSiWaTiledDiffusion')?{tileWidth:snap(modelSize.width),tileHeight:snap(modelSize.height),overlap:snap(Math.max(64,Math.min(modelSize.width,modelSize.height)/8))}:null;
  const inpaint=pipeline==='i2i'&&edit==='inpaint';
- const scaled=pipeline!=='i2i'||!source?null:scaleInput(inpaint?'off':inputScaling,source,canvas,grid);
+ const scaled=pipeline!=='i2i'||!source?null:scaleInput(inpaint?'off':(h3Director?'target':inputScaling),source,canvas,grid);
  if(moss){
   // Check this variant's emitted nodes, not the checkpoint diagnostic's missingNodes.
   const saver=['DaSiWa_MetadataImageSaver','DaSiWa_MetadataConfig'].every(n=>choices?.nodes.includes(n))?['DaSiWa_MetadataImageSaver','DaSiWa_MetadataConfig']:['SaveImage'];
@@ -1088,7 +1094,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   let produced=requested;
   if(pipeline==='i2i'){
    if(!source)return false;
-   const next=scaleInput(inpaint?'off':inputScaling,source,requested,grid);
+   const next=scaleInput(inpaint?'off':(h3Director?'target':inputScaling),source,requested,grid);
    produced=inpaint||(moss&&!next.resize)?source:next.size;
   }
   return produced.width===requested.width&&produced.height===requested.height;
@@ -1149,7 +1155,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const resized=!!upscaleModel||target.width!==only?.size.width||target.height!==only?.size.height;
   return Object.freeze(only
    ?{...common,width:target.width,height:target.height,steps:refineSigmas?refineSigmas.length-1:steps,...(refineSigmas?{sigmas:refineSigmas}:{}),inputImage:only.image,denoise:only.upscaleOnly?0:refineDenoise,...(resized?{inputResize:{...target,crop:'disabled' as const}}:{}),...(upscaleModel?{upscaleModel}:{})}
-   :{...common,...(h3Image&&includeFaceRefine&&imageFaceRefine?{faceRefine:{...faceRefineBlock}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(scaled?.resize?{inputResize:scaled.resize}:{}),...(inputLayers.length?{inputLayers}:{})}:{}),
+   :{...common,...(h3Image&&includeFaceRefine&&imageFaceRefine?{faceRefine:{...faceRefineBlock}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),
     ...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})});
  }
  /** `only` = Post-process: the refine/upscale pass alone on that image (an image-to-image job), without a first generation. */
@@ -2813,7 +2819,7 @@ const promptTools=forgeContext&&<>
        {continuityAvailable&&moviePlan&&<p className="wb-resolution-hint wb-wide" data-movie-plan-notice>{t('studio.run.cont.movie',{count:String(moviePlan.plan.steps.length)})} <button type="button" className="wb-dock-action" data-movie-plan-release disabled={autoPlan||resolving||!!planRun.current||!!current} onClick={()=>{movieChain.current=null;moviePlanRef.current=null;setMoviePlan(null);}}>{t('studio.run.cont.movieRelease')}</button></p>}
        {frameVideo&&<p className="wb-resolution-hint wb-wide">{lastFrame?<>{t('studio.run.video.lastFrame')}: <strong>{lastFrame.name}</strong> <button type="button" aria-label={t('studio.run.cont.remove')} title={t('studio.run.cont.remove')} onClick={()=>removeVideoRole('last')}>✕</button></>:t('studio.run.video.lastFrameHint')}</p>}
       </>}
-      {pipeline==='i2i'&&!inpaint&&<label className="wb-field wb-wide"><span>{t('studio.run.resolution.scaling')}</span><select value={inputScaling} title={t(`studio.run.resolution.hint.${inputScaling}`)} onChange={e=>setInputScaling(e.target.value as ScalingMode)}>{scalingModes.map(s=><option key={s} value={s}>{t(`studio.run.resolution.scale.${s}`)}</option>)}</select></label>}
+      {pipeline==='i2i'&&!inpaint&&<label className="wb-field wb-wide"><span>{t('studio.run.resolution.scaling')}</span><select data-input-scaling value={inputScaling} title={h3Director?t('studio.run.resolution.scalingDirector'):t(`studio.run.resolution.hint.${inputScaling}`)} disabled={h3Director} onChange={e=>setInputScaling(e.target.value as ScalingMode)}>{scalingModes.map(s=><option key={s} value={s}>{t(`studio.run.resolution.scale.${s}`)}</option>)}</select>{h3Director&&<small data-scaling-director>{t('studio.run.resolution.scalingDirector')}</small>}</label>}
       {pipeline==='i2i'?<>
        {pair(stepsField,null)}
        {pair(samplerField,schedulerField)}

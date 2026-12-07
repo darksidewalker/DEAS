@@ -670,6 +670,7 @@
   "studio.run.resolution.aspectHeight": "Hauteur du format",
   "studio.run.resolution.megapixels": "Mégapixels",
   "studio.run.resolution.scaling": "Mise à l’échelle",
+  "studio.run.resolution.scalingDirector": "Le Director pose lui-même l’image sur votre canevas (mise à l’échelle propre) ; ce sélecteur ne s’applique qu’à l’edition d’image ordinaire.",
   "studio.run.resolution.invalid": "Utiliser 64–8192 px, multiples de 8, au plus 16 MP.",
   "studio.run.resolution.waiting": "Dimensions de référence en attente. Vérifiez son aperçu.",
   "studio.run.resolution.scale.off": "Désactivée",

@@ -3024,6 +3024,10 @@ fn progress_bound_for_word(
 /// final line naming the bound that ended the wait. `subject` is the correlated id the
 /// line names (a stock job id, or a RefMod export prompt id) — a `&str`, so the silent
 /// path costs no allocation beyond formatting the line it is allowed to write.
+// The cadence, the deadline, the per-word-class stall bounds and the injected consts are ONE physics home shared by
+// the Workbench row driver and the RefMod status verb; splitting the signature into a struct would
+// scatter the law's vocabulary away from the law itself.
+#[allow(clippy::too_many_arguments)]
 async fn poll_row<Read, ReadFut>(
     mut read: Read,
     gap_ms: u64,
@@ -5149,7 +5153,7 @@ mod tests {
             ROW_RUNNING_STALL_MS, 0,
             "`running` carries NO progress bound by policy (0 maps to None in progress_bound_for_word): the hour ROW_DEADLINE_MS and the AF-12b watchdog remain its law"
         );
-        assert!(
+        const _: () = assert!(
             ROW_UNKNOWN_STALL_MS < ROW_DEADLINE_MS,
             "the blind-word bound is inside the hour bound, never a replacement for it"
         );

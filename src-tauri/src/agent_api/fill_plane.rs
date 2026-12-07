@@ -2780,17 +2780,28 @@ pub(crate) fn check_upscale_model_files(
 }
 
 /// One model file's honest stat: tried as `<folder>/<name>` (the seat's own folder, which is how the
-/// backend resolves a bare name) and as `<name>` verbatim (a row that already carries its folder).
-/// A name with an empty, `.` or `..` component never resolves - `comfy_model_name` refuses those at
-/// the shape wall, this is the defense in depth the stat itself needs.
+/// backend resolves a bare name) and as `<name>` verbatim ONLY when the name already carries that
+/// same folder as its first component (a row that spells the category itself). The verbatim form
+/// never admits a file that lives in a DIFFERENT category folder: a `latentUpscale.model` spelled
+/// `upscale_models/x` exists under the root but the backend's latent loader looks inside
+/// `latent_upscale_models/`, so admitting it would let the wall miss exactly the backend failure it
+/// exists to prevent. A name with an empty, `.` or `..` component never resolves -
+/// `comfy_model_name` refuses those at the shape wall, this is the defense in depth the stat itself
+/// needs.
 fn model_file_resolves(roots: &[std::path::PathBuf], folder: &str, name: &str) -> bool {
-    [format!("{folder}/{name}"), name.to_owned()].iter().any(|relative| {
-        let contained = relative
+    let contained = |relative: &str| {
+        relative
             .split(['/', '\\'])
-            .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
-        let within = relative.replace('/', std::path::MAIN_SEPARATOR_STR);
-        contained && roots.iter().any(|root| root.join(&within).is_file())
-    })
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+    };
+    let stat = |relative: &str| {
+        contained(relative)
+            && roots.iter().any(|root| root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR)).is_file())
+    };
+    stat(&format!("{folder}/{name}"))
+        || (name.contains(['/', '\\'])
+            && name.split(['/', '\\']).next() == Some(folder)
+            && stat(name))
 }
 
 /// REF2VA media items from the reference arrays: lane order images, then videos,
@@ -4678,8 +4689,10 @@ fn check_pairing_laws(
             // `denoise` is not refused and not asked for: the fill plane has already written the value the
             // Director's scheduler is built at (`Tier::Pinned`, above). Only the keys with no leg on this
             // path refuse; the latent upscale and the face refiner ride the Director's prepared latent
-            // exactly as they ride a film's.
-            for key in ["inputMask", "imageReference"] {
+            // exactly as they ride a film's. `inputResize` is one of them: the plain still arm scales the
+            // source with an ImageScale node, the Director arm composes none - the timeline's own
+            // `input_scaling` places the picture - so a resize here would validate, queue and be ignored.
+            for key in ["inputMask", "imageReference", "inputResize"] {
                 if has(key) {
                     return Err(refusal(
                         arm,
@@ -5247,6 +5260,63 @@ mod tests {
         .expect("the regenerate-only take pins the interpolation kernel")
         .plan();
         check_upscale_model_files(&still, Some(&roots)).expect("`interpolation` is never stat-ed");
+        // The verbatim spelling of a name only counts in ITS SEAT'S folder. A file that exists
+        // under `upscale_models/` must not admit the same name as a `latentUpscale.model`: the
+        // backend's latent loader looks inside `latent_upscale_models/`, so admitting the
+        // other-category file would let the wall miss exactly the backend failure it prevents.
+        let cross = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(
+                r#"{
+                    "checkpoint": "minimax_h3/model.safetensors",
+                    "positivePrompt": "a lighthouse at dusk",
+                    "outputPrefix": "agent/run",
+                    "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+                    "inputImage": "deas-inputs/pic.png",
+                    "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
+                    "latentUpscale": {"model": "upscale_models/2x-AnimeSharpV4_RCAN.safetensors", "scale": 2, "steps": 8, "denoise": 0.5}
+                }"#,
+            )),
+        )
+        .expect("the shape wall admits the name; the folder is the question")
+        .plan();
+        let cross = check_upscale_model_files(&cross, Some(&roots))
+            .expect_err("a file in another category folder is not this seat's model");
+        let hint = cross.hint().unwrap_or_default().to_owned();
+        assert!(hint.contains("latentUpscale.model"), "{hint}");
+        assert!(hint.contains("latent_upscale_models"), "{hint}: the seat's folder is named");
+        // And a name that spells its OWN seat's folder verbatim stays legal: the file sits exactly
+        // where the loader looks.
+        std::fs::create_dir_all(shelf.path().join("latent_upscale_models")).expect("the seat folder");
+        std::fs::write(
+            shelf.path().join("latent_upscale_models/h3_latent.safetensors"),
+            b"x",
+        )
+        .expect("a latent upscaler on its shelf");
+        let spelled = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(
+                r#"{
+                    "checkpoint": "minimax_h3/model.safetensors",
+                    "positivePrompt": "a lighthouse at dusk",
+                    "outputPrefix": "agent/run",
+                    "diffusion": {"textEncoder": "minimax_h3.safetensors", "clipType": "minimax", "vae": "h3_video_vae.safetensors"},
+                    "inputImage": "deas-inputs/pic.png",
+                    "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
+                    "latentUpscale": {"model": "latent_upscale_models/h3_latent.safetensors", "scale": 2, "steps": 8, "denoise": 0.5}
+                }"#,
+            )),
+        )
+        .expect("the shape wall admits the folder-qualified name")
+        .plan();
+        check_upscale_model_files(&spelled, Some(&roots))
+            .expect("a name spelled with its own seat's folder resolves where the loader looks");
     }
 
     /// The write-gate half of the shelf law (owner ruling 2026-12-06, the second ask): a stored
@@ -6377,11 +6447,18 @@ mod tests {
         );
         // Only the keys whose legs this path does not compose refuse instead of vanishing: the Director
         // encodes the still's own references and a still it composes has no masked-edit form.
+        // `inputResize` joins the list: the plain still arm applies it with an ImageScale node, the
+        // Director arm composes none — the timeline's own input_scaling places the picture — so a
+        // resize here would validate, ride the queue and be silently ignored by the graph.
         for (key, extra) in [
             ("inputMask", r#""inputMask":"deas-inputs/mask.png""#),
             (
                 "imageReference",
                 r#""imageReference":{"visionModel":"clip_vision.safetensors","images":["deas-inputs/c.png"]}"#,
+            ),
+            (
+                "inputResize",
+                r#""inputResize":{"width":1024,"height":1024,"crop":"disabled"}"#,
             ),
         ] {
             let with_key = row.replace(

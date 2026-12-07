@@ -3481,19 +3481,26 @@ fn minimax_h3_refmods_on_a_still_compose_the_director_and_save_frame_zero() {
     let mut strength = i.clone();
     strength["h3Edit"]["refmods"][0]["strength"] = json!(1.5);
     assert!(compile(&strength).is_err(), "refmod strength stays (0, 1]");
-    // Only the two keys with no leg on this path refuse, and they name the RefMod law rather than a
-    // generic shape error: the Director encodes its own references (no second reference mechanism) and
-    // a still this composed has no masked-edit form.
+    // The keys with no leg on this path refuse, and they name the RefMod law rather than a
+    // generic shape error: the Director encodes its own references (no second reference mechanism),
+    // a still this composed has no masked-edit form, and the resize leg is not composed either —
+    // the plain arm's ImageScale node is deleted here, the timeline's own input_scaling places the
+    // picture, so an `inputResize` would validate, queue and be silently ignored.
     for (key, value) in [
         ("inputMask", json!("mask.png")),
         ("imageReference", json!({"images": ["extra.png"]})),
+        ("inputResize", json!({"width": 512, "height": 512, "crop": "disabled"})),
     ] {
         let mut extra = i.clone();
         extra[key] = value;
-        assert!(
-            compile(&extra).is_err(),
-            "{key} has no leg on the Director's still path"
-        );
+        let error = compile(&extra).expect_err("{key} has no leg on the Director's still path");
+        assert!(error.contains(key), "{key}: the refusal names the key: {error}");
+        if key == "inputResize" {
+            assert!(
+                error.contains("h3Edit.ref2img"),
+                "inputResize: the refusal names the switch whose arm has no resize leg: {error}"
+            );
+        }
     }
     let mut masked = i.clone();
     masked["inputImage"] = json!("out.png [output]");
@@ -5460,6 +5467,18 @@ fn graph_equality_tolerates_the_backends_float_drift_and_nothing_else() {
     assert!(
         !same(&json!(1_000_000.0), &json!(1_000_001.0)),
         "a relative tolerance is not an absolute one"
+    );
+    // Integers stay exact in BOTH directions of the check. Seeds, steps and canvas edges are
+    // integers on the wire, and a relative epsilon at seed magnitudes around 1e9 has a floor of a
+    // whole unit — two seeds one step apart would have read as equal and let a foreign graph past
+    // the defense-in-depth wall. The epsilon path opens only where drift is measured: floats.
+    assert!(
+        !same(&json!(1_000_000_000i64), &json!(1_000_000_001i64)),
+        "integer-to-integer comparison is exact: a seed a step away is a different seed"
+    );
+    assert!(
+        same(&json!(1_000_000_000i64), &json!(1_000_000_000.0)),
+        "an integer echoed back as a float is still our number"
     );
 }
 

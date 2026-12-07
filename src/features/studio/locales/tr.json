@@ -670,6 +670,7 @@
   "studio.run.resolution.aspectHeight": "Oran yüksekliği",
   "studio.run.resolution.megapixels": "Megapiksel",
   "studio.run.resolution.scaling": "Giriş ölçekleme",
+  "studio.run.resolution.scalingDirector": "Director resmi tuvale kendisi yerleştirir (kendi ölçeklemesi); bu seçici yalnızca olağan resim düzenlemesi için geçerlidir.",
   "studio.run.resolution.invalid": "64–8192 px, 8’in katları, en fazla 16 MP kullanın.",
   "studio.run.resolution.waiting": "Referans boyutları bekleniyor. Önizlemenin yüklendiğini kontrol edin.",
   "studio.run.resolution.scale.off": "Kapalı",

@@ -670,6 +670,7 @@
   "studio.run.resolution.aspectHeight": "Высота соотношения",
   "studio.run.resolution.megapixels": "Мегапиксели",
   "studio.run.resolution.scaling": "Масштабирование входа",
+  "studio.run.resolution.scalingDirector": "Director сам размещает кадр на вашем холсте (собственное масштабирование); этот выбор работает только для обычного редактирования изображений.",
   "studio.run.resolution.invalid": "Используйте 64–8192 px, кратные 8, максимум 16 МП.",
   "studio.run.resolution.waiting": "Жду размеры референса. Проверьте, что превью загружается.",
   "studio.run.resolution.scale.off": "Выкл.",

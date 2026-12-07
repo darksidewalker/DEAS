@@ -670,6 +670,7 @@
   "studio.run.resolution.aspectHeight": "比例高度",
   "studio.run.resolution.megapixels": "百万像素",
   "studio.run.resolution.scaling": "输入缩放",
+  "studio.run.resolution.scalingDirector": "Director 静帧会把图片自行放置到你的画布上（自带缩放）；此选择器仅适用于普通图片编辑。",
   "studio.run.resolution.invalid": "请使用64–8192像素、8的倍数，总计不超过16 MP。",
   "studio.run.resolution.waiting": "正在等待读取参考尺寸。请检查预览能否加载。",
   "studio.run.resolution.scale.off": "关闭",

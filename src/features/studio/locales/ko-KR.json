@@ -670,6 +670,7 @@
   "studio.run.resolution.aspectHeight": "가로세로 높이",
   "studio.run.resolution.megapixels": "메가픽셀",
   "studio.run.resolution.scaling": "입력 스케일링",
+  "studio.run.resolution.scalingDirector": "Director 스틸은 그림을 캔버스에 직접 배치합니다(자체 배율). 이 선택기는 일반 그림 편집에만 적용됩니다.",
   "studio.run.resolution.invalid": "64~8192px, 8의 배수, 최대 16MP를 사용하세요.",
   "studio.run.resolution.waiting": "참조 치수를 기다리는 중입니다. 미리보기가 로드되는지 확인하세요.",
   "studio.run.resolution.scale.off": "끄기",

@@ -890,7 +890,7 @@ pub(crate) fn resolve(
     let mut fields = Vec::with_capacity(DIAL_FIELDS.len() + SHEET_EXTRA_FIELDS.len() + 1);
     for (name, get) in DIAL_FIELDS
         .into_iter()
-        .chain(SHEET_EXTRA_FIELDS.into_iter())
+        .chain(SHEET_EXTRA_FIELDS)
     {
         let hit = tiers
             .iter()

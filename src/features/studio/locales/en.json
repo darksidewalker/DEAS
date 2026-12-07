@@ -670,6 +670,7 @@
   "studio.run.resolution.aspectHeight": "Aspect height",
   "studio.run.resolution.megapixels": "Megapixels",
   "studio.run.resolution.scaling": "Input scaling",
+  "studio.run.resolution.scalingDirector": "The Director still places the picture on your canvas itself (its own input scaling); this picker applies only to the ordinary picture edit.",
   "studio.run.resolution.invalid": "Use 64–8192 px, multiples of 8, at most 16 MP.",
   "studio.run.resolution.waiting": "Waiting for reference dimensions. Check that the preview loads.",
   "studio.run.resolution.scale.off": "Off",

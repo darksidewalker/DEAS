@@ -539,6 +539,38 @@ test('IPC fixture: MiniMax H3 picture edits carry RefMods as h3Edit rows with th
  expect(edit.audioVae).toBe('MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors');
  expect(edit.ref2img).toBe(true); // the rows travel with the named switch, exactly as the door requires
  expect((vi.mocked(runWorkbenchJob).mock.calls[1][1] as unknown as {denoise:number}).denoise).toBe(1); // the pinned schedule is what the row sends
+ // The scaling picker cannot run beside the Director: the plain arm applies it with an input resize,
+ // the Director's own timeline places the picture on the row's canvas. So the control is locked with
+ // its law as the title, and a stored scaling mode never reaches the wire as `inputResize` (a value
+ // the compiler now refuses by name beside `ref2img`). fireEvent bypasses the disabled box to prove
+ // the wire ignores the stored mode, not just that the user cannot pick one.
+ const scaling=document.querySelector<HTMLSelectElement>('[data-input-scaling]')!;
+ expect(scaling.disabled).toBe(true);
+ expect(scaling.title).toContain('Director');
+ expect(document.querySelector('[data-scaling-director]')).not.toBeNull();
+ fireEvent.change(scaling,{target:{value:'pad'}}); // a mode the PLAIN arm would honour with an inputResize
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(3));
+ const scaled=(vi.mocked(runWorkbenchJob).mock.calls[2][1] as unknown as Record<string,unknown>);
+ expect(scaled).not.toHaveProperty('inputResize'); // the resize leg is not composed on this arm
+ // Closing the lane clears the rows it closed — the switch's own toggle-off law applied at the
+ // pipeline boundary: a masked edit composes no Director, so filled rows must not sit hidden in
+ // state while the run silently emits a stock `h3Edit` without them.
+ fireEvent.click(document.querySelector('[data-edit="inpaint"]')!);
+ await waitFor(()=>expect(document.querySelector('[data-ref2img]')).toBeNull());
+ fireEvent.click(document.querySelector('[data-edit="resample"]')!);
+ await waitFor(()=>expect(document.querySelector('[data-ref2img]')).not.toBeNull());
+ // The switch stayed engaged, but the rows the mask closed are gone — a later run carries the arm,
+ // not references the user can no longer see.
+ expect(document.querySelector('[data-refmods]')).not.toBeNull();
+ expect(document.querySelector('[data-refmod="chars/hero"]')).toBeNull();
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(4));
+ const cleared=(vi.mocked(runWorkbenchJob).mock.calls[3][1] as unknown as {h3Edit:{ref2img?:boolean;refmods?:unknown[]}}).h3Edit;
+ expect(cleared.ref2img).toBe(true);
+ expect(cleared).not.toHaveProperty('refmods');
 });
 
 // The switch alone (owner ruling 2026-12-06): `h3Edit.ref2img: true` is what engages the Director still arm,
