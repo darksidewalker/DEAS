@@ -61,10 +61,26 @@ bound; the host's inference service was left running and its port released after
   (7 638 bytes, `ffprobe` duration 1.000000 s) — core `LoadVideo` resolves a hard-linked placed source, which is what
   the zero-copy path relies on. `MemAvailable` stayed at 4.3-5.0 GiB throughout and the port was free again after.
 
-**Not measured:** a Windows run (the configured Windows test host stayed unreachable, so `deas.exe` is still
-unexecuted) and a real **Stems** run of the audio stage — this host's installed Stems runtime is pinned to torch
-2.8.0 against the current 2.12.1 lock, so `available("stems")` is false and the ignored `smule_real_*` acceptance
-(the one that now asserts the separator's per-window progress reports) still needs a re-provisioned runtime.
+**Real-model audio stage acceptance (same session, isolated artifact root).** The ignored
+`audio_real_install_deep_stems_cpu` was run against a **fresh** `DEAS_AUDIO_RUNTIME_DIR`
+(`AI-Ressources/deas-verification/audio-0397`, 3.4 GiB) so the host's existing November runtime stayed untouched:
+the install path fetched the current lock (torch 2.12.1 / torchaudio 2.11.1 CPU, the pinned Smule revision and
+checkpoint) and the real CPU chain passed in **212 s** — `real deep/speech CPU: 1.41 s`, then real `stems/mix` and
+`stems/speech`, each with sample-count equality, unchanged video packets, an unchanged source file, a refused
+replacement of an existing product and a scoped `AUDIO_CANCELLED:` attempt that left no partial file.
+- The separator's **progress law** then ran against that real model
+  (`smule_real_short_and_overlapping_cpu`, 169 s): 44 101 samples (1 s) → reports `[(1000, 1000)]` of 1000 ms;
+  396 901 samples (9 s) → reports `[(4000, 9000), (9000, 9000)]` of 9000 ms — one report per separation window,
+  never backwards, ending exactly at the media length the bar shows. Same run: 54.1 s and 114.4 s wall, complement
+  error 0, exact vocal/instrumental/remix sample counts. That is the evidence that the issue #92 queue line
+  (*Enhancing audio (Stems)… 4 sec / 9 sec*) reflects real work, not a decoration.
+- `MemAvailable` stayed at 3.8-6.0 GiB with 90 GiB swap free during these runs; nothing was OOM-killed and the
+  host's live inference service kept running.
+
+**Not measured:** a Windows run — the configured Windows test host stayed unreachable
+(`ssh: connect to host … port 22: No route to host`), so `deas.exe` is still unexecuted and the reported Windows
+symptoms stay user-verified only; and CUDA/Stems-on-GPU (`smule_real_short_cuda`, `gpu_provision_repair_real`: the
+GPU remained held by the unrelated live inference service, 31.4/32.6 GiB at 98 % util).
 
 
 ## Release 0.3.96 (published)
