@@ -2434,7 +2434,7 @@ test('an H3 model without a VAE suggests the Comfy-Org VAE files, filtered to th
  });
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  const companion=await waitFor(()=>{const el=document.querySelector('[data-model-companion="vaes"]');expect(el).not.toBeNull();return el!;});
- expect(companion.textContent).toContain('h3_sol_vae_int8');
+ expect(companion.textContent).toContain('h3_video_vae_int8');
  fireEvent.click(within(companion as HTMLElement).getByRole('button'));
  const dialog=document.querySelector('[data-companion-download]') as HTMLElement;
  await waitFor(()=>expect(vi.mocked(invoke).mock.calls.some(([c,a])=>c==='native_download_browse'&&JSON.stringify(a).includes('Comfy-Org/MiniMax-H3'))).toBe(true));

@@ -49,14 +49,14 @@ test('component overrides default off and restored values require every boolean 
  for(const value of [null,{},[],{...defaultComponentOverrides,textEncoders:'true'},{...defaultComponentOverrides,other:true}])expect(isComponentOverrides(value)).toBe(false);
 });
 
-test.each(['minimax-h3','minimax-h3-hyperflow'])('auto-selection ranks by family pattern order: %s defaults to the Sol INT8 VAE, then Sol, then the video VAE',id=>{
+test.each(['minimax-h3','minimax-h3-hyperflow'])('auto-selection ranks by family pattern order: %s defaults to the video INT8 ConvRot VAE, then the video fp16, then Sol (owner decision 2026-12-07: Sol grid seams)',id=>{
  const h3=families.find(f=>f.id===id)!;
  const vae=(name:string,component?:string)=>model('vae','MiniMaxH3/'+name,component);
- const files=[vae('minimax_h3_audio_vae_fp32.safetensors','h3_audio_vae'),vae('minimax_h3_video_vae_fp16.safetensors','h3_video_vae'),vae('minimax_h3_video_vae_int8_convrot.safetensors','h3_video_vae'),vae('minimax_h3_sol_vae_fp16.safetensors'),vae('minimax_h3_sol_vae_int8_convrot.safetensors')];
- // Header-identified video VAEs and name-matched Sol files rank on one scale (A/B 2026-12-05, vaesNote).
- expect(componentFiles(files,h3,'vaes').map(n=>n.split('/').pop())).toEqual(['minimax_h3_sol_vae_int8_convrot.safetensors','minimax_h3_sol_vae_fp16.safetensors','minimax_h3_video_vae_fp16.safetensors','minimax_h3_video_vae_int8_convrot.safetensors']);
- // Without Sol the video VAE stays the pick, header identity or filename alone.
- expect(componentFiles(files.slice(0,3),h3,'vaes')[0]).toContain('minimax_h3_video_vae_fp16');
+ const files=[vae('minimax_h3_audio_vae_fp32.safetensors','h3_audio_vae'),vae('minimax_h3_video_vae_fp16.safetensors','h3_video_vae'),vae('minimax_h3_video_vae_int8_convrot.safetensors','h3_video_vae_int8'),vae('minimax_h3_sol_vae_fp16.safetensors'),vae('minimax_h3_sol_vae_int8_convrot.safetensors')];
+ // Header-identified video VAEs rank first (int8 before fp16); name-matched Sol files follow (vaesNote).
+ expect(componentFiles(files,h3,'vaes').map(n=>n.split('/').pop())).toEqual(['minimax_h3_video_vae_int8_convrot.safetensors','minimax_h3_video_vae_fp16.safetensors','minimax_h3_sol_vae_int8_convrot.safetensors','minimax_h3_sol_vae_fp16.safetensors']);
+ // Without Sol files the video INT8 ConvRot stays the pick, header identity or filename alone.
+ expect(componentFiles(files.slice(0,3),h3,'vaes')[0]).toContain('minimax_h3_video_vae_int8_convrot.safetensors');
  expect(componentFiles([vae('minimax_h3_video_vae_fp16.safetensors')],h3,'vaes')).toEqual(['MiniMaxH3/minimax_h3_video_vae_fp16.safetensors']);
  expect(componentFiles(files,h3,'audioVaes')).toEqual(['MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors']);
 });

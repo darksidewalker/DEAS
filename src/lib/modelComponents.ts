@@ -10,7 +10,7 @@ export interface ComponentFamily {
 export const defaultComponentOverrides={textEncoders:false,vaes:false,audioVaes:false,textProjections:false};
 export const isComponentOverrides=(value:unknown):value is typeof defaultComponentOverrides=>!!value&&typeof value==='object'&&Object.keys(value).length===componentSlots.length&&componentSlots.every(key=>typeof (value as Record<string,unknown>)[key]==='boolean');
 
-/** Header identities win over filename hints; explicit overrides only widen the current category. Broken files are never offered, so auto-selection cannot pick a truncated model. Matches rank by the family's declared pattern order, so the first listed pattern is the recommended default (e.g. H3 lists Sol INT8, then Sol, before the video VAE: measured A/B in builtin.json `vaesNote`). */
+/** Header identities win over filename hints; explicit overrides only widen the current category. Broken files are never offered, so auto-selection cannot pick a truncated model. Matches rank by the family's declared pattern order, so the first listed pattern is the recommended default (e.g. H3 lists the video INT8 ConvRot first, then the video fp16, then Sol: owner decision 2026-12-07 after the Sol grid seams, builtin.json `vaesNote`). */
 export function componentFiles(models:readonly LocalModel[],family:ComponentFamily,slot:ComponentSlot,all=false):string[] {
  const categories=slot==='vaes'||slot==='audioVaes'?['vae']:['text_encoders','clip'];
  const patterns=family[slot]??[],identities=family.components?.[slot]??[];

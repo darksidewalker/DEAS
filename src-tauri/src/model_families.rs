@@ -1029,6 +1029,19 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
         {
             return Some("ltx-2.5-video-vae");
         }
+        // H3 video VAE int8 ConvRot: same architecture as the fp16 one, but the quantized blocks
+        // carry comfy_quant/weight_scale tensors (measured on minimax_h3_video_vae_int8_convrot.
+        // safetensors 2026-12-07). Owner decision 2026-12-07: the seam-free default pick - the Sol
+        // decoder leaves faint seams on its 128-px attention-window grid on smooth skin
+        // (Comfy-Org/ComfyUI#17429); the video VAE shows none at either precision.
+        if head.get("decoder.transformer_blocks.0.ff.w1.comfy_quant").is_some()
+            && head.get("decoder.transformer_blocks.0.attn.to_qkv.weight_scale").is_some()
+            && shape("encoder.conv_in.weight", &[128, 3, 3, 3, 3])
+            && shape("encoder.conv_out.weight", &[48, 1024, 3, 3, 3])
+            && shape("decoder.transformer_blocks.0.ff.w1.weight", &[16384, 2048])
+        {
+            return Some("h3_video_vae_int8");
+        }
         // H3 video VAE: measured from the MiniMax H3 Comfy package 2026-11-22, file
         // vae/Minimax/minimax_h3_video_vae_fp16.safetensors; id = builtin family vaes list, never invented.
         if shape("encoder.conv_in.weight", &[128, 3, 3, 3, 3])
@@ -2615,6 +2628,20 @@ mod tests {
                 );
             }
         }
+        // The int8 ConvRot variant is told apart by its quantization tensors, not by shapes alone.
+        let int8: Signature<'_> = &[
+            ("encoder.conv_in.weight", &[128, 3, 3, 3, 3]),
+            ("encoder.conv_out.weight", &[48, 1024, 3, 3, 3]),
+            ("decoder.transformer_blocks.0.ff.w1.weight", &[16384, 2048]),
+            ("decoder.transformer_blocks.0.ff.w1.comfy_quant", &[16384, 2048]),
+            ("decoder.transformer_blocks.0.attn.to_qkv.weight_scale", &[16384, 2048]),
+        ];
+        let path =
+            component_file(dir.path(), "minimax_h3_video_vae_int8_convrot.safetensors", int8);
+        assert_eq!(detect_component("vae", &path), Some("h3_video_vae_int8"));
+        // Without the quantization tensors the same shapes stay the fp16 id.
+        let path = component_file(dir.path(), "minimax_h3_video_vae_fp16.safetensors", video);
+        assert_eq!(detect_component("vae", &path), Some("h3_video_vae"));
         // Near-miss: 16-channel latent statistics are not the H3 audio VAE.
         let mut narrow = audio.to_vec();
         narrow[0].1 = &[16];

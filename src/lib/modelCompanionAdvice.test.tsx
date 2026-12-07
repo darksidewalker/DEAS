@@ -30,11 +30,11 @@ test('only caller-trusted exact file basenames associate; labels, repositories a
  expect(modelCompanionAdvice(model,[]).every(s=>s.entries.length===0)).toBe(true);
 });
 
-test('H3 suggests its Comfy-Org VAE files, the recommended Sol INT8 first, from family data',()=>{
+test('H3 suggests its Comfy-Org VAE files, the recommended video INT8 ConvRot first, from family data',()=>{
  const h3:LocalModel={...model,name:'h3.safetensors',family:'minimax-h3'};
  const vaes=modelCompanionAdvice(h3,[]).find(s=>s.slot==='vaes')!;
  expect(vaes.download).toEqual({entry:'comfy-org-minimax-h3',files:['minimax_h3_sol_vae_int8_convrot.safetensors','minimax_h3_video_vae_int8_convrot.safetensors','minimax_h3_video_vae_fp16.safetensors','minimax_h3_sol_vae_fp16.safetensors']});
- expect(vaes.patterns[0]).toBe('h3_sol_vae_int8');
+ expect(vaes.patterns[0]).toBe('h3_video_vae_int8');
  expect(modelCompanionAdvice(h3,[]).find(s=>s.slot==='audioVaes')?.download?.files).toEqual(['minimax_h3_audio_vae_fp32.safetensors']);
  expect(modelCompanionAdvice(model,[]).every(s=>s.download===undefined)).toBe(true);
 });
