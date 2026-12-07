@@ -46,10 +46,25 @@ again only the two documented load-timing shutdown fixtures (green alone **2/2 i
 `npm run typecheck` clean; `npm run test:core` **300/300**; `npm run test:ui` 154 files / **2 673 tests** with the same
 load-timing `Workbench.dials.test.tsx` failure, green alone **26/26**.
 
-**Not measured:** the same as 0.3.96 — no live owned-backend run and no Windows execution (the configured Windows test
-host was unreachable; this host's GPU and RAM stayed held by an unrelated live inference service, with `earlyoom -m 5`
-one threshold away). The ceiling law above is measured against the shipped ComfyUI server code rather than a running
-DEAS backend.
+**Live acceptance on the owned backend (core nodes, CPU, inside a `systemd-run --user --scope -p MemoryMax=2500M`
+bound; the host's inference service was left running and its port released afterwards).**
+`AI-Ressources/deas-verification/live97-run.sh` and `live97-placement.sh` start the owned environment's own
+`main.py` with DEAS's folder arguments on a scratch port, so this is the real server, not a re-enactment:
+
+- stock start line → `/features` answers `max_upload_size: 104857600`, and `POST /upload/image` with a 130 MiB
+  reference answers **`HTTP 413 Maximum request body size 104857600 exceeded.`** — the reported symptom, reproduced;
+- the start line DEAS 0.3.96+ uses (`--max-upload-size 528`) → `/features` answers **`553648128.0`** (the float form
+  that 0.3.96 threw away), and the same 130 MiB upload answers **`HTTP 200`** `{"name": "big.mp4", …}`;
+- the placement law end to end: a previous product (`output/raw/tve/DEAS-00001-audio.mp4`) was hard-linked into the
+  input root (`links=2`, source left untouched) and a real `/prompt` with core `LoadVideo {file:
+  "deas-input-live.mp4"}` validated with empty `node_errors`, executed and wrote `output/acceptance/live_00001_.mp4`
+  (7 638 bytes, `ffprobe` duration 1.000000 s) — core `LoadVideo` resolves a hard-linked placed source, which is what
+  the zero-copy path relies on. `MemAvailable` stayed at 4.3-5.0 GiB throughout and the port was free again after.
+
+**Not measured:** a Windows run (the configured Windows test host stayed unreachable, so `deas.exe` is still
+unexecuted) and a real **Stems** run of the audio stage — this host's installed Stems runtime is pinned to torch
+2.8.0 against the current 2.12.1 lock, so `available("stems")` is false and the ignored `smule_real_*` acceptance
+(the one that now asserts the separator's per-window progress reports) still needs a re-provisioned runtime.
 
 
 ## Release 0.3.96 (published)
