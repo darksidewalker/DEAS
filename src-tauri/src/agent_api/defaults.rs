@@ -155,7 +155,9 @@ impl Dials {
             ));
         }
         if self.upscale_model.as_deref() == Some("") {
-            problems.push(format!("{block}.upscaleModel must not be empty when present"));
+            problems.push(format!(
+                "{block}.upscaleModel must not be empty when present"
+            ));
         }
         for (key, value) in [
             ("refine", self.refine.as_ref()),
@@ -888,10 +890,7 @@ pub(crate) fn resolve(
         (Tier::Stock, stock.as_ref()),
     ];
     let mut fields = Vec::with_capacity(DIAL_FIELDS.len() + SHEET_EXTRA_FIELDS.len() + 1);
-    for (name, get) in DIAL_FIELDS
-        .into_iter()
-        .chain(SHEET_EXTRA_FIELDS)
-    {
+    for (name, get) in DIAL_FIELDS.into_iter().chain(SHEET_EXTRA_FIELDS) {
         let hit = tiers
             .iter()
             .find_map(|(tier, block)| block.and_then(get).map(|value| (*tier, value)));
@@ -1411,33 +1410,46 @@ mod tests {
             Some("4x-UltraSharp.safetensors")
         );
         assert!(target.refine.as_ref().is_some_and(Value::is_object));
-        assert!(target
-            .latent_upscale
-            .as_ref()
-            .is_some_and(Value::is_object));
+        assert!(target.latent_upscale.as_ref().is_some_and(Value::is_object));
 
         // Three-state merge on a knob: `null` clears it, absence keeps it.
         let clear: serde_json::Map<String, Value> =
             serde_json::from_str(r#"{"imageCompression":null}"#).expect("parses");
         apply_patch(&clear, &mut target).expect("null clears the encode dial");
         assert_eq!(target.image_compression, None);
-        assert_eq!(target.video_compression, Some(19), "absent keeps what was stored");
+        assert_eq!(
+            target.video_compression,
+            Some(19),
+            "absent keeps what was stored"
+        );
 
         // Out of range, in both directions of the reversed scale, naming the key and the law.
         // A malformed SHAPE answers at the patch leg; a bad RANGE answers at the validation
         // leg — either way the refusal names the key the operator must fix.
         for (body, needle) in [
-            (r#"{"imageCompression":101}"#, "imageCompression must be an integer 0..=100"),
-            (r#"{"videoCompression":52}"#, "videoCompression must be an integer 0..=51"),
-            (r#"{"refine":[1,2]}"#, "dials.refine must be a JSON object or null"),
-            (r#"{"latentUpscale":3}"#, "dials.latentUpscale must be a JSON object or null"),
+            (
+                r#"{"imageCompression":101}"#,
+                "imageCompression must be an integer 0..=100",
+            ),
+            (
+                r#"{"videoCompression":52}"#,
+                "videoCompression must be an integer 0..=51",
+            ),
+            (
+                r#"{"refine":[1,2]}"#,
+                "dials.refine must be a JSON object or null",
+            ),
+            (
+                r#"{"latentUpscale":3}"#,
+                "dials.latentUpscale must be a JSON object or null",
+            ),
         ] {
-            let patch: serde_json::Map<String, Value> =
-                serde_json::from_str(body).expect("parses");
+            let patch: serde_json::Map<String, Value> = serde_json::from_str(body).expect("parses");
             let mut fresh = Dials::default();
             let problem = match apply_patch(&patch, &mut fresh) {
-                Ok(()) => validate_dials("combos.anima:t2i", &fresh)
-                    .expect_err("{body} is out of range"),
+                Ok(()) => {
+                    validate_dials("combos.anima:t2i", &fresh).expect_err("{body} is out of range")
+                }
                 Err(problem) => problem,
             };
             assert!(problem.contains(needle), "names the law: {problem}");
@@ -1447,9 +1459,8 @@ mod tests {
     #[test]
     fn the_ladder_reports_a_stored_knob_with_its_tier_and_the_floor_otherwise() {
         let mut sheet = DefaultsSheet::default();
-        let stored: Dials =
-            serde_json::from_str(r#"{"imageCompression":2,"videoCompression":19}"#)
-                .expect("parses");
+        let stored: Dials = serde_json::from_str(r#"{"imageCompression":2,"videoCompression":19}"#)
+            .expect("parses");
         sheet.combos.insert("anima:t2i".to_owned(), stored);
         let fields = resolve(Some("anima"), Some("t2i"), None, &sheet);
         let source = |name: &str| {

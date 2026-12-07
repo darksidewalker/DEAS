@@ -1066,21 +1066,22 @@ pub(crate) fn sheet_key_refusal(
         let shape = if video_arm && name == "latentUpscale" {
             check_video_passthrough_shape(name, family, &value)
         } else if matches!(name, "refine" | "upscaleModel" | "latentUpscale") {
-            check_passthrough_shape(name, &value)
-                .and_then(|()| {
-                    if name == "latentUpscale" {
-                        check_latent_pass_shape(family, &value)
-                    } else {
-                        Ok(())
-                    }
-                })
+            check_passthrough_shape(name, &value).and_then(|()| {
+                if name == "latentUpscale" {
+                    check_latent_pass_shape(family, &value)
+                } else {
+                    Ok(())
+                }
+            })
         } else {
             Ok(())
         };
         if let Err(problem) = shape {
             return Err(format!(
                 "dials.{name} cannot be stored for '{family}:{mode}': {}",
-                problem.hint().unwrap_or("the value breaks the key's own shape law")
+                problem
+                    .hint()
+                    .unwrap_or("the value breaks the key's own shape law")
             ));
         }
     }
@@ -1100,7 +1101,9 @@ const SHEET_ACCESSORS: [(&str, defaults::DialAccessor); 5] = [
         d.video_compression.map(|value| json!(value))
     }),
     ("refine", |d| d.refine.clone()),
-    ("upscaleModel", |d| d.upscale_model.clone().map(Value::String)),
+    ("upscaleModel", |d| {
+        d.upscale_model.clone().map(Value::String)
+    }),
     ("latentUpscale", |d| d.latent_upscale.clone()),
 ];
 
@@ -1386,10 +1389,9 @@ pub(crate) fn fill_at(
     // itself, unpadded, crop disabled. A row that named its own model still answers its own
     // missing resize, exactly as before this leg.
     if resize_from_sheet && !extras.contains_key("inputResize") {
-        if let (Some(width), Some(height)) = (
-            dial_value(&fields, "width"),
-            dial_value(&fields, "height"),
-        ) {
+        if let (Some(width), Some(height)) =
+            (dial_value(&fields, "width"), dial_value(&fields, "height"))
+        {
             extras.insert(
                 "inputResize".to_owned(),
                 json!({ "width": width, "height": height, "crop": "disabled" }),
@@ -2611,11 +2613,7 @@ pub(crate) fn check_refmod_bundles(
             "{listed}: no configured models folder is readable, so the door cannot stat the engine's `refmods` folder (`<models root>/refmods`) — open the owned DEAS environment, or drop the `refmods` rows rather than queue a render that would skip them"
         )));
     }
-    let example = arms[0]
-        .1
-        .first()
-        .map(String::as_str)
-        .unwrap_or("bundle");
+    let example = arms[0].1.first().map(String::as_str).unwrap_or("bundle");
     let bare = crate::jobs_video::refmod_bundle_name(example);
     Err(ApiError::new(ErrorKind::RefmodMissing).with_hint(format!(
         "{listed}: no such bundle in the engine's `refmods` folder. The file must sit at `<models root>/refmods/<name>.safetensors` and the row may name it EITHER bare (\"{bare}\") OR with the file extension (\"{bare}.safetensors\"); the Workbench's Read RefMod library lists the names that resolve, and POST /v1/refmods builds a missing one from pictures"
@@ -2629,10 +2627,10 @@ pub(crate) fn check_refmod_bundles(
 /// those, this is the defense in depth the stat itself needs.
 fn refmod_bundle_resolves(roots: &[std::path::PathBuf], name: &str) -> bool {
     let bare = crate::jobs_video::refmod_bundle_name(name);
-    let contained = bare.split(['/', '\\'])
+    let contained = bare
+        .split(['/', '\\'])
         .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
-    let within = format!("refmods/{bare}.safetensors")
-        .replace('/', std::path::MAIN_SEPARATOR_STR);
+    let within = format!("refmods/{bare}.safetensors").replace('/', std::path::MAIN_SEPARATOR_STR);
     contained && roots.iter().any(|root| root.join(&within).is_file())
 }
 
@@ -2692,7 +2690,8 @@ const MODEL_SHELF_LAW: &str = "An upscale model must sit at `<models root>/upsca
 
 /// The words the backend uses when the file is not there - quoted, never restated, so the door's
 /// hint and the failure it prevents are visibly the same fault.
-const BACKEND_MISSING_MODEL: &str = "Diagnostic upscaleModels are not available on this backend: <name>";
+const BACKEND_MISSING_MODEL: &str =
+    "Diagnostic upscaleModels are not available on this backend: <name>";
 
 /// The same law one step EARLIER, at the sheet WRITE (owner ruling 2026-12-06): a stored default is
 /// the shape of every dial-free row of its scope, so a name the library does not have is caught where
@@ -2718,7 +2717,9 @@ pub(crate) fn check_stored_model_names(
     let missing = named
         .iter()
         .filter(|(_, name, folder)| !model_file_resolves(roots, folder, name))
-        .map(|(seat, name, folder)| format!("dials.{seat}: {name} (looked in `<models root>/{folder}/`)"))
+        .map(|(seat, name, folder)| {
+            format!("dials.{seat}: {name} (looked in `<models root>/{folder}/`)")
+        })
         .collect::<Vec<_>>();
     if missing.is_empty() {
         return Ok(());
@@ -2796,7 +2797,10 @@ fn model_file_resolves(roots: &[std::path::PathBuf], folder: &str, name: &str) -
     };
     let stat = |relative: &str| {
         contained(relative)
-            && roots.iter().any(|root| root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR)).is_file())
+            && roots.iter().any(|root| {
+                root.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR))
+                    .is_file()
+            })
     };
     stat(&format!("{folder}/{name}"))
         || (name.contains(['/', '\\'])
@@ -4434,10 +4438,12 @@ fn check_family_grid(family: &str, extras: &Map<String, Value>) -> Result<(), Ap
 /// (`the_ref2img_refusal_words_are_lifted_from_the_production_source`) can grep it: the door and the
 /// stock compiler must tell the same story, and a row's hint is the only diagnosis a bot gets.
 const H3_REF2IMG_ROWS_LAW: &str = "the stock picture-edit node has no reference lane: RefMod latents are loaded only by MiniMaxH3Director, so h3Edit.ref2img must be true to carry them";
-const H3_REF2IMG_AUDIO_LAW: &str = "travels with h3Edit.ref2img: a listed ComfyUI model name for the Director guide's audio VAE";
+const H3_REF2IMG_AUDIO_LAW: &str =
+    "travels with h3Edit.ref2img: a listed ComfyUI model name for the Director guide's audio VAE";
 const H3_REF2IMG_AUDIO_ORPHAN_LAW: &str = "travels with h3Edit.ref2img: it is the Director's component, and the stock picture-edit arm has no audio VAE to load";
 const H3_REF2IMG_SHAPE_LAW: &str = "is a JSON boolean: true engages the Director still arm (its RefMod lane and a free canvas at the requested width/height), false or absent stays the stock picture-edit arm";
-const H3_REF2IMG_ROWS_SHAPE_LAW: &str = "is an array of {slot, name, strength, description?} rows, or absent entirely";
+const H3_REF2IMG_ROWS_SHAPE_LAW: &str =
+    "is an array of {slot, name, strength, description?} rows, or absent entirely";
 
 fn check_pairing_laws(
     plan: &IntentPlan,
@@ -4920,7 +4926,10 @@ mod tests {
         let plan = fill("anima", "t2i", None, &DefaultsSheet::default(), None)
             .expect("bare t2i fills")
             .plan();
-        assert_eq!(dial_value(&plan.fields, "imageCompression"), Some(json!(44)));
+        assert_eq!(
+            dial_value(&plan.fields, "imageCompression"),
+            Some(json!(44))
+        );
         assert_eq!(dial_source(&plan.fields, "imageCompression"), "floor");
     }
 
@@ -4932,7 +4941,10 @@ mod tests {
         let plan = fill("anima", "t2i", None, &sheet, Some(&request))
             .expect("the row's own control key fills")
             .plan();
-        assert_eq!(dial_value(&plan.fields, "imageCompression"), Some(json!(90)));
+        assert_eq!(
+            dial_value(&plan.fields, "imageCompression"),
+            Some(json!(90))
+        );
         assert_eq!(dial_source(&plan.fields, "imageCompression"), "request");
     }
 
@@ -4942,7 +4954,8 @@ mod tests {
         // model, and the door writes the only resize the stock pairing law admits
         // (`jobs.rs:1141-1172`: the dimensions plus padding equal the canvas — unpadded, that
         // IS the canvas). The row still names its own input image: content is never defaulted.
-        let sheet = sheet(r#"{"combos":{"anima:upscale":{"upscaleModel":"4x-UltraSharp.safetensors"}}}"#);
+        let sheet =
+            sheet(r#"{"combos":{"anima:upscale":{"upscaleModel":"4x-UltraSharp.safetensors"}}}"#);
         let mut request = full_slots();
         extend(&mut request, r#"{"inputImage":"in/seed.png"}"#);
         let dials = Dials {
@@ -4977,8 +4990,14 @@ mod tests {
             height: Some(1024),
             ..Dials::default()
         };
-        let error = fill("anima", "upscale", Some(&dials), &DefaultsSheet::default(), Some(&request))
-            .expect_err("the row owes its own inputResize");
+        let error = fill(
+            "anima",
+            "upscale",
+            Some(&dials),
+            &DefaultsSheet::default(),
+            Some(&request),
+        )
+        .expect_err("the row owes its own inputResize");
         let refusal = body(error);
         assert!(
             hint_names(&refusal, "inputResize"),
@@ -4998,14 +5017,16 @@ mod tests {
             "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0},
             "latentUpscale": {"model": "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors", "scale": 2}
         }"#;
-        let refused = body(fill(
-            "minimax-h3",
-            "i2i",
-            None,
-            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
-            Some(&extras(still)),
-        )
-        .expect_err("`{model, scale}` is not a minimax-h3 latent pass"));
+        let refused = body(
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+                Some(&extras(still)),
+            )
+            .expect_err("`{model, scale}` is not a minimax-h3 latent pass"),
+        );
         assert_eq!(refused["reason"], "bodyInvalid");
         assert!(
             hint_names(&refused, "owns this key's recipe per family"),
@@ -5026,7 +5047,9 @@ mod tests {
 
     #[test]
     fn a_latent_pass_stored_before_the_recipe_law_is_dropped_not_queued() {
-        let sheet = sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}},"combos":{"minimax-h3:i2i":{"latentUpscale":{"model":"up.safetensors","scale":2}}}}"#);
+        let sheet = sheet(
+            r#"{"families":{"minimax-h3":{"denoise":0.6}},"combos":{"minimax-h3:i2i":{"latentUpscale":{"model":"up.safetensors","scale":2}}}}"#,
+        );
         let row = r#"{
             "checkpoint": "minimax_h3/model.safetensors",
             "positivePrompt": "a lighthouse at dusk",
@@ -5035,15 +5058,9 @@ mod tests {
             "inputImage": "deas-inputs/pic.png",
             "h3Edit": {"shiftVideo": 1.0, "shiftAudio": 1.0}
         }"#;
-        let plan = fill(
-            "minimax-h3",
-            "i2i",
-            None,
-            &sheet,
-            Some(&extras(row)),
-        )
-        .expect("the row still renders without the stored pass")
-        .plan();
+        let plan = fill("minimax-h3", "i2i", None, &sheet, Some(&extras(row)))
+            .expect("the row still renders without the stored pass")
+            .plan();
         assert!(
             !plan.extras.contains_key("latentUpscale"),
             "an illegal stored block never rides the row"
@@ -5059,7 +5076,9 @@ mod tests {
 
     #[test]
     fn a_stored_latent_pass_is_dropped_from_a_row_that_carries_no_h3_edit() {
-        let sheet = sheet(r#"{"combos":{"minimax-h3:i2i":{"latentUpscale":{"model":"up.safetensors","scale":2,"steps":8,"denoise":0.5}}}}"#);
+        let sheet = sheet(
+            r#"{"combos":{"minimax-h3:i2i":{"latentUpscale":{"model":"up.safetensors","scale":2,"steps":8,"denoise":0.5}}}}"#,
+        );
         let mut request = full_slots();
         extend(&mut request, r#"{"inputImage":"in/seed.png"}"#);
         let dials = Dials {
@@ -5102,7 +5121,11 @@ mod tests {
             .expect("a dial-free film fills");
         let output = &plan.extras["output"];
         assert_eq!(output["quality"], json!(19));
-        assert_eq!(output["codec"], json!("Auto"), "the block is the stock default row");
+        assert_eq!(
+            output["codec"],
+            json!("Auto"),
+            "the block is the stock default row"
+        );
         assert!(
             crate::jobs_video::valid_output(output),
             "stock counts the combine block all-keys-or-absent: {output}"
@@ -5113,8 +5136,16 @@ mod tests {
     #[test]
     fn the_write_gate_refuses_a_stored_key_the_combo_cannot_run() {
         for (key, combo, needle) in [
-            (r#""imageCompression":2"#, "minimax-h3:t2v", "image-arm vocabulary"),
-            (r#""videoCompression":19"#, "anima:t2i", "video-arm vocabulary"),
+            (
+                r#""imageCompression":2"#,
+                "minimax-h3:t2v",
+                "image-arm vocabulary",
+            ),
+            (
+                r#""videoCompression":19"#,
+                "anima:t2i",
+                "video-arm vocabulary",
+            ),
             (
                 r#""upscaleModel":"4x-UltraSharp.safetensors""#,
                 "anima:t2i",
@@ -5167,12 +5198,16 @@ mod tests {
     fn a_tiled_refine_on_a_temporal_latent_family_refuses_at_the_queue() {
         let tiled = r#"{"refine":{"width":1536,"height":1536,"denoise":0.4,"tiled":{"tileWidth":512,"tileHeight":512,"overlap":64}}}"#;
         let refused = body(
-            fill("anima", "refine", None, &sheet("{}"), Some(&extras(tiled)))
-                .expect_err("anima's recipe is temporal-latent: tiled refine never reaches the spool"),
+            fill("anima", "refine", None, &sheet("{}"), Some(&extras(tiled))).expect_err(
+                "anima's recipe is temporal-latent: tiled refine never reaches the spool",
+            ),
         );
         assert_eq!(refused["reason"], "modeUnsupported");
         assert!(
-            hint_names(&refused, "tiled diffusion does not support temporal latent families"),
+            hint_names(
+                &refused,
+                "tiled diffusion does not support temporal latent families"
+            ),
             "{refused}"
         );
         let admitted = fill("sdxl", "refine", None, &sheet("{}"), Some(&extras(tiled)))
@@ -5185,7 +5220,9 @@ mod tests {
             "refine",
             None,
             &sheet("{}"),
-            Some(&extras(r#"{"refine":{"width":1536,"height":1536,"denoise":0.4}}"#)),
+            Some(&extras(
+                r#"{"refine":{"width":1536,"height":1536,"denoise":0.4}}"#,
+            )),
         )
         .expect("untiled refine on a temporal family stays legal");
     }
@@ -5195,7 +5232,9 @@ mod tests {
         let shelf = tempfile::TempDir::new().expect("a temp models root");
         std::fs::create_dir_all(shelf.path().join("upscale_models")).expect("the shelf folder");
         std::fs::write(
-            shelf.path().join("upscale_models/2x-AnimeSharpV4_RCAN.safetensors"),
+            shelf
+                .path()
+                .join("upscale_models/2x-AnimeSharpV4_RCAN.safetensors"),
             b"x",
         )
         .expect("a listed model file");
@@ -5227,13 +5266,19 @@ mod tests {
         let problem = check_upscale_model_files(&absent, Some(&roots))
             .expect_err("a name the shelf does not have is a queue refusal, not a spent cycle");
         let hint = problem.hint().unwrap_or_default().to_owned();
-        assert!(hint.contains("refine.upscaleModel: 4x-UltraSharp.safetensors"), "{hint}");
+        assert!(
+            hint.contains("refine.upscaleModel: 4x-UltraSharp.safetensors"),
+            "{hint}"
+        );
         assert!(hint.contains("upscale_models"), "{hint}");
         // No readable models root is the honest "cannot prove it" answer, same as the RefMod law.
         let blind = check_upscale_model_files(&absent, None)
             .expect_err("a shelf that cannot be stat-ed never admits the row");
         assert!(
-            blind.hint().unwrap_or_default().contains("no configured models folder is readable"),
+            blind
+                .hint()
+                .unwrap_or_default()
+                .contains("no configured models folder is readable"),
             "{}",
             blind.hint().unwrap_or_default()
         );
@@ -5287,12 +5332,18 @@ mod tests {
             .expect_err("a file in another category folder is not this seat's model");
         let hint = cross.hint().unwrap_or_default().to_owned();
         assert!(hint.contains("latentUpscale.model"), "{hint}");
-        assert!(hint.contains("latent_upscale_models"), "{hint}: the seat's folder is named");
+        assert!(
+            hint.contains("latent_upscale_models"),
+            "{hint}: the seat's folder is named"
+        );
         // And a name that spells its OWN seat's folder verbatim stays legal: the file sits exactly
         // where the loader looks.
-        std::fs::create_dir_all(shelf.path().join("latent_upscale_models")).expect("the seat folder");
+        std::fs::create_dir_all(shelf.path().join("latent_upscale_models"))
+            .expect("the seat folder");
         std::fs::write(
-            shelf.path().join("latent_upscale_models/h3_latent.safetensors"),
+            shelf
+                .path()
+                .join("latent_upscale_models/h3_latent.safetensors"),
             b"x",
         )
         .expect("a latent upscaler on its shelf");
@@ -5329,7 +5380,9 @@ mod tests {
         let shelf = tempfile::TempDir::new().expect("a temp models root");
         std::fs::create_dir_all(shelf.path().join("upscale_models")).expect("the shelf folder");
         std::fs::write(
-            shelf.path().join("upscale_models/2x-AnimeSharpV4_RCAN.safetensors"),
+            shelf
+                .path()
+                .join("upscale_models/2x-AnimeSharpV4_RCAN.safetensors"),
             b"x",
         )
         .expect("a listed model file");
@@ -5403,9 +5456,15 @@ mod tests {
             height: Some(1024),
             ..Dials::default()
         };
-        let plan = fill("anima", "upscale", Some(&dials), &sheet("{}"), Some(&request))
-            .expect("the row carries its own model and resize")
-            .plan();
+        let plan = fill(
+            "anima",
+            "upscale",
+            Some(&dials),
+            &sheet("{}"),
+            Some(&request),
+        )
+        .expect("the row carries its own model and resize")
+        .plan();
         assert_eq!(dial_source(&plan.fields, "upscaleModel"), "request");
         let mut request = full_slots();
         extend(
@@ -6315,22 +6374,31 @@ mod tests {
                 "lora": "minimax_h3/open_h3_regenerate_native.safetensors", "target": "2K", "start": 0.6
             }}
         }"#;
-        let plan = fill("minimax-h3", "i2i", None, &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#), Some(&extras(row)))
-            .expect("an unmasked H3 i2i row admits the regenerate block")
-            .plan();
+        let plan = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+            Some(&extras(row)),
+        )
+        .expect("an unmasked H3 i2i row admits the regenerate block")
+        .plan();
         assert_eq!(plan.extras["latentUpscale"]["regenerate"]["target"], "2K");
         assert_eq!(plan.extras["latentUpscale"]["model"], "interpolation");
         let masked = row.replace(
             "\"h3Edit\": {\"shiftVideo\": 1.0, \"shiftAudio\": 1.0}",
             "\"h3Edit\": {\"shiftVideo\": 1.0, \"shiftAudio\": 1.0}, \"inputMask\": \"deas-inputs/mask.png\"",
         );
-        let refused = body(fill(
-            "minimax-h3",
-            "i2i",
-            None,
-            &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
-            Some(&extras(&masked)),
-        ).expect_err("a masked H3 edit never reaches the regenerate node"));
+        let refused = body(
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &sheet(r#"{"families":{"minimax-h3":{"denoise":0.6}}}"#),
+                Some(&extras(&masked)),
+            )
+            .expect_err("a masked H3 edit never reaches the regenerate node"),
+        );
         assert_eq!(refused["reason"], "modeUnsupported");
         // The mask dies at a stronger wall first: mode `i2i` never runs `inputMask` at all (a
         // masked H3 edit is mode `inpaint`), so the `latentUpscale` + mask pairing law is the
@@ -6348,7 +6416,8 @@ mod tests {
     /// it is the stock `jobs_video::validate_refmods` answering the same words it answers for
     /// `h3.refmods`. `jobs.rs`' `h3Edit` law mirrors every wall below for the studio.
     #[test]
-    fn an_h3_image_to_image_row_admits_refmods_at_the_door_and_refuses_what_the_director_cannot_run() {
+    fn an_h3_image_to_image_row_admits_refmods_at_the_door_and_refuses_what_the_director_cannot_run(
+    ) {
         let row = r#"{
             "checkpoint": "minimax_h3/model.safetensors",
             "positivePrompt": "a lighthouse at dusk",
@@ -6362,18 +6431,33 @@ mod tests {
         let plan = fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(row)))
             .expect("an unmasked H3 i2i row at denoise 1 admits the Director's rows")
             .plan();
-        assert_eq!(plan.extras["h3Edit"]["refmods"][0]["name"], "refmods/set.safetensors");
+        assert_eq!(
+            plan.extras["h3Edit"]["refmods"][0]["name"],
+            "refmods/set.safetensors"
+        );
         assert_eq!(
             plan.extras["h3Edit"]["audioVae"],
             "minimax_h3/audio_vae.safetensors"
         );
-        assert_eq!(plan.extras["nativeImageReference"]["images"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            plan.extras["nativeImageReference"]["images"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         // Same rows as `h3.refmods`, same single home: the stock grammar answers a slot outside the
         // Director's eight lanes with its own words.
         let bad_slot = row.replace("\"slot\": 1", "\"slot\": 9");
         let refused = body(
-            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&bad_slot)))
-                .expect_err("slot 9 is outside the Director's eight lanes"),
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&bad_slot)),
+            )
+            .expect_err("slot 9 is outside the Director's eight lanes"),
         );
         assert_eq!(refused["reason"], "bodyInvalid");
         assert!(hint_names(&refused, "refmods"), "{refused}");
@@ -6385,8 +6469,14 @@ mod tests {
             "\"refmods\": \"the same cat\"",
         );
         let refused = body(
-            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&not_rows)))
-                .expect_err("refmods is an array of rows, or absent entirely"),
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&not_rows)),
+            )
+            .expect_err("refmods is an array of rows, or absent entirely"),
         );
         assert_eq!(refused["reason"], "modeUnsupported");
         assert!(
@@ -6395,21 +6485,31 @@ mod tests {
         );
         // And it refuses with nothing else in the block to blame: a stray string beside a plain
         // shift pair is still a row that cannot be read, not an absent row.
-        let bare_not_rows = not_rows.replace(
-            ", \"audioVae\": \"minimax_h3/audio_vae.safetensors\"",
-            "",
-        );
+        let bare_not_rows =
+            not_rows.replace(", \"audioVae\": \"minimax_h3/audio_vae.safetensors\"", "");
         let refused = body(
-            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&bare_not_rows)))
-                .expect_err("a stray string cannot read as no rows"),
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&bare_not_rows)),
+            )
+            .expect_err("a stray string cannot read as no rows"),
         );
         assert_eq!(refused["reason"], "modeUnsupported");
         assert!(hint_names(&refused, "h3Edit.refmods"), "{refused}");
         // The guide's audio socket has no other source: the pair travels together, either way.
         let no_audio = row.replace(", \"audioVae\": \"minimax_h3/audio_vae.safetensors\"", "");
         let refused = body(
-            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&no_audio)))
-                .expect_err("refmods without the audio VAE cannot load"),
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&no_audio)),
+            )
+            .expect_err("refmods without the audio VAE cannot load"),
         );
         assert_eq!(refused["reason"], "modeUnsupported");
         assert!(hint_names(&refused, "h3Edit.audioVae"), "{refused}");
@@ -6420,8 +6520,14 @@ mod tests {
             .replace(", \"refmods\": [{\"slot\": 1, \"name\": \"refmods/set.safetensors\", \"strength\": 0.7, \"description\": \"the same cat\"}]", "")
             .replace(", \"ref2img\": true", "");
         let refused = body(
-            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&audio_only)))
-                .expect_err("an audio VAE on a plain still has nothing to load"),
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&audio_only)),
+            )
+            .expect_err("an audio VAE on a plain still has nothing to load"),
         );
         assert_eq!(refused["reason"], "modeUnsupported");
         assert!(
@@ -6466,8 +6572,14 @@ mod tests {
                 &format!("\"inputImage\": \"deas-inputs/pic.png\", {extra},"),
             );
             let refused = body(
-                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_key)))
-                    .expect_err("{key} is not composed on the RefMod still path"),
+                fill(
+                    "minimax-h3",
+                    "i2i",
+                    None,
+                    &loaded(),
+                    Some(&extras(&with_key)),
+                )
+                .expect_err("{key} is not composed on the RefMod still path"),
             );
             assert_eq!(refused["reason"], "modeUnsupported", "{key}: {refused}");
             assert!(hint_names(&refused, key), "{key}: {refused}");
@@ -6479,14 +6591,23 @@ mod tests {
                 "latentUpscale",
                 r#""latentUpscale":{"model":"MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","regenerate":{"lora":"MiniMaxH3/open_h3_regenerate_native.safetensors","target":"2K","start":0.6}}"#,
             ),
-            ("faceRefine", r#""faceRefine":{"samCheckpoint":"sam.safetensors"}"#),
+            (
+                "faceRefine",
+                r#""faceRefine":{"samCheckpoint":"sam.safetensors"}"#,
+            ),
         ] {
             let with_key = row.replace(
                 "\"inputImage\": \"deas-inputs/pic.png\",",
                 &format!("\"inputImage\": \"deas-inputs/pic.png\", {extra},"),
             );
-            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_key)))
-                .unwrap_or_else(|error| panic!("{key} must ride the RefMod still: {error:?}"));
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&with_key)),
+            )
+            .unwrap_or_else(|error| panic!("{key} must ride the RefMod still: {error:?}"));
         }
     }
 
@@ -6541,15 +6662,27 @@ mod tests {
 
         // (2) The same row WITHOUT the switch is the stock arm: the requested denoise survives, so the
         // do-no-harm half of the ruling holds at the door too.
-        let stock = fill("minimax-h3", "i2i", None, &partial(), Some(&extras(&row(plain))))
-            .expect("a plain H3 picture edit stays the stock arm")
-            .plan();
+        let stock = fill(
+            "minimax-h3",
+            "i2i",
+            None,
+            &partial(),
+            Some(&extras(&row(plain))),
+        )
+        .expect("a plain H3 picture edit stays the stock arm")
+        .plan();
         assert_eq!(stock.dial("denoise"), Some(json!(0.6)), "no switch, no pin");
 
         // (3) Rows WITHOUT the switch refuse, and the hint names the switch and says why.
         let refused = body(
-            fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&row(&format!("{audio}, {rows}")))))
-                .expect_err("the stock picture-edit node has no reference lane"),
+            fill(
+                "minimax-h3",
+                "i2i",
+                None,
+                &loaded(),
+                Some(&extras(&row(&format!("{audio}, {rows}")))),
+            )
+            .expect_err("the stock picture-edit node has no reference lane"),
         );
         assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
         assert!(
@@ -6565,7 +6698,9 @@ mod tests {
             "i2i",
             None,
             &loaded(),
-            Some(&extras(&row(r#""shiftVideo": 1.0, "shiftAudio": 1.0, "ref2img": true"#))),
+            Some(&extras(&row(
+                r#""shiftVideo": 1.0, "shiftAudio": 1.0, "ref2img": true"#,
+            ))),
         )
         .expect_err("the Director guide's audio socket has no other source");
         let refused = body(no_vae);
@@ -6574,11 +6709,19 @@ mod tests {
         // ...and refused when it rides a row that never engages the arm, absent or explicit false.
         for edit in [
             format!("{plain}, \"audioVae\": \"minimax_h3/audio_vae.safetensors\""),
-            format!("{plain}, \"audioVae\": \"minimax_h3/audio_vae.safetensors\", \"ref2img\": false"),
+            format!(
+                "{plain}, \"audioVae\": \"minimax_h3/audio_vae.safetensors\", \"ref2img\": false"
+            ),
         ] {
             let refused = body(
-                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&row(&edit))))
-                    .expect_err("the audio VAE is the Director's component, not the stock arm's"),
+                fill(
+                    "minimax-h3",
+                    "i2i",
+                    None,
+                    &loaded(),
+                    Some(&extras(&row(&edit))),
+                )
+                .expect_err("the audio VAE is the Director's component, not the stock arm's"),
             );
             assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
             assert!(
@@ -6600,7 +6743,10 @@ mod tests {
                 )
                 .expect_err("ref2img is a JSON boolean, or absent entirely"),
             );
-            assert_eq!(refused["reason"], "bodyInvalid", "ref2img {stray}: {refused}");
+            assert_eq!(
+                refused["reason"], "bodyInvalid",
+                "ref2img {stray}: {refused}"
+            );
             assert!(hint_names(&refused, "h3Edit.ref2img"), "{refused}");
         }
 
@@ -6614,8 +6760,14 @@ mod tests {
             ),
         ] {
             let refused = body(
-                fill("minimax-h3", "i2i", None, &loaded(), Some(&extras(&with_top(&switched, extra))))
-                    .expect_err("{key} is not composed on the Director still arm"),
+                fill(
+                    "minimax-h3",
+                    "i2i",
+                    None,
+                    &loaded(),
+                    Some(&extras(&with_top(&switched, extra))),
+                )
+                .expect_err("{key} is not composed on the Director still arm"),
             );
             assert_eq!(refused["reason"], "modeUnsupported", "{key}: {refused}");
             assert!(hint_names(&refused, key), "{key}: {refused}");
@@ -6625,8 +6777,14 @@ mod tests {
             r#""inputMask":"deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png""#,
         );
         let refused = body(
-            fill("minimax-h3", "inpaint", None, &loaded(), Some(&extras(&masked)))
-                .expect_err("the Director's timeline has no masked-edit mode"),
+            fill(
+                "minimax-h3",
+                "inpaint",
+                None,
+                &loaded(),
+                Some(&extras(&masked)),
+            )
+            .expect_err("the Director's timeline has no masked-edit mode"),
         );
         assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
         assert!(
@@ -6667,9 +6825,12 @@ mod tests {
             ("H3_REF2IMG_SHAPE_LAW", H3_REF2IMG_SHAPE_LAW),
             ("H3_REF2IMG_ROWS_SHAPE_LAW", H3_REF2IMG_ROWS_SHAPE_LAW),
         ] {
-            let declaration = format!("const {name}: &str = \"{law}\";");
+            // rustfmt may wrap the assignment (`: &str =\n    "…"`) when the line exceeds the
+            // width, so the pin is the named const AND the exact law as one quoted literal in
+            // this file — not one physical line.
             assert!(
-                DOOR.contains(&declaration),
+                DOOR.contains(&format!("const {name}: &str ="))
+                    && DOOR.contains(&format!("\"{law}\"")),
                 "{name}: the served words must live in the door's own source, not only in a test"
             );
         }
@@ -6712,12 +6873,18 @@ mod tests {
         assert_eq!(refused["reason"], "refmodMissing", "{refused}");
         let hint = refused["hint"].as_str().expect("an actionable hint");
         assert!(hint.contains("h3.refmods"), "{hint}");
-        assert!(hint.contains("refmods` folder"), "{hint}: the folder is named");
+        assert!(
+            hint.contains("refmods` folder"),
+            "{hint}: the folder is named"
+        );
         assert!(
             hint.contains("<models root>/refmods/<name>.safetensors"),
             "{hint}: the placement is named, and no root path is uttered (E26)"
         );
-        assert!(hint.contains("\"mannequin-poses-generic\""), "{hint}: the bare spelling");
+        assert!(
+            hint.contains("\"mannequin-poses-generic\""),
+            "{hint}: the bare spelling"
+        );
         assert!(
             hint.contains("\"mannequin-poses-generic.safetensors\""),
             "{hint}: the file-name spelling"
@@ -6758,8 +6925,11 @@ mod tests {
         let shelf = tempfile::tempdir().expect("models root");
         let bundles = shelf.path().join("refmods");
         std::fs::create_dir_all(&bundles).expect("refmods folder");
-        std::fs::write(bundles.join("mannequin-poses-generic.safetensors"), b"fixture-bundle")
-            .expect("fixture bundle");
+        std::fs::write(
+            bundles.join("mannequin-poses-generic.safetensors"),
+            b"fixture-bundle",
+        )
+        .expect("fixture bundle");
         let roots = vec![shelf.path().to_path_buf()];
         for name in [
             "mannequin-poses-generic",
@@ -6771,9 +6941,8 @@ mod tests {
                 &format!(r#"{{"refmods":[{{"slot":1,"name":"{name}","strength":1}}]}}"#),
             )
             .unwrap_or_else(|error| panic!("a row naming {name} fills: {error:?}"));
-            check_refmod_bundles(&plan, Some(&roots)).unwrap_or_else(|error| {
-                panic!("{name} resolves on disk: {:?}", error.body_json())
-            });
+            check_refmod_bundles(&plan, Some(&roots))
+                .unwrap_or_else(|error| panic!("{name} resolves on disk: {:?}", error.body_json()));
         }
     }
 
@@ -6782,16 +6951,19 @@ mod tests {
     /// derivable. A row with no `refmods` rows never touches the law, environment or not.
     #[test]
     fn a_refmod_row_over_no_readable_models_folder_refuses_rather_than_rendering_blind() {
-        let video = ref2va("minimax-h3", r#"{"refmods":[{"slot":1,"name":"keeper","strength":1}]}"#)
-            .expect("the bag fills");
+        let video = ref2va(
+            "minimax-h3",
+            r#"{"refmods":[{"slot":1,"name":"keeper","strength":1}]}"#,
+        )
+        .expect("the bag fills");
         let refused = body(
             check_refmod_bundles(&video, None)
                 .expect_err("an unstatable bundle cannot be admitted"),
         );
         assert_eq!(refused["reason"], "maintenanceActive", "{refused}");
         assert!(hint_names(&refused, "refmods"), "{refused}");
-        let plain = ref2va("minimax-h3", r#"{"images":["deas-inputs/a.png"]}"#)
-            .expect("ref2va fills");
+        let plain =
+            ref2va("minimax-h3", r#"{"images":["deas-inputs/a.png"]}"#).expect("ref2va fills");
         check_refmod_bundles(&plain, None).expect("a row with no RefMod rows is untouched");
     }
 

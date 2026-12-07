@@ -798,10 +798,7 @@ enum OwedRestore {
 ///   is surface-then-answer, never a silent retry loop.
 /// * `fault.reason == jobWedged` is NOT eligible. That report is the arm's OWN answer;
 ///   arming on it is an unbounded bat-hammer, one arm per second forever.
-async fn owed_restore_posture(
-    plane: &LoopPlane,
-    guard: &GuardConfig,
-) -> OwedRestore {
+async fn owed_restore_posture(plane: &LoopPlane, guard: &GuardConfig) -> OwedRestore {
     if !guard.auto_cycle_vram {
         // The operator's words run no cycle legs, so the machine owns no restore bat: an
         // arm that invented one would spawn a command the guard never named.
@@ -848,7 +845,6 @@ async fn owed_restore_posture(
         OwedRestore::Arm { cycle_id }
     }
 }
-
 
 /// Spawns the watchdog loop when the plane starts. The loop owns its own 1 s tick and
 /// never calls `monitoring::spawn_job_sampler`: one sampler slot (§2 physics).
@@ -2755,8 +2751,16 @@ mod tests {
             .iter()
             .find(|row| row["event"] == "watchdog-trip")
             .expect("the owed-restore arm journals its own trip");
-        assert_eq!(trip["detail"]["reason"].as_str(), Some("owedRestore"), "{trip}");
-        assert_eq!(trip["detail"]["cycle"].as_str(), Some(cycle_id.as_str()), "{trip}");
+        assert_eq!(
+            trip["detail"]["reason"].as_str(),
+            Some("owedRestore"),
+            "{trip}"
+        );
+        assert_eq!(
+            trip["detail"]["cycle"].as_str(),
+            Some(cycle_id.as_str()),
+            "{trip}"
+        );
         // The arm claimed its own fence and closed it: the plane is drivable again.
         assert_eq!(harness.cell.live().phase, CyclePhase::Idle);
         // §8.4, the never-a-silent-loop law: the arm's own answer is a surfaced terminal
@@ -2787,9 +2791,18 @@ mod tests {
             seams: harness.cycle_seams(),
         };
         drive_ticks(&harness.watchdog, &plane, 3).await;
-        assert_eq!(bat_spawns(&harness), 0, "the model is up: nothing to restore");
+        assert_eq!(
+            bat_spawns(&harness),
+            0,
+            "the model is up: nothing to restore"
+        );
         assert!(
-            harness.watchdog.journal().rows().expect("journal").is_empty(),
+            harness
+                .watchdog
+                .journal()
+                .rows()
+                .expect("journal")
+                .is_empty(),
             "and nothing is journaled"
         );
     }
@@ -2826,11 +2839,20 @@ mod tests {
             "the operator's queued row is untouched"
         );
         assert!(
-            harness.watchdog.journal().rows().expect("journal").is_empty(),
+            harness
+                .watchdog
+                .journal()
+                .rows()
+                .expect("journal")
+                .is_empty(),
             "a deferral is a log word, not an audit row"
         );
         assert_eq!(
-            harness.watchdog.owed_restore_latch().as_deref().map(str::to_owned),
+            harness
+                .watchdog
+                .owed_restore_latch()
+                .as_deref()
+                .map(str::to_owned),
             harness
                 .cell
                 .live()

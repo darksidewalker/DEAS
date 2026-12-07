@@ -1261,10 +1261,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         }
     }
     // The family declares latent/negative/sampling patch; unknown architectures keep the plain graph.
-    let recipe = image_recipe_of(
-        object.get("family").and_then(Value::as_str),
-        diffusion,
-    );
+    let recipe = image_recipe_of(object.get("family").and_then(Value::as_str), diffusion);
     if recipe.temporal_latent && refine.is_some_and(|r| r.get("tiled").is_some()) {
         return Err(
             "Invalid refine.tiled: tiled diffusion does not support temporal latent families"
@@ -1828,7 +1825,8 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     }
     // The Director's item contract (as `h3()` lays it out for REF2VA): value is the input-relative
     // file, `order` is the sequence the prompt's <Picture N> follows, `slot` the reference lane slot.
-    let mut items = vec![json!({"id":"src","type":"image","value":source,"slot":0,"order":0,"enabled":true})];
+    let mut items =
+        vec![json!({"id":"src","type":"image","value":source,"slot":0,"order":0,"enabled":true})];
     for (n, image) in i["nativeImageReference"]["images"]
         .as_array()
         .into_iter()
@@ -1872,7 +1870,8 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     );
     graph["N"] = json!({"class_type":"RandomNoise","inputs":{"noise_seed":i["seed"]}});
     graph["Q"] = json!({"class_type":"KSamplerSelect","inputs":{"sampler_name":i["sampler"]}});
-    graph["B"] = json!({"class_type":"BasicGuider","inputs":{"model":sampling,"conditioning":["DG",0]}});
+    graph["B"] =
+        json!({"class_type":"BasicGuider","inputs":{"model":sampling,"conditioning":["DG",0]}});
     graph["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":["DG",1]}});
     graph["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":["5",0],"context":["DG",2]}});
     graph["SD"] = json!({"class_type":"DaSiWaH3ContinuitySegmentDecode","inputs":{"latent":["SP",0],"vae":vae,"audio_vae":["AV",0],"context":["SP",1]}});
@@ -1914,7 +1913,8 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
             Some(picture) => {
                 // The refined picture re-enters the AV latent the upscale reads, keeping the Director's
                 // own audio track beside it.
-                graph["RS"] = json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":["SP",0]}});
+                graph["RS"] =
+                    json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":["SP",0]}});
                 graph["RE"] = json!({"class_type":"VAEEncode","inputs":{"pixels":picture.clone(),"vae":vae.clone()}});
                 graph["RC"] = json!({"class_type":"LTXVConcatAVLatent","inputs":{"video_latent":["RE",0],"audio_latent":["RS",1]}});
                 json!(["RC", 0])
@@ -3085,10 +3085,12 @@ fn same(a: &Value, b: &Value) -> bool {
         // on both sides, and a relative epsilon would let e.g. two seeds a step apart at magnitude
         // ~1e9 read as equal. Integers answer exactly (serde's own `==`); the epsilon path opens
         // only when at least one side is already a float, which is where representation drift lives.
-        (Value::Number(x), Value::Number(y)) => x == y
-            || (x.is_f64() || y.is_f64())
-                && matches!((x.as_f64(), y.as_f64()), (Some(x), Some(y))
-                    if (x - y).abs() <= x.abs().max(y.abs()).max(1.0) * 1e-9),
+        (Value::Number(x), Value::Number(y)) => {
+            x == y
+                || (x.is_f64() || y.is_f64())
+                    && matches!((x.as_f64(), y.as_f64()), (Some(x), Some(y))
+                    if (x - y).abs() <= x.abs().max(y.abs()).max(1.0) * 1e-9)
+        }
         (Value::Array(x), Value::Array(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
         }

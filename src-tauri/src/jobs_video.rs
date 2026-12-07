@@ -366,7 +366,12 @@ fn valid_regenerate(r: &Value) -> bool {
 /// generation LoRAs, because the merged regenerate LoRA already carries Turbo and Sharp.
 /// Visibility-only widening (`pub(crate)`): the H3 still arm composes the same leg on the still latent
 /// it already samples; the recipe, the chain and every input below are unchanged.
-pub(crate) fn h3_regenerate_node(g: &mut Value, i: &Value, conditioning: Value, latent: Value) -> Value {
+pub(crate) fn h3_regenerate_node(
+    g: &mut Value,
+    i: &Value,
+    conditioning: Value,
+    latent: Value,
+) -> Value {
     let u = &i["latentUpscale"];
     let r = &u["regenerate"];
     let base = match r.get("model") {

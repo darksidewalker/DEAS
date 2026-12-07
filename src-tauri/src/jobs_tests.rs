@@ -3320,7 +3320,10 @@ fn minimax_h3_still_edits_run_hi_res_regenerate_in_place_of_the_tiled_upscale() 
     assert_eq!(g["U"]["inputs"]["noise"], json!(["N", 0]));
     // The merged regenerate LoRA already carries Turbo and Sharp, so the generation LoRA stays
     // off the refiner chain and on the base chain (the video arm's law).
-    assert!(g.get("RL1").is_none(), "generation LoRA rode the refiner chain");
+    assert!(
+        g.get("RL1").is_none(),
+        "generation LoRA rode the refiner chain"
+    );
     assert!(g.get("L1").is_some(), "generation LoRA left the base chain");
     // The still decode tail keeps its shape: upscale leg in, separate, decode, frame 0.
     assert_eq!(g["SEP"]["inputs"]["av_latent"], json!(["U", 0]));
@@ -3360,7 +3363,10 @@ fn minimax_h3_still_edits_run_hi_res_regenerate_in_place_of_the_tiled_upscale() 
     plain.as_object_mut().unwrap().remove("latentUpscale");
     let g = compile(&plain).unwrap();
     assert!(g.get("U").is_none(), "an upscale leg rode a plain still");
-    assert!(g.get("RM").is_none(), "a refiner model loader rode a plain still");
+    assert!(
+        g.get("RM").is_none(),
+        "a refiner model loader rode a plain still"
+    );
 }
 
 /// RefMods on an H3 Image→Image row. The node that carries the still today
@@ -3441,13 +3447,23 @@ fn minimax_h3_refmods_on_a_still_compose_the_director_and_save_frame_zero() {
         g["SD"]["inputs"],
         json!({"latent":["SP",0],"vae":["V",0],"audio_vae":["AV",0],"context":["SP",1]})
     );
-    assert_eq!(g["F"]["inputs"], json!({"image":["SD",0],"batch_index":0,"length":1}));
+    assert_eq!(
+        g["F"]["inputs"],
+        json!({"image":["SD",0],"batch_index":0,"length":1})
+    );
     assert_eq!(g["7"]["inputs"]["images"], json!(["F", 0]));
     // Nothing of the plain still arm survives next to the Director, and no video container enters.
     for gone in ["2", "3", "6", "8", "9", "HE", "HR", "AS", "AC", "CA", "SEP"] {
-        assert!(g.get(gone).is_none(), "{gone} left in the refmod still graph");
+        assert!(
+            g.get(gone).is_none(),
+            "{gone} left in the refmod still graph"
+        );
     }
-    for video in ["DaSiWa_EnhancedVideoCombine", "VHS_VideoCombine", "SaveVideo"] {
+    for video in [
+        "DaSiWa_EnhancedVideoCombine",
+        "VHS_VideoCombine",
+        "SaveVideo",
+    ] {
         assert!(
             g.as_object()
                 .unwrap()
@@ -3474,7 +3490,10 @@ fn minimax_h3_refmods_on_a_still_compose_the_director_and_save_frame_zero() {
         .as_object_mut()
         .unwrap()
         .remove("audioVae");
-    assert!(compile(&noaudio).is_err(), "the guide's audio socket needs a named VAE");
+    assert!(
+        compile(&noaudio).is_err(),
+        "the guide's audio socket needs a named VAE"
+    );
     let mut badslot = i.clone();
     badslot["h3Edit"]["refmods"][0]["slot"] = json!(9);
     assert!(compile(&badslot).is_err(), "refmod slots stay 1-8");
@@ -3489,12 +3508,18 @@ fn minimax_h3_refmods_on_a_still_compose_the_director_and_save_frame_zero() {
     for (key, value) in [
         ("inputMask", json!("mask.png")),
         ("imageReference", json!({"images": ["extra.png"]})),
-        ("inputResize", json!({"width": 512, "height": 512, "crop": "disabled"})),
+        (
+            "inputResize",
+            json!({"width": 512, "height": 512, "crop": "disabled"}),
+        ),
     ] {
         let mut extra = i.clone();
         extra[key] = value;
         let error = compile(&extra).expect_err("{key} has no leg on the Director's still path");
-        assert!(error.contains(key), "{key}: the refusal names the key: {error}");
+        assert!(
+            error.contains(key),
+            "{key}: the refusal names the key: {error}"
+        );
         if key == "inputResize" {
             assert!(
                 error.contains("h3Edit.ref2img"),
@@ -3529,11 +3554,19 @@ fn minimax_h3_ref2img_without_refmods_composes_the_director_at_the_row_canvas() 
     let g = compile(&i).expect("the switch alone engages the Director: no RefMod row is required");
     assert_eq!(g["D"]["class_type"], "MiniMaxH3Director");
     assert_eq!(g["D"]["inputs"]["mode"], "REF2VA");
-    assert_eq!(g["D"]["inputs"]["width"], json!(1024), "the canvas is the row's own");
+    assert_eq!(
+        g["D"]["inputs"]["width"],
+        json!(1024),
+        "the canvas is the row's own"
+    );
     assert_eq!(g["D"]["inputs"]["height"], json!(768));
     let timeline: Value = serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap())
         .expect("the Director takes its timeline as a string");
-    assert_eq!(timeline["refmods"], json!([]), "the RefMod lane is empty, not absent");
+    assert_eq!(
+        timeline["refmods"],
+        json!([]),
+        "the RefMod lane is empty, not absent"
+    );
     assert_eq!(
         timeline["items"],
         json!([{"id":"src","type":"image","value":"src.png","slot":0,"order":0,"enabled":true}]),
@@ -3547,25 +3580,41 @@ fn minimax_h3_ref2img_without_refmods_composes_the_director_at_the_row_canvas() 
         g["AV"]["inputs"]["vae_name"],
         "MiniMaxH3/h3_audio_vae_fp32.safetensors"
     );
-    assert_eq!(g["SS"]["inputs"], json!({"model":["D",5],"shift_video":10,"shift_audio":3}));
+    assert_eq!(
+        g["SS"]["inputs"],
+        json!({"model":["D",5],"shift_video":10,"shift_audio":3})
+    );
     assert_eq!(
         g["Z"]["inputs"],
         json!({"model":["SS",0],"scheduler":"simple","steps":8,"denoise":1.0}),
         "the arm pins the schedule on the SWITCH, not on the rows"
     );
-    assert_eq!(g["SP"]["inputs"], json!({"sampled":["5",0],"context":["DG",2]}));
+    assert_eq!(
+        g["SP"]["inputs"],
+        json!({"sampled":["5",0],"context":["DG",2]})
+    );
     assert_eq!(
         g["SD"]["inputs"],
         json!({"latent":["SP",0],"vae":["V",0],"audio_vae":["AV",0],"context":["SP",1]})
     );
-    assert_eq!(g["F"]["inputs"], json!({"image":["SD",0],"batch_index":0,"length":1}));
+    assert_eq!(
+        g["F"]["inputs"],
+        json!({"image":["SD",0],"batch_index":0,"length":1})
+    );
     assert_eq!(g["7"]["inputs"]["images"], json!(["F", 0]));
     for gone in ["HR", "HE", "AS", "AC", "CA", "SEP"] {
         assert!(g.get(gone).is_none(), "{gone} survived the switch");
     }
-    for video in ["DaSiWa_EnhancedVideoCombine", "VHS_VideoCombine", "SaveVideo"] {
+    for video in [
+        "DaSiWa_EnhancedVideoCombine",
+        "VHS_VideoCombine",
+        "SaveVideo",
+    ] {
         assert!(
-            g.as_object().unwrap().values().all(|node| node["class_type"] != json!(video)),
+            g.as_object()
+                .unwrap()
+                .values()
+                .all(|node| node["class_type"] != json!(video)),
             "{video} rode a still"
         );
     }
@@ -3587,7 +3636,11 @@ fn minimax_h3_still_edits_without_ref2img_keep_the_stock_picture_edit_arm() {
     for absent in ["D", "DG", "AV", "SP", "SD"] {
         assert!(g.get(absent).is_none(), "{absent} entered the stock arm");
     }
-    assert_eq!(g["Z"]["inputs"]["denoise"], json!(0.6), "the stock arm honours the row's strength");
+    assert_eq!(
+        g["Z"]["inputs"]["denoise"],
+        json!(0.6),
+        "the stock arm honours the row's strength"
+    );
     assert_eq!(g["SEP"]["inputs"]["av_latent"], json!(["5", 0]));
     assert_eq!(g["F"]["inputs"]["image"], json!(["6", 0]));
     assert_eq!(g["7"]["inputs"]["images"], json!(["F", 0]));
@@ -3640,7 +3693,13 @@ fn minimax_h3_still_switch_laws_mirror_the_door() {
         H3_REF2IMG_AUDIO_LAW
     );
 
-    for stray in [json!("yes"), json!(1), json!(null), json!([true]), json!({"on": true})] {
+    for stray in [
+        json!("yes"),
+        json!(1),
+        json!(null),
+        json!([true]),
+        json!({"on": true}),
+    ] {
         let mut bad = h3_still_intent();
         bad["family"] = json!("minimax-h3");
         bad["h3Edit"]["ref2img"] = stray.clone();
@@ -3756,7 +3815,10 @@ fn minimax_h3_refmods_on_a_still_run_the_upscale_and_the_face_refiner_on_the_dir
     assert_eq!(g["SD"]["inputs"]["latent"], json!(["U", 0]));
     assert_eq!(g["F"]["inputs"]["image"], json!(["SD", 0]));
     assert_eq!(g["7"]["inputs"]["images"], json!(["F", 0]));
-    assert!(g.get("FR").is_none() && g.get("PG").is_none(), "no refiner was asked for");
+    assert!(
+        g.get("FR").is_none() && g.get("PG").is_none(),
+        "no refiner was asked for"
+    );
     // (b) Hi-Res Regenerate replaces the same leg with the same inputs, and the generation LoRAs stay
     // off its refiner chain (the `RL1`/`L1` shape `h3_regenerate_node` builds).
     let mut regen = base();
@@ -3773,7 +3835,10 @@ fn minimax_h3_refmods_on_a_still_run_the_upscale_and_the_face_refiner_on_the_dir
         g["U"]["inputs"]["upscale_model"],
         "MiniMaxH3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"
     );
-    assert!(g.get("RL1").is_none() && g.get("L1").is_some(), "generation LoRAs stay off the refiner chain");
+    assert!(
+        g.get("RL1").is_none() && g.get("L1").is_some(),
+        "generation LoRAs stay off the refiner chain"
+    );
     assert_eq!(g["SD"]["inputs"]["latent"], json!(["U", 0]));
     // (c) The face refiner alone reads the Director's own frame and keeps the unrefined picture as the
     // gate's baseline.
@@ -3803,18 +3868,30 @@ fn minimax_h3_refmods_on_a_still_run_the_upscale_and_the_face_refiner_on_the_dir
         "scale": 2.0, "steps": 8, "denoise": 0.5
     });
     let g = compile(&both).expect("the refiner and the upscale ride a RefMod still together");
-    assert_eq!(g["SD"]["inputs"]["latent"], json!(["SP", 0]), "the refiner's decode stays pre-upscale");
+    assert_eq!(
+        g["SD"]["inputs"]["latent"],
+        json!(["SP", 0]),
+        "the refiner's decode stays pre-upscale"
+    );
     assert_eq!(g["F"]["inputs"]["image"], json!(["SD", 0]));
     assert_eq!(g["FR"]["inputs"]["images"], json!(["F", 0]));
     assert_eq!(g["RS"]["inputs"]["av_latent"], json!(["SP", 0]));
     assert_eq!(g["RC"]["inputs"]["audio_latent"], json!(["RS", 1]));
-    assert_eq!(g["U"]["inputs"]["latent"], json!(["RC", 0]), "the refined picture is what gets upscaled");
+    assert_eq!(
+        g["U"]["inputs"]["latent"],
+        json!(["RC", 0]),
+        "the refined picture is what gets upscaled"
+    );
     assert_eq!(g["USEP"]["inputs"]["av_latent"], json!(["U", 0]));
     assert_eq!(g["U6"]["inputs"]["samples"], json!(["USEP", 0]));
     assert_eq!(g["UF"]["inputs"]["image"], json!(["U6", 0]));
     assert_eq!(g["PG"]["inputs"]["image"], json!(["UF", 0]));
     assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
-    for video in ["DaSiWa_EnhancedVideoCombine", "VHS_VideoCombine", "SaveVideo"] {
+    for video in [
+        "DaSiWa_EnhancedVideoCombine",
+        "VHS_VideoCombine",
+        "SaveVideo",
+    ] {
         assert!(
             g.as_object()
                 .unwrap()
@@ -5493,7 +5570,11 @@ fn the_graph_diagnostic_names_the_first_place_the_echo_parts_company() {
         "5": {"class_type": "KSampler", "inputs": {"seed": 1.0, "sigmas": ["Z", 0], "text": "a cat"}},
         "7": {"class_type": "SaveImage", "inputs": {"images": ["5", 0]}}
     });
-    assert_eq!(graph_diff(&ours, &echoed, "graph"), None, "the FLOAT rewrite is tolerated");
+    assert_eq!(
+        graph_diff(&ours, &echoed, "graph"),
+        None,
+        "the FLOAT rewrite is tolerated"
+    );
     // A value that moved: the path and both sides, so the next live cycle names the fix.
     let echoed = json!({
         "5": {"class_type": "KSampler", "inputs": {"seed": 999, "sigmas": ["Z", 0], "text": "a cat"}},
@@ -5511,25 +5592,40 @@ fn the_graph_diagnostic_names_the_first_place_the_echo_parts_company() {
     let mut extra = clean.clone();
     extra["9"] = json!({"class_type": "PreviewImage", "inputs": {}});
     let diff = graph_diff(&ours, &extra, "graph").unwrap();
-    assert!(diff.contains("graph.9") && diff.contains("no such key"), "an echo-invented node: {diff}");
+    assert!(
+        diff.contains("graph.9") && diff.contains("no such key"),
+        "an echo-invented node: {diff}"
+    );
     let mut dropped = clean.clone();
-    dropped["7"]["inputs"].as_object_mut().unwrap().remove("images");
+    dropped["7"]["inputs"]
+        .as_object_mut()
+        .unwrap()
+        .remove("images");
     let diff = graph_diff(&ours, &dropped, "graph").unwrap();
-    assert!(diff.contains("graph.7.inputs.images") && diff.contains("no such key"), "a key the echo lost: {diff}");
+    assert!(
+        diff.contains("graph.7.inputs.images") && diff.contains("no such key"),
+        "a key the echo lost: {diff}"
+    );
     // Item counts, because a link list that grew is the shape of an inserted node.
     let mut longer = clean.clone();
     longer["5"]["inputs"]["sigmas"] = json!(["Z", 0, 1]);
     let diff = graph_diff(&ours, &longer, "graph").unwrap();
-    assert!(diff.contains("graph.5.inputs.sigmas") && diff.contains("2 items") && diff.contains("3"), "item counts: {diff}");
+    assert!(
+        diff.contains("graph.5.inputs.sigmas") && diff.contains("2 items") && diff.contains("3"),
+        "item counts: {diff}"
+    );
     // A long value keeps both ends: a timeline that changed in its middle still reads as changed.
     let long = "x".repeat(400);
     let diff = graph_diff(
         &json!({"timeline_data": long}),
         &json!({"timeline_data": format!("{long}y")}),
-        "graph.D.inputs"
+        "graph.D.inputs",
     )
     .unwrap();
-    assert!(diff.contains(" chars…") && diff.matches('x').count() > 40, "both ends of a long string: {diff}");
+    assert!(
+        diff.contains(" chars…") && diff.matches('x').count() > 40,
+        "both ends of a long string: {diff}"
+    );
 }
 
 #[tokio::test]
@@ -5633,9 +5729,17 @@ async fn history_and_queue_refuse_foreign_identity_and_unsafe_outputs() {
             let entries = crate::logs::native_logs(0);
             let warned: Vec<_> = entries
                 .iter()
-                .filter(|entry| entry.text.contains(&format!("WARN: job correlation: job={id}")))
+                .filter(|entry| {
+                    entry
+                        .text
+                        .contains(&format!("WARN: job correlation: job={id}"))
+                })
                 .collect();
-            assert_eq!(warned.len(), 1, "one line per poisoned job, not one per poll");
+            assert_eq!(
+                warned.len(),
+                1,
+                "one line per poisoned job, not one per poll"
+            );
             assert!(
                 warned[0].text.contains("graph.5.inputs.seed") && warned[0].text.contains("999"),
                 "the journal names the input that moved: {}",

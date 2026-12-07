@@ -865,9 +865,7 @@ impl CycleCell {
     pub(crate) fn amend_terminal(&self, cycle_id: &str, changes: &Value) -> Option<Value> {
         let report = {
             let mut state = self.lock();
-            if state.phase != CyclePhase::Idle
-                || state.cycle_id.as_deref() != Some(cycle_id)
-            {
+            if state.phase != CyclePhase::Idle || state.cycle_id.as_deref() != Some(cycle_id) {
                 return None;
             }
             let mut report = state.terminal.clone()?;
@@ -1233,8 +1231,9 @@ pub(crate) async fn unwound_hand_back(
     if facts.freed && !guard.auto_cycle_vram {
         // W3-9: a free took the models off the card and the operator's words run no bat.
         facts.card_at_risk = true;
-        facts.detail =
-            Some("the free took the models off the card and the guard runs no restore bat".to_owned());
+        facts.detail = Some(
+            "the free took the models off the card and the guard runs no restore bat".to_owned(),
+        );
     }
     if guard.auto_cycle_vram && !restore_forbidden {
         if cell.sever_latched() {
@@ -1247,8 +1246,10 @@ pub(crate) async fn unwound_hand_back(
             return commit_hand_back(&cell, &cycle_id, facts);
         }
         facts.bat_ran = true;
-        facts.model_restored =
-            matches!(restore_leg(&seams, &guard, None).await, RestoreOutcome::Restored);
+        facts.model_restored = matches!(
+            restore_leg(&seams, &guard, None).await,
+            RestoreOutcome::Restored
+        );
         if !facts.model_restored {
             facts.card_at_risk = true;
             facts.detail = Some(format!(
@@ -2437,7 +2438,9 @@ async fn free_leg(
     // symptom, so the operator's next move is a preset switch rather than a guess.
     // The read is best-effort and CANNOT fail this path: unreadable or clean args
     // leave the fault exactly as the exhaustion alone described it.
-    if let Some(flag) = seams.startup.effective_args()
+    if let Some(flag) = seams
+        .startup
+        .effective_args()
         .as_deref()
         .and_then(startup_preset_cause)
     {
@@ -5533,7 +5536,10 @@ mod tests {
             }
         });
         poll_once_parked(joiner.as_mut()); // the waiter starts the leg and parks in the drain
-        in_flight_rx.recv().await.expect("the drain reached the row");
+        in_flight_rx
+            .recv()
+            .await
+            .expect("the drain reached the row");
         drop(joiner); // the aborted wait: only the waiter dies here
         release_tx.send(true).expect("release the parked row");
 
@@ -5582,7 +5588,10 @@ mod tests {
         let mut reached = None;
         for _ in 0..400 {
             let rows = harness.spool.snapshot().expect("spool readable");
-            let row = rows.iter().find(|row| row.id == "row-a").expect("row still spooled");
+            let row = rows
+                .iter()
+                .find(|row| row.id == "row-a")
+                .expect("row still spooled");
             if row.status == RowStatus::Done {
                 reached = Some(row.status);
                 break;
@@ -5645,7 +5654,10 @@ mod tests {
             .await
         });
         let join_error = joined.await.expect_err("the drive task panicked");
-        assert!(join_error.is_panic(), "the seam panic surfaces as a JoinError");
+        assert!(
+            join_error.is_panic(),
+            "the seam panic surfaces as a JoinError"
+        );
         cycle_id
     }
 
@@ -5671,7 +5683,8 @@ mod tests {
         // hand-back the normal cycle end runs - idle proof, free, restore - so the plane
         // never waits on a human to free VRAM and bring the agent back.
         let harness = Harness::new();
-        let cycle_id = spawn_unwound_leg(&harness, Arc::new(PanickingChain), guard(true, true)).await;
+        let cycle_id =
+            spawn_unwound_leg(&harness, Arc::new(PanickingChain), guard(true, true)).await;
         let report = poll_for_hand_back(&harness.cell).await;
         assert_eq!(report["ok"], false, "the cycle still faulted");
         assert_eq!(
@@ -5680,11 +5693,13 @@ mod tests {
             "the hand-back amended ITS OWN cycle's report"
         );
         assert_eq!(
-            report["fault"]["detail"],
-            "drive leg unwound",
+            report["fault"]["detail"], "drive leg unwound",
             "the fault words stay exactly as the unwind wrote them"
         );
-        assert_eq!(report["freed"], true, "the owned backend was freed: {report}");
+        assert_eq!(
+            report["freed"], true,
+            "the owned backend was freed: {report}"
+        );
         assert_eq!(
             report["modelRestored"], true,
             "the restore proved: the card is back with the model: {report}"
@@ -5704,7 +5719,11 @@ mod tests {
             .filter(|command| command.contains("restore.bat"))
             .cloned()
             .collect();
-        assert_eq!(bats, vec!["restore.bat /agent".to_owned()], "one restore bat");
+        assert_eq!(
+            bats,
+            vec!["restore.bat /agent".to_owned()],
+            "one restore bat"
+        );
         // Fence discipline: the unwind lowered the mirror once and the hand-back never
         // re-claimed it, so stock admission is open and the cycle is not in flight.
         assert!(
@@ -5734,7 +5753,10 @@ mod tests {
         assert_eq!(report["cycleId"].as_str().expect("cycle id"), cycle_id);
         assert_eq!(report["restoreHandedTo"], "watchdogArm", "{report}");
         assert_eq!(report["freed"], false, "the arm owns the free leg");
-        assert_eq!(report["modelRestored"], false, "nothing has proved a restore yet");
+        assert_eq!(
+            report["modelRestored"], false,
+            "nothing has proved a restore yet"
+        );
         assert_eq!(
             harness.door.free_calls.load(Ordering::SeqCst),
             0,
@@ -5770,7 +5792,8 @@ mod tests {
         *harness.door.proof_script.lock().expect("proof script") = proofs.into();
         *harness.door.free_postures.lock().expect("free script") =
             vec![false; FREE_ATTEMPT_BOUND as usize].into();
-        let cycle_id = spawn_unwound_leg(&harness, Arc::new(PanickingChain), guard(true, true)).await;
+        let cycle_id =
+            spawn_unwound_leg(&harness, Arc::new(PanickingChain), guard(true, true)).await;
         let report = poll_for_hand_back(&harness.cell).await;
         assert_eq!(report["cycleId"].as_str().expect("cycle id"), cycle_id);
         assert_eq!(report["handBack"]["idleProof"], "ok", "{report}");
@@ -5780,7 +5803,10 @@ mod tests {
             report["modelRestored"], false,
             "the restore stays owed beside an unproven queue"
         );
-        assert_eq!(report["cardAtRisk"], true, "and the card is flagged at risk");
+        assert_eq!(
+            report["cardAtRisk"], true,
+            "and the card is flagged at risk"
+        );
         assert_eq!(
             harness.door.free_calls.load(Ordering::SeqCst),
             FREE_ATTEMPT_BOUND,

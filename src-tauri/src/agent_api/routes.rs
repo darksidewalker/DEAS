@@ -4185,10 +4185,7 @@ mod tests {
             cycle: Arc::new(cm::CycleCell::new(dir)),
             cycle_seams: Arc::new(cm::CycleSeams {
                 commands: Arc::new(ScriptCommands::clean()),
-                chain: Arc::new(ParkedChain {
-                    in_flight,
-                    release,
-                }),
+                chain: Arc::new(ParkedChain { in_flight, release }),
                 door: Arc::new(ScriptDoor::accepting()),
                 correlation: Arc::new(ScriptCorrelation::clean()),
                 gate: Arc::new(ScriptGate::open()),
@@ -4218,11 +4215,7 @@ mod tests {
             .spool
             .append(&super::super::cycle::queued_row("row-a"))
             .expect("row queued");
-        std::fs::write(
-            dir.join(guard::FILE),
-            r#"{"autoCycleVram": false}"#,
-        )
-        .expect("guard file");
+        std::fs::write(dir.join(guard::FILE), r#"{"autoCycleVram": false}"#).expect("guard file");
         plane
     }
 
@@ -4262,9 +4255,15 @@ mod tests {
         let plane = plane_with_parked_drain(dir.path(), in_flight_tx, release_rx);
         let cell = Arc::clone(&plane.cycle);
         let spool = Arc::clone(&plane.spool);
-        let mut handler = Box::pin(generate(State(plane), generate_request(r#"{"wait": "cycle"}"#)));
+        let mut handler = Box::pin(generate(
+            State(plane),
+            generate_request(r#"{"wait": "cycle"}"#),
+        ));
         assert_parked(handler.as_mut());
-        in_flight_rx.recv().await.expect("the drain reached the row");
+        in_flight_rx
+            .recv()
+            .await
+            .expect("the drain reached the row");
         drop(handler); // the aborted client: the handler future dies mid-drain
         release_tx.send(true).expect("release the parked row");
 
@@ -4304,17 +4303,14 @@ mod tests {
     }
 
     #[test]
-    fn the_held_cycle_wait_watches_a_spawned_drive_leg_and_the_poll_wait_keeps_its_own()
-    {
+    fn the_held_cycle_wait_watches_a_spawned_drive_leg_and_the_poll_wait_keeps_its_own() {
         // LEG AF3-D2 ("socket death is not a cancel", cited on the door): the held
         // `wait:"cycle"` arm must OBSERVE a drive leg that lives on its own task, so an
         // aborted client cannot unwind the machine mid-drain. The detached `wait:"poll"`
         // arm keeps its own shape. Source lift (the idiom `results.rs` uses for
         // call-site laws): this pins the CODE SHAPE, which is what the law is about.
         const SOURCE: &str = include_str!("routes.rs");
-        let poll_at = SOURCE
-            .find("Wait::Poll => {")
-            .expect("the poll arm exists");
+        let poll_at = SOURCE.find("Wait::Poll => {").expect("the poll arm exists");
         let cycle_at = SOURCE
             .find("Wait::Cycle => {")
             .expect("the cycle arm exists");
