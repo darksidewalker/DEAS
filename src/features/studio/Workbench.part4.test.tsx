@@ -598,7 +598,7 @@ test('IPC fixture: the H3 Reference-model still switch emits ref2img with the fa
  fireEvent.change(screen.getByLabelText('Width'),{target:{value:'1024'}});
  fireEvent.change(screen.getByLabelText('Height'),{target:{value:'512'}});
  fireEvent.click(document.querySelector('[data-open-references]')!);
- fireEvent.click(await screen.findByRole('checkbox',{name:'Reference-model still (RefMods, free canvas)'}));
+ fireEvent.click(await screen.findByRole('switch',{name:'Reference-model still (RefMods, free canvas)'}));
  // The lane is open but empty; Denoise pins to 1 for the switch alone, and its title names that reason.
  const denoise=screen.getByLabelText('Denoise') as HTMLInputElement;
  expect(denoise.disabled).toBe(true);
@@ -632,7 +632,9 @@ test('IPC fixture: turning the H3 Reference-model still switch off clears the Re
  const img=(await screen.findAllByRole('img',{name:'ref.png'})).find(e=>e.classList.contains('wb-zoomable'))!;
  Object.defineProperties(img,{naturalWidth:{value:1024},naturalHeight:{value:768}});fireEvent.load(img);
  fireEvent.click(document.querySelector('[data-open-references]')!);
- const toggle=await screen.findByRole('checkbox',{name:'Reference-model still (RefMods, free canvas)'});
+ const toggle=await screen.findByRole('switch',{name:'Reference-model still (RefMods, free canvas)'});
+ // A button switch speaks `aria-checked`, not a checkbox box: the state is the attribute.
+ expect(toggle.getAttribute('aria-checked')).toBe('false');
  // The help line travels with the switch: it is the arm's only explanation, and the manager (not the
  // Workbench fallback) is the row's only home, so the hook stays covered here.
  expect(document.querySelector('[data-ref2img-help]')).not.toBeNull();

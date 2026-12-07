@@ -65,7 +65,10 @@ export function ImageReferencesManager({source,refs,selected,max,valid,onAdd,onS
       (`h3Edit.ref2img`), and while it is off there is no lane to fill - the door refuses rows without it,
       so the pane and *Create RefMod* stay closed rather than offering a run the engine will not compile. */}
   {onRef2Img&&<div className="reference-ref2img" data-ref2img-row>
-   <label className="wb-option"><span><input data-ref2img type="checkbox" checked={ref2img} onChange={e=>onRef2Img(e.target.checked)}/>{t('studio.run.h3.ref2img')}</span></label>
+   <button type="button" role="switch" aria-checked={ref2img} data-ref2img className="reference-ref2img-switch" title={t('studio.run.h3.ref2imgHint')} onClick={()=>onRef2Img(!ref2img)}>
+    <span className="reference-switch-track" aria-hidden="true"><span className="reference-switch-knob"/></span>
+    <span className="reference-switch-label">{t('studio.run.h3.ref2img')}</span>
+   </button>
    <small data-ref2img-help>{t('studio.run.h3.ref2imgHint')}</small>
   </div>}
   {onRefmods&&ref2img===true&&<section className="reference-manager-pane reference-manager-mods" data-refmods aria-label={t('studio.run.video.refmods')}>

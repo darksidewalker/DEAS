@@ -104,11 +104,20 @@
 .image-reference-lower { flex:1; display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:.5rem; min-height:0; min-width:0; }
 .image-reference-lower:not(:has([data-refmods])) { grid-template-columns:minmax(0,1fr); }
 .image-reference-lower > .reference-manager-image > .reference-pane-list { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(4,minmax(0,1fr)); }
-/* The Director still switch reads like the pane headings it opens: its label line, the help line under it,
-   and a full-width row of its own under the panes, so it never lands in a pane's track. */
-.image-reference-lower > .reference-ref2img { grid-column:1/-1; grid-row:2; display:grid; gap:.15rem; min-width:0; padding:.35rem .55rem; border:1px solid var(--line); border-radius:.5rem; background:var(--field); }
-.image-reference-lower > .reference-ref2img > .wb-option { gap:0; padding:0; border:0; }
-.image-reference-lower > .reference-ref2img > .wb-option > span { font-size:.77rem; }
+/* The Director still switch is a BUTTON SWITCH now: the whole row is one control, track and label
+   vertically centred on a shared line, the help line under it, and a full-width row of its own under
+   the panes, so it never lands in a pane's track. */
+.image-reference-lower > .reference-ref2img { grid-column:1/-1; grid-row:2; display:grid; gap:.15rem; min-width:0; padding:.3rem .55rem; border:1px solid var(--line); border-radius:.5rem; background:var(--field); }
+.image-reference-lower > .reference-ref2img > .reference-ref2img-switch { justify-self:start; display:inline-flex; align-items:center; gap:.5rem; min-width:0; padding:.2rem .4rem; border:0; border-radius:.45rem; background:none; color:inherit; font:inherit; font-size:.77rem; line-height:1.2; text-align:start; cursor:pointer; }
+.image-reference-lower > .reference-ref2img > .reference-ref2img-switch:hover { background:rgb(var(--ink-rgb) / 0.06); }
+.image-reference-lower > .reference-ref2img > .reference-ref2img-switch:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+/* Track and knob: a pill the knob slides across; the lit side names the engaged state. */
+.reference-switch-track { position:relative; flex:none; width:2.1rem; height:1.1rem; border-radius:999px; border:1px solid var(--line); background:var(--surface); transition:background .15s,border-color .15s; }
+.reference-switch-knob { position:absolute; top:50%; left:2px; width:.76rem; height:.76rem; border-radius:999px; background:var(--muted); transform:translateY(-50%); transition:transform .15s,background .15s; }
+.reference-ref2img-switch[aria-checked="true"] .reference-switch-track { background:var(--ok); border-color:var(--ok); }
+.reference-ref2img-switch[aria-checked="true"] .reference-switch-knob { background:var(--surface); transform:translate(calc(2.1rem - .8rem - 5px), -50%); }
+/* The label shares the track's line: centred beside it, wrapping only the text column. */
+.reference-switch-label { min-width:0; }
 .image-reference-lower > .reference-ref2img > small { color:var(--muted); font-size:.65rem; line-height:1.25; }
 @container (max-width:850px) {
  .image-reference-lower { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1.4fr) minmax(0,1fr); }
