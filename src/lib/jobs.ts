@@ -44,6 +44,12 @@ export interface JobStatus {
   interruptCancellationAttempted?: true;
   /** Live sampler steps and latest preview data URL, only while queued/running. */
   progress?: { value: number; max: number };
+  /** Unit of `progress`: the backend's own steps/frame count, or media milliseconds during a native post stage (issue #92). Omitted for the backend. */
+  progressUnit?: 'steps' | 'milliseconds';
+  /** Which phase of a running job is still executing: backend execution (`backend`, omitted default) or the native audio stage that follows it (`audio`). */
+  phase?: 'backend' | 'audio';
+  /** The running native post stage, so the queue and the TVE panel can say what is still working. */
+  postStage?: { kind: 'audio'; mode?: string; profile?: string; device?: string | null };
   preview?: string;
   temporalPreview?: TemporalPreviewData;
 }

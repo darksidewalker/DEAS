@@ -140,6 +140,9 @@ impl Jobs {
 }
 
 fn process(job: &Job, cancel: &AtomicBool, outputs: &mut Vec<Value>) -> Result<(), String> {
+    // Issue #92: the stage — not the finished backend run — is what is still executing, so it reports the
+    // milliseconds it has actually processed into the job's shared snapshot (queue and TVE panel).
+    let report = |value: u64, max: u64| job.report_post_progress(value, max);
     let settings = settings(&job.plan.intent)?.ok_or("AUDIO_SETTINGS: Missing audio stage")?;
     let root = job
         .plan
@@ -219,6 +222,7 @@ fn process(job: &Job, cancel: &AtomicBool, outputs: &mut Vec<Value>) -> Result<(
                 &settings,
                 cancel,
                 crate::audio_enhance::Operation::Job(uuid::Uuid::parse_str(&job.id).ok()),
+                Some(&report),
             ) {
                 Ok(_) => break Ok(()),
                 Err(error)

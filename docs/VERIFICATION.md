@@ -1,5 +1,89 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## 0.3.96 — issue #92: an audio stage no longer looks like a stuck 100 %, and a source inside the backend's own folders is placed instead of uploaded
+
+Reported on 0.3.94 (Windows): a TrueVideoEnhancer job whose progress read `957/957` while the job stayed *Running*
+for minutes, and `HTTP 413 Payload Too Large` when the clip to enhance was a previous DEAS product. Two unrelated
+causes; both fixed. The same tree carries the **untagged 0.3.95** Post-dock TVE stage cards (four cards instead of one,
+small TVE tag, search index) from the parallel session — its fixtures (`dockBadges.test.tsx`, `TvePostControls.tsx`,
+`Workbench.part2.test.tsx`, the search index in `App.test.tsx`) are green in the gates below, but that half was not
+authored or re-reviewed in this session.
+
+**Why the bar stayed at 100 %.** `Jobs::status_inner` re-opens the job as `running` for the optional native audio
+stage, while the visible counter (`Live.value/max`) comes from the backend websocket that `stop_observer()` had already
+closed — so every poll returned the finished sampler counter, and there was no phase in the snapshot at all. Stems is
+the worst case (~73 s of CPU per second of audio): a 40 s clip keeps working invisibly for about 45 minutes.
+
+- Snapshot law (`jobs.rs`): `phase` = `backend` (default) or `audio`; `progressUnit` = omitted (backend steps) or
+  `milliseconds`; `postStage` = `{kind,mode,profile,device}`. `Job::enter_post_stage` drops the finished counter at the
+  hand-over; `Job::report_post_progress` fills it again from the stage, and a report arriving after the job left the
+  phase is ignored (`Live::report_post`) instead of resurrecting a counter.
+- Progress source: `audio_enhance::process_mode` takes a sink and gives each audio track an equal slice of the
+  whole-media bar; `audio_runtime::separate` reports once per separation window — one hop committed per window, the
+  rest committed by the final window — so the bar reaches its end exactly. The nested deep re-enhance of the vocal
+  track passes no sink (it would double-count), and the explicit audio-export panel passes `None` (it has its own UI).
+- The sink writes into the job's own `Arc<Mutex<Live>>`, so `status_inner` and the TVE panel needed no new transport:
+  the panel's `native_workbench_poll` law and the "an unmounted Studio tab still keeps polling" rule are unchanged.
+- UI: the queue line, the working caption and the TVE panel name the stage (`studio.run.audioWorking{,.clean,.deep,
+  .stems}`, `studio.tve.audioStage` in all eight locales); a millisecond bar renders through `formatEta` (`12 sec / 40
+  sec` in English); the step-time ETA (`data-step-eta`) is not shown in the audio phase because it models sampler steps.
+- Fixtures: `jobs::audio_post::tests::the_audio_stage_replaces_the_finished_backend_counter` (957/957 → phase `audio`,
+  counter gone, then 12 000/40 000 ms with unit, clamped, `postStage.mode=stems`, late report ignored), the ignored
+  real-FFmpeg lifecycle test now also asserts those fields, `Workbench.part5.test.tsx` and `TveBackendEnhance.test.tsx`
+  for the labels and the rendered unit. Evidence is CPU fixtures plus the real-FFmpeg lifecycle run — the separator's
+  window reports were not executed against a real model here (see *Not measured*).
+
+**Why the 413.** Not the reporter's filename theory: ComfyUI builds its aiohttp app with `client_max_size =
+--max-upload-size × 1 MiB` (`server.py`; `comfy/cli_args.py` defaults it to 100), so the request body is refused before
+`/upload/image` ever runs. DEAS allows 512 MiB references, and the source in the report was a previous product
+(`raw/tve/…-audio.mp4`) — a long clip crosses 100 MB quickly. Measured against the owned backend's aiohttp during the
+investigation: a 150 MB body answers `413 Maximum request body size 104857600 exceeded`.
+
+- Zero-copy placement (`video_post_source::place_locally`, used by `native_video_post_upload`): when the retained
+  source sits inside the **running owned** backend's input, output or temp plane (endpoint-matched
+  `engine.backend.status()`, canonicalized roots), it never travels over HTTP. A top-level input file is addressed by
+  its own name; anything else is hard-linked into the input root (copy fallback) under the native
+  `deas-input-<uuid>.<ext>` law, because core `LoadVideo` lists top-level input files only. The source is never moved
+  or rewritten; the magic-byte video law, subfolder inputs, symlinks leaving the plane and foreign endpoints keep the
+  HTTP upload path. Logs record `origin=video-post stage=place outcome=succeeded` without the private path.
+- The owned backend now starts with `--max-upload-size 528` (`jobs::BACKEND_UPLOAD_CEILING_MIB`: the 512 MiB video law
+  plus framing headroom), placed before the settings/startup args so an explicit operator value still wins;
+  `backend_tests::the_owned_backend_ceiling_covers_the_native_upload_law` pins that the start line carries the flag and
+  the same constant the upload law uses.
+- Foreign backends: a reference above the stock 100 MiB asks `GET /features` → `max_upload_size` before the file is
+  read into RAM, and both 413 paths (the pre-flight and a 413 that still arrives in `upload`/`upload_scoped`) answer
+  `UPLOAD_TOO_LARGE: this file is 312 MiB but the backend accepts request bodies of at most 100 MiB …` instead of
+  `Upload rejected (HTTP 413 Payload Too Large)`. Files that already fit the stock law send no probe.
+- Fixtures: `a_previous_output_is_placed_into_the_input_plane_instead_of_uploaded`,
+  `an_existing_top_level_input_file_is_named_without_copying_but_a_subfolder_is_not`,
+  `foreign_paths_and_non_videos_keep_the_http_upload_law`, `a_symlink_out_of_the_planes_is_not_an_input_plane_source`,
+  `an_oversized_reference_is_refused_before_its_body_is_uploaded` (sparse 130 MiB file: exactly one request — the probe
+  — with both sizes named; an unreachable endpoint falls back to the stock 100 MiB law), and
+  `oversized_references_name_both_sizes_instead_of_a_bare_413`.
+
+**Gates.** `cargo fmt -- --check` clean; `cargo clippy --all-targets -- -D warnings` clean;
+`cargo test --lib -- --test-threads=1` in a private owned `TMPDIR` → **2 162 passed / 2 failed / 88 ignored**, the two
+failures being the documented load-timing shutdown fixtures
+(`backend::tests::no_console_python_shutdown_pipe_wakes_asyncio_and_runs_finally`,
+`…stop_allows_python_finally_and_drains_shutdown_output_before_restarting`) — both green when run alone on this same
+tree (**2/2 in 0.67 s**) and already documented as full-suite flakes; `cargo test --lib -- --ignored audio_post` →
+**9/9** with real FFmpeg/FFprobe; Windows cross-target `cargo xwin clippy --locked --all-features --all-targets
+--target x86_64-pc-windows-msvc -- -D warnings` clean; `npm run typecheck` clean; `npm run test:core` **300/300**
+(i18n key parity for the new audio keys in eight locales); `npm run test:ui` 154 files / **2 673 tests** with one
+load-timing failure (`Workbench.dials.test.tsx` Dial Rack row — unrelated to this change, green alone **26/26**);
+`npm run build` OK; `git diff --check` clean; `scripts/anonymization_gate.sh` clean. Docs: CHANGELOG 0.3.96 (plus the
+untagged 0.3.95 section), STUDIO.md (source placement, stage progress), AUDIO-ENHANCEMENT.md (phase reporting), PLAN.md
+(A-03 evidence note); version 0.3.96 in `package.json`, `tauri.conf.json` and `Cargo.toml`.
+
+**Not measured:** a live "Enhance on the backend" run of a >100 MB previous product against a running owned backend (no
+owned backend was running in this session — placement is covered by the `place_locally` fixtures, not by a run); the
+Windows hard-link case and its copy fallback across volumes; the separator's real-model progress reports —
+`smule_real_short_and_overlapping_cpu` now asserts one report per window, monotone and ending at the exact media
+length, but this host's installed Stems runtime is pinned to torch 2.8.0 while the current lock wants 2.12.1, so
+`available("stems")` is false and that ignored test still needs a re-provisioned runtime; CUDA/GPU stage timing; the
+Windows click-through (the configured test host was not used for this release).
+
+
 ## Release 0.3.93 (published)
 
 Rolls up 0.3.92 (untagged). Source `cb8df0a9130ebbe06afe22aef946547841e03e1a`, tree `e2ae4cc1cd2e1e9f23b6ec5af8dc080e94aec1bd`, built locally with `build-linux.sh --release` (rustc 1.97.0, node v22.23.5), unsigned; GitHub Actions Verify/Release are disabled, so no CI run exists. Release: https://github.com/darksidewalker/DEAS/releases/tag/v0.3.93

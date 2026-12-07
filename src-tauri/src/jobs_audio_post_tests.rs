@@ -117,6 +117,12 @@ async fn held_fixture_with(
         metadata: None,
         live: Arc::default(),
     };
+    // The display state a finished backend pass leaves behind: a completed sampler/frame counter.
+    // Issue #92 is exactly what the queue showed with it while the audio stage kept running.
+    if let Ok(mut live) = job.live.lock() {
+        live.value = 957;
+        live.max = 957;
+    }
     held.3.admit(&job, "studio");
     held.lock().unwrap().job = Some(job);
     jobs.lock().unwrap().workbench.push(held.clone());
@@ -193,6 +199,71 @@ async fn automatic_audio_name_preserves_resolved_source_and_subfolder() {
     server.abort();
 }
 
+/// Issue #92: the queue showed a finished backend counter (957/957) for minutes while the native audio
+/// stage was still working. The stage replaces that counter and reports what it has actually processed.
+#[test]
+fn the_audio_stage_replaces_the_finished_backend_counter() {
+    let id = uuid::Uuid::new_v4().to_string();
+    let job = Job {
+        id: id.clone(),
+        plan: Plan {
+            id: id.clone(),
+            base: reqwest::Url::parse("http://127.0.0.1:9/").unwrap(),
+            intent: intent(),
+            graph: json!({}),
+            consumed: true,
+            media_root: None,
+            local_models: LocalModels::default(),
+        },
+        client_id: "client".into(),
+        prompt_id: Some(id),
+        state: "running",
+        outputs: vec![],
+        history_outputs: vec![],
+        transition: None,
+        error: None,
+        submitting: false,
+        polling: false,
+        metadata: None,
+        live: Arc::default(),
+    };
+    job.report_post_progress(1, 2);
+    {
+        let mut live = job.live.lock().unwrap();
+        live.value = 957;
+        live.max = 957;
+    }
+    let backend = job.snapshot();
+    assert_eq!(backend["phase"], "backend");
+    assert_eq!(backend["progress"], json!({"value": 957, "max": 957}));
+    assert!(backend["progressUnit"].is_null());
+    assert!(backend["postStage"].is_null());
+    job.enter_post_stage(json!({"kind":"audio","mode":"stems","profile":"mix","device":"cpu"}));
+    let held = job.snapshot();
+    assert_eq!(held["phase"], "audio");
+    assert_eq!(held["postStage"]["mode"], "stems");
+    assert!(
+        held["progress"].is_null(),
+        "the finished backend counter must not stay on screen at 100 %"
+    );
+    job.report_post_progress(12_000, 40_000);
+    let working = job.snapshot();
+    assert_eq!(working["progress"], json!({"value": 12_000, "max": 40_000}));
+    assert_eq!(working["progressUnit"], "milliseconds");
+    job.report_post_progress(90_000, 40_000);
+    assert_eq!(
+        job.snapshot()["progress"],
+        json!({"value": 40_000, "max": 40_000})
+    );
+    // A late report after the job left the stage is ignored, never resurrected into the queue.
+    job.live.lock().unwrap().phase = None;
+    job.report_post_progress(1, 2);
+    assert_eq!(
+        job.snapshot()["progress"],
+        json!({"value": 40_000, "max": 40_000})
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires real FFmpeg/FFprobe; run audio_post --ignored explicitly"]
 async fn automatic_audio_clean_holds_job_then_retains_pair_and_history_without_frontend() {
@@ -212,6 +283,9 @@ async fn automatic_audio_clean_holds_job_then_retains_pair_and_history_without_f
     let id = held.current().unwrap()["id"].as_str().unwrap().to_owned();
     let stage = held.status(id.clone()).await.unwrap();
     assert_eq!(stage["state"], "running");
+    // The finished 957/957 counter never returns while this stage runs (issue #92).
+    assert_eq!(stage["phase"], "audio");
+    assert!(stage["progress"].is_null() || stage["progressUnit"] == "milliseconds");
     assert!(held.lock().unwrap().audio_post.is_some());
     assert_eq!(
         serde_json::to_value(jobs.3.view()).unwrap()["records"][0]["state"],

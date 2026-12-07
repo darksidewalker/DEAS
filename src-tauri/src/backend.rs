@@ -955,6 +955,11 @@ impl Lifecycle {
             // ComfyUI's default origin middleware answers the Comfy tab's cross-site iframe navigation with 403; CORS mode replaces it.
             "--enable-cors-header",
             "tauri://localhost",
+            // aiohttp refuses any request body above this (413) before `/upload/image` runs, and the
+            // native reference upload law allows 512 MiB videos (jobs::upload_input, issue #92). It sits
+            // before the settings/startup args, so an explicit `--max-upload-size` there still wins.
+            "--max-upload-size",
+            &crate::jobs::BACKEND_UPLOAD_CEILING_MIB.to_string(),
         ]);
         match approved.plan.request.backend {
             Backend::Cpu => {

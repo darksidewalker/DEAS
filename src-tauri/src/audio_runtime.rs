@@ -1018,6 +1018,7 @@ pub(crate) fn enhance(
     profile: &str,
     requested: Option<&str>,
     cancel: &AtomicBool,
+    progress: crate::audio_enhance::Progress<'_>,
 ) -> Result<PathBuf, String> {
     let runtime = runtime_dir(mode);
     if !available(mode) {
@@ -1102,7 +1103,15 @@ pub(crate) fn enhance(
             requested.unwrap_or("auto")
         ),
     );
-    let (mut vocal, samples) = separate(input, dir, &runtime, device, binding.as_ref(), cancel)?;
+    let (mut vocal, samples) = separate(
+        input,
+        dir,
+        &runtime,
+        device,
+        binding.as_ref(),
+        cancel,
+        progress,
+    )?;
     let instrumental = dir.join("instrumental.wav");
     let mut subtract = Command::new("ffmpeg");
     subtract.args(["-v", "error", "-nostdin", "-i"]).arg(input)
@@ -1118,7 +1127,7 @@ pub(crate) fn enhance(
             .args(["-ar", "48000", "-c:a", "pcm_s16le"])
             .arg(&voice);
         run(cmd, cancel)?;
-        vocal = enhance(&voice, dir, "deep", "speech", None, cancel)?;
+        vocal = enhance(&voice, dir, "deep", "speech", None, cancel, None)?;
     }
     let target = dir.join("remix.wav");
     let mut cmd = Command::new("ffmpeg");
@@ -1315,6 +1324,7 @@ fn separate(
     device: &str,
     binding: Option<&GpuBinding>,
     cancel: &AtomicBool,
+    progress: crate::audio_enhance::Progress<'_>,
 ) -> Result<(PathBuf, u64), String> {
     let mut probe = Command::new("ffprobe");
     probe
@@ -1371,6 +1381,18 @@ fn separate(
         )?;
         crate::logs::push(crate::logs::Source::Deas,
             &format!("INFO: audio-enhance operation=separate engine=smule device={device} startSample={start} totalSamples={samples} windowSamples={WINDOW} overlapSamples={HOP} elapsedMs={}", begin.elapsed().as_millis()));
+        // Issue #92: the window is the only unit of this stage that advances on a wall-clock scale, so it
+        // is what the Studio queue and the TVE panel show while the separator owns the job. A non-final
+        // window commits one hop (the next starts `HOP` later); the final window commits the rest, so the
+        // bar really reaches the end.
+        if let Some(report) = progress {
+            let done = if samples - start <= WINDOW as u64 {
+                samples
+            } else {
+                (start + HOP as u64).min(samples)
+            };
+            report(done * 1_000 / RATE as u64, samples * 1_000 / RATE as u64);
+        }
         let mut cmd = Command::new("ffmpeg");
         cmd.args(["-v", "error", "-nostdin", "-i"])
             .arg(&vocal)
@@ -1573,7 +1595,40 @@ mod tests {
             .arg(&input);
             run(cmd, &cancel).unwrap();
             let started = std::time::Instant::now();
-            let remix = enhance(&input, work.path(), "stems", "mix", Some("cpu"), &cancel).unwrap();
+            // Issue #92 evidence: the stage's progress sink is the window loop itself, so a real run has to
+            // report the media it processed - monotone, in milliseconds, ending exactly at the whole length.
+            let reports: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(vec![]);
+            let sink = |value: u64, max: u64| reports.lock().unwrap().push((value, max));
+            let progress: crate::audio_enhance::Progress<'_> =
+                Some(&sink as &(dyn Fn(u64, u64) + Send + Sync));
+            let remix = enhance(
+                &input,
+                work.path(),
+                "stems",
+                "mix",
+                Some("cpu"),
+                &cancel,
+                progress,
+            )
+            .unwrap();
+            let reported = reports.into_inner().unwrap();
+            let media_ms = samples * 1_000 / RATE as u64;
+            let windows = 1 + samples.saturating_sub(WINDOW as u64).div_ceil(HOP as u64) as usize;
+            assert_eq!(reported.len(), windows, "one report per separation window");
+            assert!(
+                reported.windows(2).all(|w| w[0].0 <= w[1].0),
+                "progress never goes backwards: {reported:?}"
+            );
+            assert!(
+                reported.iter().all(|(_, max)| *max == media_ms),
+                "the bar is the whole media ({media_ms} ms): {reported:?}"
+            );
+            assert_eq!(
+                reported.last().unwrap().0,
+                media_ms,
+                "the last window reaches the end: {reported:?}"
+            );
+            eprintln!("Smule CPU stage progress (issue #92): {reported:?} of {media_ms} ms");
             let pcm = |path: &Path| {
                 let out = Command::new("ffmpeg")
                     .args(["-v", "error", "-i"])
@@ -1642,7 +1697,16 @@ mod tests {
         .arg(&input);
         run(cmd, &cancel).unwrap();
         let started = std::time::Instant::now();
-        let remix = enhance(&input, work.path(), "stems", "mix", Some("cuda"), &cancel).unwrap();
+        let remix = enhance(
+            &input,
+            work.path(),
+            "stems",
+            "mix",
+            Some("cuda"),
+            &cancel,
+            None,
+        )
+        .unwrap();
         let pcm = |path: &Path| {
             let out = Command::new("ffmpeg")
                 .args(["-v", "error", "-i"])

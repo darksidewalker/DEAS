@@ -15,7 +15,11 @@ export function activeWildcards(enabled: boolean, rules: WildcardRules): string[
   return enabled ? ['enabled', ...authored] : [];
 }
 
-export type PostCategoryId = 'audio' | 'latent' | 'regenerate' | 'face-analysis' | 'sam' | 'refine' | 'model' | 'derope' | 'tve';
+/** The TVE stages each have their own card (`tve-*`), tagged TVE in the dock. */
+export type TveCategoryId = 'tve-rtx' | 'tve-loop' | 'tve-relay' | 'tve-frame';
+export type PostCategoryId = 'audio' | 'latent' | 'regenerate' | 'face-analysis' | 'sam' | 'refine' | 'model' | 'derope' | TveCategoryId;
+export const tveCategories: readonly TveCategoryId[] = ['tve-rtx', 'tve-loop', 'tve-relay', 'tve-frame'];
+export const isTveCategory = (id: PostCategoryId): id is TveCategoryId => (tveCategories as readonly string[]).includes(id);
 
 export const postCategoryOrder: readonly PostCategoryId[] = [
   'audio',
@@ -26,7 +30,7 @@ export const postCategoryOrder: readonly PostCategoryId[] = [
   'refine',
   'model',
   'derope',
-  'tve',
+  ...tveCategories,
 ];
 
 export interface PostBadgeInput {
@@ -74,11 +78,10 @@ export function postCategoryFunctions(p: PostBadgeInput): Record<PostCategoryId,
       ...(p.deropeKeepBackground ? ['derope.keepBackground'] : []),
       ...(p.deropeDistilled ? ['derope.distilled'] : []),
     ] : [],
-    tve: p.video ? [
-      ...(p.tve.loop ? ['loop'] : []),
-      ...(p.tve.relayVsr ? ['relayVsr'] : []),
-      ...(['denoise', 'deblur', 'rtxUpscale', 'frameGen'] as const).filter(k => p.tve[k]),
-    ] : [],
+    'tve-rtx': p.video ? (['denoise', 'deblur', 'rtxUpscale'] as const).filter(k => p.tve[k]) : [],
+    'tve-loop': p.video && p.tve.loop ? ['loop'] : [],
+    'tve-relay': p.video && p.tve.relayVsr ? ['relayVsr'] : [],
+    'tve-frame': p.video && p.tve.frameGen ? ['frameGen'] : [],
   };
 }
 

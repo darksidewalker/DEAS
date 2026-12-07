@@ -6,6 +6,68 @@ mod model_tests;
 #[path = "jobs_observer_tests.rs"]
 mod observer_tests;
 
+#[test]
+fn oversized_references_name_both_sizes_instead_of_a_bare_413() {
+    let error = too_large_error(312 << 20, Some(100 << 20));
+    assert!(error.contains("UPLOAD_TOO_LARGE"), "{error}");
+    assert!(
+        error.contains("312 MiB") && error.contains("100 MiB"),
+        "{error}"
+    );
+    // An endpoint that does not publish /features keeps ComfyUI's stock ceiling in the message.
+    assert!(too_large_error(312 << 20, None).contains("at most its declared limit"));
+    assert!(!error.contains('/'), "no path reaches the message: {error}");
+}
+
+#[tokio::test]
+async fn an_oversized_reference_is_refused_before_its_body_is_uploaded() {
+    // Issue #92: ComfyUI's aiohttp layer answers 413 for any body above `--max-upload-size` (100 MiB by
+    // default). A reference that cannot fit the stock law asks the backend its real ceiling first, so the
+    // refusal names both sizes and the doomed body is never uploaded.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("previous-product.mp4");
+    std::fs::write(&file, b"\0\0\0\x18ftypisom").unwrap();
+    // Sparse on purpose: the size law has to refuse before a single byte is read.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_len(130 << 20)
+        .unwrap();
+    let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = requests.clone();
+    let (base, task) = server(move |path, _| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if path.starts_with("GET ") {
+            return (200, json!({"max_upload_size": 1 << 20}).to_string());
+        }
+        (200, "{}".to_string())
+    })
+    .await;
+    let error = upload_input(&base, file.to_str().unwrap(), true)
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("UPLOAD_TOO_LARGE"), "{error}");
+    assert!(
+        error.contains("130 MiB") && error.contains("at most 1 MiB"),
+        "{error}"
+    );
+    assert_eq!(
+        requests.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "only the capability probe, never the file body"
+    );
+    task.abort();
+    // An endpoint that publishes no `/features` keeps ComfyUI's stock 100 MB law.
+    let error = upload_input("http://127.0.0.1:1/", file.to_str().unwrap(), true)
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("130 MiB") && error.contains("at most 100 MiB"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn watch_completion_sends_close_frame() {
     use futures_util::{SinkExt, StreamExt};

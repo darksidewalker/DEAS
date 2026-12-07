@@ -96,10 +96,78 @@ pub(crate) fn strict_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The running owned backend's snapshotted plane roots, only for exactly this endpoint.
+fn owned_status(engine: &crate::install::Engine, base: &str) -> Option<crate::backend::Status> {
+    let status = engine.backend.status();
+    (status.state == "running"
+        && status
+            .endpoint
+            .as_deref()
+            .and_then(|url| crate::validate_base_url(url).ok())
+            == crate::validate_base_url(base).ok())
+    .then_some(status)
+}
+
+/// Issue #92: a TVE source that already lives in the running backend's own planes never travels back over
+/// HTTP. ComfyUI's aiohttp layer refuses any request body above `--max-upload-size` (100 MiB by default)
+/// with `413 Payload Too Large` before `/upload/image` runs, which is what re-enhancing a previous
+/// TVE/Studio product hit: that product is exactly the big file the user selects as the next source.
+/// A top-level input-plane file is addressed directly; anything else inside the input, output or temp
+/// plane is placed into the input root by hard link (copy fallback) under the native `deas-input-<uuid>`
+/// law, because core `LoadVideo` lists top-level input files only. The source itself is never moved.
+/// `None` leaves the HTTP upload law (foreign endpoints, or files outside every owned plane) untouched.
+pub(crate) fn place_locally(
+    roots: &crate::backend::Status,
+    path: &std::path::Path,
+) -> Option<String> {
+    let input = std::fs::canonicalize(roots.input_root.as_deref()?).ok()?;
+    let file = std::fs::canonicalize(path).ok()?;
+    // The same magic-byte law as the upload: only a real video can be placed for `LoadVideo`.
+    let mut head = [0u8; 64];
+    let read = std::io::Read::read(&mut std::fs::File::open(&file).ok()?, &mut head).ok()?;
+    let (kind, ext) = crate::jobs::sniff_media(&head[..read])?;
+    if kind != "video" {
+        return None;
+    }
+    let parent = file.parent()?;
+    if parent == input {
+        // Already a top-level input file: name it, copy nothing.
+        return file.file_name()?.to_str().map(str::to_owned);
+    }
+    let inside = |root: &Option<std::path::PathBuf>| {
+        root.as_deref()
+            .and_then(|root| std::fs::canonicalize(root).ok())
+            .is_some_and(|root| parent.starts_with(&root))
+    };
+    if !inside(&roots.input_root) && !inside(&roots.output_root) && !inside(&roots.temp_root) {
+        return None;
+    }
+    let placed = format!("deas-input-{}.{}", uuid::Uuid::new_v4(), ext);
+    let target = input.join(&placed);
+    if std::fs::hard_link(&file, &target).is_err() {
+        std::fs::copy(&file, &target).ok()?;
+    }
+    Some(placed)
+}
+
 /// Copies the retained TVE source into the backend input folder for the `video-enhance` recipe;
 /// the retained path never leaves the native side.
 #[tauri::command]
 pub async fn native_video_post_upload(
+    base_url: String,
+    source_id: String,
+    engine: tauri::State<'_, crate::install::Engine>,
+) -> Result<String, String> {
+    upload_for(
+        owned_status(&engine, &base_url).as_ref(),
+        base_url,
+        source_id,
+    )
+    .await
+}
+
+async fn upload_for(
+    roots: Option<&crate::backend::Status>,
     base_url: String,
     source_id: String,
 ) -> Result<String, String> {
@@ -116,6 +184,19 @@ pub async fn native_video_post_upload(
             .to_str()
             .ok_or("Video path must be UTF-8")?
             .to_owned();
+        if let Some(roots) = roots {
+            if let Some(name) = place_locally(roots, std::path::Path::new(&path)) {
+                // The zero-copy path is visible in Logs without the private source path.
+                crate::logs::push(
+                    crate::logs::Source::Deas,
+                    &format!(
+                        "INFO: origin=video-post stage=place outcome=succeeded elapsed_ms={}",
+                        started.elapsed().as_millis()
+                    ),
+                );
+                return Ok(name);
+            }
+        }
         crate::jobs::upload_input(&base_url, &path, true).await
     }
     .await;
@@ -142,7 +223,7 @@ mod tests {
     #[tokio::test]
     async fn native_processing_logs_upload_validation_without_private_values() {
         assert!(
-            native_video_post_upload("private-endpoint".into(), "private-source".into())
+            upload_for(None, "private-endpoint".into(), "private-source".into())
                 .await
                 .is_err()
         );
@@ -290,6 +371,122 @@ mod tests {
         assert_eq!(fs::read(&saved).unwrap(), b"abcdefghijklmnop");
         assert_eq!(fs::read(&path).unwrap(), b"a different replacement source");
     }
+    /// A byte string core `LoadVideo` would accept (an MP4 `ftyp` box) — `sniff_media` law, not an extension.
+    fn video_bytes() -> Vec<u8> {
+        let mut bytes = vec![
+            0u8, 0, 0, 0x18, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm',
+        ];
+        bytes.extend(b"the previous processed product");
+        bytes
+    }
+
+    fn planes(dir: &std::path::Path) -> crate::backend::Status {
+        let mut roots = crate::backend::Status {
+            state: "running".into(),
+            ..Default::default()
+        };
+        roots.input_root = Some(dir.join("input"));
+        roots.output_root = Some(dir.join("output"));
+        roots.temp_root = Some(dir.join("temp"));
+        for root in roots
+            .input_root
+            .iter()
+            .chain(roots.output_root.iter())
+            .chain(roots.temp_root.iter())
+        {
+            std::fs::create_dir_all(root).unwrap();
+        }
+        roots
+    }
+
+    #[test]
+    fn a_previous_output_is_placed_into_the_input_plane_instead_of_uploaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = planes(dir.path());
+        // The issue #92 shape: the user re-enhances DEAS' own product from `output/raw/tve/`.
+        let product = dir.path().join("output/raw/tve/DEAS-00003-audio.mp4");
+        std::fs::create_dir_all(product.parent().unwrap()).unwrap();
+        std::fs::write(&product, video_bytes()).unwrap();
+        let placed = place_locally(&roots, &product).expect("output plane places locally");
+        assert!(
+            placed.starts_with("deas-input-") && placed.ends_with(".mp4"),
+            "{placed}"
+        );
+        assert!(
+            !placed.contains('/'),
+            "LoadVideo sees top-level input files only"
+        );
+        let target = dir.path().join("input").join(&placed);
+        assert_eq!(std::fs::read(&target).unwrap(), video_bytes());
+        assert_eq!(
+            std::fs::read(&product).unwrap(),
+            video_bytes(),
+            "the source stays"
+        );
+        // The temp plane is a source plane too (Preview-only results).
+        let preview = dir.path().join("temp/preview.mp4");
+        std::fs::write(&preview, video_bytes()).unwrap();
+        assert!(place_locally(&roots, &preview).is_some());
+    }
+
+    #[test]
+    fn an_existing_top_level_input_file_is_named_without_copying_but_a_subfolder_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = planes(dir.path());
+        let top = dir.path().join("input/clip.mp4");
+        std::fs::write(&top, video_bytes()).unwrap();
+        assert_eq!(place_locally(&roots, &top).as_deref(), Some("clip.mp4"));
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("input")).unwrap().count(),
+            1,
+            "no duplicate copy of an input-plane source"
+        );
+        let nested = dir.path().join("input/deas-inputs/nested.mp4");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(&nested, video_bytes()).unwrap();
+        let placed = place_locally(&roots, &nested).expect("input subfolders place at top level");
+        assert!(placed.starts_with("deas-input-") && !placed.contains('/'));
+    }
+
+    #[test]
+    fn foreign_paths_and_non_videos_keep_the_http_upload_law() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = planes(dir.path());
+        let outside = dir.path().join("elsewhere/clip.mp4");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        std::fs::write(&outside, video_bytes()).unwrap();
+        assert_eq!(place_locally(&roots, &outside), None);
+        let png = dir.path().join("output/pic.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
+        assert_eq!(
+            place_locally(&roots, &png),
+            None,
+            "only videos go to LoadVideo"
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("input")).unwrap().count(),
+            0,
+            "a refused placement copies nothing"
+        );
+        let no_roots = crate::backend::Status::default();
+        assert_eq!(place_locally(&no_roots, &outside), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_out_of_the_planes_is_not_an_input_plane_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = planes(dir.path());
+        let outside = dir.path().join("elsewhere/real.mp4");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        std::fs::write(&outside, video_bytes()).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.path().join("input/link.mp4")).unwrap();
+        assert_eq!(
+            place_locally(&roots, &dir.path().join("input/link.mp4")),
+            None
+        );
+    }
+
     #[test]
     fn permission_and_registration() {
         for name in ["native_video_post_upload", "native_video_post_inspect_path"] {

@@ -12,6 +12,7 @@ fn process_file(
         settings,
         cancel,
         Operation::Export(uuid::Uuid::new_v4()),
+        None,
     )
 }
 
@@ -30,6 +31,7 @@ fn native_processing_logs_inspection_failure_without_private_input() {
         },
         &AtomicBool::new(false),
         Operation::Export(id),
+        None,
     );
     assert!(result.is_err());
     let lines: Vec<_> = crate::logs::after(0)
@@ -518,6 +520,7 @@ fn audio_real_ffmpeg_clean_remux_and_failure_preservation() {
         },
         &AtomicBool::new(false),
         Operation::Export(uuid::Uuid::new_v4()),
+        None,
     )
     .unwrap_err();
     assert!(error.starts_with("AUDIO_CHANGED:"), "{error}");

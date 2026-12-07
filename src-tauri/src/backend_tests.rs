@@ -749,6 +749,21 @@ fn exact_ipc_status_schema_never_claims_generation() {
     );
 }
 #[test]
+fn the_owned_backend_ceiling_covers_the_native_upload_law() {
+    // Issue #92: aiohttp answers 413 above --max-upload-size before `/upload/image` ever runs, while the
+    // native reference upload law allows 512 MiB videos. The start line must carry the matching ceiling.
+    let start = include_str!("backend.rs");
+    assert!(
+        start.contains("\"--max-upload-size\""),
+        "the owned backend needs ComfyUI's request-body ceiling raised"
+    );
+    assert!(
+        start.contains("crate::jobs::BACKEND_UPLOAD_CEILING_MIB"),
+        "and it must be the same ceiling the native upload law uses"
+    );
+}
+
+#[test]
 fn writable_or_replaced_owned_environment_is_rejected() {
     use std::os::unix::fs::PermissionsExt;
     let (tmp, approved) = fixture(SERVER);

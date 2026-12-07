@@ -1653,6 +1653,18 @@ test('running jobs show a step-time estimate after two step updates and drop it 
  }finally{now.mockRestore();}
 });
 
+ // Issue #92: the backend pass can finish while the optional native audio stage still runs for minutes.
+ // The queue then names that stage and shows the media it has processed, never the finished backend counter.
+ test('a job in its native audio stage names the stage and its own progress instead of the finished backend counter',async()=>{
+  const job={...heldJob('audio','running'),phase:'audio' as const,postStage:{kind:'audio' as const,mode:'stems',profile:'mix',device:'cpu'},progress:{value:12000,max:40000},progressUnit:'milliseconds' as const};
+  vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([job]));
+  render(<I18nProvider><Workbench endpoint=""/></I18nProvider>);
+  await waitFor(()=>expect(document.querySelector('.wb-shown .empty-note')?.textContent).toContain('Enhancing audio (Stems)'),{timeout:4000});
+  expect(document.querySelector('.wb-shown .empty-note')?.textContent).toContain('12 sec / 40 sec');
+  expect(document.querySelector('[data-step-eta]')).toBeNull();
+  await waitFor(()=>expect(document.querySelector('[data-job-id="audio"]')?.textContent).toContain('Enhancing audio (Stems)'),{timeout:4000});
+ });
+
 test('full view steps through recent image results in queue order, skips video, stops at the ends and leaves the draft alone',async()=>{
  vi.mocked(readCurrentWorkbench).mockResolvedValue(collection(navJobs()));
  render(<I18nProvider><Workbench endpoint="http://new:7802/"/></I18nProvider>);
@@ -1764,9 +1776,12 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  await waitFor(()=>expect(document.querySelector('[data-model-picker]')?.textContent).toContain('a.safetensors'));
  dock('Post-Processing');
  const cards=()=>Array.from(document.querySelectorAll<HTMLButtonElement>('[data-post-card]'));
- expect(cards().map(c=>c.dataset.postCard)).toEqual(['audio','latent','regenerate','face-analysis','sam','refine','model','derope','tve']);
+ expect(cards().map(c=>c.dataset.postCard)).toEqual(['audio','latent','regenerate','face-analysis','sam','refine','model','derope','tve-rtx','tve-loop','tve-relay','tve-frame']);
+ // Every TVE stage card carries the mini TVE tag; no other card does.
+ expect(cards().filter(c=>c.querySelector('[data-post-card-tve]')).map(c=>c.dataset.postCard)).toEqual(['tve-rtx','tve-loop','tve-relay','tve-frame']);
+ expect(document.querySelector('[data-post-card="tve-relay"] [data-post-card-tve]')?.textContent).toBe('TVE');
  // Audio/video categories stay unavailable on image pipelines, with 0 active functions.
- for(const id of ['audio','latent','regenerate','face-analysis','derope','tve']){
+ for(const id of ['audio','latent','regenerate','face-analysis','derope','tve-rtx','tve-loop','tve-relay','tve-frame']){
   const card=document.querySelector<HTMLButtonElement>(`[data-post-card="${id}"]`)!;
   expect(card.dataset.postState).toBe('unavailable');
   expect(card.dataset.postCount).toBe('0');
@@ -1795,7 +1810,7 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  fireEvent.click(screen.getByRole('button',{name:'Close'}));
  expect(document.activeElement).toBe(refineCard);
  // Pipeline-incompatible categories cannot open or navigate to another workspace.
- fireEvent.click(document.querySelector('[data-post-card="tve"]')!);
+ fireEvent.click(document.querySelector('[data-post-card="tve-relay"]')!);
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(onOpenVideoPost).not.toHaveBeenCalled();
  // An open image category closes when switching to an incompatible video pipeline.
@@ -1807,7 +1822,23 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  await waitFor(()=>expect(document.querySelector<HTMLButtonElement>('[data-post-card="derope"]')!.dataset.postCount).toBe('3'));
  expect(document.querySelector<HTMLButtonElement>('[data-post-card="latent"]')!.dataset.postCount).toBe('2');
  expect(document.querySelector<HTMLButtonElement>('[data-post-card="model"]')!.dataset.postCount).toBe('1');
- expect(document.querySelector<HTMLButtonElement>('[data-post-card="tve"]')!.dataset.postCount).toBe('2');
+ // The remembered loop + denoise count on their own TVE cards.
+ expect(['tve-rtx','tve-loop','tve-relay','tve-frame'].map(id=>document.querySelector<HTMLButtonElement>(`[data-post-card="${id}"]`)!.dataset.postCount)).toEqual(['1','1','0','0']);
+ expect(document.querySelector<HTMLButtonElement>('[data-post-card="tve-relay"]')!.dataset.postState).toBe('inactive');
+ // Each TVE card opens only its own stage.
+ fireEvent.click(document.querySelector('[data-post-card="tve-loop"]')!);
+ const loopDialog=screen.getByRole('dialog',{name:'Seamless loop'});
+ expect(loopDialog.querySelector('[data-post-category="tve-loop"]:not([hidden]) [data-tve-post="loopEnabled"]')).not.toBeNull();
+ expect(Array.from(loopDialog.querySelectorAll('.wb-post-category:not([hidden]) [data-tve-post="relayVsrEnabled"], .wb-post-category:not([hidden]) [data-tve-post="denoise"], .wb-post-category:not([hidden]) [data-tve-post="frameGenEnabled"]'))).toEqual([]);
+ fireEvent.click(within(loopDialog).getByRole('button',{name:'Close'}));
+ fireEvent.click(document.querySelector('[data-post-card="tve-rtx"]')!);
+ const rtxDialog=screen.getByRole('dialog',{name:'RTX upscale & refine'});
+ const rtxVisible=rtxDialog.querySelector<HTMLElement>('[data-post-category="tve-rtx"]')!;
+ expect(rtxVisible.hidden).toBe(false);
+ expect(rtxVisible.querySelector('[data-tve-post="denoise"]')).not.toBeNull();
+ expect(rtxVisible.querySelector('[data-tve-post="rtxMemory"]')).not.toBeNull();
+ expect(rtxVisible.querySelector('[data-tve-post="loopEnabled"]')).toBeNull();
+ fireEvent.click(within(rtxDialog).getByRole('button',{name:'Close'}));
  // A remembered scene-cuts option does not count as a running function when face refinement is not enabled.
  expect(document.querySelector<HTMLButtonElement>('[data-post-card="face-analysis"]')!.dataset.postState).toBe('inactive');
  expect(document.querySelector<HTMLButtonElement>('[data-post-card="face-analysis"]')!.dataset.postCount).toBe('0');

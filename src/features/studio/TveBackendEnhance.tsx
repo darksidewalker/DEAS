@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
+import { formatEta } from './stepEta';
 import { checkModel } from '../../lib/modelCheck';
 import { ModelAdvice } from '../../components/ModelAdvice';
 import type { RecipeAllowlist } from '../../lib/execution';
@@ -17,7 +18,7 @@ import { TvePostControls, defaultTve, isTvePref, relayIssue, toVideoPost, tveStr
 const terminal = (s: JobStatus['state']) => ['succeeded', 'failed', 'cancelled', 'unknown'].includes(s);
 /** Enhance an inspected source on the owned backend with the same TVE chain the video pipelines use; the job lands in the Studio queue. */
 export function TveBackendEnhance({ endpoint, source, disabled = false }: { endpoint: string; source: VideoPostInspection | null; disabled?: boolean }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const audioEnhance = useAudioEnhance('tve');
   const [tve, setTve] = usePref('studio.tve.post', defaultTve, isTvePref);
   const [output, setOutput] = usePref<VideoOutput>('studio.tve.output', defaultVideoOutput, isVideoOutput);
@@ -98,7 +99,8 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
     {error && <p role="alert" data-tve-enhance-error>{t('studio.tve.failed')}: {error}</p>}
     {job && <div className="tve-draft" data-tve-enhance-job data-state={job.state} aria-live="polite">
       <strong>{t(`studio.jobs.${job.state}`)}</strong>
-      {(job.state === 'queued' || job.state === 'running') && job.progress && <p data-tve-progress><progress value={job.progress.value} max={job.progress.max}/> {job.progress.value}/{job.progress.max}</p>}
+      {(job.state === 'queued' || job.state === 'running') && job.phase === 'audio' && <p className="field-help" data-tve-stage>{t('studio.tve.audioStage')} <strong>{t(job.postStage?.mode === 'stems' ? 'studio.run.audioWorking.stems' : job.postStage?.mode === 'deep' ? 'studio.run.audioWorking.deep' : job.postStage?.mode === 'clean' ? 'studio.run.audioWorking.clean' : 'studio.run.audioWorking')}</strong></p>}
+      {(job.state === 'queued' || job.state === 'running') && job.progress && <p data-tve-progress><progress value={job.progress.value} max={job.progress.max}/> {job.progressUnit === 'milliseconds' ? <>{formatEta(job.progress.value, locale)} / {formatEta(job.progress.max, locale)}</> : <>{job.progress.value}/{job.progress.max}</>}</p>}
       <dl>
         {source && <div><dt>{t('studio.tve.fps')}</dt><dd>{fps} → {videoPostFrameRate(fps ?? 0, videoPost)}</dd></div>}
         {job.outputs.map(o => <div key={`${o.subfolder}/${o.filename}`}><dt>{t(o.role === 'original' ? 'studio.jobs.role.original' : 'studio.tve.outputFile')}</dt><dd>{o.filename}</dd></div>)}

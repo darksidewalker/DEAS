@@ -49,6 +49,16 @@ pub(crate) use workbench::validate_compile_triton;
 pub use workbench::{native_workbench_current, native_workbench_poll, native_workbench_run};
 
 const RESPONSE_LIMIT: usize = 1024 * 1024;
+/// Ceilings of the native reference upload (`upload_input`). ComfyUI's aiohttp application refuses any
+/// request body above its `--max-upload-size` (100 MB by default) with `413 Payload Too Large` before
+/// `/upload/image` runs, so the owned backend is started with a ceiling above the video limit
+/// (`backend.rs`) and every backend's real cap is asked before an oversized reference is read into RAM
+/// (issue #92: re-enhancing a previous TVE output failed with a bare HTTP 413).
+pub(crate) const UPLOAD_IMAGE_LIMIT_MIB: u64 = 64;
+pub(crate) const UPLOAD_VIDEO_LIMIT_MIB: u64 = 512;
+/// MiB the owned backend accepts per request body: the video ceiling plus multipart framing headroom.
+pub(crate) const BACKEND_UPLOAD_CEILING_MIB: u64 = UPLOAD_VIDEO_LIMIT_MIB + 16;
+const _: () = assert!(BACKEND_UPLOAD_CEILING_MIB > UPLOAD_VIDEO_LIMIT_MIB);
 /// MiniMax H3 image edit (the Director's "Image Inpaint" mode, built from the native node it calls).
 pub(crate) const H3_EDIT_NODES: [&str; 9] = [
     "MiniMaxH3ImageToVideo",
@@ -430,6 +440,16 @@ struct Live {
     stages: stages::Stages,
     value: u64,
     max: u64,
+    /// Which phase the displayed `value`/`max` belong to: `backend` (the default, the backend's own
+    /// execution) or `audio` (the native audio stage that follows it, issue #92). The backend counter is
+    /// already finished when that stage starts, so leaving it on screen made a still-running job read as
+    /// a stuck 100 % bar.
+    phase: Option<&'static str>,
+    /// Unit of `value`/`max`: `steps` for the backend's sampler/frames counter, `milliseconds` of the
+    /// processed media for the native stage. `None` keeps the backend law.
+    unit: Option<&'static str>,
+    /// What the running native post stage is (`{kind, mode, profile, device}`), so the UI can name it.
+    post: Option<Value>,
     preview: Option<String>,
     temporal: Option<preview::Preview>,
     // The UI opens an MP4 by revision after reading its snapshot. Keep the
@@ -446,6 +466,15 @@ impl Live {
     fn clear_temporal_preview(&mut self) {
         self.temporal = None;
         self.advertised_preview_video = None;
+    }
+
+    /// One progress report of the native post stage; ignored once the job left that phase.
+    fn report_post(&mut self, value: u64, max: u64) {
+        if self.phase != Some("audio") {
+            return;
+        }
+        self.value = value.min(max);
+        self.max = max;
     }
 }
 
@@ -467,6 +496,24 @@ impl Job {
             self.stop_observer();
         }
     }
+
+    /// The backend phase has completed and the native audio stage takes over (issue #92): the queue and
+    /// the TVE panel must show the stage, not the finished backend counter. The stale counter is dropped
+    /// immediately; the stage publishes real progress as its windows finish.
+    fn enter_post_stage(&self, stage: Value) {
+        let mut live = self.live.lock().unwrap_or_else(|error| error.into_inner());
+        live.phase = Some("audio");
+        live.unit = Some("milliseconds");
+        live.post = Some(stage);
+        live.value = 0;
+        live.max = 0;
+    }
+
+    /// One progress report of the native post stage (elapsed/total milliseconds of the whole media).
+    fn report_post_progress(&self, value: u64, max: u64) {
+        let mut live = self.live.lock().unwrap_or_else(|error| error.into_inner());
+        live.report_post(value, max);
+    }
     fn snapshot(&self) -> Value {
         let mut value = json!({"id":self.id,"baseUrl":self.plan.base.as_str(),"promptId":self.prompt_id,"state":self.state,"outputs":self.outputs,"error":self.error,"generationReady":false,"intent":self.plan.intent,"metadata":self.metadata,"appVersion":env!("CARGO_PKG_VERSION")});
         if let Some(root) = self
@@ -482,8 +529,15 @@ impl Job {
         }
         if matches!(self.state, "queued" | "running") {
             if let Ok(mut live) = self.live.lock() {
+                value["phase"] = json!(live.phase.unwrap_or("backend"));
+                if let Some(post) = &live.post {
+                    value["postStage"] = post.clone();
+                }
                 if live.max > 0 {
                     value["progress"] = json!({"value":live.value,"max":live.max});
+                    if let Some(unit) = live.unit {
+                        value["progressUnit"] = json!(unit);
+                    }
                 }
                 if let Some(temporal) = &live.temporal {
                     value["temporalPreview"] = temporal.data.clone();
@@ -2702,6 +2756,15 @@ impl Jobs {
             }
             job.state = "running";
             job.stop_observer();
+            // From here the native stage is what is still running: name it and clear the finished
+            // backend counter instead of leaving it at 100 % (issue #92).
+            let enhance = &job.plan.intent["audioEnhance"];
+            job.enter_post_stage(json!({
+                "kind": "audio",
+                "mode": enhance["mode"],
+                "profile": enhance["profile"],
+                "device": enhance["device"],
+            }));
         }
         job.stop_observer_if_terminal();
         self.3.observe(&job);
@@ -3496,12 +3559,28 @@ pub(crate) async fn upload_input(
         return Err("Reference must be an MP4/MOV/WebM/MKV video".into());
     }
     // shortcut: the whole file is held in memory for the multipart body; stream it if larger references are needed.
-    let limit: u64 = if kind == "image" { 64 << 20 } else { 512 << 20 };
+    let limit: u64 = if kind == "image" {
+        UPLOAD_IMAGE_LIMIT_MIB << 20
+    } else {
+        UPLOAD_VIDEO_LIMIT_MIB << 20
+    };
     if meta.len() > limit {
         return Err(format!(
             "Reference must be a file of at most {} MiB",
             limit >> 20
         ));
+    }
+    // Issue #92: ComfyUI answers any body above its own `--max-upload-size` with a bare HTTP 413. A
+    // reference that cannot fit the stock 100 MB law asks the backend its real ceiling first, so the
+    // refusal names both sizes instead of uploading a body that is already doomed; endpoints without
+    // `/features` keep the ComfyUI default.
+    if meta.len() > BACKEND_DEFAULT_UPLOAD_MIB << 20 {
+        let ceiling = upload_cap(base_url)
+            .await
+            .unwrap_or(BACKEND_DEFAULT_UPLOAD_MIB << 20);
+        if meta.len().saturating_add(UPLOAD_FRAMING_BYTES) > ceiling {
+            return Err(too_large_error(meta.len(), Some(ceiling)));
+        }
     }
     use std::io::{Read, Seek};
     file.rewind().map_err(|_| "Reference file unreadable")?;
@@ -3521,6 +3600,34 @@ pub(crate) async fn upload_input(
     }
 }
 
+/// ComfyUI's stock `--max-upload-size` (MiB, `comfy/cli_args.py`); aiohttp rejects larger request bodies
+/// with 413 before `/upload/image` runs. Measured against the owned backend's aiohttp: a 150 MiB multipart
+/// body answers `413 Maximum request body size 104857600 exceeded`.
+const BACKEND_DEFAULT_UPLOAD_MIB: u64 = 100;
+/// Multipart boundaries and form fields around the file bytes.
+const UPLOAD_FRAMING_BYTES: u64 = 4096;
+
+/// The backend's real request-body ceiling in bytes: `GET /features` publishes `max_upload_size`
+/// (`ComfyUI/server.py`, `comfy_api/feature_flags.py`). `None` when the endpoint is old or unreachable.
+async fn upload_cap(base_url: &str) -> Option<u64> {
+    let base = crate::validate_base_url(base_url).ok()?;
+    let client = client().ok()?;
+    let value = get(&client, &base, "features").await.ok()?;
+    value["max_upload_size"].as_u64().filter(|n| *n > 0)
+}
+
+/// The honest refusal for an oversized reference: the two sizes and what the user can do about them.
+/// A 413 that arrived without a readable `max_upload_size` names only the file and the knob.
+fn too_large_error(size: u64, cap: Option<u64>) -> String {
+    let ceiling = cap.map_or_else(
+        || "its declared limit".to_owned(),
+        |cap| format!("{} MiB", cap >> 20),
+    );
+    format!(
+        "UPLOAD_TOO_LARGE: this file is {} MiB but the backend accepts request bodies of at most {ceiling} (ComfyUI --max-upload-size). A clip that already lives in the backend's own folders is placed without uploading; otherwise trim the clip or raise --max-upload-size.",
+        size >> 20
+    )
+}
 /// The `deas-inputs/` name of a reference is the hash of its bytes (#89). ComfyUI's upload law keeps an
 /// existing file whose content hash matches, so uploading the same picture again returns the same file; and
 /// because a hash name cannot be produced by different bytes, the backend's ` (N)` rename loop is never
@@ -3554,6 +3661,7 @@ async fn upload(
     let url = base
         .join("upload/image")
         .map_err(|_| "Invalid native job endpoint")?;
+    let request_bytes = body.len() as u64;
     let mut response = client()?
         .post(url)
         .header(
@@ -3584,6 +3692,10 @@ async fn upload(
     }
     let value: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     if !status.is_success() || value["name"] != name.as_str() || value["subfolder"] != folder {
+        // A cap the pre-flight could not see (an endpoint that hides or changed --max-upload-size, #92).
+        if status == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+            return Err(too_large_error(request_bytes, None));
+        }
         return Err(format!("Upload rejected (HTTP {status})"));
     }
     Ok(if folder.is_empty() {
@@ -3629,6 +3741,7 @@ pub(crate) async fn upload_scoped(
     let url = base
         .join("upload/image")
         .map_err(|_| "Invalid native job endpoint")?;
+    let request_bytes = body.len() as u64;
     let mut response = client()?
         .post(url)
         .header(
@@ -3659,6 +3772,9 @@ pub(crate) async fn upload_scoped(
     }
     let value: Value = serde_json::from_slice(&response_bytes).unwrap_or_default();
     if !status.is_success() || value["subfolder"] != subfolder {
+        if status == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+            return Err(too_large_error(request_bytes, None));
+        }
         return Err(format!("Upload rejected (HTTP {status})"));
     }
     let final_name = value["name"].as_str().unwrap_or_default();

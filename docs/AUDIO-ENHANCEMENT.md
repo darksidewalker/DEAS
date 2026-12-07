@@ -8,6 +8,8 @@ Open **Post-Processing → Audio enhancement**, choose a mode and content profil
 
 The native job owner watches backend completion and runs the selected audio stage without requiring Studio or TVE to remain open. The job stays running until audio processing finishes. Original and processed products appear in the job/history; Stop targets the local audio stage once backend generation has completed, not another ComfyUI job.
 
+While that stage owns the job, the job snapshot reports the running **phase** (`backend` or `audio`) and the stage itself (mode/profile/device). The finished backend counter is dropped the moment the stage takes over — leaving it on screen made a still-running job read as a stuck 100 % bar (issue #92) — and the stage reports the media it has actually processed: the separator advances per 8-second window, decode/encode boundaries advance the rest. The Studio queue, the Workbench and the TVE panel show e.g. **Enhancing audio (Stems)… 12 sec / 40 sec**. The step-time ETA stays a backend-phase feature; the stage's own estimate is not modelled.
+
 This file-based stage applies to supported encoded audio/video products rather than model-specific latent graphs. It does not change the model's conditioning, generated frames or generation recipe. Silent videos are a no-op. Missing engines and invalid content/profile combinations fail explicitly; a requested Deep/Stems operation is never silently relabelled Clean.
 
 ## TVE: audio-only or combined with video enhancement

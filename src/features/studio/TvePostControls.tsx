@@ -65,7 +65,9 @@ export function relayIssue(p:TvePref,allow:RecipeAllowlist|null,tveStream=false)
 }
 
 /** The TVE post stages (seamless loop → model upscale or RelayVSR → RTX refine → frame generation), each marked as pulled from TVE. */
-export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,modelCard=true,onRelayDownload}:{value:TvePref;onChange:(next:TvePref)=>void;allow:RecipeAllowlist|null;onRead?:()=>void;disabled?:boolean;fps?:number;/** false = the Post dock renders the upscale-model card in its own group. */modelCard?:boolean;/** Opens the host's embedded Library download for a missing RelayVSR file; absent = the Library tab's catalog search. */onRelayDownload?:(download:RelayDownload)=>void}){
+/** One TVE stage of the controls; the Post-Processing dock gives each its own card, the TVE tab renders all. */
+export type TveSection='rtx'|'loop'|'relayVsr'|'frameGen';
+export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,modelCard=true,onRelayDownload,section}:{value:TvePref;onChange:(next:TvePref)=>void;allow:RecipeAllowlist|null;onRead?:()=>void;disabled?:boolean;fps?:number;/** false = the Post dock renders the upscale-model card in its own group. */modelCard?:boolean;/** Opens the host's embedded Library download for a missing RelayVSR file; absent = the Library tab's catalog search. */onRelayDownload?:(download:RelayDownload)=>void;/** Only this stage (no upscale-model card); absent = every stage. */section?:TveSection}){
  const {t}=useI18n();
  // Defaults first: a preference saved before a stage existed lacks its fields.
  const set=(patch:Partial<TvePref>)=>onChange({...defaultTve,...value,...patch});
@@ -83,9 +85,13 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
  const badge=<span className="tve-badge" title={t('studio.tve.post.badgeHint')}>{t('studio.tab.tve')}</span>;
  const quality=(k:'denoiseQuality'|'deblurQuality'|'rtxQuality')=><select data-tve-post={k} disabled={disabled} value={value[k]} onChange={e=>set({[k]:e.target.value as RtxQuality})}>{rtxQualities.map(q=><option key={q} value={q}>{q}</option>)}</select>;
  const rifeModels=allow?.frameInterpolationModels??[];
+ const show=(s:TveSection)=>!section||section===s;
+ const rtxRefine=value.denoise||value.deblur||value.rtxUpscale,rtxFrames=value.frameGen&&value.engine==='rtx';
+ // RTX memory serves every RTX node: alone, it follows the refine stage; with frames only, frame generation.
+ const memory=!section?rtxRefine||rtxFrames:section==='rtx'?rtxRefine:section==='frameGen'&&rtxFrames&&!rtxRefine;
  const rifeSelect=(k:'rifeModel'|'loopModel')=><select data-tve-post={k} aria-label={t('studio.tve.post.engineRife')} disabled={disabled} value={value[k]} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({[k]:e.target.value})}>{!rifeModels.includes(value[k])&&<option value={value[k]}>{value[k]||t('studio.run.latent.choose')}</option>}{rifeModels.filter(m=>k==='rifeModel'||m.toLowerCase().endsWith('.safetensors')).map(m=><option key={m} value={m}>{m}</option>)}</select>;
- return <div className="tve-post" data-tve-post>
-  <div className="wb-option" data-tve-post="loop"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="loopEnabled" disabled={disabled||!loopNode} checked={!!value.loop} onChange={e=>set({loop:e.target.checked})}/>{t('studio.tve.post.loop')}</label>{badge}</span>
+ return <div className="tve-post" data-tve-post data-tve-section={section}>
+  {show('loop')&&<div className="wb-option" data-tve-post="loop"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="loopEnabled" disabled={disabled||!loopNode} checked={!!value.loop} onChange={e=>set({loop:e.target.checked})}/>{t('studio.tve.post.loop')}</label>{badge}</span>
    {!loopNode&&<small>{t('studio.tve.post.loopMissing')}</small>}
    {value.loop&&<>
     <div className="wb-option-row">
@@ -96,8 +102,8 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
     <small>{t('studio.tve.post.loopAudioHint')}</small>
    </>}
    <small>{t('studio.tve.post.loopHint')}</small>
-  </div>
-  <div className="wb-option" data-tve-post="relayVsr"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="relayVsrEnabled" disabled={disabled||!relayNode} checked={!!value.relayVsr} onFocus={onRead} onPointerDown={onRead}
+  </div>}
+  {show('relayVsr')&&<div className="wb-option" data-tve-post="relayVsr"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="relayVsrEnabled" disabled={disabled||!relayNode} checked={!!value.relayVsr} onFocus={onRead} onPointerDown={onRead}
     onChange={e=>set(e.target.checked?{relayVsr:true,upscaleModel:'',rtxUpscale:false,...relayPick(value.relayScale??2,{...defaultTve,...value})}:{relayVsr:false})}/>{t('studio.tve.post.relayVsr')}</label>{badge}</span>
    {!relayNode&&<small>{t('studio.tve.post.relayVsrMissing')}</small>}
    {value.relayVsr&&<>
@@ -113,9 +119,9 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
      return <button key={kind} type="button" className="wb-dock-action" data-tve-post={`relayDownload-${kind}`} disabled={disabled} onClick={()=>onRelayDownload?onRelayDownload({kind,scale,entry:d.entry,target:d.target,file:d.files[scale]}):findInLibrary('RelayVSR')}>{t(kind==='models'?'studio.tve.post.relayGetModel':'studio.tve.post.relayGetVae',{scale:String(scale)})}</button>;})}
     <small>{t('studio.tve.post.relayVsrHint')}</small>
    </>}
-  </div>
-  {modelCard&&<label className="wb-option"><span>{t('studio.tve.post.model')}{badge}</span><select data-tve-post="upscaleModel" disabled={disabled} value={value.upscaleModel} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({upscaleModel:e.target.value})}><option value="">{t('studio.tve.post.off')}</option>{(allow?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{value.upscaleModel&&!allow?.upscaleModels?.includes(value.upscaleModel)&&<option value={value.upscaleModel}>{value.upscaleModel}</option>}</select></label>}
-  <div className="wb-option" data-tve-post="rtx"><span>{t('studio.tve.post.rtx')}{badge}</span>
+  </div>}
+  {modelCard&&!section&&<label className="wb-option"><span>{t('studio.tve.post.model')}{badge}</span><select data-tve-post="upscaleModel" disabled={disabled} value={value.upscaleModel} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({upscaleModel:e.target.value})}><option value="">{t('studio.tve.post.off')}</option>{(allow?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{value.upscaleModel&&!allow?.upscaleModels?.includes(value.upscaleModel)&&<option value={value.upscaleModel}>{value.upscaleModel}</option>}</select></label>}
+  {show('rtx')&&<div className="wb-option" data-tve-post="rtx"><span>{t('studio.tve.post.rtx')}{badge}</span>
    {!rtxNode&&<small>{t('studio.tve.post.rtxMissing')}</small>}
    <label className="wb-option-row"><input type="checkbox" data-tve-post="denoise" disabled={disabled||!rtxNode} checked={value.denoise} onChange={e=>set({denoise:e.target.checked})}/>{t('studio.tve.post.denoise')}{value.denoise&&quality('denoiseQuality')}</label>
    <label className="wb-option-row"><input type="checkbox" data-tve-post="deblur" disabled={disabled||!rtxNode} checked={value.deblur} onChange={e=>set({deblur:e.target.checked})}/>{t('studio.tve.post.deblur')}{value.deblur&&quality('deblurQuality')}</label>
@@ -125,15 +131,15 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
     {!value.rtxMode.startsWith('Streaming')&&quality('rtxQuality')}
     <input type="number" data-tve-post="rtxScale" aria-label={t('studio.run.upscale')} disabled={disabled} min={1} max={4} step={0.05} value={value.rtxScale} onChange={e=>{const n=Number(e.target.value);if(Number.isFinite(n))set({rtxScale:Math.min(4,Math.max(1,n))});}}/>
    </div>}
-  </div>
-  {(value.denoise||value.deblur||value.rtxUpscale||(value.frameGen&&value.engine==='rtx'))&&<div className="wb-option" data-tve-post="rtxMemory"><span>{t('studio.tve.post.rtxMemory')}{badge}</span>
+  </div>}
+  {memory&&<div className="wb-option" data-tve-post="rtxMemory"><span>{t('studio.tve.post.rtxMemory')}{badge}</span>
    <label className="wb-option-row">{t('studio.tve.post.diskOutput')}
     <select data-tve-post="diskOutput" disabled={disabled} value={disk} onChange={e=>set({diskOutput:e.target.value as DiskOutputMode,useMmap:false})}>{diskChoices.map(m=><option key={m} value={m}>{t(`studio.tve.post.diskOutput.${m}`)}</option>)}</select>
    </label>
    {(value.denoise||value.deblur||value.rtxUpscale)&&<label className="wb-option-row">{t('studio.tve.post.chunkFrames')}<input type="number" data-tve-post="chunkFrames" disabled={disabled} min={1} max={1024} step={1} value={value.chunkFrames??16} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n))set({chunkFrames:Math.min(1024,Math.max(1,n))});}}/></label>}
    <small>{t('studio.tve.post.rtxMemoryHint')}</small>
   </div>}
-  <div className="wb-option" data-tve-post="frameGen"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="frameGenEnabled" disabled={disabled||(!frameGenNode&&!rifeNode)} checked={value.frameGen} onChange={e=>set({frameGen:e.target.checked})}/>{t('studio.tve.post.frameGen')}</label>{badge}</span>
+  {show('frameGen')&&<div className="wb-option" data-tve-post="frameGen"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="frameGenEnabled" disabled={disabled||(!frameGenNode&&!rifeNode)} checked={value.frameGen} onChange={e=>set({frameGen:e.target.checked})}/>{t('studio.tve.post.frameGen')}</label>{badge}</span>
    {value.frameGen&&<>
     <div className="wb-option-row">
      <select data-tve-post="engine" disabled={disabled} value={value.engine} onChange={e=>set({engine:e.target.value as TvePref['engine']})}><option value="rtx" disabled={!frameGenNode}>{t('studio.tve.post.engineRtx')}</option><option value="rife" disabled={!rifeNode}>{t('studio.tve.post.engineRife')}</option></select>
@@ -143,6 +149,6 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
     </div>
     {fps!==undefined&&<small>{t('studio.tve.post.fpsHint',{from:String(fps),to:String(fps*value.multiplier)})}</small>}
    </>}
-  </div>
+  </div>}
  </div>;
 }

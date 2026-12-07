@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { activeWildcards, changedOptions, postCategoryFunctions, postCategoryOrder } from './dockBadges';
+import { activeWildcards, changedOptions, postCategoryFunctions, postCategoryOrder, tveCategories } from './dockBadges';
 import { defaultOptions } from './OptionsPanel';
 import { defaultTve } from './TvePostControls';
 import { defaultWildcard } from '../../lib/wildcard';
@@ -23,7 +23,7 @@ test('post counts the stages that run for the current pipeline',()=>{
  expect(activePost({...base,video:true,audio:true,audioMode:'clean',latent:true,tve:{...defaultTve,upscaleModel:'x.pth',denoise:true,frameGen:true},refine:true})).toEqual(['audio','latent','upscale','denoise','frameGen']);
  expect(activePost({...base,video:true,audio:false,audioMode:'off',latent:false,tve:{...defaultTve,loop:true}})).toEqual(['loop']);
  expect(activePost({...base,video:false,audio:false,audioMode:'off',latent:false,tve:{...defaultTve,loop:true}})).toEqual([]);
- expect(activePost({...base,video:true,tve:{...defaultTve,loop:true,relayVsr:true,deblur:true}})).toEqual(['loop','relayVsr','deblur']);
+ expect(activePost({...base,video:true,tve:{...defaultTve,loop:true,relayVsr:true,deblur:true}})).toEqual(['deblur','loop','relayVsr']);
  expect(activePost({...base,tve:{...defaultTve,relayVsr:true}})).toEqual([]);
  expect(activePost({...base,video:true,audio:false,audioMode:'clean'})).toEqual([]);
 });
@@ -45,7 +45,13 @@ test('post category function counts match nested switches and reconcile with the
  expect(postCategoryFunctions({...h3Video,faceRefinePrimaryOnly:true})['face-analysis']).toEqual(['faceRefine','faceAnalysis.cuts','faceRefine.primaryOnly']);
  expect(byCat.derope).toEqual(['derope','derope.keepBackground','derope.distilled']);
  expect(byCat.model).toEqual(['upscale']);
- expect(byCat.tve).toEqual(['loop','denoise','rtxUpscale']);
+ // Each TVE stage is its own card: RTX refine/upscale, seamless loop, RelayVSR, frame generation.
+ expect(byCat['tve-rtx']).toEqual(['denoise','rtxUpscale']);
+ expect(byCat['tve-loop']).toEqual(['loop']);
+ expect(byCat['tve-relay']).toEqual([]);
+ expect(byCat['tve-frame']).toEqual([]);
+ const allTve=postCategoryFunctions({...h3Video,tve:{...defaultTve,loop:true,relayVsr:true,deblur:true,frameGen:true}});
+ expect([allTve['tve-rtx'],allTve['tve-loop'],allTve['tve-relay'],allTve['tve-frame']]).toEqual([['deblur'],['loop'],['relayVsr'],['frameGen']]);
  expect(byCat.sam).toEqual([]);
  expect(byCat.refine).toEqual([]);
 
@@ -66,7 +72,7 @@ test('post category function counts match nested switches and reconcile with the
  expect(imgCat.sam).toEqual(['sam']);
  expect(imgCat.latent).toEqual([]);
  expect(imgCat.derope).toEqual([]);
- expect(imgCat.tve).toEqual([]);
+ for(const id of tveCategories)expect(imgCat[id]).toEqual([]);
 
  const h3Image=postCategoryFunctions({...image,h3Image:true});
  expect(h3Image.refine).toEqual([]);

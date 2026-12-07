@@ -65,12 +65,18 @@ impl std::fmt::Display for Operation {
     }
 }
 
+/// Progress of the native audio stage: elapsed and total milliseconds of the media (issue #92). The
+/// backend's own counter is already finished when this stage starts, so the job owner passes a sink here
+/// instead of letting the queue show a stale 100 % bar for minutes of CPU separation.
+pub(crate) type Progress<'a> = Option<&'a (dyn Fn(u64, u64) + Send + Sync)>;
+
 pub(crate) fn process_file(
     input: &Path,
     target: &Path,
     settings: &AudioSettings,
     cancel: &AtomicBool,
     operation: Operation,
+    progress: Progress<'_>,
 ) -> Result<Value, String> {
     process_retained(
         stage(operation, "inspect", || {
@@ -80,6 +86,7 @@ pub(crate) fn process_file(
         settings,
         cancel,
         operation,
+        progress,
     )
 }
 
@@ -89,6 +96,7 @@ fn process_retained(
     settings: &AudioSettings,
     cancel: &AtomicBool,
     operation: Operation,
+    progress: Progress<'_>,
 ) -> Result<Value, String> {
     stage(operation, "processing", || {
         validate_settings(settings)?;
@@ -119,7 +127,7 @@ fn process_retained(
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
         };
-        process_mode(input, target, settings, cancel, operation)
+        process_mode(input, target, settings, cancel, operation, progress)
     })
 }
 
@@ -570,6 +578,7 @@ fn process(
         },
         cancel,
         Operation::Export(uuid::Uuid::new_v4()),
+        None,
     )
 }
 
@@ -579,6 +588,7 @@ fn process_mode(
     settings: &AudioSettings,
     cancel: &AtomicBool,
     operation: Operation,
+    progress: Progress<'_>,
 ) -> Result<Value, String> {
     use crate::downloads::fs::Anchor;
     input.recheck()?;
@@ -623,6 +633,18 @@ fn process_mode(
                 input.streams.iter().map(|s| s.3).max().unwrap_or(1),
                 cancel,
             )?;
+            // Issue #92: from here the stage owns the job's visible progress. Every audio track gets an
+            // equal slice of the whole-media bar; the separator fills its slice window by window.
+            let total_ms = (duration * 1000.0).round().max(1.0) as u64;
+            let tracks = input
+                .streams
+                .iter()
+                .filter(|s| s.0 == "audio")
+                .count()
+                .max(1) as u64;
+            if let Some(report) = progress {
+                report(0, total_ms);
+            }
             for (index, stream) in input.streams.iter().filter(|s| s.0 == "audio").enumerate() {
                 if settings.mode == "stems" && stream.3 > 2 {
                     return Err("AUDIO_CHANNELS: Smule Windowed RoFormer supports mono/stereo, not surround; original preserved".into());
@@ -657,6 +679,19 @@ fn process_mode(
                     run_tool(decode, Duration::from_secs(6 * 60 * 60), cancel, None)
                         .map_err(tool_error)
                 })?;
+                let slice = total_ms / tracks;
+                let base = slice * index as u64;
+                let scaled = |done_ms: u64, of_ms: u64| {
+                    if let Some(report) = progress {
+                        let within = slice.saturating_mul(done_ms) / of_ms.max(1);
+                        report((base + within).min(total_ms), total_ms);
+                    }
+                };
+                if let Some(report) = progress {
+                    report((base + slice / 10).min(total_ms), total_ms);
+                }
+                let track_progress: Progress<'_> =
+                    progress.map(|_| &scaled as &(dyn Fn(u64, u64) + Send + Sync));
                 let enhanced = stage(operation, "engine", || {
                     crate::audio_runtime::enhance(
                         &wav,
@@ -665,6 +700,7 @@ fn process_mode(
                         &settings.profile,
                         settings.device.as_deref(),
                         cancel,
+                        track_progress,
                     )
                 })?;
                 let actual = Input::open_with_cancel(enhanced.clone(), cancel)?;
@@ -914,6 +950,8 @@ async fn export(
             },
             &CANCEL,
             operation,
+            // The explicit export reports through its own panel, not through a workbench job snapshot.
+            None,
         );
         log(
             id,
