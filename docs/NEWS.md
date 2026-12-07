@@ -1,6 +1,7 @@
 # News
 
 ## 0.3.99
+- **H3 video-VAE default: the standard INT8 ConvRot, not Sol.** The Sol decoder leaves faint seams on its 128-px attention-window grid on smooth skin (an issue was reported upstream); the standard video VAE shows none at either precision. DEAS now auto-picks the standard INT8 ConvRot first (seam-free, 31% faster than fp16, much smaller file), with Sol kept as the faster fallback.
 
 - **RelayVSR finishes on small GPUs: Low-VRAM chunking, on by default.** Core's native RelayVSR pushes a whole short clip through the GPU in one pass, which overflows 8 GB cards into system RAM at a crawl (23.5 min for a 5 s ×4 clip). The RelayVSR card now carries a **Low-VRAM chunking** switch (default on): the same model runs in small chunks — 118 s on the same 8 GB laptop, lower VRAM peak on big cards, output visually identical. Chunking constants and bench by **lonecatone23** (*LC Relay VSR Upscale*, civitai.red/articles/38504). Older node packs keep the native behaviour automatically; generation, continuity and every other pipeline are untouched.
 

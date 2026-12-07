@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.99 BETA (unreleased)
+## 0.3.99 BETA
 
 - **Changed: the H3 video-VAE auto-pick now prefers the standard INT8 ConvRot over the Sol decoder.** The Sol decoder leaves faint seams on its 128-px attention-window grid on smooth skin ([Comfy-Org/ComfyUI#17429](https://github.com/Comfy-Org/ComfyUI/issues/17429), open; Sol fp16 and int8 show them identically — it is not the quantization — while the video VAE shows none at either precision; measured row-edge at the grid borders 1.62 vs 1.40 on a same-latent round-trip, and horizontal grid lines cross the eyes / the lower-third face in real clips). New order: video INT8 ConvRot → video fp16 → Sol INT8 → Sol fp16; the int8 ConvRot variant is told apart from fp16 by its `comfy_quant`/`weight_scale` header tensors (new `h3_video_vae_int8` identity, detection test included). Sol stays one keystroke away as the fallback (≈10 s faster per draft, 30–40 s at 2K, a third of the size); the earlier Sol-first preference and its "seamless" A/B reading are corrected in MODEL_DEFAULTS.md. Owner decision 2026-12-07.
 
