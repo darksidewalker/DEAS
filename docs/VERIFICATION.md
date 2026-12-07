@@ -1,5 +1,19 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.97 (published)
+
+Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.97>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built commit `14202f2f262d55ed46a9b9572657efda401397e4`; tag `v0.3.97` (annotated) resolves to that commit on both remotes (pushed with `anonymization gate: clean`). The 0.3.96 release note carries a pointer here for the one path this fixes. Local unsigned build (`build-linux.sh --release` inside `systemd-run --user --scope -p MemoryMax=10G` so the host's live inference service stayed up); *Verify DEAS*/*Release DEAS* remain `disabled_manually`, so no CI run exists.
+
+- Assets (re-downloaded: `sha256sum -c SHA256SUMS` OK and every file byte-identical to the staged copy in `artifacts/releases/v0.3.97/`):
+  - `deas-linux-amd64` `91c2a27f2af6b8ed7d3bac7bb236a663d3c8a3a11c2df1fa3e63a6d67b97a17c` (42 758 304 bytes; the loose `artifacts/deas-linux-amd64` the owner launches now carries this build)
+  - `deas.exe` `ea6faf3886c47c508d7b58810c288a09b98a1fcc6a76a7fd8392cad626e15c71` (49 439 232 bytes; cargo-xwin, **not executed on Windows** — the configured test host was unreachable in this session)
+  - `BUILD-MANIFEST.json` `f15ba9c1f75058eeab5f9e5b9aaf4a40f8e7edea7ebb868d7ce486e37c387cc6` (sourceTree `c5c547b2c1362a633decbcef37e6419679e6c701`, rustc 1.97.0, node v22.23.5, `linuxDirectGlibcMinimum 2.39`)
+  - `SHA256SUMS` `ec85a5c7b52dd600aa3393225998d79f9f84a3757ba99cbc437acd25c2ef79b0`
+- glibc floor `GLIBC_2.39` from `objdump -T`; `ldd` zero `not found`; the current frontend bundle `dist/assets/index-DeLA1Z4P.js` (its content hash moves with the embedded app version) is present in both binaries.
+- Issue #92 follow-up comment: <https://github.com/darksidewalker/DEAS/issues/92#issuecomment-7485958410>.
+- Gates: the 0.3.97 section above (fmt, Linux and Windows-target strict clippy, serial Rust suite 2 163 passed with the two documented load-timing shutdown fixtures, typecheck, `test:core` 300/300, `test:ui` 2 673 with one green-alone flake) plus `npm run build` as part of the release script and `scripts/anonymization_gate.sh` clean.
+- Still not run for this build either: a live owned-backend enhancement of a large external clip, and any Windows execution. The ceiling law is measured against the shipped ComfyUI server code (`comfy.cli_args` + `server.py:294-295` + `get_server_features()`), which is the strongest evidence obtainable without freeing the host's GPU/RAM or reaching the Windows machine.
+
 ## 0.3.97 — the published request-body ceiling is read in both forms (0.3.96 follow-up, issue #92)
 
 0.3.96 asks a backend its real request-body ceiling before uploading a reference above the stock 100 MB, but
