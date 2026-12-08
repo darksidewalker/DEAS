@@ -1,6 +1,16 @@
 # DEAS documentation
 
-**Current version: 0.3.0 — Feature phase.** The basic beta milestone is complete; platform/model limitations and open acceptance gates still apply. See [the plan](PLAN.md).
+**Current version: 0.4.0 — Feature phase.** The basic beta milestone is complete; platform/model limitations and open acceptance gates still apply. See [the plan](PLAN.md).
+
+## Current gaps (2026-12-09)
+
+What is *not* finished, summarized from [the plan](PLAN.md) — the plan stays the single source of truth:
+
+- **Acceptance gates are the largest open block.** Most features ship as code, but formal acceptance — real GPU runs on an isolated backend, native Linux (WebKitGTK/libmpv) and Windows (WebView2) click-throughs — is still tracked per item. Measured evidence that exists lives in the [verification journal](VERIFICATION.md); everything else is fixture-verified only.
+- **Windows acceptance is partly blocked by hardware.** The Windows test PC (16 GB VRAM / 32 GB RAM) cannot hold the models several H3/image acceptance items need (Hi-Res Regenerate, paired-video, Stop-selected/all, model checks); those halves are deferred, not dropped. GGUF-on-Windows additionally has a known loader shape mismatch under investigation (pinned ComfyUI-GGUF interaction).
+- **Not implemented, waiting for owner priority:** RefMod content preview (V-08), multi-pass sampling (MD-03), user-defined recipe profiles (MD-06), split diffusion models (MD-07), regional prompting (I-05), Ctrl+F find (UX-14), the Mood wizard (UX-22 remainder), deferred refine from saved drafts (V-20 — designed 2026-12-08; first slice requested in [issue #96](https://github.com/darksidewalker/DEAS/issues/96)), host-owned browser interface (B-01), plugin platform (PL-03), and the ported-tool proposals R-01…R-05.
+- **Open defects (4):** WebView freeze under external VRAM exhaustion on Linux (B-12), the owner-reported incompatible-settings warning awaiting samples (D-10), the audio-model install freeze (A-02), and the H3 de-rope defect half (P-04).
+- **Deferred by owner decision:** persistent-project recovery and managed PNG adoption (UX-23); AMD/Intel runtime acceptance is not runnable on the owned hosts (Linux RTX / Windows RTX only — the paths stay reference-proven and fail-closed).
 
 [Documentation index](README.md) · [Plan](PLAN.md)
 
@@ -33,7 +43,7 @@ Top-level tabs: Studio · Library · Prompt Forge · Chat · TVE · Comfy on the
 | Prompt Forge, hammer, MOSS Layout Studio, presets/wildcards and shared LLM settings | [Prompting](PROMPTING.md) · [Presets](PROMPTING.md#presets) · [Wildcards](PROMPTING.md#wildcards) |
 | Chat: conversation, prompt writing, model guides, tag lookups and optional web search | [Chat](CHAT.md) |
 | Media Analysis: tags, Describe, Open in ComfyUI and the video frame picker | [Media Analysis](MEDIA-ANALYSIS.md) |
-| Dark Wizards: guided helpers that prepare Generate (Replace) | [Dark Wizards](DARK-WIZARDS.md) |
+| Dark Wizards: guided helpers that prepare Generate — Replace, Movie Maker, Grid | [Dark Wizards](DARK-WIZARDS.md) |
 | Run Plan (Ablaufplan) and legacy Engine diagnostics | [Run Plan](STUDIO.md#run-plan-and-engine-diagnostics) |
 | Media dock, starred media, preview, playback and embedded metadata | [Media](MEDIA.md) |
 | Library → Catalog / Installed, Scan Files; Backend → Provider authorization | [Library and authorization](LIBRARY.md) |

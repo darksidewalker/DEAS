@@ -4,7 +4,7 @@
 
 The **single list of open work** for DEAS. Everything here is either not built yet or built but not yet accepted. Delivered work lives in the [changelog](CHANGELOG.md) and the user guides, evidence in the [verification journal](VERIFICATION.md), binding scope in [PRODUCT-DECISIONS.md](PRODUCT-DECISIONS.md), working rules in [PROJECT-RULES.md](PROJECT-RULES.md), [COMFYUI-RULES.md](COMFYUI-RULES.md) and [EXECUTION-CONTRACT.md](EXECUTION-CONTRACT.md). Earlier planning files (`IMPLEMENTATION-STATUS.md`, `VIDEO-PLAN.md`, `YUE2-MUSIC-PLAN.md`, `PLUGIN-ROADMAP.md`, `NEXT-SESSION.md`, …) remain in Git history only.
 
-Working tree **0.3.41** (latest tag `v0.3.23`); 0.3.x is the feature phase after the 0.2.40 beta. Restructured 2026-11-19: every open item now has an ID, a type and its blockers; delivered narratives moved to [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-19) and the H3 Director reference facts to [COMFYUI-RULES.md](COMFYUI-RULES.md#9-h3-director-and-video-reference-facts).
+Working tree **0.4.0** (latest tag `v0.4.0`); 0.3.x was the feature phase after the 0.2.40 beta. Restructured 2026-11-19: every open item now has an ID, a type and its blockers; delivered narratives moved to [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-19) and the H3 Director reference facts to [COMFYUI-RULES.md](COMFYUI-RULES.md#9-h3-director-and-video-reference-facts).
 
 ## 0. How to work on this plan (read first)
 
@@ -186,7 +186,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [A-02](#a-02--audio-modelengine-install-freeze) | Audio model/engine Install freeze | DEFECT | NATIVE, WIN, OWNER | §4.12 |
 | [A-03](#a-03--audio-enhancement-for-studio-post-processing-and-tve) | Audio enhancement for Studio post-processing and TVE | ACCEPT | GPU, OWNER, WIN | §4.12 |
 
-Totals: ACCEPT 78, DEFECT 3, DEFERRED 1, FEATURE 25, RESEARCH 2, SLICE 15 (items with mixed types counted per type; 107 items).
+Totals: ACCEPT 82, DEFECT 4, DEFERRED 1, FEATURE 27, RESEARCH 2, SLICE 19 (items with mixed types counted per type; 116 items).
 
 ## 2. Owner priorities
 
@@ -651,7 +651,7 @@ Acceptance:
 **Type:** SLICE + ACCEPT · **Needs:** CPU, GPU, OWNER
 
 **Sampler coverage and MOSS-Image defaults. Status: partially implemented.** Owner request.
-- **Turbo/speed variants — still open.** Support the 8-step DMD LoRA (CFG 1, 8 steps) and the 4-step `rapid-moss` adapter (no negative prompt, no SLG) as labelled MOSS variants with matching defaults. *2026-12-08: shipped as filename-evidence variants (`dmd-turbo`, `rapid`) in builtin.json with Studio overlay (defaults on switch, negative-prompt seeding suppressed and SLG cleared for rapid, label beside the family name) and unit tests; the real-run acceptance checkboxes below stay open.* Generic MOSS LoRAs run since 0.3.64. Core key mapping was checked with no GPU against 27 real files and every key loaded. What is still open: no turbo/rapid-moss LoRA file is in the owned environment, and the labelled-variant defaults (8 steps, CFG 1, no SLG) are not designed yet.
+- **Turbo/speed variants — implemented 0.4.0, real-run acceptance open.** Support the 8-step DMD LoRA (CFG 1, 8 steps) and the 4-step `rapid-moss` adapter (no negative prompt, no SLG) as labelled MOSS variants with matching defaults. *2026-12-08: shipped as filename-evidence variants (`dmd-turbo`, `rapid`) in builtin.json with Studio overlay (defaults on switch, negative-prompt seeding suppressed and SLG cleared for rapid, label beside the family name) and unit tests; the real-run acceptance checkboxes below stay open.* Generic MOSS LoRAs run since 0.3.64. Core key mapping was checked with no GPU against 27 real files and every key loaded. What is still open: no turbo/rapid-moss LoRA file is in the owned environment (verified 2026-12-09 — only base MOSS checkpoints), so the per-variant real runs below need such a file first.
 - [ ] One real MOSS run per default set (base 50/3.0/euler/sgm_uniform with SLG 22, turbo 8-step) recorded in `docs/VERIFICATION.md`. GPU backlog: the SLG-22 base run becomes runnable when the GPU is free; the turbo run additionally needs the open variant implementation above.
 - [ ] **Verify every family default against real suggested defaults.** `docs/MODEL_DEFAULTS.md` keeps a researched matrix (current `builtin.json` defaults vs official model-card / Comfy-Org-template recommendations, per row with source + confidence). 0.2.14 realigned fourteen families; residual: video/audio families outside the audited set in `MODEL_DEFAULTS.md` still need re-checking and any contradicted default fixed.
 

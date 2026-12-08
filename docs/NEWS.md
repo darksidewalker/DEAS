@@ -1,5 +1,12 @@
 # News
 
+## 0.4.0
+- **Dark Wizards: wildcard rules come back from a saved graph.** A wired wildcard-preset node's literal rules (style, seed, reroll, token budget, selection state, variable fields) are validated and restored when a workflow is reopened; anything ambiguous is reported as skipped instead of guessed.
+- **MOSS turbo variants are labelled and carry their defaults.** Filename-evidence variants `dmd-turbo` (8 steps, CFG 1) and `rapid` (4 steps, no negative prompt, no SLG) overlay their defaults when selected and are labelled next to the family name.
+- **Prompt Forge sees what you picked.** The standalone Forge states before the write why vision is or isn't active, accepts pictures from anywhere in your library (copied into the input folder only on the explicit write), and samples a single frame from video tiles through the same FFmpeg path Media Analysis uses.
+- **The reference trim editor got a move strip and a waveform.** Drag the crop window — or nudge it with the arrow keys — and both ends move together; the source waveform is drawn underneath, and video outputs in the history rows and full-window viewer now show real stills and play in place.
+- **Fixed: Stems on Windows no longer crashes torch's FlexAttention compile** under non-UTF-8 console code pages (#90) — every audio-runtime launch now forces UTF-8 before Python starts.
+
 ## 0.3.99
 - **H3 video-VAE default: the standard INT8 ConvRot, not Sol.** The Sol decoder leaves faint seams on its 128-px attention-window grid on smooth skin (an issue was reported upstream); the standard video VAE shows none at either precision. DEAS now auto-picks the standard INT8 ConvRot first (seam-free, 31% faster than fp16, much smaller file), with Sol kept as the faster fallback.
 

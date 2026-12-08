@@ -2,7 +2,7 @@
 
 A Rust/Tauri desktop workstation for ComfyUI and DaSiWa tools: generation, model-aware prompting, model/resource browsing and image editing in one interface. Studio, Library, Prompt Forge, Chat, TVE, Run Plan and the original Comfy editor share the same owned backend; installation, provider authorization and settings live in the Backend tab, diagnostics in Logs.
 
-**0.3 — Feature phase.** DEAS puts the whole ComfyUI workflow in one desktop app — no JSON, no browser tabs:
+**0.4 — Feature phase.** DEAS puts the whole ComfyUI workflow in one desktop app — no JSON, no browser tabs:
 
 | Tab | What you get |
 | --- | --- |
@@ -18,7 +18,7 @@ A Rust/Tauri desktop workstation for ComfyUI and DaSiWa tools: generation, model
 | **Media & Monitoring** | Every result kept with its full generation metadata for one-click reuse; live CPU/RAM/GPU telemetry |
 | **Comfy** | The original workflow editor, one tab away when you need it |
 
-Seven languages, themed throughout. See [current status and limitations](docs/PLAN.md).
+Seven languages, themed throughout. See [current status, open acceptance gates and gaps](docs/PLAN.md) — most features ship as code, while real-GPU, native-Linux and Windows acceptance is still tracked per item, and a few features await prioritization.
 
 [Documentation](docs/README.md) · [Getting started](docs/GETTING-STARTED.md) · [News](docs/NEWS.md) · [Changelog](docs/CHANGELOG.md) · [Credits](docs/CREDITS.md)
 
