@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.100
+## 0.4.0
 
 - **Fixed: a missing output file no longer takes its job's whole result panel with it (#88).** The Workbench cleared the entire selection of a job whose outputs were not found on disk, and a restored entry never checked output availability at all, so a partly-deleted output could read as "the job lost its clips". The selected job now probes native output availability (`native_jobs_history_outputs`) and reports a missing output in place: the paired-output chooser button is disabled with the sentence as its tooltip, an unpaired player is replaced by the same sentence, and the caption repeats it — while the job stays selected and its remaining outputs stay playable. The delete event marks only the deleted rows unavailable instead of deselecting the job. Tests: `Workbench.outputAvailability.test.tsx` (3: natively-missing row marked + selection kept; delete keeps the job open and marks only that row; unpaired job swaps the missing player for a note and keeps the rest playable).
 
