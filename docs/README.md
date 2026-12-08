@@ -1,6 +1,6 @@
 # DEAS documentation
 
-**Current version: 0.4.0 — Feature phase.** The basic beta milestone is complete; platform/model limitations and open acceptance gates still apply. See [the plan](PLAN.md).
+**Current version: 0.4.1 — Feature phase.** The basic beta milestone is complete; platform/model limitations and open acceptance gates still apply. See [the plan](PLAN.md).
 
 ## Current gaps (2026-12-09)
 

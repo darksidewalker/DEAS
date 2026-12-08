@@ -1,9 +1,13 @@
 # News
 
-## 0.4.0
+## 0.4.1 BETA (unreleased)
 - **Dark Wizards: wildcard rules come back from a saved graph.** A wired wildcard-preset node's literal rules (style, seed, reroll, token budget, selection state, variable fields) are validated and restored when a workflow is reopened; anything ambiguous is reported as skipped instead of guessed.
 - **MOSS turbo variants are labelled and carry their defaults.** Filename-evidence variants `dmd-turbo` (8 steps, CFG 1) and `rapid` (4 steps, no negative prompt, no SLG) overlay their defaults when selected and are labelled next to the family name.
-- **Prompt Forge sees what you picked.** The standalone Forge states before the write why vision is or isn't active, accepts pictures from anywhere in your library (copied into the input folder only on the explicit write), and samples a single frame from video tiles through the same FFmpeg path Media Analysis uses.
+- **Prompt Forge samples video frames as pictures.** Video tiles are selectable like pictures, and a frame-at-seconds control re-samples through the same FFmpeg path Media Analysis uses; the frame is copied into the input folder only on the explicit write.
+- **Fixed: the trim editor's waveform no longer hits a permissions wall.** The waveform command missed its ACL permission entry in 0.4.0 — already fixed in the recovered 0.4.0 downloads; this brings the source tree in line.
+
+## 0.4.0
+- **Prompt Forge sees what you picked.** The standalone Forge states before the write why vision is or isn't active, accepts pictures from anywhere in your library (copied into the input folder only on the explicit write).
 - **The reference trim editor got a move strip and a waveform.** Drag the crop window — or nudge it with the arrow keys — and both ends move together; the source waveform is drawn underneath, and video outputs in the history rows and full-window viewer now show real stills and play in place.
 - **Fixed: Stems on Windows no longer crashes torch's FlexAttention compile** under non-UTF-8 console code pages (#90) — every audio-runtime launch now forces UTF-8 before Python starts.
 
