@@ -458,6 +458,7 @@
   "studio.jobs.originalEndpoint": "The draft endpoint changed. This job is still tracked on its original endpoint.",
   "studio.jobs.refresh": "Refresh status",
   "studio.jobs.outputs": "Output metadata only",
+  "studio.jobs.outputUnavailable": "This output file is no longer in the output folder.",
   "studio.jobs.ambiguous": "Submission outcome is unknown. Do not resubmit: a job may already be running. No job ID was received; native recovery is required.",
   "studio.jobs.pendingFeatures": "Safe job-scoped cancellation is not implemented. No global interrupt is sent.",
   "studio.jobs.error": "Native job error",

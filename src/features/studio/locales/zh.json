@@ -458,6 +458,7 @@
   "studio.jobs.originalEndpoint": "草稿端点已更改。此任务仍在原始端点上跟踪。",
   "studio.jobs.refresh": "刷新状态",
   "studio.jobs.outputs": "仅输出元数据",
+  "studio.jobs.outputUnavailable": "此输出文件已不在输出文件夹中。",
   "studio.jobs.ambiguous": "提交结果未知。请勿重新提交：任务可能已在运行。未收到任务 ID；需要在原生端恢复。",
   "studio.jobs.pendingFeatures": "尚未实现安全的单任务取消。不会发送全局中断。",
   "studio.jobs.error": "原生任务错误",

@@ -458,6 +458,7 @@
   "studio.jobs.originalEndpoint": "L’adresse du brouillon a changé. Cette tâche reste suivie à son adresse d’origine.",
   "studio.jobs.refresh": "Actualiser le statut",
   "studio.jobs.outputs": "Métadonnées des sorties uniquement",
+  "studio.jobs.outputUnavailable": "Ce fichier de sortie ne se trouve plus dans le dossier de sortie.",
   "studio.jobs.ambiguous": "Résultat de l’envoi inconnu. Ne renvoyez pas : une tâche peut déjà être en cours. Aucun ID reçu ; récupération native nécessaire.",
   "studio.jobs.pendingFeatures": "L’annulation sécurisée par tâche n’est pas implémentée. Aucune interruption globale n’est envoyée.",
   "studio.jobs.error": "Erreur de tâche native",

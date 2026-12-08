@@ -458,6 +458,7 @@
   "studio.jobs.originalEndpoint": "下書きのエンドポイントが変更されました。このジョブは元のエンドポイントで追跡を続けます。",
   "studio.jobs.refresh": "状態を更新",
   "studio.jobs.outputs": "出力メタデータのみ",
+  "studio.jobs.outputUnavailable": "この出力ファイルは出力フォルダにありません。",
   "studio.jobs.ambiguous": "送信結果は不明です。実行中の可能性があるため再送信しないでください。ジョブIDを受信していないため、ネイティブ側での復旧が必要です。",
   "studio.jobs.pendingFeatures": "ジョブ単位の安全なキャンセルは未実装です。全体への割り込みは送信しません。",
   "studio.jobs.error": "ネイティブジョブエラー",

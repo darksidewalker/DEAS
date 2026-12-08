@@ -458,6 +458,7 @@
   "studio.jobs.originalEndpoint": "초안 끝점이 변경되었습니다. 이 작업은 원래 엔드포인트에서 계속 추적됩니다.",
   "studio.jobs.refresh": "새로고침 상태",
   "studio.jobs.outputs": "메타데이터만 출력",
+  "studio.jobs.outputUnavailable": "이 출력 파일은 더 이상 출력 폴더에 없습니다.",
   "studio.jobs.ambiguous": "제출 결과는 알 수 없습니다. 다시 제출하지 마십시오. 작업이 이미 실행 중일 수 있습니다. 작업 ID가 수신되지 않았습니다. 기본 복구가 필요합니다.",
   "studio.jobs.pendingFeatures": "안전한 작업 범위 취소가 구현되지 않았습니다. 전역 인터럽트가 전송되지 않습니다.",
   "studio.jobs.error": "네이티브 작업 오류",

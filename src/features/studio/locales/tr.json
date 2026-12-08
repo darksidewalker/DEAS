@@ -458,6 +458,7 @@
   "studio.jobs.originalEndpoint": "Taslak uç noktası değişti. Bu iş özgün uç noktasında izlenmeye devam ediyor.",
   "studio.jobs.refresh": "Durumu yenile",
   "studio.jobs.outputs": "Yalnızca çıktı meta verileri",
+  "studio.jobs.outputUnavailable": "Bu çıktı dosyası artık çıktı klasöründe değil.",
   "studio.jobs.ambiguous": "Gönderim sonucu bilinmiyor. Yeniden göndermeyin: bir iş zaten çalışıyor olabilir. İş kimliği alınmadı; yerel kurtarma gerekiyor.",
   "studio.jobs.pendingFeatures": "İşe özel güvenli iptal henüz uygulanmadı. Genel kesme komutu gönderilmez.",
   "studio.jobs.error": "Yerel iş hatası",

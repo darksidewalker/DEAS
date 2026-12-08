@@ -458,6 +458,7 @@
   "studio.jobs.originalEndpoint": "Der Entwurfsendpunkt wurde geändert. Dieser Auftrag wird weiter am ursprünglichen Endpunkt verfolgt.",
   "studio.jobs.refresh": "Status aktualisieren",
   "studio.jobs.outputs": "Nur Ausgabemetadaten",
+  "studio.jobs.outputUnavailable": "Diese Ausgabedatei befindet sich nicht mehr im Ausgabeordner.",
   "studio.jobs.ambiguous": "Sendeergebnis unbekannt. Nicht erneut senden: Ein Auftrag könnte bereits laufen. Keine Auftrags-ID erhalten; native Wiederherstellung erforderlich.",
   "studio.jobs.pendingFeatures": "Sicheres auftragsbezogenes Abbrechen ist noch nicht implementiert. Es wird kein globaler Interrupt gesendet.",
   "studio.jobs.error": "Nativer Auftragsfehler",
