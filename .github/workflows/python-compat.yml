@@ -1,0 +1,52 @@
+name: Python compat
+
+# Node pack issue #106: a source that compiled on 3.12 failed on 3.13+. DEAS embeds Python
+# adapters/workers (src-tauri/src/*.py) that run on the owned backend's managed Python
+# (pinned 3.12). This stdlib-only gate proves they stay portable from the pin to the newest
+# release. Kept separate from "Verify DEAS" (paused to cut hosted cost, see
+# docs/FORGE-DATA-UPDATES.md): it needs no dependencies, runs in seconds and only on Python
+# or managed-Python-pin changes.
+
+on:
+  push:
+    paths:
+      - '**.py'
+      - 'src-tauri/src/install.rs'
+      - 'src-tauri/src/analysis.rs'
+      - 'src-tauri/src/analysis_convert.rs'
+      - 'src-tauri/src/audio_runtime.rs'
+      - '.github/workflows/python-compat.yml'
+  pull_request:
+    paths:
+      - '**.py'
+      - 'src-tauri/src/install.rs'
+      - 'src-tauri/src/analysis.rs'
+      - 'src-tauri/src/analysis_convert.rs'
+      - 'src-tauri/src/audio_runtime.rs'
+      - '.github/workflows/python-compat.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-compat:
+    name: python-compat / ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+      - run: python tools/check_python_portability.py --min 3.12 src-tauri tools scripts
+      - run: python -m unittest tools/tests/test_python_portability.py -v
