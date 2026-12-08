@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isLyingSigma } from './lyingSigma.ts';
-import type { WildcardRules } from './wildcard';
+import { isWildcardRules, type WildcardRules } from './wildcard.ts';
 import { isDialRows, type DialRow } from './dials.ts';
 
 export type ImageMetadata = [string,string][];
@@ -227,14 +227,37 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
  let continued=false;try{const c=JSON.parse(String(director.timeline_data??'{}'))?.continuity;continued=typeof c?.source_id==='string'&&c.source_id!=='';}catch{/* no timeline */}
  if(dials&&continued&&dials.some(r=>r.time)){dials=undefined;dialSkipped.push('dials.time');}
  if(!dials&&!dialSkipped.length&&kind(directorNode)==='MiniMaxH3Director')dials=[];
- const skipped=[...lyingSigmaSkipped,...slgSkipped,...dialSkipped];
+ // Wildcard rules restore only from the wired node's literal inputs: a wildcard
+ // node whose output feeds the prompt chain is the setting itself, an unwired or
+ // doubled one is not evidence of anything (D-09: never invent intent).
+ let wildcard:WildcardRules|undefined;
+ const wildcardSkipped:string[]=[];
+ const wildcards=nodes.filter(n=>String(n.class_type)==='DaSiWa_WildcardPresetPromptBuilder');
+ if(wildcards.length>1)wildcardSkipped.push('wildcard');
+ else if(wildcards.length===1){
+  const wp=wildcards[0];
+  const correlated=[positive,negative].some(link=>{
+   const enc=node(Array.isArray(link)?link:undefined);
+   const text=inputs(enc).text;
+   return Array.isArray(text)&&node(text)===wp;
+  });
+  if(!correlated)wildcardSkipped.push('wildcard');
+  else{
+   const p=inputs(wp);
+   let selection:unknown;
+   try{selection=typeof p.selection_state==='string'?JSON.parse(p.selection_state):undefined;}catch{selection=undefined;}
+   const candidate={style:str(p.style),seed:num(p.seed),reroll:num(p.reroll),token_budget:num(p.token_budget),auto_reroll:typeof p.auto_reroll==='boolean'?p.auto_reroll:undefined,selection_state:selection,variables_json:str(p.variables_json),variable_selections:str(p.variable_selections)};
+   if(isWildcardRules(candidate))wildcard=candidate;else wildcardSkipped.push('wildcard');
+  }
+ }
+ const skipped=[...lyingSigmaSkipped,...slgSkipped,...dialSkipped,...wildcardSkipped];
  return {positive:textOf(positive),negative:textOf(negative),checkpoint,skipLayers:checkpoint?skipLayers:undefined,
   seed:num(custom?inputs(node(i.noise)).noise_seed:i.seed??i.noise_seed),
   steps:custom?(sigmas?sigmas.length-1:['BasicScheduler','Flux2Scheduler'].includes(String(kind(schedule)))?num(z.steps):undefined):num(i.steps),
   cfg:custom?(kind(guider)==='CFGGuider'?num(g.cfg):undefined):num(i.cfg),
   sampler:str(custom?inputs(samplerNode).sampler_name:i.sampler_name),scheduler:str(custom?kind(schedule)==='BasicScheduler'?z.scheduler:undefined:i.scheduler),sigmas,lyingSigma,
   width:num(resized?.width??latent.width??director.width),height:num(resized?.height??latent.height??director.height),loras:checkpoint&&completeLoras?loras:undefined,
-  textEncoder,textEncoder2,vae,dials,inputImage,denoise:inputImage?num(i.denoise):undefined,upscaleModel,
+  textEncoder,textEncoder2,vae,dials,wildcard,inputImage,denoise:inputImage?num(i.denoise):undefined,upscaleModel,
   ...(video?{media:'video' as const,frames:num(latent.length),frameRate,skipped:['video.intent',...skipped]}:skipped.length?{skipped}:{}),
  };
 }

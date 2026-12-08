@@ -66,3 +66,27 @@ test('native metadata IPC validates shape and size before display',async()=>{
   vi.mocked(invoke).mockResolvedValue(bad);await expect(readImageMetadata('/a')).rejects.toThrow('Invalid image metadata');
  }
 });
+
+test('wildcard rules restore from the wired node literal inputs, never from presence (D-09)',()=>{
+ const selection={ '1girl': { enabled: true, weight: 1.2 } };
+ const node=(text:unknown)=>({class_type:'DaSiWa_WildcardPresetPromptBuilder',inputs:{style:'Booru',seed:7,token_budget:200,selection_state:JSON.stringify(selection),reroll:0,auto_reroll:false,positive_input:'manual base',...(text===undefined?{}:{text})}});
+ const graph={
+  '1':{class_type:'CheckpointLoaderSimple',inputs:{ckpt_name:'m.safetensors'}},
+  'W':node(undefined),
+  '2':{class_type:'CLIPTextEncode',inputs:{clip:['1',1],text:['W',0]}},
+  '3':{class_type:'KSampler',inputs:{model:['1',0],positive:['2',0],latent_image:['4',0],seed:1,steps:8,cfg:7,sampler_name:'euler',scheduler:'normal',denoise:1}},
+  '4':{class_type:'EmptyLatentImage',inputs:{width:512,height:512,batch_size:1}},
+ };
+ const wired=generationSettings([['prompt',JSON.stringify(graph)]]);
+ expect(wired).toMatchObject({wildcard:{style:'Booru',seed:7,reroll:0,token_budget:200,auto_reroll:false,selection_state:selection}});
+ const literal={...graph,'2':{class_type:'CLIPTextEncode',inputs:{clip:['1',1],text:'forest'}}};
+ const unwired=generationSettings([['prompt',JSON.stringify(literal)]]);
+ expect(unwired?.wildcard).toBeUndefined();
+ expect(unwired?.skipped).toContain('wildcard');
+ const doubled={...graph,'W2':node(undefined),'2b':{class_type:'CLIPTextEncode',inputs:{clip:['1',1],text:['W2',0]}},'3b':{class_type:'KSampler',inputs:{model:['1',0],positive:['2b',0],latent_image:['4',0],seed:1,steps:8,cfg:7,sampler_name:'euler',scheduler:'normal',denoise:1}}};
+ const ambiguous=generationSettings([['prompt',JSON.stringify(doubled)]]);
+ expect(ambiguous?.wildcard).toBeUndefined();
+ expect(ambiguous?.skipped).toContain('wildcard');
+ const broken={...graph,'W':{class_type:'DaSiWa_WildcardPresetPromptBuilder',inputs:{style:'Booru',seed:7,token_budget:200,selection_state:'not json',reroll:0,auto_reroll:false,positive_input:'manual base'}}};
+ expect(generationSettings([['prompt',JSON.stringify(broken)]]))?.toMatchObject({skipped:['wildcard']});
+});
