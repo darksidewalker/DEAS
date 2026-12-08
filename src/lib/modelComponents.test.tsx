@@ -85,3 +85,13 @@ test('LTX 2.5 and LTX 2.3 each pick their own encoder, projection and video VAE 
  // A GGUF Gemma 4 (no header id) still reaches LTX 2.5 by name.
  expect(componentFiles([model('text_encoders','gemma-4-12b-Q8_0.gguf')],ltx25,'textEncoders')).toEqual(['gemma-4-12b-Q8_0.gguf']);
 });
+test('H3 video VAE slot ranks the INT8 ConvRot decoder first (owner decision 2026-12-07)',()=>{
+ const h3=families.find(f=>f.id==='minimax-h3')!;
+ expect(h3.vaes[0]).toBe('h3_video_vae_int8');
+ const files=[model('vae','minimax_h3_video_vae_fp16.safetensors','h3_video_vae'),model('vae','minimax_h3_video_vae_int8_convrot.safetensors','h3_video_vae_int8'),model('vae','minimax_h3_sol_vae.safetensors','h3_sol_vae')];
+ expect(componentFiles(files,h3,'vaes')).toEqual(['minimax_h3_video_vae_int8_convrot.safetensors','minimax_h3_video_vae_fp16.safetensors','minimax_h3_sol_vae.safetensors']);
+ const noInt8=files.filter(f=>f.name!=='minimax_h3_video_vae_int8_convrot.safetensors');
+ expect(componentFiles(noInt8,h3,'vaes')).toEqual(['minimax_h3_video_vae_fp16.safetensors','minimax_h3_sol_vae.safetensors']);
+ // A Sol INT8 header identity is not in the family's accepted identities: it stays out of the slot.
+ expect(componentFiles([...files,model('vae','minimax_h3_sol_vae_int8_convrot.safetensors','h3_sol_vae_int8')],h3,'vaes')).not.toContain('minimax_h3_sol_vae_int8_convrot.safetensors');
+});
