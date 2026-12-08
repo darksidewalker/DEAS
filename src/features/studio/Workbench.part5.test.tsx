@@ -1665,17 +1665,19 @@ test('running jobs show a step-time estimate after two step updates and drop it 
   await waitFor(()=>expect(document.querySelector('[data-job-id="audio"]')?.textContent).toContain('Enhancing audio (Stems)'),{timeout:4000});
  });
 
-test('full view steps through recent image results in queue order, skips video, stops at the ends and leaves the draft alone',async()=>{
+test('full view steps through recent results in queue order (pictures and videos), stops at the ends and leaves the draft alone',async()=>{
  vi.mocked(readCurrentWorkbench).mockResolvedValue(collection(navJobs()));
  render(<I18nProvider><Workbench endpoint="http://new:7802/"/></I18nProvider>);
  fireEvent.change(screen.getByLabelText('Prompt'),{target:{value:'keep'}});
  await waitFor(()=>expect(document.querySelector('.wb-shown img')?.getAttribute('src')).toContain('/out/c.png'));
  clickMedia(document.querySelector<HTMLImageElement>('.wb-shown img')!);
- const src=()=>document.querySelector('.wb-viewer img')?.getAttribute('src'),name=()=>document.querySelector('.wb-viewer-name')!.textContent;
- expect(name()).toContain('1 / 3');expect(screen.getByRole('button',{name:'Previous picture'})).toHaveProperty('disabled',true);
+ const src=()=>(document.querySelector('.wb-viewer img')??document.querySelector('.wb-viewer video'))?.getAttribute('src'),name=()=>document.querySelector('.wb-viewer-name')!.textContent;
+ expect(name()).toContain('1 / 4');expect(screen.getByRole('button',{name:'Previous picture'})).toHaveProperty('disabled',true);
  fireEvent.keyDown(window,{key:'ArrowLeft'});expect(src()).toContain('/out/c.png');
  fireEvent.keyDown(document.querySelector('#run-positive')!,{key:'ArrowRight'});expect(src()).toContain('/out/c.png');
- fireEvent.keyDown(window,{key:'ArrowRight'});expect(src()).toContain('/out/raw/one.png');expect(name()).toContain('2 / 3');
+ fireEvent.keyDown(window,{key:'ArrowRight'});expect(src()).toContain('/out/clip.mp4');expect(name()).toContain('2 / 4');
+ expect(document.querySelector('.wb-viewer video')).not.toBeNull();expect(document.querySelector('.wb-viewer img')).toBeNull();
+ fireEvent.keyDown(window,{key:'ArrowRight'});expect(src()).toContain('/out/raw/one.png');expect(name()).toContain('3 / 4');
  fireEvent.click(screen.getByRole('button',{name:'Next picture'}));expect(src()).toContain('/out/raw/two.png');
  expect(screen.getByRole('button',{name:'Next picture'})).toHaveProperty('disabled',true);
  fireEvent.keyDown(window,{key:'ArrowRight'});expect(src()).toContain('/out/raw/two.png');

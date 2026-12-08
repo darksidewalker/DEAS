@@ -325,6 +325,7 @@
 .wb-viewer-tools button { min-width: 30px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: inherit; font-size: 12px; }
 .wb-viewer-box { position: relative; overflow: hidden; cursor: pointer; touch-action: none; background: transparent; }
 .wb-viewer-box img:active { cursor: grabbing; }
+.wb-viewer-box video { display: block; margin: auto; max-width: 100%; max-height: 100%; }
 .wb-viewer-box img { position: absolute; left: 0; top: 0; max-width: none; max-height: none; transform-origin: 0 0; user-select: none; cursor: grab; }
 
 /* Multi-reference list: name + remove on one row, its per-reference fields below. */

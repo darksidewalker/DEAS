@@ -1772,7 +1772,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const compareOriginal=useBlobSrc(original,compareBlob),compareEdited=useBlobSrc(shown&&compareOut?fileSrc(shown,compareOut)??undefined:undefined,compareBlob);
  const compareFault=compareBlob?compareOriginal.error??compareEdited.error??'':'';
  // Full view steps through finished local image results in queue order (each paired product in role order); video/audio are skipped.
- const viewerList=jobs.flatMap(j=>terminalOutput(j)&&j.outputRoot?j.outputs.map(o=>outputItem(j,o)).filter(i=>i.media==='image'):[]);
+ const viewerList=jobs.flatMap(j=>terminalOutput(j)&&j.outputRoot?j.outputs.map(o=>outputItem(j,o)).filter(i=>i.media==='image'||i.media==='video'):[]);
  // Prefer exactly the visible media; a rootless/unfinished selected job cannot borrow another row's path.
  const samVideoSource=browsed??(shown?(terminalOutput(shown)&&shown.outputs[audioOutputIndex]?outputItem(shown,shown.outputs[audioOutputIndex]):null):media);
  const samVideoOutput=(item:MediaItem)=>!!item.path&&jobs.some(job=>job.intent?.recipeId==='sam3-video-mask'&&job.outputs.some(o=>{const path=outputItem(job,o).path;return path&&normalizedMediaPath(path)===normalizedMediaPath(item.path!);}));

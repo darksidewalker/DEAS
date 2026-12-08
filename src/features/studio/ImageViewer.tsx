@@ -4,7 +4,7 @@ import { StarMediaButton } from '../media/StarMediaButton';
 import type { MediaItem } from '../../lib/media';
 import { zoomAt, type View } from './imageEditor';
 
-/** Full-window picture view: wheel zooms at the cursor, drag pans, edge-fit/100 %, backdrop click, Escape or ✕ closes; Left/Right step through `position` siblings. Read-only. */
+/** Full-window picture view: wheel zooms at the cursor, drag pans, edge-fit/100 %, backdrop click, Escape or ✕ closes; Left/Right step through `position` siblings. Video items play in place (native controls, no zoom). Read-only. */
 export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position}:{src:string;alt:string;onClose:()=>void;item?:MediaItem;onMoved?:(item:MediaItem)=>void;onPrev?:()=>void;onNext?:()=>void;position?:{index:number;total:number}}){
  const {t}=useI18n();
  const [relocated,setRelocated]=useState<MediaItem|null>(null);
@@ -15,6 +15,7 @@ export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position
  const [view,setView]=useState<View|null>(null);
  const dragged=useRef(false),stopPan=useRef<(()=>void)|null>(null);
  const zoomLimit=useRef(16);
+ const isVideo=(relocated??item)?.media==='video';
  const centre=()=>{const r=box.current?.getBoundingClientRect();return {x:(r?.width??0)/2,y:(r?.height??0)/2};};
  const fit=()=>{const r=box.current?.getBoundingClientRect();if(!r||!size||!r.width||!r.height)return;const scale=Math.min(r.width/size.width,r.height/size.height);zoomLimit.current=Math.max(16,scale*16);setView({scale,x:(r.width-size.width*scale)/2,y:(r.height-size.height*scale)/2});};
  useEffect(fit,[size]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -22,7 +23,7 @@ export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position
   const el=box.current;if(!el)return;
   const wheel=(e:WheelEvent)=>{e.preventDefault();const r=el.getBoundingClientRect();setView(v=>v&&zoomAt(v,{x:e.clientX-r.left,y:e.clientY-r.top},v.scale*Math.exp(-e.deltaY*.001),zoomLimit.current));};
   const key=(e:KeyboardEvent)=>{if(e.key==='Escape')close.current();
-   else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!(e.target instanceof Element&&e.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))){const go=e.key==='ArrowLeft'?step.current.onPrev:step.current.onNext;if(go){e.preventDefault();go();}}};
+   else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!(e.target instanceof Element&&e.target.closest('input, textarea, select, video, [contenteditable]:not([contenteditable="false"])'))){const go=e.key==='ArrowLeft'?step.current.onPrev:step.current.onNext;if(go){e.preventDefault();go();}}};
   el.addEventListener('wheel',wheel,{passive:false});window.addEventListener('keydown',key);
   return()=>{el.removeEventListener('wheel',wheel);window.removeEventListener('keydown',key);stopPan.current?.();};
  },[]);
@@ -40,19 +41,21 @@ export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position
    dragged.current=false;
   }}>
   <div className="wb-viewer-tools">
-   <StarMediaButton item={relocated??item??{name:alt,src,media:'image'}} onMoved={next=>{setRelocated(next);onMoved?.(next);}}/>
+   <StarMediaButton item={relocated??item??{name:alt,src,media:isVideo?'video':'image'}} onMoved={next=>{setRelocated(next);onMoved?.(next);}}/>
    {position&&<button type="button" data-viewer-prev aria-label={t('studio.run.viewer.prev')} title={t('studio.run.viewer.prev')} disabled={!onPrev} onClick={onPrev}>‹</button>}
    <span className="wb-viewer-name">{position&&<>{position.index+1} / {position.total} · </>}{alt}{view&&<> · {Math.round(view.scale*100)} %</>}</span>
    {position&&<button type="button" data-viewer-next aria-label={t('studio.run.viewer.next')} title={t('studio.run.viewer.next')} disabled={!onNext} onClick={onNext}>›</button>}
+   {!isVideo&&<>
    <button type="button" aria-label={t('studio.editor.zoomOut')} onClick={()=>zoom(s=>s/1.25)}>−</button>
    <button type="button" onClick={fit}>{t('studio.editor.fit')}</button>
    <button type="button" onClick={()=>zoom(()=>1)}>{t('studio.editor.actual')}</button>
    <button type="button" aria-label={t('studio.editor.zoomIn')} onClick={()=>zoom(s=>s*1.25)}>+</button>
+   </>}
    <button type="button" aria-label={t('studio.run.close')} autoFocus onClick={onClose}>✕</button>
   </div>
   <div ref={box} className="wb-viewer-box">
-   <img src={relocated?.src??src} alt={alt} draggable={false} onPointerDown={pan} onLoad={e=>setSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})}
-    style={view?{width:size!.width,height:size!.height,transform:`translate(${view.x}px, ${view.y}px) scale(${view.scale})`}:{visibility:'hidden'}}/>
+   {isVideo?<video data-viewer-video src={relocated?.src??src} controls playsInline preload="metadata"/>:<img src={relocated?.src??src} alt={alt} draggable={false} onPointerDown={pan} onLoad={e=>setSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})}
+    style={view?{width:size!.width,height:size!.height,transform:`translate(${view.x}px, ${view.y}px) scale(${view.scale})`}:{visibility:'hidden'}}/>}
   </div>
  </div>;
 }

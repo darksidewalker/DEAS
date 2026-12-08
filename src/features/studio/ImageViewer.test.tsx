@@ -63,3 +63,17 @@ test('a new picture refits instead of keeping the previous zoom',()=>{
  expect(screen.getByRole('dialog').querySelector('img')!.style.visibility).toBe('hidden');
  expect(load(100,50).style.transform).toContain('scale(8)');
 });
+test('video items play in place: native controls, no zoom tools, siblings still step',()=>{
+ const close=vi.fn(),next=vi.fn();
+ render(<I18nProvider><ImageViewer src="clip.mp4" alt="clip" item={{name:'clip.mp4',src:'clip.mp4',media:'video'}} onClose={close} onNext={next} position={{index:0,total:1}}/></I18nProvider>);
+ const dialog=screen.getByRole('dialog');
+ expect(dialog.querySelector('video')).not.toBeNull();
+ expect(dialog.querySelector('img')).toBeNull();
+ expect(screen.queryByRole('button',{name:'Zoom in'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Fit'})).toBeNull();
+ expect(screen.getByRole('button',{name:'Next picture'})).toHaveProperty('disabled',false);
+ fireEvent.keyDown(window,{key:'ArrowRight'});expect(next).toHaveBeenCalledTimes(1);
+ const video=dialog.querySelector('video')!;
+ fireEvent.keyDown(video,{key:'ArrowRight'});expect(next).toHaveBeenCalledTimes(1);
+ fireEvent.keyDown(window,{key:'Escape'});expect(close).toHaveBeenCalledTimes(1);
+});
