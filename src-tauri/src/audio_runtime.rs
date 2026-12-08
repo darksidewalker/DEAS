@@ -811,7 +811,13 @@ fn provision_gpu_inner(dir: &Path, preferred_uv: Option<PathBuf>) -> Result<bool
         .arg("probe")
         .env("TORCHINDUCTOR_CACHE_DIR", dir.join("inductor-gpu"))
         .env("NUMBA_CACHE_DIR", dir.join("numba-gpu"))
-        .env("HF_HUB_OFFLINE", "1");
+        .env("HF_HUB_OFFLINE", "1")
+        // Issue #90 (pytorch#208555): Torch pins inductor's subprocess decode
+        // arguments from locale.getpreferredencoding() at cpp_builder import;
+        // under cp1252/cp850 the FlexAttention compile+link access-violates.
+        // UTF-8 mode makes that preferred encoding utf-8 before any Python code
+        // runs, so the pin never sees the legacy console code page.
+        .env("PYTHONUTF8", "1");
     run(probe, &CANCEL)?;
     check_cancel()?;
     // Isolated checked codec bridge for managed torchaudio; --no-deps never drags Torch in.
@@ -1182,7 +1188,13 @@ fn smule_command(
             ])
             .env("TORCHINDUCTOR_CACHE_DIR", runtime.join("inductor-gpu"))
             .env("NUMBA_CACHE_DIR", runtime.join("numba-gpu"))
-            .env("HF_HUB_OFFLINE", "1");
+            .env("HF_HUB_OFFLINE", "1")
+        // Issue #90 (pytorch#208555): Torch pins inductor's subprocess decode
+        // arguments from locale.getpreferredencoding() at cpp_builder import;
+        // under cp1252/cp850 the FlexAttention compile+link access-violates.
+        // UTF-8 mode makes that preferred encoding utf-8 before any Python code
+        // runs, so the pin never sees the legacy console code page.
+            .env("PYTHONUTF8", "1");
         return cmd;
     }
     ensure_io_shim(runtime);
@@ -1209,7 +1221,13 @@ fn smule_command(
         .env("CUDA_VISIBLE_DEVICES", "")
         .env("TORCHINDUCTOR_CACHE_DIR", runtime.join("inductor"))
         .env("NUMBA_CACHE_DIR", runtime.join("numba"))
-        .env("HF_HUB_OFFLINE", "1");
+        .env("HF_HUB_OFFLINE", "1")
+        // Issue #90 (pytorch#208555): Torch pins inductor's subprocess decode
+        // arguments from locale.getpreferredencoding() at cpp_builder import;
+        // under cp1252/cp850 the FlexAttention compile+link access-violates.
+        // UTF-8 mode makes that preferred encoding utf-8 before any Python code
+        // runs, so the pin never sees the legacy console code page.
+        .env("PYTHONUTF8", "1");
     for (name, value) in msvc_environment() {
         cmd.env(name, value);
     }
@@ -1540,6 +1558,12 @@ mod tests {
         assert!(args[2].ends_with("audio-io-shim.py") && args[3].ends_with("main.py"));
         assert!(args.windows(2).any(|a| a == ["--batch_size", "1"]));
         assert!(!args.iter().any(|a| a == "--overlap"));
+        // Issue #90: UTF-8 mode keeps torch's inductor subprocess decode pin off
+        // the legacy console code page (pytorch#208555).
+        assert_eq!(
+            cmd.get_envs().find(|(key, _)| key.to_str() == Some("PYTHONUTF8")).map(|(_, value)| value),
+            Some(Some(std::ffi::OsStr::new("1"))),
+        );
         // CUDA launches the read-only bootstrap around the pinned upstream CLI, never main.py directly.
         let cuda = GpuBinding {
             python: PathBuf::from("managed/python"),
@@ -1560,6 +1584,10 @@ mod tests {
             .collect();
         assert!(args.iter().any(|a| a.ends_with("gpu_bootstrap.py")));
         assert!(args.iter().any(|a| a == "run"));
+        assert_eq!(
+            cmd.get_envs().find(|(key, _)| key.to_str() == Some("PYTHONUTF8")).map(|(_, value)| value),
+            Some(Some(std::ffi::OsStr::new("1"))),
+        );
         assert!(args.windows(2).any(|a| a == ["--device", "cuda"]));
         assert!(!args.iter().any(|a| a == "--overlap"));
     }
