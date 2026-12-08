@@ -1110,9 +1110,9 @@ it('standalone Forge states the vision reason before writing, per target and mod
 });
 
 it('standalone Forge copies out-of-root pictures in on write, not on selection', async () => {
- const base = vi.mocked(invoke).getMockImplementation()!;
- vi.mocked(invoke).mockImplementation((async (command, args) => {
-  if (command === 'native_media_list') return { ...(await base(command, args)), entries: [
+ const base = vi.mocked(invoke).getMockImplementation() as (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+ vi.mocked(invoke).mockImplementation((async (command: string, args?: Record<string, unknown>) => {
+  if (command === 'native_media_list') return { ...(await base(command, args) as object), entries: [
     { name: 'a.png', path: '/env/input/a.png', kind: 'file', symlink: false, media: 'image', size: 1, modified: 1 },
     { name: 'outside.png', path: '/elsewhere/outside.png', kind: 'file', symlink: false, media: 'image', size: 1, modified: 1 }] };
   if (command === 'native_media_copy_in') return '/env/input/outside-2.png';
