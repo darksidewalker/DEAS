@@ -32,6 +32,13 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
     let file = open_source(path)?;
     let before = identity(&file)?;
     let source = dunce::canonicalize(path).map_err(|_| "Cannot resolve reference video")?;
+    // A source can fade in from black; a t=0 ask (tile and strip previews)
+    // takes a small positive offset so previews show content, not the opening.
+    let seek = if seconds <= 0.0 {
+        probe_duration(&source).filter(|d| d.is_finite() && *d > 0.0).map_or(seconds, |d| (d * 0.05).clamp(0.1, 0.5))
+    } else {
+        seconds
+    };
     let key = Sha256::digest(format!(
         "reference-v1\0{}\0{before:?}\0{}",
         source.display(),
@@ -64,7 +71,7 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
         command.args(["-enable_drefs", "0", "-use_absolute_path", "0"]);
     }
     command
-        .args(["-ss", &seconds.to_string(), "-i"])
+        .args(["-ss", &seek.to_string(), "-i"])
         .arg(&source)
         .args([
             "-map",
@@ -90,12 +97,19 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
         ]);
     let bytes = run_probe(command, Duration::from_secs(10)).map_err(|error| {
         let kind = error.split(':').next().unwrap_or("VIDEO_PROBE");
-        format!("Reference thumbnail FFmpeg extraction failed ({kind}); check FFmpeg is on PATH and the video is decodable")
+        let message = format!("Reference thumbnail FFmpeg extraction failed ({kind}); check FFmpeg is on PATH and the video is decodable");
+        crate::logs::native_logs_reference_media_detail(&message);
+        message
     })?;
     // Seeking past EOF can succeed without producing a frame; never cache that as a PNG.
     let reader = png::Decoder::new(bytes.as_slice())
         .read_info()
-        .map_err(|_| "FFmpeg produced no reference thumbnail")?;
+        .map_err(|error| {
+            let message = "FFmpeg produced no reference thumbnail".to_string();
+            crate::logs::native_logs_reference_media_detail(&message);
+            let _ = error;
+            message
+        })?;
     let info = reader.info();
     if info.width == 0 || info.height == 0 || info.width.max(info.height) > 320 {
         return Err("FFmpeg reference thumbnail exceeded 320 pixels".into());
@@ -116,6 +130,16 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
         Err(_) => return Err("Cannot publish reference thumbnail".into()),
     }
     Ok(target)
+}
+
+fn probe_duration(source: &Path) -> Option<f64> {
+    let mut command = Command::new("ffprobe");
+    command.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]);
+    command.arg(source);
+    String::from_utf8_lossy(&run_probe(command, Duration::from_secs(10)).ok()?)
+        .trim()
+        .parse()
+        .ok()
 }
 
 fn finish<T>(result: Result<T, String>) -> Result<T, String> {
@@ -148,7 +172,9 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     probe.arg(&source);
     let probed = run_probe(probe, Duration::from_secs(10)).map_err(|error| {
         let kind = error.split(':').next().unwrap_or("AUDIO_PROBE");
-        format!("Reference waveform FFprobe failed ({kind}); check FFmpeg is on PATH and the audio is decodable")
+        let message = format!("Reference waveform FFprobe failed ({kind}); check FFmpeg is on PATH and the audio is decodable");
+        crate::logs::native_logs_reference_media_detail(&message);
+        message
     })?;
     if !String::from_utf8_lossy(&probed).contains("audio") {
         return Ok(vec![]);
@@ -183,7 +209,9 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     ]);
     let bytes = run_probe(command, Duration::from_secs(20)).map_err(|error| {
         let kind = error.split(':').next().unwrap_or("AUDIO_PROBE");
-        format!("Reference waveform FFmpeg extraction failed ({kind}); check FFmpeg is on PATH and the audio is decodable")
+        let message = format!("Reference waveform FFmpeg extraction failed ({kind}); check FFmpeg is on PATH and the audio is decodable");
+        crate::logs::native_logs_reference_media_detail(&message);
+        message
     })?;
     let samples: Vec<i16> = bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
     if samples.is_empty() {
@@ -326,6 +354,34 @@ mod tests {
         run_probe(fixture, Duration::from_secs(10)).unwrap();
         assert_eq!(peaks(&video_only, 32).unwrap(), Vec::<f64>::new());
         assert!(peaks(&root.path().join("missing.mp4"), 32).is_err());
+    }
+
+    #[test]
+    fn real_ffmpeg_t0_previews_offset_past_an_opening_black_frame() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg unavailable; fade fixture skipped");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let source = root.path().join("fade.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=black:s=64x64:r=10:d=0.05",
+            "-f", "lavfi", "-i", "color=red:s=64x64:r=10:d=1",
+            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-c:v", "mpeg4",
+            "-threads", "1",
+        ]);
+        fixture.arg(&source);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        let frame = thumbnail(&source, 0.0, &cache).unwrap();
+        let bytes = std::fs::read(&frame).unwrap();
+        let mut reader = png::Decoder::new(bytes.as_slice()).read_info().unwrap();
+        assert!(reader.info().width <= 320);
+        let mut pixels = vec![0; reader.output_buffer_size()];
+        reader.next_frame(&mut pixels).unwrap();
+        // rgb24: red high, green/blue low -> a content frame, not the black opening.
+        assert!(pixels[0] > 200 && pixels[1] < 30 && pixels[2] < 30);
     }
 
     #[test]

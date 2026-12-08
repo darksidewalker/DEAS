@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { isTauri } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isVideoIntent } from '../../lib/videoIntent';
 import { isMusicIntent } from '../../lib/musicIntent';
@@ -7,6 +7,22 @@ import { generationDuration } from './generationDuration';
 import { checkHistoryOutputs, historicalRows, historyRestore, readHistory, type HistoryOutputAvailability, type HistoryRecord, type HistoryRestore, type HistorySnapshot, type RestoreContext } from './history';
 import './recentHistory.css';
 
+const VIDEO_EXT=new Set(['mp4','mov','m4v','mkv','webm','avi','mpg','mpeg']);
+/** Cached native still for a row's first video output (UX-10); images stay text-only. */
+function HistoryOutputThumb({record}:{record:HistoryRecord}){
+ const [frame,setFrame]=useState('');
+ const output=record.outputs.find(o=>VIDEO_EXT.has(o.filename.split('.').pop()?.toLowerCase()??''));
+ const path=output&&record.outputRoot?`${record.outputRoot.replace(/\\/g,'/')}/${[output.subfolder,output.filename].filter(Boolean).join('/')}`:undefined;
+ useEffect(()=>{
+  setFrame('');
+  if(!isTauri()||!path)return;
+  let alive=true;
+  void invoke<string>('native_media_reference_thumbnail',{path,seconds:0}).then(p=>{if(alive)setFrame(convertFileSrc(p));},()=>{});
+  return()=>{alive=false;};
+ },[path]);
+ if(!frame)return null;
+ return <img className="wb-history-thumb" src={frame} alt="" aria-hidden="true" draggable={false}/>;
+}
 export interface RecentHistoryProps {
  liveIds:string[]; context:RestoreContext; outputRoot?:string; projectOpen:boolean; authoringBusy:boolean;
  onRestore:(value:HistoryRestore)=>void;
@@ -84,7 +100,7 @@ export function RecentHistory({liveIds,context,outputRoot,projectOpen,authoringB
     {snapshot?.error&&<p role="alert">{t('studio.history.degraded')} {snapshot.error}</p>}
     {snapshot?.readOnly&&<p role="status">{t('studio.history.readOnly')}</p>}
     {!loading&&!failed&&!rows.length&&<p>{t(snapshot?.records.length?'studio.history.inQueue':'studio.history.empty')}</p>}
-    <div className="wb-history-content"><ul className="wb-history-list">{rows.map(row=>{const intent=row.intent;return <li key={row.id}><button type="button" data-history-id={row.id} aria-pressed={selected===row.id} data-state={row.state} onClick={()=>select(row)}><strong>{t(`studio.jobs.${row.state}`)} · {row.id.slice(0,8)}</strong><small>{isVideoIntent(intent)?intent.model:intent.checkpoint}</small><small>{new Date(row.admittedAt).toLocaleString(locale)} · {intent.seed}</small>{liveIds.includes(row.id)&&<small>{t('studio.history.currentQueue')}</small>}</button></li>;})}</ul>
+    <div className="wb-history-content"><ul className="wb-history-list">{rows.map(row=>{const intent=row.intent;return <li key={row.id}><button type="button" data-history-id={row.id} aria-pressed={selected===row.id} data-state={row.state} onClick={()=>select(row)}><HistoryOutputThumb record={row}/><strong>{t(`studio.jobs.${row.state}`)} · {row.id.slice(0,8)}</strong><small>{isVideoIntent(intent)?intent.model:intent.checkpoint}</small><small>{new Date(row.admittedAt).toLocaleString(locale)} · {intent.seed}</small>{liveIds.includes(row.id)&&<small>{t('studio.history.currentQueue')}</small>}</button></li>;})}</ul>
     {record&&restore&&<section className="wb-history-detail" aria-label={t('studio.history.details')} data-history-details>
      <h3>{t('studio.history.lastObserved',{state:t(`studio.jobs.${record.state}`)})}</h3>
      <p>{new Date(record.observedAt).toLocaleString(locale)} · {record.origin==='studio'?t('studio.history.origin.studio'):t('studio.history.origin.diagnostic')} · {record.appVersion}</p>

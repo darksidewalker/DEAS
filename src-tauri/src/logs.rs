@@ -354,6 +354,21 @@ pub fn native_logs_reference_media_error() {
     );
 }
 
+/// Failure detail for reference-media extraction (callers pass messages that
+/// never contain file paths); own rate window so both lines stay independent.
+pub fn native_logs_reference_media_detail(detail: &str) {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    push(
+        Source::Deas,
+        &format!("ERROR: Studio ReferenceMedia: {detail} (repeats limited to once per minute)"),
+    );
+}
+
 /// Fixed local-editor drop diagnostic; never log file paths or workflow contents.
 #[tauri::command]
 pub fn native_logs_comfy_drop_error() {

@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { RecentHistory } from './RecentHistory';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import type { HistoryRecord, HistorySnapshot, RestoreContext } from './history';
-vi.mock('@tauri-apps/api/core',()=>({isTauri:()=>true,invoke:vi.fn()}));
+vi.mock('@tauri-apps/api/core',()=>({isTauri:()=>true,invoke:vi.fn(),convertFileSrc:(p:string)=>`asset://localhost/${p}`}));
 const intent={recipeId:'checkpoint-text-to-image-diagnostic',version:1,positivePrompt:'historic forest 猫',negativePrompt:'blur',checkpoint:'exact.safetensors',seed:43,width:1216,height:832,steps:17,cfg:4.25,sampler:'euler',scheduler:'normal',outputPrefix:'raw/exact'} as const;
 const row=(id:string):HistoryRecord=>({id,clientId:'client',promptId:'prompt',origin:id==='attempt-9'?'diagnostic':'studio',appVersion:'0.1.48',admittedAt:1700000000000,observedAt:1700000001000,revision:2,state:'unknown',intent,outputs:[{filename:'old.png',subfolder:'raw',type:'output'}],outputRoot:'/env/output',backendOrigin:'http://127.0.0.1:7801',error:null});
 const context:RestoreContext={endpoint:'http://127.0.0.1:7801',inputRoot:'/env/input',models:[{name:'exact.safetensors',family:'sdxl'}],allow:{nodes:[],checkpoints:['exact.safetensors'],samplers:['euler'],schedulers:['normal']}};
@@ -135,4 +135,16 @@ test('output-check failure remains unvalidated and emits a fixed redacted shared
  mount({outputRoot:'/env/output'});await open();fireEvent.click(document.querySelector('[data-history-id]')!);fireEvent.click(screen.getByRole('button',{name:'Check files in selected environment'}));
  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_logs_history_error',{operation:'outputs'}));
  expect(screen.getByText('Not checked')).toBeTruthy();expect(document.body.textContent).not.toContain('token=secret');
+});
+test('video output rows show a cached native still; image-only rows stay text-only',async()=>{
+ const records=[{...row('attempt-1'),outputs:[{filename:'old.png',subfolder:'raw',type:'output' as const},{filename:'first.mp4',subfolder:'raw',type:'output' as const}]},{...row('attempt-2'),outputs:[{filename:'plain.png',subfolder:'',type:'output' as const}]}];
+ vi.mocked(invoke).mockImplementation((async(command:string)=>{
+  if(command==='native_jobs_history')return snapshot(records);
+  if(command==='native_media_reference_thumbnail')return '/env/output/raw/first.png';
+  throw new Error(command);
+ }) as never);
+ mount();await open();
+ const thumb=await waitFor(()=>{const img=document.querySelector('.wb-history-thumb') as HTMLImageElement|null;expect(img).not.toBeNull();return img as HTMLImageElement;});
+ expect(thumb.getAttribute('src')).toContain('/env/output/raw/first.png');
+ expect(vi.mocked(invoke).mock.calls.filter(c=>c[0]==='native_media_reference_thumbnail')).toEqual([['native_media_reference_thumbnail',{path:'/env/output/raw/first.mp4',seconds:0}]]);
 });

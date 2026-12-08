@@ -18,3 +18,5 @@
 .wb-reference-card[data-history-reference-unresolved]{min-width:0}
 .wb-reference-card [data-history-reference-select],.wb-reference-card[data-history-reference-unresolved]>small{max-width:100%;white-space:normal;overflow-wrap:anywhere;font-size:.7rem}
 @media(max-width:650px){.wb-history-panel{inset:8vh .5rem;max-height:84vh;padding:.6rem}.wb-history-content{display:flex;flex-direction:column;gap:.4rem}.wb-queue .wb-history-panel .wb-history-list{max-height:24vh}.wb-history-detail{width:100%}}
+
+.wb-history-list button .wb-history-thumb{width:96px;height:54px;object-fit:cover;align-self:flex-start;border-radius:4px;margin-bottom:.35rem}
