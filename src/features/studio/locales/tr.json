@@ -237,6 +237,7 @@
   "studio.run.video.preview.pause": "Kesiti duraklat",
   "studio.run.video.preview.setIn": "Başlangıcı oynatma konumuna ayarla",
   "studio.run.video.preview.setOut": "Bitişi oynatma konumuna ayarla",
+  "studio.run.video.trimStripMove": "{name} için kırpma penceresini taşı (iki uç birlikte)",
   "studio.run.video.preview.reset": "Kesiti sıfırla",
   "studio.run.video.preview.playError": "Bu referans oynatılamadı. Medya biçimini kontrol edin.",
   "studio.run.video.preview.loadError": "Bu referans yüklenemedi. Dosyayı ve medya biçimini kontrol edin.",

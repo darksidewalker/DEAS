@@ -237,6 +237,7 @@
   "studio.run.video.preview.pause": "Приостановить фрагмент",
   "studio.run.video.preview.setIn": "Поставить начало на плейхеде",
   "studio.run.video.preview.setOut": "Поставить конец на плейхеде",
+  "studio.run.video.trimStripMove": "Переместить окно обрезки {name} (оба края вместе)",
   "studio.run.video.preview.reset": "Сбросить фрагмент",
   "studio.run.video.preview.playError": "Не удалось воспроизвести этот референс. Проверьте формат медиа.",
   "studio.run.video.preview.loadError": "Не удалось загрузить этот референс. Проверьте файл и формат медиа.",

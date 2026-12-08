@@ -237,6 +237,7 @@
   "studio.run.video.preview.pause": "Pause crop",
   "studio.run.video.preview.setIn": "Set start at playhead",
   "studio.run.video.preview.setOut": "Set end at playhead",
+  "studio.run.video.trimStripMove": "Move the crop window of {name} (both ends together)",
   "studio.run.video.preview.reset": "Reset crop",
   "studio.run.video.preview.playError": "Could not play this reference. Check the media format.",
   "studio.run.video.preview.loadError": "Could not load this reference. Check the file and media format.",

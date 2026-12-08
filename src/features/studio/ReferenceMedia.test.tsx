@@ -4,7 +4,7 @@ import { ReferenceMedia } from './ReferenceMedia';
 import type { VideoRef } from './ReferencesPanel';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
-vi.mock('@tauri-apps/api/core',()=>({isTauri:vi.fn(()=>false),invoke:vi.fn().mockResolvedValue(undefined)}));
+vi.mock('@tauri-apps/api/core',()=>({isTauri:vi.fn(()=>false),invoke:vi.fn().mockResolvedValue(undefined),convertFileSrc:(p:string)=>`asset://localhost/${p}`}));
 
 vi.mock('../../i18n/I18nProvider',()=>({useI18n:()=>({t:(key:string)=>key})}));
 const key=(name:string)=>`studio.run.video.preview.${name}`;

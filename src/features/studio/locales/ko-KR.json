@@ -237,6 +237,7 @@
   "studio.run.video.preview.pause": "자르기 일시중지",
   "studio.run.video.preview.setIn": "플레이헤드에서 시작 설정",
   "studio.run.video.preview.setOut": "플레이헤드에 끝 설정",
+  "studio.run.video.trimStripMove": "{name}의 자르기 창 이동 (양쪽 끝 함께)",
   "studio.run.video.preview.reset": "자르기 재설정",
   "studio.run.video.preview.playError": "이 참조 자료를 재생할 수 없습니다. 미디어 형식을 확인하세요.",
   "studio.run.video.preview.loadError": "이 참조를 로드할 수 없습니다. 파일 및 미디어 형식을 확인하세요.",

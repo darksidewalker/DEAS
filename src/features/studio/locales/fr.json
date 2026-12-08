@@ -237,6 +237,7 @@
   "studio.run.video.preview.pause": "Mettre en pause",
   "studio.run.video.preview.setIn": "Début à la position actuelle",
   "studio.run.video.preview.setOut": "Fin à la position actuelle",
+  "studio.run.video.trimStripMove": "Déplace la fenêtre de découpe de {name} (les deux bornes ensemble)",
   "studio.run.video.preview.reset": "Réinitialiser l’extrait",
   "studio.run.video.preview.playError": "Lecture impossible. Vérifiez le format du média.",
   "studio.run.video.preview.loadError": "Chargement impossible. Vérifiez le fichier et son format.",

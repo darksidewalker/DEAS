@@ -237,6 +237,7 @@
   "studio.run.video.preview.pause": "Ausschnitt pausieren",
   "studio.run.video.preview.setIn": "Start an Abspielposition",
   "studio.run.video.preview.setOut": "Ende an Abspielposition",
+  "studio.run.video.trimStripMove": "Verschiebe den Zuschnitt von {name} (beide Enden zusammen)",
   "studio.run.video.preview.reset": "Ausschnitt zurücksetzen",
   "studio.run.video.preview.playError": "Diese Referenz kann nicht abgespielt werden. Medienformat prüfen.",
   "studio.run.video.preview.loadError": "Diese Referenz kann nicht geladen werden. Datei und Medienformat prüfen.",

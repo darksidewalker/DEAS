@@ -14,3 +14,11 @@
 .reference-audio-preview .native-video { display:block; width:1.25rem; height:1.25rem; min-height:0; margin:0; padding:0; border:0; background:transparent; }
 .reference-audio-error,.reference-audio-preview .native-video > .error-message { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .reference-audio-preview.has-error .reference-icon-button { color:var(--danger); }
+
+/* V-06 whole-crop move strip: source thumbnails with the crop window drawn over them. */
+.reference-media-strip { position: relative; height: 44px; margin: 6px 0; border-radius: 6px; overflow: hidden; cursor: grab; touch-action: none; background: rgba(0, 0, 0, 0.35); }
+.reference-media-strip.disabled { cursor: default; opacity: 0.5; }
+.reference-media-strip-track { display: flex; height: 100%; }
+.reference-media-strip-track img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; }
+.reference-media-strip-slot { flex: 1 1 0; min-width: 0; height: 100%; }
+.reference-media-strip-window { position: absolute; top: 0; bottom: 0; border: 2px solid var(--accent, #7cc7ff); box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45); pointer-events: none; }

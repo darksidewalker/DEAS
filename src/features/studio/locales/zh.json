@@ -237,6 +237,7 @@
   "studio.run.video.preview.pause": "暂停选区",
   "studio.run.video.preview.setIn": "将当前位置设为起点",
   "studio.run.video.preview.setOut": "将当前位置设为终点",
+  "studio.run.video.trimStripMove": "移动 {name} 的裁剪窗口（两端一起）",
   "studio.run.video.preview.reset": "重置选区",
   "studio.run.video.preview.playError": "无法播放此参考。请检查媒体格式。",
   "studio.run.video.preview.loadError": "无法加载此参考。请检查文件及媒体格式。",

@@ -237,6 +237,7 @@
   "studio.run.video.preview.pause": "選択範囲を一時停止",
   "studio.run.video.preview.setIn": "現在位置を開始に設定",
   "studio.run.video.preview.setOut": "現在位置を終了に設定",
+  "studio.run.video.trimStripMove": "{name}のトリミングウィンドウを移動（両端まとめて）",
   "studio.run.video.preview.reset": "範囲をリセット",
   "studio.run.video.preview.playError": "参照を再生できません。メディア形式を確認してください。",
   "studio.run.video.preview.loadError": "参照を読み込めません。ファイルとメディア形式を確認してください。",
