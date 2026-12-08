@@ -1085,3 +1085,26 @@ it('Prompt Forge tab sends reference pictures with their roles, analyzes one and
   expect(nativeCalls().at(-1)!.request.controls).toMatchObject({ imageReferences: [{ role: 'pose', fidelity: 'close', note: 'the arms and the gaze', character: '', image: expect.stringMatching(/^data:image\/png;base64,/) }] });
   expect(screen.getByText(/What the pictures were read as/)).toBeTruthy();
 });
+
+it('standalone Forge states the vision reason before writing, per target and mode', async () => {
+ render(<I18nProvider><PromptForge endpoint="" root="/env" inputDir="/env/input" onSend={vi.fn()}/></I18nProvider>);
+ await screen.findByRole('option',{name:'qwen'});
+ const reason=()=>document.querySelector('[data-forge-vision-reason]')?.textContent;
+ expect(reason()).toBeUndefined();
+ fireEvent.change(document.querySelector('[data-forge-target]')!,{target:{value:'Wan 2.2'}});
+ const tile = await waitFor(() => {
+  const el = document.querySelector('.forge-media button[data-media="image"]');
+  expect(el).toBeTruthy();
+  return el as HTMLElement;
+ });
+ fireEvent.click(tile);
+ expect(reason()).toBe('Vision availability is decided by the backend at write time; the result states whether it saw your pictures.');
+ fireEvent.change(document.querySelector('[data-forge-target]')!,{target:{value:'MiniMax H3'}});
+ fireEvent.change(document.querySelector('[data-forge-mode]')!,{target:{value:'REF2VA'}});
+ expect(reason()).toBe('Vision is available but off: tick \u201cLet the model see the pictures\u201d to let it look; otherwise the writer uses text only.');
+ fireEvent.click(document.querySelector('[data-forge-see]')!);
+ expect(reason()).toBe('Vision enabled: the model will look at your pictures.');
+ fireEvent.change(document.querySelector('[data-forge-mode]')!,{target:{value:'I2VA'}});
+ expect(reason()).toBeUndefined();
+ expect(document.querySelector('[data-forge-auto-see]')).toBeTruthy();
+});

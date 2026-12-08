@@ -157,6 +157,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
         </li>)}</ul>
         {h3 && mode !== 'REF2VA' && shown.length > 0 && <p className="field-help" data-forge-auto-see>{t('forge.autoSee')}</p>}
         {h3 && mode === 'REF2VA' && shown.length > 0 && <label className="forge-check"><input type="checkbox" data-forge-see checked={see} onChange={e => setSee(e.target.checked)}/>{t('forge.see')}</label>}
+        {shown.length > 0 && (h3 ? mode === 'REF2VA' : true) && <p className="field-help" data-forge-vision-reason>{t(h3 ? (see ? 'forge.visionReason.on' : 'forge.visionReason.off') : 'forge.visionReason.unknown')}</p>}
       </div>}
       <button type="button" className="action-button" data-forge-write disabled={busy || !active || !root || !forge.model || (!brief.trim() && !shown.length) || missing || !!resolved.error} onClick={() => void run()}>{t(busy ? 'forge.writing' : 'forge.write')}</button>
       {pending && pending.scope !== scope && <p className="forge-warning" data-forge-discarded role="status">{t('forge.canvas.replyStale')}</p>}
