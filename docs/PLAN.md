@@ -88,6 +88,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [V-16](#v-16--h3-hi-res-regenerate-open-h3-regenerate-2k) | H3 Hi-Res Regenerate (Open-H3-Regenerate-2K) | ACCEPT | GPU, NATIVE, WIN | §4.1 |
 | [V-17](#v-17--h3-input-scaling-auto-vs-fill-and-crop-real-run-check) | H3 input scaling: Auto vs Fill and crop real-run check | ACCEPT | GPU | §4.1 |
 | [V-18](#v-18--videoaudio-playback-acceptance) | Video/audio playback acceptance | ACCEPT | NATIVE, WIN | §4.1 |
+| [V-20](#v-20--h3-int8-video-vae-decode-option-and-deferred-refine-from-saved-drafts) | H3 INT8 video-VAE decode option and deferred refine | SLICE + FEATURE | CPU, GPU, NATIVE | §4.1 |
 | [P-01](#p-01--tve-stages-on-the-owned-backend) | TVE stages on the owned backend | ACCEPT + SLICE | GPU, CPU | §4.2 |
 | [P-02](#p-02--memory-bounded-video-decodingexport-and-optional-ssd-staging) | Memory-bounded video decoding/export and optional SSD staging | SLICE | GPU, CPU | §4.2 |
 | [P-03](#p-03--h3-automatic-whole-video-face-refinement) | H3 automatic whole-video face refinement | SLICE + ACCEPT | GPU, NATIVE, WIN, OWNER | §4.2 |
@@ -221,6 +222,9 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 - [ ] Trace both standalone and run-bound Forge contexts from current inputs/references through native validation and node-pack requests. Make the applicable vision choice visible with an accurate enabled/unavailable reason; match the Director's labelled-picture versus normal-reference semantics without blindly forcing `see_pictures` on every mode. Keep people detection and prompt-writing vision separately understandable and actionable.
 - [ ] On explicit analysis/draft action, resolve the exact selected media through existing safe job-bound reads/import/upload paths as needed; do not require the user to move files manually into input. Preserve reference order, labels, boxes, trims and source identity. Pictures must reach the selected vision model as image content, not just names. For video, verify the supported frame-sampling path and intended trims; do not claim audio understanding or arbitrary media support where the chosen model/route lacks it. Explain genuine missing model/capability errors rather than source-folder gating otherwise valid media.
 - [ ] No analysis/upload merely on navigation, selection or opening Forge; keep explicit consent for sending local content to an external model endpoint. Preserve originals, manual boxes, drafts and cancellation; stale analysis must not overwrite changed references. Reuse existing APIs, with separately authorized upstream work if a required node-pack route is genuinely missing.
+*2026-12-08: the standalone Forge now states the pre-run vision reason (`data-forge-vision-reason`): unknown for node-pack writers (backend decides at write time), off/on for H3 REF2VA around the see box, frame modes keep the auto-see hint; the run-bound picker and allowlist reason were already visible. External/library files outside the roots, video-frame sampling and native acceptance remain open.*
+
+*2026-12-08 (second slice): out-of-root library pictures are selectable and copied into the input folder on the explicit Write via `native_media_copy_in` (selection alone never copies); actual vision-backed draft/detection quality, video-frame sampling and native acceptance remain open.*
 - [ ] Add Forge/PeopleDetector/native transport tests for input, generated output, library/external images, frame inputs, selected references and supported video sources; labelled and mixed-media modes, unsupported vision, refusal/cancellation and selection races. Inspect captured requests for real media payloads and exact source correlation. Prove an actual vision-backed draft and people detection on non-input-folder media, plus supported video-frame understanding, separately from fixtures; native Linux/Windows acceptance, seven locales, global search and `docs/STUDIO.md` updates remain required.
 
 #### V-02 · Multi-reference Auto aspect real-run check
@@ -257,6 +261,8 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 **Type:** SLICE · **Needs:** CPU, PRIORITY
 
 **Trim editor remainder.** Whole-crop move: needs two finite endpoints, preserves the 2–15 s span, clamps to `[-start, 3600-end]` and updates both ends atomically (3600 is a safety bound, not source duration). The Director's keys move the playhead (Left/Right ±1 s, Shift ±0.1 s); do not call trim nudges Director parity. Waveforms and thumbnail strips.
+
+*2026-12-08: whole-crop move shipped (`TrimStrip`: drag + arrow keys 0.5 s / Shift 0.1 s, atomic both-ends update, clamp `[-start, 3600-end]`, span preserved, inert without two finite endpoints) with a native-frame thumbnail strip; the waveform shipped the same day (`native_media_audio_peaks` + `TrimWaveform`, hidden without audio/host/probe) — V-06 remainder closed.*
 
 #### V-07 · Create RefMod remaining acceptance (W2e3)
 
@@ -365,6 +371,8 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 
 **Type:** ACCEPT · **Needs:** GPU, NATIVE, WIN
 
+*2026-12-08: Windows runtime half deferred on the test PC — the H3 path needs the Qwen3-VL-32B text encoder (~30 GB), impractical on the 16 GB VRAM / 32 GB RAM test hardware; the Linux GPU acceptance stands; candidate for the owner's main machine.*
+
 **H3 Hi-Res Regenerate (Open-H3-Regenerate-2K refine preset). Status: implemented and released in 0.2.28 (converter, DEAS card; node pack 0.5.49–0.5.51 published, phase logs in 0.2.29), FL2VA GPU acceptance done; remaining items below.** Delivered design, slices and FL2VA GPU evidence: [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-14). Owner request (2026-11-13). [Efficient-Large-Model/Open-H3-Regenerate-2K](https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K): 768P draft (1344×768, 121 frames) → author 3D latent upscaler straight to the target grid (latent 48×84 → 90×160; not a uniform factor, the 1.75 draft aspect is mapped onto 16:9) → three Euler steps on `sigmas = [0.909375, 0.857143, 0.666667, 0]`, CFG 1, start `(1-σ₀)·upscaled + σ₀·noise` → 2560×1440.
 - Source facts (inspected 2026-11-13; ComfyUI owned env `c5751c8`): the bundle's `latent_upsampler/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors` is the same LBH-123-AI model DEAS already accepts (`jobs_video.rs::h3_latent_model`). The refine pass already exists as `DaSiWaH3TiledUpscale` (node `U`, `jobs_video.rs:1815`; model `["SS",0]`, steps/denoise/scheduler, cfg 1, draft audio retained). A pass-only LoRA pattern exists (`DRL` `LoraLoaderModelOnly`, `jobs_video.rs:1590`).
 - Header facts: `lora/open_h3_regenerate_2k_lora.safetensors` = 624 tensors, FP32, 11.6 GiB, rank 576 on 312 linears, **Diffusers keys** (`transformer.transformer_blocks.N.attn.to_q|to_k|to_v|to_out.0`, `ff.net.0.proj`, `ff.net.2`, `transformer.token_refiner.refiner_blocks.N.…`). Core `comfy/lora.py:421` maps only native H3 names (`blocks.N.attn.qkv_proj` fused, `out_proj`, `mlp.fc1/fc2`); unmatched LoRA keys are skipped without error, so loading the file unchanged silently runs without the refiner. `lora/sharp_curve_branches.safetensors` = 50 × `adaln_proj.linear.curve_A [64,8]`/`curve_B [96768,64]` (FP32, 1.15 GiB): an ordinary LoRA on curve-form checkpoints (`adaln_t_table`, `comfy/ldm/minimax/model.py:535`, `model_detection.py:420`); the original LMS Sharp ships exactly so in native keys (`diffusion_model.blocks.N.adaln_proj.linear.lora_A [64,8]`). Non-curve checkpoints have no matching target.
@@ -390,6 +398,16 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 
 **Playback acceptance.** On Linux, embedded libmpv has replaced the old WebKit/GStreamer path (and its Matroska crash) for all Workbench video. Still open: libmpv runtime acceptance (audible audio, A/V sync, seek/EOF/reopen, resources), WebView2 audio/EOF judgement on Windows (the **video decode half landed**: a backend-written LTX-2.3 H.264+AAC MP4 decoded at 896x1600, played and seeked in WebView2 on 0.3.71, 2026-12-02; Windows uses the HTML `<video>` path because `NativeVideo` is Linux-only) and WebKit `<audio>` (music/FLAC, audio references) with the bundled GStreamer plugins. Keep `src-tauri/gstreamer/`: the plugins are compiled in via `include_bytes!` and serve `<audio>`. [verification](VERIFICATION.md#windows-native-acceptance-session--0371-on-the-windows-test-pc-2026-12-02)
 
+#### V-20 · H3 INT8 video-VAE decode option and deferred refine from saved drafts
+
+**Type:** SLICE + FEATURE · **Needs:** CPU, GPU, NATIVE
+
+Source: community article on the owner's civitai.red fork, "MiniMax H3 — Generate First, Refine Later" (article 40850, published 2026-12-08), built on the owner's H3 guide (40487) and the DaSiWa node repository. It validates the existing finishing stack (RTX VSR, learned latent upscale, refine, Hi-Res Regenerate; SageAttention is already wired via `PathchSageAttentionKJ` and `--use-sage-attention`). Two gaps and one note:
+
+- [x] **INT8 ConvRot video-VAE decode option — verified already implemented, 2026-12-08 audit.** DEAS detects `minimax_h3_video_vae_int8_convrot.safetensors` as its own family `h3_video_vae_int8` (`model_families.rs`), `builtin.json` lists it first in the H3 `vaes`/`components.vaes` order with the owner decision and measured evidence in `vaesNote` (Sol decoder grid seams vs the video VAE; INT8 decodes like fp16, 43.6 dB), the vaes slot ranks it as the recommended default (`modelComponents.ts`), and the model companion suggests the Comfy-Org/MiniMax-H3 VAE files when an H3 VAE is missing. Regression test added (`modelComponents.test.tsx`: int8 first, fp16 second, Sol as fallback, Sol INT8 identity stays out of the slot). The article's split (FP16 conditioning, INT8 decode) is **not adopted**: DEAS runs one video VAE per component and no measurement of int8 conditioning exists, so the idea stays an open note pending measurement on owned hardware.
+- [ ] **Deferred refine from saved drafts.** The community pattern saves video+audio latents and conditioning (CRT-Nodes save/load) and picks one of four finishes in a later run without regenerating; DEAS compiles Hi-Res Regenerate / latent upscale as post-stages of the same run. Fold into the V-16/PP1 design: persist draft latents with the job and let a later run pick a finish. Storage lifecycle and invalidation need a decision first.
+- Reference timings (RTX 4070 class, median of three scenes, finishing from a saved draft): 38 s (RTX VSR 2× ULTRA), 1 m 59 s (learned latent upscale), 2 m 35 s (single refine with SageAttention + INT8 decode), 6 m 17 s (refine + Hi-Res Regenerate); SageAttention+INT8 cut measured finishing graph time ~40 %/37 % (study numbers, not promises). Usable as a baseline note for hardware notes.
+- Optional courtesies: credit or feature the article in docs/README. Nothing in the article implies missing or renamed pack nodes (v1.1 runs stock ComfyUI plus public packs). The highlighted comment (4067232) could not be read: the fork login-gates the article page for logged-out visitors and exposes no public comment procedure.
 ### 4.2 Video post-processing (TVE) and paired products
 
 Rules: ComfyUI keeps model-dependent work; Rust owns inspection, source retention, recipe compilation and validation. When optional post-processing is enabled the user gets **two real encoded products** (unprocessed baseline and processed result), both selectable/exportable and kept after failure/cancellation; the imported original is preserved. No extra lossy round trip just to save the baseline.
@@ -484,6 +502,8 @@ Original acceptance, reconciled with the landed HF1–HF4 code (review 2026-11-1
 
 **Type:** ACCEPT · **Needs:** GPU, NATIVE, WIN
 
+*2026-12-08: deferred with V-16/MD-08 — image runtime acceptance needs models the Windows test PC does not have.*
+
 **PP1 — remaining image runtime acceptance and video ordering.** Image sequencing (PP1a/b, 0.2.19) is implemented and verified with the installed CPU executor; evidence and limits are in [VERIFICATION.md](VERIFICATION.md#image-baseline-first-pp1ab-0219-shipped-in-0219). Keep these acceptance gates separate:
 - [ ] Real-model image refine/upscale on an isolated authorized backend: baseline retention during real loader/sampler failure or physical Stop, quality and resource measurements, actual installed-adapter coexistence and native Linux/Windows result selection/export. Do not restart foreign GPU services. Actual metadata PNG encoding is CPU-verified; selected WebP-format runtime acceptance remains separate from the unchanged PNG-only indexed transfer boundary.
 - [ ] **PP1c: video ordering — encoded-video chain landed in 0.2.22 (CPU-executor verified).** `jobs_video.rs::post` routes the whole TVE chain through `DEAS_VideoPostprocessGate` (same lazy ABI as the image gate, eager input = `DaSiWa_EnhancedVideoCombine` filename socket of `B7`), so `B7` is encoded before any post node or post-model loader; admission fails closed without the gate ([evidence](VERIFICATION.md#video-baseline-first-pp1c-0222)). Open: **PP1c2 learned latent upscale — real-model/native acceptance.** The shared lazy gate now covers latent-upscale-only H3/LTX jobs, full-timeline H3 audio and H3 segment capture (its single SegmentDecode remains before upscale, with exact shared segment audio; Processed uses core decode/crop). Native and frontend admission require the verified gate. CPU executor retention/failure/interruption checks and transitive graph-closure tests are recorded in [VERIFICATION.md](VERIFICATION.md#latent-upscale-baseline-first-ordering-0223). Still prove real H3/LTX learned-upscale loader/sampler failure and physical Stop with retained, playable/exportable Original, measured resources, real GPU RTX/RIFE runs, and native Linux/Windows cancel/history with `PG`.
@@ -491,6 +511,8 @@ Original acceptance, reconciled with the landed HF1–HF4 code (review 2026-11-1
 #### P-06 · Paired-video acceptance
 
 **Type:** ACCEPT · **Needs:** GPU, NATIVE, WIN
+
+*2026-12-08: deferred with V-16/MD-08 — paired-video acceptance needs real generation runs the Windows test PC cannot do.*
 
 - [ ] **Paired-video acceptance.** Baseline boundary per chain; both products in results/library/compare/export with seven-language role labels; decoded readback (dimensions, frame count/timing, audio, colour/bit depth); measured RAM/VRAM/throughput per platform.
 
@@ -504,6 +526,7 @@ Shipped in 0.3.89 (STUDIO.md "RelayVSR video upscale"; evidence in VERIFICATION.
 - [ ] Upstream: [Comfy-Org/ComfyUI#18277](https://github.com/Comfy-Org/ComfyUI/issues/18277) asks Core to expose the RelayVSR chunk constants (`RELAY_WAN_CHUNK_TOKENS`, `RELAY_WAN_CACHE_KEYFRAMES`) as node inputs or VRAM-adaptive defaults instead of the DaSiWa patch node; if Core adopts it, retire the wrapper.
 - [ ] Continuity New segment only with RelayVSR: measure whether the 45-frame source-tail context removes visible detail changes at the joins (two-segment session, frames around the join).
 - [ ] AMD/ROCm: comfy_kitchen 0.2.42 ships a HIP `window_attention` kernel (fp16/bf16 only; fp32 goes to Triton/eager), so source support exists; a real RDNA run (int8 ConvRot loading, kernel selection, speed) is missing.
+*2026-12-08 (owner direction): the owned hosts are Linux (RTX 5090, 32 GB) and Windows (RTX 4070 Ti SUPER, 16 GB) — neither carries RDNA or Intel graphics. AMD/Intel **runtime acceptance** checks are removed from the owned-host queue; the paths stay reference-installer-proven, dry-run-resolved and fail-closed by design.*
 
 ### 4.3 Music (YuE2 and ACE-Step)
 
@@ -591,6 +614,8 @@ Constraints kept from the implementation plan: signatures from one checkpoint do
 
 **Type:** ACCEPT · **Needs:** NATIVE, WIN, GPU
 
+*2026-12-08: session-0 scripting could not reach the library/model-check UI cleanly on the Windows test PC; native/model acceptance stays open.*
+
 **Central model checks and contextual model helper. Status: implemented in 0.2.27, released in 0.2.28; native/model acceptance open (t_b3dca97c, t_63bded22).** Closed checklist: [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-14). One coordinator reuses native `downloads_models::describe`/`validate_selected_family`, bounded `model_families` inspection, `modelComponents` and specialized LLM/tagger/audio probes. Identity, structural compatibility and backend availability remain separate evidence; no new registry/parser, implicit hash/network, automatic download or intent/graph substitution. Existing unknown self-contained checkpoint and explicit override paths remain supported. Native admission and post-await checks remain authoritative.
 Source seams: `src/lib/models.ts::LocalModel`, `modelComponents.ts::componentFiles`, `execution.ts::compileRecipe`, `Workbench.tsx` family/component/readiness gates, `TveBackendEnhance.tsx`, `downloads_models.rs::describe`/`validate_selected_family`, `jobs.rs` repeated local preflight, `recipe_prerequisites.rs`; specialized `llm.rs`, `analysis_taggers.rs`/`analysis.rs`, `audio_runtime.rs` retain their final source/pinned-integrity checks.
 Open:
@@ -613,7 +638,7 @@ Acceptance:
 
 **Type:** ACCEPT · **Needs:** NATIVE, WIN, GPU
 
-**Steps and CFG editable in Beginner — landed in 0.2.22 (fixture-verified).** Shared `samplingFields` in both modes; entering Beginner keeps current values, Beginner edits carry back into Advanced, automatic family values never overwrite Advanced ones. Open: native WebKitGTK/WebView2 keyboard/narrow-layout acceptance and one real Beginner run with edited values.
+**Steps and CFG editable in Beginner — landed in 0.2.22 (fixture-verified).** Shared `samplingFields` in both modes; entering Beginner keeps current values, Beginner edits carry back into Advanced, automatic family values never overwrite Advanced ones. Open: native WebKitGTK/WebView2 keyboard/narrow-layout acceptance and one real Beginner run with edited values. 2026-12-08 (Windows test PC, 0.3.99 via WebView2/CDP): Studio keyboard editing of Schritte/CFG and the 480 px narrow layout demonstrated; Beginner-mode attribution, carry-back and the real Beginner run stay open.
 
 #### MD-05 · Sampler coverage and MOSS-Image defaults
 
@@ -651,6 +676,8 @@ A genuinely new architecture still needs a reviewed adapter. A later *Import exa
 #### MD-08 · GGUF real inference and Windows runtime
 
 **Type:** ACCEPT · **Needs:** GPU, WIN
+
+*2026-12-08: Windows runtime half partially exercised on the test PC — SDXL GGUFs (two community quants: mzwing SDXL-Lightning q4_0, HyperX sd_xl_base q4_k_s) load and dequantize through ComfyUI-GGUF on torch cu130/Windows, but the forward dies with `mat1 and mat2 shapes cannot be multiplied (2x2304 and 2816x1280)` on ComfyUI 0.47 + the pinned ComfyUI-GGUF — identical across both files, so a version/pin interaction rather than a file defect. GGUF-on-Windows acceptance stays OPEN with this evidence; models are staged in the test env's models/unet for the next attempt.*
 
 **GGUF.** Real bounded image/video/audio-in-video GGUF inference and the Windows runtime. ComfyUI-GGUF has no full-checkpoint or GGUF VAE loader, so a manual family assignment can still fail on unsupported labels.
 
@@ -829,13 +856,13 @@ Acceptance:
 
 **Type:** ACCEPT + SLICE · **Needs:** NATIVE, WIN, CPU
 
-**Video thumbnails — landed in 0.2.22 (fixture-verified).** Media tiles and finished queue rows use the existing cached FFmpeg still (`native_media_reference_thumbnail`, 2 concurrent, Tiles virtualized so only visible tiles ask). Open: References/Forge pickers and Beginner Media reuse the same MediaLibrary tiles (covered); recent-history rows and a black-first-frame offset are not done; native Linux/Windows check on a large video folder, extraction failures currently log the generic reference-media line.
+**Video thumbnails — landed in 0.2.22 (fixture-verified).** Media tiles and finished queue rows use the existing cached FFmpeg still (`native_media_reference_thumbnail`, 2 concurrent, Tiles virtualized so only visible tiles ask). Open: References/Forge pickers and Beginner Media reuse the same MediaLibrary tiles (covered); native Linux/Windows check on a large video folder. *2026-12-08: recent-history rows show a cached still for video outputs (images stay text-only), t=0 previews offset past an opening black frame, and extraction failures log a rate-limited detail line with the kind (no paths); the large-folder native check stays open.*
 
 #### UX-11 · Full-window viewer previous/next
 
 **Type:** ACCEPT + SLICE · **Needs:** NATIVE, WIN, CPU
 
-**Full-window viewer previous/next — landed in 0.2.22 for pictures (fixture-verified).** `ImageViewer` takes `onPrev/onNext/position`; Workbench feeds the finished local picture results in queue order (paired products included). Open: video-view navigation, native Linux WebKitGTK/Windows WebView2 keyboard acceptance.
+**Full-window viewer previous/next — landed in 0.2.22 for pictures (fixture-verified).** `ImageViewer` takes `onPrev/onNext/position`; Workbench feeds the finished local picture results in queue order (paired products included). Open: native Linux WebKitGTK/Windows WebView2 keyboard acceptance. *2026-12-08: video-view navigation shipped (viewer list includes finished videos; native controls in place, zoom tools picture-only, focused-video arrows keep native seek); the part5 fixture walks pictures and videos.*
 
 #### UX-12 · Pipeline-filtered model picker
 
@@ -873,6 +900,8 @@ Acceptance:
 #### UX-17 · Stop selected/all runtime acceptance
 
 **Type:** ACCEPT · **Needs:** GPU, NATIVE, WIN
+
+*2026-12-08: deferred with V-16/MD-08 — needs a real running job on the test PC, blocked by the same model-size gap.*
 
 **Stop selected/all — remaining runtime acceptance (phase 1, 0.2.19).** The dialog and scoped-versus-whole-queue frontend wiring are implemented and fixture-verified; evidence is in [VERIFICATION.md](VERIFICATION.md#stop-selectedall--phase-1-0219-shipped-in-0219), usage in [STUDIO.md](STUDIO.md#queue-lifecycle-limits).
 - [ ] On an isolated authorized backend, stop a pending item and a running item with another queued item; prove only the selected owned prompt is cancelled and the next item progresses without another Run press. Physically stop a serial SAM/Auto Refine chain separately; never use or restart foreign GPU services for acceptance.
@@ -1220,6 +1249,7 @@ Shipped in 0.3.4 from PR #42 (contributor evidence: Windows build, 67 native Lib
 - AMD is single-GPU only (ROCm launch pins device 0; `parse_amd_lspci` takes one display device). NVIDIA multi-GPU selection landed in 0.3.21 (#52); its open gate is acceptance on a multi-GPU host here (contributor-verified on Windows only). Unmapped gfx families fail the plan instead of borrowing RDNA3 kernels.
 - AMD multi-GPU selection and free-space estimates remain open.
 - Remaining §4.8 hardware follow-ups: Intel profile and preflight; AMD multi-GPU selection; free-space estimates.
+*2026-12-08 (owner direction): the owned hosts are Linux (RTX 5090, 32 GB) and Windows (RTX 4070 Ti SUPER, 16 GB) — neither carries RDNA or Intel graphics. AMD/Intel **runtime acceptance** checks are removed from the owned-host queue; the paths stay reference-installer-proven, dry-run-resolved and fail-closed by design.* *2026-12-08 (owner direction): no multi-GPU owned host (Linux 5090 single, Windows 4070 Ti SUPER single) — the NVIDIA multi-GPU acceptance gate is removed from the owned-host queue likewise.* Free-space estimates remain (CPU-closable).
   - ROCm startup rules, from research (2026-11-01, no AMD hardware here): never offer `--fast fp16_accumulation` on ROCm — PyTorch applies `CUBLAS_COMPUTE_16F` only under `#ifndef USE_ROCM`, so it is a GEMM no-op, but ComfyUI still sets `PRIORITIZE_FP16` and picks fp16 over bf16 for UNet/text encoder (black/overflowing output on Flux/Qwen-class models; ComfyUI PR #9258 enabled it for AMD untested). Keep Speed+ NVIDIA-only (`startup.rs` already does). Offer `--force-fp32`/`--bf16-unet` as the first diagnostic for GGUF noise on RDNA3 (city96/ComfyUI-GGUF #300: noise on GPU, correct on CPU, 7900 XT/XTX, root cause open) and `--disable-smart-memory` for the ROCm 7.15 / torch 2.13 weight corruption (ComfyUI #15314, black frames). ComfyUI-GGUF has no dequant-dtype switch; there is no documented "fp16 accumulation bug with GGUF on AMD" beyond these two separate facts.
 
 #### B-03 · Installer backlog (Git, FFmpeg/attention, repair/rollback, node-pack pin, Windows settings move)
@@ -1318,6 +1348,7 @@ The owner expected Windows AMD to be supported; it is not. The plan step refuses
 - [ ] Node requirements: llama-cpp-python already resolves to the Vulkan family for every AMD plan (0.3.7). The Windows Vulkan wheel 0.3.36 is proven on a Radeon iGPU under the AMD driver: 25/25 layers offloaded, 34 tokens/s with Qwen2.5-0.5B Q4_K_M ([VERIFICATION](VERIFICATION.md#llama-cpp-python-avx-512-wheels--windows-error-0xc000001d-037)).
 - [ ] Feature gates that already fail closed on non-NVIDIA plans (RTX video refine/frame generation, TVE RTX toggles, Triton/torch.compile) must carry the same reasons on Windows AMD; attention extensions stay refused.
 - [ ] Acceptance on a real Windows machine with a discrete Radeon (RDNA2+): plan → install → verify → one image and one video generation → GGUF Prompt Forge → TVE model upscale. The Windows test host only has a Radeon iGPU next to the NVIDIA card, so it cannot stand in for a single-GPU Radeon install.
+*2026-12-08 (owner direction): the owned hosts are Linux (RTX 5090, 32 GB) and Windows (RTX 4070 Ti SUPER, 16 GB) — neither carries RDNA or Intel graphics. AMD/Intel **runtime acceptance** checks are removed from the owned-host queue; the paths stay reference-installer-proven, dry-run-resolved and fail-closed by design.*
 
 #### B-11 · Agent API (/v1 plane): verification and open rulings
 
