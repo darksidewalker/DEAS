@@ -88,6 +88,8 @@
   "forge.visionReason.unknown": "视觉是否可用由后端在写入时决定；结果会说明是否查看了您的图片。",
   "forge.copyInPending": "写入时复制进输入文件夹",
   "forge.copyInNote": "后端输入/输出文件夹之外的图片在写入时会复制进输入文件夹（使用绝不覆盖的干净名称）。",
+  "forge.videoFrameSeconds": "帧（秒）：",
+  "forge.videoFrameLabel": "{name} — {seconds} 秒的帧",
   "forge.frames": "此模式需要正好 {count} 张图片。",
   "forge.negative": "负面提示词（可选）",
   "forge.send": "发送到生成",

@@ -88,6 +88,8 @@
   "forge.visionReason.unknown": "비전 사용 여부는 작성 시 백엔드가 결정합니다. 결과에서 이미지를 확인했는지가 표시됩니다.",
   "forge.copyInPending": "쓰기 시 입력 폴더에 복사됩니다",
   "forge.copyInNote": "백엔드 입력/출력 폴더 밖의 이미지는 쓰기 시 입력 폴더에 (덮어쓰지 않는 이름으로) 복사됩니다.",
+  "forge.videoFrameSeconds": "프레임(초):",
+  "forge.videoFrameLabel": "{name} — {seconds}초 프레임",
   "forge.frames": "이 모드에는 정확히 {count} 사진이 필요합니다.",
   "forge.negative": "네거티브 프롬프트(선택사항)",
   "forge.send": "생성을 위해 보내기",

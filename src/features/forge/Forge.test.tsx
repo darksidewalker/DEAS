@@ -1136,3 +1136,37 @@ it('standalone Forge copies out-of-root pictures in on write, not on selection',
  expect(copies()).toEqual([['native_media_copy_in', { path: '/elsewhere/outside.png' }]]);
  expect(forgeCalls().find(c => c.route === 'write')!.body).toMatchObject({ images: ['outside-2.png'] });
 });
+
+it('standalone Forge samples a video frame and copies only that frame on write', async () => {
+ const base = vi.mocked(invoke).getMockImplementation() as (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+ const frameCalls: unknown[][] = [];
+ vi.mocked(invoke).mockImplementation((async (command: string, args?: Record<string, unknown>) => {
+  if (command === 'native_media_list') return { ...(await base(command, args) as object), entries: [
+    { name: 'clip.mp4', path: '/env/input/clip.mp4', kind: 'file', symlink: false, media: 'video', size: 1, modified: 1 }] };
+  if (command === 'native_analysis_frames_open') return { name: 'clip.mp4', width: 704, height: 1024, fps: 24, count: 240, duration: 10, stride: 1, thumbs: [] };
+  if (command === 'native_analysis_frame') { frameCalls.push([args]); return '/tmp/forge-frame.png'; }
+  if (command === 'native_media_copy_in') return '/env/input/forge-frame.png';
+  return base(command, args);
+ }) as never);
+ render(<I18nProvider><PromptForge endpoint="" root="/env" inputDir="/env/input" onSend={vi.fn()}/></I18nProvider>);
+ await screen.findByRole('option',{name:'qwen'});
+ fireEvent.change(document.querySelector('[data-forge-target]')!,{target:{value:'Wan 2.2'}});
+ const tile = await waitFor(() => {
+  const el = document.querySelector('.forge-media button[title="clip.mp4"]');
+  expect(el).toBeTruthy();
+  return el as HTMLElement;
+ });
+ fireEvent.click(tile);
+ await waitFor(() => expect(frameCalls.length).toBeGreaterThan(0));
+ expect(frameCalls[0][0]).toMatchObject({ path: '/env/input/clip.mp4', index: 0, count: 240 });
+ const seconds = document.querySelector('[data-forge-frame-seconds]') as HTMLInputElement;
+ expect(seconds).not.toBeNull();
+ fireEvent.change(seconds, { target: { value: '2' } });
+ await waitFor(() => expect(frameCalls.length).toBe(2));
+ expect(frameCalls[1][0]).toMatchObject({ index: 48 });
+ fireEvent.change(document.querySelector('[data-forge-model]')!,{target:{value:'ollama:qwen'}});
+ fireEvent.click(screen.getByRole('button',{name:'Write'}));
+ await waitFor(() => expect(forgeCalls().some(c => c.route === 'write')).toBe(true));
+ expect(vi.mocked(invoke).mock.calls.some(([c, a]) => c === 'native_media_copy_in' && (a as {path:string}).path === '/tmp/forge-frame.png')).toBe(true);
+ expect(forgeCalls().find(c => c.route === 'write')!.body).toMatchObject({ images: ['forge-frame.png'] });
+});

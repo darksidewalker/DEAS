@@ -88,6 +88,8 @@
   "forge.visionReason.unknown": "Vision availability is decided by the backend at write time; the result states whether it saw your pictures.",
   "forge.copyInPending": "copied into the input folder when you write",
   "forge.copyInNote": "Pictures outside the backend input/output folders are copied into the input folder when you write, under a clean name that never overwrites.",
+  "forge.videoFrameSeconds": "Frame at (s):",
+  "forge.videoFrameLabel": "{name} — frame at {seconds} s",
   "forge.frames": "This mode needs exactly {count} picture(s).",
   "forge.negative": "Negative prompt (optional)",
   "forge.send": "Send to Generate",

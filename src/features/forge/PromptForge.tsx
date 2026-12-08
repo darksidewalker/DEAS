@@ -8,7 +8,8 @@ import type { Size } from '../../lib/resolution';
 
 /** MOSS has a native writer but no generation family yet. */
 const dialects = [...new Set([...familyDialects, 'MOSS'])];
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { clipFrame, openClip } from '../../lib/analysis';
 import { isString, oneOf, usePref } from '../../lib/preferences';
 import { normalizedMediaPath, relativeMediaPath, type MediaDeletion, type MediaItem } from '../../lib/media';
 import { mediaTypes, mediaViews, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
@@ -22,7 +23,7 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 const roles = ['character-1', 'character-2', 'character-3', 'character-4', 'place', 'style', 'first-frame', 'last-frame'];
 /** The Prompt Writer takes at most 8 pictures, REF2VA 9. */
 const maxPictures = (target: string, mode: string) => target !== H3 ? 8 : mode === 'REF2VA' ? 9 : frames[mode];
-interface Picture { path: string; nativePath: string; src: string; role: string; pending?: boolean }
+interface Picture { path: string; nativePath: string; src: string; role: string; pending?: boolean; video?: boolean; framePath?: string; frameSeconds?: number; frameCount?: number; fps?: number }
 interface Association { scope: object; canvas?: Size; contextKey: string }
 
 /** Standalone Prompt Forge: every dialect the families name, H3 with labelled references; the result goes to Generate. */
@@ -92,13 +93,37 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
     else onSend(result, negative);
   };
   const add = (item: MediaItem) => {
-    if (item.media !== 'image' || !item.path) return;
-    const input = inputDir ? relativeMediaPath(item.path, inputDir) : '';
-    const output = outputDir ? relativeMediaPath(item.path, outputDir) : '';
-    const path = input || (output ? `${output} [output]` : '');
-    // Pictures outside the backend roots stay selectable: they are copied in
-    // through the safe job-bound path when the write is explicitly started.
-    if (shown.length < limit && !shown.some(p => p.nativePath === item.path)) setPictures([...shown, { path, nativePath: item.path!, src: item.src, role: roles[Math.min(shown.length, 3)], ...(path ? {} : { pending: true }) }]);
+    if (item.media === 'image' && item.path) {
+      const input = inputDir ? relativeMediaPath(item.path, inputDir) : '';
+      const output = outputDir ? relativeMediaPath(item.path, outputDir) : '';
+      const path = input || (output ? `${output} [output]` : '');
+      // Pictures outside the backend roots stay selectable: they are copied in
+      // through the safe job-bound path when the write is explicitly started.
+      if (shown.length < limit && !shown.some(p => p.nativePath === item.path)) setPictures([...shown, { path, nativePath: item.path!, src: item.src, role: roles[Math.min(shown.length, 3)], ...(path ? {} : { pending: true }) }]);
+      return;
+    }
+    // Video samples one frame through Media Analysis' exact FFmpeg path (the
+    // same law as the wizards' clip first frame); the frame is copied into the
+    // input folder only when the write is explicitly started.
+    if (item.media !== 'video' || !item.path) return;
+    if (shown.length >= limit || shown.some(p => p.nativePath === item.path)) return;
+    void (async () => {
+      try {
+        const info = await openClip(item.path!);
+        const frame = await clipFrame(item.path!, 0, info.count);
+        setPictures(values => values.length >= limit || values.some(p => p.nativePath === item.path)
+          ? values
+          : [...values, { path: '', nativePath: item.path!, src: convertFileSrc(frame), role: roles[Math.min(values.length, 3)], video: true, framePath: frame, frameSeconds: 0, frameCount: info.count, fps: info.fps, pending: true }]);
+      } catch { /* a clip that cannot be probed simply does not become a picture */ }
+    })();
+  };
+  const resample = (index: number, seconds: number) => {
+    const p = shown[index];
+    if (!p.video || !p.framePath || !p.fps || !p.frameCount) return;
+    const frame = Math.max(0, Math.min(p.frameCount - 1, Math.round(seconds * p.fps)));
+    void clipFrame(p.nativePath, frame, p.frameCount).then(extracted => {
+      setPictures(values => values.map((q, j) => j === index ? { ...q, framePath: extracted, frameSeconds: frame / (q.fps ?? 1), src: convertFileSrc(extracted) } : q));
+    }, () => { /* keep the previous frame */ });
   };
   const missing = h3 && mode !== 'REF2VA' && shown.length !== limit;
   const run = async () => {
@@ -114,7 +139,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
       // action only — never on navigation or selection.
       const resolved = await Promise.all(shown.map(async p => {
         if (!p.pending) return p;
-        const copied = await invoke<string>('native_media_copy_in', { path: p.nativePath });
+        const copied = await invoke<string>('native_media_copy_in', { path: p.video ? p.framePath ?? p.nativePath : p.nativePath });
         const rel = inputDir ? relativeMediaPath(copied, inputDir) : '';
         if (!rel) throw new Error('The copied picture did not land in the input folder.');
         return { ...p, path: rel, pending: false };
@@ -165,7 +190,8 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
         <ul>{shown.map((p, i) => <li key={p.path}>
           <img src={p.src} alt={p.path}/>
           {h3 && mode === 'REF2VA' ? <select data-forge-role aria-label={p.path} value={p.role} onChange={e => setPictures(shown.map((q, j) => j === i ? { ...q, role: e.target.value } : q))}>{roles.map(r => <option key={r} value={r}>{t(`forge.role.${r.replace(/-\d$/, '')}`, { n: r.slice(-1) })}</option>)}</select>
-            : <span>{h3 ? t(mode === 'I2VA' || (mode === 'FL2VA' && !i) ? 'forge.role.first-frame' : 'forge.role.last-frame') : p.pending ? t('forge.copyInPending') : p.path}</span>}
+            : <span>{h3 ? t(mode === 'I2VA' || (mode === 'FL2VA' && !i) ? 'forge.role.first-frame' : 'forge.role.last-frame') : p.video ? t('forge.videoFrameLabel', { name: p.nativePath.split(/[\\/]/).pop() ?? p.nativePath, seconds: (p.frameSeconds ?? 0).toFixed(2) }) : p.pending ? t('forge.copyInPending') : p.path}</span>}
+          {p.video && <label className="forge-field"><span>{t('forge.videoFrameSeconds')}</span><input type="number" data-forge-frame-seconds aria-label={p.nativePath} min={0} max={p.fps ? (p.frameCount! - 1) / p.fps : 3600} step={p.fps ? 1 / p.fps : 0.1} value={p.frameSeconds ?? 0} onChange={e => resample(i, Number(e.target.value))}/></label>}
           <button type="button" aria-label={t('forge.remove')} onClick={() => setPictures(shown.filter((_, j) => j !== i))}>×</button>
         </li>)}</ul>
         {h3 && mode !== 'REF2VA' && shown.length > 0 && <p className="field-help" data-forge-auto-see>{t('forge.autoSee')}</p>}
