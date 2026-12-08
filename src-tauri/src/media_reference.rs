@@ -9,6 +9,7 @@ use std::{
 };
 
 static EXTRACTING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static PEAKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String> {
     if !seconds.is_finite() || !(0.0..=3600.0).contains(&seconds) {
@@ -124,6 +125,111 @@ fn finish<T>(result: Result<T, String>) -> Result<T, String> {
     result
 }
 
+/// Audio peaks for the trim waveform (V-06): the first audio stream decoded to
+/// mono 8 kHz s16le, per-bucket max of |sample|, normalized to 0..1. A source
+/// without an audio stream answers an empty list (the UI hides the waveform).
+/// The shared runner caps stdout at 1 MiB, which covers the 2-15 s reference
+/// clips with room to spare.
+fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
+    let buckets = buckets.clamp(16, 512);
+    let _file = open_source(path)?;
+    let source = dunce::canonicalize(path).map_err(|_| "Cannot resolve reference audio")?;
+    let mut probe = Command::new("ffprobe");
+    probe.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=codec_type",
+        "-of",
+        "csv=p=0",
+    ]);
+    probe.arg(&source);
+    let probed = run_probe(probe, Duration::from_secs(10)).map_err(|error| {
+        let kind = error.split(':').next().unwrap_or("AUDIO_PROBE");
+        format!("Reference waveform FFprobe failed ({kind}); check FFmpeg is on PATH and the audio is decodable")
+    })?;
+    if !String::from_utf8_lossy(&probed).contains("audio") {
+        return Ok(vec![]);
+    }
+    let mut command = Command::new("ffmpeg");
+    command.args([
+        "-v",
+        "error",
+        "-nostdin",
+        "-max_alloc",
+        "67108864",
+        "-protocol_whitelist",
+        "file",
+        "-threads",
+        "1",
+        "-i",
+    ]);
+    command.arg(&source);
+    command.args([
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-sn",
+        "-dn",
+        "-ac",
+        "1",
+        "-ar",
+        "8000",
+        "-f",
+        "s16le",
+        "pipe:1",
+    ]);
+    let bytes = run_probe(command, Duration::from_secs(20)).map_err(|error| {
+        let kind = error.split(':').next().unwrap_or("AUDIO_PROBE");
+        format!("Reference waveform FFmpeg extraction failed ({kind}); check FFmpeg is on PATH and the audio is decodable")
+    })?;
+    let samples: Vec<i16> = bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+    if samples.is_empty() {
+        return Ok(vec![]);
+    }
+    let per = (samples.len() / buckets).max(1);
+    let mut buckets_max = vec![0i32; buckets];
+    let mut global = 0i32;
+    for (i, slot) in buckets_max.iter_mut().enumerate() {
+        let slice = &samples[i * per..((i + 1) * per).min(samples.len())];
+        for s in slice {
+            let a = (*s as i32).abs();
+            if a > *slot {
+                *slot = a;
+            }
+        }
+        if *slot > global {
+            global = *slot;
+        }
+    }
+    if global == 0 {
+        return Ok(vec![0.0; buckets]);
+    }
+    Ok(buckets_max.iter().map(|m| *m as f64 / global as f64).collect())
+}
+
+/// Returns per-bucket audio peaks (0..1) for the trim waveform; empty when the
+/// source carries no audio stream.
+#[tauri::command]
+pub async fn native_media_audio_peaks(path: String, buckets: usize) -> Result<Vec<f64>, String> {
+    let result = async {
+        let permit = tokio::time::timeout(Duration::from_secs(30), PEAKS.acquire())
+            .await
+            .map_err(|_| "Reference waveform extraction is busy; try again")?
+            .map_err(|_| "Reference waveform extraction is unavailable")?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let _permit = permit;
+            finish(peaks(Path::new(&path), buckets))
+        })
+        .await
+        .map_err(|_| "Reference waveform worker failed".to_string())?
+    }
+    .await;
+    finish(result)
+}
+
 /// Returns a cached PNG path for convertFileSrc, on every native platform.
 #[tauri::command]
 pub async fn native_media_reference_thumbnail(
@@ -180,6 +286,46 @@ mod tests {
         std::fs::create_dir(root.path().join("directory.mp4")).unwrap();
         assert!(thumbnail(&root.path().join("directory.mp4"), 0.0, &cache).is_err());
         assert!(!cache.exists());
+    }
+
+    #[test]
+    fn real_ffmpeg_peaks_follow_audio_content_and_silence() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg unavailable; reference waveform fixture skipped");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let tone = root.path().join("tone.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v", "error", "-nostdin", "-f", "lavfi",
+            "-i", "sine=frequency=440:sample_rate=44100:duration=1", "-c:a", "aac",
+        ]);
+        fixture.arg(&tone);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        let tone_peaks = peaks(&tone, 32).unwrap();
+        assert_eq!(tone_peaks.len(), 32);
+        assert!(tone_peaks.iter().all(|p| (0.0..=1.0).contains(p)));
+        assert_eq!(tone_peaks.iter().cloned().fold(0.0f64, f64::max), 1.0);
+        let silent = root.path().join("silence.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v", "error", "-nostdin", "-f", "lavfi",
+            "-i", "anullsrc=sample_rate=44100", "-t", "1", "-c:a", "aac",
+        ]);
+        fixture.arg(&silent);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        assert!(peaks(&silent, 32).unwrap().iter().all(|p| *p == 0.0));
+        let video_only = root.path().join("video-only.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v", "error", "-nostdin", "-f", "lavfi",
+            "-i", "color=red:s=64x64:r=4:d=0.5", "-c:v", "mpeg4",
+        ]);
+        fixture.arg(&video_only);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        assert_eq!(peaks(&video_only, 32).unwrap(), Vec::<f64>::new());
+        assert!(peaks(&root.path().join("missing.mp4"), 32).is_err());
     }
 
     #[test]

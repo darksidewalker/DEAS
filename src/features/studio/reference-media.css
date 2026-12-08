@@ -22,3 +22,7 @@
 .reference-media-strip-track img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; }
 .reference-media-strip-slot { flex: 1 1 0; min-width: 0; height: 100%; }
 .reference-media-strip-window { position: absolute; top: 0; bottom: 0; border: 2px solid var(--accent, #7cc7ff); box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45); pointer-events: none; }
+
+.reference-media-waveform{position:relative;height:32px;margin:4px 0;border:1px solid var(--border,#333);border-radius:4px;overflow:hidden;background:rgba(0,0,0,.15)}
+.reference-media-waveform-bars{display:flex;align-items:flex-end;gap:1px;height:100%;padding:2px}
+.reference-media-waveform-bars>span{flex:1;min-width:1px;background:var(--accent,#7aa2f7);opacity:.75;border-radius:1px}

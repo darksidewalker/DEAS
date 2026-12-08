@@ -249,7 +249,7 @@ test.each(['browser','Windows','pathless Linux'])('FLAC keeps the media-element 
  const r=flac();if(mode==='pathless Linux')delete r.item.path;
  const {container,metadata,onChange}=mount(r);metadata(27);await act(async()=>{});
  expect(container.querySelector('audio')).toBeTruthy();expect(container.querySelector('[data-native-video]')).toBeNull();
- expect(onChange).toHaveBeenCalledWith({sourceDuration:27});expect(invoke).not.toHaveBeenCalled();
+ expect(onChange).toHaveBeenCalledWith({sourceDuration:27});expect(vi.mocked(invoke).mock.calls.every((call)=>call[0]==='native_media_audio_peaks')).toBe(true);
 });
 
 test('Linux video references reuse the native player and crop control with source metadata',async()=>{

@@ -1,5 +1,6 @@
 import { ReferenceActionButton } from './ReferenceActionButton';
 import { TrimStrip } from './TrimStrip';
+import { TrimWaveform } from './TrimWaveform';
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -101,6 +102,7 @@ function ReferencePlayer({reference:r,onChange,compact=false,active=false,onActi
     <input type="range" aria-label={t(`studio.run.video.preview.${key}Range`,{name:r.item.name})} min={0} max={known?Math.min(duration,3600):0} step={0.01} disabled={!known} value={Math.min(known?Math.min(duration,3600):0,Math.max(0,(key==='trimStart'?start:end)||0))} onChange={e=>edit(key,e.target.value)}/>
    </label>)}</div>
    {r.item.media==='video'&&<TrimStrip path={r.item.path} name={r.item.name} duration={duration} start={start} end={end} onChange={patch=>onChange(patch)}/>}
+   {(r.item.media==='video'||r.item.media==='audio')&&<TrimWaveform path={r.item.path} name={r.item.name} duration={duration} start={start} end={end}/>}
 
    <div className="reference-media-actions">
     <button type="button" className="wb-dock-action" disabled={!valid} onClick={()=>void toggle()}>{t(`studio.run.video.preview.${playing?'pause':'play'}`)}</button>

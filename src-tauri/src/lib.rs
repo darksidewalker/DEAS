@@ -120,7 +120,7 @@ pub use media::{
     native_media_star_status, native_media_thumbnail, native_media_unstar,
 };
 pub use media_metadata::native_media_metadata;
-pub use media_reference::native_media_reference_thumbnail;
+pub use media_reference::{native_media_audio_peaks, native_media_reference_thumbnail};
 pub mod token_page;
 pub use token_page::{
     native_open_civitai_creator, native_open_civitai_model, native_open_token_page,
