@@ -86,6 +86,8 @@
   "forge.visionReason.on": "Vision aktiviert: Das Modell sieht deine Bilder.",
   "forge.visionReason.off": "Vision ist verfügbar, aber aus: Aktiviere „Let the model see the pictures“, damit das Modell deine Bilder sieht; sonst schreibt es nur aus Text.",
   "forge.visionReason.unknown": "Ob Vision verfügbar ist, entscheidet das Backend beim Schreiben; das Ergebnis meldet, ob es deine Bilder gesehen hat.",
+  "forge.copyInPending": "wird beim Schreiben in den Eingabeordner kopiert",
+  "forge.copyInNote": "Bilder außerhalb der Backend-Ordner werden beim Schreiben mit sauberem, nie überschreibendem Namen in den Eingabeordner kopiert.",
   "forge.frames": "Dieser Modus braucht genau {count} Bild(er).",
   "forge.negative": "Negativ-Prompt (optional)",
   "forge.send": "An Generieren senden",

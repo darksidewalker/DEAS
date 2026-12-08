@@ -86,6 +86,8 @@
   "forge.visionReason.on": "Görsel etkin: model görüntülerinize bakacak.",
   "forge.visionReason.off": "Görsel kullanılabilir ancak kapalı: modelin görüntülerinize bakması için «Let the model see the pictures» kutusunu işaretleyin; aksi halde yalnızca metinden yazar.",
   "forge.visionReason.unknown": "Görselin kullanılabilirliğine yazım sırasında backend karar verir; sonuç görüntülerinizi görüp görmediğini belirtir.",
+  "forge.copyInPending": "yazarken giriş klasörüne kopyalanır",
+  "forge.copyInNote": "Backend giriş/çıkış klasörlerindeki dışındaki resimler, yazarken (asla üzerine yazmayan temiz bir adla) giriş klasörüne kopyalanır.",
   "forge.frames": "Bu mod tam olarak {count} resim gerektirir.",
   "forge.negative": "Negatif prompt (isteğe bağlı)",
   "forge.send": "Üret'e gönder",

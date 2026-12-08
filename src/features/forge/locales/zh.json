@@ -86,6 +86,8 @@
   "forge.visionReason.on": "视觉已启用：模型将查看您的图片。",
   "forge.visionReason.off": "视觉可用但已关闭：勾选「Let the model see the pictures」让模型查看图片；否则仅根据文本编写。",
   "forge.visionReason.unknown": "视觉是否可用由后端在写入时决定；结果会说明是否查看了您的图片。",
+  "forge.copyInPending": "写入时复制进输入文件夹",
+  "forge.copyInNote": "后端输入/输出文件夹之外的图片在写入时会复制进输入文件夹（使用绝不覆盖的干净名称）。",
   "forge.frames": "此模式需要正好 {count} 张图片。",
   "forge.negative": "负面提示词（可选）",
   "forge.send": "发送到生成",

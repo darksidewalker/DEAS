@@ -8,6 +8,7 @@ import type { Size } from '../../lib/resolution';
 
 /** MOSS has a native writer but no generation family yet. */
 const dialects = [...new Set([...familyDialects, 'MOSS'])];
+import { invoke } from '@tauri-apps/api/core';
 import { isString, oneOf, usePref } from '../../lib/preferences';
 import { normalizedMediaPath, relativeMediaPath, type MediaDeletion, type MediaItem } from '../../lib/media';
 import { mediaTypes, mediaViews, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
@@ -21,7 +22,7 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 const roles = ['character-1', 'character-2', 'character-3', 'character-4', 'place', 'style', 'first-frame', 'last-frame'];
 /** The Prompt Writer takes at most 8 pictures, REF2VA 9. */
 const maxPictures = (target: string, mode: string) => target !== H3 ? 8 : mode === 'REF2VA' ? 9 : frames[mode];
-interface Picture { path: string; nativePath: string; src: string; role: string }
+interface Picture { path: string; nativePath: string; src: string; role: string; pending?: boolean }
 interface Association { scope: object; canvas?: Size; contextKey: string }
 
 /** Standalone Prompt Forge: every dialect the families name, H3 with labelled references; the result goes to Generate. */
@@ -95,7 +96,9 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
     const input = inputDir ? relativeMediaPath(item.path, inputDir) : '';
     const output = outputDir ? relativeMediaPath(item.path, outputDir) : '';
     const path = input || (output ? `${output} [output]` : '');
-    if (path && shown.length < limit && !shown.some(p => p.path === path)) setPictures([...shown, { path, nativePath: item.path!, src: item.src, role: roles[Math.min(shown.length, 3)] }]);
+    // Pictures outside the backend roots stay selectable: they are copied in
+    // through the safe job-bound path when the write is explicitly started.
+    if (shown.length < limit && !shown.some(p => p.nativePath === item.path)) setPictures([...shown, { path, nativePath: item.path!, src: item.src, role: roles[Math.min(shown.length, 3)], ...(path ? {} : { pending: true }) }]);
   };
   const missing = h3 && mode !== 'REF2VA' && shown.length !== limit;
   const run = async () => {
@@ -106,12 +109,22 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
     const ownsRequest = () => latestScope.current === scope && request.current === token;
     const canPublish = () => ownsRequest() && textRevision.current === consumedTextRevision;
     try {
+      // Out-of-root pictures land in the input folder through the same safe
+      // copy-in path the media library and frame picker use, on this explicit
+      // action only — never on navigation or selection.
+      const resolved = await Promise.all(shown.map(async p => {
+        if (!p.pending) return p;
+        const copied = await invoke<string>('native_media_copy_in', { path: p.nativePath });
+        const rel = inputDir ? relativeMediaPath(copied, inputDir) : '';
+        if (!rel) throw new Error('The copied picture did not land in the input folder.');
+        return { ...p, path: rel, pending: false };
+      }));
       if (h3) {
-        const references: H3Reference[] = shown.map(p => mode === 'REF2VA' ? { kind: 'image', role: 'subject', path: p.path, easy_role: p.role } : { kind: 'image', role: 'keyframe', path: p.path });
+        const references: H3Reference[] = resolved.map(p => mode === 'REF2VA' ? { kind: 'image', role: 'subject', path: p.path, easy_role: p.role } : { kind: 'image', role: 'keyframe', path: p.path });
         const out = await forgeH3(endpoint, root, { model: forge.model, mode, brief, duration, shots, detail, creativity: forge.list?.creativity[creativity - 1] ?? '', references, easy: mode === 'REF2VA' && references.length > 0, see_pictures: mode === 'REF2VA' && see && shown.length > 0, ...(snapshot.canvas ? { output_canvas: { ...snapshot.canvas } } : {}) });
         if (canPublish()) { setResult(out.simple_prompt); setWarnings(out.warnings); setAssociation(snapshot); }
       } else {
-        const out = await writePrompt(endpoint, root, { model: forge.model, write_for: target, idea: brief, detail, creativity, images: shown.map(p => p.path) });
+        const out = await writePrompt(endpoint, root, { model: forge.model, write_for: target, idea: brief, detail, creativity, images: resolved.map(p => p.path) });
         if (canPublish()) { setResult(out.prompt); setBlind(shown.length > 0 && !out.saw_images); setAssociation(snapshot); }
       }
     } catch (e) { if (canPublish()) setError(forgeError(e)); }
@@ -152,11 +165,12 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
         <ul>{shown.map((p, i) => <li key={p.path}>
           <img src={p.src} alt={p.path}/>
           {h3 && mode === 'REF2VA' ? <select data-forge-role aria-label={p.path} value={p.role} onChange={e => setPictures(shown.map((q, j) => j === i ? { ...q, role: e.target.value } : q))}>{roles.map(r => <option key={r} value={r}>{t(`forge.role.${r.replace(/-\d$/, '')}`, { n: r.slice(-1) })}</option>)}</select>
-            : <span>{h3 ? t(mode === 'I2VA' || (mode === 'FL2VA' && !i) ? 'forge.role.first-frame' : 'forge.role.last-frame') : p.path}</span>}
+            : <span>{h3 ? t(mode === 'I2VA' || (mode === 'FL2VA' && !i) ? 'forge.role.first-frame' : 'forge.role.last-frame') : p.pending ? t('forge.copyInPending') : p.path}</span>}
           <button type="button" aria-label={t('forge.remove')} onClick={() => setPictures(shown.filter((_, j) => j !== i))}>×</button>
         </li>)}</ul>
         {h3 && mode !== 'REF2VA' && shown.length > 0 && <p className="field-help" data-forge-auto-see>{t('forge.autoSee')}</p>}
         {h3 && mode === 'REF2VA' && shown.length > 0 && <label className="forge-check"><input type="checkbox" data-forge-see checked={see} onChange={e => setSee(e.target.checked)}/>{t('forge.see')}</label>}
+        {shown.some(p => p.pending) && <p className="field-help" data-forge-copy-in>{t('forge.copyInNote')}</p>}
         {shown.length > 0 && (h3 ? mode === 'REF2VA' : true) && <p className="field-help" data-forge-vision-reason>{t(h3 ? (see ? 'forge.visionReason.on' : 'forge.visionReason.off') : 'forge.visionReason.unknown')}</p>}
       </div>}
       <button type="button" className="action-button" data-forge-write disabled={busy || !active || !root || !forge.model || (!brief.trim() && !shown.length) || missing || !!resolved.error} onClick={() => void run()}>{t(busy ? 'forge.writing' : 'forge.write')}</button>

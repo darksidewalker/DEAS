@@ -86,6 +86,8 @@
   "forge.visionReason.on": "Vision enabled: the model will look at your pictures.",
   "forge.visionReason.off": "Vision is available but off: tick “Let the model see the pictures” to let it look; otherwise the writer uses text only.",
   "forge.visionReason.unknown": "Vision availability is decided by the backend at write time; the result states whether it saw your pictures.",
+  "forge.copyInPending": "copied into the input folder when you write",
+  "forge.copyInNote": "Pictures outside the backend input/output folders are copied into the input folder when you write, under a clean name that never overwrites.",
   "forge.frames": "This mode needs exactly {count} picture(s).",
   "forge.negative": "Negative prompt (optional)",
   "forge.send": "Send to Generate",

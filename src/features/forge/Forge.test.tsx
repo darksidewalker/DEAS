@@ -1108,3 +1108,31 @@ it('standalone Forge states the vision reason before writing, per target and mod
  expect(reason()).toBeUndefined();
  expect(document.querySelector('[data-forge-auto-see]')).toBeTruthy();
 });
+
+it('standalone Forge copies out-of-root pictures in on write, not on selection', async () => {
+ const base = vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation((async (command, args) => {
+  if (command === 'native_media_list') return { ...(await base(command, args)), entries: [
+    { name: 'a.png', path: '/env/input/a.png', kind: 'file', symlink: false, media: 'image', size: 1, modified: 1 },
+    { name: 'outside.png', path: '/elsewhere/outside.png', kind: 'file', symlink: false, media: 'image', size: 1, modified: 1 }] };
+  if (command === 'native_media_copy_in') return '/env/input/outside-2.png';
+  return base(command, args);
+ }) as never);
+ render(<I18nProvider><PromptForge endpoint="" root="/env" inputDir="/env/input" onSend={vi.fn()}/></I18nProvider>);
+ await screen.findByRole('option',{name:'qwen'});
+ fireEvent.change(document.querySelector('[data-forge-target]')!,{target:{value:'Wan 2.2'}});
+ const outside = await waitFor(() => {
+  const el = document.querySelector('.forge-media button[title="outside.png"]');
+  expect(el).toBeTruthy();
+  return el as HTMLElement;
+ });
+ fireEvent.click(outside);
+ fireEvent.change(document.querySelector('[data-forge-model]')!,{target:{value:'ollama:qwen'}});
+ expect(document.querySelector('[data-forge-copy-in]')).toBeTruthy();
+ const copies = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_media_copy_in');
+ expect(copies()).toHaveLength(0);
+ fireEvent.click(screen.getByRole('button',{name:'Write'}));
+ await waitFor(() => expect(forgeCalls().some(c => c.route === 'write')).toBe(true));
+ expect(copies()).toEqual([['native_media_copy_in', { path: '/elsewhere/outside.png' }]]);
+ expect(forgeCalls().find(c => c.route === 'write')!.body).toMatchObject({ images: ['outside-2.png'] });
+});

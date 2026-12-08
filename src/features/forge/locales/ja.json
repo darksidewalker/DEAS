@@ -86,6 +86,8 @@
   "forge.visionReason.on": "Vision 有効：モデルは画像を確認します。",
   "forge.visionReason.off": "Vision は利用可能ですがオフです：「Let the model see the pictures」にチェックするとモデルが画像を確認します。オフのままではテキストだけで書き出します。",
   "forge.visionReason.unknown": "Vision の可利用可否は書き込み時にバックエンドが決定します。結果に画像を確認したかが表示されます。",
+  "forge.copyInPending": "書き込み時に入力フォルダにコピーされます",
+  "forge.copyInNote": "バックエンドの入力/出力フォルダ外の画像は、書き込み時に入力フォルダに（上書きしない名前で作って）コピーされます。",
   "forge.frames": "このモードには画像がちょうど {count} 枚必要です。",
   "forge.negative": "ネガティブプロンプト（任意）",
   "forge.send": "生成へ送る",

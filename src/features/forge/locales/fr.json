@@ -86,6 +86,8 @@
   "forge.visionReason.on": "Vision activée : le modèle regardera vos images.",
   "forge.visionReason.off": "La vision est disponible mais désactivée : cochez « Let the model see the pictures » pour que le modèle regarde vos images ; sinon il écrit à partir du texte seul.",
   "forge.visionReason.unknown": "La disponibilité de la vision est décidée par le backend à l'écriture ; le résultat indique s'il a vu vos images.",
+  "forge.copyInPending": "copiée dans le dossier d'entrée à l'écriture",
+  "forge.copyInNote": "Les images hors des dossiers du backend sont copiées dans le dossier d'entrée à l'écriture, avec un nom propre qui n'écrase jamais.",
   "forge.frames": "Ce mode demande exactement {count} image(s).",
   "forge.negative": "Prompt négatif (facultatif)",
   "forge.send": "Envoyer vers Générer",
