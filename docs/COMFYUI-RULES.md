@@ -45,6 +45,8 @@ Add routes only when normal graph execution is insufficient. Validate payload sh
 
 Keep import-time code lightweight and compatible with the declared minimum Python of the distributed nodepack. A pack intended for Python 3.10 environments cannot unconditionally import 3.11-only stdlib modules such as `tomllib`, even if DEAS's own managed environment uses 3.12. One transitive import failure can hide every node. Optional SDKs must not break unrelated nodes; unsupported explicit requests fail clearly instead of silently degrading.
 
+Compiling on one interpreter is not portability proof: node pack 0.5.73 shipped a docstring with a UTF-16 surrogate-pair escape (`\ud83e\udee6`) that Python 3.10–3.12 compile and 3.13+ refuse (*surrogates not allowed*), so the whole pack failed to import there (node pack issue #106). Write non-ASCII text as the literal character or one code-point escape (`\U0001faa6`), never a surrogate pair. `tools/check_python_portability.py` (a copy of the node pack's `.github/scripts` gate; keep them in sync) checks strict UTF-8, the minimum grammar, lone surrogates in string literals, unguarded version-bound stdlib imports and compilation; `tools/tests/test_python_portability.py` runs it over DEAS's own Python at the managed-Python pin and over the sibling node pack checkout (`DASIWA_NODEPACK`) at the pack's 3.10 floor, and CI's `python-compat` job runs it on every Python from the pin to the newest release. Changing the managed-Python pin (`install.rs`, analysis/audio runtimes) means updating that test and the CI matrix in the same change.
+
 Declare minimal runtime dependencies and check current Registry/Manager packaging guidance before distribution. Do not bundle models, caches, credentials, local paths or runtime-generated files. Retain attribution/licenses and independently review proprietary/gated SDK redistribution.
 
 ## 7. Model/media correctness
@@ -56,7 +58,7 @@ For video, retain validated media descriptors (`filename`, `subfolder`, `type`),
 ## 8. Acceptance gates
 
 1. Syntax and focused unit/contract tests, including old serialized state, explicit false values, missing optional dependencies and malformed input.
-2. Real import/schema checks with the actual target interpreter; `main.py --help` exits too early to prove custom-node imports.
+2. Real import/schema checks with the actual target interpreter; `main.py --help` exits too early to prove custom-node imports. Any `.py` change (DEAS adapters or the node pack) also passes `python3 -m unittest tools/tests/test_python_portability.py` with the sibling node pack present.
 3. Isolated API-mode graph validation and relevant CPU operations; coexistence with other installed packs and correct module/asset ownership.
 4. Real frontend loader/queueing/interaction checks when JS changes, including supported classic/Nodes 2.0 behavior. Chromium is not WebKitGTK/WebView2 acceptance.
 5. Real model/GPU execution, numerical/media quality, cancellation, resource measurements and Linux/Windows target checks where the feature requires them.
