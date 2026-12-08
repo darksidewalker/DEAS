@@ -503,6 +503,8 @@
   "studio.run.width": "Width",
   "studio.run.height": "Height",
   "studio.run.moss.skipLayers": "Skip layers (SLG)",
+  "studio.run.model.variant.dmdTurbo": "DMD turbo variant · 8 steps, CFG 1",
+  "studio.run.model.variant.rapid": "rapid-moss variant · 4 steps, no negative prompt, no SLG",
   "studio.run.moss.skipLayersHint": "Skip Layer Guidance boosts fine detail from the negative branch: comma-separated layer numbers such as 22, 24, 26; leave empty to disable.",
   "studio.run.steps": "Steps",
   "studio.run.customSchedule": "CUSTOM",

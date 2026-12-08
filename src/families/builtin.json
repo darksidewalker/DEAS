@@ -31,7 +31,11 @@
     "architectures": [], "bases": [],
     "model": [["shared.block.modulation.weight", "layers.0.proj.ffn.up.gate.weight"]], "lora": [["proj.ffn.up.gate.lora"], ["proj.o.lora", "proj.qkv.lora"], ["proj.o.lora", "proj.q.lora"]],
     "defaults": { "width": 1024, "height": 1024, "steps": 50, "cfg": 3.0, "sampler": "euler", "scheduler": "sgm_uniform", "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact" },
-    "defaultsNote": "Defaults follow the official MOSS-Image USERGUIDE (50 steps, CFG 3.0 range 3.0-6.0, euler with sgm_uniform, shift 5.0 baked in the recipe; SLG Skip layers defaults to 22 via core SkipLayerGuidanceDiTSimple on the uncond branch; the card negative prompt is prefilled for new drafts; 8-step DMD turbo LoRA runs CFG 1). Reference-image t2i verified at 512 pixels; other resolutions and variants remain unverified."
+    "defaultsNote": "Defaults follow the official MOSS-Image USERGUIDE (50 steps, CFG 3.0 range 3.0-6.0, euler with sgm_uniform, shift 5.0 baked in the recipe; SLG Skip layers defaults to 22 via core SkipLayerGuidanceDiTSimple on the uncond branch; the card negative prompt is prefilled for new drafts; 8-step DMD turbo LoRA runs CFG 1). Reference-image t2i verified at 512 pixels; other resolutions and variants remain unverified.",
+    "variants": [
+      { "id": "dmd-turbo", "fileMatch": ["dmd", "turbo"], "defaults": { "steps": 8, "cfg": 1 }, "evidence": "filename", "note": "An 8-step DMD turbo LoRA merge runs at CFG 1 with 8 steps (official MOSS-Image USERGUIDE note); family sampler and scheduler unchanged. Filename evidence only, not header-confirmed." },
+      { "id": "rapid", "fileMatch": ["rapid"], "defaults": { "steps": 4, "cfg": 1 }, "evidence": "filename", "note": "The 4-step rapid-moss adapter: no negative prompt and no SLG skip layers. Filename evidence only." }
+    ]
   },
   {
     "id": "ideogram4", "multiple": 16, "name": "Ideogram 4", "forge": "Ideogram", "loader": "diffusion", "pipelines": ["t2i", "i2i"],

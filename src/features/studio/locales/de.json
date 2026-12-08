@@ -503,6 +503,8 @@
   "studio.run.width": "Breite",
   "studio.run.height": "Höhe",
   "studio.run.moss.skipLayers": "Übersprungene Ebenen (SLG)",
+  "studio.run.model.variant.dmdTurbo": "DMD-Turbo-Variante · 8 Schritte, CFG 1",
+  "studio.run.model.variant.rapid": "rapid-moss-Variante · 4 Schritte, ohne Negativ-Prompt, ohne SLG",
   "studio.run.moss.skipLayersHint": "Skip Layer Guidance verstärkt feine Details über die Negativhälfte: kommagetrennte Ebenennummern wie 22, 24, 26; leer zum Deaktivieren.",
   "studio.run.steps": "Schritte",
   "studio.run.customSchedule": "CUSTOM",

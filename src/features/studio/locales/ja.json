@@ -503,6 +503,8 @@
   "studio.run.width": "幅",
   "studio.run.height": "高さ",
   "studio.run.moss.skipLayers": "スキップレイヤー (SLG)",
+  "studio.run.model.variant.dmdTurbo": "DMD ターボ版・8 ステップ、CFG 1",
+  "studio.run.model.variant.rapid": "rapid-moss 版・4 ステップ、ネガティブなし、SLG なし",
   "studio.run.moss.skipLayersHint": "Skip Layer Guidance はネガティブ分岐から細部の強調を強化します。カンマ区切りのレイヤー番号（例: 22, 24, 26）、空欄で無効。",
   "studio.run.steps": "ステップ",
   "studio.run.customSchedule": "CUSTOM",

@@ -503,6 +503,8 @@
   "studio.run.width": "너비",
   "studio.run.height": "높이",
   "studio.run.moss.skipLayers": "레이어 건너뛰기(SLG)",
+  "studio.run.model.variant.dmdTurbo": "DMD 터보 변형 · 8스텝, CFG 1",
+  "studio.run.model.variant.rapid": "rapid-moss 변형 · 4스텝, 네거티브 없음, SLG 없음",
   "studio.run.moss.skipLayersHint": "Skip Layer Guidance는 네거티브 브랜치의 미세한 디테일을 강화합니다. 즉, 쉼표로 구분된 레이어 번호(예: 22, 24, 26); 비활성화하려면 비워 두세요.",
   "studio.run.steps": "단계",
   "studio.run.customSchedule": "맞춤",

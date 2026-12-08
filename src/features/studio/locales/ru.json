@@ -503,6 +503,8 @@
   "studio.run.width": "Ширина",
   "studio.run.height": "Высота",
   "studio.run.moss.skipLayers": "Пропустить слои (SLG)",
+  "studio.run.model.variant.dmdTurbo": "Вариант DMD turbo · 8 шагов, CFG 1",
+  "studio.run.model.variant.rapid": "Вариант rapid-moss · 4 шага, без негативного промпта, без SLG",
   "studio.run.moss.skipLayersHint": "Skip Layer Guidance усиливает мелкие детали из отрицательной ветки: номера слоёв через запятую, например 22, 24, 26; оставьте пустым, чтобы отключить.",
   "studio.run.steps": "Шаги",
   "studio.run.customSchedule": "CUSTOM",

@@ -503,6 +503,8 @@
   "studio.run.width": "Largeur",
   "studio.run.height": "Hauteur",
   "studio.run.moss.skipLayers": "Couches ignorées (SLG)",
+  "studio.run.model.variant.dmdTurbo": "Variante DMD turbo · 8 pas, CFG 1",
+  "studio.run.model.variant.rapid": "Variante rapid-moss · 4 pas, sans prompt négatif, sans SLG",
   "studio.run.moss.skipLayersHint": "Skip Layer Guidance renforce les détails fins via la branche négative : numéros de couches séparés par des virgules, par ex. 22, 24, 26 ; vide pour désactiver.",
   "studio.run.steps": "Étapes",
   "studio.run.customSchedule": "CUSTOM",

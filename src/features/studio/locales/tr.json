@@ -503,6 +503,8 @@
   "studio.run.width": "Genişlik",
   "studio.run.height": "Yükseklik",
   "studio.run.moss.skipLayers": "Atlanan katmanlar (SLG)",
+  "studio.run.model.variant.dmdTurbo": "DMD turbo varyantı · 8 adım, CFG 1",
+  "studio.run.model.variant.rapid": "rapid-moss varyantı · 4 adım, olumsuz istem yok, SLG yok",
   "studio.run.moss.skipLayersHint": "Skip Layer Guidance negatif dallardan ince ayrıntıları güçlendirir: virgülle ayrılmış katman numaraları, örn. 22, 24, 26; devre dışı bırakmak için boş bırakın.",
   "studio.run.steps": "Adım",
   "studio.run.customSchedule": "CUSTOM",

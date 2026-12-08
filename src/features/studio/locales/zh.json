@@ -503,6 +503,8 @@
   "studio.run.width": "宽度",
   "studio.run.height": "高度",
   "studio.run.moss.skipLayers": "跳过层 (SLG)",
+  "studio.run.model.variant.dmdTurbo": "DMD 加速变体 · 8 步、CFG 1",
+  "studio.run.model.variant.rapid": "rapid-moss 变体 · 4 步、无负向提示、无 SLG",
   "studio.run.moss.skipLayersHint": "Skip Layer Guidance 从负向分支增强细节：逗号分隔的层号，例如 22, 24, 26；留空禁用。",
   "studio.run.steps": "步数",
   "studio.run.customSchedule": "CUSTOM",
