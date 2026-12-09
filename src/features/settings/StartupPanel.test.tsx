@@ -100,6 +100,41 @@ it('is reachable from global search at its own anchor', ()=>{
  for(const locale of ['en','de','fr','ja','ru','tr','zh']){const d=bundledCatalog.dictionaries[locale];for(const key of ['startup.partner','startup.partnerNodes','startup.partnerHelp','startup.partnerUnsupported'])expect(d[key],`${locale} ${key}`).toBeTruthy();}
  });
 
+it('offers the memory-saving attention and loading switches on every GPU, with a quarter-GB VRAM reserve', async()=>{
+ mount();
+ const attention=await screen.findByRole('combobox',{name:'Attention backend'}) as HTMLSelectElement;
+ expect(screen.getByRole('option',{name:/^Sage · needs sageattention/})).toBeTruthy();
+ expect(document.querySelector('[data-startup-amd-advice]')).toBeNull();
+ fireEvent.change(attention,{target:{value:'--use-quad-cross-attention'}});
+ fireEvent.click(screen.getByRole('checkbox',{name:'Disable pinned memory'}));
+ fireEvent.click(screen.getByRole('checkbox',{name:/^Load model files without memory mapping/}));
+ const reserve=document.querySelector('[data-startup-field="reserveVram"] input') as HTMLInputElement;
+ expect(reserve.step).toBe('0.25');
+ fireEvent.change(reserve,{target:{value:'0.75'}});
+ fireEvent.click(screen.getByRole('button',{name:'Apply (restarts backend)'}));
+ await screen.findByText(/^Saved\. A running backend restarts/);
+ expect(vi.mocked(invoke)).toHaveBeenCalledWith('native_startup_write',{root:'/env',startup:{flags:['--use-quad-cross-attention','--disable-pinned-memory','--disable-mmap'],fast:['fp16_accumulation'],reserveVram:0.75}});
+ });
+
+it('on AMD shows the speed advice and keeps Sage out of the picker unless it is already saved', async()=>{
+ const read=(startup:object)=>vi.mocked(invoke).mockImplementation(async(c,a)=>c==='native_startup_read'?{startup,packages:['sageattention'],presets,partner_flag:true,amd:true}:c==='native_job_current'?job:c==='native_workbench_current'?bench:(a as {startup:unknown}).startup);
+ read({preset:'speed',flags:[],fast:[]});
+ mount();
+ await screen.findByRole('combobox',{name:'Attention backend'});
+ expect(screen.queryByRole('option',{name:/^Sage/})).toBeNull();
+ expect(screen.getByRole('option',{name:/^Split/})).toBeTruthy();
+ const advice=document.querySelector('[data-startup-amd-advice]')!;
+ expect(advice.querySelector('summary')!.textContent).toBe('AMD speed advice');
+ expect([...advice.querySelectorAll('[data-startup-amd-tip]')].map(e=>e.getAttribute('data-startup-amd-tip'))).toEqual(['pinned','mmap','dynamicVram','miopen','patches','sage']);
+ for(const tip of advice.querySelectorAll('[data-startup-amd-tip]'))expect(tip.textContent).not.toMatch(/^startup\./);
+ for(const locale of ['en','de','fr','ja','ko-KR','ru','tr','zh']){const d=bundledCatalog.dictionaries[locale];for(const key of ['startup.amd.title','startup.amd.help','startup.amd.pinned','startup.amd.mmap','startup.amd.dynamicVram','startup.amd.miopen','startup.amd.patches','startup.amd.sage','startup.flag.disable-pinned-memory','startup.flag.disable-mmap','startup.attn.use-split-cross-attention','startup.attn.use-quad-cross-attention'])expect(d[key],`${locale} ${key}`).toBeTruthy();}
+ cleanup();
+ read({flags:['--use-sage-attention'],fast:[]});
+ mount();
+ const saved=await screen.findByRole('combobox',{name:'Attention backend'}) as HTMLSelectElement;
+ expect(saved.value).toBe('--use-sage-attention');
+ });
+
  it('does not restart over a running Workbench generation', async()=>{
  const onRestart=mount();
  await screen.findByRole('combobox',{name:'Attention backend'});

@@ -5,13 +5,23 @@ use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "deas-startup.json";
 /// Mutually exclusive flag groups (ComfyUI argparse groups or one DEAS choice); nothing outside them is ever passed.
-const GROUPS: [&[&str]; 8] = [
+const GROUPS: [&[&str]; 10] = [
+    // Split and sub-quadratic (quad) attention save memory at a speed cost (AMD ROCm blog,
+    // docs/BACKEND.md): fallbacks for out-of-memory runs, never a preset.
     &[
         "--use-pytorch-cross-attention",
         "--use-ck-attention",
         "--use-sage-attention",
         "--use-flash-attention",
+        "--use-split-cross-attention",
+        "--use-quad-cross-attention",
     ],
+    // Measured faster on gfx1201 for LTX 2.3 (Comfy-Org/ComfyUI#14345) and recommended for big
+    // models on Windows RDNA4; offered on every GPU, never a preset.
+    &["--disable-pinned-memory"],
+    // Loads safetensors without mmap; mmap-backed tensors moved to the GPU very slowly on
+    // gfx1201 (Comfy-Org/ComfyUI#15001). Costs RAM; never a preset.
+    &["--disable-mmap"],
     // Not a default: it turns off ComfyUI's Dynamic VRAM. (Async offload is already on by default on NVIDIA/AMD.)
     &["--highvram"],
     &["--disable-smart-memory"],
@@ -83,14 +93,28 @@ fn capability(plan: Option<&crate::install::Plan>) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// Speed+ = Comfy Kitchen INT8 attention + fp16 accumulation on NVIDIA SM 7.5+.
-/// Older GPUs, Compatibility and Off use ComfyUI's own defaults. Autotune is custom opt-in only.
+/// AMD RDNA4 (`gfx1200`/`gfx1201`) plans: the owner's working Windows ROCm launcher runs
+/// Comfy Kitchen attention there (B-10 owner decision 2026-12-08).
+fn amd_rdna4(plan: Option<&crate::install::Plan>) -> bool {
+    plan.filter(|p| matches!(p.request.backend, crate::install::Backend::Amd))
+        .and_then(|p| p.hardware.as_ref())
+        .is_some_and(|h| matches!(h.compute_capability.as_str(), "gfx1200" | "gfx1201"))
+}
+
+/// Speed+ = Comfy Kitchen INT8 attention + fp16 accumulation on NVIDIA SM 7.5+, and Comfy Kitchen
+/// attention alone on AMD RDNA4 (never `--fast`: fp16 accumulation is a GEMM no-op under ROCm
+/// that still makes ComfyUI prefer fp16, docs/PLAN.md B-02). Other GPUs, Compatibility and Off
+/// use ComfyUI's own defaults. Autotune is custom opt-in only.
 pub fn preset(name: &str, plan: Option<&crate::install::Plan>) -> Startup {
     let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
     match (name, capability(plan)) {
         ("speed", Some(cc)) if cc >= (7, 5) => Startup {
             flags: strings(&["--use-ck-attention"]),
             fast: strings(&["fp16_accumulation"]),
+            ..Default::default()
+        },
+        ("speed", None) if amd_rdna4(plan) => Startup {
+            flags: strings(&["--use-ck-attention"]),
             ..Default::default()
         },
         _ => Startup::default(),
@@ -275,6 +299,8 @@ pub struct StartupState {
     presets: std::collections::BTreeMap<&'static str, Startup>,
     /// Whether this core accepts `--disable-partner-nodes`; false greys the switch out.
     partner_flag: bool,
+    /// The open environment's installed plan targets an AMD GPU: the panel shows AMD advice.
+    amd: bool,
 }
 
 #[tauri::command]
@@ -297,6 +323,9 @@ pub fn native_startup_read(
             .map(|name| (*name, preset(name, plan.as_ref())))
             .collect(),
         partner_flag: partner_flag_supported(&path),
+        amd: plan
+            .as_ref()
+            .is_some_and(|p| matches!(p.request.backend, crate::install::Backend::Amd)),
     })
 }
 
@@ -375,6 +404,53 @@ mod tests {
         // Sage and Flash are not measured as compile-unsafe, so only Comfy Kitchen is listed here.
         write(root.path(), s(&[], &["autotune"])).unwrap();
         assert_eq!(compile_unsafe_attention(root.path(), Some(&rtx)), None);
+    }
+
+    #[test]
+    fn memory_saving_attention_and_loading_switches_roundtrip_and_stay_exclusive() {
+        let root = tempfile::tempdir().unwrap();
+        let mut saved = s(
+            &[
+                "--use-quad-cross-attention",
+                "--disable-pinned-memory",
+                "--disable-mmap",
+            ],
+            &[],
+        );
+        saved.reserve_vram = Some(0.75);
+        write(root.path(), saved.clone()).unwrap();
+        assert_eq!(read(root.path()).unwrap(), saved);
+        assert_eq!(
+            args(root.path(), None).unwrap(),
+            [
+                "--use-quad-cross-attention",
+                "--disable-pinned-memory",
+                "--disable-mmap",
+                "--reserve-vram",
+                "0.75"
+            ]
+        );
+        write(root.path(), s(&["--use-split-cross-attention"], &[])).unwrap();
+        // One attention backend at a time, as ComfyUI's argparse group demands.
+        for bad in [
+            s(&["--use-split-cross-attention", "--use-quad-cross-attention"], &[]),
+            s(&["--use-quad-cross-attention", "--use-ck-attention"], &[]),
+            s(&["--disable-mmap", "--disable-mmap"], &[]),
+        ] {
+            assert!(write(root.path(), bad.clone()).is_err(), "accepted {bad:?}");
+        }
+        // No preset ever picks them.
+        for name in PRESETS {
+            for p in [preset(name, None), preset(name, Some(&gpu_plan("12.0")))] {
+                assert!(p.flags.iter().all(|f| ![
+                    "--use-split-cross-attention",
+                    "--use-quad-cross-attention",
+                    "--disable-pinned-memory",
+                    "--disable-mmap"
+                ]
+                .contains(&f.as_str())));
+            }
+        }
     }
 
     #[test]
@@ -556,11 +632,24 @@ mod tests {
             Startup::default()
         );
         // AMD plans never get --fast (fp16_accumulation is a no-op-but-harmful GEMM
-        // flag under ROCm, docs/PLAN.md 4.8 research) nor Comfy Kitchen INT8.
-        assert_eq!(
-            preset("speed", Some(&plan("amd", "gfx1100"))),
-            Startup::default()
-        );
+        // flag under ROCm, docs/PLAN.md 4.8 research). Only RDNA4 gets Comfy Kitchen
+        // attention (B-10 owner decision); RDNA2/3 keep ComfyUI defaults.
+        for gfx in ["gfx1030", "gfx1100", "gfx1101", "gfx1151"] {
+            assert_eq!(
+                preset("speed", Some(&plan("amd", gfx))),
+                Startup::default(),
+                "{gfx}"
+            );
+        }
+        for gfx in ["gfx1200", "gfx1201"] {
+            let rdna4 = preset("speed", Some(&plan("amd", gfx)));
+            assert_eq!(rdna4.flags, ["--use-ck-attention"], "{gfx}");
+            assert!(rdna4.fast.is_empty(), "{gfx}");
+            assert_eq!(
+                preset("compatibility", Some(&plan("amd", gfx))),
+                Startup::default()
+            );
+        }
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
             args(root.path(), Some(&rtx)).unwrap(),

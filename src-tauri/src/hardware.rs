@@ -54,8 +54,8 @@ where
 }
 
 /// No arguments, target paths, plan state, downloads or service changes.
-/// Uses the existing five-second, 16 KiB NVIDIA query; when that fails on Linux it
-/// runs the read-only AMD lspci/amdgpu discovery once. Detection does not imply
+/// Uses the existing five-second, 16 KiB NVIDIA query; when that fails it runs the
+/// read-only AMD discovery once (Linux: lspci/amdgpu, Windows: DXGI). Detection does not imply
 /// compatible wheels or verified GPU computation. A failed probe does not imply
 /// CPU or another backend. The worker retains its own process cleanup deadline
 /// even if the outer six-second response deadline expires.
@@ -70,7 +70,7 @@ pub async fn native_detect_hardware() -> HardwareDetection {
     if nvidia.backend.is_some() {
         return nvidia;
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         let amd = detect_with(
             crate::amd::probe_amd,

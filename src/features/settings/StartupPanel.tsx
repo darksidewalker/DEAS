@@ -8,12 +8,20 @@ import { NumberField } from '../../components/NumberField';
 export interface Startup { preset?:Preset; flags:string[]; fast:string[]; reserveVram?:number; cacheLru?:number; disablePartnerNodes?:boolean }
 const presetIds=['speed','compatibility','off'] as const;
 type Preset=typeof presetIds[number];
-const attention=['--use-pytorch-cross-attention','--use-ck-attention','--use-sage-attention','--use-flash-attention'];
+const attention=['--use-pytorch-cross-attention','--use-ck-attention','--use-sage-attention','--use-flash-attention','--use-split-cross-attention','--use-quad-cross-attention'];
+/**
+ * Sage on AMD stays out of the picker (owner decision 2026-12-08): the RDNA4 community wheel
+ * measured about Comfy Kitchen speed on this card. Flip to `true` to offer it; the native
+ * allowlist and package check already accept `--use-sage-attention` once the wheel is installed.
+ */
+const AMD_SAGE_OFFERED=false;
+/** AMD advice shown in the panel; evidence and links live in docs/BACKEND.md "AMD speed advice". */
+const amdAdvice=['pinned','mmap','dynamicVram','miopen','patches','sage'];
 const vaes=['--fp32-vae','--bf16-vae','--cpu-vae'];
 const unets=['--bf16-unet','--fp16-unet'];
 const caches=['--cache-classic','--cache-none'];
 const fast=['fp16_accumulation','fp8_matrix_mult','autotune'];
-const advancedSwitches=['--fp16-text-enc','--disable-smart-memory','--disable-dynamic-vram'];
+const advancedSwitches=['--fp16-text-enc','--disable-smart-memory','--disable-dynamic-vram','--disable-pinned-memory','--disable-mmap'];
 const partnerFlag='--disable-partner-nodes';
 // Flag/feature → venv package it needs; mirrors native `PACKAGES`.
 const needs:Record<string,string>={'--use-sage-attention':'sageattention','--use-flash-attention':'flash_attn'};
@@ -21,9 +29,9 @@ const needs:Record<string,string>={'--use-sage-attention':'sageattention','--use
 /** Backend: startup optimizations for the owned backend; applying restarts it (never during a job). */
 export function StartupPanel({root,onRestart}:{root:string;onRestart:()=>void}){
  const {t}=useI18n();const native=isTauri();
- const [value,setValue]=useState<Startup|null>(null);const [presets,setPresets]=useState<Record<Preset,Startup>|null>(null);const [saved,setSaved]=useState('');const [packages,setPackages]=useState<string[]>([]);const [coreFlag,setCoreFlag]=useState(false);
+ const [value,setValue]=useState<Startup|null>(null);const [presets,setPresets]=useState<Record<Preset,Startup>|null>(null);const [saved,setSaved]=useState('');const [packages,setPackages]=useState<string[]>([]);const [coreFlag,setCoreFlag]=useState(false);const [amd,setAmd]=useState(false);
  const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');const [error,setError]=useState('');const live=useRef(true);
- useEffect(()=>{live.current=true;if(!native)return;invoke<{startup:Startup;packages:string[];presets:Record<Preset,Startup>;partner_flag:boolean}>('native_startup_read',{root}).then(s=>{if(!live.current)return;setValue(s.startup);setSaved(JSON.stringify(s.startup));setPackages(s.packages);setPresets(s.presets);setCoreFlag(s.partner_flag);},e=>{if(live.current)setError(String(e));});return()=>{live.current=false;};},[native,root]);
+ useEffect(()=>{live.current=true;if(!native)return;invoke<{startup:Startup;packages:string[];presets:Record<Preset,Startup>;partner_flag:boolean;amd?:boolean}>('native_startup_read',{root}).then(s=>{if(!live.current)return;setValue(s.startup);setSaved(JSON.stringify(s.startup));setPackages(s.packages);setPresets(s.presets);setCoreFlag(s.partner_flag);setAmd(s.amd===true);},e=>{if(live.current)setError(String(e));});return()=>{live.current=false;};},[native,root]);
  if(!value||!presets)return <section className="aio-detail startup-panel" aria-label={t('startup.title')}><h3>{t('startup.title')}</h3><p className="aio-help">{error||t(native?'startup.loading':'downloads.browser')}</p></section>;
  // A preset is stored by name and resolved natively per GPU; the controls show its resolution, and any edit turns it into Custom.
  const shown:Startup=value.preset?presets[value.preset]:value;
@@ -33,7 +41,9 @@ export function StartupPanel({root,onRestart}:{root:string;onRestart:()=>void}){
  const group=(list:string[])=>shown.flags.find(f=>list.includes(f))??'';
  const setGroup=(list:string[],flag:string)=>edit({...shown,flags:[...shown.flags.filter(f=>!list.includes(f)),...(flag?[flag]:[])]});
  const toggle=(flag:string,on:boolean)=>edit({...shown,flags:on?[...shown.flags,flag]:shown.flags.filter(f=>f!==flag)});
- const select=(id:string,list:string[],labels:string)=><label className="startup-field" data-startup-field={id}><span>{t(`startup.${id}`)}</span><select value={group(list)} onChange={e=>setGroup(list,e.target.value)}><option value="">{t('startup.default')}</option>{list.map(f=><option key={f} value={f} disabled={missing(f)&&group(list)!==f}>{t(`startup.${labels}.${f.slice(2)}`)}{note(f)&&` · ${note(f)}`}</option>)}</select></label>;
+ // A saved Sage choice still shows, so the picker never hides what the backend runs.
+ const offered=(f:string)=>f!=='--use-sage-attention'||!amd||AMD_SAGE_OFFERED||shown.flags.includes(f);
+ const select=(id:string,list:string[],labels:string)=><label className="startup-field" data-startup-field={id}><span>{t(`startup.${id}`)}</span><select value={group(list)} onChange={e=>setGroup(list,e.target.value)}><option value="">{t('startup.default')}</option>{list.filter(offered).map(f=><option key={f} value={f} disabled={missing(f)&&group(list)!==f}>{t(`startup.${labels}.${f.slice(2)}`)}{note(f)&&` · ${note(f)}`}</option>)}</select></label>;
  const check=(flag:string)=><label key={flag} className="download-check" title={flag} data-startup-check={flag.slice(2)}><input type="checkbox" checked={shown.flags.includes(flag)} onChange={e=>toggle(flag,e.target.checked)}/><span>{t(`startup.flag.${flag.slice(2)}`)}</span></label>;
  const cache=shown.cacheLru?'lru':group(caches);
  const apply=async()=>{
@@ -56,7 +66,7 @@ export function StartupPanel({root,onRestart}:{root:string;onRestart:()=>void}){
   </fieldset>
   <fieldset className="startup-group" data-startup-group="vram"><legend>{t('startup.vram')}</legend>
    {check('--highvram')}<p className="aio-help">{t('startup.highvramHelp')}</p>
-   <label className="startup-field" data-startup-field="reserveVram"><span>{t('startup.reserveVram')}</span><NumberField min={0} max={128} step={0.5} text={shown.reserveVram===undefined?'':String(shown.reserveVram)} placeholder={t('startup.default')} onCommit={n=>edit({...shown,reserveVram:n>0&&n<=128?n:undefined})}/></label>
+   <label className="startup-field" data-startup-field="reserveVram"><span>{t('startup.reserveVram')}</span><NumberField min={0} max={128} step={0.25} text={shown.reserveVram===undefined?'':String(shown.reserveVram)} placeholder={t('startup.default')} onCommit={n=>edit({...shown,reserveVram:n>0&&n<=128?n:undefined})}/></label>
   </fieldset>
   <fieldset className="startup-group" data-startup-partner-nodes><legend>{t('startup.partner')}</legend>
    {/* Saved as absent = the paid API nodes stay disabled; only an explicit false keeps them, and a preset never resets that choice. */}
@@ -70,6 +80,10 @@ export function StartupPanel({root,onRestart}:{root:string;onRestart:()=>void}){
    <label className="startup-field" data-startup-field="cache"><span>{t('startup.cache')}</span><select value={cache} onChange={e=>{const v=e.target.value;edit({...shown,flags:shown.flags.filter(f=>!caches.includes(f)).concat(caches.includes(v)?[v]:[]),cacheLru:v==='lru'?shown.cacheLru??16:undefined});}}><option value="">{t('startup.cache.ram')}</option><option value="--cache-classic">{t('startup.cache.classic')}</option><option value="--cache-none">{t('startup.cache.none')}</option><option value="lru">{t('startup.cache.lru')}</option></select></label>
    {cache==='lru'&&<label className="startup-field" data-startup-field="cacheLru"><span>{t('startup.cacheLru')}</span><NumberField min={1} max={10000} step={1} text={String(shown.cacheLru)} onCommit={n=>{if(Number.isSafeInteger(n))edit({...shown,cacheLru:n});}}/></label>}
   </details>
+  {amd&&<details className="startup-advanced" data-startup-amd-advice><summary>{t('startup.amd.title')}</summary>
+   <p className="aio-help">{t('startup.amd.help')}</p>
+   <ul>{amdAdvice.map(id=><li key={id} className="aio-help" data-startup-amd-tip={id}>{t(`startup.amd.${id}`)}</li>)}</ul>
+  </details>}
   <div className="aio-actions"><button type="button" className="aio-confirm-button" data-startup-apply disabled={!native||busy||JSON.stringify(value)===saved} onClick={()=>void apply()}>{t('startup.apply')}</button></div>
   {message&&<p className="aio-help" role="status">{message}</p>}
   {error&&<p className="aio-error" role="alert">{error}</p>}

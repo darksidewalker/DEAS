@@ -123,6 +123,7 @@ const MAX_LOGS: usize = 300;
 const FRAMEWORK_PROBE: &str = r#"import json,sys,os
 p=json.loads(sys.argv[2]); h=json.loads(sys.argv[3]); backend=sys.argv[4] if len(sys.argv)>4 else 'nvidia'
 if h and h['uuid'].startswith('GPU-'): os.environ['CUDA_VISIBLE_DEVICES']=h['uuid']
+if backend=='amd': os.environ['HIP_VISIBLE_DEVICES']='0'
 import torch,torchvision,torchaudio
 assert sys.version_info[:2]==(3,12)
 assert sys.prefix!=sys.base_prefix
@@ -135,10 +136,10 @@ for module,spec in zip([torch,torchvision,torchaudio],p['packages']):
 metadata={'python':sys.version,'basePrefix':sys.base_prefix,'torch':torch.__version__,'torchvision':torchvision.__version__,'torchaudio':torchaudio.__version__,'cuda':torch.version.cuda,'generationReady':False}
 if backend=='amd':
     assert torch.version.hip, 'ROCm torch expected'
-    assert torch.cuda.is_available(), 'HIP unavailable; check amdgpu driver, /dev/kfd and render group membership'
+    assert torch.cuda.is_available(), 'HIP unavailable; Linux: check amdgpu driver, /dev/kfd and render group membership; Windows: update the AMD Adrenalin driver'
     props=torch.cuda.get_device_properties(0)
     arch=getattr(props,'gcnArchName','').split(':')[0]
-    assert arch==h['computeCapability'], ('GPU target changed; re-plan', arch, h['computeCapability'])
+    assert arch==h['computeCapability'], ('HIP device 0 is not the planned GPU (another AMD GPU may enumerate first); disable it or re-plan', arch, h['computeCapability'])
     x=torch.ones((2,2),device='cuda'); y=x@x
     torch.cuda.synchronize()
     assert bool(torch.isfinite(y).all().item() and (y==2).all().item())
@@ -737,7 +738,7 @@ impl Engine {
             || uuid::Uuid::parse_str(&plan.id).is_err()
             || !plan.can_execute
             || !plan.unsupported_options.is_empty()
-            || !matches!(plan.request.backend, Backend::Cpu | Backend::Nvidia)
+            || !executable_backend(&plan.request.backend)
             || plan.request.features.iter().any(|id| {
                 !["installer", "director", "forge", "refmods", "continuity"].contains(&id.as_str())
             })
@@ -841,27 +842,21 @@ impl Engine {
                 },
                 Err(error) => unsupported.push(error),
             },
-            Backend::Amd => {
-                if !cfg!(target_os = "linux") {
-                    unsupported.push("backend:Amd (ROCm provisioning is Linux-only until Windows AMD runtime acceptance exists; see docs/PLAN.md 4.8)".into());
-                } else {
-                    match crate::amd::probe_amd() {
-                        Ok(found) => {
-                            hardware = Some(found.hardware());
-                            torch = Some(torch_profile::amd(&found.compute_capability));
-                        }
-                        Err(error) => unsupported.push(error),
-                    }
+            // Linux discovers through lspci/amdgpu, Windows through DXGI (docs/PLAN.md B-02, B-10).
+            Backend::Amd => match crate::amd::probe_amd() {
+                Ok(found) => {
+                    hardware = Some(found.hardware());
+                    torch = Some(torch_profile::amd(&found.compute_capability));
                 }
-            }
+                Err(error) => unsupported.push(error),
+            },
             Backend::Intel => unsupported.push(
                 "backend:Intel (no verified Intel path; the reference installer has none either — see docs/PLAN.md 4.8)".into(),
             ),
         }
         if !(cfg!(any(target_os = "linux", windows)) && cfg!(target_arch = "x86_64")) {
-            unsupported.push(
-                "platform: only Linux/Windows x86_64 CPU/NVIDIA baseline plus Linux AMD is supported".into(),
-            );
+            unsupported
+                .push("platform: only Linux/Windows x86_64 CPU/NVIDIA/AMD is supported".into());
         }
         for (name, selected) in [
             ("sage", request.options.sage),
@@ -1489,6 +1484,38 @@ async fn run_with_timeout(
     cancel: &Arc<AtomicBool>,
     timeout: Duration,
 ) -> Result<String, String> {
+    run_with_env(program, args, cwd, root, inner, cancel, timeout, &[]).await
+}
+
+/// The same launch environment the owned backend adds on top of `isolated()` for this
+/// plan (Windows AMD: `amd::windows_launch_env`), so Verify runs HIP/rocBLAS under it.
+fn verify_env(
+    plan: &Plan,
+    root: &Path,
+    inner: &Arc<Mutex<Inner>>,
+) -> Vec<(&'static str, std::ffi::OsString)> {
+    match (&plan.hardware, &plan.request.backend) {
+        (Some(hardware), Backend::Amd) if cfg!(windows) => {
+            if let Err(e) = std::fs::create_dir_all(root.join("cache").join("tunableop")) {
+                log(inner, format!("WARN: cannot create cache/tunableop: {e}"));
+            }
+            crate::amd::windows_launch_env(root, &hardware.compute_capability)
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_with_env(
+    program: &Path,
+    args: &[&str],
+    cwd: &Path,
+    root: &Path,
+    inner: &Arc<Mutex<Inner>>,
+    cancel: &Arc<AtomicBool>,
+    timeout: Duration,
+    extra_env: &[(&'static str, std::ffi::OsString)],
+) -> Result<String, String> {
     cancelled(cancel)?;
     let mut command = Command::new(program);
     command
@@ -1499,6 +1526,7 @@ async fn run_with_timeout(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     isolated(&mut command, root);
+    command.envs(extra_env.iter().map(|(k, v)| (k, v)));
     #[cfg(unix)]
     command.process_group(0);
     #[cfg(windows)]
@@ -2114,14 +2142,24 @@ fn enable_gguf_upgrade(plan: &mut Plan) {
     }
 }
 
+/// Backends an installed environment may be reopened and launched with. Intel has no install path;
+/// AMD (Linux and Windows) is planned, provisioned and verified like NVIDIA (B-02, B-10).
+pub(crate) fn executable_backend(backend: &Backend) -> bool {
+    matches!(backend, Backend::Cpu | Backend::Nvidia | Backend::Amd)
+}
 /// The environment an update acts on: the checked open environment, else the last update's plan.
 /// GPU profiles that ship a usable Triton: CUDA 13 NVIDIA (Linux through Torch's own dependency,
 /// Windows through `WINDOWS_TRITON`) and Linux ROCm (AMD's Torch pulls its ROCm Triton). Pascal's
-/// CUDA 12.1 profile is excluded: Triton does not compile for compute capability 6.x.
+/// CUDA 12.1 profile is excluded: Triton does not compile for compute capability 6.x. Windows
+/// ROCm is excluded too: AMD's Windows Torch declares no Triton dependency and DEAS installs none
+/// (B-10), so Torch Compile and Triton-based nodes stay refused there.
 pub(crate) fn triton_expected(plan: &Plan) -> bool {
+    triton_expected_on(plan, cfg!(windows))
+}
+fn triton_expected_on(plan: &Plan, windows: bool) -> bool {
     match plan.request.backend {
         Backend::Nvidia => plan.torch.as_ref().and_then(|t| t.cuda.as_deref()) == Some("13.0"),
-        Backend::Amd => true,
+        Backend::Amd => !windows,
         Backend::Cpu | Backend::Intel => false,
     }
 }
@@ -3057,7 +3095,8 @@ async fn packages(
         Backend::Amd => "amd",
         Backend::Intel => "intel",
     };
-    let versions = run(
+    let launch_env = verify_env(plan, root, inner);
+    let versions = run_with_env(
         &python,
         &[
             "-I",
@@ -3074,6 +3113,8 @@ async fn packages(
         root,
         inner,
         cancel,
+        Duration::from_secs(3600),
+        &launch_env,
     )
     .await?;
     let triton_version = if triton_expected(plan) {
@@ -3091,7 +3132,7 @@ async fn packages(
     } else {
         None
     };
-    run_with_timeout(
+    run_with_env(
         &python,
         &[
             "-c",
@@ -3118,6 +3159,7 @@ async fn packages(
         inner,
         cancel,
         Duration::from_secs(120),
+        &launch_env,
     )
     .await?;
     cancelled(cancel)?;
@@ -3521,11 +3563,14 @@ mod tests {
             cuda: Some("13.0".into()),
         });
         assert_eq!(triton_package(&plan, true), None);
-        // ROCm: AMD's Torch depends on its own Triton build; nothing extra.
+        // ROCm: AMD's Linux Torch depends on its own Triton build; nothing extra.
+        // AMD's Windows Torch has no Triton dependency and DEAS adds none (B-10).
         plan.request.backend = Backend::Amd;
         plan.torch = Some(torch_profile::amd("gfx1100"));
-        assert!(triton_expected(&plan));
+        assert!(triton_expected_on(&plan, false));
+        assert!(!triton_expected_on(&plan, true));
         assert_eq!(triton_package(&plan, false), None);
+        assert_eq!(triton_package(&plan, true), None);
     }
     #[test]
     fn triton_presence_is_a_venv_file_check_for_both_layouts() {
@@ -4031,6 +4076,10 @@ mod tests {
     fn every_unsupported_selection_blocks_execution() {
         let tmp = scratch();
         for backend in [Backend::Amd, Backend::Intel] {
+            // A host with a supported Radeon legitimately plans AMD (Linux and Windows).
+            if matches!(backend, Backend::Amd) && crate::amd::probe_amd().is_ok() {
+                continue;
+            }
             let engine = Engine::default();
             let mut request = request(tmp.path());
             request.backend = backend;
