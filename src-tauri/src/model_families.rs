@@ -1034,8 +1034,12 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
         // safetensors 2026-12-07). Owner decision 2026-12-07: the seam-free default pick - the Sol
         // decoder leaves faint seams on its 128-px attention-window grid on smooth skin
         // (Comfy-Org/ComfyUI#17429); the video VAE shows none at either precision.
-        if head.get("decoder.transformer_blocks.0.ff.w1.comfy_quant").is_some()
-            && head.get("decoder.transformer_blocks.0.attn.to_qkv.weight_scale").is_some()
+        if head
+            .get("decoder.transformer_blocks.0.ff.w1.comfy_quant")
+            .is_some()
+            && head
+                .get("decoder.transformer_blocks.0.attn.to_qkv.weight_scale")
+                .is_some()
             && shape("encoder.conv_in.weight", &[128, 3, 3, 3, 3])
             && shape("encoder.conv_out.weight", &[48, 1024, 3, 3, 3])
             && shape("decoder.transformer_blocks.0.ff.w1.weight", &[16384, 2048])
@@ -2633,11 +2637,20 @@ mod tests {
             ("encoder.conv_in.weight", &[128, 3, 3, 3, 3]),
             ("encoder.conv_out.weight", &[48, 1024, 3, 3, 3]),
             ("decoder.transformer_blocks.0.ff.w1.weight", &[16384, 2048]),
-            ("decoder.transformer_blocks.0.ff.w1.comfy_quant", &[16384, 2048]),
-            ("decoder.transformer_blocks.0.attn.to_qkv.weight_scale", &[16384, 2048]),
+            (
+                "decoder.transformer_blocks.0.ff.w1.comfy_quant",
+                &[16384, 2048],
+            ),
+            (
+                "decoder.transformer_blocks.0.attn.to_qkv.weight_scale",
+                &[16384, 2048],
+            ),
         ];
-        let path =
-            component_file(dir.path(), "minimax_h3_video_vae_int8_convrot.safetensors", int8);
+        let path = component_file(
+            dir.path(),
+            "minimax_h3_video_vae_int8_convrot.safetensors",
+            int8,
+        );
         assert_eq!(detect_component("vae", &path), Some("h3_video_vae_int8"));
         // Without the quantization tensors the same shapes stay the fp16 id.
         let path = component_file(dir.path(), "minimax_h3_video_vae_fp16.safetensors", video);

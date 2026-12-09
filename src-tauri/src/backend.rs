@@ -934,7 +934,8 @@ impl Lifecycle {
                     root,
                     "deas_running_interrupt.py",
                     include_bytes!("running_interrupt.py"),
-                ).and_then(|()| {
+                )
+                .and_then(|()| {
                     proof.files.push((
                         root.join("ComfyUI/custom_nodes/deas_running_interrupt.py"),
                         Sha256::digest(include_bytes!("running_interrupt.py")).into(),

@@ -1189,11 +1189,11 @@ fn smule_command(
             .env("TORCHINDUCTOR_CACHE_DIR", runtime.join("inductor-gpu"))
             .env("NUMBA_CACHE_DIR", runtime.join("numba-gpu"))
             .env("HF_HUB_OFFLINE", "1")
-        // Issue #90 (pytorch#208555): Torch pins inductor's subprocess decode
-        // arguments from locale.getpreferredencoding() at cpp_builder import;
-        // under cp1252/cp850 the FlexAttention compile+link access-violates.
-        // UTF-8 mode makes that preferred encoding utf-8 before any Python code
-        // runs, so the pin never sees the legacy console code page.
+            // Issue #90 (pytorch#208555): Torch pins inductor's subprocess decode
+            // arguments from locale.getpreferredencoding() at cpp_builder import;
+            // under cp1252/cp850 the FlexAttention compile+link access-violates.
+            // UTF-8 mode makes that preferred encoding utf-8 before any Python code
+            // runs, so the pin never sees the legacy console code page.
             .env("PYTHONUTF8", "1");
         return cmd;
     }
@@ -1561,7 +1561,9 @@ mod tests {
         // Issue #90: UTF-8 mode keeps torch's inductor subprocess decode pin off
         // the legacy console code page (pytorch#208555).
         assert_eq!(
-            cmd.get_envs().find(|(key, _)| key.to_str() == Some("PYTHONUTF8")).map(|(_, value)| value),
+            cmd.get_envs()
+                .find(|(key, _)| key.to_str() == Some("PYTHONUTF8"))
+                .map(|(_, value)| value),
             Some(Some(std::ffi::OsStr::new("1"))),
         );
         // CUDA launches the read-only bootstrap around the pinned upstream CLI, never main.py directly.
@@ -1585,7 +1587,9 @@ mod tests {
         assert!(args.iter().any(|a| a.ends_with("gpu_bootstrap.py")));
         assert!(args.iter().any(|a| a == "run"));
         assert_eq!(
-            cmd.get_envs().find(|(key, _)| key.to_str() == Some("PYTHONUTF8")).map(|(_, value)| value),
+            cmd.get_envs()
+                .find(|(key, _)| key.to_str() == Some("PYTHONUTF8"))
+                .map(|(_, value)| value),
             Some(Some(std::ffi::OsStr::new("1"))),
         );
         assert!(args.windows(2).any(|a| a == ["--device", "cuda"]));

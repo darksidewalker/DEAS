@@ -1,6 +1,7 @@
 # News
 
-## 0.4.1 BETA (unreleased)
+## 0.4.1 BETA
+- **Fixed: Stop can no longer be silently unavailable.** When the scoped-interruption source check failed at backend start, every Stop press only answered *Scoped interruption is unsupported by this launched backend source* with no explanation (#98). The reason is now logged at backend start (`backend.scoped-interrupt` in Logs), the check tolerates cosmetic ComfyUI signature restyles, and the Stop error points at the log entry.
 - **Dark Wizards: wildcard rules come back from a saved graph.** A wired wildcard-preset node's literal rules (style, seed, reroll, token budget, selection state, variable fields) are validated and restored when a workflow is reopened; anything ambiguous is reported as skipped instead of guessed.
 - **MOSS turbo variants are labelled and carry their defaults.** Filename-evidence variants `dmd-turbo` (8 steps, CFG 1) and `rapid` (4 steps, no negative prompt, no SLG) overlay their defaults when selected and are labelled next to the family name.
 - **Prompt Forge samples video frames as pictures.** Video tiles are selectable like pictures, and a frame-at-seconds control re-samples through the same FFmpeg path Media Analysis uses; the frame is copied into the input folder only on the explicit write.

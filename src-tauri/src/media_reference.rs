@@ -35,7 +35,9 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
     // A source can fade in from black; a t=0 ask (tile and strip previews)
     // takes a small positive offset so previews show content, not the opening.
     let seek = if seconds <= 0.0 {
-        probe_duration(&source).filter(|d| d.is_finite() && *d > 0.0).map_or(seconds, |d| (d * 0.05).clamp(0.1, 0.5))
+        probe_duration(&source)
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .map_or(seconds, |d| (d * 0.05).clamp(0.1, 0.5))
     } else {
         seconds
     };
@@ -134,7 +136,14 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
 
 fn probe_duration(source: &Path) -> Option<f64> {
     let mut command = Command::new("ffprobe");
-    command.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]);
+    command.args([
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "csv=p=0",
+    ]);
     command.arg(source);
     String::from_utf8_lossy(&run_probe(command, Duration::from_secs(10)).ok()?)
         .trim()
@@ -194,18 +203,7 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     ]);
     command.arg(&source);
     command.args([
-        "-map",
-        "0:a:0",
-        "-vn",
-        "-sn",
-        "-dn",
-        "-ac",
-        "1",
-        "-ar",
-        "8000",
-        "-f",
-        "s16le",
-        "pipe:1",
+        "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1",
     ]);
     let bytes = run_probe(command, Duration::from_secs(20)).map_err(|error| {
         let kind = error.split(':').next().unwrap_or("AUDIO_PROBE");
@@ -213,7 +211,10 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
         crate::logs::native_logs_reference_media_detail(&message);
         message
     })?;
-    let samples: Vec<i16> = bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+    let samples: Vec<i16> = bytes
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
     if samples.is_empty() {
         return Ok(vec![]);
     }
@@ -235,7 +236,10 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     if global == 0 {
         return Ok(vec![0.0; buckets]);
     }
-    Ok(buckets_max.iter().map(|m| *m as f64 / global as f64).collect())
+    Ok(buckets_max
+        .iter()
+        .map(|m| *m as f64 / global as f64)
+        .collect())
 }
 
 /// Returns per-bucket audio peaks (0..1) for the trim waveform; empty when the
@@ -326,8 +330,15 @@ mod tests {
         let tone = root.path().join("tone.mp4");
         let mut fixture = Command::new("ffmpeg");
         fixture.args([
-            "-v", "error", "-nostdin", "-f", "lavfi",
-            "-i", "sine=frequency=440:sample_rate=44100:duration=1", "-c:a", "aac",
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=1",
+            "-c:a",
+            "aac",
         ]);
         fixture.arg(&tone);
         run_probe(fixture, Duration::from_secs(10)).unwrap();
@@ -338,8 +349,17 @@ mod tests {
         let silent = root.path().join("silence.mp4");
         let mut fixture = Command::new("ffmpeg");
         fixture.args([
-            "-v", "error", "-nostdin", "-f", "lavfi",
-            "-i", "anullsrc=sample_rate=44100", "-t", "1", "-c:a", "aac",
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=sample_rate=44100",
+            "-t",
+            "1",
+            "-c:a",
+            "aac",
         ]);
         fixture.arg(&silent);
         run_probe(fixture, Duration::from_secs(10)).unwrap();
@@ -347,8 +367,15 @@ mod tests {
         let video_only = root.path().join("video-only.mp4");
         let mut fixture = Command::new("ffmpeg");
         fixture.args([
-            "-v", "error", "-nostdin", "-f", "lavfi",
-            "-i", "color=red:s=64x64:r=4:d=0.5", "-c:v", "mpeg4",
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=64x64:r=4:d=0.5",
+            "-c:v",
+            "mpeg4",
         ]);
         fixture.arg(&video_only);
         run_probe(fixture, Duration::from_secs(10)).unwrap();
@@ -367,10 +394,25 @@ mod tests {
         let source = root.path().join("fade.mp4");
         let mut fixture = Command::new("ffmpeg");
         fixture.args([
-            "-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=black:s=64x64:r=10:d=0.05",
-            "-f", "lavfi", "-i", "color=red:s=64x64:r=10:d=1",
-            "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-c:v", "mpeg4",
-            "-threads", "1",
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=64x64:r=10:d=0.05",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=64x64:r=10:d=1",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-c:v",
+            "mpeg4",
+            "-threads",
+            "1",
         ]);
         fixture.arg(&source);
         run_probe(fixture, Duration::from_secs(10)).unwrap();
