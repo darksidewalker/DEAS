@@ -132,6 +132,29 @@ fn running_interrupt_protocol_accepts_current_core_and_rejects_moved_lock() {
         "server.py",
         "# unsupported legacy handler"
     ));
+    // Issue #98: a `def` header restyle must not silently disable Stop, and must not admit a
+    // moved lock either — headers are prefix-matched, lock identity stays exact.
+    let annotated = ok.replace(
+        "def get(self, timeout=None):",
+        "def get(self, timeout: float = 1.0):",
+    );
+    assert!(interrupt_protocol("execution.py", &annotated));
+    assert!(!interrupt_protocol(
+        "execution.py",
+        &annotated.replace("with self.not_empty:", "with self.other:")
+    ));
+    assert!(interrupt_protocol(
+        "nodes.py",
+        "def interrupt_processing(value=True):\n    comfy.model_management.interrupt_current_processing(value)\n"
+    ));
+    assert!(interrupt_protocol(
+        "nodes.py",
+        "def interrupt_processing(value: bool = True):\n    comfy.model_management.interrupt_current_processing(value)\n"
+    ));
+    assert!(!interrupt_protocol(
+        "nodes.py",
+        "def interrupt_processing(value=True):\n    pass\n"
+    ));
 }
 
 #[test]

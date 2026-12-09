@@ -411,17 +411,16 @@ fn locked_by(text: &str, def: &str, lock: &str) -> bool {
 fn interrupt_protocol(name: &str, text: &str) -> bool {
     match name {
         // get/task_done/get_current_queue share one RLock (the Condition wraps it); every prompt resets the flag first.
+        // `def` headers match by prefix only: the safety property is the first `with` lock of the
+        // body, so an upstream signature restyle (type annotations, a changed default) must not
+        // silently disable Stop (issue #98). The lock-identity statements stay exact.
         "execution.py" => {
             let Some(queue) = text.find("class PromptQueue:").map(|i| &text[i..]) else {
                 return false;
             };
             queue.contains("self.mutex = threading.RLock()")
                 && queue.contains("self.not_empty = threading.Condition(self.mutex)")
-                && locked_by(
-                    queue,
-                    "def get(self, timeout=None):",
-                    "with self.not_empty:",
-                )
+                && locked_by(queue, "def get(self,", "with self.not_empty:")
                 && locked_by(queue, "def task_done(", "with self.mutex:")
                 && locked_by(queue, "def get_current_queue(", "with self.mutex:")
                 && def_body(text, "async def execute_async(")
@@ -429,7 +428,7 @@ fn interrupt_protocol(name: &str, text: &str) -> bool {
         }
         "main.py" => def_body(text, "def prompt_worker(")
             .is_some_and(|b| b.contains("q.get(") && b.contains("q.task_done(")),
-        "nodes.py" => def_body(text, "def interrupt_processing(value=True):").is_some_and(|b| {
+        "nodes.py" => def_body(text, "def interrupt_processing(").is_some_and(|b| {
             b.contains("comfy.model_management.interrupt_current_processing(value)")
         }),
         "server.py" => text.contains("self.prompt_queue = execution.PromptQueue(self)"),
@@ -926,21 +925,39 @@ impl Lifecycle {
             "deas_gguf_core_compat.py",
             include_bytes!("gguf_core_compat.py"),
         )?;
-        // Optional capability: unsupported sources must not prevent normal backend startup.
-        let mut interrupt_source = InterruptSource::capture(root).ok().and_then(|mut proof| {
-            install_adapter(
-                root,
-                "deas_running_interrupt.py",
-                include_bytes!("running_interrupt.py"),
-            )
-            .ok()?;
-            proof.files.push((
-                root.join("ComfyUI/custom_nodes/deas_running_interrupt.py"),
-                Sha256::digest(include_bytes!("running_interrupt.py")).into(),
-            ));
-            proof.validate().ok()?;
-            Some(proof)
-        });
+        // Optional capability: unsupported sources must not prevent normal backend startup, but
+        // the refusal is logged once at start (issue #98): a silent `None` left users with only
+        // the opaque Stop error and no way to learn why scoped interruption was off.
+        let mut interrupt_source = match InterruptSource::capture(root) {
+            Ok(mut proof) => {
+                let installed = install_adapter(
+                    root,
+                    "deas_running_interrupt.py",
+                    include_bytes!("running_interrupt.py"),
+                ).and_then(|()| {
+                    proof.files.push((
+                        root.join("ComfyUI/custom_nodes/deas_running_interrupt.py"),
+                        Sha256::digest(include_bytes!("running_interrupt.py")).into(),
+                    ));
+                    proof.validate()
+                });
+                match installed {
+                    Ok(()) => Some(proof),
+                    Err(error) => {
+                        log(&format!(
+                            "WARN backend.scoped-interrupt: adapter install or revalidation failed: {error}; Stop cannot interrupt a running job on this backend source"
+                        ));
+                        None
+                    }
+                }
+            }
+            Err(error) => {
+                log(&format!(
+                    "WARN backend.scoped-interrupt: source check failed: {error}; Stop cannot interrupt a running job on this backend source"
+                ));
+                None
+            }
+        };
         let mut command = Command::new(root.join(VENV_PYTHON));
         command.arg("-u");
         #[cfg(windows)]
@@ -1206,7 +1223,7 @@ impl Lifecycle {
             let proof = inner
                 .interrupt_source
                 .as_ref()
-                .ok_or("Scoped interruption is unsupported by this launched backend source")?;
+                .ok_or("Scoped interruption is unsupported by this launched backend source; see the backend.scoped-interrupt entry in the start Logs")?;
             proof
                 .validate()
                 .map_err(|_| "Scoped interruption source changed or unavailable")?;
