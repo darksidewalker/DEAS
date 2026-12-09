@@ -172,13 +172,13 @@
   {
     "id": "flux3", "multiple": 16, "name": "Flux.3", "forge": "Flux3", "loader": "diffusion", "pipelines": ["t2i", "i2i"],
     "components": {"textEncoders": ["qwen3-vl-4b"], "vaes": ["flux2-vae"]},
-    "clipType": "flux3", "textEncoders": ["qwen3-vl-4b", "qwen3vl-4b", "qwen3_vl_4b"], "vaes": ["flux2-vae", "flux2_vae"],
+    "clipType": "flux3", "textEncoders": ["qwen3-vl-4b", "qwen3vl-4b", "qwen3_vl_4b", "qwen3vl_4b"], "vaes": ["flux2-vae", "flux2_vae"],
     "latent": "EmptyFlux2LatentImage", "sigmaNode": "Flux2Scheduler",
     "architectures": ["flux3", "flux-3"], "bases": ["Flux.3"],
     "model": [["content_mode_blocks.image.0.attn_out.weight", "single_stream_modulations.txt.lin.weight"]],
     "lora": [],
     "defaults": { "width": 1024, "height": 1024, "steps": 15, "cfg": 1, "sampler": "er_sde", "scheduler": "simple" },
-    "defaultsNote": "ComfyUI core declares Flux.3 with the Flux2 latent, a Qwen3-VL-4B text encoder (type flux3) and an internal shift of 1.93586. No core blueprint exists, so the Flux2Scheduler path with the official template's 15 steps at CFG 1 (er_sde) is applied; the graph path itself remains unverified."
+    "defaultsNote": "ComfyUI core declares Flux.3 with the Flux2 latent, a Qwen3-VL-4B text encoder (type flux3) and an internal shift of 1.93586. No core blueprint exists, so the Flux2Scheduler path with the official Comfy-Org FLUX 3 Image Klein template's 15 steps at CFG 1 (er_sde/simple) is applied (image_flux3_klein_t2i.json: UNETLoader flux3-image-klein, CLIPLoader qwen3vl_4b type flux3, flux2-vae, EmptyFlux2LatentImage 1024²). The BFL card gives per-variant values the single family default cannot carry: Klein distilled 16 steps without CFG, Klein Base 50 steps at CFG 4 (bfl.ai/blog/flux-3-image-klein); the graph path itself remains unverified until a real run."
   },
   {
     "id": "sd3", "multiple": 16, "name": "SD3", "forge": "SD3", "loader": "diffusion", "pipelines": ["t2i", "i2i"],
@@ -302,6 +302,18 @@
     "architectures": ["minimax-h3"], "bases": ["MiniMax H3"],
     "model": [["video.patch.proj", "audio.patch.proj"]],
     "lora": [["token.refiner"], ["blocks.0.adaln.proj"], ["audio.patch.proj"], ["blocks.49.mlp.fc"], ["blocks.49.attn.out.proj"]]
+  },
+  {
+    "id": "minimax-h3-image", "multiple": 16, "name": "MiniMax H3 Image", "loader": "diffusion", "pipelines": ["t2i"],
+    "components": {"textEncoders": ["minimax_h3"], "vaes": ["minimax_h3_image_vae"]},
+    "clipType": "minimax", "textEncoders": ["minimax_h3"], "vaes": ["minimax_h3_image_vae", "minimax-h3-image-vae"],
+    "condNode": { "node": "MiniMaxH3ImageConditioning", "latent": 1 },
+    "negative": "zero",
+    "architectures": ["minimax-h3-image"], "bases": ["MiniMax H3 Image"],
+    "model": [["video.patch.proj"]],
+    "lora": [],
+    "defaults": { "width": 2048, "height": 2048, "steps": 6, "cfg": 1, "sampler": "euler", "scheduler": "simple" },
+    "defaultsNote": "Official Comfy-Org MiniMax-H3-Image templates (image_minimax_h3_image_t2i/edit): UNETLoader minimax_h3_image_pruned, CLIPLoader qwen3vl_32b_minimax_h3 (type minimax), minimax_h3_image_vae, KSampler 6 steps at CFG 1 euler/simple with a ConditioningZeroOut negative; the shipped pruned checkpoint declares pdd_steps 6 in its safetensors metadata (bounded header read 2026-12-09), which backs the 6-step value. Canvas: the core MiniMaxH3ImageConditioning node steps width/height by 16 and builds a 24-channel 1-frame latent at //16, and its own default canvas is 2048² ('tuned for 2048x2048 pixels of area'); the templates default to a 16 MP ResolutionSelector instead, so 2048² is DEAS's conservative start (the template note recommends 4 MP on small GPUs). Detection: core splits image vs video H3 by the ABSENT audio_patch_proj.weight (comfy/model_detection.py); this family's single-key signature video.patch.proj is listed AFTER minimax-h3/minimax-h3-hyperflow, so video checkpoints (both keys) still match the video families first. No prompt-forge dialect yet; the official PE enhancer (qwen3.8-27B) is not part of this path. Image edit with reference pictures (the node's autogrow images) is a separate open slice."
   },
   {
     "id": "ltx-2.5", "multiple": 32, "name": "LTX 2.5", "forge": "LTX 2.3", "loraFamily": "ltx-2", "loader": "diffusion", "pipelines": ["t2v", "i2v", "v2v", "ref2v"],

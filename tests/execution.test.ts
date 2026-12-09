@@ -21,6 +21,26 @@ const qwenAllowlist: RecipeAllowlist = {
   diffusionModels: [intent.checkpoint], textEncoders: [qwenDiffusion.textEncoder], clipTypes: ['qwen_image'], vaes: [qwenDiffusion.vae], images: nativeReference.images,
 };
 
+test('MiniMax H3 Image compiles the conditioning node with prompt, canvas, VAE and its latent output', () => {
+  const diffusion = { textEncoder: 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors', clipType: 'minimax', vae: 'minimax_h3_image_vae_fp16.safetensors', family: 'minimax-h3-image' };
+  const available: RecipeAllowlist = {
+    ...allowlist,
+    nodes: ['UNETLoader', 'CLIPLoader', 'VAELoader', 'MiniMaxH3ImageConditioning', 'ConditioningZeroOut', 'KSampler', 'VAEDecode', 'SaveImage'],
+    schedulers: ['euler', 'simple'],
+    diffusionModels: [intent.checkpoint], textEncoders: [diffusion.textEncoder], clipTypes: ['minimax'], vaes: [diffusion.vae],
+  };
+  const g = compileRecipe({ ...intent, family: 'minimax-h3-image', width: 2048, height: 2048, steps: 6, cfg: 1, sampler: 'euler', scheduler: 'simple', diffusion }, available).graph;
+  // Official Comfy-Org H3-Image template shape: node 2 is the conditioning node (prompt + canvas +
+  // VAE), node 4 is gone, the negative stays the family zero-out, and the sampler latent is output 1.
+  assert.equal(g['2'].class_type, 'MiniMaxH3ImageConditioning');
+  assert.deepEqual(g['2'].inputs, { clip: ['C', 0], vae: ['V', 0], prompt: 'a quiet forest', width: 2048, height: 2048 });
+  assert.equal(g['4'], undefined);
+  assert.deepEqual(g['3'], { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['2', 0] } });
+  assert.deepEqual(g['5'].inputs.positive, ['2', 0]);
+  assert.deepEqual(g['5'].inputs.negative, ['3', 0]);
+  assert.deepEqual(g['5'].inputs.latent_image, ['2', 1]);
+});
+
 test('Anima LoRA compatibility is graph-neutral when off and requires the reported loader when on', () => {
   const anima = { ...intent, family: 'anima',
     diffusion: { family: 'anima', textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors' },
@@ -77,7 +97,7 @@ test('Qwen native references encode both prompts in order and use the exact firs
 test('Qwen native reference trust boundary rejects malformed, mixed, unsupported and unaligned requests', () => {
   const qwen = { ...intent, diffusion: qwenDiffusion, nativeImageReference: nativeReference };
   for (const r of [null, [], {}, { images: ['first.png'] }, { ...nativeReference, method: 'other' },
-    { ...nativeReference, images: [] }, { ...nativeReference, images: Array(5).fill('first.png') },
+    { ...nativeReference, images: [] }, { ...nativeReference, images: Array(17).fill('first.png') },
     { ...nativeReference, images: [null] }, { ...nativeReference, images: [{ image: 'first.png', strength: 1 }] },
     { ...nativeReference, images: new Array(1) }, { ...nativeReference, strength: 1 }, { ...nativeReference, visionModel: 'vision' },
     ...['../x', '/x', 'x\\y', 'https://x', 'x%20', 'x\u0000', ' x'].map(image => ({ ...nativeReference, images: [image] })),

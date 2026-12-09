@@ -1260,7 +1260,9 @@ test.each(['qwen-image-2.1','qwen-image-2.1-turbo','krea-2','moss-image'])('refe
  fireEvent.drop(cards()[1],{dataTransfer:transfer});fireEvent.dragEnd(cards()[0],{dataTransfer:transfer});
  expect(names()).toEqual(['two.png','one.png']);
  promptDrop('image','/outside/three.png');promptDrop('image','/outside/four.png');
- expect(promptDrop('image','/outside/five.png').dropEffect).toBe('none');expect(cards()).toHaveLength(4);
+ const refCap=family.startsWith('qwen-image-2.1')?16:4;
+ if(refCap===4)expect(promptDrop('image','/outside/five.png').dropEffect).toBe('none');
+ expect(cards()).toHaveLength(4);
  expect(cards().map(card=>card.dataset.referencePosition)).toEqual(['1','2','3','4']);
  expect(cards().map(card=>card.querySelector('.wb-reference-position')!.textContent)).toEqual(['1','2','3','4']);
  for(const card of cards()){
@@ -1283,6 +1285,15 @@ test.each(['qwen-image-2.1','qwen-image-2.1-turbo','krea-2','moss-image'])('refe
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
  expect(vi.mocked(uploadInput).mock.calls.map(call=>call[1])).toEqual(['/outside/two.png','/outside/three.png','/outside/one.png','/outside/four.png']);
  expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({nativeImageReference:{method:family==='qwen-image-2.1-turbo'?'qwen-image-2.1':family,images:['uploaded/two.png','uploaded/three.png','uploaded/one.png','uploaded/four.png']}});
+ // The Qwen 2.1 native-reference cap is 16 pictures (the core TextEncodeQwenImage21 autogrow
+ // limit image_1..image_16); once full, further drops stay blocked. Other native methods keep 1..4 here.
+ if(refCap>4){
+  // One synchronous drop can be absorbed by the pending auto-assign path, so feed past the cap
+  // and assert the settled state instead of a per-drop effect.
+  for(let n=5;n<=refCap+3;n++)promptDrop('image',`/outside/${n}.png`);
+  expect(cards()).toHaveLength(refCap);
+  expect(promptDrop('image',`/outside/${refCap+9}.png`).dropEffect).toBe('none');
+ }
 });
 
 test.each([

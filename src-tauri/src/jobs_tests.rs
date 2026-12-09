@@ -6006,6 +6006,43 @@ fn mage_flow_compiles_the_combined_encode_node() {
 }
 
 #[test]
+fn minimax_h3_image_compiles_the_conditioning_node_with_its_latent_output() {
+    let mut value = intent();
+    value["checkpoint"] = json!("minimax_h3_image_pruned_bf16.safetensors");
+    value["width"] = json!(2048);
+    value["height"] = json!(2048);
+    value["steps"] = json!(6);
+    value["cfg"] = json!(1);
+    value["sampler"] = json!("euler");
+    value["scheduler"] = json!("simple");
+    value["family"] = json!("minimax-h3-image");
+    value["diffusion"] = json!({"textEncoder":"qwen3vl_32b_minimax_h3_int8_convrot.safetensors","clipType":"minimax","vae":"minimax_h3_image_vae_fp16.safetensors","family":"minimax-h3-image"});
+    let g = compile(&value).unwrap();
+    // The official Comfy-Org H3-Image template: one conditioning node carries prompt + canvas and
+    // emits the image latent (output 1); the negative stays the family zero-out (node 3), node 4 is gone.
+    assert_eq!(g["2"]["class_type"], json!("MiniMaxH3ImageConditioning"));
+    assert_eq!(g["2"]["inputs"]["clip"], json!(["C", 0]));
+    assert_eq!(g["2"]["inputs"]["vae"], json!(["V", 0]));
+    assert_eq!(g["2"]["inputs"]["prompt"], json!("a cat"));
+    assert_eq!(g["2"]["inputs"]["width"], json!(2048));
+    assert_eq!(g["2"]["inputs"]["height"], json!(2048));
+    assert!(g["2"]["inputs"].get("text").is_none());
+    assert!(g.get("4").is_none());
+    assert_eq!(g["3"]["class_type"], json!("ConditioningZeroOut"));
+    assert_eq!(g["3"]["inputs"]["conditioning"], json!(["2", 0]));
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["2", 0]));
+    assert_eq!(g["5"]["inputs"]["negative"], json!(["3", 0]));
+    assert_eq!(g["5"]["inputs"]["latent_image"], json!(["2", 1]));
+    assert_eq!(g["1"]["class_type"], json!("UNETLoader"));
+    assert_eq!(g["C"]["class_type"], json!("CLIPLoader"));
+    assert_eq!(g["C"]["inputs"]["type"], json!("minimax"));
+    assert_eq!(
+        g["V"]["inputs"]["vae_name"],
+        json!("minimax_h3_image_vae_fp16.safetensors")
+    );
+}
+
+#[test]
 fn flux2_compiles_the_family_scheduler_instead_of_ksampler() {
     let mut value = intent();
     value["checkpoint"] = json!("flux-2-klein-base-4b-fp8.safetensors");
@@ -6642,7 +6679,7 @@ fn qwen_native_references_validate_schema_and_family_fail_closed() {
         json!({"images":["first.png"]}),
         json!({"method":"other","images":["first.png"]}),
         json!({"method":"qwen-image-2.1","images":[]}),
-        json!({"method":"qwen-image-2.1","images":["a","b","c","d","e"]}),
+        json!({"method":"qwen-image-2.1","images":(0..17).map(|n| format!("r{n}.png")).collect::<Vec<_>>()}),
         json!({"method":"qwen-image-2.1","images":[null]}),
         json!({"method":"qwen-image-2.1","images":[{"image":"a","strength":1}]}),
         json!({"method":"qwen-image-2.1","images":["a"],"strength":1}),
@@ -6673,6 +6710,12 @@ fn qwen_native_references_validate_schema_and_family_fail_closed() {
         bad[field] = json!(520);
         assert!(compile(&bad).unwrap_err().contains("nativeImageReference"));
     }
+    // 16 references is the core TextEncodeQwenImage21 autogrow limit (image_1..image_16).
+    let mut most = i.clone();
+    most["nativeImageReference"]["images"] =
+        json!((0..16).map(|n| format!("r{n}.png")).collect::<Vec<_>>());
+    let g = compile(&most).unwrap();
+    assert_eq!(g["QI"]["inputs"]["images.image_16"], json!(["RI15", 0]));
 }
 
 #[test]

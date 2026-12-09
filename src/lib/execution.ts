@@ -93,7 +93,7 @@ export const nativeImageReferenceEncoders = Object.freeze({
 /** H3 has 9 core reference slots; the edited picture is always `<Picture 1>`. */
 /** Protocol sanity bound on a LoRA list (mirrors `jobs::MAX_RUN_LORAS`), not a product limit. */
 export const maxRunLoras = 1024;
-export const nativeImageReferenceLimit = (method: string | undefined): number => method === 'minimax-h3' ? 8 : 4;
+export const nativeImageReferenceLimit = (method: string | undefined): number => method === 'minimax-h3' ? 8 : method === 'qwen-image-2.1' ? 16 : 4;
 
 export interface RunOptions {
   /** `ModelAttentionBackend` choice; exclusive with `sage`. */
@@ -371,7 +371,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
         || (r.method === 'krea-2' && d.clipType === 'krea2') || (r.method === 'moss-image' && d.clipType === 'moss_image') || (r.method === 'minimax-h3' && d.clipType === 'minimax'))
       || !Array.isArray(r.images) || r.images.length < 1 || r.images.length > nativeImageReferenceLimit(r.method as string) || !Array.from(r.images).every(safeModel)
       || (r.method === 'qwen-image-2.1' && ((input.width as number) % 32 !== 0 || (input.height as number) % 32 !== 0))) {
-      invalid('nativeImageReference', 'Invalid native image reference.', 'Use 1..4 safe image names (1..8 for minimax-h3) and a method matching the diffusion encoder: qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax. Qwen dimensions must be aligned to 32.');
+      invalid('nativeImageReference', 'Invalid native image reference.', 'Use 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3) and a method matching the diffusion encoder: qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax. Qwen dimensions must be aligned to 32.');
     }
   }
   const prefix = input.outputPrefix;
@@ -391,7 +391,7 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   if (intent.wildcard&&!allowlist.nodes.includes(wildcardNode)) throw new RecipeCompileError('MISSING_CAPABILITY',wildcardNode,'Wildcard plugin is unavailable.','Install the DaSiWa node pack or disable wildcards.');
   const d = intent.diffusion;
   // Family-declared recipe points (latent node, zeroed negative, sampling patch); unknown architectures keep the plain graph.
-  const recipeList = families as unknown as { id?: string; clipType?: string; temporalLatent?: boolean; latent?: string; negative?: string; patch?: { node: string; shift?: number }; sigmaNode?: string; encodeNode?: string }[];
+  const recipeList = families as unknown as { id?: string; clipType?: string; temporalLatent?: boolean; latent?: string; negative?: string; patch?: { node: string; shift?: number }; sigmaNode?: string; encodeNode?: string; condNode?: { node: string; latent: number } }[];
   const recipe = recipeList.find(f => f.id === intent.family) ?? recipeList.find(f => f.id === d?.family) ?? recipeList.find(f => d !== undefined && f.clipType === d.clipType);
   if (recipe?.temporalLatent && intent.refine?.tiled) throw new RecipeCompileError('INVALID_INTENT', 'refine.tiled', 'Tiled diffusion does not support temporal latent families.', 'Disable tiled refine for the selected family.');
   const loras = intent.loras ?? [];
@@ -451,9 +451,12 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   // Spatial tiles; the temporal values are the node defaults (used by video VAEs only).
   const tiles: Record<string, number> = tiled ? { tile_size: o.vaeTile!, overlap: 64, temporal_size: 64, temporal_overlap: 8 } : {};
   // Mage-Flow encodes prompt, negative and latent in one node (outputs positive/negative/latent).
+  // MiniMax H3 Image's conditioning node carries prompt + canvas and the image latent as output 1;
+  // its negative stays the separate zero-out node 3 (family `negative: "zero"`).
   const enc = recipe?.encodeNode;
+  const cond = recipe?.condNode;
   const negative: ApiLink = enc ? ['2', 1] : ['3', 0];
-  const latent: ApiLink = enc ? ['2', 2] : ['4', 0];
+  const latent: ApiLink = enc ? ['2', 2] : cond ? ['2', cond.latent] : ['4', 0];
   const result: CompiledRecipe = {
     recipeId: intent.recipeId, version: 1, generationReady: false,
     requiredNodes: [],
@@ -462,11 +465,15 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
       '1': d ? { class_type: isGguf(intent.checkpoint) ? 'UnetLoaderGGUF' : 'UNETLoader', inputs: { unet_name: intent.checkpoint, ...(!isGguf(intent.checkpoint) ? { weight_dtype: 'default' } : {}) } } : { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: intent.checkpoint } },
       '2': enc
         ? { class_type: enc, inputs: { clip, prompt: intent.positivePrompt, negative_prompt: intent.negativePrompt, width: intent.width, height: intent.height, batch_size: 1 } }
-        : { class_type: 'CLIPTextEncode', inputs: { text: intent.positivePrompt, clip } },
+        : cond
+          ? { class_type: cond.node, inputs: { clip, vae, prompt: intent.positivePrompt, width: intent.width, height: intent.height } }
+          : { class_type: 'CLIPTextEncode', inputs: { text: intent.positivePrompt, clip } },
       ...(enc ? {} : {
         '3': recipe?.negative === 'zero'
           ? { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['2', 0] } }
           : { class_type: 'CLIPTextEncode', inputs: { text: intent.negativePrompt, clip } },
+      }),
+      ...(enc || cond ? {} : {
         '4': { class_type: recipe?.latent ?? 'EmptyLatentImage', inputs: { width: intent.width, height: intent.height, batch_size: 1 } },
       }),
       '5': { class_type: 'KSampler', inputs: { model, positive: ['2', 0], negative, latent_image: latent, seed: intent.seed, steps: intent.steps, cfg: intent.cfg, sampler_name: intent.sampler, scheduler: intent.scheduler, denoise: 1 } },

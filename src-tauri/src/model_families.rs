@@ -82,6 +82,11 @@ struct Family {
     /// Conditioning node that also carries the latent (Mage-Flow's TextEncodeMageFlowEdit: outputs positive/negative/latent).
     #[serde(default, rename = "encodeNode")]
     encode_node: Option<String>,
+    /// Conditioning node that carries prompt+canvas and the image latent as an extra output
+    /// (MiniMax H3 Image's MiniMaxH3ImageConditioning: outputs positive/latent; the negative stays
+    /// a separate `ConditioningZeroOut` via `negative: "zero"`). `latent` is the 0-based output index.
+    #[serde(default, rename = "condNode")]
+    cond_node: Option<CondNode>,
     /// Image/video pipeline ids this family's native recipes implement.
     #[serde(default)]
     pipelines: Vec<String>,
@@ -113,6 +118,13 @@ struct ModelSlot {
     id: String,
     #[serde(default)]
     primary: bool,
+}
+
+/// A conditioning node that emits the image latent beside the positive conditioning.
+#[derive(Deserialize)]
+struct CondNode {
+    node: String,
+    latent: u64,
 }
 
 #[derive(Deserialize, Default)]
@@ -173,6 +185,8 @@ pub(crate) struct ImageRecipe {
     pub(crate) patch: Option<(&'static str, f64)>,
     pub(crate) sigma_node: Option<&'static str>,
     pub(crate) encode_node: Option<&'static str>,
+    /// (node, latent-output index) of a prompt+canvas conditioning node (MiniMax H3 Image).
+    pub(crate) cond_node: Option<(&'static str, u64)>,
 }
 
 pub(crate) fn image_recipe(clip_type: &str) -> ImageRecipe {
@@ -216,6 +230,7 @@ fn recipe_of(f: &'static Family) -> ImageRecipe {
             .map(|p| (p.node.as_str(), p.shift.unwrap_or(1.0))),
         sigma_node: f.sigma_node.as_deref(),
         encode_node: f.encode_node.as_deref(),
+        cond_node: f.cond_node.as_ref().map(|c| (c.node.as_str(), c.latent)),
     }
 }
 
@@ -2100,6 +2115,51 @@ mod tests {
             detect("diffusion_models", &hf, None).as_deref(),
             Some("minimax-h3-hyperflow")
         );
+    }
+
+    #[test]
+    fn minimax_h3_image_signature_splits_from_the_video_families() {
+        let dir = tempfile::tempdir().unwrap();
+        // Real Comfy-Org H3-Image keys (bounded header read 2026-12-09): video + condition projections,
+        // NO audio stream — the same discriminator core uses (comfy/model_detection.py).
+        let image = [
+            "model.diffusion_model.video.patch.proj.weight",
+            "model.diffusion_model.condition.proj.weight",
+            "model.diffusion_model.blocks.0.attn.qkv_proj.weight",
+        ];
+        let p = write_gguf(dir.path(), "minimax_h3_image_pruned.gguf", "", &image);
+        assert_eq!(
+            detect("diffusion_models", &p, None).as_deref(),
+            Some("minimax-h3-image")
+        );
+        // A video checkpoint carries the audio stream and must stay with the video family:
+        // the image family's single-key signature is listed after it and never wins first.
+        let mut video = image.to_vec();
+        video.push("model.diffusion_model.audio.patch.proj.weight");
+        let v = write_gguf(dir.path(), "minimax_h3_video.gguf", "", &video);
+        assert_eq!(
+            detect("diffusion_models", &v, None).as_deref(),
+            Some("minimax-h3")
+        );
+        // Component identities: the image family offers its own VAE and the shared H3 encoder,
+        // while the video family never offers the image VAE.
+        assert_eq!(
+            component_matches("minimax-h3-image", "vaes", "minimax_h3_image_vae"),
+            Some(true)
+        );
+        assert_eq!(
+            component_matches("minimax-h3", "vaes", "minimax_h3_image_vae"),
+            Some(false)
+        );
+        assert_eq!(
+            component_matches("minimax-h3-image", "textEncoders", "minimax_h3"),
+            Some(true)
+        );
+        // Recipe points the compilers read.
+        let recipe = image_recipe_by_id("minimax-h3-image").unwrap();
+        assert_eq!(recipe.cond_node, Some(("MiniMaxH3ImageConditioning", 1)));
+        assert!(recipe.zero_negative && recipe.encode_node.is_none());
+        assert_eq!(canvas_grid(Some("minimax-h3-image")), 16);
     }
 
     #[test]

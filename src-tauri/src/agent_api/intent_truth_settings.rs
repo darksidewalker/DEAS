@@ -903,8 +903,10 @@ async fn p4_combo_matrix_every_supported_mode_family_cell_lands_its_settings_car
     // (the export row, not a render cell — see `combo_table`) = 156 cells — the M13-era 142 plus the 14 ace-step cells M14a
     // scoped — 12 mode words, every exclusion carrying a stated stock reason, and
     // the two stock-side ones pinned by the evidence test below.
+    // 2026-12-09 (MD-10): +2 for minimax-h3-image — its t2i-only pipeline crosses the
+    // t2i (27) and refine (24) gates; i2i/inpaint/upscale stay out (no i2i pipeline).
     assert_eq!(
-        cells, 156,
+        cells, 158,
         "the derived matrix size drifted from the sheet: {table:?}"
     );
     for (mode, families) in table {

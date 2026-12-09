@@ -111,6 +111,10 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [MD-07](#md-07--split-diffusion-models-for-checkpoint-only-families-yue2-first) | Split diffusion models for checkpoint-only families (YuE2 first) | FEATURE | PRIORITY, GPU | §4.5 |
 | [MD-08](#md-08--gguf-real-inference-and-windows-runtime) | GGUF real inference and Windows runtime | ACCEPT | GPU, WIN | §4.5 |
 | [MD-09](#md-09--all-comfyui-core-architectures-f0f4-incl-ace-step-f3af3c) | All ComfyUI core architectures (F0–F4, incl. ACE-Step F3a–F3c) | FEATURE + ACCEPT | PRIORITY, GPU, NATIVE, WIN | §4.5 |
+| [MD-10](#md-10--minimax-h3-image-family-image--edit) | MiniMax H3-Image family (image + edit) | FEATURE | CPU, GPU, OWNER | §4.5 |
+| [MD-11](#md-11--flux-3-image-klein-variant) | FLUX 3 Image Klein variant | SLICE | GPU, OWNER | §4.5 |
+| [MD-12](#md-12--qwen-image-21-2k-alpha-and-multi-reference-upgrade) | Qwen-Image-2.1 2K, alpha and multi-reference upgrade | FEATURE | GPU, OWNER | §4.5 |
+| [MD-13](#md-13--sana-video-25) | SANA-Video 2.5 | RESEARCH | UPSTREAM, GPU, OWNER | §4.5 |
 | [UX-01](#ux-01--beginner-optimized-pipelines) | Beginner optimized pipelines | ACCEPT | NATIVE, WIN, GPU | §4.6 |
 | [UX-02](#ux-02--role-based-pipelines-one-image--video--music-pipeline) | Role-based pipelines (one Image / Video / Music pipeline) | SLICE + ACCEPT | CPU, NATIVE, WIN, GPU | §4.6 |
 | [UX-03](#ux-03--comfy-file-drops) | Comfy file drops | ACCEPT | NATIVE, WIN, OWNER | §4.6 |
@@ -196,7 +200,7 @@ Recorded owner priorities, newest first. Anything not listed needs an explicit p
 2. **Memory-bounded video export** ([P-02](#p-02--memory-bounded-video-decodingexport-and-optional-ssd-staging)) is owner-approved scope: the stock-H3 path is shipped opt-in; open are the real 362-frame GPU case and the LTX/Wan paths, which stay opt-in too (owner decision 2026-11-24).
 3. **Face refine on existing videos — RF3** ([P-03](#p-03--h3-automatic-whole-video-face-refinement)): CPU fix shipped in 0.2.38, the real GPU retest is next once a GPU session is approved.
 4. **ACE-Step** was the prioritized music integration; its implementation shipped (0.2.16) and only acceptance remains ([M-01](#m-01--yue2-and-ace-step-remaining-work), [MD-09](#md-09--all-comfyui-core-architectures-f0f4-incl-ace-step-f3af3c) F3a/F3b).
-5. Planning-only entries that explicitly do **not** authorize implementation: [MD-03](#md-03--multi-pass-sampling-for-all-imagevideo-models) Multi-pass, [V-15](#v-15--h3-native-sampling-and-conditioning-optimization-h3o) H3O.
+5. Planning-only entries that explicitly do **not** authorize implementation: [MD-03](#md-03--multi-pass-sampling-for-all-imagevideo-models) Multi-pass, [V-15](#v-15--h3-native-sampling-and-conditioning-optimization-h3o) H3O, [MD-13](#md-13--sana-video-25) SANA-Video 2.5. [MD-10](#md-10--minimax-h3-image-family-image--edit)/[MD-11](#md-11--flux-3-image-klein-variant)/[MD-12](#md-12--qwen-image-21-2k-alpha-and-multi-reference-upgrade) were authorized 2026-12-09 and their CPU slices shipped in 0.4.2 (see the rows). GPU acceptance for model rows is run by the owner on request (owner decision 2026-12-09); no separate acceptance planning point is added for already-landed families (e.g. Ideogram 4).
 
 ## 3. Cross-cutting gates and batches
 
@@ -760,6 +764,57 @@ Order: Z-Image → Flux.1/2 → SD3.5 → Lumina2 → Chroma/HiDream → Mage/Bo
 **Acceptance, uniform per family.** (1) header fixture from the real file names the family, not a neighbour (`model_families` test with the exact key set/shape); (2) compiler test asserting the exact graph: loader form, latent node, patch, negative handling, defaults; (3) golden-graph parity test (TS ↔ Rust) and offline validation against the blueprint; (4) one real GPU run in VERIFICATION.md with VRAM/time; (5) family and Forge label in seven locales plus the `docs/STUDIO.md` family table; (6) version bump + CHANGELOG bullet. A family counts as supported only after (4); before that it is *detected*, not supported.
 
 **Explicit exclusions.** No ControlNet/LoRA variants per architecture (Z-Image ControlNet, Anima LLLite), no SwarmUI-only classes, no wizard, no 3D/audio UI surface until asked. Unknown checkpoints keep the strict grid-16 t2i/i2i path.
+
+#### MD-10 · MiniMax H3-Image family (image + edit)
+
+**Type:** FEATURE · **Needs:** CPU, GPU, OWNER
+
+**Status: t2i slice landed in 0.4.2; edit references and GPU acceptance open.** Owner request. MiniMax announced the open-weight **H3-Image** generation/edit model on 2026-11-10 (image twin of the supported H3 video family). The owned backend already executes it: at ComfyUI `237920d` (2026-12-06), `comfy/model_detection.py` classifies a checkpoint as `minimax_h3_image` when `video_patch_proj.weight` is present but `audio_patch_proj.weight` is absent (the image checkpoints carry no audio stream), and `comfy/supported_models.py::MiniMaxH3Image` loads it.
+
+Landed 0.4.2: the `minimax-h3-image` family (shared `minimax_h3` encoder, own `minimax_h3_image_vae` pattern, no audio prerequisite) with a new declarative recipe point `condNode` — the core `MiniMaxH3ImageConditioning` node (present in the owned core since before `237920d`) carries prompt + canvas + the optional VAE anchor and emits positive/latent, replacing `CLIPTextEncode`/`EmptyLatentImage`; the negative stays the family `ConditioningZeroOut`, per the official Comfy-Org templates (6 steps, CFG 1, euler/simple; the shipped pruned checkpoint declares `pdd_steps 6`, verified by a bounded header read of `Comfy-Org/MiniMax-H3-Image`). Detection uses the single-key signature `video.patch.proj` ordered after the video families, so the audio-stream discriminator keeps video files with the video families (fixture test). Canvas 2048² on a 16 grid (the node's own tuned default; template 16 MP is a ResolutionSelector pick). The `h3Edit` law now exempts condNode families instead of trusting the `minimax` clip type alone. Both-compiler exact-graph tests, detection/component tests and the `docs/STUDIO.md`/`MODEL_DEFAULTS.md` rows shipped.
+
+Acceptance (remaining):
+- [ ] Edit slice: reference pictures through the node's autogrow `image_1..N` inputs (`image_1` = the picture to edit, `<Picture n>` labels), reusing the image-reference contract; both-compiler tests and no-regression for the video H3 reference path.
+- [ ] Library `componentDownloads` entry for the Comfy-Org H3-Image repo (VAE/encoder) if a catalog download is wanted.
+- [ ] A Prompt Forge dialect decision (the family declares none yet; the official PE enhancer is not part of the path).
+- [ ] Owner-run GPU acceptance (t2i + one edit) recorded in VERIFICATION.md before the family counts as supported.
+
+#### MD-11 · FLUX 3 Image Klein variant
+
+**Type:** SLICE · **Needs:** GPU, OWNER
+
+**Status: slice landed in 0.4.2; header confirmation and GPU acceptance open.** Owner request. BFL released **FLUX 3 Image Klein** (5.6B, open weights) on 2026-10-15. Placement decided from source: the Klein **tokenizer** classes (`KleinTokenizer`/`KleinTokenizer8B`) belong to the Flux**2** supported-model class in core, but **FLUX 3** Image Klein is a distinct `flux3`-architecture model whose official Comfy files use the plain `qwen3vl_4b` encoder with CLIPLoader type `flux3` — i.e. DEAS's existing `flux3` family is the right home; no new family. The official Comfy-Org `image_flux3_klein_t2i.json` template matches the landed recipe 1:1 (UNETLoader flux3-image-klein, CLIPLoader `qwen3vl_4b` type flux3, flux2-vae, `EmptyFlux2LatentImage`, 15 steps CFG 1 er_sde/simple) — the family defaults were already template-canonical, so they stay; the BFL card's per-variant values (distilled 16 no-CFG, Base 50/CFG 4) are recorded as owner guidance in `defaultsNote`/`MODEL_DEFAULTS.md`/`STUDIO.md`.
+
+Landed 0.4.2: the encoder pattern list gains `qwen3vl_4b` so the official `qwen3vl_4b_bf16/int8_convrot` files show in the flux3 picker; documentation rows updated.
+
+Acceptance (remaining):
+- [ ] Real-header confirmation that a Klein checkpoint (bf16 or int8-convrot) carries the `flux3` detection keys — the BFL Comfy repo (`black-forest-labs/flux-3-image-klein-comfy`) is **gated**; the owner's HF token answered 401 on 2026-12-09, so the header evidence needs owner access or a downloaded file.
+- [ ] Owner-run GPU acceptance recorded in VERIFICATION.md (Klein distilled and/or Base).
+
+#### MD-12 · Qwen-Image-2.1 2K, alpha and multi-reference upgrade
+
+**Type:** FEATURE · **Needs:** GPU, OWNER
+
+**Status: cap slice landed in 0.4.2; investigation settled the rest.** Owner request. Re-inspected the owned backend (`237920d`) against fresh upstream master (`96489a73`, v0.48.0, fetched 2026-12-09): `comfy_extras/nodes_qwen.py` is **byte-identical** between the two revisions, so nothing shipped after the owned refetch for Qwen-Image-2.1. What core already has: `TextEncodeQwenImage21` accepts up to **16** reference pictures (autogrow `image_1..image_16`), handles reference **alpha** (vision sees alpha over white, the VAE keeps all four channels), and exposes a `resolution` knob (default 1024, step 32) for reference resizing; the `QwenImage21` latent format is 64-channel/16× and the family default canvas is already 2048² (the "native 2K" capability needs no DEAS change).
+
+Landed 0.4.2: the DEAS-side gap was the reference cap — native image references for `qwen-image-2.1` widen from 1..4 to **1..16** in both compilers, the validation messages and the picker limit (`nativeImageReferenceLimit`; MiniMax H3 stays 1..8, ReVision and other native methods stay 1..4), with reject/accept tests on both sides. Unchanged when unused: 4 references compile byte-identically, no new intent fields, no new switch.
+
+Acceptance (remaining):
+- [ ] Owner decision: expose the core `resolution` knob (reference resize, default 1024) as an intent field or leave it at the node default.
+- [ ] Owner-run GPU acceptance (a 16-reference edit, one alpha reference, 2K canvas) recorded in VERIFICATION.md.
+
+#### MD-13 · SANA-Video 2.5
+
+**Type:** RESEARCH · **Needs:** UPSTREAM, GPU, OWNER
+
+**Status: track-only, still waiting upstream.** Owner request. NVIDIA released **SANA-Video 2.5** weights (16B, 5–15 s clips) on 2026-12-07. Re-verified 2026-12-09 against fresh upstream master `96489a73` (v0.48.0): still **no SANA support in core** — no detection keys, no `comfy/ldm/sana*` module, no blueprint. Support therefore waits on upstream ComfyUI core (watch the ComfyUI changelog / `comfy/supported_models.py`) or an official node pack; nothing may be advertised from news coverage alone.
+
+Wanted: once core support lands, register the family under the MD-09 **F2 video-family** rules (data: class + template + slots + frame grid/fps; a template only where the graph shape is genuinely new), with every value labelled unverified until a real run. Track-only until then — no speculative `builtin.json` entry.
+
+Acceptance:
+- [ ] Upstream evidence: the ComfyUI revision (or node-pack release) that first ships SANA-Video 2.5, recorded here.
+- [ ] Family entry per F2 rules with header fixture, both-compiler tests and offline graph validation.
+- [ ] Owner-run GPU acceptance (duration/fps grid, VRAM, time) recorded in VERIFICATION.md.
 
 ### 4.6 Studio UX
 

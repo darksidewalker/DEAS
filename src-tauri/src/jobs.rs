@@ -875,7 +875,10 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     // SDXL ReVision: a reference picture encoded by core CLIP-vision nodes and applied to the positive conditioning.
     let reference = object.get("imageReference");
     let native_reference = object.get("nativeImageReference");
-    let h3_family = diffusion.is_some_and(|d| d["clipType"] == "minimax");
+    let h3_family = diffusion.is_some_and(|d| d["clipType"] == "minimax")
+        // Families whose recipe replaces the encode nodes with a conditioning node (MiniMax H3
+        // Image) have no h3Edit arm: the `minimax` clip type alone no longer implies the video still.
+        && image_recipe_of(family.and_then(Value::as_str), diffusion).cond_node.is_none();
     // The Director-based still arm is an EXPLICIT, NAMED opt-in: `h3Edit.ref2img: true` (owner ruling
     // 2026-12-06). Stock DEAS picture-edit behaviour — `MiniMaxH3ReferenceToVideo`, canvas matched to the
     // input picture — stays the DEFAULT and compiles exactly as it always did. The switch buys the RefMod
@@ -1166,8 +1169,14 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             || r.as_object().is_none_or(|o| o.len() != 2)
             || !r["images"].as_array().is_some_and(|v| {
                 // H3: 9 core reference slots, the edited picture always takes <Picture 1>.
+                // Qwen 2.1: the core TextEncodeQwenImage21 autogrow names image_1..image_16.
                 !v.is_empty()
-                    && v.len() <= if r["method"] == "minimax-h3" { 8 } else { 4 }
+                    && v.len()
+                        <= match r["method"].as_str() {
+                            Some("minimax-h3") => 8,
+                            Some("qwen-image-2.1") => 16,
+                            _ => 4,
+                        }
                     && v.iter().all(|e| e.as_str().is_some_and(model_name))
             })
             || (r["method"] == "qwen-image-2.1"
@@ -1175,7 +1184,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                     .iter()
                     .any(|k| i[*k].as_u64().is_none_or(|n| n % 32 != 0)))
     }) {
-        return Err("Invalid nativeImageReference: ordered 1..4 safe image names (1..8 for minimax-h3), method matching qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax; Qwen dimensions aligned to 32".into());
+        return Err("Invalid nativeImageReference: ordered 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3), method matching qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax; Qwen dimensions aligned to 32".into());
     }
     for (field, min, max, integer, alignment) in [
         ("seed", 0.0, 9_007_199_254_740_991.0, true, 1.0),
@@ -1309,6 +1318,16 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         graph["5"]["inputs"]["negative"] = json!(["2", 1]);
         graph["5"]["inputs"]["latent_image"] = json!(["2", 2]);
     }
+    // MiniMax H3 Image: one conditioning node carries prompt + canvas and emits the image latent
+    // beside the positive (outputs positive/latent); node 4 is dropped and the negative stays the
+    // family-declared ConditioningZeroOut (node 3, `negative: "zero"`).
+    if let Some((node, latent_out)) = recipe.cond_node {
+        graph["2"] = json!({"class_type":node,"inputs":{"clip":["1",1],"prompt":i["positivePrompt"],"width":i["width"],"height":i["height"]}});
+        if let Some(object) = graph.as_object_mut() {
+            object.remove("4");
+        }
+        graph["5"]["inputs"]["latent_image"] = json!(["2", latent_out]);
+    }
     let latent = graph["5"]["inputs"]["latent_image"].clone();
     let (mut model, mut clip, mut vae) = (json!(["1", 0]), json!(["1", 1]), json!(["1", 2]));
     if let Some(rules) = wildcard {
@@ -1317,8 +1336,10 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         inputs["positive_input"] = i["positivePrompt"].clone();
         inputs["negative_input"] = i["negativePrompt"].clone();
         graph["WP"] = json!({"class_type":crate::wildcard::NODE,"inputs":inputs});
-        graph["2"]["inputs"]["text"] = json!(["WP", 0]);
-        if !recipe.zero_negative && recipe.encode_node.is_none() {
+        if recipe.encode_node.is_none() && recipe.cond_node.is_none() {
+            graph["2"]["inputs"]["text"] = json!(["WP", 0]);
+        }
+        if !recipe.zero_negative && recipe.encode_node.is_none() && recipe.cond_node.is_none() {
             graph["3"]["inputs"]["text"] = json!(["WP", 1]);
         }
     }
@@ -1386,6 +1407,11 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         model = json!(["S", 0]);
     }
     graph["2"]["inputs"]["clip"] = clip.clone();
+    if recipe.cond_node.is_some() {
+        // The conditioning node anchors reference latents through the VAE (optional input, wired
+        // per the official Comfy-Org H3-Image templates even for text-to-image).
+        graph["2"]["inputs"]["vae"] = vae.clone();
+    }
     if recipe.encode_node.is_none() {
         if recipe.zero_negative {
             graph["3"] =

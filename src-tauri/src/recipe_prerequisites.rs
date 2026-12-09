@@ -13,7 +13,7 @@ const REQUIRED_NODES: [&str; 6] = [
 ];
 /// Image-to-image (`LoadImage`, `VAEEncode`), split diffusion-model loading and the DaSiWa
 /// Civitai-metadata saver; their absence blocks only the recipe variant that needs them.
-const OPTIONAL_NODES: [&str; 41] = [
+const OPTIONAL_NODES: [&str; 42] = [
     "PreviewImage",
     crate::jobs::ANIMA_LORA_NODE,
     "DEAS_LyingSigmaSampler",
@@ -57,6 +57,7 @@ const OPTIONAL_NODES: [&str; 41] = [
     "DaSiWa_MetadataImageSaver",
     "DaSiWa_MetadataConfig",
     "TextEncodeMageFlowEdit",
+    "MiniMaxH3ImageConditioning",
 ];
 /// Model-fixed sigma schedules (Qwen Image 2.1 Turbo, Flux.2): `ManualSigmas`/`Flux2Scheduler` → `SamplerCustomAdvanced` instead of `KSampler`.
 pub(crate) const SIGMA_NODES: [&str; 7] = [

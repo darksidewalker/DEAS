@@ -1,5 +1,10 @@
 # News
 
+## 0.4.2 (unreleased)
+- **MiniMax H3 Image runs text-to-image.** The new family detects the image H3 checkpoints (no audio stream), uses the shared H3 encoder and its own image VAE, and follows the official Comfy-Org templates: one conditioning node carries prompt, canvas and the image latent; 6 steps at CFG 1 (the shipped pruned checkpoint is a 6-step model). Image edit with reference pictures and the first GPU run stay open.
+- **Qwen Image 2.1 accepts up to 16 reference pictures** (was 4) — the core encoder already takes 16; the picker, validation and both compilers now match. MiniMax H3 keeps 8, the other native methods 4.
+- **Flux.3 picker knows the FLUX 3 Image Klein encoder files**, and the docs now carry BFL's per-variant values (distilled 16 no-CFG, Base 50/CFG 4) beside the template defaults.
+
 ## 0.4.1 BETA
 - **Fixed: Stop can no longer be silently unavailable.** When the scoped-interruption source check failed at backend start, every Stop press only answered *Scoped interruption is unsupported by this launched backend source* with no explanation (#98). The reason is now logged at backend start (`backend.scoped-interrupt` in Logs), the check tolerates cosmetic ComfyUI signature restyles, and the Stop error points at the log entry.
 - **Dark Wizards: wildcard rules come back from a saved graph.** A wired wildcard-preset node's literal rules (style, seed, reroll, token budget, selection state, variable fields) are validated and restored when a workflow is reopened; anything ambiguous is reported as skipped instead of guessed.
