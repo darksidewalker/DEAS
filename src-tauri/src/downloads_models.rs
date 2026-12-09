@@ -982,6 +982,30 @@ pub(crate) fn relay_vsr_selected_scale(
     })
 }
 
+/// `Some(false)` when the named text-projection file is a readable safetensors without the LTX
+/// projection weights; `None` when it is not found or its header cannot tell.
+pub(crate) fn ltx_text_projection_selected(roots: &[PathBuf], name: &str) -> Option<bool> {
+    let parts: Vec<_> = name.split(['/', '\\']).collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(':'))
+    {
+        return None;
+    }
+    let categories = crate::model_check::categories("textProjections");
+    roots.iter().find_map(|root| {
+        crate::settings::model_locations(root)
+            .into_iter()
+            .filter(|(category, _)| categories.contains(category))
+            .find_map(|(_, base)| {
+                let path = parts.iter().fold(base, |p, part| p.join(part));
+                path.is_file()
+                    .then(|| crate::model_families::ltx_text_projection_present(&path))
+                    .flatten()
+            })
+    })
+}
+
 fn describe(category: &str, base: &Path, path: &Path) -> Result<LocalModel, String> {
     let shown = path
         .to_str()

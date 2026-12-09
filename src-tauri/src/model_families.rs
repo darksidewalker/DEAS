@@ -906,6 +906,26 @@ mod gguf_parser_tests {
 /// the model's `lq_proj_in.conv1` takes `3 * (4 * factor)^2` pixel-unshuffled channels (192 = x2,
 /// 768 = x4); the x2 and x4 decoders share every shape, so only their `config.upscale_factor`
 /// metadata tells them apart (ComfyUI refuses a decoder without it).
+/// Whether a file picked for the LTX text-projection slot carries the projection ComfyUI's
+/// `ltxv` text-encoder loader needs (`comfy/text_encoders/lt.py`): `Some(false)` for a readable
+/// safetensors without it (for example a plain Gemma text encoder, which loads with an empty
+/// projection and fails at text encode), `None` when the header cannot tell (GGUF, unreadable).
+pub(crate) fn ltx_text_projection_present(path: &Path) -> Option<bool> {
+    if !safetensors(path) {
+        return None;
+    }
+    let (head, _) = read_header(path)?;
+    Some(head.keys().any(|key| {
+        [
+            "text_embedding_projection.weight",
+            "text_embedding_projection.aggregate_embed.weight",
+            "text_embedding_projection.video_aggregate_embed.weight",
+        ]
+        .iter()
+        .any(|suffix| key.ends_with(suffix))
+    }))
+}
+
 pub(crate) fn relay_vsr_scale(category: &str, path: &Path) -> Option<u8> {
     if !safetensors(path) {
         return None;

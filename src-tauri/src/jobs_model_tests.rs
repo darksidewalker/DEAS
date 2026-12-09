@@ -373,6 +373,55 @@ fn model_check_second_encoder_uses_projection_slot_and_override_never_hides_corr
 }
 
 #[test]
+fn ltx_text_projection_slot_refuses_a_plain_text_encoder_even_with_the_override() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("text_encoders");
+    std::fs::create_dir(&dir).unwrap();
+    let write = |name: &str, keys: &[&str]| {
+        let mut head = json!({});
+        for (i, key) in keys.iter().enumerate() {
+            head[*key] = json!({"dtype":"U8","shape":[1],"data_offsets":[i, i + 1]});
+        }
+        let header = serde_json::to_vec(&head).unwrap();
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend(header);
+        bytes.extend(vec![0u8; keys.len()]);
+        std::fs::write(dir.join(name), bytes).unwrap();
+    };
+    write(
+        "gemma-plain.safetensors",
+        &[
+            "language_model.model.layers.0.mlp.down_proj.weight",
+            "language_model.model.embed_tokens.weight",
+        ],
+    );
+    write(
+        "projection.safetensors",
+        &[
+            "text_embedding_projection.audio_aggregate_embed.weight",
+            "text_embedding_projection.video_aggregate_embed.weight",
+        ],
+    );
+    let context = |projection: &str| {
+        json!({"family":"ltx-2","textEncoder":"gemma.gguf","ltx":{"textProjection":projection},
+            "componentOverrides":{"textEncoders":true,"vaes":true,"audioVaes":true,"textProjections":true}})
+    };
+    let mut models = LocalModels {
+        roots: vec![root.path().into()],
+        selected: vec![],
+        context: context("gemma-plain.safetensors"),
+    };
+    let err = models.validate().unwrap_err();
+    assert!(err.contains("MODEL_COMPONENT_MISMATCH"), "{err}");
+    assert!(err.contains("not an LTX text projection"), "{err}");
+    models.context = context("projection.safetensors");
+    assert!(models.validate().is_ok());
+    // GGUF or missing files are not judged by this header check.
+    models.context = context("projection.gguf");
+    assert!(models.validate().is_ok());
+}
+
+#[test]
 fn model_check_top_level_audio_vae_uses_audio_vae_slot() {
     // Standalone `h3-face-refine` carries `audioVae` at the top level, not in a block.
     let root = tempfile::tempdir().unwrap();
