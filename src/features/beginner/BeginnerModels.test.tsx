@@ -10,7 +10,8 @@ import {MODEL_GUIDES,baseGuide,matchesGuide} from './modelGuides';
 import type {LocalModel} from '../../lib/models';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(async()=>null),isTauri:()=>true}));
 vi.mock('../../lib/downloads',async original=>({...await original<typeof import('../../lib/downloads')>(),readDownloadCatalog:vi.fn()}));
-vi.mock('../downloads/DownloadPluginPanel',()=>({DownloadPanel:({initialEntryId,initialCategory}:{initialEntryId:string;initialCategory?:string})=><div data-real-download-entry={initialEntryId} data-real-download-category={initialCategory}/> }));
+const assignFile:LocalModel={name:'my_custom_encoder.safetensors',category:'text_encoders',path:'/m/te-custom',size:1,info:null};
+vi.mock('../downloads/DownloadPluginPanel',()=>({DownloadPanel:({initialEntryId,initialCategory,assign}:{initialEntryId:string;initialCategory?:string;assign?:{modelName:string;categories:readonly string[];onAssign:(m:LocalModel)=>void}})=><div data-real-download-entry={initialEntryId} data-real-download-category={initialCategory} data-assign-for={assign?.modelName} data-assign-categories={assign?.categories.join(',')}>{assign&&<button type="button" onClick={()=>assign.onAssign(assignFile)}>mock assign</button>}</div> }));
 const models:LocalModel[]=[{name:'Krea.safetensors',category:'diffusion_models',path:'/m/krea',size:10,info:null,family:'krea-2'},{name:'MOSS.safetensors',category:'diffusion_models',path:'/m/moss',size:10,info:null,family:'moss-image'},{name:'video.safetensors',category:'diffusion_models',path:'/m/video',size:10,info:null,family:'minimax-h3'},{name:'unknown.safetensors',category:'checkpoints',path:'/m/unknown',size:10,info:null}];
 const entries=[{id:'moss',label:'MOSS',providerId:'hf',scope:'repo' as const,locator:'provider/model',kind:'model',target:'diffusion_models',media:'image' as const},{id:'video',label:'Video',providerId:'hf',scope:'repo' as const,locator:'provider/video',kind:'model',target:'diffusion_models',media:'video' as const}];
 beforeEach(()=>{localStorage.clear();localStorage.setItem('deas.locale.v1','en');vi.mocked(readDownloadCatalog).mockResolvedValue({version:1,providers:[],entries});});
@@ -54,6 +55,33 @@ test('installed cards show contextual advice and companion links never select or
  fireEvent.click(screen.getByRole('button',{name:'Library · Text encoder'}));
  expect(document.querySelector('[data-real-download-category]')?.getAttribute('data-real-download-category')).toBe('text_encoders');
  expect(use).not.toHaveBeenCalled();expect(invoke).not.toHaveBeenCalled();
+});
+
+test('companion advice reads the whole library, not only the main-model cards',()=>{
+ const encoder:LocalModel={name:'qwen3vl_4b_fp8_scaled.safetensors',category:'text_encoders',path:'/m/te',size:1,info:null,component:'qwen3-vl-4b'};
+ const vae:LocalModel={name:'qwen_image_vae.safetensors',category:'vae',path:'/m/vae',size:1,info:null,component:'wan-2.1-vae'};
+ render(<I18nProvider><BeginnerModels models={[models[0]]} library={[models[0],encoder,vae]} onUse={()=>{}} onRefresh={()=>{}} reason={()=>''} loading={false}/></I18nProvider>);
+ expect(screen.getAllByRole('button',{name:/Use this model/})).toHaveLength(1);
+ expect(document.querySelector('[data-model-companion]')).toBeNull();
+});
+
+test('Library opened from a card assigns the picked file to that card and the card remembers it',()=>{
+ const library=[models[0],{...assignFile}];
+ const view=()=>render(<I18nProvider><BeginnerModels models={[models[0]]} library={library} onUse={()=>{}} onRefresh={()=>{}} reason={()=>''} loading={false}/></I18nProvider>);
+ view();
+ fireEvent.click(screen.getByRole('button',{name:'Library · Text encoder'}));
+ const panel=document.querySelector('[data-real-download-category]')!;
+ expect(panel.getAttribute('data-assign-for')).toBe('Krea');expect(panel.getAttribute('data-assign-categories')).toBe('text_encoders,clip');
+ fireEvent.click(screen.getByRole('button',{name:'mock assign'}));
+ expect(document.querySelector('[data-real-download-category]')).toBeNull();
+ expect(document.querySelector('[data-model-companion="textEncoders"]')).toBeNull();
+ expect(document.querySelector('[data-model-assigned="textEncoders"]')?.textContent).toContain(assignFile.name);
+ expect(document.querySelector('[data-model-companion="vaes"]')).toBeTruthy();
+ cleanup();view();
+ expect(document.querySelector('[data-model-assigned="textEncoders"]')?.textContent).toContain(assignFile.name);
+ fireEvent.click(screen.getByRole('button',{name:'Clear assignment'}));
+ expect(document.querySelector('[data-model-assigned]')).toBeNull();expect(document.querySelector('[data-model-companion="textEncoders"]')).toBeTruthy();
+ expect(invoke).not.toHaveBeenCalled();
 });
 
 test('style tags are non-exclusive and search is accent-insensitive with multiple terms',()=>{

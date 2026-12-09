@@ -2454,3 +2454,18 @@ test('an H3 model without a VAE suggests the Comfy-Org VAE files, filtered to th
  expect(dialog.textContent).not.toContain('minimax_h3_t2va_bf16');
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
+
+test('LTX with two passes sends the spatial upscaler the picker shows when the user never touched it',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ localStorage.setItem('deas.pref.studio.run.checkpoint',JSON.stringify('LTX2/ltx.safetensors'));
+ localStorage.setItem('deas.pref.studio.run.video',JSON.stringify({seconds:2,fps:24,passes:2,upscaler:'',shiftHigh:5,shiftLow:5,refinerStep:2,shiftVideo:10,shiftAudio:3,audioVae:'',textProjection:''}));
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ const shown='ltx-2.3-spatial-upscaler-x2-1.1.safetensors';
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','LatentUpscaleModelLoader','LTXVLatentUpsampler'],latentUpscaleModels:[shown],textEncoders:[ltxModels[1].name,ltxModels[2].name],vaes:[ltxModels[3].name,ltxModels[4].name]}});
+ vi.mocked(runWorkbenchJob).mockImplementation(async()=>({id:'job-p',baseUrl:'http://127.0.0.1:7801/',promptId:'p',state:'succeeded',outputs:[],error:null,generationReady:false,intent:vi.mocked(runWorkbenchJob).mock.lastCall![1]} as JobStatus));
+ render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalled());
+ expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({family:'ltx-2',ltx:{passes:2,spatialUpscaler:shown}});
+});

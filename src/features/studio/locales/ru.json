@@ -1646,5 +1646,8 @@
   "studio.music.flashDuration": "Макс. длительность (с)",
   "studio.music.flashDurationHint": "Это потолок, а не цель — песня может закончиться раньше. До 600 секунд.",
   "studio.music.flashSettings": "Настройки Flash",
-  "studio.music.flashAbc": "ABC-нотация"
+  "studio.music.flashAbc": "ABC-нотация",
+  "models.assign.button": "Назначить этот файл для {model}",
+  "models.assign.assigned": "назначено вами",
+  "models.assign.clear": "Убрать назначение"
 }

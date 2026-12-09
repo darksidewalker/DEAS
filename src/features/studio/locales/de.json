@@ -1646,5 +1646,8 @@
   "studio.music.flashDuration": "Max. Länge (s)",
   "studio.music.flashDurationHint": "Obergrenze, kein Ziel — der Song kann früher enden. Bis 600 Sekunden.",
   "studio.music.flashSettings": "Flash-Einstellungen",
-  "studio.music.flashAbc": "ABC-Score"
+  "studio.music.flashAbc": "ABC-Score",
+  "models.assign.button": "Diese Datei {model} zuweisen",
+  "models.assign.assigned": "von dir zugewiesen",
+  "models.assign.clear": "Zuweisung entfernen"
 }

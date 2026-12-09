@@ -1646,5 +1646,8 @@
   "studio.music.flashDuration": "Maximum length (s)",
   "studio.music.flashDurationHint": "A ceiling, not a target — the song can finish earlier. Up to 600 seconds.",
   "studio.music.flashSettings": "Flash settings",
-  "studio.music.flashAbc": "ABC score"
+  "studio.music.flashAbc": "ABC score",
+  "models.assign.button": "Assign this file to {model}",
+  "models.assign.assigned": "assigned by you",
+  "models.assign.clear": "Clear assignment"
 }

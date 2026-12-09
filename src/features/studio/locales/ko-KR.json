@@ -1646,5 +1646,8 @@
   "studio.music.flashDuration": "최대 길이(초)",
   "studio.music.flashDurationHint": "목표가 아닌 상한선입니다 — 곡은 더 일찍 끝날 수 있습니다. 최대 600초.",
   "studio.music.flashSettings": "Flash 설정",
-  "studio.music.flashAbc": "ABC 악보"
+  "studio.music.flashAbc": "ABC 악보",
+  "models.assign.button": "이 파일을 {model}에 할당",
+  "models.assign.assigned": "직접 할당함",
+  "models.assign.clear": "할당 해제"
 }

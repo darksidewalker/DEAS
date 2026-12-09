@@ -1646,5 +1646,8 @@
   "studio.music.flashDuration": "Maks. süre (sn)",
   "studio.music.flashDurationHint": "Hedef değil üst sınırdır — şarkı daha erken bitebilir. En fazla 600 saniye.",
   "studio.music.flashSettings": "Flash ayarları",
-  "studio.music.flashAbc": "ABC notası"
+  "studio.music.flashAbc": "ABC notası",
+  "models.assign.button": "Bu dosyayı {model} için ata",
+  "models.assign.assigned": "sizin tarafınızdan atandı",
+  "models.assign.clear": "Atamayı kaldır"
 }
