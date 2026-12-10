@@ -125,10 +125,20 @@ it('on AMD shows the speed advice and keeps Sage out of the picker unless it is 
  expect(screen.getByRole('option',{name:/^Split/})).toBeTruthy();
  const advice=document.querySelector('[data-startup-amd-advice]')!;
  expect(advice.querySelector('summary')!.textContent).toBe('AMD speed advice');
- expect([...advice.querySelectorAll('[data-startup-amd-tip]')].map(e=>e.getAttribute('data-startup-amd-tip'))).toEqual(['pinned','mmap','dynamicVram']);
- expect(advice.textContent).not.toMatch(/docs\/|Not included yet|SageAttention|MIOpen/);
+ expect([...advice.querySelectorAll('[data-startup-amd-tip]')].map(e=>e.getAttribute('data-startup-amd-tip'))).toEqual(['speed','fast','pinned','mmap','reserve']);
+ // One plain line each; the reason lives in the tooltip, never in the visible text.
+ expect(advice.querySelector('p')!.textContent).toBe('Experimental. Try one at a time.');
+ expect([...advice.querySelectorAll('[data-startup-amd-tip]')].map(e=>e.textContent)).toEqual(['Speed+: Yes','--fast: No','Disable pinned memory: If you need more RAM','Load model files without memory mapping (uses more RAM): If loading models is slow','Reserve VRAM for other software (GB): 1 GB, if you get out-of-memory errors']);
+ for(const tip of advice.querySelectorAll('[data-startup-amd-tip]'))expect(tip.getAttribute('title')).toBeTruthy();
+ expect(advice.textContent).not.toMatch(/docs\/|Not included yet|SageAttention|MIOpen|measured|s per step/i);
  for(const tip of advice.querySelectorAll('[data-startup-amd-tip]'))expect(tip.textContent).not.toMatch(/^startup\./);
- for(const locale of ['en','de','fr','ja','ko-KR','ru','tr','zh']){const d=bundledCatalog.dictionaries[locale];for(const key of ['startup.amd.title','startup.amd.help','startup.amd.pinned','startup.amd.mmap','startup.amd.dynamicVram','startup.flag.disable-pinned-memory','startup.flag.disable-mmap','startup.attn.use-split-cross-attention','startup.attn.use-quad-cross-attention'])expect(d[key],`${locale} ${key}`).toBeTruthy();}
+ for(const locale of ['en','de','fr','ja','ko-KR','ru','tr','zh']){const d=bundledCatalog.dictionaries[locale];for(const key of ['startup.amd.title','startup.amd.help','startup.amd.helpWhy','startup.amd.when.yes','startup.amd.when.no','startup.amd.when.same','startup.amd.when.pinned','startup.amd.when.mmap','startup.amd.when.reserve','startup.amd.why.speed4','startup.amd.why.speed3','startup.amd.why.fast','startup.amd.why.pinned','startup.amd.why.mmap','startup.amd.why.reserve','startup.reserveVram','startup.flag.disable-pinned-memory','startup.flag.disable-mmap','startup.attn.use-split-cross-attention','startup.attn.use-quad-cross-attention'])expect(d[key],`${locale} ${key}`).toBeTruthy();}
+ cleanup();
+ // RDNA3 and other AMD cards: Speed+ adds no flag there, so the advice says it changes nothing.
+ vi.mocked(invoke).mockImplementation(async(c,a)=>c==='native_startup_read'?{startup:{preset:'speed',flags:[],fast:[]},packages:[],presets:{...presets,speed:{flags:[],fast:[]}},partner_flag:true,amd:true}:c==='native_job_current'?job:c==='native_workbench_current'?bench:(a as {startup:unknown}).startup);
+ mount();
+ await screen.findByRole('combobox',{name:'Attention backend'});
+ expect(document.querySelector('[data-startup-amd-tip="speed"]')!.textContent).toBe('Speed+: No change');
  cleanup();
  read({flags:['--use-sage-attention'],fast:[]});
  mount();

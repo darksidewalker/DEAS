@@ -16,7 +16,7 @@ const attention=['--use-pytorch-cross-attention','--use-ck-attention','--use-sag
  */
 const AMD_SAGE_OFFERED=false;
 /** AMD advice shown in the panel; evidence and links live in docs/BACKEND.md "AMD speed advice". */
-const amdAdvice=['pinned','mmap','dynamicVram'];
+const amdAdvice=['speed','fast','pinned','mmap','reserve'] as const;
 const vaes=['--fp32-vae','--bf16-vae','--cpu-vae'];
 const unets=['--bf16-unet','--fp16-unet'];
 const caches=['--cache-classic','--cache-none'];
@@ -81,8 +81,12 @@ export function StartupPanel({root,onRestart}:{root:string;onRestart:()=>void}){
    {cache==='lru'&&<label className="startup-field" data-startup-field="cacheLru"><span>{t('startup.cacheLru')}</span><NumberField min={1} max={10000} step={1} text={String(shown.cacheLru)} onCommit={n=>{if(Number.isSafeInteger(n))edit({...shown,cacheLru:n});}}/></label>}
   </details>
   {amd&&<details className="startup-advanced" data-startup-amd-advice><summary>{t('startup.amd.title')}</summary>
-   <p className="aio-help">{t('startup.amd.help')}</p>
-   <ul>{amdAdvice.map(id=><li key={id} className="aio-help" data-startup-amd-tip={id}>{t(`startup.amd.${id}`)}</li>)}</ul>
+   <p className="aio-help" title={t('startup.amd.helpWhy')}>{t('startup.amd.help')}</p>
+   <ul>{amdAdvice.map(id=>{const rdna4=presets?.speed.flags.includes('--use-ck-attention')??false;
+    const label=id==='speed'?t('startup.preset.speed'):id==='fast'?'--fast':id==='pinned'?t('startup.flag.disable-pinned-memory'):id==='mmap'?t('startup.flag.disable-mmap'):t('startup.reserveVram');
+    const when=id==='speed'?t(rdna4?'startup.amd.when.yes':'startup.amd.when.same'):id==='fast'?t('startup.amd.when.no'):t(`startup.amd.when.${id}`);
+    const why=t(id==='speed'?(rdna4?'startup.amd.why.speed4':'startup.amd.why.speed3'):`startup.amd.why.${id}`);
+    return <li key={id} className="aio-help" data-startup-amd-tip={id} title={why}><strong>{label}:</strong> {when}</li>;})}</ul>
   </details>}
   <div className="aio-actions"><button type="button" className="aio-confirm-button" data-startup-apply disabled={!native||busy||JSON.stringify(value)===saved} onClick={()=>void apply()}>{t('startup.apply')}</button></div>
   {message&&<p className="aio-help" role="status">{message}</p>}

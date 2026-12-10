@@ -76,7 +76,17 @@ RTX Video refine/frame generation and the Sage/Radial/Flash install options stay
 
 ### AMD speed advice
 
-On an AMD environment the Startup panel shows **AMD speed advice**: only the first three rows below, the ones you can change yourself. The panel names no files or sources. The last three rows (MIOpen/TunableOp, the ComfyUI 3D-convolution fixes, SageAttention) are kept here as background only. Every item below was measured by other users on their own hardware, not by DEAS on yours. Change one option at a time under Custom and time the same job before and after.
+On an AMD environment the Startup panel shows **AMD speed advice** as a plain list, headed *Experimental. Try one at a time.* Each line is a setting and when to use it; hovering it shows the reason (a tooltip), and the sources are only here:
+
+| Line in the panel | RDNA4 (`gfx1200`/`gfx1201`) | RDNA3 and other AMD |
+|---|---|---|
+| Speed+ | Yes | No change (Speed+ adds nothing there) |
+| --fast | No | No |
+| Disable pinned memory | If you need more RAM | same |
+| Load without memory mapping | If loading models is slow | same |
+| Reserve VRAM | 1 GB, if you get out-of-memory errors | same |
+
+The panel tells RDNA4 from other AMD cards by whether its Speed+ preset adds Comfy Kitchen attention. The table below holds the evidence; its MIOpen/TunableOp, 3D-convolution, MiniMax H3 dynamic-VRAM and SageAttention rows are background only and do not appear in the panel. Every item below was measured by other users on their own hardware, not by DEAS on yours. Change one option at a time under Custom and time the same job before and after.
 
 | Advice | What it does | Evidence (as reported) |
 |---|---|---|
