@@ -136,7 +136,9 @@ def serve():
                     reply = session_round(model, request)
             except Exception as error:
                 # Never expose exception text: tokenizer/model errors can contain the user's prompt.
-                reply = {"error": "memory" if isinstance(error, MemoryError) else "context" if "exceed context" in str(error) else "no_vision" if "no_vision" in str(error) else stage}
+                reply = {"error": "memory" if isinstance(error, MemoryError) else "context" if "exceed context" in str(error) else "no_vision" if "no_vision" in str(error) else stage,
+                         # The type name only (for DEAS Logs); the message stays private.
+                         "kind": type(error).__name__}
             protocol.write(json.dumps(reply, ensure_ascii=True).encode("utf-8") + b"\n")
             protocol.flush()
     finally:
@@ -213,9 +215,10 @@ def main():
                 protocol.write(encoded)
         finally:
             os.close(output)
-    except Exception:
+    except Exception as error:
         # Never expose exception text: tokenizer/model errors can contain the user's prompt.
-        sys.stderr.write("Local LLM worker failed\n")
+        # The type name alone is logged by DEAS.
+        sys.stderr.write(f"Local LLM worker failed: {type(error).__name__}\n")
         return 1
     return 0
 
