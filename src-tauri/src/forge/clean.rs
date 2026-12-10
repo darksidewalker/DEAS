@@ -351,10 +351,15 @@ pub fn space_underscores(text: &str, protected: &[&str]) -> (String, usize) {
                 return piece.to_string();
             }
             let chars: Vec<char> = piece.chars().collect();
+            let variable = in_variable(&chars);
             let spaced: String = chars
                 .iter()
                 .enumerate()
                 .map(|(i, &c)| {
+                    // A prompt variable (`$Species_Kemonomimi`) is a name, not a tag.
+                    if variable[i] {
+                        return c;
+                    }
                     let before = i.checked_sub(1).map(|j| chars[j]);
                     let after = chars.get(i + 1).copied();
                     let left = before.is_some_and(|b| b.is_alphanumeric() || b == ')' || b == '\\');
@@ -373,6 +378,38 @@ pub fn space_underscores(text: &str, protected: &[&str]) -> (String, usize) {
         })
         .collect();
     (pieces.join(","), changed)
+}
+
+/// Marks the characters of `$name` / `${name}` prompt-variable tokens (`$$` is a literal).
+fn in_variable(chars: &[char]) -> Vec<bool> {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut marked = vec![false; chars.len()];
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '$' {
+            i += 1;
+            continue;
+        }
+        if chars.get(i + 1) == Some(&'$') {
+            i += 2;
+            continue;
+        }
+        let start = i + 1 + usize::from(chars.get(i + 1) == Some(&'{'));
+        if !chars
+            .get(start)
+            .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_')
+        {
+            i += 1;
+            continue;
+        }
+        let mut end = start;
+        while end < chars.len() && ident(chars[end]) {
+            end += 1;
+        }
+        marked[i..end].iter_mut().for_each(|m| *m = true);
+        i = end;
+    }
+    marked
 }
 
 fn is_score(tag: &str) -> bool {
@@ -717,6 +754,16 @@ mod tests {
             "best quality, cat ears, sousou no frieren, o_o, ^_^, score_7_up, my_tag, makima (chainsaw man)"
         );
         assert_eq!(changed, 4);
+        // Prompt variables keep their underscores; the tag beside them is still respelled.
+        let (text, changed) = space_underscores(
+            "$Species_Kemonomimi, ${Character_Eyes} cat_ears, $$5_off, $Character___Face",
+            &[],
+        );
+        assert_eq!(
+            text,
+            "$Species_Kemonomimi, ${Character_Eyes} cat ears, $$5 off, $Character___Face"
+        );
+        assert_eq!(changed, 2);
     }
 
     #[test]
