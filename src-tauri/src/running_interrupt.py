@@ -49,7 +49,15 @@ async def interrupt_running(request):
         if (len(running) == 1 and running[0][1] == data["prompt_id"]
                 and running[0][3].get("client_id") == data["client_id"]
                 and same_json(running[0][2], data["prompt"])):
-            nodes.interrupt_processing()
+            hook = getattr(queue, "interrupt_prompt", None)
+            if callable(hook):
+                # Core >= 0.48 (issue #98): the hook routes to the executor's prompt-scoped
+                # interrupt, so only the matched run is marked and a successor cannot
+                # inherit the flag. Same lock the core's own interrupt_if_running holds.
+                hook(data["prompt_id"])
+            else:
+                # Core <= 0.47: the global flag; the next execution resets it.
+                nodes.interrupt_processing()
             logging.info("DEAS scoped running interruption signalled")
             return web.Response(status=200)
     return web.Response(status=409)

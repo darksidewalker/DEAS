@@ -155,6 +155,27 @@ fn running_interrupt_protocol_accepts_current_core_and_rejects_moved_lock() {
         "nodes.py",
         "def interrupt_processing(value=True):\n    pass\n"
     ));
+    // Issue #98 (ComfyUI 0.48+): the async multi-prompt protocol — per-run interrupt state,
+    // the queue's `interrupt_prompt` hook and the executor resetting the flag from the new
+    // run's own state at turn acquisition — must be accepted, and a rewired reset refused.
+    let ok_b = "class PromptQueue:\n    def __init__(self):\n        self.mutex = threading.RLock()\n        self.not_empty = threading.Condition(self.mutex)\n        self.on_change = lambda: None\n        self.interrupt_prompt = lambda prompt_id: nodes.interrupt_processing()\n\n    def get(self, timeout=None):\n        with self.not_empty:\n            pass\n\n    def task_done(self, item_id, history_result, status, process_item=None):\n        with self.mutex:\n            pass\n\n    def get_current_queue(self):\n        with self.mutex:\n            pass\n\nclass PromptExecutor:\n    def interrupt(self, prompt_id=None):\n        for run in self.runs:\n            if prompt_id is None or run.prompt_id == prompt_id:\n                run.interrupted = True\n\n    async def acquire_turn(self, run):\n        self.turn_holder = run\n        run.blocked = False\n        nodes.interrupt_processing(run.interrupted)\n";
+    assert!(interrupt_protocol("execution.py", ok_b));
+    let main_b = "e = execution.PromptExecutor(server_instance)\n    q.interrupt_prompt = e.interrupt\n    asyncio.run(prompt_worker_loop(q, server_instance, asset_manager, e))\n";
+    assert!(interrupt_protocol("main.py", main_b));
+    // A successor inheriting the flag: the reset must come from the new run's own state.
+    assert!(!interrupt_protocol(
+        "execution.py",
+        &ok_b.replace("nodes.interrupt_processing(run.interrupted)", "pass")
+    ));
+    assert!(!interrupt_protocol(
+        "execution.py",
+        &ok_b.replace("run.interrupted = True", "pass")
+    ));
+    // Without the hook wiring the queue signal would not reach the scoped executor interrupt.
+    assert!(!interrupt_protocol(
+        "main.py",
+        "asyncio.run(prompt_worker_loop(q, server_instance))"
+    ));
 }
 
 #[test]

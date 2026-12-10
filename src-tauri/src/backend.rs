@@ -418,16 +418,42 @@ fn interrupt_protocol(name: &str, text: &str) -> bool {
             let Some(queue) = text.find("class PromptQueue:").map(|i| &text[i..]) else {
                 return false;
             };
-            queue.contains("self.mutex = threading.RLock()")
+            if !(queue.contains("self.mutex = threading.RLock()")
                 && queue.contains("self.not_empty = threading.Condition(self.mutex)")
                 && locked_by(queue, "def get(self,", "with self.not_empty:")
                 && locked_by(queue, "def task_done(", "with self.mutex:")
-                && locked_by(queue, "def get_current_queue(", "with self.mutex:")
-                && def_body(text, "async def execute_async(")
-                    .is_some_and(|b| b.contains("nodes.interrupt_processing(False)"))
+                && locked_by(queue, "def get_current_queue(", "with self.mutex:"))
+            {
+                return false;
+            }
+            // Two known queue-to-flag protocols. Shape A (core up to 0.47): the executor
+            // resets the global flag at the start of every execution. Shape B (core 0.48+,
+            // issue #98): per-run interrupt state — the queue exposes an `interrupt_prompt`
+            // hook and the executor re-sets the flag from the run's OWN state at turn
+            // acquisition, so a foreign successor can never inherit a signalled flag.
+            if def_body(text, "async def execute_async(")
+                .is_some_and(|b| b.contains("nodes.interrupt_processing(False)"))
+            {
+                return true;
+            }
+            queue.contains("self.interrupt_prompt = lambda prompt_id: nodes.interrupt_processing()")
+                && def_body(text, "async def acquire_turn(self,")
+                    .is_some_and(|b| b.contains("nodes.interrupt_processing(run.interrupted)"))
+                && def_body(text, "def interrupt(self,")
+                    .is_some_and(|b| b.contains("run.interrupted = True"))
         }
-        "main.py" => def_body(text, "def prompt_worker(")
-            .is_some_and(|b| b.contains("q.get(") && b.contains("q.task_done(")),
+        "main.py" => {
+            // Shape A: the worker consumes and returns the queue itself.
+            if def_body(text, "def prompt_worker(")
+                .is_some_and(|b| b.contains("q.get(") && b.contains("q.task_done("))
+            {
+                return true;
+            }
+            // Shape B (0.48+): the worker loop is async and nested, so the safety statement
+            // is the hook wiring — the queue's interrupt hook must route to the executor's
+            // prompt-scoped interrupt before the loop runs.
+            text.contains("q.interrupt_prompt = e.interrupt")
+        }
         "nodes.py" => def_body(text, "def interrupt_processing(").is_some_and(|b| {
             b.contains("comfy.model_management.interrupt_current_processing(value)")
         }),
