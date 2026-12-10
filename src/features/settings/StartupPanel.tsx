@@ -16,7 +16,7 @@ const attention=['--use-pytorch-cross-attention','--use-ck-attention','--use-sag
  */
 const AMD_SAGE_OFFERED=false;
 /** AMD advice shown in the panel; evidence and links live in docs/BACKEND.md "AMD speed advice". */
-const amdAdvice=['pinned','mmap','dynamicVram','miopen','patches','sage'];
+const amdAdvice=['pinned','mmap','dynamicVram'];
 const vaes=['--fp32-vae','--bf16-vae','--cpu-vae'];
 const unets=['--bf16-unet','--fp16-unet'];
 const caches=['--cache-classic','--cache-none'];

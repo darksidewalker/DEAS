@@ -76,7 +76,7 @@ RTX Video refine/frame generation and the Sage/Radial/Flash install options stay
 
 ### AMD speed advice
 
-On an AMD environment the Startup panel shows **AMD speed advice**. Every item below was measured by other users on their own hardware, not by DEAS on yours. Change one option at a time under Custom and time the same job before and after.
+On an AMD environment the Startup panel shows **AMD speed advice**: only the first three rows below, the ones you can change yourself. The panel names no files or sources. The last three rows (MIOpen/TunableOp, the ComfyUI 3D-convolution fixes, SageAttention) are kept here as background only. Every item below was measured by other users on their own hardware, not by DEAS on yours. Change one option at a time under Custom and time the same job before and after.
 
 | Advice | What it does | Evidence (as reported) |
 |---|---|---|

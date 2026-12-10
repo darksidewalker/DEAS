@@ -433,7 +433,10 @@ mod tests {
         write(root.path(), s(&["--use-split-cross-attention"], &[])).unwrap();
         // One attention backend at a time, as ComfyUI's argparse group demands.
         for bad in [
-            s(&["--use-split-cross-attention", "--use-quad-cross-attention"], &[]),
+            s(
+                &["--use-split-cross-attention", "--use-quad-cross-attention"],
+                &[],
+            ),
             s(&["--use-quad-cross-attention", "--use-ck-attention"], &[]),
             s(&["--disable-mmap", "--disable-mmap"], &[]),
         ] {

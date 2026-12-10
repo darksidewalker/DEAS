@@ -125,9 +125,10 @@ it('on AMD shows the speed advice and keeps Sage out of the picker unless it is 
  expect(screen.getByRole('option',{name:/^Split/})).toBeTruthy();
  const advice=document.querySelector('[data-startup-amd-advice]')!;
  expect(advice.querySelector('summary')!.textContent).toBe('AMD speed advice');
- expect([...advice.querySelectorAll('[data-startup-amd-tip]')].map(e=>e.getAttribute('data-startup-amd-tip'))).toEqual(['pinned','mmap','dynamicVram','miopen','patches','sage']);
+ expect([...advice.querySelectorAll('[data-startup-amd-tip]')].map(e=>e.getAttribute('data-startup-amd-tip'))).toEqual(['pinned','mmap','dynamicVram']);
+ expect(advice.textContent).not.toMatch(/docs\/|Not included yet|SageAttention|MIOpen/);
  for(const tip of advice.querySelectorAll('[data-startup-amd-tip]'))expect(tip.textContent).not.toMatch(/^startup\./);
- for(const locale of ['en','de','fr','ja','ko-KR','ru','tr','zh']){const d=bundledCatalog.dictionaries[locale];for(const key of ['startup.amd.title','startup.amd.help','startup.amd.pinned','startup.amd.mmap','startup.amd.dynamicVram','startup.amd.miopen','startup.amd.patches','startup.amd.sage','startup.flag.disable-pinned-memory','startup.flag.disable-mmap','startup.attn.use-split-cross-attention','startup.attn.use-quad-cross-attention'])expect(d[key],`${locale} ${key}`).toBeTruthy();}
+ for(const locale of ['en','de','fr','ja','ko-KR','ru','tr','zh']){const d=bundledCatalog.dictionaries[locale];for(const key of ['startup.amd.title','startup.amd.help','startup.amd.pinned','startup.amd.mmap','startup.amd.dynamicVram','startup.flag.disable-pinned-memory','startup.flag.disable-mmap','startup.attn.use-split-cross-attention','startup.attn.use-quad-cross-attention'])expect(d[key],`${locale} ${key}`).toBeTruthy();}
  cleanup();
  read({flags:['--use-sage-attention'],fast:[]});
  mount();
