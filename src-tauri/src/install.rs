@@ -1344,6 +1344,42 @@ pub(crate) fn certifi_bundle(root: &Path) -> Option<PathBuf> {
         .fold(root.to_path_buf(), |path, part| path.join(part));
     bundle.is_file().then_some(bundle)
 }
+/// The repositories DEAS provisions into an environment — the only ones its isolated
+/// maintenance git may trust. A checkout owned by a *different* Windows account otherwise
+/// aborts every fetch/checkout with `dubious ownership` (git's cross-user guard), and the
+/// isolation law in `isolated` forbids reading a user gitconfig that could whitelist it.
+const GIT_SAFE_REPOS: [&str; 6] = [
+    "ComfyUI",
+    "ComfyUI/custom_nodes/ComfyUI-DaSiWa-Nodes",
+    "ComfyUI/custom_nodes/ComfyUI-GGUF",
+    "ComfyUI/custom_nodes/ComfyUI-HyperFlow-Flash",
+    "ComfyUI/custom_nodes/ComfyUI-Dials",
+    "ComfyUI/custom_nodes/ComfyUI-KJNodes",
+];
+/// Keeps the isolated git config in step with the provisioned repositories: the DEAS-owned
+/// `config/empty-gitconfig`, rewritten only when its bytes diverge. `safe.directory` entries
+/// are slash-separated on every platform (git's own repo-path form on Windows). Best effort:
+/// a failed write degrades to the previous `dubious ownership` refusal, never to a broken
+/// provisioning step, and an existing foreign content is replaced — the file is DEAS-managed.
+fn ensure_isolated_gitconfig(root: &Path) {
+    let mut config = String::from(
+        "# DEAS-managed isolated git config (provisioning/update children only).\n\
+         # Trust exactly the repositories DEAS provisions into this environment.\n[safe]\n",
+    );
+    for repo in GIT_SAFE_REPOS {
+        let path = root.join(repo).to_string_lossy().replace('\\', "/");
+        config.push_str(&format!("\tdirectory = {path}\n"));
+    }
+    let file = root.join("config").join("empty-gitconfig");
+    if std::fs::read_to_string(&file).is_ok_and(|current| current == config) {
+        return;
+    }
+    if let Some(parent) = file.parent() {
+        if std::fs::create_dir_all(parent).is_ok() {
+            let _ = write_owned_file(&file, config.as_bytes());
+        }
+    }
+}
 fn isolated(command: &mut Command, root: &Path) {
     // Keep only OS execution essentials. Remove inherited Python/pip/uv, proxies,
     // Git overrides and credentials so user configuration cannot redirect writes.
@@ -1387,6 +1423,7 @@ fn isolated(command: &mut Command, root: &Path) {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_GLOBAL", root.join("config/empty-gitconfig"));
+    ensure_isolated_gitconfig(root);
     if cfg!(windows) {
         if let Some(bundle) = certifi_bundle(root) {
             command.env("SSL_CERT_FILE", bundle);
@@ -4053,6 +4090,45 @@ mod tests {
         assert!(!env.contains_key("PYTHONPATH"));
         assert!(!env.contains_key("CUDA_VISIBLE_DEVICES"));
         assert!(!env.contains_key("PIP_INDEX_URL"));
+    }
+
+    #[test]
+    fn isolated_gitconfig_trusts_only_the_provisioned_repositories() {
+        let tmp = scratch();
+        let root = tmp.path().join("env");
+        std::fs::create_dir(&root).unwrap();
+        let mut command = Command::new("python");
+        isolated(&mut command, &root);
+        let file = root.join("config/empty-gitconfig");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("[safe]"));
+        for repo in GIT_SAFE_REPOS {
+            let expected = root.join(repo).to_string_lossy().replace('\\', "/");
+            assert!(
+                text.contains(&format!("directory = {expected}\n")),
+                "{repo} is not trusted"
+            );
+        }
+        // Never a blanket wildcard, and nothing outside the provisioned set.
+        assert!(!text.contains('*'));
+        assert_eq!(text.matches("directory = ").count(), GIT_SAFE_REPOS.len());
+        // Idempotent: a second run keeps the exact bytes (no rewrite churn).
+        let before = std::fs::read(&file).unwrap();
+        let mut again = Command::new("python");
+        isolated(&mut again, &root);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        // A foreign or stale file is replaced by the DEAS-managed content.
+        std::fs::write(&file, "[safe]\n\tdirectory = *\n").unwrap();
+        let mut third = Command::new("python");
+        isolated(&mut third, &root);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        // GIT_CONFIG_GLOBAL points at the managed file.
+        let global = command
+            .as_std()
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new("GIT_CONFIG_GLOBAL"))
+            .and_then(|(_, value)| value.map(|v| v.to_owned()));
+        assert_eq!(global, Some(file.into_os_string()));
     }
 
     #[test]
