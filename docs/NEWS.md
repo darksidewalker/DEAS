@@ -1,6 +1,6 @@
 # News
 
-## 0.4.2 (unreleased)
+## 0.4.2
 - **Fixed: Update environment works when the ComfyUI folder is owned by another Windows account.** The isolated provisioning git now trusts exactly DEAS's own repositories instead of refusing with a raw `dubious ownership` error.
 - **Fixed: Stop interrupts again on ComfyUI 0.48+ (#98).** The 0.4.1 start check refused the core's rewritten interrupt protocol, leaving Stop disabled on the new backend; both the old and the new protocol are now understood, and the interruption routes through the core's own per-prompt mechanism — the same scoped, single-job Stop as before.
 - **MiniMax H3 Image runs text-to-image.** The new family detects the image H3 checkpoints (no audio stream), uses the shared H3 encoder and its own image VAE, and follows the official Comfy-Org templates: one conditioning node carries prompt, canvas and the image latent; 6 steps at CFG 1 (the shipped pruned checkpoint is a 6-step model). Image edit with reference pictures and the first GPU run stay open.
