@@ -8,7 +8,7 @@ import {ExperienceWelcome,ExperienceSwitch} from './Experience';
 import {filterInstalled,installedMedia,catalogModels} from './modelCatalog';
 import {MODEL_GUIDES,baseGuide,matchesGuide} from './modelGuides';
 import type {LocalModel} from '../../lib/models';
-vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(async()=>null),isTauri:()=>true}));
+vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(async()=>null),isTauri:()=>true,convertFileSrc:(path:string)=>'asset://'+path}));
 vi.mock('../../lib/downloads',async original=>({...await original<typeof import('../../lib/downloads')>(),readDownloadCatalog:vi.fn()}));
 const assignFile:LocalModel={name:'my_custom_encoder.safetensors',category:'text_encoders',path:'/m/te-custom',size:1,info:null};
 vi.mock('../downloads/DownloadPluginPanel',()=>({DownloadPanel:({initialEntryId,initialCategory,assign}:{initialEntryId:string;initialCategory?:string;assign?:{modelName:string;categories:readonly string[];onAssign:(m:LocalModel)=>void}})=><div data-real-download-entry={initialEntryId} data-real-download-category={initialCategory} data-assign-for={assign?.modelName} data-assign-categories={assign?.categories.join(',')}>{assign&&<button type="button" onClick={()=>assign.onAssign(assignFile)}>mock assign</button>}</div> }));
@@ -118,4 +118,23 @@ test('catalog failure is visible and forwarded to the central native log without
  fireEvent.click(screen.getByRole('tab',{name:'Explore'}));await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain('could not be loaded'));
  expect(invoke).toHaveBeenCalledWith('native_logs_beginner_error',{operation:'catalog'});
  expect(screen.queryByText(/private token/)).toBeNull();
+});
+
+test('installed video models show their saved video cover, not a broken image',()=>{
+ const civitai={modelId:1,versionId:2,name:'H3 video',preview:'https://image.civitai.com/x/original=true/1.mp4',previewKind:'video'};
+ const clip:LocalModel={...models[2],name:'h3.safetensors',path:'/m/h3',localPreview:'/m/h3.mp4',info:{civitai} as unknown as LocalModel['info']};
+ const remoteOnly:LocalModel={...clip,name:'h3b.safetensors',path:'/m/h3b',localPreview:undefined};
+ const still:LocalModel={...models[0],path:'/m/still',localPreview:'/m/still.webp'};
+ const view=render(<I18nProvider><BeginnerModels models={[clip,remoteOnly,still]} onUse={()=>{}} onRefresh={()=>{}} reason={()=>''} loading={false}/></I18nProvider>);
+ const covers=[...view.container.querySelectorAll('.beginner-model-image')];
+ expect(covers).toHaveLength(3);
+ // No card may hand a video URL to an <img>.
+ for(const img of view.container.querySelectorAll('.beginner-model-image img'))expect(img.getAttribute('src')).not.toMatch(/\.mp4/);
+ expect(covers[0].querySelector('video')).not.toBeNull();
+ expect(covers[1].querySelector('video')).not.toBeNull();
+ expect(covers[2].querySelector('img')?.getAttribute('src')).toBe('asset:///m/still.webp');
+ fireEvent.click(covers[0]);
+ const dialog=document.querySelector('.beginner-preview-dialog') as HTMLElement;
+ expect(dialog.querySelector('video')?.getAttribute('src')).toBe('asset:///m/h3.mp4');
+ expect(dialog.querySelector('img')).toBeNull();
 });

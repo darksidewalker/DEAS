@@ -368,6 +368,10 @@ The small project dropdown attached to the right-hand side of the full-width Run
 
 Browsed and noneditable source previews use one action row beside Metadata on desktop. Narrow previews reserve a separate row for wrapped actions and warnings; editor and result actions retain their own rows. More menus stay within the action row’s width, scroll horizontally for unusually long single-line options, and open upward from bottom action rows. In side-by-side views, opening or starring an original uses that job’s captured source, not another currently edited draft.
 
+## Model card covers (Models page)
+
+An installed model's card shows the same cover as the Library: the preview file saved next to the model first, then its CivitAI preview, then the family guide picture or a *No preview* placeholder. Video previews (common for video models such as MiniMax H3) play muted while the pointer is over the card; the enlarged view plays them with controls.
+
 ## Assigning a text encoder or VAE to a model (Models page)
 
 A split model card (for example Krea 2 in `diffusion_models/`) says **Companion missing** for a text-encoder or VAE slot when no installed file matches that family by header identity or file name. The check reads the whole scanned library, so an installed matching file clears it.
