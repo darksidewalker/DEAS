@@ -44,7 +44,7 @@ export function QuickSettings({root,experience='advanced',onExperience}:{root?:s
    if(!frame||event.source!==frame.contentWindow||request?.source!=='deas-theme-editor'||!request.id||!request.op)return;
    const reply=(body:Record<string,unknown>)=>frame.contentWindow?.postMessage({source:'deas-theme-host',id:request.id,...body},'*');
    try{
-    if(request.op==='folders')reply({folders:await invoke<string[]>('native_theme_folders',{root})});
+    if(request.op==='folders')reply({...await invoke<{folders:string[];misnamed:{name:string;suggestion:string}[]}>('native_theme_folders',{root})});
     else if(request.op==='read')reply({base64:await invoke<string|null>('native_theme_read',{root,folder:request.folder,path:request.path})});
     else if(request.op==='write'){
      await invoke('native_theme_write',{root,folder:request.folder,path:request.path,base64:request.base64});

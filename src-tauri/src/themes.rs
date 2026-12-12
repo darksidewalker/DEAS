@@ -65,6 +65,35 @@ fn slug(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
+/// A folder name DEAS can use, for a folder Windows named e.g. `new-theme - Copy`.
+fn folder_suggestion(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out: String = out.trim_end_matches('-').chars().take(64).collect();
+    let out = out.trim_end_matches('-');
+    if out.is_empty() {
+        "my-theme".into()
+    } else {
+        out.into()
+    }
+}
+/// A theme folder the editor cannot open because of its name, with the name to rename it to.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct MisnamedFolder {
+    name: String,
+    suggestion: String,
+}
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ThemeFolders {
+    folders: Vec<String>,
+    misnamed: Vec<MisnamedFolder>,
+}
 fn label(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 120 && !value.chars().any(char::is_control)
 }
@@ -517,41 +546,54 @@ fn theme_target(root: &str, folder: &str, file: &str) -> Result<(PathBuf, u64), 
     Ok((parent.join(name), limit))
 }
 
-fn list_folders(root: &str) -> Result<Vec<String>, String> {
+fn list_folders(root: &str) -> Result<ThemeFolders, String> {
     let themes = environment(root)?.join("themes");
     let mut names = Vec::new();
+    let mut misnamed = Vec::new();
     if !themes
         .try_exists()
         .map_err(|_| "Cannot inspect themes folder")?
     {
-        return Ok(names);
+        return Ok(ThemeFolders {
+            folders: names,
+            misnamed,
+        });
     }
     plain(&themes, true)?;
     for entry in fs::read_dir(&themes).map_err(|_| "Cannot read themes folder")? {
         let entry = entry.map_err(|_| "Cannot read themes folder")?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !slug(&name) || !entry.path().is_dir() {
-            continue;
-        }
-        if !entry
-            .path()
-            .join("theme.json")
-            .try_exists()
-            .unwrap_or(false)
+        if !entry.path().is_dir()
+            || !entry
+                .path()
+                .join("theme.json")
+                .try_exists()
+                .unwrap_or(false)
         {
             continue;
         }
-        names.push(name);
-        if names.len() > 128 {
+        if slug(&name) {
+            names.push(name);
+        } else if name.chars().count() <= 120 && !name.chars().any(char::is_control) {
+            misnamed.push(MisnamedFolder {
+                suggestion: folder_suggestion(&name),
+                name,
+            });
+        }
+        if names.len() + misnamed.len() > 128 {
             return Err("Themes folder contains more than 128 entries".into());
         }
     }
     names.sort();
-    Ok(names)
+    misnamed.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(ThemeFolders {
+        folders: names,
+        misnamed,
+    })
 }
 
 #[tauri::command]
-pub async fn native_theme_folders(root: String) -> Result<Vec<String>, String> {
+pub async fn native_theme_folders(root: String) -> Result<ThemeFolders, String> {
     let result = tauri::async_runtime::spawn_blocking(move || list_folders(&root))
         .await
         .map_err(|_| "Theme folder listing could not complete".to_owned())

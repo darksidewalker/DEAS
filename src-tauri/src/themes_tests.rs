@@ -366,10 +366,19 @@ fn editor_reads_lists_and_writes_only_inside_one_pack() {
     put(&t, "new-theme", &manifest("new-theme"));
     put(&t, "other", &manifest("other-theme"));
     fs::create_dir_all(t.path().join("themes/no-manifest")).unwrap();
+    put(&t, "new-theme - Copy", &manifest("new-theme"));
+    let listed = list_folders(t.path().to_str().unwrap()).unwrap();
+    assert_eq!(listed.folders, ["new-theme", "other"]);
+    // A Windows copy is not hidden in silence: the editor names it and the folder name to use.
     assert_eq!(
-        list_folders(t.path().to_str().unwrap()).unwrap(),
-        ["new-theme", "other"]
+        listed.misnamed,
+        [MisnamedFolder {
+            name: "new-theme - Copy".into(),
+            suggestion: "new-theme-copy".into()
+        }]
     );
+    // The copy shares its ID with the original; remove it so the scan below sees two packs.
+    fs::remove_dir_all(t.path().join("themes/new-theme - Copy")).unwrap();
     let read = read_file(t.path().to_str().unwrap(), "new-theme", "theme.json").unwrap();
     assert!(String::from_utf8(STANDARD.decode(read.unwrap()).unwrap())
         .unwrap()
@@ -581,4 +590,13 @@ fn symbolic_links_are_rejected() {
     fs::create_dir_all(t.path().join("themes")).unwrap();
     symlink(p, t.path().join("themes/link")).unwrap();
     assert!(scan(t.path().to_str().unwrap()).unwrap().packs.is_empty());
+}
+
+#[test]
+fn misnamed_folders_get_a_lowercase_name_to_rename_to() {
+    assert_eq!(folder_suggestion("My Theme"), "my-theme");
+    assert_eq!(folder_suggestion("  Space__Blue (2)  "), "space-blue-2");
+    assert_eq!(folder_suggestion("Ünïcode"), "n-code");
+    assert_eq!(folder_suggestion("!!!"), "my-theme");
+    assert!(slug(&folder_suggestion(&"Long Name ".repeat(20))));
 }
