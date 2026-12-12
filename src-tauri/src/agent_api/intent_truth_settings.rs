@@ -905,8 +905,10 @@ async fn p4_combo_matrix_every_supported_mode_family_cell_lands_its_settings_car
     // the two stock-side ones pinned by the evidence test below.
     // 2026-12-09 (MD-10): +2 for minimax-h3-image — its t2i-only pipeline crosses the
     // t2i (27) and refine (24) gates; i2i/inpaint/upscale stay out (no i2i pipeline).
+    // 2026-12-12 (M-03): +2 for ace-music-flash — the music and t2m rows take the
+    // official-core family (8 → 9 each); no other row crosses its gates.
     assert_eq!(
-        cells, 158,
+        cells, 160,
         "the derived matrix size drifted from the sheet: {table:?}"
     );
     for (mode, families) in table {

@@ -2781,7 +2781,7 @@ mod tests {
         let app = router(plane_with_app_data(dir.path()));
         let (status, body) = call(&app, test_request("/v1/families")).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["count"], 43);
+        assert_eq!(body["count"], 44);
         assert_eq!(body["modes"], json!(defaults::MODES));
         let families = body["families"].as_array().expect("families");
         let find = |id: &str| {
