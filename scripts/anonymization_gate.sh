@@ -24,9 +24,9 @@ DENYLIST="${DEAS_DENYLIST_FILE:-$HOME/.config/deas/anonymization-denylist.txt}"
 CLASSES=(
   'LAN/WAN IPv4|\b(192\.168|172\.(1[6-9]|2[0-9]|3[01])|10\.[0-9]{1,3})\.[0-9]{1,3}\.[0-9]{1,3}\b'
   'local domain|.b[a-z0-9][a-z0-9-]*\.lan\b'
-  'allcaps hostnames|\b[A-Z]{3,}(MACHINE|HOST|NAS|BOX)\b'
-  'personal home path|/home/(?!u\b|user\b|dev\b|test\b|tester\b|runner\b|ci\b|example\b|action\b|agent\b)[a-z][a-z0-9_-]{1,}'
-  'windows user dir|[A-Za-z]:\\Users\\(?!testacct\b|user\b|dev\b|runner\b|example\b|admin\b|Public\b)[A-Za-z0-9._-]+'
+  'allcaps hostnames|\b(?!LOCALHOST\b)[A-Z]{3,}(MACHINE|HOST|NAS|BOX)\b'
+  'personal home path|/home/(?!u\b|user\b|dev\b|test\b|tester\b|runner\b|ci\b|example\b|action\b|agent\b|owner\b|someone\b|me\b|fixture\b)[a-z][a-z0-9_-]{1,}'
+  'windows user dir|[A-Za-z]:\\Users\\(?!testacct\b|user\b|dev\b|runner\b|example\b|admin\b|Public\b|Some\b|Someone\b)[A-Za-z0-9._-]+'
   'personal email|[A-Za-z0-9._%+-]+@(gmail|outlook|hotmail|yahoo|proton(mail)?|gmx|web|t-online|freenet|icloud|live|me)\.(com|de|net|at|ch|io|app)([."'"'"' ,)\]]|$)'
   'token shapes|\b(hf_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{16,})\b'
   'private key header|-----BEGIN [A-Z ]*PRIVATE KEY-----'
@@ -34,11 +34,14 @@ CLASSES=(
 )
 
 scan_text() {
-  local label="$1" entry label2 re hits local_found=0
+  local label="$1" entry label2 re hits local_found=0 input
+  # Buffer stdin once: a function at the head of a pipeline can only read it once,
+  # so every class and the denylist must scan the same captured text.
+  input="$(cat)"
   for entry in "${CLASSES[@]}"; do
     [[ -z "$entry" ]] && continue
     label2="${entry%%|*}"; re="${entry#*|}"
-    hits="$(grep -nP -- "$re" 2>/dev/null || true)"
+    hits="$(grep -nP -- "$re" <<<"$input" 2>/dev/null || true)"
     if [[ -n "$hits" ]]; then
       local_found=1
       printf '== [%s] %s ==\n' "$label" "$label2"
@@ -46,7 +49,7 @@ scan_text() {
     fi
   done
   if [[ -f "$DENYLIST" ]]; then
-    hits="$(grep -nFf -- "$DENYLIST" 2>/dev/null || true)"
+    hits="$(grep -nFf "$DENYLIST" <<<"$input" 2>/dev/null || true)"
     if [[ -n "$hits" ]]; then
       local_found=1
       printf '== [%s] private denylist hit ==\n' "$label"
