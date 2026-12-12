@@ -5,7 +5,7 @@ fn intent() -> Value {
         "recipeId":"music-generation","version":1,"family":"ace-music-flash","mode":"t2m",
         "style":"Warm jazz piano","lyrics":"[Verse]\nHello",
         "seed":42,"maxDuration":60.0,"abc":true,
-        "checkpoint":"ace_music_v1_flash_int8_convrot.safetensors","outputPrefix":"music/flash"
+        "checkpoint":"ACE-Music-V1-Flash/ace_music_v1_flash_int8_convrot.safetensors","outputPrefix":"music/flash"
     })
 }
 
@@ -16,7 +16,7 @@ fn flash_compiles_to_the_official_core_graph() {
     assert_eq!(g["1"]["class_type"], "CheckpointLoaderSimple");
     assert_eq!(
         g["1"]["inputs"]["ckpt_name"],
-        "ace_music_v1_flash_int8_convrot.safetensors"
+        "ACE-Music-V1-Flash/ace_music_v1_flash_int8_convrot.safetensors"
     );
     assert_eq!(g["M"]["class_type"], "TextEncodeAceMusicFlash");
     assert_eq!(g["M"]["inputs"]["clip"], json!(["1", 1]));
@@ -27,6 +27,8 @@ fn flash_compiles_to_the_official_core_graph() {
     assert_eq!(g["M"]["inputs"]["plan_mode"], "use supplied plan");
     assert_eq!(g["A"]["class_type"], "AceMusicFlashGenerateABC");
     assert_eq!(g["A"]["inputs"]["clip"], json!(["1", 1]));
+    // The core's API validation requires every non-optional input even with a default.
+    assert_eq!(g["A"]["inputs"]["max_abc_tokens"], json!(8192));
     // The encoder's real seconds size the latent; the zero-out feeds the negative.
     assert_eq!(g["L"]["class_type"], "EmptyAceMusicFlashLatentAudio");
     assert_eq!(g["L"]["inputs"]["seconds"], json!(["M", 1]));
@@ -128,4 +130,28 @@ fn flash_rejects_unsafe_names_and_legacy_wrapper_records() {
         i[legacy] = json!("leftover");
         assert!(compile(&i).is_err(), "{legacy} must be rejected");
     }
+}
+
+/// Node-schema gate helper: `DEAS_FLASH_GRAPH_DUMP=<dir> cargo test --lib flash_dump_graphs -- --ignored --nocapture`
+/// writes the production-compiled graph variants (score wired / fast route) for
+/// in-process `validate_prompt` against the real core nodes — the check that caught
+/// the omitted required `max_abc_tokens` widget the owner hit in testing.
+#[test]
+#[ignore]
+fn flash_dump_graphs() {
+    let dir = std::env::var("DEAS_FLASH_GRAPH_DUMP").expect("DEAS_FLASH_GRAPH_DUMP");
+    let mut with = intent();
+    with["abc"] = json!(true);
+    let mut without = intent();
+    without["abc"] = json!(false);
+    std::fs::write(
+        format!("{dir}/flash_abc_on.json"),
+        compile(&with).unwrap().to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        format!("{dir}/flash_abc_off.json"),
+        compile(&without).unwrap().to_string(),
+    )
+    .unwrap();
 }

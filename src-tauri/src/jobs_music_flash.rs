@@ -127,9 +127,11 @@ pub(super) fn compile(i: &Value) -> Result<Value, String> {
     if m.abc {
         // The official template's default route: the score node writes ABC + plan and
         // Generate Music consumes both ("use supplied plan" keeps them in sync).
+        // max_abc_tokens carries the node default explicitly: the core's API validation
+        // requires every non-optional input even when it has a default (owner-reported).
         g["A"] = json!({"class_type":"AceMusicFlashGenerateABC","inputs":{
             "clip":["1",1],"caption":m.style,"lyrics":m.lyrics,
-            "duration":m.max_duration,"seed":m.seed}});
+            "duration":m.max_duration,"seed":m.seed,"max_abc_tokens":8192}});
         g["M"]["inputs"]["abc"] = json!(["A", 0]);
         g["M"]["inputs"]["plan_mode"] = json!("use supplied plan");
         g["M"]["inputs"]["plan"] = json!(["A", 1]);
