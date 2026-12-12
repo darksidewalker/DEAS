@@ -1642,5 +1642,9 @@
   "studio.run.video.roles.sourceAsReference": "Ce modèle n’a pas d’entrée vidéo source. Ajoutez plutôt la vidéo comme Référence ; il lit les références vidéo.",
   "studio.run.video.roles.noInput": "Ce modèle n’a pas d’entrée pour ce rôle.",
   "studio.run.cont.sourceForeign": "Le checkpoint source a été choisi sur un autre endpoint backend. Exécuter la suite ou Tout exécuter le rattache si ce backend le conserve toujours sous la session ; sinon l'exécution explique pourquoi.",
-  "studio.run.cont.sourceRebound": "Source rattachée à ce backend : le checkpoint est toujours stocké sous cette session."
+  "studio.run.cont.sourceRebound": "Source rattachée à ce backend : le checkpoint est toujours stocké sous cette session.",
+  "studio.music.flashDuration": "Durée maximale (s)",
+  "studio.music.flashDurationHint": "Une borne, pas un objectif — la chanson peut se terminer plus tôt. Jusqu'à 600 secondes.",
+  "studio.music.flashSettings": "Paramètres Flash",
+  "studio.music.flashAbc": "Partition ABC"
 }

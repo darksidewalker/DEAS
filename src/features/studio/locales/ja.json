@@ -1642,5 +1642,9 @@
   "studio.run.video.roles.sourceAsReference": "このモデルにはソース動画の入力がありません。代わりに動画を参照として追加してください（動画の参照を読み込めます）。",
   "studio.run.video.roles.noInput": "このモデルにはこの役割の入力がありません。",
   "studio.run.cont.sourceForeign": "ソースチェックポイントが別のバックエンドエンドポイントで選択されました。このバックエンドがセッション下に保持していれば、「次を実行」または「すべて実行」で再接続されます。保持されていない場合は実行時に理由が表示されます。",
-  "studio.run.cont.sourceRebound": "ソースをこのバックエンドに再接続しました：チェックポイントは引き続きこのセッション下に保存されています。"
+  "studio.run.cont.sourceRebound": "ソースをこのバックエンドに再接続しました：チェックポイントは引き続きこのセッション下に保存されています。",
+  "studio.music.flashDuration": "最大の長さ（秒）",
+  "studio.music.flashDurationHint": "上限であり目標ではありません — 曲はより早く終わる可能性があります。最大600秒。",
+  "studio.music.flashSettings": "Flash設定",
+  "studio.music.flashAbc": "ABCスコア"
 }

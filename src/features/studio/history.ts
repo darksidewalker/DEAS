@@ -5,7 +5,7 @@ import { safeOutputPrefix } from '../../lib/outputNaming';
 import type { RecipeAllowlist } from '../../lib/execution';
 import { faceRefineStillNodes, isFaceRefineBlock } from '../../lib/sam3';
 import { defaultVideoOutput, isVideoEnhanceIntent, isVideoIntent, videoFrames } from '../../lib/videoIntent';
-import { aceDurationStep, aceMusicProfile, isAceMusicIntent, isAceSettings, isMusicIntent, type AceStepMusicIntent } from '../../lib/musicIntent';
+import { aceDurationStep, aceMusicProfile, isAceMusicFlashIntent, isAceMusicIntent, isAceSettings, isMusicIntent, type AceStepMusicIntent } from '../../lib/musicIntent';
 import { defaultOptions, type OptionsPref } from './OptionsPanel';
 import { relativeMediaPath } from '../../lib/media';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
@@ -108,6 +108,9 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
  const intent=structuredClone(record.intent),video=isVideoIntent(intent),image=isImageIntent(intent);
  const unsupported:string[]=[],unavailable:string[]=[];
  const environmentMismatch=origin(context.endpoint)!==record.backendOrigin;
+ // Flash records stay readable, not restorable: the Workbench restore branch shows the authoring
+ // text; historyProblems keeps Run blocked until the user edits. Legacy wrapper records fail the same way.
+ if(isMusicIntent(intent)&&isAceMusicFlashIntent(intent))return {intent,pipeline:'t2m',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['music intent'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
  if(isMusicIntent(intent)&&(intent.family==='yue2'?Object.hasOwn(intent,'ace')||Object.hasOwn(intent,'diffusion'):!isAceMusicIntent(intent)||!restorableAce(intent)))return {intent,pipeline:'t2m',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['music intent'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
  // TVE enhance jobs have no authoring controls in Studio; the record stays readable, not restorable.
  if(isVideoEnhanceIntent(intent))return {intent,pipeline:'v2v',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['video-enhance'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};

@@ -1642,5 +1642,9 @@
   "studio.run.video.roles.sourceAsReference": "此模型没有源视频输入。请改为把视频添加为参考；它可以读取视频参考。",
   "studio.run.video.roles.noInput": "此模型没有该角色的输入。",
   "studio.run.cont.sourceForeign": "源检查点是在另一个后端端点上选择的。如果此后端仍在该会话中保存它，“运行下一段”或“全部运行”会重新绑定它；否则运行时将说明原因。",
-  "studio.run.cont.sourceRebound": "源已重新绑定到此后端：该检查点仍保存在此会话下。"
+  "studio.run.cont.sourceRebound": "源已重新绑定到此后端：该检查点仍保存在此会话下。",
+  "studio.music.flashDuration": "最大时长（秒）",
+  "studio.music.flashDurationHint": "这是上限而非目标——歌曲可能提前结束。最长600秒。",
+  "studio.music.flashSettings": "Flash 设置",
+  "studio.music.flashAbc": "ABC 乐谱"
 }

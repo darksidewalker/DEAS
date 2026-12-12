@@ -1642,5 +1642,9 @@
   "studio.run.video.roles.sourceAsReference": "Dieses Modell hat keinen Quellvideo-Eingang. Füge das Video stattdessen als Referenz hinzu; es liest Video-Referenzen.",
   "studio.run.video.roles.noInput": "Dieses Modell hat keinen Eingang für diese Rolle.",
   "studio.run.cont.sourceForeign": "Der Quell-Checkpoint wurde auf einem anderen Backend-Endpunkt gewählt. Weiter ausführen bzw. Alle ausführen bindet ihn wieder an, wenn dieses Backend ihn noch unter der Sitzung gespeichert hat; sonst nennt der Lauf den Grund.",
-  "studio.run.cont.sourceRebound": "Quelle wieder an dieses Backend gebunden: der Checkpoint ist weiterhin unter dieser Sitzung gespeichert."
+  "studio.run.cont.sourceRebound": "Quelle wieder an dieses Backend gebunden: der Checkpoint ist weiterhin unter dieser Sitzung gespeichert.",
+  "studio.music.flashDuration": "Max. Länge (s)",
+  "studio.music.flashDurationHint": "Obergrenze, kein Ziel — der Song kann früher enden. Bis 600 Sekunden.",
+  "studio.music.flashSettings": "Flash-Einstellungen",
+  "studio.music.flashAbc": "ABC-Score"
 }

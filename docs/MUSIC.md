@@ -1,6 +1,6 @@
-# Music — Text to Music with YuE2 and ACE-Step
+# Music — Text to Music with YuE2, ACE-Step and ACE Music Flash
 
-[Documentation index](README.md) · [Studio](STUDIO.md) · [Open work](PLAN.md#43-music-yue2-and-ace-step)
+[Documentation index](README.md) · [Studio](STUDIO.md) · [Open work](PLAN.md#43-music-yue2-ace-step-and-ace-music-flash)
 
 Studio → Generate offers one **Music** entry in both Beginner and Advanced for YuE2 and resolved ACE-Step models. Without a cover source it uses Text to Music; explicitly choosing **Use for music cover** on an audio/video file switches YuE2 to Cover. **Remove music source** returns to supported text generation. The current mode and source are shown in Settings. ACE-Step remains text-only; unsupported cover/source states block Run rather than silently ignoring the source. Recipes compile natively to ComfyUI core nodes; no custom node pack is required for generation.
 
@@ -28,6 +28,14 @@ Duration is displayed and submitted on the model's latent clock: 1.5 uses 0.04 s
 **LoRAs (0.3.41).** ACE-Step takes LoRAs from the **LoRAs** dock (Advanced) and the Beginner LoRA list, each applied to the diffusion model with ComfyUI's `LoraLoaderModelOnly` before the sampling patch. DEAS recognises ACE-Step 1.5 LoRAs in the published PEFT form (`base_model.model.layers.N.….lora_A/B`, as `adapter_model.safetensors` from the ACE-Step trainer) from their header: width 2048 belongs to regular 1.5 (Base/SFT/Turbo), 2560 to 1.5 XL, and only LoRAs of the selected model's group are offered as matching. ComfyUI maps that form for ACE-Step 1.5; checked header-only against the DEAS ComfyUI revision (f08f28a): all 192 modules of a published 1.5 LoRA land on the model. Exports that nest the prefix several times (`base_model.model.base_model.model.…`) are not mapped by ComfyUI — they would load without effect — so DEAS leaves them unrecognised. ACE-Step 1.0 LoRAs can be selected but are not recognised by header (none was inspected); YuE2 takes no LoRAs. No song has been generated with a LoRA yet (no GPU run).
 
 ACE-Step shares the native FLAC saver, job queue, optional audio post-processing, metadata and history/Run Plan. Cover/Repaint is not enabled for ACE-Step. Real ComfyUI CPU schema validation uses scratch filename fixtures without loading weights; it does not prove model inference or perceptual output quality. Real-model and native Windows runtime acceptance remain outstanding in [PLAN](PLAN.md).
+
+## ACE Music V1 Flash
+
+Select **Music** and an ACE Music Flash checkpoint — the Comfy-Org all-in-one `ace_music_v1_flash_int8_convrot.safetensors` (6.9 GB) under `checkpoints/`. Header detection recognises the AIO file by the core's own two detection keys; a renamed file with the keys is listed, anything else is not. The official graph has no streaming, retake, repaint, stems or voice cloning — those live in the standalone ACE Music app, not in the ComfyUI nodes — and DEAS does not offer them.
+
+Style is the song description (required; the caption must fit the lyrics); Lyrics is optional and may use `[Verse]`/`[Chorus]` tags; empty lyrics means instrumental. Both editors write with the native **ACE-Step 1.5** Prompt Forge writer (Caption/Lyrics segments; no metadata is applied). Advanced adds the **ABC score** toggle: on — the official template's default — a second node writes the score and plan and Generate Music consumes both (best structure); off runs without a score (fastest). **Maximum length** is a ceiling, not a target: the song can finish earlier, bounded to 0.08–600 s on the model's 0.04 s frame grid (one frame at 25 fps); the compiler rejects off-grid values instead of rounding them, and refuses style+lyrics whose formatted prompt would exceed the core's 4096-character truncation limit. The real length comes back from the encoder and sizes the latent; output is 48 kHz stereo FLAC.
+
+The LM's stage sampling (music/ABC/plan temperatures, top-k/p, repetition penalties, penalty windows) and the loop depth keep their model defaults (see [MODEL_DEFAULTS](MODEL_DEFAULTS.md#ace-music-v1-flash-official-core-node-settings)); DEAS does not expose them yet. Recent history keeps Flash records readable but not restorable: Run stays blocked until the authoring text is edited.
 
 ## Selecting a music pipeline
 
@@ -89,6 +97,8 @@ Automated: Rust compiler/validation/prerequisite/FLAC-transport tests, header-de
 
 **Not verified:** the layout/screenshot gate does not switch Generate to the music pipelines, so narrow-width geometry of the music controls is unchecked; no song has been generated with real weights (GPU runs were not authorized in this slice), so music quality, ABC-mode behavior, cover melody relationship, scoped cancellation during generation and actual duration/sample-rate/VRAM are unmeasured. FLAC playback was exercised in the Chromium test runtime only — Linux WebKitGTK and Windows WebView2 playback and the Windows runtime are not verified. SheetSage2 list multiplicity on a live backend was not observed.
 
+**ACE Music Flash (0.4.5).** The official-path slice is covered by the Rust compiler/detection tests, typecheck, test:core and the targeted vitest suites above. A real 30 s song ran on a throwaway Windows backend (RTX 4070 Ti SUPER, INT8 convrot, Dec 11 core code overlay): the official nodes accepted the DEAS-shaped graph, the prompt executed in 15.76 s and the FLAC verified as 30.000 s, 48 kHz stereo. Native DEAS click-through, Windows-app playback/export and audio post-pairing remain open in [PLAN](PLAN.md#m-03--ace-music-v1-flash-official-comfyui-core-nodes).
+
 ## License notice
 
-The inspected YuE2 checkpoint header declares CC-BY-NC-4.0. Verify the model card, the SheetSage2 encoder terms and the ComfyUI core license before adding either to a download catalog or redistributing outputs commercially. This page is a usage note, not legal advice.
+The inspected YuE2 checkpoint header declares CC-BY-NC-4.0. The ACE Music V1 Flash weights are released under the ACE Music v1 Flash Community License Agreement (the code is Apache-2.0; the language model derives from the Apache-licensed Qwen3.5-2B-Base). Verify the model card, the SheetSage2 encoder terms, the community license agreement and the ComfyUI core license before adding either to a download catalog or redistributing outputs commercially. This page is a usage note, not legal advice.

@@ -43,8 +43,25 @@ export interface AceStepMusicIntent {
  readonly loras?:readonly {name:string;strength:number}[];
  readonly generation?:never;readonly abc?:never;readonly sourceAudio?:never;readonly audioEncoder?:never;readonly options?:never;
 }
-export type MusicIntentV1=Yue2MusicIntentV1|AceStepMusicIntent;
-export const isAceMusicIntent=(i:MusicIntentV1):i is AceStepMusicIntent=>i.family!=='yue2';
+export type MusicIntentV1=Yue2MusicIntentV1|AceStepMusicIntent|AceMusicFlashIntent;
+export const isAceMusicIntent=(i:MusicIntentV1):i is AceStepMusicIntent=>i.family.startsWith('ace-step');
+/** ACE Music V1 Flash intent (official ComfyUI core nodes, native compiler `jobs_music_flash.rs`): the AIO checkpoint loads through CheckpointLoaderSimple and the core's ACE Music Flash nodes run the song. The official graph has no streaming, retake or repaint. */
+export interface AceMusicFlashIntent {
+ readonly recipeId:'music-generation';readonly version:1;readonly family:'ace-music-flash';readonly mode:'t2m';
+ readonly style:string;readonly lyrics:string;readonly seed:number;readonly maxDuration:number;
+ /** Wire the score node (the official template's default: best structure) or run without a score (fastest). */
+ readonly abc:boolean;
+ readonly checkpoint:string;readonly outputPrefix:string;
+ readonly audioEnhance?:AudioEnhanceIntent;
+ readonly generation?:never;readonly diffusion?:never;readonly loras?:never;readonly options?:never;
+ readonly ace?:never;readonly planning?:never;readonly steps?:never;readonly cfg?:never;
+ readonly sampler?:never;readonly scheduler?:never;readonly sourceAudio?:never;readonly audioEncoder?:never;
+}
+export const isAceMusicFlashIntent=(i:MusicIntentV1):i is AceMusicFlashIntent=>i.family==='ace-music-flash';
+/** The official duration widget: min 0.08 s, max 600 s, step 0.04 s (one 25 fps frame). The value is a ceiling — the encoder may finish the song earlier. */
+export const aceMusicFlashDuration={min:0.08,max:600,step:0.04} as const;
+/** The official template's user-facing starting values: a 60 s ceiling with the score wired. */
+export const defaultAceMusicFlash={duration:60,abc:true} as const;
 /** YuE2 music recipe intent (native compiler `jobs_music.rs`): text-to-music with ABC planning, or a SheetSage2 melody cover. */
 export interface AbcSettings { maxTokens:number; temperature:number; topP:number; topK:number; repetitionPenalty:number; penaltyWindow:number }
 export interface MusicGenerationSettings { temperature:number; topP:number; topK:number; repetitionPenalty:number; cfgScale:number }

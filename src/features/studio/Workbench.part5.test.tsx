@@ -258,7 +258,7 @@ test('history restores independent latent post settings without submitting or ch
 });
 
 test('history restores exact rich settings without probing or submitting and keeps native queue snapshots immutable',async()=>{
- const original=recentHistoryRecord({...historicalImage,loras:[{name:'style.safetensors',strength:0.75}],options:{attention:'sdpa',cache:{node:'EasyCache',threshold:0.03},compile:'inductor',vaeTile:1536},imageReference:{visionModel:'vision.safetensors',images:[{image:'second.png',strength:0.2},{image:'first.png',strength:0.9}]},refine:{width:2432,height:1664,denoise:0.35},imageFormat:'webp',imageCompression:83});
+ const original=recentHistoryRecord({...historicalImage,loras:[{name:'style.safetensors',strength:0.75}],options:{attention:'sdpa',cache:{node:'EasyCache' as const,threshold:0.03},compile:'inductor',vaeTile:1536},imageReference:{visionModel:'vision.safetensors',images:[{image:'second.png',strength:0.2},{image:'first.png',strength:0.9}]},refine:{width:2432,height:1664,denoise:0.35},imageFormat:'webp' as const,imageCompression:83});
  const encoded=JSON.stringify(original);
  const live={...heldJob('existing-native-job','failed'),intent:{...historicalImage,positivePrompt:'Immutable existing run'}};
  vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([live]));
@@ -473,7 +473,7 @@ test('history source collision stays unresolved until explicit Media selection a
 });
 
 test('history native references require explicit ordered replacement and reselect after same-origin backend-prefix changes',async()=>{
- const original=recentHistoryRecord({...historicalImage,checkpoint:'qwen.safetensors',width:1024,height:1024,diffusion:{textEncoder:'qwen3vl_8b.safetensors',clipType:'qwen_image',vae:'qwen_image_2.1_vae.safetensors'},nativeImageReference:{method:'qwen-image-2.1',images:['same.png','second.png']}});
+ const original=recentHistoryRecord({...historicalImage,checkpoint:'qwen.safetensors',width:1024,height:1024,diffusion:{textEncoder:'qwen3vl_8b.safetensors',clipType:'qwen_image',vae:'qwen_image_2.1_vae.safetensors'},nativeImageReference:{method:'qwen-image-2.1' as const,images:['same.png','second.png']}});
  const before=JSON.stringify(original),input='/environment-B/input';
  vi.mocked(scanModels).mockResolvedValue(referenceModels());
  vi.mocked(checkRecipePrerequisites).mockResolvedValue({...refsEvidence,allowlist:{...refsEvidence.allowlist,nodes:[...refsEvidence.allowlist.nodes,...referenceNodes,'UNETLoader','CLIPLoader','VAELoader'],images:['same.png','second.png'],textEncoders:['qwen3vl_8b.safetensors'],vaes:['qwen_image_2.1_vae.safetensors']}});

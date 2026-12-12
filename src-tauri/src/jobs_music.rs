@@ -7,10 +7,12 @@ use serde_json::{json, Value};
 
 #[path = "jobs_music_ace.rs"]
 pub(crate) mod ace;
+#[path = "jobs_music_flash.rs"]
+pub(crate) mod flash;
 
 /// Every class the graphs can emit; prepare() checks the compiled graph's nodes against object_info.
 /// (`CheckpointLoaderSimple`/`KSampler` are already core-required.)
-pub(crate) const MUSIC_NODES: [&str; 9] = [
+pub(crate) const MUSIC_NODES: [&str; 12] = [
     "YuE2GenerateABC",
     "YuE2GenerateMusic",
     "ConditioningZeroOut",
@@ -20,6 +22,9 @@ pub(crate) const MUSIC_NODES: [&str; 9] = [
     "LoadAudio",
     "AudioEncoderLoader",
     "SheetSage2AudioToABC",
+    "TextEncodeAceMusicFlash",
+    "AceMusicFlashGenerateABC",
+    "EmptyAceMusicFlashLatentAudio",
 ];
 
 pub(crate) fn is_music(i: &Value) -> bool {
@@ -167,6 +172,9 @@ fn validate(i: &Value) -> Result<Intent, String> {
 }
 
 pub(crate) fn compile(i: &Value) -> Result<Value, String> {
+    if i["family"] == "ace-music-flash" {
+        return flash::compile(i);
+    }
     if i["family"] != "yue2" {
         return ace::compile(i);
     }

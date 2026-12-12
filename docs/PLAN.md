@@ -97,6 +97,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [P-06](#p-06--paired-video-acceptance) | Paired-video acceptance | ACCEPT | GPU, NATIVE, WIN | §4.2 |
 | [P-07](#p-07--relayvsr-video-upscale) | RelayVSR video upscale | ACCEPT | GPU, OWNER, AMD | §4.2 |
 | [M-01](#m-01--yue2-and-ace-step-remaining-work) | YuE2 and ACE-Step remaining work | SLICE + ACCEPT | CPU, GPU, NATIVE, WIN | §4.3 |
+| [M-03](#m-03--ace-music-v1-flash-official-comfyui-core-nodes) | ACE Music V1 Flash (official ComfyUI core nodes) | FEATURE | CPU, GPU, NATIVE, WIN | §4.3 |
 | [I-01](#i-01--inpaint-colour-pipette--screen-eyedropper) | Inpaint colour pipette / screen eyedropper | ACCEPT | NATIVE, WIN | §4.4 |
 | [I-02](#i-02--sam-31-masking-and-native-auto-refine) | SAM 3.1 masking and native Auto Refine | ACCEPT | GPU, NATIVE, WIN, OWNER | §4.4 |
 | [I-03](#i-03--minimax-h3-image-edit-with-multiple-references) | MiniMax H3 image edit with multiple references | ACCEPT | GPU, NATIVE, WIN | §4.4 |
@@ -538,7 +539,7 @@ Shipped in 0.3.89 (STUDIO.md "RelayVSR video upscale"; evidence in VERIFICATION.
 - [ ] AMD/ROCm: comfy_kitchen 0.2.42 ships a HIP `window_attention` kernel (fp16/bf16 only; fp32 goes to Triton/eager), so source support exists; a real RDNA run (int8 ConvRot loading, kernel selection, speed) is missing.
 *2026-12-08 (owner direction): the owned hosts are Linux (RTX 5090, 32 GB) and Windows (RTX 4070 Ti SUPER, 16 GB) — neither carries RDNA or Intel graphics. AMD/Intel **runtime acceptance** checks are removed from the owned-host queue; the paths stay reference-installer-proven, dry-run-resolved and fail-closed by design.*
 
-### 4.3 Music (YuE2 and ACE-Step)
+### 4.3 Music (YuE2, ACE-Step and ACE Music Flash)
 
 #### M-01 · YuE2 and ACE-Step remaining work
 
@@ -552,6 +553,24 @@ YuE2 delivered in 0.1.66; ACE-Step Text to Music delivered in 0.2.16 (see [MUSIC
 - [ ] ACE-Step: real-model inference for authorized local original 1.0 and representative 1.5 AIO/split Base/SFT/Turbo/XL weights, plus native Linux/Windows picker, FLAC playback/export and audio post-processing acceptance (§4.5 F3b).
 
 Constraints kept from the implementation plan: signatures from one checkpoint do not cover every YuE2 variant (unknown variants stay unavailable; no filename fallback); missing optional nodes disable only the affected modes; no transcription, voice cloning, extra codecs, cloud fallback or automatic installer changes.
+
+#### M-03 · ACE Music V1 Flash (official ComfyUI core nodes)
+
+**Type:** FEATURE · **Needs:** CPU, GPU, NATIVE, WIN
+
+**ACE Music V1 Flash** ([HF weights](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash), [code repo](https://github.com/ACE-Music/ACE-Music-V1-Flash), released 2026-12-11; code Apache-2.0, weights under the ACE Music v1 Flash Community License Agreement, LM derived from Qwen3.5-2B-Base) is a whole-song text-to-music model: up to 600 s of 48 kHz stereo, 30 languages or instrumental, from a description plus optional lyrics. Upstream ComfyUI support merged the release evening (Comfy-Org/ComfyUI PR 18379 + follow-up 18386): the native `TextEncodeAceMusicFlash`/`AceMusicFlashGenerateABC`/`EmptyAceMusicFlashLatentAudio` nodes, the Qwen3.5 text encoder, the music_flash DiT/decoder models, the `ab3` sampler and the Comfy-Org int8_convrot AIO checkpoint ([Comfy-Org/ACE-Music-V1-Flash](https://huggingface.co/Comfy-Org/ACE-Music-V1-Flash)) with the official `audio_ace_music_flash.json` template. The owned core refetch of 2026-12-11 (0.48.0) carries the support.
+
+**Integration shape (owner decision 2026-12-12): official core nodes, not a node-pack wrapper.** A node-pack in-process wrapper (pack 0.5.78–0.5.81) was built first and reverted the same day (pack `d3e3aa4`): its bundle mode was never runnable (the bundle tool dropped the LM tokenizer assets; the built bundle carried stale tensors), and the official path is upstream-maintained and INT8 (fits the owned 16 GB Windows card) — the wrapper's only unique feature was streaming, which the owner declined for DEAS. DEAS detects the AIO checkpoint by the core's own detection keys (`model.diffusion_model.embeddings.hk_music_token_pair_proj.weight` + `model.diffusion_model.layers.23.refiner_key`, dot-folded like every DEAS signature), compiles `[CheckpointLoaderSimple → TextEncodeAceMusicFlash → (optional AceMusicFlashGenerateABC, wired score+plan) → EmptyAceMusicFlashLatentAudio (fed the encoder's real seconds) → ConditioningZeroOut → KSampler (ab3/15/CFG 1/simple) → VAEDecodeAudio → SaveAudioAdvanced "7"]` and enforces the model natively: the 0.08–600 s duration ceiling on the 0.04 s frame grid, and the core's 4096-character formatted-prompt truncation refused instead of applied. The official graph has no streaming, retake, repaint, stems or voice cloning; DEAS does not expose them. History records stay readable, not restorable.
+
+Acceptance criteria:
+
+- [x] Family detection (both official keys; the dropped wrapper's `lm.`/`dit.`/`decoder.` bundle layout never classifies) + builtin family entry.
+- [x] Native compiler with strict validation (duration bounds+grid, 4096-character prompt refusal, unsafe names, legacy wrapper records rejected) + `MUSIC_NODES` allowlist; compiler/detection tests.
+- [x] Studio slice: intent, length ceiling + ABC settings, Run Plan/metadata rows, history restore guard, eight locales, global search.
+- [x] Gates: cargo lib tests (music suite), typecheck, test:core, targeted vitest suites (RunPlan, GenerationMetadata, Workbench part2/part5, GlobalSearch, AudioEnhance).
+- [x] GPU acceptance: real 30 s song on a throwaway Windows backend (RTX 4070 Ti SUPER, INT8 convrot, Dec 11 core code overlay, 2026-12-12): the official nodes accepted the DEAS-shaped graph, the prompt executed in 15.76 s and the output verified as 30.000 s 48 kHz stereo FLAC.
+- [ ] Native Linux click-through and Windows (WebView2 app) acceptance, FLAC playback/export inside DEAS, audio post-processing pairing.
+- [ ] Downloads-panel integration (checkpoint catalog entry).
 
 ### 4.4 Image: masking, references, regional prompting
 

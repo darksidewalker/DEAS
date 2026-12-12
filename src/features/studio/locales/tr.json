@@ -1642,5 +1642,9 @@
   "studio.run.video.roles.sourceAsReference": "Bu modelin kaynak video girişi yok. Videoyu bunun yerine Referans olarak ekleyin; model video referanslarını okur.",
   "studio.run.video.roles.noInput": "Bu modelin bu rol için girişi yok.",
   "studio.run.cont.sourceForeign": "Kaynak checkpoint başka bir backend uç noktasından seçilmiş. Bu backend onu oturum altında hâlâ saklıyorsa Sonrakini çalıştır veya Tümünü çalıştır onu yeniden bağlar; aksi hâlde çalıştırma nedeni bildirir.",
-  "studio.run.cont.sourceRebound": "Kaynak bu backend'e yeniden bağlandı: checkpoint bu oturum altında saklanmaya devam ediyor."
+  "studio.run.cont.sourceRebound": "Kaynak bu backend'e yeniden bağlandı: checkpoint bu oturum altında saklanmaya devam ediyor.",
+  "studio.music.flashDuration": "Maks. süre (sn)",
+  "studio.music.flashDurationHint": "Hedef değil üst sınırdır — şarkı daha erken bitebilir. En fazla 600 saniye.",
+  "studio.music.flashSettings": "Flash ayarları",
+  "studio.music.flashAbc": "ABC notası"
 }

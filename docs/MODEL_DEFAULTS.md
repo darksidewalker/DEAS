@@ -45,6 +45,7 @@ defaults"); nothing in Studio changes because of this file.
 | sam3 | (no sampling defaults) | Segmentation model, no KSampler path | n/a | — |
 | ace-step | (variant-specific music profiles) | Variant-specific; see ACE-Step table below. Turbo values are not valid generic defaults. | **applied per resolved variant; unresolved identities blocked** | [Comfy ACE-Step 1.0](https://docs.comfy.org/tutorials/audio/ace-step/ace-step-v1), [Comfy ACE-Step 1.5](https://docs.comfy.org/tutorials/audio/ace-step/ace-step-v1-5) |
 | yue2 | 1024², 32, CFG 1, dpm_2, sgm_uniform | Official template identical (music model; the 32/1/dpm_2/sgm_uniform is its KSampler leg) | keep | [audio_yue2_text2music.json](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/audio_yue2_text2music.json) |
+| ace-music-flash | 15 steps, CFG 1, ab3, simple, denoise 1 | Official template (audio_ace_music_flash.json, inspected 2026-12-12): the KSampler leg is 15 / CFG 1 / ab3 / simple with a ConditioningZeroOut negative; the model declares a sampling multiplier of 1.0 (no shift patch). LM stage defaults per the core (see section below); duration is a 0.08–600 s ceiling on the 0.04 s frame grid | keep; LM widgets not exposed yet | [audio_ace_music_flash.json](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/audio_ace_music_flash.json), [Comfy-Org/ACE-Music-V1-Flash](https://huggingface.co/Comfy-Org/ACE-Music-V1-Flash) |
 
 ## MiniMax H3: turbo-merge variant (filename evidence)
 
@@ -95,6 +96,18 @@ These are the shipped per-variant music starting settings; template-backed rows 
 | 1.5 XL Turbo | 8 / 1 | euler / simple | ModelSamplingAuraFlow, shift 3 | [XL Turbo template](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/audio_ace_step1_5_xl_turbo.json) |
 
 Regular Base/SFT follows the manufacturer’s explicit Base/SFT parameter guidance, while XL rows follow their exact Comfy templates. Additional shift/continuous distilled forms remain unresolved rather than guessed Turbo. Do not copy the XL Base CFG into regular Base or SFT. The 1.5 encoder's LM CFG (node default 2), temperature (0.85), top-p (0.9), top-k (0) and min-p (0) are separate from diffusion CFG; the installed core declares them in `TextEncodeAceStepAudio1.5`. Preserve per-model user overrides when revisiting a model.
+
+## ACE Music V1 Flash: official core-node settings
+
+The official ComfyUI graph (template `audio_ace_music_flash.json`, inspected 2026-12-12) samples the DiT with **ab3 / 15 steps / CFG 1 / simple / denoise 1** and a `ConditioningZeroOut` negative; the model declares a sampling multiplier of 1.0 (no shift patch). The language model's stages keep the core's `SAMPLING_DEFAULTS` (comfy/text_encoders/ace_music_flash.py); DEAS does not expose them yet:
+
+| LM stage | top-k | top-p | temperature | penalty window | repetition penalty |
+| --- | --- | --- | --- --- | --- | --- |
+| plan | 30 | 0.9 | 1.0 | 0 | 1.0 |
+| abc | 30 | 0.9 | 0.7 | 100 | 1.005 |
+| music | 100 | 0.95 | 1.0 | 50 | 1.2 |
+
+Loop depth defaults to 2 (the core allows 1–20 since PR 18386). Duration is a ceiling of 0.08–600 s on the 0.04 s frame grid (25 fps); the encoder returns the real length. The formatted caption+lyrics prompt is truncated by the core at 4096 characters — DEAS refuses instead of letting it truncate. Reference cost runs about 15 s of compute per 31 s of audio; the owned Windows card (RTX 4070 Ti SUPER, INT8 convrot) executed a 30 s song in 15.76 s (2026-12-12).
 
 ## Fix list (feeds PLAN.md §4.5 checklist)
 

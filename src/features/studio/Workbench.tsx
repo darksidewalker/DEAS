@@ -28,7 +28,8 @@ import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, mus
 import { MusicPrompts, type MusicField } from './MusicPrompts';
 import { MusicSettings } from './MusicSettings';
 import { AceMusicSettings } from './AceMusicSettings';
-import {aceMusicProfile,aceLanguages,normalizeAceDuration,defaultAceSettings,isAceSettings,isAceMusicIntent,type AceStepFamily} from '../../lib/musicIntent';
+import { AceMusicFlashSettings, type AceMusicFlashSettingsValue } from './AceMusicFlashSettings';
+import {aceMusicProfile,aceLanguages,normalizeAceDuration,defaultAceSettings,defaultAceMusicFlash,aceMusicFlashDuration,isAceSettings,isAceMusicIntent,isAceMusicFlashIntent,type AceStepFamily} from '../../lib/musicIntent';
 import {parseAceMetadata,segmentBody} from '../../lib/aceMeta';
 import { RunPlan } from './RunPlan';
 import { DownloadPanel } from '../downloads/DownloadPluginPanel';
@@ -276,6 +277,8 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [musicEncoderPref,setMusicEncoder]=usePref('studio.run.music.audioEncoder','',isString);
  const [musicAbc,setMusicAbc]=usePref('studio.run.music.abc',defaultAbc,isAbc);
  const [musicGeneration,setMusicGeneration]=usePref('studio.run.music.generation',defaultMusicGeneration,isMusicGeneration);
+ const isFlashSettings=(v:unknown):v is AceMusicFlashSettingsValue=>{const s=v as AceMusicFlashSettingsValue;return !!s&&Number.isFinite(s.duration)&&s.duration>=aceMusicFlashDuration.min&&s.duration<=aceMusicFlashDuration.max&&typeof s.abc==='boolean';};
+ const [flash,setFlash]=usePref('studio.run.music.flash',{duration:defaultAceMusicFlash.duration,abc:defaultAceMusicFlash.abc},isFlashSettings);
  const [musicSource,setMusicSource]=useState<MediaItem|null>(null);
  const [musicAce,setMusicAce]=usePref('studio.run.music.ace',defaultAceSettings,isAceSettings);
  const [aceDuration,setAceDuration]=usePref('studio.run.music.ace.duration',120,isNumber);
@@ -664,6 +667,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const mediaBlob=useBlobSrc(inputPreview?.src,native&&inputPreview?.media!=='image'&&!linuxVideo);
  const resolution=resolutionPref==='model'&&!family?.defaults?'fixed':resolutionPref;
  const aceProfile=isMusic?aceMusicProfile(family?.id):undefined;
+ const flashFamily=family?.id==='ace-music-flash';
  const aceSplit=!!aceProfile&&model?.category!=='checkpoints';
  const split=aceProfile&&!aceSplit?null:parts(family);
  const referenceMethod=(pipeline==='t2i'||pipeline==='i2i')?family?.imagePrompting:undefined;
@@ -909,7 +913,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // Music omits every image/video dependency; only the YuE2 graph's own nodes, choices and the cover encoder matter.
  const musicEncoders=choices?.audioEncoders??[];
  const musicEncoder=musicEncoderPref||musicEncoders[0]||'';
- const musicNodes=aceProfile?['KSampler','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(aceProfile.version==='1.0'?['TextEncodeAceStepAudio','EmptyAceStepLatentAudio','ModelSamplingSD3','LatentOperationTonemapReinhard','LatentApplyOperationCFG']:['TextEncodeAceStepAudio1.5','EmptyAceStep1.5LatentAudio','ModelSamplingAuraFlow']),...(aceSplit?['UNETLoader','DualCLIPLoader','VAELoader']:['CheckpointLoaderSimple']),...(activeLoras.length?['LoraLoaderModelOnly']:[])]:['YuE2GenerateMusic','EmptyYuE2LatentAudio','VAEDecodeAudio','SaveAudioAdvanced','ConditioningZeroOut',...(pipeline==='cover'?['LoadAudio','AudioEncoderLoader','SheetSage2AudioToABC']:musicPlanning==='off'?[]:['YuE2GenerateABC'])];
+ const musicNodes=flashFamily?['TextEncodeAceMusicFlash','EmptyAceMusicFlashLatentAudio','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(flash.abc?['AceMusicFlashGenerateABC']:[])]:aceProfile?['KSampler','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(aceProfile.version==='1.0'?['TextEncodeAceStepAudio','EmptyAceStepLatentAudio','ModelSamplingSD3','LatentOperationTonemapReinhard','LatentApplyOperationCFG']:['TextEncodeAceStepAudio1.5','EmptyAceStep1.5LatentAudio','ModelSamplingAuraFlow']),...(aceSplit?['UNETLoader','DualCLIPLoader','VAELoader']:['CheckpointLoaderSimple']),...(activeLoras.length?['LoraLoaderModelOnly']:[])]:['YuE2GenerateMusic','EmptyYuE2LatentAudio','VAEDecodeAudio','SaveAudioAdvanced','ConditioningZeroOut',...(pipeline==='cover'?['LoadAudio','AudioEncoderLoader','SheetSage2AudioToABC']:musicPlanning==='off'?[]:['YuE2GenerateABC'])];
  // An empty Style is an unfinished draft, not an incompatible dependency: it blocks Run without the dependency warning.
  const musicNeedsStyle=isMusic&&!musicStyle.trim();
  // No backend capabilities yet (starting, stopped, unreachable): one calm notice and a disabled Run, never dependency warnings.
@@ -1295,7 +1299,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  }
  /** Music intent from the independent music state only (no image `common` spread); `sourceAudio` is the uploaded name for covers. */
  function buildMusicIntent(naming:string,capturedSeed:number,sourceAudio?:string):MusicIntentV1{
-  if(aceProfile&&(pipeline!=='t2m'||musicSource))throw new Error(t(blocked(model!,'cover')||'studio.music.needsSource'));
+  if((aceProfile||flashFamily)&&(pipeline!=='t2m'||musicSource))throw new Error(t(blocked(model!,'cover')||'studio.music.needsSource'));
+  if(flashFamily)return {recipeId:'music-generation',version:1,family:'ace-music-flash',mode:'t2m',style:musicStyle,lyrics:musicLyrics,seed:capturedSeed,maxDuration:flash.duration,abc:flash.abc,checkpoint,outputPrefix:naming,...(audioEnhance.intent?{audioEnhance:audioEnhance.intent}:{})};
   if(aceProfile)return {recipeId:'music-generation',version:1,family:family!.id as AceStepFamily,checkpoint,...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),mode:'t2m',planning:'off',style:musicStyle,lyrics:musicLyrics,seed:capturedSeed,maxDuration:aceDuration,steps,cfg,sampler,scheduler,outputPrefix:naming,ace:structuredClone(musicAce),...(aceSplit?{diffusion:{textEncoder,textEncoder2,vae}}:{}),...(activeLoras.length?{loras:activeLoras}:{}),...(audioEnhance.intent?{audioEnhance:audioEnhance.intent}:{})};
   const base={recipeId:'music-generation',version:1,family:'yue2',checkpoint,style:musicStyle,lyrics:musicLyrics,seed:capturedSeed,steps,cfg,sampler,scheduler,generation:structuredClone(musicGeneration),outputPrefix:naming,...(audioEnhance.intent?{audioEnhance:audioEnhance.intent}:{})} as const;
   if(pipeline==='cover')return {...base,mode:'cover',planning:'melody',maxDuration:musicDuration.cover,sourceAudio:sourceAudio??'',audioEncoder:musicEncoder};
@@ -2515,6 +2520,15 @@ const promptTools=forgeContext&&<>
   setSourceVideo(null);setLastFrame(null);setLastOnlySrc(null);setBrowsed(null);setSelectedJob('');setRefs(value.videoRefs.map(v=>({item:{name:v.name,media:v.type,src:v.name},second:0,strength:v.strength,mediaMode:v.mediaMode??'video',...(v.trimStart!==undefined?{trimStart:v.trimStart}:{}),...(v.trimEnd!==undefined?{trimEnd:v.trimEnd}:{})})));setRefmods([]);setFramePeople({});setImageRefs([]);
   if(isMusicIntent(intent)){
    audioEnhance.restore(intent.audioEnhance);
+   if(isAceMusicFlashIntent(intent)){
+    // Flash restores authoring text, length and the score toggle; history.ts keeps the record
+    // flagged unsupported, so Run stays blocked until the user edits something.
+    setMusicStyle(intent.style);setMusicLyrics(intent.lyrics);
+    setFlash({...flash,duration:intent.maxDuration,abc:intent.abc});
+    fixedSeed(intent.seed);setCheckpoint(intent.checkpoint);
+    setOptions({...value.options,outputNaming:outputNamingTemplate(optionsPref.outputNaming)});
+    setPipeline(value.pipeline);return true;
+   }
    // Music restores only music state; image/video controls keep their current values.
    setMusicStyle(intent.style);setMusicLyrics(intent.lyrics);setMusicPlanning(intent.planning);
    if(isAceMusicIntent(intent)){setAceProfilePref(JSON.stringify([matching.length===1?matching[0].path:undefined,intent.family]));setMusicAce({...intent.ace});setAceDuration(intent.maxDuration);setTextEncoder(intent.diffusion?.textEncoder??'');setTextEncoder2(intent.diffusion?.textEncoder2??'');setVae(intent.diffusion?.vae??'');setComponentOverrides({textEncoders:true,vaes:true,audioVaes:true,textProjections:true});}
@@ -2745,7 +2759,7 @@ const promptTools=forgeContext&&<>
  const pipelineOptions=(['image','video','music'] as const).map(id=>{const reason=id==='image'?(why('t2i')&&why('i2i')):id==='video'?(videoPipelines.every(p=>why(p as Pipeline))?'studio.run.pipe.noRecipe':''):(why('t2m')&&why('cover'));return <option key={id} value={id} disabled={!!reason} title={reason?t(reason):undefined}>{t(`studio.run.pipe.${id}`)}</option>;});
  const musicSourceFields=<>{isMusic&&<p className="wb-active" data-music-mode>{t(`studio.run.pipe.${pipeline}`)}</p>}
     {isMusic&&<p className="wb-active" data-music-source><span>{t('studio.music.source')}</span><strong title={musicSource?.path}>{musicSource?.name??''}</strong>{(musicSource||pipeline==='cover')&&<button type="button" className="wb-dock-action" data-music-source-remove aria-label={t('studio.music.removeSource')} title={t('studio.music.removeSource')} onClick={()=>changeMusicSource(null)}>✕</button>}</p>}</>;
- const musicSettings=aceProfile?<AceMusicSettings family={family!.id} version={aceProfile.version} value={musicAce} onChange={editMusic(5,setMusicAce)} duration={aceDuration} onDuration={editMusic(6,setAceDuration)} beginner={beginner}/>:isMusic?<MusicSettings pipeline={pipeline as 't2m'|'cover'} planning={musicPlanning} onPlanning={editMusic(0,p=>{setMusicPlanning(p);if(p==='off'&&musicGeneration.cfgScale===1)editMusic(4,setMusicGeneration)({...musicGeneration,cfgScale:1.01});})} maxDuration={pipeline==='cover'?musicDuration.cover:musicDuration.t2m} onMaxDuration={editMusic(1,n=>setMusicDuration({...musicDuration,[pipeline==='cover'?'cover':'t2m']:n}))} encoder={musicEncoder} encoders={musicEncoders} onEncoder={editMusic(2,setMusicEncoder)} onReadChoices={loadChoices} abc={musicAbc} onAbc={editMusic(3,setMusicAbc)} generation={musicGeneration} onGeneration={editMusic(4,setMusicGeneration)} beginner={beginner}/>:null;
+ const musicSettings=flashFamily?<AceMusicFlashSettings value={flash} onChange={setFlash} beginner={beginner}/>:aceProfile?<AceMusicSettings family={family!.id} version={aceProfile.version} value={musicAce} onChange={editMusic(5,setMusicAce)} duration={aceDuration} onDuration={editMusic(6,setAceDuration)} beginner={beginner}/>:isMusic?<MusicSettings pipeline={pipeline as 't2m'|'cover'} planning={musicPlanning} onPlanning={editMusic(0,p=>{setMusicPlanning(p);if(p==='off'&&musicGeneration.cfgScale===1)editMusic(4,setMusicGeneration)({...musicGeneration,cfgScale:1.01});})} maxDuration={pipeline==='cover'?musicDuration.cover:musicDuration.t2m} onMaxDuration={editMusic(1,n=>setMusicDuration({...musicDuration,[pipeline==='cover'?'cover':'t2m']:n}))} encoder={musicEncoder} encoders={musicEncoders} onEncoder={editMusic(2,setMusicEncoder)} onReadChoices={loadChoices} abc={musicAbc} onAbc={editMusic(3,setMusicAbc)} generation={musicGeneration} onGeneration={editMusic(4,setMusicGeneration)} beginner={beginner}/>:null;
  const imageRefBar=()=><>
   {imageRefs.length>0&&<p className="wb-active wb-wide" data-reference-chip><span>{t('studio.run.reference.max',{count:imageRefs.length,max:refMax})}{!referenceMethod&&<> · {t('studio.run.reference.inactive')}</>}{referenceMethod==='minimax-h3'&&<> · {t('studio.run.reference.h3Tags')}</>}</span>{revisionOk&&<>{pick('studio.run.reference.vision',refVision,choices?.visionModels??[],setRefVision,loadChoices)}{!(choices?.visionModels?.length??0)&&<span>{t('studio.run.reference.needs')}</span>}</>}</p>}
   {(imageRefs.length>0||(h3Refs&&!!media))&&<div className="wb-reference-strip wb-wide">
@@ -2915,7 +2929,7 @@ const promptTools=forgeContext&&<>
      {paneToggle(promptHidden,setPromptHidden,'prompt','studio-prompts')}
     </div>}
     <div id="studio-prompts" className="wb-prompts" hidden={beginner&&promptHidden} style={beginner?{height:promptSize}:undefined}>
-     {isMusic?<MusicPrompts writerEnabled={!aceProfile||aceProfile.version==='1.5'} ace={aceProfile?.version==='1.5'?{duration:aceDuration,language:musicAce.language,onSegments:segs=>{const meta=parseAceMetadata(segmentBody(segs,'Metadata'));if(Object.keys(meta).length)editMusic(5,setMusicAce)({...musicAce,...meta});}}:undefined} endpoint={endpoint} root={root} style={musicStyle} lyrics={musicLyrics} onStyle={setMusicStyle} onLyrics={setMusicLyrics} actions={promptActions}/>:<>
+     {isMusic?<MusicPrompts writerEnabled={!aceProfile||aceProfile.version==='1.5'} ace={aceProfile?.version==='1.5'?{duration:aceDuration,language:musicAce.language,onSegments:segs=>{const meta=parseAceMetadata(segmentBody(segs,'Metadata'));if(Object.keys(meta).length)editMusic(5,setMusicAce)({...musicAce,...meta});}}:flashFamily?{duration:flash.duration,language:'auto',onSegments:()=>{}}:undefined} endpoint={endpoint} root={root} style={musicStyle} lyrics={musicLyrics} onStyle={setMusicStyle} onLyrics={setMusicLyrics} actions={promptActions}/>:<>
      <div className="wb-prompt" onDragOver={e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG)||e.dataTransfer.types.includes('Files')){e.preventDefault();const item=promptImage(e.dataTransfer);e.dataTransfer.dropEffect=referenceMethod&&(imageRefs.length<refMax||(h3Refs&&!media))&&(e.dataTransfer.types.includes(MEDIA_IMAGE_DRAG)||validReference(item))?'copy':'none';}}} onDrop={e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG)||e.dataTransfer.types.includes('Files'))e.preventDefault();const item=promptImage(e.dataTransfer);if(referenceMethod&&validReference(item)&&(imageRefs.length<refMax||(h3Refs&&!media)))addPromptRef(item);}}><div className="wb-prompt-label"><label htmlFor="run-positive">{t('studio.run.positive')}</label><small data-prompt-count="positive">{positive.length} / {16384}</small></div>
       <div className="wb-prompt-body"><PromptTextarea root={root} target={nativeTarget(dialectOf(model?.family))??'generic'} id="run-positive" data-run-positive value={positive} maxLength={16384} placeholder={t(beginner?'beginner.promptPlaceholder':'studio.run.positiveHint')} onChange={e=>setPositive(e.target.value)}/>
        <div className="wb-prompt-actions"><button type="button" className="wb-prompt-expand" data-prompt-expand="positive" aria-label={t('studio.run.prompt.expand',{name:t('studio.run.positive')})} title={t('studio.run.prompt.expand',{name:t('studio.run.positive')})} aria-pressed={detached==='positive'} onClick={()=>setDetached(detached==='positive'?null:'positive')}>⤢</button>{promptActions('positive',positive,setPositive)}{forgeContext&&onOpenPromptForge?<button type="button" className="forge-anchor forge-hammer forge-link" data-forge-open aria-label={t('forge.button')} title={t('studio.tab.forge')} onClick={onOpenPromptForge}><HammerIcon/></button>:<ForgeButton endpoint={endpoint} root={root} dialect={dialectOf(model?.family)} value={positive} image={pipeline==='i2i'?inputImage||undefined:undefined} onApply={setPositive} onWildcards={openWildcards} wildcard={wildcardEnabled?wildcard:undefined} h3={forgeContext} tools={promptTools}/>}</div></div></div>

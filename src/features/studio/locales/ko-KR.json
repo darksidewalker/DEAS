@@ -1642,5 +1642,9 @@
   "studio.run.video.roles.sourceAsReference": "이 모델에는 소스 영상 입력이 없습니다. 대신 영상을 참조로 추가하세요. 영상 참조를 읽을 수 있습니다.",
   "studio.run.video.roles.noInput": "이 모델에는 이 역할의 입력이 없습니다.",
   "studio.run.cont.sourceForeign": "소스 체크포인트가 다른 백엔드 엔드포인트에서 선택되었습니다. 이 백엔드가 세션에 아직 저장하고 있다면 \"다음 실행\" 또는 \"모두 실행\"이 다시 연결합니다. 저장되지 않은 경우 실행 시 이유가 표시됩니다.",
-  "studio.run.cont.sourceRebound": "소스를 이 백엔드에 다시 연결했습니다: 체크포인트가 이 세션에 여전히 저장되어 있습니다."
+  "studio.run.cont.sourceRebound": "소스를 이 백엔드에 다시 연결했습니다: 체크포인트가 이 세션에 여전히 저장되어 있습니다.",
+  "studio.music.flashDuration": "최대 길이(초)",
+  "studio.music.flashDurationHint": "목표가 아닌 상한선입니다 — 곡은 더 일찍 끝날 수 있습니다. 최대 600초.",
+  "studio.music.flashSettings": "Flash 설정",
+  "studio.music.flashAbc": "ABC 악보"
 }

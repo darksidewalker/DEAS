@@ -427,5 +427,12 @@
     "model": [["model.diffusion.model.llm2vae.weight", "text.encoders.model.embed.tokens.weight"]],
     "lora": [],
     "defaults": {"width": 1024, "height": 1024, "steps": 32, "cfg": 1, "sampler": "dpm_2", "scheduler": "sgm_uniform"}
+  },
+  {
+    "id": "ace-music-flash", "name": "ACE Music V1 Flash", "loader": "checkpoint", "pipelines": ["t2m"],
+    "architectures": [], "bases": [],
+    "model": [["model.diffusion.model.embeddings.hk.music.token.pair.proj.weight", "model.diffusion.model.layers.23.refiner.key"]],
+    "lora": [],
+    "note": "Official ComfyUI AIO checkpoint (Comfy-Org int8_convrot): the looped Qwen3.5 LM under text_encoders., the DiT under model.diffusion_model. and the decoder under vae. load through CheckpointLoaderSimple; the core's ACE Music Flash nodes run the song — TextEncodeAceMusicFlash returns conditioning plus the real seconds, optional AceMusicFlashGenerateABC writes score and plan, EmptyAceMusicFlashLatentAudio sizes the latent, KSampler (ab3, 15 steps, CFG 1, simple) and VAEDecodeAudio finish. The official graph has no streaming."
   }
 ]

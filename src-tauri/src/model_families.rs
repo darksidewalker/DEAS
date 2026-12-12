@@ -7,6 +7,7 @@
 //! signature — upload tooling stamps `modelspec.architecture` wrong constantly.
 use serde::{Deserialize, Serialize};
 
+mod ace_music_flash;
 mod ace_step;
 
 /// Automatic ACE identity provenance, independent of a user's family declaration.
@@ -1235,6 +1236,9 @@ pub fn detect_with_evidence(
             if let Some((family, evidence)) = ace_step::classify(keys, arch, shapes, &file) {
                 return (Some(family), Some(evidence));
             }
+            if let Some(family) = ace_music_flash::classify(keys) {
+                return (Some(family.into()), Some(FamilyEvidence::Header));
+            }
         }
     }
     if lora {
@@ -1417,6 +1421,39 @@ mod tests {
             image_recipe("pixeldit").latent,
             Some("EmptyChromaRadianceLatentImage")
         );
+    }
+
+    #[test]
+    fn ace_music_flash_official_aio_classifies_by_the_core_signature() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = serde_json::json!({"dtype":"BF16","shape":[1],"data_offsets":[0,2]});
+        // The official Comfy-Org int8_convrot AIO header: DiT keys under
+        // model.diffusion_model., the looped LM under text_encoders., decoder under vae.
+        let path = write(
+            dir.path(),
+            "ace_music_v1_flash_int8_convrot.safetensors",
+            serde_json::json!({
+                "model.diffusion_model.embeddings.hk_music_token_pair_proj.weight": t,
+                "model.diffusion_model.layers.23.refiner_key": t,
+                "model.diffusion_model.layers.0.self_attn.qkv.weight": t,
+                "text_encoders.lm.layers.0.self_attn.q_proj.weight": t,
+                "vae.bottleneck_block.act.alpha": t,
+            }),
+        );
+        let (family, evidence) = detect_with_evidence("checkpoints", &path, None);
+        assert_eq!(family.as_deref(), Some("ace-music-flash"));
+        assert_eq!(evidence, Some(FamilyEvidence::Header));
+        // The dropped node-pack wrapper bundle layout is not the official format.
+        let wrapper = write(
+            dir.path(),
+            "ace_music_v1_flash.safetensors",
+            serde_json::json!({
+                "lm.model.language_model.embed_tokens.weight": t,
+                "dit.lyrics_encoder.embed_tokens.weight": t,
+                "decoder.bottleneck_block.act.alpha": t,
+            }),
+        );
+        assert_eq!(detect("checkpoints", &wrapper, None), None);
     }
 
     #[test]
