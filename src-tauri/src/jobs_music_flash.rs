@@ -31,7 +31,10 @@ const DENOISE: f64 = 1.0;
 /// trimmed, or `[Instrumental]` when only section tags remain. Rust `lines()`+`trim()` match
 /// Python `splitlines()`+`strip()` for \n and \r\n; exotic Unicode line separators are not
 /// split by Rust and could differ by a character.
-fn prompt_length(style: &str, lyrics: &str) -> usize {
+///
+/// Shared law (M-03): the agent-API flash door (`agent_api/fill_plane.rs`) calls
+/// this same function, so the 4096 refusal has one home.
+pub(crate) fn prompt_length(style: &str, lyrics: &str) -> usize {
     let joined: String = lyrics
         .lines()
         .map(|l| l.trim())

@@ -810,16 +810,20 @@ pub(crate) fn flat_intent(row: &QueueRow) -> Result<Value, String> {
     let mut values = Map::new();
     let mut missing: Vec<&str> = Vec::new();
     // The row's recipe selects the key law: the image arm's 13 required fields, the
-    // video arm's 17 (LEG M9c), the music arm's 16 — the YuE2 list or the ACE-Step
-    // list (LEG M14b; the family word picks the arm exactly as stock
-    // `jobs_music::compile` dispatches) — the same lists the fill plane emitted over.
+    // video arm's 17 (LEG M9c), the music arm's three lists — the YuE2 16, the
+    // ACE-Step 16 (LEG M14b) or the flash 11 (M-03) — the family word picks the arm
+    // exactly as stock `jobs_music::compile` dispatches — the same lists the fill
+    // plane emitted over.
     let video = recipe_id == fill_plane::VIDEO_RECIPE_ID;
     let music = recipe_id == fill_plane::MUSIC_RECIPE_ID;
     let music_ace = music && fill_plane::is_ace_music_family(family);
+    let music_flash = music && family == fill_plane::MUSIC_FLASH_FAMILY;
     let required: &[&str] = if video {
         &fill_plane::VIDEO_REQUIRED_FIELDS
     } else if music_ace {
         &fill_plane::MUSIC_ACE_REQUIRED_FIELDS
+    } else if music_flash {
+        &fill_plane::MUSIC_FLASH_REQUIRED_FIELDS
     } else if music {
         &fill_plane::MUSIC_REQUIRED_FIELDS
     } else {
@@ -871,8 +875,9 @@ pub(crate) fn flat_intent(row: &QueueRow) -> Result<Value, String> {
     // keys ride the envelope fields — exactly the door's key law. The video recipe
     // counts neither the `diffusion` key nor the image-only optional trio, the YuE2
     // music struct (`deny_unknown_fields`) counts no ladder-supplied key and no
-    // `diffusion` at all, and the ACE struct counts exactly one optional key: the
-    // 1.5 split triple from the slot (LEG M14b).
+    // `diffusion` at all, the flash struct is the same story (M-03: the all-in-one
+    // checkpoint recipe counts no component field), and the ACE struct counts
+    // exactly one optional key: the 1.5 split triple from the slot (LEG M14b).
     if !video && !(music && !music_ace) {
         if let Some(diffusion) = &row.slots.diffusion {
             values.insert("diffusion".to_string(), diffusion.clone());

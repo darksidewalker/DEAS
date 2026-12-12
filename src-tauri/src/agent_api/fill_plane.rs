@@ -188,6 +188,11 @@ static MUSIC_PASSTHROUGH_KEYS: [&str; 3] = ["abc", "sourceAudio", "audioEncoder"
 /// arm ([`is_ace_music_family`]), and the two arms share only the recipe identity.
 const MUSIC_YUE2_FAMILY: &str = "yue2";
 
+/// The ACE Music Flash family (M-03): the official ComfyUI core nodes' whole-song
+/// text-to-music family — its stock compile arm is `jobs_music_flash::compile`, and
+/// the door mirrors that dispatch as the music recipe's third arm.
+pub(crate) const MUSIC_FLASH_FAMILY: &str = "ace-music-flash";
+
 /// True for the ACE-Step music families: the rows whose stock compile arm is
 /// `jobs_music_ace::compile` — read as data, a `builtin.json` `music` profile. The
 /// family words are the sheet ids verbatim (`ace-step-1-0`, the six
@@ -220,6 +225,45 @@ pub(crate) const MUSIC_ACE_REQUIRED_FIELDS: [&str; 16] = [
     "outputPrefix",
     "ace",
 ];
+
+/// The ACE Music Flash stock `Intent`'s own 11 flat-intent fields (jobs_music_flash.rs,
+/// `deny_unknown_fields`, camelCase): the recipe identity, the stock t2m mode word,
+/// the two text keys, the seed, the grid duration, the ABC bool and the two slots.
+/// The sampling constants (ab3, 15 steps, CFG 1, simple, denoise 1) are compiler
+/// homes, not intent fields — and unlike the ACE struct the flash struct counts no
+/// `planning` word, no `ace` block and no optional field at all.
+pub(crate) const MUSIC_FLASH_REQUIRED_FIELDS: [&str; 11] = [
+    "recipeId",
+    "version",
+    "family",
+    "mode",
+    "style",
+    "lyrics",
+    "seed",
+    "maxDuration",
+    "abc",
+    "checkpoint",
+    "outputPrefix",
+];
+
+/// The flash door's stock-home floors — exactly what the Studio sends for a bare run
+/// (`defaultAceMusicFlash` in src/lib/musicIntent.ts: duration 60, ABC on — the
+/// official template's default route): the duration seed sits on the family's 0.04 s
+/// grid (60 / 0.04 = 1500 frames), so the stock gate admits it untouched.
+const MUSIC_FLASH_DURATION_SEED: f64 = 60.0;
+const MUSIC_FLASH_ABC_DEFAULT: bool = true;
+
+/// The stock gate's bounds and step (jobs_music_flash::validate): 0.08–600 s on the
+/// node's 0.04 s frame grid — ComfyUI validation rounds off-grid values silently and
+/// DEAS refuses them, at the door and in the compiler alike (M-03 law).
+const MUSIC_FLASH_MIN_DURATION: f64 = 0.08;
+const MUSIC_FLASH_MAX_DURATION: f64 = 600.0;
+const MUSIC_FLASH_DURATION_STEP: f64 = 0.04;
+
+/// The core's formatted-prompt truncation budget (comfy/text_encoders/ace_music_flash.py,
+/// mirrored by jobs_music_flash::prompt_length — shared with this door): DEAS refuses
+/// the over-length prompt at the fill plane instead of letting the core truncate.
+const MUSIC_FLASH_PROMPT_CHARS: usize = 4096;
 
 /// `src/lib/aceStepData.json` embedded once — the same data-only plugin the stock
 /// `jobs_music_ace::settings` gate reads for its bounds and vocabularies. One home:
@@ -432,6 +476,12 @@ enum KeyLaw {
     /// required `ace{}` block in place of `generation`, and the 1.5 split triple as
     /// the struct's one optional field — a resolver slot, not a passthrough.
     MusicAce,
+    /// The ACE Music Flash half of the music recipe (M-03): the stock Intent's own
+    /// 11 fields — no `planning` word, no `ace` block, no sampling keys and no
+    /// optional field at all; `abc` is the bool toggle, not a block, and the family
+    /// is the official all-in-one checkpoint (a stray `diffusion` slot stays
+    /// unemitted, exactly as in the YuE2 arm).
+    MusicFlash,
 }
 
 /// Where a mode's job runs in the stock compiler.
@@ -846,6 +896,7 @@ impl IntentPlan {
             KeyLaw::Video => &VIDEO_REQUIRED_FIELDS,
             KeyLaw::Music => &MUSIC_REQUIRED_FIELDS,
             KeyLaw::MusicAce => &MUSIC_ACE_REQUIRED_FIELDS,
+            KeyLaw::MusicFlash => &MUSIC_FLASH_REQUIRED_FIELDS,
         };
         for &field in required {
             let value = match field {
@@ -914,7 +965,9 @@ impl IntentPlan {
             // The YuE2 arm's `outputPrefix` is a required field, already resolved
             // above; the struct counts no other optional key of its own. A stray
             // `diffusion` slot stays unemitted — the stock struct would refuse it.
-            KeyLaw::Music => {}
+            // The flash struct is the same story (M-03): the all-in-one checkpoint
+            // recipe counts no component field, so its stray slot stays unemitted.
+            KeyLaw::Music | KeyLaw::MusicFlash => {}
             KeyLaw::MusicAce => {
                 // The stock ACE struct's one optional field: the 1.5 split triple,
                 // a required slot by the loader law (the fill arm refused the 1.0
@@ -930,7 +983,7 @@ impl IntentPlan {
         let ladder_optionals: &[&str] = match self.key_law {
             KeyLaw::Image => &["denoise", "imageFormat", "imageCompression", "options"],
             KeyLaw::Video => &["options"],
-            KeyLaw::Music | KeyLaw::MusicAce => &[],
+            KeyLaw::Music | KeyLaw::MusicAce | KeyLaw::MusicFlash => &[],
         };
         for name in ladder_optionals {
             if let Some(value) = self.dial(name) {
@@ -3009,9 +3062,10 @@ fn fill_refmod(
 
 /// The family-side gates for the music arm (`music` / `t2m`): the family must
 /// declare the stock `t2m` pipeline word, and it must have a music compile arm —
-/// the YuE2 row or an ACE-Step row (LEG M14b: the door now mirrors stock
-/// `jobs_music::compile`'s dispatch completely, so the M9e-era honest refusal of the
-/// ACE arm is retired; its pin is replaced by the opened-leg tests).
+/// the YuE2 row, an ACE-Step row or the ACE Music Flash family (LEG M14b: the door
+/// mirrors stock `jobs_music::compile`'s dispatch completely, so the M9e-era honest
+/// refusal of the ACE arm is retired; M-03 opened the flash arm the same way — the
+/// stock dispatch carries it since the official-core landing).
 fn check_music_family(family: &str, spec: &ModeSpec) -> Result<(), ApiError> {
     let declared = defaults::builtin_pipelines(family);
     if !pipeline_gate(spec, declared) {
@@ -3022,19 +3076,20 @@ fn check_music_family(family: &str, spec: &ModeSpec) -> Result<(), ApiError> {
             spec.pipelines.join("|")
         )));
     }
-    if family != MUSIC_YUE2_FAMILY && !is_ace_music_family(family) {
+    if family != MUSIC_YUE2_FAMILY && family != MUSIC_FLASH_FAMILY && !is_ace_music_family(family) {
         return Err(ApiError::new(ErrorKind::ModeUnsupported).with_hint(format!(
-            "family '{family}' declares the stock t2m pipeline but carries no music compile arm: the door runs the {MUSIC_YUE2_FAMILY} arm and the ACE-Step arm (a builtin.json 'music' profile — the seven ace-step rows); this family has neither"
+            "family '{family}' declares the stock t2m pipeline but carries no music compile arm: the door runs the {MUSIC_YUE2_FAMILY} arm, the ACE-Step arm (a builtin.json 'music' profile — the seven ace-step rows) and the ACE Music Flash arm (the official-core family); this family has none of them"
         )));
     }
     Ok(())
 }
 
 /// Dispatches a `music` or `t2m` request into the stock music-recipe intent,
-/// mirroring stock `jobs_music::compile`'s one-test split (LEG M14b): the YuE2
+/// mirroring stock `jobs_music::compile`'s family split (LEG M14b, M-03): the YuE2
 /// family runs the YuE2 key law ([`fill_music_yue2`], byte-stable from M9e/M11b/
-/// M13), and an ACE-Step family runs the ACE-Step key law ([`fill_music_ace`]).
-/// The two arms share only the recipe identity; the choice is the family word and
+/// M13), the ACE Music Flash family runs the flash key law ([`fill_music_flash`])
+/// and any other ACE-Step family runs the ACE-Step key law ([`fill_music_ace`]).
+/// The arms share only the recipe identity; the choice is the family word and
 /// nothing else, exactly as the stock compiler dispatches.
 fn fill_music(
     spec: &ModeSpec,
@@ -3045,6 +3100,9 @@ fn fill_music(
 ) -> Result<IntentPlan, ApiError> {
     if family == MUSIC_YUE2_FAMILY {
         return fill_music_yue2(spec, family, request_dials, sheet, request_extras);
+    }
+    if family == MUSIC_FLASH_FAMILY {
+        return fill_music_flash(spec, family, request_dials, sheet, request_extras);
     }
     fill_music_ace(spec, family, request_dials, sheet, request_extras)
 }
@@ -3525,6 +3583,178 @@ fn fill_music_ace(
         recipe_id: MUSIC_RECIPE_ID,
         recipe_version: MUSIC_RECIPE_VERSION,
         key_law: KeyLaw::MusicAce,
+    })
+}
+
+/// Dispatches an ACE Music Flash `music` or `t2m` request into the stock flash key
+/// law (M-03): the official-core Intent (jobs_music_flash.rs) — the two text keys,
+/// the ABC bool, the grid duration, the seed and the two slots. The stock gate's
+/// only mode word is t2m and the sampling constants ride the compiler, not the
+/// intent; the floors are exactly what the Studio sends for a bare run
+/// (`defaultAceMusicFlash`), and the stock gate's own refusals are mirrored here.
+fn fill_music_flash(
+    spec: &ModeSpec,
+    family: &str,
+    request_dials: Option<&Dials>,
+    sheet: &DefaultsSheet,
+    request_extras: Option<&Map<String, Value>>,
+) -> Result<IntentPlan, ApiError> {
+    let invalid = |hint: String| ApiError::new(ErrorKind::BodyInvalid).with_hint(hint);
+    let mut fields = defaults::resolve(Some(family), Some(spec.mode), request_dials, sheet);
+    let mut slots = Slots::default();
+    let mut seed_request: Option<&Value> = None;
+
+    for (key, value) in request_extras.into_iter().flatten() {
+        if DIAL_NAMES.contains(&key.as_str()) {
+            return Err(invalid(format!(
+                "'{key}' is a dial; send it in the dials block, not beside it"
+            )));
+        }
+        if key == "family" {
+            return Err(invalid(
+                "the family is the request's family field; the fill plane writes the intent's family key"
+                    .to_owned(),
+            ));
+        }
+        match key.as_str() {
+            "checkpoint" | "positivePrompt" | "outputPrefix" => {
+                read_slot(key, value, &mut slots)?;
+            }
+            "seed" => seed_request = Some(value),
+            "style" => push_text_field(&mut fields, "style", value, Tier::Request.word())?,
+            "lyrics" => push_text_field(&mut fields, "lyrics", value, Tier::Request.word())?,
+            "maxDuration" => {
+                push_number_field(&mut fields, "maxDuration", value, Tier::Request.word())?;
+            }
+            "abc" => {
+                let toggle = value.as_bool().ok_or_else(|| {
+                    invalid(
+                        "'abc' must be a boolean: the stock flash Intent counts the bool toggle, not a block (jobs_music_flash.rs)".to_owned(),
+                    )
+                })?;
+                fields.push(ResolvedField {
+                    field: "abc",
+                    source: Tier::Request.word(),
+                    value: json!(toggle),
+                });
+            }
+            "diffusion" => {
+                return Err(invalid(
+                    "'diffusion' is not a key the flash door accepts: the family is the official all-in-one checkpoint (loader: checkpoint) and the stock flash Intent counts no component field — the split triple has no lane (jobs_music_flash.rs, deny_unknown_fields)".to_owned(),
+                ));
+            }
+            "ace" | "generation" | "sourceAudio" | "audioEncoder" | "planning" => {
+                return Err(invalid(format!(
+                    "'{key}' is not an intent key the flash door accepts: the stock flash Intent counts the two text keys, the bool abc, the grid maxDuration, the seed and the slots — the ACE block, the YuE2 generation block, the cover keys and the planning word belong to the other music arms"
+                )));
+            }
+            "loras" => {
+                return Err(ApiError::new(ErrorKind::ModeUnsupported).with_hint(format!(
+                    "family '{family}' carries no LoRAs through the Agent API: the stock flash Intent counts no loras field"
+                )));
+            }
+            other => {
+                return Err(invalid(format!(
+                    "'{other}' is not an intent key the '{}' door accepts on an ACE Music Flash family; the closed set is the slots {SLOT_KEYS:?} and the control keys style/lyrics/seed/maxDuration/abc",
+                    spec.mode
+                )));
+            }
+        }
+    }
+
+    // The stock gate's only mode word (jobs_music_flash::validate refuses any other),
+    // and the stock homes for the keys no tier supplied: the prompt slot is the
+    // conditioning text (style — the stock gate refuses a blank style), an absent
+    // lyrics block is the instrumental posture the stock compiler accepts, the
+    // duration is the Workbench seed on the family grid, and the ABC toggle lands
+    // the official template's default route — exactly what Studio sends for a bare
+    // run (defaultAceMusicFlash).
+    fields.push(ResolvedField {
+        field: "mode",
+        source: Tier::Floor.word(),
+        value: json!("t2m"),
+    });
+    if dial_value(&fields, "style").is_none() {
+        if let Some(prompt) = &slots.positive_prompt {
+            fields.push(ResolvedField {
+                field: "style",
+                source: Tier::Request.word(),
+                value: json!(prompt),
+            });
+        }
+    }
+    let style = dial_value(&fields, "style")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    if style.trim().is_empty() {
+        return Err(invalid(
+            "'style' must not be blank: the stock flash gate refuses an empty style (jobs_music_flash.rs) — send the song description or a positivePrompt".to_owned(),
+        ));
+    }
+    if dial_value(&fields, "lyrics").is_none() {
+        fields.push(ResolvedField {
+            field: "lyrics",
+            source: Tier::Floor.word(),
+            value: json!(""),
+        });
+    }
+    if dial_value(&fields, "maxDuration").is_none() {
+        fields.push(ResolvedField {
+            field: "maxDuration",
+            source: Tier::Stock.word(),
+            value: json!(MUSIC_FLASH_DURATION_SEED),
+        });
+    }
+    if dial_value(&fields, "abc").is_none() {
+        fields.push(ResolvedField {
+            field: "abc",
+            source: Tier::Stock.word(),
+            value: json!(MUSIC_FLASH_ABC_DEFAULT),
+        });
+    }
+
+    // The stock gate's own refusals, mirrored at the door (the mirror law: refused
+    // here, not inside the compiler's parse sentence) — the formatted-prompt budget
+    // (shared law: jobs_music_flash::prompt_length), the duration bounds and the
+    // 0.04 s grid step (ComfyUI rounds off-grid values silently; DEAS does not).
+    let lyrics = dial_value(&fields, "lyrics")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    if crate::jobs_music::flash::prompt_length(&style, &lyrics) > MUSIC_FLASH_PROMPT_CHARS {
+        return Err(invalid(
+            "'style+lyrics: the formatted prompt exceeds 4096 characters and the core would truncate it — the stock gate refuses it at the same budget (jobs_music_flash.rs)".to_owned(),
+        ));
+    }
+    if let Some(duration) = dial_value(&fields, "maxDuration").and_then(|value| value.as_f64()) {
+        if !(MUSIC_FLASH_MIN_DURATION..=MUSIC_FLASH_MAX_DURATION).contains(&duration) {
+            return Err(invalid(format!(
+                "'maxDuration' {duration}: the stock gate admits 0.08–600 s (jobs_music_flash.rs)"
+            )));
+        }
+        let scaled = duration / MUSIC_FLASH_DURATION_STEP;
+        if (scaled - scaled.round()).abs() > 1e-7 {
+            return Err(invalid(
+                "'maxDuration' must be a multiple of 0.04 seconds: the node's step — ComfyUI validation rounds silently, DEAS does not (jobs_music_flash.rs)".to_owned(),
+            ));
+        }
+    }
+
+    let (seed, seed_mode, seed_mode_source, seed_value_source) =
+        resolve_seed(&fields, seed_request)?;
+    Ok(IntentPlan {
+        family: family.to_owned(),
+        mode: spec.mode,
+        fields,
+        seed,
+        seed_mode,
+        seed_mode_source,
+        seed_value_source,
+        extras: Map::new(),
+        slots,
+        dropped: Vec::new(),
+        recipe_id: MUSIC_RECIPE_ID,
+        recipe_version: MUSIC_RECIPE_VERSION,
+        key_law: KeyLaw::MusicFlash,
     })
 }
 
@@ -8395,6 +8625,228 @@ mod tests {
                 "{key} is outside the ACE struct: {turbo}"
             );
         }
+    }
+
+    #[test]
+    fn the_ace_music_flash_family_runs_the_open_leg_on_stock_workbench_seeds() {
+        // M-03 OPENED this leg: the door mirrors stock `jobs_music::compile`'s
+        // dispatch completely, and since the official-core landing that dispatch
+        // carries the flash arm too. A bare flash fill lands the Studio's OWN seeds
+        // (defaultAceMusicFlash: duration 60 on the 0.04 s grid, ABC on — the
+        // official template's default route), the prompt slot as the style, the
+        // instrumental lyrics posture and the stock t2m mode word; the flat intent
+        // compiles through the stock flash arm untouched.
+        let request = extras(
+            r#"{"positivePrompt":"English, indie pop","outputPrefix":"agent/m13","seed":42,"checkpoint":"ace-music-flash/model.safetensors"}"#,
+        );
+        let one = fill(
+            "ace-music-flash",
+            "music",
+            None,
+            &sheet("{}"),
+            Some(&request),
+        )
+        .expect("the flash arm is live")
+        .plan()
+        .complete_or_refuse()
+        .expect("the arm completes every key it owns");
+        assert_eq!(one["recipeId"], MUSIC_RECIPE_ID);
+        assert_eq!(one["mode"], "t2m", "the stock gate's only mode word");
+        assert!(
+            one.get("planning").is_none(),
+            "the flash Intent counts no planning word"
+        );
+        assert_eq!(
+            one["style"], "English, indie pop",
+            "the prompt slot is the conditioning text"
+        );
+        assert_eq!(
+            one["lyrics"], "",
+            "instrumental posture, as stock accepts it"
+        );
+        assert_eq!(
+            one["abc"],
+            json!(true),
+            "the official template's default route"
+        );
+        assert_eq!(one["checkpoint"], "ace-music-flash/model.safetensors");
+        assert_eq!(one["outputPrefix"], "agent/m13");
+        assert_eq!(one["seed"], json!(42));
+        let duration = one["maxDuration"]
+            .as_f64()
+            .expect("the seed duration landed");
+        assert_eq!(duration, 60.0, "the Workbench seed (defaultAceMusicFlash)");
+        assert!(
+            (duration / 0.04).round() == duration / 0.04,
+            "the seed sits on the family's 0.04 s grid, or compile refuses us"
+        );
+        let graph =
+            crate::jobs::compile(&one).expect("the stock flash arm accepts the door's fill");
+        assert_eq!(
+            graph["M"]["class_type"].as_str().expect("the encoder node"),
+            "TextEncodeAceMusicFlash"
+        );
+        assert_eq!(
+            graph
+                .get("A")
+                .expect("ABC on by default wires the score node")["class_type"]
+                .as_str()
+                .expect("the ABC node"),
+            "AceMusicFlashGenerateABC"
+        );
+        assert_eq!(
+            graph["A"]["inputs"]["max_abc_tokens"],
+            json!(8192),
+            "the required widget rides explicitly"
+        );
+        assert_eq!(graph["7"]["inputs"]["format"], "flac");
+    }
+
+    #[test]
+    fn the_flash_request_keys_ride_over_the_floors_and_the_other_arms_keys_refuse() {
+        // The override positive: style/lyrics/maxDuration/abc from the request win
+        // over the stock homes, and ABC off drops the score node.
+        let mut request = extras(
+            r#"{"outputPrefix":"agent/m13","seed":42,"checkpoint":"ace-music-flash/model.safetensors"}"#,
+        );
+        extend(
+            &mut request,
+            r#"{"style":"96 BPM indie pop","lyrics":"[Verse]\ntest line","maxDuration":30.04,"abc":false}"#,
+        );
+        let one = fill("ace-music-flash", "t2m", None, &sheet("{}"), Some(&request))
+            .expect("the flash arm is live")
+            .plan()
+            .complete_or_refuse()
+            .expect("the arm completes every key it owns");
+        assert_eq!(one["style"], "96 BPM indie pop");
+        assert_eq!(one["lyrics"], "[Verse]\ntest line");
+        assert_eq!(one["maxDuration"], json!(30.04));
+        assert_eq!(one["abc"], json!(false), "the request toggle wins");
+        let graph = crate::jobs::compile(&one).expect("the stock flash arm accepts the fill");
+        assert!(
+            graph.get("A").is_none(),
+            "ABC off runs without the score node"
+        );
+
+        // The negatives, each by the stock cause the door mirrors.
+        let refuse = |extra: &str, reason: &str, names: &str| {
+            let mut bad = extras(
+                r#"{"positivePrompt":"x","outputPrefix":"agent/m13","seed":42,"checkpoint":"ace-music-flash/model.safetensors"}"#,
+            );
+            extend(&mut bad, extra);
+            let answer = body(
+                fill("ace-music-flash", "music", None, &sheet("{}"), Some(&bad))
+                    .expect_err("the door refuses by the stock cause before compile can"),
+            );
+            assert_eq!(answer["reason"], reason, "{extra}");
+            assert!(
+                hint_names(&answer, names),
+                "'{extra}' must name '{names}': {answer}"
+            );
+        };
+        refuse(
+            r#"{"diffusion":{"textEncoder":"a.safetensors","textEncoder2":"b.safetensors","vae":"c.safetensors"}}"#,
+            "bodyInvalid",
+            "all-in-one",
+        );
+        refuse(
+            r#"{"generation":{"temperature":0.9}}"#,
+            "bodyInvalid",
+            "generation",
+        );
+        refuse(r#"{"planning":"off"}"#, "bodyInvalid", "planning");
+        refuse(r#"{"abc":"yes"}"#, "bodyInvalid", "boolean");
+        refuse(
+            &format!(r#"{{"style":"{}"}}"#, "x".repeat(MUSIC_FLASH_PROMPT_CHARS)),
+            "bodyInvalid",
+            "4096",
+        );
+        refuse(r#"{"maxDuration":30.05}"#, "bodyInvalid", "0.04");
+        // The blank-style refusal: no prompt slot and no style key at all.
+        let blank = extras(
+            r#"{"outputPrefix":"agent/m13","seed":42,"checkpoint":"ace-music-flash/model.safetensors"}"#,
+        );
+        let answer = body(
+            fill("ace-music-flash", "music", None, &sheet("{}"), Some(&blank))
+                .expect_err("the stock gate refuses an empty style"),
+        );
+        assert_eq!(answer["reason"], "bodyInvalid");
+        assert!(hint_names(&answer, "blank"), "{answer}");
+        // The no-loras law stands for the flash arm too.
+        let mut lora_request = extras(
+            r#"{"positivePrompt":"x","outputPrefix":"agent/m13","seed":42,"checkpoint":"ace-music-flash/model.safetensors"}"#,
+        );
+        extend(&mut lora_request, r#"{"--lora":"one.safetensors:0.5"}"#);
+        crate::agent_api::e16::fold(&mut lora_request)
+            .expect("the shorthand folds into a loras bag");
+        let answer = body(
+            fill(
+                "ace-music-flash",
+                "music",
+                None,
+                &sheet("{}"),
+                Some(&lora_request),
+            )
+            .expect_err("the flash Intent has no loras field to fold into"),
+        );
+        assert_eq!(answer["reason"], "modeUnsupported");
+        assert!(hint_names(&answer, "no loras field"), "{answer}");
+    }
+
+    #[test]
+    fn the_flash_music_key_law_is_the_stock_flash_intent_struct_exactly() {
+        // Source-lift gate (law): the ACE twin's gate, run against the stock flash
+        // struct. The flash Intent has NO Option half at all (no diffusion slot, no
+        // loras field — the door refuses both by cause), so the whole struct is the
+        // required list.
+        const SOURCE: &str = include_str!("../jobs_music_flash.rs");
+        let start = SOURCE
+            .find("struct Intent {")
+            .expect("the stock flash music Intent struct");
+        let body_src = &SOURCE[start..start + SOURCE[start..].find('}').expect("struct end")];
+        let camel = |name: &str| {
+            let mut out = String::new();
+            let mut upper = false;
+            for ch in name.chars() {
+                if ch == '_' {
+                    upper = true;
+                    continue;
+                }
+                out.push(if upper { ch.to_ascii_uppercase() } else { ch });
+                upper = false;
+            }
+            out
+        };
+        let mut required: Vec<String> = Vec::new();
+        let mut optional: Vec<String> = Vec::new();
+        for line in body_src.lines() {
+            let Some((name, kind)) = line
+                .trim()
+                .strip_suffix(',')
+                .and_then(|line| line.split_once(':'))
+            else {
+                continue;
+            };
+            if kind.trim().starts_with("Option<") {
+                optional.push(camel(name.trim()));
+            } else {
+                required.push(camel(name.trim()));
+            }
+        }
+        assert!(
+            required.len() == 11 && optional.is_empty(),
+            "the stock flash struct parsed: {required:?} | {optional:?}"
+        );
+        required.sort();
+        let mut mine: Vec<String> = MUSIC_FLASH_REQUIRED_FIELDS
+            .iter()
+            .map(|key| (*key).to_owned())
+            .collect();
+        mine.sort();
+        assert_eq!(
+            mine, required,
+            "MUSIC_FLASH_REQUIRED_FIELDS is the stock flash struct's field list"
+        );
     }
 
     #[test]
