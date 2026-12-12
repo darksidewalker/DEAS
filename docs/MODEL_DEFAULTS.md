@@ -107,7 +107,7 @@ The official ComfyUI graph (template `audio_ace_music_flash.json`, inspected 202
 | abc | 30 | 0.9 | 0.7 | 100 | 1.005 |
 | music | 100 | 0.95 | 1.0 | 50 | 1.2 |
 
-Loop depth defaults to 2 (the core allows 1–20 since PR 18386). Duration is a ceiling of 0.08–600 s on the 0.04 s frame grid (25 fps); the encoder returns the real length. The formatted caption+lyrics prompt is truncated by the core at 4096 characters — DEAS refuses instead of letting it truncate. Reference cost runs about 15 s of compute per 31 s of audio; the owned Windows card (RTX 4070 Ti SUPER, INT8 convrot) executed a 30 s song in 15.76 s (2026-12-12).
+Loop depth defaults to 2 (the core allows 1–20 since PR 18386). Duration is a ceiling of 0.08–600 s on the 0.04 s frame grid (25 fps); the encoder returns the real length. The formatted caption+lyrics prompt is truncated by the core at 4096 characters — DEAS refuses instead of letting it truncate. Reference cost runs about 15 s of compute per 31 s of audio; the owned Windows card (16 GB test PC GPU, INT8 convrot) executed a 30 s song in 15.76 s (2026-12-12).
 
 ## Fix list (feeds PLAN.md §4.5 checklist)
 

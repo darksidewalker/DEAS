@@ -568,9 +568,11 @@ Acceptance criteria:
 - [x] Native compiler with strict validation (duration bounds+grid, 4096-character prompt refusal, unsafe names, legacy wrapper records rejected) + `MUSIC_NODES` allowlist; compiler/detection tests.
 - [x] Studio slice: intent, length ceiling + ABC settings, Run Plan/metadata rows, history restore guard, eight locales, global search.
 - [x] Gates: cargo lib tests (music suite), typecheck, test:core, targeted vitest suites (RunPlan, GenerationMetadata, Workbench part2/part5, GlobalSearch, AudioEnhance).
-- [x] GPU acceptance: real 30 s song on a throwaway Windows backend (RTX 4070 Ti SUPER, INT8 convrot, Dec 11 core code overlay, 2026-12-12): the official nodes accepted the DEAS-shaped graph, the prompt executed in 15.76 s and the output verified as 30.000 s 48 kHz stereo FLAC.
+- [x] GPU acceptance: real 30 s song on a throwaway Windows backend (16 GB test PC GPU, INT8 convrot, Dec 11 core code overlay, 2026-12-12): the official nodes accepted the DEAS-shaped graph, the prompt executed in 15.76 s and the output verified as 30.000 s 48 kHz stereo FLAC.
 - [ ] Native Linux click-through and Windows (WebView2 app) acceptance, FLAC playback/export inside DEAS, audio post-processing pairing.
 - [ ] Downloads-panel integration (checkpoint catalog entry).
+
+**Known upstream gap (ck attention, 2026-12-12):** with the DEAS "speed" preset (`--use-ck-attention`, SM ≥ 7.5 — both dev hosts qualify), the ACE Music Flash refiner attention fails inside comfy_kitchen 0.2.43's int8 prequantize validator (`q.stride(-1) != 1`, strict, no fallback). Upstream fix: ComfyUI PR **#18390** (open; `.contiguous()` on the refiner q — the key/value bank views already pass the check). The owned core (`deas-environment/ComfyUI`) carries that exact change as an **uncommitted working-tree patch**, byte-identical to the PR (blob `33ac888fb`). After the PR merges, refetch normally — `git checkout -- comfy/ldm/ace/music_flash.py` first, then pull; do not re-apply by hand. The Windows backend needs the same patch or the merged update before flash runs there.
 
 ### 4.4 Image: masking, references, regional prompting
 
