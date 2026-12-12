@@ -1,5 +1,9 @@
 # News
 
+## 0.4.6 (unreleased)
+
+- **AMD cards now show VRAM in the Monitoring tab** while ComfyUI is running (GPU load, temperature and power are not available yet).
+
 ## 0.4.5
 - **New: ACE Music V1 Flash — whole-song text-to-music.** The new family runs the official ComfyUI core nodes (upstream merged native support the release evening): the Comfy-Org int8_convrot AIO checkpoint, a description plus optional lyrics (ABC score/plan), up to 600 s of 48 kHz stereo, 30 languages or instrumental. Duration is enforced natively on the 0.04 s frame grid (off-grid values rejected, never rounded) and the core's 4096-character prompt truncation is refused instead of applied. Eight locales, global search, Run Plan/metadata rows and a readable-not-restorable history guard ship with the slice. GPU acceptance: a real 30 s song on a throwaway 16 GB test PC backend — the prompt executed in 15.76 s and the output verified as 48 kHz stereo FLAC.
 - **Fixed: ACE Music Flash sends the ABC node's required `max_abc_tokens` widget.** The core's API validation requires every non-optional input even when it carries a default, so the compiled graph was rejected with `required_input_missing`; the compiler now emits the 8192 default explicitly, and an in-process node-schema gate validates both compiled variants against the owned core.
