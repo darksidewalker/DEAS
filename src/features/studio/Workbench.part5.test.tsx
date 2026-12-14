@@ -1381,6 +1381,23 @@ test('beginner model selection keeps the prompt and changes the actual Studio mo
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
 
+test('beginner model use applies the files assigned to that model and restores automatic picks for the next model',async()=>{
+ const krea=(n:string)=>({name:n+'.safetensors',category:'diffusion_models',path:'/m/diffusion_models/'+n,size:1,info:null,family:'krea-2'});
+ const encoder={name:'my_custom_encoder.safetensors',category:'text_encoders',path:'/m/text_encoders/my_custom_encoder.safetensors',size:1,info:null};
+ vi.mocked(scanModels).mockResolvedValue([krea('a'),krea('b'),encoder]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ localStorage.setItem('deas.pref.models.assignments',JSON.stringify({'/m/diffusion_models/a':{textEncoders:encoder.name}}));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}} beginner beginnerPage="models"/></I18nProvider>);
+ await waitFor(()=>expect(screen.getAllByRole('button',{name:/Use this model/})).toHaveLength(2));
+ fireEvent.click(screen.getAllByRole('button',{name:/Use this model/})[0]);
+ await waitFor(()=>expect(captureStudioSettings()['studio.run.textEncoder']).toBe(encoder.name));
+ expect(captureStudioSettings()['studio.run.componentOverrides']).toMatchObject({textEncoders:true});
+ fireEvent.click(screen.getAllByRole('button',{name:/Use this model/})[1]);
+ await waitFor(()=>expect(captureStudioSettings()['studio.run.checkpoint']).toBe('b.safetensors'));
+ expect(captureStudioSettings()['studio.run.textEncoder']).toBe('');
+ expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
 test('beginner LoRAs use known matching families, native strengths and Ctrl+Enter without overwriting Advanced',async()=>{
  const advanced=[{name:'advanced-only.safetensors',strength:0.4}];localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify(advanced));
  vi.mocked(scanModels).mockResolvedValue([

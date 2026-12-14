@@ -500,6 +500,26 @@ it('saves and resets installed family metadata locally, showing declaration on c
  act(()=>window.dispatchEvent(new CustomEvent('deas:model-family-changed',{detail:{...model,familyOverride:'sdxl'}})));
  expect(card.textContent).toContain('User-declared family');expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_models_scan')).toHaveLength(1);
 });
+it('an assign hand-off opens Installed on the companion folder and assigns only files of that folder',async()=>{
+ const encoder={category:'text_encoders',name:'qwen3vl_4b_fp8_scaled.safetensors',path:'/env/ComfyUI/models/text_encoders/qwen3vl_4b_fp8_scaled.safetensors',size:5,info:null};
+ const vae={category:'vae',name:'qwen_image_vae.safetensors',path:'/env/ComfyUI/models/vae/qwen_image_vae.safetensors',size:5,info:null};
+ vi.mocked(invoke).mockImplementation(async c=>{
+  if(c==='native_download_catalog')return catalog;
+  if(c==='native_models_scan')return [encoder,vae];
+  if(c==='native_model_scan_status')return {id:'',root:'',state:'idle',file:null,completed:0,total:0,remaining:0,failed:0};
+  if(c==='native_auth_status')return [];
+  return null;
+ });
+ const onAssign=vi.fn();
+ render(<I18nProvider><DownloadPanel embedded installTarget="/env" initialCategory="text_encoders" assign={{modelName:'Wulver',categories:['text_encoders','clip'],onAssign}}/></I18nProvider>);
+ expect((await screen.findByRole('tab',{name:'Text encoders'})).getAttribute('aria-selected')).toBe('true');
+ fireEvent.click(await screen.findByRole('button',{name:encoder.name}));
+ fireEvent.click(screen.getByRole('button',{name:'Assign this file to Wulver'}));
+ expect(onAssign).toHaveBeenCalledWith(expect.objectContaining({path:encoder.path}));
+ tab('VAE');fireEvent.click(await screen.findByRole('button',{name:vae.name}));
+ expect(screen.queryByRole('button',{name:'Assign this file to Wulver'})).toBeNull();
+ expect(vi.mocked(invoke).mock.calls.some(([c])=>c==='native_model_info'||c==='native_download_start')).toBe(false);
+});
 it('lists installed models per folder and fetches CivitAI metadata by hash on request',async()=>{
  const local={category:'loras',name:'Krea2/slime.safetensors',path:'/env/ComfyUI/models/loras/Krea2/slime.safetensors',size:2147483648,info:null};
  const fetched={...local,info:{sha256:'ab12',size:2147483648,fetchedAt:1,civitai:{modelId:1,versionId:2,name:'True Slime Girls',version:'Krea2 v1.0',modelType:'LORA',category:'loras',base:'Krea 2',nsfw:false,trainedWords:['D4S1W4_SL1ME'],preview:'https://image.civitai.com/x/width=450/1.jpeg',settings:{sampler:'Euler a',steps:30,cfgScale:4.5,size:'896x1152'}}}};

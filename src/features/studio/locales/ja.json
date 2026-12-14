@@ -1646,5 +1646,9 @@
   "studio.music.flashDuration": "最大の長さ（秒）",
   "studio.music.flashDurationHint": "上限であり目標ではありません — 曲はより早く終わる可能性があります。最大600秒。",
   "studio.music.flashSettings": "Flash設定",
-  "studio.music.flashAbc": "ABCスコア"
+  "studio.music.flashAbc": "ABCスコア",
+  "models.assign.button": "このファイルを {model} に割り当てる",
+  "models.assign.assigned": "手動で割り当て済み",
+  "models.assign.clear": "割り当てを解除",
+  "models.assign.searchLabel": "テキストエンコーダーまたは VAE をモデルに割り当てる"
 }

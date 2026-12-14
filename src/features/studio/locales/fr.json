@@ -1646,5 +1646,9 @@
   "studio.music.flashDuration": "Durée maximale (s)",
   "studio.music.flashDurationHint": "Une borne, pas un objectif — la chanson peut se terminer plus tôt. Jusqu'à 600 secondes.",
   "studio.music.flashSettings": "Paramètres Flash",
-  "studio.music.flashAbc": "Partition ABC"
+  "studio.music.flashAbc": "Partition ABC",
+  "models.assign.button": "Attribuer ce fichier à {model}",
+  "models.assign.assigned": "attribué par vous",
+  "models.assign.clear": "Retirer l'attribution",
+  "models.assign.searchLabel": "Attribuer un encodeur texte ou un VAE à un modèle"
 }

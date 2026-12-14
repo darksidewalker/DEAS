@@ -55,6 +55,7 @@ import { ModelMetadataTarget, ModelDeclaredBadge, useModelMetadataUpdates } from
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { WORKBENCH_ADMITTED } from '../../lib/workbenchEvents';
 import { componentFiles, componentFilesNamed, componentMiss, defaultComponentOverrides, isComponentOverrides, type ComponentFamily, type ComponentSlot } from '../../lib/modelComponents';
+import { liveAssignment } from '../../lib/modelAssignments';
 import { ComponentPicker } from './ComponentPicker';
 import {checkLoraForExecution,checkModel,modelCheckText} from '../../lib/modelCheck';
 import {ModelAdvice} from '../../components/ModelAdvice';
@@ -779,6 +780,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const fps=family?.video?.fixedFps?family.video.fps:video.fps;
  const frames=videoFamily?videoFrames(videoFamily,video.seconds,fps):0;
  const audioVae=video.audioVae||recommended?.audioVaes[0]||'';
+ /** The spatial upscaler the picker shows: a run sends this same file, never an empty value the picker hides. */
+ const spatialUpscaler=video.upscaler||choices?.latentUpscaleModels?.[0]||'';
  const faceRefineBlock:H3FaceRefineBlock={samCheckpoint,prompt:faceRefine.prompt.trim()||positive,threshold:samThreshold,maxObjects:samVideoMax,detectInterval:samVideoInterval,...(isVideo&&samVideoCuts?{sceneThreshold:samVideoSceneThreshold}:{}),denoise:faceRefine.denoise,cropFactor:faceRefine.cropFactor,feather:faceRefine.feather,...(faceRefine.minFace!==undefined?{minFace:faceRefine.minFace}:{}),...(faceRefine.primaryOnly?{subjects:'primary' as const}:{})};
  const faceRefineMissing=choices?(h3Image?faceRefineStillNodes:faceRefineNodes).filter(node=>!choices.nodes.includes(node)):[];
  // Blockers shared by generation chaining and the explicit action (which also needs a source video).
@@ -1353,7 +1356,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     const action=cont&&plan.steps[cont.index]?.action.trim();
     const relay=storyTimelineBlock(cont?plan.steps[cont.index]:undefined,plan.ltxEpsilon);
     // A one-segment generation adds its prompt after the main (dock) prompt; an empty one uses the main prompt alone.
-    intent={...base,...(action?{positivePrompt:joinedPrompt(submittedPrompts.positive,action)}:{}),...(firstFrame?.path&&!ltxContinues?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{...(family?.textProjections?{textProjection}:{}),audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler:video.upscaler}:{}),
+    intent={...base,...(action?{positivePrompt:joinedPrompt(submittedPrompts.positive,action)}:{}),...(firstFrame?.path&&!ltxContinues?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{...(family?.textProjections?{textProjection}:{}),audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler}:{}),
      ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{}),...(ltxContinues&&plan.outputMode==='segment'?{outputMode:'segment' as const}:{})}}:{}),...(relay?{timeline:relay}:{})}};
    }
    else if(vf==='wan')intent={...base,firstFrame:firstFrame?.path?nameOf(firstFrame):'',...last,family:'wan',wan:{lowModel,shiftHigh:video.shiftHigh,shiftLow:video.shiftLow,refinerStep:video.refinerStep}};
@@ -2303,9 +2306,18 @@ const promptTools=forgeContext&&<>
   onWizardApplied?.(movieChainAbort.n,undefined,{state:'unknown',error:movieChainAbort.error,step:{index:movieChainAbort.index,shotId:movieChainAbort.shotId,total:movieChainAbort.total}});
  },[movieChainAbort,jobs]); // eslint-disable-line react-hooks/exhaustive-deps
  const beginnerTarget=(m:LocalModel)=>familyOf(m)?.defaults||m.family==='yue2'||aceMusicProfile(m.family)?pipelines.find(p=>!blocked(m,p)):undefined;
+ const assignmentApplied=useRef(false);
  const beginnerUse=(m:LocalModel)=>{const target=beginnerTarget(m);if(!target)return;
   const next=!blocked(m,pipeline)?pipeline:target;
-  switchDraft(next,m,true,false,outputKind(next)===outputKind(pipeline));onBeginnerPage?.('generate');
+  switchDraft(next,m,true,false,outputKind(next)===outputKind(pipeline));
+  // Files assigned on the Models page win for this model; leaving such a model restores the automatic pick.
+  const assigned=liveAssignment(m,models??[]);
+  if(Object.keys(assigned).length||assignmentApplied.current){
+   setTextEncoder(assigned.textEncoders??'');setTextEncoder2(assigned.textEncoders2??'');setVae(assigned.vaes??'');
+   if(assigned.textEncoders||assigned.textEncoders2||assigned.vaes)setComponentOverrides(v=>({...v,textEncoders:v.textEncoders||!!(assigned.textEncoders||assigned.textEncoders2),vaes:v.vaes||!!assigned.vaes}));
+   assignmentApplied.current=Object.keys(assigned).length>0;
+  }
+  onBeginnerPage?.('generate');
  };
  const beginnerModelsOpened=useRef(false);if(beginner&&beginnerPage==='models')beginnerModelsOpened.current=true;
  const beginnerCollectionOpened=useRef(false);if(beginner&&beginnerPage==='collection')beginnerCollectionOpened.current=true;
@@ -2779,7 +2791,7 @@ const promptTools=forgeContext&&<>
  return <>
  <div className="studio-project-bar-host" hidden={beginner}><ProjectBar draft={projectDraft} busy={busy||!!current||nativeRefining||autoPlan||resolving} onRestore={restoreProject}/></div>
  {planVisible&&<RunPlan intent={preview} pipeline={pipeline} notices={planNotices} outputRoot={outputDir} inputNotes={inputNotes}/>}
- {beginnerModelsOpened.current&&<div className="beginner-workspace" hidden={!beginner||beginnerPage!=='models'}><BeginnerModels models={allModels} root={root} modelsDir={modelsDir} loading={scanning} onRefresh={()=>void load()} onUse={beginnerUse} reason={m=>beginnerTarget(m)?'':!familyOf(m)?.defaults&&m.family!=='yue2'&&!aceMusicProfile(m.family)?t('beginner.unknownFamily'):t(modeBlocked(m,pipeline)||'studio.run.pipe.noRecipe')}/></div>}
+ {beginnerModelsOpened.current&&<div className="beginner-workspace" hidden={!beginner||beginnerPage!=='models'}><BeginnerModels models={allModels} library={models??[]} root={root} modelsDir={modelsDir} loading={scanning} onRefresh={()=>void load()} onUse={beginnerUse} reason={m=>beginnerTarget(m)?'':!familyOf(m)?.defaults&&m.family!=='yue2'&&!aceMusicProfile(m.family)?t('beginner.unknownFamily'):t(modeBlocked(m,pipeline)||'studio.run.pipe.noRecipe')}/></div>}
  {beginnerCollectionOpened.current&&<section className="beginner-collection" hidden={!beginner||beginnerPage!=='collection'} aria-label={t('beginner.collection')}>
   <div className="beginner-page-heading"><div><p className="eyebrow">{"DEAS · "}{t('beginner.collection')}</p><h1>{t('beginner.collectionTitle')}</h1><p>{t('beginner.collectionHint')}</p></div></div>
   {browsed&&<><div className="beginner-collection-preview">{browsed.media==='image'?<img src={browsed.src} alt={browsed.name}/>:browsed.media==='video'?(browsed.path?<NativeVideo source={{path:browsed.path}} label={browsed.name} active onSize={readMediaSize}/>:<video src={browsed.src} controls/>):<audio src={browsed.src} controls/>}<button type="button" onClick={()=>setBrowsed(null)}>{t('beginner.close')} ×</button></div><div className="beginner-collection-actions">{inputActions(browsed).map(action=><button type="button" key={action.label} disabled={!!action.blocked} title={action.blocked} onClick={action.onClick}>{action.label}</button>)}<StarMediaButton item={browsed}/></div></>}
@@ -2843,7 +2855,7 @@ const promptTools=forgeContext&&<>
        <p className="wb-resolution-hint wb-wide">{t('studio.run.video.length',{frames:String(frames),seconds:((frames-1)/fps).toFixed(2)})}</p>
        {videoFamily==='ltx-2'&&<>
         <label className="wb-field"><span>{t('studio.run.video.passes')}</span><select value={video.passes} onChange={e=>setVideo({...video,passes:Number(e.target.value) as VideoPref['passes']})}>{[1,2,3].map(n=><option key={n} value={n} disabled={n>1&&!(choices?.latentUpscaleModels?.length||!choices)}>{n}</option>)}</select></label>
-        {video.passes>1&&pick('studio.run.video.upscaler',video.upscaler||choices?.latentUpscaleModels?.[0]||'',choices?.latentUpscaleModels??[],v=>setVideo({...video,upscaler:v}),loadChoices)}</>}
+        {video.passes>1&&pick('studio.run.video.upscaler',spatialUpscaler,choices?.latentUpscaleModels??[],v=>setVideo({...video,upscaler:v}),loadChoices)}</>}
        {videoFamily==='wan'&&<>{num('video.shiftHigh',video.shiftHigh,n=>setVideo({...video,shiftHigh:clamp(n,0.5,20)}),0.5,20,0.5)}{num('video.shiftLow',video.shiftLow,n=>setVideo({...video,shiftLow:clamp(n,0.5,20)}),0.5,20,0.5)}
         {/* One sigma schedule split between the two chains: the graph runs HIGH on steps 0..refinerStep
             and LOW on the rest, so the per-model step counts are the pair below (total Steps = high + low). */}
