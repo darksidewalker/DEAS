@@ -535,7 +535,25 @@ fn stream_cli(reader: &mut fs::File, pending: &mut Vec<u8>, flush: bool) {
         push(&std::mem::take(pending));
     }
 }
+/// Windows ARM64 has no win_arm64 CPU torch/torchaudio wheel upstream: the hash-locked
+/// audio requirements (`audio_runtime_requirements_windows.txt`) pin `win_amd64` wheels
+/// and the managed Python there is native aarch64, so the `--require-hashes` install
+/// cannot resolve them; `deep-filter` 0.5.6 likewise ships x86_64 assets only. The
+/// runtime blocks with this named reason (PR #109's backend-block pattern) instead of
+/// failing deep inside `uv`. The flag is the compile-time target decision, so the gate
+/// is testable on any host (the `install_torch.rs::select_for` pattern).
+fn win_arm64_audio_block(win_arm64: bool) -> Option<&'static str> {
+    if win_arm64 {
+        Some("AUDIO_INSTALL: Windows ARM64 is not supported for the audio runtime (the pinned Torch/torchaudio CPU wheels are win_amd64-only and deep-filter 0.5.6 ships x86_64 assets; use an x86_64 build or another platform)")
+    } else {
+        None
+    }
+}
+
 async fn install(mode: &str, preferred_uv: Option<PathBuf>) -> Result<(), String> {
+    if let Some(reason) = win_arm64_audio_block(cfg!(all(windows, target_arch = "aarch64"))) {
+        return Err(reason.to_owned());
+    }
     deep_asset()?;
     let base = root();
     if !base.is_absolute() {
@@ -1256,6 +1274,26 @@ fn parse_msvc_env(dump: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The C++ toolset component and vcvars script this target's inductor builds need:
+/// x64 hosts use the x86.x64 toolset with vcvars64.bat; Windows ARM64 needs the
+/// ARM64 toolset and `vcvarsall.bat arm64`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn msvc_toolset() -> (&'static str, &'static str, Option<&'static str>) {
+    if cfg!(target_arch = "aarch64") {
+        (
+            "Microsoft.VisualStudio.Component.VC.Tools.ARM64",
+            "vcvarsall.bat",
+            Some("arm64"),
+        )
+    } else {
+        (
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "vcvars64.bat",
+            None,
+        )
+    }
+}
+
 /// PyTorch's inductor compiles the FlexAttention extension with `cl`, which needs the compiler directory on
 /// PATH plus the MSVC and Windows SDK `INCLUDE`/`LIB`. A GUI process never inherits a developer prompt, so
 /// DEAS asks the Visual Studio installer where its C++ tools are and reads that shell's environment once.
@@ -1280,7 +1318,8 @@ fn msvc_environment() -> Vec<(String, String)> {
                     return Vec::new();
                 };
                 // The same query torch's own helper uses: the newest install (including prereleases) that
-                // really has the x64 C++ toolset, not just the installer itself.
+                // really has this target's C++ toolset, not just the installer itself.
+                let (component, vcvars_name, vcvars_arch) = msvc_toolset();
                 let found = Command::new(&installer)
                     .args([
                         "-latest",
@@ -1288,7 +1327,7 @@ fn msvc_environment() -> Vec<(String, String)> {
                         "-products",
                         "*",
                         "-requires",
-                        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                        component,
                         "-property",
                         "installationPath",
                     ])
@@ -1309,12 +1348,22 @@ fn msvc_environment() -> Vec<(String, String)> {
                     .join("VC")
                     .join("Auxiliary")
                     .join("Build")
-                    .join("vcvars64.bat");
+                    .join(vcvars_name);
                 if !vcvars.is_file() {
                     return Vec::new();
                 }
+                let mut call = vec![
+                    "/C".to_owned(),
+                    "call".to_owned(),
+                    vcvars.to_string_lossy().into_owned(),
+                ];
+                // vcvarsall.bat takes the target architecture; vcvars64.bat hardcodes x64.
+                if let Some(arch) = vcvars_arch {
+                    call.push(arch.to_owned());
+                }
+                call.extend([">nul".to_owned(), "&&".to_owned(), "set".to_owned()]);
                 Command::new("cmd")
-                    .args(["/C", "call", &vcvars.to_string_lossy(), ">nul", "&&", "set"])
+                    .args(&call)
                     .output()
                     .ok()
                     .filter(|out| out.status.success())
@@ -1534,6 +1583,36 @@ mod tests {
         // Windows without a C++ toolchain leaves the child environment untouched.
         #[cfg(not(windows))]
         assert!(msvc_environment().is_empty());
+    }
+
+    #[test]
+    fn msvc_toolset_matches_the_target_architecture() {
+        let (component, script, arch) = msvc_toolset();
+        if cfg!(target_arch = "aarch64") {
+            assert_eq!(component, "Microsoft.VisualStudio.Component.VC.Tools.ARM64");
+            assert_eq!(script, "vcvarsall.bat");
+            assert_eq!(arch, Some("arm64"));
+        } else {
+            assert_eq!(
+                component,
+                "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+            );
+            assert_eq!(script, "vcvars64.bat");
+            assert_eq!(arch, None);
+        }
+    }
+
+    #[test]
+    fn win_arm64_audio_block_refuses_only_windows_arm64() {
+        // The compile-time decision matches the function's contract on this target.
+        let compile_time = cfg!(all(windows, target_arch = "aarch64"));
+        assert_eq!(win_arm64_audio_block(compile_time).is_some(), compile_time);
+        // Explicit branches: Windows ARM64 refuses with the named reason; every
+        // other target passes, so the x86_64/Linux install path is unchanged.
+        let reason = win_arm64_audio_block(true).expect("Windows ARM64 must block");
+        assert!(reason.starts_with("AUDIO_INSTALL:"), "{reason}");
+        assert!(reason.contains("win_amd64"), "{reason}");
+        assert!(win_arm64_audio_block(false).is_none());
     }
 
     #[test]

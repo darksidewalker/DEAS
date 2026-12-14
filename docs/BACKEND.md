@@ -52,6 +52,7 @@ Triton is the GPU kernel compiler behind Studio's **Torch Compile** option (its 
 | Linux, AMD ROCm | `triton 3.8.0+…rocm10.0.0` | dependency of AMD's `torch 2.13.0+rocm10.0.0` wheel (resolution checked; no AMD hardware run yet) |
 | Windows, AMD ROCm | none | AMD's Windows `torch 2.13.0+rocm10.0.0` declares no Triton dependency and DEAS installs none; Torch Compile's `inductor` and Triton-based nodes stay refused |
 | Windows, NVIDIA (CUDA 13 profile) | `triton-windows==3.8.0.post29` | extra PyPI wheel installed right after Torch, held by the same Torch constraints |
+| Windows ARM64, NVIDIA (CUDA 13.5 profile) | `triton-windows==3.8.0.post29` | PyPI ships `win_arm64` wheels; the same pin as Windows x86_64 |
 | Pascal / GTX 10 (CUDA 12.1 profile), CPU | none promised | Triton does not compile for compute capability 6.x; CPU needs no Triton |
 
 On the GPU profiles above the installer's final check imports `triton` and records its version as `tritonVersion` in `deas-install.json`; a failed import fails the installation instead of leaving a silent gap. Windows environments installed before 0.3.4 get `triton-windows` through an explicit **Upgrade** (ComfyUI and node packs); opening or starting an environment never installs it.
@@ -100,6 +101,13 @@ The panel tells RDNA4 from other AMD cards by whether its Speed+ preset adds Com
 Split and sub-quadratic (quad) attention are also offered under Custom on every GPU. AMD describes both as memory-saving fallbacks that cost speed ([AMD ROCm blog](https://rocm.blogs.amd.com/software-tools-optimization/comfyui-fa-backends/README.html)); use them only when a run runs out of VRAM. Reserve VRAM accepts quarter-GB steps (for example 0.75).
 
 Community custom nodes reported for RDNA4 (not installed or vetted by DEAS): [ComfyUI-RDNA4-Accel](https://github.com/penguinhelmet/ComfyUI-RDNA4-Accel) (bf16 text encoders and H3 VAE decode; RDNA4, Linux, partly needs Triton) and [AMD RDNA 4 Speedup](https://github.com/Mexes-GM/ComfyUI-AMD-RDNA4-Speedup) (bf16/fp16 `Linear` layers only; not GGUF, fp8 or int8).
+
+## Windows ARM64 backend
+
+Windows 11 ARM64 (`aarch64-pc-windows-msvc`) provisions the NVIDIA backend from NVIDIA's out-of-tree Torch index `https://pypi.nvidia.com/nvtorch_oot/`, the only publisher of Windows ARM64 CUDA wheels (download.pytorch.org ships none). The pinned trio is **`torch==2.15.0+cu135` / `torchvision==0.29.2+cu135` / `torchaudio==2.11.1+cu135`** (CUDA 13.5), gated on compute capability 7.5–12.x and a CUDA 13.5 driver floor (>= 580); Pascal and CUDA 12.1 have no win_arm64 wheels and block with a named reason. `triton-windows==3.8.0.post29` is installed right after Torch as on Windows x86_64 — PyPI ships `win_arm64` wheels for the same pin. The managed uv bootstrap uses **`uv 0.13.8`** (`uv-aarch64-pc-windows-msvc`) so managed Python 3.12 downloads native `cpython-3.12-windows-aarch64-none` builds.
+
+Current limitations, stated honestly: upstream PyTorch publishes **no `win_arm64` CPU `torchaudio` wheel**, so the CPU backend is unsupported on Windows ARM64 (planning reports `backend:Cpu … use NVIDIA backend on Windows ARM64`); NVIDIA is the only backend there. When installing node-pack requirements on Windows ARM64, DEAS skips **`amd-adlx`** (AMD x86_64-only Windows telemetry wheel) and **`llama-cpp-python`** (no prebuilt `win_arm64` wheel upstream — local GGUF Prompt Forge and Chat models are unavailable, logged as a warning while all other features install normally). The audio **`deep-filter` runtime remains x86_64-only** (Linux x86_64 and Windows x86_64), so audio enhancement that needs it is unavailable on Windows ARM64. During a cold first installation on Windows, Defender's cloud-delivered protection may synchronously inspect newly extracted native `.pyd`/`.dll` binaries during the final verification step without showing an alert, so the first verify probe can take several minutes before Defender caches those hashes. Windows runtime installation and acceptance remain separate gates, as on x86_64.
+
 ## Backend lifecycle and startup settings
 
 After successful installation/checked reopening, Backend provides Start/Stop/Restart and Auto-start, enabled by default. Disabling it does not stop a running process; manual Stop is not automatically undone. Only owned processes are managed; an HTTP listener is not adopted.

@@ -21,10 +21,10 @@ const LOCK_VIOLATION: i32 = 33;
 const VIRUS_INFECTED: i32 = 225;
 const VIRUS_DELETED: i32 = 226;
 /// How long a scan may hold the fresh download before the update gives up.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 const SETTLE: Duration = Duration::from_secs(45);
 /// Retry budget for each rename while a scanner briefly holds a file.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 const RENAME: Duration = Duration::from_secs(15);
 
 pub(super) const QUARANTINED: &str = "Windows Security (or another antivirus) quarantined or blocked the downloaded DEAS update; an unsigned build is often a false positive. Check Windows Security → Protection history, or download the release manually. The current version is kept";
@@ -269,7 +269,7 @@ pub(super) fn controlled_folder_access() -> Option<bool> {
     None
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 fn reject_reparse(path: &Path) -> Result<(), String> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
@@ -282,7 +282,7 @@ fn reject_reparse(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 pub(super) async fn update(auth: &crate::auth::AuthState) -> Result<bool, String> {
     let exe = std::env::current_exe().map_err(|_| "Cannot locate application executable")?;
     reject_reparse(&exe)?;
@@ -291,7 +291,7 @@ pub(super) async fn update(auth: &crate::auth::AuthState) -> Result<bool, String
     log("INFO", "Checking latest stable GitHub release");
     let client = client()?;
     let release = latest(&client, auth).await?;
-    let Some(asset) = select_for(&release, env!("CARGO_PKG_VERSION"), WINDOWS)? else {
+    let Some(asset) = select_for(&release, env!("CARGO_PKG_VERSION"), windows_platform())? else {
         return Ok(false);
     };
     let digest = asset
@@ -314,7 +314,7 @@ pub(super) async fn update(auth: &crate::auth::AuthState) -> Result<bool, String
             Some(ACCESS_DENIED) => blocked_folder(&p.dir, controlled_folder_access()),
             _ => explain(e, "Cannot stage update beside executable"),
         })?;
-    let downloaded = match download_as(&client, asset, &mut staged, auth, Format::Pe).await {
+    let downloaded = match download_as(&client, asset, &mut staged, auth, windows_format()).await {
         Ok(()) => staged
             .sync_all()
             .map_err(|e| explain(e, "Cannot sync staged update")),
@@ -343,7 +343,7 @@ pub(super) async fn update(auth: &crate::auth::AuthState) -> Result<bool, String
 }
 
 /// Removes `<exe>.old` left by an update; the old process may still be exiting, so retry briefly.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
 pub(super) fn cleanup_previous() {
     let Ok(p) = std::env::current_exe()
         .map_err(drop)

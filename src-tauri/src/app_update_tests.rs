@@ -325,13 +325,90 @@ fn windows_asset_is_the_raw_pe32_plus_x64_exe() {
     assert!(select_for(&spoofed, "1.0.0", WINDOWS).is_err());
 }
 
+fn pe_arm64() -> Vec<u8> {
+    let mut bytes = vec![0u8; 512];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[60] = 0x80;
+    bytes[0x80..0x84].copy_from_slice(b"PE\0\0");
+    bytes[0x84..0x86].copy_from_slice(&0xAA64u16.to_le_bytes());
+    bytes[0x96..0x98].copy_from_slice(&0x0022u16.to_le_bytes());
+    bytes[0x98..0x9a].copy_from_slice(&0x20bu16.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn windows_arm64_asset_is_the_raw_pe32_plus_arm64_exe() {
+    let exe = pe_arm64();
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&exe).unwrap();
+    assert!(validate_as(&mut file, exe.len() as u64, &asset(&exe), Format::PeArm64).is_ok());
+    // x86-64 PE must not pass as ARM64, nor ARM64 as x86-64.
+    let mut x64 = exe.clone();
+    x64[0x84] = 0x64;
+    x64[0x85] = 0x86;
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&x64).unwrap();
+    assert!(validate_as(&mut file, x64.len() as u64, &asset(&x64), Format::PeArm64).is_err());
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&exe).unwrap();
+    assert!(validate_as(&mut file, exe.len() as u64, &asset(&exe), Format::Pe).is_err());
+    // ELF must not pass as PE32+ ARM64.
+    let elf = binary();
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&elf).unwrap();
+    assert!(validate_as(&mut file, elf.len() as u64, &asset(&elf), Format::PeArm64).is_err());
+    // Wrong signature, DLL flag, PE32 magic, out-of-range header offset.
+    for (offset, value) in [(0x80, b'X'), (0x97, 0x20), (0x99, 0x01), (61, 0x40)] {
+        let mut wrong = exe.clone();
+        wrong[offset] = value;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&wrong).unwrap();
+        assert!(
+            validate_as(
+                &mut file,
+                wrong.len() as u64,
+                &asset(&wrong),
+                Format::PeArm64
+            )
+            .is_err(),
+            "{offset:#x}"
+        );
+    }
+
+    let mut windows = asset(&exe);
+    windows.name = "deas-windows-arm64.exe".into();
+    windows.browser_download_url =
+        "https://github.com/darksidewalker/DEAS/releases/download/v999.0.0/deas-windows-arm64.exe"
+            .into();
+    let mut both = release();
+    both.assets.push(windows);
+    assert_eq!(
+        select_for(&both, "1.0.0", WINDOWS_ARM64)
+            .unwrap()
+            .unwrap()
+            .name,
+        "deas-windows-arm64.exe"
+    );
+    assert!(select_for(&release(), "1.0.0", WINDOWS_ARM64)
+        .err()
+        .unwrap()
+        .contains("Windows ARM64"));
+    let mut spoofed = both;
+    spoofed.assets[1].browser_download_url =
+        "https://github.com/darksidewalker/DEAS/releases/download/v999.0.0/deas-linux-amd64".into();
+    assert!(select_for(&spoofed, "1.0.0", WINDOWS_ARM64).is_err());
+}
+
 #[test]
 fn self_update_support_matches_the_replacement_platform() {
     if std::env::var_os("APPIMAGE").is_none() && std::env::var_os("APPDIR").is_none() {
         assert_eq!(
             self_update_supported(),
             cfg!(all(target_os = "linux", target_arch = "x86_64"))
-                || cfg!(all(windows, target_arch = "x86_64"))
+                || cfg!(all(
+                    windows,
+                    any(target_arch = "x86_64", target_arch = "aarch64")
+                ))
         );
     }
 }
