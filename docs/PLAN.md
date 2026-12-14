@@ -1519,13 +1519,13 @@ Acceptance:
 
 **Changes:** x86_64 NVIDIA profile → `torch 2.15.0+cu134 / torchvision 0.29.2+cu134 / torchaudio 2.11.1+cu134` (cuda field "13.4"); CPU baseline → `2.15.0 / 0.29.2 / 2.11.1 +cpu` (follows the x86_64 generation); `WINDOWS_TRITON` → 3.9.0.post30 (gate unchanged — Windows + NVIDIA + CUDA 13.x + torch 2.14/2.15; the 2.14 branch stays for pre-alignment plans until they rebuild). Driver floor unchanged (CUDA 13.x → ≥580, `"13."` prefix); cc gate unchanged (Pascal stays on the frozen cu121 legacy profile, 7.5+ on cu13x). Unchanged: the win_arm64 cu135 profile, AMD (B-13c track), Pascal (cu121), the audio lock (separate venv).
 
-**Verification:** full suite + clippy in this change; **inductor compile validation on the Windows test host queued** (torch 2.15.0+cu134 + triton 3.9.0.post30 win_amd64 → `torch.compile` kernel — the test B-13d deferred; host: an Ada-class test GPU, cc 8.9, driver ≥ 580). The NVIDIA GPU install session needs owner authorization; the B-13b heavyweight remainder (real CPU install + ComfyUI start + node-pack compat) folds into the same validation round. Evidence: [VERIFICATION](VERIFICATION.md#b-14-profile-alignment-to-the-latest-working-pair--index-evidence-2026-12-14).
+**Verification:** full suite + clippy in this change; **inductor compile validation on the Windows test host done (2026-12-14)** — and not just a fresh install: the **in-place upgrade path** was validated end-to-end (pre-B-14 profile → Backend-Update-equivalent in-place upgrade → B-14 profile), then `torch.compile` (inductor) on the upgraded environment compiled correct Triton 3.9 kernels on an Ada-class host GPU (ALL_PASS; zero leftover stale packages after the cu130→cu134 family change). This confirms B-14 lands via the in-place update mechanism (Backend → Update, Torch scope) — **no reinstall required**. Still open as a separate heavyweight gate: the full DEAS install session (owner authorization) + the B-13b remainder. Evidence: [VERIFICATION](VERIFICATION.md#b-14-profile-alignment-to-the-latest-working-pair--index-evidence-2026-12-14).
 
 Acceptance:
 
 - [x] Owner decision: align to the latest working pair (2026-12-14) — x86_64 NVIDIA + CPU + Triton; validate inductor after landing.
 - [x] Pairing resolved from the live indexes at implementation time (cu134 = the torch-2.15 family; cpu trio; triton 3.9.0.post30 win_amd64+win_arm64; torch 2.15 `triton~=3.9.0` Linux dep).
-- [ ] Inductor compile validation on the test host (torch 2.15.0+cu134 + triton 3.9.0.post30 → `torch.compile` kernel).
+- [x] Inductor compile validation on the test host (torch 2.15.0+cu134 + triton 3.9.0.post30 → `torch.compile` kernel) — done 2026-12-14 on the in-place-upgraded environment (inductor → Triton 3.9 kernels, ALL_PASS; zero leftover stale packages; see VERIFICATION).
 - [ ] NVIDIA GPU install session (owner authorization) + B-13b remainder folded in.
 
 ### 4.9 Reference-project ports
