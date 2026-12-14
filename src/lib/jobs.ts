@@ -163,6 +163,13 @@ export type RefModExportState = { state: 'queued' | 'running' | 'cancelled' | 'm
 export const submitRefMod = (baseUrl: string, request: RefModCreateRequest, modelsDir?: string): Promise<{ promptId: string }> => native('native_h3_refmod_submit', { baseUrl, request, modelsDir });
 export const refModStatus = (baseUrl: string, promptId: string): Promise<RefModExportState> => native('native_h3_refmod_status', { baseUrl, promptId });
 export const cancelRefMod = (baseUrl: string, promptId: string): Promise<{ cancelled: 'queued' | 'running' | 'none' }> => native('native_h3_refmod_cancel', { baseUrl, promptId });
+
+/** One dial-creation request (owner minimal set: the maker node's user-facing inputs). */
+export interface DialMakeRequest { model: string; pairs: string; name?: string; subjects?: string; inject?: string; debias?: boolean; nuisance_dims?: number; folder?: string }
+export interface DialMakeState { state: 'idle' | 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'missing'; error?: string; name?: string; saved?: boolean }
+export const submitDialMake = (baseUrl: string, request: DialMakeRequest, modelsDir?: string): Promise<{ promptId: string }> => native('native_dial_make_submit', { baseUrl, request, modelsDir });
+export const dialMakeStatus = (baseUrl: string, promptId: string): Promise<DialMakeState> => native('native_dial_make_status', { baseUrl, promptId });
+export const readDialMakeModels = (baseUrl: string, modelsDir?: string): Promise<{ models: string[] }> => native('native_dial_make_models', { baseUrl, modelsDir });
 export const readLtxSession = (baseUrl: string, session: string): Promise<{ latestId: string | null; clips: H3Clip[] }> => native('native_ltx_session', { baseUrl, session });
 export const readH3Session = (baseUrl: string, session: string): Promise<{ latestId: string | null; clips: H3Clip[] }> => native('native_h3_session', { baseUrl, session });
 export const submitDiagnosticJob = (planId: string): Promise<JobStatus> => native('native_job_submit', { planId, confirmed: true });

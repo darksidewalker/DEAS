@@ -805,6 +805,7 @@ mod tests {
 
     #[test]
     fn guard_mid_cycle_write_is_refused_while_the_cell_is_claimed() {
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         let cell = cycle::CycleCell::new(dir.path());
         let cycle_id = cell.claim(CyclePhase::Draining).expect("test claim");
@@ -1271,6 +1272,7 @@ mod tests {
 
     #[test]
     fn defaults_mid_cycle_write_is_refused_while_the_cell_is_claimed() {
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         let cell = cycle::CycleCell::new(dir.path());
         let cycle_id = cell.claim(CyclePhase::Unloading).expect("test claim");

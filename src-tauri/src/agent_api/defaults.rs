@@ -37,13 +37,19 @@ pub(crate) const SHEET_VERSION: u32 = 2;
 /// are first-class mode words beside the generic `video` word. LEG M9e grew it to
 /// thirteen with `t2m`, the music recipe's own pipeline word (the stock music
 /// `mode` field's word); `cover` stays out — it is that intent's second `mode`
-/// word, reached by sending an audio reference, not a door word. RefMod CREATION
-/// is not a mode word at all: it is its own door (`POST /v1/refmods`).
+/// word, reached by sending an audio reference, not a door word.
+/// OWNER RULING 2026-12-10 21:55 grew it to fourteen with `dialmake`, the
+/// dial-creation row: a `MAIDialMake` submission is a QUEUE ROW that drains inside
+/// the VRAM cycle exactly like `refmod` — the maker graph must NEVER be posted to
+/// the backend outside a cycle (the H3 text encoder is massive; a direct post
+/// starves RAM/VRAM and killed this box's engine, measured 2026-12-10). H3-only,
+/// exactly like `refmod`. RefMod CREATION itself is not a mode word: it is its
+/// own door (`POST /v1/refmods`).
 /// `fill_plane::MODE_SPECS` is the compile-side mirror — every word here has exactly
 /// one row there.
-pub(crate) const MODES: [&str; 13] = [
+pub(crate) const MODES: [&str; 14] = [
     "t2i", "i2i", "inpaint", "refine", "upscale", "refmod", "ref2va", "video", "music", "t2v",
-    "i2v", "v2v", "t2m",
+    "i2v", "v2v", "t2m", "dialmake",
 ];
 
 /// `src/families/builtin.json` embedded once; the stock tier, the family allowlist and

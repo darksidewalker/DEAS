@@ -263,25 +263,7 @@ pub(super) async fn door(kit: &Kit, body: &Value) -> Result<Value, Value> {
     // physically places every placement-form name the body references — the
     // honest stand-in for "the stranger already uploaded it" — then the door
     // law passes and whatever the fill walls decide is the truth under test.
-    if let Some(fields) = body.as_object() {
-        let Some(root) = kit.plane.input_root.as_ref() else {
-            unreachable!("the truth kit always injects an input root");
-        };
-        // Fold first (a harness-side copy; the door re-folds the real request):
-        // the existence law reads FOLDED names, so `picture1`/`audio1` shorthand
-        // must be placed under the canonical placement names they become.
-        let mut folded = fields.clone();
-        let _ = super::e16::fold(&mut folded);
-        for name in super::inputs::referenced_placement_names(&folded) {
-            let target = root.join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent).expect("placement folder");
-            }
-            if !target.exists() {
-                std::fs::write(&target, b"fixture-placed").expect("placed fixture input");
-            }
-        }
-    }
+    place_inputs(kit, body);
     // REFMOD BUNDLE EXISTENCE LAW (2026-12-06): the queue door now stats every RefMod bundle the
     // body NAMES against the configured models roots. The harness is about the INTENT, so this
     // helper physically places each named bundle inside the model root the fake index already
@@ -319,6 +301,57 @@ pub(super) async fn door(kit: &Kit, body: &Value) -> Result<Value, Value> {
             }
         }
     }
+    // DIAL-FILE EXISTENCE LAW (owner ruling 2026-12-10): the queue door stats every ACTIVE rack
+    // dial file against the configured models roots (`<root>/loras/<dial>`), so a name the library
+    // does not have is refused at the queue instead of at PREPARE after the cycle bought the card.
+    // The harness is about the INTENT, so it places each named dial on the fixture shelf - the
+    // honest stand-in for "the library has it". The ABSENCE refusal is pinned at the unit wall
+    // (`fill_plane::a_rack_dial_file_the_library_does_not_have_refuses_at_the_queue`) and at the
+    // door-level absence tests below, which call [`place_inputs`] + [`door_raw`] directly so
+    // nothing places the missing file.
+    for name in dial_rack_file_names(body) {
+        for root in kit.models_roots() {
+            let target = root
+                .join("loras")
+                .join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("dial folder");
+            }
+            if !target.exists() {
+                std::fs::write(&target, b"fixture-dial").expect("placed fixture dial file");
+            }
+        }
+    }
+    door_raw(kit, body).await
+}
+
+/// LEG MEDIA-1 half, split out so an absence test can place the body's INPUT references
+/// without the harness's dial/model/refmod placement (the input existence law is not the
+/// truth under test there; the dial absence is).
+pub(super) fn place_inputs(kit: &Kit, body: &Value) {
+    if let Some(fields) = body.as_object() {
+        let Some(root) = kit.plane.input_root.as_ref() else {
+            unreachable!("the truth kit always injects an input root");
+        };
+        // Fold first (a harness-side copy; the door re-folds the real request):
+        // the existence law reads FOLDED names, so `picture1`/`audio1` shorthand
+        // must be placed under the canonical placement names they become.
+        let mut folded = fields.clone();
+        let _ = super::e16::fold(&mut folded);
+        for name in super::inputs::referenced_placement_names(&folded) {
+            let target = root.join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("placement folder");
+            }
+            if !target.exists() {
+                std::fs::write(&target, b"fixture-placed").expect("placed fixture input");
+            }
+        }
+    }
+}
+
+/// The door call itself, with NO fixture placement: the honest request the live plane serves.
+pub(super) async fn door_raw(kit: &Kit, body: &Value) -> Result<Value, Value> {
     let request = Request::builder()
         .method("POST")
         .uri("http://127.0.0.1:8790/v1/queue")
@@ -329,6 +362,19 @@ pub(super) async fn door(kit: &Kit, body: &Value) -> Result<Value, Value> {
         Ok(answer) => Ok(answer.0.clone()),
         Err(error) => Err(error.body_json()),
     }
+}
+
+/// Every dial FILE name a request body's rack names (top-level `dials` ARRAY only - the ladder
+/// OBJECT is not a rack and the door lifts it before the fill plane). The law stats ACTIVE rows
+/// only; the harness places every named file, active or not - the shelf is honest either way.
+fn dial_rack_file_names(body: &Value) -> Vec<String> {
+    body.get("dials")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["dial"].as_str())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Every RefMod row name a request body carries: the video arm's top-level bag and any arm's
@@ -894,9 +940,10 @@ async fn the_dial_rack_on_a_non_h3_video_family_refuses_at_the_door_and_stock_ag
     // WALK 3 harness cell (family-D gap): the rack rides `dials`, and BOTH walls
     // refuse a non-H3 family — the door's fill arm (fill_plane `dials` arm, the
     // family wall mirrored from the stock constant home) and the stock compiler
-    // itself (`validate_dials`, jobs_video.rs:679 "dials are experimental and
-    // run on MiniMax H3 video only"). Differential honesty: the refusal PAIRS,
-    // no graph is compiled — a rack graph has no non-H3 home anywhere.
+    // itself (`validate_dials`, jobs_video.rs — the arm-aware wall: MiniMax H3
+    // video OR the h3Edit.ref2img still-image arm). Differential honesty: the
+    // refusal PAIRS, no graph is compiled — a rack graph has no non-H3 home
+    // anywhere.
     let kit = Kit::new();
     let rack = json!([{"dial": "dials/h3_motion.safetensors", "strength": 1.5}]);
     let body = json!({
@@ -913,7 +960,7 @@ async fn the_dial_rack_on_a_non_h3_video_family_refuses_at_the_door_and_stock_ag
         &kit,
         &body,
         ErrorKind::ModeUnsupported,
-        "MiniMax H3 video only",
+        "MiniMax H3 video rows or the MiniMax H3 still-image Director arm",
     )
     .await;
     assert!(problem.contains("family 'ltx-2' has no rack"), "{problem}");
@@ -926,9 +973,448 @@ async fn the_dial_rack_on_a_non_h3_video_family_refuses_at_the_door_and_stock_ag
     raw["dials"] = rack;
     let stock = crate::jobs::compile(&raw).expect_err("stock refuses the rack off H3");
     assert!(
-        stock.contains("MiniMax H3 video only"),
+        stock.contains("MiniMax H3 video or the h3Edit.ref2img still-image arm only"),
         "the stock wall names the same law: {stock}"
     );
+}
+
+/// LEG: the H3 Dial Rack rides the STILL arm too — the Director edit arm engaged by
+/// `h3Edit.ref2img: true`. The rack occupies the `dials` wire word for this body
+/// (shape is the discriminator: the ladder block is an object), so the ladder tier
+/// rides the sheet's combo block — the §6 ladder's designed home — carrying the stock
+/// fixture's exact numbers to keep the differential value-clean. The door graph must
+/// grow the SAME rack node the stock fixture graph grows, between the model load and
+/// the Director.
+#[tokio::test]
+async fn h3_still_dial_rack_rides_to_the_stock_rack_graph() {
+    let kit = Kit::new();
+    let mut sheet = defaults::DefaultsSheet::default();
+    sheet.combos.insert(
+        "minimax-h3:i2i".to_owned(),
+        serde_json::from_value(json!({
+            "width": 1024, "height": 768, "steps": 8, "cfg": 7,
+            "sampler": "euler", "scheduler": "simple", "negativePrompt": ""
+        }))
+        .expect("fixture combo dials"),
+    );
+    defaults::write(kit.app.path(), &sheet).expect("the fixture sheet lands");
+    // The rows mirror the stock tests' own rack fixtures (jobs_video_tests.rs
+    // `dial_row`): one constant row, one switched-off row the rack must drop.
+    let rack = json!([
+        {"dial": "dials/h3_motion.safetensors", "strength": 1.5},
+        {"dial": "dials/unused.safetensors", "strength": 1, "on": false}
+    ]);
+    let mut stock = crate::jobs::tests::h3_still_intent();
+    stock["family"] = json!("minimax-h3");
+    stock["h3Edit"] = json!({"shiftVideo": 10, "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors", "ref2img": true});
+    stock["dials"] = rack.clone();
+    // Pin the STOCK half of the differential first: its graph must carry the rack
+    // node, so the shape comparison can never pass on "neither graph has a rack".
+    let stock_graph = stock_fixture_compile(&stock, "image/h3-dial-rack");
+    assert!(
+        stock_graph
+            .as_object()
+            .expect("graph object")
+            .values()
+            .any(|node| node["class_type"] == "MAIDialRack"),
+        "the stock fixture graph must grow the rack node"
+    );
+    let body = json!({
+        "family": "minimax-h3",
+        "mode": "i2i",
+        "checkpoint": "MiniMaxH3/ref2va.safetensors",
+        "diffusion": {
+            "textEncoder": "qwen3vl_32b_minimax_h3.safetensors",
+            "clipType": "minimax",
+            "vae": "MiniMaxH3/video_vae.safetensors"
+        },
+        "positivePrompt": "a cat",
+        "outputPrefix": "DEAS_test",
+        "seed": 123,
+        "inputImage": "deas-inputs/src.png",
+        "h3Edit": {"shiftVideo": 10, "shiftAudio": 3,
+                   "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+                   "ref2img": true},
+        "nativeImageReference": {
+            "method": "minimax-h3",
+            "images": ["deas-inputs/jacket.png", "deas-inputs/pose.png"]
+        },
+        "dials": rack,
+    });
+    differential(&kit, &body, &stock, "image/h3-dial-rack").await;
+    // The OURS-side graph grows the rack node too, and the Director's model socket
+    // rides it: rebuild through the drain's own reconstruction and compile, then
+    // name WHICH node the Director reads.
+    let ours = fill_intent(&kit, &body).await;
+    let ours_graph = stock_compile(&ours);
+    let nodes = ours_graph.as_object().expect("graph object");
+    let rack_node = nodes
+        .values()
+        .find(|node| node["class_type"] == "MAIDialRack")
+        .expect("our compiled graph grows the MAIDialRack node the rack rows drive");
+    let rows: Value = serde_json::from_str(rack_node["inputs"]["rack"].as_str().unwrap())
+        .expect("the rack rides as a JSON list");
+    assert_eq!(
+        rows,
+        json!([{"dial": "dials/h3_motion.safetensors", "strength": 1.5}]),
+        "the active row only, in the node's own row shape"
+    );
+    let director = nodes
+        .values()
+        .find(|node| node["class_type"] == "MiniMaxH3Director")
+        .expect("the Director still arm");
+    let source = director["inputs"]["ref2va_model"][0]
+        .as_str()
+        .expect("the Director's model rides a node");
+    assert_eq!(
+        nodes[source]["class_type"], "MAIDialRack",
+        "the Director's model socket reads the rack, not the raw loader"
+    );
+}
+
+/// THE STILL CORRECTION at the door AND at stock: a `time` curve on the still arm
+/// refuses by name on both sides — the curve needs a video clip clock, and a still
+/// has no clip. Differential honesty: the refusal PAIRS, no graph is compiled.
+#[tokio::test]
+async fn the_still_rack_refuses_time_curves_at_the_door_and_stock_agrees() {
+    let kit = Kit::new();
+    let rack = json!([{"dial": "dials/h3_calm.safetensors", "strength": 1,
+        "time": {"type": "keys", "points": [[0, 0], [2, 1]], "unit": "seconds"}}]);
+    let body = json!({
+        "family": "minimax-h3",
+        "mode": "i2i",
+        "checkpoint": "MiniMaxH3/ref2va.safetensors",
+        "diffusion": {
+            "textEncoder": "qwen3vl_32b_minimax_h3.safetensors",
+            "clipType": "minimax",
+            "vae": "MiniMaxH3/video_vae.safetensors"
+        },
+        "positivePrompt": "a cat",
+        "outputPrefix": "DEAS_test",
+        "seed": 123,
+        "inputImage": "deas-inputs/src.png",
+        "h3Edit": {"shiftVideo": 10, "shiftAudio": 3,
+                   "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+                   "ref2img": true},
+        "dials": rack,
+    });
+    door_refusal(
+        &kit,
+        &body,
+        ErrorKind::ModeUnsupported,
+        "time curves need a video clip clock",
+    )
+    .await;
+    // The stock half: the same rack on the stock Director still intent dies at the
+    // stock compile with the same words (`jobs_video::validate_still_dials`).
+    let mut stock = crate::jobs::tests::h3_still_intent();
+    stock["family"] = json!("minimax-h3");
+    stock["h3Edit"] = json!({"shiftVideo": 10, "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors", "ref2img": true});
+    stock["dials"] = rack;
+    let problem =
+        crate::jobs::compile(&stock).expect_err("stock refuses the curve on the still arm");
+    assert!(
+        problem.contains("time curves need a video clip clock"),
+        "stock names the same law: {problem}"
+    );
+}
+
+/// The arm-ENGAGEMENT pairing at the door AND at stock: a row carrying rack rows
+/// without the `h3Edit.ref2img` switch engages no arm, and BOTH walls refuse it by
+/// naming the switch — the stock picture-edit arm and a bare non-H3 still have no
+/// rack. Differential honesty: the refusal PAIRS, no graph is compiled.
+#[tokio::test]
+async fn the_rack_without_the_director_arm_refuses_at_the_door_and_stock_agrees() {
+    let kit = Kit::new();
+    let mut sheet = defaults::DefaultsSheet::default();
+    sheet.combos.insert(
+        "minimax-h3:i2i".to_owned(),
+        serde_json::from_value(json!({"denoise": 1.0})).expect("fixture combo dials"),
+    );
+    defaults::write(kit.app.path(), &sheet).expect("the fixture sheet lands");
+    let rack = json!([{"dial": "dials/h3_motion.safetensors", "strength": 1.5}]);
+    // The stock picture-edit arm: a legal `h3Edit` pair WITHOUT the switch.
+    let body = json!({
+        "family": "minimax-h3",
+        "mode": "i2i",
+        "checkpoint": "MiniMaxH3/ref2va.safetensors",
+        "diffusion": {
+            "textEncoder": "qwen3vl_32b_minimax_h3.safetensors",
+            "clipType": "minimax",
+            "vae": "MiniMaxH3/video_vae.safetensors"
+        },
+        "positivePrompt": "a cat",
+        "outputPrefix": "DEAS_test",
+        "seed": 123,
+        "inputImage": "deas-inputs/src.png",
+        "h3Edit": {"shiftVideo": 10, "shiftAudio": 3},
+        "dials": rack,
+    });
+    let problem = door_refusal(&kit, &body, ErrorKind::ModeUnsupported, "h3Edit.ref2img").await;
+    assert!(
+        problem.contains("this row engages neither"),
+        "the refusal names what the rack rides: {problem}"
+    );
+    // The stock half: the same raw intent refuses with the arm-naming words.
+    let mut stock = crate::jobs::tests::h3_still_intent();
+    stock["family"] = json!("minimax-h3");
+    stock["dials"] = rack;
+    let problem =
+        crate::jobs::compile(&stock).expect_err("stock refuses the rack off the Director arm");
+    assert!(
+        problem.contains("h3Edit.ref2img"),
+        "stock names the same law: {problem}"
+    );
+}
+
+/// THE DO-NO-HARM GATE at the door: the image-row ladder OBJECT shape is lifted as
+/// the tier by the queue door before the fill plane, so an image body carrying the
+/// ladder `dials` object keeps landing the stock graph EXACTLY as before the leg —
+/// the rack wall never intercepts it. Pinned through the full door on a non-H3 row:
+/// the ladder resolves, no rack node grows, and the ARRAY shape on the same family
+/// still refuses (the two shapes cannot trade places).
+#[tokio::test]
+async fn the_image_ladder_object_shape_is_unaffected_by_the_rack_leg() {
+    let kit = Kit::new();
+    let body = json!({
+        "family": "sdxl",
+        "mode": "i2i",
+        "checkpoint": "sd/sdxl_base.safetensors",
+        "positivePrompt": "a cat",
+        "outputPrefix": "DEAS_test",
+        "seed": 123,
+        "inputImage": "deas-inputs/src.png",
+        "dials": {"width": 512, "height": 768, "steps": 20, "cfg": 7,
+                   "sampler": "euler", "scheduler": "normal", "denoise": 0.6, "negativePrompt": ""}
+    });
+    let stock = stock_image_with(&[
+        ("inputImage", json!("deas-inputs/src.png")),
+        ("denoise", json!(0.6)),
+    ]);
+    differential(&kit, &body, &stock, "image/ladder-object-regression").await;
+    let ours = fill_intent(&kit, &body).await;
+    let graph = stock_compile(&ours);
+    assert!(
+        graph
+            .as_object()
+            .expect("graph object")
+            .values()
+            .all(|node| node["class_type"] != "MAIDialRack"),
+        "the ladder object grew no rack node"
+    );
+    // The ARRAY shape on the same non-H3 family still refuses by name: the shapes
+    // cannot trade places.
+    let mut array_body = body.clone();
+    array_body["dials"] = json!([{"dial": "dials/h3_motion.safetensors", "strength": 1.5}]);
+    let problem = door_refusal(
+        &kit,
+        &array_body,
+        ErrorKind::ModeUnsupported,
+        "family 'sdxl' has no rack",
+    )
+    .await;
+    assert!(
+        problem.contains("MiniMax H3 video rows or the MiniMax H3 still-image Director arm"),
+        "{problem}"
+    );
+}
+
+/* ----------------- the dial-file existence law (owner ruling 2026-12-10) ------------------ */
+
+/// (a) The VIDEO arm at the REAL door: a rack row naming a dial file the models library does
+/// not have is refused with the MODEL_MISSING word, naming the file and its folder, and the row
+/// NEVER enters the spool - so no drain cycle can trigger over it. The absence is honest: this
+/// test calls the door raw (inputs placed, dials NOT placed), unlike [`door`], whose fixture
+/// placement stands in for "the library has it".
+#[tokio::test]
+async fn a_video_rack_row_naming_a_missing_dial_file_refuses_at_the_queue_and_stays_unqueued() {
+    let kit = Kit::new();
+    let mut sheet = defaults::DefaultsSheet::default();
+    sheet.combos.insert(
+        "minimax-h3:video".to_owned(),
+        serde_json::from_value(json!({
+            "width": 1024, "height": 768, "steps": 4, "cfg": 1,
+            "sampler": "euler", "scheduler": "simple",
+            "negativePrompt": "text and subtitles"
+        }))
+        .expect("fixture combo dials"),
+    );
+    defaults::write(kit.app.path(), &sheet).expect("the fixture sheet lands");
+    let body = json!({
+        "family": "minimax-h3",
+        "mode": "video",
+        "checkpoint": "MiniMaxH3/fl2va.safetensors",
+        "diffusion": h3_diffusion(),
+        "positivePrompt": "a fox",
+        "outputPrefix": "agent/h3",
+        "h3": h3_block("T2VA"),
+        "seed": 7,
+        "dials": [
+            {"dial": "dials/h3_motion.safetensors", "strength": 1.5},
+            {"dial": "dials/ghost.safetensors", "strength": 1}
+        ],
+    });
+    let before = kit.plane.spool.snapshot().expect("spool readable").len();
+    let refusal = door_raw(&kit, &body)
+        .await
+        .expect_err("a dial the shelf does not have refuses at the queue, not at PREPARE");
+    assert_eq!(refusal["error"], "MODEL_MISSING", "{refusal}");
+    assert_eq!(refusal["reason"], "modelMissing", "{refusal}");
+    let hint = refusal["hint"].as_str().unwrap_or_default();
+    assert!(hint.contains("dials/ghost.safetensors"), "{hint}");
+    assert!(hint.contains("loras/dials"), "{hint}");
+    assert_eq!(
+        kit.plane.spool.snapshot().expect("spool readable").len(),
+        before,
+        "the row never queued: no cycle can trigger over it"
+    );
+}
+
+/// (b) The STILL arm (`h3Edit.ref2img`) at the REAL door: the same refusal, the same words, and
+/// the row stays out of the spool.
+#[tokio::test]
+async fn a_still_rack_row_naming_a_missing_dial_file_refuses_at_the_queue_and_stays_unqueued() {
+    let kit = Kit::new();
+    let mut sheet = defaults::DefaultsSheet::default();
+    sheet.combos.insert(
+        "minimax-h3:i2i".to_owned(),
+        serde_json::from_value(json!({"denoise": 1.0})).expect("fixture combo dials"),
+    );
+    defaults::write(kit.app.path(), &sheet).expect("the fixture sheet lands");
+    let body = json!({
+        "family": "minimax-h3",
+        "mode": "i2i",
+        "checkpoint": "MiniMaxH3/ref2va.safetensors",
+        "diffusion": {
+            "textEncoder": "qwen3vl_32b_minimax_h3.safetensors",
+            "clipType": "minimax",
+            "vae": "MiniMaxH3/video_vae.safetensors"
+        },
+        "positivePrompt": "a cat",
+        "outputPrefix": "DEAS_test",
+        "seed": 123,
+        "inputImage": "deas-inputs/src.png",
+        "h3Edit": {"shiftVideo": 10, "shiftAudio": 3,
+                   "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+                   "ref2img": true},
+        "dials": [{"dial": "dials/ghost.safetensors", "strength": 1}],
+    });
+    // The input existence law is not the truth under test here: place the input reference, then
+    // call the door raw so nothing places the missing dial.
+    place_inputs(&kit, &body);
+    let before = kit.plane.spool.snapshot().expect("spool readable").len();
+    let refusal = door_raw(&kit, &body)
+        .await
+        .expect_err("the still arm rides the same shelf law");
+    assert_eq!(refusal["error"], "MODEL_MISSING", "{refusal}");
+    let hint = refusal["hint"].as_str().unwrap_or_default();
+    assert!(hint.contains("dials/ghost.safetensors"), "{hint}");
+    assert!(hint.contains("loras/dials"), "{hint}");
+    assert_eq!(
+        kit.plane.spool.snapshot().expect("spool readable").len(),
+        before,
+        "the row never queued"
+    );
+}
+
+/// (c) The ADDITIVE half at the REAL door: a rack row whose dial files ALL exist queues exactly
+/// as before - both arms - and the row lands in the spool.
+#[tokio::test]
+async fn rack_rows_whose_dial_files_exist_queue_on_both_arms() {
+    let kit = Kit::new();
+    let mut sheet = defaults::DefaultsSheet::default();
+    sheet.combos.insert(
+        "minimax-h3:video".to_owned(),
+        serde_json::from_value(json!({
+            "width": 1024, "height": 768, "steps": 4, "cfg": 1,
+            "sampler": "euler", "scheduler": "simple",
+            "negativePrompt": "text and subtitles"
+        }))
+        .expect("fixture combo dials"),
+    );
+    sheet.combos.insert(
+        "minimax-h3:i2i".to_owned(),
+        serde_json::from_value(json!({"denoise": 1.0})).expect("fixture combo dials"),
+    );
+    defaults::write(kit.app.path(), &sheet).expect("the fixture sheet lands");
+    let rack = json!([
+        {"dial": "dials/h3_motion.safetensors", "strength": 1.5},
+        {"dial": "dials/sub/h3_calm.safetensors", "strength": -0.5}
+    ]);
+    let video = json!({
+        "family": "minimax-h3",
+        "mode": "video",
+        "checkpoint": "MiniMaxH3/fl2va.safetensors",
+        "diffusion": h3_diffusion(),
+        "positivePrompt": "a fox",
+        "outputPrefix": "agent/h3",
+        "h3": h3_block("T2VA"),
+        "seed": 7,
+        "dials": rack,
+    });
+    let answer = door(&kit, &video)
+        .await
+        .expect("the video rack queues: every dial file is on the fixture shelf");
+    assert_eq!(answer["status"], "queued", "{answer}");
+    let _row = kit.row(answer["id"].as_str().expect("the verdict carries a row id"));
+    let still = json!({
+        "family": "minimax-h3",
+        "mode": "i2i",
+        "checkpoint": "MiniMaxH3/ref2va.safetensors",
+        "diffusion": {
+            "textEncoder": "qwen3vl_32b_minimax_h3.safetensors",
+            "clipType": "minimax",
+            "vae": "MiniMaxH3/video_vae.safetensors"
+        },
+        "positivePrompt": "a cat",
+        "outputPrefix": "DEAS_test",
+        "seed": 123,
+        "inputImage": "deas-inputs/src.png",
+        "h3Edit": {"shiftVideo": 10, "shiftAudio": 3,
+                   "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+                   "ref2img": true},
+        "dials": rack,
+    });
+    let answer = door(&kit, &still)
+        .await
+        .expect("the still rack queues: every dial file is on the fixture shelf");
+    assert_eq!(answer["status"], "queued", "{answer}");
+    let _row = kit.row(answer["id"].as_str().expect("the verdict carries a row id"));
+}
+
+/// (d) The regression half: a rack-free row queues unaffected - the wall reads the ARRAY key
+/// only and never intercepts a row that carries no rack.
+#[tokio::test]
+async fn a_row_with_no_dials_queues_unaffected_by_the_dial_law() {
+    let kit = Kit::new();
+    let mut sheet = defaults::DefaultsSheet::default();
+    sheet.combos.insert(
+        "minimax-h3:video".to_owned(),
+        serde_json::from_value(json!({
+            "width": 1024, "height": 768, "steps": 4, "cfg": 1,
+            "sampler": "euler", "scheduler": "simple",
+            "negativePrompt": "text and subtitles"
+        }))
+        .expect("fixture combo dials"),
+    );
+    defaults::write(kit.app.path(), &sheet).expect("the fixture sheet lands");
+    let body = json!({
+        "family": "minimax-h3",
+        "mode": "video",
+        "checkpoint": "MiniMaxH3/fl2va.safetensors",
+        "diffusion": h3_diffusion(),
+        "positivePrompt": "a fox",
+        "outputPrefix": "agent/h3",
+        "h3": h3_block("T2VA"),
+        "seed": 7,
+    });
+    let answer = door(&kit, &body)
+        .await
+        .expect("the rack-free row queues exactly as before the law");
+    assert_eq!(answer["status"], "queued", "{answer}");
+    let _row = kit.row(answer["id"].as_str().expect("the verdict carries a row id"));
 }
 
 #[tokio::test]
@@ -2088,7 +2574,7 @@ struct Cell {
 }
 
 #[tokio::test]
-async fn matrix_all_thirteen_modes_compile_with_no_ladder_holes() {
+async fn matrix_all_modes_compile_with_no_ladder_holes() {
     let kit = Kit::new();
     let cells = [
         Cell {
@@ -2145,6 +2631,18 @@ async fn matrix_all_thirteen_modes_compile_with_no_ladder_holes() {
             // the export request's stock truth in
             // `refmod_creation_door_lands_a_request_the_stock_refmod_compiler_accepts`.
             mode: "refmod",
+            bodies: [json!(null), json!(null), json!(null), json!(null)],
+        },
+        Cell {
+            // OWNER RULING 2026-12-10 21:55: `dialmake` is the dial-creation ROW,
+            // whose submission is the compiled maker graph posted INSIDE the
+            // cycle drain — there is no compile-side truth for it in this matrix
+            // (the same exemption the refmod cell carries); its queue-door grammar
+            // is pinned in `the_dialmake_row_refuses_foreign_families_and_breaks_the_stock_grammar`
+            // and the fill arm in
+            // `the_dialmake_row_fills_the_closed_request_map_not_a_plan`, and the
+            // drain arm's truth in cycle.rs's dialmake tests.
+            mode: "dialmake",
             bodies: [json!(null), json!(null), json!(null), json!(null)],
         },
         Cell {
@@ -2213,7 +2711,7 @@ async fn matrix_all_thirteen_modes_compile_with_no_ladder_holes() {
     ];
     assert_eq!(cells.len(), defaults::MODES.len(), "one cell per mode word");
     for cell in cells {
-        if cell.mode == "refmod" {
+        if cell.mode == "refmod" || cell.mode == "dialmake" {
             continue;
         }
         for (index, body) in cell.bodies.iter().enumerate() {
@@ -2445,6 +2943,103 @@ async fn the_refmod_queue_door_refuses_render_words_and_foreign_families() {
     .await;
     let foreign = json!({"family":"anima","mode":"refmod","refmods":["old.safetensors"]});
     door_refusal(&kit, &foreign, ErrorKind::ModeUnsupported, "cannot run it").await;
+}
+
+#[tokio::test]
+async fn the_dialmake_queue_door_holds_the_stock_grammar_and_lands_the_row() {
+    // OWNER RULING 2026-12-10 21:55: the mode-`dialmake` ROW arms off the render
+    // pipeline at the same detection point as the refmod row. A foreign family
+    // meets the H3-only wall as `modeUnsupported`; a render body or a broken
+    // grammar is refused `bodyInvalid` NAMING the offending key — the closed set
+    // is the ONE stock validator's, never restated at the door. A valid row lands
+    // in the spool QUEUED and drain-ready: nothing is posted at queue time (the
+    // maker graph rides the drain, inside the cycle).
+    let kit = Kit::new();
+    let foreign = json!({"family":"anima","mode":"dialmake","model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b"});
+    door_refusal(&kit, &foreign, ErrorKind::ModeUnsupported, "dialmake").await;
+    let render = json!({"mode":"dialmake","model":"m","positivePrompt":"p"});
+    door_refusal(&kit, &render, ErrorKind::BodyInvalid, "positivePrompt").await;
+    let bad_pairs = json!({"mode":"dialmake","model":"m","pairs":"no separator"});
+    door_refusal(&kit, &bad_pairs, ErrorKind::BodyInvalid, "pairs").await;
+    let bad_name = json!({"mode":"dialmake","model":"m","pairs":"a ||| b","name":"bad name!","subjects":"a face"});
+    door_refusal(&kit, &bad_name, ErrorKind::BodyInvalid, "name").await;
+    // M1 (PRF2-A): the subjects presence law rides the queue door too — a
+    // subjects-less row refuses bodyInvalid naming the key (the maker node
+    // validates it; the row would spend the whole cycle dying at backend
+    // validation), before any disk wall runs.
+    let no_subjects = json!({"mode":"dialmake","model":"m","pairs":"a ||| b"});
+    door_refusal(&kit, &no_subjects, ErrorKind::BodyInvalid, "subjects").await;
+    // Negative membership: a model the disk scan does not list refuses at the door
+    // (the disk wall's refusal branch, pinned) - the row never queues.
+    let absent = json!({"mode":"dialmake","model":"MiniMaxH3/ghost.safetensors","pairs":"a ||| b","subjects":"a face"});
+    door_refusal(&kit, &absent, ErrorKind::ModelMissing, "ghost").await;
+    // The valid row: queued, drain-ready, and the drain's discriminator fires.
+    // The queue-time disk wall reads the H3-stack scan off the kit's model root,
+    // so the model file the body names is placed there first.
+    let model_dir = kit._root.path().join("diffusion_models").join("MiniMaxH3");
+    std::fs::create_dir_all(&model_dir).expect("model dir");
+            // The scan detects H3-stack by the file's own header: a declared
+        // modelspec.architecture is what makes this fixture honest.
+        let header = serde_json::json!({"__metadata__":{"modelspec.architecture":"MiniMax-H3/video"},"x":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}).to_string();
+        let mut fixture = (header.len() as u64).to_le_bytes().to_vec();
+        fixture.extend_from_slice(header.as_bytes());
+        fixture.extend_from_slice(&[0u8; 4]);
+        std::fs::write(model_dir.join("h3_motion.safetensors"), fixture).expect("model file");
+    let body = json!({
+        "mode": "dialmake",
+        "model": "MiniMaxH3/h3_motion.safetensors",
+        "pairs": "a calm face ||| a tense face",
+        "name": "calm dial",
+        "subjects": "a young woman"
+    });
+    let answer = door(&kit, &body).await.expect("the row queues");
+    let id = answer["id"].as_str().expect("the verdict carries a row id");
+    let row = kit.row(id);
+    assert_eq!(row.status, super::spool::RowStatus::Queued);
+    let intent = spool::flat_intent(&row).expect("the row is drain-ready");
+    assert_eq!(intent["model"], json!("MiniMaxH3/h3_motion.safetensors"));
+    assert_eq!(intent["pairs"], json!("a calm face ||| a tense face"));
+    assert_eq!(intent["name"], json!("calm dial"));
+    assert!(
+        intent.get("recipeId").is_none(),
+        "the plane's recipe word never reaches the request"
+    );
+    assert!(
+        spool::is_dial_make_intent(&intent),
+        "the drain's discriminator fires on the rebuilt intent"
+    );
+}
+
+#[tokio::test]
+async fn the_dialmake_queue_door_refuses_a_present_clip_folder_without_the_encoder() {
+    // A3/B2: the H3 text encoder is the THIRD pure disk fact — with the clip folder
+    // PRESENT but carrying no H3-stack text encoder, the row refuses at the door
+    // (modelMissing, naming the clip folder and what the walk found) instead of
+    // spending a whole unload/restore cycle to die at the drain. A root WITHOUT a
+    // clip folder is broken-library territory the door does not police — pinned by
+    // the landing test above (the kit has no clip folder and its row queues).
+    let kit = Kit::new();
+    let model_dir = kit._root.path().join("diffusion_models").join("MiniMaxH3");
+    std::fs::create_dir_all(&model_dir).expect("model dir");
+    // The scan detects H3-stack by the file's own header: the landing test's fixture.
+    let header = serde_json::json!({"__metadata__":{"modelspec.architecture":"MiniMax-H3/video"},"x":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}).to_string();
+    let mut fixture = (header.len() as u64).to_le_bytes().to_vec();
+    fixture.extend_from_slice(header.as_bytes());
+    fixture.extend_from_slice(&[0u8; 4]);
+    std::fs::write(model_dir.join("h3_motion.safetensors"), fixture).expect("model file");
+    // The clip folder present but empty: the walk proves the encoder absent.
+    std::fs::create_dir_all(kit._root.path().join("clip")).expect("clip dir");
+    let body = json!({
+        "mode": "dialmake",
+        "model": "MiniMaxH3/h3_motion.safetensors",
+        "pairs": "a calm face ||| a tense face",
+        "subjects": "a young woman",
+    });
+    let hint = door_refusal(&kit, &body, ErrorKind::ModelMissing, "text encoder").await;
+    assert!(
+        hint.contains("clip"),
+        "the refusal names the clip folder the walk covered: {hint}"
+    );
 }
 
 #[tokio::test]

@@ -41,7 +41,7 @@ function DialFacts({info,over,id}:{info:DialInfo;over:number|null;id:string}){
  * `onCommit` is called when a strength gesture ends (the slider's or the number field's own `change` commit, pointer up, key up, blur), so a caller with an
  * undo history (the rack dialog) can keep one drag as one step and the next edit as another.
  */
-export function DialStrip({value,onChange,files,listed,gate,seconds,onRead,onOpenRack,rackRef,onOpenPresets,conflicts,info,infoStatus,onRefreshInfo,onCommit}:{value:readonly DialRow[];onChange:(next:DialRow[])=>void;files:readonly string[];listed?:readonly string[];gate:DialGate;seconds:number;onRead?:()=>void;onOpenRack?:()=>void;rackRef?:Ref<HTMLButtonElement>;onOpenPresets?:()=>void;conflicts?:readonly DialCurveConflict[];info?:DialInfoMap;infoStatus?:DialInfoState['status'];onRefreshInfo?:()=>void;onCommit?:()=>void}){
+export function DialStrip({value,onChange,files,listed,gate,seconds,onRead,onOpenRack,rackRef,onOpenPresets,conflicts,info,infoStatus,onRefreshInfo,onCommit,onOpenCreate}:{value:readonly DialRow[];onChange:(next:DialRow[])=>void;files:readonly string[];listed?:readonly string[];gate:DialGate;seconds:number;onRead?:()=>void;onOpenRack?:()=>void;rackRef?:Ref<HTMLButtonElement>;onOpenPresets?:()=>void;conflicts?:readonly DialCurveConflict[];info?:DialInfoMap;infoStatus?:DialInfoState['status'];onRefreshInfo?:()=>void;onCommit?:()=>void;onOpenCreate?:()=>void}){
  const {t}=useI18n(),uid=useId();
  // React's onChange is the input event; the browser's own `change` is the commit (slider released, number field left or Enter).
  // A slider key that is held down repeats and commits each time: those stay one gesture until the key is released.
@@ -72,6 +72,7 @@ export function DialStrip({value,onChange,files,listed,gate,seconds,onRead,onOpe
    {onOpenRack&&<button ref={rackRef} type="button" className="wb-dock-action" data-dial-rack-open aria-haspopup="dialog" onClick={onOpenRack}>{t('studio.dials.openRack')}</button>}
    {onOpenPresets&&<button type="button" className="wb-dock-action" data-dial-presets-open aria-haspopup="dialog" onClick={onOpenPresets}>{t('studio.dials.presets.open')}</button>}
    {onRefreshInfo&&<button type="button" className="wb-dock-action" data-dial-info-refresh disabled={infoStatus==='loading'} onClick={onRefreshInfo}>{t('studio.dials.info.refresh')}</button>}
+   {onOpenCreate&&<button type="button" className="wb-dock-action" data-dial-create-open aria-haspopup="dialog" onClick={onOpenCreate}>{t('studio.dials.create.open')}</button>}
    {infoStatus==='unavailable'&&<small role="status" data-dial-info-state="unavailable">{t('studio.dials.info.unavailable')}</small>}
    {!gate&&full&&<small role="status">{addReason}</small>}
    {!gate&&listed&&!files.length&&<small data-dials-empty>{t('studio.dials.none')}</small>}

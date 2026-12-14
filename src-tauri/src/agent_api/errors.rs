@@ -264,6 +264,14 @@ pub(crate) struct ApiError {
 }
 
 impl ApiError {
+    /// The closed taxonomy word this refusal carries — the same word
+    /// [`Self::body_json`] answers under `reason`. `pub(crate)` for the native
+    /// dial door (owner ruling 2026-12-10 21:55): the studio's command surface
+    /// answers the reason word plus the hint verbatim, never the taxonomy body.
+    pub(crate) fn reason(self) -> &'static str {
+        self.kind.reason()
+    }
+
     /// Builds a refusal from the closed taxonomy.
     pub(crate) fn new(kind: ErrorKind) -> Self {
         Self {

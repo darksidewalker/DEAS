@@ -5,7 +5,7 @@ import type {LocalModel} from './models';
 import {isComponentOverrides,type ComponentSlot} from './modelComponents.ts';
 import { safeOutputPrefix } from './outputNaming.ts';
 import { isWildcardRules, wildcardNode, type WildcardRules } from './wildcard.ts';
-import type { H3LatentUpscale, H3RegenerateUpscale } from './videoIntent.ts';
+import type { H3LatentUpscale, H3RegenerateUpscale, VideoPost } from './videoIntent.ts';
 import type { H3FaceRefineBlock } from './sam3.ts';
 /** DEAS-owned diagnostic intent, not a Director/video recipe or widget schema. */
 /** Names `native_mask_upload` hands out (`deas-masks/<uuid>.png`): masks and flattened painted layers; object_info never lists that subfolder. */
@@ -57,6 +57,8 @@ export interface DiagnosticImageIntentV1 {
   readonly h3Edit?: { readonly shiftVideo: number; readonly shiftAudio: number; /** The NAMED opt-in for the Director still arm (`jobs::h3_ref2img_engaged`): `true` runs the picture through MiniMaxH3Director with a free canvas and denoise 1; absent or `false` is the stock picture-edit arm. `audioVae` and `refmods` travel with it. */ readonly ref2img?: boolean; /** Director stills only: the audio VAE the Director guide's audio socket loads, and its rows (RefMod slots 1–8 in row order). Both travel with `ref2img`. */ readonly audioVae?: string; readonly refmods?: readonly { readonly slot: number; readonly name: string; readonly strength: number; readonly description?: string }[] };
   /** H3 still-image refinement, compiled and validated natively with h3Edit. */
   readonly faceRefine?: H3FaceRefineBlock;
+  /** The RTX refine/upscale stage on image rows — any image family, any image mode (owner ruling 2026-12-13): the stage the video page remembers in its TVE controls. The compiler refuses rows carrying a leg whose output canvas it cannot measure (`refine` / `inputResize` / `inpaintCrop` / a reshaping `latentUpscale`), and the viewer's refine/upscale-only and AutoRefine passes never attach it. */
+  readonly rtxPost?: VideoPost['rtx'];
   /** H3 edits only (native compiler): DaSiWaH3TiledUpscale after the sampler, or Hi-Res Regenerate in its place — the same node, recipe and words H3 video sends; never with a mask. */
   readonly latentUpscale?: H3LatentUpscale | H3RegenerateUpscale;
   /** SDXL ReVision (checkpoint-loader families only): a reference picture from the backend input folder, encoded by a CLIP-vision model and blended into the positive conditioning at `strength`. */

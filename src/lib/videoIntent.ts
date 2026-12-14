@@ -64,6 +64,19 @@ export interface VideoPost {
 /** `DaSiWa_RTX_UpscalerRefiner.disk_output` (issue #86). */
 export const diskOutputModes=['off','auto','always'] as const;
 export type DiskOutputMode=typeof diskOutputModes[number];
+/** The engine's RTX leg law as ONE mirror (`src-tauri/src/jobs_video_post.rs::rtx_post_leg_refusal`,
+ * applied at both the compiler and the door): the RTX stage cannot yet measure these legs' output
+ * canvas, so a row carrying any of them beside `rtxPost` is refused by name. A row refuses when it
+ * carries `refine`, `inputResize` or `inpaintCrop`, or a `latentUpscale` that reshapes the latent
+ * (`scale` != 1 — absent reads as 1 — or the `regenerate` block). The image intent builder checks the
+ * composed row with it, and the run row re-checks after the inpaint crop leg rides (W1). */
+export function rtxPostRefusedLeg(row:{refine?:unknown;inputResize?:unknown;inpaintCrop?:unknown;latentUpscale?:{scale?:number;regenerate?:unknown}}|undefined|null):boolean{
+ if(!row)return false;
+ if(row.refine!==undefined||row.inputResize!==undefined||row.inpaintCrop!==undefined)return true;
+ const u=row.latentUpscale;
+ if(u!==undefined){const scale=u.scale??1;return scale!==1||u.regenerate!==undefined;}
+ return false;
+}
 const multiplierOk=(m:unknown)=>Number.isInteger(m)&&(m as number)>=2&&(m as number)<=16;
 const chunkFramesOk=(n:unknown)=>Number.isInteger(n)&&(n as number)>=1&&(n as number)<=1024;
 export const isVideoPost=(v:unknown):v is VideoPost=>{

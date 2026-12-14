@@ -293,6 +293,7 @@ async fn whole_stop_partial_ownership_failure_does_not_skip_eligible_peers_or_di
 
 #[tokio::test]
 async fn whole_stop_ownership_refusal_and_lifecycle_change_between_paths_never_mutate() {
+    let _gate = crate::resources::fence_test_gate();
     for changed in [false, true] {
         let (jobs, _, f, task) = cancel_fixture("race-running", 200).await;
         let owner = if changed {
@@ -520,6 +521,7 @@ async fn whole_stop_waits_for_poll_or_existing_targeted_cancellation_without_dup
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn whole_stop_pins_lifecycle_before_waiting_for_inflight_poll() {
+    let _gate = crate::resources::fence_test_gate();
     let (jobs, _, f, task) = cancel_fixture("slow", 200).await;
     let entered = f.lock().unwrap().entered.clone();
     let clone = jobs.clone();

@@ -655,13 +655,21 @@ fn continuation_window_start(i: &Value) -> Option<u64> {
     Some(source - overlap)
 }
 
+/// One rack row does something when it is on and carries a non-zero strength
+/// (`MAIDialRack.execute` drops the rest). One home: the compile-side `active_dials` below
+/// and the queue door's dial-file wall (`fill_plane::check_dial_rack_files`) both read this
+/// predicate, so the wall stats exactly the rows the rack would load.
+pub(crate) fn dial_row_active(r: &Value) -> bool {
+    r["on"] != false && r["strength"].as_f64().is_some_and(|s| s != 0.0)
+}
+
 /// Rack rows that do something: on, with a non-zero strength (`MAIDialRack.execute` drops the rest).
 fn active_dials(i: &Value) -> impl Iterator<Item = &Value> {
     i["dials"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|r| r["on"] != false && r["strength"].as_f64().is_some_and(|s| s != 0.0))
+        .filter(|r| dial_row_active(r))
 }
 
 /// An active row carries a time curve (strength over clip time).
@@ -772,9 +780,12 @@ fn validate_dials(i: &Value, family: &str) -> Result<(), String> {
         return Ok(());
     };
     // HyperFlow Flash is the H3 stack with its own loader and schedule; the Dial Rack takes it as MiniMax H3.
+    // Arm-aware wall (owner law): the rack rides MiniMax H3 video rows OR the
+    // `h3Edit.ref2img` Director still arm — one family wall, both arms named.
     if !is_h3(family) {
         return Err(
-            "Invalid dials: dials are experimental and run on MiniMax H3 video only".into(),
+            "Invalid dials: dials are experimental and run on MiniMax H3 video or the h3Edit.ref2img still-image arm only"
+                .into(),
         );
     }
     let rows = dials
@@ -829,6 +840,34 @@ fn validate_dials(i: &Value, family: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The STILL arm's rack law — `validate_dials` with the arm corrections. The family
+/// wall, the row-count cap and the per-row grammar keep their ONE homes in this file
+/// (the `is_h3` wall, `DIAL_ROWS`, `validate_dial_row`); the still correction is the
+/// clip clock: a `time` curve is sampled against a clip's clock, and a still has no
+/// clip, so ANY row carrying `time` refuses by name — active or not, because the
+/// still arm has no curve machinery at all (owner ruling: time curves need a video
+/// clip clock).
+pub(crate) fn validate_still_dials(i: &Value) -> Result<(), String> {
+    let Some(dials) = i.get("dials") else {
+        return Ok(());
+    };
+    if !is_h3(i["family"].as_str().unwrap_or_default()) {
+        return Err(
+            "Invalid dials: dials are experimental and run on MiniMax H3 video or the h3Edit.ref2img still-image arm only"
+                .into(),
+        );
+    }
+    let rows = dials
+        .as_array()
+        .filter(|rows| rows.len() <= DIAL_ROWS)
+        .ok_or(format!("Invalid dials: a list of at most {DIAL_ROWS} rows"))?;
+    rows.iter().try_for_each(validate_dial_row)?;
+    if rows.iter().any(|row| row.get("time").is_some()) {
+        return Err("Invalid dials: time curves need a video clip clock; the still-image arm has no clip to sample them against - drop the time curves, or run the rack on a MiniMax H3 video row".into());
+    }
+    Ok(())
+}
+
 /// The `rack` input of `MAIDialRack` (`execute` reads a JSON list of `{dial, strength, on?, time?}`
 /// rows): the active rows only, each curve in the sampled clip's own seconds. Curves are authored
 /// in whole-piece seconds, so a continued segment's window gets them shifted by its start.
@@ -870,6 +909,18 @@ fn dial_rack(i: &Value) -> Option<String> {
             }
             row
         })
+        .collect();
+    (!rows.is_empty()).then(|| Value::Array(rows).to_string())
+}
+
+/// The STILL arm's `MAIDialRack` `rack` input: the active rows only, serialized
+/// exactly as the node reads them. A still row cannot carry a time curve
+/// (`validate_still_dials` refuses them - there is no clip clock), so the
+/// emitted rows are `{dial, strength}` and the curve/blend machinery never
+/// fires. `None` without an active row.
+pub(crate) fn still_dial_rack(i: &Value) -> Option<String> {
+    let rows: Vec<Value> = active_dials(i)
+        .map(|r| json!({"dial": r["dial"], "strength": r["strength"]}))
         .collect();
     (!rows.is_empty()).then(|| Value::Array(rows).to_string())
 }

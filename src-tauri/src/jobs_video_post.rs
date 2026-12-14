@@ -204,26 +204,7 @@ pub(crate) fn validate(p: &Value) -> Result<(), String> {
         return Err("Unsafe videoPost.upscaleModel".into());
     }
     if let Some(r) = p.get("rtx") {
-        let upscale_ok = r.get("upscale").is_none_or(|u| {
-            keys_in(u, &["mode", "quality", "scale"])
-                && u["mode"]
-                    .as_str()
-                    .is_some_and(|m| RTX_UPSCALE_MODES.contains(&m))
-                && quality(&u["quality"])
-                && u["scale"]
-                    .as_f64()
-                    .is_some_and(|s| (1.0..=4.0).contains(&s))
-        });
-        if !keys_in(r, &["denoise", "deblur", "upscale", "chunkFrames"])
-            || !r.get("denoise").is_none_or(quality)
-            || !r.get("deblur").is_none_or(quality)
-            || !upscale_ok
-            || !r
-                .get("chunkFrames")
-                .is_none_or(|n| n.as_u64().is_some_and(|n| (1..=1024).contains(&n)))
-        {
-            return Err("Invalid videoPost.rtx: denoise/deblur quality Low|Medium|High|Ultra, upscale {mode, quality, scale 1..4}, chunkFrames 1..1024".into());
-        }
+        validate_rtx(r, "videoPost.rtx")?;
     }
     if let Some(f) = p.get("frameGeneration") {
         let ok = match f["engine"].as_str() {
@@ -246,6 +227,134 @@ pub(crate) fn validate(p: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The RTX stage table itself — ONE home for the shape both arms send it (`videoPost.rtx`
+/// and the still arm's `rtxPost`). The refusal word names the key the caller sent, so a
+/// still row's bad block answers with the still's own key instead of the video arm's.
+pub(crate) fn validate_rtx(r: &Value, word: &str) -> Result<(), String> {
+    let upscale_ok = r.get("upscale").is_none_or(|u| {
+        keys_in(u, &["mode", "quality", "scale"])
+            && u["mode"]
+                .as_str()
+                .is_some_and(|m| RTX_UPSCALE_MODES.contains(&m))
+            && quality(&u["quality"])
+            && u["scale"]
+                .as_f64()
+                .is_some_and(|s| (1.0..=4.0).contains(&s))
+    });
+    if !keys_in(r, &["denoise", "deblur", "upscale", "chunkFrames"])
+        || !r.get("denoise").is_none_or(quality)
+        || !r.get("deblur").is_none_or(quality)
+        || !upscale_ok
+        || !r
+            .get("chunkFrames")
+            .is_none_or(|n| n.as_u64().is_some_and(|n| (1..=1024).contains(&n)))
+    {
+        return Err(format!("Invalid {word}: denoise/deblur quality Low|Medium|High|Ultra, upscale {{mode, quality, scale 1..4}}, chunkFrames 1..1024"));
+    }
+    Ok(())
+}
+
+/// The plan backend's wire word (the same lowercase identity `install.rs` and the plan
+/// JSON use), so a refusal names the card the plan actually chose.
+fn backend_word(backend: &crate::install::Backend) -> &'static str {
+    match backend {
+        crate::install::Backend::Cpu => "cpu",
+        crate::install::Backend::Nvidia => "nvidia",
+        crate::install::Backend::Amd => "amd",
+        crate::install::Backend::Intel => "intel",
+    }
+}
+
+/// RTX refine/frame generation/seamless loop drive the NVIDIA NGX SDK; the node pack
+/// registers those nodes even where nvvfx is missing, so the installed plan's backend is the
+/// only reliable vendor truth at admission. One home for that truth — model upscale and RIFE
+/// stay available on AMD/CPU plans.
+pub(crate) fn rtx_hardware_ready(backend: Option<&crate::install::Backend>) -> bool {
+    matches!(backend, Some(crate::install::Backend::Nvidia))
+}
+
+/// The `rtxPost` (still arm) vendor gate. Unlike `videoPost`, this key is NGX-only by
+/// definition, so the answer is the plan fact itself: a non-NVIDIA plan refuses by its word,
+/// and a plan the plane cannot read is no proof at all — the row refuses before any card is
+/// spent rather than discovering it on the card.
+pub(crate) fn validate_rtx_hardware_still(
+    backend: Option<&crate::install::Backend>,
+) -> Result<(), String> {
+    if rtx_hardware_ready(backend) {
+        return Ok(());
+    }
+    Err(match backend {
+        Some(backend) => format!(
+            "Invalid rtxPost: the RTX refine/upscale leg runs on the NVIDIA NGX SDK and needs an owned backend installed on an NVIDIA GPU; the installed plan reports backend '{}'. Use latentUpscale, refine or upscaleModel instead",
+            backend_word(backend)
+        ),
+        None => "Invalid rtxPost: the RTX refine/upscale leg runs on the NVIDIA NGX SDK and needs an owned backend installed on an NVIDIA GPU; this plane cannot read an installed plan's backend — open the owned DEAS environment, or use latentUpscale, refine or upscaleModel".to_owned(),
+    })
+}
+
+/// The node's own `Scale` path result size (`chain` hard-codes `resize_type:"Scale"` and
+/// `divisible_by:"8"`, the node multiplies the source edges by `scale` and aligns to 8).
+/// The node's `_aligned_aspect_size` may land one alignment step lower to hold the aspect,
+/// so this bound rounds UP: it refuses at most what the node would produce, never less.
+/// Without an `upscale` block the stage is `Off` and the canvas is the source's own.
+pub(crate) fn rtx_result_canvas(width: u64, height: u64, scale: f64) -> (u64, u64) {
+    let align_up = |edge: u64| edge.div_ceil(8) * 8;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let scaled = |edge: u64| align_up((edge as f64 * scale).ceil() as u64);
+    (scaled(width), scaled(height))
+}
+
+/// The still arm's canvas law, ONE home for BOTH walls (the compiler's `jobs::compile` and
+/// the door's still grammar): the node's `Scale` path multiplies the source edges and aligns
+/// each to 8 (`divisible_by`), so the RESULT must stay on the stock canvas law. Both walls
+/// answer with this exact sentence (T15: the hint words are shared, never paraphrased).
+pub(crate) fn rtx_post_canvas_law(source_w: u64, source_h: u64, scale: f64) -> Result<(), String> {
+    let (result_w, result_h) = rtx_result_canvas(source_w, source_h, scale);
+    if !crate::jobs::canvas_edge_ok(result_w)
+        || !crate::jobs::canvas_edge_ok(result_h)
+        || !crate::jobs::canvas_pixels_ok(result_w, result_h)
+    {
+        return Err(format!(
+            "Invalid rtxPost: scale {scale} on a {source_w}x{source_h} canvas produces a {result_w}x{result_h} result; edges must stay 8..=8192 aligned to 8 and the product at or under 16.7M pixels (the stock canvas law)"
+        ));
+    }
+    Ok(())
+}
+
+/// The still arm's leg law, ONE home for BOTH walls (owner-approved policy, R1):
+/// `rtxPost` refuses BY NAME on a row that carries a leg whose output canvas the stage
+/// cannot yet measure - `refine` (an independent second pass), `inputResize` (the node
+/// samples at the resize target, and `upscaleModel` rides it), `inpaintCrop` (the
+/// composite restores the SOURCE canvas, not the crop target) and `latentUpscale` that
+/// reshapes the latent (scale != 1, or the Hi-Res Regenerate block). The refusal names
+/// the fix: run `rtxPost` alone on a plain t2i/i2i row; the legs can be combined later.
+/// Both walls hand it the row they already hold: the compiler's intent object, the door's
+/// request extras (a `Map<String, Value>` either way).
+pub(crate) fn rtx_post_leg_refusal(row: &serde_json::Map<String, Value>) -> Option<String> {
+    let sentence = |leg: &str| {
+        format!(
+            "Invalid rtxPost: this row also carries {leg}, and the RTX stage cannot yet measure that leg's output canvas - the legs can be combined later; until then run rtxPost alone on a plain row"
+        )
+    };
+    for leg in ["refine", "inputResize", "inpaintCrop"] {
+        if row.get(leg).is_some() {
+            return Some(sentence(leg));
+        }
+    }
+    if let Some(u) = row.get("latentUpscale") {
+        let scale = u["scale"].as_f64().unwrap_or(1.0);
+        let reshapes = scale != 1.0 || u.get("regenerate").is_some();
+        if reshapes {
+            if u.get("regenerate").is_some() {
+                return Some(sentence("latentUpscale (regenerate)"));
+            }
+            let shown = (scale * 100.0).round() / 100.0;
+            return Some(sentence(&format!("latentUpscale (scale {shown})")));
+        }
+    }
+    None
 }
 
 /// Output frame-rate multiplier of the chain (1 without frame generation).
@@ -580,6 +689,63 @@ mod tests {
         let rtx_engine = json!({"recipeId": "video-enhance",
             "videoPost": {"frameGeneration":{"engine":"rtx","multiplier":2,"mode":"HIGH"}}});
         assert!(validate_rtx_hardware(&rtx_engine, Some(&Backend::Amd)).is_err());
+    }
+
+    /// The stage table is ONE home for both arms: the refusal word names the key the caller
+    /// sent, so a still row's bad block answers with the still's own key.
+    #[test]
+    fn the_rtx_stage_law_is_one_home_and_names_the_word_the_caller_sent() {
+        let good = json!({"denoise":"Ultra","deblur":"High","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0},"chunkFrames":16});
+        assert_eq!(validate_rtx(&good, "rtxPost"), Ok(()));
+        assert_eq!(validate_rtx(&good, "videoPost.rtx"), Ok(()));
+        let still = validate_rtx(&json!({"denoise":"Best"}), "rtxPost")
+            .expect_err("a quality word outside the node's tiers refuses");
+        assert!(still.contains("rtxPost") && !still.contains("videoPost"), "{still}");
+        let video = validate_rtx(&json!({"denoise":"Best"}), "videoPost.rtx")
+            .expect_err("the same table answers the video word");
+        assert!(video.contains("videoPost.rtx"), "{video}");
+        for bad in [
+            json!({}),
+            json!([]),
+            json!({"upscale": {"mode": "Off", "quality": "Ultra", "scale": 2.0}}),
+            json!({"upscale": {"mode": "VSR", "quality": "Ultra", "scale": 4.01}}),
+            json!({"upscale": {"mode": "VSR", "quality": "Ultra"}}),
+            json!({"chunkFrames": 0}),
+            // `useMmap` is a post-block disk tier for whole video batches, never a still dial.
+            json!({"useMmap": true}),
+        ] {
+            assert!(validate_rtx(&bad, "rtxPost").is_err(), "{bad} must refuse");
+        }
+    }
+
+    /// The still arm is NGX-only by definition: the gate answers with the plan's backend word,
+    /// and an unreadable plan is no proof, so it refuses too.
+    #[test]
+    fn the_still_rtx_gate_names_the_backend_it_read() {
+        use crate::install::Backend;
+        assert!(validate_rtx_hardware_still(Some(&Backend::Nvidia)).is_ok());
+        for backend in [Backend::Amd, Backend::Cpu, Backend::Intel] {
+            let problem = validate_rtx_hardware_still(Some(&backend))
+                .expect_err("RTX refine runs on the NVIDIA NGX SDK only");
+            assert!(
+                problem.contains(&format!("'{}'", backend_word(&backend))),
+                "the refusal must name the plan's backend word: {problem}"
+            );
+        }
+        let unreadable =
+            validate_rtx_hardware_still(None).expect_err("no plan, no proof, no leg");
+        assert!(unreadable.contains("cannot read an installed plan"), "{unreadable}");
+    }
+
+    /// The canvas bound for the node's own `Scale` path: source edges × `scale`, aligned up to
+    /// the node's 8-px grid — never more permissive than what the node produces.
+    #[test]
+    fn the_rtx_scale_bound_tracks_the_nodes_scale_path() {
+        assert_eq!(rtx_result_canvas(1024, 768, 2.0), (2048, 1536));
+        assert_eq!(rtx_result_canvas(512, 512, 1.0), (512, 512));
+        assert_eq!(rtx_result_canvas(1280, 1280, 4.0), (5120, 5120));
+        assert_eq!(rtx_result_canvas(1000, 1000, 1.05), (1056, 1056));
+        assert_eq!(rtx_result_canvas(4096, 4096, 4.0), (16384, 16384));
     }
 
     #[test]

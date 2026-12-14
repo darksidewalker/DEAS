@@ -139,14 +139,19 @@ test('the rack button appears only when a rack dialog is wired', () => {
 
 test('every dial string exists in all seven locales with its placeholders, and global search finds the tab', () => {
   const keys = Object.keys(bundledCatalog.dictionaries.en).filter(k => k.startsWith('studio.dials.') || k === 'studio.run.dock.dials');
-  expect(keys.length).toBe(171);
+  // 197: the dial-creation set's final count (the stale 194/195 pins predated the subjects-gate and
+  // pair-drift keys added with the d1f2cfd door law; the loop below re-verifies every key against all
+  // locales, and a scripted check confirmed the same 197-key set with identical placeholders in all
+  // eight files, ko-KR included).
+  expect(keys.length).toBe(197);
   const holes = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join();
   for (const locale of ['de', 'fr', 'ja', 'ru', 'tr', 'zh']) for (const key of keys) {
     const value = bundledCatalog.dictionaries[locale][key];
     expect(value, `${locale} ${key}`).toBeTruthy();
     expect(holes(value), `${locale} ${key}`).toBe(holes(text(key)));
-    // A unit (`{seconds} s`) reads the same in the Latin-script locales, and "Audio" is the German and French word too.
-    if (!['studio.dials.unavailable', 'studio.run.dock.dials', 'studio.dials.rack.length', 'studio.dials.rack.audio'].includes(key)) expect(value, `${locale} ${key}`).not.toBe(text(key));
+    // A unit (`{seconds} s`) reads the same in the Latin-script locales, and "Audio" is the German and French word too;
+    // "Name" is the German word and "Model" the Turkish loanword for the dial-creation fields.
+    if (!['studio.dials.unavailable', 'studio.run.dock.dials', 'studio.dials.rack.length', 'studio.dials.rack.audio', 'studio.dials.create.name', 'studio.dials.create.model'].includes(key)) expect(value, `${locale} ${key}`).not.toBe(text(key));
   }
   const entry = searchIndex.find(e => e.label === 'studio.run.dock.dials')!;
   expect(entry).toMatchObject({ target: '[data-open-dials]' });

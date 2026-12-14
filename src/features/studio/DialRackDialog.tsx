@@ -5,6 +5,7 @@ import { DIAL_GAP, DIAL_LEVEL_SNAP, DIAL_SNAP, dialCurveText, dialFrameLevels, d
 import type { H3DialCurve } from '../../lib/videoIntent';
 import { DialStrip } from './DialStrip';
 import { DialPresetsDialog } from './DialPresetsDialog';
+import { DialCreateDialog } from './DialCreateDialog';
 import type { DialPresetStore } from '../../lib/dialPresets';
 import { dialInfoSteps, dialNoCurve, type DialInfoMap, type DialInfoState, type DialPipeline } from '../../lib/dialInfo';
 import './continuity-overlay.css';
@@ -37,7 +38,7 @@ function curvePath(curve:Pick<H3DialCurve,'points'|'interp'|'smooth'>,from:numbe
  * `info` is the dial files' own info and `pipeline` the pack's key for the pipeline in use: the selected lane's pipeline text and notes are shown
  * beside the blend steps, and a new curve is authored with the blend steps the file records for that pipeline (never more than the job's steps).
  */
-export function DialRackDialog({value,onChange,files,listed,gate,onRead,timeline,steps,conflicts,onClose,endpoint,presetStore,info,infoStatus,onRefreshInfo,pipeline}:{value:readonly DialRow[];onChange:(next:DialRow[])=>void;files:readonly string[];listed?:readonly string[];gate:DialGate;onRead?:()=>void;timeline:DialTimeline;steps:number;conflicts:readonly DialCurveConflict[];onClose:()=>void;endpoint?:string;presetStore?:DialPresetStore;info?:DialInfoMap;infoStatus?:DialInfoState['status'];onRefreshInfo?:()=>void;pipeline?:DialPipeline}){
+export function DialRackDialog({value,onChange,files,listed,gate,onRead,timeline,steps,conflicts,onClose,endpoint,modelsDir,presetStore,info,infoStatus,onRefreshInfo,pipeline}:{value:readonly DialRow[];onChange:(next:DialRow[])=>void;files:readonly string[];listed?:readonly string[];gate:DialGate;onRead?:()=>void;timeline:DialTimeline;steps:number;conflicts:readonly DialCurveConflict[];onClose:()=>void;endpoint?:string;modelsDir?:string;presetStore?:DialPresetStore;info?:DialInfoMap;infoStatus?:DialInfoState['status'];onRefreshInfo?:()=>void;pipeline?:DialPipeline}){
  const {t}=useI18n();
  const dialogRef=useRef<HTMLDialogElement>(null),closeRef=useRef<HTMLButtonElement>(null),plot=useRef<HTMLDivElement>(null),titleId=useId(),helpId=useId();
  const state=useRef<RackState>(rackState(value));
@@ -69,6 +70,7 @@ export function DialRackDialog({value,onChange,files,listed,gate,onRead,timeline
  const [hover,setHover]=useState<{t:number;level:number}|null>(null);
  const [note,setNote]=useState('');
  const [presetsOpen,setPresetsOpen]=useState(false);
+ const [createOpen,setCreateOpen]=useState(false);
  const [draft,setDraft]=useState<{field:string;text:string}|null>(null);
  const drag=useRef<{point:number;tag:string;x:number;y:number;moved:boolean}|null>(null),gesture=useRef(0),focusPoint=useRef(false);
  useEffect(()=>{
@@ -216,7 +218,7 @@ export function DialRackDialog({value,onChange,files,listed,gate,onRead,timeline
    <button ref={closeRef} type="button" data-dial-rack-close onClick={dismiss}>{t('studio.close')}</button>
   </header>
   <div className="continuity-overlay-body dial-rack-body">
-   <DialStrip value={s.rows} onChange={rows=>dispatch({type:'rows',rows})} onCommit={endGesture} files={files} listed={listed} gate={gate} seconds={timeline.seconds} onRead={onRead} conflicts={conflicts} info={info} infoStatus={infoStatus} onRefreshInfo={onRefreshInfo} onOpenPresets={endpoint===undefined?undefined:()=>setPresetsOpen(true)}/>
+   <DialStrip value={s.rows} onChange={rows=>dispatch({type:'rows',rows})} onCommit={endGesture} files={files} listed={listed} gate={gate} seconds={timeline.seconds} onRead={onRead} conflicts={conflicts} info={info} infoStatus={infoStatus} onRefreshInfo={onRefreshInfo} onOpenPresets={endpoint===undefined?undefined:()=>setPresetsOpen(true)} onOpenCreate={endpoint===undefined?undefined:()=>setCreateOpen(true)}/>
    <section className="dial-rack-timeline" data-dial-timeline={timeline.basis} aria-label={t('studio.dials.rack.timeline')}>
     <h3>{t('studio.dials.rack.timeline')} · {t('studio.dials.rack.length',{seconds})}</h3>
     {timeline.basis!=='clip'&&<p className="dial-rack-help" data-dial-basis={timeline.basis}>{t(`studio.dials.rack.basis.${timeline.basis}`,{seconds,rendered:fmt(timeline.rendered??0,3)})}</p>}
@@ -302,5 +304,6 @@ export function DialRackDialog({value,onChange,files,listed,gate,onRead,timeline
   </div>
   {/* A loaded preset goes through the reducer: one undo step. */}
   {presetsOpen&&endpoint!==undefined&&<DialPresetsDialog endpoint={endpoint} rows={s.rows} seconds={timeline.seconds} store={presetStore} onLoad={rows=>dispatch({type:'load',rows})} onClose={()=>setPresetsOpen(false)}/>}
+  {createOpen&&endpoint!==undefined&&<DialCreateDialog endpoint={endpoint} modelsDir={modelsDir} onClose={()=>setCreateOpen(false)} onSaved={()=>onRead?.()}/>}
  </dialog>;
 }

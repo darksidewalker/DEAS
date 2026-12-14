@@ -51,7 +51,7 @@ use serde_json::{json, Value};
 use super::cycle_view::{CyclePhase, LiveCycle};
 use super::errors::{ApiError, ErrorKind};
 use super::guard::GuardConfig;
-use super::results::RefmodBridge;
+use super::results::{DialMakeBridge, RefmodBridge};
 use super::spool::{now_ms, QueueRow, RowStatus, Spool};
 use crate::logs::{self, Source};
 
@@ -516,6 +516,7 @@ impl CycleSeams {
                 app: app.clone(),
                 spool: Arc::clone(&spool),
                 refmods: Arc::new(super::results::StockRefmodBridge::new(app.clone())),
+                dials: Arc::new(super::results::StockDialMakeBridge::new(app.clone())),
             }),
             door: Arc::new(StockBackendDoor { app: app.clone() }),
             correlation: Arc::new(StockRowCorrelation {
@@ -1543,7 +1544,18 @@ async fn drive_inner(run: &CycleRun) -> Value {
     // Drain: release the gate first — the stock submit chain owns it per submit.
     drop(permit.take());
     run.cell.set_phase(CyclePhase::Draining);
-    drain_rows(run, &queued, &mut result).await;
+    // AF2-M32 story chaining: the ledger map lives for the WHOLE cycle, not just
+    // the drain loop — the story auto-join post-leg below reads it.
+    let mut stories: HashMap<String, StoryLedger> = HashMap::new();
+    drain_rows(run, &queued, &mut result, &mut stories).await;
+    // PR9 story auto-join (cycle post-leg): a story whose rows ALL reached Done
+    // in this drain gets its segments assembled into ONE film in this same
+    // cycle, so the caller never has to ride POST /v1/videos/join. Skipped whole
+    // when the cycle already faulted (the poison guard) or a sever latched (the
+    // watchdog arm owns the card then); the join row rides the ordinary report.
+    if result.fault.is_none() && run.cell.sever().is_none() {
+        auto_join_stories(run, &queued, &stories, &mut result).await;
+    }
 
     // Drain complete = every dispatched row terminal AND backend idle-proved (§7.1).
     // A watchdog sever that latched onto this cycle (§8.2) already ran the arm's own
@@ -1963,16 +1975,20 @@ async fn record_story_clip(
 /// two failures cover at least half of what the drain has started, the batch is
 /// poison — the not-yet-started rows are left honestly Queued (never marked failed)
 /// and the machine proceeds to its free/restore legs so the card still comes back.
-async fn drain_rows(run: &CycleRun, queued: &[QueueRow], result: &mut BatchResult) {
+async fn drain_rows(
+    run: &CycleRun,
+    queued: &[QueueRow],
+    result: &mut BatchResult,
+    stories: &mut HashMap<String, StoryLedger>,
+) {
     let mut started: usize = 0;
     let mut submit_failures: usize = 0;
-    // AF2-M32 story chaining: the clip ids already-completed story steps minted,
-    // keyed by storyId. In-memory for the cycle on purpose: a story row that
-    // reaches a LATER cycle (the poison guard left it Queued, a restart re-
-    // drains it) re-reads the session and re-derives the chain from the stock
-    // clip graph — the placeholder law guarantees a stale chain can never
-    // submit a wrong parent silently, only fail honestly.
-    let mut stories: HashMap<String, StoryLedger> = HashMap::new();
+    // AF2-M32 story chaining: `stories` holds the clip ids already-completed
+    // story steps minted, keyed by storyId. In-memory for the cycle on purpose:
+    // a story row that reaches a LATER cycle (the poison guard left it Queued, a
+    // restart re-drains it) re-reads the session and re-derives the chain from
+    // the stock clip graph — the placeholder law guarantees a stale chain can
+    // never submit a wrong parent silently, only fail honestly.
     for (index, row) in queued.iter().enumerate() {
         // C1 (the sever/drain race): the post-loop check cannot cover a latch that
         // lands while this loop is still submitting, and the arm's legs take seconds.
@@ -2034,7 +2050,7 @@ async fn drain_rows(run: &CycleRun, queued: &[QueueRow], result: &mut BatchResul
                 // AF2-M32: story rows pass through the resolution leg BEFORE
                 // prepare ever sees the block (see `resolve_story_row`); every
                 // other row is returned unchanged, untouched by the leg.
-                match resolve_story_row(run, row, intent, &mut stories).await {
+                match resolve_story_row(run, row, intent, stories).await {
                     Ok(intent) => {
                         let outcome = run.seams.chain.run_row(&row.id, intent).await;
                         if outcome.succeeded && row.story_link.is_some() {
@@ -2042,7 +2058,7 @@ async fn drain_rows(run: &CycleRun, queued: &[QueueRow], result: &mut BatchResul
                             // same helper); a failed record NEVER fails the row
                             // (the row is already terminal-Done) — the next
                             // step's resolution re-derives the chain honestly.
-                            record_story_clip(run, row, &mut stories).await;
+                            record_story_clip(run, row, stories).await;
                         }
                         outcome
                     }
@@ -2134,6 +2150,357 @@ async fn drain_rows(run: &CycleRun, queued: &[QueueRow], result: &mut BatchResul
             }
             return;
         }
+    }
+}
+
+/* ------------------------- PR9: the story auto-join post-leg ------------------------- */
+
+/// The session-side half of the chain law: ONE session read (the same seam the
+/// drain already rides) gives the view [`story_join_chain`] needs. When the read
+/// refuses, the ledger's own clips stand — the chain stays chronological and a
+/// coverage-short story then fails HONESTLY on the join row (never on a segment
+/// row, which is already terminal Done), with the refusal logged.
+async fn story_join_clips(
+    run: &CycleRun,
+    session: &str,
+    ledger: &StoryLedger,
+) -> Vec<String> {
+    match run.sessions.session(session.to_owned()).await {
+        Ok(view) => story_join_chain(&view, &ledger.clips),
+        Err(problem) => {
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: story auto-join could not read session '{session}' to lead the chain with its root clip: {problem}; the ledger's own clips stand and the join may fail on export coverage"
+                ),
+            );
+            ledger.clips.clone()
+        }
+    }
+}
+
+/// The auto-join chain law, PURE arm (testable without any seam): the chain the
+/// assembler is handed — the story's clips in chronological (parent-to-child)
+/// order, LED BY the session's root clip when the view identifies one. Measured
+/// on the pack (DaSiWa 0.5.74): `DaSiWaH3ClipAssemble` verifies the chain is a
+/// continuation chain IN ORDER (a wrong order answers "Alternative takes or wrong
+/// order; not a continuation chain") and that the chosen clips' exports COVER the
+/// timeline (a segment-export story without its root answers "Incomplete export
+/// coverage; select the missing prefix/segments"). The root is the `parent` of
+/// the story's first clip — under the AF2-M32 chaining law that parent IS the
+/// session's import clip the story opened from. A `full`-export story accepts the
+/// same root-led chain unchanged (measured on both arms), so one chain shape
+/// serves both.
+fn story_join_chain(view: &Value, clips: &[String]) -> Vec<String> {
+    let mut chain = clips.to_vec();
+    let Some(first) = chain.first().map(|id| id.clone()) else {
+        return chain;
+    };
+    let root = view["clips"]
+        .as_array()
+        .and_then(|clips| {
+            clips
+                .iter()
+                .find(|clip| clip["clipId"].as_str() == Some(first.as_str()))
+                .and_then(|clip| clip["parent"].as_str())
+                .map(str::to_owned)
+        });
+    if let Some(root) = root {
+        chain.insert(0, root);
+    }
+    chain
+}
+
+/// The auto-join intent: the closed stock join shape (the same three-key
+/// intent the join door mints, `spool::append_join_row`'s law) built from the
+/// story's ledger. The segments arm is the only arm that needs no file path:
+/// the clip ids resolve pack-side from the session store the drain already
+/// read. The chain is [`story_join_chain`]'s chronological continuation chain.
+fn story_join_intent(session: &str, story_id: &str, clips: &[String]) -> Value {
+    let chain: Vec<Value> = clips.iter().map(|clip| json!(clip)).collect();
+    json!({
+        "recipeId": "h3-join",
+        "version": 1,
+        "h3": {
+            "join": {
+                "kind": "segments",
+                "session": session,
+                "chain": chain,
+                "filenamePrefix": story_join_prefix(story_id),
+            }
+        }
+    })
+}
+
+/// The auto-join output prefix: the house `H3_Joined` convention (the
+/// assembler's own output naming — `jobs_video::join`'s default prefix) suffixed
+/// with the SANITISED story id — stable, filesystem-safe, unique per story, so
+/// two stories rendered into one session never collide on the assembler's
+/// output name. The sanitiser honours the join prefix law (`jobs_video::
+/// filename_prefix`: 1-80 of [A-Za-z0-9_-]); a story id with no legal
+/// character falls back to the plain convention. It never collides with the
+/// segment rows' own `outputPrefix` (a different key the render arm owns).
+fn story_join_prefix(story_id: &str) -> String {
+    let cleaned: String = story_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(70)
+        .collect();
+    if cleaned.is_empty() {
+        "H3_Joined".to_owned()
+    } else {
+        format!("H3_Joined_{cleaned}")
+    }
+}
+
+/// PR9 story auto-join (cycle post-leg): after the drain, every story whose
+/// rows ALL reached Done gets its segments assembled into ONE film in this
+/// same cycle — the caller never has to ride POST /v1/videos/join. The join
+/// row rides the ORDINARY spool lifecycle and the ordinary render arm (the
+/// model-free `jobs_video::join` compile), so it appears in the cycle report
+/// like any other row: `rows[]` carries its terminal word and its outputs —
+/// the ONE joined film the `wait:"cycle"` caller sees.
+///
+/// Posture laws (the whole eligibility):
+/// * every row of the story group Done in THIS drain — a failed, cancelled,
+///   wedged or never-started row means the story is incomplete: honest
+///   silence, and the cycle that completes it fires the join;
+/// * the ledger holds at least two clips — a story that produced exactly ONE
+///   clip gets NO join row: a single segment IS the film, there is nothing to
+///   assemble;
+/// * the caller runs this leg only when the cycle did not fault (the poison
+///   guard) and no sever latched (the watchdog arm owns the card then).
+///
+/// A join failure rides the JOIN row alone: it never rewrites the (already
+/// Done) segment rows and never touches the poison counters — this leg runs
+/// after the drain loop, outside them.
+async fn auto_join_stories(
+    run: &CycleRun,
+    queued: &[QueueRow],
+    stories: &HashMap<String, StoryLedger>,
+    result: &mut BatchResult,
+) {
+    // Deterministic report order: the ledger map is a HashMap, so two stories
+    // in one cycle still report in story-id order.
+    let mut story_ids: Vec<&String> = stories.keys().collect();
+    story_ids.sort();
+    // PR9 red-team fix 4: ONE join per session chain. Two eligible stories that
+    // resolve to the SAME session with INTERSECTING clip chains would mint two
+    // joins over one chain (a spliced or duplicated film); the first story in
+    // story-id order claims the chain, the later is skipped. The claim set lives
+    // for this leg only.
+    let mut claimed: Vec<(String, Vec<String>)> = Vec::new();
+    for story_id in story_ids {
+        let Some(base_ledger) = stories.get(story_id) else {
+            continue;
+        };
+        let members: Vec<&QueueRow> = queued
+            .iter()
+            .filter(|row| {
+                row.story_link
+                    .as_ref()
+                    .is_some_and(|link| &link.story_id == story_id)
+            })
+            .collect();
+        if members.is_empty()
+            || !members.iter().all(|row| {
+                result
+                    .rows
+                    .iter()
+                    .any(|done| done.id == row.id && done.status == RowStatus::Done)
+            })
+        {
+            continue;
+        }
+        // Exactly one clip: the segment IS the film — no join row, by design.
+        if base_ledger.clips.len() < 2 {
+            continue;
+        }
+        let session = members
+            .first()
+            .and_then(|row| row.story_link.as_ref())
+            .map(|link| link.session.clone())
+            .expect("a story member carries its link");
+        // PR9 red-team fix 2: ledger completeness BEFORE joining. The story joins
+        // only when its ledger's clip count reconciles with the batch's step count
+        // (max(step_index)+1 over its rows). A transient last-record read failure
+        // can leave the ledger short of a COMPLETED segment; joining that chain
+        // delivers a truncated or coverage-failing film, so a still-short ledger
+        // mints NO join row. extend_story_ledger re-derives the missing steps from
+        // the stock session - the same pure helper the drain's record leg rides.
+        let expected: Option<usize> = members
+            .iter()
+            .filter_map(|row| row.story_link.as_ref())
+            .map(|link| link.step_index)
+            .max()
+            .map(|max| max + 1);
+        let mut ledger = base_ledger.clone();
+        if let Some(want) = expected {
+            if ledger.clips.len() != want {
+                match run.sessions.session(session.clone()).await {
+                    Ok(view) => {
+                        let _ = extend_story_ledger(&view, &mut ledger, want, &session);
+                        if ledger.clips.len() != want {
+                            logs::push(
+                                Source::Deas,
+                                &format!(
+                                    "agent-api: story auto-join skipped story {story_id}: the ledger holds {} clip(s) but the story ran {} step(s) and the session shows no further continuation; a chain missing a completed segment mints no join row",
+                                    ledger.clips.len(),
+                                    want
+                                ),
+                            );
+                            continue;
+                        }
+                    }
+                    Err(problem) => {
+                        logs::push(
+                            Source::Deas,
+                            &format!(
+                                "agent-api: story auto-join skipped story {story_id}: the ledger is short ({}) of {} clips and the session read to re-extend it refused: {problem}; no join row was queued",
+                                ledger.clips.len(),
+                                want
+                            ),
+                        );
+                        continue;
+                    }
+                }
+            }
+        }
+        // PR9 red-team fix 4: one join per session chain - the claim check. A later
+        // story that resolves to a session already claimed with an INTERSECTING clip
+        // set mints no second join over the same chain.
+        if claimed
+            .iter()
+            .any(|(claimed_session, claimed_clips)| {
+                claimed_session == &session
+                    && claimed_clips.iter().any(|clip| ledger.clips.contains(clip))
+            })
+        {
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: story auto-join skipped story {story_id}: another story in this cycle already claims the intersecting clip chain on this session; one join per chain, the later story minted no join row"
+                ),
+            );
+            continue;
+        }
+        let intent = story_join_intent(&session, story_id, &story_join_clips(run, &session, &ledger).await);
+        // The stock join law, paid BEFORE the append: the post-leg can never
+        // submit an invalid row (the same single home the door rides at its
+        // wall; the drain re-pays it inside `compile` regardless).
+        if let Err(problem) = crate::jobs_video::validate_join(&intent) {
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: story auto-join refused story {story_id}: {problem}; the story rows keep their posture and no join row was queued"
+                ),
+            );
+            continue;
+        }
+        let row = match run.spool.append_join_row(&intent) {
+            Ok(row) => row,
+            Err(problem) => {
+                logs::push(
+                    Source::Deas,
+                    &format!(
+                        "agent-api: story auto-join could not queue the join row for story {story_id}: {problem}; the story rows keep their posture"
+                    ),
+                );
+                continue;
+            }
+        };
+        match run.spool.set_status(&row.id, RowStatus::Queued, RowStatus::Draining) {
+            Ok(true) => {}
+            Ok(false) => {
+                result.rows.push(RowResult {
+                    id: row.id,
+                    status: RowStatus::Cancelled,
+                    detail: Some(
+                        "the join row left the spool before the post-leg reached it".to_owned(),
+                    ),
+                    error_kind: None,
+                    job_id: None,
+                    outputs: None,
+                });
+                continue;
+            }
+            Err(problem) => {
+                result.rows.push(RowResult {
+                    id: row.id,
+                    status: RowStatus::Failed,
+                    detail: Some(format!("spool CAS (queued->draining) failed: {problem}")),
+                    error_kind: None,
+                    job_id: None,
+                    outputs: None,
+                });
+                continue;
+            }
+        }
+        // PR9 red-team fix 3: sever probe before EVERY join submit (the drain's C1
+        // law, cycle.rs:2005). A latch that landed while an earlier join was running
+        // means the watchdog arm owns the card; submitting this join would drive a
+        // render onto the card the arm just restored. The appended row is CAS'd back
+        // off Draining and the leg stops - the remaining stories keep honest silence.
+        if run.cell.sever_latched() {
+            match run
+                .spool
+                .set_status(&row.id, RowStatus::Draining, RowStatus::Cancelled)
+            {
+                Ok(true) | Ok(false) => {}
+                Err(problem) => logs::push(
+                    Source::Deas,
+                    &format!(
+                        "agent-api: story auto-join could not cancel the severed join row {}: {problem}",
+                        row.id
+                    ),
+                ),
+            }
+            result.rows.push(RowResult {
+                id: row.id,
+                status: RowStatus::Cancelled,
+                detail: Some(
+                    "not submitted: the watchdog severed this cycle mid-join; the arm owns the card"
+                        .to_owned(),
+                ),
+                error_kind: None,
+                job_id: None,
+                outputs: None,
+            });
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: story auto-join stopped at story {story_id}: the watchdog severed this cycle mid-join; the appended join row was cancelled and the remaining stories keep their honest silence"
+                ),
+            );
+            break;
+        }
+        // The chain is claimed once the join is committed to submit (fix 4).
+        claimed.push((session.clone(), ledger.clips.clone()));
+        let outcome = run.seams.chain.run_row(&row.id, intent).await;
+        let status = if outcome.succeeded {
+            RowStatus::Done
+        } else {
+            RowStatus::Failed
+        };
+        // The join failure rides THIS row alone: the segment rows are already
+        // terminal Done and are never rewritten here, and the poison counters
+        // are behind us (this leg runs after the drain loop).
+        let mut detail = outcome.detail;
+        if let Err(problem) = run.spool.set_status(&row.id, RowStatus::Draining, status) {
+            let suffix = format!("spool CAS (draining->{}) failed: {problem}", status.word());
+            detail = Some(match detail {
+                Some(detail) => format!("{detail}; {suffix}"),
+                None => suffix,
+            });
+        }
+        result.rows.push(RowResult {
+            id: row.id,
+            status,
+            detail,
+            error_kind: outcome.error_kind,
+            job_id: outcome.job_id,
+            outputs: outcome.outputs,
+        });
     }
 }
 
@@ -2917,6 +3284,12 @@ pub(crate) struct StockSubmitChain {
     /// holder, deliberately not a new global. The cycle tests run a fake bridge
     /// through the same seam shape the arm takes as a parameter.
     refmods: Arc<dyn RefmodBridge>,
+    /// The dial-creation verbs (owner ruling 2026-12-10 21:55): the drainable-row
+    /// arm of [`Self::run_row`] reaches submit/status through the SAME
+    /// [`DialMakeBridge`] seam the dial drain rides — the ONLY place the maker
+    /// graph may be posted (never at queue time, never outside a cycle: the
+    /// H3 text encoder's load killed this box's engine once, measured).
+    dials: Arc<dyn DialMakeBridge>,
 }
 
 /// The M9g capture law: the terminal snapshot's `outputs` list rides the row outcome
@@ -2962,6 +3335,15 @@ const TERMINAL_ROW_WORDS: [&str; 3] = ["succeeded", "failed", "cancelled"];
 /// entry, the stock verb's honest nothing — and `done` replaces `succeeded` as
 /// the success word. The two sets NEVER cross; a law-named test pins that.
 const TERMINAL_REFMOD_WORDS: [&str; 4] = ["done", "failed", "cancelled", "missing"];
+
+/// The dial status words that END a dial-creation row (owner ruling
+/// 2026-12-10 21:55): `done` is the success word (the refmod set's),
+/// `failed`/`cancelled` keep the stock detail words verbatim. `missing` is
+/// deliberately NOT a member: the runner's prompt was just submitted by this
+/// process, so a prompt gone from queue AND history is the same non-terminal
+/// posture the old registry status carried (keep polling to the stall and
+/// deadline backstops). The sets NEVER cross; a law-named test pins that.
+const TERMINAL_DIALMAKE_WORDS: [&str; 3] = ["done", "failed", "cancelled"];
 
 /// What one row poll ended on.
 #[derive(Debug)]
@@ -3476,6 +3858,7 @@ impl SubmitChain for StockSubmitChain {
         let app = self.app.clone();
         let spool = Arc::clone(&self.spool);
         let refmods = Arc::clone(&self.refmods);
+        let dials = Arc::clone(&self.dials);
         let row_id = row_id.to_owned();
         Box::pin(async move {
             use tauri::Manager as _;
@@ -3498,6 +3881,44 @@ impl SubmitChain for StockSubmitChain {
                     &spool,
                     &row_id,
                     intent,
+                    read_status,
+                    &mut |base: String| liveness.probe(base),
+                    BACKEND_READY_POLL_MS,
+                    BACKEND_READY_TIMEOUT_MS,
+                )
+                .await;
+            }
+            // OWNER RULING 2026-12-10 21:55 ("dial creates MUST go through the
+            // queue -> generate API call method"): the dial-creation row arm — a
+            // drainable row whose submission is the compiled `MAIDialMake` maker
+            // graph, and THIS is the only place that graph may be posted. The
+            // shape law (`super::spool::is_dial_make_intent`) is the
+            // discriminator. The arm runs its own gate + bridge leg
+            // ([`run_dial_make_row`]); the render path below it is untouched, so
+            // every render-row law keeps its exact shipped wire.
+            if super::spool::is_dial_make_intent(&intent) {
+                let engine = app.state::<crate::install::Engine>();
+                let read_status = || {
+                    let status = engine.backend.status();
+                    async move { (status.state, status.endpoint) }
+                };
+                let liveness = StockQueueLiveness::new();
+                // m2 (PRF2-A): the terminal honesty stat — a `done` that claims a
+                // dial must have the file on disk under the configured library roots
+                // (the seat the rack law reads) before the row reports done+dial. An
+                // environment that cannot be read answers false: the row fails the
+                // false done instead of claiming a file it cannot prove.
+                let stat_dial = |name: &str| -> bool {
+                    super::boot::from_app(&app)
+                        .map(|source| super::fill_plane::dial_file_resolves(&source.roots, name))
+                        .unwrap_or(false)
+                };
+                return run_dial_make_row(
+                    &dials,
+                    &spool,
+                    &row_id,
+                    intent,
+                    &stat_dial,
                     read_status,
                     &mut |base: String| liveness.probe(base),
                     BACKEND_READY_POLL_MS,
@@ -4045,6 +4466,204 @@ where
     )
     .await;
     refmod_poll_outcome(poll, &prompt_id, bridge.as_ref()).await
+}
+
+/// The M24b outputs law for a succeeded dial-creation row (owner ruling
+/// 2026-12-10 21:55): the saved dial reference `dials/<name>.safetensors` —
+/// resolved through the ONE home
+/// [`crate::jobs::dial_make::saved_dial_reference`], name normalized exactly the
+/// way the maker writes it — becomes the honest descriptor
+/// `[{filename: "<name>.safetensors", subfolder: "dials"}]`, the same
+/// descriptor shape the refmod arm publishes. An empty name computes WITHOUT
+/// saving, so there is no file and the honest nothing-to-show posture (`None`)
+/// rides; this function invents no path and re-validates nothing.
+fn dial_make_outputs(name: &str) -> Option<Value> {
+    let reference = crate::jobs::dial_make::saved_dial_reference(name)?;
+    let (subfolder, filename) = reference.rsplit_once('/')?;
+    Some(json!([{ "filename": filename, "subfolder": subfolder }]))
+}
+
+/// OWNER RULING 2026-12-10 21:55 ("dial creates MUST go through the queue ->
+/// generate API call method. otherwise you lock up the box and kill your
+/// engine, the text encoder is massive and loading it kills your engine."):
+/// the dial-creation row arm of the production chain — the sibling of
+/// [`run_refmod_row`], split for the same reason: gate law, bridge verbs and
+/// outcome mapping stay one seam testable with fake bridges, no backend and no
+/// card.
+///
+/// The row's submission is the compiled `MAIDialMake` maker graph posted to the
+/// owned backend, and THIS arm is the only place that POST happens: the E29
+/// gate runs FIRST (the same [`ready_backend`] home, ready-only per E27) and
+/// the cycle's unload leg has already run by construction — the maker's
+/// text-encoder load must never run outside a VRAM cycle.
+///
+/// NO CANCEL DOOR: the job is one encoder pass and the studio dialog carries
+/// none (intent parity), and there is no stock cancel verb for the maker — so
+/// the expiry arms fail the row WITHOUT the render arm's two-verb drill; the
+/// shared stall physics and the §5 poison accounting stay.
+// Seam-injection family (the `pre_submit_leg`/`poll_row` idiom): eight flat seams
+// beat seven bundled ones here — the same stated exemption [`run_refmod_row`]
+// carries.
+#[allow(clippy::too_many_arguments)]
+async fn run_dial_make_row<Read, ReadFut, ProbeFut>(
+    bridge: &Arc<dyn DialMakeBridge>,
+    spool: &Spool,
+    row_id: &str,
+    request: Value,
+    stat_dial: &(dyn Fn(&str) -> bool + Send + Sync),
+    read_status: Read,
+    probe_queue: ReadyProbe<'_, ProbeFut>,
+    gate_poll_ms: u64,
+    gate_timeout_ms: u64,
+) -> RowOutcome
+where
+    Read: FnMut() -> ReadFut,
+    ReadFut: std::future::Future<Output = (String, Option<String>)> + Send,
+    ProbeFut: std::future::Future<Output = bool> + Send,
+{
+    let failed = |detail: String| RowOutcome {
+        succeeded: false,
+        detail: Some(detail),
+        error_kind: None,
+        submit_failed: true,
+        job_id: None,
+        outputs: None,
+    };
+    // E29 first, exactly as the export arm: the maker posts straight into the
+    // owned backend's `/prompt` queue, so it stands under the same
+    // no-submit-before-readiness law. An expired window carries the SAME fault
+    // words the render arm reports and stays poison fuel.
+    if let Err(fault) = ready_backend(read_status, probe_queue, gate_poll_ms, gate_timeout_ms).await
+    {
+        return failed(fault.detail());
+    }
+    // The name rides the request for the terminal outputs law; the poll's status
+    // verb keys on the prompt id alone.
+    let name = request["name"].as_str().unwrap_or("").to_owned();
+    let answer = match bridge.submit(request).await {
+        Ok(answer) => answer,
+        // The stock submit refused (model-membership wall, seat pin, clip
+        // resolution, backend rejection, lost reply): the stock sentence rides
+        // verbatim, the row is submit-side — poison parity with the render arm.
+        Err(problem) => return failed(format!("submit failed: {problem}")),
+    };
+    let prompt_id = match answer["promptId"].as_str() {
+        Some(prompt_id) => prompt_id.to_owned(),
+        None => return failed("the dial-make submit answer carries no prompt id".to_owned()),
+    };
+    // The correlation carve-out write (the M9a spine's export carve-out, same
+    // law as the refmod arm): the row's `job_id` field carries the BACKEND
+    // PROMPT ID, logged honestly and never failing the row.
+    if let Err(problem) = spool.set_job_id(row_id, &prompt_id) {
+        logs::push(
+            Source::Deas,
+            &format!(
+                "agent-api: could not correlate row {row_id} to dial-make prompt {prompt_id}: {problem}"
+            ),
+        );
+    }
+    // P6 holds for dial makes too: terminal truth comes from the stock status
+    // read, polled on the render arm's cadence and deadline with the DIALMAKE
+    // word set ([`TERMINAL_DIALMAKE_WORDS`]).
+    let poll_bridge = Arc::clone(bridge);
+    let poll = poll_row(
+        {
+            let prompt_id = prompt_id.clone();
+            move || {
+                let bridge = Arc::clone(&poll_bridge);
+                let prompt_id = prompt_id.clone();
+                bridge.status(prompt_id)
+            }
+        },
+        ROW_POLL_GAP_MS,
+        ROW_DEADLINE_MS,
+        QUEUED_STALL_MS,
+        ROW_UNKNOWN_STALL_MS,
+        ROW_RUNNING_STALL_MS,
+        &prompt_id,
+        &TERMINAL_DIALMAKE_WORDS,
+    )
+    .await;
+    dial_make_poll_outcome(poll, &prompt_id, &name, stat_dial).await
+}
+
+/// Map one ended dial-make poll to the row's outcome — the dialmake sibling of
+/// [`refmod_poll_outcome`], split for the same reason: the word set and the
+/// outputs law differ, while the deadline/stall physics and the §5 poison
+/// accounting stay shared. `done` is success with the [`dial_make_outputs`]
+/// descriptor — but only past the m2 honesty stat (the claimed dial file exists
+/// under the library roots); `failed`/`cancelled` keep the stock detail words
+/// verbatim. Every arm past submit is backend-side — `submit_failed: false`,
+/// correlation intact.
+async fn dial_make_poll_outcome(
+    poll: RowPoll,
+    prompt_id: &str,
+    name: &str,
+    stat_dial: &(dyn Fn(&str) -> bool + Send + Sync),
+) -> RowOutcome {
+    let dial_failed = |detail: String| RowOutcome {
+        succeeded: false,
+        detail: Some(detail),
+        error_kind: None,
+        submit_failed: false,
+        job_id: Some(prompt_id.to_owned()),
+        outputs: None,
+    };
+    match poll {
+        RowPoll::Terminal(snapshot) => match snapshot["state"].as_str() {
+            Some("done") => {
+                // m2 (PRF2-A): honest terminal — the `completed` flag alone is the
+                // recorded-error law (A2), but a node that completes and then fails
+                // the WRITE (disk full, write-time refusal) used to ride `done` + a
+                // `dial` reference to a file that may not exist. The stat answers the
+                // false-done path with its own words; an empty name claims no file and
+                // never stats.
+                if !name.is_empty() && !stat_dial(name) {
+                    let reference = crate::jobs::dial_make::saved_dial_reference(name)
+                        .unwrap_or_else(|| "dials/<missing>".to_owned());
+                    dial_failed(format!(
+                        "the dial make answered done, but the dial file it claims ({reference}) is not under the models library (looked in `<models root>/loras/dials/`): the maker completed and the write is missing, so the row refuses the false done instead of reporting a dial that was never saved"
+                    ))
+                } else {
+                    RowOutcome {
+                        succeeded: true,
+                        detail: None,
+                        error_kind: None,
+                        submit_failed: false,
+                        job_id: Some(prompt_id.to_owned()),
+                        outputs: dial_make_outputs(name),
+                    }
+                }
+            }
+            Some(word) => {
+                let excerpt = snapshot["error"].as_str().unwrap_or(word).to_owned();
+                dial_failed(format!("dial make ended '{word}': {excerpt}"))
+            }
+            None => dial_failed(format!(
+                "the dial status verb answered no state word for prompt {prompt_id}"
+            )),
+        },
+        RowPoll::Unreadable(problem) => dial_failed(format!(
+            "the dial status verb became unreadable for prompt {prompt_id}: {problem}"
+        )),
+        RowPoll::NoStateWord => dial_failed(format!(
+            "the dial status verb answered no state word for prompt {prompt_id}"
+        )),
+        // The expiry arms carry NO cancel drill (the maker has no cancel verb —
+        // intent parity), so the shared outcome helpers' "scoped-cancelled the
+        // live job" sentences would be dishonest here: the row fails with its
+        // own honest text, the SAME physics (deadline, stall bounds) and the
+        // SAME §5 accounting (past submit: `submit_failed: false`).
+        RowPoll::Expired => dial_failed(format!(
+            "the dial make never reached a terminal word for prompt {prompt_id} within the {ROW_DEADLINE_MS} ms row deadline; the cycle stopped waiting and failed the row before its end legs (the maker carries no cancel verb — intent parity)"
+        )),
+        RowPoll::QueuedStalled => dial_failed(format!(
+            "the dial make stayed queued past the {QUEUED_STALL_MS} ms stall bound for prompt {prompt_id}; the cycle stopped waiting and failed the row (the maker carries no cancel verb — intent parity)"
+        )),
+        RowPoll::WordStalled(word, elapsed_ms, bound_ms) => dial_failed(format!(
+            "rowStalled: the dial make for prompt {prompt_id} answered the word '{word}' unchanged for {elapsed_ms} ms, past the {bound_ms} ms bound; the row was failed so the cycle could reach its free/restore legs (the maker carries no cancel verb — intent parity)"
+        )),
+    }
 }
 
 impl BackendDoor for StockBackendDoor {
@@ -5182,11 +5801,12 @@ mod tests {
             30,
             "30 ticks x {ROW_POLL_GAP_MS} ms = one journal line per ~60 s while the word does not move"
         );
-        // The bound is WIRED at both production poll sites (the drills inject their own
-        // short bounds, so only the call sites prove production runs the law). Source
-        // lift, the idiom fill_plane/results.rs use for call-site laws.
-        // Only the two PRODUCTION sites pass the pinned blind-word bound (drills inject
-        // their own short one), so it marks the sites; the unbounded-`running` policy must
+        // The bound is WIRED at all three production poll sites (the drills inject
+        // their own short bounds, so only the call sites prove production runs the
+        // law). Source lift, the idiom fill_plane/results.rs use for call-site laws.
+        // Only the three PRODUCTION sites (the render arm, the export arm, the
+        // dial-creation arm) pass the pinned blind-word bound (drills inject their
+        // own short one), so it marks the sites; the unbounded-`running` policy must
         // travel as the very next argument at each of them, or that call site silently
         // dropped the law. The drills pass [ROW_RUNNING_STALL_MS] too, so counting it alone
         // proves nothing - the PAIR at the pinned-bound site is the wiring.
@@ -5203,8 +5823,8 @@ mod tests {
             })
             .count();
         assert_eq!(
-            wired_pairs, 2,
-            "the render arm and the export arm each pass [ROW_UNKNOWN_STALL_MS] and then [ROW_RUNNING_STALL_MS] - production runs the pinned word-class policy, not a drill value"
+            wired_pairs, 3,
+            "the render arm, the export arm and the dial-creation arm each pass [ROW_UNKNOWN_STALL_MS] and then [ROW_RUNNING_STALL_MS] - production runs the pinned word-class policy, not a drill value"
         );
         assert!(
             SOURCE.lines().any(|line| line.trim() == "ROW_DEADLINE_MS,")
@@ -5212,8 +5832,8 @@ mod tests {
                     .lines()
                     .filter(|line| line.trim() == "ROW_DEADLINE_MS,")
                     .count()
-                    >= 2,
-            "the hour deadline stays passed at both production poll sites (outer bound)"
+                    >= 3,
+            "the hour deadline stays passed at all three production poll sites (outer bound)"
         );
     }
 
@@ -6904,6 +7524,7 @@ mod tests {
     /// downgrades it; `GET /v1/resume` then owes the restore instead of lying.
     #[test]
     fn a_persisted_ready_report_from_a_previous_boot_downgrades_at_the_next_boot() {
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         let first = CycleCell::new(dir.path());
         first
@@ -6951,6 +7572,7 @@ mod tests {
     /// downgrade, no note) and the epoch on disk matches the live cell's boot.
     #[test]
     fn a_ready_report_from_the_current_boot_stands_and_stays_ready() {
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         let cell = CycleCell::new(dir.path());
         cell.claim(CyclePhase::Draining).expect("claim");
@@ -8686,6 +9308,511 @@ mod tests {
             .any(|kind| kind.reason() == super::super::watchdog::FAULT_SEVER));
     }
 
+    /* ----------------- the dial-creation row arm (owner ruling 2026-12-10) ----------------- */
+
+    /// Scripted dial-creation verbs (owner ruling 2026-12-10 21:55): per-verb
+    /// postures consumed in order, every call recorded with its key, so the
+    /// arm's gate -> submit -> poll law is pinned without a backend, a card or
+    /// the stock ledger. There is NO cancel verb (intent parity: the studio
+    /// dialog carries none). Exhausting a script answers the honest nothing
+    /// (a refused submit / a `queued` posture), never a silent success.
+    #[derive(Default)]
+    struct ScriptDialMakeBridge {
+        submits: Mutex<std::collections::VecDeque<Result<Value, String>>>,
+        statuses: Mutex<std::collections::VecDeque<Result<Value, String>>>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl ScriptDialMakeBridge {
+        fn scripted(
+            submits: Vec<Result<Value, String>>,
+            statuses: Vec<Result<Value, String>>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                submits: Mutex::new(submits.into()),
+                statuses: Mutex::new(statuses.into()),
+                calls: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl DialMakeBridge for ScriptDialMakeBridge {
+        fn submit(&self, request: Value) -> BoxFuture<'static, Result<Value, String>> {
+            self.calls
+                .lock()
+                .expect("bridge log")
+                .push(format!(
+                    "submit {}",
+                    serde_json::to_string(&request).expect("request json")
+                ));
+            let posture = self
+                .submits
+                .lock()
+                .expect("bridge script")
+                .pop_front()
+                .unwrap_or_else(|| Err("script exhausted: no submit posture".to_owned()));
+            Box::pin(async move { posture })
+        }
+
+        fn status(&self, prompt_id: String) -> BoxFuture<'static, Result<Value, String>> {
+            self.calls
+                .lock()
+                .expect("bridge log")
+                .push(format!("status {prompt_id}"));
+            let posture = self
+                .statuses
+                .lock()
+                .expect("bridge script")
+                .pop_front()
+                .unwrap_or_else(|| Ok(json!({ "state": "queued" })));
+            Box::pin(async move { posture })
+        }
+    }
+
+    /// A backend prompt id in the stock `prompt_id()` grammar (36 hex/dash
+    /// chars) — the shape the stock submit yields and the carve-out law stores.
+    const DIALMAKE_PROMPT_ID: &str = "7d2e9f41-3b6c-4a8d-9e2f-5c8b1a3d7e60";
+
+    /// The closed dial-make fixture: the maker's required keys plus a saved name.
+    fn dial_make_fixture() -> Value {
+        json!({
+            "model": "MiniMaxH3/h3_motion.safetensors",
+            "pairs": "a calm face ||| a tense face",
+            "name": "calm dial",
+            "subjects": "a young woman"
+        })
+    }
+
+    /// A spool holding one `draining` dial-make row: the arm's correlation write
+    /// needs the row `draining` exactly like the render arm does.
+    fn draining_dialmake_row(spool: &Spool) -> QueueRow {
+        let row = spool
+            .append_dial_make_row(&dial_make_fixture())
+            .expect("row lands");
+        assert!(
+            spool
+                .set_status(&row.id, RowStatus::Queued, RowStatus::Draining)
+                .expect("CAS"),
+            "the row is the drain's"
+        );
+        row
+    }
+
+    #[tokio::test]
+    async fn the_dialmake_word_set_ends_the_poll_where_the_render_set_polls_on() {
+        let _gate = crate::resources::fence_test_gate();
+        // The two vocabularies NEVER cross: `done` ends the dial poll on the
+        // dialmake word set, and the same answer is NOT terminal under the
+        // render set (it polls on to its deadline). `missing` is NOT terminal
+        // for dial makes (the prompt is this process's own; a gone prompt keeps
+        // polling to the backstops), unlike the refmod set.
+        let mut polls: u32 = 0;
+        let poll = poll_row(
+            || {
+                polls += 1;
+                async move { Ok(json!({ "state": "done" })) }
+            },
+            0,
+            60_000,
+            600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-dialmake",
+            &TERMINAL_DIALMAKE_WORDS,
+        )
+        .await;
+        match poll {
+            RowPoll::Terminal(snapshot) => assert_eq!(snapshot["state"], "done"),
+            other => panic!("'done' is the dialmake's terminal word: {other:?}"),
+        }
+        assert_eq!(polls, 1, "the loop stopped at the first dialmake word");
+        let mut polls: u32 = 0;
+        let poll = poll_row(
+            || {
+                polls += 1;
+                async move { Ok(json!({ "state": "missing" })) }
+            },
+            0,
+            20,
+            600_000,
+            600_000,
+            ROW_RUNNING_STALL_MS,
+            "drill-dialmake-missing",
+            &TERMINAL_DIALMAKE_WORDS,
+        )
+        .await;
+        assert!(
+            matches!(poll, RowPoll::QueuedStalled | RowPoll::Expired | RowPoll::WordStalled(..)),
+            "'missing' is not terminal for a dial make: {poll:?}"
+        );
+        assert!(polls > 1, "the dial poll polled on past 'missing'");
+    }
+
+    #[tokio::test]
+    async fn a_dialmake_row_drains_through_the_bridge_and_publishes_the_dial_reference() {
+        let _gate = crate::resources::fence_test_gate();
+        // The whole arm on fakes: gate-ok -> submit -> queued -> running ->
+        // done. The bridge receives EXACTLY the flat intent (the closed request
+        // with the plane words stripped); the row correlates to the BACKEND
+        // PROMPT ID (the M9a export carve-out), and the terminal outputs
+        // descriptor carries the rack law's saved reference through the ONE home
+        // (`saved_dial_reference`: "calm dial" normalizes to "calm_dial").
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool = Spool::new(dir.path());
+        let row = draining_dialmake_row(&spool);
+        let request = super::super::spool::flat_intent(&row).expect("a dialmake row is drain-ready");
+        let fake = ScriptDialMakeBridge::scripted(
+            vec![Ok(json!({ "promptId": DIALMAKE_PROMPT_ID }))],
+            vec![
+                Ok(json!({ "state": "queued" })),
+                Ok(json!({ "state": "running" })),
+                Ok(json!({ "state": "done" })),
+            ],
+        );
+        let bridge: Arc<dyn DialMakeBridge> = fake.clone();
+        let outcome = run_dial_make_row(
+            &bridge,
+            &spool,
+            &row.id,
+            request,
+            &|_name: &str| true,
+            || async {
+                (
+                    "running".to_owned(),
+                    Some("http://127.0.0.1:8188".to_owned()),
+                )
+            },
+            &mut |_base: String| async { true },
+            0,
+            5_000,
+        )
+        .await;
+        assert!(outcome.succeeded, "{outcome:?}");
+        assert!(!outcome.submit_failed, "the row reached the backend");
+        assert_eq!(
+            outcome.job_id.as_deref(),
+            Some(DIALMAKE_PROMPT_ID),
+            "the correlation is the backend prompt id, not a Workbench job id"
+        );
+        assert_eq!(
+            outcome
+                .outputs
+                .expect("the reference rides the terminal report"),
+            json!([{ "filename": "calm_dial.safetensors", "subfolder": "dials" }]),
+            "the saved dial reference, normalized the way the maker writes it"
+        );
+        // The correlation write landed on the spool row before the poll ended.
+        let rows = spool.snapshot().expect("healthy");
+        assert_eq!(rows[0].job_id.as_deref(), Some(DIALMAKE_PROMPT_ID));
+        // One submit with the closed request, then three status polls keyed by
+        // the prompt id — nothing else crossed the seam.
+        let calls = fake.calls.lock().expect("bridge log").clone();
+        assert_eq!(calls.len(), 4, "submit + three status polls: {calls:?}");
+        let sent: Value = serde_json::from_str(
+            calls[0]
+                .strip_prefix("submit ")
+                .expect("the submit call is logged"),
+        )
+        .expect("request json");
+        assert_eq!(
+            sent,
+            dial_make_fixture(),
+            "the bridge carried the closed request"
+        );
+        for call in &calls[1..] {
+            assert_eq!(
+                call,
+                &format!("status {DIALMAKE_PROMPT_ID}"),
+                "polled by prompt id"
+            );
+        }
+    }
+
+    /// m2 (PRF2-A): the honest terminal — a `done` answer is stat-checked before the
+    /// row reports done+dial: a maker that completed but failed the WRITE (disk full,
+    /// write-time refusal) fails the row with its own honest words instead of carrying
+    /// a `dial` reference to a file that was never saved. The stat sees the REQUEST
+    /// name (the maker normalizes it to the file); the success path stays as shipped.
+    #[tokio::test]
+    async fn a_dialmake_done_without_the_file_on_disk_refuses_the_false_done() {
+        let _gate = crate::resources::fence_test_gate();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool = Spool::new(dir.path());
+        let row = draining_dialmake_row(&spool);
+        let request = super::super::spool::flat_intent(&row).expect("a dialmake row is drain-ready");
+        let fake = ScriptDialMakeBridge::scripted(
+            vec![Ok(json!({ "promptId": DIALMAKE_PROMPT_ID }))],
+            vec![Ok(json!({ "state": "done" }))],
+        );
+        let bridge: Arc<dyn DialMakeBridge> = fake.clone();
+        let stats = std::sync::Mutex::new(Vec::new());
+        let outcome = run_dial_make_row(
+            &bridge,
+            &spool,
+            &row.id,
+            request,
+            &|name: &str| {
+                stats.lock().expect("stats log").push(name.to_owned());
+                false
+            },
+            || async {
+                (
+                    "running".to_owned(),
+                    Some("http://127.0.0.1:8188".to_owned()),
+                )
+            },
+            &mut |_base: String| async { true },
+            0,
+            5_000,
+        )
+        .await;
+        assert!(!outcome.succeeded, "the false done fails: {outcome:?}");
+        assert!(!outcome.submit_failed, "past submit: {outcome:?}");
+        assert_eq!(
+            outcome.job_id.as_deref(),
+            Some(DIALMAKE_PROMPT_ID),
+            "the correlation survives"
+        );
+        let detail = outcome.detail.expect("the honest words ride");
+        assert!(detail.contains("false done"), "{detail}");
+        assert!(
+            detail.contains("dials/calm_dial.safetensors"),
+            "the claimed reference is named: {detail}"
+        );
+        assert_eq!(
+            stats.lock().expect("stats log").as_slice(),
+            ["calm dial".to_owned()].as_slice(),
+            "the stat sees the REQUEST name (the maker normalizes it to the file)"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unsaved_dialmake_computes_without_a_reference() {
+        let _gate = crate::resources::fence_test_gate();
+        // The empty name computes WITHOUT saving (the maker's own law): the row
+        // still succeeds, and the honest nothing-to-show posture (`None`) rides
+        // instead of an invented file.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool = Spool::new(dir.path());
+        let request = json!({
+            "model": "MiniMaxH3/h3_motion.safetensors",
+            "pairs": "a calm face ||| a tense face",
+            "subjects": "a young woman"
+        });
+        let row = spool.append_dial_make_row(&request).expect("row lands");
+        assert!(
+            spool
+                .set_status(&row.id, RowStatus::Queued, RowStatus::Draining)
+                .expect("CAS")
+        );
+        let fake = ScriptDialMakeBridge::scripted(
+            vec![Ok(json!({ "promptId": DIALMAKE_PROMPT_ID }))],
+            vec![Ok(json!({ "state": "done" }))],
+        );
+        let bridge: Arc<dyn DialMakeBridge> = fake.clone();
+        let outcome = run_dial_make_row(
+            &bridge,
+            &spool,
+            &row.id,
+            request,
+            &|_name: &str| true,
+            || async {
+                (
+                    "running".to_owned(),
+                    Some("http://127.0.0.1:8188".to_owned()),
+                )
+            },
+            &mut |_base: String| async { true },
+            0,
+            5_000,
+        )
+        .await;
+        assert!(outcome.succeeded, "{outcome:?}");
+        assert_eq!(outcome.outputs, None, "no name, no file, no reference");
+    }
+
+    #[tokio::test]
+    async fn a_dialmake_row_past_the_ready_window_stays_poison_fuel_like_a_render_row() {
+        let _gate = crate::resources::fence_test_gate();
+        // The gate-expiry half of the §5 parity: a dial row whose backend never
+        // reached ready fails at submit with the SAME fault words (last state
+        // word, window) the render arm carries — and the bridge never sees a
+        // submit (the E29 law is a before-submit law; the maker graph was never
+        // posted, so no text encoder ever loaded).
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool = Spool::new(dir.path());
+        let row = draining_dialmake_row(&spool);
+        let fake = ScriptDialMakeBridge::scripted(vec![], vec![]);
+        let bridge: Arc<dyn DialMakeBridge> = fake.clone();
+        let mut reads: u32 = 0;
+        let outcome = run_dial_make_row(
+            &bridge,
+            &spool,
+            &row.id,
+            dial_make_fixture(),
+            &|_name: &str| true,
+            || {
+                reads += 1;
+                async { ("starting".to_owned(), None) }
+            },
+            &mut |_base: String| async { unreachable!("never running, never probed") },
+            0,
+            20,
+        )
+        .await;
+        assert!(!outcome.succeeded);
+        assert!(
+            outcome.submit_failed,
+            "the poison guard counts gate failures the same for dial rows"
+        );
+        assert_eq!(outcome.job_id, None, "nothing reached the backend");
+        let detail = outcome.detail.expect("the fault words ride verbatim");
+        assert!(
+            detail.contains("never reported running")
+                && detail.contains("'starting'")
+                && detail.contains("20 ms"),
+            "{detail} names the same maintenanceActive-path fault as a render row"
+        );
+        assert!(reads > 1, "the gate polled the word {reads} times first");
+        let calls = fake.calls.lock().expect("bridge log").clone();
+        assert!(
+            calls.is_empty(),
+            "the gate refused before any submit: {calls:?}"
+        );
+        assert_eq!(spool.snapshot().expect("healthy")[0].job_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_refused_dialmake_submit_keeps_the_stock_words_verbatim_and_counts_as_poison() {
+        let _gate = crate::resources::fence_test_gate();
+        // The stock submit refused (model-membership wall, seat pin, backend
+        // rejection): `submit_failed: true` exactly like the render arm's
+        // refused submit, the stock sentence passed through VERBATIM, no
+        // correlation, no poll.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool = Spool::new(dir.path());
+        let row = draining_dialmake_row(&spool);
+        let fake = ScriptDialMakeBridge::scripted(
+            vec![Err(
+                "Invalid dial make: model 'sd/sdxl_base.safetensors' is not one of the H3-stack models on this box".to_owned(),
+            )],
+            vec![],
+        );
+        let bridge: Arc<dyn DialMakeBridge> = fake.clone();
+        let outcome = run_dial_make_row(
+            &bridge,
+            &spool,
+            &row.id,
+            dial_make_fixture(),
+            &|_name: &str| true,
+            || async {
+                (
+                    "running".to_owned(),
+                    Some("http://127.0.0.1:8188".to_owned()),
+                )
+            },
+            &mut |_base: String| async { true },
+            0,
+            5_000,
+        )
+        .await;
+        assert!(!outcome.succeeded);
+        assert!(
+            outcome.submit_failed,
+            "submit-side: poison-guard fuel, one floor"
+        );
+        let detail = outcome.detail.expect("the stock refusal rides");
+        assert!(
+            detail.contains("is not one of the H3-stack models on this box"),
+            "{detail} passes the stock sentence verbatim"
+        );
+        assert_eq!(outcome.job_id, None, "no prompt id was minted");
+        let calls = fake.calls.lock().expect("bridge log").clone();
+        assert_eq!(
+            calls.len(),
+            1,
+            "submit only — the poll never started: {calls:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_dialmake_backend_failures_map_to_failed_rows_without_a_cancel_drill() {
+        let _gate = crate::resources::fence_test_gate();
+        // The backend-side failure postures map to failed rows (past submit —
+        // never poison fuel), correlation intact, the stock detail words
+        // verbatim. The expiry arm carries no cancel drill: the maker has no
+        // cancel verb, so the honest text names that instead of claiming a
+        // cancel that never happened.
+        for (answer, expected) in [
+            (
+                json!({ "state": "failed", "error": "RuntimeError: node MK exploded" }),
+                "RuntimeError: node MK exploded",
+            ),
+            (json!({ "state": "cancelled" }), "cancelled"),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let spool = Spool::new(dir.path());
+            let row = draining_dialmake_row(&spool);
+            let fake = ScriptDialMakeBridge::scripted(
+                vec![Ok(json!({ "promptId": DIALMAKE_PROMPT_ID }))],
+                vec![Ok(answer.clone())],
+            );
+            let bridge: Arc<dyn DialMakeBridge> = fake.clone();
+            let outcome = run_dial_make_row(
+                &bridge,
+                &spool,
+                &row.id,
+                dial_make_fixture(),
+                &|_name: &str| true,
+                || async {
+                    (
+                        "running".to_owned(),
+                        Some("http://127.0.0.1:8188".to_owned()),
+                    )
+                },
+                &mut |_base: String| async { true },
+                0,
+                5_000,
+            )
+            .await;
+            assert!(!outcome.succeeded);
+            assert!(!outcome.submit_failed, "past submit: {answer}");
+            assert_eq!(outcome.job_id.as_deref(), Some(DIALMAKE_PROMPT_ID));
+            let detail = outcome.detail.expect("the stock words ride");
+            assert!(detail.contains(expected), "{detail}");
+            // No cancel verb exists: the bridge log carries submit + ONE status.
+            let calls = fake.calls.lock().expect("bridge log").clone();
+            assert_eq!(calls.len(), 2, "no cancel drill: {calls:?}");
+        }
+        // The expiry arms map their own honest text: the deadline/stall/word
+        // backstops fail the row WITHOUT claiming a cancel that never happened
+        // (the maker carries no cancel verb). Driven directly over the pure
+        // mapping — the shared physics are pinned by the render arm's own tests.
+        for (poll, expected) in [
+            (RowPoll::Expired, "row deadline"),
+            (RowPoll::QueuedStalled, "stall bound"),
+            (
+                RowPoll::WordStalled("queued", 5_000, 3_000),
+                "rowStalled",
+            ),
+        ] {
+            let outcome = dial_make_poll_outcome(poll, DIALMAKE_PROMPT_ID, "calm dial", &|_name: &str| true).await;
+            assert!(!outcome.succeeded);
+            assert!(!outcome.submit_failed, "expiry is backend-side");
+            assert_eq!(
+                outcome.job_id.as_deref(),
+                Some(DIALMAKE_PROMPT_ID),
+                "the correlation survives the expiry"
+            );
+            let detail = outcome.detail.expect("the honest text rides");
+            assert!(detail.contains(expected), "{expected}: {detail}");
+            assert!(
+                detail.contains("no cancel verb"),
+                "the text names the missing drill: {detail}"
+            );
+        }
+    }
+
     /* ------------------- the RefMod export row arm (LEG AF2-M24b) ------------------- */
 
     /// Scripted RefMod export verbs (E28, LEG AF2-M24b): per-verb postures
@@ -9396,7 +10523,15 @@ mod tests {
         .await;
         assert_eq!(report["ok"], true, "{report}");
         let seen = chain.seen.lock().expect("chain log").clone();
-        assert_eq!(seen.len(), 2, "both rows reach the chain");
+        assert_eq!(
+            seen.len(),
+            3,
+            "both story rows AND the story auto-join post-leg ride the chain"
+        );
+        assert!(
+            super::super::spool::is_join_row_intent(&seen[2]),
+            "the third intent is the closed join shape the post-leg builds"
+        );
         assert_eq!(
             seen[0]["h3"]["continuity"]["sourceId"], STORY_PREPARED,
             "step 0 rides the prepared hex the door put in"
@@ -9405,7 +10540,7 @@ mod tests {
             seen[1]["h3"]["continuity"]["sourceId"], "c-0",
             "step 1 arrives with the parent clip the session read identified"
         );
-        for intent in seen.iter() {
+        for intent in seen.iter().take(2) {
             assert!(
                 !serde_json::to_string(intent)
                     .expect("serialize")
@@ -9416,8 +10551,13 @@ mod tests {
         let reads = sessions.reads.lock().expect("reads log").clone();
         assert_eq!(
             reads,
-            vec!["story-session", "story-session"],
-            "resolution read + record read"
+            vec!["story-session", "story-session", "story-session"],
+            "resolution read + record read + the auto-join chain read (the post-leg reads the session once to lead the chain with its root clip)"
+        );
+        assert_eq!(
+            seen[2]["h3"]["join"]["chain"],
+            json!(["import-1", "c-0", "c-1"]),
+            "the join chain the drain built is the chronological continuation chain, root-led"
         );
     }
 
@@ -9467,6 +10607,479 @@ mod tests {
             detail.contains("no continuation clip off the prepared source"),
             "the detail names why: {detail}"
         );
+    }
+
+    /* ---------- PR9: the story auto-join post-leg ---------- */
+
+    #[tokio::test]
+    async fn a_two_segment_story_auto_joins_its_segments_into_one_film_in_the_same_cycle() {
+        // PR9 end to end: the story drains, then the cycle itself appends and
+        // runs ONE h3-join row built from the ledger clips in segment order
+        // (the checkpoint arm - no file paths), and the join row rides the
+        // cycle report with its outputs.
+        let _gate = crate::resources::fence_test_gate();
+        let harness = Harness::new();
+        harness
+            .spool
+            .append_story_rows(&[story_row(0, "story-autojoin"), story_row(1, "story-autojoin")])
+            .expect("the story batch lands");
+        let chain = Arc::new(
+            ScriptChain::scripted(vec![
+                RowOutcome {
+                    succeeded: true,
+                    detail: None,
+                    error_kind: None,
+                    submit_failed: false,
+                    job_id: None,
+                    outputs: None,
+                },
+                RowOutcome {
+                    succeeded: true,
+                    detail: None,
+                    error_kind: None,
+                    submit_failed: false,
+                    job_id: None,
+                    outputs: None,
+                },
+                RowOutcome {
+                    succeeded: true,
+                    detail: None,
+                    error_kind: None,
+                    submit_failed: false,
+                    job_id: Some("job-join".to_owned()),
+                    outputs: Some(json!([{
+                        "filename": "H3_Joined_story-autojoin_00001.mp4",
+                        "subfolder": "",
+                        "type": "output"
+                    }])),
+                },
+            ])
+            .with_spool(harness.spool.clone()),
+        );
+        let sessions = Arc::new(fakes::ScriptSessions::viewing(story_session_view()));
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let report = drive(CycleRun {
+            cell: harness.cell.clone(),
+            seams: harness.seams(Arc::clone(&chain)),
+            spool: harness.spool.clone(),
+            guard: guard(false, false),
+            cycle_id,
+            sessions: Arc::clone(&sessions) as Arc<dyn SessionRead>,
+        })
+        .await;
+        assert_eq!(report["ok"], true, "{report}");
+        let seen = chain.seen.lock().expect("chain log").clone();
+        assert_eq!(seen.len(), 3, "two segments + the auto-join ride the chain");
+        let join = seen.last().expect("the join intent");
+        assert!(
+            super::super::spool::is_join_row_intent(join),
+            "the post-leg intent is the closed join shape"
+        );
+        assert_eq!(join["recipeId"], "h3-join");
+        assert_eq!(join["version"], 1);
+        assert_eq!(join["h3"]["join"]["kind"], "segments");
+        assert_eq!(join["h3"]["join"]["session"], "story-session");
+        assert_eq!(
+            join["h3"]["join"]["chain"],
+            json!(["import-1", "c-0", "c-1"]),
+            "the chronological continuation chain: the session's root (import) clip, then the ledger clips in segment order (measured pack law: root-led, in order, or the assembler refuses coverage/order)"
+        );
+        assert_eq!(
+            join["h3"]["join"]["filenamePrefix"],
+            "H3_Joined_story-autojoin",
+            "the house convention suffixed with the sanitised story id"
+        );
+        // The join row rides the report like any row: terminal word + outputs.
+        assert_eq!(report["rows"].as_array().expect("rows").len(), 3);
+        assert_eq!(report["rows"][2]["status"], "done");
+        assert_eq!(
+            report["rows"][2]["outputs"][0]["filename"],
+            "H3_Joined_story-autojoin_00001.mp4"
+        );
+        // The spool keeps the join row terminal Done with its correlation id.
+        let rows = harness.spool.snapshot().expect("healthy");
+        assert_eq!(rows.len(), 3, "the join row landed in the spool");
+        assert_eq!(rows[2].status, RowStatus::Done);
+        assert_eq!(rows[2].job_id.as_deref(), Some("job-join"));
+    }
+
+    #[tokio::test]
+    async fn a_story_with_a_failed_segment_mints_no_join_row() {
+        // The failure posture: one segment failed, so the story is incomplete
+        // and the post-leg stays silent - no h3-join intent ever reaches the
+        // chain, no join row lands in the spool, and the segment that DID
+        // complete keeps its Done posture untouched.
+        let _gate = crate::resources::fence_test_gate();
+        let harness = Harness::new();
+        harness
+            .spool
+            .append_story_rows(&[story_row(0, "story-broken"), story_row(1, "story-broken")])
+            .expect("the story batch lands");
+        // Step 0 fails at the backend (ordinary batch semantics - one failure
+        // never aborts); step 1 resolves against the session and completes.
+        let chain = Arc::new(ScriptChain::scripted(vec![RowOutcome {
+            succeeded: false,
+            detail: Some("the render failed".to_owned()),
+            error_kind: None,
+            submit_failed: false,
+            job_id: None,
+            outputs: None,
+        }]));
+        let sessions = Arc::new(fakes::ScriptSessions::viewing(story_session_view()));
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let report = drive(CycleRun {
+            cell: harness.cell.clone(),
+            seams: harness.seams(Arc::clone(&chain)),
+            spool: harness.spool.clone(),
+            guard: guard(false, false),
+            cycle_id,
+            sessions: Arc::clone(&sessions) as Arc<dyn SessionRead>,
+        })
+        .await;
+        let seen = chain.seen.lock().expect("chain log").clone();
+        assert_eq!(seen.len(), 2, "only the two story rows reached the chain");
+        assert!(
+            seen.iter()
+                .all(|intent| !super::super::spool::is_join_row_intent(intent)),
+            "no join intent was ever built"
+        );
+        let rows = harness.spool.snapshot().expect("healthy");
+        assert_eq!(rows.len(), 2, "no join row was appended");
+        assert_eq!(rows[0].status, RowStatus::Failed);
+        assert_eq!(
+            rows[1].status, RowStatus::Done,
+            "the completed segment keeps its posture"
+        );
+        let statuses: Vec<&str> = report["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .map(|row| row["status"].as_str().expect("status"))
+            .collect();
+        assert_eq!(
+            statuses, vec!["failed", "done"],
+            "the failure rides the story rows alone"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_single_segment_story_mints_no_join_row() {
+        // One clip is the film: the post-leg fires on >= 2 ledger clips, so a
+        // one-segment story drains Done and stays silent - no join, honestly.
+        let _gate = crate::resources::fence_test_gate();
+        let harness = Harness::new();
+        harness
+            .spool
+            .append_story_rows(&[story_row(0, "story-single")])
+            .expect("the row lands");
+        let chain = Arc::new(ScriptChain::all_done());
+        let sessions = Arc::new(fakes::ScriptSessions::viewing(story_session_view()));
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let report = drive(CycleRun {
+            cell: harness.cell.clone(),
+            seams: harness.seams(Arc::clone(&chain)),
+            spool: harness.spool.clone(),
+            guard: guard(false, false),
+            cycle_id,
+            sessions: Arc::clone(&sessions) as Arc<dyn SessionRead>,
+        })
+        .await;
+        assert_eq!(report["ok"], true, "{report}");
+        let seen = chain.seen.lock().expect("chain log").clone();
+        assert_eq!(seen.len(), 1, "only the story row reached the chain");
+        assert!(!super::super::spool::is_join_row_intent(&seen[0]));
+        let rows = harness.spool.snapshot().expect("healthy");
+        assert_eq!(rows.len(), 1, "no join row was appended");
+        assert_eq!(rows[0].status, RowStatus::Done);
+    }
+
+    /// PR9 red-team fix 3's drill: a chain that latches a watchdog sever onto the
+    /// cell the FIRST time a JOIN intent rides it - the arm's own posture. The story
+    /// rows (non-join) never latch, so the drain completes and the post-leg starts;
+    /// the first join submit is the latch, and the per-join probe must stop the leg
+    /// there instead of submitting a second join onto the card the arm just restored.
+    struct JoinSeverChain {
+        cell: Arc<CycleCell>,
+        seen: Mutex<Vec<Value>>,
+        joins: Mutex<usize>,
+    }
+
+    impl SubmitChain for JoinSeverChain {
+        fn run_row(&self, row_id: &str, intent: Value) -> BoxFuture<'static, RowOutcome> {
+            if super::super::spool::is_join_row_intent(&intent) {
+                let mut joins = self.joins.lock().expect("joins log");
+                *joins += 1;
+                if *joins == 1 {
+                    self.cell.note_sever(json!({
+                        "reason": super::super::watchdog::FAULT_SEVER,
+                        "severedRow": row_id,
+                        "freed": true,
+                        "restored": true,
+                    }));
+                }
+            }
+            self.seen.lock().expect("seen log").push(intent);
+            Box::pin(async move {
+                RowOutcome {
+                    succeeded: true,
+                    detail: None,
+                    error_kind: None,
+                    submit_failed: false,
+                    job_id: None,
+                    outputs: None,
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_short_story_ledger_mints_no_join_row() {
+        // PR9 red-team fix 2: a three-step story whose stock session shows only two
+        // continuation clips leaves the ledger short of the batch's step count. The
+        // post-leg re-extends from the session, still comes up short, and mints NO
+        // join row rather than joining a chain missing a completed segment.
+        let _gate = crate::resources::fence_test_gate();
+        let harness = Harness::new();
+        harness
+            .spool
+            .append_story_rows(&[
+                story_row(0, "story-short"),
+                story_row(1, "story-short"),
+                story_row(2, "story-short"),
+            ])
+            .expect("the story batch lands");
+        let chain = Arc::new(ScriptChain::all_done());
+        let sessions = Arc::new(fakes::ScriptSessions::viewing(story_session_view()));
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let report = drive(CycleRun {
+            cell: harness.cell.clone(),
+            seams: harness.seams(Arc::clone(&chain)),
+            spool: harness.spool.clone(),
+            guard: guard(false, false),
+            cycle_id,
+            sessions: Arc::clone(&sessions) as Arc<dyn SessionRead>,
+        })
+        .await;
+        assert_eq!(report["ok"], true, "{report}");
+        let seen = chain.seen.lock().expect("chain log").clone();
+        assert_eq!(seen.len(), 3, "only the three story rows reached the chain");
+        assert!(
+            seen.iter()
+                .all(|intent| !super::super::spool::is_join_row_intent(intent)),
+            "a short ledger never built a join intent"
+        );
+        let rows = harness.spool.snapshot().expect("healthy");
+        assert_eq!(rows.len(), 3, "no join row was appended for a short ledger");
+        assert!(rows.iter().all(|row| row.status == RowStatus::Done));
+    }
+
+    #[tokio::test]
+    async fn two_stories_sharing_one_session_mint_one_join() {
+        // PR9 red-team fix 4: two eligible stories on the SAME session resolve to
+        // intersecting clip chains (the documented sibling shape). The first in
+        // story-id order claims the chain and joins; the later mints NO second join
+        // over the same chain - it keeps the honest silence.
+        let _gate = crate::resources::fence_test_gate();
+        let harness = Harness::new();
+        harness
+            .spool
+            // ONE batch is ONE story (the spool's batch law): the two siblings
+            // stage as two story-door appends, same session - the post-leg sees
+            // the intersecting-chain shape, not a mixed batch.
+            .append_story_rows(&[story_row(0, "story-sib-a"), story_row(1, "story-sib-a")])
+            .expect("the first story batch lands");
+        harness
+            .spool
+            .append_story_rows(&[story_row(0, "story-sib-b"), story_row(1, "story-sib-b")])
+            .expect("the second story batch lands");
+        // Cursor idiom as in a_stalled_row...: read only what this test pushed.
+        let cursor = crate::logs::after(0).last().map_or(0, |entry| entry.seq);
+        let chain = Arc::new(ScriptChain::all_done());
+        let sessions = Arc::new(fakes::ScriptSessions::viewing(story_session_view()));
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let report = drive(CycleRun {
+            cell: harness.cell.clone(),
+            seams: harness.seams(Arc::clone(&chain)),
+            spool: harness.spool.clone(),
+            guard: guard(false, false),
+            cycle_id,
+            sessions: Arc::clone(&sessions) as Arc<dyn SessionRead>,
+        })
+        .await;
+        assert_eq!(report["ok"], true, "{report}");
+        let seen = chain.seen.lock().expect("chain log").clone();
+        let joins: Vec<&Value> = seen
+            .iter()
+            .filter(|intent| super::super::spool::is_join_row_intent(intent))
+            .collect();
+        assert_eq!(joins.len(), 1, "one join per session chain, not two");
+        assert_eq!(
+            joins[0]["h3"]["join"]["filenamePrefix"],
+            "H3_Joined_story-sib-a",
+            "the first story in story-id order claims the chain"
+        );
+        let skipped: Vec<String> = crate::logs::after(cursor)
+            .into_iter()
+            .filter(|entry| {
+                entry.source == Source::Deas
+                    && entry.text.contains("auto-join skipped story story-sib-b")
+                    && entry.text.contains("intersecting clip chain")
+            })
+            .map(|entry| entry.text)
+            .collect();
+        assert!(
+            !skipped.is_empty(),
+            "the skipped sibling story is recorded in the journal: {skipped:?}"
+        );
+        let rows = harness.spool.snapshot().expect("healthy");
+        assert_eq!(rows.len(), 5, "four story rows + ONE join row");
+        assert!(
+            rows.iter().all(|row| row.status == RowStatus::Done),
+            "the four segments and the one join are all Done"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_latched_sever_cancels_and_stops_the_join_leg() {
+        // PR9 red-team fix 3: two eligible stories on DIFFERENT sessions (so the
+        // one-join-per-chain guard does not interfere). The first join submit latches
+        // the watchdog sever; the per-join probe must then CAS the appended second
+        // join row off Draining and stop the leg - never driving a second render onto
+        // the card the arm just restored.
+        let _gate = crate::resources::fence_test_gate();
+        let harness = Harness::new();
+        let mut sev_b0 = story_row(0, "story-sev-b");
+        let mut sev_b1 = story_row(1, "story-sev-b");
+        for row in [&mut sev_b0, &mut sev_b1] {
+            row.story_link
+                .as_mut()
+                .expect("the story link rides")
+                .session = "story-session-b".to_owned();
+        }
+        harness
+            .spool
+            // ONE batch is ONE story (the spool's batch law): the two stories
+            // stage as two story-door appends - different sessions, so the
+            // one-join-per-chain guard cannot interfere with the sever probe.
+            .append_story_rows(&[story_row(0, "story-sev-a"), story_row(1, "story-sev-a")])
+            .expect("the first story batch lands");
+        harness
+            .spool
+            .append_story_rows(&[sev_b0, sev_b1])
+            .expect("the second story batch lands");
+        let cursor = crate::logs::after(0).last().map_or(0, |entry| entry.seq);
+        let chain = Arc::new(JoinSeverChain {
+            cell: Arc::clone(&harness.cell),
+            seen: Mutex::new(Vec::new()),
+            joins: Mutex::new(0),
+        });
+        let sessions = Arc::new(fakes::ScriptSessions::viewing(story_session_view()));
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let report = drive(CycleRun {
+            cell: harness.cell.clone(),
+            seams: Arc::new(CycleSeams {
+                chain: chain.clone(),
+                ..seams_of(&harness)
+            }),
+            spool: harness.spool.clone(),
+            guard: guard(false, false),
+            cycle_id,
+            sessions: Arc::clone(&sessions) as Arc<dyn SessionRead>,
+        })
+        .await;
+        let seen = chain.seen.lock().expect("seen log").clone();
+        let joins: Vec<&Value> = seen
+            .iter()
+            .filter(|intent| super::super::spool::is_join_row_intent(intent))
+            .collect();
+        assert_eq!(
+            joins.len(), 1, "the latch stopped the leg before the second join submit"
+        );
+        let rows = harness.spool.snapshot().expect("healthy");
+        let cancelled = rows
+            .iter()
+            .filter(|row| row.status == RowStatus::Cancelled)
+            .count();
+        assert_eq!(
+            cancelled, 1, "the appended second join row was CAS'd off Draining, not left orphaned"
+        );
+        let stopped: Vec<String> = crate::logs::after(cursor)
+            .into_iter()
+            .filter(|entry| {
+                entry.source == Source::Deas
+                    && entry.text.contains("auto-join stopped at story story-sev-b")
+                    && entry.text.contains("mid-join")
+            })
+            .map(|entry| entry.text)
+            .collect();
+        assert!(
+            !stopped.is_empty(),
+            "the stopped join leg is recorded in the journal: {stopped:?}"
+        );
+        assert!(
+            rows.iter().all(|row| row.status != RowStatus::Draining),
+            "the sever abort leaves no draining orphan"
+        );
+        let _ = report;
+    }
+
+    #[test]
+    fn the_auto_join_chain_is_root_led_and_order_preserving() {
+        // The pure half of the pack law measured live: the chain must lead with
+        // the session root (the import clip the story opened from) and keep the
+        // parent-to-child order. No parent in the view (a session the ledger
+        // cannot resolve a root in) leaves the ledger chain untouched.
+        let view = story_session_view();
+        let clips = vec!["c-0".to_owned(), "c-1".to_owned()];
+        assert_eq!(
+            story_join_chain(&view, &clips),
+            vec!["import-1".to_owned(), "c-0".to_owned(), "c-1".to_owned()]
+        );
+        // A branch off the root must not drag the other take in: only the
+        // ledger's own clips ride, led by the one root.
+        let clips = vec!["c-0-take2".to_owned(), "c-1".to_owned()];
+        assert_eq!(
+            story_join_chain(&view, &clips),
+            vec!["import-1".to_owned(), "c-0-take2".to_owned(), "c-1".to_owned()]
+        );
+        let rootless = json!({"clips": [{"clipId": "c-0", "parent": null}]});
+        assert_eq!(
+            story_join_chain(&rootless, &["c-0".to_owned()]),
+            vec!["c-0".to_owned()]
+        );
+        assert_eq!(story_join_chain(&json!({}), &clips), clips);
+    }
+
+    #[test]
+    fn the_drain_built_join_intent_passes_the_stock_law_and_round_trips() {
+        // The post-leg can never submit an invalid row: the built intent IS the
+        // closed join shape (spool's discriminator), the stock law
+        // (jobs_video::validate_join, the single home) builds the checkpoint
+        // rows from it, and the prefix honours the join prefix law.
+        let clips = vec!["c-0".to_owned(), "c-1".to_owned()];
+        let intent = story_join_intent("story-session", "story-autojoin", &clips);
+        assert!(super::super::spool::is_join_row_intent(&intent));
+        assert_eq!(
+            crate::jobs_video::validate_join(&intent).expect("the stock law admits it"),
+            vec![
+                json!({"kind": "checkpoint", "session": "story-session", "clip_id": "c-0"}),
+                json!({"kind": "checkpoint", "session": "story-session", "clip_id": "c-1"}),
+            ],
+            "the segments arm builds checkpoint rows, no file paths"
+        );
+        assert_eq!(
+            crate::jobs_video::filename_prefix(
+                &intent["h3"]["join"],
+                "H3_Joined",
+                "h3.join"
+            )
+            .expect("the built prefix is legal"),
+            "H3_Joined_story-autojoin"
+        );
+        // The sanitiser never emits an illegal prefix, whatever the id carries.
+        assert_eq!(story_join_prefix("a b!@#c"), "H3_Joined_abc");
+        assert_eq!(story_join_prefix("@@@"), "H3_Joined");
+        assert!(story_join_prefix(&"x".repeat(200)).len() <= 80);
     }
 
     /* ------------------------- LEG AF2-M33: the file-stability end leg ------------------------- */
