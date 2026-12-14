@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fnv1a, flattenCategories, mergeVariableLibrary, parsePins, parseVariableLibrary, prunePins, resolveVariables, scanVariables, variableName, variablePick } from '../src/lib/promptVariables.ts';
+import { fnv1a, flattenCategories, mergeVariableLibrary, parsePins, parseVariableLibrary, prunePins, resolveVariables, scanVariables, variableName, variableNames, variablePick } from '../src/lib/promptVariables.ts';
 
 // Golden vectors captured from the node pack's resolve_variables (nodes_wildcard_preset_prompt_builder.py, 0.5.39).
 const library = { color: ['red', 'blue', 'green'], hairstyle: ['bob', 'ponytail'], a1: ['x', 'y'] };
@@ -34,6 +34,15 @@ test('category names sanitize to legal identifiers with first-wins collisions an
   assert.equal(variableName('art/negative prompt'), 'art_negative_prompt');
   assert.equal(variableName('3D style'), '_3D_style');
   assert.equal(variableName('Manga/A CG'), 'Manga_A_CG');
+  // A run of spaces/symbols is one underscore; the old per-character name still answers.
+  assert.equal(variableName('Species - Kemonomimi'), 'Species_Kemonomimi');
+  assert.equal(variableName('Reptiles, Amphibians & Birds'), 'Reptiles_Amphibians_Birds');
+  assert.equal(variableName('Pose (NSFW)'), 'Pose_NSFW');
+  assert.deepEqual(variableNames('Species - Kemonomimi'), ['Species_Kemonomimi', 'Species___Kemonomimi']);
+  assert.deepEqual(variableNames('Wardrobe'), ['Wardrobe']);
+  const kemono = flattenCategories({ 'Species - Kemonomimi': [{ subject: 'Fox', booru_wildcards: ['fox ears'] }] }, 'Booru');
+  assert.deepEqual(kemono, { Species_Kemonomimi: ['fox ears'], Species___Kemonomimi: ['fox ears'] });
+  assert.equal(resolveVariables('$Species_Kemonomimi, $Species___Kemonomimi', kemono, {}, 1), 'fox ears, fox ears');
   const cats = { 'a b': ['one'], 'a_b': ['two'], Light: ['lamp'] };
   const flat = mergeVariableLibrary(cats, { Light: ['custom'] }, ['a_b', 'Light']);
   assert.deepEqual(flat, { a_b: ['two'], Light: ['custom'] });

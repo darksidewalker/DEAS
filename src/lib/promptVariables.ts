@@ -8,11 +8,19 @@ export type VariableLibrary = Record<string, string[]>;
 export type VariablePins = Record<string, string>;
 const TOKEN = /\$\$|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
 export const isVariableName = (name: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
-/** Deterministic name mapping for wildcard category labels (`art/negative prompt` -> `art_negative_prompt`). */
+/** Deterministic name mapping for wildcard category labels (`art/negative prompt` -> `art_negative_prompt`,
+ * `Species - Kemonomimi` -> `Species_Kemonomimi`): each run of other characters becomes one `_`. */
 export function variableName(category: string): string {
+  const name = category.replace(/[^A-Za-z0-9_]+/g, "_").replace(/_{2,}/g, "_").replace(/^_+(?=.)|(?<=.)_+$/g, "");
+  return /^[A-Za-z_]/.test(name) ? name : "_" + name;
+}
+/** The pre-0.4.3 name (one `_` per character, `Species___Kemonomimi`), still accepted so saved prompts keep working. */
+export function legacyVariableName(category: string): string {
   const name = category.replace(/[^A-Za-z0-9_]/g, "_");
   return /^[A-Za-z_]/.test(name) ? name : "_" + name;
 }
+/** Every name a category answers to: the current one first, then the legacy one when it differs. */
+export const variableNames = (category: string) => [...new Set([variableName(category), legacyVariableName(category)])];
 export function fnv1a(text: string): number {
   let hash = 0x811c9dc5;
   for (const byte of new TextEncoder().encode(text)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
@@ -75,8 +83,7 @@ export function flattenCategories(library: Record<string, { subject: string; [ke
   const out: VariableLibrary = {};
   for (const [category, subjects] of Object.entries(library)) {
     const texts = subjects.flatMap((s) => (style === "Booru" ? [s.booru_wildcards, s.booru_presets] : [s.nl_wildcards, s.nl_presets]).flatMap((list) => Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []));
-    const name = variableName(category);
-    if (texts.length && !out[name]) out[name] = texts;
+    if (texts.length) for (const name of variableNames(category)) if (!out[name]) out[name] = texts;
   }
   return out;
 }

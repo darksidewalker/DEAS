@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { usePref, isString } from '../../lib/preferences';
-import { mergeVariableLibrary, parsePins, parseVariableLibrary, resolveVariables, scanVariables, variableName, variablePick, type WildcardLibrary, type WildcardRules } from '../../lib/wildcard';
+import { mergeVariableLibrary, parsePins, parseVariableLibrary, resolveVariables, scanVariables, variableName, variableNames as categoryNames, variablePick, type WildcardLibrary, type WildcardRules } from '../../lib/wildcard';
 import './wildcards.css';
 
 const kinds=['wildcards','presets'] as const;
@@ -24,7 +24,7 @@ export function WildcardPanel({library,loading,error,onReload,value,onChange,ena
  };
  const [customVariables,setCustomVariables]=usePref('studio.run.customVariables','{}',isString);
  const customLibrary=parseCustomLibrary(customVariables);
- const variableCategories:Record<string,string[]>={};for(const e of entries){const label=variableName(e.category);const target=variableCategories[label]??(variableCategories[label]=[]);for(const x of e.text){const trimmed=x.trim();if(trimmed&&!target.includes(trimmed))target.push(trimmed);}}
+ const variableCategories:Record<string,string[]>={};for(const e of entries)for(const label of categoryNames(e.category)){const target=variableCategories[label]??(variableCategories[label]=[]);for(const x of e.text){const trimmed=x.trim();if(trimmed&&!target.includes(trimmed))target.push(trimmed);}}
  const variableNames=new Set([...scanVariables(positive,{}).map(x=>x.name),...scanVariables(negative,{}).map(x=>x.name),...Object.keys(customLibrary.library)]);
  const variableLibrary=mergeVariableLibrary(variableCategories,customLibrary.library,variableNames);
  const pins=parsePins(value.variable_selections);

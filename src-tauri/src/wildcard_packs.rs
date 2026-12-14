@@ -302,6 +302,49 @@ struct InlineChoices {
     separators: Vec<usize>,
 }
 
+/// Byte ranges of the prompt-variable tokens (`$name`, `${name}`; `$$` is a literal dollar).
+/// A variable named from a library category can contain `__` (`$Character___Eyes`), which
+/// must not be read as the start or end of a `__pack__` reference.
+fn variable_spans(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'$' {
+            i += 1;
+            continue;
+        }
+        if bytes.get(i + 1) == Some(&b'$') {
+            i += 2;
+            continue;
+        }
+        let braced = bytes.get(i + 1) == Some(&b'{');
+        let start = i + 1 + usize::from(braced);
+        if !bytes
+            .get(start)
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        {
+            i += 1;
+            continue;
+        }
+        let mut end = start;
+        while end < bytes.len() && ident(bytes[end]) {
+            end += 1;
+        }
+        if braced {
+            if bytes.get(end) != Some(&b'}') {
+                i += 1;
+                continue;
+            }
+            end += 1;
+        }
+        spans.push((i, end));
+        i = end;
+    }
+    spans
+}
+
 fn inline_groups(text: &str) -> BTreeMap<usize, InlineChoices> {
     let mut groups = BTreeMap::new();
     let mut open = Vec::<(usize, Vec<usize>)>::new();
@@ -345,7 +388,16 @@ impl<C: ChoiceCatalog> Expansion<'_, C> {
 
     fn render(&mut self, text: &str, depth: usize) -> Result<(), String> {
         let groups = inline_groups(text);
-        let mut names = text.match_indices("__").map(|(index, _)| index).peekable();
+        let variables = variable_spans(text);
+        let mut names = text
+            .match_indices("__")
+            .map(|(index, _)| index)
+            .filter(|index| {
+                !variables
+                    .iter()
+                    .any(|(start, end)| (*start..*end).contains(index))
+            })
+            .peekable();
         let mut offset = 0;
         while offset < text.len() {
             while names.peek().is_some_and(|&index| index < offset) {
@@ -491,6 +543,26 @@ mod tests {
         assert_eq!(
             expand(&lists, "a lone {1|2", "", 0).unwrap().positive,
             "a lone {1|2"
+        );
+    }
+
+    #[test]
+    fn library_variables_with_double_underscores_are_not_pack_references() {
+        let lists = Lists::from([("eyes".to_owned(), vec!["green eyes".to_owned()])]);
+        // Two old-style category variables in one prompt used to read as `__..__`.
+        let text = "$Species___Kemonomimi, $Character___Eyes, ${Character___Face}, __eyes__";
+        assert_eq!(
+            expand(&lists, text, "", 0).unwrap().positive,
+            "$Species___Kemonomimi, $Character___Eyes, ${Character___Face}, green eyes"
+        );
+        // `$$` stays a literal dollar, so the pack after it still expands.
+        assert_eq!(
+            expand(&lists, "$$__eyes__", "", 0).unwrap().positive,
+            "$$green eyes"
+        );
+        assert_eq!(
+            variable_spans("a $x__y ${z} $$ $1 ${bad"),
+            vec![(2, 7), (8, 12)]
         );
     }
 
