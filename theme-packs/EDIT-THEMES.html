@@ -11,12 +11,13 @@
 <h1>Make DEAS your own.</h1>
 <p>Choose a theme, change its colors or images, then save. In DEAS, click <strong>Quick Settings → Refresh themes</strong> to apply your changes.</p>
 <p class="hint">Works offline. Open it from DEAS → Quick Settings → Edit themes, or open this file directly in Microsoft Edge or Chrome. DEAS creates <code>new-theme</code> in your environment when needed. Choose that folder, or duplicate a folder under <code>themes/</code>, then give the copy a unique Theme ID below.</p>
+<p class="hint"><strong>Tip:</strong> DEAS uses lowercase names: letters, numbers and hyphens, for example <code>my-theme</code>. Windows names a copied folder like <code>new-theme - Copy</code>; rename it to something like <code>new-theme-copy</code> so the editor can open it.</p>
 <div class="toolbar"><button id="open">Edit theme</button><label id="choose" hidden>Edit theme<select id="theme" aria-label="Edit theme"></select></label><button id="save" disabled>Save changes</button><button id="undo" class="secondary" disabled>Undo unsaved changes</button><span id="dirty" aria-live="polite"></span></div>
 <div id="status" role="status" aria-live="polite">No folder selected. Choose a folder containing theme.json.</div>
 <input type="file" id="fallback" accept=".json,application/json" hidden>
 <div id="editor" class="columns" hidden>
 <section>
-<div class="card"><h2>About your theme</h2><div class="field-grid"><label>Theme name<input id="name" maxlength="120"></label><label>Theme ID<input id="id" maxlength="64" pattern="[a-z0-9-]+" title="Lowercase letters, numbers and hyphens only"></label></div><label>Created by<input id="author" maxlength="120"></label><small>The ID must be unique among your installed themes. Renaming the folder alone does not change the ID.</small></div>
+<div class="card"><h2>About your theme</h2><div class="field-grid"><label>Theme name<input id="name" maxlength="120"></label><label>Theme ID<input id="id" maxlength="64" pattern="[a-z0-9-]+" title="Lowercase letters, numbers and hyphens only"></label></div><label>Created by<input id="author" maxlength="120"></label><small>Tip: DEAS uses lowercase names. Capital letters and spaces you type here are changed for you (<code>My Theme</code> becomes <code>my-theme</code>). The ID must be unique among your installed themes. Renaming the folder alone does not change the ID.</small></div>
 <div class="card"><h2>Colors</h2><p class="hint">Pick a color or type its hex value. Changes affect only this theme.</p><div id="colors"></div><details><summary>More colors</summary><div id="advanced"></div></details></div>
 <div class="card"><h2>Images</h2><p class="hint">Choose a PNG or a static WebP. Save copies it into this theme's assets folder and updates the path for you. Cursor: transparent PNG, 32 × 32 px recommended. Each image: at most 2 MiB and 4096 px per side; decoded pixels must fit within 16 MiB.</p><div id="assets"></div></div>
 </section>
@@ -97,7 +98,7 @@ async function inspectImage(file,path){
 function setAssetPreview(role,url,img){img.src=url;img.hidden=false;if(role==='background')$('preview').style.backgroundImage='url("'+url+'")';if(role==='cursor'){$('preview-cursor').src=url;$('preview-cursor').hidden=false;}}
 async function render(){
  const generation=++epoch;release();$('colors').replaceChildren();$('advanced').replaceChildren();$('assets').replaceChildren();$('preview').style.backgroundImage='';$('preview-cursor').hidden=true;
- for(const key of ['name','id','author']){$(key).value=model[key];$(key).oninput=()=>{model[key]=$(key).value;dirty();preview();};}
+ for(const key of ['name','id','author']){$(key).value=model[key];$(key).oninput=()=>{if(key==='id'){const id=$(key).value.toLowerCase().replace(/[^a-z0-9-]+/g,'-').replace(/-{2,}/g,'-');if(id!==$(key).value)$(key).value=id;}model[key]=$(key).value;dirty();preview();};}
  for(const key of Object.keys(simple))colorControl(key,$('colors'));
  for(const key of supported.filter(k=>!(k in simple)))colorControl(key,$('advanced'));
  for(const role of new Set([...Object.keys(roles),...Object.keys(model.assets||{})])){
@@ -134,7 +135,11 @@ if(host){
  $('open').hidden=true;$('choose').hidden=false;
  status('Choose the theme you want to edit.');
  $('theme').onchange=async()=>{if(busy||!discardAllowed())return;const name=$('theme').value;if(!name)return;try{const reply=await rpc('read',{folder:name,path:'theme.json'});if(reply.base64===null)throw Error('That theme has no theme.json.');await load(new TextDecoder().decode(bytesOf(atob(reply.base64))),environmentFolder(name));}catch(error){status('Could not open theme. '+error.message,true);}};
- rpc('folders').then(reply=>$('theme').replaceChildren(new Option('Choose a theme…',''),...(reply.folders||[]).map(name=>new Option(name,name)))).catch(error=>status('Could not list your DEAS themes. '+error.message,true));
+ rpc('folders').then(reply=>{
+  const misnamed=(reply.misnamed||[]).map(({name,suggestion})=>{const option=new Option(name+' (rename the folder to '+suggestion+')','');option.disabled=true;return option;});
+  $('theme').replaceChildren(new Option('Choose a theme…',''),...(reply.folders||[]).map(name=>new Option(name,name)),...misnamed);
+  if(misnamed.length)status('DEAS uses lowercase names (letters, numbers and hyphens). Rename '+reply.misnamed.map(({name,suggestion})=>'"'+name+'" to "'+suggestion+'"').join(', ')+' in your themes folder, then reopen this editor.',true);
+ }).catch(error=>status('Could not list your DEAS themes. '+error.message,true));
 }
 $('open').onclick=async()=>{if(busy||!discardAllowed())return;try{if(!window.showDirectoryPicker){$('fallback').click();return;}const handle=await showDirectoryPicker({mode:'readwrite'});const file=await (await handle.getFileHandle('theme.json')).getFile();await load(await manifestText(file),handle);}catch(error){if(error.name!=='AbortError')status('Could not open theme. '+error.message,true);}};
 $('fallback').onchange=async()=>{try{const file=$('fallback').files[0];if(file)await load(await manifestText(file),null);}catch(error){status('Could not open theme. '+error.message,true);}finally{$('fallback').value='';}};
@@ -147,7 +152,7 @@ $('save').onclick=async()=>{
   const saved=structuredClone(model);let text;
   if(folder){
    await unchanged();
-   const backup=await folder.getDirectoryHandle('backups',{create:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-');
+   const backup=await folder.getDirectoryHandle('backups',{create:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-').toLowerCase();
    await writeFile(backup,'theme-'+stamp+'.json',originalText);
    let total=0;for(const [role,path]of Object.entries(model.assets||{})){const file=pending.get(role)?.file??await readAsset(path);if(!file)throw Error('A referenced image is missing.');await inspectImage(file,path);total+=file.size;}if(total>16*1024*1024)throw Error('Theme images exceed the 16 MiB image budget.');
    if(pending.size){const assets=await folder.getDirectoryHandle('assets',{create:true});for(const [role,{file}]of pending){

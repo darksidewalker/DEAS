@@ -1,13 +1,13 @@
 [
   {
     "path": "theme-packs/EDIT-THEMES.html",
-    "bytes": 31157,
-    "sha256": "9813fa09927613aa385d7fa831cb886960ec2d0d3ace7581b632c9df0ad4302f"
+    "bytes": 32177,
+    "sha256": "2b3f31d975408b40a4d139d6068def3d776f4592b8c03c6b3b34d63fb2732706"
   },
   {
     "path": "theme-packs/README.md",
-    "bytes": 882,
-    "sha256": "35afada77414d6d87c8be1a55b9003546058f74e10e7785b3578700f11635eb1"
+    "bytes": 1018,
+    "sha256": "49ae05252e208d2d047ec380ed0e3e65aa7ee475a04de4bff17ae1ecf9fd4e55"
   },
   {
     "path": "theme-packs/new-theme/theme.json",

@@ -124,7 +124,7 @@ test('Edit themes renders the offline editor inside DEAS and its bridge serves t
  vi.mocked(invoke).mockImplementation(async command=>{
   if(command==='native_theme_packs')return {directory:'/env/themes',packs:[],warnings:[]};
   if(command==='native_theme_editor')return '/env/theme-packs/EDIT-THEMES.html';
-  if(command==='native_theme_folders')return ['new-theme'];
+  if(command==='native_theme_folders')return {folders:['new-theme'],misnamed:[]};
   if(command==='native_theme_read')return btoa('{"schemaVersion":1}');
   if(command==='native_theme_write')return null;
   if(command==='native_spellcheck_status')return {available:true,installed:true};
@@ -143,7 +143,7 @@ test('Edit themes renders the offline editor inside DEAS and its bridge serves t
  window.dispatchEvent(new MessageEvent('message',{data:{source:'deas-theme-editor',id:'x',op:'folders'},source:window}));
  await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_theme_folders')).toHaveLength(0));
  window.dispatchEvent(new MessageEvent('message',{data:{source:'deas-theme-editor',id:'1',op:'folders'},source:frame.contentWindow}));
- await waitFor(()=>expect(replies).toContainEqual({source:'deas-theme-host',id:'1',folders:['new-theme']}));
+ await waitFor(()=>expect(replies).toContainEqual({source:'deas-theme-host',id:'1',folders:['new-theme'],misnamed:[]}));
  window.dispatchEvent(new MessageEvent('message',{data:{source:'deas-theme-editor',id:'2',op:'write',folder:'new-theme',path:'theme.json',base64:btoa('{}')},source:frame.contentWindow}));
  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_theme_write',{root:'/env',folder:'new-theme',path:'theme.json',base64:btoa('{}')}));
  await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_theme_packs')).toHaveLength(2));

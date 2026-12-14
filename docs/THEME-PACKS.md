@@ -43,7 +43,10 @@ Deleting a custom theme folder and refreshing removes only its entry. A saved th
 
 ## Make another theme or a shareable pack
 
-Duplicate an existing folder inside `<environment>/themes/`, then give the duplicate a unique Theme ID. Sharing means sending the complete theme folder. Keep any third-party artwork's attribution/license files beside it.
+Duplicate an existing folder inside `<environment>/themes/`, then give the duplicate a unique Theme ID.
+
+**Tip: DEAS uses lowercase names.** Folder names, Theme IDs and image names use only lowercase letters, digits and hyphens (for example `my-theme`). Windows names a copied folder like `new-theme - Copy`: the editor lists such a folder as unavailable, shows the name to rename it to (`new-theme-copy`) and opens it once renamed. In the Theme ID box, capitals and spaces are changed for you (`My Theme` becomes `my-theme`). The editor's own backup files under `backups/` are named in lowercase too.
+ Sharing means sending the complete theme folder. Keep any third-party artwork's attribution/license files beside it.
 
 A minimal manual theme is valid without images:
 
