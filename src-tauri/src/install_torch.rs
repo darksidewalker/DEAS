@@ -87,14 +87,15 @@ fn profile(versions: [&str; 3], index: &str, cuda: Option<&str>) -> Torch {
     }
 }
 pub fn cpu() -> Torch {
-    // CPU baseline aligned with the x86_64 NVIDIA profile (B-13b, owner decision
-    // 2026-12-14): torch/torchvision 2.14.1/0.29.1, the same pair cu130 publishes;
-    // torchaudio 2.11.1 is the cpu index's latest and the pair the audio runtime
-    // already proves (cu130 publishes only 2.11.0). All three cp312 wheels were
-    // verified on the cpu index for Linux x86_64 and Windows x86_64 on 2026-12-14;
-    // torch 2.14.1+cpu even has a win_arm64 wheel, but torchaudio 2.11.1+cpu does
-    // not, so the win_arm64 CPU block stays correct. Not Go's unpinned default.
-    profile(["2.14.1", "0.29.1", "2.11.1"], "cpu", None)
+    // CPU baseline aligned with the x86_64 NVIDIA profile (B-14, owner decision
+    // 2026-12-14): the 2.15 generation — torch 2.15.0, torchvision 0.29.2 (the
+    // cu134/cu135 pairing), torchaudio 2.11.1 (the cpu index's latest and the pair
+    // the audio runtime already proves). torchvision 0.29.2+cpu is published as
+    // py3-none x3 platforms (version-independent, cp312-compatible); torch 2.15.0+cpu
+    // cp312 wheels exist for Linux/Windows x86_64 (and even win_arm64, but torchaudio
+    // 2.11.1+cpu has no win_arm64 wheel, so the win_arm64 CPU block stays correct).
+    // Verified on the live cpu index 2026-12-14. Not Go's unpinned default.
+    profile(["2.15.0", "0.29.2", "2.11.1"], "cpu", None)
 }
 /// Installer-proven ROCm pins (dasiwa-comfyui-installer amd.go); the pins carry
 /// their `+rocm` build tag, so no index-family suffix is appended anywhere.
@@ -174,17 +175,20 @@ pub(crate) fn select_for(h: &Hardware, win_arm64: bool) -> Result<Torch, String>
     if !(7.5..13.0).contains(&cc) {
         return Err("NVIDIA_GPU: supported baseline requires Pascal 6.0/6.1 or compute capability 7.5–12.x; no CPU fallback".into());
     }
-    if driver < driver_floor(Some("13.0")).unwrap_or(&[580]).to_vec() {
+    if driver < driver_floor(Some("13.4")).unwrap_or(&[580]).to_vec() {
         return Err(
-            "NVIDIA_DRIVER: CUDA 13.0 requires Linux driver >=580; update and re-plan".into(),
+            "NVIDIA_DRIVER: CUDA 13.4 requires Linux driver >=580; update and re-plan".into(),
         );
     }
-    // Go config global/min_cuda_for_50xx=13.2; effectiveNVIDIACUDA maps
-    // all 13.x to the complete cu130 trio (including stable-ABI Audio 2.11).
+    // B-14 (owner decision 2026-12-14): align every CUDA 13.x GPU on the latest working
+    // pair — cu134 is download.pytorch.org's torch-2.15 family (its only version), the
+    // same trio the ARM64 cu135 profile carries, so the Triton 3.9 <-> Torch 2.15 pairing
+    // is guaranteed on both architectures. (Go's config maps 13.x to the cu130 trio;
+    // DEAS moves ahead of it.)
     Ok(profile(
-        ["2.14.1", "0.29.1", "2.11.0"],
-        "cu130",
-        Some("13.0"),
+        ["2.15.0", "0.29.2", "2.11.1"],
+        "cu134",
+        Some("13.4"),
     ))
 }
 /// Dotted driver/toolkit version as number components. An unparsable version is a gate
@@ -488,7 +492,7 @@ mod tests {
         let expected = if cfg!(all(windows, target_arch = "aarch64")) {
             "torch==2.15.0+cu135"
         } else {
-            "torch==2.14.1"
+            "torch==2.15.0"
         };
         assert_eq!(
             newer(&old, Some(&gpu)).unwrap().unwrap().packages[0],
@@ -525,9 +529,9 @@ mod tests {
             let p = select_for(&fixture(name, "615.71.09", "12.0").hardware(), false).unwrap();
             assert_eq!(
                 p.packages,
-                ["torch==2.14.1", "torchvision==0.29.1", "torchaudio==2.11.0"]
+                ["torch==2.15.0", "torchvision==0.29.2", "torchaudio==2.11.1"]
             );
-            assert!(p.index_url.ends_with("cu130"));
+            assert!(p.index_url.ends_with("cu134"));
         }
         for name in ["GTX 1080", "Pascal", "Tesla P100"] {
             assert_eq!(
@@ -581,6 +585,7 @@ mod tests {
     fn driver_floors_match_the_profile_gates() {
         assert_eq!(driver_floor(Some("13.0")), Some(&[580][..]));
         assert_eq!(driver_floor(Some("13.2")), Some(&[580][..]));
+        assert_eq!(driver_floor(Some("13.4")), Some(&[580][..]));
         assert_eq!(driver_floor(Some("12.8")), Some(&[525][..]));
         assert_eq!(driver_floor(Some("12.1")), Some(&[525, 60, 13][..]));
         assert_eq!(driver_floor(Some("11.8")), Some(&[450][..]));
@@ -832,7 +837,7 @@ mod tests {
                 .unwrap()
                 .cuda
                 .as_deref(),
-            Some("13.0")
+            Some("13.4")
         );
         assert_eq!(
             select_for(&hardware.hardware(), true)

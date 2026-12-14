@@ -80,9 +80,11 @@ const HYPERFLOW_REVISION: &str = "356649c32dca9a1dd46608d530ccb5e025fb338d";
 // matlowai/ComfyUI-Dials; to control updates, fork that repository and point both constants at the fork.
 const DIALS: &str = "https://github.com/matlowai/ComfyUI-Dials.git";
 const DIALS_REVISION: &str = "9a6b474b3ecd53190ae6cd84c01e3a5605ab36f3";
-/// Triton build for Windows matching the CUDA 13 Torch 2.14 profile (Linux wheels pull `triton~=3.8.0`
-/// through Torch itself). Needed by Torch Compile's inductor backend and Triton-based nodes.
-const WINDOWS_TRITON: &str = "triton-windows==3.8.0.post29";
+/// Triton build for Windows matching the CUDA 13 Torch 2.15 profiles — x86_64 (cu134) and
+/// ARM64 (cu135): Triton 3.9 <-> Torch 2.15 is the officially guaranteed pairing (triton-windows
+/// release notes), and PyPI ships win_amd64 + win_arm64 wheels. Linux wheels pull `triton~=3.9.0`
+/// through Torch itself. Needed by Torch Compile's inductor backend and Triton-based nodes.
+const WINDOWS_TRITON: &str = "triton-windows==3.9.0.post30";
 const KJNODES: &str = "https://github.com/kijai/ComfyUI-KJNodes.git";
 const KJNODES_REVISION: &str = "d3cfe21625e5170126ce06fbfcfe1d88108688c3";
 #[path = "install_torch.rs"]
@@ -110,6 +112,9 @@ pub struct BackendGpus {
 /// cu121/cu130 publish no 0.3.38 wheels at all. Linux 0.3.38 cpu passed the fp16 round-trip
 /// probe; the Windows test host CPU is AVX-512-capable, so a functional illegal-instruction
 /// reproduction is inconclusive there — the baseline comparison is the evidence.
+/// The cu130 entry covers every CUDA 13.x Torch profile: abtelen publishes no cu134 family
+/// (B-14 keeps x86_64 on torch 2.15.0+cu134), and CUDA 13.x wheels are minor-version
+/// compatible, so llama_family maps all 13.x profiles to cu130.
 const LLAMA_PINS: [(&str, &str); 4] = [
     ("cpu", "llama-cpp-python==0.3.36"),
     ("cu121", "llama-cpp-python==0.3.37"),
@@ -2234,8 +2239,10 @@ fn triton_expected_on(plan: &Plan, windows: bool) -> bool {
     }
 }
 /// The extra package that brings Triton to `plan`, if Torch does not already depend on it.
-/// PyPI ships `triton-windows==3.8.0.post29` wheels for both `win_amd64` and `win_arm64`,
-/// so the Windows ARM64 cu135 profile (Torch 2.15) takes the same pin as x86_64 (2.14).
+/// PyPI ships `triton-windows==3.9.0.post30` wheels for both `win_amd64` and `win_arm64`;
+/// the x86_64 (cu134) and ARM64 (cu135) profiles are both Torch 2.15 — the officially
+/// guaranteed Triton 3.9 pairing — so both take the same pin. The 2.14 branch stays accepted
+/// for plans recorded before the B-14 alignment; they rebuild on the next install/upgrade.
 fn triton_package(plan: &Plan, windows: bool) -> Option<&'static str> {
     let torch = plan.torch.as_ref()?;
     (windows
@@ -2465,7 +2472,7 @@ fn nvidia_vfx_requirement(requirements: &str) -> Option<&str> {
 }
 
 /// Constraints.txt lines: pytorch.org profiles append the index family
-/// (`torch==2.14.1+cu130`); AMD pins already carry their `+rocm…` build tag
+/// (`torch==2.15.0+cu134`); AMD pins already carry their `+rocm…` build tag
 /// and must stay byte-exact, or node child installers would fight the venv.
 fn constraint_lines(profile: &torch_profile::Torch) -> Vec<String> {
     let family = profile.index_url.rsplit('/').next().unwrap_or_default();
@@ -2494,7 +2501,18 @@ fn llama_family(profile: &torch_profile::Torch, windows: bool) -> String {
     match profile.cuda.as_deref() {
         None => "cpu".into(),
         Some("12.1") if windows => "vulkan".into(),
-        Some(cuda) => format!("cu{}", cuda.replace('.', "")),
+        Some(cuda) => {
+            let family = format!("cu{}", cuda.replace('.', ""));
+            // abtelen publishes CUDA-13 llama wheels only in the cu130 family (no cu134/
+            // cu135 — verified 2026-12-14, explicit 404s). CUDA 13.x wheels are minor-
+            // version compatible across the family, so newer 13.x Torch profiles resolve
+            // to cu130; revisit if abtelen ever publishes a cu134 family.
+            if family.starts_with("cu13") && family != "cu130" {
+                "cu130".into()
+            } else {
+                family
+            }
+        }
     }
 }
 
@@ -3742,7 +3760,7 @@ mod tests {
         assert!(triton_expected(&plan));
         assert_eq!(triton_package(&plan, true), Some(WINDOWS_TRITON));
         assert_eq!(triton_package(&plan, false), None);
-        assert!(WINDOWS_TRITON.starts_with("triton-windows==3.8."));
+        assert!(WINDOWS_TRITON.starts_with("triton-windows==3.9."));
         // Pascal's CUDA 12.1 profile: Triton cannot compile for 6.x, so nothing is promised.
         // select_for(..., false) is the x86_64/Linux selection: ARM64 refuses Pascal outright.
         plan.torch = Some(
@@ -3767,8 +3785,8 @@ mod tests {
                 "torchvision==0.30.0".into(),
                 "torchaudio==2.12.0".into(),
             ],
-            index_url: "https://download.pytorch.org/whl/cu130".into(),
-            cuda: Some("13.0".into()),
+            index_url: "https://download.pytorch.org/whl/cu134".into(),
+            cuda: Some("13.4".into()),
         });
         assert_eq!(triton_package(&plan, true), None);
         // ROCm: AMD's Linux Torch depends on its own Triton build; nothing extra.
@@ -3851,9 +3869,10 @@ mod tests {
                 "llama-cpp-python==0.3.36"
             ]
         );
-        // The non-ARM64 Windows behavior is unchanged: the cu130 family still pins.
+        // The non-ARM64 Windows behavior is unchanged: the x86_64 profile's CUDA 13.4
+        // maps to abtelen's cu130 family (no cu134 published), which still pins 0.3.36.
         let mut cuda = torch_profile::cpu();
-        cuda.cuda = Some("13.0".into());
+        cuda.cuda = Some("13.4".into());
         let args = llama_wheel_args_for(requirements, &cuda, true, false);
         assert_eq!(
             args[3],
@@ -4430,7 +4449,7 @@ mod tests {
         let tmp = scratch();
         let root = tmp.path().join("path with spaces");
         std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("constraints.txt"), "torch==2.14.1+cu130\n").unwrap();
+        std::fs::write(root.join("constraints.txt"), "torch==2.15.0+cu134\n").unwrap();
         let mut command = Command::new("python");
         isolated(&mut command, &root);
         let env: HashMap<_, _> = command
@@ -4702,7 +4721,7 @@ mod tests {
             ]
         );
         let mut cuda = torch_profile::cpu();
-        cuda.cuda = Some("13.0".into());
+        cuda.cuda = Some("13.4".into());
         let gpu = llama_wheel_args_for(
             " LLAMA_CPP_PYTHON>=0.3.26 # wheel\n",
             &cuda,
@@ -4732,8 +4751,9 @@ mod tests {
             driver_version: "581.57".into(),
             compute_capability: cc.into(),
         };
-        // select_for(..., false) is the x86_64/Linux selection: ARM64 refuses Pascal
-        // and resolves the Ada card to the cu135 profile instead of cu130.
+        // select_for(..., false) is the x86_64/Linux selection: ARM64 refuses Pascal; the
+        // Ada card resolves to the cu134 profile (B-14), whose CUDA 13.4 maps to abtelen's
+        // cu130 llama family (no cu134 family published).
         let pascal =
             torch_profile::select_for(&hardware("NVIDIA GeForce GTX 1080 Ti", "6.1"), false)
                 .unwrap();
@@ -4769,7 +4789,7 @@ mod tests {
         }))
         .unwrap();
         let mut cuda = torch_profile::cpu();
-        cuda.cuda = Some("13.0".into());
+        cuda.cuda = Some("13.4".into());
         plan.torch = Some(cuda);
         assert_eq!(
             llama_install_warning(&plan, root.path(), false),

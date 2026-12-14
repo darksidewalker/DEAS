@@ -8,9 +8,9 @@ fn constraint_lines_keep_amd_pins_exact_and_append_pytorch_family() {
     assert_eq!(
         constraint_lines(&nvidia),
         [
-            "torch==2.14.1+cu130",
-            "torchvision==0.29.1+cu130",
-            "torchaudio==2.11.0+cu130"
+            "torch==2.15.0+cu134",
+            "torchvision==0.29.2+cu134",
+            "torchaudio==2.11.1+cu134"
         ]
     );
     let nvidia_arm64 = torch_profile::select_for(&hw, true).unwrap();
