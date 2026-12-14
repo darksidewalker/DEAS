@@ -87,8 +87,14 @@ fn profile(versions: [&str; 3], index: &str, cuda: Option<&str>) -> Torch {
     }
 }
 pub fn cpu() -> Torch {
-    // Deliberate existing CPU baseline, not Go's unpinned default profile.
-    profile(["2.8.0", "0.23.0", "2.8.0"], "cpu", None)
+    // CPU baseline aligned with the x86_64 NVIDIA profile (B-13b, owner decision
+    // 2026-12-14): torch/torchvision 2.14.1/0.29.1, the same pair cu130 publishes;
+    // torchaudio 2.11.1 is the cpu index's latest and the pair the audio runtime
+    // already proves (cu130 publishes only 2.11.0). All three cp312 wheels were
+    // verified on the cpu index for Linux x86_64 and Windows x86_64 on 2026-12-14;
+    // torch 2.14.1+cpu even has a win_arm64 wheel, but torchaudio 2.11.1+cpu does
+    // not, so the win_arm64 CPU block stays correct. Not Go's unpinned default.
+    profile(["2.14.1", "0.29.1", "2.11.1"], "cpu", None)
 }
 /// Installer-proven ROCm pins (dasiwa-comfyui-installer amd.go); the pins carry
 /// their `+rocm` build tag, so no index-family suffix is appended anywhere.
