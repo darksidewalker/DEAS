@@ -900,6 +900,26 @@ mod gguf_parser_tests {
     }
 }
 
+/// Whether a file picked for the LTX text-projection slot carries the projection ComfyUI's
+/// `ltxv` text-encoder loader needs (`comfy/text_encoders/lt.py`): `Some(false)` for a readable
+/// safetensors without it (for example a plain Gemma text encoder, which loads with an empty
+/// projection and fails at text encode), `None` when the header cannot tell (GGUF, unreadable).
+pub(crate) fn ltx_text_projection_present(path: &Path) -> Option<bool> {
+    if !safetensors(path) {
+        return None;
+    }
+    let (head, _) = read_header(path)?;
+    Some(head.keys().any(|key| {
+        [
+            "text_embedding_projection.weight",
+            "text_embedding_projection.aggregate_embed.weight",
+            "text_embedding_projection.video_aggregate_embed.weight",
+        ]
+        .iter()
+        .any(|suffix| key.ends_with(suffix))
+    }))
+}
+
 /// RelayVSR video super-resolution files (ComfyUI `comfy/ldm/wan/model_vsr.py`, detection in
 /// `comfy/model_detection.py` / `comfy/sd.py`): the one-step Wan keyframe model in `diffusion_models`
 /// and its Flash decoder in `vae`. Measured on the Comfy-Org/RelayVSR release headers (2026-12-06):

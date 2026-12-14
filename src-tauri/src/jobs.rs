@@ -372,6 +372,27 @@ impl LocalModels {
                 )?;
             }
             self.validate_relay_vsr()?;
+            self.validate_ltx_text_projection()?;
+        }
+        Ok(())
+    }
+
+    /// The LTX text-projection slot must hold projection weights even when the user overrode
+    /// automatic component matching: a plain text encoder there loads an empty projection and
+    /// ComfyUI fails at text encode with `'NoneType' object has no attribute 'device'`.
+    fn validate_ltx_text_projection(&self) -> Result<(), String> {
+        let family = self.context["diffusion"]["family"]
+            .as_str()
+            .or_else(|| self.context["family"].as_str());
+        if family != Some("ltx-2") {
+            return Ok(());
+        }
+        let Some(name) = self.context["ltx"]["textProjection"].as_str() else {
+            return Ok(());
+        };
+        if crate::downloads::models::ltx_text_projection_selected(&self.roots, name) == Some(false)
+        {
+            return Err(format!("MODEL_COMPONENT_MISMATCH: {name}: not an LTX text projection (no text_embedding_projection weights, header check); pick a text projection file in the Text projection slot"));
         }
         Ok(())
     }
