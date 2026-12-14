@@ -1,10 +1,17 @@
 # News
 
-## 0.4.6 (unreleased)
+## 0.4.6
 
+- **New: ACE Music V1 Flash has its own Prompt Forge writer.** The Style and Lyrics hammers, the Forge tab's *Write for* target and Chat now write with a dedicated Flash writer — the caption carries style, instruments, mood, voice and tempo, and there is no metadata segment because the model plans duration, key, metre and language itself — replacing the borrowed ACE-Step 1.5 writer whose metadata rules contradict Flash.
+- **The Prompt Forge window no longer shows the model compatibility note under the picker** — it read as noise there; the hammer overlay already dropped it and Chat keeps it unchanged.
 - **AMD Radeon on Windows (test build).** Setup now finds an RDNA2–RDNA4 Radeon on Windows and installs ComfyUI with AMD's ROCm Torch, the same pins as on Linux. Local GGUF runs through Vulkan. Triton, RTX Video and the NVIDIA-only speed options stay off. It still needs its first full acceptance run on a real PC; details are in [Backend](BACKEND.md#amd-on-windows).
 - **AMD cards now show VRAM in the Monitoring tab** while ComfyUI is running (GPU load, temperature and power are not available yet).
 - **Movie Maker planning and Prompt Forge wait longer for a model server on your own PC** (5 minutes instead of 2), so big local models time out less often. Servers on other machines keep 120 s.
+- **A failed local GGUF model now leaves a reason in Logs** — one line naming the model file, the step, the worker error code and the Python error type (never the message, which can quote your prompt).
+- **Fixed: an LTX *Text projection* slot holding a plain text encoder no longer crashes at text encode.** The run is refused up front with *not an LTX text projection*, even with automatic component matching overridden.
+- **Fixed: LTX with 2 or 3 passes no longer fails with *Invalid ltx*.** The run now sends the spatial upscaler the picker shows instead of an empty value.
+- **New: assign a text encoder or VAE to one model from the Models page.** *Assign this file to …* stores it for that model only; *Use this model* loads it into the pickers, and a model without an assignment stays automatic.
+- **Fixed: the Models page no longer always said a model's text encoder or VAE was missing.** The companion check now reads the whole scanned library, so a split model such as Krea 2 clears once a matching encoder and VAE are installed.
 - **Fixed: wildcard variables work with simple names.** *Species - Kemonomimi* is now `$Species_Kemonomimi` (the old `$Species___Kemonomimi` still works), several variables in one prompt no longer trip *Unknown wildcard*, and Prompt Forge keeps them intact.
 - **Fixed: saving in the theme editor works again.** Saving failed every time with *Theme backups must be JSON files under backups/*. The editor also helps with lowercase names now: the Theme ID turns `My Theme` into `my-theme` as you type, and a copied folder like `new-theme - Copy` is shown with the name to rename it to instead of being hidden.
 - **Fixed: video models show their preview on the Models page** instead of a broken picture; the saved preview video plays when you point at the card.
