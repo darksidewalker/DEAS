@@ -1,18 +1,25 @@
 // Include inside install.rs's existing #[cfg(test)] mod tests.
 #[test]
 fn constraint_lines_keep_amd_pins_exact_and_append_pytorch_family() {
-    let nvidia = torch_profile::select(
-        &torch_profile::parse("GPU-t, NVIDIA GeForce 32 GB test GPU, 615.1, 12.0, 8192")
-            .unwrap()
-            .hardware(),
-    )
-    .unwrap();
+    let hw = torch_profile::parse("GPU-t, NVIDIA GeForce 32 GB test GPU, 615.1, 12.0, 8192")
+        .unwrap()
+        .hardware();
+    let nvidia = torch_profile::select_for(&hw, false).unwrap();
     assert_eq!(
         constraint_lines(&nvidia),
         [
             "torch==2.14.1+cu130",
             "torchvision==0.29.1+cu130",
             "torchaudio==2.11.0+cu130"
+        ]
+    );
+    let nvidia_arm64 = torch_profile::select_for(&hw, true).unwrap();
+    assert_eq!(
+        constraint_lines(&nvidia_arm64),
+        [
+            "torch==2.15.0+cu135",
+            "torchvision==0.29.2+cu135",
+            "torchaudio==2.11.1+cu135"
         ]
     );
     let amd = torch_profile::amd("gfx1100");
@@ -29,7 +36,12 @@ fn constraint_lines_keep_amd_pins_exact_and_append_pytorch_family() {
 #[test]
 fn amd_profile_selects_vulkan_llama_wheel_family() {
     // abetlen publishes no ROCm/HIP wheels; Vulkan runs on the Radeon through the driver.
-    let args = node_wheel_args("llama-cpp-python>=0.3.26\n", &torch_profile::amd("gfx1100"));
+    let args = llama_wheel_args_for(
+        "llama-cpp-python>=0.3.26\n",
+        &torch_profile::amd("gfx1100"),
+        cfg!(windows),
+        false,
+    );
     assert!(args.windows(2).any(|w| w
         == [
             "--index",

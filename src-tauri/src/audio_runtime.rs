@@ -1256,6 +1256,26 @@ fn parse_msvc_env(dump: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The C++ toolset component and vcvars script this target's inductor builds need:
+/// x64 hosts use the x86.x64 toolset with vcvars64.bat; Windows ARM64 needs the
+/// ARM64 toolset and `vcvarsall.bat arm64`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn msvc_toolset() -> (&'static str, &'static str, Option<&'static str>) {
+    if cfg!(target_arch = "aarch64") {
+        (
+            "Microsoft.VisualStudio.Component.VC.Tools.ARM64",
+            "vcvarsall.bat",
+            Some("arm64"),
+        )
+    } else {
+        (
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "vcvars64.bat",
+            None,
+        )
+    }
+}
+
 /// PyTorch's inductor compiles the FlexAttention extension with `cl`, which needs the compiler directory on
 /// PATH plus the MSVC and Windows SDK `INCLUDE`/`LIB`. A GUI process never inherits a developer prompt, so
 /// DEAS asks the Visual Studio installer where its C++ tools are and reads that shell's environment once.
@@ -1280,7 +1300,8 @@ fn msvc_environment() -> Vec<(String, String)> {
                     return Vec::new();
                 };
                 // The same query torch's own helper uses: the newest install (including prereleases) that
-                // really has the x64 C++ toolset, not just the installer itself.
+                // really has this target's C++ toolset, not just the installer itself.
+                let (component, vcvars_name, vcvars_arch) = msvc_toolset();
                 let found = Command::new(&installer)
                     .args([
                         "-latest",
@@ -1288,7 +1309,7 @@ fn msvc_environment() -> Vec<(String, String)> {
                         "-products",
                         "*",
                         "-requires",
-                        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                        component,
                         "-property",
                         "installationPath",
                     ])
@@ -1309,12 +1330,22 @@ fn msvc_environment() -> Vec<(String, String)> {
                     .join("VC")
                     .join("Auxiliary")
                     .join("Build")
-                    .join("vcvars64.bat");
+                    .join(vcvars_name);
                 if !vcvars.is_file() {
                     return Vec::new();
                 }
+                let mut call = vec![
+                    "/C".to_owned(),
+                    "call".to_owned(),
+                    vcvars.to_string_lossy().into_owned(),
+                ];
+                // vcvarsall.bat takes the target architecture; vcvars64.bat hardcodes x64.
+                if let Some(arch) = vcvars_arch {
+                    call.push(arch.to_owned());
+                }
+                call.extend([">nul".to_owned(), "&&".to_owned(), "set".to_owned()]);
                 Command::new("cmd")
-                    .args(["/C", "call", &vcvars.to_string_lossy(), ">nul", "&&", "set"])
+                    .args(&call)
                     .output()
                     .ok()
                     .filter(|out| out.status.success())
@@ -1534,6 +1565,23 @@ mod tests {
         // Windows without a C++ toolchain leaves the child environment untouched.
         #[cfg(not(windows))]
         assert!(msvc_environment().is_empty());
+    }
+
+    #[test]
+    fn msvc_toolset_matches_the_target_architecture() {
+        let (component, script, arch) = msvc_toolset();
+        if cfg!(target_arch = "aarch64") {
+            assert_eq!(component, "Microsoft.VisualStudio.Component.VC.Tools.ARM64");
+            assert_eq!(script, "vcvarsall.bat");
+            assert_eq!(arch, Some("arm64"));
+        } else {
+            assert_eq!(
+                component,
+                "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+            );
+            assert_eq!(script, "vcvars64.bat");
+            assert_eq!(arch, None);
+        }
     }
 
     #[test]

@@ -52,6 +52,8 @@ build-windows.cmd
 artifacts\deas-windows-x86_64.exe
 ```
 
+`build-windows.cmd` auto-detects the host architecture: on Windows 11 ARM64 it builds `artifacts\deas-windows-arm64.exe` (Rust target `aarch64-pc-windows-msvc`), on x86_64 it builds `artifacts\deas-windows-x86_64.exe`. Pass `--arch x64` or `--arch arm64` to override, and `--bundle` / `--release` as before. Official releases ship the Linux `deas-linux-amd64`, the Windows x86_64 `deas.exe` and the Windows ARM64 `deas-windows-arm64.exe` raw executables with their NSIS installers.
+
 In the app, open **Backend**, review the installation, choose a **new writable environment folder**, and authorize **Start install**. DEAS manages Python, PyTorch and ComfyUI; Git and a compatible graphics driver remain prerequisites. Model weights are installed separately through Library or configured model folders. Adopting an existing ComfyUI folder is a separate, explicit option that rebuilds its venv ([Backend](docs/BACKEND.md#adopting-a-foreign-installation)). Follow [first setup and troubleshooting](docs/GETTING-STARTED.md#first-setup-inside-deas).
 
 ## Documentation

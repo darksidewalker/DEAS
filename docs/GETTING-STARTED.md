@@ -10,7 +10,7 @@
 
 ### Before you start
 
-- Use a **64-bit Intel/AMD Windows or Linux computer**. These instructions do not cover ARM devices.
+- Use a **64-bit Intel/AMD Windows or Linux computer, or a Windows 11 ARM64 computer**. Linux on ARM and other ARM devices are not covered.
 - Have an internet connection and a writable folder with room for the app, its downloaded backend and your models. AI models can take several gigabytes each; there is no single storage requirement for every model.
 - For NVIDIA acceleration, install a working NVIDIA driver first. DEAS checks compatibility; it does not install your graphics driver. CPU mode is available but much slower.
 - You do **not** need to install Python, PyTorch, CUDA Toolkit or ComfyUI manually for a new DEAS-managed environment. DEAS downloads its managed Python and backend after you approve setup. Git is still required.
@@ -19,7 +19,7 @@
 
 Check the official [Releases page](https://github.com/darksidewalker/DEAS/releases) first. Use available release artifacts only when their platform requirements match your system. The instructions below build the app from source; unfortunately, that still requires some one-time developer tools. **GitHub's “Code → Download ZIP” downloads source code, not a ready-to-run app.**
 
-When release downloads are available, the release workflow produces `deas-linux-amd64` for Linux, and `deas.exe` plus a Windows setup `.exe`. Follow that release's instructions; you do not need Node.js, Rust or C++ build tools just to run a prebuilt app. Linux still needs compatible system/webview libraries, and Windows needs WebView2. Download only from this project's official GitHub pages.
+When release downloads are available, the release workflow produces `deas-linux-amd64` for Linux, `deas.exe` plus a Windows x64 setup `.exe` for Windows x86_64, and `deas-windows-arm64.exe` plus a `DEAS_<version>_arm64-setup.exe` installer for Windows 11 ARM64. Follow that release's instructions; you do not need Node.js, Rust or C++ build tools just to run a prebuilt app. Linux still needs compatible system/webview libraries, and Windows needs WebView2. Download only from this project's official GitHub pages.
 
 ### Windows step by step
 
@@ -49,11 +49,11 @@ cd DEAS
 build-windows.cmd
 ```
 
-The first build downloads dependencies and can take a while. It has finished successfully when it prints `built: artifacts\deas-windows-x86_64.exe`. If it ends with an error instead, see [Help](#if-something-goes-wrong).
+The first build downloads dependencies and can take a while. `build-windows.cmd` auto-detects the host architecture, so it has finished successfully when it prints `built: artifacts\deas-windows-arm64.exe` on Windows 11 ARM64 or `built: artifacts\deas-windows-x86_64.exe` on x86_64; pass `--arch arm64` or `--arch x64` to override the detection. Windows 11 ARM64 builds need the ARM64 MSVC build tools, the Windows 11 SDK and the `aarch64-pc-windows-msvc` Rust target; see [development](DEVELOPMENT.md#local-windows-executable). If it ends with an error instead, see [Help](#if-something-goes-wrong).
 
 #### 3. Open the app
 
-In File Explorer, open `DEAS-work → DEAS → artifacts` and double-click **`deas-windows-x86_64.exe`**. Keep it in that writable folder for initial setup. If Windows blocks the file, check its source and the warning; do not disable antivirus or Windows security globally. This executable is not signed.
+In File Explorer, open `DEAS-work → DEAS → artifacts` and double-click **`deas-windows-x86_64.exe`** (or **`deas-windows-arm64.exe`** on Windows 11 ARM64). Keep it in that writable folder for initial setup. If Windows blocks the file, check its source and the warning; do not disable antivirus or Windows security globally. This executable is not signed.
 
 Continue with [First setup inside DEAS](#first-setup-inside-deas).
 
@@ -132,7 +132,8 @@ These steps are the same on both systems. Button names below are English; use th
 | “DEAS cannot write into …” (older builds: “Download directory must be owned by the effective user with trusted permissions”) | A Linux security check, not a corrupt installation: DEAS only writes its Python adapters and downloads into folders you own that group or other cannot write to, because a writable shared folder lets another account plant files the backend would execute. Follow the fix the message names for the exact folder it prints (`chmod go-w …`, or `sudo chown -R "$USER" …` when the folder is owned by root — usually because DEAS or the folder was once run or created with `sudo`). If the environment sits on an exFAT/NTFS drive, a USB stick or a network share, these permissions return after every remount: keep the environment on a native Linux (ext4) disk instead. Never run DEAS itself as root. |
 | “Owned environment path … is mode 775: group or world writable” (older builds: “Owned environment must be owned by this user and not group/world writable”) | The same Linux security check, on the environment folder itself. Builds before 0.3.20 created the environment with your account’s umask, so on distributions whose default is `0002` (Linux Mint, Ubuntu, most others) the folders the installer had just made were group-writable and DEAS refused them — the install completed and then failed this check. From 0.3.20 DEAS sets its own file-creation mask at start and clears those bits in an environment installed the old way (one `backend.owned-environment` line in **Logs** records it). If the message still appears, run the `chmod go-w "…"` it prints — for the whole environment: `chmod -R go-w ~/…/deas-environment`. Keep the environment on a native Linux (ext4) filesystem: on exFAT/NTFS, USB or a network share these bits return after every remount. |
 | Windows Verify fails with `signal` / `alarm` AttributeError | This is an installer bug, not evidence of a CUDA failure. Use a build containing the native probe-timeout fix. Failed partial environments are retained; automatic repair/resume is not implemented. Keep the old folder and choose a new environment subfolder for a fresh retry. |
-| Setup reports an unsupported backend or option | Leave optional acceleration packages off. Use the supported NVIDIA or AMD (RDNA2–RDNA4, Linux or Windows) recommendation, or CPU; Intel GPU installation is currently blocked. |
+| Windows Verify pauses for several minutes or times out on a fresh install | Windows Defender cloud-delivered protection can synchronously inspect newly extracted native `.pyd`/`.dll` binaries (especially new `win_arm64` wheels) without showing an alert or threat entry. Wait for the verify probe to finish; once Defender caches the binary hashes, later starts and installs are much faster. Do not disable Windows security globally. |
+| Setup reports an unsupported backend or option | Leave optional acceleration packages off. Use the supported NVIDIA or AMD (RDNA2–RDNA4, Linux or Windows x86_64) recommendation, or CPU (x86_64); Intel GPU installation is currently blocked. |
 | Studio has no models / Run is unavailable | Backend installation and model downloads are separate. Check **Backend**, model files and the selected recipe's reported prerequisites. |
 | Comfy says “Waiting for backend…” | Open **Backend**, check its status and click **Start** if stopped. Read **Logs** if startup fails. |
 
