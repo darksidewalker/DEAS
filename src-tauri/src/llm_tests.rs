@@ -1701,3 +1701,29 @@ fn forge_forwards_only_node_pack_routes_with_the_saved_endpoint() {
     );
     assert_eq!(forge_settings(&LlmConfig::default()), json!({}));
 }
+
+#[test]
+fn a_server_on_this_machine_gets_the_local_time_limit() {
+    let at = |base_url: &str| {
+        server_timeout(&LlmConfig {
+            provider: Provider::Ollama,
+            base_url: base_url.into(),
+            api_key: String::new(),
+        })
+    };
+    for local in [
+        "http://127.0.0.1:11434",
+        "http://localhost:11434",
+        "http://LOCALHOST:1234/v1",
+        "http://[::1]:11434",
+    ] {
+        assert_eq!(at(local), LOOPBACK_TIMEOUT, "{local}");
+    }
+    for remote in [
+        "http://192.0.2.10:11434",
+        "https://llm.example.com",
+        "not a url",
+    ] {
+        assert_eq!(at(remote), REMOTE_TIMEOUT, "{remote}");
+    }
+}

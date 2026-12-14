@@ -8,6 +8,9 @@ const FILE: &str = "deas-llm.json";
 const MAX_RESPONSE: usize = 1024 * 1024;
 const MAX_INPUT: usize = 128 * 1024;
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(120);
+/// A server on this machine (Ollama or an OpenAI-compatible app on loopback) shares the GPU with ComfyUI and may
+/// spill a large model onto the CPU: a 32B model partly on the CPU needed over 180 s for one Movie Maker outline.
+const LOOPBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(180);
 static RUNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
@@ -35,6 +38,23 @@ impl Default for LlmConfig {
             base_url: "http://127.0.0.1:11434".into(),
             api_key: String::new(),
         }
+    }
+}
+/// Time allowed for one completion from the configured server: longer when it runs on this machine.
+fn server_timeout(config: &LlmConfig) -> Duration {
+    let on_this_machine = endpoint(config, "").is_ok_and(|url| {
+        let host = url.host_str().unwrap_or_default();
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    if on_this_machine {
+        LOOPBACK_TIMEOUT
+    } else {
+        REMOTE_TIMEOUT
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -951,7 +971,7 @@ pub async fn generate(
         if !models.iter().any(|m| m.id == request.model.id) {
             return Err("Selected remote LLM model is no longer available".into());
         }
-        remote(config, request, REMOTE_TIMEOUT).await?
+        remote(config, request, server_timeout(config)).await?
     };
     Ok(LlmResult {
         text,

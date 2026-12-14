@@ -1,6 +1,11 @@
 # Changelog
 
 
+## 0.4.6 (unreleased)
+
+- **Changed: a language model server on this machine gets 5 minutes per answer (was 120 s).** Ollama or an OpenAI-compatible server on `localhost`/`127.0.0.1`/`[::1]` shares the GPU with ComfyUI and may spill a large model onto the CPU; Movie Maker story planning timed out at 120 s, and still at 180 s, with a 32B model partly on the CPU (model load alone took ~23 s). Loopback servers now get 300 s; servers on other machines keep 120 s. See [Prompting](PROMPTING.md).
+
+
 ## 0.4.5
 
 - **New: ACE Music V1 Flash runs on the official ComfyUI core nodes (M-03).** Upstream merged native support the release evening (Comfy-Org/ComfyUI PR 18379 + 18386, 2026-12-11) and the owned core refetch carries it (0.48.0): the Comfy-Org int8_convrot AIO checkpoint loads through `CheckpointLoaderSimple`, `TextEncodeAceMusicFlash` writes conditioning plus the real song length, the optional `AceMusicFlashGenerateABC` writes score and plan (the official template's default route), `EmptyAceMusicFlashLatentAudio` sizes the latent from the returned seconds, and KSampler (ab3, 15 steps, CFG 1, simple) plus `VAEDecodeAudio` finish into the shared FLAC saver. The family classifier mirrors the core's detection keys; the dropped node-pack wrapper's bundle layout (reverted upstream, pack 0.5.78–0.5.81) never classifies. Enforced natively: the 0.08–600 s duration ceiling on the 0.04 s frame grid (off-grid values rejected, never rounded) and the core's 4096-character formatted-prompt truncation (refused instead of applied). The ABC toggle, eight locales, global search, Run Plan/metadata rows and a readable-not-restorable history guard ship with the slice. Tests: six compiler tests (graph shapes with/without the score, bounds/grid, 4096 refusal, unsafe names, legacy wrapper-record rejection), the detection test (official AIO header classifies with Header evidence; the wrapper layout does not) and the prerequisites/allowlist suite; typecheck, test:core and the targeted vitest suites are green. GPU acceptance passed on a throwaway Windows backend (16 GB test PC GPU, INT8): a real 30 s song, prompt executed in 15.76 s, 48 kHz stereo FLAC verified. The official graph has no streaming, retake, repaint, stems or voice cloning; DEAS does not expose them.
