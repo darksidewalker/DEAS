@@ -355,8 +355,7 @@ impl Approved {
         Ok(approved)
     }
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if !self.plan.can_execute
-            || !matches!(self.plan.request.backend, Backend::Cpu | Backend::Nvidia)
+        if !self.plan.can_execute || !crate::install::executable_backend(&self.plan.request.backend)
         {
             return Err("Approved backend is not executable".into());
         }
@@ -850,6 +849,53 @@ fn port_has_listener(port: u16) -> bool {
         })
     })
 }
+/// Start-time check that the planned GPU is still the one present. NVIDIA reads nvidia-smi and keeps
+/// its driver/CUDA gate; AMD reads the same detection the installer used (DXGI/lspci) and requires
+/// the same PCI identity and gfx target, so a swapped card never runs the old ROCm wheels. A driver
+/// update alone only returns a notice. CPU plans record no hardware and pass.
+pub(crate) fn start_gpu_gate(
+    plan: &Plan,
+    probe_nvidia: impl FnOnce() -> Result<Vec<crate::install::torch_profile::Gpu>, String>,
+    probe_amd: impl FnOnce() -> Result<crate::install::torch_profile::Gpu, String>,
+) -> Result<Option<String>, String> {
+    let Some(expected) = &plan.hardware else {
+        return Ok(None);
+    };
+    match plan.request.backend {
+        Backend::Amd => {
+            let actual = probe_amd()?;
+            if actual.uuid != expected.uuid
+                || actual.compute_capability != expected.compute_capability
+            {
+                return Err(format!(
+                    "AMD_GPU: planned GPU {} ({}, {}) is no longer the visible Radeon; re-plan the backend",
+                    expected.name, expected.uuid, expected.compute_capability
+                ));
+            }
+            Ok((actual.driver_version != expected.driver_version).then(|| {
+                format!(
+                    "AMD driver changed from {} to {}; the installed ROCm environment is kept",
+                    expected.driver_version, actual.driver_version
+                )
+            }))
+        }
+        Backend::Nvidia => {
+            // Multi-GPU hosts: find the planned card by UUID among all visible GPUs.
+            let actual = probe_nvidia()?
+                .into_iter()
+                .find(|gpu| gpu.uuid == expected.uuid)
+                .ok_or_else(|| {
+                    format!(
+                        "NVIDIA_GPU: planned GPU {} ({}) is no longer visible; re-plan the backend",
+                        expected.name, expected.uuid
+                    )
+                })?;
+            let cuda = plan.torch.as_ref().and_then(|torch| torch.cuda.as_deref());
+            crate::install::torch_profile::start_hardware_gate(expected, cuda, &actual)
+        }
+        _ => Err("Unsupported backend".into()),
+    }
+}
 impl Lifecycle {
     pub(crate) fn active(&self) -> bool {
         locked(&self.inner).child.is_some()
@@ -859,31 +905,16 @@ impl Lifecycle {
         // the previous one's.
         crate::forget_object_info(None);
         approved.validate()?;
-        if let Some(expected) = &approved.plan.hardware {
-            // Multi-GPU hosts: find the planned card by UUID among all visible GPUs.
-            let actual = crate::install::torch_profile::probe_all()?
-                .into_iter()
-                .find(|gpu| gpu.uuid == expected.uuid)
-                .ok_or_else(|| {
-                    format!(
-                        "NVIDIA_GPU: planned GPU {} ({}) is no longer visible; re-plan the backend",
-                        expected.name, expected.uuid
-                    )
-                })?;
-            let cuda = approved
-                .plan
-                .torch
-                .as_ref()
-                .and_then(|torch| torch.cuda.as_deref());
-            if let Some(notice) =
-                crate::install::torch_profile::start_hardware_gate(expected, cuda, &actual)?
-            {
-                // A driver update is worth a log line, not a rebuilt environment.
-                crate::logs::push(
-                    crate::logs::Source::Deas,
-                    &format!("WARN backend.gpu: {notice}"),
-                );
-            }
+        if let Some(notice) = start_gpu_gate(
+            &approved.plan,
+            crate::install::torch_profile::probe_all,
+            crate::amd::probe_amd,
+        )? {
+            // A driver update is worth a log line, not a rebuilt environment.
+            crate::logs::push(
+                crate::logs::Source::Deas,
+                &format!("WARN backend.gpu: {notice}"),
+            );
         }
         self.launch(approved, Duration::from_secs(120))
     }
@@ -1016,7 +1047,10 @@ impl Lifecycle {
                 // the planned card is visible, as device 0.
                 command.args(["--cuda-device", "all"]);
             }
-            _ => return Err("Unsupported backend".into()),
+            // ROCm Torch is detected by ComfyUI itself; the device pin is HIP_VISIBLE_DEVICES=0
+            // below (a numeric --cuda-device would rewrite it). No extra argument.
+            Backend::Amd => {}
+            Backend::Intel => return Err("Unsupported backend".into()),
         }
         let (folder_args, model_roots) = crate::settings::backend_configuration(root)?;
         // Snapshot the exact argv, not settings that can change while this child runs.
@@ -1095,6 +1129,17 @@ impl Lifecycle {
                 // correct on the single-GPU hosts DEAS admits (multi-GPU is a PLAN.md item).
                 crate::install::Backend::Amd => {
                     command.env("HIP_VISIBLE_DEVICES", "0");
+                    if cfg!(windows) {
+                        if let Err(error) =
+                            std::fs::create_dir_all(root.join("cache").join("tunableop"))
+                        {
+                            log(&format!("Cannot create cache/tunableop: {error}"));
+                        }
+                        command.envs(crate::amd::windows_launch_env(
+                            root,
+                            &hardware.compute_capability,
+                        ));
+                    }
                 }
                 _ => {
                     command.env("CUDA_VISIBLE_DEVICES", &hardware.uuid);

@@ -16,6 +16,7 @@ pub struct InstallDefaults {
 fn recommend(
     executable: &Path,
     probe: Result<Vec<Gpu>, String>,
+    amd_probe: impl FnOnce() -> Result<Gpu, String>,
 ) -> Result<InstallDefaults, String> {
     let parent = executable
         .parent()
@@ -51,12 +52,18 @@ fn recommend(
                 (Backend::Cpu, None)
             }
         },
-        #[cfg(target_os = "linux")]
-        Err(nvidia_error) => match crate::amd::probe_amd() {
+        // AMD discovery runs only after NVIDIA discovery failed (Linux lspci, Windows DXGI;
+        // other hosts get the stub's error and fall through to CPU).
+        Err(nvidia_error) => match amd_probe() {
             Ok(found) => {
                 warnings.push(format!(
-                    "AMD ROCm recommended from the detected GPU ({}); verify the amdgpu driver and /dev/kfd access before installing",
-                    found.compute_capability
+                    "AMD ROCm recommended from the detected GPU ({}); {}",
+                    found.compute_capability,
+                    if cfg!(windows) {
+                        "keep the AMD Adrenalin driver current before installing"
+                    } else {
+                        "verify the amdgpu driver and /dev/kfd access before installing"
+                    }
                 ));
                 (Backend::Amd, Some(found))
             }
@@ -68,11 +75,6 @@ fn recommend(
                 (Backend::Cpu, None)
             }
         },
-        #[cfg(not(target_os = "linux"))]
-        Err(error) => {
-            warnings.push(format!("CPU recommended as the conservative supported baseline; no compatible NVIDIA device was verified: {error}"));
-            (Backend::Cpu, None)
-        }
     };
     if std::fs::symlink_metadata(&target).is_ok() {
         warnings.push("Default environment already exists; DEAS will check it for reuse. It is never reinstalled, renamed, overwritten or wiped.".into());
@@ -94,14 +96,60 @@ fn recommend(
 pub async fn native_install_defaults() -> Result<InstallDefaults, String> {
     let executable =
         std::env::current_exe().map_err(|e| format!("Cannot locate executable: {e}"))?;
-    tauri::async_runtime::spawn_blocking(move || recommend(&executable, torch_profile::probe_all()))
-        .await
-        .map_err(|e| format!("Default recommendation worker failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        recommend(
+            &executable,
+            torch_profile::probe_all(),
+            crate::amd::probe_amd,
+        )
+    })
+    .await
+    .map_err(|e| format!("Default recommendation worker failed: {e}"))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Host-independent: never probes the real GPU.
+    fn no_amd(
+        executable: &Path,
+        probe: Result<Vec<Gpu>, String>,
+    ) -> Result<InstallDefaults, String> {
+        recommend(executable, probe, || Err("AMD_GPU: no AMD fixture".into()))
+    }
+
+    #[test]
+    fn defaults_recommend_amd_only_after_nvidia_discovery_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("DEAS");
+        let radeon = || {
+            crate::amd::select_amd_windows(&[crate::amd::WindowsAdapter {
+                subsys_id: 0x1234_5678,
+                revision: 0xc0,
+                vendor_id: 0x1002,
+                device_id: 0x744c,
+                description: "AMD Radeon RX 7900 XT".into(),
+                software: false,
+                driver_version: "32.0.21000.1000".into(),
+            }])
+        };
+        let defaults = recommend(&executable, Err("No NVIDIA probe".into()), radeon).unwrap();
+        assert!(matches!(defaults.backend, Backend::Amd));
+        assert_eq!(defaults.hardware.unwrap().compute_capability, "gfx1100");
+        assert!(defaults
+            .warnings
+            .iter()
+            .any(|w| w.contains("AMD ROCm recommended")));
+        // A working NVIDIA probe wins; the AMD probe is never consulted.
+        let valid =
+            torch_profile::parse("GPU-fixture, 32 GB test GPU, 615.71.09, 12.0, 8192").unwrap();
+        let nvidia = recommend(&executable, Ok(vec![valid]), || {
+            panic!("AMD probe must not run")
+        })
+        .unwrap();
+        assert!(matches!(nvidia.backend, Backend::Nvidia));
+    }
 
     #[test]
     fn defaults_command_is_registered_and_scoped_to_local_install_permission() {
@@ -136,7 +184,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let executable = root.path().join("DEAS");
         std::fs::write(&executable, "fixture").unwrap();
-        let defaults = recommend(&executable, Err("No NVIDIA probe".into())).unwrap();
+        let defaults = no_amd(&executable, Err("No NVIDIA probe".into())).unwrap();
         assert_eq!(
             defaults.storage_path,
             root.path().join("deas-environment").to_str().unwrap()
@@ -153,12 +201,12 @@ mod tests {
         let executable = root.path().join("DEAS");
         let valid =
             torch_profile::parse("GPU-fixture, 32 GB test GPU, 615.71.09, 12.0, 8192").unwrap();
-        let defaults = recommend(&executable, Ok(vec![valid])).unwrap();
+        let defaults = no_amd(&executable, Ok(vec![valid])).unwrap();
         assert!(matches!(defaults.backend, Backend::Nvidia));
         assert_eq!(defaults.hardware.unwrap().uuid, "GPU-fixture");
         let old_driver =
             torch_profile::parse("GPU-fixture, 32 GB test GPU, 550.1, 12.0, 8192").unwrap();
-        let fallback = recommend(&executable, Ok(vec![old_driver])).unwrap();
+        let fallback = no_amd(&executable, Ok(vec![old_driver])).unwrap();
         assert!(matches!(fallback.backend, Backend::Cpu));
         assert!(fallback.hardware.is_some());
         assert!(fallback
@@ -173,7 +221,7 @@ mod tests {
         let executable = root.path().join("DEAS");
         let older = torch_profile::parse("GPU-old, RTX 2080 SUPER, 615.71.09, 7.5, 8192").unwrap();
         let newer = torch_profile::parse("GPU-new, RTX 5060 Ti, 615.71.09, 12.0, 16384").unwrap();
-        let defaults = recommend(&executable, Ok(vec![older.clone(), newer.clone()])).unwrap();
+        let defaults = no_amd(&executable, Ok(vec![older.clone(), newer.clone()])).unwrap();
         assert!(matches!(defaults.backend, Backend::Nvidia));
         assert_eq!(defaults.hardware.unwrap().uuid, "GPU-new");
         assert!(defaults
@@ -183,7 +231,7 @@ mod tests {
         // No passing GPU: CPU recommendation with the first gate error, no silent fallback card.
         let old_driver = torch_profile::parse("GPU-old, RTX 4090, 570.1.0, 8.9, 24576").unwrap();
         let legacy = torch_profile::parse("GPU-legacy, GTX 980, 615.71.09, 5.2, 8192").unwrap();
-        let fallback = recommend(&executable, Ok(vec![old_driver, legacy])).unwrap();
+        let fallback = no_amd(&executable, Ok(vec![old_driver, legacy])).unwrap();
         assert!(matches!(fallback.backend, Backend::Cpu));
         assert!(fallback.hardware.is_none());
         assert!(fallback.warnings.iter().any(|w| w.contains("NVIDIA")));
@@ -195,7 +243,7 @@ mod tests {
         let target = root.path().join("deas-environment");
         std::fs::create_dir(&target).unwrap();
         std::fs::write(target.join("keep"), "untouched").unwrap();
-        let defaults = recommend(&root.path().join("DEAS"), Err("No GPU".into())).unwrap();
+        let defaults = no_amd(&root.path().join("DEAS"), Err("No GPU".into())).unwrap();
         assert_eq!(defaults.storage_path, target.to_str().unwrap());
         assert!(defaults.warnings.iter().any(|w| w.contains("exists")));
         assert_eq!(

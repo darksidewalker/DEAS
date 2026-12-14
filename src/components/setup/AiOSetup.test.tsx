@@ -440,6 +440,13 @@ describe('automatic-first installation — read-only mock IPC fixtures',()=>{
   mount();open();change('Storage directory','/manual');change('Backend','cpu');await screen.findByRole('button',{name:'Start install'});
   await act(async()=>late.resolve({...defaults,storagePath:'/late',backend:'nvidia'}));expect(screen.getByLabelText('Storage directory')).toHaveProperty('value','/manual');expect((screen.getByLabelText('Backend') as HTMLSelectElement).value).toBe('cpu');
  });
+ it('AMD defaults are accepted: AMD detected, backend preselected and planned',async()=>{
+  nativeFixture();const amd={...defaults,backend:'amd',hardware:{vendor:'AMD',name:'AMD Radeon RX 7900 XT',uuid:'AMD-1002:744c',driverVersion:'32.0.21000.1000',computeCapability:'gfx1100',memoryTotalMib:0},warnings:['AMD ROCm recommended fixture']};
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_llm_read'?defaultLlmConfig:command==='native_llm_models'?{models:[],warnings:[]}:command==='native_spellcheck_status'?null:command==='native_install_defaults'?amd:plan((args as {request:NativeInstallRequest}).request));
+  mount();open();await screen.findByText('AMD detected');expect(screen.getByText('AMD ROCm recommended fixture')).toBeTruthy();
+  expect(screen.queryByText('Invalid native defaults response')).toBeNull();expect((screen.getByLabelText('Backend') as HTMLSelectElement).value).toBe('amd');
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_install_plan',{request:{...request,backend:'amd'}}));
+ });
  it('failed defaults leave manual editing available without guessing',async()=>{
   nativeFixture();vi.mocked(invoke).mockImplementation(async c=>{if(c==='native_spellcheck_status')return null;throw 'probe unavailable';});mount();open();await screen.findByRole('alert');expect((screen.getByLabelText('Backend') as HTMLSelectElement).value).toBe('');expect((screen.getByLabelText('Storage directory') as HTMLInputElement).value).toBe('');change('Storage directory','/manual');change('Backend','cpu');await waitFor(()=>expect(screen.getAllByRole('alert')).toHaveLength(2));expect(screen.queryByRole('button',{name:'Start install'})).toBeNull();
  });

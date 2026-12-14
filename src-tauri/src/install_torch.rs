@@ -21,7 +21,7 @@ use std::{
 pub struct Hardware {
     pub vendor: String,
     pub name: String,
-    /// NVIDIA: the `GPU-…` UUID from nvidia-smi. AMD: `AMD-<pci id>` from lspci.
+    /// NVIDIA: the `GPU-…` UUID from nvidia-smi. AMD: `AMD-<pci id>` from lspci (Linux) or DXGI (Windows).
     pub uuid: String,
     pub driver_version: String,
     /// NVIDIA: `major.minor` compute capability. AMD: the gfx target (gfx1030…
@@ -92,7 +92,7 @@ pub fn cpu() -> Torch {
 }
 /// Installer-proven ROCm pins (dasiwa-comfyui-installer amd.go); the pins carry
 /// their `+rocm` build tag, so no index-family suffix is appended anywhere.
-/// `cuda: None` also routes node wheels to the cpu llama-cpp family.
+/// `cuda: None`; node wheels use the Vulkan llama-cpp family (`install::llama_family`).
 pub fn amd(target: &str) -> Torch {
     Torch {
         packages: [

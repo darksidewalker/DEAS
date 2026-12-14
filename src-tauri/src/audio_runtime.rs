@@ -1219,6 +1219,7 @@ fn smule_command(
             "1",
         ])
         .env("CUDA_VISIBLE_DEVICES", "")
+        .env("HIP_VISIBLE_DEVICES", "")
         .env("TORCHINDUCTOR_CACHE_DIR", runtime.join("inductor"))
         .env("NUMBA_CACHE_DIR", runtime.join("numba"))
         .env("HF_HUB_OFFLINE", "1")
