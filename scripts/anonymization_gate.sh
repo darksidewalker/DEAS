@@ -30,7 +30,7 @@ CLASSES=(
   'personal email|[A-Za-z0-9._%+-]+@(gmail|outlook|hotmail|yahoo|proton(mail)?|gmx|web|t-online|freenet|icloud|live|me)\.(com|de|net|at|ch|io|app)([."'"'"' ,)\]]|$)'
   'token shapes|\b(hf_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{16,})\b'
   'private key header|-----BEGIN [A-Z ]*PRIVATE KEY-----'
-  'inline credential|[Aa]pi[_-]?[Kk]ey["'"'"']?\s*[:=]\s*["'"'"'][A-Za-z0-9._-]{16,}["'"'"']'
+  'inline credential|[Aa]pi[_-]?[Kk]ey[\x22\x27]?\s*[:=]\s*[\x22\x27](?!(?i:REPLACE|YOUR|EXAMPLE|SAMPLE|XXXX|TODO|CHANGEME|DUMMY|TEST|FAKE|INSERT|FILL))[A-Za-z0-9._-]{16,}[\x22\x27]'
 )
 
 scan_text() {
