@@ -47,8 +47,10 @@ fn amd_profile_selects_vulkan_llama_wheel_family() {
             "--index",
             "https://abetlen.github.io/llama-cpp-python/whl/vulkan"
         ]));
-    assert_eq!(args.last().unwrap(), "llama-cpp-python==0.3.36");
-    // Windows AMD gets the same Vulkan family (0.3.36 proven on the Windows AMD driver, B-10).
+    assert_eq!(args.last().unwrap(), "llama-cpp-python==0.3.38");
+    // Windows AMD gets the same Vulkan family. B-10's Windows-driver-proven evidence was for
+    // 0.3.36; 0.3.38 passed the 2026-12-14 dissection gate (0 zmm references, win_amd64) — RDNA
+    // re-acceptance rides the open B-10/B-13c hardware sessions.
     let amd = torch_profile::amd("gfx1101");
     assert_eq!(llama_family(&amd, true), "vulkan");
     assert_eq!(llama_family(&amd, false), "vulkan");

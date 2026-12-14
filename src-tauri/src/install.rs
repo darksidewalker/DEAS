@@ -103,11 +103,18 @@ pub struct BackendGpus {
 /// AVX-512 and fail on most desktop CPUs with *Windows Error 0xc000001d* (illegal instruction) or
 /// SIGILL; e.g. cu130 0.3.29, 0.3.32–0.3.35 (Windows) and 0.3.37 do, 0.3.36 does not. Re-check
 /// the disassembly of every wheel (Windows and Linux) before moving a pin.
+/// 2026-12-14 re-check (B-13d, 8 binaries: cpu/vulkan x 0.3.36/0.3.38 x Windows/Linux): the
+/// 0.3.38 cpu win_amd64 `ggml-cpu.dll` carries 8538 AVX-512 (zmm) references while every other
+/// candidate has zero — cpu stays 0.3.36 (the pin is per-family; the clean Linux build cannot
+/// split it without a platform dimension). vulkan 0.3.38 is clean on both platforms and moves.
+/// cu121/cu130 publish no 0.3.38 wheels at all. Linux 0.3.38 cpu passed the fp16 round-trip
+/// probe; the Windows test host CPU is AVX-512-capable, so a functional illegal-instruction
+/// reproduction is inconclusive there — the baseline comparison is the evidence.
 const LLAMA_PINS: [(&str, &str); 4] = [
     ("cpu", "llama-cpp-python==0.3.36"),
     ("cu121", "llama-cpp-python==0.3.37"),
     ("cu130", "llama-cpp-python==0.3.36"),
-    ("vulkan", "llama-cpp-python==0.3.36"),
+    ("vulkan", "llama-cpp-python==0.3.38"),
 ];
 /// Executes ggml-cpu's vectorized fp16 conversion without loading CUDA or a model: a library built
 /// for instructions this CPU lacks fails here (Windows: OSError illegal instruction; Linux: SIGILL)
@@ -4789,7 +4796,15 @@ mod tests {
             warning.contains("cpu build") && warning.contains("vulkan"),
             "{warning}"
         );
+        // The vulkan pin moved to 0.3.38 (2026-12-14 dissection): a 0.3.36 install is
+        // pre-pin on a non-AVX-512 host and gets the upgrade nudge; the matching pin is silent.
         install("0.3.36", "libggml-vulkan.so");
+        let warning = llama_install_warning(&plan, root.path(), false).unwrap();
+        assert!(
+            warning.contains("0xc000001d") && warning.contains("0.3.38"),
+            "{warning}"
+        );
+        install("0.3.38", "libggml-vulkan.so");
         assert_eq!(llama_install_warning(&plan, root.path(), false), None);
     }
 
