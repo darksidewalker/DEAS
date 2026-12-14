@@ -1486,7 +1486,7 @@ Investigated on this host with a probe-injected debug binary under the same full
 
 Slices — one ship each, ship rule (bump + CHANGELOG + gates) per slice, ordered by risk:
 
-- **B-13a · uv unification** (owner decision 2026-12-14: unify every platform now). All platforms onto one current uv (0.13.15 at survey time; re-resolve at implementation) with freshly verified SHA-256 per platform release asset. Independent of every Torch pin. Verification: digest check, full Linux install gate, CI Windows x64 + arm64 legs.
+- **B-13a · uv unification** (owner decision 2026-12-14: unify every platform now). **Implemented 2026-12-14** (working tree, commit decision open): one `UV_VERSION` 0.13.15 (re-resolved at implementation — still current) for Linux x86_64, Windows x86_64 and Windows ARM64; per-platform digests verified against the downloaded release assets; 0.8.22→0.13.15 release-note scan + explicit-3.12-pin audit done; targeted uv command-shape probe on this host. Independent of every Torch pin.
 - **B-13b · CPU baseline** (owner decision 2026-12-14: target (b) — 2.14.1+cpu, matching the x86_64 NVIDIA profile). Move `cpu()` off 2.8.0; resolve the exact torchvision/torchaudio pairing from the live index at implementation (model-exact rule: never guess a pair). Verification: real CPU install + ComfyUI start + node-pack compat on Linux x86_64, Windows CI leg; GPU profiles must stay byte-identical.
 - **B-13c · AMD rocm** (owner decision 2026-12-14: the rocm10.1/10.2 + 2.15.0 family jump). These pins are installer-proven and shared with dasiwa-comfyui-installer (`amd.go`): the cross-project rule applies (separate upstream PR or equivalent review, explicit authorization), then RDNA real-hardware acceptance in an owner-approved isolated session.
 - **B-13d · Triton/llama** (owner decision 2026-12-14: move now, with verification). triton-windows → 3.9.0.post30 and llama-cpp-python → 0.3.38: triton wheel-platform check (win_amd64 + win_arm64) plus an inductor compile test; llama only after the `ggml-cpu` disassembly re-check the `LLAMA_PINS` comment demands, per wheel family and platform.
@@ -1501,7 +1501,8 @@ Acceptance:
 - [x] OWNER decisions 1–6 answered (2026-12-14); each slice implements only what its decision authorizes.
 - [ ] Every slice: version bump (package.json, package-lock.json ×2, tauri.conf.json, Cargo.toml + Cargo.lock refresh), CHANGELOG entry, PLAN row removed/narrowed — ship rule.
 - [ ] Pins re-resolved from the live index at implementation time (this survey is a 2026-12-14 snapshot; indices move) and labelled with the resolved source.
-- [ ] B-13a: SHA-256 verified per platform asset; Linux install gate + both Windows CI legs green.
+- [x] B-13a: SHA-256 verified per platform asset against the downloaded release assets (2026-12-14).
+- [ ] B-13a remainder: full Linux install gate + both Windows CI legs green (CI legs blocked while verify.yml is `disabled_manually`).
 - [ ] B-13b: real CPU install + ComfyUI start + node-pack compat on Linux x86_64; Windows leg; GPU-profile plans byte-identical (test-pinned).
 - [ ] B-13c: Go-installer sync authorized (cross-project rule); RDNA acceptance run in an owner-approved isolated session; Windows AMD re-verified.
 - [ ] B-13d: triton platform + inductor evidence and llama disassembly evidence per family; no pin moves on assumption.

@@ -15,32 +15,32 @@ use tokio::{
     process::Command,
 };
 
-#[cfg(not(windows))]
-const UV_VERSION: &str = "0.8.22";
+// B-13a (owner decision 2026-12-14): one current uv for every platform. The Windows
+// ARM64 native-Python floor (uv >= 0.13.8 so `uv python install 3.12` downloads native
+// `cpython-3.12-windows-aarch64-none` instead of `windows-x86_64`, which cannot resolve
+// `win_arm64` CUDA Torch wheels) applies everywhere, so the Linux/Windows x86_64 line no
+// longer drifts on 0.8.22. Digests are the release assets' own .sha256 files, verified
+// against the downloaded assets on 2026-12-14. uv 0.13.0 changed the default stable
+// Python to 3.15; every DEAS uv invocation pins 3.12 explicitly (`python install`,
+// `venv`, the audio runtime), so that default never applies.
+const UV_VERSION: &str = "0.13.15";
 #[cfg(not(windows))]
 const UV_URL: &str =
-    "https://github.com/astral-sh/uv/releases/download/0.8.22/uv-x86_64-unknown-linux-gnu.tar.gz";
+    "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-unknown-linux-gnu.tar.gz";
 #[cfg(not(windows))]
-const UV_SHA: &str = "741ff1f5742c5a4a25d2f829e8395355e43f7a5ae2ebc6368e9ae2df0efb69cf";
-// Digest from the release asset uv-x86_64-pc-windows-msvc.zip.sha256 (0.8.22).
-#[cfg(all(windows, not(target_arch = "aarch64")))]
-const UV_VERSION: &str = "0.8.22";
+const UV_SHA: &str = "0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab";
+// Digest from the release asset uv-x86_64-pc-windows-msvc.zip.sha256 (0.13.15).
 #[cfg(all(windows, not(target_arch = "aarch64")))]
 const UV_URL: &str =
-    "https://github.com/astral-sh/uv/releases/download/0.8.22/uv-x86_64-pc-windows-msvc.zip";
+    "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-pc-windows-msvc.zip";
 #[cfg(all(windows, not(target_arch = "aarch64")))]
-const UV_SHA: &str = "5049375aa2a5162f132b2c1cb992e25d42d47d934cab8c174dbe6f60973dcc12";
-// Windows ARM64 needs uv >= 0.13.8 so `uv python install 3.12` downloads native
-// `cpython-3.12-windows-aarch64-none` instead of falling back to `windows-x86_64`
-// (which cannot resolve `win_arm64` CUDA Torch wheels).
-// Digest from the release asset uv-aarch64-pc-windows-msvc.zip.sha256 (0.13.8).
-#[cfg(all(windows, target_arch = "aarch64"))]
-const UV_VERSION: &str = "0.13.8";
+const UV_SHA: &str = "acd56d3aa1f34368c52f7f5d3230abdf3e17f43247c396c0096821f5219b5c6c";
+// Digest from the release asset uv-aarch64-pc-windows-msvc.zip.sha256 (0.13.15).
 #[cfg(all(windows, target_arch = "aarch64"))]
 const UV_URL: &str =
-    "https://github.com/astral-sh/uv/releases/download/0.13.8/uv-aarch64-pc-windows-msvc.zip";
+    "https://github.com/astral-sh/uv/releases/download/0.13.15/uv-aarch64-pc-windows-msvc.zip";
 #[cfg(all(windows, target_arch = "aarch64"))]
-const UV_SHA: &str = "59e6d919bed1f72035e622a7c930058f08a8931c4c78ceaf9f56e7fb74dd2c48";
+const UV_SHA: &str = "3992b7145b046670430ef0b7797c6df30072f934c944cc3cd0ef67630eef2055";
 const UV_STALL: Duration = Duration::from_secs(60);
 const UNFINISHED_INSTALL: &str = "This folder holds an unfinished DEAS installation: an earlier install failed or was cancelled. DEAS never deletes or reuses it: choose a new directory (you may delete this one yourself).";
 pub(crate) const VENV_BIN: &str = if cfg!(windows) {
