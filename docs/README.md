@@ -64,7 +64,6 @@ Top-level tabs: Studio · Library · Prompt Forge · Chat · TVE · Comfy on the
 - [Execution ownership and trust boundaries](EXECUTION-CONTRACT.md)
 - [Development, builds and diagnostic API](DEVELOPMENT.md)
 - [Windows/Linux path contracts, audit and tooling limits](PATH-COMPATIBILITY.md)
-- [Bundled PromptForge data updates and weekly review PRs](FORGE-DATA-UPDATES.md)
 - [Installer integration ledger](INSTALLER-INTEGRATION.md) and [native IPC reference](../src-tauri/README.md)
 - [Download catalogs and plugin contract](DOWNLOAD-PLUGINS.md), [authentication contract](AUTH-PLUGIN.md)
 - [Localization contract](LOCALIZATION.md) and [neural primitives](NEURAL-PRIMITIVES.md)
