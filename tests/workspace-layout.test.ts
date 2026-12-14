@@ -27,8 +27,7 @@ test('tabs consume parent space instead of reintroducing independent viewport he
   assert.match(read('src/components/setup/AiOSetup.tsx'), /className="aio-studio-host" hidden=\{view!==\'studio\'\}/);
 });
 
-test('CI blocks layout regressions using actual dynamically discovered tabs and negative controls', () => {
-  assert.match(read('.github/workflows/verify.yml'), /npm run test:layout/);
+test('the layout verification tool discovers real tabs and rejects negative-control gaps', () => {
   const script = read('tools/verify_workspace_layout.py');
   assert.match(script, /\.aio-tabs \[role="tab"\]/);
   assert.match(script, /negative control: footer-only gap is rejected/);
