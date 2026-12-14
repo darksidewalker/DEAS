@@ -1,4 +1,6 @@
-//! One read-only telemetry sample for the Monitoring tab: CPU, RAM, swap, disk and NVIDIA GPUs.
+//! One read-only telemetry sample for the Monitoring tab: CPU, RAM, swap, disk and GPUs.
+//! NVIDIA GPUs come from `nvidia-smi`; without it (AMD), the running owned ComfyUI's `system_stats`
+//! supplies name and VRAM (no load, temperature or power).
 //! Works without the backend; nothing here writes, installs or touches ComfyUI.
 use serde::Serialize;
 use std::sync::Mutex;
@@ -60,6 +62,12 @@ static CPU_TIMES: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 static DISK_IO: Mutex<Option<(std::time::Instant, u64, u64)>> = Mutex::new(None);
 /// Peak values per active job id, folded in by the background sampler while the job runs.
 static PEAKS: Mutex<Option<std::collections::HashMap<String, Peaks>>> = Mutex::new(None);
+/// The owned ComfyUI's loopback base URL while it runs: the GPU source when `nvidia-smi` is absent.
+static BACKEND_ENDPOINT: Mutex<Option<String>> = Mutex::new(None);
+/// Set by the backend lifecycle when the owned ComfyUI answers, cleared when it stops.
+pub(crate) fn set_backend_endpoint(base: Option<String>) {
+    *BACKEND_ENDPOINT.lock().unwrap_or_else(|e| e.into_inner()) = base;
+}
 /// A missing `nvidia-smi` is reported once and not retried every second.
 static NVIDIA_SMI_MISSING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -339,7 +347,95 @@ pub fn parse_gpus(csv: &str) -> Vec<Gpu> {
         .collect()
 }
 
+/// ComfyUI `system_stats` devices as GPUs: VRAM in bytes, the `cuda:0 ` prefix and ` : native` suffix
+/// stripped from the name; CPU devices and devices without a VRAM total are skipped.
+pub fn parse_system_stats_gpus(stats: &serde_json::Value) -> Vec<Gpu> {
+    let Some(devices) = stats.get("devices").and_then(|d| d.as_array()) else {
+        return vec![];
+    };
+    devices
+        .iter()
+        .filter(|d| d.get("type").and_then(|t| t.as_str()) != Some("cpu"))
+        .filter_map(|d| {
+            let total = d
+                .get("vram_total")
+                .and_then(|v| v.as_u64())
+                .filter(|t| *t > 0)?;
+            let free = d.get("vram_free").and_then(|v| v.as_u64());
+            let raw = d.get("name").and_then(|n| n.as_str()).unwrap_or("GPU");
+            let name = raw
+                .split_once(' ')
+                .filter(|(device, _)| device.contains(':'))
+                .map_or(raw, |(_, rest)| rest);
+            let name = name
+                .rsplit_once(" : ")
+                .map_or(name, |(model, _)| model)
+                .trim();
+            Some(Gpu {
+                index: d.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as u32,
+                name: name.chars().take(120).collect(),
+                utilization: None,
+                memory_used: free.map(|f| total.saturating_sub(f)),
+                memory_total: Some(total),
+                temperature: None,
+                power_w: None,
+                power_limit_w: None,
+            })
+        })
+        .take(16)
+        .collect()
+}
+/// GPUs as the running owned ComfyUI reports them; `None` when it is not running or does not answer.
+async fn backend_gpus() -> Option<Vec<Gpu>> {
+    let base = BACKEND_ENDPOINT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()?;
+    let url = reqwest::Url::parse(&base).ok()?.join("system_stats").ok()?;
+    if !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) {
+        return None;
+    }
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(1))
+        .timeout(Duration::from_secs(2))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .ok()?;
+    let mut response = client.get(url).send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    // Read within the cap: an oversized body aborts while streaming, never after a full read.
+    const CAP: usize = 256 * 1024;
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                bytes.extend_from_slice(&chunk);
+                if bytes.len() > CAP {
+                    return None;
+                }
+            }
+            Ok(None) => break,
+            Err(_) => return None,
+        }
+    }
+    Some(parse_system_stats_gpus(
+        &serde_json::from_slice(&bytes).ok()?,
+    ))
+}
+/// NVIDIA cards from `nvidia-smi`; without any, the running owned ComfyUI's view (AMD and others).
 async fn gpus() -> Result<Vec<Gpu>, String> {
+    match nvidia_gpus().await {
+        Ok(found) if !found.is_empty() => Ok(found),
+        nvidia => match backend_gpus().await {
+            Some(found) if !found.is_empty() => Ok(found),
+            _ => nvidia,
+        },
+    }
+}
+async fn nvidia_gpus() -> Result<Vec<Gpu>, String> {
     if NVIDIA_SMI_MISSING.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(vec![]);
     }
@@ -495,6 +591,25 @@ mod tests {
         assert_eq!(rows[1].temperature, None);
     }
 
+    #[test]
+    fn comfyui_system_stats_supply_name_and_vram_without_nvidia_smi() {
+        let stats = serde_json::json!({"devices": [
+            {"name": "cuda:0 Test Radeon GPU : native", "type": "cuda", "index": 0,
+             "vram_total": 17_163_091_968u64, "vram_free": 4_294_967_296u64},
+            {"name": "cpu", "type": "cpu", "index": null, "vram_total": 1, "vram_free": 1},
+            {"name": "cuda:1 No Total", "type": "cuda", "index": 1}
+        ]});
+        let gpus = parse_system_stats_gpus(&stats);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].name, "Test Radeon GPU");
+        assert_eq!(gpus[0].memory_total, Some(17_163_091_968));
+        assert_eq!(gpus[0].memory_used, Some(17_163_091_968 - 4_294_967_296));
+        assert_eq!(
+            (gpus[0].utilization, gpus[0].temperature, gpus[0].power_w),
+            (None, None, None)
+        );
+        assert!(parse_system_stats_gpus(&serde_json::json!({})).is_empty());
+    }
     #[test]
     fn cpu_percent_is_a_delta_clamped_to_range() {
         *CPU_TIMES.lock().unwrap() = None;

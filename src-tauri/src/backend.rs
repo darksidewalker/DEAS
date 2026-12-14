@@ -767,6 +767,7 @@ fn terminate(inner: &mut Inner, grace: Duration) {
     inner.interrupt_source = None;
     inner.environment_lock = None;
     inner.status.endpoint = None;
+    crate::monitoring::set_backend_endpoint(None);
     inner.status.output_root = None;
     inner.status.temp_root = None;
     inner.status.input_root = None;
@@ -1528,6 +1529,7 @@ fn supervise(inner: Arc<Mutex<Inner>>, serial: u64, port: u16, timeout: Duration
         {
             guard.status.state = "running".into();
             guard.status.endpoint = Some(base.to_string());
+            crate::monitoring::set_backend_endpoint(Some(base.to_string()));
             log(&format!(
                 "INFO: backend operation=readiness port={port} elapsed_ms={} attempts={attempts}: Owned ComfyUI API responded; generation/model readiness remains unverified",
                 started.elapsed().as_millis()
