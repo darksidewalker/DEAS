@@ -164,7 +164,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
   return <section className="forge-tab" aria-label={t('studio.tab.forge')}>
     <div className="forge-controls">
       {picker}
-      <ModelSelect forge={forge}/>
+      <ModelSelect forge={forge} advice={false}/>
       {!root && <p className="field-help">{t('forge.noBackend')}</p>}
       {h3 && <div className="forge-row">
         <label className="forge-field"><span>{t('forge.mode')}</span><select data-forge-mode value={mode} onChange={e => setMode(e.target.value as typeof modes[number])}>{modes.map(m => <option key={m}>{m}</option>)}</select></label>

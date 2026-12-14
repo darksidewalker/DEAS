@@ -247,3 +247,10 @@ it('unmounting H3 invalidates its pending response and a later mount starts with
   expect((document.querySelector('[data-forge-result]') as HTMLTextAreaElement).value).toBe(''); expect(screen.queryByText('stale warning')).toBeNull();
   expect(send).not.toHaveBeenCalled();
 });
+
+it('the tab keeps the model compatibility note out of the picker (owner: not needed there)', async () => {
+  render(view(vi.fn())); await ready();
+  // The selected LLM is remote, so the check would carry a note; the Prompt Forge tab no longer shows it.
+  expect(screen.getByRole('combobox', { name: 'LLM model' })).toBeTruthy();
+  expect(document.querySelector('[data-model-integrity]')).toBeNull();
+});

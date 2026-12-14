@@ -516,6 +516,7 @@ const NATIVE_WRITERS: &[(&str, &str)] = &[
     ("MOSS", "moss"),
     ("Qwen Image 2.1", "qwen_image"),
     ("ACE-Step 1.5", "ace_step"),
+    ("ACE Music V1 Flash", "ace_music"),
 ];
 /// Video dialects: their writers need shots, references and timing, which live in the Forge tab.
 const VIDEO_DIALECTS: &[&str] = &["MiniMax H3", "LTX 2.3", "Wan 2.2"];
@@ -1846,6 +1847,8 @@ mod tests {
             ("Pony", "Pony"),
             ("ace-step-1-5-turbo", "ACE-Step 1.5"),
             ("ACE-Step 1.5", "ACE-Step 1.5"),
+            ("ace-music-flash", "ACE Music V1 Flash"),
+            ("ACE Music V1 Flash", "ACE Music V1 Flash"),
         ] {
             assert_eq!(prompt_route(&data, name), PromptRoute::Forge(expected));
         }

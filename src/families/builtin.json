@@ -429,7 +429,7 @@
     "defaults": {"width": 1024, "height": 1024, "steps": 32, "cfg": 1, "sampler": "dpm_2", "scheduler": "sgm_uniform"}
   },
   {
-    "id": "ace-music-flash", "name": "ACE Music V1 Flash", "loader": "checkpoint", "pipelines": ["t2m"],
+    "id": "ace-music-flash", "forge": "ACE Music V1 Flash", "name": "ACE Music V1 Flash", "loader": "checkpoint", "pipelines": ["t2m"],
     "architectures": [], "bases": [],
     "model": [["model.diffusion.model.embeddings.hk.music.token.pair.proj.weight", "model.diffusion.model.layers.23.refiner.key"]],
     "lora": [],

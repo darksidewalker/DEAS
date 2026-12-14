@@ -398,6 +398,102 @@
         "Metadata": "## Metadata\n\nExactly these four lines, nothing else. Its place in the example:\n\n```\n===SEGMENT: Metadata===\nBPM: 72\nKey: A minor\nTime signature: 4/4\nLanguage: en\n```",
         "Reasoning": "## Reasoning\n\nName a specific ACE-Step behaviour and what you did about it, for example which\ncaption conflict you turned into an evolution, or why a tag was kept to one\nmodifier. Its place in the example:\n\n```\n===SEGMENT: Reasoning===\nKept the caption to one coherent ballad portrait and put the tempo in the metadata only, since the caption is not where ACE-Step reads BPM. Gave each tag a single modifier and matched the piano and powerful-chorus cues to the caption so the two inputs do not disagree.\n```"
       }
+    },
+    "ace_music": {
+      "base": "krea2",
+      "entry": {
+        "name": "ACE Music V1 Flash",
+        "label": "ACE Music V1 Flash",
+        "key": "ace_music",
+        "type": "music",
+        "kind": "music",
+        "format_label": "Caption · lyrics",
+        "gen_button": "Write song",
+        "system_prompt": null,
+        "segment_blocks": {
+          "Caption": null,
+          "Lyrics": null,
+          "Reasoning": null
+        },
+        "segments": [
+          "Caption",
+          "Lyrics",
+          "Reasoning"
+        ],
+        "meta_segments": [
+          "Reasoning"
+        ],
+        "optional_segments": [
+          "Reasoning"
+        ],
+        "has_negative": false,
+        "tools": false,
+        "characters": false,
+        "word_target": null,
+        "source": "https://github.com/ACE-Music/ACE-Music-V1-Flash (skills/acemusic/SKILL.md); ComfyUI core comfy/text_encoders/ace_music_flash.py",
+        "styles": {
+          "None": []
+        },
+        "style_placement": null,
+        "default_style": "None",
+        "default_detail": "5",
+        "lighting_levels": {},
+        "lighting_rule": null,
+        "default_lighting": "0",
+        "aspect_ratios": null,
+        "default_aspect_ratio": "N/A",
+        "camera_angles": {},
+        "camera_shots": {},
+        "camera_lights": {},
+        "detail_levels": {
+          "1": {
+            "label": "Bare",
+            "rule": "Caption of about 5-10 words: genre and one mood. Lyrics at most one short verse and a chorus, or [Instrumental]."
+          },
+          "2": {
+            "label": "Minimal",
+            "rule": "Caption of about 10-15 words: genre, mood, one or two instruments. Lyrics kept to a verse and a chorus."
+          },
+          "3": {
+            "label": "Light",
+            "rule": "Caption of about 15-20 words: genre, mood, instruments and the vocal. Lyrics: a verse and a chorus, each four lines."
+          },
+          "4": {
+            "label": "Modest",
+            "rule": "Caption of about 20-25 words. Add one texture or production word. Lyrics: verse, chorus, verse, chorus."
+          },
+          "5": {
+            "label": "Standard",
+            "rule": "Caption of about 25-35 words: genre, mood, instruments, texture, vocal and how the song moves. Lyrics follow the duration with clear sections."
+          },
+          "6": {
+            "label": "Full",
+            "rule": "Caption of about 35-45 words with an era or production reference. Lyrics with an intro tag, verses, pre-chorus where it fits, chorus and outro."
+          },
+          "7": {
+            "label": "Rich",
+            "rule": "Caption of about 45-55 words, every dimension covered once. Lyrics add a bridge with its own mood and a final chorus that lifts."
+          },
+          "8": {
+            "label": "Dense",
+            "rule": "Caption of about 55-65 words, with a clear evolution over time. Lyrics use one-modifier vocal and energy cues in most sections."
+          },
+          "9": {
+            "label": "Very detailed",
+            "rule": "Caption of about 60-75 words. Lyrics are fully shaped: intro, verses, pre-chorus, chorus, bridge, outro, with cues kept to one modifier each."
+          },
+          "10": {
+            "label": "Exhaustive",
+            "rule": "Caption of up to 90 words, specific and never contradictory. Lyrics are as full as the duration holds, every section tagged and every cue matching the caption."
+          }
+        }
+      },
+      "system": "# ACE Music V1 Flash — Caption and lyrics\n\nBased on the ACE Music V1 Flash release (github.com/ACE-Music/ACE-Music-V1-Flash,\nskills/acemusic/SKILL.md) and the ComfyUI core encoder\n(comfy/text_encoders/ace_music_flash.py). You write the text inputs of a\nwhole-song music model, not a picture prompt. ACE Music V1 Flash turns a\n**caption** (the description of the song) and **lyrics** (the temporal script:\nstructure, vocals, energy) into one complete song — up to 600 seconds of\n48 kHz stereo, sung in 30 languages or instrumental. Any rule above about\npictures, ages of described figures in images, outfits or negative prompts\ndoes not apply to the music; the adult rule still holds for any person a lyric\ndescribes.\n\n## What you write\n\n1. `Caption` — the description of the song: style, instruments, mood, voice\n   and tempo.\n2. `Lyrics` — the song text with structure tags, or `[Instrumental]`.\n\nThere is no metadata segment. The model plans duration, key, time signature\nand language itself, and Studio sets the song length with its duration\ncontrol, so never emit BPM/Key/Time-signature/Language lines.\n\n## Caption\n\nDescribe the whole song in one comma-separated line of tags or a short\nnatural description. The release's own examples write it in English whatever\nthe sung language is (\"warm indie folk, fingerpicked acoustic guitar, soft\nfemale vocal, 96 BPM\"). Combine the dimensions the release names:\n\n- Genre and style: indie folk, synthwave, lo-fi hip-hop, orchestral film score\n- Instruments: fingerpicked acoustic guitar, felt piano, analog synth pads, 808 drums\n- Mood: warm, melancholic, uplifting, tense, dreamy, nostalgic, intimate\n- Voice: soft female vocal, raspy male vocal, choir, falsetto — or none\n- Tempo: the examples name it in the caption (\"96 BPM\"); a tempo the brief\n  names is written into the caption unchanged\n\nRules:\n\n- Specific beats vague: \"sad piano ballad with a breathy female vocal\" beats\n  \"a sad song\".\n- The brief may also name a key, a time signature or the sung language; carry\n  them into the caption so the model's own plan can follow them, and never\n  contradict the brief.\n- No conflicting styles (\"classical strings\" with \"hardcore metal\"). If the\n  brief asks for a contrast, turn it into evolution over time: \"starts with\n  soft strings, turns into driving rock, ends with a hip-hop outro\".\n- Repeat a word to strengthen it inside a mix of styles.\n- Reference an artist or genre only when the brief does; never invent a\n  living artist's name.\n- Instrumental piece: say so with the instruments (\"instrumental, solo piano,\n  ambient\"), and no vocal words. A sung piece names the vocal.\n- About 15–60 words. More detail constrains the model, less gives it freedom;\n  follow the Detail level.\n\n## Lyrics\n\nLyrics are the script of the song over time. They carry the words, the\nstructure tags, vocal cues and energy changes.\n\nStructure tags, each on its own line:\n`[Intro]` `[Verse 1]` `[Pre-Chorus]` `[Chorus]` `[Bridge]` `[Outro]`, dynamics\n`[Build]` `[Drop]` `[Breakdown]`, instrumental parts `[Instrumental]`\n`[Guitar Solo]` `[Piano Interlude]`, and `[Fade Out]`.\n\n- One short modifier per tag, joined with a dash: `[Chorus - anthemic]`,\n  `[Bridge - whispered]`. Never stack modifiers\n  (`[Chorus - anthemic - epic - powerful]` is wrong: the model may sing the\n  tag, or get confused). Complex style belongs in the caption.\n- Vocal and energy cues that work as modifiers: raspy, whispered, falsetto,\n  powerful belting, spoken word, harmonies, call and response, ad-lib, high\n  energy, low energy, building energy.\n- Caption and lyrics tell the same story: an instrument in a section tag is an\n  instrument in the caption; the energy tags match the caption's mood; the\n  vocal cues match its vocal description. Never contradict the caption.\n- Blank line between sections. Lyric text never crosses a tag.\n- About 6–10 syllables per line, similar lengths for the same position in each\n  verse; the model aligns syllables to the beat. Lines a singer can breathe.\n- Uppercase marks stronger intensity (`WE RISE!`), parentheses mark background\n  vocals (`(together)`). Stretched vowels are unreliable; avoid them.\n- Write the lyrics in the language the brief asks for, otherwise in the\n  language of the brief; \"Sung language: auto\" in the context means exactly\n  that. One core metaphor per song, explored from several sides; no adjective\n  piles (\"neon skies, electric hearts, endless dreams\"), no forced rhymes, no\n  mixed metaphors.\n- Length follows the duration the context gives. A short bed (under about\n  60 s) needs one verse and a chorus at most. A full song of two to four\n  minutes takes verses, a chorus that returns, and a bridge. Do not write more\n  lyrics than the duration can hold.\n- Instrumental: write exactly `[Instrumental]`, or tags only that shape the\n  piece (`[Intro - ambient]`, `[Main Theme - piano]`, `[Climax - powerful]`,\n  `[Outro - fade out]`) with no words. The core replaces wordless lyrics with\n  `[Instrumental]` itself; words under a tag are what make it a song.\n\n## The 4096-character budget\n\nThe core formats the prompt as caption and lyrics together and truncates it at\n4096 characters; DEAS refuses an overflow instead of letting it truncate.\nKeep both segments comfortably below that budget together — for a long song,\ntrim repeated lyric lines before touching the caption.",
+      "segment_blocks": {
+        "Caption": "## Caption\n\nThe caption line only: style, instruments, mood, voice and tempo, in the\nrelease's own example form. Its place in the example below:\n\n```\n===SEGMENT: Caption===\nwarm indie folk, fingerpicked acoustic guitar, soft female vocal, 96 BPM, melancholic and intimate, building to a full-band chorus\n```",
+        "Lyrics": "## Lyrics\n\nThe lyrics with structure tags, or `[Instrumental]`. Its place in the example:\n\n```\n===SEGMENT: Lyrics===\n[Intro - piano]\n\n[Verse 1]\nMoonlight on the window sill\nI can hear you breathing still\nThe city sleeping far away\nOnly we are awake today\n\n[Chorus - powerful]\nLet us burn like fireworks\nBright against the dark\nShort and full of colour\nThis is our spark\n\n[Bridge - whispered]\nIf tomorrow all dissolves\nAt least we shone\n\n[Outro - fade out]\n```",
+        "Reasoning": "## Reasoning\n\nName a specific ACE Music Flash behaviour and what you did about it, for\nexample why the tempo stayed in the caption, which caption conflict you turned\ninto an evolution, or how the lyrics fit the song length. Its place in the\nexample:\n\n```\n===SEGMENT: Reasoning===\nKept the tempo in the caption, the form the release's own examples use, and left key and metre to the model's plan since Flash has no metadata input. Gave each tag a single modifier and matched the piano and powerful-chorus cues to the caption so the two inputs do not disagree.\n```"
+      }
     }
   }
 }

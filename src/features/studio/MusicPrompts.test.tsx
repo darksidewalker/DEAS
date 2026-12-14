@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
-import { MusicPrompts, musicDialects } from './MusicPrompts';
+import { MusicPrompts, musicDialects, aceMusicFlashDialect } from './MusicPrompts';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => true), convertFileSrc: (p: string) => p }));
 vi.mock('../../lib/promptTools', () => ({ usePromptTools: () => ({ spellcheck: false, language: 'en-US', autocomplete: false }), DICTIONARY_EVENT: 'deas:spellcheck-dictionary', spellcheckWords: vi.fn(async () => []), spellcheckSuggest: vi.fn(async () => []) }));
@@ -88,4 +88,29 @@ it('a pending write cannot reach the fields after the music editors unmount', as
   await act(async () => { resolveWrite!({ prompt: 'stale', saw_images: 0 }); });
   expect(onLyrics).not.toHaveBeenCalled();
   expect(document.querySelector('[data-forge-apply]')).toBeNull();
+});
+
+const nativeWrites = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_forge_write').map(([, a]) => (a as { root: string; request: Record<string, unknown> }).request);
+
+it('the ACE Music Flash hammer writes with its own dialect, applies the Caption and never mentions metadata', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_forge_write' ? { segments: [{ label: 'Caption', body: 'warm indie folk, fingerpicked acoustic guitar, soft female vocal, 96 BPM' }, { label: 'Lyrics', body: '[Verse]\nhello' }, { label: 'Reasoning', body: 'kept the tempo in the caption' }], refused: false, prompt: 'warm indie folk', negative: null, characters: [], tools: [], rounds: 0, warnings: [], fixes: [] } : base(command, args));
+  const onStyle = vi.fn(), onSegments = vi.fn();
+  render(<I18nProvider><MusicPrompts endpoint="http://127.0.0.1:8188" root="/env" style="" lyrics="" onStyle={onStyle} onLyrics={vi.fn()}
+    actions={(field, value, set) => <button type="button" data-clear={field} disabled={!value} onClick={() => set('')}>clear {field}</button>}
+    ace={{ duration: 30, language: 'auto', onSegments, dialect: aceMusicFlashDialect }}/></I18nProvider>);
+  const styleField = document.querySelector('[data-music-field="style"]')!;
+  fireEvent.click(within(styleField as HTMLElement).getByRole('button', { name: 'Prompt Forge' }));
+  await screen.findByRole('option', { name: 'qwen' });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Idea or prompt to enhance' }), { target: { value: 'a song about the sea' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+  await waitFor(() => expect(nativeWrites()).toHaveLength(1));
+  // Its own native writer, told the song length and the language, and asked for the caption only — Flash plans key and metre itself.
+  expect(nativeWrites()[0]).toMatchObject({ target: 'ace_music', brief: 'a song about the sea\n\nSong length: about 30 seconds. Sung language: auto.\nNo lyrics yet.\nWrite the caption for this song; the Caption segment is what will be used.' });
+  await waitFor(() => expect((screen.getByRole('textbox', { name: 'Result' }) as HTMLTextAreaElement).value).toBe('warm indie folk, fingerpicked acoustic guitar, soft female vocal, 96 BPM'));
+  expect(document.querySelector('[data-forge-extras]')).toBeNull(); // no Metadata segment, so no "Also sets" row
+  fireEvent.click(screen.getByRole('button', { name: 'Use new prompt' }));
+  expect(onStyle).toHaveBeenCalledWith('warm indie folk, fingerpicked acoustic guitar, soft female vocal, 96 BPM');
+  expect(onSegments).toHaveBeenCalledOnce();
+  expect((onSegments.mock.calls[0][0] as { label: string }[]).map(x => x.label)).toEqual(['Caption', 'Lyrics', 'Reasoning']);
 });

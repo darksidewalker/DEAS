@@ -77,7 +77,7 @@ export function useForgeModels(endpoint: string, root?: string, active = true, n
   return { check, list, error, load, rev, usable, model: current, settledModel: settled.current, serverOnly: !nodepack && !localGguf, setModel };
 }
 
-/** `advice` off drops the compatibility note under the picker (the hammer overlay stays compact). */
+/** `advice` off drops the compatibility note under the picker (the hammer overlay and the Prompt Forge tab stay clean; Chat keeps it). */
 export function ModelSelect({ forge, advice = true }: { forge: ReturnType<typeof useForgeModels>; advice?: boolean }) {
   const { t } = useI18n();
   return <label className="forge-field"><span>{t('forge.model')}</span>

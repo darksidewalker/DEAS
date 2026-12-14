@@ -242,7 +242,7 @@ export function NativeForge({ root, canvasContext, target, forge, brief, setBrie
         {spec && root && !music && <button type="button" className="forge-ghost forge-head-push" data-forge-randomizer-open title={t('forge.random.open')} onClick={() => setRandomizer(true)}>{t('forge.random.title')}</button>}
         {spec && <button type="button" className="forge-ghost" data-forge-folds onClick={() => setFolds(allOpen ? [] : [...visible])}>{t(allOpen ? 'forge.closeAll' : 'forge.openAll')}</button>}
       </div>
-      <div className="forge-pickers">{header}<ModelSelect forge={forge}/></div>
+      <div className="forge-pickers">{header}<ModelSelect forge={forge} advice={false}/></div>
       {!root && <p className="field-help">{t('forge.noBackend')}</p>}
       {loadError && <p className="error-message" role="alert">{t('forge.native.noData')} {loadError}</p>}
       {modes.length > 1 && <div className="forge-group" role="group" aria-label={t('forge.format')}>

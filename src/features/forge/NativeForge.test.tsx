@@ -4,8 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { aspects } from '../../lib/resolution';
 import type { ForgeCanvasContext } from '../../lib/forgeCanvas';
-import type { NativeResult, NativeWrite } from '../../lib/forge';
-import {checkModel} from '../../lib/modelCheck';
+import type { ForgeModels, NativeResult, NativeWrite } from '../../lib/forge';
+import {checkModel,type ModelCheck} from '../../lib/modelCheck';
 import { NativeForge } from './NativeForge';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => true), convertFileSrc: (path: string) => path }));
@@ -14,8 +14,8 @@ const targets = { source: {}, creativity: [], targets: ['illustrious', 'anima', 
 const result: NativeResult = { segments: [{ label: 'Positive prompt', body: 'written city' }], prompt: 'written city', negative: 'blur', refused: false, characters: [], tools: [], rounds: 0, warnings: [], fixes: [] };
 const writes = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === 'native_forge_write').map(([, args]) => (args as { request: NativeWrite }).request);
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; };
-function view({ target = 'illustrious', root = '/env', model = 'openai:qwen', settledModel = model, brief = 'a city', detail = 5, canvasContext = context, onSend = vi.fn<Parameters<typeof NativeForge>[0]['onSend']>() }: { target?: string; root?: string; model?: string; settledModel?: string; brief?: string; detail?: number; canvasContext?: ForgeCanvasContext; onSend?: Parameters<typeof NativeForge>[0]['onSend'] } = {}) {
-  const forge = { check:checkModel(undefined), model, usable: [{ id: model, label: model }], setModel: vi.fn(), list: null, error: '', load: vi.fn(), rev: 0, settledModel, serverOnly: true };
+function view({ target = 'illustrious', root = '/env', model = 'openai:qwen', settledModel = model, brief = 'a city', detail = 5, canvasContext = context, onSend = vi.fn<Parameters<typeof NativeForge>[0]['onSend']>(), check = checkModel(undefined), list = null }: { target?: string; root?: string; model?: string; settledModel?: string; brief?: string; detail?: number; canvasContext?: ForgeCanvasContext; onSend?: Parameters<typeof NativeForge>[0]['onSend']; check?: ModelCheck; list?: ForgeModels | null } = {}) {
+  const forge = { check, model, usable: [{ id: model, label: model }], setModel: vi.fn(), list, error: '', load: vi.fn(), rev: 0, settledModel, serverOnly: true };
   return <I18nProvider><NativeForge root={root} canvasContext={canvasContext} target={target} forge={forge} brief={brief} setBrief={vi.fn()} detail={detail} setDetail={vi.fn()} creativity={5} setCreativity={vi.fn()} onSend={onSend}/></I18nProvider>;
 }
 const tile = (choice: string) => document.querySelector(`[data-forge-tile="aspect:${choice}"]`)!;
@@ -188,4 +188,12 @@ it('stops a write in progress without reporting an error', async () => {
   stop('FORGE_CANCELLED');
   await waitFor(() => expect(document.querySelector('[data-forge-cancel]')).toBeNull());
   expect(document.querySelector('.error-message')).toBeNull();
+});
+
+it('the native tab keeps the model compatibility note out of the picker (owner: not needed there)', async () => {
+  // A remote LLM check would carry a compatibility note; the Prompt Forge tab no longer shows it under the picker.
+  const check = checkModel(undefined, { name: 'openai:qwen', available: ['openai:qwen'], remote: true });
+  render(view({ check, list: { models: [{ id: 'openai:qwen', label: 'openai:qwen' }], errors: {}, creativity: [], shot_counts: [], default_shots: 'Auto' } }));
+  await screen.findByRole('button', { name: 'Open all' });
+  expect(document.querySelector('[data-model-integrity]')).toBeNull();
 });
