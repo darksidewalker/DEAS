@@ -2193,7 +2193,7 @@ async fn story_join_clips(
 /// serves both.
 fn story_join_chain(view: &Value, clips: &[String]) -> Vec<String> {
     let mut chain = clips.to_vec();
-    let Some(first) = chain.first().map(|id| id.clone()) else {
+    let Some(first) = chain.first().cloned() else {
         return chain;
     };
     let root = view["clips"]

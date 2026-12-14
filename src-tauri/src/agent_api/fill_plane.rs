@@ -7766,9 +7766,7 @@ mod tests {
                 "i2i",
                 None,
                 &sheet(r#"{"families":{"minimax-h3":{"denoise":0.99,"width":1280,"height":1280}}}"#),
-                Some(&extras(&format!(
-                    r#"{{"checkpoint":"minimax_h3/model.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{{"textEncoder":"minimax_h3.safetensors","clipType":"minimax","vae":"h3_video_vae.safetensors"}},"inputImage":"deas-inputs/pic.png","h3Edit":{{"shiftVideo":10,"shiftAudio":3}},"rtxPost":{{"upscale":{{"mode":"VSR","quality":"Ultra","scale":4.0}}}}}}"#
-                ))),
+                Some(&extras(r#"{"checkpoint":"minimax_h3/model.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{"textEncoder":"minimax_h3.safetensors","clipType":"minimax","vae":"h3_video_vae.safetensors"},"inputImage":"deas-inputs/pic.png","h3Edit":{"shiftVideo":10,"shiftAudio":3},"rtxPost":{"upscale":{"mode":"VSR","quality":"Ultra","scale":4.0}}}"#)),
                 None,
                 nvidia(),
             )
@@ -7862,9 +7860,7 @@ mod tests {
                 "refine",
                 None,
                 &sheet_h3,
-                Some(&extras(&format!(
-                    r#"{{"checkpoint":"minimax_h3/model.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{{"textEncoder":"minimax_h3.safetensors","clipType":"minimax","vae":"h3_video_vae.safetensors"}},"inputImage":"deas-inputs/pic.png","refine":{{"width":1024,"height":768,"denoise":0.5}},"rtxPost":{{"denoise":"Ultra"}}}}"#
-                ))),
+                Some(&extras(r#"{"checkpoint":"minimax_h3/model.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{"textEncoder":"minimax_h3.safetensors","clipType":"minimax","vae":"h3_video_vae.safetensors"},"inputImage":"deas-inputs/pic.png","refine":{"width":1024,"height":768,"denoise":0.5},"rtxPost":{"denoise":"Ultra"}}"#)),
                 None,
                 nvidia(),
             )
@@ -7887,9 +7883,7 @@ mod tests {
                 "inpaint",
                 None,
                 &sheet_h3,
-                Some(&extras(&format!(
-                    r#"{{"checkpoint":"minimax_h3/model.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{{"textEncoder":"minimax_h3.safetensors","clipType":"minimax","vae":"h3_video_vae.safetensors"}},"inputImage":"deas-inputs/pic.png","inputMask":"deas-masks/00000000-0000-0000-0000-000000000000.png","h3Edit":{{"shiftVideo":10,"shiftAudio":3}},"inpaintCrop":{{"x":0,"y":0,"width":512,"height":512,"targetWidth":512,"targetHeight":512}},"rtxPost":{{"denoise":"Ultra"}}}}"#
-                ))),
+                Some(&extras(r#"{"checkpoint":"minimax_h3/model.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{"textEncoder":"minimax_h3.safetensors","clipType":"minimax","vae":"h3_video_vae.safetensors"},"inputImage":"deas-inputs/pic.png","inputMask":"deas-masks/00000000-0000-0000-0000-000000000000.png","h3Edit":{"shiftVideo":10,"shiftAudio":3},"inpaintCrop":{"x":0,"y":0,"width":512,"height":512,"targetWidth":512,"targetHeight":512},"rtxPost":{"denoise":"Ultra"}}"#)),
                 None,
                 nvidia(),
             )

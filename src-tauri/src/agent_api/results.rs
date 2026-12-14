@@ -912,7 +912,7 @@ pub(crate) async fn dial_create(
     // pairs law, the name law, the inject vocabulary, the nuisance_dims range, the
     // folder shape — one home, never restated here.
     crate::jobs::dial_make::validate_dial_make_request(&request_body)
-        .map_err(|problem| invalid(problem))?;
+        .map_err(invalid)?;
     // The mid-cycle law, the same wall the RefMod creation door carries: a dial
     // create rides the queue and the cycle, so a live cycle refuses it here — a
     // second drain must never start, and the row must not queue into a drain it
@@ -1975,7 +1975,7 @@ impl RefmodBridge for FakeRefmodBridge {
 mod tests {
     /// The stock card fence is process-global: the two tests that put a cycle live
     /// serialize with each other and release the fence when they are done with it.
-    static LIVE_CYCLE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static LIVE_CYCLE_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     use super::super::config::AgentSettings;
     use super::super::cycle;
     use super::super::idempotency;
@@ -2838,7 +2838,7 @@ mod tests {
         // other fence test in the binary (measured: the claim itself answered
         // cycleInFlight beside a gated cycle test).
         let _gate = crate::resources::fence_test_gate();
-        let _guard = LIVE_CYCLE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = LIVE_CYCLE_TESTS.lock().await;
         plane
             .cycle
             .claim(CyclePhase::Unloading)
@@ -2873,7 +2873,7 @@ mod tests {
         let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
         // The fence law, the same gate as the grammar wall's test above.
         let _gate = crate::resources::fence_test_gate();
-        let _guard = LIVE_CYCLE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = LIVE_CYCLE_TESTS.lock().await;
         plane
             .cycle
             .claim(CyclePhase::Unloading)

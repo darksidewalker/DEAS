@@ -1377,7 +1377,7 @@ pub(crate) async fn queue_enqueue(
     // The §5 row identity the resolver learned; surfaced in the verdict answer.
     let mut model_handle: Option<String> = None;
     if let Some(reference) = model.as_deref() {
-        let entries = library_entries(&state)?;
+        let entries = library_entries(state)?;
         let resolved = resolver::resolve_with(
             &entries,
             reference,
@@ -1404,7 +1404,7 @@ pub(crate) async fn queue_enqueue(
     // categorized LoRA queues and runs (if its family truth breaks the backend, it
     // dies honestly at the drain, which is the intended posture).
     if lora_refs_are_hex(&body) {
-        resolve_lora_bag(&mut body, &library_entries(&state)?)?;
+        resolve_lora_bag(&mut body, &library_entries(state)?)?;
     }
     if family.is_empty() && !refmod && !dialmake {
         return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(
