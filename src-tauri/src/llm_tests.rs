@@ -480,7 +480,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert code == 0 and 'SECRET' not in out
     replies = [json.loads(l) for l in out.splitlines()]
     tool = {{'text':'<tool_call>x</tool_call>','finish':'stop'}}
-    assert replies == [{{'ready':True}}, tool, {{'error':'context'}}, {{'error':'failed'}}, tool], replies
+    assert replies == [{{'ready':True}}, tool, {{'error':'context','kind':'ValueError'}}, {{'error':'failed','kind':'RuntimeError'}}, tool], replies
     assert calls[0]['n_ctx'] == 32768 and sum(isinstance(c, dict) and 'model_path' in c for c in calls) == 1
     assert calls[1]['tool_choice'] == 'auto' and calls[1]['max_tokens'] == 9 and 'temperature' not in calls[1]
     assert calls[1]['messages'][0]['tool_calls'][0]['function']['arguments'] == {{'query':'x'}}
@@ -631,29 +631,47 @@ async fn managed_worker_subprocess_mock_fixtures_bound_logs_time_and_errors() {
     };
     std::fs::write(&module, fixture("os.write(1, b'native stdout fixture\\n')")).unwrap();
     assert_eq!(
-        run_worker(root.path(), input.clone(), Duration::from_secs(5))
-            .await
-            .unwrap(),
+        run_worker(
+            root.path(),
+            "fixture.gguf",
+            input.clone(),
+            Duration::from_secs(5)
+        )
+        .await
+        .unwrap(),
         "subprocess fixture"
     );
     std::fs::write(&module, fixture("raise RuntimeError('SECRET prompt')")).unwrap();
-    let error = run_worker(root.path(), input.clone(), Duration::from_secs(5))
-        .await
-        .unwrap_err();
+    let error = run_worker(
+        root.path(),
+        "fixture.gguf",
+        input.clone(),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap_err();
     assert!(!error.contains("SECRET"));
     std::fs::write(&module, fixture("os.write(2, b'x' * (300 * 1024))")).unwrap();
-    assert!(
-        run_worker(root.path(), input.clone(), Duration::from_secs(5))
-            .await
-            .unwrap_err()
-            .contains("byte limit")
-    );
+    assert!(run_worker(
+        root.path(),
+        "fixture.gguf",
+        input.clone(),
+        Duration::from_secs(5)
+    )
+    .await
+    .unwrap_err()
+    .contains("byte limit"));
     std::fs::write(&module, fixture("time.sleep(10)")).unwrap();
     let start = std::time::Instant::now();
     assert_eq!(
-        run_worker(root.path(), input, Duration::from_millis(100))
-            .await
-            .unwrap_err(),
+        run_worker(
+            root.path(),
+            "fixture.gguf",
+            input,
+            Duration::from_millis(100)
+        )
+        .await
+        .unwrap_err(),
         LOCAL_TIMED_OUT
     );
     assert!(start.elapsed() < Duration::from_secs(2));
@@ -1726,4 +1744,27 @@ fn a_server_on_this_machine_gets_the_local_time_limit() {
     ] {
         assert_eq!(at(remote), REMOTE_TIMEOUT, "{remote}");
     }
+}
+
+#[test]
+fn local_failure_log_line_names_the_file_step_and_type_but_no_message() {
+    let line = local_failure_line(
+        "Qwen3-24B/Qwen3 Q6_K-imat.gguf",
+        "round",
+        Some("failed"),
+        Some("RuntimeError"),
+        Some("0xc0000005"),
+    );
+    assert_eq!(
+        line,
+        "ERROR: Local LLM worker failed: model=Qwen3 Q6_K-imat.gguf stage=round error=failed type=RuntimeError exit=0xc0000005"
+    );
+    // Anything that is not a plain identifier is stripped, so a prompt cannot ride along.
+    let hostile = local_failure_line("m.gguf", "load", Some("x\"=1\nSECRET:{prompt}"), None, None);
+    let code = hostile.split(" error=").nth(1).unwrap();
+    assert_eq!(code, "x1SECRETprompt");
+    assert_eq!(
+        local_failure_line("m.gguf", "timeout", None, None, Some("")),
+        "ERROR: Local LLM worker failed: model=m.gguf stage=timeout"
+    );
 }
