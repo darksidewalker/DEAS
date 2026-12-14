@@ -58,6 +58,15 @@ export interface PostBadgeInput {
   derope?: boolean;
   deropeKeepBackground?: boolean;
   deropeDistilled?: boolean;
+  /** The pack's RTX refiner node fact for an IMAGE run (the `choices` truth): `false` = definitively
+   * absent, so the pressed image Run sends no `rtxPost` (the still law drops the stage) and the image
+   * count excludes it (W5). Absent/true = present or unknown (counted, "absent choices = unknown,
+   * allowed"). Video is untouched by this fact: the video count stands, and an active remembered stage
+   * still composes into `videoPost` - but the missing node name lands in the run row's `unavailable`
+   * dependency list (Workbench's video-post dependency push), so the pressed Run is BLOCKED there with
+   * the node named in the button title; no row is ever sent to be refused downstream (pinned in
+   * Workbench.part1.test.tsx, "node-less pack"). */
+  rtxNode?: boolean;
 }
 
 /** Active post-processing functions per category for the current pipeline. */
@@ -78,7 +87,15 @@ export function postCategoryFunctions(p: PostBadgeInput): Record<PostCategoryId,
       ...(p.deropeKeepBackground ? ['derope.keepBackground'] : []),
       ...(p.deropeDistilled ? ['derope.distilled'] : []),
     ] : [],
-    'tve-rtx': p.video ? (['denoise', 'deblur', 'rtxUpscale'] as const).filter(k => p.tve[k]) : [],
+    // Image runs carry the same RTX refine stages as video (`rtxPost`, owner ruling 2026-12-13: every image
+    // family); every other TVE category stays video-only. The image side derives from the SAME predicate
+    // as the other image cards (no duplicated `image` prop). The count describes the FULL image Run path:
+    // the viewer's refine/upscale-only (`only`) and AutoRefine passes drop `rtxPost` by design (the
+    // `only` arm of buildImageIntent and refineObjects' delete loop), so those runs are EXCLUDED from
+    // what this badge claims (D10); a music pipeline carries no RTX stage at all. The node-missing path
+    // (W5) is the third drop: a pack without `DaSiWa_RTX_UpscalerRefiner` sends no `rtxPost` on the
+    // pressed image Run either, so `rtxNode: false` excludes those stages while the video count stands.
+    'tve-rtx': (p.video || (imageEligible && p.rtxNode !== false)) ? (['denoise', 'deblur', 'rtxUpscale'] as const).filter(k => p.tve[k]) : [],
     'tve-loop': p.video && p.tve.loop ? ['loop'] : [],
     'tve-relay': p.video && p.tve.relayVsr ? ['relayVsr'] : [],
     'tve-frame': p.video && p.tve.frameGen ? ['frameGen'] : [],

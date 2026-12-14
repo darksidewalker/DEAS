@@ -1,0 +1,94 @@
+{
+  "_comment": "TEMPLATE for tools/deas_call.json - the optional deep-merge override of the CONFIG block in tools/deas_call.py. Copy this file to tools/deas_call.json and change ONLY what differs on your box; any key you leave out keeps the CONFIG value (deep merge: dicts merge key-wise, any other value wins). Point DEAS_CALL_CONFIG=<path> at a different override file. The CONFIG block in deas_call.py ships DEAS DEFAULTS as default (owner ruling 2026-12-12); BOX FACTS (models_root, dialmake_model, the rtx enable switch) ship as None/false in CONFIG and belong HERE. Every value below is an EXAMPLE box value, not a law - verify handles against GET /v1/models before trusting them.",
+
+  "_plane_comment": "The plane: the port lives in DEAS's Agent API panel (docs 1). timeout_s is for ordinary doors; generate_timeout_s is the ONE blocking wait:cycle call - it answers when the cycle ends, never time it out mid-cycle (docs 2).",
+  "base_url": "http://127.0.0.1:8790",
+  "api_key": "REPLACE-WITH-YOUR-KEY",
+  "timeout_s": 60,
+  "generate_timeout_s": 7500,
+
+  "_models_comment": "TEMPLATE values - replace every handle with yours (the shipped template carries NONE). alias -> {handle, family}. Handle = the 12-hex sha256 prefix from GET /v1/models; handles drift with library scans - when one 422s, re-discover there. family drives the wall-checks (canvas grids, the mode wall). rtxPost is family-blind since owner ruling 2026-12-13 (any image family, any image mode; the LEG law refuses rows that also carry refine/inputResize/inpaintCrop/a reshaping latentUpscale). A plain string value is a passthrough (handle/name/sha, no known family).",
+  "models": {
+    "anima":     { "handle": "<12-hex from GET /v1/models>", "family": "anima" },
+    "h3":        { "handle": "<12-hex from GET /v1/models>", "family": "minimax-h3" },
+    "h3-hybrid": { "handle": "<12-hex from GET /v1/models>", "family": "minimax-h3" },
+    "krea2":     { "handle": "<12-hex from GET /v1/models>", "family": "krea-2" },
+    "qwen21":    { "handle": "<12-hex from GET /v1/models>", "family": "qwen-image-2.1" },
+    "moss":      { "handle": "<12-hex from GET /v1/models>", "family": "moss-image" },
+    "sdxl":      { "handle": "<12-hex from GET /v1/models>", "family": "sdxl" },
+    "yue2":      { "handle": "<12-hex from GET /v1/models>", "family": "yue2" }
+  },
+  "default_model": "anima",
+  "default_film_model": "h3",
+
+  "_still_defaults_comment": "null = DO NOT STAMP: the family default rides (source 'stock') and the defaults-sheet value rides a dial-free row (source 'combo', docs 5.4) - stamping would shadow both. CONFIG ships width/height as None (owner ruling 2026-12-12): qwen21's family default is 2048^2, minimax-h3-image's is 1024x768 - set them HERE only if this box wants a house canvas.",
+  "still_defaults": {
+    "mode": "t2i",
+    "width": null,
+    "height": null,
+    "steps": null,
+    "cfg": null,
+    "sampler": null,
+    "scheduler": null,
+    "denoise": null
+  },
+  "film_defaults": {
+    "_comment": "EXAMPLE box values: the tested H3 ref2va recipe (docs 3.7). These stamp the ladder OBJECT; with --dial rack rows the ladder rides the defaults sheet instead (routes.rs:1440).",
+    "width": 512,
+    "height": 512,
+    "steps": 8,
+    "cfg": 1,
+    "sampler": "lcm",
+    "scheduler": "beta",
+    "frames": 73,
+    "frameRate": 24
+  },
+
+  "_seed_comment": "Seed policy (docs 2): null = do not stamp a seed (random per row); an integer = fixed seed, reproducible pixels. --seed overrides per row either way.",
+  "seed": null,
+  "output_prefix": "agent-call",
+
+  "_h3_comment": "h3Edit for H3 picture edits (docs 3.5); h3 block for H3 video rows (docs 3.6/3.7 - audioVae name copied verbatim from GET /v1/models, backslashes doubled in JSON).",
+  "h3_edit": { "shiftVideo": 10, "shiftAudio": 3 },
+  "h3": {
+    "audioVae": "Minimax\\minimax_h3_audio_vae_fp32.safetensors",
+    "shiftVideo": 10,
+    "shiftAudio": 3
+  },
+  "rack_strength": 1.0,
+
+  "_rtx_comment": "rtxPost (docs 3.5b + jobs_video_post.rs validate_rtx). enabled: CONFIG ships FALSE (DEAS attaches nothing unless the row says so); THIS box enables it here (rtx.enabled=true, the owner's box preference). Owner ruling 2026-12-13 makes rtxPost FAMILY-BLIND: it rides ANY image family and any image mode (t2i/i2i/inpaint/refine/upscale) - the old h3Edit/minimax-h3 pairing law is GONE. The remaining pairing law is the LEG law (W1 R1, ada732e): a row that ALSO carries refine, inputResize, inpaintCrop or a reshaping latentUpscale (scale != 1, or the regenerate block) refuses BY NAME with the shared words 'the RTX stage cannot yet measure that leg's output canvas - the legs can be combined later; until then run rtxPost alone on a plain row' (jobs_video_post.rs rtx_post_leg_refusal, ONE home for the door and the compiler). Closed shape: {denoise?, deblur?, upscale?:{mode,quality,scale}, chunkFrames?} - `enabled` is the tool's switch and never rides the row. scale legal 1..4, sane window below; --rtx-scale overrides upscale.scale per row.",
+  "rtx": {
+    "enabled": true,
+    "denoise": "High",
+    "upscale": { "mode": "VSR", "quality": "Ultra", "scale": 1.5 }
+  },
+  "rtx_scale_warn_below": 1.0,
+  "rtx_scale_warn_above": 2.0,
+
+  "_grids_comment": "Family canvas grids (docs 2 canvas law: the family plugin's multiple must divide every edge; 8 is the generic latent-grid floor). Unknown family degrades to the generic 8-alignment with a note.",
+  "family_grids": {
+    "anima": 16,
+    "moss-image": 16,
+    "krea-2": 16,
+    "minimax-h3": 32,
+    "minimax-h3-hyperflow": 32,
+    "sdxl": 64
+  },
+  "_modes_comment": "Which modes each family declares (GET /v1/families, measured 2026-12-12 on 0.4.5). minimax-h3 does NOT declare t2i - its still arm is i2i/inpaint; the H3 text-to-image family is minimax-h3-image, a different model.",
+  "family_modes": {
+    "anima": ["t2i", "i2i", "inpaint", "refine", "upscale"],
+    "moss-image": ["t2i", "i2i", "inpaint", "refine", "upscale"],
+    "sdxl": ["t2i", "i2i", "inpaint", "refine", "upscale"],
+    "krea-2": ["t2i", "i2i", "inpaint", "refine", "upscale"],
+    "qwen-image-2.1": ["t2i", "i2i", "inpaint", "refine", "upscale"],
+    "minimax-h3": ["i2i", "inpaint", "refine", "upscale", "refmod",
+                   "ref2va", "video", "t2v", "i2v", "v2v", "dialmake"],
+    "minimax-h3-hyperflow": ["ref2va", "video", "t2v", "i2v"]
+  },
+
+  "_paths_comment": "BOX FACTS: shipped as None in CONFIG - set them HERE. models_root is revealed by GET /v1/scan; the dial rack shelf is <models_root>/loras/dials/<name>.safetensors (docs 3.6b); dialmake's model is a folder-relative name under <models_root>/diffusion_models/ OR <models_root>/unet/ (jobs_dial_make.rs:607 scans exactly those two categories - the tool's mirror checks both). The value below is a PLACEHOLDER - fill it from GET /v1/scan; the dialmake_model example shows the combo-name SHAPE only.",
+  "models_root": "<your models root - revealed by GET /v1/scan>",
+  "dialmake_model": "<folder-relative H3-stack combo name, BACKSLASH separators on Windows, e.g. Minimax\\\\<file>.safetensors>",
+  "defaults_snapshot": "deas_call.snapshot.json"
+}

@@ -23,7 +23,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, maxRunLoras, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
 import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, readLtxSession, pollWorkbench, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus, type H3ImportedVideo } from '../../lib/jobs';
-import { chunkCount, defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
+import { chunkCount, defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, rtxPostRefusedLeg, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
 import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicBounds, musicMaxDuration, type AbcSettings, type MusicGenerationSettings, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
 import { MusicPrompts, aceMusicFlashDialect, type MusicField } from './MusicPrompts';
 import { MusicSettings } from './MusicSettings';
@@ -68,6 +68,7 @@ import { DeropeControls, defaultDerope, deropeNodes, fromDerope, isDeropePref, w
 import { DialStrip } from './DialStrip';
 import { DialRackDialog } from './DialRackDialog';
 import { DialPresetsDialog } from './DialPresetsDialog';
+import { DialCreateDialog } from './DialCreateDialog';
 import { dialTimeline } from '../../lib/dialCurve';
 import { dialNoCurveNames, dialOtherFamily, dialPipelineOf, isPickerDial } from '../../lib/dialInfo';
 import { useDialInfo } from './useDialInfo';
@@ -391,6 +392,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [tve,setTve]=usePref('studio.run.tve',defaultTve,isTvePref);
  const [deropePref,setDerope]=usePref('studio.run.derope',defaultDerope,isDeropePref);
  const [dialRows,setDialRows]=usePref<DialRow[]>('studio.run.dials',[],isDialRows);
+ const [dialCreateOpen,setDialCreateOpen]=useState(false);
  const audioEnhance=useAudioEnhance('post');
  const [streamDecode,setStreamDecode]=usePref('studio.run.streamDecode',false,isBoolean);
  const [h3Latent,setH3Latent]=usePref('studio.run.latent.h3',defaultLatent,isLatentPref);
@@ -857,6 +859,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // De-rope re-renders a plain MiniMax H3 generation from its own latent (not HyperFlow, not TVE).
  const derope=videoFamily==='minimax-h3'?deropePref:defaultDerope;
  const videoPost=isVideo?withDerope(toVideoPost(tve,{relayMemorySaverAvailable:!choices||choices.nodes.includes('DaSiWa_RelayVSRMemorySaver')}),derope):undefined;
+ // Image runs carry the SAME remembered TVE controls as `rtxPost` (owner ruling 2026-12-13: any image family,
+ // any image mode); the still law has no chunkFrames and no video-only stages, and the build follows
+ // the video arm's own node truth (absent choices = unknown, allowed).
+ const rtxStill=(!isVideo&&!isMusic)&&(!choices||choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner'))&&(tve.denoise||tve.deblur||tve.rtxUpscale)
+  ?{...(tve.denoise?{denoise:tve.denoiseQuality}:{}),...(tve.deblur?{deblur:tve.deblurQuality}:{}),...(tve.rtxUpscale?{upscale:{mode:tve.rtxMode,quality:tve.rtxQuality,scale:tve.rtxScale}}:{})}
+  :undefined;
  // Offered for adding: the dial files of the list, less those the pack's catalog says were made for another model family (the node refuses them on
  // MiniMax H3). Without a catalog every dial file is offered, as before.
  const dialFiles=dialCatalog(dialListed??[]).filter(f=>!dialOtherFamily(dialInfo.map?.[f]));
@@ -1163,10 +1171,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const wiredWildcard:typeof wildcard=wildcardEnabled?{...wildcard,...(Object.keys(wildcardVars.lib).length?{variables_json:JSON.stringify(wildcardVars.lib),variable_selections:JSON.stringify(prunePins(negative,wildcardVars.lib,prunePins(positive,wildcardVars.lib,parsePins(wildcard.variable_selections))))}:{})}:wildcard;
   const common={recipeId:'checkpoint-text-to-image-diagnostic',version:1,...(lyingSigmaActive&&!only?{lyingSigma:{...lyingSigma}}:{}),...(animaLoraRequested?{animaLoraRemap:true}:{}),...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),positivePrompt:submittedPrompts.positive,negativePrompt:submittedPrompts.negative,checkpoint,seed,cfg,sampler,scheduler,outputPrefix:naming,...(wildcardPacks.preview?{wildcardSeed:wildcardPackSeed}:{}),...(wildcardEnabled?{wildcard:wiredWildcard}:{}),...(activeLoras.length?{loras:activeLoras}:{}),...(split&&family?.clipType?{diffusion:{textEncoder,...(dualClip&&textEncoder2?{textEncoder2}:{}),clipType:family.clipType,vae,family:family.id}}:{}),...(family?{family:family.id}:{}),...(family?.id==='moss-image'&&mossSkip.trim()?{skipLayers:mossSkip.trim()}:{}),...(h3Image?{h3Edit:{shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,...(h3Director?{ref2img:true,audioVae,...(imageRefmods.length?{refmods:imageRefmods.map((r,n)=>({slot:n+1,name:r.name,strength:r.strength,...(r.description?{description:r.description}:{})}))}:{})}:{})},...(regenerateEnabled&&!only?{latentUpscale:regenerateUpscale()}:latentEnabled&&!only?{latentUpscale:{model:latentModel,scale:latentPref.scale,steps:latentPref.steps,denoise:latentPref.denoise,...(latentAdvanced?{advanced:latentAdvanced}:{})}}:{})}:{}),...(imageRefs.length&&referenceMethod?(referenceMethod==='revision'?{imageReference:{visionModel:refVision,images:imageRefs.map(r=>({image:comfyName(r.item)||r.item.path!,strength:r.strength}))}}:{nativeImageReference:{method:referenceMethod,images:imageRefs.map(r=>comfyName(r.item)||r.item.path!)}}):{}),...(options?{options}:{}),...(optionsPref.previewOnly&&!only?{previewOnly:true as const}:{}),...(out.imageFormat!=='png'||out.imageCompression!==44?{imageFormat:out.imageFormat,imageCompression:out.imageCompression}:{})} as const;
   const resized=!!upscaleModel||target.width!==only?.size.width||target.height!==only?.size.height;
-  return Object.freeze(only
-   ?{...common,width:target.width,height:target.height,steps:refineSigmas?refineSigmas.length-1:steps,...(refineSigmas?{sigmas:refineSigmas}:{}),inputImage:only.image,denoise:only.upscaleOnly?0:refineDenoise,...(resized?{inputResize:{...target,crop:'disabled' as const}}:{}),...(upscaleModel?{upscaleModel}:{})}
-   :{...common,...(h3Image&&includeFaceRefine&&imageFaceRefine?{faceRefine:{...faceRefineBlock}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),
-    ...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})});
+  if(only)return Object.freeze({...common,width:target.width,height:target.height,steps:refineSigmas?refineSigmas.length-1:steps,...(refineSigmas?{sigmas:refineSigmas}:{}),inputImage:only.image,denoise:only.upscaleOnly?0:refineDenoise,...(resized?{inputResize:{...target,crop:'disabled' as const}}:{}),...(upscaleModel?{upscaleModel}:{})});
+  // The FULL image row. W1 leg law (mirror: `jobs_video_post::rtx_post_leg_refusal`, both walls): the engine
+  // refuses `rtxPost` beside refine / inputResize / inpaintCrop / a reshaping latentUpscale, so a composed
+  // run strips the stage exactly like the `only` arm and AutoRefine drop it. The inpaint crop leg rides the
+  // run row (it needs the editor's mask bounds), where `run` re-checks the composed row with the same mirror.
+  const row={...common,...(h3Image&&includeFaceRefine&&imageFaceRefine?{faceRefine:{...faceRefineBlock}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})} as DiagnosticImageIntentV1;
+  return Object.freeze(rtxStill&&!rtxPostRefusedLeg(row)?{...row,rtxPost:rtxStill}:row);
  }
  /** `only` = Post-process: the refine/upscale pass alone on that image (an image-to-image job), without a first generation. */
  /** `step` = a continuity planner step (H3): its seconds and action replace the controls, and the finished job's clip is pinned to it. */
@@ -1236,7 +1247,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    }
    if(!activeRun(ticket))return;
    admitted=true;
-   const job=await runWorkbenchJob(endpoint,Object.freeze(inputMask?{...withLayers,inputMask,...(maskBlur?{maskBlur}:{}),...(inpaintCrop?{inpaintCrop}:{})}:withLayers),ticket.admissionEpoch);
+   // The run row re-checks the engine's leg law on the COMPOSED row: the inpaint crop leg rides here (it
+   // needs the editor's mask bounds) and refuses `rtxPost` beside it exactly like the built legs did
+   // (W1); every other leg was already checked in buildImageIntent.
+   const sentRow=inputMask?{...withLayers,inputMask,...(maskBlur?{maskBlur}:{}),...(inpaintCrop?{inpaintCrop}:{})}:{...withLayers};
+   if(rtxPostRefusedLeg(sentRow))delete sentRow.rtxPost;
+   const job=await runWorkbenchJob(endpoint,Object.freeze(sentRow),ticket.admissionEpoch);
    started=job;
    if(activeRun(ticket)){setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSelectedJob(job.id);if(from)setSources(s=>({...s,[job.id]:from}));setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));}
    if(automaticSam&&activeRun(ticket)){setSamBusy(true);const result=await autoRefine(endpoint,intent,automaticSam,ticket.admissionEpoch,job.id);if(activeRun(ticket)){if(result.job){setJobs(list=>[result.job!,...list.filter(j=>j.id!==result.job!.id)]);setSelectedJob(result.job.id);setSelectedOutput(0);}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}}
@@ -1292,7 +1308,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const png=sourcePng??await flattenImages([{id:'source',name:picked!.name,src:picked!.src,x:0,y:0,...sourceSize,visible:true}],sourceSize.width,sourceSize.height);
    const sourceImage=await uploadMask(endpoint,png);
    Object.assign(intent,{width:sourceSize.width,height:sourceSize.height,inputImage:sourceImage,denoise:settings.denoise});
-   for(const key of ['inputResize','inputLayers','inputMask','maskBlur','inpaintCrop','upscaleModel','refine','lyingSigma','faceRefine'] as const)delete intent[key];
+   for(const key of ['inputResize','inputLayers','inputMask','maskBlur','inpaintCrop','upscaleModel','refine','lyingSigma','faceRefine','rtxPost'] as const)delete intent[key];
    if(refs.length&&method){const uploaded=await Promise.all(refs.map(r=>uploadInput(endpoint,r.item.path!)));if(method==='revision')intent.imageReference={visionModel:vision,images:uploaded.map((image,i)=>({image,strength:refs[i].strength}))};else intent.nativeImageReference={method,images:uploaded};}
    if(!activeRun(ticket))return;
    admitted=true;const result=await autoRefine(endpoint,intent,settings,ticket.admissionEpoch,null,selectedMasks.map(m=>({name:m.name,png:Array.from(m.png)})));
@@ -2592,6 +2608,9 @@ const promptTools=forgeContext&&<>
    if(intent.wildcard){setWildcard(structuredClone(intent.wildcard));setWildcardEnabled(true);}
    if(intent.h3Edit){setVideo({...defaultVideo,shiftVideo:intent.h3Edit.shiftVideo,shiftAudio:intent.h3Edit.shiftAudio,...(intent.h3Edit.audioVae?{audioVae:intent.h3Edit.audioVae}:{})});setH3Ref2Img(intent.h3Edit.ref2img===true||!!intent.h3Edit.refmods?.length);setH3Denoise(intent.denoise??1);setH3Latent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...h3Latent,enabled:false});setImageRefmods(intent.h3Edit.refmods?.map(r=>({name:r.name,strength:r.strength,description:r.description??''}))??[]);}
    if(intent.refine){setPost(true);setPostTiled(!!intent.refine.tiled);setUpscale(intent.refine.width/intent.width);setRefineDenoise(intent.refine.denoise);setUpscaleModel(intent.refine.upscaleModel??'');}
+   // A still intent's own RTX stage seeds the shared TVE memory; each field is assigned only when the intent carries it.
+   const stillRtx=intent.rtxPost;
+   if(stillRtx)setTve({...tve,rtxUpscale:!!stillRtx.upscale,...(stillRtx.upscale?{rtxMode:stillRtx.upscale.mode,rtxQuality:stillRtx.upscale.quality,rtxScale:stillRtx.upscale.scale}:{}),denoise:!!stillRtx.denoise,...(stillRtx.denoise?{denoiseQuality:stillRtx.denoise}:{}),deblur:!!stillRtx.deblur,...(stillRtx.deblur?{deblurQuality:stillRtx.deblur}:{})});
   }
   return true;
  };
@@ -2703,6 +2722,7 @@ const promptTools=forgeContext&&<>
   latent:latentEnabled,
   streamDecode:streamRequested,
   tve,
+  rtxNode:!choices||choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner'),
   refine:post,
   imageUpscaleModel:upscaleModelPref,
   sam:samEnabled,
@@ -2728,7 +2748,7 @@ const promptTools=forgeContext&&<>
  const postCategories=postCategoryOrder.map(id=>{
   const count=postByCategory[id].length;
   const active=count>0;
-  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image&&!moss:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:isVideo;
+  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image&&!moss:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?isVideo||(!isVideo&&!isMusic):isVideo;
   const reason=id==='audio'?(!isMusic&&!isVideo?t('studio.run.post.reason.audioVideoOnly'):isVideo&&videoFamily==='wan'&&audioEnhance.mode!=='off'?t('studio.run.post.reason.audioManualOnly'):'')
    :id==='latent'?(h3MaskedEdit?t('studio.run.post.reason.latentMasked'):!latent?t('studio.run.post.reason.latentOnly'):latentProblems[0]??'')
    :id==='face-analysis'?(!(h3Image||isVideo&&isH3Video(videoFamily))?t('studio.faceRefine.h3Only'):faceRefineAutoEnabled&&faceRefineAutoUnavailable?faceRefineAutoUnavailable:'')
@@ -2736,7 +2756,8 @@ const promptTools=forgeContext&&<>
    :(id==='refine'||id==='model'&&!isVideo)?(isVideo||isMusic?t('studio.run.post.reason.imageOnly'):h3Image?t('studio.run.h3EditHint'):moss?t('studio.plan.imageOnly'):'')
    :id==='derope'?(!(isVideo&&videoFamily==='minimax-h3')?t('studio.run.post.reason.h3VideoOnly'):'')
    :id==='regenerate'?(!regenerateAvailable?t(h3MaskedEdit?'studio.run.post.reason.regenerateMasked':'studio.run.post.reason.h3VideoOnly'):regenerateProblems[0]??'')
-   :!isVideo?t('studio.run.post.reason.videoOnly'):'';
+   :id==='tve-rtx'&&isMusic?t('studio.run.post.reason.videoOnly') /* D15: the panel's own fallback for a TVE stage on music already says this; the card must not stay silent */
+   :!isVideo&&id!=='tve-rtx'?t('studio.run.post.reason.videoOnly'):'';
   const title=t(id==='audio'?'studio.audioEnhance.title':id==='latent'?'studio.run.post.group.latent':id==='face-analysis'?'studio.samVideo.title':id==='sam'?'studio.sam.title':id==='refine'?'studio.run.post.group.refine':id==='model'?'studio.run.post.model':id==='derope'?'studio.run.derope.title':id==='regenerate'?'studio.run.regenerate.title':tveTitles[id as TveCategoryId]);
   return {id,title,count,active,available,reason};
  });
@@ -3097,7 +3118,7 @@ const promptTools=forgeContext&&<>
         {isVideo&&videoFamily==='minimax-h3'?<DeropeControls value={deropePref} onChange={setDerope} allow={choices} onRead={loadChoices} conflict={continuityOn&&plan.outputMode==='segment'&&nextStep(plan)?.continuity.sourceKind==='video'}/>:<p className="field-help" data-post-unavailable="derope">{t('studio.run.post.reason.h3VideoOnly')}</p>}
        </div>
        {(Object.keys(tveSections) as TveCategoryId[]).map(id=><div key={id} className="wb-post-category" data-post-category={id} hidden={openPostCategory!==id}>
-        {isVideo?<fieldset className="wb-group" data-post-group={id}><legend>{t(tveTitles[id])}</legend><TvePostControls section={tveSections[id]} value={tve} onChange={setTve} allow={choices} onRead={loadChoices} fps={fps} modelCard={false} onRelayDownload={d=>setCompanionDownload({target:d.target,download:{entry:d.entry,files:[d.file]}})}/>{onOpenVideoPost&&<button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button>}</fieldset>:<><p className="field-help" data-post-unavailable={id}>{t('studio.run.post.reason.videoOnly')}</p>{onOpenVideoPost&&<fieldset className="wb-group" data-post-group={id}><legend>{t(tveTitles[id])}</legend><button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button></fieldset>}</>}
+        {(isVideo||(id==='tve-rtx'&&!isVideo&&!isMusic))?<fieldset className="wb-group" data-post-group={id}><legend>{t(tveTitles[id])}</legend><TvePostControls section={tveSections[id]} image={!isVideo} value={tve} onChange={setTve} allow={choices} onRead={loadChoices} fps={fps} modelCard={false} onRelayDownload={d=>setCompanionDownload({target:d.target,download:{entry:d.entry,files:[d.file]}})}/>{onOpenVideoPost&&<button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button>}</fieldset>:<><p className="field-help" data-post-unavailable={id}>{t('studio.run.post.reason.videoOnly')}</p>{onOpenVideoPost&&<fieldset className="wb-group" data-post-group={id}><legend>{t(tveTitles[id])}</legend><button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button></fieldset>}</>}
        </div>)}
       </div>
      </div>
@@ -3134,10 +3155,11 @@ const promptTools=forgeContext&&<>
  </section>,forgeHost)}
  {showDials&&<dialog ref={dialsDialog} className="continuity-overlay" data-dials-settings aria-label={t('studio.run.dock.dials')} onCancel={e=>{e.preventDefault();closeDials();}}>
   <header className="continuity-overlay-header"><h2>{t('studio.run.dock.dials')}</h2><button ref={dialsClose} type="button" onClick={closeDials}>{t('studio.close')}</button></header>
-  <div className="continuity-overlay-body"><DialStrip value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} seconds={dialSpan.seconds} onRead={loadChoices} conflicts={dialConflicts} rackRef={rackButton} onOpenRack={()=>setRackOpen(true)} onOpenPresets={()=>setDialPresetsOpen(true)} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh}/></div>
+  <div className="continuity-overlay-body"><DialStrip value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} seconds={dialSpan.seconds} onRead={loadChoices} conflicts={dialConflicts} rackRef={rackButton} onOpenRack={()=>setRackOpen(true)} onOpenPresets={()=>setDialPresetsOpen(true)} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} onOpenCreate={()=>setDialCreateOpen(true)}/></div>
  </dialog>}
- {showDials&&rackOpen&&<DialRackDialog value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} onRead={loadChoices} timeline={dialSpan} steps={steps} conflicts={dialConflicts} endpoint={endpoint} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} pipeline={dialPipeline} onClose={()=>{setRackOpen(false);rackButton.current?.focus();}}/>}
+ {showDials&&rackOpen&&<DialRackDialog value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} onRead={loadChoices} timeline={dialSpan} steps={steps} conflicts={dialConflicts} endpoint={endpoint} modelsDir={modelsDir} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} pipeline={dialPipeline} onClose={()=>{setRackOpen(false);rackButton.current?.focus();}}/>}
  {showDials&&dialPresetsOpen&&!rackOpen&&<DialPresetsDialog endpoint={endpoint} rows={dialRows} seconds={dialSpan.seconds} onLoad={setDialRows} onClose={()=>setDialPresetsOpen(false)}/>}
+ {showDials&&dialCreateOpen&&<DialCreateDialog endpoint={endpoint} modelsDir={modelsDir} onClose={()=>setDialCreateOpen(false)} onSaved={()=>loadChoices()}/>}
  {continuityOpen&&continuityAvailable&&!planVisible&&<ContinuityOverlay blocker={dialTransitionBlock?t('studio.dials.conflict.transition'):undefined} captureTransition={continuityAvailable&&videoFamily&&model&&split&&naming!==null&&!dialTransitionBlock?()=>{
     const epoch=admissionEpoch.current,capturedEndpoint=endpoint,uploads=new Set<string>();
     const identify=(item:MediaItem,force=false)=>{const name=!force&&comfyName(item);if(name)return name;uploads.add(item.path!);return item.path!;};

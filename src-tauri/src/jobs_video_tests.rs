@@ -4522,13 +4522,14 @@ fn dials_reject_everything_this_version_does_not_send() {
             edit(&mut r["time"]);
         })
     };
-    // Family: MiniMax H3 video only, an empty list included. HyperFlow Flash is MiniMax H3 here.
+    // Family: the arm-aware wall — MiniMax H3 video OR the h3Edit.ref2img still
+    // arm, an empty list included. HyperFlow Flash is MiniMax H3 here.
     for mut other in [ltx(), wan()] {
         for rows in [json!([dial_row(1.0)]), json!([])] {
             other["dials"] = rows;
             assert!(compile(&other)
                 .unwrap_err()
-                .contains("MiniMax H3 video only"));
+                .contains("MiniMax H3 video or the h3Edit.ref2img still-image arm only"));
         }
     }
     let mut hyperflow = h3();

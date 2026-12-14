@@ -1,0 +1,40 @@
+{
+  "_comment": "TEMPLATE - copy to tools/deas_kit.json and fill in the box's own values. The local file is git-excluded (.git/info/exclude) so the key never enters a commit.",
+  "base_url": "http://127.0.0.1:8790",
+  "api_key": "YOUR-KEY",
+  "timeout_s": 60,
+  "generate_timeout_s": 7500,
+  "upload_timeout_s": 300,
+  "download_timeout_s": 300,
+  "default_model": null,
+  "default_family": null,
+  "outputs_root": "<REPLACE: your DEAS output directory>",
+  "inputs_root": "<REPLACE: your DEAS input directory>",
+  "models": {
+    "_comment": "alias -> 12-hex handle (or a full name/sha passed straight through). Handles drift with library scans: re-discover with 'deas_kit.py models' or GET /v1/models. TEMPLATE values - replace every handle with yours.",
+    "h3": "<12-hex from GET /v1/models>",
+    "h3-hybrid": "<12-hex from GET /v1/models>",
+    "anima": "<12-hex from GET /v1/models>",
+    "krea2": "<12-hex from GET /v1/models>",
+    "qwen21": "<12-hex from GET /v1/models>",
+    "moss": "<12-hex from GET /v1/models>",
+    "sdxl": "<12-hex from GET /v1/models>",
+    "yue2": "<12-hex from GET /v1/models>"
+  },
+  "_battery_comment": "OPTIONAL box facts for tools/deas_battery.py (T16): the round-trip input placement, the dial-rack names and the probe output prefixes. EVERY key is optional. The probe model handles ship as NO code default: the alias law resolves them from the 'models' map above (a battery handle set HERE overrides that). Handles drift with library scans (re-discover with GET /v1/models); input_placement empty = auto-resolve the first image on the shelf (DEAS_BATTERY_INPUT env wins over both).",
+  "battery": {
+    "anima_handle": "<12-hex from GET /v1/models>",
+    "sdxl_handle": "<12-hex from GET /v1/models>",
+    "krea2_handle": "<12-hex from GET /v1/models>",
+    "qwen21_handle": "<12-hex from GET /v1/models>",
+    "moss_handle": "<12-hex from GET /v1/models>",
+    "h3_handle": "<12-hex from GET /v1/models>",
+    "yue2_handle": "<12-hex from GET /v1/models>",
+    "h3_input_placement": "<your input placement from GET /v1/inputs>",
+    "input_placement": "",
+    "rack_dial": "dials/h3_evil_dread.safetensors",
+    "curve_dial": "dials/h3_motion.safetensors",
+    "probe_prefix": "battery-probe",
+    "roundtrip_prefix": "battery-rt"
+  }
+}

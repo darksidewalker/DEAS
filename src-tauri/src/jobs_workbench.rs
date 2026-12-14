@@ -300,6 +300,11 @@ impl Jobs {
             .and_then(|e| e.approved_plan())
             .map(|p| p.request.backend);
         crate::jobs_video_post::validate_rtx_hardware(&intent, plan_backend.as_ref())?;
+        // The still arm's `rtxPost` is NGX-only by definition: the same plan fact gates it (mirror of the
+        // agent door's fill_plane call), so a Studio row refuses before any card is spent.
+        if intent.get("rtxPost").is_some() {
+            crate::jobs_video_post::validate_rtx_hardware_still(plan_backend.as_ref())?;
+        }
         validate_compile_triton(
             &intent,
             engine.and_then(|e| e.owned_triton(&base_url)),

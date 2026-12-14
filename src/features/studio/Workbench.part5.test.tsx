@@ -1789,7 +1789,7 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
   {category:'vae',name:'minimax_h3_video_vae_fp16.safetensors',path:'/m/vae',size:1,info:null},
   {category:'vae',name:'minimax_h3_audio_vae_fp32.safetensors',path:'/m/avae',size:1,info:null},
  ]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DaSiWaTiledDiffusion','DEAS_VideoPostprocessGate','DaSiWaH3DeropePrepare','DaSiWaH3DeropeRecover','DaSiWaH3TiledUpscale'],deropeKeepBackground:true}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DaSiWa_RTX_UpscalerRefiner','DaSiWaTiledDiffusion','DEAS_VideoPostprocessGate','DaSiWaH3DeropePrepare','DaSiWaH3DeropeRecover','DaSiWaH3TiledUpscale'],deropeKeepBackground:true}});
  const onOpenVideoPost=vi.fn();
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}} onOpenVideoPost={onOpenVideoPost}/></I18nProvider>);
  await waitFor(()=>expect(document.querySelector('[data-model-picker]')?.textContent).toContain('a.safetensors'));
@@ -1800,7 +1800,7 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  expect(cards().filter(c=>c.querySelector('[data-post-card-tve]')).map(c=>c.dataset.postCard)).toEqual(['tve-rtx','tve-loop','tve-relay','tve-frame']);
  expect(document.querySelector('[data-post-card="tve-relay"] [data-post-card-tve]')?.textContent).toBe('TVE');
  // Audio/video categories stay unavailable on image pipelines, with 0 active functions.
- for(const id of ['audio','latent','regenerate','face-analysis','derope','tve-rtx','tve-loop','tve-relay','tve-frame']){
+ for(const id of ['audio','latent','regenerate','face-analysis','derope','tve-loop','tve-relay','tve-frame']){
   const card=document.querySelector<HTMLButtonElement>(`[data-post-card="${id}"]`)!;
   expect(card.dataset.postState).toBe('unavailable');
   expect(card.dataset.postCount).toBe('0');
@@ -1808,7 +1808,15 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
   fireEvent.click(card);
   expect(card.getAttribute('aria-expanded')).toBe('false');
  }
- expect(document.querySelector('[data-dock-tab="post"] .wb-dock-badge')).toBeNull();
+ // The RTX card rides EVERY image pipeline now (2026-12-13 family-wide ruling): available, and the
+ // remembered denoise pref already lights it on this sdxl run. The fixture's pack carries the refiner
+ // node: W5 gates the image count on that node fact (a pack without it sends no rtxPost on the
+ // pressed Run, so the count excludes it), and the composed state below needs the node to stay honest.
+ const rtxCard=document.querySelector<HTMLButtonElement>('[data-post-card="tve-rtx"]')!;
+ expect(rtxCard.dataset.postState).toBe('active');
+ expect(rtxCard.dataset.postCount).toBe('1');
+ expect(rtxCard.disabled).toBe(false);
+ expect(document.querySelector('[data-dock-tab="post"] .wb-dock-badge')?.textContent).toBe('1');
  const before=captureStudioSettings();
  const refineCard=document.querySelector<HTMLButtonElement>('[data-post-card="refine"]')!;
  fireEvent.click(refineCard);
@@ -1825,7 +1833,10 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  fireEvent.click(screen.getByRole('checkbox',{name:'Tiled refine (DaSiWa Tiled Diffusion)'}));
  expect(refineCard.dataset.postState).toBe('active');
  expect(refineCard.dataset.postCount).toBe('2');
- expect(document.querySelector('[data-dock-tab="post"] .wb-dock-badge')?.textContent).toBe('2');
+ expect(document.querySelector('[data-dock-tab="post"] .wb-dock-badge')?.textContent).toBe('3');
+ // W1: the composed state stays on the cards - the refusal is at the ROW, not the control: a composed
+ // Run sends the leg WITHOUT `rtxPost` (the engine refuses the pair by name; pinned in
+ // Workbench.rtxStill.test.tsx), while the badge keeps counting the toggles each card owns.
  fireEvent.click(screen.getByRole('button',{name:'Close'}));
  expect(document.activeElement).toBe(refineCard);
  // Pipeline-incompatible categories cannot open or navigate to another workspace.
@@ -1869,6 +1880,23 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  expect(document.querySelector<HTMLButtonElement>('[data-post-card="audio"]')!.disabled).toBe(false);
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(document.querySelector('[data-dock-tab="post"] .wb-dock-badge')?.textContent).toBe('8');
+ expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
+test('the music pipeline gives every TVE card its reason sentence - the RTX card is no longer silent (D15)',async()=>{
+ await mountMusic('Music (Text to Music)');
+ dock('Post-Processing');
+ // A music pipeline carries no RTX stage: the card stays unavailable, but it must NAME the reason
+ // instead of rendering an empty tooltip - the same sentence the panel's own fallback shows.
+ const card=document.querySelector<HTMLButtonElement>('[data-post-card="tve-rtx"]')!;
+ expect(card.dataset.postState).toBe('unavailable');
+ expect(card.disabled).toBe(true);
+ expect(card.title).toBe('Video generation pipelines only.');
+ for(const id of ['tve-loop','tve-relay','tve-frame'] as const){
+  const other=document.querySelector<HTMLButtonElement>(`[data-post-card="${id}"]`)!;
+  expect(other.disabled).toBe(true);
+  expect(other.title).toBe('Video generation pipelines only.');
+ }
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
 

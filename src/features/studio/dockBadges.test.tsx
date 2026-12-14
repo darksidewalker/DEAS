@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { activeWildcards, changedOptions, postCategoryFunctions, postCategoryOrder, tveCategories } from './dockBadges';
+import { activeWildcards, changedOptions, postCategoryFunctions, postCategoryOrder } from './dockBadges';
 import { defaultOptions } from './OptionsPanel';
 import { defaultTve } from './TvePostControls';
 import { defaultWildcard } from '../../lib/wildcard';
@@ -72,7 +72,11 @@ test('post category function counts match nested switches and reconcile with the
  expect(imgCat.sam).toEqual(['sam']);
  expect(imgCat.latent).toEqual([]);
  expect(imgCat.derope).toEqual([]);
- for(const id of tveCategories)expect(imgCat[id]).toEqual([]);
+ // D17: the image RTX count derives from the SAME eligibility predicate as the other image cards
+ // (no duplicated `image` prop), so a non-video non-music input counts its remembered RTX stages;
+ // D10: every other TVE category stays video-only, and a music pipeline carries no RTX stage at all.
+ expect(imgCat['tve-rtx']).toEqual(['denoise','rtxUpscale']);
+ for(const id of ['tve-loop','tve-relay','tve-frame'] as const)expect(imgCat[id]).toEqual([]);
 
  const h3Image=postCategoryFunctions({...image,h3Image:true});
  expect(h3Image.refine).toEqual([]);
@@ -84,4 +88,12 @@ test('post category function counts match nested switches and reconcile with the
  expect(music.refine).toEqual([]);
  expect(music.sam).toEqual([]);
  expect(music.audio).toEqual(['audio']);
+ // D10: with music set, the derived image predicate excludes the RTX stage entirely.
+ expect(music['tve-rtx']).toEqual([]);
+ // W5: the node-missing drop - a pack that definitively lacks the RTX refiner node sends no rtxPost on
+ // the pressed image Run, so the image count excludes those stages; the video count stands (a missing
+ // node lands in `unavailable` and blocks Run there), and an unknown node fact keeps counting.
+ expect(postCategoryFunctions({...image,rtxNode:false})['tve-rtx']).toEqual([]);
+ expect(postCategoryFunctions({...image,rtxNode:true})['tve-rtx']).toEqual(['denoise','rtxUpscale']);
+ expect(postCategoryFunctions({...h3Video,rtxNode:false})['tve-rtx']).toEqual(['denoise','rtxUpscale']);
 });

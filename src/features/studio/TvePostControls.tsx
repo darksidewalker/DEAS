@@ -68,7 +68,7 @@ export function relayIssue(p:TvePref,allow:RecipeAllowlist|null,tveStream=false)
 /** The TVE post stages (seamless loop → model upscale or RelayVSR → RTX refine → frame generation), each marked as pulled from TVE. */
 /** One TVE stage of the controls; the Post-Processing dock gives each its own card, the TVE tab renders all. */
 export type TveSection='rtx'|'loop'|'relayVsr'|'frameGen';
-export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,modelCard=true,onRelayDownload,section}:{value:TvePref;onChange:(next:TvePref)=>void;allow:RecipeAllowlist|null;onRead?:()=>void;disabled?:boolean;fps?:number;/** false = the Post dock renders the upscale-model card in its own group. */modelCard?:boolean;/** Opens the host's embedded Library download for a missing RelayVSR file; absent = the Library tab's catalog search. */onRelayDownload?:(download:RelayDownload)=>void;/** Only this stage (no upscale-model card); absent = every stage. */section?:TveSection}){
+export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,modelCard=true,onRelayDownload,section,image=false}:{value:TvePref;onChange:(next:TvePref)=>void;allow:RecipeAllowlist|null;onRead?:()=>void;disabled?:boolean;fps?:number;/** false = the Post dock renders the upscale-model card in its own group. */modelCard?:boolean;/** Opens the host's embedded Library download for a missing RelayVSR file; absent = the Library tab's catalog search. */onRelayDownload?:(download:RelayDownload)=>void;/** Only this stage (no upscale-model card); absent = every stage. */section?:TveSection;/** The IMAGE dock card (RTX stage only): hides the memory-tier block, whose controls (`diskOutput`, `chunkFrames`) are `videoPost` consumers the image arm never sends (W6). Video pages are untouched. */image?:boolean}){
  const {t}=useI18n();
  // Defaults first: a preference saved before a stage existed lacks its fields.
  const set=(patch:Partial<TvePref>)=>onChange({...defaultTve,...value,...patch});
@@ -91,7 +91,8 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
  const show=(s:TveSection)=>!section||section===s;
  const rtxRefine=value.denoise||value.deblur||value.rtxUpscale,rtxFrames=value.frameGen&&value.engine==='rtx';
  // RTX memory serves every RTX node: alone, it follows the refine stage; with frames only, frame generation.
- const memory=!section?rtxRefine||rtxFrames:section==='rtx'?rtxRefine:section==='frameGen'&&rtxFrames&&!rtxRefine;
+ // The image card never offers the memory block: its arm sends neither diskOutput nor chunkFrames (W6).
+ const memory=!image&&(!section?rtxRefine||rtxFrames:section==='rtx'?rtxRefine:section==='frameGen'&&rtxFrames&&!rtxRefine);
  const rifeSelect=(k:'rifeModel'|'loopModel')=><select data-tve-post={k} aria-label={t('studio.tve.post.engineRife')} disabled={disabled} value={value[k]} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({[k]:e.target.value})}>{!rifeModels.includes(value[k])&&<option value={value[k]}>{value[k]||t('studio.run.latent.choose')}</option>}{rifeModels.filter(m=>k==='rifeModel'||m.toLowerCase().endsWith('.safetensors')).map(m=><option key={m} value={m}>{m}</option>)}</select>;
  return <div className="tve-post" data-tve-post data-tve-section={section}>
   {show('loop')&&<div className="wb-option" data-tve-post="loop"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="loopEnabled" disabled={disabled||!loopNode} checked={!!value.loop} onChange={e=>set({loop:e.target.checked})}/>{t('studio.tve.post.loop')}</label>{badge}</span>

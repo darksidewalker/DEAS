@@ -353,6 +353,80 @@ impl RefmodBridge for StockRefmodBridge {
     }
 }
 
+// ── The dial-creation seam (owner ruling 2026-12-10 21:55: "dial creates MUST go
+// through the queue -> generate API call method. otherwise you lock up the box and
+// kill your engine, the text encoder is massive and loading it kills your engine.")
+// ─────────────────────────────────────────────────────────────────────────────────
+
+/// The stock *Create dial* verbs the DRAIN needs, behind the same boxed seam shape
+/// as [`RefmodBridge`]: production runs the stock maker path in-process, a test
+/// fakes it with no backend and no card. OWNER RULING: a dial make is a QUEUE ROW
+/// (`mode: "dialmake"`) that drains inside the VRAM cycle — the maker graph must
+/// NEVER be posted to the backend outside a cycle, and this seam is the ONLY place
+/// that POST happens. The studio dialog carries no cancel verb either (intent
+/// parity: no cancel door; the job is one encoder pass).
+pub(crate) trait DialMakeBridge: Send + Sync {
+    /// Post ONE dial-make submission through the stock maker path, DURING the
+    /// cycle drain. Everything stock-side stays stock: the H3-stack membership
+    /// wall, the folder-combo pin to the configured library root (the seat law),
+    /// the graph compile and the `/prompt` POST under the plane's own
+    /// `deas-dial-make-<uuid>` client id. The answer carries the backend
+    /// `promptId` only — the row's correlation is the drain's job.
+    fn submit(&self, request: Value) -> BoxFuture<'static, Result<Value, String>>;
+
+    /// One prompt's backend posture through the stock queue/history reads
+    /// (`{state: queued|running|done|failed+error|cancelled}` — terminal history
+    /// states first, queue placement after). The runner's poll loop owns the
+    /// cadence and the terminal words (the cycle's `TERMINAL_DIALMAKE_WORDS`).
+    fn status(&self, prompt_id: String) -> BoxFuture<'static, Result<Value, String>>;
+}
+
+/// Production bridge: the stock maker path (`jobs_dial_make::
+/// dial_make_submit_to_backend` / `dial_make_backend_status`) called in-process.
+/// The submit leg stands under the SAME E29 law as the RefMod export (a POST
+/// straight into the backend queue gates on the readiness window, the cycle.rs
+/// one-gate home); the status leg is a fast [`endpoint_now`] read, never the
+/// ready window. `models_dir` is NOT carried by the bridge: the submit resolves
+/// the configured models root through the SAME boot wiring the plane's walls
+/// read ([`super::boot::from_app`], per call — an environment opened after boot
+/// is seen), because the stock submit needs it for BOTH the H3-stack scan and
+/// the seat pin.
+pub(crate) struct StockDialMakeBridge {
+    app: tauri::AppHandle,
+}
+
+impl StockDialMakeBridge {
+    pub(crate) fn new(app: tauri::AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl DialMakeBridge for StockDialMakeBridge {
+    fn submit(&self, request: Value) -> BoxFuture<'static, Result<Value, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let base_url = StockRefmodBridge::endpoint_gated(&app).await?;
+            let models_dir = super::boot::from_app(&app)
+                .and_then(|source| {
+                    source
+                        .roots
+                        .first()
+                        .map(|root| root.to_string_lossy().into_owned())
+                })
+                .filter(|dir| !dir.trim().is_empty());
+            crate::jobs::dial_make::dial_make_submit_to_backend(base_url, request, models_dir).await
+        })
+    }
+
+    fn status(&self, prompt_id: String) -> BoxFuture<'static, Result<Value, String>> {
+        let app = self.app.clone();
+        Box::pin(async move {
+            let base_url = endpoint_now(&app)?;
+            crate::jobs::dial_make::dial_make_backend_status(base_url, prompt_id).await
+        })
+    }
+}
+
 /// The closed `conceptType` vocabulary, mirrored from `jobs_refmod::CONCEPTS` (five
 /// words; nothing else compiles). A law-named test pins the five against that home.
 /// `pub(crate)` from LEG AF2-M24c: the queue door's refmod-row grammar (fill_plane's
@@ -378,6 +452,9 @@ static REFMOD_FIELDS: [&str; 7] = [
 /// shorthand side, so the door's wall mirrors stock, it is never the only guard.
 const REFMOD_DESCRIPTION_CHARS: usize = 4_000;
 const REFMOD_MAX_SAVED: usize = 8;
+/// Body cap for `POST /v1/dials`: the pairs text carries one 'A ||| B' line per
+/// pair plus comments — 16 KiB cannot honestly be exceeded.
+const MAX_DIAL_BODY: usize = 16 * 1024;
 
 /// Body cap for `POST /v1/refmods`: a 4000-character description, twelve placed media
 /// references and eight saved names cannot honestly exceed 64 KiB.
@@ -796,6 +873,186 @@ fn refmod_unknown(problem: String, id: &str) -> ApiError {
         ));
     }
     stock_fault(problem)
+}
+
+/// `POST /v1/dials` — the dial-creation door (owner ruling 2026-12-10 21:55): one
+/// `MAIDialMake` submission ENQUEUED as a `mode: "dialmake"` queue row through the
+/// queue door's ONE home ([`super::routes::queue_enqueue`]) — OWNER RULING 2026-12-10
+/// 21:55: dial creates ride the queue and the VRAM cycle; NOTHING is posted to the
+/// backend at this door (the maker graph drains inside a cycle through the chain's
+/// dialmake arm). The answer carries the ROW id plus the `queued` placement word;
+/// the caller MUST issue `POST /v1/generate {"wait":"cycle"}` to drain it, and later
+/// posture rides `GET /v1/dials/{id}`. No cancel door: the studio dialog carries
+/// none (intent parity).
+///
+/// Wall order (the shipped one): body cap, body parse, the closed `DIAL_MAKE_KEYS`
+/// grammar validated by the ONE stock validator (`jobs_dial_make::
+/// validate_dial_make_request`) — `bodyInvalid` FIRST — then the mid-cycle wall,
+/// then the models-root wall. `folder` stays optional: the seat law pins the
+/// effective save to the configured library root inside the drain's submit, and
+/// that pin stays authoritative.
+pub(crate) async fn dial_create(
+    State(state): State<PlaneState>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    let invalid = |hint: String| ApiError::new(ErrorKind::BodyInvalid).with_hint(hint);
+    let bytes = body::to_bytes(request.into_body(), MAX_DIAL_BODY)
+        .await
+        .map_err(|error| {
+            invalid(format!(
+                "body unreadable or over {MAX_DIAL_BODY} bytes: {error}"
+            ))
+        })?;
+    let request_body: Value = serde_json::from_slice(&bytes).map_err(|error| {
+        invalid(format!(
+            "body must be a JSON object: model, pairs, name?, subjects (required, non-blank), inject?, debias?, nuisance_dims?, folder?: {error}"
+        ))
+    })?;
+    // The closed grammar is the stock validator's, word for word: unknown keys, the
+    // pairs law, the name law, the inject vocabulary, the nuisance_dims range, the
+    // folder shape — one home, never restated here.
+    crate::jobs::dial_make::validate_dial_make_request(&request_body)
+        .map_err(invalid)?;
+    // The mid-cycle law, the same wall the RefMod creation door carries: a dial
+    // create rides the queue and the cycle, so a live cycle refuses it here — a
+    // second drain must never start, and the row must not queue into a drain it
+    // would race.
+    let live = state.cycle.live();
+    if live.phase != CyclePhase::Idle {
+        return Err(ApiError::new(ErrorKind::CycleInFlight).with_hint(format!(
+            "a VRAM cycle is live (phase '{}', cycle '{}'); dial creation rides the queue and the VRAM cycle, so it is refused until the cycle answers idle — a second drain must never start",
+            super::cycle::phase_word(live.phase),
+            live.cycle_id.clone().unwrap_or_default(),
+        )));
+    }
+    // The models root is the SAME source the library index reads
+    // ([`PlaneState::models_roots`]): the first root is the configured library root
+    // the seat law pins the save to. `None` is the honest no-readable-environment
+    // posture — the door refuses rather than walking a guessed folder.
+    let models_dir = state
+        .models_roots()
+        .and_then(|roots| roots.first().map(|root| root.to_string_lossy().into_owned()))
+        .filter(|dir| !dir.trim().is_empty());
+    if models_dir.is_none() {
+        return Err(ApiError::new(ErrorKind::ModelMissing).with_hint(
+            "dial creation needs a readable models library root; no approved environment is readable (open one, or scan the library first)",
+        ));
+    }
+    // The enqueue rides the QUEUE DOOR's one home: the same body grammar, the same
+    // fill plane, the same spool append a `mode: "dialmake"` POST /v1/queue row
+    // takes. The queue door re-runs the validator (its own defense) and refuses
+    // nothing this door already admitted.
+    let mut queue_body = serde_json::Map::new();
+    queue_body.insert("mode".to_owned(), json!("dialmake"));
+    if let Some(fields) = request_body.as_object() {
+        for (key, value) in fields {
+            queue_body.insert(key.clone(), value.clone());
+        }
+    }
+    let answer = super::routes::queue_enqueue(&state, queue_body).await?;
+    Ok(Json(json!({
+        "ok": true,
+        // The id is the QUEUE ROW's id: the drain's dialmake arm posts the maker
+        // graph inside the cycle and correlates the backend prompt id to this row
+        // (GET /v1/dials/{id} reads the row's posture).
+        "rowId": answer["id"].clone(),
+        "status": answer["status"].clone(),
+    })))
+}
+
+/// `GET /v1/dials/{id}` — one dial-make ROW's posture by the row id the creation
+/// answer carries: the spool row's own lifecycle (`queued` -> `draining` reads as
+/// `running` -> terminal), the one home the studio's native status polls through
+/// too ([`dial_row_view`]). An id that is not a queue row answers the stock
+/// `missing` word, never an error. The rack law: a terminal `done` with a name
+/// carries `dial` — the `dials/<name>.safetensors` reference a rack row names,
+/// resolved through the one home (`jobs_dial_make::saved_dial_reference`); an
+/// empty name computed WITHOUT saving, so no reference rides.
+pub(crate) async fn dial_status(
+    State(state): State<PlaneState>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    let Some(id) = path_segment(request.uri().path(), "/v1/dials/", "") else {
+        return Err(ApiError::new(ErrorKind::RouteNotFound)
+            .with_hint("GET /v1/dials/{id} takes exactly one dial-make id segment"));
+    };
+    let view = dial_row_view(&state, id)?;
+    Ok(Json(json!({ "ok": true, "dialMake": view })))
+}
+
+/// The ONE read of a dial-make row's posture (owner ruling 2026-12-10 21:55): the
+/// spool row's lifecycle mapped to the wire vocabulary the studio dialog and the
+/// HTTP status door both read — `queued`, `draining` -> `running`, `done` (carrying
+/// `name`/`saved` and, for a saved name, the rack law's `dial` reference through
+/// the one home), `failed` (the terminal report's detail when the cell persists
+/// one for this row, an honest fallback otherwise), `cancelled`, `wedged` (read as
+/// a failed row: the watchdog latched it and the dial never saved). An id that is
+/// not a DIALMAKE-family queue row — an unknown id, or a foreign row's id (a render
+/// or refmod row on the same spool) — answers the stock `missing` word, never an
+/// error.
+///
+/// `pub(crate)` for the studio's native status command (the dialog's
+/// submit-then-poll UX rides this same read; no second home).
+pub(crate) fn dial_row_view(state: &PlaneState, id: &str) -> Result<Value, ApiError> {
+    let rows = state.spool.snapshot().map_err(|problem| {
+        ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+            "the queue spool could not be read: {problem}"
+        ))
+    })?;
+    let Some(row) = rows.iter().find(|row| row.id == id) else {
+        return Ok(json!({ "state": "missing" }));
+    };
+    // B3: only dialmake-family rows answer this door — a foreign row id (a render or
+    // refmod row riding the same spool) answers the SAME missing word as an unknown
+    // id, never the foreign row's lifecycle. One predicate, one home.
+    if row.envelope.pointer("/recipe/recipeId").and_then(Value::as_str)
+        != Some(fill_plane::DIALMAKE_RECIPE_ID)
+    {
+        return Ok(json!({ "state": "missing" }));
+    }
+    let name = super::spool::envelope_field(&row.envelope, "name")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let view = match row.status {
+        super::spool::RowStatus::Queued => json!({ "state": "queued" }),
+        super::spool::RowStatus::Draining => json!({ "state": "running" }),
+        super::spool::RowStatus::Done => {
+            let mut view = json!({
+                "state": "done",
+                "name": name,
+                "saved": !name.is_empty(),
+            });
+            if !name.is_empty() {
+                if let Some(reference) = crate::jobs::dial_make::saved_dial_reference(&name) {
+                    view["dial"] = json!(reference);
+                }
+            }
+            view
+        }
+        super::spool::RowStatus::Failed => {
+            // The cycle's persisted terminal report carries the row's detail when
+            // THIS row's drain answered in the cell's current report; an older
+            // cycle's report is gone, and the honest fallback names that.
+            let live = state.cycle.live();
+            let error = live
+                .report
+                .as_ref()
+                .and_then(|report| report["rows"].as_array())
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|entry| entry["id"] == json!(id))
+                        .and_then(|entry| entry["detail"].as_str())
+                })
+                .unwrap_or("the dial make failed during the cycle drain");
+            json!({ "state": "failed", "error": error })
+        }
+        super::spool::RowStatus::Cancelled => json!({ "state": "cancelled" }),
+        super::spool::RowStatus::Wedged => json!({
+            "state": "failed",
+            "error": "the watchdog latched onto this row while it was in flight (wedged); the dial was not saved",
+        }),
+    };
+    Ok(view)
 }
 
 /* -------- THE SHARED REFMOD EXPORT GRAMMAR (SINGLE-HOME LAW, LEG AF2-M24c) --------
@@ -1351,6 +1608,20 @@ pub(crate) fn refmod_cancel_route(
     Box::pin(refmod_cancel(state, request).map(IntoResponse::into_response))
 }
 
+pub(crate) fn dial_create_route(
+    state: State<PlaneState>,
+    request: Request,
+) -> BoxFuture<'static, Response> {
+    Box::pin(dial_create(state, request).map(IntoResponse::into_response))
+}
+
+pub(crate) fn dial_status_route(
+    state: State<PlaneState>,
+    request: Request,
+) -> BoxFuture<'static, Response> {
+    Box::pin(dial_status(state, request).map(IntoResponse::into_response))
+}
+
 pub(crate) fn session_get_route(
     state: State<PlaneState>,
     request: Request,
@@ -1702,6 +1973,9 @@ impl RefmodBridge for FakeRefmodBridge {
 
 #[cfg(test)]
 mod tests {
+    /// The stock card fence is process-global: the two tests that put a cycle live
+    /// serialize with each other and release the fence when they are done with it.
+    static LIVE_CYCLE_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     use super::super::config::AgentSettings;
     use super::super::cycle;
     use super::super::idempotency;
@@ -2495,6 +2769,428 @@ mod tests {
         assert!(
             super::super::routes::registered_methods("/v1/videos/join") == vec!["POST"],
             "the path serves POST only; every other method rides the closed 405"
+        );
+    }
+
+    /* ---------- owner ruling 2026-12-10 21:55: the dial-creation doors ---------- */
+
+    /// The dial doors no longer carry a bridge seam of their own (OWNER RULING:
+    /// the maker graph drains INSIDE the cycle; the queue door is the enqueue
+    /// home), so the tests read the plane's SPOOL: a refusal lands no row, an
+    /// admission lands exactly one queued `dialmake` row — and nothing ever
+    /// reaches a backend from a door (there is no door-side seam to reach).
+    fn queued_dial_rows(plane: &PlaneState) -> Vec<super::super::spool::QueueRow> {
+        plane
+            .spool
+            .snapshot()
+            .expect("healthy spool")
+            .into_iter()
+            .filter(|row| row.envelope["mode"] == json!("dialmake"))
+            .collect()
+    }
+
+    fn dial_request() -> Value {
+        json!({
+            "model": "MiniMaxH3/h3_motion.safetensors",
+            "pairs": "a calm face ||| a tense face",
+            "name": "calm dial",
+            "subjects": "a young woman"
+        })
+    }
+
+    /// Mints a dialmake row and moves it to `status` (the drain's CAS, same
+    /// seam the cycle uses), returning the row id.
+    fn mint_dial_row(
+        plane: &PlaneState,
+        status: super::super::spool::RowStatus,
+    ) -> String {
+        let row = plane
+            .spool
+            .append_dial_make_row(&dial_request())
+            .expect("row lands");
+        if status != super::super::spool::RowStatus::Queued {
+            assert!(
+                plane
+                    .spool
+                    .set_status(
+                        &row.id,
+                        super::super::spool::RowStatus::Queued,
+                        status
+                    )
+                    .expect("CAS"),
+                "the row moves to {status:?}"
+            );
+        }
+        row.id
+    }
+
+    #[tokio::test]
+    async fn the_dial_door_refuses_an_unknown_key_before_any_row_lands() {
+        // Closed grammar (the stock validator, one home): an unknown key answers
+        // bodyInvalid and the spool stays empty — catch-before-cycle. A live cycle
+        // sits on top so the wall order grammar -> cycle -> root -> enqueue is
+        // pinned from both ends: grammar answers first either way.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        // The fence law (resources.rs): EVERY fence-reaching test takes the global
+        // gate across its whole claim-test-release span — the module-local mutex
+        // alone serializes only against these two tests, and the claim races every
+        // other fence test in the binary (measured: the claim itself answered
+        // cycleInFlight beside a gated cycle test).
+        let _gate = crate::resources::fence_test_gate();
+        let _guard = LIVE_CYCLE_TESTS.lock().await;
+        plane
+            .cycle
+            .claim(CyclePhase::Unloading)
+            .expect("claim a live cycle");
+        let body = json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","grain":1});
+        let error = dial_create(
+            State(plane.clone()),
+            door_post("/v1/dials", &body.to_string()),
+        )
+        .await
+        .expect_err("an unknown key is refused");
+        assert_eq!(error.body_json()["reason"], "bodyInvalid");
+        assert!(
+            error.body_json()["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("grain")),
+            "the hint names the offending key"
+        );
+        assert!(
+            queued_dial_rows(&plane).is_empty(),
+            "a refused body lands no row"
+        );
+        crate::resources::fence_release();
+    }
+
+    #[tokio::test]
+    async fn the_dial_door_refuses_a_live_cycle_before_any_row_lands() {
+        // The mid-cycle law: a dial create rides the queue and the cycle, so a
+        // live cycle answers cycleInFlight and the spool stays empty — a second
+        // drain must never start.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        // The fence law, the same gate as the grammar wall's test above.
+        let _gate = crate::resources::fence_test_gate();
+        let _guard = LIVE_CYCLE_TESTS.lock().await;
+        plane
+            .cycle
+            .claim(CyclePhase::Unloading)
+            .expect("claim a live cycle");
+        let body = dial_request();
+        let error = dial_create(
+            State(plane.clone()),
+            door_post("/v1/dials", &body.to_string()),
+        )
+        .await
+        .expect_err("a live cycle refuses the dial create");
+        assert_eq!(error.body_json()["reason"], "cycleInFlight");
+        assert!(
+            error.body_json()["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("second drain")),
+            "the hint names the wall"
+        );
+        assert!(
+            queued_dial_rows(&plane).is_empty(),
+            "a refused dial create lands no row"
+        );
+        crate::resources::fence_release();
+    }
+
+    #[tokio::test]
+    async fn the_dial_door_holds_the_stock_pairs_laws() {
+        // The pairs law is the stock validator's: every live line carries '|||',
+        // and an all-comments block is not a live pair.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        for pairs in ["no separator here", "# only comments ||| x", ""] {
+            let body = json!({"model":"MiniMaxH3/h3.safetensors","pairs":pairs,"subjects":"a face"});
+            let error = dial_create(
+                State(plane.clone()),
+                door_post("/v1/dials", &body.to_string()),
+            )
+            .await
+            .expect_err("the pairs law refuses");
+            assert_eq!(error.body_json()["reason"], "bodyInvalid", "pairs: {pairs}");
+        }
+        assert!(
+            queued_dial_rows(&plane).is_empty(),
+            "a refused body lands no row"
+        );
+    }
+
+    /// M1 (PRF2-A): the `subjects` presence law rides the creation door too — a
+    /// subjects-less, null or blank request refuses `bodyInvalid` naming the key and
+    /// the reason (the maker node validates it; a subjects-less row would spend the
+    /// whole cycle dying at backend validation), and no row lands. One home: the
+    /// stock validator, the same wall `POST /v1/queue`'s dialmake arm rides.
+    #[tokio::test]
+    async fn the_dial_door_refuses_a_subjects_less_request() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        let cases: Vec<Value> = vec![
+            json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b"}),
+            json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","subjects":null}),
+            json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","subjects":"  "}),
+            json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","subjects":5}),
+        ];
+        for body in cases {
+            let error = dial_create(
+                State(plane.clone()),
+                door_post("/v1/dials", &body.to_string()),
+            )
+            .await
+            .expect_err("the subjects law refuses at the door");
+            assert_eq!(error.body_json()["reason"], "bodyInvalid", "{body}");
+            assert!(
+                error.body_json()["hint"]
+                    .as_str()
+                    .is_some_and(|hint| hint.contains("subjects")),
+                "the hint names the key: {body}"
+            );
+        }
+        assert!(
+            queued_dial_rows(&plane).is_empty(),
+            "a refused body lands no row"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_dial_door_enqueues_a_dialmake_row_through_the_queue_home() {
+        // OWNER RULING 2026-12-10 21:55: the door ENQUEUES — the answer carries the
+        // ROW id plus the placement word, and the spool holds exactly one queued
+        // `dialmake` row whose envelope carries the closed request. Nothing is
+        // posted: the door has no backend seam at all, and the maker graph rides
+        // the drain (POST /v1/generate).
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = tempfile::tempdir().expect("model root tempdir");
+        // The queue-time disk wall reads the H3-stack scan off the library root:
+        // place the model file the body names, or the door (rightly) refuses it.
+        let model_dir = root.path().join("diffusion_models").join("MiniMaxH3");
+        std::fs::create_dir_all(&model_dir).expect("model dir");
+                // The scan detects H3-stack by the file's own header: a declared
+        // modelspec.architecture is what makes this fixture honest.
+        let header = serde_json::json!({"__metadata__":{"modelspec.architecture":"MiniMax-H3/video"},"x":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}).to_string();
+        let mut fixture = (header.len() as u64).to_le_bytes().to_vec();
+        fixture.extend_from_slice(header.as_bytes());
+        fixture.extend_from_slice(&[0u8; 4]);
+        std::fs::write(model_dir.join("h3_motion.safetensors"), fixture).expect("model file");
+        let library = Some(super::super::resolver::IndexSource {
+            index_dir: dir.path().to_path_buf(),
+            roots: vec![root.path().to_path_buf()],
+        });
+        let mut plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        plane.library = library;
+        let body = dial_request();
+        let answer = dial_create(State(plane.clone()), door_post("/v1/dials", &body.to_string()))
+            .await
+            .expect("the creation door answers");
+        assert_eq!(answer.0["status"], "queued");
+        assert!(
+            answer.0["rowId"].as_str().is_some_and(|id| !id.is_empty()),
+            "the answer carries the row id: {answer:?}"
+        );
+        let rows = queued_dial_rows(&plane);
+        assert_eq!(rows.len(), 1, "exactly one row lands");
+        let row = &rows[0];
+        assert_eq!(row.id, answer.0["rowId"].as_str().expect("row id"));
+        assert_eq!(
+            row.status,
+            super::super::spool::RowStatus::Queued,
+            "the row waits for the drain"
+        );
+        assert_eq!(
+            row.envelope["recipe"]["recipeId"],
+            json!(super::super::fill_plane::DIALMAKE_RECIPE_ID)
+        );
+        assert_eq!(row.envelope["mode"], json!("dialmake"));
+        assert_eq!(
+            super::super::spool::envelope_field(&row.envelope, "model"),
+            Some(json!("MiniMaxH3/h3_motion.safetensors"))
+        );
+        assert_eq!(
+            super::super::spool::envelope_field(&row.envelope, "pairs"),
+            Some(json!("a calm face ||| a tense face"))
+        );
+        assert_eq!(
+            super::super::spool::envelope_field(&row.envelope, "name"),
+            Some(json!("calm dial"))
+        );
+        assert!(row.job_id.is_none(), "no prompt exists until the drain");
+    }
+
+    #[tokio::test]
+    async fn the_dial_door_refuses_without_a_readable_library_root() {
+        // No readable models library: the door refuses with modelMissing instead
+        // of walking a guessed folder, and no row lands (the seat law would die
+        // at the drain without a root to pin).
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        let body = dial_request();
+        let error = dial_create(State(plane.clone()), door_post("/v1/dials", &body.to_string()))
+            .await
+            .expect_err("no readable models root is refused");
+        assert_eq!(error.body_json()["reason"], "modelMissing");
+        assert!(
+            queued_dial_rows(&plane).is_empty(),
+            "a refused dial create lands no row"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_dial_status_door_reads_the_row_posture_and_the_rack_reference() {
+        // The row's lifecycle, mapped: queued, draining -> running, done with the
+        // rack law's reference for a saved name (normalized the way the maker
+        // writes it) and none for an unsaved one, cancelled, wedged read as a
+        // failed row, failed with the honest fallback, and the stock `missing`
+        // word for an id that is not a row — never an error.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        let queued = mint_dial_row(&plane, super::super::spool::RowStatus::Queued);
+        let running = mint_dial_row(&plane, super::super::spool::RowStatus::Draining);
+        let done = mint_dial_row(&plane, super::super::spool::RowStatus::Done);
+        let failed = mint_dial_row(&plane, super::super::spool::RowStatus::Failed);
+        let cancelled = mint_dial_row(&plane, super::super::spool::RowStatus::Cancelled);
+        let wedged = mint_dial_row(&plane, super::super::spool::RowStatus::Wedged);
+        for (id, want) in [
+            (queued.clone(), json!({"state": "queued"})),
+            (running.clone(), json!({"state": "running"})),
+            (cancelled.clone(), json!({"state": "cancelled"})),
+        ] {
+            let answer = dial_status(
+                State(plane.clone()),
+                door_get(&format!("/v1/dials/{id}")),
+            )
+            .await
+            .expect("the status door answers");
+            assert_eq!(answer.0["dialMake"], want, "{id}");
+        }
+        // A saved done carries the reference; the name normalizes spaces to '_'.
+        let answer = dial_status(
+            State(plane.clone()),
+            door_get(&format!("/v1/dials/{done}")),
+        )
+        .await
+        .expect("the status door answers");
+        assert_eq!(answer.0["dialMake"]["state"], "done");
+        assert_eq!(answer.0["dialMake"]["name"], "calm dial");
+        assert_eq!(answer.0["dialMake"]["saved"], true);
+        assert_eq!(
+            answer.0["dialMake"]["dial"],
+            "dials/calm_dial.safetensors",
+            "the rack law's reference, normalized the way the maker writes it"
+        );
+        // A failed row answers the honest fallback (no report persists in this
+        // plane); a wedged row reads as failed — the watchdog latched it.
+        let answer = dial_status(
+            State(plane.clone()),
+            door_get(&format!("/v1/dials/{failed}")),
+        )
+        .await
+        .expect("the status door answers");
+        assert_eq!(answer.0["dialMake"]["state"], "failed");
+        assert_eq!(
+            answer.0["dialMake"]["error"],
+            "the dial make failed during the cycle drain"
+        );
+        let answer = dial_status(
+            State(plane.clone()),
+            door_get(&format!("/v1/dials/{wedged}")),
+        )
+        .await
+        .expect("the status door answers");
+        assert_eq!(answer.0["dialMake"]["state"], "failed");
+        assert!(
+            answer.0["dialMake"]["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("wedged")),
+            "the wedge rides the error"
+        );
+        // An id that is not a row: the stock missing word, never an error.
+        let answer = dial_status(
+            State(plane.clone()),
+            door_get("/v1/dials/not-a-row"),
+        )
+        .await
+        .expect("the missing word is an answer");
+        assert_eq!(answer.0["dialMake"]["state"], "missing");
+    }
+
+    #[tokio::test]
+    async fn the_dial_status_door_answers_missing_for_a_foreign_row_id() {
+        // B3: the door answers dialmake-family rows only — a RENDER row riding the
+        // same spool answers the SAME missing word as an unknown id, never the
+        // foreign row's lifecycle; the dialmake row itself still answers its posture.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        let done = mint_dial_row(&plane, super::super::spool::RowStatus::Done);
+        let render_row = super::super::spool::QueueRow {
+            id: "foreign-render-row".to_owned(),
+            created_at: 1_700_000_000_000,
+            status: super::super::spool::RowStatus::Done,
+            envelope: json!({
+                "apiVersion": 1,
+                "recipe": { "recipeId": super::super::fill_plane::VIDEO_RECIPE_ID, "version": 1 },
+                "family": "minimax-h3",
+                "mode": "t2v",
+            }),
+            slots: Default::default(),
+            extras: Default::default(),
+            job_id: None,
+            story_link: None,
+        };
+        plane.spool.append(&render_row).expect("the render row lands");
+        for id in ["foreign-render-row", "not-a-row"] {
+            let answer = dial_status(
+                State(plane.clone()),
+                door_get(&format!("/v1/dials/{id}")),
+            )
+            .await
+            .expect("the missing word is an answer");
+            assert_eq!(answer.0["dialMake"]["state"], "missing", "{id}");
+        }
+        // The dialmake row itself still answers its posture through the same door.
+        let answer = dial_status(
+            State(plane.clone()),
+            door_get(&format!("/v1/dials/{done}")),
+        )
+        .await
+        .expect("the status door answers");
+        assert_eq!(answer.0["dialMake"]["state"], "done");
+    }
+
+    #[tokio::test]
+    async fn the_dial_status_door_refuses_a_malformed_id() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
+        for path in ["/v1/dials/", "/v1/dials/a/b"] {
+            let error = dial_status(State(plane.clone()), door_get(path))
+                .await
+                .expect_err("the id segment wall refuses");
+            assert_eq!(error.body_json()["reason"], "routeNotFound", "{path}");
+        }
+    }
+
+    #[test]
+    fn the_dial_doors_are_indexed_control_lane_rows() {
+        for (method, path, operation) in [
+            ("POST", "/v1/dials", "dialCreate"),
+            ("GET", "/v1/dials/{id}", "dialStatus"),
+        ] {
+            let row = super::super::routes::lookup(method, path)
+                .unwrap_or_else(|| panic!("{method} {path} is indexed"));
+            assert_eq!(row.operation, operation, "{path}");
+            assert_eq!(row.lane, super::super::lanes::Lane::Control, "{path}");
+        }
+        assert!(
+            super::super::routes::registered_methods("/v1/dials") == vec!["POST"],
+            "the create path serves POST only"
+        );
+        assert!(
+            super::super::routes::registered_methods("/v1/dials/{id}") == vec!["GET"],
+            "the status path serves GET only; there is no cancel door (intent parity)"
         );
     }
 }

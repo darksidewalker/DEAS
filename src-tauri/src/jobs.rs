@@ -33,6 +33,9 @@ pub(crate) mod preview;
 #[path = "jobs_refmod.rs"]
 pub(crate) mod refmod;
 pub(crate) use refmod::with_idle_media_edit;
+#[path = "jobs_dial_make.rs"]
+pub mod dial_make;
+pub use dial_make::{native_dial_make_models, native_dial_make_status, native_dial_make_submit};
 #[path = "jobs_stages.rs"]
 mod stages;
 #[path = "jobs_stop.rs"]
@@ -987,6 +990,22 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             );
         }
     }
+    // The H3 Dial Rack rides the still arm too: the ARRAY `dials` wire word — the
+    // ladder OBJECT shape never reaches compile (the Agent door lifts it as the
+    // ladder tier, and the stock UI's ladder rides its own block). The family
+    // wall, the cap and the row grammar keep their ONE homes in `jobs_video`
+    // (`validate_still_dials`); the still correction is the clip clock — a still
+    // has no clip for a `time` curve to sample against. The rack rides the
+    // Director arm only: a still that does not engage it refuses by name rather
+    // than dropping the rows silently.
+    let dials = object.get("dials");
+    if dials.is_some() && !h3_ref2img {
+        return Err(
+            "Invalid dials: the Dial Rack rides MiniMax H3 video rows or the h3Edit.ref2img Director still arm; this still intent engages neither"
+                .into(),
+        );
+    }
+    crate::jobs_video::validate_still_dials(i)?;
     if h3.is_some()
         && (image.is_none() || object.contains_key("sigmas") || object.contains_key("refine"))
     {
@@ -1009,6 +1028,31 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             return Err("faceRefine on images needs a MiniMax H3 edit".into());
         }
         crate::jobs_face_refine::validate(f)?;
+    }
+    // `rtxPost`: the NVIDIA RTX refine/upscale stage on an image row — the same
+    // `DaSiWa_RTX_UpscalerRefiner` node the video arm reaches through `videoPost.rtx`, spliced
+    // after the decode. Owner ruling 2026-12-13: legal for ALL image families; it consumes
+    // IMAGE and returns IMAGE, so it sits downstream of every conditioning leg and cannot
+    // touch it. The stage law is the video arm's own (`validate_rtx`, one home, the refusal
+    // word names the key the caller sent); the NVIDIA vendor truth is gated at the agent door
+    // (`jobs_video_post::validate_rtx_hardware_still`), where the installed plan is readable,
+    // before any card is spent.
+    // The leg law (R1, owner-approved, one home `jobs_video_post::rtx_post_leg_refusal`): a row
+    // carrying a leg whose output canvas the stage cannot yet measure — `refine`,
+    // `inputResize`, `inpaintCrop`, `latentUpscale` with a reshaping scale — refuses by name;
+    // a plain t2i/i2i row keeps `rtxPost`. The RESULT canvas law runs AFTER the field/integer
+    // laws below (R7): the source extent is the row's own validated width/height pair, because
+    // the canvas-reshaping legs are refused by name by then. Posture, honestly stated (R8): the
+    // stage operates on the DECODED image and is never re-encoded; the node's `Scale` path
+    // multiplies the canvas and aligns each edge to 8 (the node's own `divisible_by`), so the
+    // RESULT canvas obeys the stock canvas law on its own terms — NOT the same posture as the
+    // latent-upscale law, which bounds a latent canvas before any decode.
+    let rtx_post = object.get("rtxPost");
+    if let Some(rtx_post) = rtx_post {
+        crate::jobs_video_post::validate_rtx(rtx_post, "rtxPost")?;
+        if let Some(refusal) = crate::jobs_video_post::rtx_post_leg_refusal(object) {
+            return Err(refusal);
+        }
     }
     // `latentUpscale` (H3 edits only): DaSiWaH3TiledUpscale after the sampler, the same settings as H3 video.
     // The node rejects masked source latents, so a mask (and with it Inpaint only masked) is refused here.
@@ -1082,6 +1126,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             + 2 * usize::from(image.is_some())
             + usize::from(diffusion.is_some())
             + usize::from(h3.is_some())
+            + usize::from(dials.is_some())
             + usize::from(reference.is_some())
             + usize::from(native_reference.is_some())
             + usize::from(resize.is_some())
@@ -1094,6 +1139,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             + usize::from(layers.is_some())
             + usize::from(family.is_some())
             + usize::from(latent_upscale.is_some())
+            + usize::from(rtx_post.is_some())
             + usize::from(skip_layers.is_some())
         || fields.iter().any(|key| !object.contains_key(*key))
     {
@@ -1222,6 +1268,19 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     }
     if i["width"].as_f64().unwrap() * i["height"].as_f64().unwrap() > 16_777_216.0 {
         return Err("Diagnostic pixel limit exceeded".into());
+    }
+    // The rtxPost canvas law (R7: AFTER the field/integer laws above — a malformed
+    // width/height answers with its own field sentence, not a canvas one). The source
+    // extent is the row's own validated pair; the canvas-reshaping legs are already
+    // refused by name (R1). One shared sentence with the door mirror
+    // (`jobs_video_post::rtx_post_canvas_law`).
+    if let Some(rtx_post) = object.get("rtxPost") {
+        let scale = rtx_post["upscale"]["scale"].as_f64().unwrap_or(1.0);
+        crate::jobs_video_post::rtx_post_canvas_law(
+            i["width"].as_u64().unwrap_or(0),
+            i["height"].as_u64().unwrap_or(0),
+            scale,
+        )?;
     }
     if let Some(r) = resize {
         let aligned = |v: &Value, min: f64| {
@@ -1643,6 +1702,19 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             h3_edit(&mut graph, i, h)?;
         }
     }
+    if h3.is_none() {
+        // The non-H3 image tail: `rtxPost` on any family and any image mode (owner ruling
+        // 2026-12-13 — the stage law is family-wide). The H3 arms splice their own copy inside
+        // `h3_edit`/`h3_refmod_still`, so this guard keeps the two from double-splicing. Every
+        // post leg re-homes its images input on the way (inpaint `Y`, refine `PG`, upscaleModel),
+        // so the chain lands on whatever link is current and composes with them in any order;
+        // the chain emitter owns the node shape (one table, the video arm's).
+        if let Some(rtx) = i.get("rtxPost") {
+            let source = graph["7"]["inputs"]["images"].take();
+            graph["7"]["inputs"]["images"] =
+                crate::jobs_video_post::chain(&mut graph, source, &json!({"rtx": rtx}));
+        }
+    }
     if let Some(tile) = o.get("vaeTile") {
         // Spatial tiles; the temporal values are the node defaults (used by video VAEs only).
         let tiles = json!({"tile_size":tile,"overlap":64,"temporal_size":64,"temporal_overlap":8});
@@ -1845,6 +1917,28 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
         graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":final_image}});
         graph["7"]["inputs"]["images"] = json!(["PG", 0]);
     }
+    if let Some(rtx) = i.get("rtxPost") {
+        // The RTX stage is the video arm's `PR` node, fed the still's block under `rtx` so
+        // `jobs_video_post::chain` owns the node shape (the Off/VSR upscale, the tier words,
+        // chunkFrames) — no second table. It lands AFTER the decode/frame-0 extraction: the
+        // Director's bag, the reference lanes and the sampler chain are upstream and stay
+        // byte-identical. Where a baseline leaf already exists (`faceRefine` writes `B7` and
+        // the gate), the leg goes between the final image and the gate, so the saver — and the
+        // channel-facing output — is the RTX product and the `_original` leaf stays the
+        // pre-post frame, exactly the precedent the refine pass sets.
+        let gated = graph.get("PG").is_some();
+        let source = if gated {
+            graph["PG"]["inputs"]["image"].take()
+        } else {
+            graph["7"]["inputs"]["images"].take()
+        };
+        let processed = crate::jobs_video_post::chain(graph, source, &json!({"rtx": rtx}));
+        if gated {
+            graph["PG"]["inputs"]["image"] = processed;
+        } else {
+            graph["7"]["inputs"]["images"] = processed;
+        }
+    }
     Ok(())
 }
 
@@ -1897,6 +1991,18 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     let clip = graph["2"]["inputs"]["clip"].clone();
     let vae = graph["6"]["inputs"]["vae"].clone();
     graph["AV"] = json!({"class_type":"VAELoader","inputs":{"vae_name":h["audioVae"]}});
+    // The Dial Rack rides the still arm's model chain exactly where the video arm rides
+    // it: between the model load and the Director (the rack steers the model the
+    // Director loads its references onto). Active rows only — a still row cannot carry
+    // a time curve (`jobs_video::validate_still_dials` refuses them; there is no clip
+    // clock), so the emitted rows are `{dial, strength}` and the curve machinery never
+    // fires. A row without active rack rows compiles byte-identical to before the leg.
+    let model = if let Some(rack) = crate::jobs_video::still_dial_rack(i) {
+        graph["DR"] = json!({"class_type":"MAIDialRack","inputs":{"model":model,"rack":rack}});
+        json!(["DR", 0])
+    } else {
+        model
+    };
     // The Director encodes its own references and the picture arrives as a timeline file, so the text
     // encoders, the source encode and the plain still chain all leave the graph.
     for id in ["2", "3", "6", "8", "9", "X", "IS", "Y"] {
@@ -1996,6 +2102,25 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     } else if let Some(picture) = refined {
         graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":picture}});
         graph["7"]["inputs"]["images"] = json!(["PG", 0]);
+    }
+    if let Some(rtx) = i.get("rtxPost") {
+        // The same stage law as the plain still arm: the video arm's `PR` node through
+        // `jobs_video_post::chain`, downstream of the Director's own decode (the reference
+        // lanes, the timeline and the guide are upstream and stay byte-identical). Where the
+        // face/refine passes wrote the gate, the leg goes between the final image and the
+        // gate, so the saver is the RTX product and the `_original` leaf stays pre-post.
+        let gated = graph.get("PG").is_some();
+        let source = if gated {
+            graph["PG"]["inputs"]["image"].take()
+        } else {
+            graph["7"]["inputs"]["images"].take()
+        };
+        let processed = crate::jobs_video_post::chain(graph, source, &json!({"rtx": rtx}));
+        if gated {
+            graph["PG"]["inputs"]["image"] = processed;
+        } else {
+            graph["7"]["inputs"]["images"] = processed;
+        }
     }
     Ok(())
 }

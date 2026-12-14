@@ -493,6 +493,55 @@ impl Spool {
         Ok(row)
     }
 
+    /// OWNER RULING 2026-12-10 21:55 ("dial creates MUST go through the queue ->
+    /// generate API call method"): the ONE constructor of a drainable
+    /// dial-creation row — a queued row whose submission is the compiled
+    /// `MAIDialMake` maker graph, posted to the owned backend DURING the cycle
+    /// drain (the maker's text-encoder load must never run outside one: a direct
+    /// post starved RAM/VRAM and killed this box's engine, measured). The row
+    /// rides the ordinary spool lifecycle (`Queued` -> `Draining` -> terminal)
+    /// under the same [`CAP`] and CAS law as a render row.
+    ///
+    /// Validation here is the shape law only: the stock validator
+    /// (`jobs_dial_make::validate_dial_make_request` — the queue door already ran
+    /// it; this is the helper's own defense, the [`Self::append_refmod_row`]
+    /// idiom). Every maker-side law (H3-stack membership, the seat pin, the clip
+    /// resolution, the graph POST) stays at the drain, where the backend is up —
+    /// this helper never restates them and POSTs nothing.
+    pub(crate) fn append_dial_make_row(&self, request: &Value) -> Result<QueueRow, String> {
+        crate::jobs::dial_make::validate_dial_make_request(request)
+            .map_err(|problem| format!("a dial-make row refused: {problem}"))?;
+        let fields = request
+            .as_object()
+            .ok_or("a dial-make row needs a JSON object of request fields")?;
+        let field_rows: Vec<Value> = crate::jobs::dial_make::DIAL_MAKE_KEYS
+            .iter()
+            .filter_map(|key| {
+                fields
+                    .get(*key)
+                    .filter(|value| !value.is_null())
+                    .map(|value| json!({ "field": key, "value": value.clone() }))
+            })
+            .collect();
+        let row = QueueRow {
+            id: uuid::Uuid::new_v4().to_string(),
+            created_at: now_ms(),
+            status: RowStatus::Queued,
+            envelope: json!({
+                "apiVersion": fill_plane::ENVELOPE_VERSION,
+                "recipe": { "recipeId": fill_plane::DIALMAKE_RECIPE_ID, "version": 1 },
+                "mode": "dialmake",
+                "fields": field_rows,
+            }),
+            slots: Slots::default(),
+            extras: Map::new(),
+            job_id: None,
+            story_link: None,
+        };
+        self.append(&row).map_err(|problem| problem.to_string())?;
+        Ok(row)
+    }
+
     /// AF2-M31 (LEG, H3-continuity closure): the ONE constructor of a drainable
     /// H3 join row - a queued row whose submission is the model-free stock
     /// `jobs_video::join` compile (recipeId `h3-join`, the stock `is_join` word)
@@ -781,6 +830,14 @@ pub(crate) fn flat_intent(row: &QueueRow) -> Result<Value, String> {
     if recipe_id == fill_plane::REFMOD_RECIPE_ID {
         return refmod_request(row);
     }
+    // OWNER RULING 2026-12-10 21:55: the dial-make row arms off the render
+    // ladder the same way — its flat intent is the closed dial-make request map
+    // (`model` + `pairs` + the optional maker keys), rebuilt from the envelope's
+    // field list. The drain's dialmake arm compiles and posts it INSIDE the
+    // cycle; nothing reaches the backend at queue time.
+    if recipe_id == fill_plane::DIALMAKE_RECIPE_ID {
+        return dial_make_request(row);
+    }
     // AF2-M31 (H3-continuity closure): the join row arms off the render ladder
     // too - its flat intent is the CLOSED stock join intent, the exact map
     // `jobs_video::compile`'s `is_join` branch compiles (recipeId, version, the
@@ -944,6 +1001,32 @@ fn refmod_request(row: &QueueRow) -> Result<Value, String> {
     Ok(Value::Object(request))
 }
 
+/// The dial-make arm of [`flat_intent`] (owner ruling 2026-12-10 21:55): rebuild
+/// the closed request from the envelope's field list — exactly the keys
+/// [`crate::jobs::dial_make::DIAL_MAKE_KEYS`] names, each one present only when
+/// the envelope carries it. Values ride VERBATIM (name normalization is
+/// stock-side in the graph compile, one home). `model` and `pairs` are the two
+/// keys the maker cannot run without, so a row missing either is honestly not
+/// drain-ready — the same law [`refmod_request`] carries for its arrays.
+fn dial_make_request(row: &QueueRow) -> Result<Value, String> {
+    let envelope = &row.envelope;
+    let mut request = Map::new();
+    for key in crate::jobs::dial_make::DIAL_MAKE_KEYS {
+        if let Some(value) = envelope_field(envelope, key) {
+            request.insert((*key).to_string(), value);
+        }
+    }
+    for key in ["model", "pairs"] {
+        if !request.get(key).is_some_and(Value::is_string) {
+            return Err(format!(
+                "row {} is not drain-ready; the dial-make envelope carries no '{key}' string",
+                row.id
+            ));
+        }
+    }
+    Ok(Value::Object(request))
+}
+
 /// The join arm of [`flat_intent`] (AF2-M31): rebuild the closed stock join
 /// intent from the envelope's field list - exactly the one `h3` field the mint
 /// stored, plus the recipe word and version the recipe record carries. Values
@@ -1003,9 +1086,25 @@ pub(crate) fn is_refmod_export_intent(intent: &Value) -> bool {
         && intent.get("refmods").is_some_and(Value::is_array)
 }
 
+/// The drain-side shape law selecting the dialmake arm for a queued row (owner
+/// ruling 2026-12-10 21:55): the flat intent of such a row is the closed
+/// dial-make request — `model` and `pairs` strings and NO `recipeId` (the
+/// plane's recipe word never reaches the request). No render intent lacks
+/// `recipeId` (the flat intent's required-fields ladder always emits it) and no
+/// refmod export request carries `pairs` (the closed seven never named it), so
+/// the shape is the discriminator, with this one home, read by the production
+/// chain's `run_row` to pick its arm.
+pub(crate) fn is_dial_make_intent(intent: &Value) -> bool {
+    intent.get("recipeId").is_none()
+        && intent.get("model").is_some_and(Value::is_string)
+        && intent.get("pairs").is_some_and(Value::is_string)
+}
+
 /// The effective value of one envelope ladder field (`None` when cleared or unsupplied).
-/// Mirrors `IntentPlan::dial` over the serialized `fields` array.
-fn envelope_field(envelope: &Value, name: &str) -> Option<Value> {
+/// Mirrors `IntentPlan::dial` over the serialized `fields` array. `pub(crate)` for
+/// the dial status door (owner ruling 2026-12-10 21:55): `results::dial_row_view`
+/// reads the row's `name` field through this same one home.
+pub(crate) fn envelope_field(envelope: &Value, name: &str) -> Option<Value> {
     envelope
         .pointer("/fields")?
         .as_array()?
@@ -1842,6 +1941,9 @@ mod tests {
         {
             fill_plane::FillOutcome::Export(export) => export,
             fill_plane::FillOutcome::Plan(_) => panic!("the refmod arm never fills a plan"),
+            fill_plane::FillOutcome::DialMake(_) => {
+                panic!("the refmod arm never fills a dial-make request")
+            }
         };
         let row = spool
             .append_refmod_row(&export)
@@ -1871,6 +1973,92 @@ mod tests {
             "the saved bag folded to the stock bare-name list"
         );
         assert!(is_refmod_export_intent(&rebuilt), "the chain arm fires");
+    }
+
+    /// OWNER RULING 2026-12-10 21:55: the dial-make row's mint/rebuild pair is
+    /// the door's contract with the drain — the envelope stores the validated
+    /// request verbatim, `flat_intent` rebuilds the CLOSED request byte-equal,
+    /// and the shape law fires so the production chain's dialmake arm (which
+    /// posts the maker graph inside the cycle) is the only arm that can catch
+    /// it. Nothing is posted here: the helper is a spool constructor.
+    #[test]
+    fn the_dialmake_row_round_trips_to_the_closed_request_and_the_shape_law_fires() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool = Spool::new(dir.path());
+        let request = json!({
+            "model": "MiniMaxH3/h3_motion.safetensors",
+            "pairs": "a calm face ||| a tense face\n# the comment line",
+            "name": "calm dial",
+            "subjects": "a young woman",
+            "inject": "pre_refiner (LoRA file)",
+            "debias": false,
+            "nuisance_dims": 6
+        });
+        let row = spool
+            .append_dial_make_row(&request)
+            .expect("a closed request mints the row");
+        assert_eq!(row.status, RowStatus::Queued, "the row lands queued");
+        assert!(row.job_id.is_none(), "no prompt exists until the drain");
+        assert_eq!(
+            row.envelope["recipe"]["recipeId"],
+            json!(fill_plane::DIALMAKE_RECIPE_ID)
+        );
+        assert_eq!(row.envelope["mode"], json!("dialmake"));
+        // Persisted bytes -> fresh handle (the restart path) -> rebuild.
+        let reread = Spool::new(dir.path())
+            .snapshot()
+            .expect("healthy")
+            .into_iter()
+            .next()
+            .expect("one row");
+        let rebuilt = flat_intent(&reread).expect("a dialmake row is drain-ready");
+        assert_eq!(rebuilt, request, "the drain rebuilds the door's map");
+        assert_eq!(
+            serde_json::to_vec(&rebuilt).expect("serialize"),
+            serde_json::to_vec(&request).expect("serialize"),
+            "byte-equal: the mirror cannot drift from the door's request map"
+        );
+        // The shape law that selects the chain arm fires on this and only this.
+        assert!(is_dial_make_intent(&rebuilt), "the dialmake shape fires");
+        assert!(
+            !is_refmod_export_intent(&rebuilt),
+            "the refmod arm never catches a dialmake row"
+        );
+        let render_plan = complete_plan();
+        let render_row = QueueRow::from_plan(&render_plan).expect("render row builds");
+        let render = flat_intent(&render_row).expect("render intent");
+        assert!(
+            !is_dial_make_intent(&render),
+            "a render intent is never the dialmake shape"
+        );
+    }
+
+    #[test]
+    fn the_dialmake_row_refuses_an_incomplete_request_and_stays_honest() {
+        // The helper's own defense: the stock validator runs here too, and the
+        // rebuild law names the two keys the maker cannot run without.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool = Spool::new(dir.path());
+        let bad = json!({"model": "MiniMaxH3/h3.safetensors", "pairs": "no separator"});
+        assert!(spool.append_dial_make_row(&bad).is_err());
+        // A hand-built row missing `pairs` on disk is honestly not drain-ready.
+        let row = QueueRow {
+            id: uuid::Uuid::new_v4().to_string(),
+            created_at: 0,
+            status: RowStatus::Queued,
+            envelope: json!({
+                "apiVersion": fill_plane::ENVELOPE_VERSION,
+                "recipe": { "recipeId": fill_plane::DIALMAKE_RECIPE_ID, "version": 1 },
+                "mode": "dialmake",
+                "fields": [{ "field": "model", "value": "MiniMaxH3/h3.safetensors" }]
+            }),
+            slots: Slots::default(),
+            extras: Map::new(),
+            job_id: None,
+            story_link: None,
+        };
+        let problem = flat_intent(&row).expect_err("a pairs-less row is not drain-ready");
+        assert!(problem.contains("pairs"), "{problem}");
     }
 
     #[test]

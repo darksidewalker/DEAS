@@ -437,6 +437,7 @@ async fn running_interrupt_rejected_lost_invalid_reply_never_retries_and_preserv
 
 #[tokio::test]
 async fn running_interrupt_requires_authority_confirmation_idle_known_identity_and_lifecycle() {
+    let _gate = crate::resources::fence_test_gate();
     let (jobs, id, f, task) = cancel_fixture("interrupt-still-running", 200).await;
     assert!(jobs
         .interrupt_running(id.clone(), false, interrupt_owner())
@@ -795,6 +796,7 @@ async fn pending_cancel_readback_preserves_running_and_completed_races() {
 
 #[tokio::test]
 async fn pending_cancel_rechecks_lifecycle_before_mutation_and_after_readback() {
+    let _gate = crate::resources::fence_test_gate();
     for change_at in [3, 4, 5] {
         let (jobs, id, f, task) = cancel_fixture("pending", 200).await;
         let calls = Arc::new(AtomicUsize::new(0));

@@ -963,6 +963,28 @@ test('TVE post stages are opt-in on video pipelines, badge-marked, and travel as
  expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toMatchObject({videoPost:plan.videoPost});
 });
 
+test('a remembered RTX stage on video with a node-less pack rides the intent but blocks the pressed Run (the dockBadges video law)',async()=>{
+ // The tve-rtx card stays `available` on video (its availability is plain isVideo), the checkboxes
+ // disable on the missing node fact, and a REMEMBERED stage still composes into videoPost - but the
+ // missing node name lands in `unavailable` (the run-row dependency list), so the pressed Run is
+ // blocked client-side: no row is ever sent to be refused downstream.
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ localStorage.setItem('deas.pref.studio.run.tve',JSON.stringify({...defaultTve,denoise:true}));
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence); // the base pack lists no DaSiWa_RTX_UpscalerRefiner
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
+ const view=render(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector('[data-plan-intent]')?.textContent).toContain('video-generation'));
+ expect(JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!)).toMatchObject({videoPost:{rtx:{denoise:'Ultra'}}});
+ view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ const runBtn=await waitFor(()=>{const b=document.querySelector('[data-run]') as HTMLButtonElement;expect(b).toBeTruthy();return b;});
+ expect(runBtn.disabled).toBe(true);
+ expect(runBtn.title).toContain('DaSiWa_RTX_UpscalerRefiner'); // the block names the missing node, not some other dependency
+ fireEvent.click(runBtn);
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,120));});
+ expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
 test('Seamless loop is a default-off post stage gated on the audio-aware node and travels as videoPost.loop',async()=>{
  vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
  const allow={...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'FrameInterpolate'],frameInterpolationModels:['rife49.pth','rife_v4.26.safetensors']};

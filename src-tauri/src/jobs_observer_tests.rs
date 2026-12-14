@@ -1009,6 +1009,7 @@ async fn watch_submission_rejection_closes_observer_without_backend_cancel() {
 
 #[tokio::test]
 async fn watch_observed_cancellation_rejects_queued_frames_and_preserves_last_preview() {
+    let _gate = crate::resources::fence_test_gate();
     let mut fixture = fixture().await;
     let jobs = Jobs::default();
     let (submitted, mut peer) = fixture.run(&jobs, 1).await;

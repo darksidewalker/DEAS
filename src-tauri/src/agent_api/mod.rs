@@ -171,6 +171,18 @@ impl PlaneState {
         })
     }
 
+    /// The installed plan's GPU backend — the vendor truth the `rtxPost` door wall answers
+    /// on (the NGX SDK is NVIDIA-only). Read lazily from the approved environment per request,
+    /// the same pattern as [`Self::input_root`]; `None` is the honest no-readable-plan posture
+    /// — the wall refuses rather than spends a card on a vendor claim it cannot read.
+    pub(crate) fn plan_backend(&self) -> Option<crate::install::Backend> {
+        use tauri::Manager as _;
+        let app = self.app.as_ref()?;
+        app.state::<crate::install::Engine>()
+            .approved_plan()
+            .map(|p| p.request.backend)
+    }
+
     /// The output root the MEDIA-1 byte doors walk: the injected one when set,
     /// else the stock output-root law ([`crate::media::star::output_root`]: the
     /// approved environment's saved `output` folder, or its `ComfyUI/output`
@@ -204,6 +216,18 @@ static LIVE_PLANE: OnceLock<PlaneState> = OnceLock::new();
 pub(crate) fn live_plane() -> Option<&'static PlaneState> {
     LIVE_PLANE.get()
 }
+
+/// Crate-wide re-exports for the studio's native dial door (owner ruling
+/// 2026-12-10 21:55: "dial creates MUST go through the queue -> generate API call
+/// method"). `jobs_dial_make` lives outside the agent_api module tree, so the
+/// enqueue home, the drain driver, the row-posture read and the error/phase words
+/// cross through these names — one home each, never restated, never a second
+/// backend POST.
+pub(crate) use cycle::phase_word;
+pub(crate) use cycle_view::CyclePhase;
+pub(crate) use errors::ApiError;
+pub(crate) use results::dial_row_view;
+pub(crate) use routes::{queue_enqueue, start_cycle_drain};
 
 /// The seven plane files whose atomic writers stage beside the target (every
 /// `with_file_name(format!("{FILE}…​.tmp"))` home in the plane). The W3-16 boot sweep

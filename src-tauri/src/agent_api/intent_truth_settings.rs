@@ -112,13 +112,16 @@ const COMBO_EXCLUSIONS: [(&str, &str, &str); 7] = [
 /// RefMod export ROW, not a render recipe — its gate is empty-by-design, meaning
 /// ungated, which would wrongly cross all 42; its grammar is pinned in
 /// `fill_plane::the_refmod_row_fills_the_closed_export_map_not_a_plan`).
+/// `dialmake` is skipped by the same law (owner ruling 2026-12-10 21:55: the
+/// dial-creation ROW is not a render recipe either; its grammar is pinned in
+/// `fill_plane::the_dialmake_row_fills_the_closed_request_map_not_a_plan`).
 fn combo_table() -> Vec<(&'static str, Vec<&'static str>)> {
     let rows = defaults::builtin_view()
         .as_array()
         .expect("the builtin sheet is an array");
     defaults::MODES
         .iter()
-        .filter(|mode| **mode != "refmod")
+        .filter(|mode| **mode != "refmod" && **mode != "dialmake")
         .map(|mode| {
             let gate =
                 fill_plane::mode_pipeline_gate(mode).expect("every MODES word has a spec row");

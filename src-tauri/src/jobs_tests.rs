@@ -1331,6 +1331,7 @@ async fn workbench_poll_isolates_errors_preserves_intents_and_never_resubmits() 
 
 #[tokio::test]
 async fn status_rereads_when_the_prompt_finishes_between_history_and_queue_reads() {
+    let _gate = crate::resources::fence_test_gate();
     // Issue #84: history (still running, absent) -> prompt finishes -> queue (gone). One more
     // read must find the finished entry instead of reporting the job unknown.
     let history_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -3620,6 +3621,108 @@ fn minimax_h3_ref2img_without_refmods_composes_the_director_at_the_row_canvas() 
     }
 }
 
+/// THE DO-NO-HARM GATE for the still rack: a row without active rack rows compiles
+/// BYTE-IDENTICAL to the same row before the leg — no `MAIDialRack` node, no re-home.
+/// And a row that does not engage the Director arm meets the arm's named refusal.
+#[test]
+fn minimax_h3_ref2img_still_rack_rows_attach_the_ma_dial_rack_to_the_model_chain() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["h3Edit"] = json!({
+        "shiftVideo": 10,
+        "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+        "ref2img": true
+    });
+    // The base graph: the SAME row without the rack — the Director reads the loaded
+    // model directly. Every assertion below is a delta against it.
+    let mut plain = i.clone();
+    plain.as_object_mut().unwrap().remove("dials");
+    let base = compile(&plain).unwrap();
+    let loaded = base["D"]["inputs"]["ref2va_model"].clone();
+
+    // Active rows only, in the node's own row shape — the inactive and zero rows drop
+    // exactly as the video arm's rack drops them (one `active_dials` home).
+    i["dials"] = json!([
+        {"dial": "dials/h3_motion.safetensors", "strength": 1.5},
+        {"dial": "dials/unused.safetensors", "strength": 1, "on": false},
+        {"dial": "dials/zero.safetensors", "strength": 0}
+    ]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["DR"]["class_type"], "MAIDialRack");
+    assert_eq!(
+        g["DR"]["inputs"]["model"], loaded,
+        "the rack takes the loaded model between the load and the Director, the video arm's own seat"
+    );
+    let rack: Value = serde_json::from_str(g["DR"]["inputs"]["rack"].as_str().unwrap())
+        .expect("the rack rides as JSON");
+    assert_eq!(
+        rack,
+        json!([{"dial": "dials/h3_motion.safetensors", "strength": 1.5}]),
+        "the active row only, {{dial, strength}} - a still row cannot carry a time curve"
+    );
+    assert_eq!(
+        g["D"]["inputs"]["ref2va_model"],
+        json!(["DR", 0]),
+        "the Director's model socket rides the rack"
+    );
+
+    // Inactive rows are no rows: the graph is byte-identical to the base.
+    let mut inactive = i.clone();
+    inactive["dials"] = json!([
+        {"dial": "dials/unused.safetensors", "strength": 1, "on": false},
+        {"dial": "dials/zero.safetensors", "strength": 0}
+    ]);
+    let g2 = compile(&inactive).unwrap();
+    assert!(g2.get("DR").is_none(), "an all-inactive rack grows no node");
+    assert_eq!(g2, base, "no active row, no delta");
+}
+
+/// THE STILL CORRECTION (owner ruling): a `time` curve is sampled against a clip's
+/// clock, and a still has no clip — a row carrying it refuses by name, on the same
+/// words the door answers with (`jobs_video::validate_still_dials` is the one home).
+#[test]
+fn minimax_h3_ref2img_still_rack_refuses_time_curves_by_name() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["h3Edit"] = json!({
+        "shiftVideo": 10,
+        "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+        "ref2img": true
+    });
+    i["dials"] = json!([{"dial": "dials/h3_calm.safetensors", "strength": 1,
+        "time": {"type": "keys", "points": [[0, 0], [2, 1]], "unit": "seconds"}}]);
+    let error = compile(&i).expect_err("a still has no clip clock to sample a time curve against");
+    assert!(
+        error.contains("time curves need a video clip clock"),
+        "the refusal names the missing clock: {error}"
+    );
+}
+
+/// The rack rides the Director arm only: a still that does not engage it — the stock
+/// picture-edit arm, or no edit at all — refuses by name rather than dropping the
+/// rows silently. Non-H3 families meet the same arm-naming words at the door's typed
+/// wall (`fill_plane::check_still_dial_rack`); stock-side the generic arm refusal
+/// answers.
+#[test]
+fn the_still_rack_refuses_rows_that_do_not_engage_the_director_arm() {
+    // The stock picture-edit arm (h3Edit without the switch) with rack rows.
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["dials"] = json!([{"dial": "dials/h3_motion.safetensors", "strength": 1.5}]);
+    let error = compile(&i).expect_err("the stock picture-edit arm has no Dial Rack");
+    assert!(error.contains("h3Edit.ref2img"), "{error}");
+    // A plain non-H3 still intent with rack rows: the arm-naming words.
+    let mut plain = intent();
+    plain["dials"] = json!([{"dial": "dials/h3_motion.safetensors", "strength": 1.5}]);
+    let error = compile(&plain).expect_err("a non-H3 still has no rack");
+    assert!(
+        error.contains("MiniMax H3 video rows or the h3Edit.ref2img Director still arm"),
+        "{error}"
+    );
+}
+
 /// THE DO-NO-HARM GATE (the most important pin of the leg): a row that does not name the switch keeps
 /// the stock DEAS picture-edit arm EXACTLY as it compiles today — `MiniMaxH3ReferenceToVideo`, the row's
 /// own denoise honoured, no Director node anywhere. Written `false` is the same graph as absent.
@@ -3650,6 +3753,222 @@ fn minimax_h3_still_edits_without_ref2img_keep_the_stock_picture_edit_arm() {
         compile(&explicit).expect("ref2img false is the stock arm by name"),
         g,
         "an explicit false changes nothing at all"
+    );
+}
+
+/// The RTX stage on an H3 still (owner ask 2026-12-10): the video arm's `PR` node, spliced
+/// between the still's decode and its saver, downstream of every reference leg. Proven
+/// additively — strip the node and its one saver link and the graph is the off graph byte for
+/// byte, so the conditioning and reference side cannot have moved.
+#[test]
+fn minimax_h3_still_rtx_post_lands_after_the_decode_and_before_the_saver() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    let off = compile(&i).expect("the same row without the leg compiles");
+    i["rtxPost"] = json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
+    let g = compile(&i).expect("rtxPost compiles on the H3 still");
+    assert_eq!(g["PR"]["class_type"], "DaSiWa_RTX_UpscalerRefiner");
+    assert_eq!(g["PR"]["inputs"]["images"], json!(["F", 0]), "the leg reads the decoded frame");
+    assert_eq!(g["6"]["inputs"]["samples"], json!(["SEP", 0]), "the VAEDecode is untouched");
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PR", 0]), "the saver carries the RTX product");
+    assert_eq!(g["PR"]["inputs"]["upscale"], "VSR");
+    assert_eq!(g["PR"]["inputs"]["scale"], 2.0);
+    assert_eq!(g["PR"]["inputs"]["denoise"], true);
+    assert_eq!(g["PR"]["inputs"]["deblur"], false);
+    assert_eq!(g["PR"]["inputs"]["denoise_quality"], "Ultra");
+    assert!(g["PR"]["inputs"].get("use_mmap").is_none(), "a single still never takes the batch disk tier");
+    let mut stripped = g.clone();
+    stripped.as_object_mut().unwrap().remove("PR");
+    stripped["7"]["inputs"]["images"] = json!(["F", 0]);
+    assert_eq!(stripped.to_string(), off.to_string(), "the leg is additive: only PR and the saver link move");
+}
+
+/// The Director still arm (`h3Edit.ref2img: true`) carries the same stage: the leg splices
+/// after the Director's own decode, and the timeline/guide side stays byte-identical.
+#[test]
+fn minimax_h3_ref2img_still_rtx_post_splices_after_the_director_decode() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["h3Edit"] = json!({
+        "shiftVideo": 10,
+        "shiftAudio": 3,
+        "audioVae": "MiniMaxH3/h3_audio_vae_fp32.safetensors",
+        "ref2img": true
+    });
+    i.as_object_mut().unwrap().remove("nativeImageReference");
+    let off = compile(&i).expect("the same row without the leg compiles");
+    i["rtxPost"] = json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
+    let g = compile(&i).expect("rtxPost composes on the Director still arm");
+    assert_eq!(g["PR"]["class_type"], "DaSiWa_RTX_UpscalerRefiner");
+    assert_eq!(g["PR"]["inputs"]["images"], json!(["F", 0]), "the leg reads the Director's decoded frame");
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PR", 0]));
+    assert_eq!(g["D"]["inputs"]["mode"], "REF2VA", "the Director side is untouched");
+    let mut stripped = g.clone();
+    stripped.as_object_mut().unwrap().remove("PR");
+    stripped["7"]["inputs"]["images"] = json!(["F", 0]);
+    assert_eq!(stripped.to_string(), off.to_string(), "the leg is additive on the Director arm too");
+}
+
+/// Baseline-first precedent (the refine pass): when a `_original` leaf is written, the
+/// channel-facing output is the LAST leg. RTX runs after face refinement and after the latent
+/// pass, and the gate's lazy input — not the raw pass — reaches the saver.
+#[test]
+fn minimax_h3_still_rtx_post_after_the_other_post_legs_stays_the_final_image() {
+    let mut i = h3_still_intent();
+    i["family"] = json!("minimax-h3");
+    i["faceRefine"] = h3_face_block();
+    i["rtxPost"] = json!({"deblur":"Ultra"});
+    let g = compile(&i).expect("face refine and the RTX stage compose");
+    assert_eq!(g["B7"]["inputs"]["images"], json!(["F", 0]), "the baseline leaf stays the pre-post frame");
+    assert_eq!(g["PR"]["inputs"]["images"], json!(["FR", 0]), "the RTX stage runs on the refined still");
+    assert_eq!(g["PG"]["inputs"]["image"], json!(["PR", 0]), "the gate's lazy input is the final image");
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
+    i["latentUpscale"] = json!({"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":1,"steps":4,"denoise":0.35});
+    let g = compile(&i).expect("all three post legs compose");
+    assert_eq!(g["PR"]["inputs"]["images"], json!(["UF", 0]), "the RTX stage lands after the latent pass");
+    assert_eq!(g["PG"]["inputs"]["image"], json!(["PR", 0]));
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
+}
+
+/// Owner ruling 2026-12-13: `rtxPost` is legal on ANY image family and any image mode —
+/// the old h3Edit/minimax-h3 pairing refusal is gone. The stock wall keeps the same
+/// grammar (one home, `validate_rtx`) and the canvas law on the RESULT, so a hand-submitted
+/// Workbench intent cannot land what the plane refuses.
+#[test]
+fn rtx_post_lands_on_any_image_family_over_the_canvas_law_and_off_shape() {
+    let mut plain = intent();
+    let off = compile(&plain).expect("the same row compiles without the leg");
+    plain["rtxPost"] = json!({"denoise":"Ultra"});
+    let g = compile(&plain).expect("a plain t2i row now compiles with rtxPost");
+    assert_eq!(g["PR"]["class_type"], "DaSiWa_RTX_UpscalerRefiner");
+    assert_eq!(
+        g["PR"]["inputs"]["images"],
+        json!(["6", 0]),
+        "the leg re-homes the saver's own link"
+    );
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PR", 0]), "the saver carries the RTX product");
+    assert_eq!(g["PR"]["inputs"]["denoise"], true);
+    assert_eq!(g["PR"]["inputs"]["deblur"], false);
+    let mut stripped = g.clone();
+    stripped.as_object_mut().unwrap().remove("PR");
+    stripped["7"]["inputs"]["images"] = json!(["6", 0]);
+    assert_eq!(stripped.to_string(), off.to_string(), "the leg is additive: only PR and the saver link move");
+    let mut big = h3_still_intent();
+    big["family"] = json!("minimax-h3");
+    big["width"] = json!(1280);
+    big["height"] = json!(1280);
+    big["rtxPost"] = json!({"upscale":{"mode":"VSR","quality":"Ultra","scale":4.0}});
+    let problem = compile(&big).expect_err("a 5120x5120 result is over the stock canvas law");
+    assert!(problem.contains("5120x5120"), "{problem}");
+    assert!(problem.contains("16.7M"), "{problem}");
+    let mut misshapen = h3_still_intent();
+    misshapen["family"] = json!("minimax-h3");
+    misshapen["rtxPost"] = json!({"denoise":"Best"});
+    assert!(
+        compile(&misshapen).unwrap_err().starts_with("Invalid rtxPost"),
+        "the stage law is the video arm's table, one home"
+    );
+}
+
+/// Owner ruling 2026-12-13, additive proof on a NON-H3 family: an anima t2i row with
+/// `rtxPost` compiles, the chain emitter owns the node shape (the video arm's own `PR`
+/// table), and the saver's images link comes from the chain — everything else is
+/// byte-identical, so the conditioning side cannot have moved.
+#[test]
+fn anima_t2i_rtx_post_compiles_and_the_saver_link_comes_from_the_chain() {
+    let mut i = intent();
+    i["diffusion"] = json!({"family":"anima","textEncoder":"clip.safetensors","clipType":"stable_diffusion","vae":"vae.safetensors"});
+    let off = compile(&i).expect("the same row compiles without the leg");
+    i["rtxPost"] = json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
+    let g = compile(&i).expect("anima t2i carries rtxPost");
+    assert_eq!(g["PR"]["class_type"], "DaSiWa_RTX_UpscalerRefiner", "the additive PR node exists");
+    assert_eq!(g["PR"]["inputs"]["images"], json!(["6", 0]), "the chain reads the decode");
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PR", 0]), "the saver carries the RTX product");
+    assert_eq!(g["PR"]["inputs"]["upscale"], "VSR");
+    assert_eq!(g["PR"]["inputs"]["scale"], 2.0);
+    let mut stripped = g.clone();
+    stripped.as_object_mut().unwrap().remove("PR");
+    stripped["7"]["inputs"]["images"] = json!(["6", 0]);
+    assert_eq!(stripped.to_string(), off.to_string(), "the leg is additive on anima too");
+}
+
+/// R1 (owner-approved policy, 2026-12-13): `rtxPost` refuses BY NAME every leg whose
+/// output canvas the stage cannot yet measure — `refine`, `inputResize`, `inpaintCrop`
+/// and a `latentUpscale` that reshapes the latent (scale != 1, or the Hi-Res Regenerate
+/// block). The sentence is ONE home with the door mirror
+/// (`jobs_video_post::rtx_post_leg_refusal`); it names the leg and says the legs can be
+/// combined later. A canvas-neutral latent pass (scale 1) keeps `rtxPost` — the
+/// composition proof above rides it — and plain t2i/i2i rows keep the stage (the tests
+/// above pin that).
+#[test]
+fn rtx_post_refuses_by_name_the_legs_whose_canvas_it_cannot_measure() {
+    let sentence = |leg: &str| {
+        format!(
+            "Invalid rtxPost: this row also carries {leg}, and the RTX stage cannot yet measure that leg's output canvas - the legs can be combined later; until then run rtxPost alone on a plain row"
+        )
+    };
+    // `refine`: an independent second pass after the first decode.
+    let mut refine_row = intent();
+    refine_row["rtxPost"] = json!({"denoise":"Ultra"});
+    refine_row["refine"] = json!({"width":512,"height":768,"denoise":0.5});
+    assert_eq!(compile(&refine_row).unwrap_err(), sentence("refine"));
+    // `inputResize`: the node samples at the resize target (and `upscaleModel` rides it).
+    let mut resize_row = intent();
+    resize_row["inputImage"] = json!("src.png");
+    resize_row["denoise"] = json!(0.6);
+    resize_row["inputResize"] = json!({"width":512,"height":768,"crop":"disabled"});
+    resize_row["rtxPost"] = json!({"denoise":"Ultra"});
+    assert_eq!(compile(&resize_row).unwrap_err(), sentence("inputResize"));
+    // `inpaintCrop`: the composite restores the SOURCE canvas, not the crop target.
+    let mut crop_row = intent();
+    crop_row["inputImage"] = json!("src.png");
+    crop_row["denoise"] = json!(0.6);
+    crop_row["inputMask"] =
+        json!("deas-masks/00000000-0000-0000-0000-000000000000.png");
+    crop_row["inpaintCrop"] = json!({
+        "x":0,"y":0,"width":256,"height":256,"targetWidth":512,"targetHeight":512
+    });
+    crop_row["rtxPost"] = json!({"denoise":"Ultra"});
+    assert_eq!(compile(&crop_row).unwrap_err(), sentence("inpaintCrop"));
+    // `latentUpscale` with a reshaping scale: the product law is missing (H3 scales up to 8).
+    let mut latent_row = h3_still_intent();
+    latent_row["family"] = json!("minimax-h3");
+    latent_row["rtxPost"] = json!({"denoise":"Ultra"});
+    latent_row["latentUpscale"] = json!({"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":2,"steps":4,"denoise":0.5});
+    assert_eq!(
+        compile(&latent_row).unwrap_err(),
+        sentence("latentUpscale (scale 2)")
+    );
+    // The Hi-Res Regenerate block reshapes the canvas to its target grid: same refusal.
+    let mut regenerate_row = h3_still_intent();
+    regenerate_row["family"] = json!("minimax-h3");
+    regenerate_row["rtxPost"] = json!({"denoise":"Ultra"});
+    regenerate_row["latentUpscale"] = json!({"model":"interpolation","regenerate":{
+        "lora":"MiniMaxH3/open_h3_regenerate_native.safetensors","target":"Original","strength":1.0,"start":0.6}});
+    assert_eq!(
+        compile(&regenerate_row).unwrap_err(),
+        sentence("latentUpscale (regenerate)")
+    );
+    // A canvas-neutral latent pass (scale 1) does NOT refuse: the stage composes with it.
+    let mut neutral = h3_still_intent();
+    neutral["family"] = json!("minimax-h3");
+    neutral["rtxPost"] = json!({"denoise":"Ultra"});
+    neutral["latentUpscale"] = json!({"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":1,"steps":4,"denoise":0.5});
+    compile(&neutral).expect("a canvas-neutral latent pass keeps rtxPost");
+}
+
+/// R7: the rtxPost canvas law runs AFTER the field/integer laws — a malformed
+/// width/height answers with its own field sentence, never a canvas one.
+#[test]
+fn rtx_post_canvas_law_answers_after_the_field_laws() {
+    let mut row = intent();
+    row["width"] = json!(20000);
+    row["rtxPost"] = json!({"upscale":{"mode":"VSR","quality":"Ultra","scale":4.0}});
+    let problem = compile(&row).unwrap_err();
+    assert_eq!(problem, "Invalid diagnostic width");
+    assert!(
+        !problem.contains("rtxPost"),
+        "the canvas sentence never reaches a malformed field: {problem}"
     );
 }
 
@@ -5630,6 +5949,7 @@ fn the_graph_diagnostic_names_the_first_place_the_echo_parts_company() {
 
 #[tokio::test]
 async fn history_and_queue_refuse_foreign_identity_and_unsafe_outputs() {
+    let _gate = crate::resources::fence_test_gate();
     for (case, expected) in [
         ("six_fields", "succeeded"),
         ("error", "failed"),

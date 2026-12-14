@@ -88,7 +88,7 @@ pub(crate) struct RouteDef {
 /// short mutations, so `/v1/queue`, `/v1/status`, `/v1/cycle` and `/v1/health` stay
 /// answerable while the generation side is busy. The pin test enumerates the Render set
 /// exactly; a new long holder has to be added there or the pin fails.
-pub(crate) const ROUTE_INDEX: [RouteDef; 46] = [
+pub(crate) const ROUTE_INDEX: [RouteDef; 48] = [
     RouteDef {
         method: "GET",
         path: "/v1",
@@ -368,6 +368,22 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 46] = [
         purpose: "cancel one RefMod export through the stock scoped adapter (12.1 E16 refmod-creation closure, M9e-close — corrects M9e's cannot-cancel sentence: Stop still cannot reach an export, but this keyed door can): queued deletes from the backend queue, running goes the authenticated interrupt adapter; the answer is the stock {cancelled: queued|running|none} placement word verbatim, never a completion claim; an unknown id answers jobUnknown naming it",
         operation: "refmodCancel",
         handler: results::refmod_cancel_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/dials",
+        lane: Lane::Control,
+        purpose: "create a dial as a QUEUE ROW (owner ruling 2026-12-10 21:55: dial creates MUST go through the queue -> generate; the maker graph is NEVER posted outside the VRAM cycle): body {model, pairs ('A ||| B' per line, # comments, >=1 live pair), name? (letters/digits/_/-/spaces <=80), subjects (REQUIRED, non-blank - the maker node validates it), inject?, debias?, nuisance_dims?, folder?}; the closed key set is validated by the stock validator at the door; the row queues through the queue door's one home and NOTHING is posted at enqueue — the caller MUST issue POST /v1/generate {\"wait\":\"cycle\"} to drain it; the seat law pins the save to the configured library root at the drain; the answer carries the ROW id (rowId) plus the placement word queued — no cancel door (the studio dialog carries none)",
+        operation: "dialCreate",
+        handler: results::dial_create_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/dials/{id}",
+        lane: Lane::Control,
+        purpose: "one dial-make ROW's posture by the row id the creation answer carries: the spool row's lifecycle {state queued|running(done while draining)|done+name+saved+dial|failed+error|cancelled|missing} — an id that is not a queue row answers the stock missing word, never an error; a saved done carries the rack-law reference dial (dials/<name>.safetensors)",
+        operation: "dialStatus",
+        handler: results::dial_status_route,
     },
     RouteDef {
         method: "GET",
@@ -1235,6 +1251,19 @@ pub(crate) async fn queue_post(
     // shapes land the same IntentPlan. Placement (the next step) is what turns a
     // local-path reference into the stock-legal relative names the compiler counts.
     e16::fold(&mut body)?;
+    queue_enqueue(&state, body).await
+}
+
+/// The ONE enqueue home (owner ruling 2026-12-10 21:55 extracted it out of
+/// `queue_post` so the dial-creation doors — `POST /v1/dials` and the studio's
+/// native submit — ride the IDENTICAL path: the same wall order, the same fill
+/// plane, the same spool append). `POST /v1/queue` is this function behind the
+/// HTTP body cap and the E16 fold; every word below is the queue door's shipped
+/// law, unchanged.
+pub(crate) async fn queue_enqueue(
+    state: &PlaneState,
+    mut body: serde_json::Map<String, Value>,
+) -> Result<Json<Value>, ApiError> {
     // THE WALLS THAT NEED NO PLACED BYTES RUN BEFORE ANY PLACEMENT (LEG AF2-M18b B4
     // extended by LEG AF2-M20 F5, API-DESIGN §10 posture law): a body the door is
     // going to refuse must refuse while the input plane still holds nothing it wrote.
@@ -1264,7 +1293,7 @@ pub(crate) async fn queue_post(
         })?;
     // The same closed vocabulary the fill plane enforces, checked at the door (the
     // word and the detail are the fill plane's verbatim, so moving the wall cannot
-    // change what a stranger reads): a mode outside the 13 words is refused before the
+    // change what a stranger reads): a mode outside the 14 words is refused before the
     // door spends an upload on it.
     if !defaults::MODES.contains(&mode.as_str()) {
         return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
@@ -1285,6 +1314,15 @@ pub(crate) async fn queue_post(
     // ROW queues beside a live cycle and drains inside one (E28's whole point);
     // the one-shot `POST /v1/refmods` door keeps its `cycleInFlight` wall alone.
     let refmod = mode == "refmod";
+    // OWNER RULING 2026-12-10 21:55: the mode-`dialmake` ROW arms off the render
+    // pipeline at the SAME detection point as the refmod row — this branch only
+    // skips the render-only door stages (the `turbo` word, the §9 model resolve,
+    // the family-required wall, the turbo variant law and the ladder `dials`
+    // parse); the E16 fold, the placement law, the fill itself, the spool append
+    // (cap included) and the answer shape ride unchanged. The ONE stock validator
+    // (`jobs_dial_make::validate_dial_make_request`) runs inside `fill_dialmake`
+    // — catch-before-cycle, nothing POSTs at queue time.
+    let dialmake = mode == "dialmake";
     let explicit_family = body
         .remove("family")
         .map(|value| {
@@ -1302,7 +1340,7 @@ pub(crate) async fn queue_post(
     // §9 turbo shorthand: parsed at the door, refused-with-hint when malformed, never
     // silently ignored. The mode-`refmod` row leaves the word in the body: the
     // grammar's closed set refuses it there, naming it.
-    let turbo = if refmod {
+    let turbo = if refmod || dialmake {
         // The word stays in the body: the grammar's closed set refuses it there,
         // naming it (a removed word could not be named by the refusal).
         false
@@ -1314,9 +1352,10 @@ pub(crate) async fn queue_post(
     };
     // §3 step 1-2: the model reference is resolved by the unified resolver over the
     // library index; a plane with no index source wired answers the honest word.
-    let model = if refmod {
-        // Same law as `turbo`: the word rides the body into the grammar wall, so
-        // the refusal can NAME it; the render arms strip and resolve as shipped.
+    let model = if refmod || dialmake {
+        // Same law as `turbo` for the refmod row; for `dialmake` the word is a
+        // REQUEST key of its own (the H3-stack model file), so the resolver never
+        // touches it — the stock validator owns it.
         None
     } else {
         body
@@ -1338,7 +1377,7 @@ pub(crate) async fn queue_post(
     // The §5 row identity the resolver learned; surfaced in the verdict answer.
     let mut model_handle: Option<String> = None;
     if let Some(reference) = model.as_deref() {
-        let entries = library_entries(&state)?;
+        let entries = library_entries(state)?;
         let resolved = resolver::resolve_with(
             &entries,
             reference,
@@ -1365,9 +1404,9 @@ pub(crate) async fn queue_post(
     // categorized LoRA queues and runs (if its family truth breaks the backend, it
     // dies honestly at the drain, which is the intended posture).
     if lora_refs_are_hex(&body) {
-        resolve_lora_bag(&mut body, &library_entries(&state)?)?;
+        resolve_lora_bag(&mut body, &library_entries(state)?)?;
     }
-    if family.is_empty() && !refmod {
+    if family.is_empty() && !refmod && !dialmake {
         return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(
             "the body must carry a family word or a model reference (GET /v1/families lists them)",
         ));
@@ -1400,7 +1439,7 @@ pub(crate) async fn queue_post(
     // `validate_dial_row`), never a guess.
     let ladder_block = match body.get("dials") {
         Some(Value::Array(_)) => None,
-        _ if refmod => None,
+        _ if refmod || dialmake => None,
         _ => body.remove("dials"),
     };
     let dials = match ladder_block {
@@ -1469,7 +1508,50 @@ pub(crate) async fn queue_post(
         &sheet,
         Some(&body),
         input_root.as_deref(),
+        state.plan_backend(),
     )?;
+    if dialmake {
+        // Catch-before-cycle for what the DISK can answer (the owner principle the
+        // dial-file law rides on): the H3-stack membership, the library root and the
+        // H3 text encoder are pure disk facts, so a dead row refuses at the door
+        // instead of spending a whole unload/restore cycle to die at the drain.
+        let root = state
+            .models_roots()
+            .and_then(|roots| roots.first().cloned())
+            .filter(|dir| !dir.as_os_str().is_empty());
+        let Some(root) = root else {
+            return Err(ApiError::new(ErrorKind::ModelMissing).with_hint(
+                "dial creation needs a readable models library root; no approved environment is readable (open one, or scan the library first)",
+            ));
+        };
+        let listed = crate::jobs::dial_make::dial_make_model_names(&root);
+        let model = body["model"].as_str().unwrap_or_default();
+        // Separator-insensitive: the scan's names carry the backend combo form
+        // (backslashes); a client may send the same fact with forward slashes.
+        let norm = |s: &str| s.replace('\\', "/");
+        if !listed.iter().any(|name| norm(name) == norm(model)) {
+            return Err(ApiError::new(ErrorKind::ModelMissing).with_hint(format!(
+                "the model '{model}' is not one of the H3-stack models on this box; queued anyway it would die at the drain AFTER the cycle bought the card"
+            )));
+        }
+        // A3/B2: the H3 text encoder is the THIRD pure disk fact the drain needs —
+        // `resolve_h3_text_encoder` runs inside the compile at the submit leg, i.e.
+        // AFTER the cycle's unload leg. When the clip folder is PRESENT, the encoder's
+        // presence is answerable right here with the same catch-before-cycle posture
+        // the membership scan carries, and the refusal names the clip folder and what
+        // the walk found. A root WITHOUT a clip folder at all is broken-library
+        // territory every render mode shares (the folder is global structure, not a
+        // dialmake input): the drain answers it honestly, and the door does not police
+        // it.
+        let root_text = root.to_string_lossy().into_owned();
+        if root.join("clip").is_dir() {
+            if let Err(problem) = crate::jobs::dial_make::resolve_h3_text_encoder(Some(&root_text)) {
+                return Err(ApiError::new(ErrorKind::ModelMissing).with_hint(format!(
+                    "dial creation needs the H3 text encoder on disk: {problem}; queued anyway it would spend the unload/restore cycle and die at the drain"
+                )));
+            }
+        }
+    }
     // Rulings 4/6: the RefmodExport target mints the row through
     // `spool::Spool::append_refmod_row` — NEVER the render plan / `from_plan`
     // path. The helper re-validates the closed envelope shape (its own
@@ -1493,9 +1575,33 @@ pub(crate) async fn queue_post(
             "envelope": row.envelope,
         })));
     }
+    // OWNER RULING 2026-12-10 21:55: the dialmake arm mints the row through
+    // `spool::Spool::append_dial_make_row` — NEVER the render plan /
+    // `from_plan` path (the same ruling the refmod arm carries). The answer
+    // shape is the export row's shape: id, status, createdAt, envelope (`seed`/
+    // `modelHandle` answer honestly null — a dial make carries neither).
+    if let fill_plane::FillOutcome::DialMake(export) = outcome {
+        let row = state.spool.append_dial_make_row(&export).map_err(|problem| {
+            ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "spool record build failed; operator attention required: {problem}"
+            ))
+        })?;
+        return Ok(Json(json!({
+            "ok": true,
+            "id": row.id,
+            "status": RowStatus::Queued.word(),
+            "createdAt": row.created_at,
+            "seed": Value::Null,
+            "modelHandle": Value::Null,
+            "envelope": row.envelope,
+        })));
+    }
     let plan = match outcome {
         fill_plane::FillOutcome::Plan(plan) => plan,
         fill_plane::FillOutcome::Export(_) => unreachable!("the export arm returned above"),
+        fill_plane::FillOutcome::DialMake(_) => {
+            unreachable!("the dialmake arm returned above")
+        }
     };
     // REFMOD BUNDLE EXISTENCE LAW (owner ruling 2026-12-06, the silent-skip bug): a row naming
     // a RefMod the engine does not have is refused HERE — the Director's own skip is a log line
@@ -1507,6 +1613,12 @@ pub(crate) async fn queue_post(
     // or a `latentUpscale.model` the models library does not have is refused HERE, not at the backend
     // after the cycle bought the card. Same wall shape and the same roots as the RefMod law above.
     fill_plane::check_upscale_model_files(&plan, state.models_roots().as_deref())?;
+    // DIAL-FILE EXISTENCE LAW (owner ruling 2026-12-10): a rack row naming a dial file the models
+    // library does not have is refused HERE — prepare runs AFTER the cycle has freed the model, so
+    // a bad dial name used to spend a whole unload/restore cycle on a row that can never render.
+    // Same wall shape and the same roots; both rack arms (the video passthrough and the
+    // `h3Edit.ref2img` still) carry the ARRAY through the plan's extras under one `dials` key.
+    fill_plane::check_dial_rack_files(&plan, state.models_roots().as_deref())?;
     if let Err(missing) = plan.complete_or_refuse() {
         return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
             "the row would not be drain-ready; supply {} in the request (slot resolution from the library ships with M3b)",
@@ -1531,6 +1643,75 @@ pub(crate) async fn queue_post(
         "modelHandle": model_handle,
         "envelope": row.envelope,
     })))
+}
+
+/// The CycleRun build shared by `POST /v1/generate` and the studio dial door's
+/// drain trigger (owner ruling 2026-12-10 21:55): one home for the kit the
+/// machine claims with, so the two drivers can never build different runs.
+fn build_cycle_run(
+    state: &PlaneState,
+    guard: super::guard::GuardConfig,
+    cycle_id: String,
+) -> CycleRun {
+    CycleRun {
+        cell: state.cycle.clone(),
+        seams: state.cycle_seams.clone(),
+        spool: state.spool.clone(),
+        guard,
+        cycle_id,
+        // AF2-M32: the story resolution's READ-ONLY session leg — the same
+        // `results::session_view` the session door drives. Ordinary rows never
+        // reach it; the test planes answer the honest no-handle refusal.
+        sessions: Arc::new(cycle_machine::StockSessionReader::new(state.app.clone())),
+    }
+}
+
+/// OWNER RULING 2026-12-10 21:55 ("dial creates MUST go through the queue ->
+/// generate API call method"): the INTERNAL drain driver the studio's native dial
+/// door triggers — the same walls `POST /v1/generate` runs before it claims (the
+/// guard file read, the jobUnknown drain law), the SAME claim (a live cycle
+/// answers `cycleInFlight` — a second drain can never start), the SAME
+/// [`build_cycle_run`] and the SAME detached drive the `wait:"poll"` arm spawns.
+/// No ledger: the studio path carries no idempotency key, and the row it drains
+/// is already durable in the spool. The answer is the cycle id; the row's
+/// posture rides `GET /v1/dials/{id}` (or `GET /v1/queue`).
+///
+/// # Errors
+///
+/// [`ErrorKind::GuardUnconfigured`] for the same missing/invalid operator file
+/// `POST /v1/generate` refuses on, [`ErrorKind::JobUnknown`] /
+/// [`ErrorKind::MaintenanceActive`] for the correlation law, and
+/// [`ErrorKind::CycleInFlight`] while a cycle owns the fence.
+pub(crate) async fn start_cycle_drain(state: &PlaneState) -> Result<String, ApiError> {
+    let guard = match guard::load(&state.app_data) {
+        Ok(Some(guard)) => guard,
+        Ok(None) => {
+            return Err(ApiError::new(ErrorKind::GuardUnconfigured).with_hint(format!(
+                "no valid {} in app-data: the cycle word (autoCycleVram) and the free word (freeOnQueueEnd) are operator config; write the file even for single-tenant installs (a cycle-off file needs only {{\"autoCycleVram\": false}})",
+                guard::FILE
+            )));
+        }
+        Err(problem) => {
+            return Err(ApiError::new(ErrorKind::GuardUnconfigured).with_hint(problem));
+        }
+    };
+    let first_phase = if guard.auto_cycle_vram {
+        CyclePhase::Unloading
+    } else {
+        CyclePhase::Draining
+    };
+    // The same drain law the generate door runs before its claim: an active stock
+    // job no spool row carries blocks the drain start (the position that cannot
+    // leave a half-run cycle).
+    cycle_machine::refuse_uncorrelated(&state.cycle_seams).await?;
+    let cycle_id = state.cycle.claim(first_phase)?;
+    let run = build_cycle_run(state, guard, cycle_id.clone());
+    // The detached drive (the `wait:"poll"` arm's physics): the caller needs no
+    // socket endurance, and the terminal report persists regardless (§7.3).
+    tokio::spawn(async move {
+        let _report = cycle_machine::drive(run).await;
+    });
+    Ok(cycle_id)
 }
 
 /// The spool's append verdicts become closed-taxonomy refusals here, at the ONE
@@ -2027,12 +2208,18 @@ pub(crate) async fn video_story(
         &sheet,
         Some(&base_body),
         input_root.as_deref(),
+        state.plan_backend(),
     )?;
     let probe_plan = match probe {
         fill_plane::FillOutcome::Plan(plan) => plan,
         fill_plane::FillOutcome::Export(_) => {
             return Err(invalid(
                 "base mode ref2va never fills the RefMod export arm".to_owned(),
+            ));
+        }
+        fill_plane::FillOutcome::DialMake(_) => {
+            return Err(invalid(
+                "the story base is a render row: the dialmake arm never fills a story base".to_owned(),
             ));
         }
     };
@@ -2043,6 +2230,10 @@ pub(crate) async fn video_story(
     // MODEL-FILE EXISTENCE LAW (2026-12-06), same wall as the queue door: the seats ride the BASE
     // body too, so the probe fill answers for the whole story before any step is expanded.
     fill_plane::check_upscale_model_files(&probe_plan, state.models_roots().as_deref())?;
+    // DIAL-FILE EXISTENCE LAW (2026-12-10), same wall as the queue door: the rack rows ride the
+    // BASE body (an ARRAY `dials` stays in the body, the shape discriminator above), so the probe
+    // fill answers for the whole story before any step is expanded.
+    fill_plane::check_dial_rack_files(&probe_plan, state.models_roots().as_deref())?;
     if let Err(missing) = probe_plan.complete_or_refuse() {
         return Err(invalid(format!(
             "the story rows would not be drain-ready; supply {} in base (the ordinary queue door's P7 law)",
@@ -2079,10 +2270,14 @@ pub(crate) async fn video_story(
             &sheet,
             Some(&step_body),
             input_root.as_deref(),
+            state.plan_backend(),
         )?;
         let plan = match outcome {
             fill_plane::FillOutcome::Plan(plan) => plan,
             fill_plane::FillOutcome::Export(_) => unreachable!("the export arm returned above"),
+            fill_plane::FillOutcome::DialMake(_) => {
+                unreachable!("the story base never fills the dialmake arm (the probe refused above)")
+            }
         };
         if let Err(missing) = plan.complete_or_refuse() {
             return Err(invalid(format!(
@@ -2165,7 +2360,7 @@ pub(crate) async fn video_story(
         "storyId": story_id,
         "session": session,
         "rows": rows.iter().map(|row| json!(row.id)).collect::<Vec<Value>>(),
-        "nextMove": "POST /v1/generate drains the whole story in one cycle; GET /v1/sessions/<id> reads the clips; POST /v1/videos/join assembles the final cut",
+        "nextMove": "POST /v1/generate drains the whole story in one cycle and auto-joins the segments into ONE film at the end of the drain (the join row rides the cycle answer); POST /v1/videos/join remains for manual or ad-hoc joins; GET /v1/sessions/<id> reads the clips",
     })))
 }
 
@@ -3705,17 +3900,7 @@ async fn generate(State(state): State<PlaneState>, request: Request) -> Result<R
             );
         }
     }
-    let run = CycleRun {
-        cell: state.cycle.clone(),
-        seams: state.cycle_seams.clone(),
-        spool: state.spool.clone(),
-        guard,
-        cycle_id: cycle_id.clone(),
-        // AF2-M32: the story resolution's READ-ONLY session leg — the same
-        // `results::session_view` the session door drives. Ordinary rows never
-        // reach it; the test planes answer the honest no-handle refusal.
-        sessions: Arc::new(cycle_machine::StockSessionReader::new(state.app.clone())),
-    };
+    let run = build_cycle_run(&state, guard, cycle_id.clone());
     match wait {
         Wait::Poll => {
             // Detached driver: the caller needs no socket endurance, and the terminal
@@ -4523,7 +4708,7 @@ mod tests {
         // The complement is the fast-handlers list: every Control row must appear here,
         // so a row that starts holding a permit (a new wait-door, a byte writer) fails
         // this pin until it is placed in a lane deliberately.
-        const CONTROL_ROWS: [(&str, &str); 42] = [
+        const CONTROL_ROWS: [(&str, &str); 44] = [
             ("GET", "/v1"),
             ("GET", "/v1/health"),
             ("GET", "/v1/status"),
@@ -4557,6 +4742,8 @@ mod tests {
             ("POST", "/v1/refmods"),
             ("GET", "/v1/refmods/{id}"),
             ("POST", "/v1/refmods/{id}/cancel"),
+            ("POST", "/v1/dials"),
+            ("GET", "/v1/dials/{id}"),
             ("GET", "/v1/sessions/{id}"),
             ("POST", "/v1/videos/prepare"),
             ("POST", "/v1/videos/join"),

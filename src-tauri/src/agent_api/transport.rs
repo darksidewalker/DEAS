@@ -639,6 +639,7 @@ mod tests {
 
     #[tokio::test]
     async fn health_names_the_live_cycle_word_the_cycle_door_answers() {
+        let _gate = crate::resources::fence_test_gate();
         // The §4.1 cycle word is `/v1/cycle`'s phase from the same live cell: a claimed
         // fence shows up on the alive door with no extra wiring.
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1123,6 +1124,7 @@ mod tests {
 
     #[tokio::test]
     async fn generate_key_hit_running_attaches_the_live_cycle() {
+        let _gate = crate::resources::fence_test_gate();
         // (a) The key's cycle IS the live cell: 409 cycleInFlight, the hint names
         // the attached cycleId, the same cadence const as the plain collision.
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1618,6 +1620,7 @@ mod tests {
 
     #[tokio::test]
     async fn resume_restoring_leg_probes_once_and_parks_at_probing_when_down() {
+        let _gate = crate::resources::fence_test_gate();
         // Live restore leg + unhealthy target: `probing` with the cadence, and
         // two fast reads share ONE probe (the shipped seam's ≤1 per 2 s law).
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1644,6 +1647,7 @@ mod tests {
 
     #[tokio::test]
     async fn resume_live_healthy_probe_answers_ready_on_the_spot() {
+        let _gate = crate::resources::fence_test_gate();
         // E5's zero settle window on the wire: a healthy probe during the
         // restore leg lands `ready` immediately (the settling word ships behind
         // the dial, pinned in the resume module's own tests).
@@ -2754,6 +2758,8 @@ mod tests {
             ("GET", "/v1/inputs"),
             ("POST", "/v1/fingerprint"),
             ("POST", "/v1/refmods"),
+            ("POST", "/v1/dials"),
+            ("GET", "/v1/dials/{id}"),
         ];
         for (method, path) in indexed {
             let route = routes::lookup(method, path)
@@ -2770,8 +2776,8 @@ mod tests {
         }
         assert_eq!(
             routes::ROUTE_INDEX.len(),
-            46,
-            "the closed index: +3 RefMod doors (M9e, M9e-close), +4 MEDIA-1 byte doors (the outputs list, two byte reads, the promote door), +1 one-segment root output read (M16 FIX-A, the MEDIA-1 flag), +2 bench declutter doors (M17b, ruling E22: inputs + outputs), -5 download doors (E25, LEG AF2-M19b: the whole /v1/downloads set deleted — models are CALL + SCAN only over this API), +2 continuity doors (AF2-M25b: the sessions clip read and the video prepare), +1 rescan door (AF2-M27: POST /v1/models/refresh — the agent's own call for the stock index refresh that recomputes component and family stamps), and -1 row at AF2-M29: the M16 one-segment root read and the LEG MEDIA-1 two-segment output read RETIRE into one catch-all row GET /v1/files/outputs/{{*path}} (video-ready subfolder reads; the outputFileRead operation survives, outputFileReadRoot retires with its row), +1 join door (AF2-M31: POST /v1/videos/join - the final cut of the H3-continuity chain, one model-free DaSiWaH3ClipAssemble row), +1 story door (AF2-M32: POST /v1/videos/story - a whole H3 continuation chain as ONE atomic batch of ordinary accepted rows; the drain substitutes each step's parent clip id at resolution, stock validate_continuity re-runs on the resolved block before prepare, and an unreplaced '@story' is stock-illegal ON PURPOSE)"
+            48,
+            "the closed index: +3 RefMod doors (M9e, M9e-close), +4 MEDIA-1 byte doors (the outputs list, two byte reads, the promote door), +1 one-segment root output read (M16 FIX-A, the MEDIA-1 flag), +2 bench declutter doors (M17b, ruling E22: inputs + outputs), -5 download doors (E25, LEG AF2-M19b: the whole /v1/downloads set deleted — models are CALL + SCAN only over this API), +2 continuity doors (AF2-M25b: the sessions clip read and the video prepare), +1 rescan door (AF2-M27: POST /v1/models/refresh — the agent's own call for the stock index refresh that recomputes component and family stamps), and -1 row at AF2-M29: the M16 one-segment root read and the LEG MEDIA-1 two-segment output read RETIRE into one catch-all row GET /v1/files/outputs/{{*path}} (video-ready subfolder reads; the outputFileRead operation survives, outputFileReadRoot retires with its row), +1 join door (AF2-M31: POST /v1/videos/join - the final cut of the H3-continuity chain, one model-free DaSiWaH3ClipAssemble row), +1 story door (AF2-M32: POST /v1/videos/story - a whole H3 continuation chain as ONE atomic batch of ordinary accepted rows; the drain substitutes each step's parent clip id at resolution, stock validate_continuity re-runs on the resolved block before prepare, and an unreplaced '@story' is stock-illegal ON PURPOSE), +2 dial doors (2026-12-10 dial door leg: POST /v1/dials enqueue + GET /v1/dials/{{id}} status - the dial-creation queue row's HTTP face, drained under the cycle law)"
         );
     }
 
@@ -3498,6 +3504,7 @@ mod tests {
 
     #[tokio::test]
     async fn free_is_refused_mid_cycle_naming_the_phase_and_never_touches_the_door() {
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         let mut plane = plane_with_app_data(dir.path());
         let door = std::sync::Arc::new(cycle::ScriptDoor::accepting());
@@ -3769,6 +3776,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_refmod_door_refuses_mid_cycle_with_the_existing_word() {
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         let plane = plane_with_app_data(dir.path());
         // The same fact `/free` and the settings bridge read: a live cycle owns the card,
