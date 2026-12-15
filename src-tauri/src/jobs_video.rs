@@ -186,8 +186,9 @@ pub(crate) fn dial_blend_steps(steps: u64) -> u64 {
 }
 
 /// Whether the bounded streaming decode path is available for this intent at all (same rules as
-/// the `streamDecode` validation in `validate`). Host-memory admission uses it only to word its
-/// advice - it never changes which path a job takes.
+/// the `streamDecode` validation in `validate`). Host-memory admission uses it to word its advice;
+/// P-02a automatic activation (owner decision 2026-12-15) uses it at prepare time to decide when
+/// the bounded path activates by itself under memory pressure.
 pub(crate) fn h3_stream_candidate(i: &Value) -> bool {
     is_video(i)
         && is_h3(i["family"].as_str().unwrap_or_default())

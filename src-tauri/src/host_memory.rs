@@ -380,6 +380,53 @@ pub(crate) fn log_line(decision: &Decision) -> Option<&str> {
     }
 }
 
+/// P-02a automatic streaming-path activation (owner decision 2026-12-15): when the full-path
+/// estimate exceeds the RAM the OS currently reports as available, the bounded decode-to-encoder
+/// path activates itself for this job instead of waiting for the explicit control. Pure decision
+/// function — graph, intent, roots and headroom are arguments, so the boundary is testable on any
+/// machine (the same pattern as `admission_with`).
+///
+/// Never fires when the intent already carries `streamDecode` (the explicit control owns the path
+/// then), when the intent is outside the bounded path's rules (`h3_stream_candidate` mirrors the
+/// `streamDecode` validation), when nothing could be resolved (external backend or unusual graph:
+/// never invent a switch), when no headroom is readable, or when the full-path estimate fits in
+/// the available RAM. The trigger is the literal pressure point — `need > available` — not the
+/// admission margin: the margin exists because the estimate counts every model file as resident
+/// at once, so a tight-but-fitting job keeps its path while the `DEAS_HOST_MEMORY_ADMISSION`
+/// diagnostics keep watching it.
+///
+/// Returns the central-Logs line when the caller should re-issue the intent with
+/// `streamDecode: true` and recompile it.
+pub(crate) fn auto_bounded(
+    graph: &Value,
+    intent: &Value,
+    roots: &[PathBuf],
+    available: Option<Headroom>,
+) -> Option<String> {
+    if intent.get("streamDecode").is_some() || !crate::jobs_video::h3_stream_candidate(intent) {
+        return None;
+    }
+    let available = available?;
+    let estimate = footprint(graph, intent, roots);
+    if estimate.model_files == 0 && estimate.pixel_bytes == 0 {
+        return None;
+    }
+    let need = estimate.total_bytes();
+    if need <= available.available_bytes {
+        return None;
+    }
+    let bounded = estimate.model_bytes.saturating_add(BOUNDED_ALLOWANCE_BYTES);
+    Some(format!(
+        "HOST_MEMORY: the full-path estimate needs {} GiB system RAM ({} GiB in {} model files + {} GiB full-frame decode buffers) but {} GiB are available; the bounded streaming decode activates for this job instead ({} GiB with the measured decode allowance), owner decision 2026-12-15. The Stream H3 decode/export control stays as it was.",
+        gib(need),
+        gib(estimate.model_bytes),
+        estimate.model_files,
+        gib(estimate.pixel_bytes),
+        gib(available.available_bytes),
+        gib(bounded)
+    ))
+}
+
 #[cfg(test)]
 #[path = "host_memory_tests.rs"]
 mod host_memory_tests;

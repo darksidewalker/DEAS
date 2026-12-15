@@ -416,3 +416,86 @@ fn model_names_resolve_with_and_without_their_subfolder() {
         "{line}"
     );
 }
+
+/// P-02a automatic activation (owner decision 2026-12-15): the reported incident case is the
+/// boundary — the full-path demand (~55.9 GiB: 42.5 GiB of model files + 13.4 GiB of full-frame
+/// decode buffers) against 48 GiB available activates the bounded path; the measured 60 GiB
+/// reference host keeps the full path. The trigger is the literal pressure point, not the
+/// admission margin: need == available keeps, need > available activates.
+#[test]
+fn auto_bounded_activates_only_under_literal_memory_pressure() {
+    let root = tempfile::tempdir().unwrap();
+    for &(_, path, size) in &INCIDENT_MODELS {
+        sparse(root.path(), path, size);
+    }
+    let roots = [root.path().to_path_buf()];
+    let graph = incident_graph();
+    let intent = incident_intent(false);
+    let message = auto_bounded(&graph, &intent, &roots, headroom(48.0))
+        .expect("the reported case must not fit: the bounded path activates");
+    assert!(message.starts_with("HOST_MEMORY:"), "{message}");
+    assert!(
+        message.contains("bounded streaming decode activates"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Stream H3 decode/export control stays"),
+        "{message}"
+    );
+    // The measured reference host (60 GiB available) keeps the full path.
+    assert!(auto_bounded(&graph, &intent, &roots, headroom(60.0)).is_none());
+    // The boundary itself: need exactly at available keeps, one byte over activates.
+    let need = footprint(&graph, &intent, &roots).total_bytes();
+    assert!(
+        need > (48.0 * GIB_F) as u64,
+        "the fixture must be the pressure case"
+    );
+    let at = Headroom {
+        available_bytes: need,
+        total_bytes: (64.0 * GIB_F) as u64,
+        swap_free_bytes: 0,
+        swap_total_bytes: 0,
+    };
+    assert!(auto_bounded(&graph, &intent, &roots, Some(at)).is_none());
+    let over = Headroom {
+        available_bytes: need - 1,
+        ..at
+    };
+    assert!(auto_bounded(&graph, &intent, &roots, Some(over)).is_some());
+}
+
+/// The explicit control owns the path, the candidate rules bound the automatic path, and an
+/// unreadable headroom never invents a switch.
+#[test]
+fn auto_bounded_respects_the_explicit_control_and_the_candidate_rules() {
+    let root = tempfile::tempdir().unwrap();
+    for &(_, path, size) in &INCIDENT_MODELS {
+        sparse(root.path(), path, size);
+    }
+    let roots = [root.path().to_path_buf()];
+    let graph = incident_graph();
+    let available = headroom(1.0); // extreme pressure: every legal case below would fire
+                                   // The explicit switch owns the path: automatic activation never second-guesses it.
+    assert!(auto_bounded(&graph, &incident_intent(true), &roots, available).is_none());
+    // Outside the bounded path's rules (segment export): the full path stays and admission
+    // keeps wording its advice as before.
+    let mut segment = incident_intent(false);
+    segment["h3"]["continuity"]["outputMode"] = json!("segment");
+    assert!(auto_bounded(&graph, &segment, &roots, available).is_none());
+    // No headroom readable (unreadable memory): never invent a switch.
+    assert!(auto_bounded(&graph, &incident_intent(false), &roots, None).is_none());
+}
+
+/// Never invent a switch when nothing resolved; a pixel batch alone is still a real demand the
+/// bounded path removes.
+#[test]
+fn auto_bounded_never_fires_when_nothing_resolved() {
+    let root = tempfile::tempdir().unwrap(); // no model files under it
+    let roots = [root.path().to_path_buf()];
+    let mut intent = incident_intent(false);
+    intent["frames"] = json!(0); // no pixel batch either
+    assert!(auto_bounded(&json!({}), &intent, &roots, headroom(0.5)).is_none());
+    // Models unresolved but the intent's pixel batch exceeds what is available: the bounded
+    // path is exactly what removes those buffers, so it activates.
+    assert!(auto_bounded(&json!({}), &incident_intent(false), &roots, headroom(0.5)).is_some());
+}

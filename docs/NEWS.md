@@ -1,5 +1,9 @@
 # News
 
+## 0.4.8 (unreleased)
+
+- **Changed: big H3 video runs protect themselves.** When a run's estimated memory (resolved model files plus the full-frame decode buffers) exceeds the RAM the system reports as available, DEAS now switches that job automatically to the bounded streaming decoder/saver — the same paired Original/Processed products, measured ~43.6 GiB of growth instead of ~56 GiB of demand on the reported 362-frame 2K case — and says so in Logs. The explicit **Stream H3 decode/export** switch still works as before (default OFF), and the `DEAS_HOST_MEMORY_ADMISSION` diagnostics are unchanged.
+
 ## 0.4.7 BETA
 
 - **New: native Windows 11 ARM64 support.** DEAS now installs and runs natively on Windows-on-ARM (Snapdragon) PCs — backend provisioning, self-update and an ARM64 build. NVIDIA is the only ARM64 GPU path (torch `2.15.0` / torchvision `0.29.2` / torchaudio `2.11.1` `+cu135` from NVIDIA's out-of-tree index, compute capability 7.5–12.x, driver ≥ 580); the CPU and AMD backends are blocked with a named reason (no upstream Windows ARM64 wheels for them) and local GGUF Prompt Forge/Chat is unavailable there (sdist-only upstream) — everything else installs and runs. Developed and verified natively by @rainyhead0 on Windows 11 ARM64 with a Blackwell GPU (clean install → owned backend → SDXL generation). (#109)

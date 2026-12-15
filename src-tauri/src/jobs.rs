@@ -2570,6 +2570,38 @@ impl Jobs {
         // input off the card (the door mirrors this in `fill_plane::check_pairing_laws`).
         crate::jobs::check_input_canvas(input_root, &intent)?;
         let mut graph = compile(&intent)?;
+        // P-02a automatic streaming-path activation (owner decision 2026-12-15): when the
+        // full-path host-memory estimate exceeds the RAM the OS currently reports as
+        // available, this job's bounded decode-to-encoder path activates itself. The
+        // explicit Stream H3 decode/export control and the DEAS_HOST_MEMORY_ADMISSION
+        // diagnostics stay; the decision and its numbers go to central Logs.
+        if let Some(message) = crate::host_memory::auto_bounded(
+            &graph,
+            &intent,
+            &roots,
+            crate::host_memory::headroom(),
+        ) {
+            let mut bounded_intent = intent.clone();
+            bounded_intent["streamDecode"] = json!(true);
+            match compile(&bounded_intent) {
+                Ok(bounded_graph) => {
+                    intent = bounded_intent;
+                    graph = bounded_graph;
+                    crate::logs::push(crate::logs::Source::Deas, &message);
+                }
+                Err(error) => {
+                    // The candidate rules mirror the streamDecode validation, so this should
+                    // not happen; keep the full path and log the reason instead of running
+                    // a different graph than the estimate was made for.
+                    crate::logs::push(
+                        crate::logs::Source::Deas,
+                        &format!(
+                            "HOST_MEMORY: bounded auto-enable was refused by compile ({error}); the full path stays"
+                        ),
+                    );
+                }
+            }
+        }
         let id = uuid::Uuid::new_v4().to_string();
         {
             let mut session = self.lock()?;
