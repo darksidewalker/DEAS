@@ -700,7 +700,10 @@ mod tests {
         assert_eq!(validate_rtx(&good, "videoPost.rtx"), Ok(()));
         let still = validate_rtx(&json!({"denoise":"Best"}), "rtxPost")
             .expect_err("a quality word outside the node's tiers refuses");
-        assert!(still.contains("rtxPost") && !still.contains("videoPost"), "{still}");
+        assert!(
+            still.contains("rtxPost") && !still.contains("videoPost"),
+            "{still}"
+        );
         let video = validate_rtx(&json!({"denoise":"Best"}), "videoPost.rtx")
             .expect_err("the same table answers the video word");
         assert!(video.contains("videoPost.rtx"), "{video}");
@@ -732,9 +735,11 @@ mod tests {
                 "the refusal must name the plan's backend word: {problem}"
             );
         }
-        let unreadable =
-            validate_rtx_hardware_still(None).expect_err("no plan, no proof, no leg");
-        assert!(unreadable.contains("cannot read an installed plan"), "{unreadable}");
+        let unreadable = validate_rtx_hardware_still(None).expect_err("no plan, no proof, no leg");
+        assert!(
+            unreadable.contains("cannot read an installed plan"),
+            "{unreadable}"
+        );
     }
 
     /// The canvas bound for the node's own `Scale` path: source edges × `scale`, aligned up to

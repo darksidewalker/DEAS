@@ -31,7 +31,9 @@ const INJECTS: [&str; 2] = ["post_refiner (hook)", "pre_refiner (LoRA file)"];
 
 /// One-home request law for a dial-make submission.
 pub(crate) fn validate_dial_make_request(r: &Value) -> Result<(), String> {
-    let obj = r.as_object().ok_or("Invalid dial make: request is an object")?;
+    let obj = r
+        .as_object()
+        .ok_or("Invalid dial make: request is an object")?;
     let unknown: Vec<&str> = obj
         .keys()
         .map(String::as_str)
@@ -64,7 +66,9 @@ pub(crate) fn validate_dial_make_request(r: &Value) -> Result<(), String> {
     if let Some(name) = r.get("name").and_then(Value::as_str) {
         if !name.is_empty()
             && (name.len() > 80
-                || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' ')))
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ' ')))
         {
             return Err(
                 "Invalid dial make: name is letters, digits, '_', '-' or spaces, max 80 (spaces become '_' when saved; empty computes without saving)"
@@ -96,10 +100,7 @@ pub(crate) fn validate_dial_make_request(r: &Value) -> Result<(), String> {
     // pairs), but blank is refused by law too: a dial computed without explicit subjects
     // is a degraded result the row should not buy a cycle for. One home — every caller
     // (queue door, studio door, spool helper, drain backstop) rides this law.
-    if !r["subjects"]
-        .as_str()
-        .is_some_and(|s| !s.trim().is_empty())
-    {
+    if !r["subjects"].as_str().is_some_and(|s| !s.trim().is_empty()) {
         return Err(
             "Invalid dial make: subjects is required as a non-blank string - the maker node validates it, so a missing or blank subjects row would spend the whole cycle and die at backend validation"
                 .into(),
@@ -113,12 +114,16 @@ pub(crate) fn validate_dial_make_request(r: &Value) -> Result<(), String> {
     // its own presence law above: null there is the missing key it is, refused by name.
     for key in ["folder", "name", "inject"] {
         if r.get(key).is_some_and(|v| !v.is_null() && !v.is_string()) {
-            return Err(format!("Invalid dial make: {key} must be a string or absent"));
+            return Err(format!(
+                "Invalid dial make: {key} must be a string or absent"
+            ));
         }
     }
     // Catch-before-cycle: an empty folder would sail past the combo check and only die
     // at the node's write - after a VRAM cycle was spent. Refuse it at the door.
-    if r.get("folder").is_some_and(|v| v.as_str().is_some_and(|s| s.trim().is_empty())) {
+    if r.get("folder")
+        .is_some_and(|v| v.as_str().is_some_and(|s| s.trim().is_empty()))
+    {
         return Err("Invalid dial make: folder must be a non-empty root or absent".into());
     }
     Ok(())
@@ -144,7 +149,14 @@ pub(crate) fn dial_make_graph(model: &Value, clip: &Value, r: &Value) -> Value {
     let model_node = crate::jobs_video::unet_loader("minimax-h3", model);
     let clip_node = crate::jobs::clip_loader(clip, &json!("minimax"));
     let mut inputs = json!({"clip": ["CL", 0], "model": ["UN", 0], "pairs": r["pairs"]});
-    for key in ["subjects", "name", "inject", "debias", "nuisance_dims", "folder"] {
+    for key in [
+        "subjects",
+        "name",
+        "inject",
+        "debias",
+        "nuisance_dims",
+        "folder",
+    ] {
         if let Some(v) = r.get(key).filter(|v| !v.is_null()) {
             inputs[key] = match (key, v.as_str()) {
                 ("name", Some(s)) => json!(normalize_dial_name(s)),
@@ -174,7 +186,9 @@ pub(crate) fn dial_make_graph(model: &Value, clip: &Value, r: &Value) -> Value {
 /// The maker node's save law is [A-Za-z0-9_-]{1,80}; spaces are accepted at the door and
 /// normalized to '_' here, so a name typed with spaces never dies at write time.
 fn normalize_dial_name(name: &str) -> String {
-    name.chars().map(|c| if c == ' ' { '_' } else { c }).collect()
+    name.chars()
+        .map(|c| if c == ' ' { '_' } else { c })
+        .collect()
 }
 
 /// The rack law's reference for a SAVED dial: `dials/<name>.safetensors` with the name
@@ -248,7 +262,9 @@ pub(crate) fn resolve_h3_text_encoder(models_dir: Option<&str>) -> Result<Value,
     let root = models_dir
         .filter(|d| !d.trim().is_empty())
         .map(std::path::PathBuf::from)
-        .ok_or_else(|| "Dial creation needs the models folder: reopen the dialog from the studio".to_string())?;
+        .ok_or_else(|| {
+            "Dial creation needs the models folder: reopen the dialog from the studio".to_string()
+        })?;
     let (_, dir) = crate::settings::model_locations(&root)
         .into_iter()
         .find(|(category, _)| *category == "clip")
@@ -256,8 +272,12 @@ pub(crate) fn resolve_h3_text_encoder(models_dir: Option<&str>) -> Result<Value,
     let entries = clip_entries(&dir).map_err(|e| format!("Clip folder unreadable: {e}"))?;
     let walked = entries.len();
     for path in entries {
-        let Some(component) = crate::model_families::detect_component("clip", &path) else { continue };
-        if crate::model_families::component_matches("minimax-h3", "textEncoders", component).unwrap_or(false) {
+        let Some(component) = crate::model_families::detect_component("clip", &path) else {
+            continue;
+        };
+        if crate::model_families::component_matches("minimax-h3", "textEncoders", component)
+            .unwrap_or(false)
+        {
             if let Ok(rel) = path.strip_prefix(&dir) {
                 return Ok(Value::String(rel.to_string_lossy().into_owned()));
             }
@@ -294,9 +314,14 @@ fn clip_entries(dir: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf
             break;
         }
         // An unreadable subfolder is skipped, exactly as the old walk did.
-        let Ok(found) = std::fs::read_dir(&sub) else { continue };
-        let mut files: Vec<std::path::PathBuf> =
-            found.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        let Ok(found) = std::fs::read_dir(&sub) else {
+            continue;
+        };
+        let mut files: Vec<std::path::PathBuf> = found
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file())
+            .collect();
         files.sort();
         for path in files {
             if entries.len() >= 64 {
@@ -347,13 +372,10 @@ fn prompt_id(id: &str) -> bool {
 /// such a reply honestly before any state is read from it.
 fn queued_state(queue: &Value, id: &str) -> Option<&'static str> {
     let has = |key: &str| {
-        queue
-            .get(key)
-            .and_then(Value::as_array)
-            .is_some_and(|a| {
-                a.iter()
-                    .any(|e| e.get(1).and_then(Value::as_str) == Some(id))
-            })
+        queue.get(key).and_then(Value::as_array).is_some_and(|a| {
+            a.iter()
+                .any(|e| e.get(1).and_then(Value::as_str) == Some(id))
+        })
     };
     if has("queue_running") {
         Some("running")
@@ -432,9 +454,9 @@ pub(crate) async fn dial_make_submit_to_backend(
     let model = request["model"].as_str().unwrap_or_default();
     // A1: the wall and the rewrite are one home — the entry that matched under the
     // norm IS the spelling the graph must carry (see [`listed_model_form`]).
-    let listed_model = listed_model_form(model, &listed).ok_or_else(|| format!(
-        "Invalid dial make: model '{model}' is not one of the H3-stack models on this box"
-    ))?;
+    let listed_model = listed_model_form(model, &listed).ok_or_else(|| {
+        format!("Invalid dial make: model '{model}' is not one of the H3-stack models on this box")
+    })?;
     // The rack's seat law resolves dial files under the configured library roots, while the
     // maker's default folder is the backend's private models root, where a rack row would never
     // find the dial. Pin the save to the combo option that IS the library root (the same roots
@@ -442,7 +464,9 @@ pub(crate) async fn dial_make_submit_to_backend(
     let library_root = models_dir
         .clone()
         .filter(|d| !d.trim().is_empty())
-        .ok_or_else(|| "Dial creation needs the models folder: reopen the dialog from the studio".to_string())?;
+        .ok_or_else(|| {
+            "Dial creation needs the models folder: reopen the dialog from the studio".to_string()
+        })?;
     let (status, info) = send_json(&client()?, &base, "object_info/MAIDialMake", None)
         .await
         .map_err(|e| format!("Dial creation submit failed: {e}"))?;
@@ -489,10 +513,14 @@ pub(crate) async fn dial_make_submit_to_backend(
         (true, Some(id)) => Ok(json!({"promptId": id})),
         _ => {
             if !status.is_success() {
-                Err(format!("Dial creation rejected: {}", bounded(&rejection(&v))))
+                Err(format!(
+                    "Dial creation rejected: {}",
+                    bounded(&rejection(&v))
+                ))
             } else {
                 Err(
-                    "Dial creation submit failed: the backend answer carries no prompt id".to_string(),
+                    "Dial creation submit failed: the backend answer carries no prompt id"
+                        .to_string(),
                 )
             }
         }
@@ -512,8 +540,7 @@ pub(crate) async fn dial_make_backend_status(
 ) -> Result<Value, String> {
     let base = crate::validate_base_url(&base_url)?;
     let (_, queue) = send_json(&client()?, &base, "queue", None).await?;
-    let (_, history) =
-        send_json(&client()?, &base, &format!("history/{prompt_id}"), None).await?;
+    let (_, history) = send_json(&client()?, &base, &format!("history/{prompt_id}"), None).await?;
     status_from_replies(&queue, &history, &prompt_id)
 }
 
@@ -553,7 +580,9 @@ fn status_from_replies(queue: &Value, history: &Value, id: &str) -> Result<Value
                 if h["status"]["completed"] == true {
                     Ok(json!({"state": "done"}))
                 } else {
-                    Ok(json!({"state": "failed", "error": "Dial creation finished without a completed status; check the backend log"}))
+                    Ok(
+                        json!({"state": "failed", "error": "Dial creation finished without a completed status; check the backend log"}),
+                    )
                 }
             }
             _ => Ok(json!({"state": "queued"})),
@@ -571,14 +600,19 @@ fn status_from_replies(queue: &Value, history: &Value, id: &str) -> Result<Value
 /// ([`native_dial_make_status`]), keeping the submit-then-poll UX and the locales
 /// untouched.
 #[tauri::command]
-pub async fn native_dial_make_submit(request: Value, models_dir: Option<String>) -> Result<Value, String> {
+pub async fn native_dial_make_submit(
+    request: Value,
+    models_dir: Option<String>,
+) -> Result<Value, String> {
     // The closed grammar, the stock validator (one home) — before anything lands.
     validate_dial_make_request(&request)?;
     // The studio dialog always carries the models folder; the drain's seat pin needs
     // it, so a missing one refuses here instead of at the drain (the same honest
     // catch-before posture the old direct submit carried).
     if !models_dir.as_deref().is_some_and(|d| !d.trim().is_empty()) {
-        return Err("Dial creation needs the models folder: reopen the dialog from the studio".to_string());
+        return Err(
+            "Dial creation needs the models folder: reopen the dialog from the studio".to_string(),
+        );
     }
     // The plane must be bound: the row rides the spool and the cycle. An unbound
     // plane has no queue and no drain — the honest refusal, never a guessed POST.
@@ -683,9 +717,15 @@ pub(crate) fn dial_make_model_names(root: &std::path::Path) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn native_dial_make_models(base_url: String, models_dir: Option<String>) -> Result<Value, String> {
+pub async fn native_dial_make_models(
+    base_url: String,
+    models_dir: Option<String>,
+) -> Result<Value, String> {
     crate::validate_base_url(&base_url)?;
-    let Some(root) = models_dir.filter(|d| !d.trim().is_empty()).map(std::path::PathBuf::from) else {
+    let Some(root) = models_dir
+        .filter(|d| !d.trim().is_empty())
+        .map(std::path::PathBuf::from)
+    else {
         return Ok(json!({"models": []}));
     };
     Ok(json!({"models": dial_make_model_names(&root)}))
@@ -693,7 +733,13 @@ pub async fn native_dial_make_models(base_url: String, models_dir: Option<String
 
 /// One checkpoint folder, bounded: 4 levels deep and 512 files, so a misconfigured root can
 /// never turn a dial-creation click into a walk of the drive.
-fn collect_checkpoints(category: &str, root: &std::path::Path, dir: &std::path::Path, depth: usize, found: &mut Vec<String>) {
+fn collect_checkpoints(
+    category: &str,
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    depth: usize,
+    found: &mut Vec<String>,
+) {
     if depth > 3 || found.len() >= 512 {
         return;
     }
@@ -714,11 +760,14 @@ fn collect_checkpoints(category: &str, root: &std::path::Path, dir: &std::path::
             .and_then(|e| e.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if !["safetensors", "sft", "ckpt", "pt", "pth", "gguf", "bin"].contains(&extension.as_str()) {
+        if !["safetensors", "sft", "ckpt", "pt", "pth", "gguf", "bin"].contains(&extension.as_str())
+        {
             continue;
         }
         // The single family home answers "is this file H3 stack": nothing invented here.
-        if !crate::model_families::detect(category, &path, None).is_some_and(|f| H3_STACK.contains(&f.as_str())) {
+        if !crate::model_families::detect(category, &path, None)
+            .is_some_and(|f| H3_STACK.contains(&f.as_str()))
+        {
             continue;
         }
         if let Ok(rel) = path.strip_prefix(root) {
@@ -761,8 +810,10 @@ fn combo_values(nodes: &Value, node: &str, field: &str) -> Result<Vec<String>, S
                 // Tagged form: the comfy_api serializer leads with a type tag ("COMBO")
                 // and nests the choices under the payload object's `options`.
                 schema[1]["options"].as_array().ok_or_else(|| {
-                    format!("object_info {node}.{field} must be a combo array, got {}",
-                        serde_json::to_string(schema).unwrap_or_else(|_| "<unserializable>".into()))
+                    format!(
+                        "object_info {node}.{field} must be a combo array, got {}",
+                        serde_json::to_string(schema).unwrap_or_else(|_| "<unserializable>".into())
+                    )
                 })?
             }
             None => {
@@ -775,9 +826,9 @@ fn combo_values(nodes: &Value, node: &str, field: &str) -> Result<Vec<String>, S
         return choices
             .iter()
             .map(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| format!("object_info {node}.{field} contains a non-string choice"))
+                v.as_str().map(str::to_owned).ok_or_else(|| {
+                    format!("object_info {node}.{field} contains a non-string choice")
+                })
             })
             .collect();
     }
@@ -790,7 +841,10 @@ mod tests {
 
     #[test]
     fn the_library_root_pins_to_its_combo_option_across_separator_forms() {
-        let options = vec!["D:\\deas\\private".to_string(), "F:\\Comfy Models".to_string()];
+        let options = vec![
+            "D:\\deas\\private".to_string(),
+            "F:\\Comfy Models".to_string(),
+        ];
         assert_eq!(
             pick_library_folder(&options, "f:/comfy models/"),
             Some(&"F:\\Comfy Models".to_string())
@@ -834,7 +888,10 @@ mod tests {
             saved_dial_reference("my dial"),
             Some("dials/my_dial.safetensors".to_string())
         );
-        assert_eq!(saved_dial_reference("h3_calm"), Some("dials/h3_calm.safetensors".to_string()));
+        assert_eq!(
+            saved_dial_reference("h3_calm"),
+            Some("dials/h3_calm.safetensors".to_string())
+        );
         // Empty computes without saving: no file, no reference.
         assert_eq!(saved_dial_reference(""), None);
     }
@@ -849,7 +906,9 @@ mod tests {
         assert!(validate_dial_make_request(&json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","nuisance_dims":13,"subjects":"a face"})).is_err());
         assert!(validate_dial_make_request(&json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","folder":"","subjects":"a face"})).is_err());
         assert!(validate_dial_make_request(&json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","inject":"sideways","subjects":"a face"})).is_err());
-        assert!(validate_dial_make_request(&json!({"pairs":"a ||| b","subjects":"a face"})).is_err());
+        assert!(
+            validate_dial_make_request(&json!({"pairs":"a ||| b","subjects":"a face"})).is_err()
+        );
         assert!(validate_dial_make_request(&json!({"model":"MiniMaxH3/h3.safetensors","pairs":"# only comments ||| x","subjects":"a face"})).is_err());
     }
 
@@ -913,8 +972,13 @@ mod tests {
     #[test]
     fn dial_make_folder_combo_refuses_unknown_roots() {
         let info = json!({"MAIDialMake": {"input": {"optional": {"folder": [["a", "b"], {}]}}}});
-        assert_eq!(combo_values(&info, "MAIDialMake", "folder").unwrap(), ["a", "b"]);
-        assert!(combo_values(&json!({}), "MAIDialMake", "folder").unwrap().is_empty());
+        assert_eq!(
+            combo_values(&info, "MAIDialMake", "folder").unwrap(),
+            ["a", "b"]
+        );
+        assert!(combo_values(&json!({}), "MAIDialMake", "folder")
+            .unwrap()
+            .is_empty());
     }
 
     /// R2: the submit backstop's membership is separator-insensitive exactly like the
@@ -923,8 +987,7 @@ mod tests {
     /// (A1: the same function answers the rewrite — `Some` ⟺ member.)
     #[test]
     fn membership_is_separator_insensitive_like_the_door_norm() {
-        let listed =
-            json!({"models":["MiniMaxH3/h3.safetensors","MiniMaxH3/other.safetensors"]});
+        let listed = json!({"models":["MiniMaxH3/h3.safetensors","MiniMaxH3/other.safetensors"]});
         assert!(listed_model_form("MiniMaxH3/h3.safetensors", &listed).is_some());
         assert!(listed_model_form(
             "MiniMaxH3/h3.safetensors",
@@ -952,8 +1015,7 @@ mod tests {
             json!({"queue_running":[[1,"abc",{},[],[]]],"queue_pending":[[2,"def",{},[],[]]]});
         let empty_queue = json!({"queue_running":[],"queue_pending":[]});
         // Terminal states ride the history entry.
-        let failed_history =
-            json!({"abc":{"status":{"messages":[["execution_error",{"exception_message":"boom"}]]}}});
+        let failed_history = json!({"abc":{"status":{"messages":[["execution_error",{"exception_message":"boom"}]]}}});
         assert_eq!(
             status_from_replies(&empty_queue, &failed_history, "abc").unwrap()["state"],
             "failed"
@@ -1010,7 +1072,8 @@ mod tests {
     fn a_client_folder_that_differs_from_the_pin_refuses_instead_of_being_dropped() {
         folder_pin_law("Comfy Models/loras", "Comfy Models/loras").expect("the pin itself passes");
         // The same folder in the same spelling family passes ...
-        folder_pin_law("comfy models\\loras/", "Comfy Models/loras").expect("case/slash forms pass");
+        folder_pin_law("comfy models\\loras/", "Comfy Models/loras")
+            .expect("case/slash forms pass");
         folder_pin_law("D:\\deas\\private", "d:/deas/private").expect("separator forms pass");
         // ... a differing folder refuses by name (the sentence rides the drain verbatim).
         let err = folder_pin_law("models/loras", "Comfy Models/loras").unwrap_err();
@@ -1123,7 +1186,8 @@ mod tests {
             ("inject", json!({})),
             ("inject", json!(true)),
         ] {
-            let mut r = json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","subjects":"a face"});
+            let mut r =
+                json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","subjects":"a face"});
             r[key] = bad.clone();
             let err = validate_dial_make_request(&r).unwrap_err();
             assert!(
@@ -1169,7 +1233,10 @@ mod tests {
         }
         let first = clip_entries(&clip).unwrap();
         let second = clip_entries(&clip).unwrap();
-        assert_eq!(first, second, "the walk is deterministic regardless of readdir order");
+        assert_eq!(
+            first, second,
+            "the walk is deterministic regardless of readdir order"
+        );
         assert_eq!(first.len(), 64, "the cap bounds the walk");
         assert!(
             first.windows(2).all(|w| w[0] <= w[1]),
@@ -1187,20 +1254,27 @@ mod tests {
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(
-            names,
-            ["a.safetensors", "b.safetensors", "c.safetensors"]
-        );
+        assert_eq!(names, ["a.safetensors", "b.safetensors", "c.safetensors"]);
     }
 
     #[test]
     fn dial_make_graph_feeds_clip_and_model_to_the_maker() {
         let g = compile_dial_make(&json!({"model":"MiniMaxH3/h3.safetensors","pairs":"a ||| b","name":"d","subjects":"s"}), None).unwrap_err();
-        assert!(g.contains("models folder"), "missing models folder must be refused before any cycle: {g}");
-        let graph = dial_make_graph(&json!("Minimax/h3.safetensors"), &json!("MiniMax/qwen3vl_32b_minimax_h3_bf16.safetensors"), &json!({"pairs":"a ||| b","name":"d","subjects":"s"}));
+        assert!(
+            g.contains("models folder"),
+            "missing models folder must be refused before any cycle: {g}"
+        );
+        let graph = dial_make_graph(
+            &json!("Minimax/h3.safetensors"),
+            &json!("MiniMax/qwen3vl_32b_minimax_h3_bf16.safetensors"),
+            &json!({"pairs":"a ||| b","name":"d","subjects":"s"}),
+        );
         assert_eq!(graph["UN"]["class_type"], "UNETLoader");
         // The advanced inputs the API path must carry explicitly (installed schema defaults).
-        assert_eq!(graph["MK"]["inputs"]["inject"], json!("post_refiner (hook)"));
+        assert_eq!(
+            graph["MK"]["inputs"]["inject"],
+            json!("post_refiner (hook)")
+        );
         assert_eq!(graph["MK"]["inputs"]["debias"], json!(true));
         assert_eq!(graph["MK"]["inputs"]["nuisance_dims"], json!(3));
         assert_eq!(graph["CL"]["class_type"], "CLIPLoader");
@@ -1213,7 +1287,14 @@ mod tests {
         assert_eq!(graph["MK"]["inputs"]["name"], json!("d"));
         assert_eq!(graph["MK"]["inputs"]["subjects"], json!("s"));
         // A request that sets an advanced input wins over the schema default.
-        let overridden = dial_make_graph(&json!("M/h3.safetensors"), &json!("c"), &json!({"pairs":"a ||| b","inject":"pre_refiner (LoRA file)"}));
-        assert_eq!(overridden["MK"]["inputs"]["inject"], json!("pre_refiner (LoRA file)"));
+        let overridden = dial_make_graph(
+            &json!("M/h3.safetensors"),
+            &json!("c"),
+            &json!({"pairs":"a ||| b","inject":"pre_refiner (LoRA file)"}),
+        );
+        assert_eq!(
+            overridden["MK"]["inputs"]["inject"],
+            json!("pre_refiner (LoRA file)")
+        );
     }
 }

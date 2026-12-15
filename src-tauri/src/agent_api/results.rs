@@ -911,8 +911,7 @@ pub(crate) async fn dial_create(
     // The closed grammar is the stock validator's, word for word: unknown keys, the
     // pairs law, the name law, the inject vocabulary, the nuisance_dims range, the
     // folder shape — one home, never restated here.
-    crate::jobs::dial_make::validate_dial_make_request(&request_body)
-        .map_err(invalid)?;
+    crate::jobs::dial_make::validate_dial_make_request(&request_body).map_err(invalid)?;
     // The mid-cycle law, the same wall the RefMod creation door carries: a dial
     // create rides the queue and the cycle, so a live cycle refuses it here — a
     // second drain must never start, and the row must not queue into a drain it
@@ -931,7 +930,11 @@ pub(crate) async fn dial_create(
     // posture — the door refuses rather than walking a guessed folder.
     let models_dir = state
         .models_roots()
-        .and_then(|roots| roots.first().map(|root| root.to_string_lossy().into_owned()))
+        .and_then(|roots| {
+            roots
+                .first()
+                .map(|root| root.to_string_lossy().into_owned())
+        })
         .filter(|dir| !dir.trim().is_empty());
     if models_dir.is_none() {
         return Err(ApiError::new(ErrorKind::ModelMissing).with_hint(
@@ -995,9 +998,8 @@ pub(crate) async fn dial_status(
 /// submit-then-poll UX rides this same read; no second home).
 pub(crate) fn dial_row_view(state: &PlaneState, id: &str) -> Result<Value, ApiError> {
     let rows = state.spool.snapshot().map_err(|problem| {
-        ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
-            "the queue spool could not be read: {problem}"
-        ))
+        ApiError::new(ErrorKind::MaintenanceActive)
+            .with_hint(format!("the queue spool could not be read: {problem}"))
     })?;
     let Some(row) = rows.iter().find(|row| row.id == id) else {
         return Ok(json!({ "state": "missing" }));
@@ -1005,7 +1007,10 @@ pub(crate) fn dial_row_view(state: &PlaneState, id: &str) -> Result<Value, ApiEr
     // B3: only dialmake-family rows answer this door — a foreign row id (a render or
     // refmod row riding the same spool) answers the SAME missing word as an unknown
     // id, never the foreign row's lifecycle. One predicate, one home.
-    if row.envelope.pointer("/recipe/recipeId").and_then(Value::as_str)
+    if row
+        .envelope
+        .pointer("/recipe/recipeId")
+        .and_then(Value::as_str)
         != Some(fill_plane::DIALMAKE_RECIPE_ID)
     {
         return Ok(json!({ "state": "missing" }));
@@ -2800,10 +2805,7 @@ mod tests {
 
     /// Mints a dialmake row and moves it to `status` (the drain's CAS, same
     /// seam the cycle uses), returning the row id.
-    fn mint_dial_row(
-        plane: &PlaneState,
-        status: super::super::spool::RowStatus,
-    ) -> String {
+    fn mint_dial_row(plane: &PlaneState, status: super::super::spool::RowStatus) -> String {
         let row = plane
             .spool
             .append_dial_make_row(&dial_request())
@@ -2812,11 +2814,7 @@ mod tests {
             assert!(
                 plane
                     .spool
-                    .set_status(
-                        &row.id,
-                        super::super::spool::RowStatus::Queued,
-                        status
-                    )
+                    .set_status(&row.id, super::super::spool::RowStatus::Queued, status)
                     .expect("CAS"),
                 "the row moves to {status:?}"
             );
@@ -2906,7 +2904,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
         for pairs in ["no separator here", "# only comments ||| x", ""] {
-            let body = json!({"model":"MiniMaxH3/h3.safetensors","pairs":pairs,"subjects":"a face"});
+            let body =
+                json!({"model":"MiniMaxH3/h3.safetensors","pairs":pairs,"subjects":"a face"});
             let error = dial_create(
                 State(plane.clone()),
                 door_post("/v1/dials", &body.to_string()),
@@ -2970,7 +2969,7 @@ mod tests {
         // place the model file the body names, or the door (rightly) refuses it.
         let model_dir = root.path().join("diffusion_models").join("MiniMaxH3");
         std::fs::create_dir_all(&model_dir).expect("model dir");
-                // The scan detects H3-stack by the file's own header: a declared
+        // The scan detects H3-stack by the file's own header: a declared
         // modelspec.architecture is what makes this fixture honest.
         let header = serde_json::json!({"__metadata__":{"modelspec.architecture":"MiniMax-H3/video"},"x":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}).to_string();
         let mut fixture = (header.len() as u64).to_le_bytes().to_vec();
@@ -2984,9 +2983,12 @@ mod tests {
         let mut plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
         plane.library = library;
         let body = dial_request();
-        let answer = dial_create(State(plane.clone()), door_post("/v1/dials", &body.to_string()))
-            .await
-            .expect("the creation door answers");
+        let answer = dial_create(
+            State(plane.clone()),
+            door_post("/v1/dials", &body.to_string()),
+        )
+        .await
+        .expect("the creation door answers");
         assert_eq!(answer.0["status"], "queued");
         assert!(
             answer.0["rowId"].as_str().is_some_and(|id| !id.is_empty()),
@@ -3029,9 +3031,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let plane = plane_with_results(Arc::new(FakeResultsBridge::healthy()), dir.path());
         let body = dial_request();
-        let error = dial_create(State(plane.clone()), door_post("/v1/dials", &body.to_string()))
-            .await
-            .expect_err("no readable models root is refused");
+        let error = dial_create(
+            State(plane.clone()),
+            door_post("/v1/dials", &body.to_string()),
+        )
+        .await
+        .expect_err("no readable models root is refused");
         assert_eq!(error.body_json()["reason"], "modelMissing");
         assert!(
             queued_dial_rows(&plane).is_empty(),
@@ -3059,27 +3064,20 @@ mod tests {
             (running.clone(), json!({"state": "running"})),
             (cancelled.clone(), json!({"state": "cancelled"})),
         ] {
-            let answer = dial_status(
-                State(plane.clone()),
-                door_get(&format!("/v1/dials/{id}")),
-            )
-            .await
-            .expect("the status door answers");
+            let answer = dial_status(State(plane.clone()), door_get(&format!("/v1/dials/{id}")))
+                .await
+                .expect("the status door answers");
             assert_eq!(answer.0["dialMake"], want, "{id}");
         }
         // A saved done carries the reference; the name normalizes spaces to '_'.
-        let answer = dial_status(
-            State(plane.clone()),
-            door_get(&format!("/v1/dials/{done}")),
-        )
-        .await
-        .expect("the status door answers");
+        let answer = dial_status(State(plane.clone()), door_get(&format!("/v1/dials/{done}")))
+            .await
+            .expect("the status door answers");
         assert_eq!(answer.0["dialMake"]["state"], "done");
         assert_eq!(answer.0["dialMake"]["name"], "calm dial");
         assert_eq!(answer.0["dialMake"]["saved"], true);
         assert_eq!(
-            answer.0["dialMake"]["dial"],
-            "dials/calm_dial.safetensors",
+            answer.0["dialMake"]["dial"], "dials/calm_dial.safetensors",
             "the rack law's reference, normalized the way the maker writes it"
         );
         // A failed row answers the honest fallback (no report persists in this
@@ -3109,12 +3107,9 @@ mod tests {
             "the wedge rides the error"
         );
         // An id that is not a row: the stock missing word, never an error.
-        let answer = dial_status(
-            State(plane.clone()),
-            door_get("/v1/dials/not-a-row"),
-        )
-        .await
-        .expect("the missing word is an answer");
+        let answer = dial_status(State(plane.clone()), door_get("/v1/dials/not-a-row"))
+            .await
+            .expect("the missing word is an answer");
         assert_eq!(answer.0["dialMake"]["state"], "missing");
     }
 
@@ -3141,23 +3136,20 @@ mod tests {
             job_id: None,
             story_link: None,
         };
-        plane.spool.append(&render_row).expect("the render row lands");
+        plane
+            .spool
+            .append(&render_row)
+            .expect("the render row lands");
         for id in ["foreign-render-row", "not-a-row"] {
-            let answer = dial_status(
-                State(plane.clone()),
-                door_get(&format!("/v1/dials/{id}")),
-            )
-            .await
-            .expect("the missing word is an answer");
+            let answer = dial_status(State(plane.clone()), door_get(&format!("/v1/dials/{id}")))
+                .await
+                .expect("the missing word is an answer");
             assert_eq!(answer.0["dialMake"]["state"], "missing", "{id}");
         }
         // The dialmake row itself still answers its posture through the same door.
-        let answer = dial_status(
-            State(plane.clone()),
-            door_get(&format!("/v1/dials/{done}")),
-        )
-        .await
-        .expect("the status door answers");
+        let answer = dial_status(State(plane.clone()), door_get(&format!("/v1/dials/{done}")))
+            .await
+            .expect("the status door answers");
         assert_eq!(answer.0["dialMake"]["state"], "done");
     }
 

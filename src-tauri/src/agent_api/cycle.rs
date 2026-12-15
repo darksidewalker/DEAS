@@ -2160,11 +2160,7 @@ async fn drain_rows(
 /// refuses, the ledger's own clips stand — the chain stays chronological and a
 /// coverage-short story then fails HONESTLY on the join row (never on a segment
 /// row, which is already terminal Done), with the refusal logged.
-async fn story_join_clips(
-    run: &CycleRun,
-    session: &str,
-    ledger: &StoryLedger,
-) -> Vec<String> {
+async fn story_join_clips(run: &CycleRun, session: &str, ledger: &StoryLedger) -> Vec<String> {
     match run.sessions.session(session.to_owned()).await {
         Ok(view) => story_join_chain(&view, &ledger.clips),
         Err(problem) => {
@@ -2196,15 +2192,13 @@ fn story_join_chain(view: &Value, clips: &[String]) -> Vec<String> {
     let Some(first) = chain.first().cloned() else {
         return chain;
     };
-    let root = view["clips"]
-        .as_array()
-        .and_then(|clips| {
-            clips
-                .iter()
-                .find(|clip| clip["clipId"].as_str() == Some(first.as_str()))
-                .and_then(|clip| clip["parent"].as_str())
-                .map(str::to_owned)
-        });
+    let root = view["clips"].as_array().and_then(|clips| {
+        clips
+            .iter()
+            .find(|clip| clip["clipId"].as_str() == Some(first.as_str()))
+            .and_then(|clip| clip["parent"].as_str())
+            .map(str::to_owned)
+    });
     if let Some(root) = root {
         chain.insert(0, root);
     }
@@ -2369,13 +2363,10 @@ async fn auto_join_stories(
         // PR9 red-team fix 4: one join per session chain - the claim check. A later
         // story that resolves to a session already claimed with an INTERSECTING clip
         // set mints no second join over the same chain.
-        if claimed
-            .iter()
-            .any(|(claimed_session, claimed_clips)| {
-                claimed_session == &session
-                    && claimed_clips.iter().any(|clip| ledger.clips.contains(clip))
-            })
-        {
+        if claimed.iter().any(|(claimed_session, claimed_clips)| {
+            claimed_session == &session
+                && claimed_clips.iter().any(|clip| ledger.clips.contains(clip))
+        }) {
             logs::push(
                 Source::Deas,
                 &format!(
@@ -2384,7 +2375,11 @@ async fn auto_join_stories(
             );
             continue;
         }
-        let intent = story_join_intent(&session, story_id, &story_join_clips(run, &session, &ledger).await);
+        let intent = story_join_intent(
+            &session,
+            story_id,
+            &story_join_clips(run, &session, &ledger).await,
+        );
         // The stock join law, paid BEFORE the append: the post-leg can never
         // submit an invalid row (the same single home the door rides at its
         // wall; the drain re-pays it inside `compile` regardless).
@@ -2409,7 +2404,10 @@ async fn auto_join_stories(
                 continue;
             }
         };
-        match run.spool.set_status(&row.id, RowStatus::Queued, RowStatus::Draining) {
+        match run
+            .spool
+            .set_status(&row.id, RowStatus::Queued, RowStatus::Draining)
+        {
             Ok(true) => {}
             Ok(false) => {
                 result.rows.push(RowResult {
@@ -9338,13 +9336,10 @@ mod tests {
 
     impl DialMakeBridge for ScriptDialMakeBridge {
         fn submit(&self, request: Value) -> BoxFuture<'static, Result<Value, String>> {
-            self.calls
-                .lock()
-                .expect("bridge log")
-                .push(format!(
-                    "submit {}",
-                    serde_json::to_string(&request).expect("request json")
-                ));
+            self.calls.lock().expect("bridge log").push(format!(
+                "submit {}",
+                serde_json::to_string(&request).expect("request json")
+            ));
             let posture = self
                 .submits
                 .lock()
@@ -9442,7 +9437,10 @@ mod tests {
         )
         .await;
         assert!(
-            matches!(poll, RowPoll::QueuedStalled | RowPoll::Expired | RowPoll::WordStalled(..)),
+            matches!(
+                poll,
+                RowPoll::QueuedStalled | RowPoll::Expired | RowPoll::WordStalled(..)
+            ),
             "'missing' is not terminal for a dial make: {poll:?}"
         );
         assert!(polls > 1, "the dial poll polled on past 'missing'");
@@ -9460,7 +9458,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let spool = Spool::new(dir.path());
         let row = draining_dialmake_row(&spool);
-        let request = super::super::spool::flat_intent(&row).expect("a dialmake row is drain-ready");
+        let request =
+            super::super::spool::flat_intent(&row).expect("a dialmake row is drain-ready");
         let fake = ScriptDialMakeBridge::scripted(
             vec![Ok(json!({ "promptId": DIALMAKE_PROMPT_ID }))],
             vec![
@@ -9539,7 +9538,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let spool = Spool::new(dir.path());
         let row = draining_dialmake_row(&spool);
-        let request = super::super::spool::flat_intent(&row).expect("a dialmake row is drain-ready");
+        let request =
+            super::super::spool::flat_intent(&row).expect("a dialmake row is drain-ready");
         let fake = ScriptDialMakeBridge::scripted(
             vec![Ok(json!({ "promptId": DIALMAKE_PROMPT_ID }))],
             vec![Ok(json!({ "state": "done" }))],
@@ -9600,11 +9600,9 @@ mod tests {
             "subjects": "a young woman"
         });
         let row = spool.append_dial_make_row(&request).expect("row lands");
-        assert!(
-            spool
-                .set_status(&row.id, RowStatus::Queued, RowStatus::Draining)
-                .expect("CAS")
-        );
+        assert!(spool
+            .set_status(&row.id, RowStatus::Queued, RowStatus::Draining)
+            .expect("CAS"));
         let fake = ScriptDialMakeBridge::scripted(
             vec![Ok(json!({ "promptId": DIALMAKE_PROMPT_ID }))],
             vec![Ok(json!({ "state": "done" }))],
@@ -9791,12 +9789,11 @@ mod tests {
         for (poll, expected) in [
             (RowPoll::Expired, "row deadline"),
             (RowPoll::QueuedStalled, "stall bound"),
-            (
-                RowPoll::WordStalled("queued", 5_000, 3_000),
-                "rowStalled",
-            ),
+            (RowPoll::WordStalled("queued", 5_000, 3_000), "rowStalled"),
         ] {
-            let outcome = dial_make_poll_outcome(poll, DIALMAKE_PROMPT_ID, "calm dial", &|_name: &str| true).await;
+            let outcome =
+                dial_make_poll_outcome(poll, DIALMAKE_PROMPT_ID, "calm dial", &|_name: &str| true)
+                    .await;
             assert!(!outcome.succeeded);
             assert!(!outcome.submit_failed, "expiry is backend-side");
             assert_eq!(
@@ -10621,7 +10618,10 @@ mod tests {
         let harness = Harness::new();
         harness
             .spool
-            .append_story_rows(&[story_row(0, "story-autojoin"), story_row(1, "story-autojoin")])
+            .append_story_rows(&[
+                story_row(0, "story-autojoin"),
+                story_row(1, "story-autojoin"),
+            ])
             .expect("the story batch lands");
         let chain = Arc::new(
             ScriptChain::scripted(vec![
@@ -10685,8 +10685,7 @@ mod tests {
             "the chronological continuation chain: the session's root (import) clip, then the ledger clips in segment order (measured pack law: root-led, in order, or the assembler refuses coverage/order)"
         );
         assert_eq!(
-            join["h3"]["join"]["filenamePrefix"],
-            "H3_Joined_story-autojoin",
+            join["h3"]["join"]["filenamePrefix"], "H3_Joined_story-autojoin",
             "the house convention suffixed with the sanitised story id"
         );
         // The join row rides the report like any row: terminal word + outputs.
@@ -10747,7 +10746,8 @@ mod tests {
         assert_eq!(rows.len(), 2, "no join row was appended");
         assert_eq!(rows[0].status, RowStatus::Failed);
         assert_eq!(
-            rows[1].status, RowStatus::Done,
+            rows[1].status,
+            RowStatus::Done,
             "the completed segment keeps its posture"
         );
         let statuses: Vec<&str> = report["rows"]
@@ -10757,7 +10757,8 @@ mod tests {
             .map(|row| row["status"].as_str().expect("status"))
             .collect();
         assert_eq!(
-            statuses, vec!["failed", "done"],
+            statuses,
+            vec!["failed", "done"],
             "the failure rides the story rows alone"
         );
     }
@@ -10914,8 +10915,7 @@ mod tests {
             .collect();
         assert_eq!(joins.len(), 1, "one join per session chain, not two");
         assert_eq!(
-            joins[0]["h3"]["join"]["filenamePrefix"],
-            "H3_Joined_story-sib-a",
+            joins[0]["h3"]["join"]["filenamePrefix"], "H3_Joined_story-sib-a",
             "the first story in story-id order claims the chain"
         );
         let skipped: Vec<String> = crate::logs::after(cursor)
@@ -10993,7 +10993,9 @@ mod tests {
             .filter(|intent| super::super::spool::is_join_row_intent(intent))
             .collect();
         assert_eq!(
-            joins.len(), 1, "the latch stopped the leg before the second join submit"
+            joins.len(),
+            1,
+            "the latch stopped the leg before the second join submit"
         );
         let rows = harness.spool.snapshot().expect("healthy");
         let cancelled = rows
@@ -11001,13 +11003,16 @@ mod tests {
             .filter(|row| row.status == RowStatus::Cancelled)
             .count();
         assert_eq!(
-            cancelled, 1, "the appended second join row was CAS'd off Draining, not left orphaned"
+            cancelled, 1,
+            "the appended second join row was CAS'd off Draining, not left orphaned"
         );
         let stopped: Vec<String> = crate::logs::after(cursor)
             .into_iter()
             .filter(|entry| {
                 entry.source == Source::Deas
-                    && entry.text.contains("auto-join stopped at story story-sev-b")
+                    && entry
+                        .text
+                        .contains("auto-join stopped at story story-sev-b")
                     && entry.text.contains("mid-join")
             })
             .map(|entry| entry.text)
@@ -11040,7 +11045,11 @@ mod tests {
         let clips = vec!["c-0-take2".to_owned(), "c-1".to_owned()];
         assert_eq!(
             story_join_chain(&view, &clips),
-            vec!["import-1".to_owned(), "c-0-take2".to_owned(), "c-1".to_owned()]
+            vec![
+                "import-1".to_owned(),
+                "c-0-take2".to_owned(),
+                "c-1".to_owned()
+            ]
         );
         let rootless = json!({"clips": [{"clipId": "c-0", "parent": null}]});
         assert_eq!(
@@ -11068,12 +11077,8 @@ mod tests {
             "the segments arm builds checkpoint rows, no file paths"
         );
         assert_eq!(
-            crate::jobs_video::filename_prefix(
-                &intent["h3"]["join"],
-                "H3_Joined",
-                "h3.join"
-            )
-            .expect("the built prefix is legal"),
+            crate::jobs_video::filename_prefix(&intent["h3"]["join"], "H3_Joined", "h3.join")
+                .expect("the built prefix is legal"),
             "H3_Joined_story-autojoin"
         );
         // The sanitiser never emits an illegal prefix, whatever the id carries.

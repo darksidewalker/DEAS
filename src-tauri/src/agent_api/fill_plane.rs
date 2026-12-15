@@ -1279,7 +1279,15 @@ pub(crate) fn fill(
     sheet: &DefaultsSheet,
     request_extras: Option<&Map<String, Value>>,
 ) -> Result<FillOutcome, ApiError> {
-    fill_at(family, mode, request_dials, sheet, request_extras, None, None)
+    fill_at(
+        family,
+        mode,
+        request_dials,
+        sheet,
+        request_extras,
+        None,
+        None,
+    )
 }
 
 /// [`fill`] with the engine's INPUT root threaded in: the i2i canvas law (the P3
@@ -1995,7 +2003,11 @@ fn fill_video(
         .flatten()
         .collect();
         let word = if lanes.len() == 1 { "lane" } else { "lanes" };
-        let verb = if lanes.len() == 1 { "belongs" } else { "belong" };
+        let verb = if lanes.len() == 1 {
+            "belongs"
+        } else {
+            "belong"
+        };
         if crate::jobs_video::is_h3(family) {
             return Err(ApiError::new(ErrorKind::ModeUnsupported).with_hint(format!(
                 "the '{}' {word} {verb} to mode ref2va only on the MiniMax H3 families (stock: the REF2VA media bag is their only reader); mode '{}' drops them - use mode ref2va or remove the {word}",
@@ -4651,9 +4663,8 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
             };
             // The same predicate compile's `aligned` applies (finite, in range, aligned).
             let aligned = |v: Option<&Value>, min: f64| {
-                v.and_then(Value::as_f64).is_some_and(|n| {
-                    n.is_finite() && n >= min && n <= 8192.0 && n % 8.0 == 0.0
-                })
+                v.and_then(Value::as_f64)
+                    .is_some_and(|n| n.is_finite() && n >= min && n <= 8192.0 && n % 8.0 == 0.0)
             };
             let shape_ok = (3..=4).contains(&object.len())
                 && !object
@@ -5265,8 +5276,14 @@ fn check_pairing_laws(
             return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(refusal));
         }
         let scale = rtx["upscale"]["scale"].as_f64().unwrap_or(1.0);
-        let mut source_w = plan.dial("width").and_then(|value| value.as_u64()).unwrap_or(0);
-        let mut source_h = plan.dial("height").and_then(|value| value.as_u64()).unwrap_or(0);
+        let mut source_w = plan
+            .dial("width")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        let mut source_h = plan
+            .dial("height")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
         if !crate::jobs::h3_ref2img_engaged(extras.get("h3Edit")) {
             if let (Some(root), Some(name)) =
                 (input_root, extras.get("inputImage").and_then(Value::as_str))
@@ -5525,7 +5542,11 @@ mod tests {
         // added `dialmake`).
         // (The verified class is `bodyInvalid` — an out-of-vocabulary word — NOT the
         // `modeUnsupported` a Deferred in-vocabulary word earns.)
-        assert_eq!(MODES.len(), 14, "the closed vocabulary stays closed and named");
+        assert_eq!(
+            MODES.len(),
+            14,
+            "the closed vocabulary stays closed and named"
+        );
         assert!(
             !MODES.contains(&"sam3") && !MODES.contains(&"sam3_video"),
             "the sam3 words are excluded by ruling, not by omission"
@@ -5538,10 +5559,10 @@ mod tests {
             let hint = refusal["hint"].as_str().expect("hint");
             assert!(hint.contains(&format!("mode '{mode}'")), "{hint}");
             for word in MODES {
-            assert!(
-                hint_names(&refusal, word),
-                "the refusal must name the closed vocabulary; missing '{word}': {hint}"
-            );
+                assert!(
+                    hint_names(&refusal, word),
+                    "the refusal must name the closed vocabulary; missing '{word}': {hint}"
+                );
             }
         }
     }
@@ -6052,8 +6073,7 @@ mod tests {
     fn the_dial_terminal_stat_reads_the_rack_seat_and_nothing_else() {
         let root = tempfile::tempdir().expect("models root");
         std::fs::create_dir_all(root.path().join("loras/dials")).expect("dial folder");
-        std::fs::write(root.path().join("loras/dials/calm_dial.safetensors"), b"x")
-            .expect("file");
+        std::fs::write(root.path().join("loras/dials/calm_dial.safetensors"), b"x").expect("file");
         let roots = vec![root.path().to_path_buf()];
         assert!(
             dial_file_resolves(&roots, "calm dial"),
@@ -6063,8 +6083,14 @@ mod tests {
             dial_file_resolves(&roots, "calm_dial"),
             "the saved form resolves as-is"
         );
-        assert!(!dial_file_resolves(&roots, "missing"), "an absent file does not");
-        assert!(!dial_file_resolves(&[], "calm dial"), "no root proves nothing");
+        assert!(
+            !dial_file_resolves(&roots, "missing"),
+            "an absent file does not"
+        );
+        assert!(
+            !dial_file_resolves(&[], "calm dial"),
+            "no root proves nothing"
+        );
         assert!(
             !dial_file_resolves(&roots, ""),
             "an empty name claims no file (the unsaved compute)"
@@ -6073,8 +6099,7 @@ mod tests {
         // form admits only the same folder as its first component.
         let other = tempfile::tempdir().expect("other root");
         std::fs::create_dir_all(other.path().join("loras")).expect("loras");
-        std::fs::write(other.path().join("loras/calm_dial.safetensors"), b"x")
-            .expect("file");
+        std::fs::write(other.path().join("loras/calm_dial.safetensors"), b"x").expect("file");
         assert!(
             !dial_file_resolves(&[other.path().to_path_buf()], "calm_dial"),
             "the dials/ seat is the law"
@@ -6092,11 +6117,8 @@ mod tests {
     fn a_rack_dial_file_the_library_does_not_have_refuses_at_the_queue() {
         let shelf = tempfile::TempDir::new().expect("a temp models root");
         std::fs::create_dir_all(shelf.path().join("loras/dials")).expect("the dial folder");
-        std::fs::write(
-            shelf.path().join("loras/dials/h3_motion.safetensors"),
-            b"x",
-        )
-        .expect("a dial file on the shelf");
+        std::fs::write(shelf.path().join("loras/dials/h3_motion.safetensors"), b"x")
+            .expect("a dial file on the shelf");
         let roots = vec![shelf.path().to_path_buf()];
 
         // (1) The VIDEO arm: the rack rides the passthrough key into the plan's extras.
@@ -6752,7 +6774,11 @@ mod tests {
             FillOutcome::Plan(_) => panic!("the dialmake arm never fills a render plan"),
             FillOutcome::Export(_) => panic!("the dialmake arm is not the refmod export"),
         };
-        assert_eq!(dial, Value::Object(request.clone()), "the map rides verbatim");
+        assert_eq!(
+            dial,
+            Value::Object(request.clone()),
+            "the map rides verbatim"
+        );
         // The H3 family word itself is legal (the one family the row runs).
         let with_family = fill("minimax-h3", "dialmake", None, &sheet("{}"), Some(&request))
             .expect("the H3 family runs the row");
@@ -6771,7 +6797,9 @@ mod tests {
             let refusal = body(error);
             assert_eq!(refusal["reason"], "modeUnsupported", "{family}: {refusal}");
             assert!(
-                refusal["hint"].as_str().is_some_and(|h| h.contains("dialmake")),
+                refusal["hint"]
+                    .as_str()
+                    .is_some_and(|h| h.contains("dialmake")),
                 "{family}: {refusal}"
             );
         }
@@ -6782,7 +6810,9 @@ mod tests {
         let refusal = body(error);
         assert_eq!(refusal["reason"], "bodyInvalid", "{refusal}");
         assert!(
-            refusal["hint"].as_str().is_some_and(|h| h.contains("grain")),
+            refusal["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("grain")),
             "the stock sentence names the key: {refusal}"
         );
         let pairs = extras(r#"{"model":"m","pairs":"no separator"}"#);
@@ -6799,7 +6829,9 @@ mod tests {
         let refusal = body(error);
         assert_eq!(refusal["reason"], "bodyInvalid", "{refusal}");
         assert!(
-            refusal["hint"].as_str().is_some_and(|h| h.contains("subjects")),
+            refusal["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("subjects")),
             "the stock sentence names the key: {refusal}"
         );
         // A render body (model + positivePrompt + slots) is refused by the closed
@@ -6812,7 +6844,9 @@ mod tests {
         let refusal = body(error);
         assert_eq!(refusal["reason"], "bodyInvalid", "{refusal}");
         assert!(
-            refusal["hint"].as_str().is_some_and(|h| h.contains("positivePrompt")),
+            refusal["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("positivePrompt")),
             "the refusal names the foreign key: {refusal}"
         );
     }
@@ -7864,7 +7898,10 @@ mod tests {
         .expect("anima i2i with rtxPost passes the door")
         .complete_or_refuse()
         .expect("complete");
-        assert_eq!(off_edit["rtxPost"]["denoise"], "Ultra", "the block rides the intent");
+        assert_eq!(
+            off_edit["rtxPost"]["denoise"], "Ultra",
+            "the block rides the intent"
+        );
         let mut plain = full_slots();
         extend(&mut plain, r#"{"rtxPost":{"denoise":"Ultra"}}"#);
         let t2i = fill_at(
@@ -7880,7 +7917,10 @@ mod tests {
         .expect("anima t2i with rtxPost passes the door")
         .complete_or_refuse()
         .expect("complete");
-        assert_eq!(t2i["rtxPost"]["denoise"], "Ultra", "t2i carries the block too");
+        assert_eq!(
+            t2i["rtxPost"]["denoise"], "Ultra",
+            "t2i carries the block too"
+        );
     }
 
     /// R1 door mirror: the SAME refusal words as the compiler for every leg whose output
@@ -7891,9 +7931,8 @@ mod tests {
     fn rtx_post_door_mirror_names_the_unmeasurable_legs_with_the_compiler_words() {
         use crate::install::Backend;
         let nvidia = || Some(Backend::Nvidia);
-        let sheet_h3 = sheet(
-            r#"{"families":{"minimax-h3":{"denoise":0.99,"width":1024,"height":768}}}"#,
-        );
+        let sheet_h3 =
+            sheet(r#"{"families":{"minimax-h3":{"denoise":0.99,"width":1024,"height":768}}}"#);
         let row = |extra: &str| {
             fill_at(
                 "minimax-h3",
@@ -7914,8 +7953,7 @@ mod tests {
         };
         let refused = |extra: &str, leg: &str| {
             let body = body(
-                row(extra)
-                    .expect_err("the unmeasurable leg refuses at the door, before any card"),
+                row(extra).expect_err("the unmeasurable leg refuses at the door, before any card"),
             );
             assert_eq!(body["reason"], "bodyInvalid", "{body}");
             assert!(hint_names(&body, &sentence(leg)), "{body}");
@@ -7935,7 +7973,10 @@ mod tests {
             .expect_err("the refine leg refuses at the door"),
         );
         assert_eq!(refine_body["reason"], "bodyInvalid", "{refine_body}");
-        assert!(hint_names(&refine_body, &sentence("refine")), "{refine_body}");
+        assert!(
+            hint_names(&refine_body, &sentence("refine")),
+            "{refine_body}"
+        );
         refused(
             r#""rtxPost":{"denoise":"Ultra"},"inputResize":{"width":1024,"height":768,"crop":"disabled"}"#,
             "inputResize",
@@ -7958,7 +7999,10 @@ mod tests {
             .expect_err("the crop leg refuses at the door"),
         );
         assert_eq!(crop_body["reason"], "bodyInvalid", "{crop_body}");
-        assert!(hint_names(&crop_body, &sentence("inpaintCrop")), "{crop_body}");
+        assert!(
+            hint_names(&crop_body, &sentence("inpaintCrop")),
+            "{crop_body}"
+        );
     }
 
     /// T15/R6: the door's result-canvas wall answers with the compiler's EXACT sentence
@@ -7968,9 +8012,8 @@ mod tests {
     #[test]
     fn rtx_post_door_canvas_wall_answers_the_compiler_sentence_verbatim() {
         use crate::install::Backend;
-        let sheet = sheet(
-            r#"{"families":{"minimax-h3":{"denoise":0.99,"width":1280,"height":1280}}}"#,
-        );
+        let sheet =
+            sheet(r#"{"families":{"minimax-h3":{"denoise":0.99,"width":1280,"height":1280}}}"#);
         let refused = body(
             fill_at(
                 "minimax-h3",
@@ -8014,7 +8057,8 @@ mod tests {
         head.extend_from_slice(&[8, 6, 0, 0, 0]);
         std::fs::write(folder.join("huge.png"), head).expect("placed");
         let sentence = "Invalid rtxPost: scale 4 on a 4096x4096 canvas produces a 16384x16384 result; edges must stay 8..=8192 aligned to 8 and the product at or under 16.7M pixels (the stock canvas law)";
-        let sheet_anima = sheet(r#"{"families":{"anima":{"denoise":0.6,"width":1024,"height":1024}}}"#);
+        let sheet_anima =
+            sheet(r#"{"families":{"anima":{"denoise":0.6,"width":1024,"height":1024}}}"#);
         let request = extras(
             r#"{"inputImage":"deas-inputs/huge.png","rtxPost":{"upscale":{"mode":"VSR","quality":"Ultra","scale":4.0}}}"#,
         );
@@ -8034,9 +8078,8 @@ mod tests {
         assert!(hint_names(&refused, sentence), "{refused}");
         // The H3 stock still arm is governed by the input picture too (the same
         // measurement, the same sentence).
-        let sheet_h3 = sheet(
-            r#"{"families":{"minimax-h3":{"denoise":0.99,"width":1024,"height":1024}}}"#,
-        );
+        let sheet_h3 =
+            sheet(r#"{"families":{"minimax-h3":{"denoise":0.99,"width":1024,"height":1024}}}"#);
         let request = extras(
             r#"{"checkpoint":"minimax_h3/model.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{"textEncoder":"minimax_h3.safetensors","clipType":"minimax","vae":"h3_video_vae.safetensors"},"inputImage":"deas-inputs/huge.png","h3Edit":{"shiftVideo":10,"shiftAudio":3},"rtxPost":{"upscale":{"mode":"VSR","quality":"Ultra","scale":4.0}}}"#,
         );
@@ -8094,8 +8137,7 @@ mod tests {
     #[test]
     fn input_resize_door_arm_mirrors_the_compile_closed_shape() {
         let admitted = |value: Value| {
-            check_passthrough_shape("inputResize", &value)
-                .expect("the closed shape passes")
+            check_passthrough_shape("inputResize", &value).expect("the closed shape passes")
         };
         admitted(json!({"width":1024,"height":768,"crop":"disabled"}));
         admitted(json!({"width":1024,"height":768,"crop":"center"}));
@@ -8108,7 +8150,10 @@ mod tests {
                 .expect_err("the malformed block refuses at the door");
             let body = body(error);
             assert_eq!(body["reason"], "bodyInvalid", "{body}");
-            assert!(hint_names(&body, "inputResize needs {width,height,crop,pad?}"), "{body}");
+            assert!(
+                hint_names(&body, "inputResize needs {width,height,crop,pad?}"),
+                "{body}"
+            );
         };
         refused(json!("disabled"));
         refused(json!({"width":1024,"height":768}));
@@ -8154,7 +8199,11 @@ mod tests {
         for mode in ["video", "t2v", "i2v", "v2v"] {
             for lane in ["videos", "audio"] {
                 let mut request = h3_slots("minimax_h3");
-                let file = if lane == "videos" { "deas-input-v1.mp4" } else { "deas-inputs/s.wav" };
+                let file = if lane == "videos" {
+                    "deas-input-v1.mp4"
+                } else {
+                    "deas-inputs/s.wav"
+                };
                 extend(
                     &mut request,
                     &format!(
@@ -8167,7 +8216,10 @@ mod tests {
                 );
                 assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
                 assert!(
-                    hint_names(&refused, &format!("the '{lane}' lane belongs to mode ref2va only")),
+                    hint_names(
+                        &refused,
+                        &format!("the '{lane}' lane belongs to mode ref2va only")
+                    ),
                     "{refused}"
                 );
                 assert!(
@@ -8191,7 +8243,10 @@ mod tests {
         );
         assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
         assert!(
-            hint_names(&refused, "the 'videos', 'audio' lanes belong to mode ref2va only"),
+            hint_names(
+                &refused,
+                "the 'videos', 'audio' lanes belong to mode ref2va only"
+            ),
             "{refused}"
         );
         // The same lanes on ref2va keep riding (the media-builder tests pin the result).
@@ -8231,7 +8286,10 @@ mod tests {
                     "wan":{"lowModel":"wan_low.safetensors","shiftHigh":5.0,"shiftLow":1.0,"refinerStep":2}}"#,
             )
         };
-        let lanes = [("videos", "deas-input-v1.mp4"), ("audio", "deas-inputs/s.wav")];
+        let lanes = [
+            ("videos", "deas-input-v1.mp4"),
+            ("audio", "deas-inputs/s.wav"),
+        ];
         for (family, mode, slots) in [
             ("ltx-2", "t2v", ltx()),
             ("ltx-2", "i2v", ltx()),
@@ -8245,10 +8303,9 @@ mod tests {
                 let mut request = slots.clone();
                 extend(&mut request, &format!(r#"{{"{lane}":["{file}"]}}"#));
                 let refused = body(
-                    fill(family, mode, None, &sheet("{}"), Some(&request))
-                        .expect_err(&format!(
-                            "family '{family}' mode '{mode}' would drop the '{lane}' lane"
-                        )),
+                    fill(family, mode, None, &sheet("{}"), Some(&request)).expect_err(&format!(
+                        "family '{family}' mode '{mode}' would drop the '{lane}' lane"
+                    )),
                 );
                 assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
                 assert!(
@@ -8259,11 +8316,17 @@ mod tests {
                     "the refusal names the lane and the drop: {refused}"
                 );
                 assert!(
-                    hint_names(&refused, &format!("family '{family}' mode '{mode}' consumes neither lane")),
+                    hint_names(
+                        &refused,
+                        &format!("family '{family}' mode '{mode}' consumes neither lane")
+                    ),
                     "{refused}"
                 );
                 assert!(
-                    hint_names(&refused, "run the row on a MiniMax H3 family in mode ref2va"),
+                    hint_names(
+                        &refused,
+                        "run the row on a MiniMax H3 family in mode ref2va"
+                    ),
                     "the refusal names the arm that reads the lane: {refused}"
                 );
             }
@@ -8280,7 +8343,10 @@ mod tests {
         );
         assert_eq!(refused["reason"], "modeUnsupported", "{refused}");
         assert!(
-            hint_names(&refused, "the 'videos', 'audio' lanes dropped by this recipe"),
+            hint_names(
+                &refused,
+                "the 'videos', 'audio' lanes dropped by this recipe"
+            ),
             "{refused}"
         );
         // The other direction: the same families queue the lanes-free rows, and the
@@ -8332,23 +8398,14 @@ mod tests {
     fn rtx_post_passes_the_door_on_anima_t2i_and_krea2_i2i() {
         use crate::install::Backend;
         let nvidia = || Some(Backend::Nvidia);
-        let sheet =
-            sheet(r#"{"families":{"anima":{"denoise":0.6},"krea-2":{"denoise":0.6}}}"#);
+        let sheet = sheet(r#"{"families":{"anima":{"denoise":0.6},"krea-2":{"denoise":0.6}}}"#);
         let mut t2i = full_slots();
         extend(&mut t2i, r#"{"rtxPost":{"denoise":"Ultra"}}"#);
-        let intent = fill_at(
-            "anima",
-            "t2i",
-            None,
-            &sheet,
-            Some(&t2i),
-            None,
-            nvidia(),
-        )
-        .map(FillOutcome::plan)
-        .expect("anima t2i with rtxPost passes the door walls")
-        .complete_or_refuse()
-        .expect("complete");
+        let intent = fill_at("anima", "t2i", None, &sheet, Some(&t2i), None, nvidia())
+            .map(FillOutcome::plan)
+            .expect("anima t2i with rtxPost passes the door walls")
+            .complete_or_refuse()
+            .expect("complete");
         assert_eq!(intent["rtxPost"]["denoise"], "Ultra");
         let mut i2i = full_slots();
         i2i["diffusion"] = json!({
@@ -8361,19 +8418,11 @@ mod tests {
             &mut i2i,
             r#"{"inputImage":"deas-inputs/a.png","rtxPost":{"denoise":"Ultra"}}"#,
         );
-        let intent = fill_at(
-            "krea-2",
-            "i2i",
-            None,
-            &sheet,
-            Some(&i2i),
-            None,
-            nvidia(),
-        )
-        .map(FillOutcome::plan)
-        .expect("krea-2 i2i with rtxPost passes the door walls")
-        .complete_or_refuse()
-        .expect("complete");
+        let intent = fill_at("krea-2", "i2i", None, &sheet, Some(&i2i), None, nvidia())
+            .map(FillOutcome::plan)
+            .expect("krea-2 i2i with rtxPost passes the door walls")
+            .complete_or_refuse()
+            .expect("complete");
         assert_eq!(intent["rtxPost"]["denoise"], "Ultra");
     }
 

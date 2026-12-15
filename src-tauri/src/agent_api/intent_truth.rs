@@ -2978,13 +2978,13 @@ async fn the_dialmake_queue_door_holds_the_stock_grammar_and_lands_the_row() {
     // so the model file the body names is placed there first.
     let model_dir = kit._root.path().join("diffusion_models").join("MiniMaxH3");
     std::fs::create_dir_all(&model_dir).expect("model dir");
-            // The scan detects H3-stack by the file's own header: a declared
-        // modelspec.architecture is what makes this fixture honest.
-        let header = serde_json::json!({"__metadata__":{"modelspec.architecture":"MiniMax-H3/video"},"x":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}).to_string();
-        let mut fixture = (header.len() as u64).to_le_bytes().to_vec();
-        fixture.extend_from_slice(header.as_bytes());
-        fixture.extend_from_slice(&[0u8; 4]);
-        std::fs::write(model_dir.join("h3_motion.safetensors"), fixture).expect("model file");
+    // The scan detects H3-stack by the file's own header: a declared
+    // modelspec.architecture is what makes this fixture honest.
+    let header = serde_json::json!({"__metadata__":{"modelspec.architecture":"MiniMax-H3/video"},"x":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}).to_string();
+    let mut fixture = (header.len() as u64).to_le_bytes().to_vec();
+    fixture.extend_from_slice(header.as_bytes());
+    fixture.extend_from_slice(&[0u8; 4]);
+    std::fs::write(model_dir.join("h3_motion.safetensors"), fixture).expect("model file");
     let body = json!({
         "mode": "dialmake",
         "model": "MiniMaxH3/h3_motion.safetensors",

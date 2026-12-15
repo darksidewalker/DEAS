@@ -1545,7 +1545,8 @@ pub(crate) async fn queue_enqueue(
         // it.
         let root_text = root.to_string_lossy().into_owned();
         if root.join("clip").is_dir() {
-            if let Err(problem) = crate::jobs::dial_make::resolve_h3_text_encoder(Some(&root_text)) {
+            if let Err(problem) = crate::jobs::dial_make::resolve_h3_text_encoder(Some(&root_text))
+            {
                 return Err(ApiError::new(ErrorKind::ModelMissing).with_hint(format!(
                     "dial creation needs the H3 text encoder on disk: {problem}; queued anyway it would spend the unload/restore cycle and die at the drain"
                 )));
@@ -1581,11 +1582,14 @@ pub(crate) async fn queue_enqueue(
     // shape is the export row's shape: id, status, createdAt, envelope (`seed`/
     // `modelHandle` answer honestly null — a dial make carries neither).
     if let fill_plane::FillOutcome::DialMake(export) = outcome {
-        let row = state.spool.append_dial_make_row(&export).map_err(|problem| {
-            ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
-                "spool record build failed; operator attention required: {problem}"
-            ))
-        })?;
+        let row = state
+            .spool
+            .append_dial_make_row(&export)
+            .map_err(|problem| {
+                ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                    "spool record build failed; operator attention required: {problem}"
+                ))
+            })?;
         return Ok(Json(json!({
             "ok": true,
             "id": row.id,
@@ -2219,7 +2223,8 @@ pub(crate) async fn video_story(
         }
         fill_plane::FillOutcome::DialMake(_) => {
             return Err(invalid(
-                "the story base is a render row: the dialmake arm never fills a story base".to_owned(),
+                "the story base is a render row: the dialmake arm never fills a story base"
+                    .to_owned(),
             ));
         }
     };
@@ -2276,7 +2281,9 @@ pub(crate) async fn video_story(
             fill_plane::FillOutcome::Plan(plan) => plan,
             fill_plane::FillOutcome::Export(_) => unreachable!("the export arm returned above"),
             fill_plane::FillOutcome::DialMake(_) => {
-                unreachable!("the story base never fills the dialmake arm (the probe refused above)")
+                unreachable!(
+                    "the story base never fills the dialmake arm (the probe refused above)"
+                )
             }
         };
         if let Err(missing) = plan.complete_or_refuse() {

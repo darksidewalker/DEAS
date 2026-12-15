@@ -3765,22 +3765,42 @@ fn minimax_h3_still_rtx_post_lands_after_the_decode_and_before_the_saver() {
     let mut i = h3_still_intent();
     i["family"] = json!("minimax-h3");
     let off = compile(&i).expect("the same row without the leg compiles");
-    i["rtxPost"] = json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
+    i["rtxPost"] =
+        json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
     let g = compile(&i).expect("rtxPost compiles on the H3 still");
     assert_eq!(g["PR"]["class_type"], "DaSiWa_RTX_UpscalerRefiner");
-    assert_eq!(g["PR"]["inputs"]["images"], json!(["F", 0]), "the leg reads the decoded frame");
-    assert_eq!(g["6"]["inputs"]["samples"], json!(["SEP", 0]), "the VAEDecode is untouched");
-    assert_eq!(g["7"]["inputs"]["images"], json!(["PR", 0]), "the saver carries the RTX product");
+    assert_eq!(
+        g["PR"]["inputs"]["images"],
+        json!(["F", 0]),
+        "the leg reads the decoded frame"
+    );
+    assert_eq!(
+        g["6"]["inputs"]["samples"],
+        json!(["SEP", 0]),
+        "the VAEDecode is untouched"
+    );
+    assert_eq!(
+        g["7"]["inputs"]["images"],
+        json!(["PR", 0]),
+        "the saver carries the RTX product"
+    );
     assert_eq!(g["PR"]["inputs"]["upscale"], "VSR");
     assert_eq!(g["PR"]["inputs"]["scale"], 2.0);
     assert_eq!(g["PR"]["inputs"]["denoise"], true);
     assert_eq!(g["PR"]["inputs"]["deblur"], false);
     assert_eq!(g["PR"]["inputs"]["denoise_quality"], "Ultra");
-    assert!(g["PR"]["inputs"].get("use_mmap").is_none(), "a single still never takes the batch disk tier");
+    assert!(
+        g["PR"]["inputs"].get("use_mmap").is_none(),
+        "a single still never takes the batch disk tier"
+    );
     let mut stripped = g.clone();
     stripped.as_object_mut().unwrap().remove("PR");
     stripped["7"]["inputs"]["images"] = json!(["F", 0]);
-    assert_eq!(stripped.to_string(), off.to_string(), "the leg is additive: only PR and the saver link move");
+    assert_eq!(
+        stripped.to_string(),
+        off.to_string(),
+        "the leg is additive: only PR and the saver link move"
+    );
 }
 
 /// The Director still arm (`h3Edit.ref2img: true`) carries the same stage: the leg splices
@@ -3797,16 +3817,28 @@ fn minimax_h3_ref2img_still_rtx_post_splices_after_the_director_decode() {
     });
     i.as_object_mut().unwrap().remove("nativeImageReference");
     let off = compile(&i).expect("the same row without the leg compiles");
-    i["rtxPost"] = json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
+    i["rtxPost"] =
+        json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
     let g = compile(&i).expect("rtxPost composes on the Director still arm");
     assert_eq!(g["PR"]["class_type"], "DaSiWa_RTX_UpscalerRefiner");
-    assert_eq!(g["PR"]["inputs"]["images"], json!(["F", 0]), "the leg reads the Director's decoded frame");
+    assert_eq!(
+        g["PR"]["inputs"]["images"],
+        json!(["F", 0]),
+        "the leg reads the Director's decoded frame"
+    );
     assert_eq!(g["7"]["inputs"]["images"], json!(["PR", 0]));
-    assert_eq!(g["D"]["inputs"]["mode"], "REF2VA", "the Director side is untouched");
+    assert_eq!(
+        g["D"]["inputs"]["mode"], "REF2VA",
+        "the Director side is untouched"
+    );
     let mut stripped = g.clone();
     stripped.as_object_mut().unwrap().remove("PR");
     stripped["7"]["inputs"]["images"] = json!(["F", 0]);
-    assert_eq!(stripped.to_string(), off.to_string(), "the leg is additive on the Director arm too");
+    assert_eq!(
+        stripped.to_string(),
+        off.to_string(),
+        "the leg is additive on the Director arm too"
+    );
 }
 
 /// Baseline-first precedent (the refine pass): when a `_original` leaf is written, the
@@ -3819,13 +3851,29 @@ fn minimax_h3_still_rtx_post_after_the_other_post_legs_stays_the_final_image() {
     i["faceRefine"] = h3_face_block();
     i["rtxPost"] = json!({"deblur":"Ultra"});
     let g = compile(&i).expect("face refine and the RTX stage compose");
-    assert_eq!(g["B7"]["inputs"]["images"], json!(["F", 0]), "the baseline leaf stays the pre-post frame");
-    assert_eq!(g["PR"]["inputs"]["images"], json!(["FR", 0]), "the RTX stage runs on the refined still");
-    assert_eq!(g["PG"]["inputs"]["image"], json!(["PR", 0]), "the gate's lazy input is the final image");
+    assert_eq!(
+        g["B7"]["inputs"]["images"],
+        json!(["F", 0]),
+        "the baseline leaf stays the pre-post frame"
+    );
+    assert_eq!(
+        g["PR"]["inputs"]["images"],
+        json!(["FR", 0]),
+        "the RTX stage runs on the refined still"
+    );
+    assert_eq!(
+        g["PG"]["inputs"]["image"],
+        json!(["PR", 0]),
+        "the gate's lazy input is the final image"
+    );
     assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
     i["latentUpscale"] = json!({"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":1,"steps":4,"denoise":0.35});
     let g = compile(&i).expect("all three post legs compose");
-    assert_eq!(g["PR"]["inputs"]["images"], json!(["UF", 0]), "the RTX stage lands after the latent pass");
+    assert_eq!(
+        g["PR"]["inputs"]["images"],
+        json!(["UF", 0]),
+        "the RTX stage lands after the latent pass"
+    );
     assert_eq!(g["PG"]["inputs"]["image"], json!(["PR", 0]));
     assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
 }
@@ -3846,13 +3894,21 @@ fn rtx_post_lands_on_any_image_family_over_the_canvas_law_and_off_shape() {
         json!(["6", 0]),
         "the leg re-homes the saver's own link"
     );
-    assert_eq!(g["7"]["inputs"]["images"], json!(["PR", 0]), "the saver carries the RTX product");
+    assert_eq!(
+        g["7"]["inputs"]["images"],
+        json!(["PR", 0]),
+        "the saver carries the RTX product"
+    );
     assert_eq!(g["PR"]["inputs"]["denoise"], true);
     assert_eq!(g["PR"]["inputs"]["deblur"], false);
     let mut stripped = g.clone();
     stripped.as_object_mut().unwrap().remove("PR");
     stripped["7"]["inputs"]["images"] = json!(["6", 0]);
-    assert_eq!(stripped.to_string(), off.to_string(), "the leg is additive: only PR and the saver link move");
+    assert_eq!(
+        stripped.to_string(),
+        off.to_string(),
+        "the leg is additive: only PR and the saver link move"
+    );
     let mut big = h3_still_intent();
     big["family"] = json!("minimax-h3");
     big["width"] = json!(1280);
@@ -3865,7 +3921,9 @@ fn rtx_post_lands_on_any_image_family_over_the_canvas_law_and_off_shape() {
     misshapen["family"] = json!("minimax-h3");
     misshapen["rtxPost"] = json!({"denoise":"Best"});
     assert!(
-        compile(&misshapen).unwrap_err().starts_with("Invalid rtxPost"),
+        compile(&misshapen)
+            .unwrap_err()
+            .starts_with("Invalid rtxPost"),
         "the stage law is the video arm's table, one home"
     );
 }
@@ -3879,17 +3937,33 @@ fn anima_t2i_rtx_post_compiles_and_the_saver_link_comes_from_the_chain() {
     let mut i = intent();
     i["diffusion"] = json!({"family":"anima","textEncoder":"clip.safetensors","clipType":"stable_diffusion","vae":"vae.safetensors"});
     let off = compile(&i).expect("the same row compiles without the leg");
-    i["rtxPost"] = json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
+    i["rtxPost"] =
+        json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
     let g = compile(&i).expect("anima t2i carries rtxPost");
-    assert_eq!(g["PR"]["class_type"], "DaSiWa_RTX_UpscalerRefiner", "the additive PR node exists");
-    assert_eq!(g["PR"]["inputs"]["images"], json!(["6", 0]), "the chain reads the decode");
-    assert_eq!(g["7"]["inputs"]["images"], json!(["PR", 0]), "the saver carries the RTX product");
+    assert_eq!(
+        g["PR"]["class_type"], "DaSiWa_RTX_UpscalerRefiner",
+        "the additive PR node exists"
+    );
+    assert_eq!(
+        g["PR"]["inputs"]["images"],
+        json!(["6", 0]),
+        "the chain reads the decode"
+    );
+    assert_eq!(
+        g["7"]["inputs"]["images"],
+        json!(["PR", 0]),
+        "the saver carries the RTX product"
+    );
     assert_eq!(g["PR"]["inputs"]["upscale"], "VSR");
     assert_eq!(g["PR"]["inputs"]["scale"], 2.0);
     let mut stripped = g.clone();
     stripped.as_object_mut().unwrap().remove("PR");
     stripped["7"]["inputs"]["images"] = json!(["6", 0]);
-    assert_eq!(stripped.to_string(), off.to_string(), "the leg is additive on anima too");
+    assert_eq!(
+        stripped.to_string(),
+        off.to_string(),
+        "the leg is additive on anima too"
+    );
 }
 
 /// R1 (owner-approved policy, 2026-12-13): `rtxPost` refuses BY NAME every leg whose
@@ -3923,8 +3997,7 @@ fn rtx_post_refuses_by_name_the_legs_whose_canvas_it_cannot_measure() {
     let mut crop_row = intent();
     crop_row["inputImage"] = json!("src.png");
     crop_row["denoise"] = json!(0.6);
-    crop_row["inputMask"] =
-        json!("deas-masks/00000000-0000-0000-0000-000000000000.png");
+    crop_row["inputMask"] = json!("deas-masks/00000000-0000-0000-0000-000000000000.png");
     crop_row["inpaintCrop"] = json!({
         "x":0,"y":0,"width":256,"height":256,"targetWidth":512,"targetHeight":512
     });
