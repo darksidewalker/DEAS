@@ -38,6 +38,11 @@ test('post category function counts match nested switches and reconcile with the
  const byCat=postCategoryFunctions(h3Video);
  expect(byCat.audio).toEqual(['audio']);
  expect(byCat.latent).toEqual(['latent','latent.spikeGuard']);
+ // The bounded stream switch rides its own category now (owner decision 2026-12-15, option a): it
+ // counts under `stream`, never back under `latent`.
+ expect(byCat.stream).toEqual([]);
+ expect(postCategoryFunctions({...h3Video,streamDecode:true}).stream).toEqual(['streamDecode']);
+ expect(postCategoryFunctions({...h3Video,streamDecode:true}).latent).toEqual(['latent','latent.spikeGuard']);
  expect(byCat.regenerate).toEqual([]);
  expect(postCategoryFunctions({...h3Video,regenerate:true,regenerateTiling:true}).regenerate).toEqual(['regenerate','regenerate.tiling']);
  expect(postCategoryFunctions({...h3Video,h3Video:false,regenerate:true}).regenerate).toEqual([]);

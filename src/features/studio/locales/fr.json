@@ -623,6 +623,7 @@
   "studio.run.post.denoise": "Force d’affinage",
   "studio.run.post.model": "Modèle d’agrandissement",
   "studio.run.post.group.latent": "Upscale latent",
+  "studio.run.post.group.stream": "Décodage/export en flux",
   "studio.run.post.group.refine": "Affiner / Agrandir",
   "studio.run.post.group.imageModelHint": "Choisir un modèle active Refine / Upscale pour les images. Utilise son facteur (2× par défaut) et son débruitage ; l’original est conservé. Les retouches MiniMax H3 et MOSS ne sont pas prises en charge.",
   "studio.run.post.group.modelHint": "S’applique aux images décodées avant l’encodage final ; l’encodage original est conservé à côté.",

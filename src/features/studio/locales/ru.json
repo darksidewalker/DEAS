@@ -623,6 +623,7 @@
   "studio.run.post.denoise": "Сила рефинера",
   "studio.run.post.model": "Модель апскейла",
   "studio.run.post.group.latent": "Latent upscale",
+  "studio.run.post.group.stream": "Потоковое декодирование/экспорт",
   "studio.run.post.group.refine": "Refine / Upscale",
   "studio.run.post.group.imageModelHint": "Выбор модели включает картинковый Refine / Upscale. Использует её масштаб (по умолчанию 2×) и настройки denoise; оригинал сохраняется. Редактирование картинок MiniMax H3 и MOSS не поддерживаются.",
   "studio.run.post.group.modelHint": "Выполняется на декодированных кадрах до финального кодирования; исходное кодирование сохраняется рядом.",

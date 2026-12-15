@@ -698,8 +698,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const textEncoder2=textEncoder2Pref||recommendedSecond[0]||'';
  const vae=vaePref||recommended?.vaes[0]||'';
  const videoFamily=family?.video?(family.video.intentFamily??family.id) as VideoFamily:undefined;
- // Bounded-stream families: H3 (latent-upscale/regenerate scope), LTX and Wan (any full-timeline row).
- const streamVideoFamily=isVideo&&(isH3Video(videoFamily)||videoFamily==='ltx-2'||videoFamily==='wan');
+ // Bounded-stream families where the Studio path works end to end: MiniMax H3 (latent-upscale/regenerate
+ // scope), LTX and Wan (any full-timeline row). HyperFlow is deliberately excluded - Studio injects no
+ // latent-upscale for it (the injection gates on exact 'minimax-h3') while the backend stream path
+ // requires one, so a Studio HyperFlow stream row could never compile; the Agent API door still admits it.
+ const streamVideoFamily=isVideo&&(videoFamily==='minimax-h3'||videoFamily==='ltx-2'||videoFamily==='wan');
  // H3 picture edits reuse the H3 video latent upscale; the node refuses masked latents, so Inpaint has none.
  const h3MaskedEdit=pipeline==='i2i'&&family?.id==='minimax-h3'&&edit==='inpaint';
  const latent=(isVideo||(pipeline==='i2i'&&family?.id==='minimax-h3'&&!h3MaskedEdit))&&(videoFamily==='minimax-h3'||videoFamily==='ltx-2');
@@ -2764,9 +2767,10 @@ const promptTools=forgeContext&&<>
  const postCategories=postCategoryOrder.map(id=>{
   const count=postByCategory[id].length;
   const active=count>0;
-  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image&&!moss:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?isVideo||(!isVideo&&!isMusic):isVideo;
+  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='stream'?streamVideoFamily:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image&&!moss:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?isVideo||(!isVideo&&!isMusic):isVideo;
   const reason=id==='audio'?(!isMusic&&!isVideo?t('studio.run.post.reason.audioVideoOnly'):isVideo&&videoFamily==='wan'&&audioEnhance.mode!=='off'?t('studio.run.post.reason.audioManualOnly'):'')
    :id==='latent'?(h3MaskedEdit?t('studio.run.post.reason.latentMasked'):!latent?t('studio.run.post.reason.latentOnly'):latentProblems[0]??'')
+   :id==='stream'?(!isVideo?t('studio.run.post.reason.videoOnly'):'')
    :id==='face-analysis'?(!(h3Image||isVideo&&isH3Video(videoFamily))?t('studio.faceRefine.h3Only'):faceRefineAutoEnabled&&faceRefineAutoUnavailable?faceRefineAutoUnavailable:'')
    :id==='sam'?(isVideo||isMusic?t('studio.run.post.reason.imageOnly'):samEnabled&&samUnavailable?samUnavailable:'')
    :(id==='refine'||id==='model'&&!isVideo)?(isVideo||isMusic?t('studio.run.post.reason.imageOnly'):h3Image?t('studio.run.h3EditHint'):moss?t('studio.plan.imageOnly'):'')
@@ -2774,7 +2778,7 @@ const promptTools=forgeContext&&<>
    :id==='regenerate'?(!regenerateAvailable?t(h3MaskedEdit?'studio.run.post.reason.regenerateMasked':'studio.run.post.reason.h3VideoOnly'):regenerateProblems[0]??'')
    :id==='tve-rtx'&&isMusic?t('studio.run.post.reason.videoOnly') /* D15: the panel's own fallback for a TVE stage on music already says this; the card must not stay silent */
    :!isVideo&&id!=='tve-rtx'?t('studio.run.post.reason.videoOnly'):'';
-  const title=t(id==='audio'?'studio.audioEnhance.title':id==='latent'?'studio.run.post.group.latent':id==='face-analysis'?'studio.samVideo.title':id==='sam'?'studio.sam.title':id==='refine'?'studio.run.post.group.refine':id==='model'?'studio.run.post.model':id==='derope'?'studio.run.derope.title':id==='regenerate'?'studio.run.regenerate.title':tveTitles[id as TveCategoryId]);
+  const title=t(id==='audio'?'studio.audioEnhance.title':id==='latent'?'studio.run.post.group.latent':id==='stream'?'studio.run.post.group.stream':id==='face-analysis'?'studio.samVideo.title':id==='sam'?'studio.sam.title':id==='refine'?'studio.run.post.group.refine':id==='model'?'studio.run.post.model':id==='derope'?'studio.run.derope.title':id==='regenerate'?'studio.run.regenerate.title':tveTitles[id as TveCategoryId]);
   return {id,title,count,active,available,reason};
  });
  const activePostCategory=openPostCategory?postCategories.find(c=>c.id===openPostCategory):undefined;
@@ -3068,7 +3072,6 @@ const promptTools=forgeContext&&<>
        <div className="wb-post-category" data-post-category="latent" hidden={openPostCategory!=='latent'}>
         {latent?<fieldset className="wb-group" data-post-group="latent"><legend>{t('studio.run.post.group.latent')}</legend><div className="wb-options">
          <div className="wb-option"><label className="wb-option-row"><input data-latent-upscale-enabled type="checkbox" checked={latentPref.enabled} disabled={regenerateEnabled} onChange={e=>{setLatentPref({...latentPref,enabled:e.target.checked,model:latentPref.model||latentModel});if(e.target.checked&&choices&&!latentChoices.includes(latentModel))setLatentDownload(videoFamily!);}}/>{t('studio.run.latent.enabled')}</label><small>{t('studio.run.latent.hint',{width:String(latentSize.width),height:String(latentSize.height)})}</small>{regenerateEnabled&&<small data-latent-regenerate-on>{t('studio.run.latent.regenerateOn')}</small>}</div>
-         {isVideo&&(isH3Video(videoFamily)||videoFamily==='ltx-2')&&<div className="wb-option"><label className="wb-option-row"><input data-stream-decode type="checkbox" checked={streamDecode} disabled={!streamDecode&&!!streamReason} aria-describedby="wb-stream-help" onChange={e=>setStreamDecode(e.target.checked)}/>{t('studio.run.streamDecode.label')}</label><small id="wb-stream-help">{streamReason||t('studio.run.streamDecode.hint')}</small></div>}
          <label className="wb-option"><span>{t('studio.run.latent.model')}</span><select data-latent-upscale-model value={latentModel} onChange={e=>setLatentPref({...latentPref,model:e.target.value})}>{!latentChoices.includes(latentModel)&&<option value={latentModel}>{latentModel||t('studio.run.latent.choose')}</option>}{latentChoices.map(m=><option key={m} value={m}>{m}</option>)}</select></label>
          <label className="wb-option"><span>{t('studio.run.upscale')}</span><input data-latent-upscale-scale type="number" min={1} max={8} step={0.25} disabled={videoFamily==='ltx-2'} value={videoFamily==='ltx-2'?2:latentPref.scale} onChange={e=>setLatentPref({...latentPref,scale:Number(e.target.value)})}/></label>
          {videoFamily==='minimax-h3'&&<><label className="wb-option"><span>{t('studio.run.latent.steps')}</span><input data-latent-upscale-steps type="number" min={1} max={100} step={1} value={latentPref.steps} onChange={e=>setLatentPref({...latentPref,steps:Number(e.target.value)})}/><small>{t('studio.run.latent.stepsHint')}</small></label><label className="wb-option"><span>{t('studio.run.latent.denoise')}</span><input data-latent-upscale-denoise type="number" min={0} max={1} step={0.05} value={latentPref.denoise} title={t('studio.run.latent.denoiseHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setLatentPref({...latentPref,denoise:clamp(n,0,1)});}}/></label></>}
@@ -3093,6 +3096,11 @@ const promptTools=forgeContext&&<>
          {latentProblems.map(problem=><p role="status" key={problem}>{problem}</p>)}
          <button type="button" className="wb-dock-action" data-latent-upscale-offer onClick={()=>setLatentDownload(videoFamily!)}>{t('studio.run.latent.download')}</button>
         </fieldset>:<p className="field-help" data-post-unavailable="latent">{t(h3MaskedEdit?'studio.run.post.reason.latentMasked':'studio.run.post.reason.latentOnly')}</p>}
+       </div>
+       <div className="wb-post-category" data-post-category="stream" hidden={openPostCategory!=='stream'}>
+        {streamVideoFamily?<fieldset className="wb-group" data-post-group="stream"><legend>{t('studio.run.post.group.stream')}</legend><div className="wb-options">
+         <div className="wb-option"><label className="wb-option-row"><input data-stream-decode type="checkbox" checked={streamDecode} disabled={!streamDecode&&!!streamReason} aria-describedby="wb-stream-help" onChange={e=>setStreamDecode(e.target.checked)}/>{t('studio.run.streamDecode.label')}</label><small id="wb-stream-help">{streamReason||t('studio.run.streamDecode.hint')}</small></div>
+        </div></fieldset>:<p className="field-help" data-post-unavailable="stream">{t('studio.run.post.reason.videoOnly')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="regenerate" hidden={openPostCategory!=='regenerate'}>
         {regenerateAvailable?<fieldset className="wb-group" data-post-group="regenerate"><legend>{t('studio.run.regenerate.title')}</legend><div className="wb-options">

@@ -17,13 +17,14 @@ export function activeWildcards(enabled: boolean, rules: WildcardRules): string[
 
 /** The TVE stages each have their own card (`tve-*`), tagged TVE in the dock. */
 export type TveCategoryId = 'tve-rtx' | 'tve-loop' | 'tve-relay' | 'tve-frame';
-export type PostCategoryId = 'audio' | 'latent' | 'regenerate' | 'face-analysis' | 'sam' | 'refine' | 'model' | 'derope' | TveCategoryId;
+export type PostCategoryId = 'audio' | 'latent' | 'stream' | 'regenerate' | 'face-analysis' | 'sam' | 'refine' | 'model' | 'derope' | TveCategoryId;
 export const tveCategories: readonly TveCategoryId[] = ['tve-rtx', 'tve-loop', 'tve-relay', 'tve-frame'];
 export const isTveCategory = (id: PostCategoryId): id is TveCategoryId => (tveCategories as readonly string[]).includes(id);
 
 export const postCategoryOrder: readonly PostCategoryId[] = [
   'audio',
   'latent',
+  'stream',
   'regenerate',
   'face-analysis',
   'sam',
@@ -76,7 +77,10 @@ export function postCategoryFunctions(p: PostBadgeInput): Record<PostCategoryId,
   const refineEligible = imageEligible && !p.h3Image && !p.moss;
   return {
     audio: p.audio && p.audioMode !== 'off' ? ['audio'] : [],
-    latent: [...(p.video && p.latent ? ['latent', ...(p.latentSpikeGuard ? ['latent.spikeGuard'] : [])] : []), ...(h3Video && p.streamDecode ? ['streamDecode'] : [])],
+    latent: p.video && p.latent ? ['latent', ...(p.latentSpikeGuard ? ['latent.spikeGuard'] : [])] : [],
+    // The bounded stream switch rides its own category now (owner decision 2026-12-15, option a); the
+    // count is the family-gated streamRequested, so H3, LTX and Wan rows all count it.
+    stream: p.streamDecode ? ['streamDecode'] : [],
     regenerate: h3Video && p.regenerate ? ['regenerate', ...(p.regenerateTiling ? ['regenerate.tiling'] : [])] : [],
     'face-analysis': (h3Video || imageEligible && p.h3Image) && p.faceRefine ? ['faceRefine', ...(h3Video && p.samVideoCuts ? ['faceAnalysis.cuts'] : []), ...(p.faceRefinePrimaryOnly ? ['faceRefine.primaryOnly'] : [])] : [],
     sam: imageEligible && p.sam ? ['sam'] : [],

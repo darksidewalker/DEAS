@@ -35,7 +35,8 @@ test.each([undefined,false,true])('H3 streaming restores %s, captures settings a
  expect(captureStudioSettings()['studio.run.streamDecode']).toBe(saved===true);
  act(()=>{expect(applyStudioSettings({'studio.run.streamDecode':true})).toBe(true);});
  expect(toggle!.checked).toBe(true);
- expect(document.querySelector('[data-post-card="latent"]')?.getAttribute('data-post-count')).toBe('2');
+ expect(document.querySelector('[data-post-card="latent"]')?.getAttribute('data-post-count')).toBe('1');
+ expect(document.querySelector('[data-post-card="stream"]')?.getAttribute('data-post-count')).toBe('1');
  await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
  fireEvent.click(screen.getByRole('button',{name:'Run'}));
  fireEvent.click(toggle!);
@@ -47,7 +48,7 @@ test('streaming stays explicit when a full-IMAGE option is enabled and search re
  await mount(true);
  const entry=searchIndex.find(e=>e.target==='[data-stream-decode]')!;
  expect(entry.dockTab).toBe('post');
- fireEvent.click(document.querySelector('[data-post-card="latent"]')!);
+ fireEvent.click(document.querySelector('[data-post-card="stream"]')!);
  expect(revealTarget(entry.target).state).toBe('revealed');
  expect(document.querySelector<HTMLInputElement>('[data-stream-decode]')!.checked).toBe(true);
  act(()=>{expect(applyStudioSettings({'studio.run.tve':{...defaultTve,denoise:true}})).toBe(true);});
@@ -74,7 +75,7 @@ test('saved explicit streaming cannot silently fall back when its capability is 
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
 
-// P-02b2/P-02c2 follow-up: LTX rows expose the same explicit switch (the latent group is their home);
+// P-02b2/P-02c2 follow-up: LTX rows expose the same explicit switch (the Stream category is their home);
 // the reason chain names the family's own stream node, and the H3 latent-upscale prerequisite never gates LTX.
 async function mountLtx(saved?:boolean,node=true){
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
