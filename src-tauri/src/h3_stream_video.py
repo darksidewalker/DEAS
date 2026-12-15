@@ -435,6 +435,73 @@ def validate_ltx(vae, video):
     return shape
 
 
+_WAN_PIN = '96070b74021095e83dcb4373540408b0c1c29b1231e874204882a1795df9303b'
+
+
+def validate_wan(vae, video):
+    import ast
+    import hashlib
+    import inspect
+    import textwrap
+    import torch
+    from comfy.ldm.wan.vae import WanVAE, count_cache_layers
+    model = vae.first_stage_model
+    if type(model) is not WanVAE:
+        raise ValueError('Streaming requires the stock Wan 2.1 WanVAE (comfy.ldm.wan.vae); the Wan 2.2 layout and other VAEs are unsupported')
+    if not isinstance(video, torch.Tensor) or video.is_nested or video.ndim != 5 or video.shape[0] != 1 or min(video.shape) <= 0 or not video.is_floating_point():
+        raise ValueError('Expected one Wan video latent [1,C,T,H,W] with positive dimensions')
+    if getattr(vae, 'latent_channels', None) is not None and video.shape[1] != vae.latent_channels:
+        raise ValueError("Expected the loaded VAE's Wan video latent channel count")
+    if getattr(getattr(model, 'decode', None), '__func__', None) is not WanVAE.decode:
+        raise ValueError('Patched Wan decode entry point is unsupported')
+    # Pin the windowed decode protocol and the cache counter together: the adapter replicates the
+    # stock window loop (first window one latent frame, then two per window, the feat_cache carry)
+    # and streams each window's chunks into the sink instead of accumulating them.
+    dumps = []
+    for function in (WanVAE.decode, count_cache_layers):
+        dumps.append(ast.dump(ast.parse(textwrap.dedent(inspect.getsource(function))).body[0], include_attributes=False))
+    if hashlib.sha256('\n'.join(dumps).encode()).hexdigest() != _WAN_PIN:
+        raise ValueError('Core Wan decode contract changed; revalidate streaming before use')
+    probe = torch.tensor([-1., .25, 2.])
+    mapped = vae.process_output(probe.clone())
+    if mapped.shape != probe.shape or not torch.isfinite(mapped).all() or vae.vae_output_dtype() != torch.float32:
+        raise ValueError('Streaming requires finite float32 output processing')
+    # The stock frame-count law (sd.py's Wan ratios): one leading pixel frame per timeline, then
+    # four per latent frame; 8x spatial. FrameSink.finish catches any drift at runtime.
+    shape = (1, 3, video.shape[2] * 4 - 3, video.shape[3] * 8, video.shape[4] * 8)
+    FrameSink(shape, lambda frame: None, lambda: None)
+    return shape
+
+
+def decode_wan_stream(model, latent, sink, interrupt, count_cache):
+    """The Wan window loop, stock-faithful: replicate `WanVAE.decode`'s windows (first one latent
+    frame, then two, the feat_cache/feat_idx carry) and route each window's chunks into the sink
+    instead of accumulating them. `count_cache` is the stock `count_cache_layers`, injected so the
+    loop stays testable without Core. Returns the frame count written."""
+    import torch
+    iter_ = 1 + latent.shape[2] // 2
+    feat_map = None
+    if iter_ > 1:
+        feat_map = [None] * count_cache(model.decoder)
+    x = model.conv2(latent)
+    position = 0
+    for i in range(iter_):
+        interrupt()
+        conv_idx = [0]
+        if i == 0:
+            window = model.decoder(x[:, :, i:i + 1, :, :], feat_cache=feat_map, feat_idx=conv_idx)
+        else:
+            window = model.decoder(x[:, :, 1 + 2 * (i - 1):1 + 2 * i, :, :], feat_cache=feat_map, feat_idx=conv_idx)
+        frames = torch.cat(window, 2)
+        t = frames.shape[2]
+        sink[:, :, position:position + t].copy_(frames)
+        position += t
+        del window, frames
+    if position != sink.shape[2]:
+        raise ValueError('Wan decoder wrote the wrong frame count')
+    return position
+
+
 def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate, quality,
             save_metadata, filename_prefix, save_output, crop_to_audio, audio_codec, audio_bitrate,
             save_first_frame, save_last_frame, seed, prompt, extra_pnginfo, interrupt,
@@ -736,8 +803,106 @@ class DEAS_LTXStreamVideoSave:
         return float('nan')
 
 
-NODE_CLASS_MAPPINGS = {'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave}
-NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save'}
+class DEAS_WanStreamVideoSave:
+    @classmethod
+    def INPUT_TYPES(cls):
+        import copy
+        schema = copy.deepcopy(_pack().DaSiWa_EnhancedVideoCombine.INPUT_TYPES())
+        required = schema['required']
+        for name in ('images', 'pingpong', 'pass_frames'):
+            required.pop(name)
+        schema['required'] = {'samples': ('LATENT', {'lazy': True}), 'vae': ('VAE',), **required}
+        # Wan rows are video-only: no audio lane exists, so neither audio_vae nor an audio input rides.
+        schema['optional'].pop('audio')
+        return schema
+
+    RETURN_TYPES = ('IMAGE', 'STRING')
+    RETURN_NAMES = ('frames', 'filename')
+    FUNCTION = 'combine'
+    OUTPUT_NODE = True
+    CATEGORY = 'DEAS/Video'
+
+    def check_lazy_status(self, samples=None, **kwargs):
+        return ['samples'] if samples is None else []
+
+    def combine(self, samples, vae, frame_rate, codec, container, bit_depth,
+                quality, save_metadata, filename_prefix, save_output, crop_to_audio=False,
+                audio_codec='Auto', audio_bitrate='192k', log_level='Standard',
+                save_first_frame=False, save_last_frame=False, seed=None, prompt=None,
+                extra_pnginfo=None, free_memory_if_needed=False):
+        import torch
+        import folder_paths
+        import comfy.model_management as mm
+        self.check_lazy_status(samples=samples)
+        house = _pack()
+        if not isinstance(samples, dict) or 'samples' not in samples:
+            raise ValueError('Expected a Core LATENT dictionary')
+        video = samples['samples']
+        if getattr(video, 'is_nested', False):
+            raise ValueError('Wan rows are video-only; an AV latent cannot ride the Wan stream saver')
+        shape = validate_wan(vae, video)
+        interrupt = mm.throw_exception_if_processing_interrupted
+        import time
+        last_reclaim = 0.
+        def check_export():
+            nonlocal last_reclaim
+            interrupt()
+            now = time.monotonic()
+            if free_memory_if_needed and now - last_reclaim >= 5:
+                house._reclaim_encode_ram(shape[3] * shape[4] * 3 * 4 * 40)
+                last_reclaim = now
+        interrupt()
+        def decode(sink):
+            interrupt()
+            vae.throw_exception_if_invalid()
+            vae.prepare_decode(tuple(video.shape))
+            with torch.inference_mode(), mm.cuda_device_context(vae.device):
+                latent = video.to(device=vae.device, dtype=vae.vae_dtype)
+                # WanVAE.decode has no output-buffer seam, so the adapter replicates its stock
+                # window loop and routes each window's chunks into the sink; the stock [-1,1] ->
+                # [0,1] mapping rides per finalized write like every other streaming family.
+                mapped = _MappedSink(sink, vae.process_output)
+                from comfy.ldm.wan.vae import count_cache_layers
+                decode_wan_stream(vae.first_stage_model, latent, mapped, interrupt, count_cache_layers)
+            sink.finish()
+        depth = {'8-bit': 8, '10-bit': 10}.get(bit_depth)
+        if depth is None:
+            if codec == 'Auto':
+                depth = 8
+            else:
+                # House Auto-depth samples at most 250k RGB values: collect only that grid.
+                total = math.prod(shape)
+                step = max(1, (total + 249_999) // 250_000)
+                values = torch.empty((total + step - 1) // step)
+                offset = written = 0
+                def sample(frame):
+                    nonlocal offset, written
+                    flat = frame.reshape(-1)
+                    first = (-offset) % step
+                    selected = flat[first::step]
+                    values[written:written + selected.numel()] = selected
+                    offset += flat.numel()
+                    written += selected.numel()
+                probe = FrameSink(shape, sample, interrupt)
+                _admit(shape, folder_paths.get_temp_directory(), None, 10, 0)
+                decode(probe)
+                depth = house.detect_bit_depth(values)
+                del values
+        return publish(decode, shape, None, depth, house=house, codec=codec, container=container,
+                       frame_rate=frame_rate, quality=quality, save_metadata=save_metadata,
+                       filename_prefix=filename_prefix, save_output=save_output,
+                       crop_to_audio=crop_to_audio, audio_codec=audio_codec,
+                       audio_bitrate=audio_bitrate, save_first_frame=save_first_frame,
+                       save_last_frame=save_last_frame, seed=seed, prompt=prompt,
+                       extra_pnginfo=extra_pnginfo, interrupt=check_export)
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float('nan')
+
+
+NODE_CLASS_MAPPINGS = {'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
+NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
 
 
 class FrameSink:
@@ -823,6 +988,10 @@ class _MappedSink:
 
     def __getitem__(self, key):
         return _MappedWrite(self.sink[key], self.mapping)
+
+    @property
+    def shape(self):
+        return self.sink.shape
 
     def copy_(self, part):
         # Whole-remainder protocol: map first, write immediately, hand back what the stock sink returns.
