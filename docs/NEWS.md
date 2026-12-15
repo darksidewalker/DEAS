@@ -2,6 +2,8 @@
 
 ## 0.4.8 (unreleased)
 
+- **Changed: long LTX video runs protect themselves the way H3 runs already do.** When a run's memory estimate exceeds the RAM the system reports as available, LTX jobs switch automatically to the bounded streaming decode/export — the same paired products, the pixel buffers stay out of RAM — and say so in Logs. The Agent API can also request it explicitly (`streamDecode`); Studio's dock switch stays H3-only for now.
+
 - **Changed: Qwen-Image-2.1 reference rows admit a resolution knob.** Agent API rows may pass `resolution` (0..4096) inside `nativeImageReference` on Qwen-Image-2.1 families: the references are then resized to about that area, preserving their aspect, and the model's own size law owns the output. Studio rows keep their previous behaviour (references at their own size, the first picture pinned to the canvas); a Studio control is not part of this change.
 
 - **Added: MiniMax H3 Image rows can carry reference pictures.** Drop pictures onto the prompt: the first becomes the picture to edit (`<Picture 1>`), the rest ride after it as `<Picture n>` references — the labelling the model's own conditioning node defines — and the Run Plan shows the order before you run. The video H3 family's edit rows keep their existing behaviour.

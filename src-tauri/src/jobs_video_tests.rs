@@ -102,10 +102,93 @@ fn h3_stream_decode_refuses_unsupported_explicit_requests() {
         json!({"session":"deas","sourceId":"","action":"","capture":true,"outputMode":"segment"});
     assert!(compile(&segment).unwrap_err().contains("full timeline"));
     base.as_object_mut().unwrap().remove("latentUpscale");
-    for mut i in [base, ltx(), wan()] {
-        i["streamDecode"] = json!(true);
-        assert!(compile(&i).unwrap_err().contains("requires H3"));
+    // H3 still needs its latent upscale; wan has no stream leg at all (LTX rows admit the
+    // control without one - P-02b2, pinned by the LTX tests below).
+    let mut no_upscale = base.clone();
+    no_upscale["streamDecode"] = json!(true);
+    assert!(compile(&no_upscale).unwrap_err().contains("requires H3"));
+    let mut wan_row = wan();
+    wan_row["streamDecode"] = json!(true);
+    assert!(compile(&wan_row).unwrap_err().contains("MiniMax H3 or LTX"));
+}
+
+#[test]
+fn ltx_stream_decode_replaces_the_whole_rgb_decoder() {
+    let mut i = ltx();
+    i["latentUpscale"] = json!({"model":"LTX2/ltx_spatial_upscaler.safetensors","scale":2});
+    let original = compile(&i).unwrap();
+    i["streamDecode"] = json!(true);
+    let g = compile(&i).unwrap();
+    for id in ["B7", "7"] {
+        assert_eq!(g[id]["class_type"], "DEAS_LTXStreamVideoSave");
+        assert_eq!(g[id]["inputs"]["vae"], json!(["V", 0]));
+        assert_eq!(g[id]["inputs"]["audio_vae"], json!(["AV", 0]));
+        assert_eq!(
+            g[id]["inputs"]["filename_prefix"],
+            original[id]["inputs"]["filename_prefix"]
+        );
+        assert!(g[id]["inputs"].get("audio").is_none());
+        assert!(g[id]["inputs"].get("images").is_none());
     }
+    // B7 rides the pre-upscale latent (exactly what the eager B6 decoded), 7 the upscaled one.
+    assert_eq!(
+        g["B7"]["inputs"]["samples"],
+        original["B6"]["inputs"]["samples"]
+    );
+    assert_eq!(g["7"]["inputs"]["samples"], json!(["U", 0]));
+    assert_eq!(g["7"]["inputs"]["baseline"], json!(["B7", 1]));
+    // The eager decode/trim/audio legs die.
+    for id in ["6", "TR", "AD", "B6", "TRB"] {
+        assert!(g.get(id).is_none(), "whole RGB node {id}");
+    }
+    assert_eq!(g["U"], original["U"]);
+    i.as_object_mut().unwrap().remove("streamDecode");
+    assert_eq!(compile(&i).unwrap().to_string(), original.to_string());
+}
+
+#[test]
+fn ltx_stream_decode_needs_no_upscale_and_keeps_one_saver() {
+    let mut i = ltx();
+    let original = compile(&i).unwrap();
+    i["streamDecode"] = json!(true);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["7"]["class_type"], "DEAS_LTXStreamVideoSave");
+    // The single saver rides the sampled latent the eager decoder read.
+    assert_eq!(
+        g["7"]["inputs"]["samples"],
+        original["6"]["inputs"]["samples"]
+    );
+    assert!(g.get("B7").is_none());
+    assert!(g["7"]["inputs"].get("baseline").is_none());
+    for id in ["6", "TR", "AD"] {
+        assert!(g.get(id).is_none(), "whole RGB node {id}");
+    }
+}
+
+#[test]
+fn ltx_stream_decode_refuses_segments_post_and_animated_images() {
+    let mut base = ltx();
+    base["streamDecode"] = json!(true);
+    for (field, value, reason) in [
+        ("faceRefine", face_block(), "full-IMAGE"),
+        (
+            "videoPost",
+            json!({"upscaleModel":"2x.safetensors"}),
+            "full-IMAGE",
+        ),
+        (
+            "output",
+            json!({"container":"Animated WebP"}),
+            "video container",
+        ),
+    ] {
+        let mut i = base.clone();
+        i[field] = value;
+        assert!(compile(&i).unwrap_err().contains(reason), "{field}");
+    }
+    let mut segment = base.clone();
+    segment["ltx"]["continuity"] = json!({"session":"deas","sourceId":"clip-1","action":"","capture":true,"outputMode":"segment"});
+    assert!(compile(&segment).unwrap_err().contains("full timeline"));
 }
 
 #[test]

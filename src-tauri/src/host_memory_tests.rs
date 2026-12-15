@@ -486,6 +486,29 @@ fn auto_bounded_respects_the_explicit_control_and_the_candidate_rules() {
     assert!(auto_bounded(&graph, &incident_intent(false), &roots, None).is_none());
 }
 
+/// P-02b2: LTX rides the same policy - every full-timeline row is a candidate (no latent
+/// upscale required), segment export is not, and the Logs line names the family's control.
+#[test]
+fn auto_bounded_covers_ltx_full_timeline_rows() {
+    let root = tempfile::tempdir().unwrap(); // no model files: the pixel batch alone must fire
+    let roots = [root.path().to_path_buf()];
+    let ltx_intent = json!({
+        "recipeId": "video-generation", "family": "ltx-2", "version": 1.0,
+        "frames": 362, "frameRate": 24, "width": 736, "height": 928,
+        "output": {"container": "MP4"}
+    });
+    let message = auto_bounded(&json!({}), &ltx_intent, &roots, headroom(0.5))
+        .expect("the pixel batch alone exceeds the available RAM: the bounded path activates");
+    assert!(
+        message.contains("Stream LTX decode/export control stays"),
+        "{message}"
+    );
+    // Segment export stays on the full path: the pack's crop/audio wiring owns those rows.
+    let mut segment = ltx_intent.clone();
+    segment["ltx"] = json!({"continuity": {"outputMode": "segment"}});
+    assert!(auto_bounded(&json!({}), &segment, &roots, headroom(0.5)).is_none());
+}
+
 /// Never invent a switch when nothing resolved; a pixel batch alone is still a real demand the
 /// bounded path removes.
 #[test]

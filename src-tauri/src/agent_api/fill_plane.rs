@@ -2481,9 +2481,9 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
             if value != &json!(true) {
                 return Err(invalid("streamDecode must be true or omitted".to_owned()));
             }
-            if !crate::jobs_video::is_h3(family) {
+            if !crate::jobs_video::is_h3(family) && !crate::jobs_video::is_ltx(family) {
                 return Err(mode_unsupported(format!(
-                    "'streamDecode' requires MiniMax H3 latent upscale; family '{family}' has no stream leg"
+                    "'streamDecode' requires MiniMax H3 latent upscale or an LTX video row; family '{family}' has no stream leg"
                 )));
             }
         }
@@ -8285,6 +8285,32 @@ mod tests {
         // carries the media bag; here the queue-side proof stays green).
         fill("ltx-2", "t2v", None, &sheet("{}"), Some(&ltx())).expect("lanes-free ltx fills");
         fill("wan", "i2v", None, &sheet("{}"), Some(&wan())).expect("lanes-free wan fills");
+    }
+
+    #[test]
+    fn the_stream_decode_door_names_the_families_with_a_leg() {
+        // P-02b2: LTX rows admit the explicit control at the door (the stock compile owns the
+        // scope law); wan has no bounded path and the door refuses by name before any intent.
+        let request = extras(
+            r#"{"checkpoint":"ltx/model.safetensors","positivePrompt":"x",
+                "diffusion":{"textEncoder":"gemma.safetensors","clipType":"ltxv","vae":"video_vae.safetensors"},
+                "ltx":{"audioVae":"audio_vae.safetensors","passes":1},"streamDecode":true}"#,
+        );
+        let plan = fill("ltx-2", "t2v", None, &sheet("{}"), Some(&request))
+            .expect("an LTX row admits the stream leg at the door")
+            .plan();
+        assert_eq!(plan.extras["streamDecode"], json!(true));
+        let wan_request = extras(
+            r#"{"checkpoint":"wan/model.safetensors","positivePrompt":"x",
+                "diffusion":{"textEncoder":"umt5_xxl.safetensors","clipType":"wan","vae":"wan_2.1_vae.safetensors"},
+                "wan":{"lowModel":"wan_low.safetensors","shiftHigh":5.0,"shiftLow":1.0,"refinerStep":2},"streamDecode":true}"#,
+        );
+        let refused = body(
+            fill("wan", "i2v", None, &sheet("{}"), Some(&wan_request))
+                .expect_err("wan has no stream leg"),
+        );
+        assert_eq!(refused["reason"], "modeUnsupported");
+        assert!(hint_names(&refused, "streamDecode"));
     }
 
     /// Door walls, additive (owner ruling 2026-12-13): `rtxPost` rides ANY image family —

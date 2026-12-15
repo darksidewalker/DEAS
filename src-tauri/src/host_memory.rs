@@ -354,7 +354,7 @@ pub(crate) fn admission_with(
     }
     if !estimate.bounded_decode
         && crate::jobs_video::is_video(intent)
-        && crate::jobs_video::h3_stream_candidate(intent)
+        && crate::jobs_video::stream_candidate(intent)
     {
         detail.push_str(
             ". Turning on Streaming decode keeps the pixel buffers out of RAM for this job",
@@ -387,7 +387,7 @@ pub(crate) fn log_line(decision: &Decision) -> Option<&str> {
 /// machine (the same pattern as `admission_with`).
 ///
 /// Never fires when the intent already carries `streamDecode` (the explicit control owns the path
-/// then), when the intent is outside the bounded path's rules (`h3_stream_candidate` mirrors the
+/// then), when the intent is outside the bounded path's rules (`stream_candidate` mirrors the
 /// `streamDecode` validation), when nothing could be resolved (external backend or unusual graph:
 /// never invent a switch), when no headroom is readable, or when the full-path estimate fits in
 /// the available RAM. The trigger is the literal pressure point — `need > available` — not the
@@ -403,7 +403,7 @@ pub(crate) fn auto_bounded(
     roots: &[PathBuf],
     available: Option<Headroom>,
 ) -> Option<String> {
-    if intent.get("streamDecode").is_some() || !crate::jobs_video::h3_stream_candidate(intent) {
+    if intent.get("streamDecode").is_some() || !crate::jobs_video::stream_candidate(intent) {
         return None;
     }
     let available = available?;
@@ -416,8 +416,15 @@ pub(crate) fn auto_bounded(
         return None;
     }
     let bounded = estimate.model_bytes.saturating_add(BOUNDED_ALLOWANCE_BYTES);
+    // The control's name follows the family: H3 kept its name since P-02a; LTX rides the same
+    // policy since P-02b2 (owner decision 2026-12-15) and words its own line.
+    let family_word = if crate::jobs_video::is_h3(intent["family"].as_str().unwrap_or_default()) {
+        "H3"
+    } else {
+        "LTX"
+    };
     Some(format!(
-        "HOST_MEMORY: the full-path estimate needs {} GiB system RAM ({} GiB in {} model files + {} GiB full-frame decode buffers) but {} GiB are available; the bounded streaming decode activates for this job instead ({} GiB with the measured decode allowance), owner decision 2026-12-15. The Stream H3 decode/export control stays as it was.",
+        "HOST_MEMORY: the full-path estimate needs {} GiB system RAM ({} GiB in {} model files + {} GiB full-frame decode buffers) but {} GiB are available; the bounded streaming decode activates for this job instead ({} GiB with the measured decode allowance), owner decision 2026-12-15. The Stream {family_word} decode/export control stays as it was.",
         gib(need),
         gib(estimate.model_bytes),
         estimate.model_files,

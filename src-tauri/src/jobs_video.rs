@@ -9,6 +9,10 @@ pub(crate) const FAMILIES: [&str; 4] = ["ltx-2", "wan", "minimax-h3", "minimax-h
 pub(crate) fn is_h3(family: &str) -> bool {
     family == "minimax-h3" || family == "minimax-h3-hyperflow"
 }
+
+pub(crate) fn is_ltx(family: &str) -> bool {
+    family == "ltx-2"
+}
 const FIELDS: [&str; 17] = [
     "recipeId",
     "version",
@@ -95,8 +99,9 @@ const H3_INPUT_SCALING: [&str; 7] = [
     "Long side with divisible crop",
 ];
 /// Every class the three graphs can emit; prepare() checks each against object_info.
-pub(crate) const VIDEO_NODES: [&str; 42] = [
+pub(crate) const VIDEO_NODES: [&str; 43] = [
     "DEAS_H3StreamVideoSave",
+    "DEAS_LTXStreamVideoSave",
     "ModelPreviewOverrideKJ",
     "DaSiWaH3TiledUpscale",
     "DaSiWaH3HiResRegenerate",
@@ -188,12 +193,22 @@ pub(crate) fn dial_blend_steps(steps: u64) -> u64 {
 /// Whether the bounded streaming decode path is available for this intent at all (same rules as
 /// the `streamDecode` validation in `validate`). Host-memory admission uses it to word its advice;
 /// P-02a automatic activation (owner decision 2026-12-15) uses it at prepare time to decide when
-/// the bounded path activates by itself under memory pressure.
-pub(crate) fn h3_stream_candidate(i: &Value) -> bool {
+/// the bounded path activates by itself under memory pressure. H3 rides latent upscale/regenerate
+/// (the incident's scope); LTX rides every full-timeline row (P-02b2) - both laws exclude segment
+/// export and full-IMAGE post-processing.
+pub(crate) fn stream_candidate(i: &Value) -> bool {
+    let family = i["family"].as_str().unwrap_or_default();
+    let scoped = if is_h3(family) {
+        i.get("latentUpscale").is_some()
+    } else if is_ltx(family) {
+        true
+    } else {
+        return false;
+    };
+    let continuity = if is_h3(family) { &i["h3"] } else { &i["ltx"] };
     is_video(i)
-        && is_h3(i["family"].as_str().unwrap_or_default())
-        && i.get("latentUpscale").is_some()
-        && i["h3"]["continuity"]["outputMode"] != "segment"
+        && scoped
+        && continuity["continuity"]["outputMode"] != "segment"
         && i.get("videoPost").is_none()
         && i.get("faceRefine").is_none()
         && !matches!(
@@ -1723,10 +1738,14 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         if stream != &json!(true) {
             return Err("streamDecode must be true or omitted".into());
         }
-        if !is_h3(family) || i.get("latentUpscale").is_none() {
+        if !is_h3(family) && !is_ltx(family) {
+            return Err("streamDecode requires MiniMax H3 or LTX video rows".into());
+        }
+        if is_h3(family) && i.get("latentUpscale").is_none() {
             return Err("streamDecode requires H3 latent upscale or regenerate".into());
         }
-        if i["h3"]["continuity"]["outputMode"] == "segment" {
+        let stream_continuity = if is_h3(family) { &i["h3"] } else { &i["ltx"] };
+        if stream_continuity["continuity"]["outputMode"] == "segment" {
             return Err("streamDecode requires the full timeline; new-segment decode needs the pack's exact crop and audio wiring".into());
         }
         if i.get("videoPost").is_some() || i.get("faceRefine").is_some() {
@@ -2521,14 +2540,18 @@ fn ltx(i: &Value) -> Value {
             (video, audio) = (json!(["CA", 0]), json!(["CA", 1]));
         }
     }
+    // P-02b2: the stream arm rides latents - the baseline leg's latent is captured here while it
+    // is still the pre-upscale value (B7 exists only with latent upscale in stream scope).
+    let mut stream_baseline: Option<Value> = None;
     if let Some(u) = i.get("latentUpscale") {
         decode(&mut g, "B6", video.clone(), json!(["V", 0]), i);
+        stream_baseline = Some(video.clone());
         g["UML"] =
             json!({"class_type":"LatentUpscaleModelLoader","inputs":{"model_name":u["model"]}});
         g["U"] = json!({"class_type":"LTXVLatentUpsampler","inputs":{"samples":video,"upscale_model":["UML",0],"vae":["V",0]}});
         video = json!(["U", 0]);
     }
-    decode(&mut g, "6", video, json!(["V", 0]), i);
+    decode(&mut g, "6", video.clone(), json!(["V", 0]), i);
     g["AD"] =
         json!({"class_type":"LTXVAudioVAEDecode","inputs":{"samples":audio,"audio_vae":["AV",0]}});
     let trimmed = trim(&mut g, "TR", "6");
@@ -2560,6 +2583,36 @@ fn ltx(i: &Value) -> Value {
             i["frameRate"].clone(),
             i,
         );
+    }
+    if i["streamDecode"] == true {
+        // Keep the exact house encoding/naming settings; the stream node decodes the video pixels
+        // and the full-timeline audio itself, so the eager decode/audio legs die and the savers
+        // ride latents. Baseline-first ordering stays: B7 feeds 7's baseline.
+        let savers: Vec<(&str, Value)> = vec![
+            ("7", video.clone()),
+            ("B7", stream_baseline.unwrap_or_else(|| video.clone())),
+        ];
+        for (id, samples) in savers {
+            if g.get(id).is_none() {
+                continue;
+            }
+            let saver = &mut g[id];
+            saver["class_type"] = json!("DEAS_LTXStreamVideoSave");
+            let inputs = saver["inputs"].as_object_mut().unwrap();
+            inputs.remove("images");
+            inputs.remove("audio");
+            inputs.remove("pingpong");
+            inputs.remove("pass_frames");
+            inputs.insert("samples".into(), samples);
+            inputs.insert("vae".into(), json!(["V", 0]));
+            inputs.insert("audio_vae".into(), json!(["AV", 0]));
+        }
+        if g.get("B7").is_some() {
+            g["7"]["inputs"]["baseline"] = json!(["B7", 1]);
+        }
+        for id in ["6", "TR", "AD", "B6", "TRB"] {
+            g.as_object_mut().unwrap().remove(id);
+        }
     }
     g
 }
