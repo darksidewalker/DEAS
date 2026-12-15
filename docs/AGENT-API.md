@@ -733,6 +733,13 @@ cfgScale}) and `topK`/`maxTokens`/`penaltyWindow` must be integers. The family's
 dial-free rows as ever. (Measured on the plane: yue2 `music` and `t2m` rows both rendered files,
 and every refusal above was provoked and quoted in `tools/deas_call.examples.md`.)
 
+ACE-Step music rows also admit `loras` (owner ruling 2026-12-15, B-11): the video arm's
+shape law — `{name, strength}` pairs, name = the FULL index name, the 12-hex handle or the
+64-hex sha256, strength required, at most the run cap — plus the ACE struct's own facts,
+named at the door: no `target` slot (its Lora counts `{name, strength}` only) and an empty
+bag is invalid (the stock gate's word). The YuE2/stock music rows and the ACE Music Flash
+rows keep refusing: their stock intents count no loras field.
+
 ---
 
 ### 3.9 Video post — the `videoPost` stages and the encode block [VID]
@@ -1157,7 +1164,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `upscaleModel` | [IMG `upscale` mode] | top-level on a row, **dials on the sheet** | a listed upscale model; the door derives the paired `inputResize` for a sheet-supplied model |
 | `latentUpscale` | [H3 still, VID] | top-level on a row, **dials on the sheet** | the family's recipe: `{model, scale 1..=8, steps, denoise}` or `{model, regenerate{…}}` (ltx-2: scale exactly 2); storing it enables the pass |
 | `seed` | [ALL] | top-level | integer |
-| `loras` | [ALL] | top-level | ≤1024 `{name FULL/handle/sha, strength}` — strength REQUIRED |
+| `loras` | [ALL] | top-level | ≤1024 `{name FULL/handle/sha, strength}` — strength REQUIRED; ACE-Step music admits it (no `target`, non-empty bag — §3.8); YuE2 music + Flash refuse (no struct field) |
 | `sigmas` | [IMG] | top-level | length = steps+1, validated at prepare |
 | `skipLayers` | [FAM] | top-level | family-specific words |
 | `inputImage`,`inputMask` | [IMG] | top-level | placement names |

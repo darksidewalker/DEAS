@@ -3674,9 +3674,14 @@ fn fill_music_yue2(
 ///   — NO `clipType`, because the compiler hard-wires the DualCLIPLoader `"ace"`
 ///   type; a `diffusion` beside a 1.0 row is refused by the stock cause;
 /// * `generation`/`abc`/`sourceAudio`/`audioEncoder` (the YuE2 arm's keys) and
-///   `loras`/`options` are refusals naming the key: the stock derive is
+///   `options` are refusals naming the key: the stock derive is
 ///   `deny_unknown_fields` and those keys are not in the ACE struct. Nothing else in
 ///   this door emits them, so the YuE2 path stays byte-stable beside this arm.
+/// * `loras` is the one optional bag the ACE struct counts (owner ruling
+///   2026-12-15, B-11): it rides the video arm's shape law from its one home
+///   (`check_passthrough_shape`), plus the struct's own facts named at the door —
+///   its Lora has no target slot, and the stock gate counts an empty bag invalid.
+///   The validated bag rides the extras lane verbatim, like the YuE2 arm's keys.
 fn fill_music_ace(
     spec: &ModeSpec,
     family: &str,
@@ -3692,6 +3697,10 @@ fn fill_music_ace(
     // `defaults` block, and `defaults::builtin_defaults` falls back to the `music`
     // profile — the same block the stock Workbench seeds its controls from.
     let mut fields = defaults::resolve(Some(family), Some(spec.mode), request_dials, sheet);
+    // The ACE struct's one optional request key (owner ruling 2026-12-15, B-11):
+    // validated in the match below, riding the extras lane verbatim like the YuE2
+    // arm's abc/sourceAudio/audioEncoder.
+    let mut extras = Map::new();
     let mut slots = Slots::default();
     let mut seed_request: Option<&Value> = None;
     // The music arms keep STRING-only references (`read_reference_array` refuses
@@ -3754,9 +3763,25 @@ fn fill_music_ace(
                 });
             }
             "loras" => {
-                return Err(ApiError::new(ErrorKind::ModeUnsupported).with_hint(format!(
-                    "family '{family}' carries no LoRAs through the Agent API on a music recipe: the ACE-Step music Intent has an optional loras field for Studio and Movie Maker, but this door has no loras field ruling yet, so --lora has nothing to fold into"
-                )));
+                // OWNER RULING 2026-12-15 (B-11): open under the video arm's shape
+                // law — `check_passthrough_shape` is the one home the E16 fold
+                // already obeys, so neither can drift. The ACE struct's own facts
+                // ride on top, named at the door with their stock causes.
+                check_passthrough_shape("loras", value)?;
+                if value.as_array().is_some_and(Vec::is_empty) {
+                    return Err(invalid(
+                        "loras: the stock ACE-Step gate counts an empty bag invalid (jobs_music_ace::validate) — send at least one {name, strength} pair or omit the key".to_owned(),
+                    ));
+                }
+                if value
+                    .as_array()
+                    .is_some_and(|loras| loras.iter().any(|lora| lora.get("target").is_some()))
+                {
+                    return Err(invalid(
+                        "loras: the ACE-Step music Lora counts {name, strength} only — the stock struct is deny_unknown_fields with no target slot (jobs_music_ace::Lora)".to_owned(),
+                    ));
+                }
+                extras.insert("loras".to_owned(), value.clone());
             }
             "generation" | "abc" | "sourceAudio" | "audioEncoder" => {
                 return Err(invalid(format!(
@@ -3765,7 +3790,7 @@ fn fill_music_ace(
             }
             other => {
                 return Err(invalid(format!(
-                    "'{other}' is not an intent key the '{}' door accepts on an ACE-Step family; the closed set is the slots {SLOT_KEYS:?}, the control keys seed/style/lyrics/planning/maxDuration/ace, and the reference arrays images/videos/audio (all three have no ACE intent key and are refused)",
+                    "'{other}' is not an intent key the '{}' door accepts on an ACE-Step family; the closed set is the slots {SLOT_KEYS:?}, the control keys seed/style/lyrics/planning/maxDuration/ace, the loras bag, and the reference arrays images/videos/audio (all three have no ACE intent key and are refused)",
                     spec.mode
                 )));
             }
@@ -3865,7 +3890,7 @@ fn fill_music_ace(
         seed_mode,
         seed_mode_source,
         seed_value_source,
-        extras: Map::new(),
+        extras,
         slots,
         dropped: Vec::new(),
         recipe_id: MUSIC_RECIPE_ID,
@@ -10371,19 +10396,70 @@ mod tests {
         assert!(hint_names(&answer, "options"), "{answer}");
     }
 
+    // OWNER RULING 2026-12-15 (B-11): the ACE music door opened under the video arm's
+    // shape law. The law test that pinned the old refusal becomes the admit +
+    // shape-refusal pair the ruling asks for; M9e's no-loras law still stands for
+    // the YuE2 arm above, whose stock intent counts no loras field.
     #[test]
-    fn a_lora_on_an_ace_music_mode_refuses_naming_the_family_has_no_loras() {
-        // M9e's no-loras law stands for the opened ACE arm: the stock ACE struct has
-        // an optional loras field (Studio/Movie Maker, 0.3.41) that this door does
-        // not open without its own Agent API ruling.
+    fn an_ace_music_mode_admits_a_loras_bag_under_the_video_shape_law() {
+        // The shorthand path: --lora folds into the bag, the door admits it verbatim.
         let mut request = ace_slots("ace/ace.safetensors");
         extend(&mut request, r#"{"--lora":"one.safetensors:0.5"}"#);
         crate::agent_api::e16::fold(&mut request).expect("the shorthand folds into a loras bag");
-        let refused = fill("ace-step-1-0", "music", None, &sheet("{}"), Some(&request))
-            .expect_err("the ACE music struct has no loras field to fold into");
-        let answer = body(refused);
-        assert_eq!(answer["reason"], "modeUnsupported");
-        assert!(hint_names(&answer, "no loras field"), "{answer}");
+        let intent = fill("ace-step-1-0", "music", None, &sheet("{}"), Some(&request))
+            .expect("the owner's ruling opened the door")
+            .plan()
+            .complete_or_refuse()
+            .expect("complete");
+        assert_eq!(
+            intent["loras"],
+            json!([{"name": "one.safetensors", "strength": 0.5}]),
+            "the folded bag rides the intent verbatim: {intent}"
+        );
+        // The structured path: a direct bag rides the same door and the same law.
+        let mut direct = ace_slots("ace/ace.safetensors");
+        extend(
+            &mut direct,
+            r#"{"loras":[{"name":"two.safetensors","strength":1.0}]}"#,
+        );
+        let intent = fill("ace-step-1-0", "music", None, &sheet("{}"), Some(&direct))
+            .expect("a well-formed structured bag is legal")
+            .plan()
+            .complete_or_refuse()
+            .expect("complete");
+        assert_eq!(
+            intent["loras"],
+            json!([{"name": "two.safetensors", "strength": 1.0}]),
+            "{intent}"
+        );
+    }
+
+    #[test]
+    fn an_ace_music_mode_refuses_malformed_loras_naming_the_stock_causes() {
+        // The shared wall's shape refusals ride verbatim; the ACE struct's own facts
+        // (no target slot, no empty bag) are named at the door on top of it.
+        let refuse = |extra: &str, names: &str| {
+            let mut request = ace_slots("ace/ace.safetensors");
+            extend(&mut request, extra);
+            let answer = body(
+                fill("ace-step-1-0", "music", None, &sheet("{}"), Some(&request))
+                    .expect_err("the door refuses by the stock cause"),
+            );
+            assert_eq!(answer["reason"], "bodyInvalid", "{extra}");
+            assert!(
+                hint_names(&answer, names),
+                "'{extra}' must name '{names}': {answer}"
+            );
+        };
+        // A pair missing strength: the shared wall's own sentence.
+        refuse(r#"{"loras":[{"name":"one.safetensors"}]}"#, "strength");
+        // An empty bag: the stock gate counts it invalid.
+        refuse(r#"{"loras":[]}"#, "empty bag");
+        // The video law tolerates a target slot; the ACE Lora does not count one.
+        refuse(
+            r#"{"loras":[{"name":"one.safetensors","strength":0.5,"target":"model"}]}"#,
+            "target",
+        );
     }
 
     #[test]

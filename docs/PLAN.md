@@ -1445,7 +1445,7 @@ Landed in 0.3.23 through [#53](https://github.com/darksidewalker/DEAS/pull/53): 
   - The **Agent API** tab without an installed environment: **change — a root-independent entry aligned with the DEAS UX doors** (the plane's files live in app-data):
     - [ ] The tab opens its own panel while `root` is empty instead of `BackendPanels` coalescing every non-LLM choice to `auth`; the UI contract applies (default, six locales, search index, Advanced and Beginner).
   - Music LoRAs through the API: **open the door** with the same shape law as the video arm:
-    - [ ] The fill plane's ACE arm admits `loras` under the video arm's shape law (`fill_plane.rs`; the law test that pins the refusal becomes an admit + shape-refusal pair).
+    - [x] The fill plane's ACE arm admits `loras` under the video arm's shape law (`fill_plane.rs`; the law test that pins the refusal becomes an admit + shape-refusal pair) — landed 2026-12-15, evidence: [VERIFICATION](VERIFICATION.md#b-11c--music-loras-through-the-agent-api-door-admit-slice--gates-2026-12-15).
   - The `bench` doors: **ship in the public plane as they are** (rename, never delete, un-benching is an owner action). No work.
 
 #### B-12 · WebView freeze under external VRAM exhaustion (Linux)
