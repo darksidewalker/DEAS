@@ -517,6 +517,7 @@ const NATIVE_WRITERS: &[(&str, &str)] = &[
     ("Qwen Image 2.1", "qwen_image"),
     ("ACE-Step 1.5", "ace_step"),
     ("ACE Music V1 Flash", "ace_music"),
+    ("MiniMax H3 Image", "minimax_h3_image"),
 ];
 /// Video dialects: their writers need shots, references and timing, which live in the Forge tab.
 const VIDEO_DIALECTS: &[&str] = &["MiniMax H3", "LTX 2.3", "Wan 2.2"];
@@ -1838,6 +1839,8 @@ mod tests {
             ("h3", "MiniMax H3"),
             ("MiniMax H3", "MiniMax H3"),
             ("minimax-h3", "MiniMax H3"),
+            ("minimax-h3-image", "MiniMax H3 Image"),
+            ("MiniMax H3 Image", "MiniMax H3 Image"),
             ("ltx", "LTX 2.3"),
             ("wan", "Wan 2.2"),
             ("Anima", "Anima"),
