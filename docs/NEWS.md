@@ -1,6 +1,6 @@
 # News
 
-## 0.4.8 (unreleased)
+## 0.4.8
 
 - **Changed: the streaming decode/export switch is now its own Post-Processing card, and Wan video gets it too.** The switch moved out of the Latent group into a dedicated "Stream decode/export" card shown for H3, LTX and Wan rows — a Wan run can now request the bounded decode in Studio, not just automatically or through the Agent API.
 

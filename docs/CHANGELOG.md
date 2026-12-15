@@ -1,7 +1,7 @@
 # Changelog
 
 
-## 0.4.8 (unreleased)
+## 0.4.8
 
 - **Changed: the Studio bounded-streaming switch is now its own Post-Processing category, and Wan rows are exposed (owner decision 2026-12-15, option a).** The decode/export stream switch leaves the Latent group for a dedicated "Stream decode/export" card offered for every video family with a bounded path — H3, LTX and Wan — so a Wan row can now request the bounded decode explicitly in Studio instead of riding only the automatic activation and the Agent API. The family-aware reason chain and the family-named missing-node message ride inside the card; image and music pipelines see the shared video-only reason. The category title is added in all eight bundled languages and the global-search entry follows. Tests: the badge bucket move (the switch counts under `stream`, never back under `latent`), the search-reveal and badge counts, and the category-order and image-unavailable assertions.
 
