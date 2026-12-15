@@ -698,6 +698,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const textEncoder2=textEncoder2Pref||recommendedSecond[0]||'';
  const vae=vaePref||recommended?.vaes[0]||'';
  const videoFamily=family?.video?(family.video.intentFamily??family.id) as VideoFamily:undefined;
+ // Bounded-stream families: H3 (latent-upscale/regenerate scope), LTX and Wan (any full-timeline row).
+ const streamVideoFamily=isVideo&&(isH3Video(videoFamily)||videoFamily==='ltx-2'||videoFamily==='wan');
  // H3 picture edits reuse the H3 video latent upscale; the node refuses masked latents, so Inpaint has none.
  const h3MaskedEdit=pipeline==='i2i'&&family?.id==='minimax-h3'&&edit==='inpaint';
  const latent=(isVideo||(pipeline==='i2i'&&family?.id==='minimax-h3'&&!h3MaskedEdit))&&(videoFamily==='minimax-h3'||videoFamily==='ltx-2');
@@ -744,7 +746,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // One recipe for both arms: a film and a picture send the SAME block to the SAME node, so the still
  // cannot drift from the video words. The Post-process leg (`only`) never carries it, as with the plain upscale.
  const regenerateUpscale=():H3RegenerateUpscale=>({model:regenerateOriginal?'interpolation':regenerateModel,regenerate:{lora:regenerateLora,target:regeneratePref.target,...((regeneratePref.strength??1)===1?{}:{strength:regeneratePref.strength}),...regenerateStrength,...(regenerateSharpness&&sharedSharpness!==1?{sharpness:sharedSharpness}:{}),...(regeneratePref.spatialTiling?{}:{spatialTiling:false}),...(regeneratePref.temporalChunking===false?{temporalChunking:false}:{})}});
- const latentNodes=[...(isVideo&&!(isH3Video(videoFamily)&&streamDecode)?['DEAS_VideoPostprocessGate']:[]),...(videoFamily==='minimax-h3'?['DaSiWaH3TiledUpscale']:['LatentUpscaleModelLoader','LTXVLatentUpsampler'])];
+ const latentNodes=[...(isVideo&&!(streamVideoFamily&&streamDecode)?['DEAS_VideoPostprocessGate']:[]),...(videoFamily==='minimax-h3'?['DaSiWaH3TiledUpscale']:['LatentUpscaleModelLoader','LTXVLatentUpsampler'])];
  useEffect(()=>setSourceRebound(false),[endpoint,userPlan.source?.clipId,userPlan.session]); // not the endpoint: re-attaching the source is what sets the note
  useEffect(()=>{setLatentDownload(null);},[videoFamily,isVideo,planVisible]);
  // The backend may still be booting, or optional models were added since the last probe: re-read when their controls open.
@@ -878,12 +880,16 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const dialConflicts=dialCurveConflicts({rows:dials,steps,faceRefine:faceRefine.auto,tiledUpscale:latentEnabled,derope:!!videoPost?.derope,continued:!!dialNext?.sourceId,importedVideo:dialNext?.sourceKind==='video',pieceStartUnknown:dialSpan.basis==='planSource',...(dialSpan.basis==='planContinued'&&dialNext?.sourceId?{windowStart:dialSpan.window?dialSpan.window.start:null}:{}),noCurve:dialNoCurveNames(dialInfo.map),nodes:choices?.nodes});
  // A join's generated transitions sample their own window: not offered while a row with a time curve is on.
  const dialTransitionBlock=dialCurveConflicts({rows:dials,steps,transition:true}).includes('transition');
- const streamRequested=isVideo&&videoFamily==='minimax-h3'&&streamDecode;
- const streamReason=!(latentEnabled||regenerateEnabled)?t('studio.run.streamDecode.requires')
-  :continuityOn&&plan.outputMode==='segment'?t('studio.run.streamDecode.fullTimeline')
+ const streamRequested=streamVideoFamily&&streamDecode;
+ const streamNode=videoFamily==='minimax-h3'?'DEAS_H3StreamVideoSave':videoFamily==='ltx-2'?'DEAS_LTXStreamVideoSave':'DEAS_WanStreamVideoSave';
+ // H3 alone requires its latent upscale/regenerate; the segment exclusion is H3/LTX (Wan has no continuity);
+ // the full-IMAGE and container exclusions are shared and the node name is family-specific.
+ const streamReason=!streamVideoFamily?'':
+  isH3Video(videoFamily)&&!(latentEnabled||regenerateEnabled)?t('studio.run.streamDecode.requires')
+  :continuityOn&&plan.outputMode==='segment'&&(isH3Video(videoFamily)||videoFamily==='ltx-2')?t('studio.run.streamDecode.fullTimeline')
   :videoPost||faceRefine.auto?t('studio.run.streamDecode.fullImage')
   :['Animated WebP','Animated AVIF'].includes(optionsPref.output?.container??'Auto')?t('studio.run.streamDecode.container')
-  :choices&&!choices.nodes.includes('DEAS_H3StreamVideoSave')?t('studio.run.streamDecode.nodeMissing'):'';
+  :choices&&!choices.nodes.includes(streamNode)?t('studio.run.streamDecode.nodeMissing',{node:streamNode}):'';
  // Explicit enables belong to this model draft; inherited selections keep family-filtered inactivity.
  const selectedLoras=loras.filter(l=>{
   const model=loraByName.get(backendModelNameKey(l.name));
@@ -1407,7 +1413,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    if(vf==='minimax-h3'&&intent.family==='minimax-h3'&&regenerateEnabled)intent={...intent,latentUpscale:regenerateUpscale()};
    if(vf==='minimax-h3'&&intent.family==='minimax-h3'&&latentEnabled)intent={...intent,latentUpscale:{model:latentModel,scale:latentPref.scale,steps:latentPref.steps,denoise:latentPref.denoise,...(latentAdvanced?{advanced:latentAdvanced}:{})}};
    if(isH3Video(vf)&&faceRefine.auto)intent={...intent,faceRefine:faceRefineBlock};
-   if(vf==='minimax-h3'&&streamDecode)intent={...intent,streamDecode:true};
+   if((vf==='minimax-h3'||vf==='ltx-2'||vf==='wan')&&streamDecode)intent={...intent,streamDecode:true};
    intent=withDials(intent,dials);
    // A step that pins a clip whose frame count the rack's lanes were laid out with: on a plan that continues a clip whose count the plan
    // holds, the picked clip's plus every finished step's extension; on a plan that starts the piece, the take's frames plus every finished
@@ -3062,7 +3068,7 @@ const promptTools=forgeContext&&<>
        <div className="wb-post-category" data-post-category="latent" hidden={openPostCategory!=='latent'}>
         {latent?<fieldset className="wb-group" data-post-group="latent"><legend>{t('studio.run.post.group.latent')}</legend><div className="wb-options">
          <div className="wb-option"><label className="wb-option-row"><input data-latent-upscale-enabled type="checkbox" checked={latentPref.enabled} disabled={regenerateEnabled} onChange={e=>{setLatentPref({...latentPref,enabled:e.target.checked,model:latentPref.model||latentModel});if(e.target.checked&&choices&&!latentChoices.includes(latentModel))setLatentDownload(videoFamily!);}}/>{t('studio.run.latent.enabled')}</label><small>{t('studio.run.latent.hint',{width:String(latentSize.width),height:String(latentSize.height)})}</small>{regenerateEnabled&&<small data-latent-regenerate-on>{t('studio.run.latent.regenerateOn')}</small>}</div>
-         {isVideo&&isH3Video(videoFamily)&&<div className="wb-option"><label className="wb-option-row"><input data-stream-decode type="checkbox" checked={streamDecode} disabled={!streamDecode&&!!streamReason} aria-describedby="wb-stream-help" onChange={e=>setStreamDecode(e.target.checked)}/>{t('studio.run.streamDecode.label')}</label><small id="wb-stream-help">{streamReason||t('studio.run.streamDecode.hint')}</small></div>}
+         {isVideo&&(isH3Video(videoFamily)||videoFamily==='ltx-2')&&<div className="wb-option"><label className="wb-option-row"><input data-stream-decode type="checkbox" checked={streamDecode} disabled={!streamDecode&&!!streamReason} aria-describedby="wb-stream-help" onChange={e=>setStreamDecode(e.target.checked)}/>{t('studio.run.streamDecode.label')}</label><small id="wb-stream-help">{streamReason||t('studio.run.streamDecode.hint')}</small></div>}
          <label className="wb-option"><span>{t('studio.run.latent.model')}</span><select data-latent-upscale-model value={latentModel} onChange={e=>setLatentPref({...latentPref,model:e.target.value})}>{!latentChoices.includes(latentModel)&&<option value={latentModel}>{latentModel||t('studio.run.latent.choose')}</option>}{latentChoices.map(m=><option key={m} value={m}>{m}</option>)}</select></label>
          <label className="wb-option"><span>{t('studio.run.upscale')}</span><input data-latent-upscale-scale type="number" min={1} max={8} step={0.25} disabled={videoFamily==='ltx-2'} value={videoFamily==='ltx-2'?2:latentPref.scale} onChange={e=>setLatentPref({...latentPref,scale:Number(e.target.value)})}/></label>
          {videoFamily==='minimax-h3'&&<><label className="wb-option"><span>{t('studio.run.latent.steps')}</span><input data-latent-upscale-steps type="number" min={1} max={100} step={1} value={latentPref.steps} onChange={e=>setLatentPref({...latentPref,steps:Number(e.target.value)})}/><small>{t('studio.run.latent.stepsHint')}</small></label><label className="wb-option"><span>{t('studio.run.latent.denoise')}</span><input data-latent-upscale-denoise type="number" min={0} max={1} step={0.05} value={latentPref.denoise} title={t('studio.run.latent.denoiseHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setLatentPref({...latentPref,denoise:clamp(n,0,1)});}}/></label></>}

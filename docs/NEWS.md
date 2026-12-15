@@ -2,6 +2,8 @@
 
 ## 0.4.8 (unreleased)
 
+- **Changed: the Studio streaming switch now works for LTX video too.** The bounded decode/export switch appears for LTX rows (in the Latent group), with a reason that names the right stream node for your family. H3 keeps its behavior; Wan rows still protect themselves automatically and through the Agent API while the explicit switch waits for a home.
+
 - **Changed: long Wan video runs protect themselves the way H3 and LTX runs already do.** When a run's memory estimate exceeds the RAM the system reports as available, Wan jobs switch automatically to the bounded streaming decode/export — the same products, the pixel buffers stay out of RAM — and say so in Logs. Wan rows are video-only, so there is no audio lane to bound; the Agent API can also request the path explicitly (`streamDecode`); Studio's dock switch stays H3-only for now.
 
 - **Changed: long LTX video runs protect themselves the way H3 runs already do.** When a run's memory estimate exceeds the RAM the system reports as available, LTX jobs switch automatically to the bounded streaming decode/export — the same paired products, the pixel buffers stay out of RAM — and say so in Logs. The Agent API can also request it explicitly (`streamDecode`); Studio's dock switch stays H3-only for now.

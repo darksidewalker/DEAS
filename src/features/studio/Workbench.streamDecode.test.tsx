@@ -1,4 +1,4 @@
-import { dock, evidence, h3VideoFiles, heldJob, videoEvidence } from './Workbench.testHarness';
+import { dock, evidence, h3VideoFiles, heldJob, ltxModels, videoEvidence } from './Workbench.testHarness';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { Workbench } from './Workbench';
@@ -72,4 +72,37 @@ test('saved explicit streaming cannot silently fall back when its capability is 
  expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
  expect(document.body.textContent).toContain('DEAS_H3StreamVideoSave');
  expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
+// P-02b2/P-02c2 follow-up: LTX rows expose the same explicit switch (the latent group is their home);
+// the reason chain names the family's own stream node, and the H3 latent-upscale prerequisite never gates LTX.
+async function mountLtx(saved?:boolean,node=true){
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ if(saved!==undefined)localStorage.setItem('deas.pref.studio.run.streamDecode',JSON.stringify(saved));
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'UNETLoader','CLIPLoader','DualCLIPLoader','VAELoader',...(node?['DEAS_LTXStreamVideoSave']:[])]}});
+ vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('stream-ltx','failed',evidence.baseUrl));
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
+ const view=render(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector('[data-plan-intent]')?.textContent).toContain('video-generation'));
+ const intent=JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!);
+ view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);dock('Post-Processing');
+ return {view,intent};
+}
+
+test('LTX rows expose the stream toggle and emit only explicit true',async()=>{
+ const {intent}=await mountLtx(true);
+ expect(intent.streamDecode).toBe(true);
+ const toggle=document.querySelector<HTMLInputElement>('[data-stream-decode]');
+ expect(toggle).not.toBeNull();
+ expect(toggle!.checked).toBe(true);
+ expect(captureStudioSettings()['studio.run.streamDecode']).toBe(true);
+});
+
+test('LTX streaming without latent upscale is not gated by the H3 prerequisite and names its own node',async()=>{
+ // LTX admits the control on any full-timeline row (no latent-upscale prerequisite); with the node
+ // absent the reason names DEAS_LTXStreamVideoSave, never the H3 node.
+ await mountLtx(true,false);
+ expect(document.body.textContent).toContain('DEAS_LTXStreamVideoSave');
+ expect(document.body.textContent).not.toContain('DEAS_H3StreamVideoSave');
 });

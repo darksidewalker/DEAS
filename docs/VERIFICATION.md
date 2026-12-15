@@ -1,5 +1,15 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Studio stream-toggle exposure — the LTX rows (follow-up slice + gates, 2026-12-15)
+
+The owner approved the candidate follow-up ("expose Studio's stream toggle for LTX/Wan — yes") on 2026-12-15. This slice lands the LTX half; the Wan half waits on a placement decision (Wan has no latent group, and the latent post category is unavailable-and-closed for Wan, so the switch has no home there yet).
+
+**What changed.** The Post-Processing stream switch is no longer H3-only in the UI: an LTX video row now shows it inside the Latent group (LTX has latent upscale, so the group exists), and the whole reason chain is family-aware. `streamVideoFamily` (H3 ∪ LTX ∪ Wan) drives `streamRequested`; the H3 latent-upscale prerequisite (`requires`) fires for H3 only; the segment exclusion stays H3/LTX (Wan has no continuity); the full-IMAGE and container exclusions are shared; and the missing-node reason now names the family's own saver through a `{node}` parameter (`DEAS_H3StreamVideoSave` / `DEAS_LTXStreamVideoSave` / `DEAS_WanStreamVideoSave`) instead of hardcoding the H3 node. The intent injection, the `DEAS_VideoPostprocessGate` exclusion in the latent node list and the global-search aliases follow the same family set. The label and hint dropped their H3/"both videos" wording for family-neutral text in all eight bundled locales; the H3 behavior is otherwise unchanged (the H3 suites stay green).
+
+**Gates (2026-12-15, this host).** `npm run typecheck` clean. `tests/i18n.test.ts` eight-language key/placeholder parity green (`test:core` **301/0** after the ko-KR/ru strings were aligned). Full vitest **161 files / 2737 tests** (the 2735 baseline plus the two new LTX tests); the studio suite 72 files / 1585 green. New tests in `Workbench.streamDecode.test.tsx`: an LTX row exposes the toggle and emits only explicit true; the LTX missing-node reason names `DEAS_LTXStreamVideoSave` and never the H3 node, and the H3 prerequisite never gates LTX.
+
+**Known seam.** Wan rows still ride only the automatic activation and the Agent API door in Studio — the explicit dock switch has no Wan home yet (no latent group; the latent category is closed for Wan). The placement is an open owner decision (a dedicated category would move the H3 switch; greying the latent category open for Wan alone would mislabel it). No backend change: the Wan compile arm, admission and door from P-02c2 already accept `streamDecode`.
+
 ## P-02c2 — the Wan graph wiring, admission coverage and the door (slice + gates, 2026-12-15)
 
 The delivered PLAN box, verbatim:
