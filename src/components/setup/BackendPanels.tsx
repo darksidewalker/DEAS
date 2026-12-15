@@ -14,9 +14,9 @@ export function BackendPanels({root,modelsDir,onRestart,onAuthChange,llmSetupReq
  useEffect(()=>{if(llmSetupRequest){setActive('llm');}},[llmSetupRequest]);
  // Global search selects a pane without mounting any of its controls.
  useEffect(()=>{if(panelRequest)setActive(panelRequest.panel);},[panelRequest?.nonce]);
- const selected=root||active==='llm'?active:'auth',visited=useRef(new Set<Panel>());visited.current.add(selected);
+ const selected=root||active==='llm'||active==='agentApi'?active:'auth',visited=useRef(new Set<Panel>());visited.current.add(selected);
  const labels={startup:t('startup.title'),llm:t('llm.title'),auth:t('downloads.auth'),agentApi:t('agentApi.title')};
- // ACTUAL behavior (comment fix, LEG AF2-M18c D-3): only `startup` is disabled without an installed root, so the agentApi tab stays clickable — but `selected` coalesces every non-`llm` choice to `auth` while `root` is empty, so choosing agentApi shows the AUTH panel and `<AgentApiPanel/>` never mounts (no root ⇒ no visited entry for `agentApi`). The agent plane itself lives in app-data, not in a backend environment; giving it a root-independent entry is a follow-up UI ruling, not today's truth.
+ // ROOT-INDEPENDENT PANES (owner ruling 2026-12-15, B-11b): `llm` and `agentApi` stay reachable without an installed root - the LLM pane shows its setup guidance, and the agent plane's operator files live in app-data, not in a backend environment, so its tab opens its own pane. (The pre-ruling truth, LEG AF2-M18c D-3, coalesced every non-`llm` choice to `auth` while `root` was empty, so the agentApi tab showed AUTH and `<AgentApiPanel/>` never mounted.) Every other choice still coalesces to `auth` without a root; only `startup` is disabled.
  return <div className="backend-panels">
   <div className="backend-panel-menu" role="tablist" aria-label={t('setup.backendPanels')} aria-orientation="vertical" onKeyDown={e=>{
    if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;e.preventDefault();

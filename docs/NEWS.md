@@ -7,6 +7,8 @@
 
 - **Added: Agent API music rows can ride LoRAs on ACE-Step families.** `loras`/`--lora` now works on ACE-Step music rows under the same shape law as video rows — full index name, library handle or sha256, plus a required strength — while YuE2 music rows stay LoRA-free (their stock intent counts no field for it). The Agent API plane is opt-in; Studio could already ride music LoRAs.
 
+- **Changed: the Agent API panel opens without an installed environment.** Its settings (port, API key, VRAM guard, defaults) live in the app's data folder, so the Backend view's Agent API tab now opens its own panel even before an environment is installed — and Ctrl+K hits for those controls lead to the right place. The plane itself still ships OFF until you enable it.
+
 ## 0.4.7 BETA
 
 - **New: native Windows 11 ARM64 support.** DEAS now installs and runs natively on Windows-on-ARM (Snapdragon) PCs — backend provisioning, self-update and an ARM64 build. NVIDIA is the only ARM64 GPU path (torch `2.15.0` / torchvision `0.29.2` / torchaudio `2.11.1` `+cu135` from NVIDIA's out-of-tree index, compute capability 7.5–12.x, driver ≥ 580); the CPU and AMD backends are blocked with a named reason (no upstream Windows ARM64 wheels for them) and local GGUF Prompt Forge/Chat is unavailable there (sdist-only upstream) — everything else installs and runs. Developed and verified natively by @rainyhead0 on Windows 11 ARM64 with a Blackwell GPU (clean install → owned backend → SDXL generation). (#109)

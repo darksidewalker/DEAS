@@ -392,7 +392,7 @@
   "search.reason.references": "Bir görsel referansı gerekir",
   "search.reason.plan": "Çalıştırma planı yalnızca bu taslağın kullandığı aşamaları gösterir",
   "search.reason.installed": "Kurulu bir ortam gerekir",
-  "search.reason.queue": "Yalnızca indirme kuyruğunda kayıt varsa gösterilir",
+  "search.reason.agentApi": "Ortam gerekmez — ajan planının dosyaları uygulama verilerinde",  "search.reason.queue": "Yalnızca indirme kuyruğunda kayıt varsa gösterilir",
 
   "search.reason.loraDetails": "Önce Kütüphane'de bir LoRA'nın model ayrıntılarını açın",
   "search.section.prompts": "Promptlar",

@@ -51,13 +51,16 @@ test('vertical keyboard navigation wraps and focuses the chosen panel',async()=>
  }
  await act(async()=>{});
 });
-test('authorization remains available without an installed root; runtime tabs are disabled',async()=>{
+test('authorization and the agent API pane stay available without an installed root; only startup is disabled',async()=>{
  mount('');expect(screen.getByRole('tab',{name:'Startup optimizations'}).hasAttribute('disabled')).toBe(true);
  expect(screen.getByRole('tab',{name:'LLM backend'}).hasAttribute('disabled')).toBe(false);
  expect(screen.getByRole('tab',{name:'Agent API'}).hasAttribute('disabled')).toBe(false);
  const menu=screen.getByRole('tablist',{name:'Backend panels'});fireEvent.keyDown(menu,{key:'ArrowDown'});
  expect(document.activeElement).toBe(screen.getByRole('tab',{name:'Agent API'}));
- await act(async()=>{});expect(vi.mocked(invoke).mock.calls.map(([c])=>c)).toEqual(['native_auth_status']); // focus may move, the auth pane stays the only mounted one without a root
+ // Owner ruling 2026-12-15 (B-11b): the agent pane is root-independent - its operator files
+ // live in app-data - so it mounts from its own tab while auth stays mounted (hidden).
+ await screen.findByRole('checkbox',{name:'Enable the agent API'});
+ expect(vi.mocked(invoke).mock.calls.map(([c])=>c)).toEqual(['native_auth_status','native_agent_settings_read','native_agent_guard_read','native_agent_defaults_read']);
 });
 test('changing environment discards runtime drafts but retains the global authorization draft',async()=>{
  const view=mount('/one');fireEvent.click(await screen.findByRole('button',{name:'Compatibility'}));

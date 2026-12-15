@@ -392,7 +392,7 @@
   "search.reason.references": "需要一张图像参考",
   "search.reason.plan": "运行计划只显示此草稿用到的阶段",
   "search.reason.installed": "需要已安装的环境",
-  "search.reason.queue": "仅在下载队列有条目时显示",
+  "search.reason.agentApi": "无需环境——智能体平面的文件位于应用数据中",  "search.reason.queue": "仅在下载队列有条目时显示",
 
   "search.reason.loraDetails": "请先在模型库中打开某个 LoRA 的模型详情",
   "search.section.prompts": "提示词",

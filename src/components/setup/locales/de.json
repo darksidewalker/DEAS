@@ -392,7 +392,7 @@
   "search.reason.references": "Braucht eine Bildreferenz",
   "search.reason.plan": "Der Ablaufplan zeigt nur die Stufen dieses Entwurfs",
   "search.reason.installed": "Braucht eine installierte Umgebung",
-  "search.reason.queue": "Wird nur angezeigt, wenn die Download-Queue Einträge hat",
+  "search.reason.agentApi": "Ohne Umgebung verfügbar — die Dateien der Agent-Ebene liegen in den App-Daten",  "search.reason.queue": "Wird nur angezeigt, wenn die Download-Queue Einträge hat",
 
   "search.reason.loraDetails": "Zuerst in der Bibliothek die Modelldetails einer LoRA öffnen",
   "search.section.prompts": "Prompts",

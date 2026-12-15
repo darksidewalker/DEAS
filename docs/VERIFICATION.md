@@ -1,5 +1,19 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## B-11b — root-independent Agent API entry (admit slice + gates, 2026-12-15)
+
+The delivered PLAN box, verbatim:
+
+> - [ ] The tab opens its own panel while `root` is empty instead of `BackendPanels` coalescing every non-LLM choice to `auth`; the UI contract applies (default, six locales, search index, Advanced and Beginner).
+
+**Implementation** (owner ruling 2026-12-15, B-11 "change to align to the doors of the DEAS UX"; rides the unreleased 0.4.8). `src/components/setup/BackendPanels.tsx`: the `selected` derivation gains `agentApi` beside `llm` as a root-independent pane — `root||active==='llm'||active==='agentApi'?active:'auth'` — so the tab opens its own pane while every other non-root choice still coalesces to `auth` and only `startup` stays disabled; the stale "ACTUAL behavior (LEG AF2-M18c D-3)" comment now records the pre-ruling truth and the ruling. `AgentApiPanel` itself needed no change: it carries zero root/environment references and reads its three operator files (`native_agent_settings_read`/`_guard_read`/`_defaults_read`, all app-data) on mount — the coalescing was the only gate. The search index told the old truth and was re-pointed: all 23 `panel: 'agentApi'` entries in `src/lib/search.ts` moved from `search.reason.installed` ("Requires an installed environment" — now a lie for these hits) to a new `search.reason.agentApi` added to **all eight** `src/components/setup/locales/*.json` files (the UI contract's "six locales" means every bundled catalog language; the GlobalSearch enumeration test checks each key against each one). The other 47 uses of `search.reason.installed` stay: those controls really are environment-gated. The `panelRequest` reveal path (global search → `setActive(panel)`) therefore reaches the pane without a root now — previously all 23 hits silently revealed the authorization pane instead. Beginner lands on the Backend view when nothing is installed (`AiOSetup`'s beginner effect), so the entry serves both experience modes; the component is mode-agnostic and no new switch or user-facing string was added (the pane's own help text was already environment-free; the tab was never disabled, so no title/aria change).
+
+**Tests.** The no-root suite in `BackendPanels.test.tsx` was aligned with the ruling: it now asserts the Agent API tab opens its pane (the enable checkbox appears) while the authorization pane stays mounted (hidden, draft-retaining) — the invoke list becomes the auth status plus the three operator reads — and its name says so. The with-root suites (lazy reads, retained drafts, keyboard navigation, the agent panel's own-tab mount) are untouched and pass.
+
+**Gates (2026-12-15, this host).** `npm run typecheck` clean; `npm run test:ui` → 161 files, 2731 tests passed (the aligned BackendPanels suite and the GlobalSearch all-language reason enumeration included); `npm run test:core` → 301 passed, 0 failed; `git diff --check` clean. No Rust change.
+
+**Still open in B-11:** the GPU battery, the WIN unload/restore bats and the NATIVE shipped-app acceptance (its search-reveal wording now covers the root-independent path too). B-11 reverts to plain ACCEPT (CPU done) and leaves the §3 CPU batch.
+
 ## B-11c — music LoRAs through the Agent API door (admit slice + gates, 2026-12-15)
 
 The delivered PLAN box, verbatim:

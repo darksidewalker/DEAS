@@ -392,7 +392,7 @@
   "search.reason.references": "Requires an image reference",
   "search.reason.plan": "The Run Plan shows only the stages this draft uses",
   "search.reason.installed": "Requires an installed environment",
-  "search.reason.queue": "Only shown when the download queue has entries",
+  "search.reason.agentApi": "Available without an environment — the agent plane's files live in app data",  "search.reason.queue": "Only shown when the download queue has entries",
 
   "search.reason.loraDetails": "Open a LoRA's Model details in Library first",
   "search.section.prompts": "Prompts",

@@ -321,7 +321,7 @@
   "search.reason.references": "Требуется референс-изображение",
   "search.reason.plan": "Run Plan показывает только стадии, которые использует этот черновик",
   "search.reason.installed": "Требуется установленное окружение",
-  "search.section.prompts": "Промпты",
+  "search.reason.agentApi": "Не требует окружения — файлы плана агента находятся в данных приложения",  "search.section.prompts": "Промпты",
   "search.section.run": "Запуск",
   "search.section.filters": "Фильтры",
   "search.section.panes": "Панели бэкенда",
