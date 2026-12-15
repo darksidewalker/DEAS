@@ -56,7 +56,107 @@ pub fn configure() {
                 std::env::set_var(name, value);
             }
         }
+        // B-12 (owner reproduction 2026-12-13): an external VRAM load makes the NVIDIA driver
+        // pin gigabytes of system RAM while WebKitGTK's DMA-BUF renderer starts failing its own
+        // allocations - the whole desktop froze until the kernel OOM killer recovered it. One
+        // bounded probe at startup; when the least-free GPU sits below the floor the renderer is
+        // disabled and the UI degrades to CPU presentation instead. An explicit
+        // WEBKIT_DISABLE_DMABUF_RENDERER (including "0") stays authoritative, as everywhere here.
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            if let Some(least) =
+                free_vram_bytes().and_then(|free| dmabuf_degrade(&free, DMABUF_VRAM_FLOOR_BYTES))
+            {
+                std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+                deas::logs::push(
+                    deas::logs::Source::Deas,
+                    &format!(
+                        "INFO: Linux startup: the least-free GPU reports {} MiB of free VRAM, below the {} MiB floor; the WebKit DMA-BUF renderer is disabled and the UI degrades to CPU presentation",
+                        least / (1024 * 1024),
+                        DMABUF_VRAM_FLOOR_BYTES / (1024 * 1024),
+                    ),
+                );
+            }
+        }
     }
+}
+
+/// The free-VRAM floor (bytes) below which the startup probe disables WebKit's DMA-BUF
+/// renderer: the 2026-12-13 reproduction observed the renderer's allocations failing at
+/// ~300 MiB free, so 512 MiB keeps a margin while a healthy idle card (gibabytes free)
+/// never trips it.
+const DMABUF_VRAM_FLOOR_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The least-free GPU's bytes when they fall below the floor. `None` - no readable GPU, an
+/// empty probe, or every GPU comfortably above the floor - never degrades the renderer.
+fn dmabuf_degrade(free_bytes: &[u64], floor_bytes: u64) -> Option<u64> {
+    free_bytes
+        .iter()
+        .min()
+        .copied()
+        .filter(|&least| least < floor_bytes)
+}
+
+/// Parses `nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits` output: one
+/// MiB integer per GPU. All-or-nothing - a single unexpected line means an unreadable probe.
+fn parse_free_vram(output: &str) -> Option<Vec<u64>> {
+    let free: Vec<u64> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            line.parse::<u64>()
+                .ok()
+                .map(|mib| mib.saturating_mul(1024 * 1024))
+        })
+        .collect::<Option<Vec<u64>>>()?;
+    (!free.is_empty()).then_some(free)
+}
+
+/// One bounded `nvidia-smi` query for the free VRAM of every GPU, in bytes. `None` on any
+/// unreadable answer (no binary, timeout, unexpected output): the renderer then stays on
+/// rather than degrade on a guess. Every GPU is queried - the display GPU is not identifiable
+/// from here, and the least-free one is the conservative reading.
+fn free_vram_bytes() -> Option<Vec<u64>> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut command = Command::new("nvidia-smi");
+    command.args([
+        // `memory.free` is the exact nvidia-smi CSV field; `nounits` keeps plain MiB integers.
+        "--query-gpu=memory.free",
+        "--format=csv,noheader,nounits",
+    ]);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // Never inherit into a process group the startup cannot clean up afterwards.
+    command.process_group(0);
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    // Bounded wait: a sick driver must not stall the startup. One integer per GPU stays far
+    // below a pipe buffer, so polling for the exit before reading cannot deadlock on it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => break None,
+        }
+    };
+    if !matches!(status, Some(ref s) if s.success()) {
+        // Timeout or failed exit: never leave the probe behind.
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGKILL);
+        }
+        let _ = child.wait();
+        return None;
+    }
+    let mut output = String::new();
+    stdout.read_to_string(&mut output).ok()?;
+    parse_free_vram(&output)
 }
 
 const NVDEC_DEMOTED: &str = "nvh264dec:0,nvh265dec:0,nvav1dec:0,nvvp8dec:0,nvvp9dec:0,nvjpegdec:0,nvmpeg2videodec:0,nvmpeg4videodec:0,nvmpegvideodec:0";
@@ -202,7 +302,10 @@ fn host_gst_elements<const N: usize>(elements: &[&CStr; N]) -> Option<[bool; N]>
 
 #[cfg(test)]
 mod tests {
-    use super::{configure, host_gst_elements, sync_plugins, tightened_umask};
+    use super::{
+        configure, dmabuf_degrade, host_gst_elements, parse_free_vram, sync_plugins,
+        tightened_umask, DMABUF_VRAM_FLOOR_BYTES,
+    };
     use std::path::Path;
 
     // Issue #50: DEAS's child processes must never create group/world writable entries, while a
@@ -253,6 +356,7 @@ mod tests {
             "GDK_BACKEND",
             "WEBKIT_GST_DMABUF_SINK_DISABLED",
             "GST_PLUGIN_FEATURE_RANK",
+            "WEBKIT_DISABLE_DMABUF_RENDERER",
         ];
         let original = names.map(std::env::var_os);
         for name in names {
@@ -273,11 +377,15 @@ mod tests {
             std::env::set_var(names[1], backend);
             std::env::set_var(names[2], backend);
             std::env::set_var(names[3], backend);
+            std::env::set_var(names[4], backend);
             configure();
             assert_eq!(std::env::var(names[0]).unwrap(), "0");
             assert_eq!(std::env::var(names[1]).unwrap(), backend);
             assert_eq!(std::env::var(names[2]).unwrap(), backend);
             assert_eq!(std::env::var(names[3]).unwrap(), backend);
+            // The automatic B-12 degradation never second-guesses an explicit value; the
+            // probe's own verdict on a given host is not asserted (it changes with live VRAM).
+            assert_eq!(std::env::var(names[4]).unwrap(), backend);
         }
         #[cfg(target_arch = "x86_64")]
         {
@@ -297,5 +405,46 @@ mod tests {
                 None => std::env::remove_var(name),
             }
         }
+    }
+
+    // B-12: the degradation is a pure decision the probe only feeds; the floor boundary and
+    // the least-free reading are pinned here so no host's live VRAM can make them flaky.
+    #[test]
+    fn dmabuf_degrade_rule() {
+        let mib = 1024 * 1024;
+        assert_eq!(dmabuf_degrade(&[], DMABUF_VRAM_FLOOR_BYTES), None);
+        assert_eq!(dmabuf_degrade(&[600 * mib], DMABUF_VRAM_FLOOR_BYTES), None);
+        assert_eq!(
+            dmabuf_degrade(&[512 * mib], DMABUF_VRAM_FLOOR_BYTES),
+            None,
+            "exactly at the floor keeps the renderer"
+        );
+        assert_eq!(
+            dmabuf_degrade(&[511 * mib], DMABUF_VRAM_FLOOR_BYTES),
+            Some(511 * mib)
+        );
+        assert_eq!(
+            dmabuf_degrade(&[300 * mib, 8192 * mib], DMABUF_VRAM_FLOOR_BYTES),
+            Some(300 * mib),
+            "the least-free GPU decides"
+        );
+    }
+
+    #[test]
+    fn free_vram_parsing_is_all_or_nothing() {
+        let mib = 1024 * 1024;
+        assert_eq!(
+            parse_free_vram("300\n8192\n"),
+            Some(vec![300 * mib, 8192 * mib])
+        );
+        assert_eq!(parse_free_vram("  300  \n"), Some(vec![300 * mib]));
+        assert_eq!(parse_free_vram(""), None);
+        assert_eq!(parse_free_vram("\n\n"), None);
+        assert_eq!(parse_free_vram("abc\n"), None);
+        assert_eq!(
+            parse_free_vram("300\nbad\n"),
+            None,
+            "one bad line voids the probe"
+        );
     }
 }

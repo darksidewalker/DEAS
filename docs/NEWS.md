@@ -3,6 +3,7 @@
 ## 0.4.8 (unreleased)
 
 - **Changed: big H3 video runs protect themselves.** When a run's estimated memory (resolved model files plus the full-frame decode buffers) exceeds the RAM the system reports as available, DEAS now switches that job automatically to the bounded streaming decoder/saver — the same paired Original/Processed products, measured ~43.6 GiB of growth instead of ~56 GiB of demand on the reported 362-frame 2K case — and says so in Logs. The explicit **Stream H3 decode/export** switch still works as before (default OFF), and the `DEAS_HOST_MEMORY_ADMISSION` diagnostics are unchanged.
+- **Fixed: Linux startup protects the desktop when VRAM is already exhausted.** If a live engine leaves the GPU nearly full at launch — the 2026-12-13 case froze the whole window — DEAS now detects the low free VRAM with one quick probe at startup and renders the UI on the CPU instead of the GPU's DMA-BUF path, so the window stays responsive; Logs says why. Set `WEBKIT_DISABLE_DMABUF_RENDERER=0` to force GPU rendering back; an unreadable probe never changes anything.
 
 ## 0.4.7 BETA
 
