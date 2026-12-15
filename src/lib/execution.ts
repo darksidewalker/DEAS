@@ -64,7 +64,7 @@ export interface DiagnosticImageIntentV1 {
   /** SDXL ReVision (checkpoint-loader families only): a reference picture from the backend input folder, encoded by a CLIP-vision model and blended into the positive conditioning at `strength`. */
   readonly imageReference?: { readonly visionModel: string; readonly images: readonly { readonly image: string; readonly strength: number }[] };
   /** Family-native conditioning; ordered references, no CLIP-vision model or strength. */
-  readonly nativeImageReference?: { readonly method: 'qwen-image-2.1' | 'krea-2' | 'moss-image' | 'minimax-h3'; readonly images: readonly string[] };
+  readonly nativeImageReference?: { readonly method: 'qwen-image-2.1' | 'krea-2' | 'moss-image' | 'minimax-h3'; readonly images: readonly string[]; /** MD-12: the core node's reference-resize knob (integer 0..4096), qwen-image-2.1 rows only. */ readonly resolution?: number };
   /** MOSS-Image Skip Layer Guidance: comma-separated layer numbers (e.g. "22, 24, 26") patched onto the uncond branch via core SkipLayerGuidanceDiTSimple; absent means the unchanged graph. */
   readonly skipLayers?: string;
   /** Workbench Options: model patches (one attention backend, step cache, torch.compile) and tiled VAE. */
@@ -368,12 +368,18 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   if (Object.hasOwn(input, 'nativeImageReference')) {
     const r = input.nativeImageReference;
     if (Object.hasOwn(input, 'imageReference') || !isRecord(d)
-      || !isRecord(r) || Object.keys(r).length !== 2
+      || !isRecord(r) || (Object.keys(r).length !== 2
+        // MD-12: the bag additionally admits `resolution` (integer 0..4096, the core node's
+        // own min/max) on qwen-image-2.1 rows - the mirror of jobs.rs's native bag law.
+        && !(Object.keys(r).length === 3 && Object.hasOwn(r, 'resolution')
+          && r.method === 'qwen-image-2.1'
+          && typeof r.resolution === 'number' && Number.isInteger(r.resolution)
+          && r.resolution >= 0 && r.resolution <= 4096))
       || !((r.method === 'qwen-image-2.1' && d.clipType === 'qwen_image')
         || (r.method === 'krea-2' && d.clipType === 'krea2') || (r.method === 'moss-image' && d.clipType === 'moss_image') || (r.method === 'minimax-h3' && d.clipType === 'minimax'))
       || !Array.isArray(r.images) || r.images.length < 1 || r.images.length > nativeImageReferenceLimit(r.method as string) || !Array.from(r.images).every(safeModel)
       || (r.method === 'qwen-image-2.1' && ((input.width as number) % 32 !== 0 || (input.height as number) % 32 !== 0))) {
-      invalid('nativeImageReference', 'Invalid native image reference.', 'Use 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3) and a method matching the diffusion encoder: qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax. Qwen dimensions must be aligned to 32.');
+      invalid('nativeImageReference', 'Invalid native image reference.', 'Use 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3) and a method matching the diffusion encoder: qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax. Qwen dimensions must be aligned to 32. An optional integer resolution 0..4096 rides qwen-image-2.1 rows only.');
     }
   }
   const prefix = input.outputPrefix;
@@ -645,16 +651,19 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   if (intent.nativeImageReference && intent.nativeImageReference.method !== 'minimax-h3') {
     const graph = result.graph as Record<string, ApiNode>;
     const qwen = intent.nativeImageReference.method === 'qwen-image-2.1';
+    // MD-12: the resolution knob rides the intent when set (the node's native law owns geometry
+    // then); unset keeps the zero law - the QR scale pins the first reference to the canvas.
+    const qwenRes = qwen ? intent.nativeImageReference.resolution ?? 0 : 0;
     const inputs: Record<string, string | number | boolean | ApiLink> = {
       clip, prompt: graph['2'].inputs.text, negative_prompt: graph['3'].inputs.text,
-      ...(qwen ? { vae, resolution: 0 } : {}),
+      ...(qwen ? { vae, resolution: qwenRes } : {}),
     };
     intent.nativeImageReference.images.forEach((image, n) => {
       graph[`RI${n}`] = { class_type: 'LoadImage', inputs: { image } };
-      inputs[`${qwen ? 'images.' : ''}image_${n + 1}`] = [qwen && n === 0 ? 'QR' : `RI${n}`, 0];
+      inputs[`${qwen ? 'images.' : ''}image_${n + 1}`] = [qwen && n === 0 && qwenRes === 0 ? 'QR' : `RI${n}`, 0];
     });
     // The first Qwen reference fixes output geometry; remaining references use the node's native /32 rounding.
-    if (qwen) graph.QR = { class_type: 'ImageScale', inputs: { image: ['RI0', 0], upscale_method: 'lanczos', width: intent.width, height: intent.height, crop: 'center' } };
+    if (qwen && qwenRes === 0) graph.QR = { class_type: 'ImageScale', inputs: { image: ['RI0', 0], upscale_method: 'lanczos', width: intent.width, height: intent.height, crop: 'center' } };
     graph.QI = { class_type: nativeImageReferenceEncoders[intent.nativeImageReference.method], inputs };
     if (graph.M) graph.M = { ...graph.M, inputs: { ...graph.M.inputs, text_positive: inputs.prompt, text_negative: inputs.negative_prompt } };
     delete graph['2']; delete graph['3']; if (qwen) delete graph['4'];

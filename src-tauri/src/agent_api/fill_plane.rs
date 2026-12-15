@@ -4846,9 +4846,17 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
                     "nativeImageReference needs {method, images}".to_owned(),
                 ));
             };
-            if object.len() != 2 || !object["method"].is_string() {
+            // MD-12: the stock compile additionally admits `resolution` (integer 0..4096, the
+            // node's own min/max) on qwen-image-2.1 rows; the door mirrors that key law so a bad
+            // bag dies here instead of after a cycle.
+            let shape = object.len() == 2
+                || (object.len() == 3
+                    && object.contains_key("resolution")
+                    && object["method"] == "qwen-image-2.1"
+                    && object["resolution"].as_u64().is_some_and(|n| n <= 4096));
+            if !shape || !object["method"].is_string() {
                 return Err(invalid(
-                    "nativeImageReference needs {method, images}".to_owned(),
+                    "nativeImageReference needs {method, images} (plus an optional integer resolution 0..4096 on qwen-image-2.1 rows)".to_owned(),
                 ));
             }
         }
@@ -7227,6 +7235,38 @@ mod tests {
         );
         assert_eq!(body["reason"], "modeUnsupported");
         assert!(hint_names(&body, "clipType"));
+    }
+
+    #[test]
+    fn the_reference_door_admits_resolution_on_qwen_rows_only() {
+        // MD-12: the stock compile's key law rides the door - qwen rows admit the node's own
+        // knob, another method's bag dies before any intent is built.
+        let ok = fill(
+            "qwen-image-2.1",
+            "t2i",
+            None,
+            &sheet("{}"),
+            Some(&extras(
+                r#"{"checkpoint":"qwen/model.safetensors","positivePrompt":"a cat","outputPrefix":"agent/run","diffusion":{"textEncoder":"qwen.safetensors","clipType":"qwen_image","vae":"qwen-vae.safetensors"},"nativeImageReference":{"method":"qwen-image-2.1","images":["deas-inputs/pic.png"],"resolution":1024}}"#,
+            )),
+        )
+        .expect("a qwen row admits the resolution knob")
+        .plan();
+        assert_eq!(ok.extras["nativeImageReference"]["resolution"], json!(1024));
+        let bad = body(
+            fill(
+                "krea-2",
+                "t2i",
+                None,
+                &sheet("{}"),
+                Some(&extras(
+                    r#"{"checkpoint":"krea/model.safetensors","positivePrompt":"a cat","outputPrefix":"agent/run","diffusion":{"textEncoder":"qwen.safetensors","clipType":"krea2","vae":"qwen-vae.safetensors"},"nativeImageReference":{"method":"krea-2","images":["deas-inputs/pic.png"],"resolution":1024}}"#,
+                )),
+            )
+            .expect_err("the knob belongs to the qwen encoder"),
+        );
+        assert_eq!(bad["reason"], "bodyInvalid");
+        assert!(hint_names(&bad, "resolution"));
     }
 
     #[test]

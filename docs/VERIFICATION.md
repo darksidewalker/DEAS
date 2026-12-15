@@ -1,5 +1,23 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## MD-12 — the Qwen-Image-2.1 resolution knob as an intent field (slice + gates, 2026-12-15)
+
+The delivered PLAN box, verbatim (with the recorded gloss):
+
+> - [ ] Expose the core `resolution` knob (reference resize, default 1024) as an intent field — **owner decision 2026-12-15: expose** (the node default stays the fallback while the field is unset).
+
+**Gloss correction.** The recorded gloss predates the code fact: DEAS has passed `resolution: 0` to `TextEncodeQwenImage21` since 0.1.48 (`26020e05`), paired with the `QR` ImageScale that pins the first reference to the row canvas — the tested geometry law ("the first Qwen reference fixes output geometry"). Falling back to the node default 1024 instead would silently resize every existing reference row (~1024² area) and break that law, so **unset keeps the 0.1.48 law verbatim** (resolution 0 = each reference at its own size, QR pins the canvas geometry) and the knob only takes effect when set. An explicit `0` is the same law.
+
+**The node's facts** (owned backend, `comfy_extras/nodes_qwen.py`): `resolution` is an Int input, default 1024, min 0, max 4096, step 32 — "Reference images are resized to about resolution x resolution pixels, at multiples of 32, preserving aspect ratio. 0 keeps each reference at its own size, rounded to a multiple of 32." The node's latent output is an "Empty latent on the first reference image's size, to match with sampling as any other size shifts the edit". DEAS's law mirrors the node's min/max (integer 0..4096); the spinner step is not a law the node enforces at execute, so DEAS does not invent one.
+
+**Implementation (rides the unreleased 0.4.8).** The field is `nativeImageReference.resolution` — the bag the Studio, the agent plane and Chat already carry — qwen-image-2.1 rows only. Both compilers: set → the value rides the encoder node and the node's native law owns geometry (every reference resized to about that area preserving its own aspect; no `QR`; the latent follows the first reference); unset → `resolution: 0` + the `QR` canvas pin, byte-identical to today. The three walls mirror the same key law: the stock compile (`jobs.rs` — the bag admits exactly `{method, images}` or `{method, images, resolution}` on qwen rows, integer 0..4096), the TS validator (`execution.ts::validateIntent`, the mirror of the same clause + remedy text), and the Agent API door (`fill_plane.rs` — `bodyInvalid` with the key word before any intent is built, the catch-before-cycle pattern). The bag rides the plan's extras lane verbatim (the established pass-through; no lane-drop risk — unlike the music LoRAs field, `nativeImageReference` is already an admitted top-level key).
+
+**Tests.** Rust: the qwen schema test gains the refusal loop (4097, -1, 1024.5, `"1024"`, null, an array; and a krea-2 bag carrying the knob) plus the new `qwen_reference_resolution_rides_the_node_and_hands_geometry_to_it` — set: resolution rides, no QR, `image_1` is the reference itself, the latent leg untouched; boundary 4096 rides; unset and explicit 0 keep the 0.1.48 law (resolution 0 + QR) verbatim. Door: `the_reference_door_admits_resolution_on_qwen_rows_only` — a qwen row's knob rides the plan extras; a krea-2 row dies at the door with the key word. TS: `qwen references pass the resolution knob and keep the zero law when unset` pins both halves of the graph shape.
+
+**Gates (2026-12-15, this host).** Full lib suite (`--test-threads=1`): **2342 passed / 0 failed** (the 2340 prior total plus the two new tests; the two `backend::tests` flakes passed this run). Clippy `-D warnings` clean. `rustfmt --check`: `jobs.rs` 0 self-diffs, `jobs_tests.rs` 13 and `fill_plane.rs` 36 — the documented house baselines, untouched. `npm run typecheck` clean; `npm run test:core` 301/0; full vitest **161 files / 2735 tests passed** (2734 + the new compiler test).
+
+**Known seam.** Studio has no control for the knob — the box said "as an intent field", and the Agent API (and any future caller of the stock compile) can set it today. A Studio control is a candidate follow-up owner decision, not part of this box. The MD-12 GPU acceptance box (16-reference edit, one alpha reference, 2K canvas) stays open.
+
 ## MD-10 — Edit slice B: Studio exposure and the TS compiler agree (slice + gates, 2026-12-15)
 
 The delivered PLAN box, verbatim:

@@ -2,6 +2,8 @@
 
 ## 0.4.8 (unreleased)
 
+- **Changed: Qwen-Image-2.1 reference rows admit a resolution knob.** Agent API rows may pass `resolution` (0..4096) inside `nativeImageReference` on Qwen-Image-2.1 families: the references are then resized to about that area, preserving their aspect, and the model's own size law owns the output. Studio rows keep their previous behaviour (references at their own size, the first picture pinned to the canvas); a Studio control is not part of this change.
+
 - **Added: MiniMax H3 Image rows can carry reference pictures.** Drop pictures onto the prompt: the first becomes the picture to edit (`<Picture 1>`), the rest ride after it as `<Picture n>` references — the labelling the model's own conditioning node defines — and the Run Plan shows the order before you run. The video H3 family's edit rows keep their existing behaviour.
 
 - **Changed: big H3 video runs protect themselves.** When a run's estimated memory (resolved model files plus the full-frame decode buffers) exceeds the RAM the system reports as available, DEAS now switches that job automatically to the bounded streaming decoder/saver — the same paired Original/Processed products, measured ~43.6 GiB of growth instead of ~56 GiB of demand on the reported 362-frame 2K case — and says so in Logs. The explicit **Stream H3 decode/export** switch still works as before (default OFF), and the `DEAS_HOST_MEMORY_ADMISSION` diagnostics are unchanged.

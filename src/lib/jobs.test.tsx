@@ -63,6 +63,22 @@ test('H3-Image references wire into the cond node autogrow inputs', () => {
   expect(g['3'].class_type).toBe('ConditioningZeroOut');
   expect(g['5'].inputs.latent_image).toEqual(['2', 1]);
 });
+// MD-12: the resolution knob rides the qwen encoder node when set; unset keeps the zero law
+// (resolution 0 + the QR scale pinning the first reference to the canvas) - the graph shape
+// mirrors jobs.rs's qwen arm exactly.
+test('qwen references pass the resolution knob and keep the zero law when unset', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'KSampler', 'VAEDecode', 'SaveImage', 'CLIPTextEncode', 'TextEncodeQwenImage21', 'LoadImage', 'ImageScale'];
+  const allow = { nodes, checkpoints: ['qwen.safetensors'], diffusionModels: ['qwen.safetensors'], textEncoders: ['qwen.safetensors'], clipTypes: ['qwen_image'], vaes: ['qwen-vae.safetensors'], images: ['first.png', 'second.png'], samplers: ['euler'], schedulers: ['normal'] };
+  const row = { ...intent, checkpoint: 'qwen.safetensors', diffusion: { textEncoder: 'qwen.safetensors', clipType: 'qwen_image', vae: 'qwen-vae.safetensors' }, nativeImageReference: { method: 'qwen-image-2.1' as const, images: ['first.png', 'second.png'] } };
+  const unset = compileRecipe(row, allow).graph;
+  expect(unset['QI'].inputs.resolution).toBe(0);
+  expect(unset['QI'].inputs['images.image_1']).toEqual(['QR', 0]);
+  expect(unset.QR).toBeDefined();
+  const set = compileRecipe({ ...row, nativeImageReference: { ...row.nativeImageReference, resolution: 1024 } }, allow).graph;
+  expect(set['QI'].inputs.resolution).toBe(1024);
+  expect(set['QI'].inputs['images.image_1']).toEqual(['RI0', 0]);
+  expect(set.QR).toBeUndefined();
+});
 // Flux.2: the family declares Flux2Scheduler, so the graph is the sigma path, not KSampler.
 test('Flux.2 compiles Flux2Scheduler instead of KSampler', () => {
   const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'VAEDecode', 'SaveImage', 'EmptyFlux2LatentImage', 'RandomNoise', 'CFGGuider', 'KSamplerSelect', 'Flux2Scheduler', 'SamplerCustomAdvanced'];

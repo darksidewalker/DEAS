@@ -7067,6 +7067,57 @@ fn qwen_native_references_validate_schema_and_family_fail_closed() {
         json!((0..16).map(|n| format!("r{n}.png")).collect::<Vec<_>>());
     let g = compile(&most).unwrap();
     assert_eq!(g["QI"]["inputs"]["images.image_16"], json!(["RI15", 0]));
+    // MD-12: the resolution knob is qwen-only and bounded by the node's own min/max.
+    for resolution in [
+        json!(4097),
+        json!(-1),
+        json!(1024.5),
+        json!("1024"),
+        json!(null),
+        json!([1024]),
+    ] {
+        let mut bad = i.clone();
+        bad["nativeImageReference"]["resolution"] = resolution;
+        assert!(compile(&bad).unwrap_err().contains("nativeImageReference"));
+    }
+    let mut bad = i.clone();
+    bad["diffusion"]["clipType"] = json!("krea2");
+    bad["nativeImageReference"] =
+        json!({"method":"krea-2","images":["first.png"],"resolution":1024});
+    assert!(compile(&bad).unwrap_err().contains("nativeImageReference"));
+}
+
+#[test]
+fn qwen_reference_resolution_rides_the_node_and_hands_geometry_to_it() {
+    let mut i = qwen_intent();
+    i["nativeImageReference"]["resolution"] = json!(1024);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["QI"]["class_type"], json!("TextEncodeQwenImage21"));
+    assert_eq!(g["QI"]["inputs"]["resolution"], json!(1024));
+    // The node's native law owns geometry when the knob is set: no QR scale, image_1 is the
+    // reference itself, and the latent still comes from the node's third output.
+    assert!(g.get("QR").is_none());
+    assert_eq!(g["QI"]["inputs"]["images.image_1"], json!(["RI0", 0]));
+    assert_eq!(g["QI"]["inputs"]["images.image_2"], json!(["RI1", 0]));
+    assert_eq!(g["5"]["inputs"]["latent_image"], json!(["QI", 2]));
+    // The boundary rides: 4096 is the node's own max.
+    let mut hi = qwen_intent();
+    hi["nativeImageReference"]["resolution"] = json!(4096);
+    assert_eq!(
+        compile(&hi).unwrap()["QI"]["inputs"]["resolution"],
+        json!(4096)
+    );
+    // Unset keeps the 0.1.48 law verbatim: resolution 0 and the QR canvas pin.
+    let g0 = compile(&qwen_intent()).unwrap();
+    assert_eq!(g0["QI"]["inputs"]["resolution"], json!(0));
+    assert_eq!(g0["QI"]["inputs"]["images.image_1"], json!(["QR", 0]));
+    assert!(g0.get("QR").is_some());
+    // An explicit 0 is the same law (0 = each reference at its own size).
+    let mut zero = qwen_intent();
+    zero["nativeImageReference"]["resolution"] = json!(0);
+    let gz = compile(&zero).unwrap();
+    assert_eq!(gz["QI"]["inputs"]["resolution"], json!(0));
+    assert_eq!(gz["QI"]["inputs"]["images.image_1"], json!(["QR", 0]));
 }
 
 #[test]

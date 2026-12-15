@@ -1188,7 +1188,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `refmods` | [H3 ref2va/story; H3 image via `h3Edit`] | top-level | ≤8 `{slot,name bare (or `"<name>.safetensors"`),strength ≤1,description}` — the bundle must be in `refmods`, else `REFMOD_MISSING` |
 | `h3` | [H3 VID] | top-level | `{mode (T2VA\|I2VA\|L2VA\|FL2VA — REQUIRED on t2v/i2v/v2v, never on `ref2va`; v2v=L2VA+one `images` entry),audioVae verbatim + shiftVideo + shiftAudio REQUIRED on EVERY H3 video mode incl. ref2va,inputScaling?,continuity?,transition?}` |
 | `imageReference` | [IMG] | top-level | `{visionModel, images}` — the CLIP reference lane (refused BY NAME on the Director still arm) |
-| `nativeImageReference` | [IMG] | top-level | `{method, images}` — the native reference lane (the clipType pairing law applies) |
+| `nativeImageReference` | [IMG] | top-level | `{method, images}` — the native reference lane (the clipType pairing law applies); qwen-image-2.1 rows may add `resolution` (integer 0..4096 — the core node's reference-resize knob; unset keeps the row's own-size law) |
 | `turbo` | [ALL] | top-level | the row-level turbo switch; a family with no turbo leg answers `TURBO_UNSUPPORTED` |
 | `checkpoint`, `diffusion` | [ALL] | slots | the two filled slots (model slot / sampler block) — the row MAY send them, the plane normally fills them |
 | `sourceVideo` | [LTX-2 VID] | top-level | the LTX-2 source-video key ONLY — refused BY NAME on every other family |

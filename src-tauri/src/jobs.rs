@@ -1233,7 +1233,16 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                     | (Some("moss-image"), Some("moss_image"))
                     | (Some("minimax-h3"), Some("minimax"))
             )
-            || r.as_object().is_none_or(|o| o.len() != 2)
+            // MD-12: the bag additionally admits `resolution` (integer 0..4096, the core node's
+            // own min/max) on qwen-image-2.1 rows - the knob's home is the TextEncodeQwenImage21
+            // node, so no other method's bag may carry it.
+            || !r.as_object().is_some_and(|o| {
+                o.len() == 2
+                    || (o.len() == 3
+                        && o.contains_key("resolution")
+                        && r["method"] == "qwen-image-2.1"
+                        && r["resolution"].as_u64().is_some_and(|n| n <= 4096))
+            })
             || !r["images"].as_array().is_some_and(|v| {
                 // H3: 9 core reference slots, the edited picture always takes <Picture 1>.
                 // Qwen 2.1: the core TextEncodeQwenImage21 autogrow names image_1..image_16.
@@ -1251,7 +1260,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                     .iter()
                     .any(|k| i[*k].as_u64().is_none_or(|n| n % 32 != 0)))
     }) {
-        return Err("Invalid nativeImageReference: ordered 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3), method matching qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax; Qwen dimensions aligned to 32".into());
+        return Err("Invalid nativeImageReference: ordered 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3), method matching qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax; Qwen dimensions aligned to 32; optional integer resolution 0..4096 only on qwen-image-2.1 rows".into());
     }
     for (field, min, max, integer, alignment) in [
         ("seed", 0.0, 9_007_199_254_740_991.0, true, 1.0),
@@ -1750,18 +1759,33 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         let qwen = r["method"] == "qwen-image-2.1";
         let mut inputs = json!({"clip":graph["2"]["inputs"]["clip"],
             "prompt":graph["2"]["inputs"]["text"],"negative_prompt":graph["3"]["inputs"]["text"]});
+        // MD-12: the resolution knob rides the intent when set - the node's native law then owns
+        // geometry (every reference resized to about that area preserving its own aspect, the
+        // latent follows the first reference). Unset keeps the 0.1.48 law verbatim: resolution 0
+        // (each reference at its own size) and the QR scale pinning the first reference to the canvas.
+        let qwen_res = if qwen {
+            r["resolution"].as_u64().unwrap_or(0)
+        } else {
+            0
+        };
         if qwen {
             inputs["vae"] = vae.clone();
-            inputs["resolution"] = json!(0);
+            inputs["resolution"] = json!(qwen_res);
         }
         for (n, image) in r["images"].as_array().unwrap().iter().enumerate() {
             let id = format!("RI{n}");
             graph[&id] = json!({"class_type":"LoadImage","inputs":{"image":image}});
-            inputs[format!("{}image_{}", if qwen { "images." } else { "" }, n + 1)] =
-                json!([if qwen && n == 0 { "QR" } else { &id }, 0]);
+            inputs[format!("{}image_{}", if qwen { "images." } else { "" }, n + 1)] = json!([
+                if qwen && n == 0 && qwen_res == 0 {
+                    "QR"
+                } else {
+                    &id
+                },
+                0
+            ]);
         }
         // The first Qwen reference fixes output geometry; remaining references use the node's native /32 rounding.
-        if qwen {
+        if qwen && qwen_res == 0 {
             graph["QR"] = json!({"class_type":"ImageScale","inputs":{"image":["RI0",0],"upscale_method":"lanczos","width":i["width"],"height":i["height"],"crop":"center"}});
         }
         graph["QI"] = json!({"class_type":if qwen {"TextEncodeQwenImage21"} else {"DEAS_ImagePromptEncode"},"inputs":inputs});
