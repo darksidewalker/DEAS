@@ -1,4 +1,4 @@
-"""DEAS-owned synchronous H3 pixel decode/export; importable without Core or torch."""
+"""DEAS-owned synchronous H3/LTX pixel decode/export; importable without Core or torch."""
 import contextlib
 import errno
 import json
@@ -388,6 +388,53 @@ def validate_h3(vae, video):
     return shape
 
 
+_LTX_PIN = '05552505e79f3e8b59af57d91cedb46c223f5b13b0fd65b42826fc9168a74038'
+
+
+def validate_ltx(vae, video):
+    import ast
+    import hashlib
+    import inspect
+    import textwrap
+    import torch
+    from comfy.ldm.lightricks.vae.causal_conv3d import CausalConv3d
+    from comfy.ldm.lightricks.vae.causal_video_autoencoder import Decoder, VideoVAE, mark_conv3d_ended
+    model = vae.first_stage_model
+    if type(model) is not VideoVAE:
+        raise ValueError('Streaming requires the stock LTXV VideoVAE; other VAEs are unsupported')
+    if not isinstance(video, torch.Tensor) or video.is_nested or video.ndim != 5 or video.shape[0] != 1 or min(video.shape) <= 0 or not video.is_floating_point():
+        raise ValueError('Expected one LTX video latent [1,C,T,H,W] with positive dimensions')
+    if getattr(vae, 'latent_channels', None) is not None and video.shape[1] != vae.latent_channels:
+        raise ValueError("Expected the loaded VAE's LTX video latent channel count")
+    decoder = model.decoder
+    if type(decoder) is not Decoder or type(decoder.conv_in) is not CausalConv3d or type(decoder.conv_out) is not CausalConv3d:
+        raise ValueError('Streaming requires the stock LTXV causal decoder')
+    # Pin the private sink protocol, the output mapping and the decode/write path together:
+    # VideoVAE.decode forwards the buffer to the decoder, forward/forward_orig/run_up are the
+    # only writers, the causal conv carries the temporal context between its chunked calls and
+    # decode_output_shape fixes the frame count the sink must see.
+    checks = ((model, 'decode', VideoVAE.decode), (decoder, 'forward', Decoder.forward),
+              (decoder, 'forward_orig', Decoder.forward_orig), (decoder, 'run_up', Decoder.run_up),
+              (decoder, 'decode_output_shape', Decoder.decode_output_shape),
+              (decoder.conv_in, 'forward', CausalConv3d.forward), (decoder.conv_out, 'forward', CausalConv3d.forward))
+    dumps = []
+    for owner, name, stock in checks:
+        bound = getattr(owner, name, None)
+        if getattr(bound, '__func__', bound) is not stock:
+            raise ValueError('Patched LTX decoder entry points are unsupported')
+        dumps.append(ast.dump(ast.parse(textwrap.dedent(inspect.getsource(stock))).body[0], include_attributes=False))
+    dumps.append(ast.dump(ast.parse(textwrap.dedent(inspect.getsource(mark_conv3d_ended))).body[0], include_attributes=False))
+    if hashlib.sha256('\n'.join(dumps).encode()).hexdigest() != _LTX_PIN:
+        raise ValueError('Core LTX decode contract changed; revalidate streaming before use')
+    probe = torch.tensor([-1., .25, 2.])
+    mapped = vae.process_output(probe.clone())
+    if mapped.shape != probe.shape or not torch.isfinite(mapped).all() or vae.vae_output_dtype() != torch.float32:
+        raise ValueError('Streaming requires finite float32 output processing')
+    shape = tuple(decoder.decode_output_shape(tuple(video.shape)))
+    FrameSink(shape, lambda frame: None, lambda: None)
+    return shape
+
+
 def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate, quality,
             save_metadata, filename_prefix, save_output, crop_to_audio, audio_codec, audio_bitrate,
             save_first_frame, save_last_frame, seed, prompt, extra_pnginfo, interrupt,
@@ -575,8 +622,122 @@ class DEAS_H3StreamVideoSave:
         return float('nan')
 
 
-NODE_CLASS_MAPPINGS = {'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave}
-NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save'}
+class DEAS_LTXStreamVideoSave:
+    @classmethod
+    def INPUT_TYPES(cls):
+        import copy
+        schema = copy.deepcopy(_pack().DaSiWa_EnhancedVideoCombine.INPUT_TYPES())
+        required = schema['required']
+        for name in ('images', 'pingpong', 'pass_frames'):
+            required.pop(name)
+        schema['required'] = {'samples': ('LATENT', {'lazy': True}), 'vae': ('VAE',), 'audio_vae': ('VAE',), **required}
+        schema['optional'].pop('audio')
+        schema['optional']['baseline'] = ('STRING', {'default': '', 'forceInput': True})
+        return schema
+
+    RETURN_TYPES = ('IMAGE', 'STRING')
+    RETURN_NAMES = ('frames', 'filename')
+    FUNCTION = 'combine'
+    OUTPUT_NODE = True
+    CATEGORY = 'DEAS/Video'
+
+    def check_lazy_status(self, samples=None, baseline='', **kwargs):
+        if baseline is None:
+            return ['baseline']
+        if not isinstance(baseline, str) or (baseline and not Path(baseline).is_file()):
+            raise ValueError('Baseline must be a completed eager filename before streaming samples')
+        return ['samples'] if samples is None else []
+
+    def combine(self, samples, vae, audio_vae, frame_rate, codec, container, bit_depth,
+                quality, save_metadata, filename_prefix, save_output, crop_to_audio=False,
+                audio_codec='Auto', audio_bitrate='192k', log_level='Standard',
+                save_first_frame=False, save_last_frame=False, seed=None, prompt=None,
+                extra_pnginfo=None, free_memory_if_needed=False, baseline=''):
+        import torch
+        import folder_paths
+        import comfy.model_management as mm
+        from comfy_extras.nodes_lt_audio import LTXVAudioVAEDecode
+        self.check_lazy_status(samples=samples, baseline=baseline)
+        house = _pack()
+        if not isinstance(samples, dict) or 'samples' not in samples:
+            raise ValueError('Expected a Core LATENT dictionary')
+        packed = samples['samples']
+        if getattr(packed, 'is_nested', False):
+            parts = packed.unbind()
+            if len(parts) != 2 or parts[-1].shape[0] != 1:
+                raise ValueError('Expected single-batch nested LTX video/audio latent')
+            video = parts[0]
+        else:
+            video = packed
+        shape = validate_ltx(vae, video)
+        interrupt = mm.throw_exception_if_processing_interrupted
+        import time
+        last_reclaim = 0.
+        def check_export():
+            nonlocal last_reclaim
+            interrupt()
+            now = time.monotonic()
+            if free_memory_if_needed and now - last_reclaim >= 5:
+                audio_bytes = 0 if audio is None else audio[0].nbytes
+                house._reclaim_encode_ram(shape[3] * shape[4] * 3 * 4 * 40 + audio_bytes * 2)
+                last_reclaim = now
+        interrupt()
+        # Audio remains the exact Core full-timeline decode, not a second eager input.
+        audio_value = LTXVAudioVAEDecode.execute(samples, audio_vae) if getattr(packed, 'is_nested', False) else None
+        audio, _ = house._audio_file(audio_value)
+        check_export()
+        def decode(sink):
+            interrupt()
+            vae.throw_exception_if_invalid()
+            vae.prepare_decode(tuple(video.shape))
+            with torch.inference_mode(), mm.cuda_device_context(vae.device):
+                latent = video.to(device=vae.device, dtype=vae.vae_dtype)
+                # LTXV decodes [-1, 1] pixels; the stock VAEDecode path maps them with the VAE's
+                # own process_output, and the streaming path applies the exact same mapping per
+                # finalized write (H3 decodes finalized [0, 1] natively and never rides this).
+                mapped = _MappedSink(sink, vae.process_output)
+                result = vae.first_stage_model.decode(latent, output_buffer=mapped)
+                if result is not mapped:
+                    raise ValueError('LTX decode did not honor its output sink')
+            sink.finish()
+        depth = {'8-bit': 8, '10-bit': 10}.get(bit_depth)
+        if depth is None:
+            if codec == 'Auto':
+                depth = 8
+            else:
+                # House Auto-depth samples at most 250k RGB values: collect only that grid.
+                total = math.prod(shape)
+                step = max(1, (total + 249_999) // 250_000)
+                values = torch.empty((total + step - 1) // step)
+                offset = written = 0
+                def sample(frame):
+                    nonlocal offset, written
+                    flat = frame.reshape(-1)
+                    first = (-offset) % step
+                    selected = flat[first::step]
+                    values[written:written + selected.numel()] = selected
+                    offset += flat.numel()
+                    written += selected.numel()
+                probe = FrameSink(shape, sample, interrupt)
+                _admit(shape, folder_paths.get_temp_directory(), audio, 10, 0)
+                decode(probe)
+                depth = house.detect_bit_depth(values)
+                del values
+        return publish(decode, shape, audio, depth, house=house, codec=codec, container=container,
+                       frame_rate=frame_rate, quality=quality, save_metadata=save_metadata,
+                       filename_prefix=filename_prefix, save_output=save_output,
+                       crop_to_audio=crop_to_audio, audio_codec=audio_codec,
+                       audio_bitrate=audio_bitrate, save_first_frame=save_first_frame,
+                       save_last_frame=save_last_frame, seed=seed, prompt=prompt,
+                       extra_pnginfo=extra_pnginfo, interrupt=check_export)
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float('nan')
+
+
+NODE_CLASS_MAPPINGS = {'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave}
+NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save'}
 
 
 class FrameSink:
@@ -596,12 +757,12 @@ class FrameSink:
         if isinstance(key, tuple) and len(key) == 3 and key[0] in (slice(None), slice(0, 1)) and key[1] == slice(None):
             key = (slice(None), slice(None), key[2], slice(None), slice(None))
         if not isinstance(key, tuple) or len(key) != 5:
-            raise ValueError('Unsupported H3 sink indexing')
+            raise ValueError('Unsupported sink indexing')
         if any(key[i] != slice(None) for i in (0, 1, 3, 4)):
-            raise ValueError('H3 sink requires full batch/channel/spatial writes')
+            raise ValueError('stream sink requires full batch/channel/spatial writes')
         span = key[2]
         if not isinstance(span, slice) or span.step is not None or span.start != self.position or not isinstance(span.stop, int) or not self.position < span.stop <= self.shape[2]:
-            raise ValueError('Noncontiguous H3 frame write')
+            raise ValueError('Noncontiguous frame write')
         return _Write(self, span.stop)
 
     def copy_(self, part):
@@ -610,7 +771,7 @@ class FrameSink:
     def finish(self):
         self.interrupt()
         if self.position != self.shape[2]:
-            raise ValueError('H3 decoder did not write the exact frame count')
+            raise ValueError('stream decoder did not write the exact frame count')
 
 
 class _Write:
@@ -622,12 +783,12 @@ class _Write:
         sink = self.sink
         expected = (1, 3, self.stop - sink.position, *sink.shape[3:])
         if not isinstance(part, torch.Tensor) or tuple(part.shape) != expected or part.dtype != torch.float32:
-            raise ValueError('H3 finalized write shape/dtype changed')
+            raise ValueError('stream finalized write shape/dtype changed')
         for index in range(part.shape[2]):
             sink.interrupt()
             frame = part[0, :, index].detach().to(device='cpu').permute(1, 2, 0).contiguous()
             if not torch.isfinite(frame).all() or frame.min() < 0 or frame.max() > 1:
-                raise ValueError('H3 sink requires finalized [0,1] pixels')
+                raise ValueError('stream sink requires finalized [0,1] pixels')
             sink.outstanding += 1
             sink.peak_outstanding = max(sink.peak_outstanding, sink.outstanding)
             try:
@@ -637,3 +798,35 @@ class _Write:
             del frame
             sink.position += 1
         return self
+
+
+class _MappedWrite:
+    """Applies the VAE's output mapping to each finalized write before the sink sees it."""
+
+    def __init__(self, write, mapping):
+        self.write, self.mapping = write, mapping
+
+    def copy_(self, part):
+        return self.write.copy_(self.mapping(part))
+
+
+class _MappedSink:
+    """Presents a sink's write protocol with the VAE's output mapping applied per write.
+
+    LTXV's decoder emits [-1, 1] pixels; the stock VAEDecode path maps them to [0, 1] with the
+    VAE's own `process_output`, and the streaming path must apply the exact same mapping or the
+    sink's [0,1] law rejects the writes. H3 decodes finalized [0,1] natively and never rides this.
+    """
+
+    def __init__(self, sink, mapping):
+        self.sink, self.mapping = sink, mapping
+
+    def __getitem__(self, key):
+        return _MappedWrite(self.sink[key], self.mapping)
+
+    def copy_(self, part):
+        # Whole-remainder protocol: map first, write immediately, hand back what the stock sink returns.
+        return self.sink.copy_(self.mapping(part))
+
+    def finish(self):
+        return self.sink.finish()
