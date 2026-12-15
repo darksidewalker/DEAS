@@ -1191,7 +1191,7 @@ What is proven:
   - an ICACLS-denied folder produced the permissions diagnosis.
 - `controlled_folder_access` read `false`: the Defender key is readable by a standard user, and `EnableControlledFolderAccess` is absent, i.e. never enabled. The first run printed `null` until "readable key without the value = off" was added.
 
-**Still open ([PLAN B-09](PLAN.md#b-09--issue-43--windows-self-update--native-acceptance)):** a real GUI click-through from a released build, and a host with Controlled Folder Access enabled. Enabling it needs admin rights and changes the owner's host policy.
+**Still open ([PLAN B-09](PLAN.md#b-09--issue-43--windows-self-update-native-acceptance)):** a real GUI click-through from a released build, and a host with Controlled Folder Access enabled. Enabling it needs admin rights and changes the owner's host policy.
 
 ## Release 0.3.5 (published)
 
@@ -2086,7 +2086,7 @@ not DEAS acceptance and no job started from Studio's controls has run.
 ## Experimental H3 dials (Studio dock strip, unreleased) — 2026-11-16
 
 Branch `dials-rack-experimental` on top of the compiler slice below; see
-[Dials](DIALS.md#the-dials-tab-in-studio). **Fixture evidence only.** No ComfyUI
+[Dials](DIALS.md#dials-in-studio-settings). **Fixture evidence only.** No ComfyUI
 instance was started or contacted, no job was submitted, no model was loaded and no GPU
 was used. No Rust changed, so no Cargo suite was run for this part. Nothing was run in
 the desktop WebViews (WebKitGTK, WebView2) or on Windows.
@@ -7159,3 +7159,64 @@ Throwaway backend (port 8201, SSH-tunnelled, scratch ComfyUI root copied from th
 - **Seams:** temporal frame-difference series identical between arms (median 6.382 vs 6.383, ratio ≈ 1.0 at every frame, no spike > 3× median in either) — **no chunk-boundary seam** at the expected positions (keyframes 4→8, frames 60 and 119; decoder windows every 15 frames).
 - **Core-code finding:** in current Core `RELAY_WAN_CACHE_KEYFRAMES` only feeds the single-pass decision (`frames <= chunk + 7`); the cross-chunk KV cache itself is always the last `RELAY_WAN_CONTEXT - 1 = 3` keyframes (int8 + per-row scales) and survives `CACHE_KEYFRAMES = 0`. The article's "no keyframe cache" wording is therefore inaccurate for current Core (the patch effectively only shrinks chunks).
 - Host-side tooling notes: junctions are not traversable under the test account (scratch root uses directory copies), task-launched and ssh-session-launched children are reaped when the launcher exits (the backend had to run in a persistent foreground SSH session), CIM/NetTCP queries are access-denied for the account.
+
+## Closed plan items moved from PLAN.md (2026-12-15)
+
+Moved verbatim during the post-0.4.7 stale-row maintenance pass (owner-approved docs-only batch). These texts describe delivered work, gates closed by the 2026-12-08 owner policy or rows narrowed to their remaining gates; any remaining gate they mention is tracked under its PLAN ID in PLAN.md.
+
+### 4.1 Video, H3 Director and playback
+
+**V-06 · Trim editor remainder — closed; the row is removed from PLAN (the remainder landed, see the 2026-12-08 note below).**
+
+
+**Type:** SLICE · **Needs:** CPU, PRIORITY
+
+**Trim editor remainder.** Whole-crop move: needs two finite endpoints, preserves the 2–15 s span, clamps to `[-start, 3600-end]` and updates both ends atomically (3600 is a safety bound, not source duration). The Director's keys move the playhead (Left/Right ±1 s, Shift ±0.1 s); do not call trim nudges Director parity. Waveforms and thumbnail strips.
+
+*2026-12-08: whole-crop move shipped (`TrimStrip`: drag + arrow keys 0.5 s / Shift 0.1 s, atomic both-ends update, clamp `[-start, 3600-end]`, span preserved, inert without two finite endpoints) with a native-frame thumbnail strip; the waveform shipped the same day (`native_media_audio_peaks` + `TrimWaveform`, hidden without audio/host/probe) — V-06 remainder closed.*
+
+**V-20 · INT8 video-VAE decode option — verified already implemented (2026-12-08 audit; box removed).**
+
+- [x] **INT8 ConvRot video-VAE decode option — verified already implemented, 2026-12-08 audit.** DEAS detects `minimax_h3_video_vae_int8_convrot.safetensors` as its own family `h3_video_vae_int8` (`model_families.rs`), `builtin.json` lists it first in the H3 `vaes`/`components.vaes` order with the owner decision and measured evidence in `vaesNote` (Sol decoder grid seams vs the video VAE; INT8 decodes like fp16, 43.6 dB), the vaes slot ranks it as the recommended default (`modelComponents.ts`), and the model companion suggests the Comfy-Org/MiniMax-H3 VAE files when an H3 VAE is missing. Regression test added (`modelComponents.test.tsx`: int8 first, fp16 second, Sol as fallback, Sol INT8 identity stays out of the slot). The article's split (FP16 conditioning, INT8 decode) is **not adopted**: DEAS runs one video VAE per component and no measurement of int8 conditioning exists, so the idea stays an open note pending measurement on owned hardware.
+- Optional courtesies: credit or feature the article in docs/README. Nothing in the article implies missing or renamed pack nodes (v1.1 runs stock ComfyUI plus public packs). The highlighted comment (4067232) could not be read: the fork login-gates the article page for logged-out visitors and exposes no public comment procedure.
+
+### 4.2 Video post-processing (TVE) and paired products
+
+**P-07 · RelayVSR — the AMD/ROCm runtime-acceptance box is removed per the 2026-12-08 owner policy (AMD/Intel runtime acceptance is out of the owned-host queue).**
+
+- [ ] AMD/ROCm: comfy_kitchen 0.2.42 ships a HIP `window_attention` kernel (fp16/bf16 only; fp32 goes to Triton/eager), so source support exists; a real RDNA run (int8 ConvRot loading, kernel selection, speed) is missing.
+
+### 4.3 Music (YuE2, ACE-Step and ACE Music Flash)
+
+**M-03 · ACE Music V1 Flash — the six landed boxes are removed (0.4.5/0.4.6); detection, compiler, Studio slice, GPU acceptance and the writer are delivered.**
+
+- [x] Family detection (both official keys; the dropped wrapper's `lm.`/`dit.`/`decoder.` bundle layout never classifies) + builtin family entry.
+- [x] Native compiler with strict validation (duration bounds+grid, 4096-character prompt refusal, unsafe names, legacy wrapper records rejected) + `MUSIC_NODES` allowlist; compiler/detection tests.
+- [x] Studio slice: intent, length ceiling + ABC settings, Run Plan/metadata rows, history restore guard, eight locales, global search.
+- [x] Gates: cargo lib tests (music suite), typecheck, test:core, targeted vitest suites (RunPlan, GenerationMetadata, Workbench part2/part5, GlobalSearch, AudioEnhance).
+- [x] GPU acceptance: real 30 s song on a throwaway Windows backend (16 GB test PC GPU, INT8 convrot, Dec 11 core code overlay, 2026-12-12): the official nodes accepted the DEAS-shaped graph, the prompt executed in 15.76 s and the output verified as 30.000 s 48 kHz stereo FLAC.
+- [x] Prompt Forge writer (0.4.6, owner-reported gap): the family names the dialect `ACE Music V1 Flash` and the DEAS registry the music target `ace_music` (Caption + Lyrics, optional Reasoning, no metadata segment — the model plans key/metre/language itself and Studio's length control sets the duration). Written from the release skill guide (`skills/acemusic/SKILL.md`: description = style, instruments, mood, voice, tempo; the official examples carry the BPM in the caption) and the core encoder (`comfy/text_encoders/ace_music_flash.py`: `# Caption`/`# Lyric` format, the 4096-character budget DEAS refuses instead of truncating, `[Instrumental]` enforcement). The Studio Style/Lyrics hammers (previously borrowing the ACE-Step 1.5 writer, whose metadata rules contradict Flash), the Prompt Forge tab target and Chat's `write_prompt` all use it. Routing pin, bundled-target load and the MusicPrompts hammer test are the CPU evidence; real-model writing quality stays open below.
+
+### 4.8 Installer, backend and distribution
+
+**B-10 · AMD on Windows — the landed feature-gates box and the real-machine acceptance box are removed (acceptance closed by the 2026-12-08 owner policy; the TVE-toggle caveat stays tracked in B-02).**
+
+- [x] Feature gates: RTX video admission and Sage/Radial/Flash stay refused on Windows AMD (`windows_amd_keeps_every_non_nvidia_gate_closed`); Speed+ never adds `--fast` on AMD (`presets_follow_the_installed_gpu`). Triton differs from Linux: AMD's Windows Torch declares no Triton dependency, so `triton_expected` is false there and Torch Compile's `inductor` is refused. Open (shared with B-02): the TVE panel still shows the RTX toggles on AMD plans; admission refuses them. Speed+ adds `--use-ck-attention` (no `--fast`) on `gfx1200`/`gfx1201` only (owner decision 2026-12-08).
+- [ ] Acceptance on a real Windows machine with a discrete Radeon (RDNA2+): plan → install → verify → one image and one video generation → GGUF Prompt Forge → TVE model upscale. The Windows test host only has a Radeon iGPU next to the NVIDIA card, so it cannot stand in for a single-GPU Radeon install.
+
+**B-13 · Python/toolchain pins — the landed slices’ boxes are removed (a, b, d-llama and e landed in 0.4.7; the triton half was superseded by B-14).**
+
+- [x] OWNER decisions 1–6 answered (2026-12-14); each slice implements only what its decision authorizes.
+- [x] B-13a: SHA-256 verified per platform asset against the downloaded release assets (2026-12-14).
+- [x] B-13b: exact pairing resolved from the live index (2.14.1/0.29.1/2.11.1, cp312 platform coverage verified); GPU-profile plans byte-identical (suite-pinned).
+- [x] B-13b Windows leg: CPU trio installs + version-checks on the Windows test host Win x86_64 (2026-12-14, via the uv 0.8.22 venv; `2.14.1+cpu | 0.29.1+cpu | 2.11.1+cpu | cuda None`).
+- [x] B-13d llama half: disassembly evidence per family (8 binaries), vulkan → 0.3.38 landed; cpu stays 0.3.36 (its 0.3.38 Windows wheel rejected: 8538 zmm references — the class the pin policy guards).
+- [x] B-13d triton half: **superseded by B-14** — the owner chose the alignment route (x86_64 → torch 2.15.0+cu134), which makes triton-windows 3.9.0.post30 the officially guaranteed pairing on both GPU profiles; landed under B-14, inductor validation queued there.
+
+### 4.11 Known defects and audits
+
+**D-15 · Canvas law — the three landed CPU boxes removed (only the GPU grid-class acceptance stays open).**
+
+- [x] Picture canvas floor and alignment became `max(8, family.multiple)` / `% family.multiple` at both walls from family data — no per-family numbers in code. `model_families::canvas_grid` reads `multiple` from the bundled plugin (explicit family id only: families share CLIP types whose grids differ, so an unknown or grid-less family answers `jobs::LATENT_GRID` = 8 and the generic law stays the whole law). `jobs::canvas_fields` names the eight values that become a canvas (the latent pair, `refine.width/height`, `inputResize.width/height`, `inpaintCrop.targetWidth/targetHeight`) and `jobs::family_grid_refusal` is the single refusal home; `compile` walks it after the generic numeric table, and the door mirrors it in `agent_api/fill_plane.rs` (`check_image_canvas` for the dial pair, `check_family_grid` last inside `check_pairing_laws`, so the generic stock laws keep their own reason words and the family grid answers only what they cannot see). Proven on both walls per grid class in `agent_api::intent_truth_settings::p2_the_image_family_grid_law_refuses_both_walls_per_family` (anima /16, sdxl /64, sd15 /8 admitted) and `jobs::tests::the_family_grid_refuses_an_off_grid_canvas_and_names_the_family_grid` (canvas, refine, inputResize, inpaintCrop; an unnamed family stays at the 8-cell floor).
+- [x] Studio enforces the chosen family's grid (`Workbench::requiredCanvasGrid` = `family.multiple`, Director multi-reference stays 32, unknown family stays 8) and `src/lib/resolution.ts::validCanvas` now carries the latent floor 8 instead of 64, so the UI wall and the native wall agree; a refused direct intent names the family grid (`"Invalid width 24: anima pictures sit on a 16-pixel canvas grid…"`). Visible consequence, deliberately taken: a historical or hand-typed SDXL canvas that is not a 64-multiple (a 1000² square) is now refused instead of being padded inside the model — two Studio tests that asserted the padded acceptance were re-pointed to on-grid canvases (1088²) while keeping their actual subject (exact value survives history apply and the Forge handoff).
+- [x] Auto Refine's `crop_target` no longer floors at a hardcoded 64: the floor is one cell of the family grid (`grid` is the family's `multiple`, never below the latent floor), which is also what the `lib/resolution.ts::canvasSize` mirror it names has always done — the 64 was SDXL's number wearing a generic number again, and it moved a legal 8-grid/16-grid target (a 256:1 crop wanting 32) to 64. The 8192 edge and 16.7 M ceilings stay, and the target is re-measured by `jobs::compile` (canvas + family grid) when the pass queues, so a degenerate crop cannot reach the backend. `lib/resolution.ts::scaleInput` lost the same hardcoded 64 floor (it now floors at the model grid), and `lib/execution.ts` — the browser-side intent wall — carries the same law as the native one: floor 8 for the canvas, `refine`, `inputResize` and `inpaintCrop` targets, each measured against the family grid from the family plugin (`tests/execution.test.ts`: anima 24×24 and 1000×1024 refused, 512×768 admitted; sd15 56×56 admitted; sdxl 1000² refused; refine and inpaintCrop targets refused; a family-less intent keeps the 8-cell law).
