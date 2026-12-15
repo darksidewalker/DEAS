@@ -1194,7 +1194,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `sourceVideo` | [LTX-2 VID] | top-level | the LTX-2 source-video key ONLY — refused BY NAME on every other family |
 | `firstFrame`,`lastFrame` | [VID] | top-level | uploaded input image names; NO family gate at the door |
 | `chunks`,`audioEnhance` | [VID] | top-level | `chunks` an integer 2..=16; `audioEnhance` the stock audio wrapper block |
-| `streamDecode` | [H3 VID, LTX VID] | top-level | `true` only; H3 REQUIRES latent upscale, LTX admits any full-timeline row — refused BY NAME on other families (e.g. wan) |
+| `streamDecode` | [H3 VID, LTX VID, WAN VID] | top-level | `true` only; H3 REQUIRES latent upscale, LTX and WAN admit any full-timeline row — refused BY NAME on other families (e.g. image families: the closed key-set wall) |
 | `enhancedPreview` | [VID] | top-level | `{model,decoder:"tiny"}` |
 
 ### C. Operator notes

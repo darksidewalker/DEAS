@@ -420,8 +420,10 @@ pub(crate) fn auto_bounded(
     // policy since P-02b2 (owner decision 2026-12-15) and words its own line.
     let family_word = if crate::jobs_video::is_h3(intent["family"].as_str().unwrap_or_default()) {
         "H3"
-    } else {
+    } else if crate::jobs_video::is_ltx(intent["family"].as_str().unwrap_or_default()) {
         "LTX"
+    } else {
+        "Wan"
     };
     Some(format!(
         "HOST_MEMORY: the full-path estimate needs {} GiB system RAM ({} GiB in {} model files + {} GiB full-frame decode buffers) but {} GiB are available; the bounded streaming decode activates for this job instead ({} GiB with the measured decode allowance), owner decision 2026-12-15. The Stream {family_word} decode/export control stays as it was.",

@@ -13,6 +13,10 @@ pub(crate) fn is_h3(family: &str) -> bool {
 pub(crate) fn is_ltx(family: &str) -> bool {
     family == "ltx-2"
 }
+
+pub(crate) fn is_wan(family: &str) -> bool {
+    family == "wan"
+}
 const FIELDS: [&str; 17] = [
     "recipeId",
     "version",
@@ -99,9 +103,10 @@ const H3_INPUT_SCALING: [&str; 7] = [
     "Long side with divisible crop",
 ];
 /// Every class the three graphs can emit; prepare() checks each against object_info.
-pub(crate) const VIDEO_NODES: [&str; 43] = [
+pub(crate) const VIDEO_NODES: [&str; 44] = [
     "DEAS_H3StreamVideoSave",
     "DEAS_LTXStreamVideoSave",
+    "DEAS_WanStreamVideoSave",
     "ModelPreviewOverrideKJ",
     "DaSiWaH3TiledUpscale",
     "DaSiWaH3HiResRegenerate",
@@ -194,21 +199,28 @@ pub(crate) fn dial_blend_steps(steps: u64) -> u64 {
 /// the `streamDecode` validation in `validate`). Host-memory admission uses it to word its advice;
 /// P-02a automatic activation (owner decision 2026-12-15) uses it at prepare time to decide when
 /// the bounded path activates by itself under memory pressure. H3 rides latent upscale/regenerate
-/// (the incident's scope); LTX rides every full-timeline row (P-02b2) - both laws exclude segment
-/// export and full-IMAGE post-processing.
+/// (the incident's scope); LTX and Wan ride every full-timeline row (P-02b2/P-02c2) - all laws
+/// exclude segment export and full-IMAGE post-processing.
 pub(crate) fn stream_candidate(i: &Value) -> bool {
     let family = i["family"].as_str().unwrap_or_default();
     let scoped = if is_h3(family) {
         i.get("latentUpscale").is_some()
-    } else if is_ltx(family) {
+    } else if is_ltx(family) || is_wan(family) {
         true
     } else {
         return false;
     };
-    let continuity = if is_h3(family) { &i["h3"] } else { &i["ltx"] };
+    // Wan has no continuity concept; H3 and LTX exclude segment export.
+    let continuity = if is_h3(family) {
+        Some(&i["h3"])
+    } else if is_ltx(family) {
+        Some(&i["ltx"])
+    } else {
+        None
+    };
     is_video(i)
         && scoped
-        && continuity["continuity"]["outputMode"] != "segment"
+        && continuity.is_none_or(|c| c["continuity"]["outputMode"] != "segment")
         && i.get("videoPost").is_none()
         && i.get("faceRefine").is_none()
         && !matches!(
@@ -1738,14 +1750,21 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         if stream != &json!(true) {
             return Err("streamDecode must be true or omitted".into());
         }
-        if !is_h3(family) && !is_ltx(family) {
-            return Err("streamDecode requires MiniMax H3 or LTX video rows".into());
+        if !is_h3(family) && !is_ltx(family) && !is_wan(family) {
+            return Err("streamDecode requires MiniMax H3, LTX or Wan video rows".into());
         }
         if is_h3(family) && i.get("latentUpscale").is_none() {
             return Err("streamDecode requires H3 latent upscale or regenerate".into());
         }
-        let stream_continuity = if is_h3(family) { &i["h3"] } else { &i["ltx"] };
-        if stream_continuity["continuity"]["outputMode"] == "segment" {
+        // Wan has no continuity concept; H3 and LTX exclude segment export.
+        let stream_continuity = if is_h3(family) {
+            Some(&i["h3"])
+        } else if is_ltx(family) {
+            Some(&i["ltx"])
+        } else {
+            None
+        };
+        if stream_continuity.is_some_and(|c| c["continuity"]["outputMode"] == "segment") {
             return Err("streamDecode requires the full timeline; new-segment decode needs the pack's exact crop and audio wiring".into());
         }
         if i.get("videoPost").is_some() || i.get("faceRefine").is_some() {
@@ -2699,6 +2718,22 @@ fn wan(i: &Value) -> Result<Value, String> {
     combine(&mut g, images, audio, fps, i);
     if needs_post_baseline(i) {
         baseline_combine(&mut g, json!(["6", 0]), None, i["frameRate"].clone(), i);
+    }
+    if i["streamDecode"] == true {
+        // Keep the exact house encoding/naming settings; the Wan stream saver decodes the video
+        // pixels itself (the adapter replicates its stock window loop), so the eager decode leg
+        // dies and the saver rides the KL latent. Wan rows are video-only and stream scope never
+        // has a baseline product (needs_post_baseline requires the excluded post-processing).
+        let saver = &mut g["7"];
+        saver["class_type"] = json!("DEAS_WanStreamVideoSave");
+        let inputs = saver["inputs"].as_object_mut().unwrap();
+        inputs.remove("images");
+        inputs.remove("audio");
+        inputs.remove("pingpong");
+        inputs.remove("pass_frames");
+        inputs.insert("samples".into(), json!(["KL", 0]));
+        inputs.insert("vae".into(), json!(["V", 0]));
+        g.as_object_mut().unwrap().remove("6");
     }
     Ok(g)
 }

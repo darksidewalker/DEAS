@@ -3593,6 +3593,7 @@ pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, St
             "DaSiWa_EnhancedVideoCombine"
                 | "DEAS_H3StreamVideoSave"
                 | "DEAS_LTXStreamVideoSave"
+                | "DEAS_WanStreamVideoSave"
                 | "DEAS_H3FaceRefineStreamSave"
         )
     ) {
@@ -3809,6 +3810,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                                         "DaSiWa_EnhancedVideoCombine"
                                             | "DEAS_H3StreamVideoSave"
                                             | "DEAS_LTXStreamVideoSave"
+                                            | "DEAS_WanStreamVideoSave"
                                             | "DEAS_H3FaceRefineStreamSave"
                                     )
                                 ) || o["format"]

@@ -317,22 +317,38 @@ fn image_postprocess_ready(nodes: &Value) -> bool {
 
 // The fused saver owns the lazy baseline barrier; a same-named eager wrapper is not bounded.
 fn stream_saver_ready(nodes: &Value, name: &str) -> bool {
+    // The Wan saver is video-only: no audio slot, and no baseline product in stream scope.
+    let video_only = name == "DEAS_WanStreamVideoSave";
     let node = &nodes[name];
     let required = &node["input"]["required"];
     let optional = &node["input"]["optional"];
     let eager = |spec: &Value| spec[1].get("lazy").is_none_or(|lazy| lazy == false);
-    let primitives = [
-        ("vae", "VAE"),
-        ("audio_vae", "VAE"),
-        ("frame_rate", "FLOAT"),
-        ("quality", "INT"),
-        ("filename_prefix", "STRING"),
-        ("save_metadata", "BOOLEAN"),
-        ("save_output", "BOOLEAN"),
-        ("crop_to_audio", "BOOLEAN"),
-        ("save_first_frame", "BOOLEAN"),
-        ("save_last_frame", "BOOLEAN"),
-    ];
+    let primitives: Vec<(&str, &str)> = if video_only {
+        vec![
+            ("vae", "VAE"),
+            ("frame_rate", "FLOAT"),
+            ("quality", "INT"),
+            ("filename_prefix", "STRING"),
+            ("save_metadata", "BOOLEAN"),
+            ("save_output", "BOOLEAN"),
+            ("crop_to_audio", "BOOLEAN"),
+            ("save_first_frame", "BOOLEAN"),
+            ("save_last_frame", "BOOLEAN"),
+        ]
+    } else {
+        vec![
+            ("vae", "VAE"),
+            ("audio_vae", "VAE"),
+            ("frame_rate", "FLOAT"),
+            ("quality", "INT"),
+            ("filename_prefix", "STRING"),
+            ("save_metadata", "BOOLEAN"),
+            ("save_output", "BOOLEAN"),
+            ("crop_to_audio", "BOOLEAN"),
+            ("save_first_frame", "BOOLEAN"),
+            ("save_last_frame", "BOOLEAN"),
+        ]
+    };
     let combos: [(&str, &[&str]); 6] = [
         ("codec", &crate::jobs_video::CODECS),
         ("container", &crate::jobs_video::CONTAINERS),
@@ -348,9 +364,10 @@ fn stream_saver_ready(nodes: &Value, name: &str) -> bool {
             .is_some_and(|fields| fields.len() == primitives.len() + combos.len() + 1)
         && required["samples"][0] == "LATENT"
         && required["samples"][1]["lazy"] == true
-        && optional["baseline"][0] == "STRING"
-        && eager(&optional["baseline"])
-        && optional["baseline"][1]["default"] == ""
+        && (video_only
+            || (optional["baseline"][0] == "STRING"
+                && eager(&optional["baseline"])
+                && optional["baseline"][1]["default"] == ""))
         && optional["seed"][0] == "INT"
         && eager(&optional["seed"])
         && primitives
@@ -597,7 +614,7 @@ fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
     let mut evidence = json!({
         "baseUrl":base.as_str(), "recipeId":"checkpoint-text-to-image-diagnostic", "version":1,
         "allowlist":{
-            "nodes":REQUIRED_NODES.iter().chain(OPTIONAL_NODES.iter()).chain(SIGMA_NODES.iter()).chain(OPTION_NODES.iter()).chain(crate::jobs_sam3::NODES.iter()).chain(crate::jobs_sam3_video::NODES.iter()).chain(crate::jobs_face_refine::ALLOW_NODES.iter()).chain(crate::jobs::H3_EDIT_NODES.iter()).chain(crate::jobs_video::VIDEO_NODES.iter()).chain(crate::jobs_video::H3_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_DIRECTOR_NODES.iter()).chain(crate::jobs_video::DIAL_NODES.iter()).chain(crate::jobs_video_post::POST_NODES.iter()).chain(crate::jobs_music::MUSIC_NODES.iter()).chain(crate::jobs_music::ace::NODES.iter()).filter(|name| definitions.contains_key(**name) && (**name != "DEAS_LyingSigmaSampler" || lying_sigma_ready(nodes)) && (**name != crate::jobs::ANIMA_LORA_NODE || anima_lora_ready(nodes)) && (**name != "DEAS_SAM3ShotMask" || sam3_shot_mask_ready(nodes)) && (**name != "DEAS_SAM3VideoWindow" || sam3_video_window_ready(nodes)) && (**name != "DEAS_H3FaceRefine" || face_refine_ready(nodes)) && (!crate::jobs_face_refine::STREAM_NODES.contains(*name) || face_refine_stream_ready(nodes)) && (**name != "DEAS_ImagePostprocessGate" || image_postprocess_ready(nodes)) && (**name != "DEAS_VideoPostprocessGate" || video_postprocess_ready(nodes)) && ((**name != "DEAS_H3StreamVideoSave" && **name != "DEAS_LTXStreamVideoSave") || stream_saver_ready(nodes, name)) && (**name != "ModelPreviewOverrideKJ" || video_preview_ready(nodes)) && (**name != "DaSiWa_SeamlessLoop" || seamless_loop_ready(nodes))).collect::<Vec<_>>(),
+            "nodes":REQUIRED_NODES.iter().chain(OPTIONAL_NODES.iter()).chain(SIGMA_NODES.iter()).chain(OPTION_NODES.iter()).chain(crate::jobs_sam3::NODES.iter()).chain(crate::jobs_sam3_video::NODES.iter()).chain(crate::jobs_face_refine::ALLOW_NODES.iter()).chain(crate::jobs::H3_EDIT_NODES.iter()).chain(crate::jobs_video::VIDEO_NODES.iter()).chain(crate::jobs_video::H3_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_DIRECTOR_NODES.iter()).chain(crate::jobs_video::DIAL_NODES.iter()).chain(crate::jobs_video_post::POST_NODES.iter()).chain(crate::jobs_music::MUSIC_NODES.iter()).chain(crate::jobs_music::ace::NODES.iter()).filter(|name| definitions.contains_key(**name) && (**name != "DEAS_LyingSigmaSampler" || lying_sigma_ready(nodes)) && (**name != crate::jobs::ANIMA_LORA_NODE || anima_lora_ready(nodes)) && (**name != "DEAS_SAM3ShotMask" || sam3_shot_mask_ready(nodes)) && (**name != "DEAS_SAM3VideoWindow" || sam3_video_window_ready(nodes)) && (**name != "DEAS_H3FaceRefine" || face_refine_ready(nodes)) && (!crate::jobs_face_refine::STREAM_NODES.contains(*name) || face_refine_stream_ready(nodes)) && (**name != "DEAS_ImagePostprocessGate" || image_postprocess_ready(nodes)) && (**name != "DEAS_VideoPostprocessGate" || video_postprocess_ready(nodes)) && ((**name != "DEAS_H3StreamVideoSave" && **name != "DEAS_LTXStreamVideoSave" && **name != "DEAS_WanStreamVideoSave") || stream_saver_ready(nodes, name)) && (**name != "ModelPreviewOverrideKJ" || video_preview_ready(nodes)) && (**name != "DaSiWa_SeamlessLoop" || seamless_loop_ready(nodes))).collect::<Vec<_>>(),
             "checkpoints":combo(nodes, "CheckpointLoaderSimple", "ckpt_name")?,
             "videos":options(nodes, "LoadVideo", "file", crate::jobs::model_name),
             "loras":combo(nodes, "LoraLoader", "lora_name")?,
@@ -1125,6 +1142,58 @@ mod tests {
         info["DEAS_H3StreamVideoSave"] = saver;
         info["DEAS_H3StreamVideoSave"]["output_node"] = json!(false);
         assert!(!listed(&info));
+    }
+
+    #[test]
+    fn the_wan_stream_saver_readiness_knows_the_video_only_schema() {
+        let base = reqwest::Url::parse("http://127.0.0.1:8188/").unwrap();
+        let mut info = nodes();
+        let mut required = json!({"samples":["LATENT",{"lazy":true}],"vae":["VAE"],"frame_rate":["FLOAT"],"quality":["INT"],"filename_prefix":["STRING"]});
+        for key in [
+            "save_metadata",
+            "save_output",
+            "crop_to_audio",
+            "save_first_frame",
+            "save_last_frame",
+        ] {
+            required[key] = json!(["BOOLEAN"]);
+        }
+        for (key, choices) in [
+            ("codec", json!(crate::jobs_video::CODECS)),
+            ("container", json!(crate::jobs_video::CONTAINERS)),
+            ("bit_depth", json!(crate::jobs_video::BIT_DEPTHS)),
+            ("audio_codec", json!(crate::jobs_video::AUDIO_CODECS)),
+            ("audio_bitrate", json!(crate::jobs_video::AUDIO_BITRATES)),
+            ("log_level", json!(["Standard", "Verbose"])),
+        ] {
+            required[key] = json!([choices]);
+        }
+        // Video-only: no audio_vae slot, and no baseline product in stream scope.
+        let saver = json!({"input":{"required":required,"optional":{"seed":["INT"]}},"output":["IMAGE","STRING"],"output_node":true});
+        let listed = |info: &Value| {
+            parse(&base, info).unwrap()["allowlist"]["nodes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("DEAS_WanStreamVideoSave"))
+        };
+        assert!(!listed(&info));
+        info["DEAS_WanStreamVideoSave"] = saver.clone();
+        assert!(listed(&info));
+        // The schemas do not cross: the H3 shape (audio_vae + baseline) is not the Wan law and
+        // vice versa - a drifted or mislabelled saver never rides the allowlist.
+        let mut h3_required = required.clone();
+        h3_required["audio_vae"] = json!(["VAE"]);
+        info["DEAS_WanStreamVideoSave"] = json!({"input":{"required":h3_required,"optional":{"baseline":["STRING",{"default":""}],"seed":["INT"]}},"output":["IMAGE","STRING"],"output_node":true});
+        assert!(!listed(&info));
+        info["DEAS_H3StreamVideoSave"] = json!({"input":{"required":required.clone(),"optional":{"seed":["INT"]}},"output":["IMAGE","STRING"],"output_node":true});
+        // The H3 name with the video-only shape fails its own law (audio_vae + baseline required).
+        let h3_listed = |info: &Value| {
+            parse(&base, info).unwrap()["allowlist"]["nodes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("DEAS_H3StreamVideoSave"))
+        };
+        assert!(!h3_listed(&info));
     }
 
     #[test]

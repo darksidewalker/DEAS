@@ -102,14 +102,60 @@ fn h3_stream_decode_refuses_unsupported_explicit_requests() {
         json!({"session":"deas","sourceId":"","action":"","capture":true,"outputMode":"segment"});
     assert!(compile(&segment).unwrap_err().contains("full timeline"));
     base.as_object_mut().unwrap().remove("latentUpscale");
-    // H3 still needs its latent upscale; wan has no stream leg at all (LTX rows admit the
-    // control without one - P-02b2, pinned by the LTX tests below).
+    // H3 still needs its latent upscale; LTX and Wan rows admit the control without one
+    // (P-02b2/P-02c2, pinned by the LTX/Wan tests below).
     let mut no_upscale = base.clone();
     no_upscale["streamDecode"] = json!(true);
     assert!(compile(&no_upscale).unwrap_err().contains("requires H3"));
-    let mut wan_row = wan();
-    wan_row["streamDecode"] = json!(true);
-    assert!(compile(&wan_row).unwrap_err().contains("MiniMax H3 or LTX"));
+}
+
+#[test]
+fn wan_stream_decode_replaces_the_whole_rgb_decoder() {
+    let mut i = wan();
+    let original = compile(&i).unwrap();
+    i["streamDecode"] = json!(true);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["7"]["class_type"], "DEAS_WanStreamVideoSave");
+    // The single saver rides the KL latent the eager decoder read; Wan rows are video-only and
+    // stream scope never has a baseline product.
+    assert_eq!(
+        g["7"]["inputs"]["samples"],
+        original["6"]["inputs"]["samples"]
+    );
+    assert_eq!(g["7"]["inputs"]["vae"], json!(["V", 0]));
+    assert_eq!(
+        g["7"]["inputs"]["filename_prefix"],
+        original["7"]["inputs"]["filename_prefix"]
+    );
+    assert!(g["7"]["inputs"].get("images").is_none());
+    assert!(g["7"]["inputs"].get("audio").is_none());
+    assert!(g.get("6").is_none(), "whole RGB node 6");
+    assert!(g.get("B7").is_none());
+    i.as_object_mut().unwrap().remove("streamDecode");
+    assert_eq!(compile(&i).unwrap().to_string(), original.to_string());
+}
+
+#[test]
+fn wan_stream_decode_refuses_post_and_animated_images() {
+    let mut base = wan();
+    base["streamDecode"] = json!(true);
+    for (field, value, reason) in [
+        ("faceRefine", face_block(), "full-IMAGE"),
+        (
+            "videoPost",
+            json!({"upscaleModel":"2x.safetensors"}),
+            "full-IMAGE",
+        ),
+        (
+            "output",
+            json!({"container":"Animated WebP"}),
+            "video container",
+        ),
+    ] {
+        let mut i = base.clone();
+        i[field] = value;
+        assert!(compile(&i).unwrap_err().contains(reason), "{field}");
+    }
 }
 
 #[test]

@@ -2481,9 +2481,12 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
             if value != &json!(true) {
                 return Err(invalid("streamDecode must be true or omitted".to_owned()));
             }
-            if !crate::jobs_video::is_h3(family) && !crate::jobs_video::is_ltx(family) {
+            if !crate::jobs_video::is_h3(family)
+                && !crate::jobs_video::is_ltx(family)
+                && !crate::jobs_video::is_wan(family)
+            {
                 return Err(mode_unsupported(format!(
-                    "'streamDecode' requires MiniMax H3 latent upscale or an LTX video row; family '{family}' has no stream leg"
+                    "'streamDecode' requires a MiniMax H3, LTX or Wan video row; family '{family}' has no stream leg"
                 )));
             }
         }
@@ -8289,8 +8292,9 @@ mod tests {
 
     #[test]
     fn the_stream_decode_door_names_the_families_with_a_leg() {
-        // P-02b2: LTX rows admit the explicit control at the door (the stock compile owns the
-        // scope law); wan has no bounded path and the door refuses by name before any intent.
+        // P-02b2/P-02c2: LTX and Wan rows admit the explicit control at the door (the stock
+        // compile owns the scope law); an image family has no stream leg and the door refuses
+        // by name before any intent is built.
         let request = extras(
             r#"{"checkpoint":"ltx/model.safetensors","positivePrompt":"x",
                 "diffusion":{"textEncoder":"gemma.safetensors","clipType":"ltxv","vae":"video_vae.safetensors"},
@@ -8305,11 +8309,19 @@ mod tests {
                 "diffusion":{"textEncoder":"umt5_xxl.safetensors","clipType":"wan","vae":"wan_2.1_vae.safetensors"},
                 "wan":{"lowModel":"wan_low.safetensors","shiftHigh":5.0,"shiftLow":1.0,"refinerStep":2},"streamDecode":true}"#,
         );
+        fill("wan", "i2v", None, &sheet("{}"), Some(&wan_request))
+            .expect("a Wan row admits the stream leg at the door");
+        // An image family's closed key-set wall refuses the key before any family arm: the
+        // hint names it, and the closed set stays the stock compiler's optional keys plus the
+        // slots and controls.
         let refused = body(
-            fill("wan", "i2v", None, &sheet("{}"), Some(&wan_request))
-                .expect_err("wan has no stream leg"),
+            fill("krea-2", "t2i", None, &sheet("{}"), Some(&extras(
+                r#"{"checkpoint":"krea/model.safetensors","positivePrompt":"x",
+                    "diffusion":{"textEncoder":"qwen3vl_4b.safetensors","clipType":"krea2","vae":"qwen_image_vae.safetensors"},"streamDecode":true}"#,
+            )))
+                .expect_err("an image family has no stream leg"),
         );
-        assert_eq!(refused["reason"], "modeUnsupported");
+        assert_eq!(refused["reason"], "bodyInvalid");
         assert!(hint_names(&refused, "streamDecode"));
     }
 

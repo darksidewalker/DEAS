@@ -2,6 +2,8 @@
 
 ## 0.4.8 (unreleased)
 
+- **Changed: long Wan video runs protect themselves the way H3 and LTX runs already do.** When a run's memory estimate exceeds the RAM the system reports as available, Wan jobs switch automatically to the bounded streaming decode/export — the same products, the pixel buffers stay out of RAM — and say so in Logs. Wan rows are video-only, so there is no audio lane to bound; the Agent API can also request the path explicitly (`streamDecode`); Studio's dock switch stays H3-only for now.
+
 - **Changed: long LTX video runs protect themselves the way H3 runs already do.** When a run's memory estimate exceeds the RAM the system reports as available, LTX jobs switch automatically to the bounded streaming decode/export — the same paired products, the pixel buffers stay out of RAM — and say so in Logs. The Agent API can also request it explicitly (`streamDecode`); Studio's dock switch stays H3-only for now.
 
 - **Changed: Qwen-Image-2.1 reference rows admit a resolution knob.** Agent API rows may pass `resolution` (0..4096) inside `nativeImageReference` on Qwen-Image-2.1 families: the references are then resized to about that area, preserving their aspect, and the model's own size law owns the output. Studio rows keep their previous behaviour (references at their own size, the first picture pinned to the canvas); a Studio control is not part of this change.

@@ -509,6 +509,29 @@ fn auto_bounded_covers_ltx_full_timeline_rows() {
     assert!(auto_bounded(&json!({}), &segment, &roots, headroom(0.5)).is_none());
 }
 
+/// P-02c2: Wan rides the same policy - every full-timeline row is a candidate (wan has no latent
+/// upscale and no continuity), and the Logs line names the family's control.
+#[test]
+fn auto_bounded_covers_wan_full_timeline_rows() {
+    let root = tempfile::tempdir().unwrap(); // no model files: the pixel batch alone must fire
+    let roots = [root.path().to_path_buf()];
+    let wan_intent = json!({
+        "recipeId": "video-generation", "family": "wan", "version": 1.0,
+        "frames": 362, "frameRate": 24, "width": 736, "height": 928,
+        "output": {"container": "MP4"}
+    });
+    let message = auto_bounded(&json!({}), &wan_intent, &roots, headroom(0.5))
+        .expect("the pixel batch alone exceeds the available RAM: the bounded path activates");
+    assert!(
+        message.contains("Stream Wan decode/export control stays"),
+        "{message}"
+    );
+    // Post-processing keeps wan on the full path (the exclusion the stream scope shares).
+    let mut posted = wan_intent.clone();
+    posted["videoPost"] = json!({"upscaleModel":"2x.safetensors"});
+    assert!(auto_bounded(&json!({}), &posted, &roots, headroom(0.5)).is_none());
+}
+
 /// Never invent a switch when nothing resolved; a pixel batch alone is still a real demand the
 /// bounded path removes.
 #[test]
