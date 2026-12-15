@@ -1,5 +1,21 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## MD-10 — Edit slice A: the cond node wires reference pictures (slice + gates, 2026-12-15)
+
+The delivered PLAN box, verbatim:
+
+> - [ ] Edit slice: reference pictures through the node's autogrow `image_1..N` inputs (`image_1` = the picture to edit, `<Picture n>` labels), reusing the image-reference contract; both-compiler tests and no-regression for the video H3 reference path.
+
+**Split (2026-12-15).** The box is bigger than one turn — it spans the Rust graph compiler, the TS compiler (`execution.ts`) and the Studio reference UI — so it split into slice A (this one: the Rust compile wiring plus its exact-graph test and the video no-regression) and slice B (the family's `imagePrompting` metadata, the Workbench h3 reference mapping on t2i rows, the TS compiler's cond-node branch and the both-compiler agreement tests).
+
+**Implementation (slice A, rides the unreleased 0.4.8).** The owned core node `MiniMaxH3ImageConditioning` (`comfy_extras/nodes_minimax_h3.py:740`) autogrows optional `image_1..N` inputs ("image_1 is the picture to edit", pictures labelled `<Picture n>` in the prompt, max 100); the family's compile arm built the node with clip/prompt/canvas/vae only, so a row's references were silently dropped. `jobs.rs`'s cond-node arm now wires the intent's `nativeImageReference.images` in order: `RI{n}` `LoadImage` nodes feed `image_{n+1}`, exactly the node contract. No new validation law was needed — the existing native-reference law already passes this family: the pairing is `(method "minimax-h3", clipType "minimax")` and the family's clip type is `minimax`, with the 1..8 cap and safe-name law unchanged (the node's own 100 stays the node's). The canvas stays the row's explicit pair on the family's 16 grid (the node's 0-means-image_1-size behaviour is not adopted, and the video `h3_edit` path's 32 px edit law belongs to the video graph — a future owner ruling can tighten the image edit canvas if wanted). The video H3 reference path (`h3_edit`, its Director timeline and the `MiniMaxH3ReferenceToVideo` encoder) is a different arm and was not touched.
+
+**Tests.** New `minimax_h3_image_edit_wires_reference_pictures_into_the_autogrow_inputs`: a three-picture row compiles to `image_1..image_3` fed by `RI0..RI2` with the picture-to-edit first, while canvas, VAE anchor, zeroed negative and the latent leg stay byte-identical to the t2i graph. No-regression: the targeted `minimax` filter passed 21/21 and the whole `h3` filter 128/128 — detection, component matching, the video edit/still arms and the ref2v path all green.
+
+**Gates (2026-12-15, this host).** Targeted `cargo test --lib -- minimax` → 21 passed; `-- h3` → 128 passed; full lib suite (`--test-threads=1`): 2338 passed, the same two `backend::tests` subprocess flakes documented above (pass alone; the +1 over the dialect run is the new edit test). `rustfmt --edition 2021 --check`: `jobs.rs` 0 self-diffs; `jobs_tests.rs` carries 13 pre-existing drifts at lines 3765–3923, far from the new test and left alone (the file's known house state, like `fill_plane.rs`'s 36). `git diff --check` clean. No TS/Rust change beyond the one arm, so no frontend gate applies.
+
+**Known seam (slice B).** `execution.ts` skips `minimax-h3` references entirely ("part of the native H3 edit graph, not a prompt-encoder swap" — true for the video arm); for this family the TS compiler must grow a cond-node branch wiring `RI{n}` into graph node 2's `image_{n+1}`, and the Studio must expose the reference controls (the family gains `imagePrompting: "minimax-h3"`, the h3 `<Picture n>` mapping already exists in `Workbench.tsx` for i2i rows).
+
 ## MD-10 — Prompt Forge dialect: the MiniMax H3 Image writer (slice + gates, 2026-12-15)
 
 The delivered PLAN box, verbatim:

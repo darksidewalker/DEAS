@@ -6363,6 +6363,37 @@ fn minimax_h3_image_compiles_the_conditioning_node_with_its_latent_output() {
 }
 
 #[test]
+fn minimax_h3_image_edit_wires_reference_pictures_into_the_autogrow_inputs() {
+    let mut value = intent();
+    value["checkpoint"] = json!("minimax_h3_image_pruned_bf16.safetensors");
+    value["width"] = json!(2048);
+    value["height"] = json!(2048);
+    value["steps"] = json!(6);
+    value["cfg"] = json!(1);
+    value["sampler"] = json!("euler");
+    value["scheduler"] = json!("simple");
+    value["family"] = json!("minimax-h3-image");
+    value["diffusion"] = json!({"textEncoder":"qwen3vl_32b_minimax_h3_int8_convrot.safetensors","clipType":"minimax","vae":"minimax_h3_image_vae_fp16.safetensors","family":"minimax-h3-image"});
+    // MD-10 edit slice A: image_1 is the picture to edit, the rest are <Picture n> references
+    // (the node's own labelling); the canvas, the zeroed negative and the latent leg stay put.
+    value["nativeImageReference"] =
+        json!({"method":"minimax-h3","images":["edit.png","ref_one.png","ref_two.png"]});
+    let g = compile(&value).unwrap();
+    assert_eq!(g["2"]["class_type"], json!("MiniMaxH3ImageConditioning"));
+    assert_eq!(g["2"]["inputs"]["image_1"], json!(["RI0", 0]));
+    assert_eq!(g["2"]["inputs"]["image_2"], json!(["RI1", 0]));
+    assert_eq!(g["2"]["inputs"]["image_3"], json!(["RI2", 0]));
+    assert_eq!(g["RI0"]["class_type"], json!("LoadImage"));
+    assert_eq!(g["RI0"]["inputs"]["image"], json!("edit.png"));
+    assert_eq!(g["RI2"]["inputs"]["image"], json!("ref_two.png"));
+    assert_eq!(g["2"]["inputs"]["width"], json!(2048));
+    assert_eq!(g["2"]["inputs"]["height"], json!(2048));
+    assert_eq!(g["2"]["inputs"]["vae"], json!(["V", 0]));
+    assert_eq!(g["3"]["class_type"], json!("ConditioningZeroOut"));
+    assert_eq!(g["5"]["inputs"]["latent_image"], json!(["2", 1]));
+}
+
+#[test]
 fn flux2_compiles_the_family_scheduler_instead_of_ksampler() {
     let mut value = intent();
     value["checkpoint"] = json!("flux-2-klein-base-4b-fp8.safetensors");

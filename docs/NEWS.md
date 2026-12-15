@@ -13,6 +13,8 @@
 
 - **Added: Prompt Forge writes for MiniMax H3 Image.** The family has its own dialect now: Prompt Forge (and Chat) expand your idea into the detailed whole-image description the model expects — in the observer voice it was trained on — without needing the official prompt-enhancer model. The writer keeps your direction, names every element you gave it, and explains what it changed.
 
+- **Added: MiniMax H3 Image can now edit from reference pictures — first half.** Rows carrying reference pictures reach the graph: the first picture is the one to edit, the rest are `<Picture n>` references the prompt can name. The Studio's reference controls for this family land in the next slice; the Agent API plane can use the references today.
+
 ## 0.4.7 BETA
 
 - **New: native Windows 11 ARM64 support.** DEAS now installs and runs natively on Windows-on-ARM (Snapdragon) PCs — backend provisioning, self-update and an ARM64 build. NVIDIA is the only ARM64 GPU path (torch `2.15.0` / torchvision `0.29.2` / torchaudio `2.11.1` `+cu135` from NVIDIA's out-of-tree index, compute capability 7.5–12.x, driver ≥ 580); the CPU and AMD backends are blocked with a named reason (no upstream Windows ARM64 wheels for them) and local GGUF Prompt Forge/Chat is unavailable there (sdist-only upstream) — everything else installs and runs. Developed and verified natively by @rainyhead0 on Windows 11 ARM64 with a Blackwell GPU (clean install → owned backend → SDXL generation). (#109)

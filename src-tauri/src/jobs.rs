@@ -1491,6 +1491,17 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         // The conditioning node anchors reference latents through the VAE (optional input, wired
         // per the official Comfy-Org H3-Image templates even for text-to-image).
         graph["2"]["inputs"]["vae"] = vae.clone();
+        // MD-10 edit slice A: the family's native reference pictures ride the node's autogrow
+        // inputs - image_1 is the picture to edit, the rest are <Picture n> references under the
+        // node's own prompt labelling. The video H3 edit graph (h3_edit) keeps its own lanes.
+        if let Some(images) = i["nativeImageReference"]["images"].as_array() {
+            for (n, image) in images.iter().enumerate() {
+                let id = format!("RI{n}");
+                graph[&id] = json!({"class_type":"LoadImage","inputs":{"image":image}});
+                let key = format!("image_{}", n + 1);
+                graph["2"]["inputs"][&key] = json!([id, 0]);
+            }
+        }
     }
     if recipe.encode_node.is_none() {
         if recipe.zero_negative {
