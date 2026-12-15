@@ -91,15 +91,13 @@ fn default_edges(family: &str) -> (u64, u64) {
 /// * (LEG M14b) the fourteen `music`/`t2m` ace-step exclusions are RETIRED: the
 ///   door opened the ACE-Step arm, so the seven `t2m`-declaring rows ride the
 ///   matrix beside YuE2. Every exclusion below carries a still-live stock reason.
-/// * `refine`/`upscale` over moss-image: the moss law refuses `refine` and
-///   `upscaleModel` outright (jobs.rs:602-615, mirrored at the door by
-///   `FAMILY_KEY_REFUSALS`), and both modes cannot run without one of them — pinned by
-///   `negative_moss_image_refuses_the_modes_whose_required_keys_it_refuses`.
-const COMBO_EXCLUSIONS: [(&str, &str, &str); 7] = [
+/// * `refine`/`upscale` over moss-image: RETIRED 2026-12-15 — the owner decision
+///   opened the refine/upscale post pass for MOSS-Image; the family law and the
+///   `FAMILY_KEY_REFUSALS` door mirror lifted `refine`/`upscaleModel`, so both
+///   modes now cross the matrix for the family.
+const COMBO_EXCLUSIONS: [(&str, &str, &str); 5] = [
     ("ref2va", "minimax-h3-hyperflow", "REF2VA media is the H3 Director leg"),
     ("ref2va", "ltx-2", "REF2VA media is the H3 Director leg"),
-    ("refine", "moss-image", "moss refuses refine and upscaleModel (jobs.rs:602)"),
-    ("upscale", "moss-image", "moss refuses refine and upscaleModel (jobs.rs:602)"),
     ("refine", "minimax-h3", "the H3 image-edit path forbids the refine leg (jobs.rs:658-663)"),
     ("refine", "flux2", "stock-side null: refine over a sigmaNode recipe emits SamplerCustomAdvanced.model=null — pinned by the evidence test below"),
     ("refine", "flux3", "stock-side null: refine over a sigmaNode recipe emits SamplerCustomAdvanced.model=null — pinned by the evidence test below"),
@@ -881,15 +879,24 @@ async fn negative_partial_video_output_block_refuses_both_walls_the_block_is_all
 }
 
 #[tokio::test]
-async fn negative_moss_image_refuses_the_modes_whose_required_keys_it_refuses() {
+async fn moss_image_admits_the_refine_and_upscale_modes_the_family_law_opened() {
     let kit = Kit::new();
-    // The two matrix exclusions with a reachable refusal: moss-image refuses `refine`
-    // and `upscaleModel` (the family law, jobs.rs:602-615, mirrored at the door), and
-    // those modes cannot run without one of them.
-    let body = image_body("refine", "moss-image", json!({}));
-    door_refusal(&kit, &body, ErrorKind::ModeUnsupported, "refine").await;
-    let body = image_body("upscale", "moss-image", json!({}));
-    door_refusal(&kit, &body, ErrorKind::ModeUnsupported, "upscaleModel").await;
+    // The 2026-12-15 owner decision lifted the moss `refine`/`upscaleModel` door
+    // refusals: both modes now fill and compile for the family (the p4 matrix pins
+    // the cells; `fill_plane::moss_image_refusals_and_drops_follow_the_stock_law`
+    // pins the remaining sigmas/options law).
+    let refine =
+        stock_compile(&fill_intent(&kit, &image_body("refine", "moss-image", json!({}))).await);
+    assert!(
+        first_node_of_class(&refine, "DEAS_ImagePostprocessGate").is_some(),
+        "the moss refine cell lost the post gate"
+    );
+    let upscale =
+        stock_compile(&fill_intent(&kit, &image_body("upscale", "moss-image", json!({}))).await);
+    assert!(
+        first_node_of_class(&upscale, "ImageUpscaleWithModel").is_some(),
+        "the moss upscale cell lost the learned upscale"
+    );
 }
 
 /* ----------------------------------- P4: the matrix ---------------------------------- */
@@ -910,8 +917,11 @@ async fn p4_combo_matrix_every_supported_mode_family_cell_lands_its_settings_car
     // t2i (27) and refine (24) gates; i2i/inpaint/upscale stay out (no i2i pipeline).
     // 2026-12-12 (M-03): +2 for ace-music-flash — the music and t2m rows take the
     // official-core family (8 → 9 each); no other row crosses its gates.
+    // 2026-12-15 (owner decision): +2 — MOSS-Image joins the refine gate (the moss
+    // exclusion retired with the family law) and the upscale gate (no image-mode
+    // exclusion remains for it): refine 24 → 25, upscale 25 → 26.
     assert_eq!(
-        cells, 160,
+        cells, 162,
         "the derived matrix size drifted from the sheet: {table:?}"
     );
     for (mode, families) in table {

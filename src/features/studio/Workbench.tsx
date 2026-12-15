@@ -926,7 +926,6 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const moss=family?.id==='moss-image';
  const mossIssues:{name:string;reset:()=>void}[]=!moss?[]:[
   ...(['attention','cache','compile','vae','sigmas'] as const).filter(k=>k==='vae'?optionsPref.vae==='tiled':!!optionsPref[k]?.trim()).map(k=>({name:t(`studio.run.opt.${k}`),reset:()=>setOptions({...optionsPref,[k]:defaultOptions[k]})})),
-  ...(post?[{name:t('studio.run.dock.post'),reset:()=>setPost(false)}]:[]),
   ...(pipeline==='i2i'&&visibleImages(layers).length?[{name:t('studio.editor.layers'),reset:()=>setLayers(layers.map(l=>({...l,visible:false})))}]:[]),
   ...(pipeline==='i2i'&&inputScaling==='pad'?[{name:t('studio.run.resolution.scaling'),reset:()=>setInputScaling('off')}]:[]),
  ];
@@ -1195,7 +1194,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  /** `only` = Post-process: the refine/upscale pass alone on that image (an image-to-image job), without a first generation. */
  /** `step` = a continuity planner step (H3): its seconds and action replace the controls, and the finished job's clip is pinned to it. */
  async function run(only?:{image:string;size:Size;src:string;item:MediaItem;upscaleOnly?:boolean},step?:{index:number;all:boolean},chat?:{positive:string;negative:string;size?:Size}):Promise<{job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>{
-  if(!native||stopLock.current||admissionBlocked||samBusy||nativeRefining||scanning||((step||autoPlan||planRun.current||resolving)&&(!step||serialBlocked))||(moss&&only))return;
+  if(!native||stopLock.current||admissionBlocked||samBusy||nativeRefining||scanning||((step||autoPlan||planRun.current||resolving)&&(!step||serialBlocked)))return;
   if(step&&!continuityOn)return;
   if(!isMusic&&wildcardPacks.pending)return;
   if(!checkpoint){setError(t('studio.run.noModels'));return;}
@@ -2034,7 +2033,7 @@ const promptTools=forgeContext&&<>
   {item.media==='image'&&editModes.map(m=><button key={m} type="button" data-edit={m} aria-pressed={pipeline==='i2i'&&edit===m&&media?.src===item.src} disabled={noEditModel} title={noEditModel?t('studio.run.noModels'):undefined} onClick={()=>{if(pipeline!=='i2i')pickPipeline('i2i',true);select(item);setEdit(m);}}>{t(`studio.run.edit.${m}`)}</button>)}
  {/* More: Refine = the refine+upscale pass alone, Upscale = the upscale pass alone (no diffusion) — both use the Post-Processing settings on the shown image. Metadata actions mirror the dock's "use these settings" and add a prompt-only refill. */}
   {/* More stays on every image; Refine/Upscale are disabled with a reason outside the image-model pipelines. */}
-  {item.media==='image'&&(()=>{const only=postFor(item);const off=!native||scanning||admissionBlocked||autoPlan||resolving||!!planRun.current||historyProblems.length>0;const metaOff=off||!item.path;const postOff=isVideo||h3Image||moss||!only;return <details className="wb-more" open={moreFor===item.src}><summary data-more aria-haspopup="menu" onClick={e=>{e.preventDefault();setMoreResult(null);setMoreFor(moreFor===item.src?null:item.src);}}>{t('studio.run.more')}<span className="wb-more-caret" aria-hidden="true">▾</span></summary><div className="wb-more-menu">
+  {item.media==='image'&&(()=>{const only=postFor(item);const off=!native||scanning||admissionBlocked||autoPlan||resolving||!!planRun.current||historyProblems.length>0;const metaOff=off||!item.path;const postOff=isVideo||h3Image||!only;return <details className="wb-more" open={moreFor===item.src}><summary data-more aria-haspopup="menu" onClick={e=>{e.preventDefault();setMoreResult(null);setMoreFor(moreFor===item.src?null:item.src);}}>{t('studio.run.more')}<span className="wb-more-caret" aria-hidden="true">▾</span></summary><div className="wb-more-menu">
    <button type="button" data-run-post disabled={off||postOff} title={t(postOff?'studio.run.post.imageOnly':'studio.run.post.refineHint')} onClick={()=>{if(only)selectMoreAction(true,()=>void run(only));}}>{t('studio.run.post.refine')}</button>
    <button type="button" data-run-upscale disabled={off||postOff} title={t(postOff?'studio.run.post.imageOnly':'studio.run.post.upscaleHint')} onClick={()=>{if(only)selectMoreAction(true,()=>void run({...only,upscaleOnly:true}));}}>{t('studio.run.post.upscale')}</button>
    <button type="button" data-more-apply disabled={metaOff} title={metaOff?t('studio.run.metadata.native'):t('studio.run.metadata.applyHint')} onClick={()=>selectMoreAction(true,()=>void applyFileSettings(item,'all'))}>{t('studio.run.metadata.apply')}</button>
@@ -2767,13 +2766,13 @@ const promptTools=forgeContext&&<>
  const postCategories=postCategoryOrder.map(id=>{
   const count=postByCategory[id].length;
   const active=count>0;
-  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='stream'?streamVideoFamily:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image&&!moss:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?isVideo||(!isVideo&&!isMusic):isVideo;
+  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='stream'?streamVideoFamily:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?isVideo||(!isVideo&&!isMusic):isVideo;
   const reason=id==='audio'?(!isMusic&&!isVideo?t('studio.run.post.reason.audioVideoOnly'):isVideo&&videoFamily==='wan'&&audioEnhance.mode!=='off'?t('studio.run.post.reason.audioManualOnly'):'')
    :id==='latent'?(h3MaskedEdit?t('studio.run.post.reason.latentMasked'):!latent?t('studio.run.post.reason.latentOnly'):latentProblems[0]??'')
    :id==='stream'?(!isVideo?t('studio.run.post.reason.videoOnly'):'')
    :id==='face-analysis'?(!(h3Image||isVideo&&isH3Video(videoFamily))?t('studio.faceRefine.h3Only'):faceRefineAutoEnabled&&faceRefineAutoUnavailable?faceRefineAutoUnavailable:'')
    :id==='sam'?(isVideo||isMusic?t('studio.run.post.reason.imageOnly'):samEnabled&&samUnavailable?samUnavailable:'')
-   :(id==='refine'||id==='model'&&!isVideo)?(isVideo||isMusic?t('studio.run.post.reason.imageOnly'):h3Image?t('studio.run.h3EditHint'):moss?t('studio.plan.imageOnly'):'')
+   :(id==='refine'||id==='model'&&!isVideo)?(isVideo||isMusic?t('studio.run.post.reason.imageOnly'):h3Image?t('studio.run.h3EditHint'):'')
    :id==='derope'?(!(isVideo&&videoFamily==='minimax-h3')?t('studio.run.post.reason.h3VideoOnly'):'')
    :id==='regenerate'?(!regenerateAvailable?t(h3MaskedEdit?'studio.run.post.reason.regenerateMasked':'studio.run.post.reason.h3VideoOnly'):regenerateProblems[0]??'')
    :id==='tve-rtx'&&isMusic?t('studio.run.post.reason.videoOnly') /* D15: the panel's own fallback for a TVE stage on music already says this; the card must not stay silent */
@@ -3124,7 +3123,7 @@ const promptTools=forgeContext&&<>
         {!isVideo&&!isMusic?samControls():<p className="field-help" data-post-unavailable="sam">{t('studio.run.post.reason.imageOnly')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="refine" hidden={openPostCategory!=='refine'}>
-        {!isVideo?<fieldset className="wb-group" data-post-group="refine" disabled={isMusic||h3Image||moss}><legend>{t('studio.run.post.group.refine')}</legend>{(isMusic||h3Image||moss)&&<p className="field-help" data-post-unavailable="refine">{isMusic?t('studio.run.post.reason.imageOnly'):h3Image?t('studio.run.h3EditHint'):t('studio.plan.imageOnly')}</p>}<div className="wb-options">
+        {!isVideo?<fieldset className="wb-group" data-post-group="refine" disabled={isMusic||h3Image}><legend>{t('studio.run.post.group.refine')}</legend>{(isMusic||h3Image)&&<p className="field-help" data-post-unavailable="refine">{isMusic?t('studio.run.post.reason.imageOnly'):t('studio.run.h3EditHint')}</p>}<div className="wb-options">
          <div className="wb-option"><span><label className="wb-option-row"><input data-refine="auto" type="checkbox" checked={post} onChange={e=>setPost(e.target.checked)}/>{t('studio.run.post.enabled')}</label></span><small>{t('studio.run.post.hint',{width:String(up(outputSize).width),height:String(up(outputSize).height)})}</small></div>
          <div className="wb-option"><span><label className="wb-option-row"><input type="checkbox" checked={postTiled&&!family?.temporalLatent} disabled={!!family?.temporalLatent||(!!choices&&!choices.nodes?.includes('DaSiWaTiledDiffusion'))} onChange={e=>setPostTiled(e.target.checked)}/>{t('studio.run.post.tiled')}</label></span><small>{t(family?.temporalLatent?'studio.run.post.tiledFamily':choices&&!choices.nodes?.includes('DaSiWaTiledDiffusion')?'studio.run.post.tiledMissing':'studio.run.post.tiledHint',{width:String(snap(modelSize.width)),height:String(snap(modelSize.height)),overlap:String(snap(Math.max(64,Math.min(modelSize.width,modelSize.height)/8)))})}</small></div>
          <label className="wb-option"><span>{t('studio.run.post.denoise')}</span><input type="number" value={refineDenoise} min={0.05} max={1} step={0.05} onChange={e=>{const n=Number(e.target.value);if(Number.isFinite(n))setRefineDenoise(clamp(n,0.05,1));}}/></label>
@@ -3134,7 +3133,7 @@ const promptTools=forgeContext&&<>
        <div className="wb-post-category" data-post-category="model" hidden={openPostCategory!=='model'}>
         {isVideo?<fieldset className="wb-group" data-post-group="model"><legend>{t('studio.run.post.model')}</legend><div className="wb-options">
          <label className="wb-option"><select data-tve-post="upscaleModel" aria-label={t('studio.run.post.model')} value={tve.upscaleModel} onFocus={loadChoices} onPointerDown={loadChoices} onChange={e=>setTve({...tve,upscaleModel:e.target.value})}><option value="">{t('studio.tve.post.off')}</option>{(choices?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{tve.upscaleModel&&!choices?.upscaleModels?.includes(tve.upscaleModel)&&<option value={tve.upscaleModel}>{tve.upscaleModel}</option>}</select><small>{t('studio.run.post.group.modelHint')}</small></label>
-        </div></fieldset>:<fieldset className="wb-group" data-post-group="model" disabled={isMusic||h3Image||moss}><legend>{t('studio.run.post.model')}</legend><div className="wb-options">
+        </div></fieldset>:<fieldset className="wb-group" data-post-group="model" disabled={isMusic||h3Image}><legend>{t('studio.run.post.model')}</legend><div className="wb-options">
          <label className="wb-option"><span>{t('studio.run.post.model')}</span><select data-image-post="upscaleModel" aria-label={t('studio.run.post.model')} value={upscaleModelPref} onFocus={loadChoices} onPointerDown={loadChoices} onChange={e=>{setUpscaleModel(e.target.value);if(e.target.value)setPost(true);}}><option value="">{t('studio.run.post.lanczos')}</option>{(choices?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{upscaleModelPref&&!choices?.upscaleModels?.includes(upscaleModelPref)&&<option value={upscaleModelPref}>{upscaleModelPref}</option>}</select><small>{t('studio.run.post.group.imageModelHint')}</small></label>
         </div></fieldset>}
        </div>

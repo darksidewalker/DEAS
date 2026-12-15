@@ -177,15 +177,34 @@ test('MOSS skip layers chain core Simple SLG between the model and sampler, opti
   const d = { ...qwenDiffusion, clipType: 'moss_image' };
   const a = { ...qwenAllowlist, clipTypes: ['moss_image'], nodes: [...qwenAllowlist.nodes.filter(n => !['TextEncodeQwenImage21', 'ImageScale'].includes(n)), 'EmptyFlux2LatentImage', 'CLIPTextEncode', 'SkipLayerGuidanceDiTSimple'] };
   const input = { ...intent, diffusion: d };
-  assert.equal(compileRecipe(input, a).graph.S, undefined);
-  assert.equal(compileRecipe({ ...input, skipLayers: '' }, a).graph.S, undefined);
+  assert.equal(compileRecipe(input, a).graph.SLG, undefined);
+  assert.equal(compileRecipe({ ...input, skipLayers: '' }, a).graph.SLG, undefined);
   const g = compileRecipe({ ...input, skipLayers: '22, 24, 26' }, a).graph;
-  assert.deepEqual(g.S, { class_type: 'SkipLayerGuidanceDiTSimple', inputs: { model: ['1', 0], double_layers: '', single_layers: '22, 24, 26', start_percent: 0.0, end_percent: 1.0 } });
-  assert.deepEqual(g['5'].inputs.model, ['S', 0]);
-  assert.ok(compileRecipe({ ...input, skipLayers: '0, 41' }, a).graph.S);
+  assert.deepEqual(g.SLG, { class_type: 'SkipLayerGuidanceDiTSimple', inputs: { model: ['1', 0], double_layers: '', single_layers: '22, 24, 26', start_percent: 0.0, end_percent: 1.0 } });
+  assert.deepEqual(g['5'].inputs.model, ['SLG', 0]);
+  assert.ok(compileRecipe({ ...input, skipLayers: '0, 41' }, a).graph.SLG);
   for (const bad of [22, '22,,24', 'a22', '1234', '22 24', '42', '999', '22, 42']) rejects({ ...input, skipLayers: bad }, a, 'INVALID_INPUT', 'skipLayers');
   rejects({ ...intent, skipLayers: '22' }, qwenAllowlist, 'INVALID_INPUT', 'skipLayers');
   rejects({ ...input, skipLayers: '22' }, { ...a, nodes: a.nodes.filter(n => n !== 'SkipLayerGuidanceDiTSimple') }, 'MISSING_CAPABILITY', 'SkipLayerGuidanceDiTSimple');
+});
+
+test('MOSS skip layers keep their own graph id beside the resize and refine chains', () => {
+  // The SLG node and the i2i resize ImageScale used to share the graph key "S": the
+  // resize entry overwrote the SLG node and the sampler's model link landed on an
+  // IMAGE node (the backend's `model, received_type(IMAGE) mismatch`).
+  const d = { ...qwenDiffusion, clipType: 'moss_image' };
+  const a = { ...qwenAllowlist, clipTypes: ['moss_image'], nodes: [...qwenAllowlist.nodes.filter(n => !['TextEncodeQwenImage21'].includes(n)), 'EmptyFlux2LatentImage', 'CLIPTextEncode', 'SkipLayerGuidanceDiTSimple', 'VAEEncode', 'DEAS_ImagePostprocessGate'] };
+  const input = { ...intent, diffusion: d, skipLayers: '22', inputImage: 'first.png', denoise: 0.37, inputResize: { width: 512, height: 768, crop: 'disabled' } };
+  const g = compileRecipe(input, a).graph;
+  assert.equal(g.SLG.class_type, 'SkipLayerGuidanceDiTSimple');
+  assert.equal(g.S.class_type, 'ImageScale');
+  assert.deepEqual(g['5'].inputs.model, ['SLG', 0]);
+  assert.deepEqual(g['9'].inputs.pixels, ['S', 0]);
+  // The refine bag keeps its own lane: the second pass samples through the same SLG model.
+  const paired = compileRecipe({ ...input, refine: { width: 512, height: 768, denoise: 0.25 } }, a).graph;
+  assert.deepEqual(paired.R5.inputs.model, ['SLG', 0]);
+  assert.deepEqual(paired.R5.inputs.latent_image, ['RE', 0]);
+  assert.equal(paired.S.class_type, 'ImageScale');
 });
 
 test('baseline diagnostic compiles deterministic built-in graph, never Director readiness', () => {

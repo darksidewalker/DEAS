@@ -43,14 +43,13 @@ test('MOSS LoRAs chain through the generic model-only loader',()=>{
  assert.throws(()=>compileRecipe({...intent,loras:[{name:'MOSS/style.safetensors',strength:0.8}]},{...allow,nodes:[...nodes,'LoraLoaderModelOnly','LoraLoader']}),/loras|LoRA/i);
 });
 
-test('MOSS rejects /8-only canvases and unproved combinations but accepts aligned resize',()=>{
+test('MOSS rejects /8-only canvases and unproved combinations but accepts aligned resize and the refine post pass',()=>{
  for(const image of [false,true]) {
   const base={...intent,...(image?{inputImage:'ref.png',denoise:0.37}:{})};
   for(const size of [{width:520},{height:776}]) assert.throws(()=>compileRecipe({...base,...size},allow),/multiples of 16/);
  }
  const image={...intent,inputImage:'ref.png',denoise:0.37};
  for(const extra of [
-  {refine:{width:1024,height:1024,denoise:0.5}},
   {inputLayers:[{image:'ref.png',x:0,y:0,width:512,height:768}]},
   {sigmas:Array.from({length:21},(_,n)=>(20-n)/20)},
   {options:{vaeTile:512}},
@@ -58,6 +57,13 @@ test('MOSS rejects /8-only canvases and unproved combinations but accepts aligne
  ]) assert.throws(()=>compileRecipe({...image,...extra},allow),/MOSS-Image supports plain/);
  const resize={width:512,height:768,crop:'disabled'};
  assert.doesNotThrow(()=>compileRecipe({...image,inputResize:resize},{...allow,nodes:[...nodes,'LoadImage','VAEEncode','ImageScale']}));
+ // The refine post pass now rides MOSS: the shared post chain, bounded by the family's /16 grid.
+ const refineNodes=[...nodes,'LoadImage','VAEEncode','ImageScale','UpscaleModelLoader','ImageUpscaleWithModel','DEAS_ImagePostprocessGate'];
+ const refined=compileRecipe({...image,family:'moss-image',refine:{width:1024,height:1024,denoise:0.5,upscaleModel:'2x.safetensors'}},{...allow,nodes:refineNodes,upscaleModels:['2x.safetensors']});
+ assert.equal(refined.graph.B7.inputs.filename_prefix,'DEAS_original');
+ assert.equal(refined.graph.PG.class_type,'DEAS_ImagePostprocessGate');
+ assert.deepEqual(refined.graph['7'].inputs.images,['PG',0]);
+ assert.throws(()=>compileRecipe({...image,family:'moss-image',refine:{width:1032,height:1024,denoise:0.5}},{...allow,nodes:refineNodes}),/Invalid refine pass/);
  // A painted mask rides the model-independent inpaint graph.
  const mask='deas-masks/4907ef27-6ffc-4fe9-a5af-56bbac500c11.png';
  const masked=compileRecipe({...image,inputMask:mask},{...allow,images:['ref.png',mask],nodes:[...nodes,'LoadImage','VAEEncode','LoadImageMask','SetLatentNoiseMask','ImageCompositeMasked']});

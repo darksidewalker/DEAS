@@ -1,5 +1,9 @@
 # News
 
+## 0.4.9
+
+- **Changed: MOSS-Image can now Refine and Upscale like every other image model.** The post-processing pass — optional upscale model, factor resize and a light second sampling pass — is available for MOSS rows in Studio and through the Agent API; the refine target stays on the model's 16-pixel grid. Layers, custom sigma schedules and padding remain unavailable for MOSS.
+
 ## 0.4.8
 
 - **Changed: the streaming decode/export switch is now its own Post-Processing card, and Wan video gets it too.** The switch moved out of the Latent group into a dedicated "Stream decode/export" card shown for H3, LTX and Wan rows — a Wan run can now request the bounded decode in Studio, not just automatically or through the Agent API.

@@ -858,7 +858,19 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                 "MOSS-Image dimensions must be multiples of {multiple}"
             ));
         }
-        if ["inputLayers", "refine", "sigmas", "upscaleModel"]
+        // The refine pass re-encodes through the Flux2 VAE, so its target rides the same /16 grid.
+        if let Some(r) = object.get("refine").and_then(Value::as_object) {
+            for k in ["width", "height"] {
+                if let Some(n) = r.get(k).and_then(Value::as_u64) {
+                    if n % multiple != 0 {
+                        return Err(format!(
+                            "MOSS-Image refine dimensions must be multiples of {multiple}"
+                        ));
+                    }
+                }
+            }
+        }
+        if ["inputLayers", "sigmas"]
             .iter()
             .any(|k| object.contains_key(*k))
             || object
@@ -866,7 +878,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                 .is_some_and(|o| o.as_object().is_none_or(|o| !o.is_empty()))
             || resize.is_some_and(|r| r.get("pad").is_some())
         {
-            return Err("MOSS-Image supports plain text-to-image, VAE image-to-image, masked inpaint and LoRAs; layers, refine, custom sigmas, padding and model options are unverified".into());
+            return Err("MOSS-Image supports plain text-to-image, VAE image-to-image, masked inpaint, LoRAs and the refine/upscale post pass; layers, custom sigmas, padding and model options are unverified".into());
         }
     }
     // Skip Layer Guidance (MOSS only): comma-separated layer numbers; empty means the unchanged graph.
@@ -1491,9 +1503,11 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     }
     // MOSS Skip Layer Guidance: core Simple SLG patches only the uncond branch (the ComfyUI form of uncond_skip_layers);
     // chained after the sampling patch so the sigma-based thresholds share the same shift (official MOSS ComfyUI README).
+    // The id must stay clear of the i2i resize chain's "S" (ImageScale): a shared key let the
+    // resize overwrite the SLG entry and leave the sampler's model link on an IMAGE node.
     if let Some(s) = i["skipLayers"].as_str().filter(|s| !s.is_empty()) {
-        graph["S"] = json!({"class_type":"SkipLayerGuidanceDiTSimple","inputs":{"model":model,"double_layers":"","single_layers":s,"start_percent":0.0,"end_percent":1.0}});
-        model = json!(["S", 0]);
+        graph["SLG"] = json!({"class_type":"SkipLayerGuidanceDiTSimple","inputs":{"model":model,"double_layers":"","single_layers":s,"start_percent":0.0,"end_percent":1.0}});
+        model = json!(["SLG", 0]);
     }
     graph["2"]["inputs"]["clip"] = clip.clone();
     if recipe.cond_node.is_some() {

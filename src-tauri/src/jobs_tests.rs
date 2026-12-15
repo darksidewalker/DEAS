@@ -6561,7 +6561,6 @@ fn moss_rejects_unaligned_dimensions_and_unproved_combinations() {
     value["inputImage"] = json!("ref.png");
     value["denoise"] = json!(0.37);
     for (key, extra) in [
-        ("refine", json!({"width":1024,"height":1024,"denoise":0.5})),
         (
             "inputLayers",
             json!([{"image":"ref.png","x":0,"y":0,"width":512,"height":768}]),
@@ -6583,6 +6582,55 @@ fn moss_rejects_unaligned_dimensions_and_unproved_combinations() {
     }
     value["inputResize"] = json!({"width":512,"height":768,"crop":"disabled"});
     assert!(compile(&value).is_ok());
+}
+
+#[test]
+fn moss_refine_passes_compile_the_shared_post_chain_on_the_flux2_grid() {
+    let mut value = intent();
+    value["diffusion"] = json!({"textEncoder":"encoder.safetensors","clipType":"moss_image","vae":"flux2.safetensors"});
+    // A same-size refine bag without an upscale model only resamples when the size changes.
+    value["refine"] = json!({"width":512,"height":768,"denoise":0.5});
+    let graph = compile(&value).expect("MOSS t2i with refine compiles");
+    assert_eq!(graph["B7"]["class_type"], graph["7"]["class_type"]);
+    assert!(graph["B7"]["inputs"]["filename_prefix"]
+        .as_str()
+        .is_some_and(|p| p.ends_with("_original")));
+    assert_eq!(graph["RE"]["class_type"], "VAEEncode");
+    assert_eq!(graph["R5"]["class_type"], "KSampler");
+    assert_eq!(graph["R5"]["inputs"]["denoise"], json!(0.5));
+    assert_eq!(graph["R6"]["class_type"], "VAEDecode");
+    assert_eq!(graph["PG"]["class_type"], "DEAS_ImagePostprocessGate");
+    assert_eq!(graph["PG"]["inputs"]["baseline"], json!(["B7", 0]));
+    assert_eq!(graph["7"]["inputs"]["images"], json!(["PG", 0]));
+    assert!(graph.get("RS").is_none());
+    // A listed upscale model brings the learned chain plus the resize leg.
+    let mut upscaled = value.clone();
+    upscaled["refine"] =
+        json!({"width":1024,"height":1024,"denoise":0.5,"upscaleModel":"upscale/2x.safetensors"});
+    let learned = compile(&upscaled).expect("MOSS refine with an upscale model compiles");
+    assert_eq!(learned["RL"]["class_type"], "UpscaleModelLoader");
+    assert_eq!(learned["RU"]["class_type"], "ImageUpscaleWithModel");
+    assert_eq!(learned["RS"]["class_type"], "ImageScale");
+    assert_eq!(learned["RS"]["inputs"]["image"], json!(["RU", 0]));
+    // The refine target re-encodes through the Flux2 VAE: the /16 grid bounds it natively.
+    let mut offgrid = value.clone();
+    offgrid["refine"] = json!({"width":1032,"height":1024,"denoise":0.5});
+    assert!(compile(&offgrid)
+        .unwrap_err()
+        .contains("refine dimensions must be multiples of 16"));
+    // The per-image upscale-pass shape: i2i with an input resize and the top-level model.
+    value
+        .as_object_mut()
+        .expect("object intent")
+        .remove("refine");
+    value["inputImage"] = json!("ref.png");
+    value["denoise"] = json!(0.0);
+    value["inputResize"] = json!({"width":512,"height":768,"crop":"disabled"});
+    value["upscaleModel"] = json!("upscale/2x.safetensors");
+    let alone = compile(&value).expect("MOSS i2i upscale-only shape compiles");
+    assert_eq!(alone["UL"]["class_type"], "UpscaleModelLoader");
+    assert_eq!(alone["UM"]["class_type"], "ImageUpscaleWithModel");
+    assert_eq!(alone["S"]["class_type"], "ImageScale");
 }
 
 #[test]
@@ -6612,12 +6660,12 @@ fn moss_skip_layers_chains_simple_slg_before_the_sampler() {
     value["skipLayers"] = json!("22, 24, 26");
     let g = compile(&value).unwrap();
     assert_eq!(
-        g["S"],
+        g["SLG"],
         json!({"class_type":"SkipLayerGuidanceDiTSimple","inputs":{"model":["1",0],"double_layers":"","single_layers":"22, 24, 26","start_percent":0.0,"end_percent":1.0}})
     );
-    assert_eq!(g["5"]["inputs"]["model"], json!(["S", 0]));
+    assert_eq!(g["5"]["inputs"]["model"], json!(["SLG", 0]));
     value["skipLayers"] = json!("");
-    assert!(compile(&value).unwrap().get("S").is_none());
+    assert!(compile(&value).unwrap().get("SLG").is_none());
     value["skipLayers"] = json!("0, 41");
     assert!(compile(&value).is_ok());
     for bad in [
@@ -6642,6 +6690,31 @@ fn moss_skip_layers_chains_simple_slg_before_the_sampler() {
     assert!(compile(&plain)
         .unwrap_err()
         .contains("only supported on MOSS-Image"));
+}
+
+#[test]
+fn moss_skip_layers_keep_their_own_id_beside_the_resize_and_refine_chains() {
+    // The SLG node and the i2i resize ImageScale used to share the graph key "S": the
+    // resize entry overwrote the SLG node and the sampler's model link landed on an
+    // IMAGE node — the owner's first MOSS refine run hit exactly that
+    // `model, received_type(IMAGE) mismatch` from the backend.
+    let mut value = intent();
+    value["diffusion"] = json!({"textEncoder":"encoder.safetensors","clipType":"moss_image","vae":"flux2.safetensors"});
+    value["skipLayers"] = json!("22");
+    value["inputImage"] = json!("ref.png");
+    value["denoise"] = json!(0.37);
+    value["inputResize"] = json!({"width":512,"height":768,"crop":"disabled"});
+    let g = compile(&value).expect("MOSS i2i with resize and SLG compiles");
+    assert_eq!(g["SLG"]["class_type"], "SkipLayerGuidanceDiTSimple");
+    assert_eq!(g["S"]["class_type"], "ImageScale");
+    assert_eq!(g["5"]["inputs"]["model"], json!(["SLG", 0]));
+    assert_eq!(g["9"]["inputs"]["pixels"], json!(["S", 0]));
+    // The refine bag keeps its own lane too: the second pass samples through the same SLG model.
+    value["refine"] = json!({"width":512,"height":768,"denoise":0.25});
+    let paired = compile(&value).expect("MOSS i2i refine with resize and SLG compiles");
+    assert_eq!(paired["R5"]["inputs"]["model"], json!(["SLG", 0]));
+    assert_eq!(paired["R5"]["inputs"]["latent_image"], json!(["RE", 0]));
+    assert_eq!(paired["S"]["class_type"], "ImageScale");
 }
 
 #[tokio::test]

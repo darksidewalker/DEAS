@@ -308,10 +308,10 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   if (isRecord(d) && d.clipType === 'moss_image') {
     const multiple = families.find(f => f.id === 'moss-image')!.multiple!;
     if ((input.width as number) % multiple !== 0 || (input.height as number) % multiple !== 0) invalid('dimensions', `MOSS-Image dimensions must be multiples of ${multiple}.`, 'Use the MOSS-Image canvas grid.');
-    if (['inputLayers', 'refine', 'sigmas', 'upscaleModel'].some(k => Object.hasOwn(input, k))
+    if (['inputLayers', 'sigmas'].some(k => Object.hasOwn(input, k))
       || (isRecord(input.options) && Object.keys(input.options).length > 0)
       || (isRecord(input.inputResize) && Object.hasOwn(input.inputResize, 'pad'))) {
-      invalid('diffusion', 'MOSS-Image supports plain generation, VAE image-to-image, masked inpaint and LoRAs.', 'Disable unverified layers, refine, custom sigmas, padding and model options.');
+      invalid('diffusion', 'MOSS-Image supports plain generation, VAE image-to-image, masked inpaint, LoRAs and the refine/upscale post pass.', 'Disable unverified layers, custom sigmas, padding and model options.');
     }
   }
   // Skip Layer Guidance belongs to MOSS-Image only; empty string means the unchanged graph.
@@ -451,10 +451,12 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   }
   // MOSS Skip Layer Guidance: core Simple SLG patches only the uncond branch (the ComfyUI form of the model's uncond_skip_layers).
   // It chains after the sampling patch so the sigma-based thresholds share the same shift, per the official MOSS ComfyUI README.
+  // The id must stay clear of the i2i resize chain's "S" (ImageScale): a shared key let the resize
+  // overwrite the SLG entry and leave the sampler's model link on an IMAGE node.
   if (intent.skipLayers) {
     if (!allowlist.nodes.includes('SkipLayerGuidanceDiTSimple')) throw new RecipeCompileError('MISSING_CAPABILITY', 'SkipLayerGuidanceDiTSimple', 'Skip Layer Guidance needs the core Simple SLG node.', 'Update the owned backend or clear skip layers.');
-    chain.S = { class_type: 'SkipLayerGuidanceDiTSimple', inputs: { model, double_layers: '', single_layers: intent.skipLayers, start_percent: 0.0, end_percent: 1.0 } };
-    model = ['S', 0];
+    chain.SLG = { class_type: 'SkipLayerGuidanceDiTSimple', inputs: { model, double_layers: '', single_layers: intent.skipLayers, start_percent: 0.0, end_percent: 1.0 } };
+    model = ['SLG', 0];
   }
   // Spatial tiles; the temporal values are the node defaults (used by video VAEs only).
   const tiles: Record<string, number> = tiled ? { tile_size: o.vaeTile!, overlap: 64, temporal_size: 64, temporal_overlap: 8 } : {};

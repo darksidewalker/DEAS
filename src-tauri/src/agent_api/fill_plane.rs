@@ -766,8 +766,8 @@ pub(crate) fn mode_pipeline_gate(mode: &str) -> Option<&'static [&'static str]> 
 /// runtime). Extras refuse; ladder-supplied dials are dropped and recorded.
 static FAMILY_KEY_REFUSALS: [(&str, &[&str], &str); 1] = [(
     "moss-image",
-    &["refine", "upscaleModel", "sigmas", "inputLayers", "options"],
-    "unverified on MOSS-Image stock-side (plain t2i, VAE i2i, masked inpaint and LoRAs only)",
+    &["sigmas", "inputLayers", "options"],
+    "unverified on MOSS-Image stock-side (plain t2i, VAE i2i, masked inpaint, LoRAs and the refine/upscale post pass only)",
 )];
 
 /// A filled intent plan: the ladder output, the validated request-side keys and the

@@ -1046,9 +1046,9 @@ test('MOSS retains unsupported pad until a visible reset',async()=>{
  expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(true);
  fireEvent.click(screen.getByRole('button',{name:'Restore Input scaling defaults'}));
  expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(false);
- // More stays visible on MOSS images; only its Refine/Upscale passes are unavailable.
+ // More stays visible on MOSS images; its Refine/Upscale passes now run like every other image family.
  expect(document.querySelector('summary[data-more]')).not.toBeNull();
- for(const pass of ['[data-run-post]','[data-run-upscale]'])expect(document.querySelector<HTMLButtonElement>(pass)).toMatchObject({disabled:true,title:expect.stringContaining('MOSS')});
+ for(const pass of ['[data-run-post]','[data-run-upscale]'])expect(document.querySelector<HTMLButtonElement>(pass)).toMatchObject({disabled:false});
 });
 
 test('MOSS Inpaint is compatible and checks its mask nodes',async()=>{
@@ -1071,21 +1071,35 @@ test('MOSS disables inserted layers explicitly without deleting the editor draft
  expect(screen.getByTestId('editor-world').style.width).toBe('512px');
 });
 
-test('MOSS retains incompatible options and post on a family switch until explicit per-feature resets',async()=>{
+test('MOSS retains incompatible options on a family switch and applies the remembered post pass',async()=>{
  localStorage.setItem('deas.pref.studio.run.options',JSON.stringify({...defaultOptions,cache:'EasyCache',outputNaming:'kept/%seed%'}));
  localStorage.setItem('deas.pref.studio.run.post','true');
- await mountMoss([...mossNodes,'EasyCache']);
+ await mountMoss([...mossNodes,'EasyCache','DEAS_ImagePostprocessGate']);
  expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(true);
  expect(localStorage.getItem('deas.pref.studio.run.post')).toBe('true');
  fireEvent.click(screen.getByRole('tab',{name:/^Options/}));expect((screen.getByLabelText('Step cache') as HTMLSelectElement).value).toBe('EasyCache');
  fireEvent.click(screen.getByRole('button',{name:'Restore Step cache defaults'}));
- expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(true);
- fireEvent.click(screen.getByRole('button',{name:'Restore Post-Processing defaults'}));
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.options')!).outputNaming).toBe('kept/%seed%');
  expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(false);
+ // Post-Processing is no longer a MOSS incompatibility: no reset entry, and the remembered pass rides the run.
+ expect(screen.queryByRole('button',{name:'Restore Post-Processing defaults'})).toBeNull();
+ expect(localStorage.getItem('deas.pref.studio.run.post')).toBe('true');
  fireEvent.click(screen.getByRole('button',{name:'Run'}));await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalled());
  expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).not.toHaveProperty('options');
- expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).not.toHaveProperty('refine');
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toHaveProperty('refine');
+});
+
+test('MOSS offers the Refine and Upscale model post categories',async()=>{
+ await mountMoss([...mossNodes,'DEAS_ImagePostprocessGate']);
+ dock('Post-Processing');
+ for(const id of ['refine','model'])expect(document.querySelector<HTMLButtonElement>(`[data-post-card="${id}"]`)!.dataset.postState).not.toBe('unavailable');
+ fireEvent.click(document.querySelector('[data-post-card="refine"]')!);
+ expect((document.querySelector('[data-post-group="refine"]') as HTMLFieldSetElement).disabled).toBe(false);
+ expect(document.querySelector('[data-post-unavailable="refine"]')).toBeNull();
+ fireEvent.keyDown(document,{key:'Escape'});
+ fireEvent.click(document.querySelector('[data-post-card="model"]')!);
+ expect((document.querySelector('[data-post-group="model"]') as HTMLFieldSetElement).disabled).toBe(false);
+ expect(document.querySelector('[data-image-post="upscaleModel"]')).not.toBeNull();
 });
 
 test('three rapid Run presses capture prompts and distinct random seeds while IPC is pending',async()=>{

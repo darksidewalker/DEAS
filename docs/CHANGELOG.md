@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.9
+
+- **Fixed: MOSS-Image Skip Layer Guidance kept its own graph id beside the resize/refine chains.** The SLG node and the image-to-image resize `ImageScale` shared the graph key `"S"` in both compilers: with a resize present (the per-image Post-process/Upscale shape and any Fit/Crop/Target scaling), the resize entry overwrote the SLG node and the `KSampler.model` link landed on an IMAGE node — the backend answered `model, received_type(IMAGE) mismatch input_type(MODEL)`. The SLG node now carries the key `"SLG"`; the sampler (and the refine clone `R5`) link to it, the encode links to the resize, and history/graph recognition is type-based and unaffected. This predates 0.4.9 (the bounded MOSS adapter shipped i2i with resize and the SLG field together without a combined fixture); opening the MOSS post pass made the combination reachable from the per-image buttons. Regression tests pin both compilers: the collision case (i2i + resize + SLG, and the refine bag through the same model) and the updated SLG-id assertions.
+
+- **Changed: MOSS-Image rows ride the Refine/Upscale post pass like every other image family (owner decision 2026-12-15).** The bounded 0.1.45 MOSS adapter refused `refine` and the upscale model as unverified; the family now compiles the shared SwarmUI-style post chain in both compilers — optional learned upscale, lanczos resize on the family's /16 grid, a second sampling pass at the refiner strength and the baseline-first `DEAS_ImagePostprocessGate` pairing. Studio opens the **Refine** and **Upscale model** post categories, the per-image **Post-process**/**Upscale** passes and the remembered post preference for MOSS, and the Agent API door admits the `refine`/`upscale` modes (the settings matrix grows to 162 cells with the moss exclusions retired). The refine target re-encodes through the Flux2 VAE, so the native wall bounds its edges at /16 like the canvas. Inserted layers, custom sigmas, padding and model options stay refused as unverified. Tests: the MOSS compile fixtures (post chain, learned-upscale leg, /16 refine refusal, upscale-only i2i shape), the TS compiler path test, the Workbench category/fieldset/per-image exposure and family-switch regressions, and the derived settings matrix.
+
 
 ## 0.4.8
 
