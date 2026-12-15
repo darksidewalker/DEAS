@@ -4,6 +4,8 @@
 
 - **Changed: MOSS-Image can now Refine and Upscale like every other image model.** The post-processing pass — optional upscale model, factor resize and a light second sampling pass — is available for MOSS rows in Studio and through the Agent API; the refine target stays on the model's 16-pixel grid. Layers, custom sigma schedules and padding remain unavailable for MOSS.
 
+- **Fixed: MOSS Skip Layer Guidance no longer fights the resize step.** A MOSS image run with Skip layers active and any resize (the per-image Post-process/Upscale buttons, Fit/Crop/Target scaling) could fail at the backend with a model-type mismatch: the SLG node and the resize node shared one graph slot, so the sampler's model input could end up on an image node. The two now keep separate slots; refine runs through the same SLG model.
+
 ## 0.4.8
 
 - **Changed: the streaming decode/export switch is now its own Post-Processing card, and Wan video gets it too.** The switch moved out of the Latent group into a dedicated "Stream decode/export" card shown for H3, LTX and Wan rows — a Wan run can now request the bounded decode in Studio, not just automatically or through the Agent API.
