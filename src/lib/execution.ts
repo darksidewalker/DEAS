@@ -631,6 +631,16 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
     if (graph['3'].class_type === 'CLIPTextEncode') graph['3']={...graph['3'],inputs:{...graph['3'].inputs,text:['WP',1]}};
     if (graph.M) graph.M={...graph.M,inputs:{...graph.M.inputs,text_positive:['WP',0],text_negative:['WP',1]}};
   }
+  // MD-10 slice B: the H3-Image family's cond node takes the pictures itself - image_1 is the
+  // picture to edit, the rest are <Picture n> references under the node's own labelling; the
+  // shape matches jobs.rs's cond-node arm exactly. The video H3 arm keeps the skip below.
+  if (intent.nativeImageReference?.method === 'minimax-h3' && recipe?.condNode) {
+   const graph = result.graph as Record<string, ApiNode>;
+   intent.nativeImageReference.images.forEach((image, n) => {
+    graph[`RI${n}`] = { class_type: 'LoadImage', inputs: { image } };
+    graph['2'] = { ...graph['2'], inputs: { ...graph['2'].inputs, [`image_${n + 1}`]: [`RI${n}`, 0] } };
+   });
+  }
   // MiniMax H3 references are part of the native H3 edit graph (jobs.rs::h3_edit), not a prompt-encoder swap.
   if (intent.nativeImageReference && intent.nativeImageReference.method !== 'minimax-h3') {
     const graph = result.graph as Record<string, ApiNode>;

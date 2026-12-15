@@ -1,5 +1,21 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## MD-10 — Edit slice B: Studio exposure and the TS compiler agree (slice + gates, 2026-12-15)
+
+The delivered PLAN box, verbatim:
+
+> - [ ] Slice B — Studio exposure + TS agreement: the family's `imagePrompting` metadata, the Workbench h3 reference mapping on t2i rows (picture to edit = `<Picture 1>`, references `<Picture n+1>`), the TS compiler's cond-node branch (`execution.ts` currently skips `minimax-h3` refs assuming the video edit graph) and the both-compiler tests.
+
+**Implementation (slice B, rides the unreleased 0.4.8).** The family metadata in `src/families/builtin.json` gains `imagePrompting: "minimax-h3"` — the same method string the video H3 family already uses — so the Studio reference controls appear for `minimax-h3-image` rows. In `Workbench.tsx` the reference mapping puts the picture to edit first for this family: the first dropped picture becomes the media (`<Picture 1>`, the node's `image_1`) and later drops ride as references after it, in both the Run Plan preview intent and the submit path (the edit picture uploads first, `images: [edit, ...references]`). The reference encoder resolves through the family's `condNode.node` (`MiniMaxH3ImageConditioning`) instead of the video encoder table. The TS compiler (`src/lib/execution.ts`) grows the cond-node branch the slice-A note asked for: a `minimax-h3` row whose recipe carries `condNode` wires `nativeImageReference.images` into graph node 2's autogrow `image_1..N` as `RI{n}` `LoadImage` nodes — the same order and node contract as the Rust arm.
+
+**The video family shares the method string — the discriminator is `condNode`.** `minimax-h3` (video) already carries `imagePrompting: "minimax-h3"`, and its i2i rows route the edit picture through `inputImage` while references alone ride `nativeImageReference`. The first attempt prepended the media for every `minimax-h3` row and regressed three existing H3 test files (`Workbench.dials`, `Workbench.faceRefine`, `Workbench.part4` — the video graph saw an extra `image_1`); the media-first rule is therefore gated on `family?.condNode` (the image family is the cond-node family), and the video family keeps its own law untouched. After the gate all three files pass unchanged.
+
+**Tests.** `src/lib/jobs.test.tsx`: "H3-Image references wire into the cond node autogrow inputs" — an edit-first row (`images: ['edit.png','ref_one.png','ref_two.png']`) compiles through the TS compiler to the node's `image_1..image_3` (file: 44/44). `Workbench.part2.test.tsx`: "h3 image rows put the picture to edit first and the references after it" — the first drop yields no reference card (it becomes the picture to edit), the second a card, and the Run Plan intent carries `nativeImageReference: {method: 'minimax-h3', images: ['/outside/edit.png','/outside/two.png']}`. The submit path's upload order follows the same mapping; a dedicated submit-side test is not part of this slice (see known seam).
+
+**Gates (2026-12-15, this host).** `npm run typecheck` clean; `npm run test:core` 301 passed / 0 failed; full vitest suite **161 files / 2734 tests passed** (the 2732 baseline plus the two new tests; the three H3 files regressed mid-slice by the un-gated first attempt and pass after the `condNode` discriminator). No Rust change in this slice — the Rust arm landed with slice A (2338-test lib suite stands).
+
+**Known seam.** The submit-side upload order (`h3EditPicture` block) is covered by the shared mapping logic and the preview test, not by a dedicated UI test: the submit harness's media-selection machinery (canvas/dimension gates after a media drop) makes a drop-then-run test brittle, and the order itself is the same `refImages` mapping the preview pins. Owner-run GPU acceptance (t2i + one edit) remains the family's open box.
+
 ## MD-10 — Edit slice A: the cond node wires reference pictures (slice + gates, 2026-12-15)
 
 The delivered PLAN box, verbatim:

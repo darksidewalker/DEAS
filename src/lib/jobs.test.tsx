@@ -47,6 +47,22 @@ test('Mage-Flow compiles the combined encode node', () => {
   expect(g['5'].inputs.negative).toEqual(['2', 1]);
   expect(g['5'].inputs.latent_image).toEqual(['2', 2]);
 });
+// MD-10 slice B: the H3-Image cond node takes reference pictures itself - image_1 is the picture
+// to edit, the rest are <Picture n> references; the graph shape matches jobs.rs's cond-node arm.
+test('H3-Image references wire into the cond node autogrow inputs', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'KSampler', 'VAEDecode', 'SaveImage', 'ConditioningZeroOut', 'MiniMaxH3ImageConditioning', 'LoadImage'];
+  const allow = { nodes, checkpoints: ['minimax_h3_image_pruned_bf16.safetensors'], diffusionModels: ['minimax_h3_image_pruned_bf16.safetensors'], textEncoders: ['qwen3vl_32b_minimax_h3_int8_convrot.safetensors'], clipTypes: ['minimax'], vaes: ['minimax_h3_image_vae_fp16.safetensors'], images: ['edit.png', 'ref_one.png', 'ref_two.png'], samplers: ['euler'], schedulers: ['simple'] };
+  const g = compileRecipe({ ...intent, checkpoint: 'minimax_h3_image_pruned_bf16.safetensors', width: 2048, height: 2048, steps: 6, cfg: 1, sampler: 'euler', scheduler: 'simple', diffusion: { textEncoder: 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors', clipType: 'minimax', vae: 'minimax_h3_image_vae_fp16.safetensors', family: 'minimax-h3-image' }, nativeImageReference: { method: 'minimax-h3', images: ['edit.png', 'ref_one.png', 'ref_two.png'] } }, allow).graph;
+  expect(g['2'].class_type).toBe('MiniMaxH3ImageConditioning');
+  expect(g['2'].inputs.image_1).toEqual(['RI0', 0]);
+  expect(g['2'].inputs.image_2).toEqual(['RI1', 0]);
+  expect(g['2'].inputs.image_3).toEqual(['RI2', 0]);
+  expect(g.RI0).toEqual({ class_type: 'LoadImage', inputs: { image: 'edit.png' } });
+  expect(g.RI2.inputs.image).toBe('ref_two.png');
+  expect(g['2'].inputs.width).toBe(2048);
+  expect(g['3'].class_type).toBe('ConditioningZeroOut');
+  expect(g['5'].inputs.latent_image).toEqual(['2', 1]);
+});
 // Flux.2: the family declares Flux2Scheduler, so the graph is the sigma path, not KSampler.
 test('Flux.2 compiles Flux2Scheduler instead of KSampler', () => {
   const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'VAEDecode', 'SaveImage', 'EmptyFlux2LatentImage', 'RandomNoise', 'CFGGuider', 'KSamplerSelect', 'Flux2Scheduler', 'SamplerCustomAdvanced'];

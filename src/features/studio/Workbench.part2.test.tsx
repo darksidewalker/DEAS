@@ -1296,6 +1296,29 @@ test.each(['qwen-image-2.1','qwen-image-2.1-turbo','krea-2','moss-image'])('refe
  }
 });
 
+test('h3 image rows put the picture to edit first and the references after it',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'diffusion_models',name:'qwen.safetensors',family:'minimax-h3-image',path:'/m/q',size:1,info:null},
+  {category:'text_encoders',name:'qwen3vl_32b_minimax_h3_int8_convrot.safetensors',family:'minimax-h3-image',path:'/m/e',size:1,info:null},
+  {category:'vae',name:'minimax_h3_image_vae_fp16.safetensors',family:'minimax-h3-image',path:'/m/v',size:1,info:null},
+ ]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(refsEvidence);
+ localStorage.setItem('deas.pref.studio.run.checkpoint','"qwen.safetensors"');
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
+ const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector<HTMLButtonElement>('[data-run]')!.disabled).toBe(false));
+ // The h3 flow takes the first dropped picture as the one to edit (<Picture 1>, the node's
+ // image_1) - not as a reference - and the next pictures ride after it as <Picture n> references.
+ // Read through the Run Plan intent; the submit path uploads through the same order.
+ promptDrop('image','/outside/edit.png');
+ expect(document.querySelectorAll('[data-reference-controls]')).toHaveLength(0);
+ promptDrop('image','/outside/two.png');
+ expect(document.querySelectorAll('[data-reference-controls]')).toHaveLength(1);
+ view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
+ const preview=JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!);
+ expect(preview.nativeImageReference).toEqual({method:'minimax-h3',images:['/outside/edit.png','/outside/two.png']});
+});
+
 test.each([
  ['en','Reference 1'],['de','Referenz 1'],['fr','Référence 1'],
  ['ja','参照 1'],['ru','Референс 1'],['tr','Referans 1'],['zh','参考图 1'],
