@@ -32,6 +32,18 @@ media = "video"
 license = "MiniMax H3 Community License Agreement"
 
 [[entries]]
+id = "comfy-org-minimax-h3-image"
+label = "MiniMax H3 Image VAE and text encoder (Comfy-Org) · recommended: vae/minimax_h3_image_vae_fp16 + text_encoders/qwen3vl_32b_minimax_h3_int8_convrot"
+providerId = "huggingface"
+scope = "repo"
+locator = "models:Comfy-Org/MiniMax-H3-Image"
+kind = "repo"
+target = "vae"
+base = "MiniMax H3 Image"
+media = "image"
+license = "MiniMax H3 Image Community License Agreement"
+
+[[entries]]
 id = "ltx-latent-upscaler"
 label = "LTX 2.3 learned latent upscaler (2×)"
 providerId = "huggingface"

@@ -307,6 +307,7 @@
     "id": "minimax-h3-image", "multiple": 16, "name": "MiniMax H3 Image", "loader": "diffusion", "pipelines": ["t2i"],
     "components": {"textEncoders": ["minimax_h3"], "vaes": ["minimax_h3_image_vae"]},
     "clipType": "minimax", "textEncoders": ["minimax_h3"], "vaes": ["minimax_h3_image_vae", "minimax-h3-image-vae"],
+    "componentDownloads": {"vaes": {"entry": "comfy-org-minimax-h3-image", "files": ["minimax_h3_image_vae_fp16.safetensors"]}, "textEncoders": {"entry": "comfy-org-minimax-h3-image", "files": ["qwen3vl_32b_minimax_h3_int8_convrot.safetensors", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"]}},
     "condNode": { "node": "MiniMaxH3ImageConditioning", "latent": 1 },
     "negative": "zero",
     "architectures": ["minimax-h3-image"], "bases": ["MiniMax H3 Image"],

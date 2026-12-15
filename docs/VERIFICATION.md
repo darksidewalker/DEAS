@@ -1,5 +1,19 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## MD-10 — H3-Image componentDownloads catalog entry (slice + gates, 2026-12-15)
+
+The delivered PLAN box, verbatim:
+
+> - [ ] Library `componentDownloads` entry for the Comfy-Org H3-Image repo (VAE/encoder) — **owner decision 2026-12-15: add**.
+
+**Repository evidence (2026-12-15, read through the browser per the web policy).** The Hugging Face API for `Comfy-Org/MiniMax-H3-Image` lists exactly: four pruned checkpoints under `diffusion_models/` (bf16, int8_convrot, nvfp4, w4a8), four text encoders under `text_encoders/` (`qwen3.5_9b_w4a8_gptq`, `qwen3.8_27b_minimax_h3_image_pe_w4a8_gptq`, `qwen3vl_32b_minimax_h3_int8_convrot`, `qwen3vl_32b_minimax_h3_nvfp4_awq`) and one `vae/minimax_h3_image_vae_fp16.safetensors`. The repo README's YAML declares `license_name: minimax-h3-image-community-license-agreement` (link to the MiniMaxAI license file) — the entry carries "MiniMax H3 Image Community License Agreement" as its honest license word, mirroring the video entry's pattern.
+
+**Implementation** (owner decision 2026-12-15: add; rides the unreleased 0.4.8). `src-tauri/downloads/default.toml` gains `comfy-org-minimax-h3-image` right beside the video H3 entry, following its shape exactly: `providerId huggingface`, `scope repo`, `locator models:Comfy-Org/MiniMax-H3-Image`, `kind repo`, `target vae` (the video entry's multi-folder repo rides the same single-entry pattern), `base "MiniMax H3 Image"`, `media "image"`, and a label naming the recommended in-repo paths. `src/families/builtin.json`'s `minimax-h3-image` family gains `componentDownloads` with two slots: `vaes` → the repo's only VAE (`minimax_h3_image_vae_fp16.safetensors`), and `textEncoders` → `qwen3vl_32b_minimax_h3_int8_convrot.safetensors` first (the official template's CLIPLoader choice, matching the compile fixture) then `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`. Two repo files stay out of the recommendations on purpose: `qwen3.8_27b_minimax_h3_image_pe_w4a8_gptq.safetensors` is the official PE enhancer the owner ruling keeps out of the path, and `qwen3.5_9b_w4a8_gptq.safetensors` does not match the family's `minimax_h3` encoder pattern. The entry is browsable in full — the ruling excludes the PE file from the recommendations, not from the repo.
+
+**Tests.** `downloads_tests.rs::strict_catalog_and_extension`: the pinned catalog count moves 18 + 39 → 19 + 39, and a new assertion block pins the entry's provider, locator, target, base, media and license beside the video H3 block. `modelCompanionAdvice.test.tsx` gains the H3-Image mirror of the video H3 test: the vaes and textEncoders suggestions carry exactly the recommended files (the PE and non-family files provably absent), and the family has no audioVaes suggestion.
+
+**Gates (2026-12-15, this host).** Targeted `cargo test --lib -- strict_catalog` passed; full lib suite (`--test-threads=1`, `TMPDIR=~/dea-safe-tmp`): 2337 passed, the same two `backend::tests` subprocess flakes documented above (pass alone; this slice touches neither area, and the count is identical to the B-11c run - `componentDownloads` moves no family count); `npm run typecheck` clean; `npm run test:ui` → 161 files, 2732 tests passed (the new advice test included); `rustfmt --edition 2021 --check` on `downloads_tests.rs` → 0 diffs; `builtin.json` json.loads-validated; `git diff --check` clean. The dialect box stays open — its own slice per the ruling.
+
 ## B-11b — root-independent Agent API entry (admit slice + gates, 2026-12-15)
 
 The delivered PLAN box, verbatim:

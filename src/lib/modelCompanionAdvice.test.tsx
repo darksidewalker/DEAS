@@ -38,3 +38,14 @@ test('H3 suggests its Comfy-Org VAE files, the recommended video INT8 ConvRot fi
  expect(modelCompanionAdvice(h3,[]).find(s=>s.slot==='audioVaes')?.download?.files).toEqual(['minimax_h3_audio_vae_fp32.safetensors']);
  expect(modelCompanionAdvice(model,[]).every(s=>s.download===undefined)).toBe(true);
 });
+
+test('H3-Image suggests its Comfy-Org VAE and encoder files from family data; the PE enhancer never rides',()=>{
+ const h3i:LocalModel={...model,name:'h3i.safetensors',family:'minimax-h3-image'};
+ const vaes=modelCompanionAdvice(h3i,[]).find(s=>s.slot==='vaes')!;
+ expect(vaes.download).toEqual({entry:'comfy-org-minimax-h3-image',files:['minimax_h3_image_vae_fp16.safetensors']});
+ const encoders=modelCompanionAdvice(h3i,[]).find(s=>s.slot==='textEncoders')!;
+ // The template's encoder first; the PE-enhancer file (qwen3.8-27B) and the non-family
+ // qwen3.5_9b file stay out per the owner ruling 2026-12-15 and the family pattern.
+ expect(encoders.download).toEqual({entry:'comfy-org-minimax-h3-image',files:['qwen3vl_32b_minimax_h3_int8_convrot.safetensors','qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors']});
+ expect(modelCompanionAdvice(h3i,[]).find(s=>s.slot==='audioVaes')?.download).toBeUndefined();
+});

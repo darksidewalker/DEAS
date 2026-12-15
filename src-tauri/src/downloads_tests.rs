@@ -139,7 +139,7 @@ fn strict_catalog_and_extension() {
             .as_array()
             .unwrap()
             .len(),
-        18 + 39
+        19 + 39
     );
     // RelayVSR: one repository, its models and Flash decoders land in their own folders.
     for (id, target) in [
@@ -161,6 +161,33 @@ fn strict_catalog_and_extension() {
     assert_eq!(
         (h3.provider_id.as_str(), h3.locator.as_str()),
         ("huggingface", "models:Comfy-Org/MiniMax-H3")
+    );
+    // The H3-Image companion downloads open this repository entry (VAE + encoder files);
+    // the PE-enhancer file in the repo never rides the family's recommendations.
+    let h3i = c
+        .entries
+        .iter()
+        .find(|e| e.id == "comfy-org-minimax-h3-image")
+        .unwrap();
+    assert_eq!(
+        (
+            h3i.provider_id.as_str(),
+            h3i.locator.as_str(),
+            h3i.target.as_str(),
+            h3i.base.as_deref(),
+            h3i.media.as_deref()
+        ),
+        (
+            "huggingface",
+            "models:Comfy-Org/MiniMax-H3-Image",
+            "vae",
+            Some("MiniMax H3 Image"),
+            Some("image")
+        )
+    );
+    assert_eq!(
+        h3i.license.as_deref(),
+        Some("MiniMax H3 Image Community License Agreement")
     );
     let dials = c
         .entries

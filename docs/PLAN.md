@@ -796,7 +796,7 @@ Landed 0.4.2: the `minimax-h3-image` family (shared `minimax_h3` encoder, own `m
 
 Acceptance (remaining):
 - [ ] Edit slice: reference pictures through the node's autogrow `image_1..N` inputs (`image_1` = the picture to edit, `<Picture n>` labels), reusing the image-reference contract; both-compiler tests and no-regression for the video H3 reference path.
-- [ ] Library `componentDownloads` entry for the Comfy-Org H3-Image repo (VAE/encoder) — **owner decision 2026-12-15: add**.
+- [x] Library `componentDownloads` entry for the Comfy-Org H3-Image repo (VAE/encoder) — **owner decision 2026-12-15: add** — landed 2026-12-15, evidence: [VERIFICATION](VERIFICATION.md#md-10--h3-image-componentdownloads-catalog-entry-slice--gates-2026-12-15).
 - [ ] Prompt Forge dialect for the family — **owner decision 2026-12-15: declare** (the official PE enhancer is not part of the path); the dialect entry and its writer routing land as their own slice.
 - [ ] Owner-run GPU acceptance (t2i + one edit) recorded in VERIFICATION.md before the family counts as supported.
 
