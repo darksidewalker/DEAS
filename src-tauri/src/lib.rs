@@ -113,7 +113,10 @@ pub mod directory;
 pub use directory::{native_json_open, native_json_save, native_pick_directory};
 pub mod media;
 mod media_delete;
-pub use media_delete::native_media_delete;
+pub use media_delete::{
+    native_media_delete, native_media_trash, native_media_trash_list, native_media_trash_open,
+    native_media_trash_restore,
+};
 pub mod media_export;
 pub use media_export::{native_media_export_clean, native_media_export_clean_many};
 pub mod media_metadata;

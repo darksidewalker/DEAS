@@ -7,7 +7,7 @@ import { usePref } from '../../lib/preferences';
 import { StarMediaButton } from './StarMediaButton';
 import { MediaTileDrag } from './MediaTileDrag';
 import { relocatedMediaItem, type MediaRelocation } from '../../lib/media';
-import { createMediaFolder, deleteMedia, exportManyWithoutMetadata, moveMedia, renameMediaFolder, starMedia, type MediaDeletion } from '../../lib/media';
+import { createMediaFolder, deleteMedia, trashMedia, exportManyWithoutMetadata, moveMedia, renameMediaFolder, starMedia, type MediaDeletion } from '../../lib/media';
 import { FolderNameDialog, MoveDialog, type FolderChoice } from './FolderDialogs';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import './media.css';
@@ -96,15 +96,32 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
  const [dropped,setDropped]=useState<MediaItem[]>([]);
  const [error,setError]=useState('');
  const [selectMode,setSelectMode]=useState(false),[picked,setPicked]=useState<Set<string>>(()=>new Set());
- const [confirmDelete,setConfirmDelete]=useState<MediaItem[]|null>(null),[deleting,setDeleting]=useState(false),[deleteStatus,setDeleteStatus]=useState('');
+ // Delete goes to the OS trash; permanent deletion is an explicit per-confirmation option or the fallback for drives without a trash.
+ const [permanent,setPermanent]=useState(false),[confirmPermanent,setConfirmPermanent]=useState<MediaItem[]|null>(null);
+ const [confirmDelete,setConfirmDeleteRaw]=useState<MediaItem[]|null>(null),[deleting,setDeleting]=useState(false),[deleteStatus,setDeleteStatus]=useState('');
  // Bulk star/unstar/export: one listing refresh after the whole batch instead of one per moved file.
  const [bulkBusy,setBulkBusy]=useState(false),bulkMoving=useRef(false);const busy=deleting||bulkBusy;
  const selectionScope=useRef('');selectionScope.current=JSON.stringify([listing?.path,filter,type]);
  const canDelete=(item:MediaItem)=>native&&!!item.path&&(underRoot(item.path,roots.output)||underRoot(item.path,roots.input));
  const togglePicked=(path:string)=>setPicked(old=>{const next=new Set(old);if(next.has(path))next.delete(path);else if(next.size<500)next.add(path);return next;});
- const performDelete=async(items:MediaItem[])=>{
+ const setConfirmDelete=(items:MediaItem[]|null)=>{setPermanent(false);setConfirmDeleteRaw(items);};
+ const performTrash=async(items:MediaItem[])=>{
   const scope=selectionScope.current;
   setConfirmDelete(null);setDeleting(true);setError('');setDeleteStatus('');
+  try{const report=await trashMedia(items.map(item=>item.path!));
+   if(!mounted.current)return;
+   setPicked(new Set(scope===selectionScope.current?[...report.failed,...report.unavailable]:[]));
+   setDeleteStatus(t('media.trash.done',{count:report.trashed.length}));
+   if(report.failed.length)setError([t('media.delete.failed',{count:report.failed.length}),...report.errors].join('\n'));
+   const left=items.filter(item=>report.unavailable.includes(item.path!));
+   if(left.length)setConfirmPermanent(left);
+  }
+  catch(e){if(mounted.current)setError(String(e));}
+  finally{if(mounted.current)setDeleting(false);}
+ };
+ const performDelete=async(items:MediaItem[])=>{
+  const scope=selectionScope.current;
+  setConfirmDelete(null);setConfirmPermanent(null);setDeleting(true);setError('');setDeleteStatus('');
   try{const report=await deleteMedia(items.map(item=>item.path!));if(mounted.current){setPicked(new Set(scope===selectionScope.current?report.failed:[]));setDeleteStatus(t('media.delete.done',{count:report.deleted.length}));if(report.failed.length)setError([t('media.delete.failed',{count:report.failed.length}),...(report.errors??[])].join('\n'));}}
   catch(e){if(mounted.current)setError(String(e));}
   finally{if(mounted.current)setDeleting(false);}
@@ -162,6 +179,10 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
   };
   window.addEventListener('deas-media-deleted',removed);return()=>window.removeEventListener('deas-media-deleted',removed);
  },[]);
+ useEffect(()=>{
+  const restored=()=>{listings.clear();setDirectories({});if(listing)void open(listing.path);};
+  window.addEventListener('deas-media-restored',restored);return()=>window.removeEventListener('deas-media-restored',restored);
+ },[listing]);
  useEffect(()=>{setPicked(new Set());setDeleteStatus('');},[listing?.path,filter,type,depth]);
  const changeDepth=(levels:number)=>{setDepth(levels);if(listing)void open(listing.path,levels);};
  const rootName=underRoot(treeRoot,roots.output)?'root':underRoot(treeRoot,roots.input)?t('media.root.input'):treeRoot.split(/[\\/]+/).filter(Boolean).at(-1)??treeRoot;
@@ -408,7 +429,8 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
    <button type="button" role="menuitem" disabled={busy||!isRenamable(folderMenu.path)} title={isRenamable(folderMenu.path)?undefined:t('media.folder.fixed')} onClick={()=>{setFolderAsk({kind:'rename',path:folderMenu.path,name:folderMenu.name});setFolderMenu(null);}}>{t('media.folder.rename')}</button></div>}
   {folderAsk&&<FolderNameDialog title={t(folderAsk.kind==='new'?'media.folder.newTitle':'media.folder.renameTitle',{name:folderAsk.name})} initial={folderAsk.kind==='rename'?folderAsk.name:''} onDone={name=>{if(name)void finishFolder(folderAsk,name);else setFolderAsk(null);}}/>}
   {moveAsk&&<MoveDialog count={moveAsk.length} folders={choices()} initial={listing?.path} onDone={choice=>{const items=moveAsk;setMoveAsk(null);if(choice)void moveItems(items,choice.folder,choice.create);}}/>}
-  {confirmDelete&&<ConfirmDialog message={<><strong>{t('media.delete.confirm',{count:confirmDelete.length})}</strong><br/>{t('media.delete.warning')}<span className="media-delete-files">{confirmDelete.map(item=>item.name).join('\n')}</span></>} onDone={accepted=>{if(accepted)void performDelete(confirmDelete);else setConfirmDelete(null);}}/>}
+  {confirmDelete&&<ConfirmDialog focusCancel={permanent} message={<><strong>{t(permanent?'media.delete.confirm':'media.trash.confirm',{count:confirmDelete.length})}</strong><br/>{t(permanent?'media.delete.warning':'media.trash.warning')}<label className="media-dialog-check"><input type="checkbox" data-media-delete-permanent checked={permanent} onChange={e=>setPermanent(e.target.checked)}/>{t('media.delete.permanentOption')}</label><span className="media-delete-files">{confirmDelete.map(item=>item.name).join('\n')}</span></>} onDone={accepted=>{if(accepted)void (permanent?performDelete:performTrash)(confirmDelete);else setConfirmDelete(null);}}/>}
+  {confirmPermanent&&<ConfirmDialog focusCancel message={<><strong>{t('media.trash.unavailable',{count:confirmPermanent.length})}</strong><br/>{t('media.delete.warning')}<span className="media-delete-files">{confirmPermanent.map(item=>item.name).join('\n')}</span></>} onDone={accepted=>{if(accepted)void performDelete(confirmPermanent);else setConfirmPermanent(null);}}/>}
   {listing&&!visible.length&&!error?<p className="media-help">{t('media.empty')}</p>:listing?.truncated?<p className="media-help">{t('media.truncated')}</p>:null}
    </div>
   </div>

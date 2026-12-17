@@ -23,8 +23,9 @@ remembered for this view separately from Studio. Browsing never uploads, moves, 
 or runs anything; **Select files** adds bulk **Star**, **Unstar**, **Export without
 metadata…** and **Delete selected…** (see [Media → Bulk actions](MEDIA.md#bulk-actions)).
 The view is shown in the Library workspace only, not in Studio's model pickers. Folders work as in the Studio dock: **New folder…**, **Move to…**, drag onto a
-folder and **Rename folder…** (see [Media → Folders](MEDIA.md#folders-and-moving-files)). Ratings,
-tags, trash, review mode and the TVE Finish clip list are planned
+folder and **Rename folder…** (see [Media → Folders](MEDIA.md#folders-and-moving-files)). **Recently deleted** in the toolbar lists trashed DEAS media and restores it (Linux;
+see [Media → Delete files](MEDIA.md#delete-files)). Ratings,
+tags, review mode and the TVE Finish clip list are planned
 ([PLAN L-06](PLAN.md#l-06--library-media-tab-and-tve-finish)).
 
 ## Background download queue

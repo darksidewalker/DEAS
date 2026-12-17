@@ -392,7 +392,7 @@ fn relocate_checked(
     }
     Err("Cannot find an unused media filename".into())
 }
-fn rename_no_replace(
+pub(crate) fn rename_no_replace(
     from: &Anchor,
     name: &str,
     to: &Anchor,

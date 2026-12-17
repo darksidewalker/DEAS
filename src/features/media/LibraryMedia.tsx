@@ -5,6 +5,7 @@ import { MediaPanel } from './MediaPanel';
 import { mediaTypes, mediaViews, type MediaAction, type MediaRoots, type MediaSort, type MediaType, type MediaView } from './MediaLibrary';
 import { StarMediaButton } from './StarMediaButton';
 import { MoviePlayer } from '../wizards/MoviePlayer';
+import { RecentlyDeleted } from './RecentlyDeleted';
 import { GenerationMetadata } from '../studio/GenerationMetadata';
 import { exportWithoutMetadata, normalizedMediaPath, sendToTve, relocatedMediaItem, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { oneOf, usePref } from '../../lib/preferences';
@@ -24,6 +25,7 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
  const [type,setType]=usePref<MediaType>('library.media.type','all',oneOf(...mediaTypes));
  const [status,setStatus]=useState<{text:string;error:boolean}|null>(null);
  const [exporting,setExporting]=useState(false);
+ const [trashOpen,setTrashOpen]=useState(false);
  useEffect(()=>{setStatus(null);},[selected?.path]);
  useEffect(()=>{
   const removed=(event:Event)=>{const paths=new Set((event as CustomEvent<MediaDeletion>).detail.deleted.map(normalizedMediaPath));setSelected(item=>item?.path&&paths.has(normalizedMediaPath(item.path))?null:item);};
@@ -46,7 +48,9 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
  const reveal=()=>{if(path)invoke('native_media_reveal',{path}).catch(e=>setStatus({text:String(e),error:true}));};
  return <section className="library-media" data-library-media aria-label={t('downloads.view.media')}>
   <div className="library-media-browser">
-   <MediaPanel selected={selected} onSelect={setSelected} roots={roots} controls={{query,onQuery:setQuery,sort,onSort:setSort,view,onView:setView,type,onType:setType}} actions={actions}/>
+   <MediaPanel selected={selected} onSelect={setSelected} roots={roots} controls={{query,onQuery:setQuery,sort,onSort:setSort,view,onView:setView,type,onType:setType}} actions={actions}
+    toolbar={isTauri()&&<button type="button" className="wb-dock-sort" data-media-trash-open onClick={()=>setTrashOpen(true)}>{t('media.trash.recent')}</button>}/>
+   {trashOpen&&<RecentlyDeleted onClose={()=>setTrashOpen(false)}/>}
   </div>
   <aside className="library-media-details" data-library-media-details aria-label={t('library.media.details')}>
    {!selected?<p className="media-help">{t('library.media.pick')}</p>:<>

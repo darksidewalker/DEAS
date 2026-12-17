@@ -118,12 +118,33 @@ in the current listing, including files outside the visible virtualized rows.
 media type, search or depth clears the selection so hidden matches are not deleted
 accidentally. The confirmation lists every selected filename and its total count.
 
-Deletion permanently removes the original files from disk; there is no recycle
-bin or undo. Only regular files in the currently native-owned Input/Output roots
+**Delete moves files to the system trash** by default: on Linux the freedesktop
+trash (your home trash when the file is on the same drive, otherwise the drive's own
+`.Trash-<uid>` folder), on Windows the Recycle Bin. DEAS never empties the trash; that
+stays with you and your operating system. If a drive has no usable trash (for example a
+mount where the trash folder cannot be created), those files are **not** deleted: a
+second confirmation lists them and offers permanent deletion instead. To skip the trash
+on purpose, tick **Delete permanently instead (cannot be undone)** in the confirmation;
+it starts unticked every time.
+
+**Recently deleted** (Library → Media toolbar) lists DEAS Input/Output media that are in
+the trash, newest first (up to 500). On Linux, tick files and choose **Restore** to put
+them back where they were; a missing folder inside Input/Output is recreated, and a
+file that has meanwhile reappeared under the same name is never overwritten (restore
+refuses; rename or move the new file first). **Open trash folder** opens the system
+trash (file manager `trash:///` on Linux, the Recycle Bin on Windows). On Windows,
+restore from the Recycle Bin itself.
+
+Permanent deletion removes the original files from disk with no undo. Only regular files in the currently native-owned Input/Output roots
 are eligible. External files, symbolic links/reparse paths, project-managed assets,
 read-only files and media with JSON/TXT/XMP sidecars are rejected. This is not a
 folder or model deletion tool. Up to 500 files may be selected per batch; narrow
 the filter for larger folders. No generation or model scan is triggered.
+
+Moving to the trash uses the same admission as permanent deletion (all paths validated
+first, idle generation, identity checks right before the move); the file is moved
+with a no-overwrite rename into the trash `files/` folder after its `.trashinfo`
+record has reserved the name, and moved back if anything else appears under that name.
 
 Native code blocks deletion while generation/preparation or RefMod export is active
 and validates all paths before deleting any. An uncertain RefMod submission keeps

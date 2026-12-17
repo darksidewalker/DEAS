@@ -19,13 +19,16 @@ const rootButton=(name:string)=>within(screen.getByRole('group',{name:'Environme
 const rootListing=(path:string)=>({path,parent:path.replace(/[\\/][^\\/]+$/,''),entries:['raw','starred'].map(name=>({...entry(name,'directory'),path:path+'/'+name})),truncated:false});
 const lists=()=>vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_media_list').map(([,a])=>a);
 const visibleDropBox=(box:Element)=>vi.spyOn(box,'getBoundingClientRect').mockReturnValue({left:10,top:10,right:110,bottom:110,width:100,height:100,x:10,y:10,toJSON:()=>({})});
-const deleteCalls=()=>vi.mocked(invoke).mock.calls.filter(([command])=>command==='native_media_delete');
-async function deletionFixture(result?:{deleted:string[];failed:string[];errors?:string[]}|Error){
+// Delete goes to the OS trash by default; permanent deletion is checked separately below.
+const deleteCalls=()=>vi.mocked(invoke).mock.calls.filter(([command])=>command==='native_media_trash');
+const permanentCalls=()=>vi.mocked(invoke).mock.calls.filter(([command])=>command==='native_media_delete');
+async function deletionFixture(result?:{deleted:string[];failed:string[];errors?:string[];unavailable?:string[]}|Error){
  vi.mocked(isTauri).mockReturnValue(true);
  Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value(this:HTMLDialogElement){this.open=true;}});
  const files=['a.png','b.jpg'].map(name=>({...entry(name,'file','image'),path:'/owned/raw/'+name}));
  mockMediaInvoke(async(command,args)=>{
-  if(command==='native_media_delete'){if(result instanceof Error)throw result;return result??{deleted:(args as {paths:string[]}).paths,failed:[]};}
+  if(command==='native_media_trash'){if(result instanceof Error)throw result;return result?{trashed:result.deleted,failed:result.failed,unavailable:result.unavailable??[],errors:result.errors??[],deletedVideoSourceIds:[]}:{trashed:(args as {paths:string[]}).paths,failed:[],unavailable:[],errors:[],deletedVideoSourceIds:[]};}
+  if(command==='native_media_delete')return {deleted:(args as {paths:string[]}).paths,failed:[]};
   return command==='native_media_list'?{path:'/owned/raw',parent:'/owned',entries:files,truncated:false}:'/cache/t.png';
  });
  const select=vi.fn();render(<I18nProvider><MediaLibrary selected={null} onSelect={select} roots={{output:'/owned'}}/></I18nProvider>);
@@ -34,11 +37,12 @@ async function deletionFixture(result?:{deleted:string[];failed:string[];errors?
 it('right-click deletion requires confirmation, cancel is inert and success removes only that file',async()=>{
  await deletionFixture();
  const ask=()=>{fireEvent.contextMenu(screen.getByRole('button',{name:'a.png'}));fireEvent.click(screen.getByRole('menuitem',{name:'Delete…'}));};
- ask();expect(deleteCalls()).toHaveLength(0);expect(screen.getByRole('dialog').textContent).toContain('Permanently delete 1');
+ ask();expect(deleteCalls()).toHaveLength(0);expect(screen.getByRole('dialog').textContent).toContain('Move 1 file(s) to the trash?');
  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));expect(deleteCalls()).toHaveLength(0);expect(screen.getByRole('button',{name:'a.png'})).toBeTruthy();
  ask();fireEvent.click(document.querySelector('[data-confirm-dialog]')!);
  await waitFor(()=>expect(screen.queryByRole('button',{name:'a.png'})).toBeNull());
- expect(screen.getByRole('button',{name:'b.jpg'})).toBeTruthy();expect(deleteCalls()).toEqual([['native_media_delete',{paths:['/owned/raw/a.png']}]]);
+ expect(screen.getByRole('button',{name:'b.jpg'})).toBeTruthy();expect(deleteCalls()).toEqual([['native_media_trash',{paths:['/owned/raw/a.png']}]]);expect(permanentCalls()).toEqual([]);
+ expect(screen.getByRole('status').textContent).toContain('Moved 1 file(s) to the trash.');
 });
 it('bulk selection does not preview files and deletes the confirmed set in one request',async()=>{
  const select=await deletionFixture();fireEvent.click(screen.getByRole('button',{name:'Select files'}));
@@ -57,6 +61,30 @@ it('bulk partial failures retain unsuccessful selections and never hide files on
  cleanup();await deletionFixture(new Error('Wait for native generation to finish before deleting media'));
  fireEvent.contextMenu(screen.getByRole('button',{name:'a.png'}));fireEvent.click(screen.getByRole('menuitem',{name:'Delete…'}));fireEvent.click(document.querySelector('[data-confirm-dialog]')!);
  await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain('Wait for native generation'));expect(screen.getByRole('button',{name:'a.png'})).toBeTruthy();
+});
+it('permanent deletion is an explicit option, and files without a trash ask again before permanent deletion',async()=>{
+ await deletionFixture({deleted:['/owned/raw/a.png'],failed:[],unavailable:['/owned/raw/b.jpg']});
+ fireEvent.click(screen.getByRole('button',{name:'Select files'}));fireEvent.click(screen.getByRole('button',{name:'Select all'}));
+ fireEvent.click(screen.getByRole('button',{name:'Delete selected…'}));
+ fireEvent.click(document.querySelector('[data-confirm-dialog]')!);
+ // b.jpg had no trash: a second, separate confirmation lists it; Cancel keeps it.
+ await waitFor(()=>expect(screen.getByRole('dialog').textContent).toContain('There is no trash on the drive of 1 file(s)'));
+ expect(screen.getByRole('dialog').textContent).toContain('b.jpg');expect(permanentCalls()).toEqual([]);
+ fireEvent.click(screen.getByRole('button',{name:'Cancel'}));expect(permanentCalls()).toEqual([]);
+ expect(screen.getByLabelText('Select b.jpg')).toHaveProperty('checked',true);
+ // The permanent option starts unticked on every confirmation.
+ fireEvent.click(screen.getByRole('button',{name:'Delete selected…'}));
+ fireEvent.click(screen.getByRole('checkbox',{name:'Delete permanently instead (cannot be undone)'}));fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+ fireEvent.click(screen.getByRole('button',{name:'Delete selected…'}));
+ expect(screen.getByRole('checkbox',{name:'Delete permanently instead (cannot be undone)'})).toHaveProperty('checked',false);
+ fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+ // Ticking "Delete permanently instead" switches the confirmation and the command.
+ fireEvent.click(screen.getByRole('button',{name:'Delete selected…'}));
+ fireEvent.click(screen.getByRole('checkbox',{name:'Delete permanently instead (cannot be undone)'}));
+ expect(screen.getByRole('dialog').textContent).toContain('Permanently delete 1 file(s)?');
+ fireEvent.click(document.querySelector('[data-confirm-dialog]')!);
+ await waitFor(()=>expect(permanentCalls()).toEqual([['native_media_delete',{paths:['/owned/raw/b.jpg']}]]));
+ expect(deleteCalls()).toHaveLength(1);
 });
 it('bulk star moves each Output file, re-lists once, reports failures and keeps them selected',async()=>{
  vi.mocked(isTauri).mockReturnValue(true);

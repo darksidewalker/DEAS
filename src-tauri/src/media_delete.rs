@@ -66,18 +66,8 @@ fn prepare(roots: &[PathBuf], paths: &[String]) -> Result<Vec<Candidate>, String
         .collect()
 }
 
-fn remove(candidate: &mut Candidate) -> Result<(), String> {
-    remove_checked(candidate, |_| Ok(()))
-}
-
-// Checkpoints bracket capture so regressions can deterministically inject external edits.
-fn remove_checked(
-    candidate: &mut Candidate,
-    mut checkpoint: impl FnMut(bool) -> Result<(), String>,
-) -> Result<(), String> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = &mut checkpoint;
-    // Revalidate after batch admission: another writer may add sidecars or keep writing.
+/// Revalidate after batch admission: another writer may add sidecars, keep writing or swap the name.
+fn revalidate(candidate: &Candidate) -> Result<File, String> {
     let (_, current) = crate::media::star::preflight(&candidate.root, &candidate.path)?;
     let metadata = current.metadata().map_err(|_| "Cannot inspect media")?;
     if metadata.len() != candidate.metadata.len()
@@ -102,6 +92,32 @@ fn remove_checked(
     {
         return Err("Media identity changed; nothing was deleted".into());
     }
+    Ok(current)
+}
+
+fn remove(candidate: &mut Candidate) -> Result<(), String> {
+    remove_checked(candidate, |_| Ok(()))
+}
+
+// Checkpoints bracket capture so regressions can deterministically inject external edits.
+fn remove_checked(
+    candidate: &mut Candidate,
+    mut checkpoint: impl FnMut(bool) -> Result<(), String>,
+) -> Result<(), String> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = &mut checkpoint;
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    let current = revalidate(candidate)?;
+    let admitted = candidate
+        .file
+        .as_ref()
+        .ok_or("Media inspection handle was already released")?;
+    #[cfg_attr(windows, allow(unused_variables))]
+    let name = candidate
+        .path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid media filename")?;
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd;
@@ -315,6 +331,13 @@ pub fn native_media_delete(
     );
     result
 }
+
+#[path = "media_trash.rs"]
+mod trash;
+pub use trash::{
+    native_media_trash, native_media_trash_list, native_media_trash_open,
+    native_media_trash_restore,
+};
 
 #[cfg(test)]
 mod tests {

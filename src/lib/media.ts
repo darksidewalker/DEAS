@@ -7,14 +7,45 @@ export interface MediaListing {path:string;parent:string|null;entries:MediaEntry
 export interface MediaItem {name:string;src:string;media:MediaKind;path?:string}
 export interface MediaDeletion {deleted:string[];failed:string[];errors?:string[];deletedVideoSourceIds?:string[]}
 /** Explicit confirmation is owned by the caller. Native code authorizes every path. */
-export async function deleteMedia(paths:string[]):Promise<MediaDeletion> {
- // Windows keeps a played file's name blocked (even after a successful native delete)
- // while a live <video>/<audio> still holds its stream; release matching previews first.
+/** Windows keeps a played file's name blocked (even after a successful native delete)
+ * while a live <video>/<audio> still holds its stream; release matching previews first. */
+function releasePreviews(paths:string[]){
  const urls=paths.map(p=>convertFileSrc(p));
  for(const el of document.querySelectorAll<HTMLMediaElement>('video,audio')){
   const src=el.getAttribute('src');
   if(src&&urls.some(url=>src===url||src.startsWith(`${url}?`))){el.pause();el.removeAttribute('src');el.load();}
  }
+}
+const strings=(v:unknown)=>Array.isArray(v)&&v.every(x=>typeof x==='string');
+export interface MediaTrashReport {trashed:string[];failed:string[];unavailable:string[];errors:string[];deletedVideoSourceIds:string[]}
+/** Move confirmed owned files to the OS trash. `unavailable` files (no trash on that drive) are untouched. */
+export async function trashMedia(paths:string[]):Promise<MediaTrashReport> {
+ releasePreviews(paths);
+ const report=await invoke<MediaTrashReport>('native_media_trash',{paths});
+ const known=new Set(paths);
+ if(!report||![report.trashed,report.failed,report.unavailable,report.errors,report.deletedVideoSourceIds].every(strings)||
+  [...report.trashed,...report.failed,...report.unavailable].some(p=>!known.has(p))||
+  report.trashed.length+report.failed.length+report.unavailable.length!==paths.length)throw new Error('Invalid native trash response');
+ if(report.trashed.length)window.dispatchEvent(new CustomEvent<MediaDeletion>('deas-media-deleted',{detail:{deleted:report.trashed,failed:report.failed,errors:report.errors,deletedVideoSourceIds:report.deletedVideoSourceIds}}));
+ return report;
+}
+export interface TrashEntry {id:string;original:string;deleted:string;size:number;media:MediaKind}
+export async function listTrash():Promise<{supported:boolean;entries:TrashEntry[]}> {
+ const listing=await invoke<{supported:boolean;entries:TrashEntry[]}>('native_media_trash_list');
+ if(!listing||typeof listing.supported!=='boolean'||!Array.isArray(listing.entries)||listing.entries.some(e=>typeof e?.id!=='string'||typeof e.original!=='string'||typeof e.deleted!=='string'))throw new Error('Invalid native trash listing');
+ return listing;
+}
+/** Restored files reappear; browsers listen for `deas-media-restored` to re-list. */
+export async function restoreTrash(ids:string[]):Promise<{restored:string[];failed:string[];errors:string[]}> {
+ const report=await invoke<{restored:string[];failed:string[];errors:string[]}>('native_media_trash_restore',{ids});
+ if(!report||![report.restored,report.failed,report.errors].every(strings))throw new Error('Invalid native restore response');
+ if(report.restored.length)window.dispatchEvent(new CustomEvent<{paths:string[]}>('deas-media-restored',{detail:{paths:report.restored}}));
+ return report;
+}
+export const openTrash=()=>invoke('native_media_trash_open');
+/** Permanent deletion (explicit opt-in or trash-unavailable fallback). */
+export async function deleteMedia(paths:string[]):Promise<MediaDeletion> {
+ releasePreviews(paths);
  const report=await invoke<MediaDeletion>('native_media_delete',{paths});
  if(!report||!Array.isArray(report.deleted)||!Array.isArray(report.failed)||
   (report.deletedVideoSourceIds!==undefined&&(!Array.isArray(report.deletedVideoSourceIds)||report.deletedVideoSourceIds.length>report.deleted.length||report.deletedVideoSourceIds.some(id=>typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))))||

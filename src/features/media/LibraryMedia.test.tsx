@@ -88,3 +88,45 @@ it('Send to TVE is one action for videos in the details pane and the tile menu; 
   expect(mutations()).toEqual([]);
  }finally{window.removeEventListener(SEND_TO_TVE,listen);}
 });
+
+it('Recently deleted lists trashed DEAS media, restores the picked ones and opens the OS trash',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value(this:HTMLDialogElement){this.open=true;}});
+ let entries=[{id:'/h/Trash/info/a.png.trashinfo',original:'/env/out/raw/a.png',deleted:'2026-12-17T10:00:00',size:1,media:'image'},{id:'/h/Trash/info/b.png.trashinfo',original:'/env/out/raw/b.png',deleted:'2026-12-16T09:00:00',size:1,media:'image'}];
+ const base=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(command,args)=>{
+  if(command==='native_media_trash_list')return {supported:true,entries};
+  if(command==='native_media_trash_restore'){entries=entries.filter(e=>e.id!=='/h/Trash/info/a.png.trashinfo');return {restored:['/env/out/raw/a.png'],failed:[],errors:[]};}
+  if(command==='native_media_trash_open')return null;
+  return base(command,args);
+ });
+ await openMedia();
+ const restored:unknown[]=[];const listen=(e:Event)=>restored.push((e as CustomEvent).detail);window.addEventListener('deas-media-restored',listen);
+ try{
+  fireEvent.click(screen.getByRole('button',{name:'Recently deleted'}));
+  const dialog=within(screen.getByRole('dialog',{name:'Recently deleted media'}));
+  await dialog.findByText('a.png');
+  expect(dialog.getByRole('button',{name:'Restore (0)'})).toHaveProperty('disabled',true);
+  fireEvent.click(dialog.getByRole('checkbox',{name:'Restore a.png'}));
+  fireEvent.click(dialog.getByRole('button',{name:'Restore (1)'}));
+  await waitFor(()=>expect(dialog.getByRole('status').textContent).toBe('Restored 1 file(s).'));
+  expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_media_trash_restore')).toEqual([['native_media_trash_restore',{ids:['/h/Trash/info/a.png.trashinfo']}]]);
+  expect(restored).toEqual([{paths:['/env/out/raw/a.png']}]);
+  await waitFor(()=>expect(dialog.queryByText('a.png')).toBeNull());
+  fireEvent.click(dialog.getByRole('button',{name:'Open trash folder'}));
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith('native_media_trash_open');
+  fireEvent.click(dialog.getByRole('button',{name:'Close'}));
+  expect(screen.queryByRole('dialog',{name:'Recently deleted media'})).toBeNull();
+  expect(mutations()).toEqual([]);
+ }finally{window.removeEventListener('deas-media-restored',listen);}
+});
+
+it('on platforms without in-app restore the panel points to the Recycle Bin',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value(this:HTMLDialogElement){this.open=true;}});
+ const base=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_media_trash_list'?{supported:false,entries:[]}:base(command,args));
+ await openMedia();
+ fireEvent.click(screen.getByRole('button',{name:'Recently deleted'}));
+ const dialog=within(screen.getByRole('dialog',{name:'Recently deleted media'}));
+ expect(await dialog.findByText('On Windows, restore files from the Recycle Bin.')).toBeTruthy();
+ expect(dialog.queryByRole('button',{name:/Restore/})).toBeNull();
+});
