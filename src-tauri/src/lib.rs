@@ -79,6 +79,7 @@ pub mod movie_mix;
 pub mod movie_stitch;
 pub mod movie_store;
 pub mod music_source;
+pub(crate) mod ram_reserve;
 pub mod recipe_prerequisites;
 pub mod wildcard;
 mod wildcard_packs;
@@ -92,6 +93,8 @@ pub use wildcard::{
 };
 pub use window_mode::{native_logs_window_error, native_window_read, native_window_write};
 pub mod backend;
+#[cfg(target_os = "linux")]
+pub(crate) mod backend_scope;
 pub use backend::{
     native_backend_gpus, native_backend_set_gpu, native_backend_start, native_backend_status,
     native_backend_stop, native_backend_test,
@@ -112,11 +115,12 @@ pub mod media;
 mod media_delete;
 pub use media_delete::native_media_delete;
 pub mod media_export;
-pub use media_export::native_media_export_clean;
+pub use media_export::{native_media_export_clean, native_media_export_clean_many};
 pub mod media_metadata;
 mod media_reference;
 pub use media::{
-    native_media_copy_in, native_media_describe, native_media_list, native_media_paste,
+    native_media_copy_in, native_media_describe, native_media_folder_create,
+    native_media_folder_rename, native_media_list, native_media_move, native_media_paste,
     native_media_reveal, native_media_save_derived, native_media_star, native_media_star_notice,
     native_media_star_status, native_media_thumbnail, native_media_unstar,
 };

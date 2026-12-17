@@ -1727,6 +1727,17 @@ test.each(['image','video','audio'] as const)('secondary preview actions stay in
  fireEvent.contextMenu(await screen.findByRole('button',{name:filename}));
  expect(screen.getByRole('menuitem',{name:'Export without metadata…'})).toBeTruthy();
  if(media!=='audio')expect(screen.getByRole('menuitem',{name:'Open in Media Analysis'})).toBeTruthy();
+ // Send to TVE: videos only, the same entry in the tile menu and in the preview's More.
+ const sent:unknown[]=[];const listen=(e:Event)=>sent.push((e as CustomEvent).detail);window.addEventListener('deas:send-to-tve',listen);
+ try{
+  const menuSend=screen.queryByRole('menuitem',{name:'Send to TVE'});
+  const toolbarSend=within(toolbar as HTMLElement).queryByText('Send to TVE');
+  if(media==='video'){
+   expect(toolbarSend!.closest('.wb-more-menu')).not.toBeNull();
+   fireEvent.click(menuSend!);
+   expect(sent).toEqual([expect.objectContaining({media:'video',path:'/out/'+filename})]);
+  }else{expect(menuSend).toBeNull();expect(toolbarSend).toBeNull();}
+ }finally{window.removeEventListener('deas:send-to-tve',listen);}
  expect(runWorkbenchJob).not.toHaveBeenCalled();expect(autoRefine).not.toHaveBeenCalled();
 });
 

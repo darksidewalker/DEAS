@@ -208,6 +208,21 @@ describe('owned backend lifecycle — mock IPC fixtures, not real ComfyUI/GPU ve
   await act(async()=>{});
   expect(screen.queryByRole('combobox',{name:'GPU'})).toBeNull();
  });
+ it('offers the visible card as the recovery after a GPU swap on a single-GPU host',async()=>{
+  // Owner report: RTX 4080 SUPER replaced by an RTX 5080; the plan still names the old card.
+  vi.mocked(invoke).mockImplementation(async command=>command==='native_backend_gpus'?{planned:{...GPU_A,memoryTotalMib:0},gpus:[GPU_B]}:command==='native_backend_set_gpu'?GPU_B:fixture('stopped'));
+  mount(true);
+  const select=await screen.findByRole('combobox',{name:'GPU'});
+  expect(document.querySelector('[data-gpu-missing]')?.textContent).toContain('The installed GPU test GPU A is no longer visible');
+  const stale=screen.getByRole('option',{name:'test GPU A (no longer visible)'}) as HTMLOptionElement;
+  expect(stale.disabled).toBe(true);
+  expect((select as HTMLSelectElement).value).toBe('GPU-a');
+  fireEvent.change(select,{target:{value:'GPU-b'}});
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_backend_set_gpu',{uuid:'GPU-b'}));
+  await screen.findByText('GPU selection applied.');
+  expect(document.querySelector('[data-gpu-missing]')).toBeNull();
+  expect((screen.getByRole('combobox',{name:'GPU'}) as HTMLSelectElement).value).toBe('GPU-b');
+ });
  it('names a driver update since installation as a read-only notice',async()=>{
   const live={...GPU_A,driverVersion:'625.10.01'};
   vi.mocked(invoke).mockImplementation(async command=>command==='native_backend_gpus'?{planned:GPU_A,gpus:[live]}:fixture('stopped'));

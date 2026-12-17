@@ -167,19 +167,80 @@ fn reinstall_records_driver_update_but_refuses_other_compute_capability() {
         memory_total_mib: 0,
     };
     let recorded = gpu("GPU-a", "580.10", "8.9").hardware();
-    let updated =
-        refreshed_hardware(&recorded, gpu("GPU-b", "595.02", "8.9"), &Backend::Nvidia).unwrap();
+    let installed = torch_profile::select(&recorded).unwrap();
+    let updated = refreshed_hardware(
+        &recorded,
+        gpu("GPU-b", "595.02", "8.9"),
+        &Backend::Nvidia,
+        Some(&installed),
+    )
+    .unwrap();
     assert_eq!(
         (updated.uuid.as_str(), updated.driver_version.as_str()),
         ("GPU-b", "595.02")
     );
-    assert!(
-        refreshed_hardware(&recorded, gpu("GPU-a", "595.02", "12.0"), &Backend::Nvidia)
-            .unwrap_err()
-            .contains("compute capability changed (8.9 -> 12.0)")
-    );
+    // Another capability whose Torch profile differs from the installed one needs a new plan.
+    let legacy = torch_profile::profile_for_tests(["2.4.1", "0.19.1", "2.4.1"], "cu121", "12.1");
+    assert!(refreshed_hardware(
+        &recorded,
+        gpu("GPU-a", "595.02", "12.0"),
+        &Backend::Nvidia,
+        Some(&legacy)
+    )
+    .unwrap_err()
+    .contains("compute capability changed (8.9 -> 12.0)"));
     // The fresh-install driver gate still applies.
-    assert!(refreshed_hardware(&recorded, gpu("GPU-a", "570.1", "8.9"), &Backend::Nvidia).is_err());
+    assert!(refreshed_hardware(
+        &recorded,
+        gpu("GPU-a", "570.1", "8.9"),
+        &Backend::Nvidia,
+        Some(&installed)
+    )
+    .is_err());
+}
+
+#[test]
+fn reinstall_adopts_a_swapped_card_that_keeps_the_installed_torch_profile() {
+    // Owner report: RTX 4080 SUPER (8.9) swapped for an RTX 5080 (12.0) on Windows; both select
+    // the same CUDA 13 Torch profile, so Reinstall/Upgrade records the new card instead of
+    // refusing with "planned GPU ... is no longer visible".
+    let card = |uuid: &str, name: &str, cc: &str| torch_profile::Gpu {
+        vendor: "NVIDIA".into(),
+        name: name.into(),
+        uuid: uuid.into(),
+        driver_version: "595.02".into(),
+        compute_capability: cc.into(),
+        memory_total_mib: 16303,
+    };
+    let recorded = card("GPU-4080", "NVIDIA GeForce RTX 4080 SUPER", "8.9").hardware();
+    let installed = torch_profile::select(&recorded).unwrap();
+    let rtx5080 = card("GPU-5080", "NVIDIA GeForce RTX 5080", "12.0");
+    let picked = torch_profile::planned_or_replacement(&recorded, vec![rtx5080.clone()]).unwrap();
+    assert_eq!(picked.uuid, "GPU-5080");
+    let adopted =
+        refreshed_hardware(&recorded, picked, &Backend::Nvidia, Some(&installed)).unwrap();
+    assert_eq!(
+        (adopted.uuid.as_str(), adopted.compute_capability.as_str()),
+        ("GPU-5080", "12.0")
+    );
+    // The planned card wins whenever it is still visible.
+    let planned = card("GPU-4080", "NVIDIA GeForce RTX 4080 SUPER", "8.9");
+    assert_eq!(
+        torch_profile::planned_or_replacement(&recorded, vec![rtx5080.clone(), planned])
+            .unwrap()
+            .uuid,
+        "GPU-4080"
+    );
+    // Two visible cards without the planned one: never guessed; the error names the recovery.
+    let other = card("GPU-3090", "NVIDIA GeForce RTX 3090", "8.6");
+    let error = torch_profile::planned_or_replacement(&recorded, vec![rtx5080, other]).unwrap_err();
+    assert!(
+        error.contains(
+            "is no longer visible (visible now: NVIDIA GeForce RTX 5080, NVIDIA GeForce RTX 3090)"
+        ),
+        "{error}"
+    );
+    assert!(error.contains("Backend → GPU"), "{error}");
 }
 
 #[test]
@@ -285,9 +346,11 @@ fn a_held_fence_leaves_an_approved_environment_approved_when_a_repair_is_refused
     {
         let g = lock(&engine.inner);
         assert!(g.approved.is_some(), "approval survives the refused repair");
-        assert!(g.pin_repair.is_some(), "the pin is never consumed by a refusal");
+        assert!(
+            g.pin_repair.is_some(),
+            "the pin is never consumed by a refusal"
+        );
         assert!(g.repair.is_none(), "no repair is adopted");
     }
     crate::resources::fence_release();
 }
-

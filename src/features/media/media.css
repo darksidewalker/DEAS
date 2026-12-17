@@ -75,3 +75,7 @@
 .media-list .media-pick { position:absolute; top:4px; left:4px; width:1.1rem; height:1.1rem; margin:0; cursor:pointer; }
 .media-list li[data-picked] > button { border-color:var(--ok); background:var(--ok-soft); }
 .media-delete-files { display:block; white-space:pre-wrap; max-height:12rem; overflow:auto; padding-inline-start:1.4rem; overflow-wrap:anywhere; text-align:left; }
+/* Folder name / Move dialogs (skin from the shared confirm dialog). */
+.media-dialog-field { display: grid; gap: .3rem; margin: 0 0 .6rem; font-size: .8rem; }
+.media-dialog-field :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; }
+.media-folder-row[data-media-folder-drop]:has(:focus-visible), .media-folder-row[data-media-folder-drop]:hover { outline: 1px dashed var(--line); outline-offset: -1px; }

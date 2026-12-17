@@ -8,8 +8,8 @@ import { isWildcardRules, wildcardNode, type WildcardRules } from './wildcard.ts
 import type { H3LatentUpscale, H3RegenerateUpscale, VideoPost } from './videoIntent.ts';
 import type { H3FaceRefineBlock } from './sam3.ts';
 /** DEAS-owned diagnostic intent, not a Director/video recipe or widget schema. */
-/** Names `native_mask_upload` hands out (`deas-masks/<uuid>.png`): masks and flattened painted layers; object_info never lists that subfolder. */
-export const isUploadedMask = (name: string) => /^deas-masks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/u.test(name);
+/** Names the mask uploads hand out: `deas-masks/<uuid>.png [temp]` from `native_mask_upload` (Studio per-run masks, flattened layers and edited composites live in the backend's temp folder, never the input folder) or `deas-masks/<uuid>.png` (Agent API uploads into the input plane). object_info never lists either. */
+export const isUploadedMask = (name: string) => /^deas-masks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png( \[temp\])?$/u.test(name);
 
 // Same grammar as native `model_name`; backend IDs can use either path separator.
 const safeModel = (id: unknown): id is string => typeof id === 'string' && new TextEncoder().encode(id).length <= 255 && id.split('/').every(segment =>
@@ -39,7 +39,7 @@ export interface DiagnosticImageIntentV1 {
   /** Image-to-image: a file name from the backend's input folder plus denoise strength (given together). */
   readonly inputImage?: string;
   readonly denoise?: number;
-  /** Inpaint mask uploaded by `native_mask_upload` (`deas-masks/<uuid>.png`, white = repaint), at the unresized source's size. */
+  /** Inpaint mask uploaded by `native_mask_upload` (`deas-masks/<uuid>.png [temp]`, white = repaint), at the unresized source's size. */
   readonly inputMask?: string;
   /** Gaussian mask radius in source pixels; 0 disables it (same kernel/sigma as SwarmUI). */
   readonly maskBlur?: number;

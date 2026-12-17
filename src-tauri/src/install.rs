@@ -1164,7 +1164,24 @@ impl Engine {
                     Backend::Amd => crate::amd::probe_amd()?,
                     _ => probe_planned(&plan)?,
                 };
-                plan.hardware = Some(refreshed_hardware(recorded, probed, &plan.request.backend)?);
+                let swapped = (probed.uuid != recorded.uuid).then(|| {
+                    format!(
+                        "{} ({}) -> {} ({})",
+                        recorded.name, recorded.uuid, probed.name, probed.uuid
+                    )
+                });
+                plan.hardware = Some(refreshed_hardware(
+                    recorded,
+                    probed,
+                    &plan.request.backend,
+                    plan.torch.as_ref(),
+                )?);
+                if let Some(swapped) = swapped {
+                    crate::logs::push(
+                        crate::logs::Source::Deas,
+                        &format!("INFO backend.gpu replaced: {swapped}; recorded by this reinstall/upgrade"),
+                    );
+                }
             }
         }
         let previous = g.approved.clone();
@@ -2289,9 +2306,10 @@ fn current_plan(g: &Inner) -> Result<Plan, String> {
             .ok_or_else(|| "No installed DEAS environment is open".into()),
     }
 }
-/// The visible GPU matching the plan's recorded UUID. `probe_all()` keeps a
-/// `CUDA_VISIBLE_DEVICES` pin; a missing match means the planned card disappeared
-/// from the host (or was disabled), so no other card is ever substituted silently.
+/// The visible GPU an explicit maintenance action runs against: the plan's recorded UUID, or
+/// after a card swap the single visible NVIDIA GPU (`planned_or_replacement`). `probe_all()`
+/// keeps a `CUDA_VISIBLE_DEVICES` pin; with several cards and the planned one gone nothing is
+/// guessed. Callers gate the card's Torch profile (`refreshed_hardware`, `newer`).
 fn probe_planned(plan: &Plan) -> Result<torch_profile::Gpu, String> {
     if !matches!(plan.request.backend, Backend::Nvidia) {
         return Err("No NVIDIA GPU was planned for this environment".into());
@@ -2300,15 +2318,7 @@ fn probe_planned(plan: &Plan) -> Result<torch_profile::Gpu, String> {
         .hardware
         .as_ref()
         .ok_or("Planned GPU identity is missing from the installation plan")?;
-    torch_profile::probe_all()?
-        .into_iter()
-        .find(|gpu| gpu.uuid == recorded.uuid)
-        .ok_or_else(|| {
-            format!(
-                "NVIDIA_GPU: planned GPU {} ({}) is no longer visible; re-plan the backend",
-                recorded.name, recorded.uuid
-            )
-        })
+    torch_profile::planned_or_replacement(recorded, torch_profile::probe_all()?)
 }
 /// Newer Torch for `plan` plus the hardware it was gated on (CUDA probes the GPU read-only).
 fn torch_target(
@@ -2327,24 +2337,27 @@ fn torch_target(
     Ok(torch_profile::newer(current, hardware.as_ref())?.map(|torch| (torch, hardware)))
 }
 /// Hardware a reinstall/update may record: a driver update or same-capability GPU keeps the
-/// installed Torch valid; another compute capability needs a new plan and Torch profile.
+/// installed Torch valid. Another compute capability (a card swap, e.g. RTX 40 -> RTX 50) is
+/// recorded only when this build selects exactly the installed Torch profile for it; otherwise
+/// it needs a new plan and Torch profile.
 fn refreshed_hardware(
     recorded: &torch_profile::Hardware,
     probed: torch_profile::Gpu,
     backend: &Backend,
+    installed: Option<&torch_profile::Torch>,
 ) -> Result<torch_profile::Hardware, String> {
-    if probed.compute_capability != recorded.compute_capability {
+    let profile = if matches!(backend, Backend::Amd) {
+        torch_profile::amd(&crate::amd::amd_target(&probed.name)?)
+    } else {
+        torch_profile::select(&probed.hardware())?
+    };
+    if probed.compute_capability != recorded.compute_capability && installed != Some(&profile) {
         return Err(format!(
-            "{}_GPU: compute capability changed ({} -> {}); the installed PyTorch profile may not support it, create a new installation plan",
+            "{}_GPU: compute capability changed ({} -> {}); the installed PyTorch profile may not support it. Run the PyTorch-only upgrade if one is offered, otherwise create a new installation plan",
             if matches!(backend, Backend::Amd) { "AMD" } else { "NVIDIA" },
             recorded.compute_capability,
             probed.compute_capability
         ));
-    }
-    if matches!(backend, Backend::Amd) {
-        crate::amd::amd_target(&probed.name)?;
-    } else {
-        torch_profile::select(&probed.hardware())?;
     }
     Ok(probed.hardware())
 }

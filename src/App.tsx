@@ -16,7 +16,7 @@ import { Analysis } from './features/analysis/Analysis';
 import { DarkWizards } from './features/wizards/DarkWizards';
 import type { WizardHandoff, WizardRun } from './lib/wizards';
 import type { GridBase } from './lib/grid';
-import type { MediaItem } from './lib/media';
+import { SEND_TO_TVE, type MediaItem } from './lib/media';
 import type { MediaAction } from './features/media/MediaLibrary';
 import type { Folders } from './lib/settings';
 import type { ChatRenderOutcome, ChatRenderRequest, ChatStudio } from './lib/chat';
@@ -80,6 +80,12 @@ export default function App(){
  // The frame picker's sends are whatever Generate would do with a picture right now.
  const frameActions=useRef<((item:MediaItem)=>MediaAction[])|undefined>(undefined);
  const tveOpened=useRef(false);if(tab==='tve')tveOpened.current=true;
+ // Media's "Send to TVE" (Studio dock or Library → Media): open TVE with that video picked. Beginner has no TVE tab.
+ const [toTve,setToTve]=useState<{item:MediaItem;n:number}>();
+ useEffect(()=>{
+  const send=(event:Event)=>{const item=(event as CustomEvent<MediaItem>).detail;if(beginner||item?.media!=='video'||!item.path)return;setToTve(a=>({item,n:(a?.n??0)+1}));setTab('tve');};
+  window.addEventListener(SEND_TO_TVE,send);return()=>window.removeEventListener(SEND_TO_TVE,send);
+ },[beginner,setTab]);
  // Dark Wizards prepare an ordinary Generate draft; Generate answers by hand-over number and only then becomes visible.
  // Beginner reaches the same wizards as a page of its own band (the studio tab stays Generate there).
  const wizardsVisible=tab==='wizards'||(beginner&&tab==='generate'&&beginnerPage==='wizards');
@@ -147,7 +153,7 @@ export default function App(){
     <div className="studio-generate-host" hidden={tab==='forge'||tab==='chat'||tab==='analysis'||wizardsVisible||tab==='tve'||tab==='monitor'}><Workbench beginner={beginner} beginnerPage={beginnerPage} onBeginnerPage={setBeginnerPage} planVisible={tab==='map'} endpoint={endpoint} ownedBackend={endpoint===ownedEndpoint} roots={roots} root={environment?.root} incoming={sent} onCanvasContext={setForgeCanvasContext} onOpenVideoPost={()=>setTab('tve')} forgeHost={forgeHost} forgeActive={studioActive&&tab==='forge'} onOpenPromptForge={()=>setTab('forge')} onH3ForgeAvailable={setH3ForgeAvailable} chatRender={chatRender} onChatRender={chatRendered} onChatStudio={setChatStudio} onAnalyze={analyze} onFrameActions={fn=>{frameActions.current=fn;}} wizard={wizardHandoff} onWizardApplied={wizardApplied} onSamAvailability={setWizardSam} onGridBase={setGridBase}/></div>
     {analysisOpened.current&&<div className="studio-generate-host" hidden={tab!=='analysis'}><Analysis active={studioActive&&tab==='analysis'} endpoint={endpoint} frameActions={item=>frameActions.current?.(item)??[]} roots={roots} root={environment?.root} incoming={toAnalyze} onSend={sendToGenerate}/></div>}
     {wizardsOpened.current&&<div className="studio-generate-host" hidden={!wizardsVisible}><DarkWizards active={studioActive&&wizardsVisible} roots={roots} root={environment?.root} onPrepare={prepareWizard} outcome={wizardOutcome} onOpenGenerate={openGenerate} handoff={wizardHandoff?.n} sam={wizardSam} endpoint={endpoint} gridBase={gridBase}/></div>}
-    {tveOpened.current&&<div className="studio-generate-host" hidden={tab!=='tve'}><TrueVideoEnhancer endpoint={endpoint} roots={roots}/></div>}
+    {tveOpened.current&&<div className="studio-generate-host" hidden={tab!=='tve'}><TrueVideoEnhancer endpoint={endpoint} roots={roots} incoming={toTve}/></div>}
     {monitorOpened.current&&<div className="studio-generate-host" hidden={tab!=='monitor'}><Monitoring active={studioActive&&tab==='monitor'} root={environment?.root}/></div>}
     {forgeOpened.current&&<div className="studio-generate-host" hidden={tab!=='forge'}>{canvasSendError&&<p className="error-message" role="alert">{t(canvasSendError)}</p>}<div ref={setForgeHost} hidden={!h3ForgeAvailable}/><div hidden={h3ForgeAvailable}><PromptForge active={studioActive&&tab==='forge'&&!h3ForgeAvailable} endpoint={endpoint} root={environment?.root} inputDir={roots?.input} outputDir={roots?.output} onSend={sendToGenerate} canvasContext={forgeCanvasContext}/></div></div>}
     {chatOpened.current&&<div className="studio-generate-host" hidden={tab!=='chat'}><Chat active={studioActive&&tab==='chat'} endpoint={endpoint} root={environment?.root} onSend={sendToGenerate} studio={chatStudio} onRender={renderForChat}/></div>}

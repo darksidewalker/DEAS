@@ -7,7 +7,8 @@ import { usePref } from '../../lib/preferences';
 import { StarMediaButton } from './StarMediaButton';
 import { MediaTileDrag } from './MediaTileDrag';
 import { relocatedMediaItem, type MediaRelocation } from '../../lib/media';
-import { deleteMedia, type MediaDeletion } from '../../lib/media';
+import { createMediaFolder, deleteMedia, exportManyWithoutMetadata, moveMedia, renameMediaFolder, starMedia, type MediaDeletion } from '../../lib/media';
+import { FolderNameDialog, MoveDialog, type FolderChoice } from './FolderDialogs';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import './media.css';
 const depths=[1,2,3,4,5];
@@ -96,6 +97,8 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
  const [error,setError]=useState('');
  const [selectMode,setSelectMode]=useState(false),[picked,setPicked]=useState<Set<string>>(()=>new Set());
  const [confirmDelete,setConfirmDelete]=useState<MediaItem[]|null>(null),[deleting,setDeleting]=useState(false),[deleteStatus,setDeleteStatus]=useState('');
+ // Bulk star/unstar/export: one listing refresh after the whole batch instead of one per moved file.
+ const [bulkBusy,setBulkBusy]=useState(false),bulkMoving=useRef(false);const busy=deleting||bulkBusy;
  const selectionScope=useRef('');selectionScope.current=JSON.stringify([listing?.path,filter,type]);
  const canDelete=(item:MediaItem)=>native&&!!item.path&&(underRoot(item.path,roots.output)||underRoot(item.path,roots.input));
  const togglePicked=(path:string)=>setPicked(old=>{const next=new Set(old);if(next.has(path))next.delete(path);else if(next.size<500)next.add(path);return next;});
@@ -144,7 +147,10 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
   if(target&&underRoot(target.path,roots.output))void open(target.path,target.levels,target.picked);
  },[outputRevision]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
-  const moved=(event:Event)=>{const move=(event as CustomEvent<MediaRelocation>).detail;listings.clear();thumbs.clear();setPicked(new Set());setDirectories({});setDropped(items=>items.map(item=>relocatedMediaItem(item,move)));if(listing)void open(listing.path);};
+  // A batch move fires one event per file; every mounted browser re-lists once per batch, not per file.
+  let queued=false;
+  const moved=(event:Event)=>{const move=(event as CustomEvent<MediaRelocation>).detail;setDropped(items=>items.map(item=>relocatedMediaItem(item,move)));if(bulkMoving.current||queued)return;queued=true;
+   queueMicrotask(()=>{queued=false;if(bulkMoving.current)return;listings.clear();thumbs.clear();setPicked(new Set());setDirectories({});if(listing)void open(listing.path);});};
   window.addEventListener('deas-media-relocated',moved);return()=>window.removeEventListener('deas-media-relocated',moved);
  },[listing]);
  useEffect(()=>{
@@ -225,6 +231,95 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
  const visible=useMemo(()=>{const q=filter.trim().toLowerCase();return listing?.entries.filter(e=>e.kind==='file'&&e.media&&(type==='all'||e.media===type)&&(!q||e.name.toLowerCase().includes(q)))
   .sort((a,b)=>sort==='date'?b.modified-a.modified:sort==='size'?b.size-a.size:a.name.localeCompare(b.name))??[];},[listing,filter,sort,type]);
  const selectable=visible.filter(entry=>!entry.symlink&&canDelete(itemFromEntry(entry)!));
+ const pickedItems=selectable.filter(entry=>picked.has(entry.path)).map(entry=>itemFromEntry(entry)!);
+ const starable=pickedItems.filter(item=>canStar(item)&&!underRoot(item.path!,starredRoot));
+ const unstarable=pickedItems.filter(item=>canStar(item)&&underRoot(item.path!,starredRoot));
+ const exportable=pickedItems.filter(item=>underRoot(item.path!,roots.output)&&!underRoot(item.path!,roots.input));
+ const bulkStar=async(items:MediaItem[],unstar:boolean)=>{
+  if(!items.length||busy)return;
+  const scope=selectionScope.current,folder=listing?.path;
+  setBulkBusy(true);setError('');setDeleteStatus('');bulkMoving.current=true;
+  const failed:string[]=[],errors:string[]=[];let moved=0;
+  // starMedia only rejects per file; every outcome is collected before the single refresh.
+  for(const item of items){try{await starMedia(item.path!,unstar);moved++;}catch(e){failed.push(item.path!);errors.push(`${item.name}: ${String(e)}`);}}
+  bulkMoving.current=false;listings.clear();thumbs.clear();
+  if(!mounted.current)return;
+  setDirectories({});
+  // A successful re-list clears errors, so the batch report is set after it.
+  if(folder)await open(folder);
+  if(!mounted.current)return;
+  setPicked(new Set(scope===selectionScope.current?failed:[]));setBulkBusy(false);
+  setDeleteStatus(t(unstar?'media.bulk.unstarred':'media.bulk.starred',{count:moved}));
+  if(failed.length)setError([t('media.bulk.failed',{count:failed.length}),...errors].join('\n'));
+ };
+ const bulkExport=async(items:MediaItem[])=>{
+  if(!items.length||busy)return;
+  setBulkBusy(true);setError('');setDeleteStatus('');
+  try{const batch=await exportManyWithoutMetadata(items.map(item=>item.path!),t('media.bulk.exportTitle'));
+   if(mounted.current&&batch){setDeleteStatus(t('media.bulk.exported',{count:batch.exported.length,folder:batch.folder}));if(batch.failed.length)setError([t('media.bulk.failed',{count:batch.failed.length}),...batch.failed.map(f=>`${f.source.split(/[\\/]/).at(-1)}: ${f.error}`)].join('\n'));}}
+  catch(e){if(mounted.current)setError(String(e));}
+  finally{if(mounted.current)setBulkBusy(false);}
+ };
+ // Folders: user folders live below Output → raw / starred; only owned Output files move (Input/external stay put).
+ const isDestination=(path:string)=>native&&(underRoot(path,rawRoot)||underRoot(path,starredRoot));
+ const isRenamable=(path:string)=>isDestination(path)&&normalizedPath(path)!==normalizedPath(rawRoot!)&&normalizedPath(path)!==normalizedPath(starredRoot!);
+ const movable=pickedItems.filter(canStar);
+ const [moveAsk,setMoveAsk]=useState<MediaItem[]|null>(null);
+ const [folderAsk,setFolderAsk]=useState<{kind:'new'|'rename';path:string;name:string}|null>(null);
+ const [folderMenu,setFolderMenu]=useState<{x:number;y:number;path:string;name:string}|null>(null);
+ useEffect(()=>{if(!folderMenu)return;const close=()=>setFolderMenu(null);const key=(e:KeyboardEvent)=>{if(e.key==='Escape')close();};window.addEventListener('click',close);window.addEventListener('keydown',key);window.addEventListener('wheel',close,true);return()=>{window.removeEventListener('click',close);window.removeEventListener('keydown',key);window.removeEventListener('wheel',close,true);};},[folderMenu]);
+ const choices=():FolderChoice[]=>{
+  const out=new Map<string,string>();
+  const add=(path:string)=>{if(!isDestination(path))return;const base=underRoot(path,starredRoot)?starredRoot!:rawRoot!;const rest=normalizedPath(path).slice(normalizedPath(base).length).replace(/^\//,'');out.set(path,`${t(base===starredRoot?'media.root.starred':'media.root.output')}${rest?' / '+rest:''}`);};
+  [rawRoot,starredRoot,listing?.path].forEach(p=>p&&add(p));
+  Object.values(directories).forEach(d=>{add(d.path);d.entries.forEach(e=>{if(e.kind==='directory'&&!e.symlink)add(e.path);});});
+  return [...out].map(([path,label])=>({path,label})).sort((a,b)=>a.label.localeCompare(b.label));
+ };
+ const afterOrganize=async(folder?:string)=>{
+  listings.clear();thumbs.clear();
+  if(!mounted.current)return;
+  setDirectories({});
+  const here=folder??listing?.path;
+  if(here)await open(here);
+ };
+ const moveItems=async(items:MediaItem[],folder:string,create='')=>{
+  const eligible=items.filter(canStar);
+  if(!eligible.length||busy)return;
+  const scope=selectionScope.current;
+  setBulkBusy(true);setError('');setDeleteStatus('');bulkMoving.current=true;
+  try{
+   const target=create?await createMediaFolder(folder,create):folder;
+   const report=await moveMedia(eligible.map(item=>item.path!),target);
+   bulkMoving.current=false;await afterOrganize();
+   if(!mounted.current)return;
+   setPicked(new Set(scope===selectionScope.current?report.failed.map(f=>f.path):[]));
+   setDeleteStatus(t('media.move.done',{count:report.moved.length}));
+   if(report.failed.length)setError([t('media.bulk.failed',{count:report.failed.length}),...report.failed.map(f=>`${f.path.split(/[\\/]/).at(-1)}: ${f.error}`)].join('\n'));
+  }catch(e){bulkMoving.current=false;if(mounted.current){await afterOrganize();setError(String(e));}}
+  finally{bulkMoving.current=false;if(mounted.current)setBulkBusy(false);}
+ };
+ const dropOnFolder=(folder:string,item:MediaItem|null)=>{
+  if(!item?.path||!isDestination(folder))return;
+  // Dragging one of the picked tiles moves the whole selection.
+  const many=selectMode&&picked.has(item.path)?pickedItems:[item];
+  void moveItems(many,folder);
+ };
+ const finishFolder=async(ask:{kind:'new'|'rename';path:string;name:string},name:string)=>{
+  setFolderAsk(null);setBulkBusy(true);setError('');setDeleteStatus('');
+  try{
+   if(ask.kind==='new'){await createMediaFolder(ask.path,name);await afterOrganize();if(mounted.current)setDeleteStatus(t('media.folder.created',{name}));return;}
+   bulkMoving.current=true;
+   const report=await renameMediaFolder(ask.path,name);
+   bulkMoving.current=false;
+   const inside=listing&&underRoot(listing.path,ask.path);
+   await afterOrganize(inside?report.path:undefined);
+   if(!mounted.current)return;
+   setDeleteStatus(t('media.folder.renamed',{name,count:report.moved.length}));
+   const problems=[...(report.left?[t('media.folder.left')]:[]),...report.failed.map(f=>`${f.path.split(/[\\/]/).at(-1)}: ${f.error}`)];
+   if(problems.length)setError(problems.join('\n'));
+  }catch(e){if(mounted.current)setError(String(e));}
+  finally{bulkMoving.current=false;if(mounted.current)setBulkBusy(false);}
+ };
  const loadFolder=async(path:string)=>{
   if(pendingFolders.current.has(path))return;
   pendingFolders.current.add(path);
@@ -252,7 +347,11 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
  const folderBranch=(path:string,name:string,symlink=false,ancestors:string[]=[]):React.ReactNode=>{
   const data=directories[path],isOpen=expanded.has(path);
   const children=data?.entries.filter(e=>e.kind==='directory'&&e.path!==path&&!ancestors.includes(e.path)).sort((a,b)=>a.name.localeCompare(b.name));
-  return <li key={path}><div className="media-folder-row"><button type="button" className="media-folder-toggle" aria-expanded={isOpen} aria-label={t(isOpen?'media.collapseFolder':'media.expandFolder',{name})} onClick={()=>void toggleFolder(path)}>{isOpen?'▾':'▸'}</button><button type="button" className="media-folder-name" aria-label={name} title={path} aria-current={listing?.path===path?'location':undefined} onClick={()=>void open(path)}>{name}{symlink&&<span className="media-symlink" aria-label={t('media.symlink')}> ⤳</span>}</button></div>
+  const target=isDestination(path);
+  return <li key={path}><div className="media-folder-row" data-media-folder-drop={target?path:undefined} title={target?t('media.move.dropHint',{name}):undefined}
+   onDragOver={target?e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG)){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='move';}}:undefined}
+   onDrop={target?e=>{const item=draggedItem(e.dataTransfer);if(!item)return;e.preventDefault();e.stopPropagation();setDragging(false);dropOnFolder(path,item);}:undefined}
+   onContextMenu={target?e=>{e.preventDefault();setMenu(null);setFolderMenu({x:e.clientX,y:e.clientY,path,name});}:undefined}><button type="button" className="media-folder-toggle" aria-expanded={isOpen} aria-label={t(isOpen?'media.collapseFolder':'media.expandFolder',{name})} onClick={()=>void toggleFolder(path)}>{isOpen?'▾':'▸'}</button><button type="button" className="media-folder-name" aria-label={name} title={path} aria-current={listing?.path===path?'location':undefined} onClick={()=>void open(path)}>{name}{symlink&&<span className="media-symlink" aria-label={t('media.symlink')}> ⤳</span>}</button></div>
    {isOpen&&(folderErrors[path]?<p className="media-error" role="alert">{folderErrors[path]}</p>:data?<><ul>{children?.map(e=>folderBranch(e.path,e.name,e.symlink,[...ancestors,path]))}</ul>{data.truncated&&listing?.path!==path&&<p className="media-help">{t('media.truncated')}</p>}</>:<p className="media-help" role="status">{t('media.loadingFolders')}</p>)}
   </li>;
  };
@@ -266,9 +365,11 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
    draggable:false,'data-reference-tile-drag':true,
    onPointerDown:(e:React.PointerEvent<HTMLButtonElement>)=>startTileDrag(item,e,target=>{
     if(target&&target===intake.current&&item.path)void copyIn([item.path]);
+    const folder=target?.closest('[data-media-folder-drop]')?.getAttribute('data-media-folder-drop');
+    if(folder&&dropBox.current?.contains(target!))dropOnFolder(folder,item);
    }),
   };
-  return {draggable:!!item,onDragStart:(e:React.DragEvent<HTMLButtonElement>)=>{if(item)dragItem(e.dataTransfer,item);}};
+  return {draggable:!!item,onDragStart:(e:React.DragEvent<HTMLButtonElement>)=>{if(item){dragItem(e.dataTransfer,item);if(canStar(item))e.dataTransfer.effectAllowed='copyMove';}}};
  };
  const thumb=(media:string|null,src:string|null)=>media==='image'&&src?<img src={src} alt="" draggable={false} loading="lazy"/>:<span className="media-glyph" aria-hidden="true">{media==='video'?'▶':media==='audio'?'♪':'▸'}</span>;
  return <aside ref={dropBox} className={`media-library${dragging?' is-dragging':''}`} data-view={view} aria-label={t('media.title')}
@@ -283,7 +384,8 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
     onDrop={e=>{const item=draggedItem(e.dataTransfer);if(!item)return;e.preventDefault();e.stopPropagation();setDragging(false);if(item.path)void copyIn([item.path]);else setIntakeStatus(t('media.intake.ignored'));}}/>}
    {intakeStatus&&<span className="media-intake-status" role="status">{intakeStatus}</span>}
    <span className="media-drop-hint">{t(native?'media.dropHelp':'media.browserHelp')}</span>
-   {native&&<button type="button" aria-pressed={selectMode} disabled={deleting} onClick={()=>{setSelectMode(value=>!value);setPicked(new Set());}}>{t(selectMode?'media.select.cancel':'media.select.start')}</button>}
+   {native&&<button type="button" data-media-select aria-pressed={selectMode} disabled={busy} onClick={()=>{setSelectMode(value=>!value);setPicked(new Set());}}>{t(selectMode?'media.select.cancel':'media.select.start')}</button>}
+   {listing&&isDestination(listing.path)&&<button type="button" data-media-folder-new disabled={busy} onClick={()=>setFolderAsk({kind:'new',path:listing.path,name:listing.path.split(/[\\/]/).filter(Boolean).at(-1)??''})}>{t('media.folder.new')}</button>}
    <button type="button" disabled={!native||deleting} onClick={()=>void pick()}>{t('media.openFolder')}</button></header>
   <div className="media-browser">
    {listing&&<nav className="media-folders" aria-label={t('media.folders')}>
@@ -291,16 +393,21 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
     <ul>{treeRoot&&folderBranch(treeRoot,rootName)}</ul>
    </nav>}
    <div className="media-files">
-  {selectMode&&<div className="media-selection" role="group" aria-label={t('media.select.title')}><span>{t('media.select.count',{count:picked.size})}</span><button type="button" disabled={deleting||!selectable.length||selectable.length>500} title={selectable.length>500?t('media.select.limit'):undefined} onClick={()=>setPicked(new Set(selectable.map(entry=>entry.path)))}>{t('media.select.all')}</button><button type="button" disabled={deleting||!picked.size} onClick={()=>setPicked(new Set())}>{t('media.select.clear')}</button><button type="button" disabled={deleting||!picked.size} onClick={()=>setConfirmDelete(selectable.filter(entry=>picked.has(entry.path)).map(entry=>itemFromEntry(entry)!))}>{t('media.delete.selected')}</button></div>}
+  {selectMode&&<div className="media-selection" role="group" aria-label={t('media.select.title')}><span>{t('media.select.count',{count:picked.size})}</span><button type="button" disabled={busy||!selectable.length||selectable.length>500} title={selectable.length>500?t('media.select.limit'):undefined} onClick={()=>setPicked(new Set(selectable.map(entry=>entry.path)))}>{t('media.select.all')}</button><button type="button" disabled={busy||!picked.size} onClick={()=>setPicked(new Set())}>{t('media.select.clear')}</button>{roots.output&&<><button type="button" data-media-bulk="star" disabled={busy||!starable.length} title={t('media.bulk.starHint')} onClick={()=>void bulkStar(starable,false)}>{t('media.bulk.star',{count:starable.length})}</button><button type="button" data-media-bulk="unstar" disabled={busy||!unstarable.length} title={t('media.bulk.unstarHint')} onClick={()=>void bulkStar(unstarable,true)}>{t('media.bulk.unstar',{count:unstarable.length})}</button><button type="button" data-media-bulk="move" disabled={busy||!movable.length} title={t('media.move.hint')} onClick={()=>setMoveAsk(movable)}>{t('media.move.to',{count:movable.length})}</button><button type="button" data-media-bulk="export" disabled={busy||!exportable.length} title={t('media.bulk.exportHint')} onClick={()=>void bulkExport(exportable)}>{t('media.bulk.export',{count:exportable.length})}</button></>}<button type="button" disabled={busy||!picked.size} onClick={()=>setConfirmDelete(selectable.filter(entry=>picked.has(entry.path)).map(entry=>itemFromEntry(entry)!))}>{t('media.delete.selected')}</button></div>}
   {deleteStatus&&<p className="media-help" role="status">{deleteStatus}</p>}
-  {deleting&&<p className="media-help" role="status">{t('media.delete.busy')}</p>}
+  {deleting&&<p className="media-help" role="status">{t('media.delete.busy')}</p>}{bulkBusy&&<p className="media-help" role="status">{t('media.bulk.busy')}</p>}
   {dropped.length>0&&<ul className="media-list" aria-label={t('media.dropped')}>{dropped.filter(i=>type==='all'||i.media===type).map((item,i)=><li key={`${item.src}-${i}`} data-mark={mark(item.path)}><button type="button" data-media={item.media} aria-current={selected?.src===item.src} {...tileDragProps(item)} onContextMenu={onMenu(item)} onClick={()=>onSelect(item)}>{thumb(item.media,item.src)}<span className="media-name">{item.name}</span></button>{badge(item.path)}{canStar(item)&&<StarMediaButton item={item}/>}</li>)}</ul>}
   {error&&<p className="media-error" role="alert">{error}</p>}
-  {listing&&<Tiles folder={listing.path} layout={view} className="media-list" aria-label={t('media.entries')} items={visible} render={entry=><li key={entry.path} data-mark={mark(entry.path)} data-picked={picked.has(entry.path)||undefined}><button type="button" data-kind={entry.kind} data-media={entry.media??undefined} aria-current={selected?.path===entry.path} title={entry.name} {...tileDragProps(itemFromEntry(entry))} onContextMenu={onMenu(itemFromEntry(entry))} disabled={deleting} onClick={()=>selectMode?(!entry.symlink&&canDelete(itemFromEntry(entry)!)&&togglePicked(entry.path)):choose(entry)}>{native&&(entry.media==='image'||entry.media==='video')?<Thumb key={thumbKey(entry)} entry={entry}/>:thumb(entry.media,null)}<span className="media-name">{entry.name}{entry.symlink&&<span className="media-symlink" aria-label={t('media.symlink')}> ⤳</span>}</span></button>{selectMode&&<input className="media-pick" type="checkbox" aria-label={t('media.select.file',{name:entry.name})} checked={picked.has(entry.path)} disabled={deleting||entry.symlink||!canDelete(itemFromEntry(entry)!)} onChange={()=>togglePicked(entry.path)}/>}{badge(entry.path)}{!selectMode&&canStar(itemFromEntry(entry)!)&&<StarMediaButton key={`${entry.path}:${outputRevision}`} item={itemFromEntry(entry)!}/>}</li>}/>}
+  {listing&&<Tiles folder={listing.path} layout={view} className="media-list" aria-label={t('media.entries')} items={visible} render={entry=><li key={entry.path} data-mark={mark(entry.path)} data-picked={picked.has(entry.path)||undefined}><button type="button" data-kind={entry.kind} data-media={entry.media??undefined} aria-current={selected?.path===entry.path} title={entry.name} {...tileDragProps(itemFromEntry(entry))} onContextMenu={onMenu(itemFromEntry(entry))} disabled={busy} onClick={()=>selectMode?(!entry.symlink&&canDelete(itemFromEntry(entry)!)&&togglePicked(entry.path)):choose(entry)}>{native&&(entry.media==='image'||entry.media==='video')?<Thumb key={thumbKey(entry)} entry={entry}/>:thumb(entry.media,null)}<span className="media-name">{entry.name}{entry.symlink&&<span className="media-symlink" aria-label={t('media.symlink')}> ⤳</span>}</span></button>{selectMode&&<input className="media-pick" type="checkbox" aria-label={t('media.select.file',{name:entry.name})} checked={picked.has(entry.path)} disabled={busy||entry.symlink||!canDelete(itemFromEntry(entry)!)} onChange={()=>togglePicked(entry.path)}/>}{badge(entry.path)}{!selectMode&&canStar(itemFromEntry(entry)!)&&<StarMediaButton key={`${entry.path}:${outputRevision}`} item={itemFromEntry(entry)!}/>}</li>}/>}
   {menu&&<div className="media-menu" role="menu" aria-label={menu.item.name} style={{left:Math.min(menu.x,window.innerWidth-200),top:Math.min(menu.y,window.innerHeight-48*(2+menu.actions.length))}}>
    {menu.actions.map((a,i)=><button key={a.label} type="button" role="menuitem" autoFocus={i===0} disabled={!!a.blocked} title={a.blocked?undefined:a.hint} onClick={()=>{setMenu(null);a.onClick();}}>{a.label}{a.blocked&&<small>{a.blocked}</small>}</button>)}
    {native&&menu.item.path&&<button type="button" role="menuitem" autoFocus={!menu.actions.length} onClick={()=>reveal(menu.item.path!)}>{t('media.reveal')}</button>}
    {native&&menu.item.path&&<button type="button" role="menuitem" disabled={deleting||!canDelete(menu.item)} title={!canDelete(menu.item)?t('media.delete.owned'):undefined} onClick={()=>{setConfirmDelete([menu.item]);setMenu(null);}}>{t('media.delete.one')}</button>}</div>}
+  {folderMenu&&<div className="media-menu" role="menu" aria-label={t('media.folder.menu',{name:folderMenu.name})} style={{left:Math.min(folderMenu.x,window.innerWidth-200),top:Math.min(folderMenu.y,window.innerHeight-120)}}>
+   <button type="button" role="menuitem" autoFocus disabled={busy} onClick={()=>{setFolderAsk({kind:'new',path:folderMenu.path,name:folderMenu.name});setFolderMenu(null);}}>{t('media.folder.new')}</button>
+   <button type="button" role="menuitem" disabled={busy||!isRenamable(folderMenu.path)} title={isRenamable(folderMenu.path)?undefined:t('media.folder.fixed')} onClick={()=>{setFolderAsk({kind:'rename',path:folderMenu.path,name:folderMenu.name});setFolderMenu(null);}}>{t('media.folder.rename')}</button></div>}
+  {folderAsk&&<FolderNameDialog title={t(folderAsk.kind==='new'?'media.folder.newTitle':'media.folder.renameTitle',{name:folderAsk.name})} initial={folderAsk.kind==='rename'?folderAsk.name:''} onDone={name=>{if(name)void finishFolder(folderAsk,name);else setFolderAsk(null);}}/>}
+  {moveAsk&&<MoveDialog count={moveAsk.length} folders={choices()} initial={listing?.path} onDone={choice=>{const items=moveAsk;setMoveAsk(null);if(choice)void moveItems(items,choice.folder,choice.create);}}/>}
   {confirmDelete&&<ConfirmDialog message={<><strong>{t('media.delete.confirm',{count:confirmDelete.length})}</strong><br/>{t('media.delete.warning')}<span className="media-delete-files">{confirmDelete.map(item=>item.name).join('\n')}</span></>} onDone={accepted=>{if(accepted)void performDelete(confirmDelete);else setConfirmDelete(null);}}/>}
   {listing&&!visible.length&&!error?<p className="media-help">{t('media.empty')}</p>:listing?.truncated?<p className="media-help">{t('media.truncated')}</p>:null}
    </div>

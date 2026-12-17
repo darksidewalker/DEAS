@@ -58,3 +58,31 @@ test('without media roots there is no Media panel; with roots a video tile is in
   expect(invoke).toHaveBeenCalledWith('native_video_post_inspect_path', { path: '/out/clip.mp4' });
   expect(document.querySelector('[data-video-post-source]')?.textContent).toContain('clip.mp4');
 });
+
+test('a video sent from Media is inspected by path, repeats re-inspect and a send during inspection waits for it', async () => {
+  let finish: ((value: VideoPostInspection) => void) | undefined;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_audio_enhance_install_status') return { running: false, mode: '', stage: '', downloaded: 0, total: 0 };
+    if (command === 'native_video_post_inspect_path' && (args as { path: string }).path === '/out/slow.mp4') return new Promise(resolve => { finish = resolve as (value: VideoPostInspection) => void; });
+    return command === 'native_video_post_inspect_path' ? source : null;
+  });
+  const clip = (name: string) => ({ name, src: `asset:///out/${name}`, media: 'video' as const, path: `/out/${name}` });
+  const inspections = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_video_post_inspect_path').map(([, a]) => (a as { path: string }).path);
+  const view = render(<I18nProvider><TrueVideoEnhancer endpoint="http://127.0.0.1:7801/" incoming={{ item: clip('a.mp4'), n: 1 }}/></I18nProvider>);
+  await act(async () => {});
+  expect(inspections()).toEqual(['/out/a.mp4']);
+  expect(document.querySelector('[data-tve-received]')?.textContent).toBe('Received from Media: a.mp4');
+  await act(async () => { view.rerender(<I18nProvider><TrueVideoEnhancer endpoint="http://127.0.0.1:7801/" incoming={{ item: clip('a.mp4'), n: 2 }}/></I18nProvider>); });
+  expect(inspections()).toEqual(['/out/a.mp4', '/out/a.mp4']);
+  await act(async () => { view.rerender(<I18nProvider><TrueVideoEnhancer endpoint="http://127.0.0.1:7801/" incoming={{ item: clip('slow.mp4'), n: 3 }}/></I18nProvider>); });
+  await act(async () => { view.rerender(<I18nProvider><TrueVideoEnhancer endpoint="http://127.0.0.1:7801/" incoming={{ item: clip('b.mp4'), n: 4 }}/></I18nProvider>); });
+  expect(inspections()).toEqual(['/out/a.mp4', '/out/a.mp4', '/out/slow.mp4']);
+  await act(async () => { finish?.(source); });
+  expect(inspections()).toEqual(['/out/a.mp4', '/out/a.mp4', '/out/slow.mp4', '/out/b.mp4']);
+  expect(document.querySelector('[data-tve-received]')?.textContent).toBe('Received from Media: b.mp4');
+  // Pictures, path-less items and a queued file deleted meanwhile are never inspected.
+  await act(async () => { view.rerender(<I18nProvider><TrueVideoEnhancer endpoint="http://127.0.0.1:7801/" incoming={{ item: { name: 'p.png', src: 'x', media: 'image', path: '/out/p.png' }, n: 5 }}/></I18nProvider>); });
+  await act(async () => { view.rerender(<I18nProvider><TrueVideoEnhancer endpoint="http://127.0.0.1:7801/" incoming={{ item: { name: 'blob.mp4', src: 'blob:x', media: 'video' }, n: 6 }}/></I18nProvider>); });
+  expect(inspections()).toHaveLength(4);
+  expect(vi.mocked(invoke).mock.calls.some(([c]) => typeof c === 'string' && /workbench_run|upload/.test(c))).toBe(false);
+});

@@ -132,9 +132,12 @@ export function OwnedBackendPanel({installSucceeded,onConnectExisting,onStatusCh
   timer=window.setTimeout(()=>void poll(),1000);
   return ()=>{alive=false;window.clearTimeout(timer);};
  },[native,active,request]);
- // The selector only exists when the installed card is visible among at least two GPUs.
+ // The selector exists when the installed card is visible among at least two GPUs, and as the
+ // recovery after a card swap: the planned card is gone while another NVIDIA GPU is visible.
  const plannedGpu=gpus?.planned??null;
- const gpuChoice=plannedGpu&&gpus&&gpus.gpus.length>=2&&gpus.gpus.some(g=>g.uuid===plannedGpu.uuid)?{planned:plannedGpu,gpus:gpus.gpus}:null;
+ const plannedVisible=!!plannedGpu&&!!gpus?.gpus.some(g=>g.uuid===plannedGpu.uuid);
+ const gpuMissing=!!plannedGpu&&!!gpus&&gpus.gpus.length>=1&&!plannedVisible;
+ const gpuChoice=plannedGpu&&gpus&&(gpuMissing||gpuChanged||(gpus.gpus.length>=2&&plannedVisible))?{planned:plannedGpu,gpus:gpus.gpus}:null;
  // Read-only: the plan records the driver the packages were installed against; a later driver
  // update is expected and needs no reinstall (the native start gate checks the CUDA floor).
  const liveGpu=plannedGpu?gpus?.gpus.find(g=>g.uuid===plannedGpu.uuid)??null:null;
@@ -150,8 +153,10 @@ export function OwnedBackendPanel({installSucceeded,onConnectExisting,onStatusCh
   {driverChange&&<p className="aio-help" data-gpu-driver-changed>{t('setup.gpu.driverUpdated',driverChange)}</p>}
   {gpuChoice&&<div className="aio-gpu">
    <h4>{t('setup.gpu.title')}</h4>
+   {gpuMissing&&<p className="aio-help" role="alert" data-gpu-missing>{t('setup.gpu.missing',{name:gpuChoice.planned.name})}</p>}
    <p className="aio-help">{t(active?'setup.gpu.stopFirst':'setup.gpu.help')}</p>
    <select id="backend-gpu-select" aria-label={t('setup.gpu.title')} value={gpuChoice.planned.uuid} disabled={busy||locked||active} onChange={e=>void selectGpu(e.target.value)}>
+    {gpuMissing&&<option value={gpuChoice.planned.uuid} disabled>{t('setup.gpu.missingOption',{name:gpuChoice.planned.name})}</option>}
     {gpuChoice.gpus.map(g=><option key={g.uuid} value={g.uuid}>{gpuLabel(g)}</option>)}
    </select>
    {gpuChanged&&<p role="status">{t('setup.gpu.changed')}</p>}

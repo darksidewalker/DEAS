@@ -51,6 +51,11 @@ struct Family {
     forge_variants: Vec<ForgeVariant>,
     #[serde(default, rename = "clipType")]
     clip_type: Option<String>,
+    /// Feature width the DiT's text projection takes (MiniMax H3: `condition_proj.weight`
+    /// [5376, 5120], measured on every local H3 checkpoint 2026-12-17). A text encoder of another
+    /// width fails only at sampling with a raw `mat1 and mat2` error, so it is refused up front.
+    #[serde(default, rename = "textEncoderWidth")]
+    text_encoder_width: Option<u64>,
     #[serde(default, rename = "skipLayerCount")]
     skip_layer_count: Option<u64>,
     #[serde(default)]
@@ -291,6 +296,41 @@ pub(crate) fn component_matches(id: &str, slot: &str, component: &str) -> Option
         .components
         .get(slot)?;
     Some(components.iter().any(|id| id == component))
+}
+
+/// The text-encoder feature width a family's DiT requires (`textEncoderWidth`), if declared.
+pub(crate) fn required_text_encoder_width(id: &str) -> Option<u64> {
+    families().iter().find(|f| f.id == id)?.text_encoder_width
+}
+
+/// Output feature width of a text-encoder file, read from its token embedding
+/// (`*embed_tokens.weight` [vocab, hidden], T5 `shared.weight`). Quantized exports keep that
+/// tensor unpacked (int8 / fp8 / bf16 measured on the local H3, Qwen3.5 and Qwen3-VL files);
+/// `U8` storage may be bit-packed (nvfp4/int4) and is not judged. `None` = no claim (GGUF,
+/// unreadable header, no embedding, packed or disagreeing embeddings).
+pub(crate) fn text_encoder_width(path: &Path) -> Option<u64> {
+    if !safetensors(path) {
+        return None;
+    }
+    let (head, _) = read_header(path)?;
+    let mut widths = [
+        "model.embed_tokens.weight",
+        "model.language_model.embed_tokens.weight",
+        "language_model.model.embed_tokens.weight",
+        "shared.weight",
+    ]
+    .iter()
+    .filter_map(|key| head.get(*key))
+    .map(|tensor| {
+        let dtype = tensor.get("dtype")?.as_str()?;
+        let shape = tensor.get("shape")?.as_array()?;
+        if dtype == "U8" || shape.len() != 2 {
+            return None;
+        }
+        shape[1].as_u64()
+    });
+    let first = widths.next()??;
+    widths.all(|w| w == Some(first)).then_some(first)
 }
 
 /// Structural agreement does not make two variants' execution recipes interchangeable.

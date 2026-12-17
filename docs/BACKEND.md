@@ -120,6 +120,16 @@ Backend startup also offers **Disable partner nodes (paid API models)**, checked
 
 `--fast autotune` enables cuDNN convolution benchmarking (`torch.backends.cudnn.benchmark`), not `torch.compile` or CUDA graphs. Studio's separate **Torch Compile** option also defaults off. For interactive work with changing models or resolutions, leave autotune off unless testing shows a benefit; repeated fixed-shape workloads are candidates for manual opt-in. cuDNN benchmarks new convolution size parameters and reuses the selected algorithm for matching parameters within the process: changing mask contents at the same shape does not by itself require another benchmark, though a changed crop size or execution path can introduce new parameters. See [PyTorch's CUDA convolution benchmarking notes](https://docs.pytorch.org/docs/stable/notes/randomness.html#cuda-convolution-benchmarking). No DEAS A/B speed measurement is claimed here.
 
+### Host memory protection (Linux)
+
+ComfyUI keeps the RAM copies ("pins") of every model it used and a cache of node results, and by itself only keeps 2–10 GB free; a stage that allocates a whole video inside one node (RelayVSR, a model upscale, the full H3 decode) can then drive the desktop into swap. DEAS adds three layers:
+
+1. **Own memory scope.** The backend runs in a transient systemd user scope with `MemoryMax` = RAM minus a desktop reserve (a fifth of RAM, 4–16 GiB). ComfyUI sizes its cache and pins against that limit, and a memory-pressure kill takes only the backend, not the app. Skipped when DEAS already runs under a memory limit or without a user systemd; `DEAS_BACKEND_SCOPE=off` disables it. The Logs show `backend operation=scope`.
+2. **Pre-stage reserve.** Before a whole-video stage, video graphs pass through the internal `DEAS_RamReserve` node, which sizes the coming allocation and frees, in order, old-workflow cache entries, the RAM copies of models the running job does not use, then those of models the job used earlier and no longer runs (e.g. the text encoder after encoding). The stage's own model and any running model are never touched; nothing is unloaded from the GPU, and a released copy is re-read from the model file when that model runs again. The video savers also get their RAM reclaim (`free_memory_if_needed`). The ComfyUI log shows `[DEAS RAM reserve]`.
+3. **Pressure watchdog.** While the backend runs, DEAS samples memory pressure (PSI) and available RAM every 2 s; above 10 % stall or below half the reserve it asks the backend to release the RAM copies of models the running job does not reference (at most every 15 s). The Logs show `backend operation=ram-watchdog`.
+
+**Keep frames between nodes in fp16** (Advanced, `--fp16-intermediates`, off by default, experimental in ComfyUI) halves every full-video buffer between nodes (a 2x RelayVSR 2432×1408×192 output: 7.9 → 3.9 GB) at the cost of fp16 precision in intermediate frames; check output quality before relying on it.
+
 See [source](../src-tauri/src/startup.rs), [LLM settings](PROMPTING.md#shared-llm-backend) and [verification](VERIFICATION.md).
 
 ## Multi-GPU hosts

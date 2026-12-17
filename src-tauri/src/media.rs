@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 #[path = "media_intake.rs"]
 pub(crate) mod intake;
 pub use intake::{native_media_copy_in, native_media_paste, native_media_save_derived};
+#[path = "media_move.rs"]
+pub(crate) mod organize;
 #[path = "media_star.rs"]
 pub(crate) mod star;
+pub use organize::{native_media_folder_create, native_media_folder_rename, native_media_move};
 pub use star::{
     native_media_star, native_media_star_notice, native_media_star_status, native_media_unstar,
 };

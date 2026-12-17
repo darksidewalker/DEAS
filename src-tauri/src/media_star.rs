@@ -179,29 +179,106 @@ pub(crate) fn move_media_checked(
     source: &Path,
     checkpoint: impl FnMut(bool),
 ) -> Result<PathBuf, String> {
-    relocate_checked(root, source, false, checkpoint)
+    relocate_checked(root, source, Relocation::Star, checkpoint)
 }
 pub(crate) fn unstar_media(root: &Path, source: &Path) -> Result<PathBuf, String> {
-    relocate_checked(root, source, true, |_| {})
+    relocate_checked(root, source, Relocation::Unstar, |_| {})
+}
+/// Move into `folder` (relative to the Output root, below `raw/` or `starred/`); collisions get a numeric suffix.
+pub(crate) fn move_into_folder(
+    root: &Path,
+    source: &Path,
+    folder: &Path,
+) -> Result<PathBuf, String> {
+    move_into_folder_checked(root, source, folder, |_| {})
+}
+pub(crate) fn move_into_folder_checked(
+    root: &Path,
+    source: &Path,
+    folder: &Path,
+    checkpoint: impl FnMut(bool),
+) -> Result<PathBuf, String> {
+    user_folder(folder)?;
+    relocate_checked(root, source, Relocation::Folder(folder), checkpoint)
+}
+/// A user folder below the fixed `raw/` or `starred/` bases: plain visible names only, never a project.
+pub(crate) fn user_folder(folder: &Path) -> Result<(), String> {
+    let mut parts = folder.components();
+    if !matches!(parts.next(), Some(Component::Normal(base)) if base == "raw" || base == "starred")
+    {
+        return Err("Folders live inside Output → raw or Output → starred".into());
+    }
+    for part in parts {
+        let Component::Normal(name) = part else {
+            return Err("Unsafe folder path".into());
+        };
+        folder_name(name.to_str().ok_or("Invalid folder name")?)?;
+    }
+    Ok(())
+}
+/// One new folder name: visible, no separators/control characters, not a Windows-reserved form.
+pub(crate) fn folder_name(name: &str) -> Result<(), String> {
+    let reserved = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    if name.is_empty()
+        || name.chars().count() > 120
+        || name.starts_with('.')
+        || name.ends_with(['.', ' '])
+        || name.trim() != name
+        || name.chars().any(|c| {
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+        || matches!(reserved.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (reserved.len() == 4
+            && (reserved.starts_with("COM") || reserved.starts_with("LPT"))
+            && reserved.as_bytes()[3].is_ascii_digit())
+    {
+        return Err("Use a visible folder name without / \\ : * ? \" < > |".into());
+    }
+    Ok(())
+}
+#[derive(Clone, Copy)]
+enum Relocation<'a> {
+    Star,
+    Unstar,
+    Folder(&'a Path),
 }
 fn relocate_checked(
     root: &Path,
     source: &Path,
-    unstar: bool,
+    mode: Relocation<'_>,
     mut checkpoint: impl FnMut(bool),
 ) -> Result<PathBuf, String> {
+    let unstar = matches!(mode, Relocation::Unstar);
     let held_root = Anchor::open(root)?;
     let source_parent = source.parent().ok_or("Missing media parent")?;
     let parent = Anchor::open(source_parent)?;
     let (starred, file) = preflight(root, source)?;
-    if starred && !unstar {
-        return Ok(source.to_path_buf());
-    }
-    if !starred && unstar {
-        return Err("Select a starred file to unstar".into());
-    }
-    if unstar {
-        check_unstar_target(root, source)?;
+    match mode {
+        Relocation::Star if starred => return Ok(source.to_path_buf()),
+        Relocation::Unstar if !starred => return Err("Select a starred file to unstar".into()),
+        Relocation::Unstar => {
+            check_unstar_target(root, source)?;
+        }
+        Relocation::Folder(folder) if source_parent == root.join(folder) => {
+            return Ok(source.to_path_buf())
+        }
+        Relocation::Folder(folder) => {
+            if root
+                .join(folder)
+                .ancestors()
+                .any(|p| p.join(crate::projects::MANIFEST).exists())
+            {
+                return Err(
+                    "Project folders require project reference repair; moving there is unavailable"
+                        .into(),
+                );
+            }
+        }
+        Relocation::Star => {}
     }
     let before = file.metadata().map_err(|_| "Cannot inspect media")?;
     let mut target = Anchor::open(root)?;
@@ -209,7 +286,9 @@ fn relocate_checked(
     let relative = source
         .strip_prefix(root)
         .map_err(|_| "External/unmanaged media cannot be moved")?;
-    let folders = if unstar {
+    let folders = if let Relocation::Folder(folder) = mode {
+        folder.to_path_buf()
+    } else if unstar {
         Path::new("raw").join(
             relative
                 .strip_prefix("starred")
@@ -311,7 +390,7 @@ fn relocate_checked(
         }
         return Ok(result);
     }
-    Err("Cannot find an unused starred filename".into())
+    Err("Cannot find an unused media filename".into())
 }
 fn rename_no_replace(
     from: &Anchor,
@@ -578,7 +657,7 @@ mod tests {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, b"original").unwrap();
         let target = move_media(&root, &source).unwrap();
-        let error = relocate_checked(&root, &target, true, |committed| {
+        let error = relocate_checked(&root, &target, Relocation::Unstar, |committed| {
             if committed {
                 std::fs::write(&source, b"unfinished writer").unwrap();
             }
@@ -659,13 +738,15 @@ mod tests {
                 } else {
                     root.join("starred")
                 };
-                assert!(relocate_checked(&root, &target, true, |committed| {
-                    if committed == after_commit {
-                        std::fs::rename(&changed_path, &displaced).unwrap();
-                        std::fs::create_dir(&changed_path).unwrap();
-                    }
-                })
-                .is_err());
+                assert!(
+                    relocate_checked(&root, &target, Relocation::Unstar, |committed| {
+                        if committed == after_commit {
+                            std::fs::rename(&changed_path, &displaced).unwrap();
+                            std::fs::create_dir(&changed_path).unwrap();
+                        }
+                    })
+                    .is_err()
+                );
                 let recovered = if changed == "root" {
                     displaced.join("starred/a.png")
                 } else {
@@ -689,12 +770,21 @@ mod tests {
                 original.clone()
             };
             let held = root.join("held.png");
-            let error = relocate_checked(&root, &source, unstar, |committed| {
-                if !committed {
-                    std::fs::rename(&source, &held).unwrap();
-                    std::fs::write(&source, b"replacement").unwrap();
-                }
-            })
+            let error = relocate_checked(
+                &root,
+                &source,
+                if unstar {
+                    Relocation::Unstar
+                } else {
+                    Relocation::Star
+                },
+                |committed| {
+                    if !committed {
+                        std::fs::rename(&source, &held).unwrap();
+                        std::fs::write(&source, b"replacement").unwrap();
+                    }
+                },
+            )
             .unwrap_err();
             assert!(error.contains("identity changed"), "{error}");
             assert_eq!(std::fs::read(&source).unwrap(), b"replacement");

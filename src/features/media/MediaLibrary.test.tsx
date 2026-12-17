@@ -58,6 +58,113 @@ it('bulk partial failures retain unsuccessful selections and never hide files on
  fireEvent.contextMenu(screen.getByRole('button',{name:'a.png'}));fireEvent.click(screen.getByRole('menuitem',{name:'Delete…'}));fireEvent.click(document.querySelector('[data-confirm-dialog]')!);
  await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain('Wait for native generation'));expect(screen.getByRole('button',{name:'a.png'})).toBeTruthy();
 });
+it('bulk star moves each Output file, re-lists once, reports failures and keeps them selected',async()=>{
+ vi.mocked(isTauri).mockReturnValue(true);
+ const files=['a.png','b.jpg'].map(name=>({...entry(name,'file','image'),path:'/owned/raw/'+name}));
+ const moves:unknown[]=[];window.addEventListener('deas-media-relocated',e=>moves.push((e as CustomEvent).detail));
+ mockMediaInvoke(async(command,args)=>{
+  if(command==='native_media_star'){const path=(args as {path:string}).path;if(path.endsWith('b.jpg'))throw new Error('Wait for native generation to finish before moving media');return {oldPath:path,path:path.replace('/raw/','/starred/')};}
+  return command==='native_media_list'?{path:'/owned/raw',parent:'/owned',entries:files,truncated:false}:'/cache/t.png';
+ });
+ render(<I18nProvider><MediaLibrary selected={null} onSelect={vi.fn()} roots={{output:'/owned'}}/></I18nProvider>);
+ await screen.findByRole('button',{name:'a.png'});
+ const rawLists=()=>lists().filter(a=>(a as {path:string;depth:number}).path==='/owned/raw'&&(a as {depth:number}).depth===3).length;
+ fireEvent.click(screen.getByRole('button',{name:'Select files'}));fireEvent.click(screen.getByRole('button',{name:'Select all'}));
+ expect(screen.getByRole('button',{name:'Unstar (0)'})).toHaveProperty('disabled',true);
+ const before=rawLists();fireEvent.click(screen.getByRole('button',{name:'Star (2)'}));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('Starred 1 file(s).'));
+ expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_media_star').map(([,a])=>a)).toEqual([{path:'/owned/raw/a.png'},{path:'/owned/raw/b.jpg'}]);
+ expect(moves).toEqual([{oldPath:'/owned/raw/a.png',path:'/owned/starred/a.png',starred:true}]);
+ await waitFor(()=>expect(rawLists()).toBe(before+1));
+ expect(screen.getByRole('alert').textContent).toContain('1 file(s) could not be processed');expect(screen.getByRole('alert').textContent).toContain('b.jpg: Error: Wait for native generation');
+ expect(screen.getByLabelText('Select b.jpg')).toHaveProperty('checked',true);expect(screen.getByLabelText('Select a.png')).toHaveProperty('checked',false);
+});
+it('bulk export asks the native folder dialog once for Output files only; cancel reports nothing',async()=>{
+ vi.mocked(isTauri).mockReturnValue(true);
+ const files=['a.png','b.mp4'].map(name=>({...entry(name,'file',name.endsWith('mp4')?'video':'image'),path:'/owned/raw/'+name}));
+ let reply:unknown={folder:'/exports',exported:[{source:'/owned/raw/a.png',path:'/exports/a-clean.png',size:5}],failed:[{source:'/owned/raw/b.mp4',error:'FFmpeg missing'}]};
+ mockMediaInvoke(async command=>command==='native_media_export_clean_many'?reply:command==='native_media_list'?{path:'/owned/raw',parent:'/owned',entries:files,truncated:false}:'/cache/t.png');
+ render(<I18nProvider><MediaLibrary selected={null} onSelect={vi.fn()} roots={{output:'/owned',input:'/in'}}/></I18nProvider>);
+ await screen.findByRole('button',{name:'a.png'});
+ fireEvent.click(screen.getByRole('button',{name:'Select files'}));fireEvent.click(screen.getByRole('button',{name:'Select all'}));
+ fireEvent.click(screen.getByRole('button',{name:'Export without metadata (2)…'}));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('Exported 1 file(s) without metadata to /exports.'));
+ expect(screen.getByRole('alert').textContent).toContain('b.mp4: FFmpeg missing');
+ const calls=vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_media_export_clean_many');
+ expect(calls).toEqual([['native_media_export_clean_many',{paths:['/owned/raw/a.png','/owned/raw/b.mp4'],title:'Export without metadata into folder'}]]);
+ expect(vi.mocked(invoke).mock.calls.some(([c])=>c==='native_media_star'||c==='native_media_delete')).toBe(false);
+ reply=null;fireEvent.click(screen.getByRole('button',{name:'Export without metadata (2)…'}));
+ await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_media_export_clean_many')).toHaveLength(2));
+ await waitFor(()=>expect(screen.queryByRole('status')).toBeNull());expect(screen.queryByRole('alert')).toBeNull();
+});
+const organizeFixture=async(reply:(command:string,args:Record<string,unknown>)=>unknown)=>{
+ vi.mocked(isTauri).mockReturnValue(true);
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value(this:HTMLDialogElement){this.open=true;}});
+ const files=['a.png','b.jpg'].map(name=>({...entry(name,'file','image'),path:'/owned/raw/'+name}));
+ const dirs=[{...entry('Portraits','directory'),path:'/owned/raw/Portraits'}];
+ mockMediaInvoke(async(command,args)=>{
+  const answer=reply(command,args as Record<string,unknown>);if(answer!==undefined)return answer;
+  if(command==='native_media_list'){const path=(args as {path:string}).path;return path==='/owned'?{path,parent:'/',entries:['raw','starred'].map(n=>({...entry(n,'directory'),path:'/owned/'+n})),truncated:false}:{path,parent:'/owned',entries:path==='/owned/raw'?[...dirs,...files]:[],truncated:false};}
+  return '/cache/t.png';
+ });
+ render(<I18nProvider><MediaLibrary selected={null} onSelect={vi.fn()} roots={{output:'/owned',input:'/in'}}/></I18nProvider>);
+ await screen.findByRole('button',{name:'a.png'});
+};
+const calls=(name:string)=>vi.mocked(invoke).mock.calls.filter(([c])=>c===name).map(([,a])=>a);
+it('bulk Move to… sends the selection to one folder, can create a subfolder first and reports failures',async()=>{
+ const moves:unknown[]=[];const listen=(e:Event)=>moves.push((e as CustomEvent).detail);window.addEventListener('deas-media-relocated',listen);
+ try{
+  await organizeFixture(command=>command==='native_media_folder_create'?'/owned/raw/Portraits/Best':command==='native_media_move'?{moved:[{oldPath:'/owned/raw/a.png',path:'/owned/raw/Portraits/Best/a.png',starred:false}],failed:[{path:'/owned/raw/b.jpg',error:'sidecar'}]}:undefined);
+  fireEvent.click(screen.getByRole('button',{name:'Select files'}));fireEvent.click(screen.getByRole('button',{name:'Select all'}));
+  fireEvent.click(screen.getByRole('button',{name:'Move to… (2)'}));
+  const dialog=screen.getByRole('dialog',{name:'Move 2 file(s)'});
+  expect(within(dialog).getAllByRole('option').map(o=>o.textContent)).toEqual(['Output','Output / Portraits','Starred']);
+  fireEvent.change(within(dialog).getByLabelText('Destination folder'),{target:{value:'/owned/raw/Portraits'}});
+  fireEvent.change(within(dialog).getByLabelText('New subfolder inside it (optional)'),{target:{value:'.bad'}});
+  expect(within(dialog).getByRole('button',{name:'Move'})).toHaveProperty('disabled',true);
+  fireEvent.change(within(dialog).getByLabelText('New subfolder inside it (optional)'),{target:{value:'Best'}});
+  fireEvent.click(within(dialog).getByRole('button',{name:'Move'}));
+  await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('Moved 1 file(s).'));
+  expect(calls('native_media_folder_create')).toEqual([{parent:'/owned/raw/Portraits',name:'Best'}]);
+  expect(calls('native_media_move')).toEqual([{paths:['/owned/raw/a.png','/owned/raw/b.jpg'],folder:'/owned/raw/Portraits/Best'}]);
+  expect(moves).toEqual([{oldPath:'/owned/raw/a.png',path:'/owned/raw/Portraits/Best/a.png',starred:false}]);
+  expect(screen.getByRole('alert').textContent).toContain('b.jpg: sidecar');
+  expect(screen.getByLabelText('Select b.jpg')).toHaveProperty('checked',true);
+ }finally{window.removeEventListener('deas-media-relocated',listen);}
+});
+it('dragging a picked tile onto a folder moves the whole selection; fixed bases only take drops',async()=>{
+ await organizeFixture(command=>command==='native_media_move'?{moved:[],failed:[]}:undefined);
+ fireEvent.click(screen.getByRole('button',{name:'Select files'}));fireEvent.click(screen.getByRole('button',{name:'Select all'}));
+ const store=new Map<string,string>();
+ const dataTransfer={types:[] as string[],setData:(k:string,v:string)=>{store.set(k,v);dataTransfer.types=[...store.keys()];},getData:(k:string)=>store.get(k)??'',clearData:()=>store.clear(),effectAllowed:'',dropEffect:''};
+ fireEvent.dragStart(screen.getByRole('button',{name:'a.png'}),{dataTransfer});
+ await screen.findByRole('button',{name:'Portraits'});
+ const row=screen.getByRole('button',{name:'Portraits'}).closest('[data-media-folder-drop]')!;
+ fireEvent.dragOver(row,{dataTransfer});fireEvent.drop(row,{dataTransfer});
+ await waitFor(()=>expect(calls('native_media_move')).toEqual([{paths:['/owned/raw/a.png','/owned/raw/b.jpg'],folder:'/owned/raw/Portraits'}]));
+ expect((await screen.findByRole('button',{name:'raw'})).closest('[data-media-folder-drop]')).not.toBeNull();
+ expect(screen.getByRole('button',{name:'root'}).closest('[data-media-folder-drop]')).toBeNull();
+ fireEvent.contextMenu(screen.getByRole('button',{name:'raw'}).closest('.media-folder-row')!);
+ expect(screen.getByRole('menuitem',{name:'Rename folder…'})).toHaveProperty('disabled',true);
+});
+it('folder menu creates and renames folders through name dialogs and reports what stayed behind',async()=>{
+ await organizeFixture(command=>command==='native_media_folder_create'?'/owned/raw/New':command==='native_media_folder_rename'?{path:'/owned/raw/People',moved:[{oldPath:'/owned/raw/Portraits/x.png',path:'/owned/raw/People/x.png',starred:false}],failed:[],left:true}:undefined);
+ await screen.findByRole('button',{name:'Portraits'});
+ fireEvent.click(screen.getByRole('button',{name:'New folder…'}));
+ let dialog=screen.getByRole('dialog',{name:'New folder in raw'});
+ fireEvent.change(within(dialog).getByLabelText('Folder name'),{target:{value:'New'}});fireEvent.click(within(dialog).getByRole('button',{name:'Confirm'}));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('Created New.'));
+ expect(calls('native_media_folder_create')).toEqual([{parent:'/owned/raw',name:'New'}]);
+ fireEvent.contextMenu(screen.getByRole('button',{name:'Portraits'}).closest('.media-folder-row')!);
+ fireEvent.click(screen.getByRole('menuitem',{name:'Rename folder…'}));
+ dialog=screen.getByRole('dialog',{name:'Rename Portraits'});
+ expect(within(dialog).getByRole('button',{name:'Confirm'})).toHaveProperty('disabled',true);
+ fireEvent.change(within(dialog).getByLabelText('Folder name'),{target:{value:'People'}});fireEvent.click(within(dialog).getByRole('button',{name:'Confirm'}));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toContain('Renamed to People: moved 1 file(s).'));
+ expect(calls('native_media_folder_rename')).toEqual([{path:'/owned/raw/Portraits',name:'People'}]);
+ expect(screen.getByRole('alert').textContent).toContain('Some files stayed in the old folder');
+ expect(calls('native_media_delete')).toEqual([]);
+});
 it('unmanaged media cannot be selected for deletion',async()=>{
  vi.mocked(isTauri).mockReturnValue(true);mockMediaInvoke(async c=>c==='native_media_list'?home:'/cache/t.png');mount();await screen.findByRole('button',{name:'a.png'});
  fireEvent.contextMenu(screen.getByRole('button',{name:'a.png'}));expect(screen.getByRole('menuitem',{name:'Delete…'})).toHaveProperty('disabled',true);expect(deleteCalls()).toHaveLength(0);
@@ -223,8 +330,10 @@ describe('media library plugin — IPC fixtures, not real filesystem access',()=
   render(<I18nProvider><MediaLibrary selected={null} onSelect={vi.fn()} roots={{output:'/refresh/out'}}/></I18nProvider>);
   await screen.findByRole('button',{name:'raw',current:'location'});
   act(()=>window.dispatchEvent(new CustomEvent('deas-media-relocated',{detail:{oldPath:'/refresh/out/raw/a.png',path:'/refresh/out/starred/a.png'}})));
+  // Relocation refreshes are coalesced per batch (microtask), so wait for the re-listed tree.
+  await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([c,a])=>c==='native_media_list'&&(a as {path:string}).path==='/refresh/out/raw').length).toBeGreaterThan(1));
   await screen.findByRole('button',{name:'raw',current:'location'});
-  expect(screen.getByRole('button',{name:'starred'})).toBeTruthy();
+  expect(await screen.findByRole('button',{name:'starred'})).toBeTruthy();
  });
  it('reveals a picked Windows descendant beneath Output using canonical native paths',async()=>{
   vi.mocked(isTauri).mockReturnValue(true);

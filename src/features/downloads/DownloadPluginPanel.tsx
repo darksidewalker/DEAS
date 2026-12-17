@@ -19,6 +19,8 @@ import './downloads.css';
 import {ModelAdvice} from '../../components/ModelAdvice';
 import {checkModel} from '../../lib/modelCheck';
 import {ModelCompanionAdvice} from './ModelCompanionAdvice';
+import { LibraryMedia } from '../media/LibraryMedia';
+import type { MediaRoots } from '../media/MediaLibrary';
 import type {ModelCompanionSuggestion} from '../../lib/modelCompanionAdvice';
 import { ModelDeclaredBadge, useModelMetadataUpdates } from '../../components/models/ModelMetadataEditor';
 /** Explicit CivitAI link for files whose hashes CivitAI does not know (edited, converted or re-uploaded). */
@@ -197,7 +199,7 @@ function InstalledModels({root,locked,category,setCategory,onCompanion,assign}:{
    {listingBusy&&!scanError&&<p role="status">{t('library.loading')}</p>}{scanError&&<p role="alert">{t('downloads.installed.scanError')}</p>}
   </>}/>;
 }
-export interface DownloadPanelProps { installTarget?:string; modelsDir?:string; authRevision?:number; onStatus?:(status:DownloadStatus)=>void; embedded?:boolean; /** Keep the panel alive while an outer workspace tab is shown; the root element is hidden. */ hidden?:boolean; initialEntryId?:string; initialEntryIds?:string[]; initialCategory?:string; filenameFilter?:string|string[]; /** Another tab asks the bundled catalog to show cards matching this text (never downloads); `n` changes per ask. */ searchRequest?:{query:string;n:number}; /** Opens on Installed and offers "Assign this file" for the given model. */ assign?:CompanionAssign }
+export interface DownloadPanelProps { /** Library workspace only: shows the Media view over these roots (empty = Open folder only). */ media?:MediaRoots; installTarget?:string; modelsDir?:string; authRevision?:number; onStatus?:(status:DownloadStatus)=>void; embedded?:boolean; /** Keep the panel alive while an outer workspace tab is shown; the root element is hidden. */ hidden?:boolean; initialEntryId?:string; initialEntryIds?:string[]; initialCategory?:string; filenameFilter?:string|string[]; /** Another tab asks the bundled catalog to show cards matching this text (never downloads); `n` changes per ask. */ searchRequest?:{query:string;n:number}; /** Opens on Installed and offers "Assign this file" for the given model. */ assign?:CompanionAssign }
 // Undated sources stay last; never infer publication dates from filenames or IDs.
 const published=(r:{publishedAt?:string})=>Date.parse(r.publishedAt??'')||0;
 const key=(r:DownloadResource)=>JSON.stringify([r.id,r.url,r.locator]);
@@ -205,7 +207,8 @@ const key=(r:DownloadResource)=>JSON.stringify([r.id,r.url,r.locator]);
 // creator instead of stopping after one page and waiting for another click. Bounded, so a
 // huge creator still shows the "next page" button rather than hanging the panel.
 const LISTING_PAGE_WALK=12;
-const views=['installed','catalog','queue'] as const;
+const views=['installed','catalog','queue','media'] as const;
+type LibraryView=typeof views[number];
 // A queue entry a "Resume" would restart; kept partial files continue where they stopped.
 const resumable=(state:string)=>state==='cancelled'||state==='failed'||state==='interrupted';
 /** One queue line per file. A job transfers its files in order: the first `completed` are placed,
@@ -226,7 +229,7 @@ const isCreatorSource=(e:CatalogEntry)=>e.id.startsWith('civitai-creator-')&&e.s
 /** A ticked file keeps the browse context it was picked in, so selections from many cards download together. */
 interface Picked {resource:DownloadResource;providerId:string;authenticated:boolean;folder:string}
 interface Group {request:PlanRequest;keys:string[]}
-export function DownloadPanel({installTarget,modelsDir,authRevision=0,onStatus,embedded=false,hidden=false,initialEntryId,initialEntryIds,initialCategory,filenameFilter,searchRequest,assign}:DownloadPanelProps={}) {
+export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onStatus,embedded=false,hidden=false,initialEntryId,initialEntryIds,initialCategory,filenameFilter,searchRequest,assign}:DownloadPanelProps={}) {
  const {t}=useI18n();const io=useNativeRequest();const [opened,setOpened]=useState(false);const open=embedded||opened;
  const suggested=useMemo(()=>initialEntryIds??(initialEntryId?[initialEntryId]:undefined),[initialEntryIds,initialEntryId]);
  const [catalogText,setCatalogText]=useState('');const [sort,setSort]=usePref<{by:'newest'|'name';dir:1|-1}>('library.sort',{by:'newest',dir:-1},validSort);
@@ -238,10 +241,10 @@ export function DownloadPanel({installTarget,modelsDir,authRevision=0,onStatus,e
  const [mediaFilter,setMediaFilter]=usePref('library.media','all',oneOf('all','image','video'));const [search,setSearch]=useState('');
  const [listing,setListing]=useState<DownloadListing|null>(null);const [basket,setBasket]=useState<Picked[]>([]);const [version,setVersion]=useState('');
  const [parentPath,setParentPath]=useState('');const [folderName,setFolderName]=useState('');const [blocked,setBlocked]=useState<DownloadPlan|null>(null);const [queue,setQueue]=useState<Group[]>([]);const [status,setStatus]=useState<DownloadStatus|null>(null);
- const [view,setView]=useState<'catalog'|'installed'|'queue'>(()=>assign&&installTarget?'installed':'catalog');
+ const [view,setView]=useState<LibraryView>(()=>assign&&installTarget?'installed':'catalog');
  // An assign hand-off opens on the companion's installed folder, not on the last browsed one.
  const assignOpen=useRef(!!assign&&!!initialCategory);useEffect(()=>{if(assignOpen.current&&initialCategory){assignOpen.current=false;setCategory(initialCategory);}},[initialCategory,setCategory]);const modelsRoot=installTarget?modelsDir??`${installTarget}/ComfyUI/models`:'';
- const selectView=(next:'catalog'|'installed'|'queue')=>{if(next==='catalog'&&catalog){const tabs=categories(catalog);setCategory(c=>tabs.includes(c)?c:tabs[0]??'');}setView(next);};
+ const selectView=(next:LibraryView)=>{if(next==='catalog'&&catalog){const tabs=categories(catalog);setCategory(c=>tabs.includes(c)?c:tabs[0]??'');}setView(next);};
  // Global search selects the Library view without touching any draft.
  const selectViewLive=useRef(selectView);selectViewLive.current=selectView;
  useEffect(()=>{const on=(e:Event)=>{const next=(e as CustomEvent).detail;if((views as readonly string[]).includes(next))selectViewLive.current(next);};window.addEventListener('deas:library-view',on);return()=>window.removeEventListener('deas:library-view',on);},[]);
@@ -363,14 +366,15 @@ export function DownloadPanel({installTarget,modelsDir,authRevision=0,onStatus,e
     {listing?.nextCursor&&<button className="action-button" disabled={io.busy||running} onClick={()=>browse(current,listing.nextCursor!)}>{t('downloads.next')}</button>}
     {listing&&<p className="field-help">{t('downloads.more')}</p>}{listing?.warnings.map((w,i)=><p key={i}>{w}</p>)}
  </div>;
- return <section className={`feature-panel download-module${view==='installed'?' is-installed':' is-catalog'}`} aria-label={t('downloads.title')} {...(hidden?{hidden:true}:{})}>
+ return <section className={`feature-panel download-module${view==='installed'?' is-installed':view==='media'?' is-media':' is-catalog'}`} aria-label={t('downloads.title')} {...(hidden?{hidden:true}:{})}>
   {!embedded&&<NeuralBlob id="optional-downloads" label={t('downloads.title')} description={t('downloads.bubble')} selected={open} onSelect={()=>{if(locked)return;setOpened(v=>!v);if(!open&&!catalog)load();}}/>}
   {open&&<div className="download-controls" aria-busy={io.busy}>
    <div className="download-head">
-    <div className="studio-tabs" role="tablist" aria-label={t('downloads.view')}>{views.filter(v=>v==='queue'?queueJobs.length>0||!!status&&status.state!=='idle':true).map(v=><button key={v} role="tab" type="button" data-library-tab={v} aria-selected={view===v} disabled={v==='queue'?false:locked||(v==='installed'&&!modelsRoot)} onClick={()=>selectView(v)}>{t(`downloads.view.${v}`)}{v==='queue'&&queuePending>0&&<small aria-hidden="true"> {queuePending}</small>}</button>)}</div>
+    <div className="studio-tabs" role="tablist" aria-label={t('downloads.view')}>{views.filter(v=>v==='queue'?queueJobs.length>0||!!status&&status.state!=='idle':v==='media'?!!media:true).map(v=><button key={v} role="tab" type="button" data-library-tab={v} aria-selected={view===v} disabled={v==='queue'||v==='media'?false:locked||(v==='installed'&&!modelsRoot)} onClick={()=>selectView(v)}>{t(`downloads.view.${v}`)}{v==='queue'&&queuePending>0&&<small aria-hidden="true"> {queuePending}</small>}</button>)}</div>
    </div>
+   {view==='media'&&media&&<LibraryMedia roots={media}/>}
    {(view==='catalog'||!io.native)&&<p className="field-help">{t(io.native?'downloads.help':'downloads.browser')}</p>}
-   {catalog&&<>
+   {catalog&&view!=='media'&&<>
     {view==='installed'&&<InstalledModels root={modelsRoot} locked={locked} category={category} setCategory={setCategory} assign={assign} onCompanion={s=>{sourceEdit();setView('catalog');setSource('');setDiscovery(null);setRemoteId('');setSourceCategory('');setMediaFilter('all');setSearch(s.patterns[0]??'');setBase('');setEntryId('');setCategory(s.target);setFolder(s.target);}}/>}
     {view==='catalog'&&<>
     <header className="library-heading library-native-actions catalog-actions" data-catalog-actions><label className="download-source">{t('downloads.catalogSource')}<select aria-label={t('downloads.catalogSource')} value={remoteMode&&!source?'search://':source} disabled={locked||io.busy} data-download-source onChange={e=>{const entry=creatorSources.find(c=>c.id===e.target.value);setSource(entry?.id??'');setDiscovery(null);setRemoteId('');setSourceCategory('');setBase('');setMediaFilter('all');setSearch('');if(entry)openEntry(entry);else{sourceEdit();setEntryId('');}}}><option value="">{BUNDLED_SOURCE}</option>{remoteMode&&!source&&<option value="search://" disabled>{t(`downloads.scope.${discovery?.scope??'search'}`)}</option>}{creatorSources.map(c=><option key={c.id} value={c.id}>{c.locator}</option>)}</select></label><form className="download-search" onSubmit={e=>{e.preventDefault();runSearch();}}><label>{t('downloads.search')}<input data-download-search aria-label={t('downloads.search')} value={search} maxLength={120} disabled={locked} onChange={e=>setSearch(e.target.value)}/></label><button className="download-search-go" type="submit" aria-label={t('downloads.searchRun')} title={t('downloads.searchRun')} disabled={io.busy||locked||!search.trim()||!catalog.providers.some(p=>p.kind==='civitai')}><span aria-hidden="true">↵</span></button></form><button type="button" className="action-button download-start-all" disabled={!canStart} onClick={()=>{edit();startGroups(groups());}}>{t('downloads.startAll',{count:basket.length})}</button></header>

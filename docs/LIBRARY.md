@@ -8,6 +8,25 @@ Library is a main tab and Provider authorization is a pane in **Backend**'s left
 
 Provider tokens are optional and origin-bound. The UI defaults to the OS credential store with an explicit session-only opt-out; persistence/restoration never falls back to plaintext. Ticked files from any card collect in a **Selected for download** overview; **Download all** builds one immutable native plan per provider and folder and hands them to a native **download queue** that runs in the background. Files go to their managed ComfyUI folder, or to a chosen parent with an optional new subfolder. Staged files are inert data, not installed models or executed workflows. Linux scratch HTTP transfers and UI/IPC fixtures are tested; Windows write paths exist in code but are not runtime-verified. Live authenticated providers and real OS-store operation remain unverified; large-download resume is implemented and fixture-verified (kept partials continue with HTTP Range only when the source pins size and SHA-256), while live-provider resume acceptance stays open. See [catalog examples, contracts and limits](DOWNLOAD-PLUGINS.md).
 
+## Media view
+
+**Library → Media** manages generated and input media without opening Studio. It is the
+same Media browser as the Studio dock (Output · Starred · Input, folder tree, depth,
+search, type, sort and view; see [Media](MEDIA.md)) at full size, with a **Media details**
+pane on the right: a preview (video and audio through the native player on Linux), the
+file's embedded metadata, the star, **Open in folder** and **Export without metadata…**.
+For a local video, **Send to TVE** (also in the tile's right-click menu) opens Studio → TVE
+with that video as the source; see [Studio → TVE](STUDIO.md#tve-workspace).
+Star and export are offered for files in the DEAS Output folder only; Input and folders
+opened with **Open folder…** are browse-only there. Search, type, sort and view are
+remembered for this view separately from Studio. Browsing never uploads, moves, deletes
+or runs anything; **Select files** adds bulk **Star**, **Unstar**, **Export without
+metadata…** and **Delete selected…** (see [Media → Bulk actions](MEDIA.md#bulk-actions)).
+The view is shown in the Library workspace only, not in Studio's model pickers. Folders work as in the Studio dock: **New folder…**, **Move to…**, drag onto a
+folder and **Rename folder…** (see [Media → Folders](MEDIA.md#folders-and-moving-files)). Ratings,
+tags, trash, review mode and the TVE Finish clip list are planned
+([PLAN L-06](PLAN.md#l-06--library-media-tab-and-tve-finish)).
+
 ## Background download queue
 
 **Download all** starts a native queue (one job per provider/destination folder, at most 16 files each) that runs on its own worker: leaving Library, switching workspace tabs or closing and restarting DEAS never aborts started transfers, and the queue is persisted. The **Queue** tab (also opened automatically when a download starts or Library reopens with a queue) lists every file on its own line: file name, state (Succeeded, Running, Queued, or where a job stopped: Failed/Cancelled/Interrupted), destination folder and job, provider, its own progress bar and percentage, its bytes placed of its size (B/KB/MB/GB) and, for the file being transferred, a live rate. A job's files download in order, so a stopped job shows its error and **Resume** on the file where it stopped; later files stay Queued. **Cancel** stops the running job and keeps every kept partial; **Resume** (per job or all) re-queues interrupted, cancelled or failed entries and continues after the files already placed, and a **Clear finished** action trims the list. The Library workspace tab shows a live percentage while a download runs. Queue progress and failures are also written to [Logs](LOGS.md). A new folder destination carries a small `deas-download-job.json` marker while its job is unfinished; the marker proves a later resume may reuse that folder and is replaced by the usual `deas-download-manifest.json` on success.

@@ -149,8 +149,8 @@
 .library-fetch-options .field-help { flex-basis:100%; margin:0; }
 
 /* In the Library workspace, inherit the shell's remaining height without viewport arithmetic. */
-.aio-setup[data-workspace-view="downloads"] .aio-left>.download-module:is(.is-installed,.is-catalog) { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; }
-.aio-setup[data-workspace-view="downloads"] .aio-left>.download-module:is(.is-installed,.is-catalog)>.download-controls { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; }
+.aio-setup[data-workspace-view="downloads"] .aio-left>.download-module:is(.is-installed,.is-catalog,.is-media) { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; }
+.aio-setup[data-workspace-view="downloads"] .aio-left>.download-module:is(.is-installed,.is-catalog,.is-media)>.download-controls { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto; }
 .aio-setup[data-workspace-view="downloads"] .installed-library { display:flex; flex-direction:column; flex:1; min-height:16rem; overflow:hidden; }
 .aio-setup[data-workspace-view="downloads"] .installed-library>.library-heading,
 .aio-setup[data-workspace-view="downloads"] .installed-library>.library-browse { flex:none; }
@@ -173,8 +173,8 @@
 .installed-library>.library-fetch-tools:empty { display:none; }
 .library-sidebar { scrollbar-gutter:stable; overflow-x:hidden; }
 
-.download-module:is(.is-installed,.is-catalog) { padding:.35rem 0 .25rem; border-bottom:0; }
-.download-module:is(.is-installed,.is-catalog)>.download-controls { gap:.4rem; }
+.download-module:is(.is-installed,.is-catalog,.is-media) { padding:.35rem 0 .25rem; border-bottom:0; }
+.download-module:is(.is-installed,.is-catalog,.is-media)>.download-controls { gap:.4rem; }
 
 .library-add-lora { position:absolute; top:.65rem; right:2.75rem; width:1.65rem; height:1.65rem; display:grid; place-items:center; border:1px solid var(--library-border); border-radius:.35rem; background:var(--field); color:var(--chalk); cursor:pointer; }
 .library-added-notice[popover] { position:fixed; inset:auto; margin:0; bottom:1.25rem; left:50%; box-sizing:border-box; width:max-content; overflow-wrap:anywhere; transform:translateX(-50%); z-index:1100; max-width:min(36rem,calc(100vw - 2rem)); background:var(--panel); border:1px solid var(--line); border-radius:.4rem; padding:.55rem .8rem; color:var(--ok); font-size:.78rem; box-shadow:0 3px 12px #0006; pointer-events:none; }

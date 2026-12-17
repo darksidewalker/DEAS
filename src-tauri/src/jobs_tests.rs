@@ -5005,10 +5005,96 @@ fn reference_uploads_are_content_addressed_not_uuid_per_run() {
     assert!(!collision_variant(&again, &again, "png"));
 }
 
+/// Serve one `upload/image` request; answer the posted name and the requested type.
+async fn mask_upload_server(listener: tokio::net::TcpListener, kind: &'static str) -> String {
+    let (mut socket, _) = listener.accept().await.unwrap();
+    let mut bytes = vec![];
+    while !bytes.ends_with(b"--\r\n") {
+        let mut buf = [0; 4096];
+        let n = socket.read(&mut buf).await.unwrap();
+        assert!(n > 0);
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert!(
+        text.contains(&format!("name=\"type\"\r\n\r\n{kind}\r\n")),
+        "{text}"
+    );
+    let name = text
+        .split("filename=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned();
+    let body = json!({"name":name,"subfolder":"deas-masks","type":kind}).to_string();
+    socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    name
+}
+
+/// Studio scratch (masks, flattened layers, edited composites) never lands in the input folder:
+/// it goes to the backend's temp folder and carries ComfyUI's `[temp]` annotation, which core
+/// LoadImage/LoadImageMask resolve; `input: true` (the H3 Director timeline) and the Agent API keep
+/// the input placement.
+#[tokio::test]
+async fn studio_scratch_uploads_go_to_the_temp_folder_and_input_stays_opt_in() {
+    let png = b"\x89PNG\r\n\x1a\nscratch".to_vec();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let task = tokio::spawn(mask_upload_server(listener, "temp"));
+    let stored = native_mask_upload(base, png.clone(), None).await.unwrap();
+    assert_eq!(stored, format!("deas-masks/{} [temp]", task.await.unwrap()));
+    assert!(mask_name(&stored));
+    for (input, agent) in [(Some(true), false), (None, true)] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(mask_upload_server(listener, "input"));
+        let stored = if agent {
+            input_mask_upload(base, png.clone()).await.unwrap()
+        } else {
+            native_mask_upload(base, png.clone(), input).await.unwrap()
+        };
+        assert_eq!(stored, format!("deas-masks/{}", task.await.unwrap()));
+        assert!(mask_name(&stored));
+    }
+    // A backend that stored the file elsewhere than asked is refused.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut bytes = vec![];
+        while !bytes.ends_with(b"--\r\n") {
+            let mut buf = [0; 4096];
+            let n = socket.read(&mut buf).await.unwrap();
+            bytes.extend_from_slice(&buf[..n]);
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let name = text
+            .split("filename=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+        let body = json!({"name":name,"subfolder":"deas-masks","type":"input"}).to_string();
+        socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    });
+    assert!(native_mask_upload(base, png, None).await.is_err());
+    task.await.unwrap();
+    assert!(!mask_name(
+        "deas-masks/2f1e9d4c-7b3a-4e5f-9c8d-1a2b3c4d5e6f.png [output]"
+    ));
+    assert!(!mask_name(
+        "deas-masks/2f1e9d4c-7b3a-4e5f-9c8d-1a2b3c4d5e6f.png[temp]"
+    ));
+}
+
 #[tokio::test]
 async fn mask_upload_posts_a_fresh_png_name_into_the_mask_folder() {
     assert!(
-        native_mask_upload("http://127.0.0.1:1/".into(), b"GIF89a".to_vec())
+        native_mask_upload("http://127.0.0.1:1/".into(), b"GIF89a".to_vec(), None)
             .await
             .is_err()
     );
@@ -5046,7 +5132,7 @@ async fn mask_upload_posts_a_fresh_png_name_into_the_mask_folder() {
     });
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     png.extend(b"\x0c\x0d\x0e");
-    let stored = native_mask_upload(base, png).await.unwrap();
+    let stored = native_mask_upload(base, png, Some(true)).await.unwrap();
     assert_eq!(stored, format!("deas-masks/{}", task.await.unwrap()));
     assert!(mask_name(&stored));
 }
@@ -5129,7 +5215,7 @@ async fn prepare_checks_input_layers_against_the_backend_list() {
 async fn live_mask_upload() {
     let base = std::env::var("DEAS_LIVE_COMFY").unwrap();
     let png = std::fs::read(std::env::var("DEAS_LIVE_MASK").unwrap()).unwrap();
-    println!("{}", native_mask_upload(base, png).await.unwrap());
+    println!("{}", native_mask_upload(base, png, None).await.unwrap());
 }
 
 #[test]

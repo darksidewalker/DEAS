@@ -1,0 +1,21 @@
+/* Library → Media layout only; skins come from the shared media/library styles. */
+.library-media { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(17rem, 1fr); gap: .6rem; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.library-media-browser { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.library-media-browser > .media-toolbar { flex: none; }
+.library-media-details { display: flex; flex-direction: column; gap: .5rem; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--panel); overflow-wrap: anywhere; }
+.library-media-name { margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-media-details .movie-player { display: grid; gap: 4px; margin: 0; min-width: 0; }
+.library-media-details .movie-player-picture { padding: 0; border: 0; background: var(--field); cursor: zoom-in; display: grid; place-items: center; }
+.library-media-details .movie-player :is(img, video), .library-media-still { width: 100%; max-height: 42vh; object-fit: contain; }
+.library-media-details .movie-player audio { width: 100%; }
+.library-media-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.library-media-actions button { padding: .3rem .6rem; font-size: .78rem; }
+.library-media-details .wb-metadata { min-width: 0; }
+.library-media-details .movie-player figcaption { display: none; } /* the pane heading already names the file */
+/* The Library form rules size every field/label for forms; the Media toolbar keeps its compact dock sizing. */
+.download-controls .library-media .media-toolbar select, .download-controls .library-media .media-depth select { width: auto; max-width: 100%; }
+.download-controls .library-media .media-toolbar .media-search { flex: 1 1 9rem; width: 11rem; max-width: 24rem; margin-left: 0; }
+.download-controls .library-media .media-intake { width: 11rem; }
+.download-controls .library-media label.media-depth { display: flex; }
+/* Narrow: stack and let the view scroll internally; the browser keeps a usable fixed share for its own scroller. */
+@media (max-width: 760px) { .library-media { grid-template-columns: minmax(0, 1fr); grid-template-rows: 28rem auto; overflow: hidden auto; overscroll-behavior: contain; } .library-media-details { overflow: visible; } }

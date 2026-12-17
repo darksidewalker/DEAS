@@ -12,7 +12,7 @@ export interface SearchEntry {
   view: SearchView;
   studioTab?: SearchStudioTab;
   panel?: SearchPanel;
-  libraryView?: 'catalog' | 'installed' | 'queue';
+  libraryView?: 'catalog' | 'installed' | 'queue' | 'media';
   /** Beginner page that must be selected before the target exists. */
   beginnerTab?: 'generate' | 'models' | 'collection' | 'wizards';
   /** Studio bottom-dock tab that must be selected before the target exists. */
@@ -389,6 +389,13 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'search.section.filters', label: 'downloads.catalogSource', target: '[data-download-source]', aliases: ['civitai'] },
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'downloads.view.catalog', target: '[data-library-tab="catalog"]' },
   { view: 'downloads', libraryView: 'queue', tab: 'downloads.title', section: 'downloads.view.queue', label: 'downloads.view.queue', target: '[data-library-tab="queue"]', aliases: ['queue', 'background', 'progress'] },
+  { view: 'downloads', libraryView: 'media', tab: 'downloads.title', section: 'downloads.view.media', label: 'downloads.view.media', target: '[data-library-tab="media"]', aliases: ['media', 'outputs', 'generated', 'gallery', 'images', 'videos', 'manage media', 'starred'] },
+  { view: 'downloads', libraryView: 'media', tab: 'downloads.title', section: 'downloads.view.media', label: 'media.select.start', target: '[data-library-media] [data-media-select]', aliases: ['bulk star', 'star many', 'unstar', 'export many', 'batch export', 'strip metadata folder', 'bulk delete'] },
+  { view: 'downloads', libraryView: 'media', tab: 'downloads.title', section: 'downloads.view.media', label: 'media.folder.new', target: '[data-library-media] [data-media-folder-new]', aliases: ['create folder', 'new folder', 'organize', 'project folder', 'subfolder'], reason: 'library.media.pick' },
+  { view: 'downloads', libraryView: 'media', tab: 'downloads.title', section: 'downloads.view.media', label: 'media.folder.rename', target: '[data-library-media] [data-media-folder-drop]', aliases: ['rename folder', 'merge folders', 'organize'] },
+  { view: 'downloads', libraryView: 'media', tab: 'downloads.title', section: 'downloads.view.media', label: 'media.move.title', target: '[data-library-media] [data-media-select]', aliases: ['move files', 'move to folder', 'organize', 'sort media', 'drag to folder'] },
+  { view: 'downloads', libraryView: 'media', tab: 'downloads.title', section: 'downloads.view.media', label: 'studio.tve.send', target: '[data-library-media-details] [data-media-action]', aliases: ['tve', 'enhance video', 'upscale video', 'interpolate', 'send video', 'true video enhancer'], reason: 'library.media.pick' },
+  { view: 'downloads', libraryView: 'media', tab: 'downloads.title', section: 'downloads.view.media', label: 'studio.run.exportClean.label', target: '[data-library-media-export]', aliases: ['export clean', 'strip metadata', 'remove metadata', 'privacy'], reason: 'studio.run.exportClean.needs' },
   { view: 'downloads', libraryView: 'queue', tab: 'downloads.title', section: 'downloads.view.queue', label: 'downloads.queue.resumeAll', target: '[data-download-resume-all]', aliases: ['resume', 'continue', 'retry'], reason: 'search.reason.queue' },
   { view: 'downloads', libraryView: 'queue', tab: 'downloads.title', section: 'downloads.view.queue', label: 'downloads.cancel', target: '[data-download-cancel]', aliases: ['stop', 'abort'], reason: 'search.reason.queue' },
   { view: 'downloads', libraryView: 'queue', tab: 'downloads.title', section: 'downloads.view.queue', label: 'downloads.queue.clear', target: '[data-download-clear]', aliases: ['remove', 'finished'], reason: 'search.reason.queue' },
@@ -431,6 +438,7 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'backend', panel: 'startup', tab: 'settings.button', section: 'startup.title', label: 'startup.flag.fp16-text-enc', target: '[data-startup-check="fp16-text-enc"]', aliases: ['fp16 text encoder', 'text encoder weights', 'clip', 't5'], reason: 'search.reason.installed' },
   { view: 'backend', panel: 'startup', tab: 'settings.button', section: 'startup.title', label: 'startup.flag.disable-smart-memory', target: '[data-startup-check="disable-smart-memory"]', aliases: ['smart memory', 'offload models to ram'], reason: 'search.reason.installed' },
   { view: 'backend', panel: 'startup', tab: 'settings.button', section: 'startup.title', label: 'startup.flag.disable-dynamic-vram', target: '[data-startup-check="disable-dynamic-vram"]', aliases: ['dynamic vram loading', 'offload models to ram'], reason: 'search.reason.installed' },
+  { view: 'backend', panel: 'startup', tab: 'settings.button', section: 'startup.title', label: 'startup.flag.fp16-intermediates', target: '[data-startup-check="fp16-intermediates"]', aliases: ['fp16 intermediates', 'half precision frames', 'video ram', 'out of memory', 'relayvsr memory'], reason: 'search.reason.installed' },
   { view: 'backend', panel: 'startup', tab: 'settings.button', section: 'startup.title', label: 'startup.flag.disable-pinned-memory', target: '[data-startup-check="disable-pinned-memory"]', aliases: ['pinned memory', 'amd speed', 'slow ltx'], reason: 'search.reason.installed' },
   { view: 'backend', panel: 'startup', tab: 'settings.button', section: 'startup.title', label: 'startup.flag.disable-mmap', target: '[data-startup-check="disable-mmap"]', aliases: ['mmap', 'memory mapping', 'slow model loading'], reason: 'search.reason.installed' },
   { view: 'backend', panel: 'startup', tab: 'settings.button', section: 'startup.title', label: 'startup.cache', target: '[data-startup-field="cache"]', aliases: ['node cache', 'classic cache', 'no cache', 'ram pressure', 'lru'], reason: 'search.reason.installed' },

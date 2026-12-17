@@ -86,6 +86,10 @@ fn profile(versions: [&str; 3], index: &str, cuda: Option<&str>) -> Torch {
         cuda: cuda.map(str::to_owned),
     }
 }
+#[cfg(test)]
+pub(crate) fn profile_for_tests(versions: [&str; 3], index: &str, cuda: &str) -> Torch {
+    profile(versions, index, Some(cuda))
+}
 pub fn cpu() -> Torch {
     // CPU baseline aligned with the x86_64 NVIDIA profile (B-14, owner decision
     // 2026-12-14): the 2.15 generation — torch 2.15.0, torchvision 0.29.2 (the
@@ -301,6 +305,37 @@ pub fn newer(current: &Torch, probed: Option<&Gpu>) -> Result<Option<Torch>, Str
         (same_class && version(&target.packages[0]) > version(&current.packages[0]))
             .then_some(target),
     )
+}
+/// The error for a planned NVIDIA card that no visible GPU matches by UUID — typically a card swap.
+/// It names what is visible and the in-app recovery, so nobody edits the owned manifests by hand.
+pub fn missing_planned_gpu(recorded: &Hardware, visible: &[Gpu]) -> String {
+    let names = visible
+        .iter()
+        .map(|gpu| gpu.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "NVIDIA_GPU: planned GPU {} ({}) is no longer visible (visible now: {}). After a GPU swap, select the new card under Backend → GPU (the backend must be stopped) or run Backend → Re-run installation; no manual manifest edit is needed",
+        recorded.name,
+        recorded.uuid,
+        if names.is_empty() { "none" } else { &names },
+    )
+}
+/// The visible card an explicit, user-confirmed maintenance action (reinstall, upgrade, PyTorch
+/// update) runs against: the planned card by UUID, else — after a card swap — the single visible
+/// NVIDIA GPU. Several visible cards without the planned one need an explicit Backend → GPU choice;
+/// no card is ever guessed. The caller still gates the replacement's Torch profile.
+pub fn planned_or_replacement(recorded: &Hardware, visible: Vec<Gpu>) -> Result<Gpu, String> {
+    if let Some(index) = visible.iter().position(|gpu| gpu.uuid == recorded.uuid) {
+        return Ok(visible
+            .into_iter()
+            .nth(index)
+            .expect("position is in range"));
+    }
+    if visible.len() == 1 {
+        return Ok(visible.into_iter().next().expect("one visible GPU"));
+    }
+    Err(missing_planned_gpu(recorded, &visible))
 }
 fn parse_line(line: &str) -> Result<Gpu, String> {
     let fields: Vec<_> = line.split(',').map(str::trim).collect();

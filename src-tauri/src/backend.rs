@@ -881,15 +881,15 @@ pub(crate) fn start_gpu_gate(
             }))
         }
         Backend::Nvidia => {
-            // Multi-GPU hosts: find the planned card by UUID among all visible GPUs.
-            let actual = probe_nvidia()?
-                .into_iter()
+            // Multi-GPU hosts: find the planned card by UUID among all visible GPUs. A start never
+            // substitutes another card; the error names the in-app recovery (Backend -> GPU).
+            let visible = probe_nvidia()?;
+            let actual = visible
+                .iter()
                 .find(|gpu| gpu.uuid == expected.uuid)
+                .cloned()
                 .ok_or_else(|| {
-                    format!(
-                        "NVIDIA_GPU: planned GPU {} ({}) is no longer visible; re-plan the backend",
-                        expected.name, expected.uuid
-                    )
+                    crate::install::torch_profile::missing_planned_gpu(expected, &visible)
                 })?;
             let cuda = plan.torch.as_ref().and_then(|torch| torch.cuda.as_deref());
             crate::install::torch_profile::start_hardware_gate(expected, cuda, &actual)
@@ -958,6 +958,15 @@ impl Lifecycle {
             "deas_image_postprocess.py",
             include_bytes!("image_postprocess.py"),
         )?;
+        // Optional: the pre-stage RAM reserve node and the pressure-watchdog route. A failed install
+        // only drops the node from object_info, and prepare then leaves graphs unchanged.
+        if let Err(error) = install_adapter(
+            root,
+            "deas_ram_reserve.py",
+            include_bytes!("ram_reserve.py"),
+        ) {
+            log(&format!("WARN backend.ram-reserve install: {error}"));
+        }
         install_lying_sigma(root);
         if let Err(error) =
             install_adapter(root, "deas_anima_lora.py", include_bytes!("anima_lora.py"))
@@ -1181,6 +1190,9 @@ impl Lifecycle {
             };
             inner.status.error.clone().unwrap()
         })?;
+        // Own memory-limited cgroup before Python imports ComfyUI's memory module (which reads it).
+        #[cfg(target_os = "linux")]
+        log(&crate::backend_scope::isolate(child.id(), port));
         #[cfg(windows)]
         {
             use std::os::windows::io::AsRawHandle;
@@ -1225,6 +1237,11 @@ impl Lifecycle {
         capture(stderr, self.inner.clone(), serial);
         let state = self.inner.clone();
         std::thread::spawn(move || supervise(state, serial, port, timeout));
+        #[cfg(target_os = "linux")]
+        {
+            let state = self.inner.clone();
+            std::thread::spawn(move || pressure_watchdog(state, serial, port));
+        }
         Ok(initial)
     }
     pub fn status(&self) -> Status {
@@ -1409,6 +1426,93 @@ fn capture<R: std::io::Read + Send + 'static>(reader: R, inner: Arc<Mutex<Inner>
             crate::logs::push(crate::logs::Source::Comfyui, &text);
         }
     });
+}
+/// Memory-pressure watchdog (owner decision 2026-12-16): while this backend runs, sample PSI and
+/// available RAM every 2 s; under pressure ask the backend's DEAS route to release the RAM copies of
+/// models the running prompt does not use (`ram_reserve.py`, never the running models). At most one
+/// request per 15 s; an absent route (older adapter) answers 404 and is logged once.
+#[cfg(target_os = "linux")]
+fn pressure_watchdog(inner: Arc<Mutex<Inner>>, serial: u64, port: u16) {
+    use crate::backend_scope::{mem_available, mem_total, psi_some_avg10, watchdog_target};
+    let Some(total) = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .as_deref()
+        .and_then(mem_total)
+    else {
+        return;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()
+    else {
+        return;
+    };
+    let url = format!("http://127.0.0.1:{port}/deas/ram/release");
+    let mut last: Option<Instant> = None;
+    let mut route_missing = false;
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        {
+            let g = locked(&inner);
+            if g.serial != serial || g.child.is_none() {
+                return;
+            }
+            if g.status.state != "running" {
+                continue;
+            }
+        }
+        if route_missing || last.is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+            continue;
+        }
+        let available = fs::read_to_string("/proc/meminfo")
+            .ok()
+            .as_deref()
+            .and_then(mem_available);
+        let psi = fs::read_to_string("/proc/pressure/memory")
+            .ok()
+            .as_deref()
+            .and_then(psi_some_avg10)
+            .unwrap_or(0.0);
+        let Some(target) = available.and_then(|a| watchdog_target(total, a, psi)) else {
+            continue;
+        };
+        last = Some(Instant::now());
+        let response = runtime.block_on(async {
+            let r = client
+                .post(&url)
+                .json(&serde_json::json!({ "target_available": target }))
+                .send()
+                .await?;
+            let status = r.status();
+            let body: serde_json::Value = r.json().await.unwrap_or_default();
+            Ok::<_, reqwest::Error>((status, body))
+        });
+        match response {
+            Ok((status, _)) if status == reqwest::StatusCode::NOT_FOUND => {
+                route_missing = true;
+                log("INFO: backend operation=ram-watchdog outcome=unsupported (restart the backend once to install the DEAS RAM adapter)");
+            }
+            Ok((status, body)) => {
+                log(&format!(
+                    "WARN: backend operation=ram-watchdog trigger psi_some_avg10={psi:.1} available_mib={} status={status} freed_mib={} available_after_mib={}",
+                    available.unwrap_or(0) >> 20,
+                    body["freed"].as_u64().unwrap_or(0) >> 20,
+                    body["available"].as_u64().unwrap_or(0) >> 20
+                ));
+            }
+            Err(error) => log(&format!(
+                "WARN: backend operation=ram-watchdog outcome=request-failed: {error}"
+            )),
+        }
+    }
 }
 fn supervise(inner: Arc<Mutex<Inner>>, serial: u64, port: u16, timeout: Duration) {
     let runtime = match tokio::runtime::Builder::new_current_thread()

@@ -1006,6 +1006,30 @@ pub(crate) fn ltx_text_projection_selected(roots: &[PathBuf], name: &str) -> Opt
     })
 }
 
+/// Feature width of a selected text encoder found in DEAS's model roots (header only); `None`
+/// when it is not found locally or the header makes no claim (see `text_encoder_width`).
+pub(crate) fn text_encoder_width_selected(roots: &[PathBuf], name: &str) -> Option<u64> {
+    let parts: Vec<_> = name.split(['/', '\\']).collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(':'))
+    {
+        return None;
+    }
+    let categories = crate::model_check::categories("textEncoders");
+    roots.iter().find_map(|root| {
+        crate::settings::model_locations(root)
+            .into_iter()
+            .filter(|(category, _)| categories.contains(category))
+            .find_map(|(_, base)| {
+                let path = parts.iter().fold(base, |p, part| p.join(part));
+                path.is_file()
+                    .then(|| crate::model_families::text_encoder_width(&path))
+                    .flatten()
+            })
+    })
+}
+
 fn describe(category: &str, base: &Path, path: &Path) -> Result<LocalModel, String> {
     let shown = path
         .to_str()

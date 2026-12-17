@@ -140,8 +140,8 @@ export function prepareDiagnosticJob(baseUrl: string, intent: JobIntent): Promis
   if (!baseUrl.trim()) return Promise.reject(new Error('An explicit backend endpoint is required.'));
   return native('native_job_prepare', { baseUrl, intent });
 }
-/** Inpaint mask PNG → backend input folder; returns its `deas-masks/<uuid>.png` name for `inputMask`. */
-export const uploadMask = (baseUrl: string, png: Uint8Array): Promise<string> => native('native_mask_upload', { baseUrl, png: Array.from(png) });
+/** Per-run PNG (mask, flattened layer, edited composite) → backend temp folder; returns `deas-masks/<uuid>.png [temp]`. `input` keeps it in the input folder for readers that resolve input-relative names only (the H3 Director timeline). */
+export const uploadMask = (baseUrl: string, png: Uint8Array, input = false): Promise<string> => native('native_mask_upload', { baseUrl, png: Array.from(png), ...(input ? { input } : {}) });
 /** Reference image (PNG/JPEG/WebP on disk) → backend input folder; returns its `deas-inputs/<uuid>.<ext>` name for H3 Director references. */
 export const uploadInput = (baseUrl: string, path: string): Promise<string> => native('native_input_upload', { baseUrl, path });
 /** Local ffprobe preflight of a music cover source: an audio stream must exist and the PCM core `LoadAudio` decodes stays bounded. */

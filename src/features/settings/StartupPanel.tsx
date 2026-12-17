@@ -21,7 +21,7 @@ const vaes=['--fp32-vae','--bf16-vae','--cpu-vae'];
 const unets=['--bf16-unet','--fp16-unet'];
 const caches=['--cache-classic','--cache-none'];
 const fast=['fp16_accumulation','fp8_matrix_mult','autotune'];
-const advancedSwitches=['--fp16-text-enc','--disable-smart-memory','--disable-dynamic-vram','--disable-pinned-memory','--disable-mmap'];
+const advancedSwitches=['--fp16-text-enc','--fp16-intermediates','--disable-smart-memory','--disable-dynamic-vram','--disable-pinned-memory','--disable-mmap'];
 const partnerFlag='--disable-partner-nodes';
 // Flag/feature → venv package it needs; mirrors native `PACKAGES`.
 const needs:Record<string,string>={'--use-sage-attention':'sageattention','--use-flash-attention':'flash_attn'};

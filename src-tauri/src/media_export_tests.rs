@@ -223,6 +223,51 @@ fn cancel_writes_nothing() {
 fn command_is_registered_and_permitted() {
     assert!(include_str!("../permissions/media.toml").contains("\"native_media_export_clean\""));
     assert!(include_str!("main.rs").contains("deas::native_media_export_clean,"));
+    assert!(
+        include_str!("../permissions/media.toml").contains("\"native_media_export_clean_many\"")
+    );
+    assert!(include_str!("main.rs").contains("deas::native_media_export_clean_many,"));
+}
+
+#[test]
+fn batch_export_never_replaces_and_picks_the_next_free_name() {
+    let (root, out) = dirs();
+    let source = root.path().join("raw").join("shot.png");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    let original = tagged_png();
+    fs::write(&source, &original).unwrap();
+    // A foreign file already holds the first name; it must survive byte-identical.
+    fs::write(out.path().join("shot-clean.png"), b"keep").unwrap();
+    let first = export_clean_into(root.path(), &source, out.path()).unwrap();
+    let second = export_clean_into(root.path(), &source, out.path()).unwrap();
+    assert!(first.path.ends_with("shot-clean-2.png"), "{}", first.path);
+    assert!(second.path.ends_with("shot-clean-3.png"), "{}", second.path);
+    assert_eq!(
+        fs::read(out.path().join("shot-clean.png")).unwrap(),
+        b"keep"
+    );
+    let clean = fs::read(&first.path).unwrap();
+    assert!(!png_chunks(&clean)
+        .iter()
+        .any(|n| n == "tEXt" || n == "zTXt"));
+    assert_eq!(png_pixels(&clean), png_pixels(&original));
+    assert_eq!(fs::read(&source).unwrap(), original, "source untouched");
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 3, "no temp left");
+}
+
+#[test]
+fn batch_export_refuses_external_media_and_bounds_the_list() {
+    let (root, out) = dirs();
+    let outside = out.path().join("outside.png");
+    fs::write(&outside, tagged_png()).unwrap();
+    assert!(export_clean_into(root.path(), &outside, out.path()).is_err());
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 1);
+    assert_eq!(
+        batch_sources(vec!["/a".into(), "/b".into(), "/a".into()]).unwrap(),
+        vec!["/a".to_string(), "/b".to_string()]
+    );
+    assert!(batch_sources(Vec::new()).is_err());
+    assert!(batch_sources((0..=MAX_BATCH).map(|i| format!("/{i}")).collect()).is_err());
 }
 
 #[test]

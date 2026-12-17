@@ -1,5 +1,11 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## 0.4.10 host memory protection — measured GPU run (2026-12-16)
+
+Incident (owner host, 61.7 GiB RAM, high-end NVIDIA GPU): H3 REF2VA 1216×704×192 + RelayVSR x2. The backend held 36.8 GB of pins from earlier jobs; `VSRDecode` allocated its 7.9 GB float32 output inside one node; available RAM 0, swap 5 → 15.6 GB, PSI `some avg10` 91 %; `systemd-oomd` killed the whole DEAS app unit.
+
+Acceptance (DEAS closed, throwaway backend on :8197 with the owner's exact flags and the crashed graph, moved into `deas-backend-8197-<pid>.scope` with `MemoryMax` 49.3 GiB exactly as `backend_scope::isolate` does, `DEAS_RamReserve` inserted as `ram_reserve::apply` does, savers with `free_memory_if_needed`): two back-to-back runs (seeds 111/222). ComfyUI reported `total RAM 50526 MB` and a 34 GB pinned budget (56.8 GB unscoped). Reserve log: run 1 `need=7.3 GiB available 5.6 -> 13.0 GiB`, run 2 `8.8 -> 12.7 GiB`; the H3 decode reserve (1.8 GiB) had room both times. Peak backend RSS 47.3 GB, scope 47.7 GB, swap 6.3 GB, host available ≥ 4.96 GB, PSI `some avg10` ≤ 10.1 %. No kill; both runs succeeded in 198 s / 140 s and all four products decode at the expected size and frame count (1216×704×192 and 2432×1408×192). Not exercised: the PSI watchdog route (DEAS was closed; PSI touched its 10 % trigger once) and `--fp16-intermediates` output quality.
+
 ## Release 0.4.9 (published)
 
 Published as GitHub release `v0.4.9` (Latest, not a draft, not a prerelease — house pattern), from source commit `b299092779f2a648589147ad62dd05d4a663c7bb` (tree `aee79a1d11a836e498c56961906de67c6301f5d4`); the tag pins the built commit. This repository has no hosted release CI (removed this cycle; `Verify DEAS` stays active), so the four-asset set was built and published locally on the owner workstation — unsigned — with the `hostedCI`/`checks`/`notTested` disclosure fields filled by hand in `BUILD-MANIFEST.json` before publishing. The release carries the 0.4.9 slice above (MOSS-Image rides the Refine/Upscale post pass; the MOSS SLG graph-id collision fix) per the owner decision of 2026-12-15.

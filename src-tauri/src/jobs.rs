@@ -376,8 +376,38 @@ impl LocalModels {
             }
             self.validate_relay_vsr()?;
             self.validate_ltx_text_projection()?;
+            self.validate_text_encoder_width()?;
         }
         Ok(())
+    }
+
+    /// The selected text encoder must produce the feature width the family's DiT projects
+    /// (`textEncoderWidth`), even when the user overrode automatic component matching: a
+    /// 4096-wide encoder (Qwen3.5-9B, Qwen3-VL-8B, UMT5) under MiniMax H3 (5120) loads fine and
+    /// only fails at sampling with `mat1 and mat2 shapes cannot be multiplied (…x4096 and 5120x5376)`.
+    fn validate_text_encoder_width(&self) -> Result<(), String> {
+        let (family, name) = match self.context["diffusion"]["family"].as_str() {
+            Some(family) => (
+                Some(family),
+                self.context["diffusion"]["textEncoder"].as_str(),
+            ),
+            None => (
+                self.context["family"].as_str(),
+                self.context["textEncoder"].as_str(),
+            ),
+        };
+        let (Some(family), Some(name)) = (family, name) else {
+            return Ok(());
+        };
+        let Some(required) = crate::model_families::required_text_encoder_width(family) else {
+            return Ok(());
+        };
+        match crate::downloads::models::text_encoder_width_selected(&self.roots, name) {
+            Some(width) if width != required => Err(format!(
+                "MODEL_COMPONENT_MISMATCH: {name}: this text encoder outputs {width}-wide features, {family} needs {required} (header check); pick the family's own text encoder in Model files → Text encoder"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The LTX text-projection slot must hold projection weights even when the user overrode
@@ -2007,7 +2037,7 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
         return Err("MiniMax H3 edits need a canvas on its 32 px grid".into());
     }
     let source = i["inputImage"].as_str().unwrap_or_default();
-    if source.contains(" [output]") {
+    if source.contains(" [output]") || source.ends_with(TEMP_SUFFIX) {
         return Err(
             "A RefMod still edits an uploaded picture: the Director's timeline names input-relative files"
                 .into(),
@@ -2447,9 +2477,16 @@ fn listed(available: &[serde_json::Value], field: &str, name: &str) -> bool {
 
 const MASK_FOLDER: &str = "deas-masks";
 
-/// Only names `native_mask_upload` hands out: `deas-masks/<uuid>.png` (inpaint masks and flattened painted layers).
+/// ComfyUI's annotation for a file in its temp folder (`folder_paths.annotated_filepath`).
+pub(crate) const TEMP_SUFFIX: &str = " [temp]";
+
+/// Only names the mask uploads hand out: `deas-masks/<uuid>.png` in the input folder (Agent API
+/// uploads) or `deas-masks/<uuid>.png [temp]` in the backend's temp folder (the Studio's per-run
+/// masks, flattened layers and editor composites, which are job scratch and not user inputs).
 pub(crate) fn mask_name(s: &str) -> bool {
-    s.strip_prefix("deas-masks/")
+    s.strip_suffix(TEMP_SUFFIX)
+        .unwrap_or(s)
+        .strip_prefix("deas-masks/")
         .and_then(|n| n.strip_suffix(".png"))
         .is_some_and(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
 }
@@ -2746,6 +2783,14 @@ impl Jobs {
                 if !listed("DaSiWa_RelayVSRMemorySaver") {
                     crate::jobs_video_post::drop_relay_memory_saver(&mut graph);
                 }
+            }
+            // Pre-stage RAM reserve before whole-video allocations, only on backends with the adapter.
+            if video
+                && allow["nodes"]
+                    .as_array()
+                    .is_some_and(|n| n.contains(&json!(crate::ram_reserve::NODE)))
+            {
+                crate::ram_reserve::apply(&mut graph, &intent);
             }
             let music = crate::jobs_music::is_music(&intent);
             let sam3_video = crate::jobs_sam3_video::is_video_mask(&intent);
@@ -3915,13 +3960,39 @@ pub fn native_job_current(state: tauri::State<'_, Jobs>) -> Result<Value, String
     state.current()
 }
 
-/// Store an inpaint mask PNG drawn in the app in the backend's input folder (ComfyUI `upload/image`) under a fresh name.
+/// Store a per-run PNG the app produced (inpaint mask, flattened painted layer, edited composite, an
+/// Auto Refine pass source) in the backend's TEMP folder under a fresh name and answer
+/// `deas-masks/<uuid>.png [temp]`. Only user-picked files belong in the input folder (as in ComfyUI,
+/// where generated scratch goes to temp); ComfyUI clears its temp folder when it starts. `input: true`
+/// keeps the input-folder placement for a reader that resolves input-relative names only (the H3
+/// Director's timeline in a RefMod still).
 #[tauri::command]
-pub async fn native_mask_upload(base_url: String, png: Vec<u8>) -> Result<String, String> {
+pub async fn native_mask_upload(
+    base_url: String,
+    png: Vec<u8>,
+    input: Option<bool>,
+) -> Result<String, String> {
+    if input == Some(true) {
+        return input_mask_upload(base_url, png).await;
+    }
+    check_mask_png(&png)?;
+    upload(&base_url, "temp", MASK_FOLDER, "", "png", png)
+        .await
+        .map(|name| format!("{name}{TEMP_SUFFIX}"))
+}
+
+/// The Agent API's explicit mask upload: an uploaded file the caller names later, so it stays in
+/// the input plane (`deas-masks/<uuid>.png`) where the agent inventory lists it.
+pub(crate) async fn input_mask_upload(base_url: String, png: Vec<u8>) -> Result<String, String> {
+    check_mask_png(&png)?;
+    upload(&base_url, "input", MASK_FOLDER, "", "png", png).await
+}
+
+fn check_mask_png(png: &[u8]) -> Result<(), String> {
     if png.len() > 64 << 20 || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("Mask must be a PNG of at most 64 MiB".into());
     }
-    upload(&base_url, MASK_FOLDER, "", "png", png).await
+    Ok(())
 }
 
 const INPUT_FOLDER: &str = "deas-inputs";
@@ -4258,7 +4329,7 @@ pub(crate) async fn upload_input(
         return Err("Reference exceeds upload size limit".into());
     }
     if kind == "video" {
-        upload(base_url, "", "deas-input-", ext, bytes).await
+        upload(base_url, "input", "", "deas-input-", ext, bytes).await
     } else {
         let name = content_addressed_name(&bytes, ext);
         let (name, folder) = upload_scoped(base_url, bytes, ext, INPUT_FOLDER, &name).await?;
@@ -4315,6 +4386,7 @@ fn content_addressed_name(bytes: &[u8], ext: &str) -> String {
 
 async fn upload(
     base_url: &str,
+    kind: &str,
     folder: &str,
     prefix: &str,
     ext: &str,
@@ -4326,7 +4398,7 @@ async fn upload(
     let mut body = Vec::with_capacity(bytes.len() + 512);
     for (field, value) in [
         ("subfolder", folder),
-        ("type", "input"),
+        ("type", kind),
         ("overwrite", "false"),
     ] {
         body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n").as_bytes());
@@ -4367,7 +4439,13 @@ async fn upload(
         bytes.extend_from_slice(&chunk);
     }
     let value: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    if !status.is_success() || value["name"] != name.as_str() || value["subfolder"] != folder {
+    if !status.is_success()
+        || value["name"] != name.as_str()
+        || value["subfolder"] != folder
+        || value["type"]
+            .as_str()
+            .is_some_and(|answered| answered != kind)
+    {
         // A cap the pre-flight could not see (an endpoint that hides or changed --max-upload-size, #92).
         if status == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
             return Err(too_large_error(request_bytes, None));

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "deas-startup.json";
 /// Mutually exclusive flag groups (ComfyUI argparse groups or one DEAS choice); nothing outside them is ever passed.
-const GROUPS: [&[&str]; 10] = [
+const GROUPS: [&[&str]; 11] = [
     // Split and sub-quadratic (quad) attention save memory at a speed cost (AMD ROCm blog,
     // docs/BACKEND.md): fallbacks for out-of-memory runs, never a preset.
     &[
@@ -30,6 +30,10 @@ const GROUPS: [&[&str]; 10] = [
     &["--fp32-vae", "--bf16-vae", "--cpu-vae"],
     &["--bf16-unet", "--fp16-unet"],
     &["--fp16-text-enc"],
+    // Experimental in Core: IMAGE/intermediate tensors between nodes in fp16 instead of fp32, which
+    // halves full-video buffers (a 2x RelayVSR 2432x1408x192 output: 7.9 -> 3.9 GB). Owner-approved
+    // opt-in (2026-12-16) for RAM-bound video runs; never a preset.
+    &["--fp16-intermediates"],
     &["--cache-classic", "--cache-none"],
 ];
 /// Explicit `--fast` features only: a bare `--fast` would enable every current and future one.

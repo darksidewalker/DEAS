@@ -433,6 +433,10 @@ fn image_prompting_installed_before_owned_child_start() {
         fs::read(directory.join("deas_anima_lora.py")).unwrap(),
         include_bytes!("anima_lora.py")
     );
+    assert_eq!(
+        fs::read(directory.join("deas_ram_reserve.py")).unwrap(),
+        include_bytes!("ram_reserve.py")
+    );
     let mut entries: Vec<_> = fs::read_dir(&directory)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -448,6 +452,7 @@ fn image_prompting_installed_before_owned_child_start() {
             "deas_image_prompting.py",
             "deas_lying_sigma.py",
             "deas_output_naming.py",
+            "deas_ram_reserve.py",
             "deas_sam3_video_window.py"
         ]
     );

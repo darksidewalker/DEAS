@@ -303,6 +303,145 @@ pub(crate) fn remux(source: &Path, target: &Path) -> Result<(), String> {
     ))
 }
 
+/// Upper bound of one batch export; matches the Media selection limit.
+const MAX_BATCH: usize = 500;
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanExportItem {
+    pub source: String,
+    pub path: String,
+    pub size: u64,
+}
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanExportFailure {
+    pub source: String,
+    pub error: String,
+}
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanExportBatch {
+    pub folder: String,
+    pub exported: Vec<CleanExportItem>,
+    pub failed: Vec<CleanExportFailure>,
+}
+
+/// First unused `<stem>-clean[-N].<ext>` in `folder`. The no-replace publish still refuses a name taken in between.
+fn free_clean_name(folder: &Path, source: &Path, ext: &str) -> Result<String, String> {
+    let stem = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("DEAS-output");
+    (1..=999)
+        .map(|n| match n {
+            1 => format!("{stem}-clean.{ext}"),
+            _ => format!("{stem}-clean-{n}.{ext}"),
+        })
+        .find(|name| std::fs::symlink_metadata(folder.join(name)).is_err())
+        .ok_or_else(|| "Cannot find an unused export filename".into())
+}
+
+/// One clean copy of an owned output into `folder` under a fresh name; never replaces anything.
+pub(crate) fn export_clean_into(
+    root: &Path,
+    source: &Path,
+    folder: &Path,
+) -> Result<CleanExport, String> {
+    let (_, ext) = owned_source(root, source)?;
+    let folder = std::fs::canonicalize(folder).map_err(|_| "The export folder is unavailable")?;
+    let name = free_clean_name(&folder, source, &ext)?;
+    export_clean_confirmed(root, source, Some(&folder.join(name)), None)?
+        .ok_or_else(|| "Nothing was exported".into())
+}
+
+/// Bounded, de-duplicated source list; every path is re-validated per file during the export.
+fn batch_sources(paths: Vec<String>) -> Result<Vec<String>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let unique: Vec<String> = paths
+        .into_iter()
+        .filter(|p| seen.insert(p.clone()))
+        .collect();
+    if unique.is_empty() || unique.len() > MAX_BATCH {
+        return Err(format!("Select 1 to {MAX_BATCH} files to export"));
+    }
+    Ok(unique)
+}
+
+/// Export many owned outputs without metadata into one folder chosen in the native folder dialog.
+/// `None` means the dialog was cancelled; per-file problems are reported, not fatal.
+#[tauri::command]
+pub async fn native_media_export_clean_many(
+    paths: Vec<String>,
+    title: String,
+    engine: tauri::State<'_, crate::install::Engine>,
+    operations: tauri::State<'_, crate::FolderOperations>,
+) -> Result<Option<CleanExportBatch>, String> {
+    if title.chars().count() > 240 || title.chars().any(char::is_control) {
+        return Err("Invalid folder dialog title".into());
+    }
+    let sources = batch_sources(paths)?;
+    let root = crate::media::star::output_root(&engine)?;
+    // Refuse before showing a dialog the user could not use; mixed selections report per file.
+    let checks: Vec<_> = sources
+        .iter()
+        .map(|p| owned_source(&root, Path::new(p)))
+        .collect();
+    if checks.iter().all(Result::is_err) {
+        return Err(checks.into_iter().find_map(Result::err).unwrap_or_default());
+    }
+    let Some(folder) = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .set_can_create_directories(true)
+        .pick_folder()
+        .await
+    else {
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            "INFO: Media operation=export-clean-many cancelled",
+        );
+        return Ok(None);
+    };
+    let folder = folder.path().to_path_buf();
+    // Each file holds the folder-operation guard on its own, so a long batch never starves other media operations.
+    let batch = tokio::task::block_in_place(|| {
+        let mut batch = CleanExportBatch {
+            folder: folder.to_string_lossy().into_owned(),
+            exported: Vec::new(),
+            failed: Vec::new(),
+        };
+        for source in sources {
+            let result = operations
+                .enter()
+                .and_then(|_guard| export_clean_into(&root, Path::new(&source), &folder));
+            match result {
+                Ok(done) => batch.exported.push(CleanExportItem {
+                    source,
+                    path: done.path,
+                    size: done.size,
+                }),
+                Err(error) => batch.failed.push(CleanExportFailure { source, error }),
+            }
+        }
+        batch
+    });
+    crate::logs::push(
+        crate::logs::Source::Deas,
+        &format!(
+            "{}: Media operation=export-clean-many exported={} failed={}",
+            if batch.failed.is_empty() {
+                "INFO"
+            } else {
+                "WARN"
+            },
+            batch.exported.len(),
+            batch.failed.len()
+        ),
+    );
+    Ok(Some(batch))
+}
+
 #[tauri::command]
 pub async fn native_media_export_clean(
     path: String,

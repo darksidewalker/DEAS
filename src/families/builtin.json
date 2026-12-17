@@ -279,7 +279,7 @@
   {
     "id": "minimax-h3-hyperflow", "temporalLatent": true, "multiple": 32, "name": "MiniMax H3 HyperFlow Flash", "forge": "MiniMax H3", "loader": "diffusion", "pipelines": ["t2v", "i2v", "ref2v"],
     "components": {"textEncoders": ["minimax_h3"], "vaes": ["h3_video_vae_int8", "h3_video_vae", "h3_sol_vae"], "audioVaes": ["h3_audio_vae"]},
-    "clipType": "minimax", "textEncoders": ["minimax_h3"], "vaes": ["h3_video_vae_int8", "h3_video_vae", "h3_sol_vae_int8", "h3_sol_vae"], "audioVaes": ["h3_audio_vae"],
+    "clipType": "minimax", "textEncoderWidth": 5120, "textEncoders": ["minimax_h3"], "vaes": ["h3_video_vae_int8", "h3_video_vae", "h3_sol_vae_int8", "h3_sol_vae"], "audioVaes": ["h3_audio_vae"],
     "vaesNote": "Video INT8 ConvRot first (owner decision 2026-12-07): the Sol decoder leaves faint seams on its 128-px attention-window grid on smooth skin (Comfy-Org/ComfyUI#17429, open; Sol fp16 and int8 show them identically, the video VAE shows none at either precision - measured row-edge at the grid borders 1.62 vs 1.40 on a same-latent round-trip), and horizontal grid lines cross the eyes / the lower-third face. Sol stays the fallback: ~10 s faster per draft, 30-40 s at 2K, a third of the size, slightly softer at draft size. Video INT8 decodes like fp16 (43.6 dB). Earlier measured A/B 2026-12-05 (GXS turbo INT8, 544x704, 124 frames): identical audio, speeds as listed.",
     "componentDownloads": {"vaes": {"entry": "comfy-org-minimax-h3", "files": ["minimax_h3_sol_vae_int8_convrot.safetensors", "minimax_h3_video_vae_int8_convrot.safetensors", "minimax_h3_video_vae_fp16.safetensors", "minimax_h3_sol_vae_fp16.safetensors"]}, "audioVaes": {"entry": "comfy-org-minimax-h3", "files": ["minimax_h3_audio_vae_fp32.safetensors"]}},
     "ggufLoader": "HyperFlowGGUFLoader", "safetensorsLoader": "HyperFlowLoader", "videoSigmaNode": "HyperFlowSigmas", "fixedSampler": "euler", "stepChoices": [4, 6, 8],
@@ -292,7 +292,7 @@
   {
     "id": "minimax-h3", "temporalLatent": true, "multiple": 32, "name": "MiniMax H3", "forge": "MiniMax H3", "loader": "diffusion", "pipelines": ["i2i", "t2v", "i2v", "v2v", "ref2v"], "imagePrompting": "minimax-h3",
     "components": {"textEncoders": ["minimax_h3"], "vaes": ["h3_video_vae_int8", "h3_video_vae", "h3_sol_vae"], "audioVaes": ["h3_audio_vae"]},
-    "clipType": "minimax", "textEncoders": ["minimax_h3"], "vaes": ["h3_video_vae_int8", "h3_video_vae", "h3_sol_vae_int8", "h3_sol_vae"], "audioVaes": ["h3_audio_vae"],
+    "clipType": "minimax", "textEncoderWidth": 5120, "textEncoders": ["minimax_h3"], "vaes": ["h3_video_vae_int8", "h3_video_vae", "h3_sol_vae_int8", "h3_sol_vae"], "audioVaes": ["h3_audio_vae"],
     "vaesNote": "Video INT8 ConvRot first (owner decision 2026-12-07): the Sol decoder leaves faint seams on its 128-px attention-window grid on smooth skin (Comfy-Org/ComfyUI#17429, open; Sol fp16 and int8 show them identically, the video VAE shows none at either precision - measured row-edge at the grid borders 1.62 vs 1.40 on a same-latent round-trip), and horizontal grid lines cross the eyes / the lower-third face. Sol stays the fallback: ~10 s faster per draft, 30-40 s at 2K, a third of the size, slightly softer at draft size. Video INT8 decodes like fp16 (43.6 dB). Earlier measured A/B 2026-12-05 (GXS turbo INT8, 544x704, 124 frames): identical audio, speeds as listed.",
     "componentDownloads": {"vaes": {"entry": "comfy-org-minimax-h3", "files": ["minimax_h3_sol_vae_int8_convrot.safetensors", "minimax_h3_video_vae_int8_convrot.safetensors", "minimax_h3_video_vae_fp16.safetensors", "minimax_h3_sol_vae_fp16.safetensors"]}, "audioVaes": {"entry": "comfy-org-minimax-h3", "files": ["minimax_h3_audio_vae_fp32.safetensors"]}},
     "defaults": { "width": 1024, "height": 768, "steps": 30, "cfg": 3, "sampler": "euler", "scheduler": "simple" },
@@ -306,7 +306,7 @@
   {
     "id": "minimax-h3-image", "multiple": 16, "name": "MiniMax H3 Image", "forge": "MiniMax H3 Image", "imagePrompting": "minimax-h3", "loader": "diffusion", "pipelines": ["t2i"],
     "components": {"textEncoders": ["minimax_h3"], "vaes": ["minimax_h3_image_vae"]},
-    "clipType": "minimax", "textEncoders": ["minimax_h3"], "vaes": ["minimax_h3_image_vae", "minimax-h3-image-vae"],
+    "clipType": "minimax", "textEncoderWidth": 5120, "textEncoders": ["minimax_h3"], "vaes": ["minimax_h3_image_vae", "minimax-h3-image-vae"],
     "componentDownloads": {"vaes": {"entry": "comfy-org-minimax-h3-image", "files": ["minimax_h3_image_vae_fp16.safetensors"]}, "textEncoders": {"entry": "comfy-org-minimax-h3-image", "files": ["qwen3vl_32b_minimax_h3_int8_convrot.safetensors", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"]}},
     "condNode": { "node": "MiniMaxH3ImageConditioning", "latent": 1 },
     "negative": "zero",

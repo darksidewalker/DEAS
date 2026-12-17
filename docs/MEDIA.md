@@ -55,6 +55,59 @@ Dedicated synchronized two-source comparison, collections/tags, persistent asset
 
 Retry a failed child listing locally; do not clear unrelated folders or run as root. Check selected folder permissions and Backend status. A file extension/thumbnail does not establish codec support. Use [Logs](LOGS.md) for diagnostics and report OS/GPU/version plus the error without private paths/tokens where possible.
 
+## Send to TVE
+
+Right-click a local video (Studio Media dock or **Library → Media**), or use **More → Send to
+TVE** in the Studio preview, to open **Studio → TVE** with that video as the source. TVE
+inspects it exactly like a picked tile and shows **Received from Media: <name>**; nothing is
+uploaded or enhanced until you choose stages and start an enhancement. Sending another video
+while an inspection is still running waits for it, then inspects the new one; a file deleted
+meanwhile is skipped. Not offered for pictures, audio, browser drops without a local path,
+or in Beginner (which has no TVE tab).
+
+## Folders and moving files
+
+Organize generated media in your own folders **inside Output → raw** and **Output → starred**
+(any depth). Folders are real folders on disk; DEAS keeps no separate album list.
+
+- **New folder…** (header button, while a raw/starred folder is open, or right-click a
+  folder in the tree) creates a folder there. Names must be visible (no leading dot, no
+  trailing dot or space) and may not contain `/ \ : * ? " < > |`; existing names are refused.
+- **Move to… (n)** in **Select files** moves the selected Output files into a chosen folder,
+  optionally into a new subfolder created first. You can also drag a tile onto a folder in
+  the tree; dragging one of several selected tiles moves the whole selection.
+- **Rename folder…** (right-click a folder) renames it. If a folder with the new name already
+  exists, the two are merged. Output → raw and Output → starred themselves cannot be renamed.
+
+Every file is moved on its own with the same checks as the star: nothing is overwritten
+(a clash adds `-1`, `-2`, …), generation must be idle, files with JSON/TXT/XMP sidecars and
+project-managed files stay put, and queue, history, star and selection references follow the
+file. A rename therefore moves the media files one by one (up to 1000 entries per folder) and
+removes the old folder only once it is empty; non-media files or files that could not be moved
+keep it, and the result lists them. Moving a file into **starred/…** stars it; unstarring keeps
+its folder path (`starred/People/a.png` → `raw/People/a.png`). Renaming a folder under raw does
+not rename the same-named folder under starred. Input and external folders are not moved
+(drafts reference Input files by name); copy into Input with the intake field instead.
+
+## Bulk actions
+
+**Select files** turns tiles into checkboxes (up to 500 per batch; changing folder,
+type, search or depth clears the selection). Besides **Delete selected…**:
+
+- **Star (n)** moves every selected Output file that is not starred into
+  **Output → starred**, keeping its subfolders, exactly like the per-file star.
+  **Unstar (n)** moves selected starred files back into **Output → raw**. Files are
+  moved one after another with the per-file checks; the listing refreshes once at
+  the end. Files that could not be moved (for example while a generation runs, or
+  because of sidecar files) stay selected and are listed with their reason.
+- **Export without metadata (n)…** asks for a folder once, then writes a copy of every
+  selected Output file without prompt, workflow or settings, named
+  `<name>-clean.<ext>` (`-clean-2`, `-clean-3`, … when that name exists). Existing
+  files are never replaced and the sources stay untouched. Input and external files
+  are skipped by the count; per-file failures are reported after the batch.
+
+The same buttons appear in the Studio Media dock and in **Library → Media**.
+
 ## Delete files
 
 Right-click a file and choose **Delete…**, then review its name and confirm.

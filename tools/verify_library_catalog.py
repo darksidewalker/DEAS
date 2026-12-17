@@ -6,6 +6,8 @@ import verify_workspace_layout as layout
 
 FIXTURE = layout.FIXTURE + r'''
 window.__catalogCalls=[];
+// The Media view subscribes to native drag-and-drop; the strict base fixture has no event plugin.
+window.__TAURI_INTERNALS__.transformCallback=window.__TAURI_INTERNALS__.transformCallback||(()=>0);
 const catalogBaseInvoke=window.__TAURI_INTERNALS__.invoke;
 const entries=Array.from({length:76},(_,i)=>({id:'catalog-'+i,label:'Catalog '+String(i).padStart(2,'0'),providerId:'civitai',scope:'model',locator:String(i+1),kind:'model',target:i<72?'loras':'checkpoints',base:i%2?'SDXL':'Anima',media:i%2?'video':'image'}));
 entries.push({id:'civitai-creator-fixture',label:'Fixture creator',providerId:'civitai',scope:'user',locator:'FixtureCreator',kind:'model',target:'other'});
@@ -17,6 +19,11 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
  if(c==='native_models_scan')return [{category:'loras',name:'Styles/local.safetensors',path:'/fixture/models/loras/Styles/local.safetensors',size:123,info:null,family:'sdxl'}];
  if(c==='native_model_scan_status')return {id:'',root:'',state:'idle',scope:'all',total:0,completed:0,remaining:0,failed:0,file:''};
  if(c==='native_files_present')return a.paths.map(()=>false);
+ if(c==='native_media_list'){const path=a.path||'/fixture/out/raw';return {path,parent:path.slice(0,path.lastIndexOf('/'))||'/',entries:[{name:'portraits',path:path+'/portraits',kind:'directory',symlink:false,media:null,size:0,modified:1},...Array.from({length:240},(_,i)=>({name:'DEAS_'+String(i).padStart(4,'0')+'.png',path:path+'/DEAS_'+String(i).padStart(4,'0')+'.png',kind:'file',symlink:false,media:'image',size:10+i,modified:1000-i}))],truncated:false};}
+ if(c==='plugin:event|listen'||c==='plugin:event|unlisten')return 0;
+ if(c==='native_media_thumbnail'||c==='native_media_reference_thumbnail')return null;
+ if(c==='native_media_star_status')return {starred:false,unavailable:null};
+ if(c==='native_media_metadata')return [['prompt','{"1":{}}']];
  return catalogBaseInvoke(c,a);
 };
 '''
@@ -40,7 +47,7 @@ def verify(browser,url,shots):
         page.goto(url,wait_until='domcontentloaded',timeout=30000)
         layout.collection.set_locale(page,'en','[data-node="studio"]')
         page.locator('[data-node="optional-downloads"]').click()
-        expect(page.locator('[data-library-tab]')).to_have_text(['Installed','Catalog'])
+        expect(page.locator('[data-library-tab]')).to_have_text(['Installed','Catalog','Media'])
         page.locator('[data-library-tab="catalog"]').click()
         page.get_by_role('tab',name='LoRAs',exact=True).click()
         catalog=page.locator('[data-catalog-gallery]')
@@ -120,11 +127,34 @@ def verify(browser,url,shots):
                 if width==320:page.screenshot(path=str(shots/f'catalog-{locale}-{width}-usable.png'))
                 catalog.locator('[data-catalog-layout-mode="grid"]').click()
                 checks.append(f'{locale}/{width}:usable filter and card panes, list reachability and no horizontal clipping')
+        for locale in ['en','de','fr','ja','ru','tr','zh']:
+            page.set_viewport_size({'width':1600,'height':1000})
+            layout.collection.set_locale(page,locale,'[data-node="optional-downloads"]')
+            page.locator('[data-library-tab="media"]').click()
+            media=page.locator('[data-library-media]')
+            expect(media.locator('.media-list li').first).to_be_attached()
+            media.locator('.media-list li button').first.click()
+            expect(media.locator('[data-library-media-details] .library-media-name')).to_have_text('DEAS_0000.png')
+            for width in [1600,1280,960,640,320]:
+                page.set_viewport_size({'width':width,'height':1000})
+                geometry=media.evaluate('el=>{const scroll=el.querySelector(".media-scroll"),details=el.querySelector("[data-library-media-details]"),box=el.getBoundingClientRect();return {scroll:scroll.clientHeight,scrollRange:scroll.scrollHeight-scroll.clientHeight,tiles:scroll.querySelectorAll("li").length,details:details.clientHeight,bottom:box.bottom,inner:innerHeight,overflow:el.scrollWidth-el.clientWidth};}')
+                assert geometry['scroll']>=(160 if width<=760 else 300) and geometry['details']>=100 and geometry['overflow']<=1,(locale,width,geometry)
+                assert geometry['scrollRange']>0 and geometry['tiles']<240,('virtualised bounded tile list',locale,width,geometry)
+                assert geometry['bottom']<=geometry['inner']+1,(locale,width,geometry)
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),(locale,width)
+                if locale in ['en','ja'] and width in [1600,960,320]:page.screenshot(path=str(shots/f'media-{locale}-{width}.png'))
+                checks.append(f'{locale}/{width}:Media view bounded virtualised browser and details pane without page overflow')
+            page.set_viewport_size({'width':1600,'height':1000})
+            media.locator('[data-media-select]').click()
+            # This fixture has no installed environment, so no owned Output root: bulk star/export stay absent (component tests cover them).
+            expect(media.locator('.media-selection')).to_be_visible()
+            expect(media.locator('[data-media-bulk]')).to_have_count(0)
+            media.locator('[data-media-select]').click()
         calls=page.evaluate('__catalogCalls')
         browses=[call['a']['request'] for call in calls if call['c']=='native_download_browse']
         assert [request['scope'] for request in browses]==['user','model','search'],browses
         assert all(request['providerId']=='civitai' for request in browses),browses
-        assert not [c for c in calls if c['c'] in ['native_download_start','native_download_plan','native_model_scan_start','native_model_family_write','native_backend_start']]
+        assert not [c for c in calls if c['c'] in ['native_download_start','native_download_plan','native_model_scan_start','native_model_family_write','native_backend_start','native_media_star','native_media_unstar','native_media_delete','native_media_export_clean','native_media_export_clean_many','native_media_copy_in']]
         assert not errors,errors
         result={'status':'PASS','checks':checks,'kind':'Chromium with synthetic catalog/model data and strict simulated IPC; no native/provider operations','screenshots':str(shots)}
         (shots/'result.json').write_text(json.dumps(result,indent=2)+'\n', encoding='utf-8');print(json.dumps(result,indent=2))
