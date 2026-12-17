@@ -113,8 +113,10 @@ The same buttons appear in the Studio Media dock and in **Library → Media**.
 ## Delete files
 
 Right-click a file and choose **Delete…**, then review its name and confirm.
-For several files, click **Select files**, tick the thumbnails (or click them),
-and choose **Delete selected…**. **Select all** selects all matching eligible files
+Every selectable tile carries its selection checkbox top-right (the star sits
+top-left), so files can be picked without entering a mode; **Select files** stays
+as a shortcut that also enables tile clicking for selection. Choose **Delete selected…**
+for several files. **Select all** selects all matching eligible files
 in the current listing, including files outside the visible virtualized rows.
 **Clear selection** and **Done selecting** leave files intact. Inside select mode a plain or Ctrl click toggles a file and a Shift click takes the whole range to it; outside select mode a Ctrl/Cmd/Alt click on a tile starts selecting there. Changing folders,
 media type, search or depth clears the selection so hidden matches are not deleted

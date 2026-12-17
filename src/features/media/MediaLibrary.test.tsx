@@ -794,3 +794,14 @@ it('Ctrl-click starts selecting and Shift-click extends the range across the lis
  expect(screen.getByText('2 selected')).toBeTruthy();
  expect(screen.getByLabelText('Select b.jpg')).toHaveProperty('checked',true);
 });
+it('selection checkboxes are always visible top-right and picking without select mode shows the bulk bar',async()=>{
+ await deletionFixture();
+ expect(screen.getByLabelText('Select a.png')).toBeTruthy();
+ expect(screen.getByLabelText('Select b.jpg')).toBeTruthy();
+ expect(screen.queryByRole('group',{name:'Select media'})).toBeNull();
+ fireEvent.click(screen.getByLabelText('Select a.png'));
+ expect(screen.getByRole('group',{name:'Select media'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Star (1)'})).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Clear selection'}));
+ expect(screen.queryByRole('group',{name:'Select media'})).toBeNull();
+});
