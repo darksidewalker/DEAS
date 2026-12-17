@@ -47,7 +47,7 @@ Use [Studio](STUDIO.md) for image-to-image, masks, inserts, last-frame marking a
 
 ## Playback and limits
 
-Audio files preview as a music player: a waveform from the native peak decoder with the played part filling while it plays, click anywhere in the waveform to seek, and the usual play/seek/volume controls (Library → Media, Movie Maker and every other preview that shows audio). Without peaks, or in the browser, the plain controls remain.
+Audio files preview as a music player: a waveform from the native peak decoder whose played part fills from the left while the bars stay put, click anywhere in the waveform to seek, and the usual play/seek/volume controls (Library → Media, Movie Maker and every other preview that shows audio). Without peaks, or in the browser, the plain controls remain.
 
 On Linux, Workbench video (browsed, source, reference and output) plays through the embedded native libmpv player; reference thumbnails come from a bounded cached FFmpeg frame. Audio (including FLAC music results) still uses WebKit `<audio>` with the bundled GStreamer plugins. Windows and browser builds use the media element. The earlier WebKit/GStreamer Matroska crash no longer applies to Linux video; full native playback acceptance (audible A/V sync, resources, Windows) is still open. See [video limitations](STUDIO.md#video-generation) and [verification](VERIFICATION.md). Originals must remain intact.
 

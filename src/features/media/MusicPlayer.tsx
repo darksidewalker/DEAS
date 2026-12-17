@@ -29,12 +29,24 @@ export function MusicPlayer({ path, name }: { path: string; name: string }) {
     control.current?.seek(((event.clientX - box.left) / box.width) * duration);
   };
   const bars = peaks ?? Array.from({ length: 48 }, () => 0.12);
+  // The played overlay is clipped at a fixed pixel width, so its bars never move or squeeze.
+  const [width, setWidth] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return <div className="music-player" data-music-player>
-    <div className="music-waveform" data-waveform={name} onClick={seek} title={t('media.music.seek')}>
+    <div ref={box} className="music-waveform" data-waveform={name} onClick={seek} title={t('media.music.seek')}>
       <div className="music-waveform-bars" aria-hidden="true">{bars.map((p, i) => <span key={i} style={{ height: `${Math.max(6, p * 100)}%` }} />)}</div>
-      <div className="music-waveform-played" aria-hidden="true" style={{ width: `${progress * 100}%` }}>
-        <div className="music-waveform-bars">{bars.map((p, i) => <span key={i} style={{ height: `${Math.max(6, p * 100)}%` }} />)}</div>
-      </div>
+      {width > 0 && <div className="music-waveform-played" aria-hidden="true" style={{ width: `${progress * width}px` }}>
+        <div className="music-waveform-bars" style={{ width: `${width}px` }}>{bars.map((p, i) => <span key={i} style={{ height: `${Math.max(6, p * 100)}%` }} />)}</div>
+      </div>}
     </div>
     <p className="music-time" aria-hidden="true">{clock(status?.position ?? 0)} / {clock(duration)}</p>
     {nativeVideo()
