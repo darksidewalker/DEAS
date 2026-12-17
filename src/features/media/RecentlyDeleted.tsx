@@ -35,9 +35,9 @@ export function RecentlyDeleted({onClose}:{onClose:()=>void}){
       <span className="media-trash-name">{nameOf(entry.original)}</span><small>{when(entry.deleted)}</small></label></li>)}</ul>}
   {status&&<p className={status.error?'media-error':'media-help'} role={status.error?'alert':'status'} style={{whiteSpace:'pre-line'}}>{status.text}</p>}
   <div className="confirm-actions">
-   {listing?.supported&&<button type="button" data-trash-restore disabled={busy||!picked.size} onClick={()=>void restore()}>{t('media.trash.restore',{count:picked.size})}</button>}
-   <button type="button" data-trash-open onClick={()=>void openTrash().catch(e=>setStatus({text:String(e),error:true}))}>{t('media.trash.open')}</button>
-   <button type="button" onClick={onClose}>{t('media.trash.close')}</button>
+   {listing?.supported&&<button type="button" className="wb-dock-action" data-trash-restore disabled={busy||!picked.size} onClick={()=>void restore()}>{t('media.trash.restore',{count:picked.size})}</button>}
+   <button type="button" className="wb-dock-action" data-trash-open onClick={()=>void openTrash().catch(e=>setStatus({text:String(e),error:true}))}>{t('media.trash.open')}</button>
+   <button type="button" className="wb-dock-action" onClick={onClose}>{t('media.trash.close')}</button>
   </div>
  </dialog>;
 }

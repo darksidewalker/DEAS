@@ -19,7 +19,7 @@ export function FolderNameDialog({title,initial='',onDone}:{title:string;initial
    <p><strong>{title}</strong></p>
    <label className="media-dialog-field">{t('media.folder.name')}<input autoFocus value={name} maxLength={120} onChange={e=>setName(e.target.value)} aria-invalid={!!name&&!validFolderName(name)}/></label>
    {name&&!validFolderName(name)&&<p className="media-help" role="status">{t('media.folder.invalid')}</p>}
-   <div className="confirm-actions"><button type="submit" data-confirm-dialog disabled={!ok}>{t('app.confirm')}</button><button type="button" onClick={()=>onDone(null)}>{t('app.cancel')}</button></div>
+   <div className="confirm-actions"><button type="submit" className="wb-dock-action" data-confirm-dialog disabled={!ok}>{t('app.confirm')}</button><button type="button" className="wb-dock-action" onClick={()=>onDone(null)}>{t('app.cancel')}</button></div>
   </form>
  </dialog>;
 }
@@ -38,7 +38,7 @@ export function MoveDialog({count,folders,initial,onDone}:{count:number;folders:
    <label className="media-dialog-field">{t('media.move.folder')}<select value={folder} onChange={e=>setFolder(e.target.value)}>{folders.map(f=><option key={f.path} value={f.path} title={f.path}>{f.label}</option>)}</select></label>
    <label className="media-dialog-field">{t('media.move.newFolder')}<input value={create} maxLength={120} onChange={e=>setCreate(e.target.value)} aria-invalid={!!create&&!validFolderName(create)}/></label>
    {create&&!validFolderName(create)&&<p className="media-help" role="status">{t('media.folder.invalid')}</p>}
-   <div className="confirm-actions"><button type="submit" data-confirm-dialog disabled={!ok}>{t('media.move.confirm')}</button><button type="button" onClick={()=>onDone(null)}>{t('app.cancel')}</button></div>
+   <div className="confirm-actions"><button type="submit" className="wb-dock-action" data-confirm-dialog disabled={!ok}>{t('media.move.confirm')}</button><button type="button" className="wb-dock-action" onClick={()=>onDone(null)}>{t('app.cancel')}</button></div>
   </form>
  </dialog>;
 }

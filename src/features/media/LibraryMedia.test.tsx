@@ -130,3 +130,39 @@ it('on platforms without in-app restore the panel points to the Recycle Bin',asy
  expect(await dialog.findByText('On Windows, restore files from the Recycle Bin.')).toBeTruthy();
  expect(dialog.queryByRole('button',{name:/Restore/})).toBeNull();
 });
+
+it('Move, folder-name and Recently deleted dialogs use the shared button skin',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value(this:HTMLDialogElement){this.open=true;}});
+ const base=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(command,args)=>{
+  if(command==='native_media_trash_list')return {supported:true,entries:[]};
+  return base(command,args);
+ });
+ await openMedia();
+ fireEvent.click(screen.getByRole('checkbox',{name:'Select shot.png'}));
+ fireEvent.click(screen.getByRole('button',{name:'Move to… (1)'}));
+ const move=within(screen.getByRole('dialog',{name:'Move 1 file(s)'}));
+ expect(move.getByRole('button',{name:'Move'}).className).toContain('wb-dock-action');
+ expect(move.getByRole('button',{name:'Cancel'}).className).toContain('wb-dock-action');
+ fireEvent.click(move.getByRole('button',{name:'Cancel'}));
+ fireEvent.click(screen.getByRole('button',{name:'New folder…'}));
+ const name=within(screen.getByRole('dialog',{name:'New folder in raw'}));
+ expect(name.getByRole('button',{name:'Confirm'}).className).toContain('wb-dock-action');
+ fireEvent.click(name.getByRole('button',{name:'Cancel'}));
+ fireEvent.click(screen.getByRole('button',{name:'Recently deleted'}));
+ const trash=within(screen.getByRole('dialog',{name:'Recently deleted media'}));
+ for(const label of ['Open trash folder','Close'])expect(trash.getByRole('button',{name:label}).className).toContain('wb-dock-action');
+});
+
+it('dialog buttons carry the shared skin in the computed style, not only the class',async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value(this:HTMLDialogElement){this.open=true;}});
+ const base=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_media_trash_list'?{supported:true,entries:[]}:base(command,args));
+ await openMedia();
+ fireEvent.click(screen.getByRole('checkbox',{name:'Select shot.png'}));
+ fireEvent.click(screen.getByRole('button',{name:'Move to… (1)'}));
+ const move=screen.getByRole('dialog',{name:'Move 1 file(s)'});
+ const style=(el:Element)=>getComputedStyle(el).borderRadius;
+ expect(style(move.querySelector('[data-confirm-dialog]')!)).not.toBe('0px');
+ expect(style(move.querySelectorAll('.confirm-actions button')[1])).toBe(style(move.querySelector('[data-confirm-dialog]')!));
+});
