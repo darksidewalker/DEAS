@@ -259,6 +259,7 @@
   "studio.videoPost.blocker.alpha": "Alfa kanalı desteklenmiyor.",
   "studio.videoPost.blocker.hdr": "HDR kaynağı desteklenmiyor.",
   "studio.videoPost.blocker.colorUnknown": "Kaynak renk meta verileri bilinmiyor.",
+  "studio.videoPost.blocker.colorNotBt709": "Kaynak renk meta verileri biliniyor, ancak BT.709 kombinasyonu değil.",
   "studio.videoPost.blocker.unsupportedPixelFormat": "Piksel biçimi desteklenmiyor.",
   "studio.videoPost.blocker.multipleVideoStreams": "Birden çok video akışı desteklenmiyor.",
   "studio.videoPost.blocker.unsupportedDimensions": "Kaynak boyutları desteklenmiyor.",

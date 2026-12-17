@@ -259,6 +259,7 @@
   "studio.videoPost.blocker.alpha": "アルファチャンネルは未対応です。",
   "studio.videoPost.blocker.hdr": "HDR ソースは未対応です。",
   "studio.videoPost.blocker.colorUnknown": "ソースの色情報が不明です。",
+  "studio.videoPost.blocker.colorNotBt709": "ソースの色情報は既知ですが、BT.709 の組み合わせではありません。",
   "studio.videoPost.blocker.unsupportedPixelFormat": "ピクセル形式は未対応です。",
   "studio.videoPost.blocker.multipleVideoStreams": "複数の動画ストリームは未対応です。",
   "studio.videoPost.blocker.unsupportedDimensions": "ソースの寸法は未対応です。",

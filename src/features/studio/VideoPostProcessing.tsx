@@ -4,7 +4,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { inspectVideoPost, inspectVideoPostPath, type VideoPostInspection } from '../../lib/videoPost';
 import { normalizedMediaPath, type MediaDeletion, type MediaItem } from '../../lib/media';
 
-const blockerCodes = ['cadenceUnknown', 'cadenceMismatch', 'interlaced', 'rotation', 'alpha', 'hdr', 'colorUnknown', 'unsupportedPixelFormat', 'multipleVideoStreams', 'unsupportedDimensions', 'fieldOrderUnknown', 'nonSquarePixels', 'pixelAspectUnknown'];
+const blockerCodes = ['cadenceUnknown', 'cadenceMismatch', 'interlaced', 'rotation', 'alpha', 'hdr', 'colorUnknown', 'colorNotBt709', 'unsupportedPixelFormat', 'multipleVideoStreams', 'unsupportedDimensions', 'fieldOrderUnknown', 'nonSquarePixels', 'pixelAspectUnknown'];
 
 /** Only a successful inspection replaces the workspace source; cancellation retains it. */
 export function VideoPostProcessing({ onInspected, disabled = false, acquire, release, picked }: { onInspected?: (source: VideoPostInspection | null) => void; disabled?: boolean; acquire?: () => boolean; release?: () => void; /** A Media-panel tile (video with a path): inspected natively like a chooser pick. */ picked?: MediaItem | null }) {

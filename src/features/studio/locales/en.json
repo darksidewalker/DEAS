@@ -259,6 +259,7 @@
   "studio.videoPost.blocker.alpha": "Alpha channel is unsupported.",
   "studio.videoPost.blocker.hdr": "HDR source is unsupported.",
   "studio.videoPost.blocker.colorUnknown": "Source color metadata is unknown.",
+  "studio.videoPost.blocker.colorNotBt709": "Source color metadata is known, but not the BT.709 combination.",
   "studio.videoPost.blocker.unsupportedPixelFormat": "Pixel format is unsupported.",
   "studio.videoPost.blocker.multipleVideoStreams": "Multiple video streams are unsupported.",
   "studio.videoPost.blocker.unsupportedDimensions": "Source dimensions are unsupported.",

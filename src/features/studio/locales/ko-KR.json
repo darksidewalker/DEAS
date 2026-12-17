@@ -259,6 +259,7 @@
   "studio.videoPost.blocker.alpha": "알파 채널은 지원되지 않습니다.",
   "studio.videoPost.blocker.hdr": "HDR 소스는 지원되지 않습니다.",
   "studio.videoPost.blocker.colorUnknown": "소스 색상 메타데이터를 알 수 없습니다.",
+  "studio.videoPost.blocker.colorNotBt709": "소스 색상 메타데이터는 알 수 있지만 BT.709 조합이 아닙니다.",
   "studio.videoPost.blocker.unsupportedPixelFormat": "픽셀 형식은 지원되지 않습니다.",
   "studio.videoPost.blocker.multipleVideoStreams": "여러 영상 스트림은 지원되지 않습니다.",
   "studio.videoPost.blocker.unsupportedDimensions": "소스 차원은 지원되지 않습니다.",

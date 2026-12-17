@@ -259,6 +259,7 @@
   "studio.videoPost.blocker.alpha": "不支持 Alpha 通道。",
   "studio.videoPost.blocker.hdr": "不支持 HDR 视频源。",
   "studio.videoPost.blocker.colorUnknown": "视频源颜色元数据未知。",
+  "studio.videoPost.blocker.colorNotBt709": "视频源颜色元数据已知，但不是 BT.709 组合。",
   "studio.videoPost.blocker.unsupportedPixelFormat": "不支持此像素格式。",
   "studio.videoPost.blocker.multipleVideoStreams": "不支持多个视频流。",
   "studio.videoPost.blocker.unsupportedDimensions": "不支持此视频源尺寸。",

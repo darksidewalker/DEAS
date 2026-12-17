@@ -38,12 +38,13 @@ pub struct VideoSourceInspection {
     pub audio_streams: usize,
     pub subtitle_streams: usize,
     pub blockers: Vec<String>,
-    /// Notes shown beside the blockers but never blocking anything (an unreported field order on
-    /// progressive containers). Always the tail of `blockers`.
+    /// Notes shown beside the blockers but never blocking anything: an unreported field order on
+    /// progressive containers and colour that is tagged but not the BT.709 combination. Disjoint from `blockers`.
     pub notes: Vec<String>,
     /// The blockers that still matter for a plain join of clips (Continuity *Join clips*, Movie Maker's film): untagged colour and an
     /// unreported field order are tolerated there, because every clip of the join is read the same way and DEAS' own H3 outputs carry
-    /// neither tag. Colour post-processing keeps the strict `blockers`.
+    /// neither tag. A join additionally refuses colour that is tagged but not the BT.709 combination (the clips would be read
+    /// differently), except the node pack's BT.601-matrix tagging on BT.709 primaries/transfer — for post-processing that is only a note.
     pub join_blockers: Vec<String>,
     pub timing_verified: bool,
     pub processing_ready: bool,
@@ -717,14 +718,20 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
     {
         block("hdr");
     }
-    if transfer != "bt709" || primaries != "bt709" || space != "bt709" {
-        block("colorUnknown");
-    }
     let untagged = |v: &str| matches!(v, "unknown" | "unspecified");
+    let trio = transfer == "bt709" && primaries == "bt709" && space == "bt709";
     // DaSiWa node pack 0.5.72+ tags its exports with what they always were (BT.601 matrix on
     // BT.709 primaries/transfer); the pack's assembly joins them with its older untagged exports.
-    let colour_untagged = (untagged(transfer) && untagged(primaries) && untagged(space))
-        || (transfer == "bt709" && primaries == "bt709" && space == "smpte170m");
+    let pack_colour = transfer == "bt709" && primaries == "bt709" && space == "smpte170m";
+    if untagged(transfer) || untagged(primaries) || untagged(space) {
+        // At least one tag is genuinely missing; the decoder would have to guess.
+        block("colorUnknown");
+    } else if !trio {
+        // Known tags that are not the BT.709 combination (e.g. the pack's honest BT.601 matrix):
+        // every reader decodes by the tags, so this is an informational note, not "unknown".
+        note("colorNotBt709");
+    }
+    let colour_untagged = (untagged(transfer) && untagged(primaries) && untagged(space)) || pack_colour;
     match v.get("sample_aspect_ratio") {
         None => block("pixelAspectUnknown"),
         Some(Value::String(s)) if matches!(s.as_str(), "N/A" | "0:1" | "0:0") => {
@@ -794,7 +801,7 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
             }
         }
     }
-    let join_blockers = blockers
+    let mut join_blockers: Vec<String> = blockers
         .iter()
         .filter(|b| match b.as_str() {
             "colorUnknown" => !colour_untagged,
@@ -802,6 +809,12 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
         })
         .cloned()
         .collect();
+    // A join still refuses colour that is tagged but not the BT.709 combination (the clips would
+    // be read differently) — except the node pack's self-describing BT.601-matrix tagging, which
+    // post-processing only shows as a note.
+    if !untagged(transfer) && !untagged(primaries) && !untagged(space) && !trio && !pack_colour {
+        join_blockers.push("colorNotBt709".to_owned());
+    }
     let (fps_numerator, fps_denominator) = average.or(nominal).unwrap_or((0, 1));
     Ok(VideoSourceInspection {
         source_id: None,

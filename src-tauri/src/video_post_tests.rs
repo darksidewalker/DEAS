@@ -22,6 +22,7 @@ fn parser_normalizes_exact_rates_and_never_claims_readiness() {
     assert_eq!((result.audio_streams, result.subtitle_streams), (1, 1));
     assert_eq!(result.duration_seconds, Some(1.001));
     assert!(result.blockers.is_empty());
+    assert!(result.notes.is_empty());
     let value = serde_json::to_value(result).unwrap();
     assert_eq!(value["name"], "safe.mp4");
     assert_eq!(value["timingVerified"], false);
@@ -107,17 +108,17 @@ fn parser_reports_conservative_stable_blockers() {
         (
             "color_transfer",
             json!("smpte2084"),
-            vec!["hdr", "colorUnknown"],
+            vec!["hdr"],
         ),
         (
             "color_transfer",
             json!("arib-std-b67"),
-            vec!["hdr", "colorUnknown"],
+            vec!["hdr"],
         ),
         (
             "color_primaries",
             json!("bt2020"),
-            vec!["hdr", "colorUnknown"],
+            vec!["hdr"],
         ),
         ("color_transfer", json!("unknown"), vec!["colorUnknown"]),
         ("sample_aspect_ratio", json!("4:3"), vec!["nonSquarePixels"]),
@@ -435,7 +436,8 @@ fn untagged_progressive_h3_output_blocks_post_processing_but_not_a_join() {
     assert_eq!(result.notes, ["fieldOrderUnknown"]);
     assert!(result.join_blockers.is_empty());
     // Node pack 0.5.72+ exports: BT.709 primaries/transfer with the BT.601 matrix they were always
-    // encoded with. Still not BT.709 for post-processing, but joinable like the untagged ones.
+    // encoded with. Known but not the BT.709 combination: an informational note for post-processing,
+    // joinable like the untagged ones.
     let mut v = metadata();
     let stream = v["streams"][0].as_object_mut().unwrap();
     stream.remove("field_order");
@@ -443,14 +445,17 @@ fn untagged_progressive_h3_output_blocks_post_processing_but_not_a_join() {
     stream.insert("r_frame_rate".into(), json!("24/1"));
     stream.insert("avg_frame_rate".into(), json!("24/1"));
     let result = parse(&v).unwrap();
-    assert_eq!(result.blockers, ["colorUnknown"]);
-    assert_eq!(result.notes, ["fieldOrderUnknown"]);
+    assert!(result.blockers.is_empty());
+    assert_eq!(result.notes, ["fieldOrderUnknown", "colorNotBt709"]);
     assert!(result.join_blockers.is_empty());
-    // Explicitly tagged non-BT.709 colour still blocks a join (the clips would be read differently).
+    // Explicitly tagged non-BT.709 colour still blocks a join (the clips would be read differently);
+    // for post-processing it is only a note now.
     let mut v = metadata();
     v["streams"][0]["color_primaries"] = json!("bt470bg");
     let result = parse(&v).unwrap();
-    assert_eq!(result.join_blockers, ["colorUnknown"]);
+    assert!(result.blockers.is_empty());
+    assert_eq!(result.notes, ["colorNotBt709"]);
+    assert_eq!(result.join_blockers, ["colorNotBt709"]);
     // Interlaced, HDR or alpha never become joinable.
     let mut v = metadata();
     v["streams"][0]["field_order"] = json!("tt");

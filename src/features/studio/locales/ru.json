@@ -259,6 +259,7 @@
   "studio.videoPost.blocker.alpha": "Канал альфы не поддерживается.",
   "studio.videoPost.blocker.hdr": "HDR-источник не поддерживается.",
   "studio.videoPost.blocker.colorUnknown": "Цветовые метаданные источника неизвестны.",
+  "studio.videoPost.blocker.colorNotBt709": "Цветовые метаданные источника известны, но это не комбинация BT.709.",
   "studio.videoPost.blocker.unsupportedPixelFormat": "Формат пикселей не поддерживается.",
   "studio.videoPost.blocker.multipleVideoStreams": "Несколько видеопотоков не поддерживаются.",
   "studio.videoPost.blocker.unsupportedDimensions": "Размеры источника не поддерживаются.",

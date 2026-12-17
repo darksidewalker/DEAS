@@ -259,6 +259,7 @@
   "studio.videoPost.blocker.alpha": "Alphakanal wird nicht unterstützt.",
   "studio.videoPost.blocker.hdr": "HDR-Quelle wird nicht unterstützt.",
   "studio.videoPost.blocker.colorUnknown": "Farbmetadaten der Quelle sind unbekannt.",
+  "studio.videoPost.blocker.colorNotBt709": "Die Farbmetadaten der Quelle sind bekannt, aber nicht die BT.709-Kombination.",
   "studio.videoPost.blocker.unsupportedPixelFormat": "Pixelformat wird nicht unterstützt.",
   "studio.videoPost.blocker.multipleVideoStreams": "Mehrere Videospuren werden nicht unterstützt.",
   "studio.videoPost.blocker.unsupportedDimensions": "Quellabmessungen werden nicht unterstützt.",

@@ -259,6 +259,7 @@
   "studio.videoPost.blocker.alpha": "Canal alpha non pris en charge.",
   "studio.videoPost.blocker.hdr": "Source HDR non prise en charge.",
   "studio.videoPost.blocker.colorUnknown": "Métadonnées de couleur inconnues.",
+  "studio.videoPost.blocker.colorNotBt709": "Les métadonnées de couleur sont connues, mais pas la combinaison BT.709.",
   "studio.videoPost.blocker.unsupportedPixelFormat": "Format de pixels non pris en charge.",
   "studio.videoPost.blocker.multipleVideoStreams": "Plusieurs pistes vidéo non prises en charge.",
   "studio.videoPost.blocker.unsupportedDimensions": "Dimensions de la source non prises en charge.",
