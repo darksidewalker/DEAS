@@ -38,6 +38,9 @@ pub struct VideoSourceInspection {
     pub audio_streams: usize,
     pub subtitle_streams: usize,
     pub blockers: Vec<String>,
+    /// Notes shown beside the blockers but never blocking anything (an unreported field order on
+    /// progressive containers). Always the tail of `blockers`.
+    pub notes: Vec<String>,
     /// The blockers that still matter for a plain join of clips (Continuity *Join clips*, Movie Maker's film): untagged colour and an
     /// unreported field order are tolerated there, because every clip of the join is read the same way and DEAS' own H3 outputs carry
     /// neither tag. Colour post-processing keeps the strict `blockers`.
@@ -662,9 +665,15 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
     let stream_duration = duration(v.get("duration"))?;
     let format_duration = duration(format.get("duration"))?;
     let mut blockers = Vec::new();
+    let mut notes = Vec::new();
     let mut block = |code: &str| {
         if !blockers.iter().any(|b| b == code) {
             blockers.push(code.to_owned());
+        }
+    };
+    let mut note = |code: &str| {
+        if !notes.iter().any(|b| b == code) {
+            notes.push(code.to_owned());
         }
     };
     if nominal.is_none() || average.is_none() {
@@ -672,10 +681,13 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
     } else if nominal != average {
         block("cadenceMismatch");
     }
+    // Progressive containers (MP4/MOV) leave `field_order` unset; ffprobe then reports
+    // "unknown" although the stream is progressive. Only a real interlace pattern blocks;
+    // the unreported case stays a note (`joinBlockers` never carries it).
     match field {
         "progressive" => (),
         "tt" | "bb" | "tb" | "bt" => block("interlaced"),
-        "unknown" => block("fieldOrderUnknown"),
+        "unknown" => note("fieldOrderUnknown"),
         _ => return Err(INVALID.into()),
     }
     if width < 16
@@ -785,7 +797,6 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
     let join_blockers = blockers
         .iter()
         .filter(|b| match b.as_str() {
-            "fieldOrderUnknown" => false,
             "colorUnknown" => !colour_untagged,
             _ => true,
         })
@@ -806,6 +817,7 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
         audio_streams: audio,
         subtitle_streams: subtitles,
         blockers,
+        notes,
         join_blockers,
         timing_verified: false,
         processing_ready: false,

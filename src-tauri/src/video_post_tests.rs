@@ -26,7 +26,7 @@ fn parser_normalizes_exact_rates_and_never_claims_readiness() {
     assert_eq!(value["name"], "safe.mp4");
     assert_eq!(value["timingVerified"], false);
     assert_eq!(value["processingReady"], false);
-    assert_eq!(value.as_object().unwrap().len(), 15);
+    assert_eq!(value.as_object().unwrap().len(), 16);
     assert!(value.get("path").is_none());
     assert!(
         value.get("sourceId").is_none(),
@@ -92,7 +92,6 @@ fn parser_reports_conservative_stable_blockers() {
         ("avg_frame_rate", json!("0/0"), vec!["cadenceUnknown"]),
         ("avg_frame_rate", json!("25/1"), vec!["cadenceMismatch"]),
         ("field_order", json!("tt"), vec!["interlaced"]),
-        ("field_order", json!("unknown"), vec!["fieldOrderUnknown"]),
         ("width", json!(63), vec!["unsupportedDimensions"]),
         ("height", json!(10000), vec!["unsupportedDimensions"]),
         (
@@ -145,8 +144,13 @@ fn parser_reports_conservative_stable_blockers() {
         assert_eq!(result.blockers, expected, "{key}");
         assert!(!result.processing_ready && !result.timing_verified);
     }
+    // An unreported field order (progressive containers leave the flag unset) is a note, never a blocker.
+    let mut v = metadata();
+    v["streams"][0]["field_order"] = json!("unknown");
+    let result = parse(&v).unwrap();
+    assert!(result.blockers.is_empty());
+    assert_eq!(result.notes, ["fieldOrderUnknown"]);
     for (key, blocker) in [
-        ("field_order", "fieldOrderUnknown"),
         ("color_transfer", "colorUnknown"),
         ("sample_aspect_ratio", "pixelAspectUnknown"),
         ("r_frame_rate", "cadenceUnknown"),
@@ -155,6 +159,11 @@ fn parser_reports_conservative_stable_blockers() {
         v["streams"][0].as_object_mut().unwrap().remove(key);
         assert!(parse(&v).unwrap().blockers.iter().any(|b| b == blocker));
     }
+    let mut v = metadata();
+    v["streams"][0].as_object_mut().unwrap().remove("field_order");
+    let result = parse(&v).unwrap();
+    assert!(!result.blockers.iter().any(|b| b == "fieldOrderUnknown"));
+    assert!(result.notes.iter().any(|n| n == "fieldOrderUnknown"));
     let mut v = metadata();
     v["streams"][0].as_object_mut().unwrap().remove("duration");
     v["format"].as_object_mut().unwrap().remove("duration");
@@ -421,7 +430,9 @@ fn untagged_progressive_h3_output_blocks_post_processing_but_not_a_join() {
     stream.insert("r_frame_rate".into(), json!("24/1"));
     stream.insert("avg_frame_rate".into(), json!("24/1"));
     let result = parse(&v).unwrap();
-    assert_eq!(result.blockers, ["fieldOrderUnknown", "colorUnknown"]);
+    // An unreported field order no longer blocks (progressive containers leave it unset).
+    assert_eq!(result.blockers, ["colorUnknown"]);
+    assert_eq!(result.notes, ["fieldOrderUnknown"]);
     assert!(result.join_blockers.is_empty());
     // Node pack 0.5.72+ exports: BT.709 primaries/transfer with the BT.601 matrix they were always
     // encoded with. Still not BT.709 for post-processing, but joinable like the untagged ones.
@@ -432,7 +443,8 @@ fn untagged_progressive_h3_output_blocks_post_processing_but_not_a_join() {
     stream.insert("r_frame_rate".into(), json!("24/1"));
     stream.insert("avg_frame_rate".into(), json!("24/1"));
     let result = parse(&v).unwrap();
-    assert_eq!(result.blockers, ["fieldOrderUnknown", "colorUnknown"]);
+    assert_eq!(result.blockers, ["colorUnknown"]);
+    assert_eq!(result.notes, ["fieldOrderUnknown"]);
     assert!(result.join_blockers.is_empty());
     // Explicitly tagged non-BT.709 colour still blocks a join (the clips would be read differently).
     let mut v = metadata();

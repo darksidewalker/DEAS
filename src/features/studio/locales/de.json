@@ -262,7 +262,7 @@
   "studio.videoPost.blocker.unsupportedPixelFormat": "Pixelformat wird nicht unterstützt.",
   "studio.videoPost.blocker.multipleVideoStreams": "Mehrere Videospuren werden nicht unterstützt.",
   "studio.videoPost.blocker.unsupportedDimensions": "Quellabmessungen werden nicht unterstützt.",
-  "studio.videoPost.blocker.fieldOrderUnknown": "Halbbildreihenfolge ist unbekannt.",
+  "studio.videoPost.blocker.fieldOrderUnknown": "Die Feldreihenfolge wird nicht gemeldet; das ist bei progressiven Videos normal.",
   "studio.videoPost.blocker.unknown": "Unbekannter Quellenblocker.",
   "studio.run.moss.plain": "MOSS-Image unterstützt einfache Generierung, Bild-zu-Bild, maskiertes Inpainting, LoRAs und die Verfeinerung/Upscale-Passage; {name} ausdrücklich deaktivieren. Gespeicherte Einstellungen bleiben erhalten.",
   "studio.run.moss.resize": "MOSS-Image benötigt durch {multiple} teilbare Bildkanten. Ziel, Einpassen oder Zuschneiden zum ausdrücklichen Skalieren wählen; Aus und unverändertes Auto würden das Quellbild beschneiden.",

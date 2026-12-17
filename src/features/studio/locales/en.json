@@ -262,7 +262,7 @@
   "studio.videoPost.blocker.unsupportedPixelFormat": "Pixel format is unsupported.",
   "studio.videoPost.blocker.multipleVideoStreams": "Multiple video streams are unsupported.",
   "studio.videoPost.blocker.unsupportedDimensions": "Source dimensions are unsupported.",
-  "studio.videoPost.blocker.fieldOrderUnknown": "Field order is unknown.",
+  "studio.videoPost.blocker.fieldOrderUnknown": "Field order is not reported; that is normal for progressive video.",
   "studio.videoPost.blocker.unknown": "Unknown source blocker.",
   "studio.run.moss.plain": "MOSS-Image supports plain generation, image-to-image, masked inpaint, LoRAs and the refine/upscale post pass; disable {name} explicitly. Remembered settings are retained.",
   "studio.run.moss.resize": "MOSS-Image requires input edges divisible by {multiple}. Choose Target, Fit or Crop to resize explicitly; Off and unchanged Auto would crop the source.",

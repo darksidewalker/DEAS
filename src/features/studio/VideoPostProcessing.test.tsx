@@ -186,13 +186,14 @@ test.each(['en', 'de', 'fr', 'ja', 'ru', 'tr', 'zh'])('%s uses its own labels, c
   expect(Object.keys(dictionary).filter(key => key.startsWith('studio.videoPost.')).sort()).toEqual(expectedKeys.sort());
   for (const key of expectedKeys) expect(dictionary[key]?.trim()).toBeTruthy();
   localStorage.setItem(LOCALE_STORAGE_KEY, locale);
-  vi.mocked(invoke).mockResolvedValue({ ...source, durationSeconds: null, blockers: blockerCodes });
+  vi.mocked(invoke).mockResolvedValue({ ...source, durationSeconds: null, blockers: blockerCodes.filter(code => code !== 'fieldOrderUnknown'), notes: ['fieldOrderUnknown'] });
   render(view());
   expect(invoke).not.toHaveBeenCalled();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: dictionary['studio.videoPost.choose'] })));
   expect(invoke).toHaveBeenCalledExactlyOnceWith('native_video_post_inspect', { title: dictionary['studio.videoPost.dialog'] });
   const blockers = [...document.querySelectorAll('[data-video-post-blocker]')].map(element => element.textContent);
-  expect(blockers).toEqual(blockerCodes.map(code => dictionary[`studio.videoPost.blocker.${code}`]));
+  expect(blockers).toEqual([...blockerCodes.filter(code => code !== 'fieldOrderUnknown'), 'fieldOrderUnknown'].map(code => dictionary[`studio.videoPost.blocker.${code}`]));
+  expect(document.querySelectorAll('[data-video-post-note]').length).toBe(1);
   expect(screen.getByText(dictionary['studio.videoPost.limit'])).toBeTruthy();
   expect(document.querySelector('[data-video-post-source]')?.textContent).not.toContain('12.5 s');
 });

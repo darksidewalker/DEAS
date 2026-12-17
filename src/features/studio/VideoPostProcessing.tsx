@@ -70,7 +70,7 @@ export function VideoPostProcessing({ onInspected, disabled = false, acquire, re
       <div><small>{source.width} × {source.height} · {source.fpsNumerator > 0 ? `${source.fpsNumerator}/${source.fpsDenominator} fps` : t('studio.videoPost.blocker.cadenceUnknown')}{source.durationSeconds !== null && ` · ${source.durationSeconds} s`}</small></div>
       <div><small>{t('studio.videoPost.streams', { audio: source.audioStreams, subtitles: source.subtitleStreams })}</small></div>
       <div><small>{source.pixelFormat} · {source.fieldOrder} · {source.colorTransfer}</small></div>
-      {source.blockers.length > 0 && <ul>{source.blockers.map((code, index) => <li key={`${code}-${index}`} data-video-post-blocker><small>{t(`studio.videoPost.blocker.${blockerCodes.includes(code) ? code : 'unknown'}`)}</small></li>)}</ul>}
+      {(source.blockers.length > 0 || (source.notes ?? []).length > 0) && <ul>{[...source.blockers, ...(source.notes ?? []).filter(code => !source.blockers.includes(code))].map((code, index) => <li key={`${code}-${index}`} data-video-post-blocker data-video-post-note={!source.blockers.includes(code) || undefined}><small>{t(`studio.videoPost.blocker.${blockerCodes.includes(code) ? code : 'unknown'}`)}</small></li>)}</ul>}
     </div>}
     <small>{t('studio.videoPost.limit')}</small>
   </section>;

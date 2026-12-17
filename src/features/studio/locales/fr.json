@@ -262,7 +262,7 @@
   "studio.videoPost.blocker.unsupportedPixelFormat": "Format de pixels non pris en charge.",
   "studio.videoPost.blocker.multipleVideoStreams": "Plusieurs pistes vidéo non prises en charge.",
   "studio.videoPost.blocker.unsupportedDimensions": "Dimensions de la source non prises en charge.",
-  "studio.videoPost.blocker.fieldOrderUnknown": "Ordre des trames inconnu.",
+  "studio.videoPost.blocker.fieldOrderUnknown": "L'ordre des champs n'est pas signalé ; c'est normal pour une vidéo progressive.",
   "studio.videoPost.blocker.unknown": "Blocage de source inconnu.",
   "studio.run.moss.plain": "MOSS-Image prend en charge la génération simple, l’image vers image, l’inpainting masqué, les LoRA et la passe de refinement/upscale ; désactivez explicitement {name}. Les réglages mémorisés sont conservés.",
   "studio.run.moss.resize": "MOSS-Image exige des dimensions divisibles par {multiple}. Choisissez Cible, Ajuster ou Recadrer pour redimensionner explicitement ; Désactivé et Auto inchangé recadreraient la source.",

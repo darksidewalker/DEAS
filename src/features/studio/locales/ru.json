@@ -262,7 +262,7 @@
   "studio.videoPost.blocker.unsupportedPixelFormat": "Формат пикселей не поддерживается.",
   "studio.videoPost.blocker.multipleVideoStreams": "Несколько видеопотоков не поддерживаются.",
   "studio.videoPost.blocker.unsupportedDimensions": "Размеры источника не поддерживаются.",
-  "studio.videoPost.blocker.fieldOrderUnknown": "Порядок полей неизвестен.",
+  "studio.videoPost.blocker.fieldOrderUnknown": "Порядок полей не указан — для прогрессивного видео это нормально.",
   "studio.videoPost.blocker.unknown": "Неизвестная причина блокировки источника.",
   "studio.run.moss.plain": "MOSS-Image поддерживает обычную генерацию, превращение изображения в изображение, inpaint по маске, LoRA и пост-обработку refine/upscale; явно отключите {name}. Запомненные настройки сохраняются.",
   "studio.run.moss.resize": "MOSS-Image требует стороны входа, кратные {multiple}. Явно выберите Target, Fit или Crop для изменения размера; Off и неизменённое Auto обрежут источник.",

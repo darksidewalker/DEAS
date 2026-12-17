@@ -262,7 +262,7 @@
   "studio.videoPost.blocker.unsupportedPixelFormat": "Piksel biçimi desteklenmiyor.",
   "studio.videoPost.blocker.multipleVideoStreams": "Birden çok video akışı desteklenmiyor.",
   "studio.videoPost.blocker.unsupportedDimensions": "Kaynak boyutları desteklenmiyor.",
-  "studio.videoPost.blocker.fieldOrderUnknown": "Alan sırası bilinmiyor.",
+  "studio.videoPost.blocker.fieldOrderUnknown": "Alan sırası bildirilmedi; ilerlemeli videolarda bu normaldir.",
   "studio.videoPost.blocker.unknown": "Bilinmeyen kaynak engeli.",
   "studio.run.moss.plain": "MOSS-Image sade üretimi, görüntüden görüntüye, maskeli inpaint, LoRA ve refine/upscale sonrası işlemi destekler; {name} seçimini açıkça devre dışı bırakın. Hatırlanan ayarlar korunur.",
   "studio.run.moss.resize": "MOSS-Image giriş kenarları {multiple} ile bölünebilmelidir. Açıkça boyutlandırmak için Hedef, Sığdır veya Kırp seçin; Kapalı ve değişmeyen Otomatik kaynak görüntüyü kırpar.",
