@@ -1312,7 +1312,7 @@ Shipped in 0.3.4 from PR #42 (contributor evidence: Windows build, 67 native Lib
 
 **Type:** FEATURE · **Needs:** CPU, NATIVE, WIN, OWNER · **Owner priority 2026-12-17 (start with M1).**
 
-A fourth Library view **Media** to manage all generated and input media (star, rate, tag, move, trash, review, play) plus a **Finish** section in TVE for release exports (trim, join, watermark, silent audio, clean metadata). Feature ideas adapted from genvault (MIT, Python/FastAPI — ideas only, no code; credit it in `docs/CREDITS.md` if any implementation is ported). Owner decisions 2026-12-17:
+A fourth Library view **Media** to manage all generated and input media (star, rate, tag, move, trash, review, play) plus a **Finish** section in TVE for release exports (trim, join, watermark, silent audio, clean metadata). Feature ideas adapted from genvault (MIT, Python/FastAPI — ideas only, no code; credited in [CREDITS](CREDITS.md#behavioral-and-planned-integration-references)). Owner decisions 2026-12-17:
 
 - **Star and rating both.** The physical `output/starred/` star stays (favourite); a separate 1–5 rating is added.
 - **Delete goes to the OS trash by default** (freedesktop Trash on Linux, Recycle Bin on Windows). DEAS never purges the trash itself; emptying it is the OS/user's decision. Where the OS trash is unavailable for that volume (e.g. a mount without `.Trash-$uid`), say so and offer the existing permanent delete behind its own confirmation; never fall back silently.
