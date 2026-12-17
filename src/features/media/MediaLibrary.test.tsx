@@ -786,3 +786,11 @@ describe('media library plugin — IPC fixtures, not real filesystem access',()=
   expect(invoke).not.toHaveBeenCalled();
  });
 });
+it('Ctrl-click starts selecting and Shift-click extends the range across the listing',async()=>{
+ await deletionFixture();
+ fireEvent.click(screen.getByRole('button',{name:'a.png'}),{ctrlKey:true});
+ expect(screen.getByLabelText('Select a.png')).toHaveProperty('checked',true);
+ fireEvent.click(screen.getByRole('button',{name:'b.jpg'}),{shiftKey:true});
+ expect(screen.getByText('2 selected')).toBeTruthy();
+ expect(screen.getByLabelText('Select b.jpg')).toHaveProperty('checked',true);
+});

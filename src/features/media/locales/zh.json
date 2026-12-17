@@ -38,6 +38,7 @@
   "media.select.clear": "清除选择",
   "media.select.limit": "请将筛选范围缩小至 500 个文件以内。",
   "media.select.file": "选择 {name}",
+  "media.music.seek": "在波形中跳转",
   "media.trash.confirm": "将 {count} 个文件移到回收站？",
   "media.trash.warning": "可从回收站恢复（Linux：资源库 → 媒体 → 最近删除；Windows：回收站）。DEAS 从不清空回收站。",
   "media.delete.permanentOption": "改为永久删除（无法撤销）",

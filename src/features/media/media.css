@@ -37,23 +37,27 @@
 .media-list li { flex: none; position: relative; }
 .media-star-control { display: inline-flex; align-items: center; gap: .3rem; }
 .media-star-control .media-star { width: 1.8rem; min-height: 1.8rem; padding: .1rem; color: var(--gold); border: 1px solid var(--line-strong); border-radius: .35rem; background: var(--panel); font-size: 1.1rem; }
+/* Over a tile: a small translucent chip, not an opaque panel button. */
+.media-list .media-star-control .media-star { width: 1.5rem; min-height: 1.5rem; height: 1.5rem; padding: 0; border: 0; border-radius: .4rem; background: rgb(var(--shadow-rgb) / 0.72); font-size: .95rem; line-height: 1; }
+.media-list .media-star-control .media-star:hover:not(:disabled) { background: rgb(var(--shadow-rgb) / 0.9); }
+.media-list .media-star-control .media-star[aria-pressed="true"] { background: rgb(var(--shadow-rgb) / 0.85); }
 .media-star[aria-pressed="true"] { opacity: 1; }
 .media-star-reason { font-size: .72rem; max-width: 24rem; overflow-wrap: anywhere; }
 .media-list .media-star-control { position: absolute; top: 3px; left: 3px; }
 .media-list .media-star-reason { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
-.media-list button { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 6rem; padding: 3px; border: 1px solid transparent; border-radius: .5rem; background: transparent; color: inherit; font-size: .68rem; }
-.media-list button:hover { background: rgb(var(--ink-rgb) / 0.063); }
-.media-list button[aria-current="true"] { border-color: var(--ok); background: var(--ok-soft); }
+.media-list > li > button { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 6rem; padding: 3px; border: 1px solid transparent; border-radius: .5rem; background: transparent; color: inherit; font-size: .68rem; }
+.media-list > li > button:hover { background: rgb(var(--ink-rgb) / 0.063); }
+.media-list > li > button[aria-current="true"] { border-color: var(--ok); background: var(--ok-soft); }
 .media-list img, .media-list canvas, .media-glyph { width: 5.6rem; height: 4rem; border-radius: .35rem; object-fit: cover; background: var(--field); display: grid; place-items: center; font-size: 1.4rem; color: var(--muted); }
 .media-list button[data-media="video"] .media-glyph { color: var(--blue); }
 .media-list button[data-media="audio"] .media-glyph { color: var(--ok); }
 .media-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; width: 100%; height: 2.4em; overflow: hidden; overflow-wrap: anywhere; font-size: .72rem; line-height: 1.2; color: var(--text-2); }
 /* Views: thumbs = large previews; list = one file per row (the virtualised list then measures one column). */
-.media-library[data-view="thumbs"] .media-list button { width: 10rem; }
+.media-library[data-view="thumbs"] .media-list > li > button { width: 10rem; }
 .media-library[data-view="thumbs"] .media-list img, .media-library[data-view="thumbs"] .media-list canvas, .media-library[data-view="thumbs"] .media-glyph { width: 9.6rem; height: 7rem; }
 .media-library[data-view="list"] .media-list { flex-direction: column; flex-wrap: nowrap; } /* keeps the 6px gap Tiles measures with */
 .media-library[data-view="list"] .media-list li { width: 100%; }
-.media-library[data-view="list"] .media-list button { flex-direction: row; gap: 8px; width: 100%; text-align: left; }
+.media-library[data-view="list"] .media-list > li > button { flex-direction: row; gap: 8px; width: 100%; text-align: left; }
 .media-library[data-view="list"] .media-list img, .media-library[data-view="list"] .media-list canvas, .media-library[data-view="list"] .media-glyph { flex: none; width: 2.2rem; height: 1.6rem; font-size: .8rem; }
 .media-library[data-view="list"] .media-name { display: block; flex: 1; height: auto; white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; }
 .media-symlink { color: var(--muted); }

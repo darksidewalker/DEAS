@@ -38,6 +38,7 @@
   "media.select.clear": "Effacer la sélection",
   "media.select.limit": "Limitez le filtre à 500 fichiers maximum.",
   "media.select.file": "Sélectionner {name}",
+  "media.music.seek": "Se déplacer dans la forme d’onde",
   "media.trash.confirm": "Mettre {count} fichier(s) à la corbeille ?",
   "media.trash.warning": "Ils peuvent être restaurés depuis la corbeille (Bibliothèque → Médias → Supprimés récemment sous Linux, la Corbeille sous Windows). DEAS ne vide jamais la corbeille.",
   "media.delete.permanentOption": "Supprimer définitivement à la place (irréversible)",

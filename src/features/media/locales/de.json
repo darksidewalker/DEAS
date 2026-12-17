@@ -38,6 +38,7 @@
   "media.select.clear": "Auswahl aufheben",
   "media.select.limit": "Filter auf höchstens 500 Dateien eingrenzen.",
   "media.select.file": "{name} auswählen",
+  "media.music.seek": "In der Wellenform springen",
   "media.trash.confirm": "{count} Datei(en) in den Papierkorb verschieben?",
   "media.trash.warning": "Sie lassen sich aus dem Papierkorb wiederherstellen (unter Linux: Bibliothek → Medien → Zuletzt gelöscht, unter Windows: Papierkorb). DEAS leert den Papierkorb nie.",
   "media.delete.permanentOption": "Stattdessen endgültig löschen (nicht rückgängig zu machen)",

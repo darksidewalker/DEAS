@@ -47,6 +47,8 @@ Use [Studio](STUDIO.md) for image-to-image, masks, inserts, last-frame marking a
 
 ## Playback and limits
 
+Audio files preview as a music player: a waveform from the native peak decoder with the played part filling while it plays, click anywhere in the waveform to seek, and the usual play/seek/volume controls (Library → Media, Movie Maker and every other preview that shows audio). Without peaks, or in the browser, the plain controls remain.
+
 On Linux, Workbench video (browsed, source, reference and output) plays through the embedded native libmpv player; reference thumbnails come from a bounded cached FFmpeg frame. Audio (including FLAC music results) still uses WebKit `<audio>` with the bundled GStreamer plugins. Windows and browser builds use the media element. The earlier WebKit/GStreamer Matroska crash no longer applies to Linux video; full native playback acceptance (audible A/V sync, resources, Windows) is still open. See [video limitations](STUDIO.md#video-generation) and [verification](VERIFICATION.md). Originals must remain intact.
 
 Dedicated synchronized two-source comparison, collections/tags, persistent asset revisions and general montage remain [planned integrations](PLAN.md#49-reference-project-ports).
@@ -114,7 +116,7 @@ Right-click a file and choose **Delete…**, then review its name and confirm.
 For several files, click **Select files**, tick the thumbnails (or click them),
 and choose **Delete selected…**. **Select all** selects all matching eligible files
 in the current listing, including files outside the visible virtualized rows.
-**Clear selection** and **Done selecting** leave files intact. Changing folders,
+**Clear selection** and **Done selecting** leave files intact. Inside select mode a plain or Ctrl click toggles a file and a Shift click takes the whole range to it; outside select mode a Ctrl/Cmd/Alt click on a tile starts selecting there. Changing folders,
 media type, search or depth clears the selection so hidden matches are not deleted
 accidentally. The confirmation lists every selected filename and its total count.
 

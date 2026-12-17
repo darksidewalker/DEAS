@@ -38,6 +38,7 @@
   "media.select.clear": "選択を解除",
   "media.select.limit": "フィルターを絞り込み、500 件以下にしてください。",
   "media.select.file": "{name} を選択",
+  "media.music.seek": "波形内を移動",
   "media.trash.confirm": "{count} 件のファイルをゴミ箱に移動しますか？",
   "media.trash.warning": "ゴミ箱から復元できます（Linux ではライブラリ → メディア → 最近削除した項目、Windows ではごみ箱）。DEAS がゴミ箱を空にすることはありません。",
   "media.delete.permanentOption": "代わりに完全に削除する（元に戻せません）",

@@ -38,6 +38,7 @@
   "media.select.clear": "Seçimi temizle",
   "media.select.limit": "Filtreyi en fazla 500 dosyaya daraltın.",
   "media.select.file": "{name} seç",
+  "media.music.seek": "Dalga formunda atla",
   "media.trash.confirm": "{count} dosya çöp kutusuna taşınsın mı?",
   "media.trash.warning": "Çöp kutusundan geri yüklenebilirler (Linux’ta Kütüphane → Medya → Son silinenler, Windows’ta Geri Dönüşüm Kutusu). DEAS çöp kutusunu asla boşaltmaz.",
   "media.delete.permanentOption": "Bunun yerine kalıcı olarak sil (geri alınamaz)",

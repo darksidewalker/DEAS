@@ -275,7 +275,7 @@ select option:disabled { color: var(--muted); }
 /* One button skin for every text button (feature styles own layout: size, placement, wrapping).
    Hover is an outline glow, never a fill; a pressed toggle is filled like the Media Output button. */
 .action-button, .wb-dock-action, .forge-ghost, .logs-panel .logs-chip, .aio-setup .repo-button,
-.media-header button, .media-path button, .media-roots button,
+.media-header button, .media-path button, .media-roots button, .media-toolbar > button, .library-media-actions button,
 .aio-actions button, .aio-draft-actions button, .aio-input-row button, .aio-detail > button, .aio-auto-fields button, button[data-upgrade],
 .download-categories button, .preset-controls button, .preset-menu button, .preset-editor-actions button, .preset-row-meta button,
 .studio-quick-actions button, .theme-editor-bar button, .wb-post-card, .wb-output-choices button {
@@ -288,7 +288,7 @@ select option:disabled { color: var(--muted); }
   transition: border-color .15s, box-shadow .15s;
 }
 :is(.action-button, .wb-dock-action, .forge-ghost, .logs-panel .logs-chip, .aio-setup .repo-button,
-.media-header button, .media-path button, .media-roots button,
+.media-header button, .media-path button, .media-roots button, .media-toolbar > button, .library-media-actions button,
 .aio-actions button, .aio-draft-actions button, .aio-input-row button, .aio-detail > button, .aio-auto-fields button, button[data-upgrade],
 .download-categories button, .preset-controls button, .preset-menu button, .preset-editor-actions button, .preset-row-meta button,
 .studio-quick-actions button, .theme-editor-bar button, .wb-post-card, .wb-output-choices button):hover:not(:disabled) {
@@ -296,7 +296,7 @@ select option:disabled { color: var(--muted); }
   box-shadow: 0 0 0 1px rgb(var(--blue-rgb) / 0.35), 0 0 10px rgb(var(--blue-rgb) / 0.3);
 }
 :is(.action-button, .wb-dock-action, .forge-ghost, .logs-panel .logs-chip, .aio-setup .repo-button,
-.media-header button, .media-path button, .media-roots button,
+.media-header button, .media-path button, .media-roots button, .media-toolbar > button, .library-media-actions button,
 .aio-actions button, .aio-draft-actions button, .aio-input-row button, .aio-detail > button, .aio-auto-fields button, button[data-upgrade],
 .download-categories button, .preset-controls button, .preset-menu button, .preset-editor-actions button, .preset-row-meta button,
 .studio-quick-actions button, .theme-editor-bar button, .wb-post-card, .wb-output-choices button):is([aria-pressed="true"], [aria-selected="true"]),
@@ -306,7 +306,7 @@ select option:disabled { color: var(--muted); }
   color: var(--chalk);
 }
 :is(.action-button, .wb-dock-action, .forge-ghost, .logs-panel .logs-chip, .aio-setup .repo-button,
-.media-header button, .media-path button, .media-roots button,
+.media-header button, .media-path button, .media-roots button, .media-toolbar > button, .library-media-actions button,
 .aio-actions button, .aio-draft-actions button, .aio-input-row button, .aio-detail > button, .aio-auto-fields button, button[data-upgrade],
 .download-categories button, .preset-controls button, .preset-menu button, .preset-editor-actions button, .preset-row-meta button,
 .studio-quick-actions button, .theme-editor-bar button, .wb-post-card, .wb-output-choices button):disabled {

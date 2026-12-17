@@ -38,6 +38,7 @@
   "media.select.clear": "Снять выделение",
   "media.select.limit": "Сузьте фильтр до 500 файлов или меньше.",
   "media.select.file": "Выбрать {name}",
+  "media.music.seek": "Перейти к месту на волне",
   "media.trash.confirm": "Переместить файлов в корзину: {count}?",
   "media.trash.warning": "Их можно восстановить из корзины (в Linux: Библиотека → Медиа → Недавно удалённые, в Windows: Корзина). DEAS никогда не очищает корзину.",
   "media.delete.permanentOption": "Вместо этого удалить безвозвратно (нельзя отменить)",

@@ -38,6 +38,7 @@
   "media.select.clear": "Clear selection",
   "media.select.limit": "Narrow your filter to 500 files or fewer.",
   "media.select.file": "Select {name}",
+  "media.music.seek": "Seek in the waveform",
   "media.trash.confirm": "Move {count} file(s) to the trash?",
   "media.trash.warning": "They can be restored from the trash (Library → Media → Recently deleted on Linux, the Recycle Bin on Windows). DEAS never empties the trash.",
   "media.delete.permanentOption": "Delete permanently instead (cannot be undone)",

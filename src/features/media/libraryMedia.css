@@ -3,7 +3,7 @@
 .library-media-browser { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .library-media-browser > .media-toolbar { flex: none; }
 .library-media-details { display: flex; flex-direction: column; gap: .5rem; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--panel); overflow-wrap: anywhere; }
-.library-media-name { margin: 0; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-media-name { margin: 0; font-size: .95rem; overflow-wrap: anywhere; }
 .library-media-details .movie-player { display: grid; gap: 4px; margin: 0; min-width: 0; }
 .library-media-details .movie-player-picture { padding: 0; border: 0; background: var(--field); cursor: zoom-in; display: grid; place-items: center; }
 .library-media-details .movie-player :is(img, video), .library-media-still { width: 100%; max-height: 42vh; object-fit: contain; }
@@ -11,6 +11,15 @@
 .library-media-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .library-media-actions button { padding: .3rem .6rem; font-size: .78rem; }
 .library-media-details .wb-metadata { min-width: 0; }
+/* Music player: waveform with the played part filling like a real player. */
+.music-player { display: grid; gap: 2px; }
+.music-waveform { position: relative; display: flex; align-items: center; height: 3.4rem; cursor: pointer; overflow: hidden; border-radius: .4rem; background: rgb(var(--ink-rgb) / 0.05); }
+.music-waveform-bars { display: flex; align-items: center; gap: 1px; width: 100%; height: 100%; padding: 0 2px; }
+.music-waveform-bars span { flex: 1 1 0; min-width: 0; border-radius: 1px; background: rgb(var(--ink-rgb) / 0.35); }
+.music-waveform-played { position: absolute; inset: 0 auto 0 0; overflow: hidden; transition: width .16s linear; }
+.music-waveform-played .music-waveform-bars { width: auto; min-width: 100%; }
+.music-waveform-played .music-waveform-bars span { background: var(--ok); }
+.music-time { margin: 0; font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .library-media-details .movie-player figcaption { display: none; } /* the pane heading already names the file */
 /* The Library form rules size every field/label for forms; the Media toolbar keeps its compact dock sizing. */
 .download-controls .library-media .media-toolbar select, .download-controls .library-media .media-depth select { width: auto; max-width: 100%; }
