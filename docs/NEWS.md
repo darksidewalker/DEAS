@@ -1,5 +1,25 @@
 # News
 
+## 0.4.11
+
+- **Added: Library → Media is now a real media manager (PLAN L-06 M5–M7).** Rate (1–5 stars), tag and note every file in an indexed, searchable library that is backed up and restorable; review pictures and videos full-window with keep/rate/star/trash keys and undo; blur thumbnails for privacy; and a **Finish** section in Studio → TVE trims, joins, watermarks and exports clips without generation metadata — lossless stream-copy joins when nothing needs re-encoding.
+
+- **Changed: Delete moves media to the system trash.** Deleted pictures and videos go to the OS trash and come back from **Recently deleted**; permanent deletion stays a separate, always-confirmed choice.
+
+- **Added: the Agent API grew inpainting, a mask buffer, regional prompting and two painters (PR #111).** Agents can buffer ten mask slots per lane, paint masks and colours server-side, give up to eight regional prompts per picture row (stock or per-family invoke arms), and list the dial shelf (`GET /v1/dials`). Studio controls for these doors stay open (PLAN I-05).
+
+- **Changed: "Use these settings" restores only what must change.** Restoring a job's settings keeps Auto picks, file filters and resolution modes that already fit, and switches unused features off without resetting their values.
+
+- **Fixed: the H3 Face Refiner redrew large faces and ignored hard cuts.** Face passes now cut on shot changes, scale strength by face size, condition on the generation's reference pictures where the mode allows, and stitch with an averaged paste mask and colour match.
+
+- **Fixed: a damaged model file is named for what it is.** The model check tells truncated, trailing-data and malformed files apart instead of calling everything "incomplete".
+
+- **Fixed: Prompt Forge reads pictures from anywhere.** Reference pictures picked outside the backend's input/output folders are uploaded for the read instead of being silently skipped.
+
+- **Changed: TVE's tab got honest diagnostics and a tidy layout.** The TVE tab keeps its own bounded viewport with Finish visible without a whole-tab scroll, its settings fit without an inner scrollbar, and an unreported video field order or non-BT.709 tagging reads as an informational note instead of a blocker.
+
+- **Fixed: small Library and label polish.** The paired "Original" label is neutral for videos in Japanese and Chinese, tile drag no longer paints the opaque snapshot, dialogs share the button skin, and music previews play as a player with a filling waveform.
+
 ## 0.4.9
 
 - **Changed: MOSS-Image can now Refine and Upscale like every other image model.** The post-processing pass — optional upscale model, factor resize and a light second sampling pass — is available for MOSS rows in Studio and through the Agent API; the refine target stays on the model's 16-pixel grid. Layers, custom sigma schedules and padding remain unavailable for MOSS.
