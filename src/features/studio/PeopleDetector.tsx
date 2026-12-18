@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useI18n} from '../../i18n/I18nProvider';
-import {cancelForge,findPeople,forgeError,labelCharacters,readPeopleBoxes,type H3Reference,type PeopleBox} from '../../lib/forge';
+import {cancelForge,findPeople,forgeError,forgePicture,labelCharacters,readPeopleBoxes,type H3Reference,type PeopleBox} from '../../lib/forge';
 import {ModelSelect,useForgeModels} from '../forge/ForgeButton';
 
 /** Explicit vision operation; candidates never overwrite manual boxes until Apply. */
@@ -10,7 +10,7 @@ export function PeopleDetector({endpoint,root,reference,onApply}:{endpoint:strin
  const current=useRef<{id:string;fit:string;endpoint:string;root:string;pending:boolean;cancelled:boolean}|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[cancelled,setCancelled]=useState(false);
  const [found,setFound]=useState<{fit:string;boxes:PeopleBox[]}|null>(null);
- useEffect(()=>{if(endpoint&&reference.path)forge.load();},[endpoint,root,reference.path,forge.rev]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(endpoint&&forgePicture(reference))forge.load();},[endpoint,root,forgePicture(reference),forge.rev]); // eslint-disable-line react-hooks/exhaustive-deps
  // Invalidate the old request before the new model/reference controls become interactive.
  useLayoutEffect(()=>{
   setBusy(false);setFound(null);setError('');setCancelled(false);
@@ -20,7 +20,7 @@ export function PeopleDetector({endpoint,root,reference,onApply}:{endpoint:strin
   const c:NonNullable<typeof current.current>={id:crypto.randomUUID(),fit,endpoint,root:root!,pending:true,cancelled:false};current.current=c;
   setBusy(true);setFound(null);setError('');setCancelled(false);
   try{
-   const result=await findPeople(endpoint,root!,{model:forge.model,path:reference.path!,request_id:c.id});
+   const result=await findPeople(endpoint,root!,{model:forge.model,reference,request_id:c.id});
    if(current.current!==c||c.cancelled||latest.current!==c.fit)return;
    // The Director retains existing identities left-to-right when the detected count matches.
    const had=reference.boxes?.length?[...reference.boxes].sort((a,b)=>a.box[0]+a.box[2]-b.box[0]-b.box[2]).map(b=>b.n):reference.who??labelCharacters(reference.easy_role).map(Number);
@@ -32,7 +32,7 @@ export function PeopleDetector({endpoint,root,reference,onApply}:{endpoint:strin
  };
  const cancel=()=>{const c=current.current;if(!c||!c.pending)return;c.cancelled=true;setBusy(false);setFound(null);setCancelled(true);
   void cancelForge(c.endpoint,c.root,c.id).catch(e=>{if(current.current===c&&latest.current===c.fit)setError(forgeError(e));});};
- const ready=!!endpoint&&!!root&&!!reference.path;
+ const ready=!!endpoint&&!!root&&!!forgePicture(reference);
  const candidates=found?.fit===fit?found:null;
  return <div className="people-detector" data-people-detector>
   <p className="media-help">{t(ready?'forge.detectHelp':'forge.detectInput')}</p>

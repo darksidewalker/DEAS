@@ -325,6 +325,12 @@
 .wb-viewer-tools { display: flex; align-items: center; gap: 6px; padding: 8px 12px; }
 .wb-viewer-name { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; color: var(--muted); }
 .wb-viewer-tools button { min-width: 30px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: inherit; font-size: 12px; }
+.wb-viewer-body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.wb-viewer.has-aside .wb-viewer-body { grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); }
+.wb-viewer-aside { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .5rem .8rem; border-left: 1px solid var(--line); background: var(--panel); }
+.wb-viewer-box .native-video { display: grid; align-content: center; height: 100%; max-width: 100%; margin: auto; }
+.wb-viewer-box .native-video-surface { max-height: calc(100vh - 9rem); max-width: 100%; margin: auto; }
+@media (max-width: 760px) { .wb-viewer.has-aside .wb-viewer-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 40%); } .wb-viewer-aside { border-left: 0; border-top: 1px solid var(--line); } }
 .wb-viewer-box { position: relative; overflow: hidden; cursor: pointer; touch-action: none; background: transparent; }
 .wb-viewer-box img:active { cursor: grabbing; }
 .wb-viewer-box video { display: block; margin: auto; max-width: 100%; max-height: 100%; }
@@ -472,3 +478,5 @@
 .studio-favorite-entry { display:flex; flex:none; align-items:center; gap:.4rem; width:100%; text-align:start; color:var(--muted); background:none; border:1px solid transparent; border-radius:.4rem; padding:.5rem; cursor:pointer; font:inherit; font-size:.75rem; }
 .studio-favorite-entry small { margin-inline-start:auto; }
 .studio-favorite-entry[aria-current=page] { color:var(--copper); background:var(--field); border-color:var(--line); }
+.wb-viewer-tools { flex-wrap: wrap; }
+.wb-viewer-tools button[aria-pressed="true"] { background: var(--ok-soft); border-color: var(--ok); }

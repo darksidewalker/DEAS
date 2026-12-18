@@ -324,6 +324,11 @@ pub fn native_media_delete(
         ];
         crate::jobs::with_idle_media_edit(|| jobs.with_idle_media_edit(|| delete(&roots, &paths)))
     })();
+    if let Ok(report) = &result {
+        for path in &report.deleted {
+            crate::media_index::removed(path, false);
+        }
+    }
     diagnostic(
         result
             .as_ref()

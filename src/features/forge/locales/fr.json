@@ -55,7 +55,7 @@
   "forge.role.custom": "Personnalisé",
   "forge.detect": "Trouver les personnes",
   "forge.detectHelp": "Nécessite un modèle de vision. La détection propose des cadres ; les cadres actuels ne changent qu’après application. Si le nombre correspond, les identités sont conservées de gauche à droite. Annuler ignore le résultat et demande un arrêt sans garantie.",
-  "forge.detectInput": "La détection nécessite un backend installé et une image dans son dossier input ou output. Les cadres manuels restent disponibles.",
+  "forge.detectInput": "La détection nécessite un backend installé et une image provenant d'un fichier. Les cadres manuels restent disponibles.",
   "forge.detecting": "Recherche de personnes…",
   "forge.detectApply": "Utiliser les cadres détectés (remplacer les actuels)",
   "forge.detectCount": "{count} personnes détectées. Vérifiez les numéros après application.",

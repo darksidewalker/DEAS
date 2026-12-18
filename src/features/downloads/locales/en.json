@@ -168,6 +168,8 @@
   "downloads.installed.hashHelp": "Hashing reads the whole file once; the result is cached beside it as .deas.json. Unknown files are also checked by tensor hash and by Forge/WebUI sidecars (.civitai.info, .api_info.json, .json).",
   "downloads.installed.integrity": "File check",
   "downloads.installed.truncated": "Incomplete safetensors: the header expects data the file does not hold. Download it again.",
+  "downloads.installed.trailingData": "Damaged safetensors: extra bytes after the model data (often a marker appended by another tool). Loaders may refuse or crash on it - remove the extra bytes or download it again.",
+  "downloads.installed.malformed": "Damaged safetensors: the tensor table is invalid (unknown type, gap or overlap). Download it again.",
   "downloads.folder.clip": "CLIP",
   "downloads.folder.unet": "UNet",
   "downloads.folder.style_models": "Style models",

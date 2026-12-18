@@ -55,7 +55,7 @@
   "forge.role.custom": "직접 선택",
   "forge.detect": "사람 찾기",
   "forge.detectHelp": "비전 모델이 필요합니다. 탐지는 후보를 생성합니다. 현재 상자는 사용할 때만 변경됩니다. 일치하는 개수는 왼쪽에서 오른쪽으로 기존 ID를 유지합니다. 취소는 결과를 삭제하고 최선의 중지를 요청합니다.",
-  "forge.detectInput": "감지에는 설치된 백엔드와 입력 또는 출력 폴더에 그림이 필요합니다. 수동 상자는 여전히 작동합니다.",
+  "forge.detectInput": "감지에는 설치된 백엔드와 파일로 된 그림이 필요합니다. 수동 상자는 여전히 작동합니다.",
   "forge.detecting": "사람을 찾는 중…",
   "forge.detectApply": "감지된 상자 사용(현재 교체)",
   "forge.detectCount": "{count}명을 감지했습니다. 신청 후 넘버링을 검토합니다.",

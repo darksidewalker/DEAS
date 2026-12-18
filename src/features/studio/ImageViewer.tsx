@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { StarMediaButton } from '../media/StarMediaButton';
 import type { MediaItem } from '../../lib/media';
 import { zoomAt, type View } from './imageEditor';
+import { NativeVideo, nativeVideo, type NativeVideoStatus } from './NativeVideo';
+
+/** Video playback inside the viewer; the native player (Linux app) is used whenever the item has a local path. */
+export interface ViewerVideo {loop?:boolean;muted?:boolean;autoPlay?:boolean;onEnded?:()=>void}
 
 /** Full-window picture view: wheel zooms at the cursor, drag pans, edge-fit/100 %, backdrop click, Escape or ✕ closes; Left/Right step through `position` siblings. Video items play in place (native controls, no zoom). Read-only. */
-export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position}:{src:string;alt:string;onClose:()=>void;item?:MediaItem;onMoved?:(item:MediaItem)=>void;onPrev?:()=>void;onNext?:()=>void;position?:{index:number;total:number}}){
+export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position,video,tools,aside,label,className}:{src:string;alt:string;onClose:()=>void;item?:MediaItem;onMoved?:(item:MediaItem)=>void;onPrev?:()=>void;onNext?:()=>void;position?:{index:number;total:number};video?:ViewerVideo;/** Extra toolbar content (before ✕). */tools?:ReactNode;/** Side panel, e.g. file info. */aside?:ReactNode;/** Dialog name when it differs from the file name. */label?:string;/** Extra class for host-specific skins. */className?:string}){
  const {t}=useI18n();
  const [relocated,setRelocated]=useState<MediaItem|null>(null);
  // A different picture refits; a star relocation of the same picture keeps the current zoom.
@@ -16,6 +20,9 @@ export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position
  const dragged=useRef(false),stopPan=useRef<(()=>void)|null>(null);
  const zoomLimit=useRef(16);
  const isVideo=(relocated??item)?.media==='video';
+ const videoPath=(relocated??item)?.path;
+ const ended=useRef(video?.onEnded);ended.current=video?.onEnded;
+ const status=(next:NativeVideoStatus)=>{if(next.ended)ended.current?.();};
  const centre=()=>{const r=box.current?.getBoundingClientRect();return {x:(r?.width??0)/2,y:(r?.height??0)/2};};
  const fit=()=>{const r=box.current?.getBoundingClientRect();if(!r||!size||!r.width||!r.height)return;const scale=Math.min(r.width/size.width,r.height/size.height);zoomLimit.current=Math.max(16,scale*16);setView({scale,x:(r.width-size.width*scale)/2,y:(r.height-size.height*scale)/2});};
  useEffect(fit,[size]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -35,7 +42,7 @@ export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position
   window.addEventListener('pointermove',move);window.addEventListener('pointerup',stop);window.addEventListener('pointercancel',stop);
  };
  const zoom=(scale:(s:number)=>number)=>setView(v=>v&&zoomAt(v,centre(),scale(v.scale),zoomLimit.current));
- return <div className="wb-viewer" role="dialog" aria-modal="true" aria-label={alt} onClick={e=>{
+ return <div className={`wb-viewer${aside?' has-aside':''}${className?' '+className:''}`} role="dialog" aria-modal="true" aria-label={label??alt} onClick={e=>{
    const target=e.target;
    if((target===e.currentTarget||target===box.current||(target instanceof Element&&target.classList.contains('wb-viewer-tools')))&&!dragged.current)onClose();
    dragged.current=false;
@@ -51,11 +58,16 @@ export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position
    <button type="button" onClick={()=>zoom(()=>1)}>{t('studio.editor.actual')}</button>
    <button type="button" aria-label={t('studio.editor.zoomIn')} onClick={()=>zoom(s=>s*1.25)}>+</button>
    </>}
+   {tools}
    <button type="button" aria-label={t('studio.run.close')} autoFocus onClick={onClose}>✕</button>
   </div>
+  <div className="wb-viewer-body">
   <div ref={box} className="wb-viewer-box">
-   {isVideo?<video data-viewer-video src={relocated?.src??src} controls playsInline preload="metadata"/>:<img src={relocated?.src??src} alt={alt} draggable={false} onPointerDown={pan} onLoad={e=>setSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})}
+   {isVideo?(nativeVideo()&&videoPath?<NativeVideo key={videoPath} source={{path:videoPath}} label={alt} active autoPlay={video?.autoPlay??false} loop={video?.loop??false} muted={video?.muted} onStatus={status}/>
+    :<video data-viewer-video key={relocated?.src??src} src={relocated?.src??src} controls playsInline preload="metadata" autoPlay={video?.autoPlay} loop={video?.loop} muted={video?.muted} onEnded={()=>ended.current?.()}/>):<img src={relocated?.src??src} alt={alt} draggable={false} onPointerDown={pan} onLoad={e=>setSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})}
     style={view?{width:size!.width,height:size!.height,transform:`translate(${view.x}px, ${view.y}px) scale(${view.scale})`}:{visibility:'hidden'}}/>}
+  </div>
+  {aside&&<aside className="wb-viewer-aside">{aside}</aside>}
   </div>
  </div>;
 }

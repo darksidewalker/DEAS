@@ -153,6 +153,8 @@
   "downloads.installed.hashHelp": "Хэширование читает весь файл один раз; результат кэшируется рядом с ним в .deas.json. Неизвестные файлы также проверяются по хэшу тензоров и по файлам-спутникам Forge/WebUI (.civitai.info, .api_info.json, .json).",
   "downloads.installed.integrity": "Проверка файла",
   "downloads.installed.truncated": "Неполный safetensors: заголовок ожидает данные, которых нет в файле. Скачайте его заново.",
+  "downloads.installed.trailingData": "Повреждённый safetensors: лишние байты после данных модели (часто маркер, добавленный другой утилитой). Загрузчики могут отказать в открытии или аварийно завершиться. Удалите лишние байты или скачайте файл заново.",
+  "downloads.installed.malformed": "Повреждённый safetensors: таблица тензоров недействительна (неизвестный тип, разрыв или перекрытие). Скачайте его заново.",
   "downloads.folder.clip": "CLIP",
   "downloads.folder.unet": "UNet",
   "downloads.folder.style_models": "Стилевые модели",

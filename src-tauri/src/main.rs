@@ -24,6 +24,7 @@ fn main() {
                     // Central Logs survive a restart: read the previous session's tail back, then
                     // mirror every entry into <app data>/deas-log.jsonl (issue #69).
                     deas::logs::attach_data_dir(&path);
+                    deas::media_index::attach(&path);
                     deas::logs::push(
                         deas::logs::Source::Deas,
                         "INFO: Logs session start; the log file in the DEAS data folder is read back and appended, so a restart keeps earlier diagnostics",
@@ -161,6 +162,13 @@ fn main() {
             deas::movie_store::native_movie_save,
             deas::movie_mix::native_movie_mix,
             deas::movie_stitch::native_movie_stitch,
+            deas::native_tve_finish_inspect,
+            deas::native_tve_finish_plan,
+            deas::native_tve_finish_pick_watermark,
+            deas::native_tve_finish_preview,
+            deas::native_tve_finish_start,
+            deas::native_tve_finish_status,
+            deas::native_tve_finish_cancel,
             deas::grid_export::native_grid_export,
             deas::grid_export::native_grid_finish,
             deas::grid_export::native_grid_check,
@@ -216,6 +224,13 @@ fn main() {
             deas::native_media_trash_list,
             deas::native_media_trash_restore,
             deas::native_media_trash_open,
+            deas::native_media_index_get,
+            deas::native_media_index_set,
+            deas::native_media_index_query,
+            deas::native_media_index_status,
+            deas::native_media_index_scan,
+            deas::native_media_index_cancel,
+            deas::native_media_index_restore,
             deas::native_media_folder_create,
             deas::native_media_folder_rename,
             deas::native_media_star_status,

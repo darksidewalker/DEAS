@@ -31,8 +31,8 @@ export function RecentlyDeleted({onClose}:{onClose:()=>void}){
    :!listing.supported?<p className="media-help">{t('media.trash.windows')}</p>
    :!listing.entries.length?<p className="media-help">{t('media.trash.empty')}</p>
    :<ul className="media-trash-list" aria-label={t('media.trash.title')}>{listing.entries.map(entry=><li key={entry.id}>
-     <label title={entry.original}><input type="checkbox" aria-label={t('media.trash.pick',{name:nameOf(entry.original)})} checked={picked.has(entry.id)} disabled={busy} onChange={()=>toggle(entry.id)}/>
-      <span className="media-trash-name">{nameOf(entry.original)}</span><small>{when(entry.deleted)}</small></label></li>)}</ul>}
+     <label title={entry.original}><span className="media-trash-name">{nameOf(entry.original)}</span><small>{when(entry.deleted)}</small>
+      <input type="checkbox" aria-label={t('media.trash.pick',{name:nameOf(entry.original)})} checked={picked.has(entry.id)} disabled={busy} onChange={()=>toggle(entry.id)}/></label></li>)}</ul>}
   {status&&<p className={status.error?'media-error':'media-help'} role={status.error?'alert':'status'} style={{whiteSpace:'pre-line'}}>{status.text}</p>}
   <div className="confirm-actions">
    {listing?.supported&&<button type="button" className="wb-dock-action" data-trash-restore disabled={busy||!picked.size} onClick={()=>void restore()}>{t('media.trash.restore',{count:picked.size})}</button>}

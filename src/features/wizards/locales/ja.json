@@ -495,7 +495,6 @@
   "wizards.movie.forge.blocked.noText": "まずシーンで起こることを書いてください。Prompt Forge はそこからプロンプトを書きます。",
   "wizards.movie.forge.blocked.noWriter": "このシーンモデルにはまだ Prompt Forge のライターがありません。",
   "wizards.movie.forge.empty": "Prompt Forge はプロンプトを返しませんでした。",
-  "wizards.movie.forge.unreadable": "Prompt Forge は {names} を読めません：生成の入力/出力フォルダーの外にあります。",
   "wizards.movie.forge.forged": "Prompt Forge（MiniMax H3）が作成：開始・終了・セリフはテキストに含まれ、再度追加されません。",
   "wizards.movie.forge.one": "Prompt Forge で書く",
   "wizards.movie.forge.oneHint": "Prompt Forge の MiniMax H3 Director が、このシーンのテキスト、メディア（ラベル・人物・取り入れる内容）、長さからプロンプトを書きます。置き換える前に確認できます。",

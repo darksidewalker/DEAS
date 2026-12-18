@@ -1069,8 +1069,9 @@ fn describe(category: &str, base: &Path, path: &Path) -> Result<LocalModel, Stri
     });
     let component =
         crate::model_families::detect_component(category, &header_path).map(str::to_owned);
-    let structural_integrity = crate::model_families::intact(&header_path);
-    let integrity = structural_integrity.and_then(|ok| (!ok).then(|| "truncated".to_owned()));
+    let defect = crate::model_families::integrity_defect(&header_path);
+    let structural_integrity = defect.map(|d| d.is_none());
+    let integrity = defect.flatten().map(str::to_owned);
     let misplaced_all_in_one = category != "checkpoints"
         && family.as_deref().is_some_and(|f| f.starts_with("ace-step"))
         && crate::model_families::ace_checkpoint_has_companions(&header_path);

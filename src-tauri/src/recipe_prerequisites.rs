@@ -551,6 +551,7 @@ pub(crate) fn face_refine_ready(nodes: &Value) -> bool {
         .all(|(field, kind)| required[*field][0] == *kind)
         && optional["audio"][0] == "AUDIO"
         && optional["audio_vae"][0] == "VAE"
+        && refine_strength_ready(optional)
         && nodes["DEAS_SAM3VideoWindow"]["input"]["optional"]["include_audio"][0] == "BOOLEAN"
 }
 
@@ -604,6 +605,17 @@ pub(crate) fn face_refine_stream_ready(nodes: &Value) -> bool {
         && optional["audio_vae"][0] == "VAE"
         && lazy(&optional["audio_vae"])
         && optional["baseline"][0] == "STRING"
+        && refine_strength_ready(optional)
+}
+
+/// The adapter builds each face's own schedule (strength/steps/scheduler) and colour-matches the
+/// face; an older deployed copy ignores these inputs and would sample the full generation
+/// schedule, so both refine nodes must declare them (a backend restart reinstalls the adapter).
+fn refine_strength_ready(optional: &Value) -> bool {
+    optional["strength"][0] == "FLOAT"
+        && optional["steps"][0] == "INT"
+        && optional["scheduler"][0] == "STRING"
+        && optional["colour_match"][0] == "FLOAT"
 }
 
 fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {

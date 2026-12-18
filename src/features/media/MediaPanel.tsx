@@ -17,7 +17,7 @@ export function MediaControls({query,onQuery,sort,onSort,view,onView,type,onType
   {type!==undefined&&onType&&<select className="wb-dock-sort" data-dock-type aria-label={t('studio.run.dock.type')} value={type} onChange={e=>onType(e.target.value as MediaType)}>{mediaTypes.map(v=><option key={v} value={v}>{t(`studio.run.dock.type.${v}`)}</option>)}</select>}
   <select className="wb-dock-sort" data-dock-view aria-label={t('studio.run.view')} value={view} onChange={e=>onView(e.target.value as MediaView)}>{mediaViews.map(v=><option key={v} value={v}>{t(`studio.run.view.${v}`)}</option>)}</select></>;
 }
-export interface MediaPanelProps extends Omit<MediaLibraryProps,'filter'|'sort'|'view'|'type'> { controls:MediaControlsProps; toolbar?:ReactNode }
-export function MediaPanel({controls,toolbar,...library}:MediaPanelProps){
- return <><div className="media-toolbar">{toolbar}<MediaControls {...controls}/></div><MediaLibrary {...library} filter={controls.query} sort={controls.sort} view={controls.view} type={controls.type}/></>;
+export interface MediaPanelProps extends Omit<MediaLibraryProps,'filter'|'sort'|'view'|'type'> { controls:MediaControlsProps; toolbar?:ReactNode; /** Below the toolbar, e.g. index filters. */ bar?:ReactNode; /** Name filter when the host searches elsewhere (default: the search text). */ filter?:string }
+export function MediaPanel({controls,toolbar,bar,filter,...library}:MediaPanelProps){
+ return <><div className="media-toolbar">{toolbar}<MediaControls {...controls}/></div>{bar}<MediaLibrary {...library} filter={filter??controls.query} sort={controls.sort} view={controls.view} type={controls.type}/></>;
 }

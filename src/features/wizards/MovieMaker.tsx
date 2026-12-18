@@ -452,7 +452,6 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       if (!g || g.state === 'done' || g.locked) continue;
       const r = sceneForgeRequest(preview, g.id, settings);
       if ('blocked' in r) continue;
-      if (r.unreadable.length) warnings.push(`Scene ${k + 1}: ${r.unreadable.map(p => p.split(/[\\/]/).pop()).join(', ')} is outside Generate's input/output folders, so Prompt Forge cannot read it.`);
       setWriting({ kind: 'forge', n: k + 1, total: plan.segments.length, title: seg.title });
       const id = crypto.randomUUID(); forgeRequest.current = id;
       try {
@@ -485,7 +484,6 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       const text = out.simple_prompt?.trim();
       if (text) setSceneProposal({ id, forged: true, scene: { prompt: text.slice(0, promptLimit().maxChars), dialogue: [] } });
       else setError(t('wizards.movie.forge.empty'));
-      if (r.unreadable.length) setNote(t('wizards.movie.forge.unreadable', { names: r.unreadable.map(p => p.split(/[\\/]/).pop()).join(', ') }));
     } catch (e) { if (draftRef.current === startDraft && forgeRequest.current === req) { const k = forgeError(e); if (k) setError(t(k)); } }
     finally { if (forgeRequest.current === req) forgeRequest.current = ''; if (draftRef.current === startDraft) setRewriting(''); }
   };

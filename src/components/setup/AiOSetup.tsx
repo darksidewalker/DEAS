@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { SEND_TO_TVE } from '../../lib/media';
+import { SEND_TO_TVE_FINISH } from '../../lib/tveFinish';
 import { startupPhase, startupReady } from '../../lib/startup';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -85,6 +86,7 @@ export function AiOSetup({ experience='advanced',onExperience,beginnerPage='gene
  const [view,setView]=useState<'studio'|'downloads'|'comfy'|'backend'|'logs'>(beginner?'studio':'backend');
  // A "Send to TVE" from Library → Media lands in Studio; the shell switches its own studio tab (Advanced only).
  useEffect(()=>{const send=(event:Event)=>{const item=(event as CustomEvent<{media?:string;path?:string}>).detail;if(!beginner&&item?.media==='video'&&item.path)setView('studio');};window.addEventListener(SEND_TO_TVE,send);return()=>window.removeEventListener(SEND_TO_TVE,send);},[beginner]);
+ useEffect(()=>{const send=(event:Event)=>{const items=(event as CustomEvent<{media?:string;path?:string}[]>).detail??[];if(!beginner&&items.some(i=>i?.media==='video'&&i.path))setView('studio');};window.addEventListener(SEND_TO_TVE_FINISH,send);return()=>window.removeEventListener(SEND_TO_TVE_FINISH,send);},[beginner]);
  // Global search only switches the view and the lazy panes; it never writes a setting or submits anything.
  const [searchPanel,setSearchPanel]=useState<{panel:SearchPanel;nonce:number}|null>(null);
  const searchNavigate=(entry:SearchEntry)=>{if(entry.beginnerTab){onExperience?.('beginner');onStudioTab?.('generate');onBeginnerPage?.(entry.beginnerTab);setView('studio');}else setView(entry.view);if(entry.studioTab&&!entry.beginnerTab)onStudioTab?.(entry.studioTab);if(entry.panel)setSearchPanel(p=>({panel:entry.panel!,nonce:(p?.nonce??0)+1}));if(entry.libraryView){const libraryView=entry.libraryView;setTimeout(()=>window.dispatchEvent(new CustomEvent('deas:library-view',{detail:libraryView})),50);}};

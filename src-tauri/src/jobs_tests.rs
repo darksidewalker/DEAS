@@ -4430,10 +4430,13 @@ fn h3_image_face_refine_saves_complete_baseline_then_refines_with_own_strength()
             assert_eq!(g["FRC"]["inputs"]["vae"], json!(["V", 0]));
             assert_eq!(g["FRG"]["inputs"]["model"], json!(["SS", 0]));
             assert_eq!(g["Z"]["inputs"]["denoise"], 0.25);
-            assert_eq!(g["FRB"]["inputs"]["denoise"], 1.0);
+            // The adapter cuts its own full schedule at the face strength (i2i denoise ignored).
+            assert!(g.get("FRB").is_none() && g.get("FRZ").is_none());
+            assert_eq!(g["FR"]["inputs"]["strength"], 0.35);
+            assert_eq!(g["FR"]["inputs"]["steps"], g["Z"]["inputs"]["steps"]);
             assert_eq!(
-                g["FRZ"]["inputs"],
-                json!({"sigmas":["FRB",0],"denoise":0.35})
+                g["FR"]["inputs"]["scheduler"],
+                g["Z"]["inputs"]["scheduler"]
             );
             assert_eq!(
                 g["PG"],

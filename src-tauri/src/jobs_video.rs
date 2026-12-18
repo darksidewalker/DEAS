@@ -2815,6 +2815,33 @@ pub(crate) fn h3_schedule(
     }
 }
 
+/// REF2VA reference pictures (input-relative files) in the Director's `<Picture N>` order: its
+/// timeline items (references, then media) sorted by slot, then position, images only.
+pub(crate) fn h3_reference_pictures(i: &Value) -> Vec<Value> {
+    let h = &i["h3"];
+    if h["mode"] != "REF2VA" {
+        return Vec::new();
+    }
+    let references = h["references"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| (&r["slot"], json!("image"), &r["image"]));
+    let media = h["media"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| (&m["slot"], m["type"].clone(), &m["file"]));
+    let mut pictures: Vec<(i64, usize, Value)> = references
+        .chain(media)
+        .enumerate()
+        .filter(|(_, (_, kind, file))| kind == "image" && file.is_string())
+        .map(|(n, (slot, _, file))| (slot.as_i64().unwrap_or(n as i64), n, file.clone()))
+        .collect();
+    pictures.sort_by_key(|(slot, n, _)| (*slot, *n));
+    pictures.into_iter().map(|(_, _, file)| file).collect()
+}
+
 fn h3(i: &Value) -> Value {
     let h = &i["h3"];
     let mut items: Vec<Value> = h["references"]
@@ -2954,6 +2981,7 @@ fn h3(i: &Value) -> Value {
             sampling,
             f,
             (json!(["C", 0]), json!(["V", 0])),
+            &h3_reference_pictures(i),
         );
     }
     if upscale && refining {

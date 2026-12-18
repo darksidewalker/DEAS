@@ -168,6 +168,8 @@
   "downloads.installed.hashHelp": "计算哈希会完整读取文件一次；结果缓存在旁边的 .deas.json 中。未知文件还会通过张量哈希和 Forge/WebUI 附属文件（.civitai.info、.api_info.json、.json）进行检查。",
   "downloads.installed.integrity": "文件检查",
   "downloads.installed.truncated": "不完整的 safetensors：文件头需要文件中不存在的数据。请重新下载。",
+  "downloads.installed.trailingData": "受损的 safetensors：模型数据之后存在多余的字节（通常是其他工具附加的标记）。加载器可能会拒绝加载或因此崩溃。请删除多余的字节或重新下载。",
+  "downloads.installed.malformed": "受损的 safetensors：张量表无效（未知类型、间隙或重叠）。请重新下载。",
   "downloads.folder.clip": "CLIP",
   "downloads.folder.unet": "UNet",
   "downloads.folder.style_models": "风格模型",

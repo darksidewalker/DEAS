@@ -495,7 +495,6 @@
   "wizards.movie.forge.blocked.noText": "Önce sahnede ne olduğunu yazın; Prompt Forge istemi buradan yazar.",
   "wizards.movie.forge.blocked.noWriter": "Bu sahne modelinin henüz Prompt Forge yazarı yok.",
   "wizards.movie.forge.empty": "Prompt Forge istem döndürmedi.",
-  "wizards.movie.forge.unreadable": "Prompt Forge {names} okuyamıyor: Oluştur’un giriş/çıkış klasörleri dışında.",
   "wizards.movie.forge.forged": "Prompt Forge (MiniMax H3) tarafından yazıldı: başlangıç, bitiş ve konuşmalar metinde, tekrar eklenmez.",
   "wizards.movie.forge.one": "Prompt Forge ile yaz",
   "wizards.movie.forge.oneHint": "Prompt Forge’un MiniMax H3 Director’ı bu sahnenin istemini metninden, medyasından (etiketler, kişiler, ne alınacağı) ve uzunluğundan yazar. Bir şeyin yerini almadan önce görürsünüz.",

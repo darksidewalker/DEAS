@@ -77,6 +77,12 @@ pub mod model_check;
 pub mod model_families;
 pub mod movie_mix;
 pub mod movie_stitch;
+pub mod tve_finish;
+pub use tve_finish::{
+    native_tve_finish_cancel, native_tve_finish_inspect, native_tve_finish_pick_watermark,
+    native_tve_finish_plan, native_tve_finish_preview, native_tve_finish_start,
+    native_tve_finish_status,
+};
 pub mod movie_store;
 pub mod music_source;
 pub(crate) mod ram_reserve;
@@ -119,7 +125,13 @@ pub use media_delete::{
 };
 pub mod media_export;
 pub use media_export::{native_media_export_clean, native_media_export_clean_many};
+pub mod media_index;
 pub mod media_metadata;
+pub use media_index::{
+    native_media_index_cancel, native_media_index_get, native_media_index_query,
+    native_media_index_restore, native_media_index_scan, native_media_index_set,
+    native_media_index_status,
+};
 mod media_reference;
 pub use media::{
     native_media_copy_in, native_media_describe, native_media_folder_create,

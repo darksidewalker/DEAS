@@ -168,6 +168,8 @@
   "downloads.installed.hashHelp": "Das Hashen liest die Datei einmal komplett; das Ergebnis wird daneben als .deas.json gespeichert. Unbekannte Dateien werden zusätzlich per Tensor-Hash und über Forge/WebUI-Begleitdateien (.civitai.info, .api_info.json, .json) geprüft.",
   "downloads.installed.integrity": "Dateiprüfung",
   "downloads.installed.truncated": "Unvollständige safetensors: der Header erwartet Daten, die die Datei nicht enthält. Erneut herunterladen.",
+  "downloads.installed.trailingData": "Beschädigte safetensors: zusätzliche Bytes nach den Modelldaten (oft ein Marker, den ein anderes Tool angehängt hat). Loader können sie ablehnen oder damit abstürzen. Zusätzliche Bytes entfernen oder die Datei erneut herunterladen.",
+  "downloads.installed.malformed": "Beschädigte safetensors: die Tensor-Tabelle ist ungültig (unbekannter Typ, Lücke oder Überlappung). Erneut herunterladen.",
   "downloads.folder.clip": "CLIP",
   "downloads.folder.unet": "UNet",
   "downloads.folder.style_models": "Style-Modelle",

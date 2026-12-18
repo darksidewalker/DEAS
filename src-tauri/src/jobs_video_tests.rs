@@ -1620,6 +1620,52 @@ fn h3_derope_second_pass_sits_behind_the_baseline_gate() {
 }
 
 #[test]
+fn ref2va_face_refine_sees_the_reference_pictures_in_picture_order() {
+    let mut i = h3();
+    i["h3"]["mode"] = json!("REF2VA");
+    // Director order: images by slot, then timeline position; other media are not pictures.
+    i["h3"]["references"] = json!([]);
+    i["h3"]["media"] = json!([
+        {"slot":3,"type":"image","file":"deas-inputs/c.png"},
+        {"slot":0,"type":"image","file":"deas-inputs/a.png"},
+        {"slot":1,"type":"audio","file":"deas-inputs/voice.wav"},
+        {"slot":2,"type":"image","file":"deas-inputs/b.png"}
+    ]);
+    assert_eq!(
+        crate::jobs_video::h3_reference_pictures(&i),
+        vec![
+            json!("deas-inputs/a.png"),
+            json!("deas-inputs/b.png"),
+            json!("deas-inputs/c.png")
+        ]
+    );
+    i["faceRefine"] = face_block();
+    let g = compile(&i).unwrap();
+    assert_eq!(g["FRC"]["class_type"], "MiniMaxH3ReferenceToVideo");
+    for (n, file) in ["a", "b", "c"].iter().enumerate() {
+        assert_eq!(
+            g["FRC"]["inputs"][format!("ref_images.ref_image_{n}")],
+            json!([format!("FRI{n}"), 0])
+        );
+        assert_eq!(
+            g[format!("FRI{n}")]["inputs"]["image"],
+            json!(format!("deas-inputs/{file}.png"))
+        );
+    }
+    // The refine runs its own schedule from the generation's steps and scheduler.
+    assert_eq!(g["FR"]["inputs"]["steps"], g["Z"]["inputs"]["steps"]);
+    assert_eq!(g["FR"]["inputs"]["scheduler"], json!("simple"));
+    // Other modes keep the text-only conditioning.
+    let mut fl = h3();
+    fl["faceRefine"] = face_block();
+    assert!(crate::jobs_video::h3_reference_pictures(&fl).is_empty());
+    assert_eq!(
+        compile(&fl).unwrap()["FRC"]["class_type"],
+        "MiniMaxH3ImageToVideo"
+    );
+}
+
+#[test]
 fn derope_and_face_refine_run_on_the_base_decode_before_the_latent_upscale() {
     let mut i = h3();
     i["videoPost"] =
@@ -3683,11 +3729,12 @@ fn h3_face_refine_chains_after_decode_behind_the_baseline_gate() {
     assert_eq!(g["FR"]["inputs"]["audio"], json!(["SD", 1]));
     assert_eq!(g["FR"]["inputs"]["fps"], json!(["D", 8]));
     assert_eq!(g["FRG"]["inputs"]["model"], g["B"]["inputs"]["model"]);
-    // The 4-step fixture at 0.35 would run one step: refine extends the generation schedule.
-    assert_eq!(g["FRZ"]["inputs"]["sigmas"], json!(["FRB", 0]));
-    let mut own = g["Z"].clone();
-    own["inputs"]["steps"] = json!(6);
-    assert_eq!(g["FRB"], own);
+    // The adapter builds the face schedule (>= 2 steps) from the generation's steps/scheduler.
+    assert!(g.get("FRB").is_none() && g.get("FRZ").is_none());
+    assert_eq!(
+        (&g["FR"]["inputs"]["strength"], &g["FR"]["inputs"]["steps"]),
+        (&json!(0.35), &json!(4))
+    );
     // Generation guides stay out of the refine conditioning.
     assert_eq!(g["FRG"]["inputs"]["conditioning"], json!(["FRC", 0]));
     assert_eq!(

@@ -500,7 +500,7 @@ const referencesButton=useRef<HTMLButtonElement>(null);
  const [samVideoCuts,setSamVideoCuts]=usePref('studio.run.samVideoCuts',false,isBoolean);
  const [samVideoSceneThreshold,setSamVideoSceneThreshold]=usePref('studio.run.samVideoSceneThreshold',0.3,isNumber);
  // Off by default; denoise/crop/feather start from the reference node's defaults (unverified on H3 quality).
- const [faceRefine,setFaceRefine]=usePref<FaceRefineSettings>('studio.run.faceRefine',{auto:false,denoise:0.3,cropFactor:2.5,feather:6,prompt:''},isFaceRefineSettings);
+ const [faceRefine,setFaceRefine]=usePref<FaceRefineSettings>('studio.run.faceRefine',{auto:false,denoise:0.25,cropFactor:2.5,feather:6,prompt:'',minFace:24},isFaceRefineSettings);
  const [imageFaceRefine,setImageFaceRefine]=usePref('studio.run.imageFaceRefine',false,isBoolean);
  const samVideoSettings={cuts:samVideoCuts,sceneThreshold:samVideoSceneThreshold,checkpoint:samCheckpoint,threshold:samThreshold,maxObjects:samVideoMax,detectInterval:samVideoInterval,startSeconds:samVideoStart,durationSeconds:samVideoDuration};
  const [samBusy,setSamBusy]=useState(false);const [nativeRefining,setNativeRefining]=useState(false);const [samStatus,setSamStatus]=useState('');
@@ -2440,6 +2440,29 @@ const promptTools=forgeContext&&<>
  };
  // A fixed canvas keeps its own aspect visible: the matching preset, else custom with the reduced ratio.
  const restoreAspect=(w:number,h:number)=>{const a=aspectOf(w,h);setAspect(a.aspect);if(a.custom){setAspectWidth(a.custom.width);setAspectHeight(a.custom.height);}};
+ // "Use these settings" changes only what must change (owner rule 2026-12-18). A restored component that
+ // Auto would pick for that family stays Auto; "All files" opens only for a slot whose file the filtered
+ // list does not hold, and is never closed by a restore.
+ const keepAuto=(f:Family|undefined,slot:ComponentSlot,file:string|undefined,open:Partial<Record<ComponentSlot,boolean>>,second=false):string=>{
+  if(!file)return '';
+  const filtered=!f?[]:second?componentFilesNamed(models??[],f.clip?.encoders?.[1]?[f.clip.encoders[1]]:[]):componentFiles(models??[],f,slot);
+  if(filtered[0]===file)return '';
+  if(!filtered.includes(file))open[slot]=true;
+  return file;
+ };
+ const openAll=(open:Partial<Record<ComponentSlot,boolean>>)=>{if(Object.keys(open).length)setComponentOverrides(v=>({...v,...open}));};
+ // The current resolution mode/aspect stay when they already yield the restored size; else only the aspect
+ // moves when that suffices; a size neither reaches is pinned as before.
+ const restoreCanvas=(w:number,h:number,f:Family|undefined)=>{
+  const model=f?.defaults??{width:1024,height:1024},g=f?.multiple??16;
+  // The mode as the restored family sees it (Model size needs family defaults, like `resolution` above).
+  const mode=resolutionPref==='model'&&!f?.defaults?'fixed':resolutionPref;
+  const yields=(a:string,custom:Size)=>{const s=canvasSize(a,mode,custom,megapixels,{width,height},model,undefined,g);return s.width===w&&s.height===h;};
+  if(mode==='fixed'?width===w&&height===h:aspect!=='auto'&&yields(aspect,{width:aspectWidth,height:aspectHeight}))return;
+  const a=aspectOf(w,h);
+  if(mode!=='fixed'&&yields(a.aspect,a.custom??{width:aspectWidth,height:aspectHeight})){setAspect(a.aspect);if(a.custom){setAspectWidth(a.custom.width);setAspectHeight(a.custom.height);}return;}
+  setWidth(w);setHeight(h);setResolution('fixed');restoreAspect(w,h);
+ };
  // A DEAS post-process output (Upscale alone, or a model-upscale refine) records the post pass with the
  // controls current at that time, not the generation. Its source upload under the input root carries the
  // generation's own embedded settings, so restore those plus the post pass that produced this file.
@@ -2464,7 +2487,7 @@ const promptTools=forgeContext&&<>
  const applySettings=(s:GenerationSettings):string[]=>{
   rememberDraft();
   setFaceRefine({...faceRefine,auto:false});setImageFaceRefine(false);
-  setLyingSigma(s.lyingSigma&&isLyingSigma(s.lyingSigma)?{...s.lyingSigma}:{...defaultLyingSigma});
+  setLyingSigma(s.lyingSigma&&isLyingSigma(s.lyingSigma)?{...s.lyingSigma}:{...lyingSigma,factor:0});
   setMossSkip(s.skipLayers??'');
   const skipped=(s.skipped??[]).map(item=>item==='video.intent'?t('studio.run.metadata.videoPartial'):item);
   const restoredModel=s.checkpoint?resolveMetadataModel(allModels,s.checkpoint):undefined;
@@ -2497,8 +2520,9 @@ const promptTools=forgeContext&&<>
   for(const [key,value,list,set] of [['sampler',s.sampler,choices?.samplers,setSampler],['scheduler',s.scheduler,choices?.schedulers,setScheduler]] as const){
    if(!value)continue;if(list&&!list.includes(value))skipped.push(`${t(key==='sampler'?'studio.recipe.sampler':'studio.recipe.scheduler')}: ${value}`);else set(value);
   }
-  if(s.width&&s.height){setWidth(s.width);setHeight(s.height);setResolution('fixed');restoreAspect(s.width,s.height);}
-  if(s.textEncoder!==undefined||s.vae!==undefined){setTextEncoder(s.textEncoder??'');setTextEncoder2(s.textEncoder2??'');if(s.vae!==undefined)setVae(s.vae);setComponentOverrides(v=>({...v,textEncoders:true,vaes:true}));}
+  const settingsFamily=restoredModel?restoredFamily:family;
+  if(s.width&&s.height)restoreCanvas(s.width,s.height,settingsFamily);
+  if(s.textEncoder!==undefined||s.vae!==undefined){const open={};setTextEncoder(keepAuto(settingsFamily,'textEncoders',s.textEncoder,open));setTextEncoder2(keepAuto(settingsFamily,'textEncoders',s.textEncoder2,open,true));if(s.vae!==undefined)setVae(keepAuto(settingsFamily,'vaes',s.vae,open));openAll(open);}
   if(s.loras){const candidates=(models??[]).filter(m=>m.category==='loras');setLoras(s.loras.flatMap(l=>{const m=resolveMetadataModel(candidates,l.name);if(!m)skipped.push(`LoRA: ${l.name}`);return m?[{name:m.name,strength:l.strength,enabled:true}]:[];}));}
   return skipped;
  };
@@ -2578,7 +2602,7 @@ const promptTools=forgeContext&&<>
    }
    // Music restores only music state; image/video controls keep their current values.
    setMusicStyle(intent.style);setMusicLyrics(intent.lyrics);setMusicPlanning(intent.planning);
-   if(isAceMusicIntent(intent)){setAceProfilePref(JSON.stringify([matching.length===1?matching[0].path:undefined,intent.family]));setMusicAce({...intent.ace});setAceDuration(intent.maxDuration);setTextEncoder(intent.diffusion?.textEncoder??'');setTextEncoder2(intent.diffusion?.textEncoder2??'');setVae(intent.diffusion?.vae??'');setComponentOverrides({textEncoders:true,vaes:true,audioVaes:true,textProjections:true});}
+   if(isAceMusicIntent(intent)){setAceProfilePref(JSON.stringify([matching.length===1?matching[0].path:undefined,intent.family]));setMusicAce({...intent.ace});setAceDuration(intent.maxDuration);const aceFamily=matching.length===1?familyOf(matching[0]):family,open:Partial<Record<ComponentSlot,boolean>>={};setTextEncoder(keepAuto(aceFamily,'textEncoders',intent.diffusion?.textEncoder,open));setTextEncoder2(keepAuto(aceFamily,'textEncoders',intent.diffusion?.textEncoder2,open,true));setVae(keepAuto(aceFamily,'vaes',intent.diffusion?.vae,open));openAll(open);}
    else setMusicGeneration({...intent.generation});
    if(intent.mode==='t2m'){setMusicDuration({...musicDuration,t2m:intent.maxDuration});if(!isAceMusicIntent(intent)&&intent.abc)setMusicAbc({...intent.abc});}
    else {setMusicDuration({...musicDuration,cover:intent.maxDuration});setMusicEncoder(intent.audioEncoder);}
@@ -2593,16 +2617,18 @@ const promptTools=forgeContext&&<>
   setPositive(intent.positivePrompt);setNegative(intent.negativePrompt);
   fixedSeed(intent.seed);setCheckpoint(isVideoIntent(intent)?intent.model:intent.checkpoint);
   setSteps(intent.steps);setCfg(intent.cfg);setSampler(intent.sampler);setScheduler(intent.scheduler);
-  setLyingSigma(isImageIntent(intent)&&intent.lyingSigma?{...intent.lyingSigma}:{...defaultLyingSigma});
+  setLyingSigma(isImageIntent(intent)&&intent.lyingSigma?{...intent.lyingSigma}:{...lyingSigma,factor:0});
  setAnimaLoraRemap(isImageIntent(intent)&&intent.animaLoraRemap===true);
   setMossSkip(isImageIntent(intent)?intent.skipLayers??'':'');
-  setWidth(intent.width);setHeight(intent.height);setResolution('fixed');
-  if(['i2i','i2v','v2v','ref2v'].includes(value.pipeline))setAspect('auto');else restoreAspect(intent.width,intent.height);
+  const historyFamily=matching.length===1?familyOf(matching[0]):family;
+  // A source pipeline's canvas follows its (not yet chosen) source, so the size is pinned with aspect Auto as before.
+  if(['i2i','i2v','v2v','ref2v'].includes(value.pipeline)){setWidth(intent.width);setHeight(intent.height);setResolution('fixed');setAspect('auto');}
+  else restoreCanvas(intent.width,intent.height,historyFamily);
   setLoras((intent.loras??[]).map(l=>({...l,enabled:true})));setOptions({...value.options,outputNaming:outputNamingTemplate(optionsPref.outputNaming)});
   setDialRows(fromDials(isVideoIntent(intent)&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?intent.dials:undefined));
-  setPipeline(value.pipeline);setComponentOverrides({textEncoders:true,vaes:true,audioVaes:true,textProjections:true});
+  setPipeline(value.pipeline);const open:Partial<Record<ComponentSlot,boolean>>={};
   setImageRefs(value.references.map(ref=>({item:{name:ref.name,media:'image',src:''},strength:ref.strength})));
-  setPost(false);setPostTiled(false);setUpscale(2);setUpscaleModel('');setInputScaling('off');setEdit('resample');
+  setPost(false);setInputScaling('off');setEdit('resample');
   if(isVideoIntent(intent)){
    setTve(fromVideoPost(intent.videoPost));setDerope(fromDerope(intent.videoPost?.derope));audioEnhance.restore(intent.audioEnhance);
    setStreamDecode(intent.streamDecode===true);
@@ -2613,24 +2639,27 @@ const promptTools=forgeContext&&<>
    }
    if(intent.family==='ltx-2')setLtxLatent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...ltxLatent,enabled:false});
   }
-  setWildcardEnabled(false);setRefVision('');setVideo(defaultVideo);setH3Scaling('Fill and crop');setSourceStrength(1);setSourceAudio(false);
+  setWildcardEnabled(false);setSourceAudio(false);
   if(isVideoIntent(intent)){
-   setTextEncoder(intent.textEncoder);setTextEncoder2('');setVae(intent.vae);
-   const shared={...defaultVideo,seconds:intent.frames/intent.frameRate,fps:intent.frameRate};
-   if(intent.family==='ltx-2'){setVideo({...shared,passes:intent.ltx.passes,upscaler:intent.ltx.spatialUpscaler??'',audioVae:intent.ltx.audioVae,textProjection:intent.ltx.textProjection??''});setSourceStrength(intent.ltx.sourceStrength??1);}
-   else if(intent.family==='wan'){setVideo({...shared,shiftHigh:intent.wan.shiftHigh,shiftLow:intent.wan.shiftLow,refinerStep:intent.wan.refinerStep});setSlotModels({low:intent.wan.lowModel});}
-   else {setVideo({...shared,audioVae:intent.h3.audioVae,shiftVideo:intent.h3.shiftVideo,shiftAudio:intent.h3.shiftAudio});setH3Scaling(intent.h3.inputScaling??'Fill and crop');}
+   setTextEncoder(keepAuto(historyFamily,'textEncoders',intent.textEncoder,open));setTextEncoder2('');setVae(keepAuto(historyFamily,'vaes',intent.vae,open));
+   // Every field the family reads comes from the intent; other families' video fields keep their values.
+   const shared={seconds:intent.frames/intent.frameRate,fps:intent.frameRate};
+   if(intent.family==='ltx-2'){const ltx=intent.ltx;setVideo(v=>({...v,...shared,passes:ltx.passes,upscaler:ltx.spatialUpscaler??'',audioVae:keepAuto(historyFamily,'audioVaes',ltx.audioVae,open),textProjection:keepAuto(historyFamily,'textProjections',ltx.textProjection,open)}));setSourceStrength(ltx.sourceStrength??1);}
+   else if(intent.family==='wan'){const wan=intent.wan;setVideo(v=>({...v,...shared,shiftHigh:wan.shiftHigh,shiftLow:wan.shiftLow,refinerStep:wan.refinerStep}));setSlotModels({low:wan.lowModel});}
+   else {const h3=intent.h3;setVideo(v=>({...v,...shared,audioVae:keepAuto(historyFamily,'audioVaes',h3.audioVae,open),shiftVideo:h3.shiftVideo,shiftAudio:h3.shiftAudio}));setH3Scaling(h3.inputScaling??'Fill and crop');}
   }else{
-   setTextEncoder(intent.diffusion?.textEncoder??'');setTextEncoder2(intent.diffusion?.textEncoder2??'');setVae(intent.diffusion?.vae??'');
-   setDenoise(intent.denoise??0.6);setInpaintDenoise(intent.denoise??0.8);setEdit(intent.inputMask?'inpaint':'resample');setMaskBlur(intent.maskBlur??0);setInpaintOnlyMasked(false);
+   setTextEncoder(keepAuto(historyFamily,'textEncoders',intent.diffusion?.textEncoder,open));setTextEncoder2(keepAuto(historyFamily,'textEncoders',intent.diffusion?.textEncoder2,open,true));setVae(keepAuto(historyFamily,'vaes',intent.diffusion?.vae,open));
+   // A text-to-image intent carries no denoise/mask: those controls keep their values.
+   if(intent.denoise!==undefined){setDenoise(intent.denoise);setInpaintDenoise(intent.denoise);}setEdit(intent.inputMask?'inpaint':'resample');if(intent.inputMask)setMaskBlur(intent.maskBlur??0);setInpaintOnlyMasked(false);
    setRefVision(intent.imageReference?.visionModel??'');
    if(intent.wildcard){setWildcard(structuredClone(intent.wildcard));setWildcardEnabled(true);}
-   if(intent.h3Edit){setVideo({...defaultVideo,shiftVideo:intent.h3Edit.shiftVideo,shiftAudio:intent.h3Edit.shiftAudio,...(intent.h3Edit.audioVae?{audioVae:intent.h3Edit.audioVae}:{})});setH3Ref2Img(intent.h3Edit.ref2img===true||!!intent.h3Edit.refmods?.length);setH3Denoise(intent.denoise??1);setH3Latent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...h3Latent,enabled:false});setImageRefmods(intent.h3Edit.refmods?.map(r=>({name:r.name,strength:r.strength,description:r.description??''}))??[]);}
+   if(intent.h3Edit){const edit=intent.h3Edit;setVideo(v=>({...v,shiftVideo:edit.shiftVideo,shiftAudio:edit.shiftAudio,...(edit.audioVae?{audioVae:keepAuto(historyFamily,'audioVaes',edit.audioVae,open)}:{})}));setH3Ref2Img(intent.h3Edit.ref2img===true||!!intent.h3Edit.refmods?.length);setH3Denoise(intent.denoise??1);setH3Latent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...h3Latent,enabled:false});setImageRefmods(intent.h3Edit.refmods?.map(r=>({name:r.name,strength:r.strength,description:r.description??''}))??[]);}
    if(intent.refine){setPost(true);setPostTiled(!!intent.refine.tiled);setUpscale(intent.refine.width/intent.width);setRefineDenoise(intent.refine.denoise);setUpscaleModel(intent.refine.upscaleModel??'');}
    // A still intent's own RTX stage seeds the shared TVE memory; each field is assigned only when the intent carries it.
    const stillRtx=intent.rtxPost;
    if(stillRtx)setTve({...tve,rtxUpscale:!!stillRtx.upscale,...(stillRtx.upscale?{rtxMode:stillRtx.upscale.mode,rtxQuality:stillRtx.upscale.quality,rtxScale:stillRtx.upscale.scale}:{}),denoise:!!stillRtx.denoise,...(stillRtx.denoise?{denoiseQuality:stillRtx.denoise}:{}),deblur:!!stillRtx.deblur,...(stillRtx.deblur?{deblurQuality:stillRtx.deblur}:{})});
   }
+  openAll(open);
   return true;
  };
  const tile=(m:LocalModel,pressed:boolean,onClick:()=>void,extra?:React.ReactNode,reason='',warning='' )=>{const choosing=bulkSelecting&&familyEditable(m);const backendHint=modelsDir&&m.category==='loras'&&!m.path?t('studio.run.backendOnlyLora'):undefined;return <li key={identity(m)} data-family-selected={choosing&&bulkPaths.has(m.path)||undefined}>{choosing&&<input className="studio-family-choice" type="checkbox" aria-label={t('library.selectModel',{name:m.name})} checked={bulkPaths.has(m.path)} onChange={()=>toggleBulkPath(m.path)}/>}<ModelMetadataTarget model={m} actions={m.path&&(m.category==='loras'||modelCategories.includes(m.category))?[{label:t(isFavorite(m.path)?'library.unfavoriteAction':'library.favoriteAction'),onClick:()=>toggleFavorite(m.path)}]:[]}><button type="button" aria-label={m.name} aria-description={backendHint} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-pressed={pressed} aria-disabled={!choosing&&!!reason} data-family-mismatch={!!warning||undefined} data-backend-only={!!backendHint||undefined} title={backendHint?[m.name,backendHint].join('\n'):reason?t(reason):warning?t(warning):m.name} onClick={()=>{if(choosing)toggleBulkPath(m.path);else if(!reason)onClick();}}><ModelPreview model={m} fallback={<span className="wb-thumb" aria-hidden="true">◆</span>}/><span className="wb-tile-name">{shortName(m.name)}</span>{familyOf(m)&&<small className="wb-family">{familyOf(m)!.name}</small>}<ModelDeclaredBadge model={m} compact/>{isFavorite(m.path)&&<span className="wb-lora-favorite" aria-label={t('library.favorites')}>★</span>}</button></ModelMetadataTarget>{!choosing&&extra}</li>;};

@@ -28,3 +28,26 @@
 .download-controls .library-media label.media-depth { display: flex; }
 /* Narrow: stack and let the view scroll internally; the browser keeps a usable fixed share for its own scroller. */
 @media (max-width: 760px) { .library-media { grid-template-columns: minmax(0, 1fr); grid-template-rows: 28rem auto; overflow: hidden auto; overscroll-behavior: contain; } .library-media-details { overflow: visible; } }
+/* Media index: details section and the facet bar (layout only). */
+.media-index-details { display: grid; gap: .4rem; min-width: 0; padding: .4rem 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.media-tag-add { display: flex; gap: .4rem; min-width: 0; }
+.media-tag-add input { flex: 1 1 8rem; min-width: 0; }
+.media-tag-add button, .media-index-details > button { padding: .3rem .6rem; font-size: .78rem; justify-self: start; }
+.media-notes { display: grid; gap: .2rem; font-size: .78rem; }
+.media-notes textarea { width: 100%; min-width: 0; box-sizing: border-box; resize: vertical; }
+.media-index-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .35rem .5rem; flex: none; padding: 0 0 .4rem; min-width: 0; }
+.media-index-facet { display: grid; gap: 2px; min-width: 0; font-size: .7rem; color: var(--muted); }
+.media-index-facet select { width: auto; max-width: 14rem; }
+.media-index-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-left: auto; }
+.media-index-bar .wb-dock-action { padding: .25rem .55rem; font-size: .75rem; }
+.media-index-bar > p { flex: 1 0 100%; }
+.download-controls .library-media .media-index-facet select { width: auto; max-width: 14rem; padding: 3px 6px; }
+.download-controls .library-media label.media-index-facet { display: grid; }
+.library-media-details.is-blurred :is(.movie-player-picture img, .library-media-still) { filter: blur(18px); transition: filter .15s; }
+.library-media-details.is-blurred :is(.movie-player-picture:is(:hover, :focus-visible) img, .library-media-still:hover) { filter: none; }
+/* Review (L-06 M6): its toolbar wraps inside the shared viewer bar. */
+.media-review-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.media-review-state { font-size: .8rem; color: var(--gold); white-space: nowrap; }
+.media-review-tools .media-error, .media-review-tools .media-help { white-space: pre-line; max-width: 28rem; }
+.media-review-info { display: grid; gap: .6rem; align-content: start; }
+.wb-viewer.media-review { background: rgb(var(--deep-rgb) / 0.96); }

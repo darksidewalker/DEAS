@@ -55,7 +55,7 @@
   "forge.role.custom": "Custom",
   "forge.detect": "Find people",
   "forge.detectHelp": "Needs a vision model. Detection creates candidates; current boxes change only when you use them. Matching counts retain the existing identities left to right. Cancel discards the result and requests a best-effort stop.",
-  "forge.detectInput": "Detection needs an installed backend and a picture in its input or output folder. Manual boxes still work.",
+  "forge.detectInput": "Detection needs an installed backend and a picture from a file. Manual boxes still work.",
   "forge.detecting": "Finding people…",
   "forge.detectApply": "Use detected boxes (replace current)",
   "forge.detectCount": "Detected {count} people. Review numbering after applying.",

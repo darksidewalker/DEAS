@@ -8,7 +8,7 @@ describe('shared model decisions',()=>{
   expect(checkLoraForExecution(lora).compatibility).toBe('unknown');
   expect(checkModel(lora).compatibility).toBe('blocked');
   expect(checkLoraForExecution({...lora,category:'checkpoints'}).compatibility).toBe('blocked');
-  for(const issue of [{integrity:'truncated'},{metadataError:'stale'},{check:{...lora.check!,reasons:[{code:'conflict'},{code:'futureBlocker'}]}}])expect(checkLoraForExecution({...lora,...issue}).compatibility).toBe('blocked');
+  for(const issue of [{integrity:'truncated'},{integrity:'trailingData'},{integrity:'malformed'},{metadataError:'stale'},{check:{...lora.check!,reasons:[{code:'conflict'},{code:'futureBlocker'}]}}])expect(checkLoraForExecution({...lora,...issue}).compatibility).toBe('blocked');
  });
  it('keeps unknown checkpoints and unknown quantizations unknown, not incompatible',()=>{
   expect(checkModel(model()).compatibility).toBe('unknown');

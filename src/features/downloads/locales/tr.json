@@ -168,6 +168,8 @@
   "downloads.installed.hashHelp": "Hashleme dosyanın tamamını bir kez okur; sonuç yanına .deas.json olarak kaydedilir. Bilinmeyen dosyalar ayrıca tensör karmasıyla ve Forge/WebUI yan dosyalarıyla (.civitai.info, .api_info.json, .json) kontrol edilir.",
   "downloads.installed.integrity": "Dosya denetimi",
   "downloads.installed.truncated": "Eksik safetensors: başlık dosyada olmayan veriyi bekliyor. Yeniden indirin.",
+  "downloads.installed.trailingData": "Hasarlı safetensors: model verisinden sonra fazla baytlar bulunuyor (çoğu zaman başka bir aracın eklediği bir işaret). Yükleyiciler bunu reddedebilir veya çökebilir. Fazla baytları kaldırın veya yeniden indirin.",
+  "downloads.installed.malformed": "Hasarlı safetensors: tensör tablosu geçersiz (bilinmeyen tür, boşluk veya çakışma). Yeniden indirin.",
   "downloads.folder.clip": "CLIP",
   "downloads.folder.unet": "UNet",
   "downloads.folder.style_models": "Stil modelleri",

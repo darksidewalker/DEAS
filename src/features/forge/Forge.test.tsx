@@ -520,7 +520,7 @@ it.each(['I2VA', 'FL2VA', 'L2VA', 'REF2VA'])('standalone H3 %s shows truthful vi
     { name: 'last.png', path: '/env/output/scenes/last.png', kind: 'file', symlink: false, media: 'image', size: 1, modified: 1 },
   ] }) : base(command, args));
   const { container } = render(<I18nProvider><PromptForge endpoint="http://127.0.0.1:8188" root="/env" outputDir="/env/output/" onSend={vi.fn()}/></I18nProvider>);
-  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: 'Let the model see the pictures (needs a vision model)' })).toBeNull();
   fireEvent.click(await screen.findByText('first.png'));
   if (mode === 'FL2VA') fireEvent.click(screen.getByText('last.png'));
   const toggle = screen.queryByRole('checkbox', { name: 'Let the model see the pictures (needs a vision model)' }) as HTMLInputElement | null;
@@ -539,7 +539,7 @@ it.each(['I2VA', 'FL2VA', 'L2VA', 'REF2VA'])('standalone H3 %s shows truthful vi
   expect(forgeCalls().at(-1)!.body).toMatchObject({ easy: mode === 'REF2VA', see_pictures: mode === 'REF2VA', references });
   fireEvent.click(screen.getAllByRole('button', { name: 'Remove picture' })[0]);
   if (mode === 'FL2VA') fireEvent.click(screen.getByRole('button', { name: 'Remove picture' }));
-  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: 'Let the model see the pictures (needs a vision model)' })).toBeNull();
   expect(container.querySelector('[data-forge-auto-see]')).toBeNull();
   if (mode === 'REF2VA') {
     fireEvent.change(container.querySelector('[data-forge-brief]')!, { target: { value: 'text only' } });

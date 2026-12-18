@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { WildcardRules } from '../../lib/wildcard';
 import { useI18n } from '../../i18n/I18nProvider';
-import { cancelForge, forgeError, forgeH3, forgeModels, labelCharacters, nativeForgeCancel, nativeForgeWrite, nativeTarget, nativeWriteModel, readCast, writePrompt, type ForgeModels, type H3Continuity, type H3Reference, type NativeSegment } from '../../lib/forge';
+import { cancelForge, forgeError, forgeH3, forgePicture, forgeModels, labelCharacters, nativeForgeCancel, nativeForgeWrite, nativeTarget, nativeWriteModel, readCast, writePrompt, type ForgeModels, type H3Continuity, type H3Reference, type NativeSegment } from '../../lib/forge';
 import { isString, readPref, usePref } from '../../lib/preferences';
 import { discoverLlmModels, hasLlmConfiguration, requestLlmSetup } from '../../lib/llm';
 import { checkModel } from '../../lib/modelCheck';
@@ -125,17 +125,17 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
     busyCallback.current?.(false);
   }, []);
   // A draft fits only the run it was written for: mode, duration, canvas, references and model (as the Director checks on Apply).
-  const hasPictures = !!h3?.references.some(r => r.kind === 'image' && r.path?.trim());
+  const hasPictures = !!h3?.references.some(r => r.kind === 'image' && forgePicture(r));
   const labelledPictures = !!h3?.easy && h3.mode === 'REF2VA';
   const seeing = labelledPictures && hasPictures && see;
   const frames = !!h3 && ['I2VA', 'FL2VA', 'L2VA'].includes(h3.mode);
   const castKeys = frames
-    ? [...new Set(h3!.references.filter(r => r.kind === 'image' && r.path).flatMap(r => r.boxes?.length ? r.boxes.map(b => String(b.n)) : r.who?.map(String) ?? []))].sort((a, b) => Number(a) - Number(b))
+    ? [...new Set(h3!.references.filter(r => r.kind === 'image' && forgePicture(r)).flatMap(r => r.boxes?.length ? r.boxes.map(b => String(b.n)) : r.who?.map(String) ?? []))].sort((a, b) => Number(a) - Number(b))
     : h3?.easy ? [...new Set(h3.references.flatMap(r => [r.easy_role, r.picture_kinds?.[0]].some(kind => kind === 'pose' || kind === 'custom') ? [] : r.easy_role === 'place' || r.easy_role === 'style' ? [r.easy_role] : (r.boxes?.length?r.boxes.map(b=>String(b.n)):r.picture_kinds?.includes('character')&&r.who?.length?r.who.map(String):labelCharacters(r.easy_role))))].sort((a, b) => (Number(a) || 99) - (Number(b) || 99)) : [];
   // Pose cards use the input path as identity; only the wire key follows picture order.
   const pictures = h3?.references.filter(r => r.kind === 'image') ?? [];
-  if (h3?.easy && !frames) castKeys.push(...pictures.filter(r => r.easy_role === 'pose' && r.path).map(r => `pose:${r.path}`));
-  const wireKey = (key: string) => key.startsWith('pose:') ? `pose@${pictures.findIndex(r => `pose:${r.path}` === key) + 1}` : key;
+  if (h3?.easy && !frames) castKeys.push(...pictures.filter(r => r.easy_role === 'pose' && forgePicture(r)).map(r => `pose:${forgePicture(r)}`));
+  const wireKey = (key: string) => key.startsWith('pose:') ? `pose@${pictures.findIndex(r => `pose:${forgePicture(r)}` === key) + 1}` : key;
   const [cards, setCards] = useState<Record<string, string>>({});
   const [reading, setReading] = useState('');
   const readRequest = useRef<object | null>(null);

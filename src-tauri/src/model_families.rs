@@ -511,35 +511,54 @@ fn shapes_match(f: &Family, shapes: &TensorShapes) -> bool {
 
 /// Validate tensor descriptors and payload bounds without reading any weight bytes.
 fn valid_tensors(head: &serde_json::Map<String, Value>, payload: u64) -> Option<()> {
+    tensor_defect(head, payload).is_none().then_some(())
+}
+
+/// One tensor descriptor's byte range; `None` when dtype, shape or offsets are not well-formed.
+fn tensor_range(tensor: &Value) -> Option<(u64, u64)> {
+    let width = match tensor.get("dtype")?.as_str()? {
+        "BOOL" | "U8" | "I8" | "F8_E4M3" | "F8_E5M2" | "F8_E4M3FN" => 1,
+        "BF16" | "F16" | "I16" | "U16" => 2,
+        "F32" | "I32" | "U32" => 4,
+        "F64" | "I64" | "U64" => 8,
+        _ => return None,
+    };
+    let shape = tensor.get("shape")?.as_array()?;
+    if shape.len() > 8 {
+        return None;
+    }
+    let bytes = shape
+        .iter()
+        .try_fold(width, |n: u64, d| n.checked_mul(d.as_u64()?))?;
+    let offsets = tensor.get("data_offsets")?.as_array()?;
+    if offsets.len() != 2 {
+        return None;
+    }
+    let (start, end) = (offsets[0].as_u64()?, offsets[1].as_u64()?);
+    (end.checked_sub(start)? == bytes).then_some((start, end))
+}
+
+/// Why a safetensors payload is not exactly covered by its tensors, or `None` when it is:
+/// `truncated` (a tensor reaches past the file end), `trailingData` (complete and contiguous,
+/// with bytes after the last tensor - an appended marker crashed the Windows dynamic-VRAM
+/// loader natively, PLAN P-06) or `malformed` (bad descriptor, unknown dtype, gap or overlap).
+fn tensor_defect(head: &serde_json::Map<String, Value>, payload: u64) -> Option<&'static str> {
     let mut ranges = Vec::new();
     for (key, tensor) in head {
         if key == "__metadata__" {
-            if !tensor.as_object()?.values().all(Value::is_string) {
-                return None;
+            if !tensor
+                .as_object()
+                .is_some_and(|m| m.values().all(Value::is_string))
+            {
+                return Some("malformed");
             }
             continue;
         }
-        let width = match tensor.get("dtype")?.as_str()? {
-            "BOOL" | "U8" | "I8" | "F8_E4M3" | "F8_E5M2" | "F8_E4M3FN" => 1,
-            "BF16" | "F16" | "I16" | "U16" => 2,
-            "F32" | "I32" | "U32" => 4,
-            "F64" | "I64" | "U64" => 8,
-            _ => return None,
+        let Some((start, end)) = tensor_range(tensor) else {
+            return Some("malformed");
         };
-        let shape = tensor.get("shape")?.as_array()?;
-        if shape.len() > 8 {
-            return None;
-        }
-        let bytes = shape
-            .iter()
-            .try_fold(width, |n: u64, d| n.checked_mul(d.as_u64()?))?;
-        let offsets = tensor.get("data_offsets")?.as_array()?;
-        if offsets.len() != 2 {
-            return None;
-        }
-        let (start, end) = (offsets[0].as_u64()?, offsets[1].as_u64()?);
-        if end.checked_sub(start)? != bytes || end > payload {
-            return None;
+        if end > payload {
+            return Some("truncated");
         }
         ranges.push((start, end));
     }
@@ -547,24 +566,29 @@ fn valid_tensors(head: &serde_json::Map<String, Value>, payload: u64) -> Option<
     let mut end = 0;
     for (start, next) in ranges {
         if start != end {
-            return None;
+            return Some("malformed");
         }
         end = next;
     }
-    (end == payload).then_some(())
+    (end != payload).then_some("trailingData")
 }
 
-/// safetensors payload completeness: header parses and every tensor range lies inside the file.
-/// `None` for other formats; `Some(false)` for a truncated/partial safetensors.
-pub fn intact(path: &Path) -> Option<bool> {
+/// The integrity defect of a safetensors file: `None` for other formats, `Some(None)` when intact,
+/// `Some(Some(code))` with a [`tensor_defect`] code; an unreadable header counts as `truncated`.
+pub fn integrity_defect(path: &Path) -> Option<Option<&'static str>> {
     if !safetensors(path) {
         return None;
     }
-    Some(
-        read_header(path)
-            .and_then(|(head, payload)| valid_tensors(&head, payload))
-            .is_some(),
-    )
+    Some(match read_header(path) {
+        Some((head, payload)) => tensor_defect(&head, payload),
+        None => Some("truncated"),
+    })
+}
+
+/// safetensors payload completeness: header parses and the tensors cover the payload exactly.
+/// `None` for other formats; `Some(false)` for a truncated, padded or malformed safetensors.
+pub fn intact(path: &Path) -> Option<bool> {
+    integrity_defect(path).map(|defect| defect.is_none())
 }
 
 fn safetensors(path: &Path) -> bool {
@@ -1460,6 +1484,50 @@ mod tests {
         std::fs::write(&complete, &full).unwrap();
         assert_eq!(intact(&complete), Some(true));
         assert_eq!(intact(&dir.path().join("x.pt")), None);
+    }
+
+    #[test]
+    fn integrity_defect_names_truncation_trailing_data_and_malformed_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, header: serde_json::Value, payload: &[u8]| {
+            let text = header.to_string();
+            let mut bytes = (text.len() as u64).to_le_bytes().to_vec();
+            bytes.extend(text.as_bytes());
+            bytes.extend(payload);
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let w = serde_json::json!({"w":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}});
+        assert_eq!(
+            integrity_defect(&write("ok.safetensors", w.clone(), &[0; 8])),
+            Some(None)
+        );
+        assert_eq!(
+            integrity_defect(&write("short.safetensors", w.clone(), &[0; 4])),
+            Some(Some("truncated"))
+        );
+        // The P-06 file: complete, contiguous tensors plus an appended text marker.
+        let mut marked = vec![0u8; 8];
+        marked.extend(b"\nL2P_bypass_example.safetensors_1785759870\n");
+        let trailing = write("marked.safetensors", w.clone(), &marked);
+        assert_eq!(integrity_defect(&trailing), Some(Some("trailingData")));
+        assert_eq!(intact(&trailing), Some(false));
+        let gap = serde_json::json!({"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]},
+            "b":{"dtype":"F32","shape":[1],"data_offsets":[8,12]}});
+        assert_eq!(
+            integrity_defect(&write("gap.safetensors", gap, &[0; 12])),
+            Some(Some("malformed"))
+        );
+        let dtype = serde_json::json!({"w":{"dtype":"Q4","shape":[2],"data_offsets":[0,8]}});
+        assert_eq!(
+            integrity_defect(&write("dtype.safetensors", dtype, &[0; 8])),
+            Some(Some("malformed"))
+        );
+        let short_header = dir.path().join("header.safetensors");
+        std::fs::write(&short_header, [200u8, 0, 0, 0, 0, 0, 0, 0, b'{']).unwrap();
+        assert_eq!(integrity_defect(&short_header), Some(Some("truncated")));
+        assert_eq!(integrity_defect(&dir.path().join("x.gguf")), None);
     }
 
     #[test]

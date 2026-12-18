@@ -3,6 +3,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import type { VideoPostInspection } from '../../lib/videoPost';
 import { VideoPostProcessing } from './VideoPostProcessing';
 import { TveBackendEnhance } from './TveBackendEnhance';
+import { TveFinish } from './TveFinish';
 import { MediaPanel } from '../media/MediaPanel';
 import { mediaTypes, mediaViews, type MediaRoots, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
 import { normalizedMediaPath, type MediaDeletion, type MediaItem } from '../../lib/media';
@@ -10,7 +11,7 @@ import { oneOf, usePref } from '../../lib/preferences';
 import './TrueVideoEnhancer.css';
 
 /** TVE tab: inspect a source (OS chooser or Media tile) and enhance it on the owned backend; the job joins the Studio queue. */
-export function TrueVideoEnhancer({ endpoint = '', roots, incoming }: { endpoint?: string; roots?: MediaRoots; /** Media's "Send to TVE": a local video to inspect as the source; `n` makes repeats of the same file count. */ incoming?: { item: MediaItem; n: number } } = {}) {
+export function TrueVideoEnhancer({ endpoint = '', roots, incoming, incomingFinish }: { endpoint?: string; roots?: MediaRoots; /** Media's "Send to TVE": a local video to inspect as the source; `n` makes repeats of the same file count. */ incoming?: { item: MediaItem; n: number }; /** Media's "Send to TVE Finish": videos appended to the Finish clip list. */ incomingFinish?: { items: MediaItem[]; n: number } } = {}) {
   const { t } = useI18n();
   const [source, setSource] = useState<VideoPostInspection | null>(null);
   const [picked, setPicked] = useState<MediaItem | null>(null);
@@ -49,5 +50,6 @@ export function TrueVideoEnhancer({ endpoint = '', roots, incoming }: { endpoint
       </section>
       <TveBackendEnhance endpoint={endpoint} source={source} disabled={busy}/>
     </div>
+    <TveFinish picked={picked} incoming={incomingFinish}/>
   </section>;
 }

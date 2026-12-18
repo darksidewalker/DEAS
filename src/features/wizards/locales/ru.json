@@ -495,7 +495,6 @@
   "wizards.movie.forge.blocked.noText": "Сначала опишите, что происходит в сцене; Prompt Forge напишет по этому промпт.",
   "wizards.movie.forge.blocked.noWriter": "Для этой модели сцен пока нет автора Prompt Forge.",
   "wizards.movie.forge.empty": "Prompt Forge не вернул промпт.",
-  "wizards.movie.forge.unreadable": "Prompt Forge не может прочитать {names}: вне папок ввода/вывода «Генерации».",
   "wizards.movie.forge.forged": "Написано Prompt Forge (MiniMax H3): начало, конец и реплики уже в тексте и не добавляются повторно.",
   "wizards.movie.forge.one": "Написать с Prompt Forge",
   "wizards.movie.forge.oneHint": "Director MiniMax H3 из Prompt Forge пишет промпт этой сцены по её тексту, медиа (метки, люди, что взять) и длине. Вы увидите его, прежде чем он что-то заменит.",

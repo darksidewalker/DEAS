@@ -32,8 +32,8 @@ it('references become the Director\'s labelled pictures with Cast cards from the
   const r = sceneForgeRequest(m, 'seg-1', settings);
   if ('blocked' in r) throw new Error(r.blocked);
   expect(r.request).toMatchObject({ mode: 'REF2VA', easy: true, duration: 5, output_canvas: { width: 1152, height: 672 }, cast: { 1: 'Anna, red coat', place: 'a dark hall' } });
-  expect(r.request.references.map(x => [x.path, x.easy_role, x.instructions])).toEqual([['anna.png', 'character-1', 'her coat'], ['hall.png', 'place', undefined], [undefined, 'style', undefined]]);
-  expect(r.unreadable).toEqual(['/elsewhere/x.png']);
+  // A picture outside the input/output folders keeps its file, to be uploaded when the request is sent.
+  expect(r.request.references.map(x => [x.path ?? x.local, x.easy_role, x.instructions])).toEqual([['anna.png', 'character-1', 'her coat'], ['hall.png', 'place', undefined], ['/elsewhere/x.png', 'style', undefined]]);
   m = setSceneInputs(film(), 'seg-1', { first: { path: '/out/start.png', media: 'image' } });
   const f = sceneForgeRequest(m, 'seg-1', settings);
   expect('request' in f && [f.request.mode, f.request.references[0].path, f.request.references[0].role]).toEqual(['I2VA', 'start.png [output]', 'keyframe']);

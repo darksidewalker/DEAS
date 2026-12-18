@@ -7,3 +7,8 @@ commands.allow = ["native_video_post_inspect", "native_video_post_inspect_path",
 identifier = "allow-native-audio-enhance"
 description = "Explicit audio post-export, consent-gated isolated runtime/model installation, read-only status and cancellation; retained sources and no-clobber output publication."
 commands.allow = ["native_audio_enhance_capabilities", "native_audio_enhance_export", "native_audio_enhance_cancel", "native_audio_enhance_install", "native_audio_enhance_install_cancel", "native_audio_enhance_install_status"]
+
+[[permission]]
+identifier = "allow-native-tve-finish"
+description = "TVE Finish: inspection of local clips, the copy/re-encode verdict, a PNG watermark chosen in the native open dialog, preview stills in the app cache, and one background local-FFmpeg export (trim, order, sound or silence, watermark, metadata stripped) to a file chosen in the native Save dialog, never replacing an existing file, with status and Stop. No backend, upload or GPU."
+commands.allow = ["native_tve_finish_inspect", "native_tve_finish_plan", "native_tve_finish_pick_watermark", "native_tve_finish_preview", "native_tve_finish_start", "native_tve_finish_status", "native_tve_finish_cancel"]

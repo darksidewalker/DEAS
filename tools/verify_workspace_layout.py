@@ -88,7 +88,9 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
   native_audio_enhance_capabilities:{clean:true,deep:false,stems:false},
   native_monitoring_sample:{at:0,source:'layout-fixture',cpu:null,ram:null,swap:null,disks:[],diskIo:null,gpus:[]},
   // Start-window preference (0.3.22) and multi-GPU enumeration (0.3.21): single-GPU fixture, default start mode.
-  native_window_read:'maximized',native_backend_gpus:null
+  native_window_read:'maximized',native_backend_gpus:null,
+  // TVE Finish (L-06 M7): TVE's mount asks whether an export is running; none here.
+  native_tve_finish_status:null
  };
  if(c==='native_install_plan'){f.calls.push({command:c,args:clone(a??{})});return {id:'layout-reopen',reopenId:'checked',request:a.request,steps:[],warnings:[],unsupportedOptions:[],canExecute:true};}
  if(c==='native_recipe_prerequisites'){
@@ -253,6 +255,16 @@ def verify(browser, url, shots):
                 page.screenshot(path=str(shots/f'workspace-{locale}-desktop.png'))
                 page.set_viewport_size({'width':390,'height':844})
                 page.screenshot(path=str(shots/f'workspace-{locale}-narrow.png'))
+        # P-08: on desktop the TVE tab honours the viewport — panes scroll inside, the host never does,
+        # and Finish stays inside the visible area. Narrow widths keep the page-style fallback (host scrolls).
+        for width, height in [(1440, 960), (1440, 420), (1024, 768)]:
+            page.set_viewport_size({'width': width, 'height': height})
+            page.locator('[data-studio-tab="tve"]').click()
+            page.wait_for_timeout(35)
+            state = page.evaluate("""()=>{const h=document.querySelector('.studio-generate-host:not([hidden])');const f=document.querySelector('.tve-finish');const hr=h.getBoundingClientRect(),fr=f.getBoundingClientRect();return {hostScroll:h.scrollHeight,hostClient:h.clientHeight,finishBottom:fr.bottom,hostBottom:hr.bottom};}""")
+            assert state['hostScroll'] <= state['hostClient'] + 2, (f'TVE tab grows past the viewport at {width}x{height}; panes must scroll inside', state)
+            assert state['finishBottom'] <= state['hostBottom'] + 2, (f'Finish is not inside the visible TVE area at {width}x{height}', state)
+            checks.append(f'TVE panes scroll inside the viewport at {width}x{height}')
         page.locator('[data-studio-tab="tve"]').click()
         page.evaluate("""()=>{
           document.querySelector('.studio-generate-host:not([hidden])').hidden=true;

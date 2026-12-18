@@ -393,13 +393,13 @@ test('Save pack is disabled when empty and saves RefMods-only packs through the 
  expect(saved.refmods).toEqual([{slot:1,name:'chars/hero',enabled:true,strength:0.4,description:'red coat'}]);
 });
 
-test('Director Forge context follows the intent: frame modes from first/last frame, REF2VA references in node order with input paths only',()=>{
+test('Director Forge context follows the intent: frame modes from first/last frame, REF2VA references in node order with input paths; other pictures keep their file for upload',()=>{
  const canvas={width:1024,height:576},base={media:null,lastFrame:null,refs:[],sourceAudio:false,seconds:5,canvas,inputRoot:'/env/in'};
  expect(h3ForgeContext({...base,pipeline:'t2v'})).toEqual({mode:'T2VA',duration:5,canvas,references:[],easy:false});
  const first=at('a.png','image'),last=at('z.png','image','/elsewhere');
  expect(h3ForgeContext({...base,pipeline:'t2v',lastFrame:last}).mode).toBe('L2VA');
  expect(h3ForgeContext({...base,pipeline:'i2v',media:first,lastFrame:last})).toEqual({mode:'FL2VA',duration:5,canvas,easy:false,references:[
-  {kind:'image',path:'a.png',role:'keyframe',subject_group:''},{kind:'image',role:'keyframe',subject_group:''}]});
+  {kind:'image',path:'a.png',role:'keyframe',subject_group:''},{kind:'image',local:'/elsewhere/z.png',role:'keyframe',subject_group:''}]});
  expect(h3ForgeContext({...base,pipeline:'v2v',media:at('v.mp4','video'),sourceAudio:true}).references).toEqual([{kind:'video',role:'motion',stream:'both'}]);
  const refs=[refAt('s.wav','audio',{trimStart:1,trimEnd:4}),refAt('v.mp4','video',{mediaMode:'audio'}),refAt('p.png','image')];
  expect(h3ForgeContext({...base,pipeline:'ref2v',refs}).references).toEqual([
@@ -554,16 +554,19 @@ test('people-image decode errors reach shared native Logs once, without sending 
  expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_logs_people_image_error')).toEqual([['native_logs_people_image_error']]);
 });
 
-test.each(['input','output'])('Find people on %s preserves existing identities and boxes until explicit Apply',async folder=>{
+test.each(['input','output','elsewhere'])('Find people on %s preserves existing identities and boxes until explicit Apply',async folder=>{
  vi.mocked(invoke).mockClear().mockImplementation(async(c,a)=>{
   if(c==='native_llm_read')return {provider:'ollama',baseUrl:'http://localhost:11434'};
   const route=(a as {route?:string})?.route;
   if(c==='native_forge'&&route==='models')return {models:[{id:'vision:model',label:'Vision fixture'}],errors:{},creativity:[],shot_counts:[],default_shots:'Auto'};
   if(c==='native_forge'&&route==='people')return {people:[{box:[0.1,0.1,0.4,0.9]},{box:[0.6,0.1,0.9,0.9]}]};
+  if(c==='native_input_upload')return 'deas-inputs/0123abcd.png';
   return {cancelled:true};
  });
  const source=refAt('pair.png','image',{label:'character-4',who:[4,2]});
- const refs=[{...source,item:{...source.item,path:`/env/${folder==='input'?'in':'out'}/pair.png`}}],onChange=vi.fn();
+ // A picture outside both folders (e.g. ~/Downloads) is uploaded into input first, as Run does.
+ const at=folder==='elsewhere'?'/home/me/Downloads/pair.png':`/env/${folder==='input'?'in':'out'}/pair.png`;
+ const refs=[{...source,item:{...source.item,path:at}}],onChange=vi.fn();
  render(<I18nProvider><ReferencesPanel refs={refs} onChange={onChange} family="minimax-h3" seconds={5} label={()=>''} onAdd={vi.fn()} onInsert={vi.fn()} inputRoot="/env/in" outputRoot="/env/out" endpoint="http://127.0.0.1:7801" root="/env"/></I18nProvider>);
  expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_forge')).toHaveLength(0);
  fireEvent.click(screen.getByRole('button',{name:'Edit pair.png'}));fireEvent.click(screen.getByText('People & order'));
@@ -572,7 +575,9 @@ test.each(['input','output'])('Find people on %s preserves existing identities a
  const apply=await screen.findByRole('button',{name:'Use detected boxes (replace current)'});
  expect(onChange).not.toHaveBeenCalled();
  const call=vi.mocked(invoke).mock.calls.find(([,a])=>(a as {route?:string})?.route==='people')![1] as {body:Record<string,unknown>};
- expect(call.body).toMatchObject({model:'vision:model',path:folder==='input'?'pair.png':'pair.png [output]'});expect(call.body.request_id).toMatch(/^[a-f0-9-]{36}$/);
+ expect(call.body).toMatchObject({model:'vision:model',path:folder==='input'?'pair.png':folder==='output'?'pair.png [output]':'deas-inputs/0123abcd.png'});expect(call.body.request_id).toMatch(/^[a-f0-9-]{36}$/);
+ expect(call.body).not.toHaveProperty('reference');
+ expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_input_upload')).toEqual(folder==='elsewhere'?[['native_input_upload',{baseUrl:'http://127.0.0.1:7801',path:at}]]:[]);
  fireEvent.click(apply);
  expect(onChange.mock.lastCall![0][0].boxes).toEqual([{n:4,box:[0.1,0.1,0.4,0.9]},{n:2,box:[0.6,0.1,0.9,0.9]}]);
 });

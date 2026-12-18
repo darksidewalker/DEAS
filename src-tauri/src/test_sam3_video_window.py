@@ -36,6 +36,24 @@ class WindowTests(unittest.TestCase):
             "detection_threshold":"FLOAT", "max_objects":"INT", "detect_interval":"INT", "scene_threshold":"FLOAT"})
         self.assertEqual(inputs["scene_threshold"][1], {"default":0.3,"min":5e-324,"max":1.0})
 
+    def test_hard_cuts_are_found_relative_to_the_clips_own_motion(self):
+        # The measured H3 REF2VA clip: ~0.007 per frame, hard cuts at 81/190/285 scoring 0.19-0.22,
+        # all below the fixed 0.3 that was the only test before.
+        scores = [0.0] + [0.007] * 361
+        for frame, score in ((81, 0.205), (190, 0.217), (285, 0.187)):
+            scores[frame] = score
+        self.assertEqual(window.cut_frames(scores, 0.3), [81, 190, 285])
+        # Steady fast motion is not a cut, nor a small spike under the floor; the threshold still is.
+        self.assertEqual(window.cut_frames([0.0] + [0.2] * 40, 0.3), [])
+        self.assertEqual(window.cut_frames([0.0] + [0.001] * 20 + [0.03] + [0.001] * 20, 0.3), [])
+        self.assertEqual(window.cut_frames([0.0, 0.35, 0.35, 0.35], 0.3), [1, 2, 3])
+        # A flash cuts in and out (a one-frame shot only splits tracking).
+        flash = [0.0] + [0.005] * 30
+        flash[10] = flash[11] = 0.25
+        self.assertEqual(window.cut_frames(flash, 0.3), [10, 11])
+        self.assertEqual(window.cut_frames([0.0], 0.3), [])
+        self.assertEqual(window.cut_frames([0.0, 0.2], 0.3), [])
+
     def test_stream_windows_cover_in_order_with_equal_sizes_and_minimum_overlap(self):
         self.assertEqual(window.stream_windows(294, 294, 12), [(0, 294)])
         self.assertEqual(window.stream_windows(5, 241, 12), [(0, 5)])
@@ -885,7 +903,8 @@ class CoreRefineTests(unittest.TestCase):
                 patch.object(nodes_sam3.SAM3_TrackToMask, "execute", return_value=SimpleNamespace(result=(mask,))), \
                 patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
             out, = window.H3FaceRefine().refine(images, 24.0, None, None, 0.5, 4, 1, 0.0,
-                                               None, None, None, None, Vae(), 2.5, 0, still_image=True)
+                                               None, None, None, None, Vae(), 2.5, 0, still_image=True,
+                                               colour_match=0.0)
         self.assertEqual(tracker.call_args.args[1:3], (0, 1))
         self.assertEqual(tuple(seen["pixels"].shape), (5, 768, 768, 3))
         self.assertTrue(torch.equal(seen["pixels"], seen["pixels"][:1].expand_as(seen["pixels"])))
@@ -959,7 +978,7 @@ class CoreRefineTests(unittest.TestCase):
                 patch.object(nodes_sam3.SAM3_TrackToMask, "execute", return_value=SimpleNamespace(result=(mask,))), \
                 patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
             out, = window.H3FaceRefine().refine(images, 24.0, None, None, 0.5, 4, 1, 0.0, None, None, None, None,
-                                               Vae(), 2.5, 0)
+                                               Vae(), 2.5, 0, colour_match=0.0)
         self.assertEqual(seen["pixels"], (39, 768, 768, 3))
         video_mask, audio_mask = seen["noise_mask"]
         self.assertEqual((video_mask.min().item(), audio_mask.max().item()), (1.0, 0.0))
@@ -1006,7 +1025,8 @@ class CoreRefineTests(unittest.TestCase):
                     patch.object(nodes_sam3.SAM3_TrackToMask, "execute", side_effect=masks), \
                     patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
                 return window.H3FaceRefine().refine(images, 24.0, None, None, 0.5, 4, 1, 0.0, None, None, None,
-                                                    None, Vae(), 2.5, 0, subjects=subjects)[0]
+                                                    None, Vae(), 2.5, 0, subjects=subjects,
+                                                    colour_match=0.0)[0]
         out = run("primary")
         self.assertEqual(asked, ["1"])
         self.assertTrue(torch.equal(out[:, 5:9, 5:9], images[:, 5:9, 5:9]))
@@ -1015,6 +1035,120 @@ class CoreRefineTests(unittest.TestCase):
         self.assertEqual(asked, ["0", "1"])
         with self.assertRaisesRegex(ValueError, "subjects"):
             run("everyone")
+
+    def refine_run(self, images, mask, **kwargs):
+        """One tracked face through H3FaceRefine with a synthetic H3 pass that returns all-ones
+        crops; returns the output and the sigmas the sampler was given."""
+        import torch
+        from types import SimpleNamespace
+        from comfy_extras import nodes_sam3, nodes_custom_sampler
+        from comfy_extras.nodes_minimax_h3 import temporal_shape
+        frames = images.shape[0]
+        seen = {}
+        class Vae:
+            def encode(self, pixels):
+                return torch.zeros(1, 24, temporal_shape(frames)[1], 48, 48)
+            def decode(self, latent):
+                return torch.ones(1, temporal_shape(frames)[0], 768, 768, 3)
+        def sample(**kw):
+            seen["sigmas"] = kw["sigmas"]
+            return SimpleNamespace(result=({"samples": kw["latent_image"]["samples"]},))
+        track = {"packed_masks": torch.zeros(frames, 1, 2, 2, dtype=torch.uint8)}
+        args = dict(sigmas=None, guider=None)
+        args.update(kwargs)
+        with patch.object(window, "track_shot", return_value=track), \
+                patch.object(nodes_sam3.SAM3_TrackToMask, "execute", return_value=SimpleNamespace(result=(mask,))), \
+                patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
+            sigmas, guider = args.pop("sigmas"), args.pop("guider")
+            out, = window.H3FaceRefine().refine(images, 24.0, None, None, 0.5, 4, 1, 0.0, None, guider, None,
+                                               sigmas, Vae(), 2.5, 0, **args)
+        return out, seen.get("sigmas")
+
+    def test_strength_builds_a_continuous_schedule_scaled_down_for_large_faces(self):
+        import torch
+        import comfy.model_sampling
+        import comfy.samplers
+        from types import SimpleNamespace
+        self.assertEqual((window.face_scale(10), window.face_scale(30), window.face_scale(120),
+                          window.face_scale(500)), (1.0, 1.0, 0.35, 0.35))
+        self.assertAlmostEqual(window.face_scale(75), 0.675)
+
+        class Sampling(comfy.model_sampling.ModelSamplingAV, comfy.model_sampling.CONST):
+            pass
+        sampling = Sampling()
+        sampling.set_parameters(shift=10.0, audio_shift=3.0)
+        guider = SimpleNamespace(model_patcher=SimpleNamespace(get_model_object=lambda name: sampling))
+
+        def basic(steps, denoise):  # Core BasicScheduler arithmetic
+            return comfy.samplers.calculate_sigmas(sampling, "simple", int(steps / denoise)).cpu()[-(steps + 1):]
+        # The H3 REF2VA bug case: 8 steps at shift 10, strength 0.3 split the generation schedule
+        # at sigma ~0.77; a small face keeps that strength, a 200 px face starts far lower.
+        old_split = comfy.samplers.calculate_sigmas(sampling, "simple", 8).cpu()[-3:]
+        self.assertGreater(float(old_split[0]), 0.75)
+        small = window.refine_sigmas(guider, "simple", 8, 0.3)
+        torch.testing.assert_close(small, basic(3, 0.3))
+        large = window.refine_sigmas(guider, "simple", 8, 0.3 * window.face_scale(200))
+        torch.testing.assert_close(large, basic(2, 0.105))
+        self.assertLess(float(large[0]), 0.6)
+        self.assertEqual(float(large[-1]), 0.0)
+
+        frames, h, w = 30, 64, 96
+        images = torch.full((frames, h, w, 3), 0.25)
+        mask = torch.zeros(frames, h, w)
+        mask[:, 20:30, 40:50] = 1
+        legacy = torch.tensor([0.5, 0.2, 0.0])
+        _, given = self.refine_run(images, mask, sigmas=legacy, colour_match=0.0)
+        self.assertIs(given, legacy)
+        with self.assertLogs(window._log, level="INFO") as logs:
+            _, given = self.refine_run(images, mask, sigmas=legacy, guider=guider, strength=0.25, steps=8,
+                                       colour_match=0.0)
+        torch.testing.assert_close(given, basic(2, 0.25))  # a 10 px face: full strength
+        self.assertTrue(any("face=10px strength=0.250 steps=2" in line for line in logs.output))
+        for bad in [dict(strength=1.5, steps=8), dict(strength=0.3, steps=0), dict(strength=True, steps=8),
+                    dict(strength=0.3, steps=8, scheduler=""), dict(colour_match=-1.0)]:
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "strength"):
+                self.refine_run(images, mask, **bad)
+
+    def test_paste_mask_is_averaged_over_neighbouring_frames(self):
+        import torch
+        frames, h, w = 30, 64, 96
+        images = torch.full((frames, h, w, 3), 0.25)
+        mask = torch.zeros(frames, h, w)
+        mask[10:20, 20:30, 40:50] = 1
+        out, _ = self.refine_run(images, mask, colour_match=0.0)
+        face = out[:, 25, 45, 0]
+        # The face fades in and out over the averaging window instead of popping.
+        expected = {8: 0.2, 9: 0.4, 10: 0.6, 11: 0.8, 12: 1.0, 17: 1.0, 18: 0.8, 19: 0.6, 20: 0.4, 21: 0.2}
+        for f, share in expected.items():
+            self.assertAlmostEqual(face[f].item(), 0.25 + 0.75 * share, places=4, msg=f)
+        self.assertTrue(torch.equal(out[:7], images[:7]))
+        self.assertTrue(torch.equal(out[23:], images[23:]))
+
+    def test_colour_match_gives_the_refined_face_the_replaced_face_statistics(self):
+        import torch
+        frames, h, w = 30, 64, 96
+        images = torch.full((frames, h, w, 3), 0.25)
+        images[:, 20:30, 40:45] = 0.15
+        images[:, 20:30, 45:50] = 0.35
+        mask = torch.zeros(frames, h, w)
+        mask[:, 20:30, 40:50] = 1
+        out, _ = self.refine_run(images, mask)  # default colour_match 1.0
+        # All-ones crops have no spread: only the mean moves, onto the original face's mean.
+        self.assertAlmostEqual(out[:, 20:30, 40:50].mean().item(), 0.25, places=4)
+        half, _ = self.refine_run(images, mask, colour_match=0.5)
+        self.assertAlmostEqual(half[:, 20:30, 40:50].mean().item(), 0.625, places=4)
+        # Spread is matched too: a textured refined face takes the original's std.
+        torch.manual_seed(0)
+        refined = torch.rand(frames, 10, 10, 3) * 0.4 + 0.5
+        crops = torch.nn.functional.pad(refined.movedim(-1, 1), (5, 5, 5, 5)).movedim(1, -1)
+        original = images.clone()
+        matched = window.colour_matched(crops, original, mask.bool(), [(15, 35)] * frames, 20, 1.0)
+        region = matched[:, 5:15, 5:15]
+        source = original[:, 20:30, 40:50]
+        for c in range(3):
+            self.assertAlmostEqual(region[..., c].mean().item(), source[..., c].mean().item(), places=3)
+            self.assertAlmostEqual(region[..., c].std(unbiased=False).item(),
+                                   source[..., c].std(unbiased=False).item(), places=3)
 
 
 class CoreEnhanceTests(unittest.TestCase):

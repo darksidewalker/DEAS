@@ -237,7 +237,9 @@ with tempfile.TemporaryDirectory(prefix='deas-pp1c-', dir=args.scratch) as direc
         valid = asyncio.run(execution.validate_prompt('proof', g, None))
         assert valid[0], valid
         executor = execution.PromptExecutor(Server(), cache_type=execution.CacheType.CLASSIC, cache_args={'ram': 0, 'ram_inactive': 0, 'lru': 128})
-        executor.execute(copy.deepcopy(g), 'proof', execute_outputs=['7', 'B7'])
+        state = executor.execute(copy.deepcopy(g), 'proof', execute_outputs=['7', 'B7'])
+        if state is not None:  # Newer core returns a PromptRun holding the per-prompt state.
+            executor.history_result, executor.success, executor.status_messages = state.history_result, state.success, state.status_messages
         outputs = executor.history_result['outputs']
         assert executor.success is expected, executor.status_messages
         assert ('B7' in outputs) is baseline, outputs

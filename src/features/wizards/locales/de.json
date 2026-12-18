@@ -495,7 +495,6 @@
   "wizards.movie.forge.blocked.noText": "Schreibe zuerst, was in der Szene passiert; Prompt Forge schreibt den Prompt daraus.",
   "wizards.movie.forge.blocked.noWriter": "Für dieses Szenenmodell gibt es noch keinen Prompt-Forge-Schreiber.",
   "wizards.movie.forge.empty": "Prompt Forge hat keinen Prompt geliefert.",
-  "wizards.movie.forge.unreadable": "Prompt Forge kann {names} nicht lesen: Es liegt außerhalb der Eingabe-/Ausgabeordner von Generieren.",
   "wizards.movie.forge.forged": "Von Prompt Forge (MiniMax H3) geschrieben: Anfang, Ende und gesprochene Zeilen stehen im Text und werden nicht noch einmal angehängt.",
   "wizards.movie.forge.one": "Mit Prompt Forge schreiben",
   "wizards.movie.forge.oneHint": "Der MiniMax-H3-Director von Prompt Forge schreibt den Prompt dieser Szene aus ihrem Text, ihren Medien (Labels, Personen, was übernommen wird) und ihrer Länge. Du siehst ihn, bevor er etwas ersetzt.",

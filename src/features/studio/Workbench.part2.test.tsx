@@ -2446,9 +2446,33 @@ test('an Upscale-alone output restores the generation from its source upload, it
  const saved=captureStudioSettings();
  expect(screen.getByLabelText('Prompt')).toHaveProperty('value','the original prompt');
  expect(saved).toMatchObject({'studio.run.seed':122329910,'studio.run.width':896,'studio.run.height':1152,'studio.run.resolution':'fixed','studio.run.aspect':'7:9',
-  'studio.run.textEncoder':'qwen3vl_4b_bf16.safetensors','studio.run.vae':'QwenImage/qwen_image_vae.safetensors','studio.run.upscale':2,'studio.run.upscaleModel':'2x-up.safetensors','studio.run.post':false});
+  // The source's encoder and VAE are exactly what Auto picks for Krea 2: they stay Auto, no "All files".
+  'studio.run.textEncoder':'','studio.run.vae':'','studio.run.componentOverrides':{textEncoders:false,vaes:false,audioVaes:false,textProjections:false},'studio.run.upscale':2,'studio.run.upscaleModel':'2x-up.safetensors','studio.run.post':false});
  expect(saved['studio.run.loras']).toEqual([{name:'Krea2/style.safetensors',strength:0.25,enabled:true}]);
  expect(screen.queryByText(/Not carried over:/)).toBeNull();expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
+test('Use these settings changes only what must change: the current resolution mode stays when it yields the size, a non-Auto component is set and opens All files only for its own slot',async()=>{
+ const krea=[{category:'diffusion_models',name:'Krea2/k.safetensors',family:'krea-2'},{category:'text_encoders',name:'qwen3vl_4b_bf16.safetensors'},{category:'text_encoders',name:'custom_te.safetensors'},
+  {category:'vae',name:'QwenImage/qwen_image_vae.safetensors'},{category:'vae',name:'wan_2.1_vae.safetensors'}].map(m=>({...m,path:'/m/'+m.name,size:1,info:null}));
+ vi.mocked(scanModels).mockResolvedValue(krea);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ localStorage.setItem('deas.pref.studio.run.resolution','"model"');localStorage.setItem('deas.pref.studio.run.aspect','"1:1"');localStorage.setItem('deas.pref.studio.run.width','640');localStorage.setItem('deas.pref.studio.run.height','480');
+ const graph={'1':{class_type:'UNETLoader',inputs:{unet_name:'Krea2/k.safetensors',weight_dtype:'default'}},C:{class_type:'CLIPLoader',inputs:{clip_name:'custom_te.safetensors',type:'krea2'}},
+  V:{class_type:'VAELoader',inputs:{vae_name:'wan_2.1_vae.safetensors'}},'2':{class_type:'CLIPTextEncode',inputs:{clip:['C',0],text:'a restored prompt'}},'3':{class_type:'CLIPTextEncode',inputs:{clip:['C',0],text:''}},
+  '9':{class_type:'EmptyLatentImage',inputs:{width:1024,height:1024,batch_size:1}},
+  '5':{class_type:'KSampler',inputs:{model:['1',0],positive:['2',0],negative:['3',0],latent_image:['9',0],seed:7,steps:8,cfg:1,sampler_name:'euler',scheduler:'simple',denoise:1}},'6':{class_type:'VAEDecode',inputs:{samples:['5',0],vae:['V',0]}}};
+ vi.mocked(readImageMetadata).mockResolvedValue([['prompt',JSON.stringify(graph)]]);
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',input:'/in'}}/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector('[data-model-picker]')).toHaveProperty('value','Krea2/k.safetensors'));
+ settingsDrop('/outside/restored.png');
+ await waitFor(()=>expect(screen.getByLabelText('Prompt')).toHaveProperty('value','a restored prompt'));
+ expect(captureStudioSettings()).toMatchObject({
+  // Model size at 1:1 already gives 1024x1024 for Krea 2: mode, aspect and the stored fixed size are untouched.
+  'studio.run.resolution':'model','studio.run.aspect':'1:1','studio.run.width':640,'studio.run.height':480,'studio.run.seed':7,
+  // custom_te is outside the filtered Krea list (All files opens for encoders only); wan_2.1_vae is listed but not Auto's first pick.
+  'studio.run.textEncoder':'custom_te.safetensors','studio.run.vae':'wan_2.1_vae.safetensors',
+  'studio.run.componentOverrides':{textEncoders:true,vaes:false,audioVaes:false,textProjections:false}});
 });
 
 test('an H3 model without a VAE suggests the Comfy-Org VAE files, filtered to the H3 VAEs',async()=>{

@@ -175,6 +175,31 @@ it('dragging a picked tile onto a folder moves the whole selection; fixed bases 
  fireEvent.contextMenu(screen.getByRole('button',{name:'raw'}).closest('.media-folder-row')!);
  expect(screen.getByRole('menuitem',{name:'Rename folder…'})).toHaveProperty('disabled',true);
 });
+it('tile drag carries a small ghost card, highlights only the folder under the pointer and clears on leave and dragend',async()=>{
+ await organizeFixture(command=>command==='native_media_move'?{moved:[],failed:[]}:undefined);
+ const ghosts:Element[]=[];
+ const store=new Map<string,string>();
+ const dataTransfer={types:[] as string[],setData:(k:string,v:string)=>{store.set(k,v);dataTransfer.types=[...store.keys()];},getData:(k:string)=>store.get(k)??'',clearData:()=>store.clear(),effectAllowed:'',dropEffect:'',setDragImage:(el:Element)=>{ghosts.push(el);}};
+ const tile=screen.getByRole('button',{name:'a.png'});
+ fireEvent.dragStart(tile,{dataTransfer});
+ expect(ghosts).toHaveLength(1);expect((ghosts[0] as HTMLElement).className).toContain('media-drag-ghost');expect(document.body.contains(ghosts[0])).toBe(true);
+ await screen.findByRole('button',{name:'Portraits'});
+ const row=screen.getByRole('button',{name:'Portraits'}).closest('[data-media-folder-drop]')!;
+ fireEvent.dragOver(row,{dataTransfer});
+ expect(row.getAttribute('data-drop-hover')).toBe('/owned/raw/Portraits');
+ fireEvent.dragLeave(row,{dataTransfer});
+ expect(row.hasAttribute('data-drop-hover')).toBe(false);
+ // The section tint stays for foreign OS-file drags, never for internal media drags.
+ const aside=document.querySelector('.media-library')!;
+ fireEvent.dragOver(aside,{dataTransfer});
+ expect(aside.className).not.toContain('is-dragging');
+ fireEvent.dragOver(aside,{dataTransfer:{...dataTransfer,types:[] as string[]}});
+ expect(aside.className).toContain('is-dragging');
+ fireEvent.dragEnd(tile,{dataTransfer});
+ expect(row.hasAttribute('data-drop-hover')).toBe(false);
+ expect(aside.className).not.toContain('is-dragging');
+ expect(document.body.contains(ghosts[0])).toBe(false);
+});
 it('folder menu creates and renames folders through name dialogs and reports what stayed behind',async()=>{
  await organizeFixture(command=>command==='native_media_folder_create'?'/owned/raw/New':command==='native_media_folder_rename'?{path:'/owned/raw/People',moved:[{oldPath:'/owned/raw/Portraits/x.png',path:'/owned/raw/People/x.png',starred:false}],failed:[],left:true}:undefined);
  await screen.findByRole('button',{name:'Portraits'});

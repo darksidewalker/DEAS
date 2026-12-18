@@ -354,6 +354,31 @@ def open_window(video, start_seconds, duration_seconds, max_objects, include_aud
     return bounded
 
 
+# Adaptive hard-cut test: a frame whose change from its predecessor is CUT_RATIO times the median
+# change of the CUT_WINDOW frames on either side (and at least CUT_FLOOR) starts a new shot, so a
+# cut is found relative to the clip's own motion. Measured on an H3 REF2VA clip: the three hard
+# cuts scored 0.19-0.22 against a 0.007 median, below the fixed 0.3 that alone never fired.
+CUT_WINDOW = 12
+CUT_RATIO = 8.0
+CUT_FLOOR = 0.04
+
+
+def cut_frames(scores, scene_threshold):
+    """Frames (>= 1) that start a shot: score >= scene_threshold always cuts, the adaptive test
+    above also cuts; scores[f] is the mean absolute RGB change from frame f-1 (scores[0] unused)."""
+    import statistics
+    cuts = []
+    for f in range(1, len(scores)):
+        score = scores[f]
+        if score >= scene_threshold:
+            cuts.append(f)
+            continue
+        around = scores[max(1, f - CUT_WINDOW):f] + scores[f + 1:f + 1 + CUT_WINDOW]
+        if around and score >= CUT_FLOOR and score >= CUT_RATIO * statistics.median(around):
+            cuts.append(f)
+    return cuts
+
+
 def shot_boundaries(images, scene_threshold, tag):
     """Half-open shot boundaries of a float RGB window; None disables cut detection."""
     import torch
@@ -365,9 +390,9 @@ def shot_boundaries(images, scene_threshold, tag):
     n, h, w, _ = images.shape
     if scene_threshold is None:
         return [0, n]
-    boundaries = [0]
-    # Mean absolute RGB difference on original float [0,1] frames, cut at >= threshold.
-    # shortcut: uncalibrated 0.3 heuristic (flashes also cut), not PySceneDetect; calibrate with footage.
+    scores = [0.0] * n
+    # Mean absolute RGB difference on original float [0,1] frames; cut_frames decides (a flash
+    # may also cut, which only splits tracking).
     for frame in range(n):
         score = 0.0
         for y in range(0, h, 128):
@@ -381,10 +406,8 @@ def shot_boundaries(images, scene_threshold, tag):
                     delta = tile.to(dtype=torch.float64) - images[frame-1, y:y+128, x:x+128].to(dtype=torch.float64)
                     score += delta.abs_().sum().item()
                     del delta
-        if frame and score / (h * w * 3) >= scene_threshold:
-            boundaries.append(frame)
-    boundaries.append(n)
-    return boundaries
+        scores[frame] = score / (h * w * 3)
+    return [0, *cut_frames(scores, scene_threshold), n]
 
 
 def track_shot(images, first, end, model, conditioning, detection_threshold, max_objects, detect_interval, tag):
@@ -464,6 +487,68 @@ class SAM3ShotMask:
 H3_FPS = 24
 # Square crop canvas on H3's 32-pixel grid at its 768 short edge (core nodes_minimax_h3 BASE_SHORT_EDGE).
 H3_CANVAS = 768
+
+
+# Strength by face size (as the H3-FaceRefine reference's per-frame denoise): a small face has no
+# detail to keep and gets the full strength, a large face keeps its own detail and gets a share of
+# it; linear between the two heights (source pixels). Here per tracked face and shot.
+FACE_PX_SMALL = 30
+FACE_PX_LARGE = 120
+LARGE_FACE_SCALE = 0.35
+# Frames the paste mask is averaged over, so its edge does not shimmer from frame to frame.
+MASK_SMOOTH = 5
+
+
+def face_scale(height):
+    """Share of the refine strength a face of this height (source px) gets."""
+    if height <= FACE_PX_SMALL:
+        return 1.0
+    if height >= FACE_PX_LARGE:
+        return LARGE_FACE_SCALE
+    return 1.0 + (LARGE_FACE_SCALE - 1.0) * (height - FACE_PX_SMALL) / (FACE_PX_LARGE - FACE_PX_SMALL)
+
+
+def face_heights(mask):
+    """Per-frame extent (px) of a bool [m,H,W] track mask, only frames where it is present."""
+    rows = mask.any(dim=2)
+    return [int(r.nonzero()[-1]) - int(r.nonzero()[0]) + 1 for r in rows if r.any()]
+
+
+def refine_sigmas(guider, scheduler, steps, denoise):
+    """Core BasicScheduler(steps', denoise) on the guider's model: a steps'/denoise-long full
+    schedule, its lowest steps'+1 sigmas. steps' = the generation's steps times the denoise, at
+    least 2, so a refine costs what the old split of the generation schedule cost; unlike a split
+    the strength is continuous, so a lower strength really starts at a lower sigma."""
+    import comfy.samplers
+    executed = max(2, math.ceil(steps * denoise - 1e-9))
+    total = int(executed / denoise)
+    sampling = guider.model_patcher.get_model_object("model_sampling")
+    return comfy.samplers.calculate_sigmas(sampling, scheduler, total).cpu()[-(executed + 1):]
+
+
+def colour_matched(refined, original, mask, boxes, side, amount):
+    """Refined crops with the per-channel mean/std of the face they replace (over the whole shot,
+    so the correction itself cannot flicker); amount 0 keeps them, 1 matches fully."""
+    import torch
+    if amount <= 0:
+        return refined
+    sums = torch.zeros(4, 3, dtype=torch.float64)
+    count = 0
+    for f, (t, l) in enumerate(boxes):
+        m = mask[f, t:t + side, l:l + side]
+        if not m.any():
+            continue
+        o, r = original[f, t:t + side, l:l + side][m].double(), refined[f][m].double()
+        sums += torch.stack([o.sum(0), (o * o).sum(0), r.sum(0), (r * r).sum(0)])
+        count += o.shape[0]
+    if count < 2:
+        return refined
+    mo, mr = sums[0] / count, sums[2] / count
+    so = (sums[1] / count - mo * mo).clamp(min=0).sqrt()
+    sr = (sums[3] / count - mr * mr).clamp(min=0).sqrt()
+    scale = torch.where(sr > 1e-6, (so / sr.clamp(min=1e-6)).clamp(0.5, 2.0), torch.ones_like(sr))
+    matched = (refined - mr.float()) * scale.float() + mo.float()
+    return (refined + (matched - refined) * amount).clamp(0, 1)
 
 
 def face_height(mask):
@@ -551,10 +636,25 @@ def check_refine(fps, crop_factor, feather, audio, audio_vae, subjects, still_im
         raise ValueError("DEAS_H3_FACE_REFINE: still_image requires exactly one image without audio")
 
 
+def check_strength(strength, steps, scheduler, colour_match):
+    """Strength/schedule/colour arguments, checked before any tracking or inference."""
+    numbers = (strength, colour_match)
+    if (any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in numbers)
+            or not 0 <= strength <= 1 or not 0 <= colour_match <= 1
+            or isinstance(steps, bool) or not isinstance(steps, int) or not 0 <= steps <= 200
+            or (strength > 0 and steps < 1) or not isinstance(scheduler, str) or not scheduler):
+        raise ValueError("DEAS_H3_FACE_REFINE: strength 0..1 (with steps >= 1), a scheduler name and colour_match 0..1 required")
+
+
 def refine_frames(images, offset, sam_model, sam_conditioning, detection_threshold, max_objects,
                   detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor,
-                  feather, audio=None, audio_vae=None, min_face=0, subjects="all", still_image=False):
-    """Refined copy of `images`, frames [offset, offset+n) of `audio`'s timeline (validated inputs)."""
+                  feather, audio=None, audio_vae=None, min_face=0, subjects="all", still_image=False,
+                  strength=0.0, steps=0, scheduler="simple", colour_match=1.0):
+    """Refined copy of `images`, frames [offset, offset+n) of `audio`'s timeline (validated inputs).
+
+    strength > 0 builds each face's own schedule (refine_sigmas, scaled by face_scale) and ignores
+    `sigmas`; strength 0 samples the given `sigmas` as they are (older graphs)."""
+    import statistics
     import torch
     import comfy.utils
     import comfy.nested_tensor
@@ -590,6 +690,13 @@ def refine_frames(images, offset, sam_model, sam_conditioning, detection_thresho
                 continue
             tops, lefts, side, present = box
             count = end - first
+            face_sigmas = sigmas
+            if strength > 0:
+                height = statistics.median(face_heights(mask))
+                denoise = strength * face_scale(height)
+                face_sigmas = refine_sigmas(guider, scheduler, steps, denoise)
+                _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d face=%dpx strength=%.3f steps=%d start_sigma=%.3f",
+                          first, end, obj, height, denoise, len(face_sigmas) - 1, float(face_sigmas[0]))
             length, latent_t, audio_t = temporal_shape(count)
             moving = len(set(tops)) > 1 or len(set(lefts)) > 1
             _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d crop=(top=%d,left=%d,side=%d%s) canvas=%d h3_frames=%d present=%d",
@@ -614,15 +721,20 @@ def refine_frames(images, offset, sam_model, sam_conditioning, detection_thresho
             latent = {"samples": comfy.nested_tensor.NestedTensor((video, sound)),
                       "noise_mask": comfy.nested_tensor.NestedTensor((torch.ones_like(video), torch.zeros_like(sound)))}
             sampled = SamplerCustomAdvanced.execute(noise=noise, guider=guider, sampler=sampler,
-                                                    sigmas=sigmas, latent_image=latent).result[0]["samples"]
+                                                    sigmas=face_sigmas, latent_image=latent).result[0]["samples"]
             mm.throw_exception_if_processing_interrupted()
             refined = vae.decode(sampled.unbind()[0] if sampled.is_nested else sampled)
             refined = refined.reshape(-1, *refined.shape[-3:])[:count].float().cpu()
             if refined.shape[0] != count:
                 raise ValueError("DEAS_H3_FACE_REFINE: decoded frame count differs from the shot")
             refined = comfy.utils.common_upscale(refined.movedim(-1, 1), side, side, "bicubic", "disabled").movedim(1, -1).clamp(0, 1)
-            for f, (t, l) in enumerate(zip(tops, lefts)):
-                alpha = feather_mask(mask[f:f + 1, t:t + side, l:l + side], feather)[0, ..., None]
+            boxes = list(zip(tops, lefts))
+            refined = colour_matched(refined, images[first:end], mask, boxes, side, colour_match)
+            reach = MASK_SMOOTH // 2
+            for f, (t, l) in enumerate(boxes):
+                # The tracked face of the neighbouring frames, seen through this frame's box.
+                around = mask[max(0, f - reach):min(count, f + reach + 1), t:t + side, l:l + side]
+                alpha = feather_mask(around, feather).mean(dim=0)[..., None]
                 region = out[first + f, t:t + side, l:l + side]
                 out[first + f, t:t + side, l:l + side] = region * (1 - alpha) + refined[f] * alpha
             del crop, video, sound, latent, sampled, refined, alpha
@@ -666,6 +778,13 @@ class H3FaceRefine:
             # primary = per shot only the tracked object with the largest mask area (the main subject).
             "subjects": (["all", "primary"], {"default": "all"}),
             "still_image": ("BOOLEAN", {"default": False}),
+            # > 0: share of a full schedule (BasicScheduler denoise), scaled down for large faces;
+            # 0 samples `sigmas` unchanged (graphs from before this input).
+            "strength": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01}),
+            "steps": ("INT", {"default": 0, "min": 0, "max": 200}),
+            "scheduler": ("STRING", {"default": "simple"}),
+            # Per-channel mean/std of the refined face matched to the face it replaces.
+            "colour_match": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.05}),
         }}
     RETURN_TYPES = ("IMAGE",)
     FUNCTION = "refine"
@@ -673,11 +792,14 @@ class H3FaceRefine:
 
     def refine(self, images, fps, sam_model, sam_conditioning, detection_threshold, max_objects,
                detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor,
-               feather, audio=None, audio_vae=None, min_face=0, subjects="all", still_image=False):
+               feather, audio=None, audio_vae=None, min_face=0, subjects="all", still_image=False,
+               strength=0.0, steps=0, scheduler="simple", colour_match=1.0):
         check_refine(fps, crop_factor, feather, audio, audio_vae, subjects, still_image, len(images))
+        check_strength(strength, steps, scheduler, colour_match)
         return (refine_frames(images, 0, sam_model, sam_conditioning, detection_threshold, max_objects,
                               detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae,
-                              crop_factor, feather, audio, audio_vae, min_face, subjects, still_image),)
+                              crop_factor, feather, audio, audio_vae, min_face, subjects, still_image,
+                              strength, steps, scheduler, colour_match),)
 
 
 # Chunked standalone refinement: a video of any length is read, analysed and refined in frame
@@ -923,6 +1045,7 @@ class SourceVideoStreamSave:
         return stream_source_save(video, start_seconds, duration_seconds, max_objects, saver)
 
 
+REFINE_STRENGTH = ("strength", "steps", "scheduler", "colour_match")
 REFINE_LAZY = ("sam_model", "sam_conditioning", "noise", "guider", "sampler", "sigmas", "vae", "audio_vae")
 
 
@@ -947,6 +1070,7 @@ class H3FaceRefineStreamSave:
                               "audio_vae": ("VAE", {"lazy": True}),
                               "min_face": refine["optional"]["min_face"],
                               "subjects": refine["optional"]["subjects"],
+                              **{name: refine["optional"][name] for name in REFINE_STRENGTH},
                               "baseline": ("STRING", {"default": "", "forceInput": True})}
         return schema
     RETURN_TYPES = ("IMAGE", "STRING")
@@ -968,8 +1092,10 @@ class H3FaceRefineStreamSave:
 
     def save(self, video, start_seconds, duration_seconds, max_objects, sam_model, sam_conditioning,
              detection_threshold, detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae,
-             crop_factor, feather, audio_vae=None, min_face=0, subjects="all", baseline="", **saver):
+             crop_factor, feather, audio_vae=None, min_face=0, subjects="all", baseline="",
+             strength=0.0, steps=0, scheduler="simple", colour_match=1.0, **saver):
         self.check_lazy_status(baseline=baseline)
+        check_strength(strength, steps, scheduler, colour_match)
         unknown = set(saver) - set(SAVER_KEYS)
         if unknown:
             raise ValueError(f"DEAS_FACE_REFINE_STREAM: unknown inputs {sorted(unknown)}")
@@ -978,7 +1104,8 @@ class H3FaceRefineStreamSave:
                   "detect_interval": detect_interval, "scene_threshold": scene_threshold, "noise": noise,
                   "guider": guider, "sampler": sampler, "sigmas": sigmas, "vae": vae,
                   "crop_factor": crop_factor, "feather": feather, "audio_vae": audio_vae,
-                  "min_face": min_face, "subjects": subjects}
+                  "min_face": min_face, "subjects": subjects, "strength": strength, "steps": steps,
+                  "scheduler": scheduler, "colour_match": colour_match}
         return stream_source_save(video, start_seconds, duration_seconds, max_objects, saver, refine,
                                   tag="DEAS_FACE_REFINE_STREAM")
 

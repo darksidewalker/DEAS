@@ -4,6 +4,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { describeMedia, draggedItem, dragItem, dropCssPoint, MEDIA_DRAG, itemFromEntry, itemFromFile, listMedia, normalizedMediaPath as normalizedPath, pasteToInput, pastedPictures, type MediaEntry, type MediaItem, type MediaListing } from '../../lib/media';
 import { usePref } from '../../lib/preferences';
+import { usePrivacyBlur } from '../../lib/mediaBlur';
 import { StarMediaButton } from './StarMediaButton';
 import { MediaTileDrag } from './MediaTileDrag';
 import { relocatedMediaItem, type MediaRelocation } from '../../lib/media';
@@ -68,6 +69,16 @@ function Tiles<T>({items,render,folder,layout,...rest}:{items:T[];render:(item:T
  const last=view.cols?Math.min(rows,Math.ceil((view.top+view.height)/view.rowH)+2):rows;
  return <div ref={box} className="media-scroll" onScroll={measure}><ul style={view.cols?{paddingTop:2+first*view.rowH,paddingBottom:4+(rows-last)*view.rowH}:undefined} {...rest}>{(view.cols?items.slice(first*view.cols,last*view.cols):items).map(render)}</ul></div>;
 }
+/** A small translucent card (thumbnail or glyph plus the file name) as the drag image: the opaque full-tile snapshot would hide the folder tree under the pointer. */
+function startDragGhost(item:MediaItem):HTMLDivElement{
+ const ghost=document.createElement('div');
+ ghost.className='media-drag-ghost';ghost.setAttribute('aria-hidden','true');
+ if(item.media==='image'){const img=document.createElement('img');img.src=item.src;img.alt='';ghost.appendChild(img);}
+ else{const glyph=document.createElement('span');glyph.className='media-drag-glyph';glyph.textContent=item.media==='video'?'▶':'♪';ghost.appendChild(glyph);}
+ const name=document.createElement('span');name.className='media-drag-name';name.textContent=item.name;ghost.appendChild(name);
+ document.body.appendChild(ghost);
+ return ghost;
+}
 /** Environment folders the backend reads from and writes to; shown as quick chips. */
 export interface MediaRoots { input?: string; output?: string }
 export type MediaSort='date'|'name'|'size';
@@ -78,10 +89,11 @@ export type MediaType=typeof mediaTypes[number];
 /** Extra right-click entry; `blocked` (a reason) shows it disabled with that reason. */
 /** A right-click entry for a media file; Studio mirrors every entry as a button in the preview toolbar. */
 export interface MediaAction { label:string; /** Secondary preview action, retained in the media context menu. */ more?:boolean; onClick:()=>void; blocked?:string; /** Tooltip while enabled. */ hint?:string; /** Picks the file as the run's input, so the preview omits its generic "Use as input". */ input?:boolean; /** Collects pictures (references): Media Analysis' frame picker may send every picked frame through it at once. */ many?:boolean }
-export interface MediaLibraryProps { selected: MediaItem|null; onSelect: (item: MediaItem) => void; roots?: MediaRoots; /** Bump after a generation finished so an open output folder re-lists. */ outputRevision?: number; /** Case-insensitive name filter. */ filter?: string; /** Files by newest, name or largest; folders live in the navigator. */ sort?: MediaSort; /** Tiles, large thumbnails or a name list. */ view?: MediaView; /** Only this media type (folders stay in the navigator). */ type?: MediaType; /** Badge per file path, e.g. a reference label. */ marks?: Map<string,string>; /** Feature entries for a file's right-click menu. */ actions?: (item:MediaItem)=>MediaAction[] }
+export interface MediaLibraryProps { selected: MediaItem|null; onSelect: (item: MediaItem) => void; roots?: MediaRoots; /** Bump after a generation finished so an open output folder re-lists. */ outputRevision?: number; /** Case-insensitive name filter. */ filter?: string; /** Files by newest, name or largest; folders live in the navigator. */ sort?: MediaSort; /** Tiles, large thumbnails or a name list. */ view?: MediaView; /** Only this media type (folders stay in the navigator). */ type?: MediaType; /** Badge per file path, e.g. a reference label. */ marks?: Map<string,string>; /** Feature entries for a file's right-click menu. */ actions?: (item:MediaItem)=>MediaAction[]; /** Search results shown instead of the folder's files (folder tree and selection stay). */ indexed?: MediaEntry[]|null; /** The folder now listed. */ onFolder?: (path:string)=>void; /** The files shown now, in display order (review over the current view). */ onVisible?: (items:MediaItem[])=>void; /** Host buttons for the picked files in the selection bar. */ selectionActions?: (items:MediaItem[])=>MediaAction[] }
 /** Media browser with explicit native-authorized physical starring. */
-export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter='',sort='date',view='tiles',type='all',marks,actions}:MediaLibraryProps){
+export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter='',sort='date',view='tiles',type='all',marks,actions,indexed,onFolder,onVisible,selectionActions}:MediaLibraryProps){
  const {t}=useI18n();
+ const blur=usePrivacyBlur();
  const startTileDrag=useContext(MediaTileDrag);
  const dropBox=useRef<HTMLElement>(null),selectRef=useRef(onSelect);selectRef.current=onSelect;
  const native=isTauri();
@@ -128,6 +140,9 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
   finally{if(mounted.current)setDeleting(false);}
  };
  const [dragging,setDragging]=useState(false);
+ // The folder under the pointer during a tile drag gets an explicit highlight; the section tint stays for foreign OS-file drags only.
+ const [dropHover,setDropHover]=useState('');
+ const dragGhost=useRef<HTMLDivElement|null>(null);
  // Explicit copy-in field: a pasted picture or a dropped picture/video becomes a new file in Input.
  const intake=useRef<HTMLInputElement>(null);const [intakeStatus,setIntakeStatus]=useState('');
  // Right-click menu on a file tile: open its folder in the system file manager (native only) plus the host's feature entries.
@@ -185,6 +200,8 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
   window.addEventListener('deas-media-restored',restored);return()=>window.removeEventListener('deas-media-restored',restored);
  },[listing]);
  useEffect(()=>{setPicked(new Set());lastPicked.current='';setDeleteStatus('');},[listing?.path,filter,type,depth]);
+ // New search results keep only the picks still shown, so the count never includes hidden files.
+ useEffect(()=>{if(!indexed)return;const shown=new Set(indexed.map(e=>e.path));setPicked(old=>{const next=new Set([...old].filter(p=>shown.has(p)));return next.size===old.size?old:next;});},[indexed]);
  const changeDepth=(levels:number)=>{setDepth(levels);if(listing)void open(listing.path,levels);};
  const rootName=underRoot(treeRoot,roots.output)?'root':underRoot(treeRoot,roots.input)?t('media.root.input'):treeRoot.split(/[\\/]+/).filter(Boolean).at(-1)??treeRoot;
  const parent=listing?.parent&&underRoot(listing.parent,treeRoot)&&normalizedPath(listing.path)!==normalizedPath(treeRoot)?listing.parent:null;
@@ -245,13 +262,23 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
   })();
   return()=>{alive=false;unlisten?.();};
  },[native]);
+ // One HTML5 drag ends with dragend on the source or a drop anywhere: both remove the ghost card and the folder highlight.
+ useEffect(()=>{
+  const end=()=>{setDragging(false);setDropHover('');dragGhost.current?.remove();dragGhost.current=null;};
+  window.addEventListener('dragend',end);window.addEventListener('drop',end);
+  return()=>{window.removeEventListener('dragend',end);window.removeEventListener('drop',end);dragGhost.current?.remove();dragGhost.current=null;};
+ },[]);
  const pick=async()=>{
   try{const folder=await invoke<string|null>('native_pick_directory',{title:t('media.pickTitle')});if(folder)void open(folder,depth,true);}
   catch(e){setError(String(e));}
  };
  const choose=(entry:MediaEntry)=>{const item=itemFromEntry(entry);if(item)onSelect(item);};
- const visible=useMemo(()=>{const q=filter.trim().toLowerCase();return listing?.entries.filter(e=>e.kind==='file'&&e.media&&(type==='all'||e.media===type)&&(!q||e.name.toLowerCase().includes(q)))
-  .sort((a,b)=>sort==='date'?b.modified-a.modified:sort==='size'?b.size-a.size:a.name.localeCompare(b.name))??[];},[listing,filter,sort,type]);
+ const folderRef=useRef(onFolder);folderRef.current=onFolder;
+ useEffect(()=>{if(listing)folderRef.current?.(listing.path);},[listing?.path]);
+ const visible=useMemo(()=>{const q=filter.trim().toLowerCase();return (indexed??listing?.entries)?.filter(e=>e.kind==='file'&&e.media&&(type==='all'||e.media===type)&&(!q||e.name.toLowerCase().includes(q)))
+  .sort((a,b)=>sort==='date'?b.modified-a.modified:sort==='size'?b.size-a.size:a.name.localeCompare(b.name))??[];},[listing,indexed,filter,sort,type]);
+ const visibleRef=useRef(onVisible);visibleRef.current=onVisible;
+ useEffect(()=>{visibleRef.current?.(visible.map(itemFromEntry).filter((i):i is MediaItem=>!!i));},[visible]);
  const selectable=visible.filter(entry=>!entry.symlink&&canDelete(itemFromEntry(entry)!));
  const pickedItems=selectable.filter(entry=>picked.has(entry.path)).map(entry=>itemFromEntry(entry)!);
  const starable=pickedItems.filter(item=>canStar(item)&&!underRoot(item.path!,starredRoot));
@@ -370,9 +397,10 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
   const data=directories[path],isOpen=expanded.has(path);
   const children=data?.entries.filter(e=>e.kind==='directory'&&e.path!==path&&!ancestors.includes(e.path)).sort((a,b)=>a.name.localeCompare(b.name));
   const target=isDestination(path);
-  return <li key={path}><div className="media-folder-row" data-media-folder-drop={target?path:undefined} title={target?t('media.move.dropHint',{name}):undefined}
-   onDragOver={target?e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG)){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='move';}}:undefined}
-   onDrop={target?e=>{const item=draggedItem(e.dataTransfer);if(!item)return;e.preventDefault();e.stopPropagation();setDragging(false);dropOnFolder(path,item);}:undefined}
+  return <li key={path}><div className="media-folder-row" data-media-folder-drop={target?path:undefined} data-drop-hover={dropHover===path?path:undefined} title={target?t('media.move.dropHint',{name}):undefined}
+   onDragOver={target?e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG)){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='move';setDropHover(path);}}:undefined}
+   onDragLeave={target?()=>setDropHover(old=>old===path?'':old):undefined}
+   onDrop={target?e=>{const item=draggedItem(e.dataTransfer);if(!item)return;e.preventDefault();e.stopPropagation();setDragging(false);setDropHover('');dropOnFolder(path,item);}:undefined}
    onContextMenu={target?e=>{e.preventDefault();setMenu(null);setFolderMenu({x:e.clientX,y:e.clientY,path,name});}:undefined}><button type="button" className="media-folder-toggle" aria-expanded={isOpen} aria-label={t(isOpen?'media.collapseFolder':'media.expandFolder',{name})} onClick={()=>void toggleFolder(path)}>{isOpen?'▾':'▸'}</button><button type="button" className="media-folder-name" aria-label={name} title={path} aria-current={listing?.path===path?'location':undefined} onClick={()=>void open(path)}>{name}{symlink&&<span className="media-symlink" aria-label={t('media.symlink')}> ⤳</span>}</button></div>
    {isOpen&&(folderErrors[path]?<p className="media-error" role="alert">{folderErrors[path]}</p>:data?<><ul>{children?.map(e=>folderBranch(e.path,e.name,e.symlink,[...ancestors,path]))}</ul>{data.truncated&&listing?.path!==path&&<p className="media-help">{t('media.truncated')}</p>}</>:<p className="media-help" role="status">{t('media.loadingFolders')}</p>)}
   </li>;
@@ -391,11 +419,14 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
     if(folder&&dropBox.current?.contains(target!))dropOnFolder(folder,item);
    }),
   };
-  return {draggable:!!item,onDragStart:(e:React.DragEvent<HTMLButtonElement>)=>{if(item){dragItem(e.dataTransfer,item);if(canStar(item))e.dataTransfer.effectAllowed='copyMove';}}};
+  return {draggable:!!item,onDragStart:(e:React.DragEvent<HTMLButtonElement>)=>{if(item){dragItem(e.dataTransfer,item);if(canStar(item))e.dataTransfer.effectAllowed='copyMove';
+   dragGhost.current?.remove();const ghost=startDragGhost(item);dragGhost.current=ghost;
+   if(typeof e.dataTransfer.setDragImage==='function')e.dataTransfer.setDragImage(ghost,28,20);
+  }}};
  };
  const thumb=(media:string|null,src:string|null)=>media==='image'&&src?<img src={src} alt="" draggable={false} loading="lazy"/>:<span className="media-glyph" aria-hidden="true">{media==='video'?'▶':media==='audio'?'♪':'▸'}</span>;
- return <aside ref={dropBox} className={`media-library${dragging?' is-dragging':''}`} data-view={view} aria-label={t('media.title')}
-  onDragOver={e=>{e.preventDefault();setDragging(true);}} onDragLeave={()=>setDragging(false)}
+ return <aside ref={dropBox} className={`media-library${dragging?' is-dragging':''}${blur?' is-blurred':''}`} data-view={view} aria-label={t('media.title')}
+  onDragOver={e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG))return;e.preventDefault();setDragging(true);}} onDragLeave={()=>setDragging(false)}
   onDrop={e=>{e.preventDefault();setDragging(false);addDropped([...e.dataTransfer.files].map(itemFromFile));}}>
   <header className="media-header"><h2>{t('media.title')}</h2>
    {(roots.input||roots.output)&&<div className="media-roots" role="group" aria-label={t('media.roots')}>{(['output','starred','input'] as const).map(key=>{const path=key==='output'?rawRoot:key==='starred'?starredRoot:roots.input;return path&&<button key={key} type="button" data-media-root={key} aria-pressed={!!listing&&(key==='output'?inOutput&&!inStarred&&!underRoot(listing.path,roots.input):key==='starred'?inStarred:underRoot(listing.path,roots.input))} onClick={()=>void open(path)}>{t(`media.root.${key}`)}</button>;})}</div>}
@@ -415,12 +446,12 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
     <ul>{treeRoot&&folderBranch(treeRoot,rootName)}</ul>
    </nav>}
    <div className="media-files">
-  {(selectMode||picked.size>0)&&<div className="media-selection" role="group" aria-label={t('media.select.title')}><span>{t('media.select.count',{count:picked.size})}</span><button type="button" disabled={busy||!selectable.length||selectable.length>500} title={selectable.length>500?t('media.select.limit'):undefined} onClick={()=>setPicked(new Set(selectable.map(entry=>entry.path)))}>{t('media.select.all')}</button><button type="button" disabled={busy||!picked.size} onClick={()=>setPicked(new Set())}>{t('media.select.clear')}</button>{roots.output&&<><button type="button" data-media-bulk="star" disabled={busy||!starable.length} title={t('media.bulk.starHint')} onClick={()=>void bulkStar(starable,false)}>{t('media.bulk.star',{count:starable.length})}</button><button type="button" data-media-bulk="unstar" disabled={busy||!unstarable.length} title={t('media.bulk.unstarHint')} onClick={()=>void bulkStar(unstarable,true)}>{t('media.bulk.unstar',{count:unstarable.length})}</button><button type="button" data-media-bulk="move" disabled={busy||!movable.length} title={t('media.move.hint')} onClick={()=>setMoveAsk(movable)}>{t('media.move.to',{count:movable.length})}</button><button type="button" data-media-bulk="export" disabled={busy||!exportable.length} title={t('media.bulk.exportHint')} onClick={()=>void bulkExport(exportable)}>{t('media.bulk.export',{count:exportable.length})}</button></>}<button type="button" disabled={busy||!picked.size} onClick={()=>setConfirmDelete(selectable.filter(entry=>picked.has(entry.path)).map(entry=>itemFromEntry(entry)!))}>{t('media.delete.selected')}</button></div>}
+  {(selectMode||picked.size>0)&&<div className="media-selection" role="group" aria-label={t('media.select.title')}><span>{t('media.select.count',{count:picked.size})}</span><button type="button" disabled={busy||!selectable.length||selectable.length>500} title={selectable.length>500?t('media.select.limit'):undefined} onClick={()=>setPicked(new Set(selectable.map(entry=>entry.path)))}>{t('media.select.all')}</button><button type="button" disabled={busy||!picked.size} onClick={()=>setPicked(new Set())}>{t('media.select.clear')}</button>{roots.output&&<><button type="button" data-media-bulk="star" disabled={busy||!starable.length} title={t('media.bulk.starHint')} onClick={()=>void bulkStar(starable,false)}>{t('media.bulk.star',{count:starable.length})}</button><button type="button" data-media-bulk="unstar" disabled={busy||!unstarable.length} title={t('media.bulk.unstarHint')} onClick={()=>void bulkStar(unstarable,true)}>{t('media.bulk.unstar',{count:unstarable.length})}</button><button type="button" data-media-bulk="move" disabled={busy||!movable.length} title={t('media.move.hint')} onClick={()=>setMoveAsk(movable)}>{t('media.move.to',{count:movable.length})}</button><button type="button" data-media-bulk="export" disabled={busy||!exportable.length} title={t('media.bulk.exportHint')} onClick={()=>void bulkExport(exportable)}>{t('media.bulk.export',{count:exportable.length})}</button></>}{selectionActions?.(pickedItems).map(a=><button key={a.label} type="button" data-media-bulk-action disabled={busy||!!a.blocked} title={a.blocked||a.hint} onClick={a.onClick}>{a.label}</button>)}<button type="button" disabled={busy||!picked.size} onClick={()=>setConfirmDelete(selectable.filter(entry=>picked.has(entry.path)).map(entry=>itemFromEntry(entry)!))}>{t('media.delete.selected')}</button></div>}
   {deleteStatus&&<p className="media-help" role="status">{deleteStatus}</p>}
   {deleting&&<p className="media-help" role="status">{t('media.delete.busy')}</p>}{bulkBusy&&<p className="media-help" role="status">{t('media.bulk.busy')}</p>}
   {dropped.length>0&&<ul className="media-list" aria-label={t('media.dropped')}>{dropped.filter(i=>type==='all'||i.media===type).map((item,i)=><li key={`${item.src}-${i}`} data-mark={mark(item.path)}><button type="button" data-media={item.media} aria-current={selected?.src===item.src} {...tileDragProps(item)} onContextMenu={onMenu(item)} onClick={()=>onSelect(item)}>{thumb(item.media,item.src)}<span className="media-name">{item.name}</span></button>{badge(item.path)}{canStar(item)&&<StarMediaButton item={item}/>}</li>)}</ul>}
   {error&&<p className="media-error" role="alert">{error}</p>}
-  {listing&&<Tiles folder={listing.path} layout={view} className="media-list" aria-label={t('media.entries')} items={visible} render={entry=><li key={entry.path} data-mark={mark(entry.path)} data-picked={picked.has(entry.path)||undefined}><button type="button" data-kind={entry.kind} data-media={entry.media??undefined} aria-current={selected?.path===entry.path} title={entry.name} {...tileDragProps(itemFromEntry(entry))} onContextMenu={onMenu(itemFromEntry(entry))} disabled={busy} onClick={e=>{
+  {listing&&<Tiles folder={indexed?`index\0${listing.path}`:listing.path} layout={view} className="media-list" aria-label={t('media.entries')} items={visible} render={entry=><li key={entry.path} data-mark={mark(entry.path)} data-picked={picked.has(entry.path)||undefined}><button type="button" data-kind={entry.kind} data-media={entry.media??undefined} aria-current={selected?.path===entry.path} title={entry.name} {...tileDragProps(itemFromEntry(entry))} onContextMenu={onMenu(itemFromEntry(entry))} disabled={busy} onClick={e=>{
    // Select mode: plain/Ctrl click toggles, Shift click takes the whole range. Outside it, Ctrl/Alt click starts selecting here.
    if(!selectMode){if((e.ctrlKey||e.metaKey||e.altKey)&&!entry.symlink&&canDelete(itemFromEntry(entry)!)){setSelectMode(true);setPicked(new Set([entry.path]));lastPicked.current=entry.path;}else choose(entry);return;}
    if(!entry.symlink&&canDelete(itemFromEntry(entry)!)){if(e.shiftKey&&lastPicked.current){const from=visible.findIndex(x=>x.path===lastPicked.current),to=visible.findIndex(x=>x.path===entry.path);if(from>=0&&to>=0){const [a,b]=from<to?[from,to]:[to,from];setPicked(old=>{const next=new Set(old);visible.slice(a,b+1).forEach(x=>next.add(x.path));return next;});lastPicked.current=entry.path;return;}}togglePicked(entry.path);lastPicked.current=entry.path;}
@@ -436,7 +467,7 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
   {moveAsk&&<MoveDialog count={moveAsk.length} folders={choices()} initial={listing?.path} onDone={choice=>{const items=moveAsk;setMoveAsk(null);if(choice)void moveItems(items,choice.folder,choice.create);}}/>}
   {confirmDelete&&<ConfirmDialog focusCancel={permanent} message={<><strong>{t(permanent?'media.delete.confirm':'media.trash.confirm',{count:confirmDelete.length})}</strong><br/>{t(permanent?'media.delete.warning':'media.trash.warning')}<label className="media-dialog-check"><input type="checkbox" data-media-delete-permanent checked={permanent} onChange={e=>setPermanent(e.target.checked)}/>{t('media.delete.permanentOption')}</label><span className="media-delete-files">{confirmDelete.map(item=>item.name).join('\n')}</span></>} onDone={accepted=>{if(accepted)void (permanent?performDelete:performTrash)(confirmDelete);else setConfirmDelete(null);}}/>}
   {confirmPermanent&&<ConfirmDialog focusCancel message={<><strong>{t('media.trash.unavailable',{count:confirmPermanent.length})}</strong><br/>{t('media.delete.warning')}<span className="media-delete-files">{confirmPermanent.map(item=>item.name).join('\n')}</span></>} onDone={accepted=>{if(accepted)void performDelete(confirmPermanent);else setConfirmPermanent(null);}}/>}
-  {listing&&!visible.length&&!error?<p className="media-help">{t('media.empty')}</p>:listing?.truncated?<p className="media-help">{t('media.truncated')}</p>:null}
+  {listing&&!visible.length&&!error?<p className="media-help">{t('media.empty')}</p>:!indexed&&listing?.truncated?<p className="media-help">{t('media.truncated')}</p>:null}
    </div>
   </div>
  </aside>;

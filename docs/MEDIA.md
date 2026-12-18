@@ -67,6 +67,11 @@ while an inspection is still running waits for it, then inspects the new one; a 
 meanwhile is skipped. Not offered for pictures, audio, browser drops without a local path,
 or in Beginner (which has no TVE tab).
 
+**Send to TVE Finish** (tile menu, and **Send to TVE Finish (n)** for picked files in Library →
+Media) appends the videos to the clip list of **Studio → TVE → Finish** for a trimmed, joined,
+optionally watermarked release export without metadata; see
+[Studio → TVE workspace](STUDIO.md#tve-workspace). Nothing is exported until you choose **Export…**.
+
 ## Folders and moving files
 
 Organize generated media in your own folders **inside Output → raw** and **Output → starred**
@@ -77,7 +82,9 @@ Organize generated media in your own folders **inside Output → raw** and **Out
   trailing dot or space) and may not contain `/ \ : * ? " < > |`; existing names are refused.
 - **Move to… (n)** in **Select files** moves the selected Output files into a chosen folder,
   optionally into a new subfolder created first. You can also drag a tile onto a folder in
-  the tree; dragging one of several selected tiles moves the whole selection.
+  the tree; the folder under the pointer highlights as the drop target and a small card
+  (thumbnail and name) follows the cursor instead of the whole tile. Dragging one of several
+  selected tiles moves the whole selection.
 - **Rename folder…** (right-click a folder) renames it. If a folder with the new name already
   exists, the two are merged. Output → raw and Output → starred themselves cannot be renamed.
 
@@ -108,7 +115,81 @@ type, search or depth clears the selection). Besides **Delete selected…**:
   files are never replaced and the sources stay untouched. Input and external files
   are skipped by the count; per-file failures are reported after the batch.
 
-The same buttons appear in the Studio Media dock and in **Library → Media**.
+The same buttons appear in the Studio Media dock and in **Library → Media**. Library → Media
+adds **Rate & tag… (n)** (see [Ratings, tags, notes and search](#ratings-tags-notes-and-search)).
+
+## Ratings, tags, notes and search
+
+Library → Media keeps a **media index**: a rating (1–5 stars), tags and notes per file,
+plus a cache of what each file's embedded metadata says (prompt, model, LoRAs, seed,
+sampler, model family, picture size, duration). The star (favourite folder) and the
+rating are separate: starring moves the file into **starred/**, rating only records stars.
+
+- **Details pane:** pick a file; click a star to rate it (click the same star again to
+  clear the rating), type tags separated by commas and choose **Add**, remove a tag with
+  its **×**, write notes and choose **Save notes**. Every change is saved at once; nothing
+  is written while you only browse. This works for any file you can open, including
+  external folders.
+- **Rate & tag… (n):** with files picked, set or clear the rating and add or remove tags
+  on all of them in one step; fields you leave alone stay as they are on each file.
+- **Search:** the search field of Library → Media searches the file name, prompt, model,
+  LoRAs, tags and notes of the current folder **and its subfolders** (words match from
+  their start, all words must match). Results replace the folder's files; clear the field
+  to browse the folder again. Searching reads new and changed files of that folder into
+  the index first (unchanged files are skipped, so later searches start at once).
+- **Search & filter** (toolbar, off by default; the bar also appears while the search field
+  holds text) shows the filter bar for the current folder and below: **Model**, **LoRA**, **Family**, **Rating**, **Month**, **Tag** and
+  **Review** (kept / not reviewed, see [Review and player](#review-and-player)), each with
+  the number of matching files. A filter's own counts ignore that filter, so you can
+  switch between values without clearing first. **Clear filters** resets them.
+  **Rescan** reads new and changed files again; **Rebuild index** forgets the cached
+  metadata and reads Output, Input and the current folder from scratch (ratings, tags
+  and notes are kept). Up to 5,000 newest results are shown; the bar says when more match.
+
+Files keep their rating, tags and notes when DEAS moves them (star, unstar, **Move to…**,
+folder rename) and when you move or rename them outside DEAS: the next scan of the new
+folder recognises the file by its content (size plus the first and last 64 KiB), as long
+as exactly one file matches. Files moved to the trash keep their data for a restore;
+deleting permanently removes it.
+
+**Backups:** every change writes `media-index-backups/latest.json` in the DEAS data folder
+(Linux `~/.local/share/com.dasiwa.deas/`, Windows `%APPDATA%\com.dasiwa.deas\`), plus one
+dated copy per day (the last seven are kept). **Restore backup…** in the filter bar
+replaces all ratings, tags and notes with a backup you pick; the current state is saved
+as `before-restore-<time>.json` first, so a restore can be undone the same way. Entries
+whose files are missing are kept and come back when the file reappears.
+
+The index lives in `media-index.sqlite3` in the DEAS data folder. The metadata summary is
+for search only; **Use these settings** and the metadata list read the file itself.
+
+## Review and player
+
+**Review** (Library → Media toolbar) opens the files shown right now — the folder, or the
+search/filter results — full-window, starting at the selected file; **Review selected (n)**
+in the selection bar opens only the picked files. Pictures zoom like the preview viewer;
+videos play through the native player in the Linux app. Keys:
+
+| Key | Action |
+|---|---|
+| **Enter** | Keep: marks the file as kept (the **Review** filter shows Kept / Not reviewed) and moves to the next file |
+| **Delete** | Moves the file to the system trash (Input/Output files only). It never deletes permanently: on a drive without a trash nothing happens and a note says so |
+| **F** | Star or unstar (Output files) |
+| **1**–**5**, **0** | Rate, or clear the rating |
+| **Z** (or Ctrl+Z) | Undo the last keep, rating, star or trash of this review, back to 50 steps. Trash is undone by restoring the file from the trash (Linux; on Windows restore from the Recycle Bin) |
+| **←** / **→** | Previous / next file |
+| **I**, **L**, **M**, **V** | Info, Loop, Sound, Videos only |
+| **Esc** | Close; the details pane then shows the last reviewed file |
+
+Nothing is changed before you press a key or click. The toolbar shows the file's stars and
+whether it is kept, and holds **Keep**, **Trash** and **Undo** buttons for the same actions.
+**Loop** repeats the current video, **Sound** plays video sound (off = muted), **Videos only**
+skips pictures and audio, and **Info** shows rating, tags, notes and the embedded metadata
+beside the file; typing there never triggers the review keys. All four are off by default
+and remembered.
+
+**Privacy blur** (Library → Media toolbar, off by default) blurs picture thumbnails in every
+media browser, and the picture in the details pane, until you point at them. The full-window
+viewer and the native video player are never blurred.
 
 ## Delete files
 

@@ -55,7 +55,7 @@ export const directorTags=(refs:VideoRef[])=>{
  * `path` uses ComfyUI input/output names; clip length only when both trims are set. */
 export function forgeReferences(refs:VideoRef[],mode:string,inputRoot?:string,outputRoot?:string):H3Reference[]{
  const slots=slotsOf(refs);const rank={image:0,video:1,audio:2} as Record<string,number>;
- const rel=(r:VideoRef)=>{const input=inputRoot?relativeMediaPath(r.item.path??'',inputRoot):'';const output=outputRoot?relativeMediaPath(r.item.path??'',outputRoot):'';const path=input||(output?`${output} [output]`:'');return path?{path}:{};};
+ const rel=(r:VideoRef)=>{const input=inputRoot?relativeMediaPath(r.item.path??'',inputRoot):'';const output=outputRoot?relativeMediaPath(r.item.path??'',outputRoot):'';const path=input||(output?`${output} [output]`:'');return path?{path}:r.item.path?{local:r.item.path}:{};};
  const length=(r:VideoRef)=>{const seconds=referenceSeconds(r);return seconds===undefined?{}:{duration_seconds:seconds};};
  const labels=forgeLabels(refs);
  return refs.map((r,i)=>({r,i})).sort((a,b)=>rank[a.r.item.media??'']-rank[b.r.item.media??'']||slots[a.i]-slots[b.i]||a.i-b.i).map(({r,i}):H3Reference=>

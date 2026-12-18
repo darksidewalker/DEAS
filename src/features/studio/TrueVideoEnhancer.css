@@ -1,9 +1,22 @@
 .tve { display: flex; flex-direction: column; padding: 16px; min-width: 0; color: var(--chalk); }
-.tve-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.tve-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex: none; }
 .tve-heading h2, .tve-panel h3 { margin: 0 0 12px; }
 .tve-heading .eyebrow { margin: 0 0 4px; }
-.tve-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; flex: 1; }
+.tve-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 16px; align-items: stretch; flex: 1; min-height: 0; }
 .tve-panel { min-width: 0; padding: 16px; border: 1px solid rgb(var(--blue-rgb) / .3); border-radius: 12px; background: var(--panel); overflow-wrap: anywhere; }
+/* P-08: the tab honours the shell-owned viewport — the panes scroll inside, the tab never grows past it (owner click-through: the media panel showed every tile and Finish sat at the bottom of a whole-page scroll). */
+.tve-columns > .tve-panel:not([data-tve-backend]) { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.tve-columns > .tve-panel:not([data-tve-backend]) > :not(.tve-media) { flex: none; }
+.tve-columns > [data-tve-backend] { min-height: 0; overflow: auto; }
+/* Owner click-through 2026-12-18: the settings must fit without a scrollbar — stage cards flow in columns
+   like the Workbench dock's .wb-options, and the checkbox rows / model card stay on one line where they fit. */
+.tve-panel[data-tve-backend] .tve-post { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); align-items: start; }
+.tve-panel[data-tve-backend] .tve-post [data-tve-post="rtx"] { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.tve-panel[data-tve-backend] .tve-post [data-tve-post="rtx"] > span { flex-basis: 100%; }
+.tve-panel[data-tve-backend] .tve-post [data-tve-post="rtx"] > .wb-option-row { flex: 0 1 auto; }
+.tve-panel[data-tve-backend] .tve-post [data-tve-post="rtx"] > div.wb-option-row { flex-basis: 100%; }
+.tve-panel[data-tve-backend] .tve-post > label.wb-option { flex-direction: row; align-items: center; gap: 8px; }
+.tve-panel[data-tve-backend] .tve-post > label.wb-option > select { flex: 1; min-width: 0; }
 .tve-panel [data-video-post] { display: grid; gap: 12px; }
 .tve-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .tve-options { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
@@ -14,5 +27,31 @@
 .tve-draft dt { color: var(--muted); font-size: 12px; }
 .tve-draft dd { margin: 3px 0 0; }
 .tve-limit { margin-bottom: 0; line-height: 1.6; }
-.tve-media { margin-top: 12px; display: grid; gap: 8px; }
-@media (max-width: 760px) { .tve { padding: 8px; } .tve-columns { grid-template-columns: minmax(0, 1fr); } .tve-panel { padding: 12px; } }
+.tve-media { margin-top: 12px; display: flex; flex-direction: column; flex: 1; min-height: 8rem; gap: 8px; }
+.tve-media > :not(.media-library) { flex: none; }
+@media (max-width: 760px) { .tve { padding: 8px; } .tve-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; min-height: auto; } .tve-panel { padding: 12px; } .tve-columns > .tve-panel:not([data-tve-backend]), .tve-columns > [data-tve-backend] { overflow: visible; } .tve-media { flex: none; min-height: 14rem; } .tve-finish { max-height: none; overflow: visible; } }
+/* Finish (L-06 M7): layout only; buttons use the shared skins. */
+.tve-finish { display: grid; gap: 10px; margin-top: 16px; flex: none; max-height: 45vh; overflow: auto; }
+.tve-finish h3 { margin-bottom: 0; }
+.tve-finish-add, .tve-finish-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tve-finish-row label { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; }
+.tve-finish-clips { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.tve-finish-clips li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.tve-finish-clips li[aria-current] { border-color: var(--ok); }
+.tve-finish-name { flex: 1 1 12rem; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.tve-finish-time { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.tve-finish-time input { width: 6.5rem; }
+.tve-finish-sound { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.tve-finish-order { display: inline-flex; gap: 4px; margin-left: auto; }
+.tve-finish-order button { min-width: 28px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: inherit; }
+.tve-finish-order button:disabled { opacity: .45; }
+.tve-finish-trim { display: grid; gap: 8px; }
+.tve-finish-preview { display: grid; gap: 6px; justify-items: start; }
+.tve-finish-preview :is(video, .native-video) { width: min(100%, 42rem); max-height: 40vh; }
+.tve-finish-mark { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.tve-finish-mark legend label { display: inline-flex; align-items: center; gap: 6px; }
+.tve-finish-still { max-width: min(100%, 42rem); max-height: 40vh; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; }
+.tve-finish progress { flex: 1 1 10rem; min-width: 6rem; }
+.tve-finish :is(.tve-finish-sound, .tve-finish-mark legend label) { white-space: nowrap; }
+.tve-finish :is(.tve-finish-sound, .tve-finish-mark legend label) input[type="checkbox"] { flex: none; width: auto; margin: 0; }
+.tve-finish-mark > button, .tve-finish-mark .tve-finish-row > button { justify-self: start; width: auto; }

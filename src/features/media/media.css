@@ -84,9 +84,33 @@
 .media-dialog-field { display: grid; gap: .3rem; margin: 0 0 .6rem; font-size: .8rem; }
 .media-dialog-field :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; }
 .media-folder-row[data-media-folder-drop]:has(:focus-visible), .media-folder-row[data-media-folder-drop]:hover { outline: 1px dashed var(--line); outline-offset: -1px; }
+/* The folder under the pointer during a tile drag: an explicit target, not the section-wide tint. */
+.media-folder-row[data-drop-hover], .media-folder-row[data-drop-hover]:hover { outline: 2px solid var(--ok); outline-offset: -1px; background: var(--ok-soft); border-radius: .3rem; }
 .media-dialog-check { display: flex; align-items: center; gap: .4rem; margin: .5rem 0 .2rem; font-size: .8rem; }
+/* Compact checkboxes with the label beside them (owner click-through: the themed default rendered too large). */
+.media-dialog-check input[type="checkbox"], .media-trash-list input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; flex: none; accent-color: var(--ok); }
 .media-trash-dialog { width: min(36rem, calc(100vw - 2rem)); }
 .media-trash-list { list-style: none; margin: .4rem 0; padding: 0; max-height: min(50vh, 24rem); overflow: auto; overscroll-behavior: contain; }
 .media-trash-list label { display: flex; align-items: center; gap: .5rem; padding: .2rem 0; font-size: .8rem; min-width: 0; }
 .media-trash-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .media-trash-list small { flex: none; color: var(--muted); }
+/* Tile drag card (setDragImage): small and translucent so the folder tree under the pointer stays readable. */
+.media-drag-ghost { position: fixed; top: -14rem; left: -14rem; display: flex; flex-direction: column; gap: 2px; max-width: 9.5rem; padding: 4px; border: 1px solid var(--line); border-radius: .4rem; background: var(--panel); opacity: .92; pointer-events: none; }
+.media-drag-ghost img { display: block; width: 6rem; height: 4rem; object-fit: cover; border-radius: .25rem; }
+.media-drag-glyph { display: flex; align-items: center; justify-content: center; width: 6rem; height: 4rem; border-radius: .25rem; background: var(--ok-soft); color: var(--ok); font-size: 1.3rem; }
+.media-drag-name { max-width: 9.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .72rem; color: var(--muted); }
+/* Media index (L-06 M5): star rating, tag chips and the facet bar, shared by every host of the media feature. */
+.media-rating { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.media-rating button { width: 1.7rem; min-height: 1.7rem; padding: 0; border: 1px solid transparent; border-radius: .35rem; background: transparent; color: var(--muted); font-size: 1.15rem; line-height: 1; box-shadow: none; }
+.media-rating button[aria-pressed="true"] { color: var(--gold); }
+.media-rating button:hover:not(:disabled) { border-color: var(--line-strong); color: var(--gold); }
+.media-rating button:disabled { opacity: .55; cursor: not-allowed; }
+.media-rating .media-help { margin-left: .4rem; }
+.media-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.media-tags li { display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 8px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--raised); font-size: .75rem; }
+.media-tags button { width: 1.2rem; min-height: 1.2rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); line-height: 1; box-shadow: none; }
+.media-tags button:hover:not(:disabled) { background: var(--field); color: var(--chalk); }
+.media-index-facet select { padding: 3px 6px; font-size: .75rem; }
+/* Privacy blur (L-06 M6, off by default): previews stay blurred until hovered or focused. Native video surfaces cannot be blurred. */
+.media-library.is-blurred .media-list li :is(img, canvas) { filter: blur(14px); transition: filter .15s; }
+.media-library.is-blurred .media-list li:is(:hover, :focus-within) :is(img, canvas) { filter: none; }

@@ -1978,6 +1978,7 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
             json!(["SS", 0]),
             f,
             (clip, vae.clone()),
+            &[],
         );
         graph["FR"]["inputs"]["still_image"] = json!(true);
         let final_image = if i.get("latentUpscale").is_some() {
@@ -2136,6 +2137,7 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
             sampling.clone(),
             f,
             (clip.clone(), vae.clone()),
+            &[],
         );
         graph["FR"]["inputs"]["still_image"] = json!(true);
         refined

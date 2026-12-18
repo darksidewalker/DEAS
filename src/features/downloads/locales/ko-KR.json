@@ -168,6 +168,8 @@
   "downloads.installed.hashHelp": "해싱은 전체 파일을 한 번 읽습니다. 결과는 그 옆에.deas.json으로 캐시됩니다. 알 수 없는 파일은 텐서 해시 및 Forge/WebUI 사이드카(.civitai.info,.api_info.json,.json)로도 확인됩니다.",
   "downloads.installed.integrity": "파일 확인",
   "downloads.installed.truncated": "불완전한 세이프텐서: 헤더에는 파일에 포함되지 않은 데이터가 필요합니다. 다시 다운로드하세요.",
+  "downloads.installed.trailingData": "손상된 세이프텐서: 모델 데이터 뒤에 여분의 바이트가 있습니다(주로 다른 도구가 추가한 마커입니다). 로더가 이를 거부하거나 충돌할 수 있습니다. 여분 바이트를 제거하거나 다시 다운로드하세요.",
+  "downloads.installed.malformed": "손상된 세이프텐서: 텐서 테이블이 잘못되었습니다(알 수 없는 형식, 공백 또는 중복). 다시 다운로드하세요.",
   "downloads.folder.clip": "CLIP",
   "downloads.folder.unet": "유넷",
   "downloads.folder.style_models": "스타일 모델",

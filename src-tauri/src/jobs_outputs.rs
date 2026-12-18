@@ -254,6 +254,7 @@ impl Jobs {
         Self::check_media_source(&session, root, source)?;
         let identity = crate::downloads::fs::Anchor::open(root)?.identity()?;
         let target = relocate()?;
+        crate::media_index::relocated(source, &target);
         let repair = |outputs: &mut Vec<Value>| {
             for output in outputs {
                 if output["type"] == "output"

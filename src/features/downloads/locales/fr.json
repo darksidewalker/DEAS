@@ -168,6 +168,8 @@
   "downloads.installed.hashHelp": "Le hachage lit le fichier entier une fois ; le résultat est mis en cache à côté dans .deas.json. Les fichiers inconnus sont aussi vérifiés par l’empreinte des tenseurs et par les fichiers compagnons Forge/WebUI (.civitai.info, .api_info.json, .json).",
   "downloads.installed.integrity": "Contrôle du fichier",
   "downloads.installed.truncated": "Safetensors incomplet : l'en-tête attend des données absentes du fichier. Téléchargez-le à nouveau.",
+  "downloads.installed.trailingData": "Safetensors endommagés : des octets supplémentaires après les données du modèle (souvent un marqueur ajouté par un autre outil). Les chargeurs peuvent refuser le fichier ou planter dessus. Supprimez les octets supplémentaires ou téléchargez-le à nouveau.",
+  "downloads.installed.malformed": "Safetensors endommagés : la table des tenseurs est invalide (type inconnu, trou ou chevauchement). Téléchargez-le à nouveau.",
   "downloads.folder.clip": "CLIP",
   "downloads.folder.unet": "UNet",
   "downloads.folder.style_models": "Modèles de style",

@@ -169,6 +169,8 @@
   "downloads.installed.hashHelp": "ハッシュ計算はファイル全体を一度読み込み、結果を隣の .deas.json に保存します。不明なファイルはテンソルハッシュと Forge/WebUI のサイドカー（.civitai.info、.api_info.json、.json）でも確認します。",
   "downloads.installed.integrity": "ファイル検査",
   "downloads.installed.truncated": "不完全な safetensors: ヘッダがファイルに存在しないデータを要求しています。再ダウンロードしてください。",
+  "downloads.installed.trailingData": "破損した safetensors: モデルデータの後に余分なバイトが含まれています（多くの場合、別のツールが追加したマーカーです）。ローダーが拒否したりクラッシュしたりする可能性があります。余分なバイトを削除するか、再ダウンロードしてください。",
+  "downloads.installed.malformed": "破損した safetensors: テンソルテーブルが無効です（不明な型、ギャップまたは重複）。再ダウンロードしてください。",
   "downloads.folder.clip": "CLIP",
   "downloads.folder.unet": "UNet",
   "downloads.folder.style_models": "スタイルモデル",

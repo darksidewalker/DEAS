@@ -55,7 +55,7 @@
   "forge.role.custom": "Eigene",
   "forge.detect": "Personen finden",
   "forge.detectHelp": "Benötigt ein Vision-Modell. Die Erkennung liefert Vorschläge; vorhandene Boxen ändern sich erst beim Übernehmen. Bei gleicher Anzahl bleiben die Figuren von links nach rechts erhalten. Abbrechen verwirft das Ergebnis und fordert einen bestmöglichen Stopp an.",
-  "forge.detectInput": "Die Erkennung benötigt ein installiertes Backend und ein Bild in dessen Input- oder Output-Ordner. Manuelle Boxen funktionieren weiterhin.",
+  "forge.detectInput": "Die Erkennung benötigt ein installiertes Backend und ein Bild aus einer Datei. Manuelle Boxen funktionieren weiterhin.",
   "forge.detecting": "Personen werden gesucht…",
   "forge.detectApply": "Erkannte Boxen übernehmen (vorhandene ersetzen)",
   "forge.detectCount": "{count} Personen erkannt. Nach dem Übernehmen die Nummern prüfen.",

@@ -97,8 +97,11 @@ pub(crate) fn validate(f: &Value) -> Result<(), String> {
     }
 }
 
-/// Adds SAM tracking, the text-only H3 conditioning and the refine adapter behind the baseline
-/// gate. Expects house H3 ids `AV`/`N`/`Q`/`Z` and explicit CLIP/VAE links; returns refined images.
+/// Adds SAM tracking, the H3 conditioning and the refine adapter behind the baseline gate.
+/// Expects house H3 ids `AV`/`N`/`Q`/`Z` and explicit CLIP/VAE links; returns refined images.
+/// `refs` are the generation's REF2VA reference pictures (input-relative files, in the Director's
+/// `<Picture N>` order): the face pass sees them too, so a refined face keeps its identity.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn insert(
     g: &mut Value,
     images: Value,
@@ -107,20 +110,66 @@ pub(crate) fn insert(
     model: Value,
     f: &Value,
     clip_vae: (Value, Value),
+    refs: &[Value],
 ) -> Value {
     g["FRS"] =
         json!({"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":f["samCheckpoint"]}});
     g["FRT"] = json!({"class_type":"CLIPTextEncode","inputs":{"clip":["FRS",1],"text":"face"}});
-    // Text-only conditioning: generation guides/references belong to the generation canvas.
-    g["FRC"] = json!({"class_type":"MiniMaxH3ImageToVideo","inputs":{"clip":clip_vae.0,"vae":clip_vae.1,"prompt":f["prompt"],"width":768,"height":768,"length":5}});
+    // Guides/keyframes belong to the generation canvas; reference pictures carry identity only.
+    if refs.is_empty() {
+        g["FRC"] = json!({"class_type":"MiniMaxH3ImageToVideo","inputs":{"clip":clip_vae.0,"vae":clip_vae.1,"prompt":f["prompt"],"width":768,"height":768,"length":5}});
+    } else {
+        let mut inputs = json!({"clip":clip_vae.0,"vae":clip_vae.1,"prompt":f["prompt"],"width":768,"height":768,"length":5,"ref_image_size":"match"});
+        for (n, image) in refs.iter().enumerate() {
+            let id = format!("FRI{n}");
+            g[&id] = json!({"class_type":"LoadImage","inputs":{"image":image}});
+            inputs[format!("ref_images.ref_image_{n}")] = json!([id, 0]);
+        }
+        g["FRC"] = json!({"class_type":"MiniMaxH3ReferenceToVideo","inputs":inputs});
+    }
     g["FRG"] =
         json!({"class_type":"BasicGuider","inputs":{"model":model,"conditioning":["FRC",0]}});
+    let mut inputs = json!({
+        "images":images,"fps":fps,"sam_model":["FRS",0],"sam_conditioning":["FRT",0],
+        "detection_threshold":f["threshold"],"max_objects":f["maxObjects"],"detect_interval":f["detectInterval"],
+        "scene_threshold":f.get("sceneThreshold").cloned().unwrap_or(json!(0.0)),
+        "noise":["N",0],"guider":["FRG",0],"sampler":["Q",0],"sigmas":["Z",0],"vae":clip_vae.1,
+        "crop_factor":f["cropFactor"],"feather":f["feather"],
+    });
+    if g["Z"]["class_type"] == "BasicScheduler" {
+        // The adapter builds each face's schedule as BasicScheduler(steps, denoise) does on the
+        // same model and scheduler, with the strength lowered for large faces; a split of the
+        // generation schedule started at sigma ~0.77 for strength 0.3 at shift 10 and redrew
+        // every face. `sigmas` stays wired (required input) and is unused in this mode.
+        inputs["strength"] = f["denoise"].clone();
+        inputs["steps"] = g["Z"]["inputs"]["steps"].clone();
+        inputs["scheduler"] = g["Z"]["inputs"]["scheduler"].clone();
+    } else {
+        inputs["sigmas"] = legacy_sigmas(g, audio.is_none(), f);
+    }
+    if let Some(n) = f.get("minFace") {
+        inputs["min_face"] = n.clone();
+    }
+    if let Some(s) = f.get("subjects") {
+        inputs["subjects"] = s.clone();
+    }
+    if let Some(a) = audio {
+        inputs["audio"] = a;
+        inputs["audio_vae"] = json!(["AV", 0]);
+    }
+    g["FR"] = json!({"class_type":"DEAS_H3FaceRefine","inputs":inputs});
+    json!(["FR", 0])
+}
+
+/// Distilled checkpoints sample their own stored schedule node (no scheduler to rebuild): the
+/// face pass keeps splitting that schedule, with at least 2 executed steps.
+fn legacy_sigmas(g: &mut Value, still: bool, f: &Value) -> Value {
     // SplitSigmasDenoise runs round(steps × strength) steps: a short (distilled) schedule at a low
     // strength runs 1 or even 0. Keep the strength but give refine its own schedule with >= 2 steps.
     let strength = f["denoise"].as_f64().unwrap_or(1.0);
     let steps = g["Z"]["inputs"]["steps"].as_f64().unwrap_or(0.0);
     // A still i2i scheduler already starts at generation denoise; face strength cuts a full schedule.
-    let truncated = audio.is_none()
+    let truncated = still
         && g["Z"]["inputs"]["denoise"]
             .as_f64()
             .is_some_and(|d| d < 1.0);
@@ -135,25 +184,7 @@ pub(crate) fn insert(
         json!(["Z", 0])
     };
     g["FRZ"] = json!({"class_type":"SplitSigmasDenoise","inputs":{"sigmas":sigmas,"denoise":f["denoise"]}});
-    let mut inputs = json!({
-        "images":images,"fps":fps,"sam_model":["FRS",0],"sam_conditioning":["FRT",0],
-        "detection_threshold":f["threshold"],"max_objects":f["maxObjects"],"detect_interval":f["detectInterval"],
-        "scene_threshold":f.get("sceneThreshold").cloned().unwrap_or(json!(0.0)),
-        "noise":["N",0],"guider":["FRG",0],"sampler":["Q",0],"sigmas":["FRZ",1],"vae":clip_vae.1,
-        "crop_factor":f["cropFactor"],"feather":f["feather"],
-    });
-    if let Some(n) = f.get("minFace") {
-        inputs["min_face"] = n.clone();
-    }
-    if let Some(s) = f.get("subjects") {
-        inputs["subjects"] = s.clone();
-    }
-    if let Some(a) = audio {
-        inputs["audio"] = a;
-        inputs["audio_vae"] = json!(["AV", 0]);
-    }
-    g["FR"] = json!({"class_type":"DEAS_H3FaceRefine","inputs":inputs});
-    json!(["FR", 0])
+    json!(["FRZ", 1])
 }
 
 /// Standalone refinement of an existing (H3-rate) video in the input folder.
@@ -216,6 +247,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         model,
         &i["faceRefine"],
         (json!(["C", 0]), json!(["V", 0])),
+        &[],
     );
     let refine = g.as_object_mut().unwrap().remove("FR").unwrap()["inputs"].clone();
     crate::jobs_video::combine(&mut g, Value::Null, None, json!(24), i);
@@ -293,6 +325,7 @@ pub(crate) mod tests {
             json!(["SS", 0]),
             &block(),
             (json!(["custom_clip", 2]), json!(["custom_vae", 3])),
+            &[],
         );
         assert_eq!(g["FRC"]["inputs"]["clip"], json!(["custom_clip", 2]));
         assert_eq!(g["FRC"]["inputs"]["vae"], json!(["custom_vae", 3]));
@@ -370,7 +403,12 @@ pub(crate) mod tests {
         assert_eq!(r["sam_model"], json!(["FRS", 0]));
         assert_eq!(r["sam_conditioning"], json!(["FRT", 0]));
         assert_eq!(r["guider"], json!(["FRG", 0]));
-        assert_eq!(r["sigmas"], json!(["FRZ", 1]));
+        // The adapter builds the face schedule from the generation's steps/scheduler.
+        assert_eq!(r["sigmas"], json!(["Z", 0]));
+        assert_eq!(
+            (&r["strength"], &r["steps"], &r["scheduler"]),
+            (&json!(0.35), &json!(30), &json!("simple"))
+        );
         assert_eq!(r["max_objects"], json!(4));
         assert_eq!(r["scene_threshold"], json!(0.0));
         for gone in [
@@ -384,7 +422,7 @@ pub(crate) mod tests {
             assert!(r.get(gone).is_none(), "{gone}");
             assert!(g["B7"]["inputs"].get(gone).is_none(), "{gone}");
         }
-        assert_eq!(g["FRZ"]["inputs"], json!({"sigmas":["Z",0],"denoise":0.35}));
+        assert!(g.get("FRZ").is_none() && g.get("FRB").is_none());
         assert_eq!(g["FRG"]["inputs"]["model"], json!(["SS", 0]));
         assert_eq!(g["SS"]["inputs"]["model"], json!(["1", 0]));
         assert_eq!(g["FRC"]["inputs"]["prompt"], json!("a detailed face"));
@@ -423,7 +461,7 @@ pub(crate) mod tests {
         serde_json::from_str(STREAM_OBJECT_INFO).unwrap()
     }
 
-    const STREAM_OBJECT_INFO: &str = r#"{"DEAS_SourceVideoStreamSave":{"input":{"required":{"video":["VIDEO"],"start_seconds":["FLOAT"],"duration_seconds":["FLOAT"],"max_objects":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"]}},"output":["IMAGE","STRING"],"output_node":true},"DEAS_H3FaceRefineStreamSave":{"input":{"required":{"video":["VIDEO"],"start_seconds":["FLOAT"],"duration_seconds":["FLOAT"],"max_objects":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"],"sam_model":["MODEL",{"lazy":true}],"sam_conditioning":["CONDITIONING",{"lazy":true}],"detection_threshold":["FLOAT"],"detect_interval":["INT"],"scene_threshold":["FLOAT"],"noise":["NOISE",{"lazy":true}],"guider":["GUIDER",{"lazy":true}],"sampler":["SAMPLER",{"lazy":true}],"sigmas":["SIGMAS",{"lazy":true}],"vae":["VAE",{"lazy":true}],"crop_factor":["FLOAT"],"feather":["INT"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"],"audio_vae":["VAE",{"lazy":true}],"min_face":["INT"],"subjects":["COMBO"],"baseline":["STRING"]}},"output":["IMAGE","STRING"],"output_node":true}}"#;
+    const STREAM_OBJECT_INFO: &str = r#"{"DEAS_SourceVideoStreamSave":{"input":{"required":{"video":["VIDEO"],"start_seconds":["FLOAT"],"duration_seconds":["FLOAT"],"max_objects":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"]}},"output":["IMAGE","STRING"],"output_node":true},"DEAS_H3FaceRefineStreamSave":{"input":{"required":{"video":["VIDEO"],"start_seconds":["FLOAT"],"duration_seconds":["FLOAT"],"max_objects":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"],"sam_model":["MODEL",{"lazy":true}],"sam_conditioning":["CONDITIONING",{"lazy":true}],"detection_threshold":["FLOAT"],"detect_interval":["INT"],"scene_threshold":["FLOAT"],"noise":["NOISE",{"lazy":true}],"guider":["GUIDER",{"lazy":true}],"sampler":["SAMPLER",{"lazy":true}],"sigmas":["SIGMAS",{"lazy":true}],"vae":["VAE",{"lazy":true}],"crop_factor":["FLOAT"],"feather":["INT"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"],"audio_vae":["VAE",{"lazy":true}],"min_face":["INT"],"subjects":["COMBO"],"baseline":["STRING"],"strength":["FLOAT"],"steps":["INT"],"scheduler":["STRING"],"colour_match":["FLOAT"]}},"output":["IMAGE","STRING"],"output_node":true}}"#;
 
     #[test]
     fn stream_readiness_requires_both_savers_lazy_models_and_baseline() {
@@ -465,7 +503,7 @@ pub(crate) mod tests {
             "max_objects":["INT",{"default":4,"min":1,"max":64}],"detect_interval":["INT",{"default":1,"min":1,"max":2147483647}],
             "scene_threshold":["FLOAT",{"default":0.0,"min":0.0,"max":1.0}],"noise":["NOISE"],"guider":["GUIDER"],"sampler":["SAMPLER"],
             "sigmas":["SIGMAS"],"vae":["VAE"],"crop_factor":["FLOAT",{"default":2.5,"min":1.2,"max":8.0}],"feather":["INT",{"default":6,"min":0,"max":256}]},
-            "optional":{"audio":["AUDIO"],"audio_vae":["VAE"]}},"output":["IMAGE"]},
+            "optional":{"audio":["AUDIO"],"audio_vae":["VAE"],"strength":["FLOAT"],"steps":["INT"],"scheduler":["STRING"],"colour_match":["FLOAT"]}},"output":["IMAGE"]},
             "DEAS_SAM3VideoWindow":{"input":{"optional":{"include_audio":["BOOLEAN",{"default":false}]}}}})
     }
 
@@ -483,6 +521,27 @@ pub(crate) mod tests {
         let mut changed = live_object_info();
         changed["DEAS_H3FaceRefine"]["input"]["required"]["sigmas"] = json!(["FLOAT"]);
         assert!(!crate::recipe_prerequisites::face_refine_ready(&changed));
+        // An adapter without its own face schedule would sample the full generation schedule.
+        for name in ["strength", "steps", "scheduler", "colour_match"] {
+            let mut old = live_object_info();
+            old["DEAS_H3FaceRefine"]["input"]["optional"]
+                .as_object_mut()
+                .unwrap()
+                .remove(name);
+            assert!(
+                !crate::recipe_prerequisites::face_refine_ready(&old),
+                "{name}"
+            );
+            let mut old = stream_object_info();
+            old["DEAS_H3FaceRefineStreamSave"]["input"]["optional"]
+                .as_object_mut()
+                .unwrap()
+                .remove(name);
+            assert!(
+                !crate::recipe_prerequisites::face_refine_stream_ready(&old),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -573,6 +632,7 @@ pub(crate) mod tests {
             json!(["SS", 0]),
             &b,
             (json!(["C", 0]), json!(["V", 0])),
+            &[],
         );
         assert!(g["FR"]["inputs"].get("min_face").is_none());
         assert!(
@@ -588,6 +648,7 @@ pub(crate) mod tests {
             json!(["SS", 0]),
             &b,
             (json!(["C", 0]), json!(["V", 0])),
+            &[],
         );
         assert_eq!(g["FR"]["inputs"]["min_face"], 96);
         assert!(g["FR"]["inputs"].get("subjects").is_none());
@@ -611,11 +672,12 @@ pub(crate) mod tests {
             json!(["SS", 0]),
             &b,
             (json!(["C", 0]), json!(["V", 0])),
+            &[],
         );
         assert_eq!(g["FR"]["inputs"]["subjects"], "primary");
-        // Refine runs >= 2 steps: 4 steps at 0.35 (round(1.4) = 1) get a 6-step schedule (2 run),
-        // 8 steps (3 run) keep the generation schedule; strength unchanged.
-        for (steps, own) in [(4, Some(6)), (8, None), (2, Some(6)), (30, None)] {
+        // A BasicScheduler generation: the adapter gets strength/steps/scheduler and builds the
+        // face schedule itself (no split of the generation schedule, no own scheduler node).
+        for steps in [4, 8, 2, 30] {
             let mut g = json!({"Z":{"class_type":"BasicScheduler","inputs":{"model":["SS",0],"scheduler":"simple","steps":steps,"denoise":1.0}}});
             insert(
                 &mut g,
@@ -625,21 +687,15 @@ pub(crate) mod tests {
                 json!(["SS", 0]),
                 &b,
                 (json!(["C", 0]), json!(["V", 0])),
+                &[],
             );
-            match own {
-                Some(n) => {
-                    assert_eq!(g["FRB"]["inputs"]["steps"], n);
-                    assert_eq!(g["FRB"]["inputs"]["scheduler"], "simple");
-                    assert_eq!(
-                        g["FRZ"]["inputs"],
-                        json!({"sigmas":["FRB",0],"denoise":0.35})
-                    );
-                }
-                None => {
-                    assert!(g.get("FRB").is_none());
-                    assert_eq!(g["FRZ"]["inputs"]["sigmas"], json!(["Z", 0]));
-                }
-            }
+            assert!(g.get("FRB").is_none() && g.get("FRZ").is_none());
+            let r = &g["FR"]["inputs"];
+            assert_eq!(r["sigmas"], json!(["Z", 0]));
+            assert_eq!(
+                (&r["strength"], &r["steps"], &r["scheduler"]),
+                (&json!(0.35), &json!(steps), &json!("simple"))
+            );
         }
         b["denoise"] = json!(0.1); // 4 steps × 0.1 ran 0 steps; now 20 total, 2 run
         let mut g =
@@ -652,7 +708,38 @@ pub(crate) mod tests {
             json!(["1", 0]),
             &b,
             (json!(["C", 0]), json!(["V", 0])),
+            &[],
         );
         assert_eq!(g["FRB"]["inputs"], json!({"model":["1",0],"steps":20}));
+        // A distilled stored schedule keeps the split: no strength inputs for the adapter.
+        assert_eq!(g["FR"]["inputs"]["sigmas"], json!(["FRZ", 1]));
+        assert!(g["FR"]["inputs"].get("strength").is_none());
+    }
+
+    #[test]
+    fn reference_pictures_condition_the_face_pass_in_picture_order() {
+        let mut g = json!({"Z":{"class_type":"BasicScheduler","inputs":{"model":["SS",0],"scheduler":"simple","steps":8,"denoise":1.0}}});
+        let refs = [json!("deas-inputs/a.png"), json!("deas-inputs/b.png")];
+        insert(
+            &mut g,
+            json!(["SD", 0]),
+            Some(json!(["SD", 1])),
+            json!(["D", 8]),
+            json!(["SS", 0]),
+            &block(),
+            (json!(["C", 0]), json!(["V", 0])),
+            &refs,
+        );
+        assert_eq!(
+            g["FRC"],
+            json!({"class_type":"MiniMaxH3ReferenceToVideo","inputs":{"clip":["C",0],"vae":["V",0],
+                "prompt":"a detailed face","width":768,"height":768,"length":5,"ref_image_size":"match",
+                "ref_images.ref_image_0":["FRI0",0],"ref_images.ref_image_1":["FRI1",0]}})
+        );
+        assert_eq!(
+            g["FRI1"],
+            json!({"class_type":"LoadImage","inputs":{"image":"deas-inputs/b.png"}})
+        );
+        assert_eq!(g["FRG"]["inputs"]["conditioning"], json!(["FRC", 0]));
     }
 }

@@ -108,8 +108,9 @@ class RealFacePost(Post):
         with patch.object(face, 'track_shot', return_value={'packed_masks': torch.zeros(1, 1, 2, 2, dtype=torch.uint8)}), \
                 patch.object(nodes_sam3.SAM3_TrackToMask, 'execute', return_value=types.SimpleNamespace(result=(torch.ones_like(image[..., 0]),))), \
                 patch.object(nodes_custom_sampler.SamplerCustomAdvanced, 'execute', side_effect=sample):
+            # colour_match=0: the default 1.0 matches the white decode back to the black test face, hiding the paste.
             return face.H3FaceRefine().refine(image, 24.0, None, None, 0.5, 4, 1, 0.0,
-                                            None, None, None, None, Vae(), 2.5, 0, still_image=True)
+                                            None, None, None, None, Vae(), 2.5, 0, still_image=True, colour_match=0.0)
 
 class BrokenSaver(nodes.SaveImage):
     def save_images(self, images, filename_prefix='ComfyUI', **kwargs):
@@ -162,7 +163,9 @@ with tempfile.TemporaryDirectory(prefix='deas-pp1-', dir=args.scratch) as direct
     def run(executor, g, expected, baseline=True, processed=False):
         valid = asyncio.run(execution.validate_prompt('proof', g, None))
         assert valid[0], valid
-        executor.execute(copy.deepcopy(g), 'proof', execute_outputs=['7', 'B7'])
+        state = executor.execute(copy.deepcopy(g), 'proof', execute_outputs=['7', 'B7'])
+        if state is not None:  # Newer core returns a PromptRun holding the per-prompt state.
+            executor.history_result, executor.success, executor.status_messages = state.history_result, state.success, state.status_messages
         outputs = executor.history_result['outputs']
         assert executor.success is expected, executor.status_messages
         assert ('B7' in outputs) is baseline, outputs

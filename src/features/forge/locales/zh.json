@@ -55,7 +55,7 @@
   "forge.role.custom": "自定义",
   "forge.detect": "查找人物",
   "forge.detectHelp": "需要视觉模型。检测只生成候选框，应用前不会更改现有框。人数相同时按从左到右保留现有角色编号。 取消会丢弃结果并尽力请求停止，但不保证立即停止。",
-  "forge.detectInput": "检测需要已安装的后端及其 input 或 output 文件夹中的图片。仍可使用手动人物框。",
+  "forge.detectInput": "检测需要已安装的后端和来自文件的图片。仍可使用手动人物框。",
   "forge.detecting": "正在查找人物…",
   "forge.detectApply": "使用检测框（替换现有框）",
   "forge.detectCount": "检测到 {count} 人。应用后请检查编号。",

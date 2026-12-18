@@ -616,6 +616,12 @@ pub fn native_media_trash(
             jobs.with_idle_media_edit(|| trash(&roots, &paths, &Places::system()))
         })
     })();
+    if let Ok(report) = &result {
+        // Trashed files keep their rating/tags/notes: a restore finds them again by path.
+        for path in &report.trashed {
+            crate::media_index::removed(path, true);
+        }
+    }
     log(
         "trash",
         result

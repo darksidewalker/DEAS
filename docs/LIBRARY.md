@@ -24,9 +24,16 @@ or runs anything; **Select files** adds bulk **Star**, **Unstar**, **Export with
 metadata…** and **Delete selected…** (see [Media → Bulk actions](MEDIA.md#bulk-actions)).
 The view is shown in the Library workspace only, not in Studio's model pickers. Folders work as in the Studio dock: **New folder…**, **Move to…**, drag onto a
 folder and **Rename folder…** (see [Media → Folders](MEDIA.md#folders-and-moving-files)). **Recently deleted** in the toolbar lists trashed DEAS media and restores it (Linux;
-see [Media → Delete files](MEDIA.md#delete-files)). Ratings,
-tags, review mode and the TVE Finish clip list are planned
-([PLAN L-06](PLAN.md#l-06--library-media-tab-and-tve-finish)).
+see [Media → Delete files](MEDIA.md#delete-files)). The details pane also holds the file's
+**rating, tags and notes**; the search field searches prompts, models, LoRAs, tags and notes
+of the current folder and below, **Search & filter** adds model/LoRA/family/rating/month/tag
+filters with counts, and **Rate & tag…** applies a rating or tags to picked files (see
+[Media → Ratings, tags, notes and search](MEDIA.md#ratings-tags-notes-and-search)).
+**Review** steps through the shown (or picked) files full-window with keys to keep, trash, star,
+rate and undo, and **Privacy blur** blurs thumbnails (see
+[Media → Review and player](MEDIA.md#review-and-player)), and **Send to TVE Finish** puts picked
+videos on TVE's Finish clip list for a trimmed, watermarked release export (see
+[Media → Send to TVE](MEDIA.md#send-to-tve)).
 
 ## Background download queue
 
@@ -72,7 +79,7 @@ The Catalog's Metadata filter describes supplied catalog fields, not a safetenso
 inspection or execution proof. No local Scan Files, family-sidecar editing or file
 move/delete action is offered for online entries.
 
-Catalog offers source selection, provider browsing/search, category/base-model filters, sorting, file/version/quantization selection and Selected for download. Installed scans the configured models folder; opening a file shows path/size/hash, a **File check** row when a safetensors header covers payload the file does not hold (**Incomplete safetensors: … Download it again**), and an explicit CivitAI metadata fetch/cache action. Listing a file is not compatibility proof; a truncated safetensors is excluded from the Studio's automatic component selection, so a broken encoder is never picked silently.
+Catalog offers source selection, provider browsing/search, category/base-model filters, sorting, file/version/quantization selection and Selected for download. Installed scans the configured models folder; opening a file shows path/size/hash, a **File check** row when a safetensors file's tensors do not cover its data exactly — **Incomplete safetensors** (the header expects data the file does not hold), **Damaged safetensors: extra bytes after the model data** (e.g. a marker another tool appended; on Windows the backend's dynamic-VRAM loader crashed on such a file) or **Damaged safetensors: the tensor table is invalid** — and an explicit CivitAI metadata fetch/cache action. Listing a file is not compatibility proof; such a damaged safetensors is excluded from the Studio's automatic component selection, so a broken encoder is never picked silently.
 
 ### Favorites and family organization
 

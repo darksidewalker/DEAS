@@ -55,7 +55,7 @@
   "forge.role.custom": "Özel",
   "forge.detect": "Kişileri bul",
   "forge.detectHelp": "Görsel model gerekir. Algılama aday kutular oluşturur; mevcut kutular yalnızca uyguladığınızda değişir. Sayı eşleşirse kimlikler soldan sağa korunur. İptal, sonucu atar ve garanti edilmeyen bir durdurma ister.",
-  "forge.detectInput": "Algılama için kurulu bir backend ve input veya output klasöründe bir resim gerekir. Manuel kutular kullanılabilir.",
+  "forge.detectInput": "Algılama için kurulu bir backend ve dosyadan bir resim gerekir. Manuel kutular kullanılabilir.",
   "forge.detecting": "Kişiler aranıyor…",
   "forge.detectApply": "Algılanan kutuları kullan (mevcutları değiştir)",
   "forge.detectCount": "{count} kişi algılandı. Uyguladıktan sonra numaraları kontrol edin.",
