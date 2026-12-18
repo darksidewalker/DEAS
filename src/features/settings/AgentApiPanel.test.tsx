@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true)}));
 
 const secret='super-secret-standing-key';
 const settings=()=>({enabled:false,port:8790,standingKey:secret,originAllowlist:['http://localhost:3000'],exists:true,sourcePath:'C:/appx/deas-agent-settings.json'});
-const guard=()=>({unloadCommand:'strata runtime stop',restoreCommand:'strata runtime start',readyUrl:'http://127.0.0.1:18500/health',autoCycleVram:true,freeOnQueueEnd:true,watchdog:{windowSec:90},configured:true,exists:true,sourcePath:'C:/appx/deas-agent-guard.json'});
+const guard=()=>({unloadCommand:'strata runtime stop',restoreCommand:'strata runtime start',readyUrl:'http://127.0.0.1:18500/health',autoCycleVram:true,freeOnQueueEnd:true,freeOnRenderComplete:true,watchdog:{windowSec:90},configured:true,exists:true,sourcePath:'C:/appx/deas-agent-guard.json'});
 const defaults=()=>({configured:true,sourcePath:'C:/appx/deas-agent-defaults.json',sheet:{version:1,global:{steps:30},families:{anima:{cfg:4.5}},combos:{'anima:t2i':{steps:25,seedMode:'fixed'}}}} as {configured:boolean;sourcePath:string;sheet:{version:number;global:Record<string,unknown>;families:Record<string,Record<string,unknown>>;combos:Record<string,Record<string,unknown>>}});
 const fixture:(command:string,args?:unknown)=>Promise<unknown>=async(command,args)=>{
  const a=args as {patch?:Record<string,unknown>;confirm?:boolean;key?:string;dials?:Record<string,unknown>}|undefined;
@@ -93,10 +93,27 @@ it('the guard section mirrors the snapshot: commands, switches and the resolved 
  expect((screen.getByLabelText('Ready URL') as HTMLTextAreaElement).value).toBe('http://127.0.0.1:18500/health');
  expect((screen.getByRole('checkbox',{name:'Auto-cycle VRAM'}) as HTMLInputElement).checked).toBe(true);
  expect((screen.getByRole('checkbox',{name:'Free VRAM at queue end'}) as HTMLInputElement).checked).toBe(true);
+ expect((screen.getByRole('checkbox',{name:'Free VRAM after each render'}) as HTMLInputElement).checked).toBe(true);
  expect((screen.getByLabelText('Window (seconds, 30–1800)') as HTMLInputElement).value).toBe('90');
  expect((screen.getByLabelText('Utilization median (%)') as HTMLInputElement).value).toBe('20');
  expect((screen.getByLabelText('Grace (seconds)') as HTMLInputElement).value).toBe('120');
  expect((screen.getByRole('checkbox',{name:'Guard only API-owned runs'}) as HTMLInputElement).checked).toBe(true);
+});
+
+it('the in-app free toggle patches freeOnRenderComplete through the same confirm wall',async()=>{
+ mount();await loaded();
+ const box=screen.getByRole('checkbox',{name:'Free VRAM after each render'}) as HTMLInputElement;
+ expect(box.checked).toBe(true);
+ fireEvent.click(box);
+ click('[data-agentapi-apply="guard"]');
+ await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_agent_guard_write',{patch:{freeOnRenderComplete:false},confirm:false}));
+ await screen.findByText(/Confirm these changes/);
+ const row=document.querySelector('[data-agentapi-change="freeOnRenderComplete"]') as HTMLElement;
+ expect(row.textContent).toContain('true');
+ expect(row.textContent).toContain('false');
+ fireEvent.click(screen.getByRole('button',{name:'Confirm apply'}));
+ await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_agent_guard_write',{patch:{freeOnRenderComplete:false},confirm:true}));
+ await screen.findByText('Applied: freeOnRenderComplete');
 });
 
 it('a mid-cycle guard refusal surfaces honestly in the alert and the status strip, and nothing lands',async()=>{

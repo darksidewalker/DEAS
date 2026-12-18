@@ -168,6 +168,11 @@ pub(crate) struct FenceTicket(Option<std::sync::MutexGuard<'static, ()>>);
 #[cfg(test)]
 impl Drop for FenceTicket {
     fn drop(&mut self) {
+        // Test-only: hand the process-wide cycle fence back when the gate drops, so a
+        // test that claimed it (or panicked while holding it) never strands it for the
+        // next fence test. Releasing an unclaimed fence is a no-op, and the gate already
+        // serialises every fence-touching test, so this cannot clear a live holder.
+        fence_release();
         let _ = self.0.take();
     }
 }

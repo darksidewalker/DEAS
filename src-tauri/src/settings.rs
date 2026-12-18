@@ -255,16 +255,20 @@ mod tests {
     #[test]
     fn bom_prefixed_settings_file_still_reads() {
         let tmp = TempDir::new().unwrap();
-        std::fs::create_dir(tmp.path().join("models")).unwrap();
+        // Windows hands TempDir an 8.3 short path on one code path and the long
+        // path on another, and `save` stores the canonical form; build and read
+        // from one canonical root or the string compare fails on the short name.
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir(root.join("models")).unwrap();
         let folders = Folders {
-            models: Some(tmp.path().join("models").to_str().unwrap().into()),
+            models: Some(root.join("models").to_str().unwrap().into()),
             ..Folders::default()
         };
-        write(tmp.path(), folders.clone()).unwrap();
-        let file = tmp.path().join(FILE);
+        write(&root, folders.clone()).unwrap();
+        let file = root.join(FILE);
         let bytes = std::fs::read(&file).unwrap();
         std::fs::write(&file, [b"\xef\xbb\xbf".as_slice(), &bytes].concat()).unwrap();
-        assert_eq!(read(tmp.path()).unwrap(), folders);
+        assert_eq!(read(&root).unwrap(), folders);
     }
     #[test]
     fn swarm_backend_yaml_maps_aliases_inside_category_containing_roots() {

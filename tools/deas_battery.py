@@ -16,7 +16,7 @@ need (the round-trip input placement, the dial-rack names, the probe output
 prefixes) live in the optional "battery" block of that config. The probe model
 handles ship as NO code default: the alias law (bat_handle) resolves them from
 the config's "models" map (alias -> 12-hex handle; the battery block overrides
-any of them) - handles drift with library scans, re-discover with GET /v1/models.
+any of them) - a handle is content identity (the 12-hex sha256 prefix of the file), so it never moves while the bytes are the same; if a seat refuses, GET /v1/models lists what the shelf actually holds.
 
 Material artifacts, honestly (T16): the uploaded 8x8 test image STAYS on the input
 plane (there is no single-file input delete door - the bench sweeps are owner-only
@@ -49,8 +49,9 @@ CYCLE_PHASE = "unresolved"
 
 # T16 + the scrub: the box facts. The probe handles ship as NO code default - the
 # alias law (bat_handle) resolves them from the config's "models" map, and the
-# config's "battery" block overrides any of them. Nothing here is a law: handles
-# drift with library scans, placements drift with the input shelf.
+# config's "battery" block overrides any of them. Nothing here is a law: a handle is
+# content identity (unchanged by scans, only by different bytes in the file) and stays
+# valid while that file is on the shelf; placements change when the input shelf changes.
 BATTERY_DEFAULTS = {
     "anima_handle": None,
     "sdxl_handle": None,
@@ -71,7 +72,8 @@ BATTERY_DEFAULTS = {
     "probe_prefix": "battery-probe",
     "roundtrip_prefix": "battery-rt",
     # the house dialmake model (the d1f2cfd subjects probe): a box fact like the
-    # handles - it drifts with library scans, override in the config battery block.
+    # handles - a library name, valid while that file is on the shelf; override in the
+    # config battery block.
     "dialmake_model": ("Minimax\\dasiwa_minimax_h3_ref2va_v5xs_pruned_graviton_turbo"
                        "_int8_row-wise_convrot_runtime_mixed.safetensors"),
 }

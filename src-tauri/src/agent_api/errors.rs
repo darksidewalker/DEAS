@@ -76,7 +76,10 @@ pub(crate) enum ErrorKind {
     /// A queue body named an input placement reference that is absent from the
     /// input plane on disk (LEG MEDIA-1, owner ruling E21 EXISTENCE LAW): no job
     /// enters the spool while any input reference it names is missing. The hint
-    /// names every missing reference.
+    /// names every missing reference. PR12 widens one arm: a slot-form mask
+    /// reference (`mask:<lane>/<slot>`) whose slot holds NO record refuses with
+    /// this word too — the mask buffer is the input plane's own shelf, and a
+    /// free slot is the same absent-reference fact as a swept file.
     InputMissing,
     /// A queue body named a RefMod bundle that is NOT in the engine's `refmods` folder (owner
     /// ruling 2026-12-06, the silent-skip bug): such a row used to RENDER — the Director logged
@@ -103,10 +106,21 @@ pub(crate) enum ErrorKind {
     /// through [`ApiError::with_status`], because there the payload is already
     /// on disk and the remedy is the guard-file cap, not a smaller request.
     CapExceeded,
+    /// A mask buffer slot (PR12, design §2) is held by a LIVE queue row: the
+    /// `POST /v1/masks` overwrite guard refuses the write while a queued /
+    /// draining / wedged row still references the slot's placement, because a
+    /// mid-batch swap would silently change what the not-yet-submitted row
+    /// renders. The check AND the write run under the spool's bench window
+    /// (PR12 decision 4 — the TOCTOU the window exists to kill); the hint names
+    /// the slot and the claiming row. Sibling of [`Self::SpoolFull`]: that word
+    /// is the spool's own cap, this one is a single slot's hold. `CYCLE_IN_FLIGHT`
+    /// is NOT it — that word is fenced to the cycle fence (docs §Refusal
+    /// vocabulary), never a slot hold.
+    MaskSlotBusy,
 }
 
 /// All taxonomy members; keeps the enum closed and drives the errors surface.
-pub(crate) const ALL_KINDS: [ErrorKind; 27] = [
+pub(crate) const ALL_KINDS: [ErrorKind; 28] = [
     ErrorKind::OriginDenied,
     ErrorKind::HostDenied,
     ErrorKind::KeyMissing,
@@ -134,6 +148,7 @@ pub(crate) const ALL_KINDS: [ErrorKind; 27] = [
     ErrorKind::RefmodMissing,
     ErrorKind::ModelMissing,
     ErrorKind::CapExceeded,
+    ErrorKind::MaskSlotBusy,
 ];
 
 impl ErrorKind {
@@ -167,6 +182,7 @@ impl ErrorKind {
             Self::RefmodMissing => "refmodMissing",
             Self::ModelMissing => "modelMissing",
             Self::CapExceeded => "capExceeded",
+            Self::MaskSlotBusy => "maskSlotBusy",
         }
     }
 
@@ -200,6 +216,7 @@ impl ErrorKind {
             Self::RefmodMissing => "REFMOD_MISSING",
             Self::ModelMissing => "MODEL_MISSING",
             Self::CapExceeded => "CAP_EXCEEDED",
+            Self::MaskSlotBusy => "MASK_SLOT_BUSY",
         }
     }
 
@@ -232,6 +249,10 @@ impl ErrorKind {
             // The queue-cap refusal is a fence-class 409: the remedy is to take
             // rows OUT of the spool, not to change the request.
             Self::SpoolFull => StatusCode::CONFLICT,
+            // The mask slot hold is the same conflict class: the remedy is to
+            // wait for the claiming row (or pick another slot), not to change
+            // the request bytes (PR12 decision 6).
+            Self::MaskSlotBusy => StatusCode::CONFLICT,
             // An input reference the queue named is an intent-class 422: the
             // remedy lives in the request (place the file, or drop the reference).
             // A RefMod bundle the engine does not have is the same intent-class 422: the
@@ -476,6 +497,35 @@ mod tests {
             .with_status(StatusCode::CONFLICT)
             .into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn the_pr12_word_lands_in_the_closed_taxonomy() {
+        // MASK_SLOT_BUSY (PR12 decision 6): a slot held by a live row is a
+        // conflict-class 409, one word, one JSON shape. The enum is explicitly
+        // extensible and this leg re-derived every count pin with it (the
+        // transport closed-taxonomy pin and the route-index pins).
+        assert_eq!(ErrorKind::MaskSlotBusy.reason(), "maskSlotBusy");
+        assert_eq!(ErrorKind::MaskSlotBusy.code(), "MASK_SLOT_BUSY");
+        assert_eq!(
+            ErrorKind::MaskSlotBusy.status(),
+            StatusCode::CONFLICT,
+            "the remedy lives outside the request: wait for the claiming row"
+        );
+        assert!(
+            ALL_KINDS.contains(&ErrorKind::MaskSlotBusy),
+            "the word is a member"
+        );
+        assert_eq!(
+            ALL_KINDS.len(),
+            28,
+            "the closed taxonomy grew 27 -> 28 with the mask buffer law"
+        );
+        // The word never rides the cadence field (that stays cycleInFlight's).
+        let body = ApiError::new(ErrorKind::MaskSlotBusy)
+            .with_hint("slot held")
+            .body_json();
+        assert!(body.get("retryAfterMs").is_none(), "{body}");
     }
 
     #[test]

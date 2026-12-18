@@ -34,7 +34,8 @@
 //! keeps the existing file, different bytes walk the ` (N)` rename loop). Inside a
 //! subfolder the `name` param is HONORED (single final segment, scoped grammar below);
 //! at the root it stays validated-then-discarded (the uuid law). Masks keep the stock
-//! `mask_name` uuid law — subfolder is refused for them. The answer reports the
+//! `mask_name` law — uuid or content-hash placements — and subfolder is refused
+//! for them. The answer reports the
 //! BACKEND's final placement and whether the requested name landed verbatim (`actual`).
 
 use futures_util::future::BoxFuture;

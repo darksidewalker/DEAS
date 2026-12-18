@@ -11,7 +11,7 @@
   "outputs_root": "<REPLACE: your DEAS output directory>",
   "inputs_root": "<REPLACE: your DEAS input directory>",
   "models": {
-    "_comment": "alias -> 12-hex handle (or a full name/sha passed straight through). Handles drift with library scans: re-discover with 'deas_kit.py models' or GET /v1/models. TEMPLATE values - replace every handle with yours.",
+    "_comment": "alias -> 12-hex handle (or a full name/sha passed straight through). A handle is content identity - the 12-hex sha256 prefix the library fingerprint computes for that file - so it never changes while the bytes are the same (scans, restarts, renames and copies change nothing). TEMPLATE values - replace every handle with yours; GET /v1/models is the list.",
     "h3": "<12-hex from GET /v1/models>",
     "h3-hybrid": "<12-hex from GET /v1/models>",
     "anima": "<12-hex from GET /v1/models>",
@@ -21,7 +21,7 @@
     "sdxl": "<12-hex from GET /v1/models>",
     "yue2": "<12-hex from GET /v1/models>"
   },
-  "_battery_comment": "OPTIONAL box facts for tools/deas_battery.py (T16): the round-trip input placement, the dial-rack names and the probe output prefixes. EVERY key is optional. The probe model handles ship as NO code default: the alias law resolves them from the 'models' map above (a battery handle set HERE overrides that). Handles drift with library scans (re-discover with GET /v1/models); input_placement empty = auto-resolve the first image on the shelf (DEAS_BATTERY_INPUT env wins over both).",
+  "_battery_comment": "OPTIONAL box facts for tools/deas_battery.py (T16): the round-trip input placement, the dial-rack names and the probe output prefixes. EVERY key is optional. The probe model handles ship as NO code default: the alias law resolves them from the 'models' map above (a battery handle set HERE overrides that). A handle is content identity (the file's 12-hex sha256 prefix) and never moves while the bytes are the same - a seat that stops resolving means the file is off the shelf; GET /v1/models lists what is; input_placement empty = auto-resolve the first image on the shelf (DEAS_BATTERY_INPUT env wins over both).",
   "battery": {
     "anima_handle": "<12-hex from GET /v1/models>",
     "sdxl_handle": "<12-hex from GET /v1/models>",

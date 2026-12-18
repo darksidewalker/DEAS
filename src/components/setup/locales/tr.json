@@ -354,6 +354,7 @@
   "agentApi.readyUrl": "Hazır URL'si",
   "agentApi.autoCycle": "Otomatik VRAM döngüsü",
   "agentApi.freeOnQueueEnd": "Kuyruk sonunda VRAM'i boşalt",
+  "agentApi.freeOnRenderComplete": "Her render sonrası VRAM'i boşalt",
   "agentApi.guardHint": "Otomatik döngü açıkken iki komut da ayarlanmalıdır, yoksa yazma reddedilir.",
   "agentApi.watchdog": "Bekçi",
   "agentApi.windowSec": "Pencere (saniye, 30–1800)",

@@ -284,6 +284,7 @@ fn plane_with(kit: &Kit) -> PlaneState {
             }),
         )),
         ledger: Arc::new(idempotency::Ledger::new(app_data)),
+        masks: Arc::new(super::mask_ledger::MaskLedger::new(app_data)),
         resume: Arc::new(resume::ResumeWatch::scripted_for_tests(resume_probe)),
         results: Arc::new(super::results::FakeResultsBridge::healthy()),
         refmods: Arc::clone(kit.refmod_bridge.as_ref().unwrap_or(

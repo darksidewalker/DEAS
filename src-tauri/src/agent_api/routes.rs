@@ -33,6 +33,9 @@ use super::guard;
 use super::idempotency::{self, KeyState, Ledger};
 use super::inputs;
 use super::lanes::{self, Lane};
+use super::mask_ledger::{self, MaskLane};
+use super::mask_paint;
+use super::color_paint;
 use super::library;
 use super::resolver;
 use super::results;
@@ -81,14 +84,18 @@ pub(crate) struct RouteDef {
 ///
 /// Lane assignment (LEG AF2-M18b B3, API-DESIGN §10): `Lane::Render` carries the doors
 /// that can hold a permit for the length of a cycle or stream a large body —
-/// `POST /v1/generate` (`wait:"cycle"` holds its permit through the whole drain) and the
-/// four serving doors that read bytes off the plane (`GET /v1/outputs/{id}/{index}` and
-/// the two byte doors — the AF2-M29 catch-all output read counts as one). Everything
-/// else is `Lane::Control`: cheap, in-process reads and
-/// short mutations, so `/v1/queue`, `/v1/status`, `/v1/cycle` and `/v1/health` stay
+/// `POST /v1/generate` (`wait:"cycle"` holds its permit through the whole drain) and
+/// the serving doors that read bytes off the plane (`GET /v1/outputs/{id}/{index}`,
+/// the two input/output byte doors — the AF2-M29 catch-all output read counts as one —
+/// and PR12's mask buffer byte door, placed Render deliberately: it streams a file
+/// payload no status read carries, the same class the other byte doors carry).
+/// Everything else is `Lane::Control`: cheap, in-process reads and
+/// short mutations — the mask buffer's write and table doors join the uploads door
+/// here (a short file write, not a cycle-length holder) — so `/v1/queue`,
+/// `/v1/status`, `/v1/cycle` and `/v1/health` stay
 /// answerable while the generation side is busy. The pin test enumerates the Render set
 /// exactly; a new long holder has to be added there or the pin fails.
-pub(crate) const ROUTE_INDEX: [RouteDef; 48] = [
+pub(crate) const ROUTE_INDEX: [RouteDef; 54] = [
     RouteDef {
         method: "GET",
         path: "/v1",
@@ -357,7 +364,7 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 48] = [
         method: "GET",
         path: "/v1/refmods/{id}",
         lane: Lane::Control,
-        purpose: "one RefMod export's posture by the backend promptId the creation answer carries (12.1 E16 refmod-creation closure, M9e-close): the stock native status verbatim {state queued|running|done+result|failed+error|cancelled|missing}; an id this process never submitted answers jobUnknown naming it; stock has no list form, so the creation id is the only way in",
+        purpose: "one RefMod export's posture by the backend promptId the creation answer carries (12.1 E16 refmod-creation closure, M9e-close): the stock native status verbatim {state queued|running|done+result|failed+error|cancelled|missing}; an id this process never submitted answers the closed `missing` state (owner ruling 2026-12-17), a transport fault rides stock_fault; stock has no list form, so the creation id is the only way in",
         operation: "refmodStatus",
         handler: results::refmod_status_route,
     },
@@ -376,6 +383,14 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 48] = [
         purpose: "create a dial as a QUEUE ROW (owner ruling 2026-12-10 21:55: dial creates MUST go through the queue -> generate; the maker graph is NEVER posted outside the VRAM cycle): body {model, pairs ('A ||| B' per line, # comments, >=1 live pair), name? (letters/digits/_/-/spaces <=80), subjects (REQUIRED, non-blank - the maker node validates it), inject?, debias?, nuisance_dims?, folder?}; the closed key set is validated by the stock validator at the door; the row queues through the queue door's one home and NOTHING is posted at enqueue — the caller MUST issue POST /v1/generate {\"wait\":\"cycle\"} to drain it; the seat law pins the save to the configured library root at the drain; the answer carries the ROW id (rowId) plus the placement word queued — no cancel door (the studio dialog carries none)",
         operation: "dialCreate",
         handler: results::dial_create_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/dials",
+        lane: Lane::Control,
+        purpose: "the dial SHELF listing (owner ruling 2026-12-17: an agent should not have to guess a dial name): every *.safetensors under `<models root>/loras/dials/`, in the seat form a rack row names (dials/<name>), sorted by name, with byte sizes; an empty shelf answers count 0, never an error; an unreadable models root answers maintenanceActive",
+        operation: "dialsList",
+        handler: results::dials_list_route,
     },
     RouteDef {
         method: "GET",
@@ -435,9 +450,9 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 48] = [
     },
     RouteDef {
         method: "GET",
-        path: "/v1/files/inputs/{name}",
+        path: "/v1/files/inputs/{*path}",
         lane: Lane::Render,
-        purpose: "one placed input as raw bytes (LEG MEDIA-1): the name is the placement grammar percent-encoded (deas-inputs%2Fhero.png), containment wall refuses absolute/backslash/NUL/traversal and every symlink, Range slices answer 206, a file over caps.downloadSingleMiB answers the 409 capExceeded restate (the payload is already on disk; the remedy is the guard-file cap)",
+        purpose: "one placed input as raw bytes, the path spelled input-root-relative (LEG MEDIA-1, retyped to ONE catch-all row by PR15 leg B defect 2 — the one-segment {name} row could not reach a nested placement, so a painted image at deas-inputs/paints/<sha256>.png answered routeNotFound while the bytes sat on disk and a row could already reference them): a placement round-trips through the same door whether it sits at the root (deas-input-video.mp4) or nested (deas-inputs/paints/<sha>.png), one to ten segments; each raw segment decodes once (the percent form deas-inputs%2Fhero.png still lands, the M16 idiom keeps riding); the identical containment wall (absolute/backslash/NUL/empty/dot/dot-dot/symlink refusals), the Range subset and the 409 capExceeded restate when caps.downloadSingleMiB bites (the payload is already on disk; the remedy is the guard-file cap)",
         operation: "inputFileRead",
         handler: input_file_read_route,
     },
@@ -461,7 +476,7 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 48] = [
         method: "POST",
         path: "/v1/inputs/bench",
         lane: Lane::Control,
-        purpose: "whole-root bench sweep (LEG M17b ruling E22 BENCH, restated to whole-root sweeps by the owner ruling 2026-11-22): ZERO-KEY body (empty or {}; any key refuses naming the sweep law) - one call moves EVERY file under the input root, the whole tree (placement names, operator drops, UI-placed files included), into ONE date-time folder inside the .bench parent: .bench/YYYYMMDDTHHMMSSZ/<original relative path> (UTC), keeping every full source-relative name (deas-inputs/project1/pic.jpg -> .bench/<stamp>/deas-inputs/project1/pic.jpg), so the group benched together is one dated folder to find later; the sweep is UNBOUNDED (the old 1..=100 pick-list body and its cap are dead); the stamp folder is LAZY - minted only at the first real move, a call whose every row is refused leaves NOTHING on disk - and an existing folder under the same stamp name is REUSED (two calls in one second share one folder: never an error, never a minted suffix); the walk skips every dot-prefixed entry at every level, so the .bench parent and legacy .bench-<stamp> folders are NEVER re-swept; rows answer {old,new} or {old,error} (notFound/targetExists/moveFailed/claimedByQueue - the last names the LIVE queue row (queued/draining/wedged) that still references that file and the file stays put; TERMINAL rows never claim anything, LEG AF2-M18c + bench-behaviour leg P2; the walk, the claim check and the renames run under the spool write gate - an unreadable spool or an unwalkable root refuses the whole call) in sweep order - partials are honest, nothing is deleted (every move is a same-root rename: after {old,new} the source is gone and the new path holds the same bytes); rows detail carries every refused row plus the first 50 moved rows, rowsTruncated names the cap but the files all moved; benched names leave both listings (dot law), stay reachable by name at GET /v1/files/inputs/{name}, and stop being referenceable placement names; un-benching is an owner action (no door)",
+        purpose: "whole-root bench sweep (LEG M17b ruling E22 BENCH, restated to whole-root sweeps by the owner ruling 2026-11-22): ZERO-KEY body (empty or {}; any key refuses naming the sweep law) - one call moves EVERY file under the input root, the whole tree (placement names, operator drops, UI-placed files included), into ONE date-time folder inside the .bench parent: .bench/YYYYMMDDTHHMMSSZ/<original relative path> (UTC), keeping every full source-relative name (deas-inputs/project1/pic.jpg -> .bench/<stamp>/deas-inputs/project1/pic.jpg), so the group benched together is one dated folder to find later; the sweep is UNBOUNDED (the old 1..=100 pick-list body and its cap are dead); the stamp folder is LAZY - minted only at the first real move, a call whose every row is refused leaves NOTHING on disk - and an existing folder under the same stamp name is REUSED (two calls in one second share one folder: never an error, never a minted suffix); the walk skips every dot-prefixed entry at every level, so the .bench parent and legacy .bench-<stamp> folders are NEVER re-swept; rows answer {old,new} or {old,error} (notFound/targetExists/moveFailed/claimedByQueue - the last names the LIVE queue row (queued/draining/wedged) that still references that file and the file stays put; TERMINAL rows never claim anything, LEG AF2-M18c + bench-behaviour leg P2; the walk, the claim check and the renames run under the spool write gate - an unreadable spool or an unwalkable root refuses the whole call) in sweep order - partials are honest, nothing is deleted (every move is a same-root rename: after {old,new} the source is gone and the new path holds the same bytes); rows detail carries every refused row plus the first 50 moved rows, rowsTruncated names the cap but the files all moved; benched names leave both listings (dot law), stay reachable by name at GET /v1/files/inputs/{*path}, and stop being referenceable placement names; un-benching is an owner action (no door)",
         operation: "inputsBench",
         handler: inputs_bench_route,
     },
@@ -472,6 +487,46 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 48] = [
         purpose: "whole-root bench sweep of the output plane (LEG M17b ruling E22 BENCH, restated by the owner ruling 2026-11-22): ZERO-KEY body (empty or {}; any key refuses naming the sweep law) - one call moves EVERY file under the output root, the whole output tree INCLUDING the df_h3_continuity state clutter class (the owner WANTS it swept), into ONE date-time folder inside the .bench parent: .bench/YYYYMMDDTHHMMSSZ/<original relative path> (UTC); the same lazy-folder and stamp-reuse law as the inputs door (refused-only calls leave nothing on disk; an existing same-stamp folder is reused); the walk never re-sweeps any dot-prefixed entry (.bench parent, legacy .bench-<stamp> folders); the same row law and the same rows/rowsTruncated detail cap; the claim mirror rides the same spool write gate (an unreadable spool or an unwalkable root refuses the whole call) but the audited output-referencing carrier set is EMPTY - chain/continuity references resolve clip ids in the stock session ledger, join files arms name INPUT-plane placements, outputPrefix names a destination - so no live row claims an output path today; a benched file stays readable at the output byte door under its .bench/<stamp>/ path (the AF2-M29 catch-all grammar); un-benching is an owner action (no door)",
         operation: "outputsBench",
         handler: outputs_bench_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/images/paint",
+        lane: Lane::Control,
+        purpose: "the COLOUR painter (PR15): the server-side rasterizer that composites agent-chosen colours over an EXISTING input image and writes a NEW image - no model, no card, no cycle. The closed JSON body {source, width?, height?, colors[1..=20]} applies its colour ops IN ORDER (later over earlier) onto the source's own pixel canvas, and the painted bytes land content-addressed at deas-inputs/paints/<sha256>.png (RGB 8-bit PNG, the E22 paints/ subfolder) so the painted image is already an input - POST /v1/inputs/promote is NOT needed. Each op is one shape that clips its OWN field: type round|rect|ellipse|line|glow|shade (the mask painter's brushes plus the two gradient ops the premise test proved necessary), shape rect|ellipse (THE CLIP: rect is the whole extent box, ellipse the ellipse inscribed in it - read by the two box-anchored types rect and shade, refused under line, inert under the types whose own geometry already is its clip; absent resolves per type, rect for rect/shade and ellipse for the rest, so a spec predating the key keeps its bytes), color '#rrggbb' (or '#rrggbb-#rrggbb' for shade, a two-colour linear ramp), opacity 0..=1, blur 0..=31 (this op's own feather), points for line only, and erase true/false — THE ERASER (owner 2026-12-17): an op with erase:true RESTORES the source's own pixels inside its shape's coverage instead of painting color (color is required by the grammar but ignored), riding the op's own opacity/blur so a partial or feathered erase works — the second brush that deletes a section of the paint. THE MEASURED LAW: a shape must never paint one pixel outside itself - the premise test's rectangular fill under an elliptical mask leaked 5.80 mean change onto the background where the clipped version leaked 0.31, and the live drive measured a shade filling its whole box at 24-109 of change onto the background at its own corners; the clip is the door's headline guarantee, not a nicety, and shape:ellipse is how a box-anchored op obeys it. Alpha blending is FIXED-POINT integer (Q8) so the same spec is always the same bytes. The raster runs under spawn_blocking on the CONTROL lane. Wall order: shelf law (maintenanceActive, before any CPU) -> the FIXED 2 MiB body cap (capExceeded 413 — not guard-configurable, no batch split: one raster = one image) -> parse + ALL grammar laws (bodyInvalid, each names its law; unknown keys refuse BY NAME) -> the source wall (the placement must exist under the input root, be png|webp — the only two decoders the crate pins — satisfy the canvas law, and an explicit width/height must EQUAL the source's own pixel size: the geometry wall the plane's inpaint chain never runs) -> the work bound (2^28 units, bodyInvalid) -> raster -> sha256 + placement -> the guarded write. The answer is {ok, placement, sha256, bytes, width, height, colors} carrying the door's OWN resolved values plus the RESOLVED spec. It emits NO mask: the coverage mask is the grayscale painter's job (POST /v1/masks/paint) and the two compose with the SAME shape and geometry",
+        operation: "imagesPaint",
+        handler: images_paint_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/masks",
+        lane: Lane::Control,
+        purpose: "the mask buffer's write door (PR12 design §2): raw PNG bytes in the body, placed through the uploads door's OWN cap/sniff/pixel chain reused whole (caps.uploadSingleMiB wall, the image+png mask table, the canvas law) and content-addressed at deas-masks/<sha256>.png (?lane=inpaint|regional REQUIRED, ?slot=1..=10 OPTIONAL: absent takes the LOWEST FREE slot, else replaces the OLDEST; a chosen or auto-resolved occupied slot runs the live-row guard — 409 maskSlotBusy while a queued/draining/wedged row still references the slot, check and write under the spool's bench window — then the fail-closed swept-slot rule: a record whose placement file the .bench sweep moved refuses, naming the placement and the sweep law, never a silent re-mint); the answer is {ok, lane, slot, placement, bytes, sha256} carrying the door's OWN resolved values (PR10c echo law)",
+        operation: "masksWrite",
+        handler: masks_write_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/masks/paint",
+        lane: Lane::Control,
+        purpose: "the mask buffer's PAINT door (PR14): the server-side brush rasterizer — the closed JSON body {lane, slot?, width, height, brush{type?, size, width?, height?, ratio?}, rects?, strokes?, blur?, eraser?, eraseRects?, eraseStrokes?, base?, opacity?} rasterizes a mask canvas (black = PRESERVE, WHITE = EDIT, no invert; all-black and all-white rasters are accepted, and an all-black mask's row-time behavior is UNMEASURED), stamps the round/rect/ellipse brushes along the stroke polylines at the step law max(1, minor/4) and the exact line capsule per segment, fills the solid rects, bakes the optional Gaussian blur (the row chain's ImageBlur convention: separable fixed-point integer, sigma = radius, reflect padding; an integer 0..=31 AND smaller than the canvas's min edge — the maskBlur row law reused), and rides the SAME content-addressed buffer write the byte door uses (the live-row guard, the swept-slot rule, the dedup and the collision law all inherit). THE ERASER/WEAKEN ARMS (owner 2026-12-17): eraser{type?,size,width?,height?,ratio?} + eraseRects + eraseStrokes are a SECOND brush whose stamps SUBTRACT (set to PRESERVE/black) after the add stamps and before the blur, so an erased edge feathers with the added one; base names an existing mask placement (deas-masks/<sha>.png) the raster starts FROM instead of a black canvas (its dims must equal the canvas), so an eraser can cut a previously-minted mask; opacity 0..=1 scales the final white toward gray so the inpaint applies a proportionally weaker edit (the mask chain's float blend honors a partial mask) — the repair lever that needs less denoise. The raster runs under spawn_blocking on the CONTROL lane — two concurrent paints hold both Control permits for up to ~3-4 s worst case (spawn_blocking frees the worker, NOT the permit; the permit lives until the handler returns). Wall order: shelf law (maintenanceActive, before any CPU) -> the FIXED 4 MiB body cap (capExceeded 413 — not guard-configurable, no batch split: one raster = one mask) -> parse + ALL grammar laws (bodyInvalid, each names its law; unknown keys refuse BY NAME) -> the work bound (2^28 stamp-pixels, bodyInvalid) -> raster -> sha256 + placement -> the guarded write (the ONLY code inside the bench window). The answer is {ok, lane, slot, placement, bytes, sha256, paint} carrying the door's OWN resolved values plus the RESOLVED spec (the brush type filled round when absent, the brush width/height/ratio present only when given, the blur filled 0 when absent, the erase arms eraseRects/eraseStrokes/eraser echoed when given, base and opacity echoed when given, lane/slot top-level and never duplicated inside paint)",
+        operation: "masksPaint",
+        handler: masks_paint_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/masks",
+        lane: Lane::Control,
+        purpose: "the full 20-slot buffer table (PR12 design §2): both lanes x 10 slots, FREE SLOTS INCLUDED — the cap IS the slot count, never truncated like the listings — optional ?lane= filter (closed vocabulary); rows carry the closed state pair free|held and, when held, the record's placement/bytes/sha256/createdAt/lastUsedBy; a held slot whose file a bench sweep moved still rides this table (the ledger is the table; the shelf facts answer at the byte door and the write door)",
+        operation: "masksList",
+        handler: masks_list_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/masks/{lane}/{slot}",
+        lane: Lane::Render,
+        purpose: "one buffer slot's bytes (PR12 design §2): the slot resolves through the ledger to its placement and the bytes ride the house byte-door law (the containment wall, Range, the 409 capExceeded restate when caps.downloadSingleMiB bites); a free slot answers routeNotFound naming the table, and a swept-away placement answers routeNotFound naming the .bench law — the door never re-mints and never guesses; the lane word and the slot segment are the closed vocabularies (canonical integer 1..=10)",
+        operation: "masksRead",
+        handler: masks_read_route,
     },
 ];
 
@@ -675,6 +730,26 @@ fn inputs_bench_route(state: State<PlaneState>, request: Request) -> BoxFuture<'
 
 fn outputs_bench_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
     Box::pin(outputs_bench(state, request).map(IntoResponse::into_response))
+}
+
+fn masks_write_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(masks_write(state, request).map(IntoResponse::into_response))
+}
+
+fn masks_paint_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(masks_paint(state, request).map(IntoResponse::into_response))
+}
+
+fn images_paint_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(images_paint(state, request).map(IntoResponse::into_response))
+}
+
+fn masks_list_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(masks_list(state, request).map(IntoResponse::into_response))
+}
+
+fn masks_read_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(serve_mask_file(state, request).map(IntoResponse::into_response))
 }
 
 /// `GET /v1` — self-describing entry point: plane identity plus the route index.
@@ -1224,7 +1299,9 @@ const PROMPT_PREVIEW_CHARS: usize = 80;
 /// and family grammar walls (LEG M18b B4: they refuse before anything is placed), model
 /// resolution (library index read, honest refusal when the plane has no index source),
 /// turbo expansion, dials parse, defaults sheet load (a corrupt sheet fails closed
-/// exactly as `POST /v1/defaults` does) — then reference placement, the existence law,
+/// exactly as `POST /v1/defaults` does), mask slot resolution (PR12 leg B: a
+/// `mask:<lane>/<slot>` `inputMask` becomes the placement its slot holds, in this
+/// one home every enqueuer rides) — then reference placement, the existence law,
 /// fill, completeness verdict, row build, atomic spool append (a corrupt queue file
 /// refuses the append and is never rewritten). The answer is the verdict record: row
 /// id, status and the full envelope the door resolved.
@@ -1460,6 +1537,18 @@ pub(crate) async fn queue_enqueue(
             ))
         })?
         .unwrap_or_default();
+    // THE MASK SLOT LAW (PR12 decisions 2+3, leg B): the slot form resolves HERE —
+    // before the placement law and the existence law, in the ONE home every
+    // enqueuer rides (`queue_enqueue` is the enqueue home the dial, story and raw
+    // HTTP doors all pass). The red-team killed the design's original fill_plane
+    // home: the existence law stats references before fill runs and a slot string
+    // is not placement form, so a slot resolved inside fill could queue a row
+    // whose mask file is absent — the post-cycle death E21 exists to kill. After
+    // this rewrite every downstream wall sees only the legal placement, and none
+    // of them learns a second grammar. PR13 stage 1 widened the seats: `regions[].mask`
+    // resolves in the SAME home (one resolver, never a second), and every resolved
+    // (lane, slot) pair rides to the append.
+    let resolved_mask_slots = e16::resolve_mask_slots(&mut body, &state.masks)?;
     // THE E24 PLACEMENT LAW (LEG AF2-M19a, owner ruling E24): a local-path reference is
     // CONTAINED, not fetched. It must live under the engine's INPUT root or OUTPUT root
     // (the stock default or the UI-set saved path — the same homes the byte doors use);
@@ -1638,7 +1727,50 @@ pub(crate) async fn queue_enqueue(
     // write failure leaves the previous bytes authoritative, and the live-row cap
     // answers the closed `spoolFull` word (LEG M12).
     state.spool.append(&row).map_err(spool_append_refusal)?;
-    Ok(Json(json!({
+    // PR12 leg B: the queue door stamps the row that last used a slot — the
+    // ledger's `lastUsedBy` field, informational, never driving replacement. The
+    // row is already durable at this point, so a failed stamp is logged and the
+    // row's own answer stands (the stamp never rides the receipt). PR13 stage 1:
+    // a row may resolve several slots (inputMask + regions[].mask); each rides.
+    for (lane, slot) in resolved_mask_slots {
+        if let Err(problem) = state.masks.mark_used(lane, slot, &row.id) {
+            logs::push(
+                Source::Deas,
+                &format!(
+                    "agent-api: the mask slot stamp for {}/{} did not land after row {} appended (the row queued; lastUsedBy stays as it was): {problem}",
+                    mask_ledger::lane_word(lane),
+                    slot,
+                    row.id
+                ),
+            );
+        }
+    }
+    Ok(Json(queue_receipt(&row, model_handle, &body)))
+}
+
+/// D4 (2026-12-17): the receipt note for a qwen-image-2.1 row whose
+/// nativeImageReference carries a non-zero `resolution`. The knob's home is the
+/// TextEncodeQwenImage21 node, and when it is set the node's native law owns the
+/// canvas (every reference resized to about that area preserving its aspect, the
+/// latent follows the first reference) - the row's width/height never reach the
+/// graph. The receipt is where the caller sees it, so the override rides the
+/// answer instead of silently replacing the canvas. None when the row carries no
+/// such override.
+fn qwen_resolution_override_note(body: &serde_json::Map<String, Value>) -> Option<String> {
+    let reference = body.get("nativeImageReference")?;
+    if reference["method"].as_str()? != "qwen-image-2.1" {
+        return None;
+    }
+    let resolution = reference["resolution"].as_u64()?;
+    (resolution != 0).then(|| format!(
+        "nativeImageReference.resolution is {resolution}: the TextEncodeQwenImage21 node's native law owns the canvas (every reference is resized to about that area preserving its own aspect, and the latent follows the first reference), so the row's width/height do NOT set the output canvas"
+    ))
+}
+
+/// The render row's receipt: the closed shape every queue answer carries, plus the
+/// D4 note when the row's qwen resolution knob overrides the canvas.
+fn queue_receipt(row: &QueueRow, model_handle: Option<String>, body: &serde_json::Map<String, Value>) -> Value {
+    let mut receipt = json!({
         "ok": true,
         "id": row.id,
         "status": RowStatus::Queued.word(),
@@ -1646,7 +1778,11 @@ pub(crate) async fn queue_enqueue(
         "seed": row.envelope.pointer("/seed/value").cloned().unwrap_or(Value::Null),
         "modelHandle": model_handle,
         "envelope": row.envelope,
-    })))
+    });
+    if let Some(note) = qwen_resolution_override_note(body) {
+        receipt["note"] = json!(note);
+    }
+    receipt
 }
 
 /// The CycleRun build shared by `POST /v1/generate` and the studio dial door's
@@ -3174,11 +3310,18 @@ fn serve_from(
     files::serve_bytes(&root, caps, rel, headers)
 }
 
-/// `GET /v1/files/inputs/{name}` — one placed input as raw bytes. The single
-/// template segment carries the placement name percent-encoded
-/// (`deas-inputs%2Fhero.png`); the segment is decoded once
-/// ([`decode_reference`]) and then faces the containment wall, the read cap,
-/// and the Range subset.
+/// `GET /v1/files/inputs/{*path}` — one placed input as raw bytes under the
+/// input root, ONE catch-all row (leg B, defect 2) mirroring the outputs door's
+/// shape exactly: the placement used to be ONE template segment, so a painted
+/// image at `deas-inputs/paints/<sha256>.png` answered `routeNotFound` with and
+/// without the `deas-inputs/` prefix while the bytes sat on disk and a row could
+/// already reference them. Each raw segment decodes once ([`decode_reference`],
+/// the M16 idiom — the percent form `deas-inputs%2Fhero.png` still lands, and a
+/// decoded segment carrying slashes splits like the literal form), then every
+/// decoded name faces the IDENTICAL containment wall (absolute form, backslash,
+/// NUL, empty, dot, dot-dot, symlink), the read cap and the Range subset.
+/// The grammar ceiling is [`files::MAX_INPUT_PATH_SEGMENTS`], derived from the
+/// E22 placement grammar's own deepest form rather than invented.
 pub(crate) async fn serve_input_file(
     State(state): State<PlaneState>,
     request: Request,
@@ -3191,10 +3334,22 @@ pub(crate) async fn serve_input_file(
             .unwrap_or("");
         if raw.is_empty() {
             return Err(ApiError::new(ErrorKind::RouteNotFound).with_hint(
-                "GET /v1/files/inputs/{name} takes one percent-encoded placement name",
+                "GET /v1/files/inputs/{*path} takes an input-root-relative path of one to ten segments",
             ));
         }
-        let rel = decode_reference(raw)?;
+        let mut segments: Vec<String> = Vec::new();
+        for raw_segment in raw.split('/') {
+            let segment = decode_reference(raw_segment)?;
+            segments.extend(segment.split('/').map(str::to_owned));
+        }
+        if segments.len() > files::MAX_INPUT_PATH_SEGMENTS {
+            return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+                "the named path is refused (it spans {} segments); the closed grammar allows at most {} forward-slash-separated segments under the served root (the E22 placement grammar's own deepest form is deas-inputs/ + 8 subfolder segments + one file name)",
+                segments.len(),
+                files::MAX_INPUT_PATH_SEGMENTS,
+            )));
+        }
+        let rel = segments.join("/");
         let (parts, _body) = request.into_parts();
         serve_from(&state, state.input_root(), "input", &rel, &parts.headers)
     }
@@ -3584,7 +3739,8 @@ pub(crate) async fn outputs_bench(
 /// `deas-inputs/` (grammar: 1-8 segments, each passing the stock model_name
 /// segment law, no dot-leading segment, total <= 128 bytes). `subfolder` and
 /// `name` are legal only TOGETHER (`subfolder` alone is a grammar refusal) and
-/// only for kind=image|audio|video: masks keep the stock `mask_name` uuid law.
+/// only for kind=image|audio|video: masks keep the stock `mask_name` law (uuid
+/// or content-hash placements).
 /// Video asymmetry stays stock and honest: a nested video lands
 /// `deas-inputs/<sub>/x.mp4` (the H3 media grammar resolves nested names) while
 /// the core LoadVideo recipes (LTX sourceVideo, faceRefine, sam3-video) forbid
@@ -3724,6 +3880,883 @@ pub(crate) async fn uploads_write(
         "actual": placed.actual,
         "bytes": placed_len,
     })))
+}
+
+/* ---------------- THE MASK BUFFER DOORS (PR12 design §2, leg B) ------------------
+
+The buffer's three closed doors: the slot write (`POST /v1/masks`), the full
+20-slot table (`GET /v1/masks`) and the slot's bytes (`GET /v1/masks/{lane}/{slot}`).
+The design's decision 7 stands: the write door REUSES the existing
+cap/sniff/pixel chain — never a new body law — and then takes the door's OWN
+write path (the stock upload seam mints uuids with `overwrite=false` and is
+untouched: the buffer is content-addressed, PR12 decision 1).
+
+Wall order (write door): query grammar (closed `{lane, slot}`), caps resolve (the
+guard's single home), the input-root law (before the body read — the buffer
+writes into the approved environment's own `deas-masks/` folder), the
+single-body cap (`caps.uploadSingleMiB`, 413), empty body, the PNG magic table
+(the mask row: image+png, the sniffer `POST /v1/uploads?kind=mask` runs), the
+pixel law (`uploads::check_pixels`, the same canvas law), THEN the
+content-addressed write: sha256 of the bytes, placement `deas-masks/<sha256>.png`,
+and the ledger's `write_guarded` inside the spool's bench window.
+
+The gate law (PR12 decisions 3+4, the red-team's A6 work order): the live-row
+liveness check AND the slot write run under the SPOOL's `with_bench_window` — the
+same write gate every spool mutation takes — so a row referencing the slot can
+never append between the check and the write; and `write_guarded` holds the
+LEDGER's own gate across the target resolution, the inspections and the slot
+law, so concurrent mask writes serialize. Fixed gate order, spool first then
+ledger, neither reentrant — the bench door's pattern, copied, not restated.
+--------------------------------------------------------------------------------- */
+
+/// The POST door's inspections, run under BOTH gates (the spool's bench window
+/// and the ledger's write hold — PR12 decisions 3+4). Three laws, in order:
+///
+/// 1. THE LIVE-ROW GUARD (decision 4): an occupied slot whose placement a LIVE
+///    (queued/draining/wedged) row still references refuses 409 `maskSlotBusy`
+///    naming the slot and the row — a mid-batch swap would silently change what
+///    the not-yet-submitted row renders. The claim set is the bench door's own
+///    collector ([`inputs::queued_input_claims`]), so the two doors can never
+///    disagree about what an input reference is. Terminal rows never claim.
+/// 2. THE SWEPT-SLOT RULE (decision 3, fail-closed by the orchestrator ruling):
+///    an occupied slot whose placement file is MISSING from the shelf refuses,
+///    naming the placement and the `.bench` move law — NO silent re-resolution
+///    and no re-mint at the old path: a re-mint would orphan the swept copy
+///    under `.bench` (never re-swept), leaking one orphan per bench cycle.
+/// 3. THE FILE LAW (decision 7's dedup): the incoming content address either
+///    already holds the same bytes (skip the write — ten jobs reusing three
+///    masks are three files, the whole point of content addressing) or is minted
+///    fresh; a file that exists at a content-addressed name with DIFFERENT bytes
+///    was hand-edited or corrupted (the name IS the hash), and the plane never
+///    overwrites it silently — the operator removes or repairs it, then retries.
+fn mask_write_inspections(
+    target: Option<&mask_ledger::MaskRecord>,
+    spooled: &[QueueRow],
+    input_root: &std::path::Path,
+    lane: MaskLane,
+    placement: &str,
+    bytes: &[u8],
+    sha256: &str,
+) -> Result<(), ApiError> {
+    let lane_name = mask_ledger::lane_word(lane);
+    if let Some(record) = target {
+        // 1. the live-row guard: the claim collector is the bench door's own.
+        let claims = inputs::queued_input_claims(spooled);
+        if let Some(claim) = claims
+            .iter()
+            .find(|claim| claim.name == record.placement)
+        {
+            return Err(ApiError::new(ErrorKind::MaskSlotBusy).with_hint(format!(
+                "mask slot {lane_name}/{} is held by live queue row {}: the slot's placement '{}' is referenced by a row that has not drained yet, and overwriting it would silently change what that row renders; wait for the row (GET /v1/queue, GET /v1/cycle) or choose another slot",
+                record.slot, claim.row, record.placement
+            )));
+        }
+        // 2. the swept-slot rule: the record's own placement file must be on the
+        // shelf. A missing file is the .bench sweep's whole-root move — the door
+        // refuses fail-closed rather than re-minting at the old path.
+        let path = input_root.join(&record.placement);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                    "mask slot {lane_name}/{} names placement '{}' which is NOT on the shelf: the bench sweep (POST /v1/inputs/bench) moves the WHOLE input tree including deas-masks/ into .bench/<stamp>/, and this door refuses fail-closed rather than re-minting the file at the old path (a re-mint would orphan the swept copy — the .bench parent is never re-swept); un-bench (owner action: move the folder back) or choose another slot",
+                    record.slot, record.placement
+                )));
+            }
+            Err(problem) => {
+                return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                    "the mask shelf cannot be checked at '{}': {problem}",
+                    record.placement
+                )));
+            }
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(
+                    "the shelf entry at a content-addressed mask name is a symlink; symlinks are never followed under the served root (the byte doors' escape wall) — remove the link or choose another slot".to_owned(),
+                ));
+            }
+            Ok(meta) if !meta.is_file() => {
+                return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                    "the shelf entry at '{}' is not a regular file; the mask buffer holds plain PNG files — operator attention required",
+                    record.placement
+                )));
+            }
+            Ok(_) => {}
+        }
+    }
+    // 3. the file law for the incoming content address (both the occupied and
+    // the free case ride it): dedup skip, fresh mint, or the collision refusal.
+    let path = input_root.join(placement);
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // The fresh mint: the folder first (a fresh environment has no
+            // deas-masks/ yet), then the bytes. The write runs under both gates,
+            // so a concurrent writer cannot interleave with it.
+            let folder = input_root.join("deas-masks");
+            std::fs::create_dir_all(&folder).map_err(|problem| {
+                ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                    "the mask placement folder cannot be prepared for the write: {problem}"
+                ))
+            })?;
+            std::fs::write(&path, bytes).map_err(|problem| {
+                ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                    "the mask placement write failed; operator attention required: {problem}"
+                ))
+            })?;
+        }
+        Err(problem) => {
+            return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the mask shelf cannot be checked at '{placement}': {problem}"
+            )));
+        }
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(
+                "the shelf already holds a symlink at this content-addressed mask name; symlinks are never followed under the served root (the byte doors' escape wall) — remove the link or choose another slot".to_owned(),
+            ));
+        }
+        Ok(meta) if !meta.is_file() => {
+            return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the shelf entry at '{placement}' is not a regular file; the mask buffer holds plain PNG files — operator attention required"
+            )));
+        }
+        Ok(meta) => {
+            // The file exists at the content address. Same length AND same
+            // digest -> the dedup skip (the whole point of content addressing).
+            // Any difference -> the file at a hash name is not its hash:
+            // hand-edited or corrupted, and the plane never overwrites silently.
+            if meta.len() == bytes.len() as u64 {
+                let existing = std::fs::read(&path).map_err(|problem| {
+                    ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                        "the existing mask at '{placement}' cannot be read to check the dedup: {problem}"
+                    ))
+                })?;
+                let digest = {
+                    use sha2::{Digest, Sha256};
+                    format!("{:x}", Sha256::digest(&existing))
+                };
+                if digest == sha256 {
+                    return Ok(()); // the dedup skip: the bytes are already there
+                }
+            }
+            return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the shelf already holds '{placement}' but its bytes are not the body's: a content-addressed name IS the sha256 of its content, so the file was hand-edited or corrupted (the body is {}/{} bytes, sha256 {}); the plane never overwrites it silently — the operator removes or repairs the file, then retries",
+                bytes.len(),
+                meta.len(),
+                sha256
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// `POST /v1/masks?lane=inpaint|regional[&slot=1..=10]` — the buffer's write
+/// door (PR12 design §2): raw PNG bytes in the body (the uploads door's body/query
+/// pattern — no JSON envelope), placed content-addressed into the slot ledger.
+///
+/// The auto law: no `slot` takes the LOWEST FREE slot of the lane, else replaces
+/// the OLDEST record (the ledger's own law, one home). A chosen occupied slot
+/// runs the live-row guard (409 `maskSlotBusy` while a queued/draining/wedged
+/// row references the slot's placement) and the swept-slot rule (a record whose
+/// file the `.bench` sweep moved refuses, naming the placement and the sweep law),
+/// then replaces that slot ONLY — never cross-slot eviction, the cap IS the slot
+/// count. The answer carries the door's OWN resolved values (PR10c echo law):
+/// `{ok, lane, slot, placement, bytes, sha256}`.
+///
+/// # Errors
+///
+/// `bodyInvalid` for the query grammar, a non-PNG body or a pixel-law breach;
+/// `capExceeded` (413) at `caps.uploadSingleMiB`; `maskSlotBusy` (409) for a
+/// live-row hold; `inputMissing`/`maintenanceActive` through the ledger's own
+/// fail-closed laws.
+pub(crate) async fn masks_write(
+    State(state): State<PlaneState>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    let query = request.uri().query().unwrap_or("").to_owned();
+    let pairs = parse_query(&query, &["lane", "slot"])?;
+    let lane_word = pairs.get("lane").ok_or_else(|| {
+        ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "the lane query parameter is required; the closed vocabulary is {}",
+            mask_ledger::MASK_LANES.join("|")
+        ))
+    })?;
+    let lane = mask_ledger::lane_from_word(lane_word).ok_or_else(|| {
+        ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "unknown lane '{lane_word}'; the closed vocabulary is {}",
+            mask_ledger::MASK_LANES.join("|")
+        ))
+    })?;
+    let slot = match pairs.get("slot") {
+        None => None,
+        Some(text) => Some(mask_ledger::slot_from_text(text).ok_or_else(|| {
+            ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+                "the slot parameter is refused ('{text}'); the closed grammar is an integer 1..={} in canonical form",
+                mask_ledger::SLOTS_PER_LANE
+            ))
+        })?),
+    };
+    // The caps resolve through the guard's single home (a malformed
+    // caps-bearing guard is the honest `guardUnconfigured`, never a guessed cap).
+    let caps = super::caps::resolve(&state.app_data)?;
+    // The shelf law BEFORE the body read: the buffer writes into the approved
+    // environment's own deas-masks/ folder, so a plane with no readable
+    // environment refuses before it spends bytes (the M20 F5 posture).
+    let input_root = state.input_root().ok_or_else(|| {
+        ApiError::new(ErrorKind::MaintenanceActive).with_hint(
+            "no input root is derivable: the mask buffer writes into the approved DEAS environment's own deas-masks/ folder, so open the environment first",
+        )
+    })?;
+    let single_wall =
+        usize::try_from(super::caps::Caps::bytes(caps.upload_single_mib)).unwrap_or(usize::MAX);
+    let bytes = body::to_bytes(request.into_body(), single_wall)
+        .await
+        .map_err(|_| {
+            ApiError::new(ErrorKind::CapExceeded).with_hint(format!(
+                "the body crosses the {} MiB single-upload cap; raise caps.uploadSingleMiB in the guard file (1..=8192 MiB) or send fewer bytes",
+                caps.upload_single_mib,
+            ))
+        })?;
+    if bytes.is_empty() {
+        return Err(ApiError::new(ErrorKind::BodyInvalid)
+            .with_hint("the body must carry the raw mask PNG bytes".to_owned()));
+    }
+    // The mask law IS the uploads door's mask arm, reused whole (decision 7):
+    // the stock sniffer's verdict must be image+png, and the pixel law is the
+    // same canvas law the uploads door runs on masks.
+    let head = &bytes[..bytes.len().min(uploads::SNIFF_HEAD_BYTES)];
+    let (sniffed_kind, extension) = crate::jobs::sniff_media(head).ok_or_else(|| {
+        ApiError::new(ErrorKind::BodyInvalid).with_hint(
+            "the body must be a PNG mask: the closed content table's mask row is image png (the same sniffer POST /v1/uploads?kind=mask runs)",
+        )
+    })?;
+    if !UploadKind::Mask.matches_bytes(sniffed_kind, extension) {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "the mask door admits PNG only: the bytes are {sniffed_kind} ({extension})"
+        )));
+    }
+    uploads::check_pixels(head)?;
+    // The content address (decisions 1+7): the placement IS the hash, so ten
+    // jobs reusing three masks are three files and the name is the provenance.
+    let sha = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(&bytes))
+    };
+    let placement = format!("deas-masks/{sha}.png");
+    let placed_len = bytes.len();
+    // THE GUARDED WRITE (decisions 3+4): liveness check + file law + slot law
+    // under the spool's bench window, the ledger's hold inside it — the fixed
+    // gate order the bench precedent proved, copied not restated. The closure
+    // never calls back into the spool (the read-only row inspection is the
+    // bench window's own closure rule) nor into the ledger.
+    let masks = Arc::clone(&state.masks);
+    let record = state
+        .spool
+        .with_bench_window(|spooled| {
+            masks.write_guarded(lane, slot, &placement, placed_len as u64, &sha, |target| {
+                mask_write_inspections(
+                    target,
+                    spooled,
+                    &input_root,
+                    lane,
+                    &placement,
+                    &bytes,
+                    &sha,
+                )
+            })
+        })
+        .map_err(|problem| {
+            ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the queue spool is unreadable, and the mask door will not write a slot it cannot check against the queued rows: {problem}"
+            ))
+        })??;
+    Ok(Json(json!({
+        "ok": true,
+        "lane": mask_ledger::lane_word(lane),
+        "slot": record.slot,
+        "placement": record.placement,
+        "bytes": record.bytes,
+        "sha256": record.sha256,
+    })))
+}
+
+/// `POST /v1/masks/paint` — the brush mask painter (PR14): the server-side
+/// rasterizer door. The closed JSON grammar `{lane, slot?, width, height,
+/// brush, rects?, strokes?, blur?, eraser?, eraseRects?, eraseStrokes?, base?,
+/// opacity?}` rasterizes a mask canvas — black PRESERVE,
+/// WHITE = EDIT stamps (round/rect/ellipse brushes along the stroke polylines,
+/// the exact line capsule, solid rect fills) — bakes the optional Gaussian blur
+/// (the row chain's `ImageBlur` convention), and rides the SAME
+/// content-addressed buffer write the byte door uses: `write_guarded` with
+/// `mask_write_inspections` verbatim, so the live-row guard, the swept-slot
+/// rule, the dedup and the collision law all inherit. The raster runs under
+/// `spawn_blocking`; ONLY the guarded write rides the bench window (the gates
+/// are std Mutexes and the inspect closure is non-reentrant — nothing else may
+/// sit inside). The answer carries the door's OWN resolved values plus the
+/// RESOLVED paint spec: `{ok, lane, slot, placement, bytes, sha256, paint}`.
+///
+/// # Errors
+///
+/// `bodyInvalid` for every grammar breach (lane/slot/canvas/brush/rects/
+/// strokes/blur/at-least-one/work bound — each refusal names its law);
+/// `capExceeded` (413) at the FIXED 4 MiB paint body cap; `maskSlotBusy` (409)
+/// for a live-row hold; `maintenanceActive` for the shelf law, the
+/// raster/join and the ledger's fail-closed laws.
+pub(crate) async fn masks_paint(
+    State(state): State<PlaneState>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    // THE WALL ORDER (R15): shelf law (refuse before spending CPU) -> body cap
+    // -> parse + ALL grammar laws -> work bound -> raster (spawn_blocking) ->
+    // sha256 + placement -> the guarded write -> the answer.
+    // The shelf law BEFORE the body read: the paint writes into the approved
+    // environment's own deas-masks/ folder, so a plane with no readable
+    // environment refuses before it spends a single CPU cycle (the M20 F5
+    // posture, the byte door's own).
+    let input_root = state.input_root().ok_or_else(|| {
+        ApiError::new(ErrorKind::MaintenanceActive).with_hint(
+            "no input root is derivable: the mask painter writes into the approved DEAS environment's own deas-masks/ folder, so open the environment first",
+        )
+    })?;
+    // The FIXED body cap (R14): 4 MiB, not caps::resolve — the cap is not
+    // guard-configurable, and there is no batch split (one raster = one mask).
+    let bytes = body::to_bytes(request.into_body(), mask_paint::MAX_PAINT_BODY)
+        .await
+        .map_err(|_| {
+            ApiError::new(ErrorKind::CapExceeded).with_hint(format!(
+                "the body crosses the {}-byte paint body cap ({} MiB, a FIXED constant: the cap is not guard-configurable); shrink the spec — fewer/shorter strokes or smaller brush (there is no batch split: one raster = one mask)",
+                mask_paint::MAX_PAINT_BODY,
+                mask_paint::MAX_PAINT_BODY / (1024 * 1024),
+            ))
+        })?;
+    // The parse: the closed key set refuses BY NAME (deny_unknown_fields + the
+    // serde error text + the closed-grammar hint — the DefaultsWrite house
+    // pattern). The query string is ignored: the body IS the grammar.
+    let spec: mask_paint::PaintRequest = serde_json::from_slice(&bytes).map_err(|error| {
+        ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "body must be a JSON object with the closed key set {{lane, slot?, width, height, brush, rects?, strokes?, blur?, eraser?, eraseRects?, eraseStrokes?, base?, opacity?}} (unknown keys refuse by name): {error}"
+        ))
+    })?;
+    // ALL grammar laws, ONE wall (R15): every refusal is bodyInvalid naming
+    // the law it broke; the lane resolves here (the ledger's own vocabulary
+    // home — one home, never restated).
+    let lane = mask_paint::validate(&spec)
+        .map_err(|problem| ApiError::new(ErrorKind::BodyInvalid).with_hint(problem))?;
+    // The slot law (R21): a JSON integer 1..=10 — the canonical-text
+    // no-leading-zero law is a text-query law and does not apply to the body.
+    let slot = spec.slot.map(|value| value as u8);
+    // The work bound (R1): the estimate BEFORE the CPU — the canvas law alone
+    // is not a work bound (stamping work scales with polyline length x brush
+    // size, and points may sit far outside the canvas).
+    let work = mask_paint::work_estimate(&spec);
+    if work > mask_paint::MAX_PAINT_WORK {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "the paint spec's estimated raster work ({work} stamp-pixels) crosses the work cap {} (2^28): the canvas law alone is not a work bound — stamping work scales with polyline length x brush size, so shorten the strokes, use fewer of them, or use a smaller brush",
+            mask_paint::MAX_PAINT_WORK
+        )));
+    }
+    // THE BASE (owner 2026-12-17; red-team C2): an existing mask placement the raster
+    // starts from instead of a black canvas. The placement resolves through the house
+    // containment walk (`files::contained` — the sibling colour door's own): absolute
+    // form, `..` traversal, empty segments and symlink components refuse BY NAME and a
+    // missing placement answers routeNotFound. The grammar wall above already forced
+    // the mask NAME law, so this walk is the escape wall, not the shape wall. The READ
+    // rides the blocking task below (red-team C2: the lane thread never blocks on disk
+    // I/O).
+    let base_path = match spec.base.as_deref() {
+        Some(placement) => Some(files::contained(&input_root, placement)?),
+        None => None,
+    };
+    // THE RASTER (R2): the stamping, the blur and the PNG encode ride the
+    // blocking pool, never the lane thread (the resolver.rs:140-143 law).
+    // Join error/panic -> maintenanceActive naming the cause; the raster's own
+    // refusal carries its CLASS (D1): Caller -> bodyInvalid, Plane ->
+    // maintenanceActive, each naming the cause (R22).
+    let raster_spec = spec.clone();
+    let painted = tauri::async_runtime::spawn_blocking(move || {
+        let base = match base_path {
+            Some(path) => Some(std::fs::read(&path).map_err(|problem| {
+                mask_paint::RasterRefusal::Plane(format!("the base mask could not be read: {problem}"))
+            })?),
+            None => None,
+        };
+        mask_paint::rasterize(&raster_spec, base.as_deref())
+    })
+        .await
+        .map_err(|problem| {
+            ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the mask paint did not complete: {problem}"
+            ))
+        })?
+        // D1 (2026-12-17): the refusal's CLASS decides the word. A CALLER refusal
+        // (the base the caller named breaks a shape law - dims, colour, depth, byte
+        // count, malformed PNG) answers bodyInvalid naming the law; a PLANE refusal
+        // (the encode itself failed on a law-validated canvas) stays maintenanceActive.
+        .map_err(|refusal| {
+            let kind = match refusal {
+                mask_paint::RasterRefusal::Caller(_) => ErrorKind::BodyInvalid,
+                mask_paint::RasterRefusal::Plane(_) => ErrorKind::MaintenanceActive,
+            };
+            ApiError::new(kind)
+                .with_hint(format!("the mask rasterizer refused: {}", refusal.problem()))
+        })?;
+    // The content address (the byte door's own law, copied not restated): the
+    // placement IS the hash, so the same painted spec twice is the same file.
+    let sha = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(&painted))
+    };
+    let placement = format!("deas-masks/{sha}.png");
+    let placed_len = painted.len();
+    // THE GUARDED WRITE (R2/R3): liveness check + file law + slot law under
+    // the spool's bench window, the ledger's hold inside it — the fixed gate
+    // order the bench precedent proved, copied from the byte door's shape.
+    // The ONLY code inside the window is this write_guarded call: the gates
+    // are std Mutexes and the inspect closure is non-reentrant, so nothing
+    // else may sit inside.
+    let masks = Arc::clone(&state.masks);
+    let record = state
+        .spool
+        .with_bench_window(|spooled| {
+            masks.write_guarded(lane, slot, &placement, placed_len as u64, &sha, |target| {
+                mask_write_inspections(
+                    target,
+                    spooled,
+                    &input_root,
+                    lane,
+                    &placement,
+                    &painted,
+                    &sha,
+                )
+            })
+        })
+        .map_err(|problem| {
+            ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the queue spool is unreadable, and the mask door will not write a slot it cannot check against the queued rows: {problem}"
+            ))
+        })??;
+    // The answer (R13): the door's OWN resolved values PLUS the RESOLVED paint
+    // spec — the brush type filled "round" when absent, the brush
+    // width/height/ratio present only when given, the blur filled 0 when
+    // absent, the rects/strokes echoed as given. lane/slot live top-level
+    // (resolved), never duplicated inside `paint`.
+    let mut brush_echo = json!({
+        "type": spec.brush.resolved_type().word(),
+        "size": spec.brush.size,
+    });
+    if let Some(width) = spec.brush.width {
+        brush_echo["width"] = json!(width);
+    }
+    if let Some(height) = spec.brush.height {
+        brush_echo["height"] = json!(height);
+    }
+    if let Some(ratio) = spec.brush.ratio {
+        brush_echo["ratio"] = json!(ratio);
+    }
+    let mut paint_echo = json!({
+        "width": spec.width,
+        "height": spec.height,
+        "brush": brush_echo,
+        "blur": spec.blur.unwrap_or(0),
+    });
+    if let Some(rects) = &spec.rects {
+        paint_echo["rects"] =
+            serde_json::to_value(rects).expect("the validated rects serialize");
+    }
+    if let Some(strokes) = &spec.strokes {
+        paint_echo["strokes"] =
+            serde_json::to_value(strokes).expect("the validated strokes serialize");
+    }
+    // The ERASE arms and the base/opacity ride the echo too (doc-friction 3,
+    // 2026-12-17): a resolved-spec echo that drops them is not the resolved spec.
+    // The eraser echoes in the brush's own resolved form (type filled, optional
+    // shape axes present only when given).
+    if let Some(eraser) = &spec.eraser {
+        let mut eraser_echo = json!({"type": eraser.resolved_type().word(), "size": eraser.size});
+        if let Some(width) = eraser.width {
+            eraser_echo["width"] = json!(width);
+        }
+        if let Some(height) = eraser.height {
+            eraser_echo["height"] = json!(height);
+        }
+        if let Some(ratio) = eraser.ratio {
+            eraser_echo["ratio"] = json!(ratio);
+        }
+        paint_echo["eraser"] = eraser_echo;
+    }
+    if let Some(rects) = &spec.erase_rects {
+        paint_echo["eraseRects"] =
+            serde_json::to_value(rects).expect("the validated erase rects serialize");
+    }
+    if let Some(strokes) = &spec.erase_strokes {
+        paint_echo["eraseStrokes"] =
+            serde_json::to_value(strokes).expect("the validated erase strokes serialize");
+    }
+    if let Some(base) = &spec.base {
+        paint_echo["base"] = json!(base);
+    }
+    if let Some(opacity) = spec.opacity {
+        paint_echo["opacity"] = json!(opacity);
+    }
+    Ok(Json(json!({
+        "ok": true,
+        "lane": mask_ledger::lane_word(lane),
+        "slot": record.slot,
+        "placement": record.placement,
+        "bytes": record.bytes,
+        "sha256": record.sha256,
+        "paint": paint_echo,
+    })))
+}
+
+/// `POST /v1/images/paint` — the COLOUR painter (PR15): the server-side
+/// rasterizer that composites agent-chosen colours over an EXISTING input image
+/// and writes a NEW image. No model, no card, no cycle — the whole point is the
+/// owner's: an agent paints the target colour structure itself, so the inpaint
+/// that follows needs a fraction of the denoise (denoise is lossy, and a painted
+/// colour shift buys back base fidelity that a high denoise destroys).
+///
+/// The closed body `{source, width?, height?, colors[1..=20]}` applies its ops
+/// IN ORDER onto the source's own canvas and lands the bytes content-addressed
+/// at `deas-inputs/paints/<sha256>.png` (RGB 8-bit PNG) through the uploads
+/// door's OWN placement grammar (E22's subfolder wall, the scoped-name wall and
+/// the composed-placement wall — all three RUN on this door's minted name, so a
+/// future edit to the constant cannot land a name the inventory walk hides).
+/// The raster runs under `spawn_blocking`; ONLY the guarded write rides the bench
+/// window (the gates are std Mutexes and nothing else may sit inside).
+///
+/// This door emits NO mask: the coverage mask is the grayscale painter's job
+/// (`POST /v1/masks/paint`) and the two compose with the SAME shape and
+/// geometry — that pairing is the whole measured claim (a rectangular fill under
+/// an elliptical mask leaked 5.80; clipping the field to the shape leaked 0.31).
+///
+/// # Errors
+///
+/// `bodyInvalid` for every grammar breach (each refusal names its law) and for
+/// the source wall (a missing placement answers `routeNotFound` from the
+/// containment walk, an undecodable format or an off-canvas source answers
+/// `bodyInvalid`); `capExceeded` (413) at the FIXED 2 MiB body cap;
+/// `maintenanceActive` for the shelf law, the raster/join, the source read and
+/// the write's fail-closed paths.
+pub(crate) async fn images_paint(
+    State(state): State<PlaneState>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    // THE WALL ORDER: shelf law (refuse before spending CPU) -> body cap ->
+    // parse + ALL grammar laws -> the source wall -> the work bound -> raster
+    // (spawn_blocking) -> sha256 + placement -> the guarded write -> the answer.
+    let input_root = state.input_root().ok_or_else(|| {
+        ApiError::new(ErrorKind::MaintenanceActive).with_hint(
+            "no input root is derivable: the colour painter reads its source from and writes its paint into the approved DEAS environment's own input folders, so open the environment first",
+        )
+    })?;
+    // The FIXED body cap: 2 MiB, not caps::resolve — the cap is not
+    // guard-configurable, and there is no batch split (one raster = one image).
+    let bytes = body::to_bytes(request.into_body(), color_paint::MAX_COLOR_PAINT_BODY)
+        .await
+        .map_err(|_| {
+            ApiError::new(ErrorKind::CapExceeded).with_hint(format!(
+                "the body crosses the {}-byte paint body cap ({} MiB, a FIXED constant: the cap is not guard-configurable); shrink the spec — fewer colour ops (the cap is {}), fewer points per line, or a smaller source",
+                color_paint::MAX_COLOR_PAINT_BODY,
+                color_paint::MAX_COLOR_PAINT_BODY / (1024 * 1024),
+                color_paint::MAX_COLOR_OPS,
+            ))
+        })?;
+    // The parse: the closed key set refuses BY NAME (deny_unknown_fields + the
+    // serde error text + the closed-grammar hint). The query string is ignored:
+    // the body IS the grammar.
+    let spec: color_paint::ColorPaintRequest = serde_json::from_slice(&bytes).map_err(|error| {
+        ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "body must be a JSON object with the closed key set {{source, width?, height?, colors}} (unknown keys refuse by name): {error}"
+        ))
+    })?;
+    // ALL body grammar laws, ONE wall: every refusal names the law it broke.
+    color_paint::validate(&spec)
+        .map_err(|problem| ApiError::new(ErrorKind::BodyInvalid).with_hint(problem))?;
+    // THE SOURCE WALL: the placement must exist under the input root (the house
+    // containment walk, never a guessed path), be a format this door can decode,
+    // satisfy the canvas law, and agree with any width/height the body carries.
+    // The head read is 64 bytes — the sibling pixel law's own window — so the
+    // sniff and the header dims cost no decode; the full read rides the raster.
+    let source_path = files::contained(&input_root, &spec.source)?;
+    let head = color_paint::read_source_head(&source_path).map_err(|problem| {
+        ApiError::new(ErrorKind::MaintenanceActive)
+            .with_hint(format!("the paint source cannot be read: {problem}"))
+    })?;
+    color_paint::check_source_format(&head)
+        .map_err(|problem| ApiError::new(ErrorKind::BodyInvalid).with_hint(problem))?;
+    let Some((source_width, source_height)) = crate::jobs::image_header_dims(&head) else {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(
+            "the source's header carries no decodable dimensions; a PNG or WebP always does, so this source is corrupt or is a format the door does not decode".to_owned(),
+        ));
+    };
+    for (field, edge) in [("width", source_width), ("height", source_height)] {
+        if !crate::jobs::canvas_edge_ok(edge) {
+            return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+                "the source image reads {source_width}x{source_height}: its {field} crosses the canvas law (an integer 8..=8192 aligned to 8, the stock canvas law the render arms enforce) — the painted image becomes an input, so it must be a legal canvas"
+            )));
+        }
+    }
+    if !crate::jobs::canvas_pixels_ok(source_width, source_height) {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "the source image reads {source_width}x{source_height}: the canvas exceeds the 16.7M pixel ceiling (the stock canvas law)"
+        )));
+    }
+    // The geometry wall: the canvas IS the source's own pixel size, and an
+    // explicit width/height must EQUAL it. The plane's inpaint chain never checks
+    // mask vs image size, so this door is the only wall that can.
+    for (field, edge, actual) in [
+        ("width", spec.width, source_width),
+        ("height", spec.height, source_height),
+    ] {
+        if let Some(edge) = edge {
+            if edge as u64 != actual {
+                return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+                    "the body's canvas {field} is {edge} but the source image is {actual} px on that axis: the geometry wall requires an absent width/height (the canvas IS the source's own pixel size) or one that EQUALS it"
+                )));
+            }
+        }
+    }
+    // THE WORK BOUND: the estimate BEFORE the CPU. The canvas law alone is not a
+    // work bound — 20 ops over a full canvas with a feather crosses 2^28 easily.
+    let work = color_paint::work_estimate(&spec);
+    if work > color_paint::MAX_COLOR_WORK {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "the paint spec's estimated raster work ({work} units) crosses the work cap {} (2^28): a unit is a three-channel blend tap or one weighted blur tap, so fewer ops, a smaller blur, or a smaller canvas is the remedy",
+            color_paint::MAX_COLOR_WORK
+        )));
+    }
+    // THE RASTER: the source read, the decode, the composite and the PNG encode
+    // all ride the blocking pool, never the lane thread (the resolver law the
+    // sibling door states). Join error/panic -> maintenanceActive naming the
+    // cause; the raster's own error text names the cause too.
+    let raster_source = source_path.clone();
+    let raster_spec = spec.clone();
+    let painted = tauri::async_runtime::spawn_blocking(move || {
+            let source = color_paint::read_source(&raster_source)?;
+            color_paint::paint(&source, &raster_spec)
+        })
+        .await
+        .map_err(|problem| {
+            ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the colour paint did not complete: {problem}"
+            ))
+        })?
+        .map_err(|problem| {
+            ApiError::new(ErrorKind::MaintenanceActive)
+                .with_hint(format!("the colour rasterizer refused: {problem}"))
+        })?;
+    // The content address: the placement IS the hash, so the same paint twice is
+    // one file (the owner's "minimise unnecessary files").
+    let sha = {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(&painted))
+    };
+    // The name law, RUN on this door's own minted name: the E22 subfolder wall
+    // admits `paints` for an image kind, the scoped-name wall admits the file,
+    // and the composed placement carries the 255-byte reference law.
+    uploads::check_subfolder(color_paint::PAINT_SUBFOLDER)?;
+    let file_name = format!("{sha}.png");
+    uploads::check_scoped_name(&file_name)?;
+    let placement = format!("deas-inputs/{}/{}", color_paint::PAINT_SUBFOLDER, file_name);
+    uploads::check_placement(&placement)?;
+    // THE GUARDED WRITE: the spool's bench window so a bench sweep cannot move
+    // the placement out from under this answer, then the walk wall, then the
+    // content-address law. The ONLY code inside the window is this write.
+    let root = input_root.clone();
+    let written = state
+        .spool
+        .with_bench_window(|_spooled| {
+            // The rows are read to hold the gate and are deliberately NOT
+            // inspected: this door writes no slot and holds no ledger, and a
+            // content-addressed placement can only be referenced by a live row
+            // that already holds bytes identical to these (the dedup path), so
+            // no row can read a different file at this name.
+            color_paint::write_placed(&root, &placement, &painted, &sha)
+        })
+        .map_err(|problem| {
+            ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the queue spool is unreadable, and the colour door will not write a placement it cannot check against a running sweep: {problem}"
+            ))
+        })??;
+    // The answer: the door's OWN resolved values PLUS the RESOLVED spec — the
+    // shape type filled "round" when absent, the CLIP filled with the type's own
+    // default (leg B: it is echoed always, because its default is per type and
+    // an agent must be able to read back which clip actually ran), the opacity
+    // filled 1.0, the blur filled 0, and the optional extents echoed only when
+    // given.
+    let colors: Vec<Value> = spec
+        .colors
+        .iter()
+        .map(|op| {
+            let mut echo = json!({
+                "color": op.color,
+                "type": op.resolved_shape().word(),
+                "shape": op.resolved_clip().word(),
+                "x": op.x,
+                "y": op.y,
+                "opacity": op.opacity.unwrap_or(1.0),
+                "blur": op.blur.unwrap_or(0),
+            });
+            if let Some(size) = op.size {
+                echo["size"] = json!(size);
+            }
+            if let Some(width) = op.width {
+                echo["width"] = json!(width);
+            }
+            if let Some(height) = op.height {
+                echo["height"] = json!(height);
+            }
+            if let Some(points) = &op.points {
+                echo["points"] =
+                    serde_json::to_value(points).expect("the validated points serialize");
+            }
+            echo
+        })
+        .collect();
+    Ok(Json(json!({
+        "ok": true,
+        "placement": placement,
+        "sha256": sha,
+        "bytes": written,
+        "width": source_width,
+        "height": source_height,
+        "colors": colors,
+    })))
+}
+
+/// `GET /v1/masks[?lane=…]` — the full buffer table (PR12 design §2): every
+/// slot of both lanes (or the one named lane), FREE SLOTS INCLUDED — the cap IS
+/// the slot count, so the table is never truncated like the listings. Each row
+/// carries the closed `state` pair (`free`/`held`) and, when held, the record's
+/// own fields. The table is the LEDGER: a held slot whose file a bench sweep
+/// moved still rides here — the shelf facts answer at the byte door and the
+/// write door, where they bite.
+///
+/// # Errors
+///
+/// `bodyInvalid` for an unknown lane word; `maintenanceActive` for a ledger the
+/// table will not guess about (the fail-closed posture, naming the file).
+pub(crate) async fn masks_list(
+    State(state): State<PlaneState>,
+    request: Request,
+) -> Result<Json<Value>, ApiError> {
+    let query = request.uri().query().unwrap_or("").to_owned();
+    let pairs = parse_query(&query, &["lane"])?;
+    let lanes: Vec<MaskLane> = match pairs.get("lane") {
+        None => vec![MaskLane::Inpaint, MaskLane::Regional],
+        Some(word) => vec![mask_ledger::lane_from_word(word).ok_or_else(|| {
+            ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+                "unknown lane '{word}'; the closed vocabulary is {}",
+                mask_ledger::MASK_LANES.join("|")
+            ))
+        })?],
+    };
+    let records = state.masks.records().map_err(|problem| {
+        ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+            "the mask slot ledger is unreadable and the table will not guess slots: {problem}; an operator must repair or remove {}",
+            mask_ledger::FILE
+        ))
+    })?;
+    let mut rows: Vec<Value> = Vec::new();
+    for lane in &lanes {
+        for slot in 1..=mask_ledger::SLOTS_PER_LANE {
+            rows.push(match records.iter().find(|row| row.lane == *lane && row.slot == slot) {
+                Some(record) => json!({
+                    "lane": mask_ledger::lane_word(*lane),
+                    "slot": slot,
+                    "state": "held",
+                    "placement": record.placement,
+                    "bytes": record.bytes,
+                    "sha256": record.sha256,
+                    "createdAt": record.created_at,
+                    "lastUsedBy": record.last_used_by,
+                }),
+                None => json!({
+                    "lane": mask_ledger::lane_word(*lane),
+                    "slot": slot,
+                    "state": "free",
+                }),
+            });
+        }
+    }
+    Ok(Json(json!({
+        "ok": true,
+        "count": rows.len(),
+        "rows": rows,
+        "note": "the full buffer table: 10 slots per lane (inpaint, regional), free slots included — the cap IS the slot count, never truncated; state is the closed pair free|held; reference a held slot with mask:<lane>/<slot> in a row's inputMask (the queue door resolves it to the placement), or read the bytes at GET /v1/masks/<lane>/<slot>",
+    })))
+}
+
+/// `GET /v1/masks/{lane}/{slot}` — one slot's bytes (PR12 design §2): the slot
+/// resolves through the ledger to its placement, and the bytes ride the house
+/// byte-door law — the containment wall ([`files::contained`]), the Range subset
+/// and the 409 `capExceeded` restate when `caps.downloadSingleMiB` bites.
+///
+/// The honest misses: a FREE slot answers `routeNotFound` naming the table (the
+/// route is registered, the record is not), and a record whose file a bench
+/// sweep moved answers `routeNotFound` naming the `.bench` law — the door never
+/// re-mints and never guesses. The swept read is stat-checked first ONLY to
+/// shape that hint; the containment wall still runs over the served bytes.
+pub(crate) async fn serve_mask_file(
+    State(state): State<PlaneState>,
+    request: Request,
+) -> axum::response::Response {
+    async move {
+        let raw = request
+            .uri()
+            .path()
+            .strip_prefix("/v1/masks/")
+            .unwrap_or("");
+        let mut segments = raw.split('/');
+        let parsed = (segments.next(), segments.next(), segments.next());
+        let (Some(lane_word), Some(slot_text), None) = parsed else {
+            return Err(ApiError::new(ErrorKind::RouteNotFound).with_hint(
+                "GET /v1/masks/{lane}/{slot} takes one lane word and one slot number",
+            ));
+        };
+        let lane = mask_ledger::lane_from_word(lane_word).ok_or_else(|| {
+            ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+                "unknown lane '{lane_word}'; the closed vocabulary is {}",
+                mask_ledger::MASK_LANES.join("|")
+            ))
+        })?;
+        let slot = mask_ledger::slot_from_text(slot_text).ok_or_else(|| {
+            ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+                "the slot path segment is refused ('{slot_text}'); the closed grammar is an integer 1..={} in canonical form",
+                mask_ledger::SLOTS_PER_LANE
+            ))
+        })?;
+        let record = state.masks.lookup(lane, slot).map_err(|problem| {
+            ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+                "the mask slot ledger is unreadable and the byte door will not guess slots: {problem}; an operator must repair or remove {}",
+                mask_ledger::FILE
+            ))
+        })?;
+        let Some(record) = record else {
+            return Err(ApiError::new(ErrorKind::RouteNotFound).with_hint(format!(
+                "mask slot {}/{} is free — no mask is held there; GET /v1/masks lists all 20 slots",
+                mask_ledger::lane_word(lane),
+                slot
+            )));
+        };
+        let caps = super::caps::resolve(&state.app_data)?;
+        let Some(root) = state.input_root() else {
+            return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(
+                "no input root is derivable: the byte door walks the approved DEAS environment's own folder, so open the environment first",
+            ));
+        };
+        // The swept-read honesty (PR12 red-team A3): the record's file gone from
+        // the shelf is the .bench sweep's whole-root move — the shipped
+        // routeNotFound word carries the sweep law, and the door never re-mints.
+        if !root.join(&record.placement).exists() {
+            return Err(ApiError::new(ErrorKind::RouteNotFound).with_hint(format!(
+                "the slot's placement '{}' is not on the shelf: a bench sweep (POST /v1/inputs/bench) moves the whole input tree including deas-masks/ into .bench/<stamp>/ (un-benching is an owner action; no door re-mints it); the ledger keeps the record until the write door's fail-closed law or an operator clears it",
+                record.placement
+            )));
+        }
+        let (parts, _body) = request.into_parts();
+        files::serve_bytes(&root, caps, &record.placement, &parts.headers)
+    }
+    .await
+    .into_response()
 }
 
 /// Upper bound on a `POST /v1/generate` body: the closed grammar is `{wait?, key?}`;
@@ -4390,6 +5423,7 @@ mod tests {
                 Arc::new(super::super::watchdog::WatchdogSeams::defaults_for_tests()),
             )),
             ledger: Arc::new(super::super::idempotency::Ledger::new(dir)),
+            masks: Arc::new(super::super::mask_ledger::MaskLedger::new(dir)),
             resume: Arc::new(super::super::resume::ResumeWatch::scripted_for_tests(
                 Arc::new(super::super::resume::ScriptProbe::always(true)),
             )),
@@ -4688,6 +5722,35 @@ mod tests {
         );
     }
 
+    /// PR15 leg B, defect 2: the INPUT byte door is ONE catch-all row over the
+    /// input root, mirroring the outputs row's shape. The one-segment `{name}`
+    /// row could not reach a nested placement — a painted image at
+    /// `deas-inputs/paints/<sha>.png` answered routeNotFound while the bytes sat
+    /// on disk — so the root form and the nested form must land on the SAME
+    /// operation and lane.
+    #[test]
+    fn the_input_byte_door_is_one_catch_all_row_over_the_input_root() {
+        for path in [
+            "/v1/files/inputs/deas-input-video.mp4",
+            "/v1/files/inputs/deas-inputs%2Fhero.png",
+            "/v1/files/inputs/deas-inputs/paints/670d381f.png",
+            "/v1/files/inputs/deas-inputs/a/b/c/d/e/f/g/h/name.png",
+        ] {
+            let row = lookup("GET", path)
+                .unwrap_or_else(|| panic!("{path} lands on the catch-all row"));
+            assert_eq!(row.operation, "inputFileRead", "{path}");
+            assert_eq!(row.lane, Lane::Render, "{path}");
+        }
+        assert!(
+            lookup("GET", "/v1/files/inputs/").is_none(),
+            "an empty path is not a placement"
+        );
+        assert!(
+            lookup("POST", "/v1/files/inputs/deas-inputs/paints/x.png").is_none(),
+            "the door stays GET-only"
+        );
+    }
+
     /// LEG AF2-M18b B3 (API-DESIGN §10): the lane split is pinned from the index, not
     /// from prose. `POST /v1/generate` holds its permit for the whole cycle
     /// (`wait:"cycle"`), and the byte/base64 serving doors carry payloads no status
@@ -4707,15 +5770,16 @@ mod tests {
             vec![
                 ("POST", "/v1/generate"),
                 ("GET", "/v1/outputs/{id}/{index}"),
-                ("GET", "/v1/files/inputs/{name}"),
+                ("GET", "/v1/files/inputs/{*path}"),
                 ("GET", "/v1/files/outputs/{*path}"),
+                ("GET", "/v1/masks/{lane}/{slot}"),
             ],
-            "the Render set is the drain door plus the serving doors, exactly"
+            "the Render set is the drain door plus the serving byte doors, exactly"
         );
         // The complement is the fast-handlers list: every Control row must appear here,
         // so a row that starts holding a permit (a new wait-door, a byte writer) fails
         // this pin until it is placed in a lane deliberately.
-        const CONTROL_ROWS: [(&str, &str); 44] = [
+        const CONTROL_ROWS: [(&str, &str); 49] = [
             ("GET", "/v1"),
             ("GET", "/v1/health"),
             ("GET", "/v1/status"),
@@ -4750,6 +5814,7 @@ mod tests {
             ("GET", "/v1/refmods/{id}"),
             ("POST", "/v1/refmods/{id}/cancel"),
             ("POST", "/v1/dials"),
+            ("GET", "/v1/dials"),
             ("GET", "/v1/dials/{id}"),
             ("GET", "/v1/sessions/{id}"),
             ("POST", "/v1/videos/prepare"),
@@ -4760,6 +5825,10 @@ mod tests {
             ("POST", "/v1/inputs/promote"),
             ("POST", "/v1/inputs/bench"),
             ("POST", "/v1/outputs/bench"),
+            ("POST", "/v1/images/paint"),
+            ("POST", "/v1/masks"),
+            ("POST", "/v1/masks/paint"),
+            ("GET", "/v1/masks"),
         ];
         let control: Vec<(&str, &str)> = ROUTE_INDEX
             .iter()
@@ -4937,5 +6006,37 @@ mod tests {
             362,
             "15 x 24 = 360 -> (360-5) div_ceil 17 = 21 -> 21 x 17 + 5"
         );
+    }
+
+    #[test]
+    fn the_qwen_resolution_override_rides_the_receipt_note() {
+        // D4 (2026-12-17): a qwen-image-2.1 row whose nativeImageReference carries a
+        // non-zero resolution overrides the row's width/height canvas at compile, and
+        // the receipt says so. The note fires ONLY on that shape.
+        let mut body = serde_json::Map::new();
+        body.insert(
+            "nativeImageReference".to_owned(),
+            json!({"method": "qwen-image-2.1", "images": ["a.png"], "resolution": 1024}),
+        );
+        let note = qwen_resolution_override_note(&body).expect("the override notes");
+        assert!(note.contains("1024"), "names the knob's value: {note}");
+        assert!(
+            note.contains("do NOT set the output canvas"),
+            "names the consequence: {note}"
+        );
+        // resolution 0 (or absent) keeps the canvas law: no note.
+        body["nativeImageReference"] =
+            json!({"method": "qwen-image-2.1", "images": ["a.png"], "resolution": 0});
+        assert!(qwen_resolution_override_note(&body).is_none());
+        body["nativeImageReference"] =
+            json!({"method": "qwen-image-2.1", "images": ["a.png"]});
+        assert!(qwen_resolution_override_note(&body).is_none());
+        // another method never carries the knob: no note.
+        body["nativeImageReference"] =
+            json!({"method": "krea-2", "images": ["a.png"], "resolution": 1024});
+        assert!(qwen_resolution_override_note(&body).is_none());
+        // no bag at all: no note.
+        body.clear();
+        assert!(qwen_resolution_override_note(&body).is_none());
     }
 }

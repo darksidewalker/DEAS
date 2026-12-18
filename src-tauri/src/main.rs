@@ -30,6 +30,10 @@ fn main() {
                     );
                     app.state::<deas::jobs::Jobs>().initialize_history(&path);
                     app.state::<deas::downloads::DownloadEngine>().attach(&path);
+                    // The in-app VRAM free toggle seeds from the guard file at boot —
+                    // the same file the panel writes and the runtime seam flips; an
+                    // absent or refused file leaves the shipped default (off).
+                    deas::agent_api::init_free_on_render(&path);
                     deas::agent_api::start_if_enabled(app.handle(), &path);
                 }
                 Err(_) => app

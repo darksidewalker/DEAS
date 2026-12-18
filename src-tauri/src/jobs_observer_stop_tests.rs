@@ -191,8 +191,22 @@ async fn watch_scoped_cancel_observed_completion_and_interruption_close_only_aft
         assert_eq!(result["state"], expected, "{mode}");
         assert_eq!(result["intent"], before["intent"], "{mode}");
         assert_eq!(result["outputs"][0]["filename"], filename, "{mode}");
-        assert_eq!(fixture.lock().unwrap().posts, posts, "{mode}");
-        assert_eq!(fixture.lock().unwrap().submissions, 1, "{mode}");
+        assert_eq!(
+            fixture
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .posts,
+            posts,
+            "{mode}"
+        );
+        assert_eq!(
+            fixture
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .submissions,
+            1,
+            "{mode}"
+        );
         let record = historical(&jobs, &id);
         assert_eq!(record["state"], expected, "{mode}");
         assert_eq!(record["intent"], before["intent"], "{mode}");

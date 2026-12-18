@@ -196,7 +196,7 @@ fn mixes_a_looped_bed_under_the_film_keeps_the_video_and_never_overwrites() {
         "the 1 s bed was looped to the film's length"
     );
     assert_eq!(
-        probe(out, "stream=codec_name"),
+        probe(out, "stream=codec_name").replace("\r\n", "\n"),
         "mpeg4\naac",
         "video copied, audio re-encoded"
     );

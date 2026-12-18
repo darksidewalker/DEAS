@@ -5640,6 +5640,7 @@ mod tests {
             ready_url: "http://127.0.0.1:18502/health".to_owned(),
             auto_cycle_vram: auto,
             free_on_queue_end: free_on_end,
+            free_on_render_complete: false,
             watchdog: super::super::watchdog::WatchdogConfig::default(),
             caps: super::super::caps::Caps::default(),
         }

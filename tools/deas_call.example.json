@@ -7,7 +7,7 @@
   "timeout_s": 60,
   "generate_timeout_s": 7500,
 
-  "_models_comment": "TEMPLATE values - replace every handle with yours (the shipped template carries NONE). alias -> {handle, family}. Handle = the 12-hex sha256 prefix from GET /v1/models; handles drift with library scans - when one 422s, re-discover there. family drives the wall-checks (canvas grids, the mode wall). rtxPost is family-blind since owner ruling 2026-12-13 (any image family, any image mode; the LEG law refuses rows that also carry refine/inputResize/inpaintCrop/a reshaping latentUpscale). A plain string value is a passthrough (handle/name/sha, no known family).",
+  "_models_comment": "TEMPLATE values - replace every handle with yours (the shipped template carries NONE). alias -> {handle, family}. A handle is CONTENT IDENTITY - the 12-hex sha256 prefix the library fingerprint computes for that file, so the same bytes always give the same handle. Scans, restarts, renames and duplicate copies never change it; only different bytes in the file do. A seat that 422s with LIBRARY_SCAN_REQUIRED is a file the shelf does not hold as named (removed, replaced, or never fingerprinted) - re-list with GET /v1/models. family drives the wall-checks (canvas grids, the mode wall). rtxPost is family-blind since owner ruling 2026-12-13 (any image family, any image mode; the LEG law refuses rows that also carry refine/inputResize/inpaintCrop/a reshaping latentUpscale). A plain string value is a passthrough (handle/name/sha, no known family).",
   "models": {
     "anima":     { "handle": "<12-hex from GET /v1/models>", "family": "anima" },
     "h3":        { "handle": "<12-hex from GET /v1/models>", "family": "minimax-h3" },
@@ -47,6 +47,9 @@
   "_seed_comment": "Seed policy (docs 2): null = do not stamp a seed (random per row); an integer = fixed seed, reproducible pixels. --seed overrides per row either way.",
   "seed": null,
   "output_prefix": "agent-call",
+
+  "_output_root_comment": "your DEAS output folder - the folder the app writes; set it in tools/deas_call.json only. When set, `gen` (and every --go drain) stat every output filename the cycle answer names against it after the answer and exit 3 on a miss (a done row with no file is never success); unset = the verify line prints 'skipped'. No bytes are downloaded - this only checks the folder.",
+  "output_root": "<your DEAS output folder>",
 
   "_h3_comment": "h3Edit for H3 picture edits (docs 3.5); h3 block for H3 video rows (docs 3.6/3.7 - audioVae name copied verbatim from GET /v1/models, backslashes doubled in JSON).",
   "h3_edit": { "shiftVideo": 10, "shiftAudio": 3 },

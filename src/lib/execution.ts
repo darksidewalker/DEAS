@@ -8,8 +8,13 @@ import { isWildcardRules, wildcardNode, type WildcardRules } from './wildcard.ts
 import type { H3LatentUpscale, H3RegenerateUpscale, VideoPost } from './videoIntent.ts';
 import type { H3FaceRefineBlock } from './sam3.ts';
 /** DEAS-owned diagnostic intent, not a Director/video recipe or widget schema. */
-/** Names the mask uploads hand out: `deas-masks/<uuid>.png [temp]` from `native_mask_upload` (Studio per-run masks, flattened layers and edited composites live in the backend's temp folder, never the input folder) or `deas-masks/<uuid>.png` (Agent API uploads into the input plane). object_info never lists either. */
-export const isUploadedMask = (name: string) => /^deas-masks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png( \[temp\])?$/u.test(name);
+/** Names the mask doors hand out: the `native_mask_upload` uuid form (`deas-masks/<uuid>.png`,
+ * and the Studio's per-run masks / editor composites which carry the ` [temp]` suffix) AND the
+ * content-addressed sha256 form (`deas-masks/<64 lowercase hex>.png`, PR12 decision 1) — the same
+ * forms the native `mask_name` accepts on the `inputMask` and `regions[].mask` seats (PR13 stage 1
+ * M2); object_info never lists that subfolder. */
+export const isUploadedMask = (name: string) =>
+  /^deas-masks\/(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64})\.png( \[temp\])?$/u.test(name);
 
 // Same grammar as native `model_name`; backend IDs can use either path separator.
 const safeModel = (id: unknown): id is string => typeof id === 'string' && new TextEncoder().encode(id).length <= 255 && id.split('/').every(segment =>
@@ -63,6 +68,8 @@ export interface DiagnosticImageIntentV1 {
   readonly latentUpscale?: H3LatentUpscale | H3RegenerateUpscale;
   /** SDXL ReVision (checkpoint-loader families only): a reference picture from the backend input folder, encoded by a CLIP-vision model and blended into the positive conditioning at `strength`. */
   readonly imageReference?: { readonly visionModel: string; readonly images: readonly { readonly image: string; readonly strength: number }[] };
+  /** PR13 stage 1 — regional prompting: up to 8 per-region prompts inside masks/areas of the SAME image. The global positivePrompt owns the BACKGROUND only — the base entry covers the whole image and each region is an ADDITIONAL conditioning entry (at strength s it blends with the base per pixel as (base·1 + region·s)/(1+s), 50/50 at s=1); negativePrompt stays image-wide. Image modes only (the door's upscale row refuses the key - at denoise 0 a region conditioning can never be visible; the H3 arms refuse the pair). PR13 stage 3 (owner direction 2026-12-15): inpaint ADMITS regions - the inpaint leg preserves the unmasked source while the regions push into the edited sections in ONE render. */
+  readonly regions?: readonly RegionSpec[];
   /** Family-native conditioning; ordered references, no CLIP-vision model or strength. */
   readonly nativeImageReference?: { readonly method: 'qwen-image-2.1' | 'krea-2' | 'moss-image' | 'minimax-h3'; readonly images: readonly string[]; /** MD-12: the core node's reference-resize knob (integer 0..4096), qwen-image-2.1 rows only. */ readonly resolution?: number };
   /** MOSS-Image Skip Layer Guidance: comma-separated layer numbers (e.g. "22, 24, 26") patched onto the uncond branch via core SkipLayerGuidanceDiTSimple; absent means the unchanged graph. */
@@ -95,6 +102,23 @@ export const nativeImageReferenceEncoders = Object.freeze({
 /** H3 has 9 core reference slots; the edited picture is always `<Picture 1>`. */
 /** Protocol sanity bound on a LoRA list (mirrors `jobs::MAX_RUN_LORAS`), not a product limit. */
 export const maxRunLoras = 1024;
+/** PR13 stage 1: the closed cap on one row's `regions` entries (mirrors `jobs::MAX_REGIONS`). */
+export const maxRegions = 8;
+/** One PR13 regional-prompting entry: EXACTLY one locator (mask placement OR area rectangle). */
+export interface RegionSpec {
+  /** A `deas-masks/` placement (the queue door's `mask:<lane>/<slot>` form resolves before the intent). */
+  readonly mask?: string;
+  /** A rectangle as fractions 0..1; all four required, width/height > 0, x+width and y+height within 1. */
+  readonly area?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  /** The region's prompt; non-empty, at most 16384 UTF-16 units, no NUL. */
+  readonly prompt: string;
+  /** 0..10 (default 1): the stock nodes' `strength`. At 1 a region is a 50/50 blend with the base, NOT a replacement. `style:"invoke"` caps it at 2.0 — the measured fp16-overflow law (above it the scaled conditioning overflows the model's activations mid-denoise and the row renders BLACK); use "stock" for stronger regional blending. */
+  readonly weight?: number;
+  /** Integer >= 0, tie-break only: entries apply in ascending order, stable on ties in row order. DEAS-defined semantics — no Invoke precedent. */
+  readonly order?: number;
+  /** PR13 stage 2: "stock" (default) compiles the stage-1 ConditioningSet* chain; "invoke" compiles the DaSiWa pack's per-family invoke node (anima → DaSiWaRegionalAnimaPrompting, krea-2 → DaSiWaRegionalKrea2Prompting, sdxl → DaSiWaRegionalSdxlPrompting — the ported InvokeAI cross-attention mask). Closed vocabulary; the row is ONE mechanism — an explicit "stock" beside an "invoke" refuses, "invoke" is mask-shaped (area locators refuse), and it is admitted on the anima, krea-2 and sdxl families only. */
+  readonly style?: 'stock' | 'invoke';
+}
 export const nativeImageReferenceLimit = (method: string | undefined): number => method === 'minimax-h3' ? 8 : method === 'qwen-image-2.1' ? 16 : 4;
 
 export interface RunOptions {
@@ -221,7 +245,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       .find(f => f.id === id)?.multiple ?? 8;
   })();
   for (const key of Object.keys(input)) {
-    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
+    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
   }
   if (Object.hasOwn(input,'animaLoraRemap')&&typeof input.animaLoraRemap!=='boolean') invalid('animaLoraRemap','Expected a boolean.','Turn Anima LoRA compatibility on or off.');
   if (Object.hasOwn(input,'lyingSigma')&&!isLyingSigma(input.lyingSigma)) invalid('lyingSigma','Invalid Lying Sigma settings.','Use factor -0.999..1 and 0 <= startPercent < endPercent <= 1.');
@@ -365,6 +389,105 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       invalid('imageReference', 'Invalid image reference.', 'Supply {visionModel, images: [{image, strength in [0, 1]}] x 1..4} on a checkpoint (SDXL) family; split-loader families use their native image paths (input image, video references).');
     }
   }
+  // PR13 stage 1 — the closed regions grammar (mirror of jobs.rs compile): 1..8 entries,
+  // EXACTLY one locator per entry, a non-empty prompt, the optional weight/order. The
+  // NaN guard: an empty array refuses by the 1..8 law, and the compile can never fully
+  // block a row — the base conditioning covers the whole image and every region is an
+  // ADDITIONAL entry (the stock sampler's weighted average keeps every pixel's row alive).
+  if (Object.hasOwn(input, 'regions')) {
+    const regions = input.regions;
+    const problem = (() => {
+      if (!Array.isArray(regions)) return 'regions must be an array of 1..8 entries';
+      if (regions.length < 1 || regions.length > maxRegions) return `regions must hold 1..${maxRegions} entries`;
+      // Red-team C1 — the invoke weight cap is ROW-LEVEL: the row's mechanism routes
+      // every entry through the invoke arm when any entry says "invoke", so the
+      // fp16-overflow cap binds every entry's weight, not just the invoke-styled one.
+      const rowHasInvoke = regions.some(r => isRecord(r) && r.style === 'invoke');
+      for (const [index, entry] of regions.entries()) {
+        if (!isRecord(entry)) return `regions[${index}] must be an object`;
+        if (Object.keys(entry).some(k => !['mask', 'area', 'prompt', 'weight', 'order', 'style'].includes(k))) return `regions[${index}] carries an unknown key; the closed set is mask|area (exactly one), prompt, weight?, order?, style?`;
+        const hasMask = Object.hasOwn(entry, 'mask');
+        const hasArea = Object.hasOwn(entry, 'area');
+        if (hasMask === hasArea) return `regions[${index}] needs exactly one locator: mask or area, never both and never neither`;
+        if (hasMask && !isUploadedMask(String(entry.mask))) return `regions[${index}].mask must name a mask uploaded into deas-masks/`;
+        if (hasArea) {
+          const a = entry.area;
+          if (!isRecord(a) || Object.keys(a).length !== 4 || !['x', 'y', 'width', 'height'].every(k =>
+            Object.hasOwn(a, k) && typeof a[k] === 'number' && Number.isFinite(a[k]) && (a[k] as number) >= 0 && (a[k] as number) <= 1)) {
+            return `regions[${index}].area needs {x,y,width,height} as finite fractions 0..1`;
+          }
+          if (!((a.width as number) > 0 && (a.height as number) > 0)) return `regions[${index}].area width/height must be greater than 0`;
+          if ((a.x as number) + (a.width as number) > 1 || (a.y as number) + (a.height as number) > 1) return `regions[${index}].area x + width and y + height stay within 1`;
+        }
+        const prompt = entry.prompt;
+        if (typeof prompt !== 'string' || prompt.length === 0 || prompt.length > 16384 || prompt.includes('\u0000')) {
+          return `regions[${index}].prompt must be a non-empty string of at most 16384 UTF-16 units without NUL`;
+        }
+        if (Object.hasOwn(entry, 'weight') && !(typeof entry.weight === 'number' && Number.isFinite(entry.weight) && entry.weight >= 0 && entry.weight <= 10)) {
+          return `regions[${index}].weight must be a finite number 0..=10`;
+        }
+        if (Object.hasOwn(entry, 'order') && !(Number.isSafeInteger(entry.order) && (entry.order as number) >= 0)) {
+          return `regions[${index}].order must be an integer >= 0 (a tie-break only)`;
+        }
+        // PR13 stage 2 leg A — the per-entry `style`: the closed vocabulary and the
+        // mask-shaped law (an area locator beside "invoke" refuses HERE, the mirror of
+        // jobs.rs/fill_plane's laws).
+        if (Object.hasOwn(entry, 'style')) {
+          if (entry.style !== 'stock' && entry.style !== 'invoke') return `regions[${index}].style must be "stock" or "invoke"`;
+          if (entry.style === 'invoke' && hasArea) return `regions[${index}]: style "invoke" is mask-shaped - area locators stay stock-only`;
+        }
+        // PR13 stage 2 leg B — the MEASURED invoke weight cap (mirror of jobs.rs
+        // INVOKE_WEIGHT_CAP / fill_plane's door arm), ROW-LEVEL (red-team C1): the
+        // row's mechanism routes every entry through the invoke arm when any entry
+        // says "invoke", so above 2.0 the scaled region conditioning overflows the
+        // model's fp16 activations mid-denoise and the row renders BLACK (measured).
+        // Refuse BY NAME, never silently clamp. The weight law above already refused
+        // anything outside 0..=10, so a weight reaching here is finite and in range.
+        if (rowHasInvoke && Object.hasOwn(entry, 'weight') && typeof entry.weight === 'number' && entry.weight > 2) {
+          return `regions[${index}].weight: style "invoke" caps weight at 2.0 - above it the model's fp16 activations overflow and the row renders black (measured); ${entry.style === 'invoke' ? 'use style "stock" for stronger regional blending (weight up to 10)' : "the row's invoke arm routes every entry through the invoke node, so this cap binds it too - the whole row must go stock to carry a heavier weight"}`;
+        }
+      }
+      // PR13 stage 2 leg A — the row is ONE mechanism: an explicit "stock" beside an
+      // "invoke" refuses (the mirror of the native compilers' mixed-row law).
+      if (regions.some(r => isRecord(r) && r.style === 'invoke') && regions.some(r => isRecord(r) && r.style === 'stock')) {
+        return 'regions: style is per-row in this build - an explicit "stock" entry beside an "invoke" entry refuses; give the whole row one style';
+      }
+      return null;
+    })();
+    if (problem) invalid('regions', problem, 'Supply 1..8 {mask|area (exactly one), prompt, weight?, order?, style?} entries; the global positive owns the background and the negative stays image-wide.');
+  }
+  // PR13 stage 2 leg B — the invoke-style wall, widened (mirror of jobs.rs compile +
+  // fill_plane's door): style:"invoke" regions compile to the DaSiWa pack's per-family
+  // invoke node (anima → DaSiWaRegionalAnimaPrompting, krea-2 → DaSiWaRegionalKrea2Prompting,
+  // sdxl → DaSiWaRegionalSdxlPrompting), each porting InvokeAI's boolean cross-attention mask
+  // onto its own DiT. The three ported families are admitted; every other family refuses. The
+  // mechanism is family-specific, so the wall keys off the row's OWN family id — the explicit
+  // `family` or the `diffusion.family` seat; the clipType fallback cannot prove a family
+  // (`stable_diffusion` is shared), so a row that names no family refuses too, with the law
+  // named.
+  if (Array.isArray(input.regions) && (input.regions as readonly Record<string, unknown>[]).some(r => isRecord(r) && r.style === 'invoke')) {
+    // PR13 stage 2 leg A red-team — the invoke arm's refine walls (mirror of jobs.rs +
+    // fill_plane's door): invoke regional masking is FULL-FRAME, and the ported token grid
+    // derives from the mask's aspect. The tiled wall fires BEFORE the family law below (the
+    // door's order): today anima IS temporal-latent (compileRecipe's recipe check would refuse
+    // tiled refine there), and the row's own style choice is the law it violated.
+    const refine = isRecord(input.refine) ? input.refine : undefined;
+    if (refine && Object.hasOwn(refine, 'tiled')) {
+      invalid('regions', 'style "invoke" regional masking is full-frame - refine.tiled slices the frame into tiles and the regional mask cannot follow them', 'Drop refine.tiled (the refine pass runs untiled) or use style "stock".');
+    }
+    const namedFamily = typeof input.family === 'string' ? input.family : (isRecord(input.diffusion) && typeof input.diffusion.family === 'string' ? input.diffusion.family : undefined);
+    if (namedFamily !== 'anima' && namedFamily !== 'krea-2' && namedFamily !== 'sdxl') {
+      invalid('regions', `style "invoke" is admitted on the anima, krea-2 and sdxl families only (each family compiles to its own ported InvokeAI cross-attention node); this row names ${namedFamily ?? 'no family'}`, 'Give the row an admitted family (anima, krea-2 or sdxl) or use style "stock".');
+    }
+    // The aspect wall (the door's twin, after the family law): a refine whose width/height
+    // aspect differs from the row canvas can pick the transposed factor pair and misalign
+    // every region silently. Row facts only — the mask's OWN aspect wall is client-side (the
+    // companion script's geometry wall; the door cannot stat mask bytes cheaply).
+    if (refine && typeof refine.width === 'number' && typeof refine.height === 'number'
+      && refine.width * (input.height as number) !== (input.width as number) * refine.height) {
+      invalid('regions', `style "invoke" derives the token grid from the mask's aspect - this row's refine (${refine.width}x${refine.height}) does not keep the canvas aspect (${input.width}x${input.height})`, 'Use a refine that keeps the canvas aspect, or style "stock".');
+    }
+  }
   if (Object.hasOwn(input, 'nativeImageReference')) {
     const r = input.nativeImageReference;
     if (Object.hasOwn(input, 'imageReference') || !isRecord(d)
@@ -402,6 +525,8 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   const recipeList = families as unknown as { id?: string; clipType?: string; temporalLatent?: boolean; latent?: string; negative?: string; patch?: { node: string; shift?: number }; sigmaNode?: string; encodeNode?: string; condNode?: { node: string; latent: number } }[];
   const recipe = recipeList.find(f => f.id === intent.family) ?? recipeList.find(f => f.id === d?.family) ?? recipeList.find(f => d !== undefined && f.clipType === d.clipType);
   if (recipe?.temporalLatent && intent.refine?.tiled) throw new RecipeCompileError('INVALID_INTENT', 'refine.tiled', 'Tiled diffusion does not support temporal latent families.', 'Disable tiled refine for the selected family.');
+  // PR13 stage 1 — the area/temporal wall, the refine.tiled law's sibling (mirror of jobs.rs compile + fill_plane's queue door): an `area` locator compiles to the stock ConditioningSetAreaPercentage, whose 4-value percentage tuple dies against a temporal-latent family's 3-D latents at the sampler (measured live: every anima/krea-2 area row fails with `tuple index out of range`); mask locators are the temporal families' admitted form (measured 3/3 renders done). Keyed off the resolved recipe's temporal flag, never family names: a future 3-D-latent family inherits the wall.
+  if (recipe?.temporalLatent && intent.regions?.some(region => region.area !== undefined)) throw new RecipeCompileError('INVALID_INTENT', 'regions', 'Area locators do not support temporal latent families.', 'Replace each area locator with a mask locator or pick a family whose image recipe is not temporal.');
   const loras = intent.loras ?? [];
   if (intent.animaLoraRemap&&(d?.clipType!=='stable_diffusion'||(intent.family??d.family)!=='anima'||(d.family!==undefined&&d.family!=='anima'))) throw new RecipeCompileError('INVALID_INTENT','animaLoraRemap','Anima LoRA compatibility requires an Anima image model.','Select Anima or turn the compatibility option off.');
   const loraLoader = intent.animaLoraRemap ? animaLoraNode : 'LoraLoader';
@@ -581,6 +706,137 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
       graph.Y = { class_type: 'ImageCompositeMasked', inputs: { destination: base, source: decoded, x: c?.x??0, y: c?.y??0, resize_source: false, mask } };
       graph['5'] = { ...graph['5'], inputs: { ...graph['5'].inputs, latent_image: ['X', 0] } };
       graph['7'] = { ...graph['7'], inputs: { ...graph['7'].inputs, images: ['Y', 0] } };
+    }
+  }
+  // PR13 stage 1 — REGIONAL PROMPTING, THE ADDITIVE LAW (mirror of jobs.rs, M3: this arm sits
+  // AFTER the inputImage/inpaint arm exactly as it does in the native compiler): the stock Set
+  // nodes copy every entry and OVERWRITE the area/mask/strength keys (list length preserved),
+  // so a SERIAL chain is not the shape the documented law names; this arm keeps the BASE entry
+  // (the row's current positive anchor) UNTOUCHED, gives every region its own CLIPTextEncode
+  // (the same clip source the base encode uses) into its own Set node, and joins them with
+  // ConditioningCombine — list concatenation — folding left. The sampler then weighs every
+  // entry per pixel: at strength s a region blends with the base as (base·1 + region·s)/(1+s),
+  // 50/50 at s=1, and where no region covers, base only.
+  // THE ORIGIN LAW: the arm runs AFTER the ReVision walk and BEFORE the refine clone — the
+  // refine pass's RG/R5 clones inherit the combined head, and the nativeImageReference walk
+  // (AFTER this arm) still re-homes the base entry's own ["2",0] conditioning input (this
+  // arm's re-home walk touches `positive` links ONLY), keeping a QI row's anchor AND its
+  // regions. The base entry is the anchor: node "2"'s output on every row without a ReVision
+  // blend; the unCLIP head where one ran. Node ids live in an unused namespace: RX0..RX7
+  // (region encodes), RY0..RY7 (combines), RG0..RG7 (set nodes), RM0..RM7 (mask loaders) —
+  // RG alone is the refine clone's and is never reused.
+  if (intent.regions) {
+    const graph = result.graph as Record<string, ApiNode>;
+    // The order-stable sequence (DEAS-defined semantics): ascending `order`, stable on ties
+    // in row order — the same comparator the native compiler's sort_by_key applies.
+    const ordered = intent.regions
+      .map((region, n) => ({ n, region }))
+      .sort((a, b) => (a.region.order ?? 0) - (b.region.order ?? 0) || a.n - b.n);
+    const anchor: ApiLink = schedule
+      ? graph.G.inputs.positive as ApiLink
+      : graph['5'].inputs.positive as ApiLink;
+    // The region encodes follow the SAME clip source the base encode uses: node "2"'s clip
+    // input IS the row's final text-encoder chain (the wildcard leg re-homes node "2"'s TEXT
+    // only, never its clip).
+    const clip: ApiLink = graph['2'].inputs.clip as ApiLink;
+    // PR13 stage 2 — the arm is ONE mechanism per row: when any entry names style
+    // "invoke" (the mixed row already refused in validateIntent), the DaSiWa pack's
+    // per-family invoke node replaces the ConditioningSet* chain entirely.
+    const invoke = intent.regions.some(region => region.style === 'invoke');
+    if (invoke) {
+      // THE INVOKE ARM (leg B, mirror of jobs.rs): the regions compile to the DaSiWa pack's
+      // per-family invoke node — anima → DaSiWaRegionalAnimaPrompting, krea-2 →
+      // DaSiWaRegionalKrea2Prompting, sdxl → DaSiWaRegionalSdxlPrompting — each the ported
+      // InvokeAI boolean cross-attn mask for its own DiT. The wall in validateIntent has
+      // already guaranteed the row's family is one of the three (the explicit `family` or the
+      // `diffusion.family` seat), and the invoke input surface is identical across the three
+      // nodes, so ONLY the class_type branches here — byte-identical to jobs.rs's branch (the
+      // differential harness pins it). The node merges the base entry + every region entry into
+      // ONE conditioning, patches the model clone's even-block cross-attention, and emits
+      // (MODEL, CONDITIONING). The re-home
+      // law is the stage-1 one, widened: every `positive` link still at the anchor follows the
+      // node's CONDITIONING output and every `model` link still at the anchor follows the node's
+      // MODEL output — the refine clones (created AFTER this arm) inherit both, so the second
+      // pass samples them like the first. The walk runs BEFORE the node is inserted (the node's
+      // own model input is the anchor link; walking first keeps it from re-homing onto itself),
+      // and it touches `positive`/`model` links ONLY — the nativeImageReference walk (AFTER this
+      // arm) still re-homes the base entry's own ["2",0] conditioning input to ["QI",0]. Node id
+      // RN0 is new and collides with nothing the graph emits.
+      const anchorModel: ApiLink = schedule
+        ? graph.G.inputs.model as ApiLink
+        : graph['5'].inputs.model as ApiLink;
+      for (const [id, node] of Object.entries(graph)) {
+        const p = node.inputs.positive;
+        const m = node.inputs.model;
+        const positive = Array.isArray(p) && p[0] === anchor[0] && p[1] === anchor[1];
+        const model = Array.isArray(m) && m[0] === anchorModel[0] && m[1] === anchorModel[1];
+        if (positive || model) {
+          const inputs = { ...node.inputs };
+          if (positive) inputs.positive = ['RN0', 1] as ApiLink;
+          if (model) inputs.model = ['RN0', 0] as ApiLink;
+          graph[id] = { ...node, inputs };
+        }
+      }
+      const inputs: Record<string, string | number | boolean | ApiLink> = { model: anchorModel, conditioning: anchor };
+      ordered.forEach(({ region }, position) => {
+        // The region's own encode: its prompt text on the row's clip chain.
+        const encode = `RX${position}`;
+        graph[encode] = { class_type: 'CLIPTextEncode', inputs: { text: region.prompt, clip } };
+        // The region mask rides the inpaint mask law: red channel, deas-masks/ placement. The
+        // invoke mechanism is mask-shaped: validation refused every area locator beside style
+        // "invoke", so every region entry carries its mask here.
+        const load = `RM${position}`;
+        graph[load] = { class_type: 'LoadImageMask', inputs: { image: region.mask as string, channel: 'red' } };
+        // The weight rides the row's own number representation (the stock arm's convention:
+        // an absent weight is the stock integer 1, byte-parity pinned by the differential).
+        const slot = position + 1;
+        inputs[`conditioning_${slot}`] = [encode, 0];
+        inputs[`mask_${slot}`] = [load, 0];
+        inputs[`strength_${slot}`] = region.weight ?? 1;
+      });
+      // Leg B — the family's OWN port node, computed the same way the wall reads it
+      // (`intent.family` first, then the `diffusion.family` seat). The wall guarantees the
+      // family is one of the three; the fallthrough stays anima, exactly as jobs.rs's match.
+      const invokeFamily = typeof intent.family === 'string'
+        ? intent.family
+        : (d && typeof d.family === 'string' ? d.family : undefined);
+      const rnClass = invokeFamily === 'krea-2' ? 'DaSiWaRegionalKrea2Prompting'
+        : invokeFamily === 'sdxl' ? 'DaSiWaRegionalSdxlPrompting'
+          : 'DaSiWaRegionalAnimaPrompting';
+      graph.RN0 = { class_type: rnClass, inputs };
+    } else {
+      // The base entry stays UNTOUCHED: the fold starts from the anchor itself.
+      let head: ApiLink = anchor;
+      ordered.forEach(({ region }, position) => {
+        // The region's own encode: its prompt text on the row's clip chain.
+        const encode = `RX${position}`;
+        graph[encode] = { class_type: 'CLIPTextEncode', inputs: { text: region.prompt, clip } };
+        const id = `RG${position}`;
+        // The weight rides the row's own number representation: an absent weight is the stock
+        // integer 1 (the native mirror's `json!(1)`). Byte-parity of the weight holds for the
+        // default and for integer-valued weights; an explicit float rides the row's own
+        // representation through both compilers (semantic parity only — JS renders 1.0 as 1,
+        // the native compiler keeps the row's 1.0).
+        const weight = region.weight ?? 1;
+        if (region.mask !== undefined) {
+          // The region mask rides the inpaint mask law: red channel, deas-masks/ placement.
+          graph[`RM${position}`] = { class_type: 'LoadImageMask', inputs: { image: region.mask, channel: 'red' } };
+          graph[id] = { class_type: 'ConditioningSetMask', inputs: { conditioning: [encode, 0], mask: [`RM${position}`, 0], strength: weight, set_cond_area: 'default' } };
+        } else {
+          const area = region.area as { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+          graph[id] = { class_type: 'ConditioningSetAreaPercentage', inputs: { conditioning: [encode, 0], width: area.width, height: area.height, x: area.x, y: area.y, strength: weight } };
+        }
+        // The join: list concatenation, folded left — every region is an ADDITIONAL entry.
+        const join = `RY${position}`;
+        graph[join] = { class_type: 'ConditioningCombine', inputs: { conditioning_1: head, conditioning_2: [id, 0] } };
+        head = [join, 0];
+      });
+      // The ReVision-walk pattern: every `positive` link still at the anchor follows the
+      // combined head. It applies for a single region too — one region is still a re-home.
+      for (const [id, node] of Object.entries(graph)) {
+        const p = node.inputs.positive;
+        if (Array.isArray(p) && p[0] === anchor[0] && p[1] === anchor[1]) graph[id] = { ...node, inputs: { ...node.inputs, positive: head } };
+      }
     }
   }
   if (intent.refine) {

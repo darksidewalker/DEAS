@@ -354,6 +354,7 @@
   "agentApi.readyUrl": "就绪 URL",
   "agentApi.autoCycle": "自动 VRAM 循环",
   "agentApi.freeOnQueueEnd": "队列结束时释放 VRAM",
+  "agentApi.freeOnRenderComplete": "每次渲染后释放 VRAM",
   "agentApi.guardHint": "开启自动循环时，两个命令都必须设置，否则写入被拒绝。",
   "agentApi.watchdog": "看门狗",
   "agentApi.windowSec": "窗口（秒，30–1800）",

@@ -41,7 +41,7 @@ async fn cancel_fixture(
     }));
     let data = fixture.clone();
     let (base, task) = server_with_headers(move |path, body, headers| {
-        let mut f = data.lock().unwrap();
+        let mut f = data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if path == "GET /comfy/object_info HTTP/1.1" { return (200,nodes().to_string()); }
         if path == "POST /comfy/prompt HTTP/1.1" {
             f.submissions+=1;
@@ -59,7 +59,7 @@ async fn cancel_fixture(
                 let (lock, condition) = &*release;
                 let (_guard, timeout) = condition.wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(5), |released| !*released).unwrap();
                 assert!(!timeout.timed_out(), "test did not release HTTP readback");
-                f=data.lock().unwrap();
+                f=data.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             }
             if f.mode=="auth" { return (f.code,"private-token-response".into()); }
             if f.mode=="foreign-history" {return (200,json!({"foreign":{}}).to_string());}

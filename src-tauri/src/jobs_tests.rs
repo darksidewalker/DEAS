@@ -3186,6 +3186,79 @@ fn input_mask_resamples_only_the_painted_area_and_composites_onto_the_source() {
 }
 
 #[test]
+fn the_mask_grammar_accepts_uuid_and_content_addressed_placements_and_nothing_else() {
+    // PR12 decision 1 widens the mask placement grammar, never replaces it: the
+    // uuid form the stock seam mints stays legal, and the content-addressed form
+    // (the image rule's minted law: 64 LOWERCASE hex digits) joins it. Every wall
+    // — compile, queue door, filter callers — consults this one predicate, so this
+    // test pins the whole lockstep.
+    assert!(mask_name("deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png"));
+    assert!(
+        mask_name("deas-masks/3F2B1C4D-5E6F-4A7B-8C9D-0E1F2A3B4C5D.png"),
+        "the uuid branch stays case-tolerant exactly as stock parses it"
+    );
+    assert!(mask_name(
+        "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png"
+    ));
+    for bad in [
+        // 63 and 65 hex digits: the length law is exact.
+        "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3.png",
+        "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3aa.png",
+        // Uppercase hex: not the form `content_addressed_name` mints (`{:x}`).
+        "deas-masks/9F2C6B1D4E7A8053C1B9D6F0E2A4C7891B3D5F0A2C4E6B8D0F1A3C5E7B9D1F3A.png",
+        // A non-hex 64-char stem.
+        "deas-masks/zz2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png",
+        // The uuid form malformed (36 chars, no separators).
+        "deas-masks/3f2b1c4d5e6f4a7b8c9d0e1f2a3b4c5d6e7f.png",
+        // Wrong folder, wrong extension, bare stem, traversal, empty stem.
+        "deas-inputs/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
+        "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.jpg",
+        "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
+        "deas-masks/../3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
+        "deas-masks/x.png",
+        "deas-masks/.png",
+    ] {
+        assert!(!mask_name(bad), "accepted {bad}");
+    }
+    // The sha256 predicate the ledger's field law rides.
+    assert!(sha256_hex(
+        "9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a"
+    ));
+    assert!(!sha256_hex(
+        "9F2C6B1D4E7A8053C1B9D6F0E2A4C7891B3D5F0A2C4E6B8D0F1A3C5E7B9D1F3A"
+    ));
+    assert!(!sha256_hex("9f2c6b1d4e7a8053"));
+    assert!(!sha256_hex(""));
+}
+
+#[test]
+fn content_addressed_masks_compile_through_the_same_inpaint_arm() {
+    // The compile wall consults the same widened predicate: a content-addressed
+    // placement is an ordinary mask — same arm, same LoadImageMask node, same
+    // unresized-source law.
+    let mut with = intent();
+    with["inputImage"] = json!("out.png [output]");
+    with["denoise"] = json!(0.8);
+    with["inputMask"] = json!(
+        "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png"
+    );
+    let graph = compile(&with).unwrap();
+    assert_eq!(
+        graph["W"]["inputs"],
+        json!({"image":"deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png","channel":"red"})
+    );
+    // The near-forms refuse at the compile wall exactly as they refuse at the door.
+    for bad in [
+        "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3.png",
+        "deas-masks/9F2C6B1D4E7A8053C1B9D6F0E2A4C7891B3D5F0A2C4E6B8D0F1A3C5E7B9D1F3A.png",
+    ] {
+        let mut v = with.clone();
+        v["inputMask"] = json!(bad);
+        assert!(compile(&v).is_err(), "accepted {bad}");
+    }
+}
+
+#[test]
 fn minimax_h3_edits_the_crop_as_first_frame_and_composites_frame_zero_back() {
     let mut i = intent();
     i["checkpoint"] = json!("MiniMaxH3/fl2va.safetensors");
@@ -7553,6 +7626,21 @@ fn native_reference_graphs_match_typescript_compiler_end_to_end() {
                     i["refine"]["sigmas"] = json!([0.5, 0]);
                 }
             }
+            // PR13 stage 1: the native-reference + regions parity — the QI walk runs AFTER the
+            // regions arm in both compilers, so the BASE entry's own ["2",0] conditioning
+            // input is re-homed to QI and the expected graph (Rust's) must match TS's exactly.
+            // (The additive shape: the region encodes carry the row's clip chain and are
+            // never re-homed by the QI walk.) The area/temporal wall (the refine.tiled law's
+            // sibling) refuses an area locator on a temporal-latent family, so the temporal
+            // slice of this parity rides the MASK locator — the form measured working on the
+            // temporal families — while the non-temporal methods keep the area form.
+            i["regions"] = if crate::model_families::image_recipe(clip).temporal_latent {
+                json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
+                    "prompt": "a region", "weight": 0.8}])
+            } else {
+                json!([{"area": {"x": 0.125, "y": 0.25, "width": 0.5, "height": 0.5},
+                    "prompt": "a region", "weight": 0.8}])
+            };
             let mut g = compile(&i).unwrap();
             civitai_saver(&mut g, &saver, &i);
             cases.push(i);
@@ -7565,6 +7653,12 @@ fn native_reference_graphs_match_typescript_compiler_end_to_end() {
             let mut i = intent();
             if variant > 0 {
                 i["refine"] = json!({"width":512,"height":768,"denoise":0.3});
+            }
+            if variant == 1 {
+                // PR13 stage 1: mask-form regions + refine parity — the refine clones (R5 here,
+                // RG on the tiled sigmas path) inherit the combined head in both compilers.
+                i["regions"] = json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
+                    "prompt": "a region"}]);
             }
             if variant == 2 {
                 i["refine"] = json!({"width":1024,"height":1536,"denoise":0.3,"upscaleModel":"2x-Sharp.safetensors"});
@@ -7622,12 +7716,85 @@ fn native_reference_graphs_match_typescript_compiler_end_to_end() {
             expected.push(g);
         }
     }
+    // PR13 stage 1 (N8 + M2): the two remaining differential shapes — ReVision + regions
+    // (the base entry is the unCLIP head the ReVision walk left) and a family sigmaNode row
+    // + regions (the anchor is the CFGGuider the Flux2Scheduler path mints). The ReVision
+    // variant's second locator rides the CONTENT-ADDRESSED sha256 mask form, so the
+    // differential exercises BOTH mask grammars through the widened TS predicate.
+    for kind in ["revision", "sigmanode"] {
+        for metadata in [false, true] {
+            let mut i = intent();
+            match kind {
+                "revision" => {
+                    i["imageReference"] = json!({"visionModel": "clip-vit.safetensors",
+                        "images": [{"image": "first.png", "strength": 0.5}]});
+                    i["regions"] = json!([
+                        {"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "left half", "weight": 0.8},
+                        {"mask": "deas-masks/3f2b1c4d5e6f4a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b.png",
+                         "prompt": "painted region"}]);
+                }
+                _ => {
+                    i["checkpoint"] = json!("flux-2-klein-base-4b-fp8.safetensors");
+                    i["diffusion"] = json!({"textEncoder": "qwen_3_4b.safetensors", "clipType": "flux2",
+                        "vae": "flux2-vae.safetensors", "family": "flux2"});
+                    i["regions"] = json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
+                        "prompt": "x"}]);
+                }
+            }
+            i["imageFormat"] = json!("webp");
+            i["imageCompression"] = json!(73);
+            let mut g = compile(&i).unwrap();
+            if metadata {
+                civitai_saver(&mut g, &saver, &i);
+            }
+            cases.push(i);
+            expected.push(g);
+        }
+    }
+    // PR13 stage 2 leg B — the invoke-style regions arm rides the same differential: each
+    // ported family's row with style:"invoke" entries compiles ITS OWN DaSiWa pack node in
+    // BOTH compilers, byte for byte (the RN0 namespace, the per-family class_type branch, the
+    // re-home of the positive AND model links, the weight representation, the
+    // refine/sigmas inheritance). The mask locator is the only form the invoke arm admits
+    // (an area locator beside it refuses in validation).
+    for family in ["anima", "krea-2", "sdxl"] {
+        for variant in 0..3 {
+            for metadata in [false, true] {
+                let mut i = intent();
+                i["family"] = json!(family);
+                i["regions"] = json!([
+                    {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
+                     "prompt": "a region", "style": "invoke", "weight": 0.8},
+                    {"mask": "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png",
+                     "prompt": "another region", "style": "invoke", "order": 1}
+                ]);
+                match variant {
+                    1 => {
+                        i["refine"] = json!({"width":512,"height":768,"denoise":0.3});
+                    }
+                    2 => {
+                        i["steps"] = json!(2);
+                        i["sigmas"] = json!([1, 0.5, 0]);
+                    }
+                    _ => {}
+                }
+                let mut g = compile(&i).unwrap();
+                if metadata {
+                    civitai_saver(&mut g, &saver, &i);
+                }
+                cases.push(i);
+                expected.push(g);
+            }
+        }
+    }
     let script = r#"
         import fs from 'node:fs';
         import { compileRecipe } from './src/lib/execution.ts';
         const { cases, expected } = JSON.parse(fs.readFileSync(0, 'utf8'));
-        const allow = { checkpoints: ['sd/model.safetensors'], diffusionModels: ['sd/model.safetensors'],
-            textEncoders: ['qwen.safetensors'], vaes: ['qwen-vae.safetensors'], clipTypes: ['qwen_image','krea2','moss_image'],
+        const allow = { checkpoints: ['sd/model.safetensors', 'flux-2-klein-base-4b-fp8.safetensors'],
+            diffusionModels: ['sd/model.safetensors', 'flux-2-klein-base-4b-fp8.safetensors'],
+            textEncoders: ['qwen.safetensors', 'qwen_3_4b.safetensors'], vaes: ['qwen-vae.safetensors', 'flux2-vae.safetensors'],
+            clipTypes: ['qwen_image','krea2','moss_image','flux2'], visionModels: ['clip-vit.safetensors'],
             upscaleModels: ['2x-Sharp.safetensors'],
             images: ['first.png','second.png','third.png','fourth.png'], samplers: ['euler'], schedulers: ['normal'] };
         process.stdout.write(JSON.stringify(cases.map((i,n) => compileRecipe(i, { ...allow, nodes: [...new Set(Object.values(expected[n]).map(n => n.class_type))] }).graph)));
@@ -7682,7 +7849,7 @@ fn image_reference_compiles_core_revision_and_rejects_split_families() {
     assert_eq!(g["UC0"]["inputs"]["conditioning"], json!(["2", 0]));
     assert_eq!(g["UC1"]["inputs"]["conditioning"], json!(["UC0", 0]));
     assert_eq!(g["UC1"]["inputs"]["strength"], 0.2);
-    assert_eq!(g["UC0"]["inputs"]["noise_augmentation"], 0.0);
+    assert_eq!(g["UC0"]["inputs"]["noise_augmentation"], 0);
     assert_eq!(g["5"]["inputs"]["positive"], json!(["UC1", 0]));
     let mut s = i.clone();
     s["steps"] = json!(2);
@@ -7702,6 +7869,717 @@ fn image_reference_compiles_core_revision_and_rejects_split_families() {
     bad["imageReference"]["images"][0]["image"] = json!("deas-inputs/ref.png");
     bad["imageReference"]["images"] = json!([]);
     assert!(compile(&bad).unwrap_err().contains("imageReference"));
+}
+
+/* ------- PR13 stage 1: regional prompting ------- */
+
+/// The compile law (ADDITIVE shape, red-team blocker fix): the base entry — the row's positive
+/// anchor — stays UNTOUCHED, every region gets its OWN CLIPTextEncode (the row's clip source)
+/// into its OWN ConditioningSetMask/ConditioningSetAreaPercentage (`weight` compiled to the
+/// stock nodes' `strength`, default the integer 1), and the stock ConditioningCombine joins
+/// them folding left (list concatenation — N regions are N ADDITIONAL entries, never N
+/// overwrites of one entry). Every `positive` link is re-homed to the combined head — the
+/// ReVision-walk pattern, applied for a single region too.
+#[test]
+fn regions_compile_the_additive_chain_and_rehome_the_positive() {
+    let mut i = intent();
+    i["regions"] = json!([
+        {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "a red umbrella", "weight": 0.7},
+        {"area": {"x": 0.25, "y": 0.5, "width": 0.5, "height": 0.5}, "prompt": "a lake at dusk"},
+        {"mask": "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png", "prompt": "warm rim light", "weight": 2.5}
+    ]);
+    let g = compile(&i).unwrap();
+    // Region 0 (mask form): its own encode on the row's clip source, then the LoadImageMask
+    // riding the inpaint mask law — red channel.
+    assert_eq!(g["RX0"], json!({"class_type":"CLIPTextEncode","inputs":{"text":"a red umbrella","clip":["1",1]}}));
+    assert_eq!(g["RM0"], json!({"class_type":"LoadImageMask","inputs":{"image":"deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png","channel":"red"}}));
+    assert_eq!(g["RG0"], json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":["RX0",0],"mask":["RM0",0],"strength":0.7,"set_cond_area":"default"}}));
+    // Region 1 (area form): an absent weight is the stock integer 1; no mask loader.
+    assert_eq!(g["RX1"], json!({"class_type":"CLIPTextEncode","inputs":{"text":"a lake at dusk","clip":["1",1]}}));
+    assert_eq!(g["RG1"], json!({"class_type":"ConditioningSetAreaPercentage","inputs":{"conditioning":["RX1",0],"width":0.5,"height":0.5,"x":0.25,"y":0.5,"strength":1}}));
+    assert!(g.get("RM1").is_none(), "an area locator mints no mask loader");
+    // Region 2: the sha256-form placement rides the same law as the uuid form.
+    assert_eq!(g["RM2"]["class_type"], "LoadImageMask");
+    assert_eq!(g["RM2"]["inputs"]["channel"], "red");
+    assert_eq!(g["RG2"], json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":["RX2",0],"mask":["RM2",0],"strength":2.5,"set_cond_area":"default"}}));
+    // The join: ConditioningCombine folds LEFT — the base entry is node "2"'s output, then
+    // each region entry in the order-stable sequence. N regions are N additional entries.
+    assert_eq!(g["RY0"], json!({"class_type":"ConditioningCombine","inputs":{"conditioning_1":["2",0],"conditioning_2":["RG0",0]}}));
+    assert_eq!(g["RY1"], json!({"class_type":"ConditioningCombine","inputs":{"conditioning_1":["RY0",0],"conditioning_2":["RG1",0]}}));
+    assert_eq!(g["RY2"], json!({"class_type":"ConditioningCombine","inputs":{"conditioning_1":["RY1",0],"conditioning_2":["RG2",0]}}));
+    // The re-home: the sampler's positive follows the combined head; the negative and the
+    // BASE entry stay exactly as they were (the base is never transformed, and regions never
+    // touch the negative leg).
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY2", 0]));
+    assert_eq!(g["5"]["inputs"]["negative"], json!(["3", 0]));
+    assert_eq!(g["2"]["inputs"]["text"], json!("a cat"));
+    assert_eq!(g["3"]["class_type"], "CLIPTextEncode");
+    // The unused-namespace law: "RG" alone is the refine clone's id — a plain row never mints it.
+    assert!(g.get("RG").is_none());
+    assert!(g.get("RGC").is_none() && g.get("RMA").is_none());
+}
+
+/// One region is still a re-home: the single combined head carries the sampler's positive, the
+/// whole-canvas area compiles with the stock defaults (weight 1.0), and the base entry is
+/// node "2"'s output UNTOUCHED.
+#[test]
+fn a_single_region_still_rehomes_and_carries_the_stock_defaults() {
+    let mut i = intent();
+    i["regions"] = json!([{"area": {"x": 0, "y": 0, "width": 1, "height": 1}, "prompt": "the whole canvas"}]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY0", 0]));
+    assert_eq!(g["RG0"]["inputs"]["strength"], json!(1));
+    assert_eq!(g["RG0"]["inputs"]["conditioning"], json!(["RX0", 0]));
+    assert_eq!(g["RX0"]["inputs"]["text"], json!("the whole canvas"));
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["2", 0]),
+        "the base entry is node 2's output, untouched");
+}
+
+/// The order key is a DEAS-defined tie-break (no Invoke precedent): entries apply in
+/// ascending `order`, stable on ties in row order — the same comparator both compilers run.
+#[test]
+fn regions_apply_in_the_order_stable_sequence() {
+    let mut i = intent();
+    i["regions"] = json!([
+        {"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "first row, last order", "order": 2},
+        {"area": {"x": 0.5, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "second row, order 1", "order": 1},
+        {"area": {"x": 0, "y": 0.5, "width": 0.5, "height": 0.5}, "prompt": "third row, order 1 (tie: row order)"}
+    ]);
+    let g = compile(&i).unwrap();
+    // Absent order defaults to 0 and sorts FIRST, then the order-1 rows in row order,
+    // then the order-2 row: ascending order, ties stable in row order.
+    assert_eq!(g["RG0"]["inputs"]["y"], json!(0.5), "the absent-order row sorts first (order defaults to 0)");
+    assert_eq!(g["RG1"]["inputs"]["x"], json!(0.5), "then the order-1 rows in row order");
+    assert_eq!(g["RG2"]["inputs"]["x"], json!(0), "then the order-2 row");
+    // Every region encodes on its own seat; the combines fold left in the SAME sequence.
+    assert_eq!(g["RX0"]["inputs"]["text"], json!("third row, order 1 (tie: row order)"));
+    assert_eq!(g["RX1"]["inputs"]["text"], json!("second row, order 1"));
+    assert_eq!(g["RX2"]["inputs"]["text"], json!("first row, last order"));
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["2", 0]));
+    assert_eq!(g["RY0"]["inputs"]["conditioning_2"], json!(["RG0", 0]));
+    assert_eq!(g["RY1"]["inputs"]["conditioning_1"], json!(["RY0", 0]));
+    assert_eq!(g["RY1"]["inputs"]["conditioning_2"], json!(["RG1", 0]));
+    assert_eq!(g["RY2"]["inputs"]["conditioning_1"], json!(["RY1", 0]));
+    assert_eq!(g["RY2"]["inputs"]["conditioning_2"], json!(["RG2", 0]));
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY2", 0]));
+}
+
+/// The exact-count law (jobs.rs compile): `regions` is in the summed field list, so a row
+/// carrying it passes the wall — and an unknown key beside it still refuses.
+#[test]
+fn regions_ride_the_exact_count_law() {
+    let mut i = intent();
+    i["regions"] = json!([{"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]);
+    compile(&i).expect("regions rides the exact-count law");
+    let mut bad = i.clone();
+    bad["regionz"] = json!([]);
+    assert!(compile(&bad).unwrap_err().contains("unknown diagnostic intent fields"));
+}
+
+/// The row grammar's refusals, each by name: the closed entry keys, the exactly-one locator,
+/// the area bounds, the prompt/weight/order laws, the 1..8 cap, and the compile-side mask
+/// placement law (the slot form resolves at the queue door — compile never sees it).
+#[test]
+fn regions_refuse_by_name() {
+    let area = json!({"x": 0, "y": 0, "width": 0.5, "height": 0.5});
+    let good = json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"}]);
+    let mut bad: Vec<Value> = vec![
+        json!([]),                                    // the empty array refuses by the 1..8 law
+        json!("regions"),
+        json!({}),
+        json!(null),
+        json!([null]),
+        json!(["prompt"]),
+        // unknown entry keys
+        json!([{"area": area, "prompt": "x", "extra": 1}]),
+        json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "area": area, "prompt": "x"}]),
+        // the locator laws: both, neither, wrong shapes
+        json!([{"prompt": "x"}]),
+        json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x", "area": null}]),
+        json!([{"mask": 5, "prompt": "x"}]),
+        json!([{"mask": "library/not-a-mask.png", "prompt": "x"}]),
+        json!([{"mask": "mask:inpaint/1", "prompt": "x"}]), // the slot form never reaches compile
+        json!([{"mask": "deas-masks/../escape.png", "prompt": "x"}]),
+        // area bounds
+        json!([{"area": {"x": 0, "y": 0, "width": 0.5}, "prompt": "x"}]),
+        json!([{"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5, "z": 1}, "prompt": "x"}]),
+        json!([{"area": {"x": 0, "y": 0, "width": 0, "height": 0.5}, "prompt": "x"}]),
+        json!([{"area": {"x": 0, "y": 0, "width": -0.5, "height": 0.5}, "prompt": "x"}]),
+        json!([{"area": {"x": 0.6, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]),
+        json!([{"area": {"x": 0, "y": 0.8, "width": 0.5, "height": 0.5}, "prompt": "x"}]),
+        json!([{"area": {"x": "0", "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]),
+        json!([{"area": {"x": 0, "y": 0, "width": 1.5, "height": 0.5}, "prompt": "x"}]),
+        // prompt laws
+        json!([{"area": area, "prompt": ""}]),
+        json!([{"area": area}]),
+        json!([{"area": area, "prompt": 5}]),
+        json!([{"area": area, "prompt": "nul\u{0}here"}]),
+        json!([{"area": area, "prompt": "x".repeat(16385)}]),
+        // weight laws
+        json!([{"area": area, "prompt": "x", "weight": -0.1}]),
+        json!([{"area": area, "prompt": "x", "weight": 10.1}]),
+        json!([{"area": area, "prompt": "x", "weight": "1"}]),
+        json!([{"area": area, "prompt": "x", "weight": null}]),
+        // order laws
+        json!([{"area": area, "prompt": "x", "order": -1}]),
+        json!([{"area": area, "prompt": "x", "order": 1.5}]),
+        json!([{"area": area, "prompt": "x", "order": "1"}]),
+    ];
+    // The 1..8 cap's upper wall: nine entries refuse.
+    bad.push(json!(vec![json!({"area": area, "prompt": "x"}); 9]));
+    for entry in &bad {
+        let mut i = intent();
+        i["regions"] = entry.clone();
+        assert!(
+            compile(&i).is_err(),
+            "accepted regions {entry}"
+        );
+    }
+    // The good shape still compiles (the wall refuses the bad, never the good).
+    let mut i = intent();
+    i["regions"] = good;
+    compile(&i).expect("the good shape compiles");
+}
+
+/// PR13 stage 2 leg A — the invoke-style regions arm: the anima row with style:"invoke"
+/// entries compiles the DaSiWa pack's DaSiWaRegionalAnimaPrompting node instead of the
+/// ConditioningSet* chain. The node sits between the loaders and the sampler seam: its
+/// MODEL output re-homes the sampler's model input, its CONDITIONING output re-homes the
+/// positive link, and the stock arm's RG/RY namespace is never minted.
+#[test]
+fn regions_invoke_style_compiles_the_pack_node_and_rehomes_both_legs() {
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = json!([
+        {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "a red umbrella", "style": "invoke", "weight": 0.7},
+        {"mask": "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png", "prompt": "warm rim light", "style": "invoke"}
+    ]);
+    let g = compile(&i).unwrap();
+    // The node: model + the base anchor + one (conditioning, mask, strength) pair per region.
+    assert_eq!(g["RN0"]["class_type"], "DaSiWaRegionalAnimaPrompting");
+    assert_eq!(g["RN0"]["inputs"]["model"], json!(["1", 0]));
+    assert_eq!(g["RN0"]["inputs"]["conditioning"], json!(["2", 0]),
+        "the base anchor entry is the node's global conditioning input");
+    assert_eq!(g["RN0"]["inputs"]["conditioning_1"], json!(["RX0", 0]));
+    assert_eq!(g["RN0"]["inputs"]["mask_1"], json!(["RM0", 0]));
+    assert_eq!(g["RN0"]["inputs"]["strength_1"], json!(0.7));
+    assert_eq!(g["RN0"]["inputs"]["conditioning_2"], json!(["RX1", 0]));
+    assert_eq!(g["RN0"]["inputs"]["mask_2"], json!(["RM1", 0]));
+    assert_eq!(g["RN0"]["inputs"]["strength_2"], json!(1), "an absent weight is the stock integer 1");
+    // The region encodes ride the row's clip source, the masks the inpaint law (red).
+    assert_eq!(g["RX0"], json!({"class_type":"CLIPTextEncode","inputs":{"text":"a red umbrella","clip":["1",1]}}));
+    assert_eq!(g["RM0"], json!({"class_type":"LoadImageMask","inputs":{"image":"deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png","channel":"red"}}));
+    // The re-home: the sampler's model AND positive follow the node; the negative stays.
+    assert_eq!(g["5"]["inputs"]["model"], json!(["RN0", 0]));
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RN0", 1]));
+    assert_eq!(g["5"]["inputs"]["negative"], json!(["3", 0]));
+    assert_eq!(g["2"]["inputs"]["text"], json!("a cat"), "the base entry is untouched");
+    // The stock arm's namespace is never minted by an invoke row.
+    assert!(g.get("RG0").is_none() && g.get("RY0").is_none() && g.get("RG").is_none());
+}
+
+/// The refine clone is minted AFTER the invoke arm, so it inherits the patched model AND
+/// the merged head — the second pass samples the regions like the first (the origin law's
+/// refine clause, applied to the node's two outputs).
+#[test]
+fn regions_invoke_style_refine_inherits_the_patched_model_and_the_merged_head() {
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = json!([
+        {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x", "style": "invoke"}
+    ]);
+    i["refine"] = json!({"width":512,"height":768,"denoise":0.4});
+    let g = compile(&i).unwrap();
+    assert_eq!(g["5"]["inputs"]["model"], json!(["RN0", 0]));
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RN0", 1]));
+    assert_eq!(g["R5"]["inputs"]["model"], json!(["RN0", 0]),
+        "the refine clone inherits the patched model");
+    assert_eq!(g["R5"]["inputs"]["positive"], json!(["RN0", 1]),
+        "the refine clone inherits the merged head");
+}
+
+/// The sigmas path: the anchor is the CFGGuider the schedule mints — the invoke arm
+/// re-homes the guider's model AND positive the same way.
+#[test]
+fn regions_invoke_style_rehomes_the_guider_on_the_sigmas_path() {
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["steps"] = json!(2);
+    i["sigmas"] = json!([1, 0.5, 0]);
+    i["regions"] = json!([
+        {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x", "style": "invoke"}
+    ]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["G"]["inputs"]["model"], json!(["RN0", 0]));
+    assert_eq!(g["G"]["inputs"]["positive"], json!(["RN0", 1]));
+    assert_eq!(g["G"]["inputs"]["negative"], json!(["3", 0]));
+}
+
+/// The invoke-style walls, each by name: the closed style vocabulary, the mask-shaped law
+/// (an area locator beside "invoke"), the per-row mechanism law (an explicit "stock" beside
+/// an "invoke"), and the family law (leg B admits "invoke" on the three ported families —
+/// anima, krea-2 and sdxl, each emitting its own pack node; the explicit `family` or the
+/// `diffusion.family` seat name it, and the clipType fallback cannot prove a family, so an
+/// unnamed family refuses too).
+#[test]
+fn regions_invoke_style_refuses_by_name() {
+    let mask = "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png";
+    let area = json!({"x": 0, "y": 0, "width": 0.5, "height": 0.5});
+    let refuse = |regions: Value, needle: &str| {
+        let mut i = intent();
+        i["regions"] = regions;
+        let err = compile(&i).unwrap_err();
+        assert!(err.contains(needle), "refusal {err:?} must name {needle:?}");
+    };
+    // the closed vocabulary
+    refuse(json!([{"mask": mask, "prompt": "x", "style": "turbo"}]), "style");
+    refuse(json!([{"mask": mask, "prompt": "x", "style": "Stock"}]), "style");
+    refuse(json!([{"mask": mask, "prompt": "x", "style": 1}]), "style");
+    // the mask-shaped law
+    refuse(json!([{"area": area, "prompt": "x", "style": "invoke"}]), "mask-shaped");
+    // the per-row mechanism law
+    refuse(json!([
+        {"mask": mask, "prompt": "x", "style": "invoke"},
+        {"mask": mask, "prompt": "y", "style": "stock"}
+    ]), "per-row");
+    // the family law: invoke on any family OUTSIDE the three admitted ports refuses
+    for family in ["flux2", "qwen-image-2.1"] {
+        let mut i = intent();
+        i["family"] = json!(family);
+        i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke"}]);
+        let err = compile(&i).unwrap_err();
+        assert!(err.contains("anima, krea-2 and sdxl families only"), "{family}: refusal {err:?} names the law");
+    }
+    // a row that names no family cannot prove one — it refuses too
+    let mut i = intent();
+    i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke"}]);
+    assert!(compile(&i).unwrap_err().contains("anima, krea-2 and sdxl families only"));
+    // the clipType fallback cannot prove a family either
+    let mut i = intent();
+    i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": "stable_diffusion", "vae": "vae.safetensors"});
+    i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke"}]);
+    assert!(compile(&i).unwrap_err().contains("anima, krea-2 and sdxl families only"));
+    // the admitted selections: each family emits ITS OWN port node, from the explicit
+    // family stamp and from the diffusion.family seat alike
+    for (family, node) in [
+        ("anima", "DaSiWaRegionalAnimaPrompting"),
+        ("krea-2", "DaSiWaRegionalKrea2Prompting"),
+        ("sdxl", "DaSiWaRegionalSdxlPrompting"),
+    ] {
+        let mut i = intent();
+        i["family"] = json!(family);
+        i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke"}]);
+        let g = compile(&i).unwrap_or_else(|err| panic!("{family}: the family admits the invoke arm: {err}"));
+        assert_eq!(g["RN0"]["class_type"], node, "{family}: the row emits its own port node");
+        let mut i = intent();
+        i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": "stable_diffusion",
+            "vae": "vae.safetensors", "family": family});
+        i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke"}]);
+        let g = compile(&i).unwrap_or_else(|err| panic!("{family} seat: the diffusion.family seat admits too: {err}"));
+        assert_eq!(g["RN0"]["class_type"], node, "{family}: the diffusion.family seat emits the same node");
+    }
+    // "stock" is the unchanged default: a stock row on any family compiles the Set chain.
+    let mut i = intent();
+    i["regions"] = json!([{"area": area, "prompt": "x", "style": "stock"}]);
+    let g = compile(&i).expect("style stock keeps the stage-1 compile");
+    assert_eq!(g["RG0"]["class_type"], "ConditioningSetAreaPercentage");
+    assert!(g.get("RN0").is_none());
+}
+
+/// PR13 stage 2 leg B — the MEASURED invoke weight cap: the invoke arm rides the LLM
+/// adapter's output scaling (t5xxl_weights); above 2.0 the scaled region conditioning
+/// pushes the model's fp16 activations past the overflow ceiling mid-denoise and the
+/// row renders BLACK (measured: 2.5 black at step 2, 3.0 black at two seeds; 1.0/1.5/2.0
+/// clean at BOTH 512x512/8 steps and the 1536x1024/30-step house canvas). The refusal
+/// names the measurement and the fix (style "stock" for stronger blending); the stock
+/// style has NO such limit (output-blend semantics, measured fine at 3.0 — the 0..=10
+/// range law stands). The cap is invoke-only and never a silent clamp.
+#[test]
+fn regions_invoke_style_caps_weight_at_the_measured_ceiling() {
+    let mask = "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png";
+    let refuse = |weight: Value| {
+        let mut i = intent();
+        i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke", "weight": weight}]);
+        let err = compile(&i).unwrap_err();
+        assert!(err.contains("caps weight at 2.0"), "refusal {err:?} must name the cap");
+        assert!(err.contains("renders black"), "refusal {err:?} must name the measurement");
+        assert!(err.contains("style \"stock\""), "refusal {err:?} must name the fix");
+    };
+    // the measured band refuses: 2.01 (just over), 3.0 (the measured black), 10 (the range cap)
+    refuse(json!(2.01));
+    refuse(json!(3.0));
+    refuse(json!(10));
+    // the boundary itself is admitted, and the floor stays 0
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke", "weight": 2.0}]);
+    let g = compile(&i).expect("weight 2.0 is the measured ceiling - admitted");
+    assert_eq!(g["RN0"]["inputs"]["strength_1"], json!(2.0));
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke", "weight": 0}]);
+    compile(&i).expect("the weight floor stays 0");
+    // the cap is INVOKE-ONLY: stock weight 10 still compiles (output-blend semantics)
+    let area = json!({"x": 0, "y": 0, "width": 0.5, "height": 0.5});
+    let mut i = intent();
+    i["regions"] = json!([{"area": area, "prompt": "x", "style": "stock", "weight": 10}]);
+    let g = compile(&i).expect("style stock keeps the 0..=10 range");
+    assert_eq!(g["RG0"]["class_type"], "ConditioningSetAreaPercentage");
+    // ...and an absent style rides the stock arm with the same exemption
+    let mut i = intent();
+    i["regions"] = json!([{"area": area, "prompt": "x", "weight": 10}]);
+    compile(&i).expect("an absent style is stock: weight 10 rides");
+}
+
+/// Red-team C1 — the invoke weight cap is ROW-LEVEL: the row mechanism routes EVERY
+/// entry through the invoke arm when ANY entry says "invoke", so an UNSTYPED entry's
+/// weight over the cap must refuse BY NAME (it used to slip past the per-entry wall,
+/// ride the invoke arm and render black). The same row with every weight at or under
+/// the cap compiles.
+#[test]
+fn regions_invoke_cap_is_row_level_unstyled_entries_refuse() {
+    let mask = "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png";
+    // [{invoke}, {unstyled weight 5}] refuses, naming the entry and the cap
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke"},
+                          {"mask": mask, "prompt": "y", "weight": 5}]);
+    let err = compile(&i).unwrap_err();
+    assert!(err.contains("regions[1].weight"), "refusal {err:?} must name the entry");
+    assert!(err.contains("caps weight at 2.0"), "refusal {err:?} must name the cap");
+    assert!(err.contains("renders black"), "refusal {err:?} must name the measurement");
+    // an unstyled weight AT the ceiling is admitted beside the invoke entry
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = json!([{"mask": mask, "prompt": "x", "style": "invoke"},
+                          {"mask": mask, "prompt": "y", "weight": 2.0}]);
+    compile(&i).expect("an invoke row with every weight <= the cap compiles");
+    // a row with NO invoke entry keeps the stock exemption (weight 10 rides)
+    let mut i = intent();
+    i["regions"] = json!([{"area": json!({"x": 0, "y": 0, "width": 0.5, "height": 0.5}),
+                           "prompt": "x", "weight": 10}]);
+    compile(&i).expect("a stock row keeps the 0..=10 range");
+}
+
+/// PR13 stage 2 leg A red-team — the invoke arm's refine walls, compile-side (the door's
+/// twins): invoke regional masking is FULL-FRAME and the ported token grid derives from the
+/// mask's aspect, so a refine that tiles the frame or changes the canvas aspect misaligns the
+/// mask layout silently. Compile refuses by name — the queue door answers first, this is the
+/// defense-in-depth mirror for rows that bypass the door. The tiled wall answers BEFORE the
+/// temporal wall (anima IS temporal-latent; the row's own style choice is the law it violated).
+#[test]
+fn regions_invoke_style_refine_walls_refuse_by_name() {
+    let mask = "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png";
+    let invoke = json!([{"mask": mask, "prompt": "x", "style": "invoke"}]);
+    // (1) invoke + tiled refine: the invoke law, named before the temporal law.
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = invoke.clone();
+    i["refine"] = json!({"width": 512, "height": 512, "denoise": 0.4,
+        "tiled": {"tileWidth": 256, "tileHeight": 256, "overlap": 32}});
+    let err = compile(&i).unwrap_err();
+    assert!(err.contains("full-frame"), "{err}");
+    assert!(!err.contains("temporal"), "the invoke law answers first: {err}");
+    // The wall keys off the row's STYLE, not the family (the door's twin): a non-anima
+    // invoke row with a tiled refine gets the mechanism law, not the family law.
+    let mut i = intent();
+    i["family"] = json!("sdxl");
+    i["regions"] = invoke.clone();
+    i["refine"] = json!({"width": 512, "height": 512, "denoise": 0.4,
+        "tiled": {"tileWidth": 256, "tileHeight": 256, "overlap": 32}});
+    assert!(compile(&i).unwrap_err().contains("full-frame"));
+    // (2) invoke + an aspect-changing refine (the intent's canvas is 512x768, 2:3; the
+    // transposed 768x512 refine is 3:4): refuses, naming both canvases.
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = invoke.clone();
+    i["refine"] = json!({"width": 768, "height": 512, "denoise": 0.4});
+    let err = compile(&i).unwrap_err();
+    assert!(err.contains("aspect"), "{err}");
+    assert!(err.contains("512x768") && err.contains("768x512"), "{err}");
+    // A same-aspect refine is admitted (the fallback's pair class holds).
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = invoke;
+    i["refine"] = json!({"width": 512, "height": 768, "denoise": 0.4});
+    compile(&i).expect("a same-aspect refine keeps the canvas aspect");
+    // The stock arm is untouched: anima stock + tiled still hits the temporal wall, and
+    // stock + an aspect-changing refine is not that law.
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = json!([{"mask": mask, "prompt": "x"}]);
+    i["refine"] = json!({"width": 512, "height": 512, "denoise": 0.4,
+        "tiled": {"tileWidth": 256, "tileHeight": 256, "overlap": 32}});
+    assert!(compile(&i).unwrap_err().contains("temporal latent families"));
+    let mut i = intent();
+    i["family"] = json!("anima");
+    i["regions"] = json!([{"mask": mask, "prompt": "x"}]);
+    i["refine"] = json!({"width": 768, "height": 512, "denoise": 0.4});
+    compile(&i).expect("the aspect wall is invoke-only");
+}
+
+/// PR13 stage 1 — the area/temporal wall, compile-side (the refine.tiled law's sibling;
+/// measured live: an area locator on a temporal-latent family dies at the backend's
+/// sampler — the stock ConditioningSetAreaPercentage stores a 4-value percentage tuple
+/// the 5-D unsqueezed latent's 3-dim area resolution cannot index). Compile refuses by
+/// name — the queue door answers it first (`fill_plane`'s post-pairing wall), this is
+/// the defense-in-depth mirror for rows that bypass the door. MASK-only rows on the
+/// same families are ADMITTED (measured 3/3 renders done); non-temporal families keep
+/// both locators. Keyed off the recipe's temporal flag through the compiler's OWN
+/// chain — never family names — so a future 3-D-latent family inherits the wall.
+#[test]
+fn area_regions_on_temporal_latent_families_refuse_and_mask_regions_are_admitted() {
+    let area = json!({"x": 0, "y": 0, "width": 0.5, "height": 0.5});
+    let mask_only =
+        json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"}]);
+    for (family, clip_type) in [("anima", "stable_diffusion"), ("krea-2", "krea2")] {
+        // Both temporal selections the chain carries: the explicit family id (over a
+        // conflicting diffusion hint) and the diffusion block itself.
+        for selection in ["family", "diffusion"] {
+            let mut i = intent();
+            i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": clip_type, "vae": "vae.safetensors"});
+            if selection == "family" {
+                i["family"] = json!(family);
+                i["diffusion"]["family"] = json!("sdxl");
+            } else {
+                i["diffusion"]["family"] = json!(family);
+            }
+            // One area entry refuses…
+            i["regions"] = json!([{"area": area, "prompt": "x"}]);
+            let err = compile(&i).unwrap_err();
+            assert!(
+                err.contains("regions") && err.contains("temporal latent"),
+                "{family}/{selection}: {err}"
+            );
+            // …and a second area entry behind a legal mask refuses too (ANY entry).
+            i["regions"] = json!([
+                {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"},
+                {"area": area, "prompt": "y"}]);
+            assert!(
+                compile(&i).is_err(),
+                "{family}/{selection}: a mixed row still carries the area entry"
+            );
+            // Mask-only rows on a temporal family are admitted (measured working).
+            i["regions"] = mask_only.clone();
+            compile(&i)
+                .unwrap_or_else(|e| panic!("{family}/{selection}: mask-only regions must ride: {e}"));
+        }
+    }
+    // The explicit family id wins over a conflicting diffusion hint: an SDXL selection
+    // over a temporal diffusion family keeps the area locator (the same chain precedence
+    // the refine.tiled law's precedence pin carries).
+    let mut i = intent();
+    i["family"] = json!("sdxl");
+    i["diffusion"] = json!({"family": "anima", "textEncoder": "clip.safetensors", "clipType": "stable_diffusion", "vae": "vae.safetensors"});
+    i["regions"] = json!([{"area": area, "prompt": "x"}]);
+    compile(&i).expect("the explicit non-temporal family keeps the area locator");
+    // The clipType selection resolves the same temporal fact (krea2 -> krea-2).
+    let mut i = intent();
+    i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": "krea2", "vae": "vae.safetensors"});
+    i["regions"] = json!([{"area": area, "prompt": "x"}]);
+    assert!(compile(&i).unwrap_err().contains("temporal latent"));
+    // …while a non-temporal clipType keeps the area locator unchanged (the wall is the
+    // temporal flag, not the diffusion block's presence).
+    let mut i = intent();
+    i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": "qwen_image", "vae": "vae.safetensors"});
+    i["regions"] = json!([{"area": area, "prompt": "x"}]);
+    compile(&i).expect("qwen_image is not temporal-latent: the area locator rides");
+}
+
+/// The H3 law: an H3 row carrying regions refuses by name BEFORE any graph is built — the
+/// H3 arms route conditioning through their own nodes, where a region mask is a silent no-op.
+#[test]
+fn regions_refuse_the_h3_arms_by_name() {
+    let mut i = h3_still_intent();
+    i["regions"] = json!([{"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]);
+    let err = compile(&i).unwrap_err();
+    assert!(err.contains("regions"), "names the key: {err}");
+    assert!(err.contains("H3"), "names the law: {err}");
+    // A row WITHOUT regions still compiles (the wall refuses the pair, not the key alone).
+    let plain = h3_still_intent();
+    compile(&plain).expect("the H3 row without regions compiles");
+}
+
+/// THE ORIGIN LAW (orchestrator ruling): the regions arm runs after the ReVision walk and
+/// before the refine clone, and the nativeImageReference walk (which runs AFTER the regions
+/// arm) still re-homes the BASE entry's own ["2",0] conditioning input — a row with
+/// nativeImageReference + regions keeps its QI anchor AND gets the region chain. The region
+/// encodes themselves carry the row's clip chain and the QI walk never touches them.
+#[test]
+fn the_origin_law_a_native_reference_row_keeps_its_qi_anchor_and_its_regions() {
+    let mut i = qwen_intent();
+    i["diffusion"]["clipType"] = json!("krea2");
+    i["nativeImageReference"] = json!({"method": "krea-2", "images": ["deas-inputs/ref.png"]});
+    // The area/temporal wall refuses an area locator on a temporal-latent family (krea2
+    // resolves through the clipType chain), so the origin-law slice rides the MASK
+    // locator — the form measured working on the temporal families; the anchor law is
+    // locator-agnostic. The mixed-locator shape keeps its parity pins on the
+    // non-temporal rows (the revision differential slice).
+    i["regions"] = json!([
+        {"mask": "deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png", "prompt": "left half"},
+        {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "painted region"}
+    ]);
+    let g = compile(&i).unwrap();
+    // The QI arm ran: nodes 2/3 are gone, every surviving ["2",0] link now points at QI.
+    assert_eq!(g["QI"]["class_type"], "DEAS_ImagePromptEncode");
+    assert!(g.get("2").is_none() && g.get("3").is_none());
+    // The region encodes keep the row's clip chain (the QI walk re-homes ["2",0]/["3",0]/
+    // ["4",0] links ONLY — a clip link to "C" is never one of them).
+    assert_eq!(g["RX0"], json!({"class_type":"CLIPTextEncode","inputs":{"text":"left half","clip":["C",0]}}));
+    assert_eq!(g["RX1"]["inputs"]["clip"], json!(["C", 0]));
+    assert_eq!(g["RG0"]["inputs"]["conditioning"], json!(["RX0", 0]));
+    assert_eq!(g["RG1"]["inputs"]["conditioning"], json!(["RX1", 0]));
+    assert_eq!(g["RG1"]["inputs"]["mask"], json!(["RM1", 0]));
+    // The BASE entry was re-homed by the QI walk (this arm's re-home walk touches `positive`
+    // links ONLY): the base is the QI-encoded positive, and the regions fold on top of it.
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["QI", 0]));
+    assert_eq!(g["RY1"]["inputs"]["conditioning_1"], json!(["RY0", 0]));
+    // And the sampler's positive follows the combined head (re-homed BEFORE the QI walk ran,
+    // so the QI walk left it alone).
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY1", 0]));
+    // The QI node's own prompt input still carries the row's positive text.
+    assert_eq!(g["QI"]["inputs"]["prompt"], json!(i["positivePrompt"]));
+}
+
+/// THE ORIGIN LAW, second property: the refine clone inherits the combined head — `RG` (the
+/// tiled sigmas-path guider clone) and `R5` (the plain-path clone of node "5") both sample
+/// the regions, so the second pass applies the regions like the first.
+#[test]
+fn the_origin_law_the_refine_pass_inherits_the_region_chain() {
+    // Sigmas path: the refine pass gets its own guider (the G clone, "RG").
+    let mut i = intent();
+    i["steps"] = json!(2);
+    i["sigmas"] = json!([1, 0.5, 0]);
+    i["refine"] = json!({"width": 512, "height": 768, "denoise": 0.5, "sigmas": [0.5, 0],
+        "tiled": {"tileWidth": 512, "tileHeight": 768, "overlap": 64}});
+    i["regions"] = json!([{"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["G"]["inputs"]["positive"], json!(["RY0", 0]), "the first pass samples the combined head");
+    assert_eq!(g["RG"]["inputs"]["positive"], json!(["RY0", 0]), "the refine guider clone inherited the head");
+    assert_eq!(g["R5"]["inputs"]["guider"], json!(["RG", 0]));
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["2", 0]),
+        "the base entry is still node 2's output, untouched");
+    // Plain path: the refine pass clones node "5" itself.
+    let mut plain = intent();
+    plain["refine"] = json!({"width": 512, "height": 768, "denoise": 0.5});
+    plain["regions"] = json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"}]);
+    let g = compile(&plain).unwrap();
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY0", 0]));
+    assert_eq!(g["R5"]["inputs"]["positive"], json!(["RY0", 0]), "the refine sampler clone inherited the head");
+}
+
+/// The anchor law: with a ReVision blend the BASE entry is the unCLIP head (the anchor the
+/// ReVision walk left), so the regions blend onto the reference blend instead of orphaning
+/// either leg — refusing beats dropping, in every direction.
+#[test]
+fn regions_blend_onto_the_revision_head_without_orphaning_either_leg() {
+    let mut i = intent();
+    i["imageReference"] = json!({"visionModel": "clip-vit.safetensors",
+        "images": [{"image": "deas-inputs/ref.png", "strength": 0.5}]});
+    i["regions"] = json!([{"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["UC0"]["inputs"]["conditioning"], json!(["2", 0]), "the ReVision chain is untouched");
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["UC0", 0]), "the base entry is the ReVision head");
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY0", 0]));
+}
+
+/// The sigma-schedule anchor: a sigmas row's positive link lives on the CFGGuider ("G"), and
+/// the regions re-home it exactly as they re-home the KSampler's.
+#[test]
+fn regions_rehome_the_sigmas_guider_anchor() {
+    let mut i = intent();
+    i["steps"] = json!(2);
+    i["sigmas"] = json!([1, 0.5, 0]);
+    i["regions"] = json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"}]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["5"]["class_type"], "SamplerCustomAdvanced");
+    assert_eq!(g["G"]["inputs"]["positive"], json!(["RY0", 0]));
+    assert_eq!(g["RG0"]["inputs"]["mask"], json!(["RM0", 0]));
+    assert_eq!(g["RM0"]["inputs"]["channel"], "red");
+}
+
+/// The sigmaNode-family anchor (PR13 stage 1 N8): a family-declared scheduler
+/// (Flux2Scheduler) puts the positive link on the CFGGuider exactly like an explicit sigma
+/// schedule, and the regions re-home it the same way — the base entry stays node "2"'s
+/// untouched output.
+#[test]
+fn regions_rehome_the_sigma_node_family_anchor() {
+    let mut i = intent();
+    i["checkpoint"] = json!("flux-2-klein-base-4b-fp8.safetensors");
+    i["diffusion"] = json!({"textEncoder": "qwen_3_4b.safetensors", "clipType": "flux2",
+        "vae": "flux2-vae.safetensors", "family": "flux2"});
+    i["regions"] = json!([{"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]);
+    let g = compile(&i).expect("the flux2 sigmaNode row compiles");
+    assert_eq!(g["5"]["class_type"], "SamplerCustomAdvanced");
+    assert_eq!(g["Z"]["class_type"], "Flux2Scheduler");
+    assert_eq!(g["G"]["inputs"]["positive"], json!(["RY0", 0]));
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["2", 0]), "the base entry is untouched");
+    assert_eq!(g["RX0"]["class_type"], "CLIPTextEncode");
+    assert_eq!(g["RX0"]["inputs"]["clip"], json!(["C", 0]));
+}
+
+/// M3 (one-order parity): the regions arm sits AFTER the inputImage/inpaint arm in BOTH
+/// compilers — an inpaint-form row (inputMask, unresized) carrying regions compiles with
+/// both legs: the noise-mask chain (W/X/Y) and the region chain (RX/RG/RM/RY), the regions
+/// re-homing the positive exactly as on a plain row.
+#[test]
+fn regions_compose_with_the_inpaint_legs_after_the_input_image_arm() {
+    let mut i = intent();
+    i["inputImage"] = json!("first.png");
+    i["denoise"] = json!(0.4);
+    i["inputMask"] = json!("deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png");
+    i["regions"] = json!([{"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]);
+    let g = compile(&i).unwrap();
+    // The inpaint legs built as usual...
+    assert_eq!(g["W"]["class_type"], "LoadImageMask");
+    assert_eq!(g["X"]["class_type"], "SetLatentNoiseMask");
+    assert_eq!(g["5"]["inputs"]["latent_image"], json!(["X", 0]));
+    // ...and the regions chain on top of them, base entry untouched.
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["2", 0]));
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY0", 0]));
+}
+
+/// Regions compose with the wildcard leg (node "2" keeps its text input; the positive link
+/// is untouched by the wildcard arm, so the regions re-home it as usual — and the region
+/// encodes carry LITERAL prompt text: the wildcard leg expands the global prompts only).
+#[test]
+fn regions_compose_with_the_wildcard_leg() {
+    let mut i = intent();
+    i["wildcard"] = json!({"style": "Booru", "seed": 7, "reroll": 3, "token_budget": 200,
+        "auto_reroll": true, "selection_state": {}});
+    i["regions"] = json!([{"area": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}, "prompt": "x"}]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["2"]["inputs"]["text"], json!(["WP", 0]));
+    assert_eq!(g["RX0"]["inputs"]["text"], json!("x"), "the region prompt stays literal");
+    assert_eq!(g["RX0"]["inputs"]["clip"], g["2"]["inputs"]["clip"],
+        "the region encode follows the base encode's clip source");
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["2", 0]));
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY0", 0]));
+}
+
+/// Regions never touch the zero-negative family: the H3-image conditioning node carries the
+/// prompt, the family's zero-out negative keeps its ["2",0] conditioning input, and the
+/// combined head splices onto the positive output like any other image family.
+#[test]
+fn regions_leave_the_zero_negative_family_untouched() {
+    let mut i = intent();
+    i["checkpoint"] = json!("minimax_h3_image_pruned_bf16.safetensors");
+    i["family"] = json!("minimax-h3-image");
+    i["diffusion"] = json!({"textEncoder":"te.safetensors","clipType":"minimax",
+        "vae":"v.safetensors","family":"minimax-h3-image"});
+    i["regions"] = json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
+        "prompt": "x"}]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["2"]["class_type"], json!("MiniMaxH3ImageConditioning"));
+    assert_eq!(g["3"]["class_type"], json!("ConditioningZeroOut"),
+        "the family negative stays the zero-out");
+    assert_eq!(g["3"]["inputs"]["conditioning"], json!(["2", 0]),
+        "the zero-out rides the untouched positive encoder output");
+    assert_eq!(g["RX0"]["inputs"]["clip"], g["2"]["inputs"]["clip"],
+        "the region encode follows the base encode's clip source");
+    assert_eq!(g["RY0"]["inputs"]["conditioning_1"], json!(["2", 0]));
+    assert_eq!(g["5"]["inputs"]["positive"], json!(["RY0", 0]));
+    assert_eq!(g["5"]["inputs"]["negative"], json!(["3", 0]));
 }
 
 #[test]
@@ -7915,4 +8793,121 @@ fn preview_only_writes_to_temp_and_lists_history_as_output() {
     let listed = job_outputs(&entry, &core).unwrap();
     assert_eq!(listed[0]["type"], "output");
     assert_eq!(listed[0]["filename"], "DEAS_00001_.png");
+}
+
+/* ---------------- in-app free-after-render (owner toggle: freeOnRenderComplete) --------
+The hook's law in three pins: the word OFF is silent, the word ON rides the cycle
+free leg's exact two-key wire to the render's own base, and a backend that does not
+acknowledge is one attempt that never panics and never retries. All three serialize
+on the process-wide seam's gate and restore the shipped posture (off) before they
+return, so no sibling test ever inherits an armed word. */
+
+#[tokio::test]
+async fn free_after_render_is_silent_while_the_toggle_is_off() {
+    let _gate = free_on_render_test_gate();
+    FREE_ON_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = hits.clone();
+    let (base, task) = server(move |_path, _body| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (200, "{}".to_string())
+    })
+    .await;
+    // The production law: the job plan's base is the VALIDATED url
+    // (trailing-slash path), which is what makes `join("free")` append rather than
+    // replace the last path segment.
+    let url = crate::validate_base_url(&base).unwrap();
+    maybe_free_after_render(&url);
+    // Give any wrongly-spawned attempt room to land, then hold the line: the word
+    // is off, so no free request may ever reach the backend.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "off means silent"
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn free_after_render_posts_the_cycle_wire_when_the_toggle_is_on() {
+    let _gate = free_on_render_test_gate();
+    FREE_ON_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+    let recorded = seen.clone();
+    let (base, task) = server(move |path, body| {
+        recorded
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((path, body));
+        // The stock ack shape the cycle free leg pins: HTTP 200 with an EMPTY body.
+        (200, String::new())
+    })
+    .await;
+    // The production law: the job plan's base is the VALIDATED url
+    // (trailing-slash path), which is what makes `join("free")` append rather than
+    // replace the last path segment.
+    let url = crate::validate_base_url(&base).unwrap();
+    maybe_free_after_render(&url);
+    // The free is fire-and-forget: wait (bounded) for the spawned attempt to land.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let landed = seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len();
+        if landed > 0 || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let requests = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert_eq!(requests.len(), 1, "exactly one free attempt");
+    let (path, body) = &requests[0];
+    assert_eq!(path, "POST /comfy/free HTTP/1.1", "the free door");
+    assert_eq!(
+        *body,
+        json!({ "unload_models": true, "free_memory": true }),
+        "the cycle free leg's own two-key wire"
+    );
+    drop(requests);
+    task.abort();
+    FREE_ON_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn an_unacknowledged_free_is_one_attempt_that_never_panics_or_retries() {
+    let _gate = free_on_render_test_gate();
+    FREE_ON_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = hits.clone();
+    let (base, task) = server(move |_path, _body| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // A refusal and a body both miss the ack law (200 + empty): the attempt
+        // still fires exactly once — the failure is a log line, never a loop.
+        (500, "no".to_string())
+    })
+    .await;
+    // The production law: the job plan's base is the VALIDATED url
+    // (trailing-slash path), which is what makes `join("free")` append rather than
+    // replace the last path segment.
+    let url = crate::validate_base_url(&base).unwrap();
+    maybe_free_after_render(&url);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let landed = hits.load(std::sync::atomic::Ordering::SeqCst);
+        if landed > 0 || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Let any wrongful retry room to arrive, then the count must still be one.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "one attempt, never a retry loop"
+    );
+    task.abort();
+    FREE_ON_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
 }

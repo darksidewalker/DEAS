@@ -153,6 +153,9 @@ fn write_index(index_dir: &Path, root: &Path) -> IndexSource {
             // checkpoint, for the model-reference door path (the 1.5 split form
             // rides the explicit family word instead).
             record("checkpoints", "ace/ace-step.safetensors", Some("5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4"), Some("ace-step-1-0"), None),
+            // Owner ruling 2026-12-17: the face pass's SAM checkpoint is a shelf-gated model
+            // file seat, so the fixture shelf must hold it or the gate refuses the face rows.
+            record("checkpoints", "SAM3/sam3.1_multiplex_fp16.safetensors", Some("6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b"), Some("minimax-h3"), None),
         ],
     });
     std::fs::write(
@@ -210,6 +213,7 @@ impl Kit {
                 Arc::new(WatchdogSeams::defaults_for_tests()),
             )),
             ledger: Arc::new(idempotency::Ledger::new(app.path())),
+            masks: Arc::new(super::mask_ledger::MaskLedger::new(app.path())),
             resume: Arc::new(resume::ResumeWatch::scripted_for_tests(Arc::new(
                 resume::ScriptProbe::always(true),
             ))),
@@ -405,6 +409,13 @@ fn model_file_names(body: &Value) -> Vec<(&'static str, String)> {
         .filter(|name| *name != "interpolation")
     {
         seats.push(("latent_upscale_models", name.to_owned()));
+    }
+    if let Some(name) = object
+        .get("faceRefine")
+        .and_then(|block| block.get("samCheckpoint"))
+        .and_then(Value::as_str)
+    {
+        seats.push(("checkpoints", name.to_owned()));
     }
     seats.retain(|(_, name)| !name.is_empty());
     seats

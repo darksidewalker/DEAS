@@ -37,6 +37,7 @@ use serde_json::{Map, Value};
 use super::defaults::DIAL_NAMES;
 use super::errors::{ApiError, ErrorKind};
 use super::files;
+use super::mask_ledger::{self, MaskLane, MaskLedger};
 use super::resolver::is_handle;
 use super::uploads::{self, UploadKind};
 
@@ -871,6 +872,161 @@ pub(crate) fn place_references(
         body.insert(key.to_owned(), Value::Array(placed));
     }
     Ok(())
+}
+
+/* ---------------- THE MASK SLOT FORM (PR12 design §2, decisions 2+3, leg B) ---------
+
+The buffer's row addressing: `inputMask` keeps taking a PLACEMENT, and the slot
+form `mask:<lane>/<slot>` is the buffer's addressing layered on top of it. The
+red-team killed the design's original home (resolve inside `fill_plane`): the
+existence law stats references BEFORE fill runs, and a slot string is not
+placement form, so it is never stat-checked — resolving inside fill would queue
+a row whose mask file is absent and let it die at the backend after the cycle
+is bought (the exact post-cycle death E21 exists to kill). The ONE home is
+BEFORE the existence law, in the queue door's pre-step (leg B's call site in
+`queue_enqueue`, right before `place_references`): every enqueuer rides it — raw
+HTTP, the TS bot client, the script — and after the rewrite every downstream wall
+(compile `mask_name`, the queue door's own mask law, the existence stat) sees
+only the legal placement and NONE of them learns a second grammar.
+
+The grammar is closed and strict: the lane word is the ledger's own vocabulary
+([`mask_ledger::lane_from_word`]), the slot the ledger's own range law
+([`mask_ledger::slot_from_text`], canonical 1..=10). Every refusal names its
+problem: an unknown lane word, an out-of-range slot, a malformed form, a free
+slot (`inputMissing` — the mask buffer is the input plane's own shelf) and a
+ledger the plane will not guess about (`maintenanceActive`).
+
+PR13 stage 1 extends this home with `regions[].mask`: the SAME two forms, the SAME
+ledger laws, the SAME refusals by name — one resolver, never a second. The resolver
+walks `inputMask` and every `regions[]` entry's `mask` in ONE pass, resolves every
+slot form BEFORE it rewrites anything (a refused reference is never half-rewritten),
+and answers the (lane, slot) pairs the queue door stamps.
+--------------------------------------------------------------------------------- */
+
+/// The slot form's prefix: `mask:<lane>/<slot>`.
+pub(crate) const MASK_SLOT_PREFIX: &str = "mask:";
+
+/// THE SLOT RESOLUTION HOME (PR12 decisions 2+3, extended PR13 stage 1): rewrite a
+/// slot-form `inputMask` — and every slot-form `regions[].mask` — to the placement its
+/// slot holds, in place, before the existence law runs.
+///
+/// Returns the resolved (lane, slot) pairs in resolution order (inputMask first, then the
+/// regions in row order), deduped — a slot referenced twice rides one stamp. An empty
+/// vector answers when the body carries no slot form (a placement, an absent key or a
+/// shape the fill plane refuses — all ride untouched: their walls are the placement law
+/// and the fill plane's mask law, never a second grammar here).
+///
+/// # Errors
+///
+/// `bodyInvalid` naming the form's law for a malformed slot string, an unknown
+/// lane word or an out-of-range slot; `inputMissing` for a free slot (the slot
+/// holds no record — place one with `POST /v1/masks`); `maintenanceActive` for a
+/// ledger the door will not guess about (the fail-closed posture, naming the
+/// file). A refusal leaves the body UNTOUCHED: every slot form resolves in a
+/// first pass, the rewrites land only when every one of them succeeded.
+pub(crate) fn resolve_mask_slots(
+    body: &mut Map<String, Value>,
+    masks: &MaskLedger,
+) -> Result<Vec<(MaskLane, u8)>, ApiError> {
+    // FIRST PASS — resolve every slot form without touching the body: a refusal
+    // anywhere leaves every seat exactly as the row sent it.
+    let mut resolved: Vec<(MaskLane, u8)> = Vec::new();
+    let mut rewrites: Vec<(Option<usize>, String)> = Vec::new();
+    if let Some(Value::String(text)) = body.get("inputMask") {
+        if let Some((lane, slot, placement)) = resolve_one_slot(text, "inputMask", masks)? {
+            resolved.push((lane, slot));
+            rewrites.push((None, placement));
+        }
+    }
+    if let Some(Value::Array(entries)) = body.get("regions") {
+        // A malformed `regions` shape is the fill plane's wall, never a second
+        // grammar here: a non-object entry simply carries no resolvable mask.
+        for (index, entry) in entries.iter().enumerate() {
+            let Some(Value::String(text)) = entry.get("mask") else {
+                continue;
+            };
+            let label = format!("regions[{index}].mask");
+            if let Some((lane, slot, placement)) = resolve_one_slot(text, &label, masks)? {
+                resolved.push((lane, slot));
+                rewrites.push((Some(index), placement));
+            }
+        }
+    }
+    // SECOND PASS — every seat resolved: land the placements.
+    for (index, placement) in rewrites {
+        match index {
+            None => {
+                body.insert("inputMask".to_owned(), Value::String(placement));
+            }
+            Some(index) => {
+                if let Some(entries) = body.get_mut("regions").and_then(Value::as_array_mut) {
+                    entries[index]["mask"] = Value::String(placement);
+                }
+            }
+        }
+    }
+    // A slot referenced by several seats rides one stamp (dedup, first wins).
+    let mut seen: Vec<(MaskLane, u8)> = Vec::new();
+    resolved.retain(|pair| {
+        if seen.contains(pair) {
+            false
+        } else {
+            seen.push(*pair);
+            true
+        }
+    });
+    Ok(resolved)
+}
+
+/// ONE slot form's resolution (the closed grammar, byte-for-byte the PR12 law): the
+/// lane word the ledger's own vocabulary, the slot the ledger's own range law, the
+/// placement the ledger holds. `label` names the seat the refusal speaks for.
+fn resolve_one_slot(
+    text: &str,
+    label: &str,
+    masks: &MaskLedger,
+) -> Result<Option<(MaskLane, u8, String)>, ApiError> {
+    let Some(without_prefix) = text.strip_prefix(MASK_SLOT_PREFIX) else {
+        // Not the slot form: a placement (or a shape the fill wall names). The
+        // resolver never restates those laws — it passes them through untouched.
+        return Ok(None);
+    };
+    let malformed = || {
+        ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "the {label} slot form is refused ('{text}'); the closed grammar is mask:<lane>/<slot> with lane {} and slot an integer 1..={} in canonical form",
+            mask_ledger::MASK_LANES.join("|"),
+            mask_ledger::SLOTS_PER_LANE
+        ))
+    };
+    let (lane_word, slot_text) = without_prefix.split_once('/').ok_or_else(malformed)?;
+    if slot_text.contains('/') {
+        // Three or more segments: not the two-part form at all — the FORM wall
+        // names the grammar, the slot law never sees it.
+        return Err(malformed());
+    }
+    let Some(lane) = mask_ledger::lane_from_word(lane_word) else {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "the {label} slot form names lane '{lane_word}', which is outside the closed vocabulary {}",
+            mask_ledger::MASK_LANES.join("|")
+        )));
+    };
+    let Some(slot) = mask_ledger::slot_from_text(slot_text) else {
+        return Err(ApiError::new(ErrorKind::BodyInvalid).with_hint(format!(
+            "the {label} slot form names slot '{slot_text}', which is outside 1..={} (canonical integer form)",
+            mask_ledger::SLOTS_PER_LANE
+        )));
+    };
+    let lane_name = mask_ledger::lane_word(lane);
+    match masks.lookup(lane, slot) {
+        Err(problem) => Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
+            "the mask slot ledger is unreadable and the queue door will not guess a slot: {problem}; an operator must repair or remove {}",
+            mask_ledger::FILE
+        ))),
+        Ok(None) => Err(ApiError::new(ErrorKind::InputMissing).with_hint(format!(
+            "mask slot {lane_name}/{slot} holds no mask (the slot is free); POST /v1/masks?lane={lane_name}&slot={slot} places one, or reference a held slot (GET /v1/masks lists all 20)"
+        ))),
+        Ok(Some(record)) => Ok(Some((lane, slot, record.placement.clone()))),
+    }
 }
 
 #[cfg(test)]
@@ -1736,6 +1892,237 @@ mod tests {
             error["hint"].as_str().expect("hint").contains("255-byte"),
             "{}",
             error["hint"]
+        );
+    }
+
+    /* ------- PR12 leg B: the slot-form resolver (design §2, decisions 2+3) ------- */
+
+    const SLOT_SHA_A: &str = "9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a";
+    const SLOT_PLACEMENT_A: &str =
+        "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png";
+
+    fn slot_ledger(dir: &std::path::Path) -> MaskLedger {
+        MaskLedger::new(dir)
+    }
+
+    /// A held slot resolves to its placement in place, and the resolver answers
+    /// the (lane, slot) pair the queue door stamps.
+    #[test]
+    fn a_held_slot_resolves_to_its_placement_in_place() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger = slot_ledger(dir.path());
+        ledger
+            .set(MaskLane::Inpaint, Some(3), SLOT_PLACEMENT_A, 100, SLOT_SHA_A)
+            .expect("fixture");
+        let mut request = body(r#"{"mode":"inpaint","inputMask":"mask:inpaint/3"}"#);
+        let resolved = resolve_mask_slots(&mut request, &ledger)
+            .expect("the held slot resolves");
+        assert_eq!(resolved, vec![(MaskLane::Inpaint, 3)]);
+        assert_eq!(
+            request["inputMask"],
+            json!(SLOT_PLACEMENT_A),
+            "the body carries the placement the existence law can stat"
+        );
+        // The other lane's slot is independent: regional/3 stays free.
+        let mut other = body(r#"{"inputMask":"mask:regional/3"}"#);
+        let problem = refusal(
+            resolve_mask_slots(&mut other, &ledger).expect_err("regional/3 is free"),
+        );
+        assert_eq!(problem["reason"], "inputMissing");
+    }
+
+    /// Every refusal names its problem: the malformed form, the unknown lane word,
+    /// the out-of-range slot (BY NAME, PR12 door law).
+    #[test]
+    fn the_slot_form_grammar_refuses_by_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger = slot_ledger(dir.path());
+        for (form, needle) in [
+            ("mask:inpaint", "closed grammar"),
+            ("mask:inpaint/3/4", "closed grammar"),
+            ("mask:", "closed grammar"),
+            ("mask:studio/1", "outside the closed vocabulary"),
+            ("mask:INPAINT/1", "outside the closed vocabulary"),
+            ("mask:inpaint/0", "outside 1..=10"),
+            ("mask:inpaint/11", "outside 1..=10"),
+            ("mask:inpaint/03", "outside 1..=10"),
+            ("mask:inpaint/x", "outside 1..=10"),
+        ] {
+            let mut request = body(&format!(r#"{{"inputMask":"{form}"}}"#));
+            let problem = refusal(
+                resolve_mask_slots(&mut request, &ledger).expect_err("{form} refuses"),
+            );
+            assert_eq!(problem["reason"], "bodyInvalid", "{form}: {problem}");
+            assert!(
+                problem["hint"]
+                    .as_str()
+                    .is_some_and(|hint| hint.contains(needle)),
+                "{form}: the hint names the law: {problem}"
+            );
+        }
+    }
+
+    /// A free slot refuses with `inputMissing` naming the placement remedy — the
+    /// mask buffer is the input plane's own shelf, so the slot plane's absent
+    /// record is the absent-reference word.
+    #[test]
+    fn a_free_slot_refuses_with_the_absent_reference_word() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger = slot_ledger(dir.path());
+        let mut request = body(r#"{"inputMask":"mask:inpaint/7"}"#);
+        let problem = refusal(
+            resolve_mask_slots(&mut request, &ledger).expect_err("slot 7 is free"),
+        );
+        assert_eq!(problem["reason"], "inputMissing");
+        let hint = problem["hint"].as_str().expect("hint");
+        assert!(hint.contains("inpaint/7"), "names the slot: {hint}");
+        assert!(hint.contains("POST /v1/masks"), "names the remedy: {hint}");
+        // The body rides untouched: a refused reference is never half-rewritten.
+        assert_eq!(request["inputMask"], json!("mask:inpaint/7"));
+    }
+
+    /// Placement forms, absent keys and non-string shapes ride untouched: the
+    /// resolver owns the slot form ONLY, and the fill wall's mask law stays the
+    /// one home for the placement grammar.
+    #[test]
+    fn everything_but_the_slot_form_rides_untouched() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger = slot_ledger(dir.path());
+        let mut placement = body(&format!(r#"{{"inputMask":"{SLOT_PLACEMENT_A}"}}"#));
+        assert!(resolve_mask_slots(&mut placement, &ledger)
+            .expect("a placement rides")
+            .is_empty());
+        assert_eq!(placement["inputMask"], json!(SLOT_PLACEMENT_A));
+        let mut absent = body(r#"{"mode":"t2i"}"#);
+        assert!(resolve_mask_slots(&mut absent, &ledger)
+            .expect("no key, no work")
+            .is_empty());
+        let mut non_string = body(r#"{"inputMask":42}"#);
+        assert!(resolve_mask_slots(&mut non_string, &ledger)
+            .expect("the fill plane owns that shape")
+            .is_empty());
+        // A uuid-form placement (the stock seam's) is a placement, not a slot form.
+        let mut uuid = body(
+            r#"{"inputMask":"deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png"}"#,
+        );
+        assert!(resolve_mask_slots(&mut uuid, &ledger)
+            .expect("the uuid form rides")
+            .is_empty());
+    }
+
+    /// PR13 stage 1: `regions[].mask` rides the SAME home and the SAME laws — a held
+    /// slot rewrites in place, the (lane, slot) pair rides to the stamp, and a
+    /// placement form rides untouched.
+    #[test]
+    fn a_regions_mask_slot_resolves_in_the_same_home() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger = slot_ledger(dir.path());
+        ledger
+            .set(MaskLane::Regional, Some(2), SLOT_PLACEMENT_A, 100, SLOT_SHA_A)
+            .expect("fixture");
+        ledger
+            .set(MaskLane::Inpaint, Some(1), SLOT_PLACEMENT_A, 100, SLOT_SHA_A)
+            .expect("fixture");
+        let mut request = body(
+            r#"{"regions":[{"mask":"mask:regional/2","prompt":"x"},
+                            {"area":{"x":0,"y":0,"width":1,"height":1},"prompt":"y"},
+                            {"mask":"deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png","prompt":"z"}]}"#,
+        );
+        let resolved = resolve_mask_slots(&mut request, &ledger)
+            .expect("the held slot resolves");
+        assert_eq!(resolved, vec![(MaskLane::Regional, 2)]);
+        assert_eq!(
+            request["regions"][0]["mask"],
+            json!(SLOT_PLACEMENT_A),
+            "the entry carries the placement the existence law can stat"
+        );
+        // The area entry and the placement form ride untouched.
+        assert_eq!(request["regions"][1]["area"]["width"], json!(1));
+        assert_eq!(
+            request["regions"][2]["mask"],
+            json!("deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png")
+        );
+    }
+
+    /// inputMask and regions resolve in ONE pass: both rewrite, both pairs ride,
+    /// and a slot several seats share rides ONE stamp (dedup, first wins).
+    #[test]
+    fn input_mask_and_regions_resolve_in_one_pass_with_one_stamp_per_slot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger = slot_ledger(dir.path());
+        ledger
+            .set(MaskLane::Inpaint, Some(1), SLOT_PLACEMENT_A, 100, SLOT_SHA_A)
+            .expect("fixture");
+        let mut request = body(
+            r#"{"inputMask":"mask:inpaint/1",
+                "regions":[{"mask":"mask:inpaint/1","prompt":"x"}]}"#,
+        );
+        let resolved = resolve_mask_slots(&mut request, &ledger)
+            .expect("both seats resolve");
+        assert_eq!(
+            resolved,
+            vec![(MaskLane::Inpaint, 1)],
+            "one slot, two seats, one stamp"
+        );
+        assert_eq!(request["inputMask"], json!(SLOT_PLACEMENT_A));
+        assert_eq!(request["regions"][0]["mask"], json!(SLOT_PLACEMENT_A));
+    }
+
+    /// A refused regions slot leaves the WHOLE body untouched — a refused reference
+    /// is never half-rewritten, even when an earlier seat resolved.
+    #[test]
+    fn a_refused_regions_slot_leaves_the_body_untouched() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ledger = slot_ledger(dir.path());
+        ledger
+            .set(MaskLane::Inpaint, Some(1), SLOT_PLACEMENT_A, 100, SLOT_SHA_A)
+            .expect("fixture");
+        let original = body(
+            r#"{"inputMask":"mask:inpaint/1",
+                "regions":[{"mask":"mask:regional/3","prompt":"x"}]}"#,
+        );
+        let mut request = original.clone();
+        let problem = refusal(
+            resolve_mask_slots(&mut request, &ledger).expect_err("regional/3 is free"),
+        );
+        assert_eq!(problem["reason"], "inputMissing");
+        assert!(
+            problem["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("regional/3")),
+            "names the slot: {problem}"
+        );
+        assert_eq!(request, original, "the body rides untouched: never half-rewritten");
+        // The malformed form names its seat and the closed grammar.
+        let mut request = body(
+            r#"{"regions":[{"mask":"mask:studio/1","prompt":"x"}]}"#,
+        );
+        let problem = refusal(
+            resolve_mask_slots(&mut request, &ledger).expect_err("studio refuses"),
+        );
+        assert_eq!(problem["reason"], "bodyInvalid");
+        let hint = problem["hint"].as_str().expect("hint");
+        assert!(hint.contains("regions[0].mask"), "names the seat: {problem}");
+        assert!(hint.contains("closed vocabulary"), "names the law: {problem}");
+    }
+
+    /// A corrupt ledger refuses the resolver fail-closed, naming the file — the
+    /// queue door never guesses a slot from bytes it cannot read.
+    #[test]
+    fn a_corrupt_ledger_refuses_the_resolver_naming_the_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join(mask_ledger::FILE), "{ not json").expect("fixture");
+        let ledger = slot_ledger(dir.path());
+        let mut request = body(r#"{"inputMask":"mask:inpaint/1"}"#);
+        let problem = refusal(
+            resolve_mask_slots(&mut request, &ledger).expect_err("corrupt refuses"),
+        );
+        assert_eq!(problem["reason"], "maintenanceActive");
+        assert!(
+            problem["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains(mask_ledger::FILE)),
+            "names the file: {problem}"
         );
     }
 }

@@ -4724,9 +4724,9 @@ fn dials_reject_everything_this_version_does_not_send() {
         assert!(row(&|r| r[key] = json!(true)).contains("{dial, strength, on?, time?}"));
     }
 
-    // The file: inside dials/, portable, safetensors.
+    // The file: inside dials/, portable, safetensors — or a BARE name, which resolves to
+    // the seat (owner ruling 2026-12-17); a bare name is NOT in the bad list below.
     for bad in [
-        json!("h3_motion.safetensors"),
         json!("loras/dials/h3_motion.safetensors"),
         json!("dials/"),
         json!("dials"),
@@ -4760,6 +4760,21 @@ fn dials_reject_everything_this_version_does_not_send() {
         r.as_object_mut().unwrap().remove("dial");
     })
     .contains("inside dials/"));
+
+    // Owner ruling 2026-12-17: a bare name is legal and resolves to the seat form.
+    assert!(crate::jobs_video::validate_dial_row(
+        &json!({"dial":"h3_motion.safetensors","strength":1})
+    )
+    .is_ok());
+    assert!(crate::jobs_video::dial_file("h3_motion.safetensors"));
+    assert_eq!(
+        crate::jobs_video::dial_ref("h3_motion.safetensors"),
+        "dials/h3_motion.safetensors"
+    );
+    assert_eq!(
+        crate::jobs_video::dial_ref("dials/h3_motion.safetensors"),
+        "dials/h3_motion.safetensors"
+    );
 
     // Strength and the switch.
     for bad in [
@@ -5318,4 +5333,79 @@ fn relay_vsr_reads_the_source_tail_before_a_continued_h3_segment() {
         assert!(g.get("RVJ").is_none() && g.get("RVP").is_none() && g.get("RWD").is_none());
         assert_eq!(g["PG"]["inputs"]["image"], json!(["RVD", 0]));
     }
+}
+
+/// The exact intent of the failed queue row f4a51cbd (story f8861a59 step 0, job
+/// c1aa711f): a segment-output story row - sourceKind video, capture, overlapFrames 5,
+/// durationSeconds 2, frames 56, REF2VA with one media reference, shiftVideo/shiftAudio.
+fn segment_story_intent() -> Value {
+    let mut i = h3();
+    i["h3"]["mode"] = json!("REF2VA");
+    i["h3"]["references"] = json!([]);
+    i["h3"]["media"] = json!([{"type":"image","file":"deas-inputs/a.webp","slot":0}]);
+    i["h3"]["shiftVideo"] = json!(10);
+    i["h3"]["shiftAudio"] = json!(3);
+    i["h3"]["continuity"] = json!({"session":"slice3-cont","sourceId":"43db8a2a70d1bd12916d810ba0b61eb17cf453641e6ca3d03c83a5b5b9ecb7ef","sourceKind":"video","capture":true,"action":"the camera drifts left across the pattern","outputMode":"segment","overlapFrames":5,"durationSeconds":2});
+    i["frames"] = json!(56);
+    i["steps"] = json!(8);
+    i["sampler"] = json!("lcm");
+    i["scheduler"] = json!("beta");
+    i["width"] = json!(512);
+    i["height"] = json!(512);
+    i["cfg"] = json!(1.0);
+    i
+}
+
+#[test]
+fn the_segment_story_row_survives_ram_reserve_with_a_direct_latent_edge() {
+    // D6 (2026-12-17): the segment story row's compiled graph, AFTER the RAM-reserve
+    // pass, must keep SegmentDecode.latent SegmentPrepare-direct - the pack's segment
+    // validator (render_latent) rejects any other hop on that edge, which is what made
+    // the segment row die at the Guide while the full row rendered. The full-timeline
+    // row keeps its reserve byte-for-byte.
+    let i = segment_story_intent();
+    let mut g = compile(&i).unwrap();
+    crate::ram_reserve::apply(&mut g, &i);
+    assert_eq!(
+        g["SD"]["inputs"]["latent"],
+        json!(["SP", 0]),
+        "the segment row's latent edge stays SegmentPrepare-direct"
+    );
+    assert!(g.get("RRSD").is_none(), "no reserve pass-through on a segment row");
+
+    let mut full = segment_story_intent();
+    full["h3"]["continuity"]["outputMode"] = json!("full");
+    let mut fg = compile(&full).unwrap();
+    crate::ram_reserve::apply(&mut fg, &full);
+    assert_eq!(
+        fg["SD"]["inputs"]["latent"],
+        json!(["RRSD", 0]),
+        "the full-timeline row keeps its reserve"
+    );
+}
+
+#[test]
+#[ignore = "requires H3_CAPTURE_VALIDATOR pointing at the actual pack validation.py; no models or backend"]
+fn the_segment_story_row_passes_the_pack_validator_after_ram_reserve() {
+    // D6 (2026-12-17): the segment story row, compiled AND through the RAM-reserve
+    // pass, must satisfy the pack's own segment validation (the leg that killed it).
+    use std::io::Write;
+    let validator = std::env::var("H3_CAPTURE_VALIDATOR").expect("actual pack validation.py path");
+    let i = segment_story_intent();
+    let mut g = compile(&i).unwrap();
+    crate::ram_reserve::apply(&mut g, &i);
+    let mut child = std::process::Command::new("python")
+        .args(["-B", "-c",
+            "import json,runpy,sys; validate=runpy.run_path(sys.argv[1])['validate_capture_graph']; graph=json.load(sys.stdin); validate(graph,'G','segment'); print('VALIDATOR PASS')",
+            &validator])
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
+        .spawn().unwrap();
+    child.stdin.take().unwrap().write_all(g.to_string().as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("VALIDATOR PASS"));
 }

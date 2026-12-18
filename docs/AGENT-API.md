@@ -30,8 +30,11 @@ Check the plane:
 printed in this document is a REAL value from one tested DEAS install — the grammar is
 universal, the names are not. Before copying an example, get your own values from
 `GET /v1/models` (handles, family part names like `audioVae` — copy those verbatim),
-`GET /v1/families`, and `GET /v1/inputs` (placement names). Handles are the 12-hex prefix
-of a file's sha256 and survive restarts; they change only if your library does.
+`GET /v1/families`, and `GET /v1/inputs` (placement names). A handle is **content
+identity**: the 12-hex prefix of the file's sha256, computed by the library fingerprint.
+Scans, restarts, renames and duplicate copies never change it — only different bytes in
+that file do. A handle that stops resolving means that file is no longer on the shelf as
+named (removed, replaced, or never fingerprinted): `GET /v1/models` lists what is.
 
 The whole API is one loop:
 
@@ -106,8 +109,8 @@ the stock compiler's pairing laws`. This forbids wall fires BEFORE the `rtxPost`
 | `t2i` | `t2i` | — | `inputImage`, `inputMask`, `maskBlur`, `inpaintCrop`, `inputLayers`, `inputResize`, `upscaleModel`, `refine`, `latentUpscale`, `h3Edit`, `faceRefine` |
 | `i2i` | `i2i` | `inputImage`, `denoise` | `inputMask`, `maskBlur`, `inpaintCrop`, `upscaleModel`, `refine` |
 | `inpaint` | `i2i` | `inputImage`, `denoise`, `inputMask` | `inputResize`, `upscaleModel`, `refine`, `latentUpscale` |
-| `refine` | `t2i`, `i2i` | `refine` | `inputMask`, `maskBlur`, `inpaintCrop`, `upscaleModel`, `latentUpscale` |
-| `upscale` | `i2i` | `inputImage`, `denoise`, `inputResize`, `upscaleModel` | `refine`, `inputMask`, `maskBlur`, `inpaintCrop`, `latentUpscale` |
+| `refine` | `t2i`, `i2i` | `refine` + first-pass `denoise` in `dials` (hard pairing, §3.4) | `inputMask`, `maskBlur`, `inpaintCrop`, `upscaleModel`, `latentUpscale` |
+| `upscale` | `i2i` | `inputImage`, `denoise`, `inputResize`, `upscaleModel` | `refine`, `inputMask`, `maskBlur`, `inpaintCrop`, `latentUpscale`, `regions` |
 | `refmod` | (none — an export row) | — | — (the row wall names every forbiddance by name; §5.1) |
 | `ref2va` | `ref2v` | at least ONE reference (an `images`/`videos`/`audio` entry, a `pictureN`/`videoN`/`audioN` alias, or a `refmods` bag) — the row wall refuses by name | — |
 | `video` | `t2v`, `i2v`, `v2v` | — | — |
@@ -199,6 +202,16 @@ metadata differs by `filename_prefix` only — pixels match).
 - If your connection drops mid-generate the cycle keeps running: poll nothing, call
   `GET /v1/cycle` (answer `{configured, phase, cycleId, report}`; `phase` is one of
   `idle|unloading|draining|freeing|restoring|severing`) later.
+- **The cycle report's row shape** (`report.rows[]`, and the same rows the blocking
+  `POST /v1/generate` answer carries): `{id, status, error, jobId, outputs?}` — `status`
+  one of the spool words (`queued|draining|done|failed|cancelled|wedged`); `error` is the
+  plain detail string, or for a classified failure `{kind, detail}` (a `prepareRefused`
+  row also carries `hint`); `jobId` is the stock job id the row became, or `null`; and
+  `outputs` — present ONLY when the row produced files — is the stock descriptors
+  verbatim, `[{filename, subfolder, type}]`: the DELIVERED FILES live under `outputs[]`
+  (`filename` + `subfolder`, `type` `output` for deliverables and `temp` for
+  intermediates), which is where a script reads a row's files from. A row with nothing
+  to show carries no `outputs` key at all.
 - The **held** wait survives a dropped socket: the rows keep draining, and a re-POST with
   the same key answers the in-flight duplicate instead of starting twice. If the cycle
   itself ever dies inside the plane, the card hand-back (VRAM free, model restore) still
@@ -220,14 +233,19 @@ metadata differs by `filename_prefix` only — pixels match).
 Live authority: `GET /v1/errors` (serves `{code, reason, status}` per word; who-fixs-it
 is judgment: `BODY_INVALID` = you, missing-library words = owner). At `POST /v1/queue` the
 walls fire in a fixed order: body grammar (mode/family/turbo/model/dials/sheet) BEFORE any
-placement check, then shelf existence (`INPUT_MISSING` → `REFMOD_MISSING` →
+placement check — the mask slot form (`mask:<lane>/<slot>`) resolves with the reference
+names there, an unknown lane or out-of-range slot refusing `BODY_INVALID` and a free slot
+`INPUT_MISSING` — then shelf existence (`INPUT_MISSING` → `REFMOD_MISSING` →
 `MODEL_MISSING`), then completeness, then the spool (`SPOOL_FULL`). Within body grammar the
 mode-key FORBIDS wall (422 `MODE_UNSUPPORTED`) fires BEFORE the `rtxPost` leg wall and the
 `latentUpscale` pairing wall (both 400 `BODY_INVALID`): a key that is illegal in that mode
-is named as the mode problem, never the leg problem. `CYCLE_IN_FLIGHT` is NEVER a queue
-refusal — it guards generate, defaults writes, `/v1/free`, `/v1/scan`, the RefMod create
-door (`POST /v1/refmods`) and the dial create door (`POST /v1/dials`); a row can queue
-beside a live cycle and drains in turn. Common ones:
+is named as the mode problem, never the leg problem. `CYCLE_IN_FLIGHT` is never a refusal of the
+queue door's POST — a row can queue beside a live cycle and drains in turn; it guards
+generate, defaults writes, `/v1/free`, `/v1/scan`, the RefMod create door
+(`POST /v1/refmods`) and the dial create door (`POST /v1/dials`). It DOES fire on
+`DELETE /v1/queue/{id}`: a `draining` row answers it (the drain's property), and a
+terminal row answers it while a cycle is live (an idle plane answers a terminal row
+`ROUTE_NOT_FOUND` instead). Common ones:
 
 | word | status | fix |
 | --- | --- | --- |
@@ -235,7 +253,7 @@ beside a live cycle and drains in turn. Common ones:
 | `KEY_MISSING` / `KEY_INVALID` | 401 | send `x-api-key` |
 | `LANE_FULL` | 429 | concurrency cap — the control lane admits 2, the render lane 4; even two parallel GETs can trip it. Retry after in-flight requests finish |
 | `CYCLE_IN_FLIGHT` | 409 | a cycle is already running; wait |
-| `LIBRARY_SCAN_REQUIRED` | 422 | handle/name/digest unknown — re-discover via `GET /v1/models` (there is no `MODEL_UNKNOWN` word) |
+| `LIBRARY_SCAN_REQUIRED` | 422 | handle/name/digest unknown — that file is not on the shelf as named (removed, replaced, or never fingerprinted; the handle itself never moves while the file's bytes are the same) — re-discover via `GET /v1/models` (there is no `MODEL_UNKNOWN` word) |
 | `MODE_UNSUPPORTED` | 422 | mode not offered by that family — check `GET /v1/families` |
 | `PREPARE_REFUSED` | 422 | compiled plan rejected at drain — read `detail` |
 | `JOB_UNKNOWN` | 503 | that job id aged out of the recent window |
@@ -243,9 +261,14 @@ beside a live cycle and drains in turn. Common ones:
 | `REFMOD_MISSING` | 422 | a `refmods` row names no bundle in the engine's `refmods` folder — place it or drop the row (see §3.7) |
 | `MODEL_MISSING` | 422 | an `upscaleModel`, `refine.upscaleModel` or `latentUpscale.model` names no file in the engine's models library — the hint names the seat, the folder it must sit in and the name; `interpolation` (a regenerate-only take) is the only legal non-file value (see §5.4b) |
 | `SPOOL_FULL` | 409 | the spool holds at most 512 live rows — drain the queue or `POST /v1/queue/clear` |
-| `MAINTENANCE_ACTIVE` | 503 | the plane could not WRITE its own store (disk-write failure, unreadable models root) — owner-class. A CORRUPT defaults sheet is 400 `BODY_INVALID`, never this word |
+| `MASK_SLOT_BUSY` | 409 | a mask buffer slot is held by a LIVE (queued/draining) row that still references its placement — wait for the row (`GET /v1/cycle`) or pick another slot; `CYCLE_IN_FLIGHT` is never this word |
+| `MAINTENANCE_ACTIVE` | 503 | the plane could not WRITE its own store (disk-write failure, unreadable models root) — owner-class. A CORRUPT defaults sheet is 400 `BODY_INVALID`, never this word. The same word carries the mask buffer's fail-closed shelf refusals (a swept slot — the `.bench` law; a file that does not match its content address) — the remedy is an owner action (un-bench, repair the file) |
 | `FAMILY_AMBIGUOUS` | 422 | the family stamp disagrees with what the library detects for that model, the library cannot detect the model's family (name it explicitly or re-scan), or one reference matches several library entries (disambiguate with the 12-hex handle) — a model the shelf does NOT hold is `LIBRARY_SCAN_REQUIRED`, never this word |
 | `MODE_AMBIGUOUS` | 422 | reserved — no door raises it today; the mode word is legal but the family/model pairing leaves it undecided — name the model that offers it |
+| `CAP_EXCEEDED` | 409/413 | a byte door's cap bit — the mask-get door answers the 409 restate; the two painters' FIXED caps (4 MiB / 2 MiB) answer 413 |
+| `ROUTE_NOT_FOUND` | 404 | the path is not a registered door, or an empty path on a files door |
+| `WAIT_RETIRED` / `WAIT_UNSUPPORTED` | 400 | `wait:"none"` is retired; any word other than `cycle`/`poll` refuses |
+| `TURBO_UNSUPPORTED` | 422 | a family with no turbo leg answers it for a `turbo` key |
 
 ---
 
@@ -270,31 +293,9 @@ POST /v1/queue
 
 ### 3.2 `inpaint` — repaint a masked region [IMG]
 
-`inputImage` + `inputMask` + `denoise` travel together; the mask is a `kind=mask` upload
-only — `POST /v1/uploads?kind=mask` lands under `deas-masks/`, a DIFFERENT shelf from
-`kind=image`'s `deas-inputs/` — same size as the input, white = repaint.
-`maskBlur` (top-level, int 0..31) softens the edge.
-`inpaintCrop` (top-level) is a crop OBJECT
-`{"x":…,"y":…,"width":…,"height":…,"targetWidth":…,"targetHeight":…}` — a boolean is
-refused naming those six keys; canvas-gated. Tested:
-
-```json
-POST /v1/queue
-{ "model": "<handle from GET /v1/models>", "mode": "inpaint",
-  "positivePrompt": "a red paper umbrella resting on the basin's edge",
-  "outputPrefix": "docG1-11-inpaint",
-  "inputImage": "deas-inputs/fa95111a-5838-4f3a-9cb3-3a128bbf269b.png",
-  "inputMask": "deas-masks/5b1c19b9-aa5e-4722-ac1d-3fdfd657ec5f.png",
-  "maskBlur": 6,
-  "inpaintCrop": { "x": 0, "y": 0, "width": 512, "height": 512,
-                   "targetWidth": 512, "targetHeight": 512 },
-  "dials": { "width": 512, "height": 512, "denoise": 0.6 } }
-```
-
-TIP: content outside the mask comes back pixel-identical (modulo the encode dial's noise
-on a lossy format). Pre-blurring the mask file itself works everywhere.
-RULE: an H3 inpaint row still carries `h3Edit {shiftVideo, shiftAudio}` — the door does not
-require it, but without it the row fails at submit and the poison guard aborts the drain.
+The full law of this mode — mask placement and the buffer slot form, `maskBlur`,
+`inpaintCrop`, and the H3 `h3Edit` rule — lives in **`docs/MASKS-AND-REGIONS.md`** §1.
+The mode table above carries the grammar; the tested block and the walls are there.
 
 ### 3.3 LoRAs, sigmas, layers, compression [ALL except H3-still]
 
@@ -356,6 +357,11 @@ higher values increase compression and reduce quality"; on the sheet the key is
   "dials": { "width": 512, "height": 512, "imageFormat": "webp" } }
 ```
 
+### 3.3b `regions` — regional prompting [IMG]
+
+The full law — the entry grammar, the three compile laws, the refusal wall table, the
+`invoke` arm and the aspect split — lives in **`docs/MASKS-AND-REGIONS.md`** §5.
+
 ### 3.4 `upscale` / `refine` / `latentUpscale` / `faceRefine` [IMG]
 
 `upscale` rows: `mode:"upscale"` + `upscaleModel` (name as the models door prints it) +
@@ -389,13 +395,15 @@ your prefix, the first pass at `<prefix>_original`. For a true sharpen keep
 §3.5. On ordinary families it belongs to `refine`'s machinery — the door answers
 `needs an unmasked MiniMax H3 edit on the minimax-h3 family` (it is not mode-forbidden on
 `i2i`; this pairing wall is what fires). H3 VIDEO rows carry it too (§3.6 closed set).
-`faceRefine` (top level): runs ONLY on an UNMASKED MiniMax H3 edit on minimax-h3 (elsewhere:
-`'faceRefine' runs on MiniMax H3; family '<f>' has no face pass`). The block is closed to 11
+`faceRefine` (top level): runs on a MiniMax H3 edit on minimax-h3 — masked or unmasked: the
+pairing wall (`needs an unmasked MiniMax H3 edit on the minimax-h3 family`) refuses it when
+the row carries no `h3Edit` or the family is not minimax-h3, and that wall's mask clause
+fires for `latentUpscale` alone, never for `faceRefine`. Elsewhere:
+`'faceRefine' runs on MiniMax H3; family '<f>' has no face pass`. The block is closed to 11
 keys — REQUIRED `{samCheckpoint, prompt <=16384, threshold 0..1, maxObjects 1..64,
 detectInterval 1..2^31-1, denoise >0..=1, cropFactor 1.2..8, feather <=256}`, optional
 `{sceneThreshold, minFace <=4096, subjects:"all"|"primary"}`. The queue grammar-checks the
-block but does NOT shelf-check `samCheckpoint`: a missing checkpoint lands at PREPARE as
-`Diagnostic checkpoints are not available on this backend: <name>` (owner-class).
+block AND shelf-checks `samCheckpoint` at the queue (owner ruling 2026-12-17: the SAM seat joins the model-file gate, `<models root>/checkpoints/`): a missing checkpoint refuses at the queue as `MODEL_MISSING` naming the seat and the folder; the old PREPARE sentence `Diagnostic checkpoints are not available on this backend: <name>` is now unreachable for a missing file.
 
 ### 3.5 H3 still images — `h3Edit` [H3, image row]
 
@@ -603,6 +611,34 @@ family '<f>' mode '<m>' consumes neither lane - remove the lane(s) or run the ro
 MiniMax H3 family in mode ref2va" (both sentences join the lane count:
 lane/lanes - and, in the H3 sentence, belongs/belong - follow the number of lanes carried).
 
+#### `h3.transition` — the bridge window [VID, H3]
+
+`h3.transition` turns TWO clips into one bridged window: the pack's
+`DaSiWaH3TransitionGuide` replaces the Director's Guide and only `TransitionRender` rides
+after the sampler (the plain generation's decode/export/continuity nodes are dropped). The
+closed key set is `{files, contextFrames, transitionFrames, prompt?, filenamePrefix?}`:
+
+- `files` (REQUIRED): EXACTLY TWO clips, each a `media_row` placement (the §3.7 trim
+  grammar; the first is the outgoing clip, the second the incoming one).
+- `contextFrames` (REQUIRED): an integer `17k+5` ≥ 5 — `5, 22, 39, …` — the frames taken
+  from EACH side as context.
+- `transitionFrames` (REQUIRED): the bridge length, ≥ 12, and it must keep the whole
+  window `2*contextFrames + transitionFrames` on the `17k+5` grid and ≤ 3600 (with context
+  22: `12, 29, 46, …`).
+- `prompt` (optional): ≤ 4000 characters, no NUL — the bridge's own prompt.
+- `filenamePrefix` (optional): default `H3_Transition`.
+
+The bridge lands in `input/h3_transitions/` (the job's status word is `transition`), NOT
+as a job output — read it from the input plane. A dial time curve refuses on a transition
+row (stock law: "time curves cannot run on an h3.transition window").
+
+**The FL2VA link:** the same first/last-frame mechanism the transition bridges is what
+mode `FL2VA` renders directly — an FL2VA row's two reference images are the FIRST frame
+(Director slot 0) and the LAST frame (slot 1); the slot law is `FL2VA = {0,1}` (up to two
+`images[]` entries, ordered). The top-level `firstFrame`/`lastFrame` keys are the WAN/LTX
+arm's (no family gate at the door); on an H3 family the first/last frame rides the
+`images[]` reference array under mode `FL2VA`.
+
 ### 3.6b The H3 Dial Rack — `dials` as rows [VID, H3]
 
 The wire word `dials` has two shapes and the queue door tells them apart by JSON shape: an
@@ -618,11 +654,15 @@ curves) are out of API scope and refused by name.
 
 - `dial`: a saved dial file, `dials/<name>.safetensors` on the lora shelf — the shelf root is
   the backend's own loras folder (`GET /v1/models?q=dials` lists it; released dials ride there).
-  The `dials/` prefix with forward slashes is part of the SHAPE law: a bare name refuses
-  `Invalid dials: dial must be a .safetensors file inside dials/ (forward slashes, no traversal)`.
+  The `dials/` prefix with forward slashes is the seat form; a BARE name is legal and
+  resolves to it (owner ruling 2026-12-17 — the files stay in the loras folder for the dial
+  designer's intent, the author does not fight the path). Anything else refuses
+  `Invalid dials: dial must be a .safetensors file inside dials/ (forward slashes, no traversal) - a BARE name (no slash) is legal and resolves to dials/<name>`.
   That list is STARTUP-CACHED — a freshly made dial is invisible there until the operator
   door `POST /v1/models/refresh` republishes the shelf (the filesystem is the authority).
-  There is NO `GET /v1/dials` list door (only `GET /v1/dials/{id}` status), and
+  `GET /v1/dials` lists the shelf (every `*.safetensors` under `<models root>/loras/dials/`,
+  in the seat form a rack row names, sorted, with byte sizes — owner ruling 2026-12-17, so an
+  agent never guesses a dial name); `GET /v1/dials/{id}` is the creation status, and
   `GET /v1/models` carries no category filter (`?kind=` is refused — the query grammar is
   `q` alone): `?q=` is a case-insensitive LITERAL substring match against the index
   snapshot (no regex, no fuzzy), the snapshot can lag the filesystem, so `count:0` is not
@@ -670,7 +710,9 @@ The reference arrays: entries are a placement string OR — for `videos`/`audio`
 decorated object `{ "file": …, "trimStart": …, "trimEnd": … }`. `images` stay strings.
 RULE (trim): seconds, `0..=3600`, `trimStart < trimEnd`; each audio/video clip's TRIMMED
 span must land **2–15 s** (`"REF2VA clips must last 2-15 seconds"`), so a long track rides
-fine when you cut it.
+fine when you cut it. ⚠ TRIM FIRES AT PREPARE, not at the queue: the 2–15 s law is paid
+when the row materialises, so a clip trimmed under 2 s (or over 15 s) queues fine and dies
+at prepare with the stock sentence — the queue door never sees the trimmed span.
 RULE (block): the `h3` block is REQUIRED on `ref2va` like every other H3 video mode —
 `audioVae` (a listed model name), `shiftVideo` and `shiftAudio` (0.01..=100) are required in
 all of them; without them a row refuses 422 `'h3.audioVae' is required: a listed ComfyUI
@@ -733,7 +775,7 @@ cfgScale}) and `topK`/`maxTokens`/`penaltyWindow` must be integers. The family's
 dial-free rows as ever. (Measured on the plane: yue2 `music` and `t2m` rows both rendered files,
 and every refusal above was provoked and quoted in `tools/deas_call.examples.md`.)
 
-ACE-Step music rows also admit `loras` (owner ruling 2026-12-15, B-11): the video arm's
+ACE-Step music rows also admit `loras`: the video arm's
 shape law — `{name, strength}` pairs, name = the FULL index name, the 12-hex handle or the
 64-hex sha256, strength required, at most the run cap — plus the ACE struct's own facts,
 named at the door: no `target` slot (its Lora counts `{name, strength}` only) and an empty
@@ -783,20 +825,36 @@ canvas law (oversize images refused at the door). THERE IS NO DELETE DOOR: uploa
 promoted copies) ACCUMULATE — the input shelf only grows; cleanup is an owner action (the
 bench sweeps are the only reach, and they are hazards, below).
 
+### The mask buffer, the mask painter and the colour painter — `docs/MASKS-AND-REGIONS.md`
+
+The three doors of the mask/colour feature set — `POST /v1/masks` (the 10-slot buffer),
+`POST /v1/masks/paint` (the server-side brush rasterizer) and `POST /v1/images/paint`
+(the colour painter) — and their law packs live in **`docs/MASKS-AND-REGIONS.md`** §2-§4.
+The bench hazard below still sweeps `deas-masks/` like every other file under the
+input root.
+
 ### Listings & the files doors [ALL]
 
 - `GET /v1/inputs` / `GET /v1/outputs` — the shelves (cap 500; `unlisted` counts folder
   shells, not missing files). Caveat: a root-placed `kind=video` upload may not appear in
   `GET /v1/inputs` — trust the upload answer's `placement`.
-- `GET /v1/files/outputs/<output-root-relative path, at most 8 `/` segments>` and
-  `GET /v1/files/inputs/<placement, %2F-encoded>` — the bytes (Range supported; the 200
-  carries content-type/length only — there is NO sha256 header; the bytes match disk by
-  construction). The `{*path}` form above is the ONLY outputs files door —
-  `/v1/outputs/file?path=` does not exist (`ROUTE_NOT_FOUND` 404). A 9-segment path and any
-  traversal segment (encoded or literal) are refused (400 `BODY_INVALID`): "the named path
-  is refused (it spans 9 segments); the closed grammar allows at most 8
-  forward-slash-separated segments under the served root" / "contains an empty or traversal
-  segment".
+- `GET /v1/files/outputs/{*path}` and `GET /v1/files/inputs/{*path}` — the bytes (Range
+  supported; the 200 carries content-type/length only — there is NO sha256 header; the
+  bytes match disk by construction). BOTH are `{*path}` catch-alls: outputs takes an
+  output-root-relative path of at most 8 `/` segments; inputs takes an
+  input-root-relative placement of at most **10** segments (`MAX_INPUT_PATH_SEGMENTS`,
+  derived from the placement grammar's own deepest form: `deas-inputs/` + 8 subfolder
+  segments + one file name — so a painted image at `deas-inputs/paints/<sha256>.png` is
+  servable). Each raw segment decodes ONCE, and a decoded segment carrying slashes splits
+  like the literal form (the percent form `deas-inputs%2Fhero.png` still lands). The
+  `{*path}` form is the ONLY files door on either shelf — `/v1/outputs/file?path=` does
+  not exist (`ROUTE_NOT_FOUND` 404), and an empty path answers `ROUTE_NOT_FOUND` ("takes
+  an input-root-relative path of one to ten segments" / "…one to eight segments"). An
+  over-ceiling path and any traversal segment (encoded or literal) are refused (400
+  `BODY_INVALID`): "the named path is refused (it spans 9 segments); the closed grammar
+  allows at most 8 forward-slash-separated segments under the served root" (the inputs
+  twin names 10 and adds "(the placement grammar's own deepest form is deas-inputs/ +
+  8 subfolder segments + one file name)") / "contains an empty or traversal segment".
 - Filenames follow your `outputPrefix`: `my-picture-00001.png`; re-using a prefix
   increments the counter (`-00002`, `-00003`, never overwrite); video outputs get a
   `-audio` suffix (`my-clip-00001-audio.mp4`). A `/` in `outputPrefix` nests:
@@ -864,7 +922,7 @@ cycle. No cancel door (the job is one encoder pass).
 | `model` | required; the DIFFUSION MODEL the maker graph loads — one H3-stack model the backend lists, as a combo name folder-relative in the BACKEND'S OWN COMBO FORM: the on-disk separator, backslashes on Windows (`Minimax\\<file>.safetensors` in JSON). A forward-slash spelling is not that form and the loader's combo validation refuses it; a DIAL file path (`MiniMaxH3/h3_motion.safetensors`) is a different seat entirely |
 | `pairs` | required; one pair per line `A \|\|\| B` — the DIRECTION LAW: `A` (left of `\|\|\|`) is the NEGATIVE pole, `B` (right) the POSITIVE pole; the vector is B−A, so positive strength moves the render toward the RIGHT side, negative strength toward the LEFT. Write the unwanted/counter state LEFT and the effect you want RIGHT, then run positive strength. (The studio dialog lays its boxes out negative-left and its composer emits `neg \|\|\| pos` — the wire's own order.) `#` starts a comment; at least one live pair |
 | `name` | optional; letters/digits/`_`/`-`/spaces, max 80 (spaces are saved as `_`); empty name computes WITHOUT saving |
-| `subjects` | **REQUIRED at the door — non-blank**: a row WITHOUT it, or carrying a blank one, is refused at the door with `Invalid dial make: subjects is required as a non-blank string - the maker node validates it, so a missing or blank subjects row would spend the whole cycle and die at backend validation`. One subject per line. **LAW (measured): there is NO `{subject}` substitution anywhere in the request grammar** — `pairs` and `subjects` ride VERBATIM to the maker node, so a pair carrying the brace sends the brace and the maker trains on the literal text (an invented `{subject}` sentence once stood here; it was disproved against a trained dial). A literal `(subject)` or `[subject]` carries no special meaning either — plain text. |
+| `subjects` | **REQUIRED at the door — non-blank**: a row WITHOUT it, or carrying a blank one, is refused at the door with `Invalid dial make: subjects is required as a non-blank string - the maker node validates it, so a missing or blank subjects row would spend the whole cycle and die at backend validation`. One subject per line. **LAW (measured): there is NO `{subject}` substitution anywhere in the request grammar** — `pairs` and `subjects` ride VERBATIM to the maker node, so a pair carrying the brace sends the brace and the maker trains on the literal text. A literal `(subject)` or `[subject]` carries no special meaning either — plain text. |
 | `inject` | optional; `post_refiner (hook)` (default) or `pre_refiner (LoRA file)` |
 | `debias` | optional boolean (default `true`) |
 | `nuisance_dims` | optional whole number 1–12 (default `3`) |
@@ -885,8 +943,8 @@ also the root the rack-row law reads from (`<models root>/loras/dials/<file>`, t
 
 Cache law: `GET /v1/models?q=dials` is startup-cached — a dial this row makes is invisible
 there until the operator door `POST /v1/models/refresh` republishes the shelf. There is no
-`GET /v1/dials` list door: `GET /v1/dials/{rowId}` (the creation answer's id) is the only
-read (§3.6b).
+`GET /v1/dials` lists the shelf (§3.6b); `GET /v1/dials/{rowId}` (the creation answer's id)
+is the creation status.
 
 Example:
 
@@ -966,10 +1024,9 @@ source clip, NOT a chained A→B pair. There is no resume verb: the closed body 
 4. ONE `POST /v1/generate {"wait":"cycle"}` → chained renders; on disk:
    `docG2-film-00001-audio.mp4` (7.30 s) → `-00002` (11.55 s) → **`-00003` (14.375 s =
    the full film)**, and then the auto-join row, whose file is the film:
-   `H3_Joined_<storyId>_<hex32>.mp4` (measured on 0.4.6: a 3-step `full` story answered four
-   `done` rows — three clips plus join `afbc7091` — and `H3_Joined_4f018e71-1e6d-…_2abd05f3….mp4`
-   at 430 frames / 17.92 s; a 2-step `segment` story gave
-   `H3_Joined_33100969-…_06b1c617….mp4` at 328 frames = the root clip 124 + 102 + 102).
+   `H3_Joined_<storyId>_<hex32>.mp4` (a 3-step `full` story answered four
+   `done` rows — three clips plus the join — the joined film at 430 frames / 17.92 s; a
+   2-step `segment` story's film at 328 frames = the root clip 124 + 102 + 102).
    **AUTO-JOIN LAW:** the join leg runs only when EVERY row of that story reached `done` in that
    drain AND the story made TWO OR MORE clips — a one-step story gets no join row, because its
    single segment is the film; a cycle that faulted (poison guard) or took a watchdog sever runs
@@ -1003,10 +1060,21 @@ receipt — the assembled row rides the queue, so close it with one
 `POST /v1/generate {"wait":"cycle"}`. APPLICABILITY: use this door only for separate clips a
 story did NOT produce, or to re-join an existing session after a join row failed — a §5.2 film
 auto-joins at the end of its own drain (§5.2 step 4).
+**CODEC LAW (expected, now documented):** the assembler's re-encode path writes **H.264**
+(`libx264`, assembly.py `_write_reencode`) even when the source clips are **AV1** — the H3
+export default — so a joined film is NOT a bit-identical remux of its clips; the join is a
+transcode. The lossless `copyVideo` arm copies packets only when every clip carries the
+SAME copyable codec (h264/hevc/av1/vp9) and identical encoder settings; mixed or
+non-copyable clips fall back to the h264 re-encode. Audio is re-encoded to AAC once so the
+seams stay gap-free. Nothing about this is a fault — it is the assembler's shipped physics.
 
 ### 5.4 Family+mode defaults — save, overwrite, reset [ALL]
 
-- `GET /v1/defaults` — `{configurable:{combos,families,global,version}}`.
+- `GET /v1/defaults` — `{ok, stock, configurable, preview}`: the stock seed view, the
+  configured sheet (`{combos,families,global,version}`, `null` when none stored) and the
+  resolved preview (`{scope, family, mode, fields}`). A CORRUPT stored sheet does NOT
+  refuse the GET: the same shape answers with `configurable: null` plus `configurableError`
+  naming the fault.
 - Preview resolution: `GET /v1/defaults?family=krea-2&mode=t2i` — per-field values +
   source words.
 - **SAVE/SET:** `POST /v1/defaults {"confirm":true,"key":"krea-2:t2i","dials":
@@ -1119,7 +1187,8 @@ sent it.
 ### A. Door cheat table
 
 Live authority: `GET /v1/routes` (every door's method, path, lane and purpose — the body
-grammar lives in this doc and in the 400/422 hints). The everyday
+grammar lives in this doc and in the 400/422 hints; the masks, the two painters and
+`regions` in `MASKS-AND-REGIONS.md`). The everyday
 ones: `GET /v1` (plane info) · `/v1/health` · `/v1/status` (lanes + embedded
 `cycle.report`) · `/v1/families` · `/v1/models?q=` · `/v1/models/status` ·
 `/v1/resolve/<handle|full-name|absolute-path-percent-encoded>` (the absolute-path form DOES
@@ -1134,7 +1203,7 @@ route index") · `GET /v1/resume` (the ONLY resume door — restore-watch postur
 `notWatched|probing|settling|ready|failed|unconfigured|debtOutstanding`) ·
 `GET /v1/outputs/{id}/{index}` (one output as a JSON preview, `bytesBase64`) · `GET /v1/history` (stock
 job records, NOT cycles) · `/v1/inputs`,`/v1/outputs` · `/v1/files/*` ·
-`POST /v1/uploads?kind=` · `POST /v1/inputs/promote` · `/v1/refmods*` · `/v1/dials` (POST create · GET `/{id}` status) ·
+`POST /v1/uploads?kind=` · `/v1/masks` (POST `?lane=` slot write · GET the full 20-slot table · GET `/{lane}/{slot}` the bytes) · `/v1/masks/paint` (POST the server-side brush rasterizer — the closed JSON spec, WHITE=EDIT, the resolved spec in the answer) · `/v1/images/paint` (POST the server-side colour painter — composite agent colours over an existing input, no model/card/cycle, the painted placement is already an input at `deas-inputs/paints/<sha256>.png`, the resolved spec in the answer) · `POST /v1/inputs/promote` · `/v1/refmods*` · `/v1/dials` (POST create · GET `/{id}` status) ·
 `POST /v1/videos/prepare|story|join` · `GET /v1/sessions/{id}` (an UNKNOWN session id answers
 200 with an EMPTY view `{ok, session:{clips:[],latestId:null}}` — not not-found; and NO
 undo/revert door exists anywhere on /v1: the only "undo" is the manual bench restore, moving
@@ -1154,7 +1223,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `steps`,`cfg` | [ALL] | dials | finite; family defaults via `/v1/families` |
 | `sampler`,`scheduler` | [ALL] | dials | must exist on the backend; `euler`/`simple` always safe |
 | `negativePrompt` | [ALL] | dials | text (moss prefill exists in family defaults) |
-| `denoise` | [IMG i2i-family, H3-still] | dials | (0,1]; REQUIRED on i2i/inpaint/h3Edit rows; PINNED to 1 on a `h3Edit.ref2img` row |
+| `denoise` | [IMG i2i-family, H3-still] | dials | [0,1]; REQUIRED on i2i/inpaint/h3Edit rows; PINNED to 1 on a `h3Edit.ref2img` row |
 | `imageFormat` | [ALL] | dials | `png` \| `webp` |
 | `seedMode` | [ALL] | dials | `fixed` \| `random` |
 | `options` | — | dials | door-served grammar (`attention|sage|cache|compile|vaeTile`) is backend-patch vocabulary, not stable row API — leave unset |
@@ -1189,12 +1258,13 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `h3` | [H3 VID] | top-level | `{mode (T2VA\|I2VA\|L2VA\|FL2VA — REQUIRED on t2v/i2v/v2v, never on `ref2va`; v2v=L2VA+one `images` entry),audioVae verbatim + shiftVideo + shiftAudio REQUIRED on EVERY H3 video mode incl. ref2va,inputScaling?,continuity?,transition?}` |
 | `imageReference` | [IMG] | top-level | `{visionModel, images}` — the CLIP reference lane (refused BY NAME on the Director still arm) |
 | `nativeImageReference` | [IMG] | top-level | `{method, images}` — the native reference lane (the clipType pairing law applies); qwen-image-2.1 rows may add `resolution` (integer 0..4096 — the core node's reference-resize knob; unset keeps the row's own-size law) |
+| `regions` | [IMG] | top-level | 1..8 `{mask\|area (exactly one), prompt, weight?, order?, style?}` — regional prompting (MASKS-AND-REGIONS.md §5); the global positive owns the BACKGROUND, the negative stays image-wide; refused BY NAME on `upscale` mode and on H3 rows, and — for the `area` locator — on temporal-latent families (mask locators only there); `inpaint` ADMITS it (the inpaint leg and the regions chain are orthogonal; one inpaint row preserves the unmasked source and pushes every region); `style:"invoke"` is anima/krea-2/sdxl-only, mask-shaped, per-row, and caps EVERY entry's weight at 2.0 row-level (MASKS-AND-REGIONS.md §5) |
 | `turbo` | [ALL] | top-level | the row-level turbo switch; a family with no turbo leg answers `TURBO_UNSUPPORTED` |
 | `checkpoint`, `diffusion` | [ALL] | slots | the two filled slots (model slot / sampler block) — the row MAY send them, the plane normally fills them |
 | `sourceVideo` | [LTX-2 VID] | top-level | the LTX-2 source-video key ONLY — refused BY NAME on every other family |
 | `firstFrame`,`lastFrame` | [VID] | top-level | uploaded input image names; NO family gate at the door |
 | `chunks`,`audioEnhance` | [VID] | top-level | `chunks` an integer 2..=16; `audioEnhance` the stock audio wrapper block |
-| `streamDecode` | [H3 VID, LTX VID, WAN VID] | top-level | `true` only; H3 REQUIRES latent upscale, LTX and WAN admit any full-timeline row — refused BY NAME on other families (e.g. image families: the closed key-set wall) |
+| `streamDecode` | [H3 VID, LTX VID, WAN VID] | top-level | `true` only; H3 REQUIRES latent upscale, LTX and WAN admit any full-timeline row — refused BY NAME on other families (e.g. image families: the closed key-set wall). ⚠ the H3 pairing is a PREPARE-side law, not a queue wall: an H3 row that rides `streamDecode` with NO `latentUpscale` queues fine and dies at prepare (the bounded path has no latent to stream without the upscale leg) |
 | `enhancedPreview` | [VID] | top-level | `{model,decoder:"tiny"}` |
 
 ### C. Operator notes
@@ -1205,7 +1275,9 @@ mutation stay UI-only by design — the API reports, never repairs.
 
 **Sharing the card with a local model server.** `deas-agent-guard.json` is the lever: `unloadCommand`
 and `restoreCommand` run verbatim around every generate cycle (budgets 120 s and 900 s), `readyUrl` is
-polled until it answers 2xx, and `autoCycleVram: false` switches the legs off. A validated shape for a
+polled until it answers 2xx, and `autoCycleVram: false` switches the legs off.
+`freeOnRenderComplete: true` frees VRAM after EACH render instead of at queue end (default
+false). A validated shape for a
 service that otherwise holds most of the VRAM:
 
 ```json
@@ -1214,7 +1286,8 @@ service that otherwise holds most of the VRAM:
   "restoreCommand": "<service> runtime start --profile <launch-profile> --wait 600",
   "readyUrl": "http://127.0.0.1:8080/health",
   "autoCycleVram": true,
-  "freeOnQueueEnd": true
+  "freeOnQueueEnd": true,
+  "freeOnRenderComplete": false
 }
 ```
 

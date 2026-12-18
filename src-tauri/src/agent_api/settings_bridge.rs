@@ -52,12 +52,13 @@ const SETTINGS_KEYS: [&str; 5] = [
 /// one honest log line at read time, exactly as at boot — it never refuses the
 /// cycle file — while an out-of-bounds cap number is refused at WRITE time by
 /// the boot laws naming its key, the bat-cap honesty idiom).
-const GUARD_KEYS: [&str; 7] = [
+const GUARD_KEYS: [&str; 8] = [
     "unloadCommand",
     "restoreCommand",
     "readyUrl",
     "autoCycleVram",
     "freeOnQueueEnd",
+    "freeOnRenderComplete",
     "watchdog",
     "caps",
 ];
@@ -427,6 +428,7 @@ pub(crate) fn guard_read(app_data: &Path) -> Result<Value, String> {
             "readyUrl": "",
             "autoCycleVram": true,
             "freeOnQueueEnd": true,
+            "freeOnRenderComplete": false,
             "watchdog": null,
         })
     });
@@ -463,6 +465,7 @@ pub(crate) fn guard_write(
         "readyUrl": "",
         "autoCycleVram": true,
         "freeOnQueueEnd": true,
+        "freeOnRenderComplete": false,
         "watchdog": null,
         "caps": null,
     });
@@ -476,7 +479,7 @@ pub(crate) fn guard_write(
             .ok_or_else(|| "guard defaults literal is an object".to_owned())?,
     )?;
     let candidate_value = Value::Object(candidate);
-    guard::validate_value(&candidate_value)
+    let validated = guard::validate_value(&candidate_value)
         .map_err(|problem| format!("refuse write: {problem}"))?;
     if confirm != Some(true) {
         return Ok(preview(&path, before, candidate_value));
@@ -485,6 +488,15 @@ pub(crate) fn guard_write(
         .map_err(|error| format!("serialize {}: {error}", path.display()))?;
     atomic_write(&path, &bytes)
         .map_err(|problem| format!("guard write failed; operator attention required: {problem}"))?;
+    // The in-app free word's runtime seam: `jobs.rs` has no app-data access, so the
+    // render-completion path reads the process-wide flag instead — mirror the LANDED
+    // file's effective word into it now, so the toggle takes effect without a restart.
+    // A preview or a refusal never reaches this line, so nothing but a landed write
+    // moves the seam.
+    crate::jobs::FREE_ON_RENDER.store(
+        validated.free_on_render_complete,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     Ok(json!({
         "applied": true,
         "sourcePath": path.display().to_string(),
@@ -892,6 +904,9 @@ mod tests {
     /// every native write open exactly as before the wall existed.
     #[test]
     fn no_draining_row_leaves_the_native_plane_writes_open() {
+        // A landed guard write mirrors its word into the process-wide FREE_ON_RENDER
+        // seam, so this test takes the seam's gate to keep a sibling seam test honest.
+        let _gate = crate::jobs::free_on_render_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         write_spool_with_row(dir.path(), "queued");
         guard_write(
@@ -945,6 +960,8 @@ mod tests {
 
     #[test]
     fn guard_write_is_accepted_when_the_cell_is_idle_and_when_no_plane_ever_bound() {
+        // Landed guard writes move the process-wide FREE_ON_RENDER seam; gate it.
+        let _gate = crate::jobs::free_on_render_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         let cell = cycle::CycleCell::new(dir.path());
         guard_write(
@@ -969,6 +986,71 @@ mod tests {
         let snapshot = guard_read(dir2.path()).expect("read after");
         assert_eq!(snapshot["configured"], json!(true));
         assert_eq!(snapshot["autoCycleVram"], json!(false));
+    }
+
+    #[test]
+    fn guard_write_lands_free_on_render_complete_and_flips_the_runtime_seam() {
+        // The flag is process-wide RAM every test in the binary shares, so this
+        // test serializes on the same gate idiom the process-wide fence uses, and
+        // it never inherits another test's word: it pins the seam to the shipped
+        // default (off) first.
+        let _gate = crate::jobs::free_on_render_test_gate();
+        crate::jobs::FREE_ON_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
+        let dir = tempfile::tempdir().expect("tempdir");
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "autoCycleVram": false, "freeOnRenderComplete": true }"#),
+            Some(true),
+        )
+        .expect("the write lands");
+        let snapshot = guard_read(dir.path()).expect("read after");
+        assert_eq!(
+            snapshot["freeOnRenderComplete"],
+            json!(true),
+            "the file carries the word"
+        );
+        assert!(
+            crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "the landed write flips the process-wide seam"
+        );
+        // A confirm-less preview touches nothing: the seam keeps standing.
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "freeOnRenderComplete": false }"#),
+            Some(false),
+        )
+        .expect("the preview answers");
+        assert!(
+            crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "a preview writes no bytes, so the seam keeps standing"
+        );
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "freeOnRenderComplete": false }"#),
+            Some(true),
+        )
+        .expect("the second write lands");
+        assert!(
+            !crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "switching the word off flips the seam back"
+        );
+        // A write whose patch never names the word keeps the file's effective value
+        // in the seam (three-state: absent keeps) — and leaves it off, the shipped
+        // posture, so no later test inherits an armed word.
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "readyUrl": "http://127.0.0.1:18502/health" }"#),
+            Some(true),
+        )
+        .expect("an unrelated write lands");
+        assert!(
+            !crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "absent keeps: the seam never drifts from the file"
+        );
     }
 
     #[test]
@@ -1000,6 +1082,8 @@ mod tests {
 
     #[test]
     fn guard_three_state_merge_sets_present_clears_null_and_keeps_absent() {
+        // Landed guard writes move the process-wide FREE_ON_RENDER seam; gate it.
+        let _gate = crate::jobs::free_on_render_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             dir.path().join(guard::FILE),
@@ -1061,12 +1145,18 @@ mod tests {
         assert_eq!(snapshot["configured"], json!(false));
         assert_eq!(snapshot["autoCycleVram"], json!(true));
         assert_eq!(snapshot["freeOnQueueEnd"], json!(true));
+        assert_eq!(
+            snapshot["freeOnRenderComplete"],
+            json!(false),
+            "the in-app free word ships off"
+        );
         let words = json!({
             "unloadCommand": "u.bat",
             "restoreCommand": "r.bat",
             "readyUrl": snapshot["readyUrl"],
             "autoCycleVram": snapshot["autoCycleVram"],
             "freeOnQueueEnd": snapshot["freeOnQueueEnd"],
+            "freeOnRenderComplete": snapshot["freeOnRenderComplete"],
         });
         let error = guard::validate_value(&words).expect_err("empty readyUrl stays unconfigured");
         assert!(
@@ -1079,10 +1169,15 @@ mod tests {
             "readyUrl": "http://127.0.0.1:1/health",
             "autoCycleVram": snapshot["autoCycleVram"],
             "freeOnQueueEnd": snapshot["freeOnQueueEnd"],
+            "freeOnRenderComplete": snapshot["freeOnRenderComplete"],
         });
         let config = guard::validate_value(&valid).expect("the snapshot words validate");
         assert!(config.auto_cycle_vram);
         assert!(config.free_on_queue_end);
+        assert!(
+            !config.free_on_render_complete,
+            "the snapshot's off word validates as off"
+        );
     }
 
     #[test]
@@ -1111,6 +1206,8 @@ mod tests {
 
     #[test]
     fn guard_atomic_write_survives_a_reopen() {
+        // Landed guard writes move the process-wide FREE_ON_RENDER seam; gate it.
+        let _gate = crate::jobs::free_on_render_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         guard_write(
             dir.path(),
@@ -1144,6 +1241,8 @@ mod tests {
     /// block back to the shipped defaults.
     #[test]
     fn guard_write_carries_the_caps_block_three_state_and_refuses_out_of_range_naming_the_key() {
+        // Landed guard writes move the process-wide FREE_ON_RENDER seam; gate it.
+        let _gate = crate::jobs::free_on_render_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         guard_write(
             dir.path(),

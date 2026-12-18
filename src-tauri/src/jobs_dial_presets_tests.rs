@@ -117,7 +117,7 @@ async fn dial_presets_fail_closed_with_a_reason_and_a_log_entry() {
         (json!([{"dial":"dials/a.safetensors","strength":1,"hold":true}]), "Invalid dials: hold rows are unsupported in this experimental version"),
         (json!([{"dial":"dials/a.safetensors","strength":1,"time":{"type":"keys","points":[[0,0],[1,1]]}}]),
             "Invalid dials: time is {type keys, points, unit seconds, interp? linear|step, smooth? 0..1, steps?, audio? follow|protect}"),
-        (json!([{"dial":"loras/a.safetensors","strength":1}]), "Invalid dials: dial must be a .safetensors file inside dials/ (forward slashes, no traversal)"),
+        (json!([{"dial":"loras/a.safetensors","strength":1}]), "Invalid dials: dial must be a .safetensors file inside dials/ (forward slashes, no traversal) - a BARE name (no slash) is legal and resolves to dials/<name>"),
     ] {
         assert_eq!(
             native_dial_preset_save("http://127.0.0.1:1/".into(), "rows-check".into(), rows).await.unwrap_err(),
