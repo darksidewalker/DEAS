@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { autoRefine, waitForWorkbenchJob, isImageIntent, stopWorkbench, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, prepareDiagnosticJob, submitDiagnosticJob, readDiagnosticJobStatus, readCurrentDiagnosticJob, loadDiagnosticJobOutput, exportDiagnosticJobOutput } from './jobs';
-import { compileRecipe, type DiagnosticImageIntentV1 } from './execution';
+import { compileRecipe, RecipeCompileError, type DiagnosticImageIntentV1 } from './execution';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => true) }));
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); });
 const intent: DiagnosticImageIntentV1 = {
@@ -347,4 +347,360 @@ test('a failed Stop can be explicitly retried; a pending Stop refuses Run withou
  const stop=stopWorkbench();await expect(runWorkbenchJob('http://original/',intent,0)).rejects.toThrow('Stop is in progress');
  expect(invoke).toHaveBeenCalledTimes(2);
  finish({jobs:[],preparing:0,capacity:20,stopAvailable:true,admissionEpoch:1,stopping:false,outcome:'empty',discarded:0,issues:[]} as never);await stop;
+});
+
+// PR13 stage 1: regional prompting — the ADDITIVE regions shape (the base entry untouched,
+// one CLIPTextEncode + Set node + ConditioningCombine join per region), the order-stable
+// sequence (DEAS-defined semantics), the stock strength default, and the closed grammar's refusals.
+test('regions compile the additive conditioning shape in the order-stable sequence', () => {
+  const nodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'ConditioningSetMask', 'ConditioningSetAreaPercentage', 'ConditioningCombine'];
+  const allow = { nodes, checkpoints: [intent.checkpoint], samplers: ['euler'], schedulers: ['normal'] };
+  const g = compileRecipe({ ...intent, regions: [
+    { mask: 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png', prompt: 'a red umbrella', weight: 0.5 },
+    { area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'a lake at dusk', order: 1 },
+    { area: { x: 0.5, y: 0, width: 0.5, height: 0.5 }, prompt: 'warm rim light' },
+  ] }, allow).graph;
+  // Absent order defaults to 0 and sorts first, ties stable in row order: row 0, row 2, row 1.
+  // Every region gets its OWN encode on the row's clip source and its OWN Set node — N
+  // regions are N ADDITIONAL entries, never N overwrites of one entry.
+  expect(g['RX0']).toEqual({ class_type: 'CLIPTextEncode', inputs: { text: 'a red umbrella', clip: ['1', 1] } });
+  expect(g['RG0']).toEqual({ class_type: 'ConditioningSetMask', inputs: { conditioning: ['RX0', 0], mask: ['RM0', 0], strength: 0.5, set_cond_area: 'default' } });
+  expect(g['RM0']).toEqual({ class_type: 'LoadImageMask', inputs: { image: 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png', channel: 'red' } });
+  expect(g['RX1']).toEqual({ class_type: 'CLIPTextEncode', inputs: { text: 'warm rim light', clip: ['1', 1] } });
+  expect(g['RG1']).toEqual({ class_type: 'ConditioningSetAreaPercentage', inputs: { conditioning: ['RX1', 0], width: 0.5, height: 0.5, x: 0.5, y: 0, strength: 1 } });
+  expect(g['RX2']).toEqual({ class_type: 'CLIPTextEncode', inputs: { text: 'a lake at dusk', clip: ['1', 1] } });
+  expect(g['RG2']).toEqual({ class_type: 'ConditioningSetAreaPercentage', inputs: { conditioning: ['RX2', 0], width: 0.5, height: 0.5, x: 0, y: 0, strength: 1 } });
+  // The join: ConditioningCombine folds LEFT from the UNTOUCHED base entry (node "2"'s output).
+  expect(g['RY0']).toEqual({ class_type: 'ConditioningCombine', inputs: { conditioning_1: ['2', 0], conditioning_2: ['RG0', 0] } });
+  expect(g['RY1']).toEqual({ class_type: 'ConditioningCombine', inputs: { conditioning_1: ['RY0', 0], conditioning_2: ['RG1', 0] } });
+  expect(g['RY2']).toEqual({ class_type: 'ConditioningCombine', inputs: { conditioning_1: ['RY1', 0], conditioning_2: ['RG2', 0] } });
+  expect(g['5'].inputs.positive).toEqual(['RY2', 0]);
+  expect(g['5'].inputs.negative).toEqual(['3', 0]);
+  expect(g['2'].inputs.text).toEqual('test');
+});
+
+test('regions refuse the closed grammar by name', () => {
+  const nodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'ConditioningSetMask', 'ConditioningSetAreaPercentage', 'ConditioningCombine'];
+  const allow = { nodes, checkpoints: [intent.checkpoint], samplers: ['euler'], schedulers: ['normal'] };
+  const area = { x: 0, y: 0, width: 0.5, height: 0.5 };
+  const mask = 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png';
+  const bad: unknown[] = [
+    [],                                          // the empty array refuses by the 1..8 law
+    Array.from({ length: 9 }, (_, n) => ({ area, prompt: `r${n}` })),
+    'regions',
+    {},
+    [null],
+    [{ area, prompt: 'x', extra: 1 }],          // unknown entry key
+    [{ area, prompt: '' }],                     // empty prompt
+    [{ area }],                                 // missing prompt
+    [{ prompt: 'x' }],                          // neither locator
+    [{ mask, area, prompt: 'x' }],              // both locators
+    [{ mask: 'mask:inpaint/1', prompt: 'x' }],  // the slot form never reaches the compiler
+    [{ mask: 'library/not-a-mask.png', prompt: 'x' }],
+    [{ area: { x: 0, y: 0, width: 0 }, prompt: 'x' }],
+    [{ area: { x: 0.6, y: 0, width: 0.5, height: 0.5 }, prompt: 'x' }],
+    [{ area: { x: 0, y: 0, width: 1.5, height: 0.5 }, prompt: 'x' }],
+    [{ area: { x: 0, y: 0, width: 0.5 }, prompt: 'x' }],
+    [{ area, prompt: 'x', weight: -0.1 }],
+    [{ area, prompt: 'x', weight: 10.1 }],
+    [{ area, prompt: 'x', order: -1 }],
+    [{ area, prompt: 'x', order: 1.5 }],
+  ];
+  for (const regions of bad) {
+    expect(() => compileRecipe({ ...intent, regions }, allow)).toThrow('regions');
+  }
+  // The good shape compiles.
+  const g = compileRecipe({ ...intent, regions: [{ mask, prompt: 'x' }] }, allow).graph;
+  expect(g['5'].inputs.positive).toEqual(['RY0', 0]);
+  // M2 (differential): the CONTENT-ADDRESSED sha256 mask form rides the same predicate as
+  // the uuid form — the native mask_name accepts both, so the TS mirror must too.
+  const sha = 'deas-masks/3f2b1c4d5e6f4a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b.png';
+  const g2 = compileRecipe({ ...intent, regions: [{ mask: sha, prompt: 'x' }] }, allow).graph;
+  expect(g2['RM0'].inputs.image).toEqual(sha);
+  // An uppercase-hex stem or a 63/65-digit stem refuses (the minted form is lowercase).
+  for (const badMask of [
+    'deas-masks/3F2B1C4D5E6F4A7B8C9D0E1F2A3B4C5D6E7F8A9B0C1D2E3F4A5B6C7D8E9F0A1B.png',
+    'deas-masks/3f2b1c4d5e6f4a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1.png',
+  ]) {
+    expect(() => compileRecipe({ ...intent, regions: [{ mask: badMask, prompt: 'x' }] }, allow)).toThrow('regions');
+  }
+});
+
+// M3 (one-order parity): the TS regions arm sits AFTER the inputImage/inpaint arm exactly as
+// the native compiler's does — an inpaint-form row carrying regions compiles with both legs.
+test('regions compose with the inpaint legs after the inputImage arm', () => {
+  const nodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImage', 'LoadImageMask', 'ConditioningSetMask', 'ConditioningSetAreaPercentage', 'ConditioningCombine',
+    'VAEEncode', 'SetLatentNoiseMask', 'ImageCompositeMasked'];
+  const allow = { nodes, checkpoints: [intent.checkpoint], samplers: ['euler'], schedulers: ['normal'],
+    images: ['first.png'] };
+  const mask = 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png';
+  const g = compileRecipe({ ...intent, inputImage: 'first.png', denoise: 0.4, inputMask: mask,
+    regions: [{ area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'x' }] }, allow).graph;
+  // The inpaint legs built as usual...
+  expect(g['W'].class_type).toEqual('LoadImageMask');
+  expect(g['X'].class_type).toEqual('SetLatentNoiseMask');
+  expect(g['5'].inputs.latent_image).toEqual(['X', 0]);
+  // ...and the regions chain on top of them, base entry untouched.
+  expect(g['RY0'].inputs.conditioning_1).toEqual(['2', 0]);
+  expect(g['5'].inputs.positive).toEqual(['RY0', 0]);
+});
+
+// PR13 stage 1 — the area/temporal wall (mirror of jobs.rs compile + fill_plane's queue
+// door): an area locator on a temporal-latent family refuses — the stock area node's
+// percentage tuple dies against the family's 3-D latents at the sampler (measured live:
+// every anima/krea-2 area row fails with `tuple index out of range`); mask locators are
+// the temporal families' admitted form (measured 3/3 renders done); non-temporal families
+// keep both locators. Keyed off the resolved recipe's temporal flag, never family names.
+test('area regions on a temporal-latent family refuse, mask regions are admitted', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'ConditioningSetMask', 'ConditioningSetAreaPercentage', 'ConditioningCombine'];
+  const allow = { nodes, checkpoints: [], diffusionModels: ['anima.safetensors', 'krea2.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['stable_diffusion', 'krea2'], vaes: ['vae.safetensors'], samplers: ['euler'], schedulers: ['normal'] };
+  const anima = { ...intent, checkpoint: 'anima.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors', family: 'anima' } };
+  // The area locator refuses on the temporal recipe — by the key, the code and the law.
+  let caught: unknown;
+  try {
+    compileRecipe({ ...anima, regions: [{ area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'x' }] }, allow);
+  } catch (e) { caught = e; }
+  expect(caught).toBeInstanceOf(RecipeCompileError);
+  expect(caught).toMatchObject({ code: 'INVALID_INTENT', field: 'regions' });
+  expect((caught as Error).message).toContain('temporal latent families');
+  expect((caught as RecipeCompileError).remedy).toContain('mask locator');
+  // The clipType selection resolves the same temporal fact (krea2 -> krea-2).
+  expect(() => compileRecipe({ ...intent, checkpoint: 'krea2.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'krea2', vae: 'vae.safetensors' }, regions: [{ area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'x' }] }, allow)).toThrow(/temporal latent families/);
+  // Mask-only regions on a temporal family are admitted (measured working)...
+  const g = compileRecipe({ ...anima, regions: [{ mask: 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png', prompt: 'x' }] }, allow).graph;
+  expect(g['RM0'].inputs.image).toEqual('deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png');
+  expect(g['5'].inputs.positive).toEqual(['RY0', 0]);
+  // ...and a non-temporal row keeps the area locator unchanged.
+  const plain = compileRecipe({ ...intent, regions: [{ area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'x' }] }, { ...allow, nodes: [...allow.nodes, 'CheckpointLoaderSimple'], checkpoints: [intent.checkpoint] }).graph;
+  expect(plain['RG0'].class_type).toEqual('ConditioningSetAreaPercentage');
+});
+
+// PR13 stage 2 leg A — the invoke-style regions arm: the anima row with style:"invoke"
+// entries compiles the DaSiWa pack's DaSiWaRegionalAnimaPrompting node instead of the
+// ConditioningSet* chain; the node's MODEL output re-homes the sampler's model input and
+// its CONDITIONING output the positive link. Byte-parity with the native compiler is pinned
+// by the differential harness (jobs_tests.rs rides these shapes through both compilers).
+test('invoke-style regions compile the pack node and re-home both legs', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'DaSiWaRegionalAnimaPrompting'];
+  const allow = { nodes, checkpoints: [], diffusionModels: ['anima.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['stable_diffusion'], vaes: ['vae.safetensors'], samplers: ['euler'], schedulers: ['normal'] };
+  const anima = { ...intent, checkpoint: 'anima.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors', family: 'anima' } };
+  const g = compileRecipe({ ...anima, regions: [
+    { mask: 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png', prompt: 'a red umbrella', style: 'invoke', weight: 0.5 },
+    { mask: 'deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png', prompt: 'warm rim light', style: 'invoke' },
+  ] }, allow).graph;
+  // The node: model + the base anchor + one (conditioning, mask, strength) pair per region.
+  expect(g['RN0'].class_type).toEqual('DaSiWaRegionalAnimaPrompting');
+  expect(g['RN0'].inputs.model).toEqual(['1', 0] as const);
+  expect(g['RN0'].inputs.conditioning).toEqual(['2', 0] as const);
+  expect(g['RN0'].inputs.conditioning_1).toEqual(['RX0', 0] as const);
+  expect(g['RN0'].inputs.mask_1).toEqual(['RM0', 0] as const);
+  expect(g['RN0'].inputs.strength_1).toEqual(0.5);
+  expect(g['RN0'].inputs.conditioning_2).toEqual(['RX1', 0] as const);
+  expect(g['RN0'].inputs.mask_2).toEqual(['RM1', 0] as const);
+  expect(g['RN0'].inputs.strength_2).toEqual(1); // an absent weight is the stock integer 1
+  // The region encodes ride the row's clip source; the masks the inpaint law (red).
+  expect(g['RX0']).toEqual({ class_type: 'CLIPTextEncode', inputs: { text: 'a red umbrella', clip: ['C', 0] } });
+  expect(g['RM0']).toEqual({ class_type: 'LoadImageMask', inputs: { image: 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png', channel: 'red' } });
+  // The re-home: the sampler's model AND positive follow the node; the negative stays.
+  expect(g['5'].inputs.model).toEqual(['RN0', 0] as const);
+  expect(g['5'].inputs.positive).toEqual(['RN0', 1] as const);
+  expect(g['5'].inputs.negative).toEqual(['3', 0] as const);
+  // The stock arm's namespace is never minted by an invoke row.
+  expect(g['RG0']).toBeUndefined();
+  expect(g['RY0']).toBeUndefined();
+});
+
+test('invoke-style regions refuse by name: vocabulary, mask-shape, per-row, family', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'DaSiWaRegionalAnimaPrompting', 'ConditioningSetAreaPercentage', 'ConditioningSetMask', 'ConditioningCombine'];
+  const allow = { nodes, checkpoints: [], diffusionModels: ['anima.safetensors', 'krea2.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['stable_diffusion', 'krea2'], vaes: ['vae.safetensors'], samplers: ['euler'], schedulers: ['normal'] };
+  const anima = { ...intent, checkpoint: 'anima.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors', family: 'anima' } };
+  const mask = 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png';
+  const refuse = (row: unknown, needle: RegExp) => {
+    let caught: unknown;
+    try {
+      compileRecipe(row, allow);
+    } catch (e) { caught = e; }
+    expect(caught).toBeInstanceOf(RecipeCompileError);
+    expect(caught).toMatchObject({ code: 'INVALID_INPUT', field: 'regions' });
+    expect((caught as Error).message).toMatch(needle);
+  };
+  // the closed vocabulary
+  refuse({ ...anima, regions: [{ mask, prompt: 'x', style: 'turbo' }] }, /style/);
+  // the mask-shaped law
+  refuse({ ...anima, regions: [{ area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'x', style: 'invoke' }] }, /mask-shaped/);
+  // the per-row mechanism law
+  refuse({ ...anima, regions: [{ mask, prompt: 'x', style: 'invoke' }, { mask, prompt: 'y', style: 'stock' }] }, /per-row/);
+  // the family law: a row that names no family cannot prove one…
+  refuse({ ...intent, regions: [{ mask, prompt: 'x', style: 'invoke' }] }, /families only/);
+  // …and neither can a clipType-only selection (a clip type is not a family seat)
+  refuse({ ...intent, checkpoint: 'krea2.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'krea2', vae: 'vae.safetensors' }, regions: [{ mask, prompt: 'x', style: 'invoke' }] }, /families only/);
+  // …and a family OUTSIDE the three admitted ports refuses too
+  refuse({ ...intent, family: 'flux2', regions: [{ mask, prompt: 'x', style: 'invoke' }] }, /families only/);
+  // the diffusion.family seat names the family the same way — a named krea-2 row compiles
+  // to ITS OWN port node (leg B), with the same invoke surface the anima row pins
+  const kreaAllow = { ...allow, nodes: [...allow.nodes, 'DaSiWaRegionalKrea2Prompting'], diffusionModels: ['anima.safetensors', 'krea2.safetensors'], clipTypes: ['stable_diffusion', 'krea2'] };
+  const krea = compileRecipe({ ...intent, checkpoint: 'krea2.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'krea2', vae: 'vae.safetensors', family: 'krea-2' }, regions: [{ mask, prompt: 'x', style: 'invoke' }] }, kreaAllow).graph;
+  expect(krea['RN0'].class_type).toEqual('DaSiWaRegionalKrea2Prompting');
+  expect(krea['RN0'].inputs.conditioning_1).toEqual(['RX0', 0] as const);
+  expect(krea['5'].inputs.model).toEqual(['RN0', 0] as const);
+  expect(krea['5'].inputs.positive).toEqual(['RN0', 1] as const);
+  expect(krea['RG0']).toBeUndefined();
+  // the diffusion.family seat names anima too — admitted
+  const g = compileRecipe({ ...anima, regions: [{ mask, prompt: 'x', style: 'invoke' }] }, allow).graph;
+  expect(g['RN0'].class_type).toEqual('DaSiWaRegionalAnimaPrompting');
+  // "stock" is the unchanged default on every family
+  const stock = compileRecipe({ ...anima, regions: [{ mask, prompt: 'x', style: 'stock' }] }, allow).graph;
+  expect(stock['RG0'].class_type).toEqual('ConditioningSetMask');
+  expect(stock['RN0']).toBeUndefined();
+});
+
+// PR13 stage 2 leg B — the invoke arm branches the emitted node per family: an sdxl row
+// (the checkpoint-loader shape) compiles DaSiWaRegionalSdxlPrompting with the SAME invoke
+// input surface the anima row pins above; the differential harness in jobs_tests.rs rides
+// all three families through both compilers byte for byte.
+test('invoke-style regions on sdxl emit the sdxl port node', () => {
+  const nodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'DaSiWaRegionalSdxlPrompting'];
+  const allow = { nodes, checkpoints: [intent.checkpoint], diffusionModels: [], textEncoders: [], clipTypes: [], vaes: [], samplers: ['euler'], schedulers: ['normal'] };
+  const mask = 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png';
+  const g = compileRecipe({ ...intent, family: 'sdxl', regions: [
+    { mask, prompt: 'a red umbrella', style: 'invoke', weight: 1.5 },
+    { mask, prompt: 'warm rim light', style: 'invoke' },
+  ] }, allow).graph;
+  expect(g['RN0'].class_type).toEqual('DaSiWaRegionalSdxlPrompting');
+  // The same invoke surface: model + the base anchor + one (conditioning, mask, strength) pair per region.
+  expect(g['RN0'].inputs.conditioning_1).toEqual(['RX0', 0] as const);
+  expect(g['RN0'].inputs.mask_1).toEqual(['RM0', 0] as const);
+  expect(g['RN0'].inputs.strength_1).toEqual(1.5);
+  expect(g['RN0'].inputs.conditioning_2).toEqual(['RX1', 0] as const);
+  expect(g['RN0'].inputs.strength_2).toEqual(1); // an absent weight is the stock integer 1
+  // The re-home: the sampler's model AND positive follow the node; the negative stays.
+  expect(g['5'].inputs.positive).toEqual(['RN0', 1] as const);
+  expect(g['5'].inputs.negative).toEqual(['3', 0] as const);
+  // The stock arm's namespace is never minted by an invoke row.
+  expect(g['RG0']).toBeUndefined();
+  expect(g['RY0']).toBeUndefined();
+  // ...and the cap stays UNIFORM: the measured 2.0 ceiling refuses on sdxl too (leg B's
+  // judgment call — the fp16-overflow measurement was anima's; the cap is family-uniform).
+  let caught: unknown;
+  try {
+    compileRecipe({ ...intent, family: 'sdxl', regions: [{ mask, prompt: 'x', style: 'invoke', weight: 2.5 }] }, allow);
+  } catch (e) { caught = e; }
+  expect(caught).toBeInstanceOf(RecipeCompileError);
+  expect((caught as Error).message).toMatch(/caps weight at 2\.0/);
+});
+
+// PR13 stage 2 leg B — the MEASURED invoke weight cap (mirror of jobs.rs INVOKE_WEIGHT_CAP
+// and fill_plane's door arm): the invoke arm rides the LLM adapter's output scaling;
+// above 2.0 the scaled region conditioning overflows the model's fp16 activations
+// mid-denoise and the row renders BLACK (measured: 2.5 black at step 2, 3.0 black at two
+// seeds; 1.0/1.5/2.0 clean at both canvases). Refusal names the law and the fix BY NAME;
+// the stock style has no such limit (the 0..=10 range law stands).
+test('invoke-style regions cap weight at the measured 2.0, stock is exempt', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'DaSiWaRegionalAnimaPrompting', 'ConditioningSetMask', 'ConditioningCombine'];
+  const allow = { nodes, checkpoints: [], diffusionModels: ['anima.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['stable_diffusion'], vaes: ['vae.safetensors'], samplers: ['euler'], schedulers: ['normal'] };
+  const anima = { ...intent, checkpoint: 'anima.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors', family: 'anima' } };
+  const mask = 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png';
+  const refuse = (row: unknown, needle: RegExp) => {
+    let caught: unknown;
+    try {
+      compileRecipe(row, allow);
+    } catch (e) { caught = e; }
+    expect(caught).toBeInstanceOf(RecipeCompileError);
+    expect(caught).toMatchObject({ code: 'INVALID_INPUT', field: 'regions' });
+    expect((caught as Error).message).toMatch(needle);
+  };
+  // the measured band refuses: just over the ceiling, the measured black, the range cap
+  for (const weight of [2.01, 3, 10]) {
+    refuse({ ...anima, regions: [{ mask, prompt: 'x', style: 'invoke', weight }] }, /caps weight at 2\.0/);
+  }
+  // the refusal carries the measurement and the fix
+  let caught: unknown;
+  try {
+    compileRecipe({ ...anima, regions: [{ mask, prompt: 'x', style: 'invoke', weight: 2.5 }] }, allow);
+  } catch (e) { caught = e; }
+  expect(caught).toBeInstanceOf(RecipeCompileError);
+  expect((caught as Error).message).toMatch(/renders black/);
+  expect((caught as Error).message).toMatch(/style "stock"/);
+  // the boundary itself admits, and the floor stays 0
+  const g = compileRecipe({ ...anima, regions: [{ mask, prompt: 'x', style: 'invoke', weight: 2 }] }, allow).graph;
+  expect(g['RN0'].inputs.strength_1).toEqual(2);
+  expect(compileRecipe({ ...anima, regions: [{ mask, prompt: 'x', style: 'invoke', weight: 0 }] }, allow).graph['RN0'].class_type)
+    .toEqual('DaSiWaRegionalAnimaPrompting');
+  // the cap is INVOKE-ONLY: stock weight 10 still compiles the Set chain
+  const stock = compileRecipe({ ...anima, regions: [{ mask, prompt: 'x', style: 'stock', weight: 10 }] }, allow).graph;
+  expect(stock['RG0'].class_type).toEqual('ConditioningSetMask');
+  expect(stock['RN0']).toBeUndefined();
+  // ...and an absent style rides the stock arm with the same exemption
+  const bare = compileRecipe({ ...anima, regions: [{ mask, prompt: 'x', weight: 10 }] }, allow).graph;
+  expect(bare['RG0'].class_type).toEqual('ConditioningSetMask');
+});
+
+// Red-team C1 — the invoke weight cap is ROW-LEVEL: the row's mechanism routes every
+// entry through the invoke arm when any entry says "invoke", so an UNSTYPED entry's
+// weight over the cap must refuse BY NAME (it used to slip past the per-entry wall and
+// render black). The same row with every weight at the ceiling compiles.
+test('invoke weight cap is row-level: unstyled entries over the cap refuse', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'DaSiWaRegionalAnimaPrompting', 'ConditioningSetMask', 'ConditioningCombine'];
+  const allow = { nodes, checkpoints: [], diffusionModels: ['anima.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['stable_diffusion'], vaes: ['vae.safetensors'], samplers: ['euler'], schedulers: ['normal'] };
+  const anima = { ...intent, checkpoint: 'anima.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors', family: 'anima' } };
+  const mask = 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png';
+  let caught: unknown;
+  try {
+    compileRecipe({ ...anima, regions: [
+      { mask, prompt: 'x', style: 'invoke' },
+      { mask, prompt: 'y', weight: 5 },
+    ] }, allow);
+  } catch (e) { caught = e; }
+  expect(caught).toBeInstanceOf(RecipeCompileError);
+  expect(caught).toMatchObject({ code: 'INVALID_INPUT', field: 'regions' });
+  expect((caught as Error).message).toMatch(/regions\[1\]\.weight/);
+  expect((caught as Error).message).toMatch(/caps weight at 2\.0/);
+  // the same row with every weight at the ceiling compiles
+  const g = compileRecipe({ ...anima, regions: [
+    { mask, prompt: 'x', style: 'invoke' },
+    { mask, prompt: 'y', weight: 2 },
+  ] }, allow).graph;
+  expect(g['RN0'].class_type).toEqual('DaSiWaRegionalAnimaPrompting');
+});
+
+// PR13 stage 2 leg A red-team — the invoke arm's refine walls (mirror of jobs.rs +
+// fill_plane's door): invoke regional masking is FULL-FRAME, and the ported token grid
+// derives from the mask's aspect — a refine that tiles the frame or changes the canvas
+// aspect misaligns the mask layout silently. The tiled wall answers BEFORE the temporal
+// recipe check (anima IS temporal-latent; the row's own style choice is the law it
+// violated). The fixture canvas is 512x512.
+test('invoke-style regions refuse a tiled or aspect-changing refine', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
+    'LoadImageMask', 'DaSiWaRegionalAnimaPrompting', 'ConditioningSetMask', 'ConditioningCombine', 'VAEEncode', 'DEAS_ImagePostprocessGate'];
+  const allow = { nodes, checkpoints: [], diffusionModels: ['anima.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['stable_diffusion'], vaes: ['vae.safetensors'], samplers: ['euler'], schedulers: ['normal'] };
+  const anima = { ...intent, checkpoint: 'anima.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors', family: 'anima' } };
+  const mask = 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png';
+  const refuse = (row: unknown, needle: RegExp) => {
+    let caught: unknown;
+    try { compileRecipe(row, allow); } catch (e) { caught = e; }
+    expect(caught).toBeInstanceOf(RecipeCompileError);
+    expect(caught).toMatchObject({ code: 'INVALID_INPUT', field: 'regions' });
+    expect((caught as Error).message).toMatch(needle);
+  };
+  const invokeRegions = [{ mask, prompt: 'x', style: 'invoke' as const }];
+  // (1) invoke + tiled refine: the invoke law, named before the temporal recipe check.
+  refuse({ ...anima, regions: invokeRegions, refine: { width: 512, height: 512, denoise: 0.4, tiled: { tileWidth: 256, tileHeight: 256, overlap: 32 } } }, /full-frame/);
+  // (2) invoke + aspect-changing refine (2:3 against the square canvas): refuses.
+  refuse({ ...anima, regions: invokeRegions, refine: { width: 512, height: 768, denoise: 0.4 } }, /aspect/);
+  // A same-aspect refine is admitted (the fallback's pair class holds).
+  const g = compileRecipe({ ...anima, regions: invokeRegions, refine: { width: 512, height: 512, denoise: 0.4 } }, allow).graph;
+  expect(g['RN0'].class_type).toEqual('DaSiWaRegionalAnimaPrompting');
+  // The stock arm is untouched: a stock row's same-size refine compiles the Set chain.
+  const stock = compileRecipe({ ...anima, regions: [{ mask, prompt: 'x' }], refine: { width: 512, height: 512, denoise: 0.4 } }, allow).graph;
+  expect(stock['RG0'].class_type).toEqual('ConditioningSetMask');
+  expect(stock['RN0']).toBeUndefined();
 });

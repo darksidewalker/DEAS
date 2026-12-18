@@ -67,14 +67,30 @@ pub(crate) fn apply(graph: &mut Value, intent: &Value) {
                     "keep":inputs["upscale_model"]}),
             )),
             Some("DaSiWaH3ContinuitySegmentDecode") => {
-                let (w, h) = (intent["width"].as_u64(), intent["height"].as_u64());
-                match (w, h, frames(intent)) {
-                    (Some(w), Some(h), Some(f)) if f > 1 => Some((
-                        "latent",
-                        json!({"value":inputs["latent"],"extra_bytes":w * h * f * RGB_F32,
-                            "keep":inputs["vae"]}),
-                    )),
-                    _ => None,
+                // D6 (2026-12-17): the pack's segment validator (h3_continuity/
+                // validation.py::render_latent) walks the SegmentDecode's `latent`
+                // edge and accepts ONLY SegmentPrepare-direct or a
+                // TiledUpscale/Hi-Res-Regenerate hop through it. A DEAS_RamReserve
+                // pass-through there is none of those, so a legal segment graph fails
+                // the pack's OWN validation at the Director Guide ("Wire Segment
+                // Prepare.render_latent and segment_context ... to one Segment
+                // Decode.") - segment mode died at the Guide while full mode (which
+                // never runs that check) rendered and auto-joined fine. On a
+                // segment-output row the latent edge therefore stays
+                // SegmentPrepare-direct; the full-timeline row keeps its reserve
+                // byte-for-byte (its validator leg never sees the edge).
+                if intent["h3"]["continuity"]["outputMode"].as_str() == Some("segment") {
+                    None
+                } else {
+                    let (w, h) = (intent["width"].as_u64(), intent["height"].as_u64());
+                    match (w, h, frames(intent)) {
+                        (Some(w), Some(h), Some(f)) if f > 1 => Some((
+                            "latent",
+                            json!({"value":inputs["latent"],"extra_bytes":w * h * f * RGB_F32,
+                                "keep":inputs["vae"]}),
+                        )),
+                        _ => None,
+                    }
                 }
             }
             _ => None,
@@ -170,5 +186,39 @@ mod tests {
             "no size: no reserve"
         );
         assert_eq!(g["RVD"]["inputs"]["samples"], json!(["RRRVD", 0]));
+    }
+
+    #[test]
+    fn a_segment_output_row_keeps_the_segment_decode_latent_direct() {
+        // D6 (2026-12-17): the pack's segment validator (render_latent) accepts only
+        // SegmentPrepare-direct or a TiledUpscale/Hi-Res-Regenerate hop on the
+        // SegmentDecode's latent edge, so a segment-output row must NOT get a
+        // DEAS_RamReserve pass-through there (it made the segment graph fail the
+        // pack's own validation at the Guide). The full-timeline row keeps its
+        // reserve byte-for-byte.
+        let mut seg = relay_graph();
+        let seg_intent = json!({"width":1216,"height":704,"frames":192,
+                                "h3":{"continuity":{"outputMode":"segment"}}});
+        apply(&mut seg, &seg_intent);
+        assert_eq!(
+            seg["SD"]["inputs"]["latent"],
+            json!(["SP", 0]),
+            "the segment row's latent edge stays SegmentPrepare-direct"
+        );
+        assert!(
+            seg.get("RRSD").is_none(),
+            "no reserve pass-through on a segment row"
+        );
+
+        let mut full = relay_graph();
+        let full_intent = json!({"width":1216,"height":704,"frames":192,
+                                 "h3":{"continuity":{"outputMode":"full"}}});
+        apply(&mut full, &full_intent);
+        assert_eq!(
+            full["SD"]["inputs"]["latent"],
+            json!(["RRSD", 0]),
+            "the full-timeline row keeps its reserve"
+        );
+        assert_eq!(full["RRSD"]["inputs"]["value"], json!(["SP", 0]));
     }
 }

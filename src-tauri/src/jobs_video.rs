@@ -706,10 +706,26 @@ fn dial_curves(i: &Value) -> bool {
 }
 
 pub(crate) fn dial_file(s: &str) -> bool {
-    s.strip_prefix("dials/")
-        .is_some_and(|rest| !rest.is_empty())
-        && model_name(s)
-        && s.to_ascii_lowercase().ends_with(".safetensors")
+    // Owner ruling 2026-12-17: a BARE name is legal and resolves to the seat — the files
+    // stay in the loras folder for the dial designer's intent, the author does not fight
+    // the path grammar. `dials/<name>` stays legal and unchanged.
+    if let Some(rest) = s.strip_prefix("dials/") {
+        return !rest.is_empty()
+            && model_name(s)
+            && s.to_ascii_lowercase().ends_with(".safetensors");
+    }
+    !s.contains('/') && model_name(s) && s.to_ascii_lowercase().ends_with(".safetensors")
+}
+
+/// The seat form of a dial name: `dials/<name>` verbatim, a bare name prefixed. Every
+/// consumer (the emitted rack rows, the still rack, the loras-seat stat) reads this, so a
+/// bare name and its seat form are ONE file to the shelf law.
+pub(crate) fn dial_ref(s: &str) -> String {
+    if s.starts_with("dials/") {
+        s.to_owned()
+    } else {
+        format!("dials/{s}")
+    }
 }
 
 /// One rack row, mirroring the pack's `presets.py::preset_rows` and `timecurve.py::check_spec`
@@ -737,7 +753,7 @@ pub(crate) fn validate_dial_row(r: &Value) -> Result<(), String> {
         return Err("Invalid dials: a row is {dial, strength, on?, time?}".into());
     }
     if !r["dial"].as_str().is_some_and(dial_file) {
-        return Err("Invalid dials: dial must be a .safetensors file inside dials/ (forward slashes, no traversal)".into());
+        return Err("Invalid dials: dial must be a .safetensors file inside dials/ (forward slashes, no traversal) - a BARE name (no slash) is legal and resolves to dials/<name>".into());
     }
     if !finite(&r["strength"], -DIAL_LEVEL, DIAL_LEVEL) {
         return Err(format!(
@@ -911,7 +927,7 @@ fn dial_rack(i: &Value) -> Option<String> {
     };
     let rows: Vec<Value> = active_dials(i)
         .map(|r| {
-            let mut row = json!({"dial":r["dial"],"strength":r["strength"]});
+            let mut row = json!({"dial":dial_ref(r["dial"].as_str().unwrap_or_default()),"strength":r["strength"]});
             if let Some(t) = r.get("time") {
                 let points = if offset == 0.0 {
                     t["points"].clone()
@@ -948,7 +964,7 @@ fn dial_rack(i: &Value) -> Option<String> {
 /// fires. `None` without an active row.
 pub(crate) fn still_dial_rack(i: &Value) -> Option<String> {
     let rows: Vec<Value> = active_dials(i)
-        .map(|r| json!({"dial": r["dial"], "strength": r["strength"]}))
+        .map(|r| json!({"dial": dial_ref(r["dial"].as_str().unwrap_or_default()), "strength": r["strength"]}))
         .collect();
     (!rows.is_empty()).then(|| Value::Array(rows).to_string())
 }
@@ -3245,7 +3261,13 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
     }
     required.extend(crate::jobs_video_post::requirements(&i["videoPost"]));
     // Dial files live in models/loras/dials, so the backend lists them with the LoRAs.
-    let dials: Vec<&str> = active_dials(i).filter_map(|r| r["dial"].as_str()).collect();
+    // Only SEAT-FORM names ride the prepare prerequisite: a bare name is proven by the
+    // queue's dial-file stat wall (check_dial_rack_files), and the backend's loras list
+    // spells the seat, so a bare name here would be a false refusal.
+    let dials: Vec<&str> = active_dials(i)
+        .filter_map(|r| r["dial"].as_str())
+        .filter(|name| name.starts_with("dials/"))
+        .collect();
     if !dials.is_empty() {
         required.push(("loras", dials));
     }

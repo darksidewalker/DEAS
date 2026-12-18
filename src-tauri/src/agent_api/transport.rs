@@ -133,6 +133,9 @@ mod tests {
                 Arc::new(watchdog::WatchdogSeams::defaults_for_tests()),
             )),
             ledger: Arc::new(idempotency::Ledger::new(&PathBuf::from("."))),
+            masks: Arc::new(super::super::mask_ledger::MaskLedger::new(&PathBuf::from(
+                ".",
+            ))),
             resume: Arc::new(resume::ResumeWatch::scripted_for_tests(Arc::new(
                 resume::ScriptProbe::always(true),
             ))),
@@ -166,6 +169,9 @@ mod tests {
         // The ledger captured app-data at construction too (file-backed state):
         // repointing keeps its rows inside the tempdir, never the crate tree.
         plane.ledger = Arc::new(idempotency::Ledger::new(&plane.app_data));
+        // The mask ledger captured app-data at construction too: same repointing
+        // law, so no test ever writes deas-agent-masks.json into the crate tree.
+        plane.masks = Arc::new(super::super::mask_ledger::MaskLedger::new(&plane.app_data));
         plane
     }
 
@@ -1277,6 +1283,10 @@ mod tests {
         // (sever.rs one home), the journal names the trigger, and W3-9's honest
         // posture rides the answer (the scripted plane has no restore word).
         // W3-10: a second door call answers jobUnknown — no double arm.
+        // The cycle fence is a process-wide static, so this fence-reaching test
+        // holds the test gate like every other one, or it contends under a
+        // parallel full-suite run.
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         let plane = plane_with_app_data(dir.path());
         let journal = Arc::clone(plane.watchdog.journal());
@@ -1426,6 +1436,7 @@ mod tests {
         // Full keyed cycle: the running row lands before the drive, the
         // completion hook flips it terminal, the re-POST answers the (c)
         // duplicate, and the durable bytes carry only the digest.
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             dir.path().join(super::super::guard::FILE),
@@ -1482,6 +1493,10 @@ mod tests {
     #[tokio::test]
     async fn generate_without_a_key_leaves_the_ledger_file_uncreated() {
         // The missing-key path is unchanged: no lookup, no append, no file.
+        // The cycle fence is a process-wide static, so this fence-reaching test
+        // holds the test gate like every other one, or it contends under a
+        // parallel full-suite run.
+        let _gate = crate::resources::fence_test_gate();
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             dir.path().join(super::super::guard::FILE),
@@ -1714,8 +1729,8 @@ mod tests {
         assert_eq!(body["count"], ALL_KINDS.len());
         assert_eq!(
             ALL_KINDS.len(),
-            27,
-            "the closed taxonomy is 27 words (LEG M12 grew prepareRefused + spoolFull; LEG MEDIA-1 grew inputMissing + capExceeded; the 2026-12-06 RefMod existence law grew refmodMissing — a RefMod bundle absent from the refmods folder is its own refusal class, not an absent input placement; the 2026-12-06 model-file existence law grew modelMissing — an upscale model, a refine upscale model or a latent upscaler absent from the models library is refused at the queue, not at the backend after the card is bought)"
+            28,
+            "the closed taxonomy is 28 words (LEG M12 grew prepareRefused + spoolFull; LEG MEDIA-1 grew inputMissing + capExceeded; the 2026-12-06 RefMod existence law grew refmodMissing — a RefMod bundle absent from the refmods folder is its own refusal class, not an absent input placement; the 2026-12-06 model-file existence law grew modelMissing — an upscale model, a refine upscale model or a latent upscaler absent from the models library is refused at the queue, not at the backend after the card is bought; PR12 leg B grew maskSlotBusy — a mask buffer slot held by a LIVE queue row is its own resource-conflict class, and CYCLE_IN_FLIGHT is fenced to the cycle fence by the docs, never a slot hold)"
         );
         let kinds = body["kinds"].as_array().expect("kinds array");
         assert_eq!(kinds.len(), ALL_KINDS.len());
@@ -2759,6 +2774,7 @@ mod tests {
             ("POST", "/v1/fingerprint"),
             ("POST", "/v1/refmods"),
             ("POST", "/v1/dials"),
+            ("GET", "/v1/dials"),
             ("GET", "/v1/dials/{id}"),
         ];
         for (method, path) in indexed {
@@ -2776,8 +2792,8 @@ mod tests {
         }
         assert_eq!(
             routes::ROUTE_INDEX.len(),
-            48,
-            "the closed index: +3 RefMod doors (M9e, M9e-close), +4 MEDIA-1 byte doors (the outputs list, two byte reads, the promote door), +1 one-segment root output read (M16 FIX-A, the MEDIA-1 flag), +2 bench declutter doors (M17b, ruling E22: inputs + outputs), -5 download doors (E25, LEG AF2-M19b: the whole /v1/downloads set deleted — models are CALL + SCAN only over this API), +2 continuity doors (AF2-M25b: the sessions clip read and the video prepare), +1 rescan door (AF2-M27: POST /v1/models/refresh — the agent's own call for the stock index refresh that recomputes component and family stamps), and -1 row at AF2-M29: the M16 one-segment root read and the LEG MEDIA-1 two-segment output read RETIRE into one catch-all row GET /v1/files/outputs/{{*path}} (video-ready subfolder reads; the outputFileRead operation survives, outputFileReadRoot retires with its row), +1 join door (AF2-M31: POST /v1/videos/join - the final cut of the H3-continuity chain, one model-free DaSiWaH3ClipAssemble row), +1 story door (AF2-M32: POST /v1/videos/story - a whole H3 continuation chain as ONE atomic batch of ordinary accepted rows; the drain substitutes each step's parent clip id at resolution, stock validate_continuity re-runs on the resolved block before prepare, and an unreplaced '@story' is stock-illegal ON PURPOSE), +2 dial doors (2026-12-10 dial door leg: POST /v1/dials enqueue + GET /v1/dials/{{id}} status - the dial-creation queue row's HTTP face, drained under the cycle law)"
+            54,
+            "the closed index: +3 RefMod doors (M9e, M9e-close), +4 MEDIA-1 byte doors (the outputs list, two byte reads, the promote door), +1 one-segment root output read (M16 FIX-A, the MEDIA-1 flag), +2 bench declutter doors (M17b, ruling E22: inputs + outputs), -5 download doors (E25, LEG AF2-M19b: the whole /v1/downloads set deleted — models are CALL + SCAN only over this API), +2 continuity doors (AF2-M25b: the sessions clip read and the video prepare), +1 rescan door (AF2-M27: POST /v1/models/refresh — the agent's own call for the stock index refresh that recomputes component and family stamps), and -1 row at AF2-M29: the M16 one-segment root read and the LEG MEDIA-1 two-segment output read RETIRE into one catch-all row GET /v1/files/outputs/{{*path}} (video-ready subfolder reads; the outputFileRead operation survives, outputFileReadRoot retires with its row), +1 join door (AF2-M31: POST /v1/videos/join - the final cut of the H3-continuity chain, one model-free DaSiWaH3ClipAssemble row), +1 story door (AF2-M32: POST /v1/videos/story - a whole H3 continuation chain as ONE atomic batch of ordinary accepted rows; the drain substitutes each step's parent clip id at resolution, stock validate_continuity re-runs on the resolved block before prepare, and an unreplaced '@story' is stock-illegal ON PURPOSE), +2 dial doors (2026-12-10 dial door leg: POST /v1/dials enqueue + GET /v1/dials/{{id}} status - the dial-creation queue row's HTTP face, drained under the cycle law), +3 mask buffer doors (PR12 leg B: POST /v1/masks the content-addressed slot write, GET /v1/masks the full 20-slot table, GET /v1/masks/{{lane}}/{{slot}} the slot's bytes — the closed family the buffer-mask design §2 names), +1 paint door (PR14: POST /v1/masks/paint — the server-side brush mask rasterizer: the closed JSON brush grammar, the stamps, the row-chain blur convention, the work bound and the grayscale PNG encode — riding the SAME content-addressed buffer write the byte door uses), +1 colour paint door (PR15 leg A: POST /v1/images/paint — the server-side colour rasterizer: the closed JSON colour grammar, per-op clip-to-its-own-shape law the premise test measured, fixed-point integer alpha, the work bound and the RGB PNG encode — landing content-addressed under deas-inputs/paints/ through the uploads placement grammar, and emitting NO mask), +1 dial shelf listing (owner ruling 2026-12-17: GET /v1/dials — the dial seat's names in seat form, so an agent never guesses a dial name)"
         );
     }
 
@@ -3819,7 +3835,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_refmod_status_door_answers_jobunknown_naming_an_unknown_id() {
+    async fn the_refmod_status_door_answers_the_missing_state_for_an_unknown_id() {
         let dir = tempfile::tempdir().expect("tempdir");
         let app = refmod_plane(
             dir.path(),
@@ -3828,16 +3844,11 @@ mod tests {
                     .status_refusing("Unknown RefMod export"),
             ),
         );
+        // Owner ruling 2026-12-17: an id this plane never submitted is the closed `missing`
+        // STATE the stock set carries, not an error word.
         let (status, body) = call(&app, test_request("/v1/refmods/no-such-export")).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-        assert_eq!(
-            body["reason"], "jobUnknown",
-            "the existing word, never a new one"
-        );
-        assert!(
-            hint(&body).contains("no-such-export") && hint(&body).contains("Unknown RefMod export"),
-            "the hint names the id and rides the stock refusal string: {body}"
-        );
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["refmod"]["state"], "missing", "{body}");
     }
 
     #[tokio::test]
@@ -4382,6 +4393,134 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["reason"], "routeNotFound");
+    }
+
+    /// PR15 leg B, defect 2: the painted image the colour door mints at
+    /// `deas-inputs/paints/<sha256>.png` must be readable back through the SAME
+    /// byte door — the one-segment `{name}` row answered `routeNotFound` for it
+    /// with and without the `deas-inputs/` prefix while the bytes sat on disk and
+    /// a row could already reference them. The catch-all reaches it by literal
+    /// segments AND by the percent-encoded form, the Range subset is intact, and
+    /// every containment refusal still fires on the multi-segment form.
+    #[tokio::test]
+    async fn the_input_byte_door_reaches_a_nested_placement_and_keeps_its_wall() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let source = paint_source(inputs.path(), "deas-inputs/base.png", [0, 0, 0]);
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        // THE ROUND TRIP: paint, then fetch the painted bytes.
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "type": "round",
+                                      "shape": "ellipse", "x": 32, "y": 32,
+                                      "size": 16}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        assert_eq!(
+            placement,
+            format!(
+                "deas-inputs/paints/{}.png",
+                body["sha256"].as_str().expect("sha")
+            )
+        );
+        // The literal multi-segment form (three segments under the root).
+        let (status, headers, bytes) =
+            call_raw(&app, test_request(&format!("/v1/files/inputs/{placement}"))).await;
+        assert_eq!(status, StatusCode::OK, "{status}");
+        assert_eq!(bytes.len(), body["bytes"].as_u64().expect("bytes") as usize);
+        assert_eq!(headers["content-type"], "image/png");
+        assert_eq!(headers["accept-ranges"], "bytes");
+        assert_eq!(
+            bytes,
+            placed_paint(inputs.path(), &placement),
+            "the bytes on disk are the bytes served"
+        );
+        // The percent-encoded single-segment form still lands (the M16 idiom).
+        let encoded = placement.replace('/', "%2F");
+        let (status, _, encoded_bytes) =
+            call_raw(&app, test_request(&format!("/v1/files/inputs/{encoded}"))).await;
+        assert_eq!(status, StatusCode::OK, "{status}");
+        assert_eq!(
+            encoded_bytes, bytes,
+            "the encoded form serves the same bytes"
+        );
+        // A percent-encoded segment that CARRIES slashes splits like the literal
+        // form (the outputs door's law, mirrored).
+        let mixed = "deas-inputs%2Fpaints".to_owned() + "/" + body["sha256"].as_str().expect("sha");
+        let (status, _, mixed_bytes) =
+            call_raw(&app, test_request(&format!("/v1/files/inputs/{mixed}.png"))).await;
+        assert_eq!(status, StatusCode::OK, "{status}");
+        assert_eq!(mixed_bytes, bytes, "a mixed encoding splits the same way");
+        // The Range subset is intact on the nested form.
+        let (status, headers, bytes) = call_raw(
+            &app,
+            get_request_with(
+                &format!("/v1/files/inputs/{placement}"),
+                &[("range", "bytes=0-7")],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(bytes.len(), 8);
+        assert_eq!(
+            headers["content-range"],
+            format!("bytes 0-7/{}", body["bytes"].as_u64().expect("bytes")),
+            "the range law states the whole file's size"
+        );
+        assert!(
+            bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "the head of the file"
+        );
+        // THE CONTAINMENT WALL, on the multi-segment form: traversal, absolute
+        // and backslash forms, dot forms and an empty segment all refuse.
+        for path in [
+            "/v1/files/inputs/deas-inputs/../../secret.png",
+            "/v1/files/inputs/deas-inputs%2F..%2Fsecret.png",
+            "/v1/files/inputs/%2E%2E/deas-inputs/base.png",
+            "/v1/files/inputs/C%3A%5Cwindows.png",
+            "/v1/files/inputs/%2Froot.png",
+            "/v1/files/inputs/deas-inputs//base.png",
+            "/v1/files/inputs/deas-inputs/./base.png",
+        ] {
+            let (status, body) = call(&app, test_request(path)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+            assert_eq!(body["reason"], "bodyInvalid", "{path}: {body}");
+        }
+        // A missing nested placement is still the honest 404.
+        let (status, body) = call(
+            &app,
+            test_request("/v1/files/inputs/deas-inputs/paints/00000000.png"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["reason"], "routeNotFound");
+        // The grammar ceiling: eleven segments refuse and name the law.
+        let deep = (0..11)
+            .map(|index| format!("seg{index}"))
+            .collect::<Vec<String>>()
+            .join("/");
+        let (status, body) = call(&app, test_request(&format!("/v1/files/inputs/{deep}"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid");
+        assert!(
+            hint(&body).contains("at most 10"),
+            "names the ceiling: {body}"
+        );
+        assert!(
+            hint(&body).contains("8 subfolder segments"),
+            "derives it from the placement grammar: {body}"
+        );
+        // ... and the ceiling itself is legal: the E22 deepest form is ten.
+        let deepest = (0..9)
+            .map(|index| format!("seg{index}"))
+            .collect::<Vec<String>>()
+            .join("/");
+        let (status, body) = call(&app, test_request(&format!("/v1/files/inputs/{deepest}"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(
+            body["reason"], "routeNotFound",
+            "the grammar admits it; the file is absent"
+        );
     }
 
     #[tokio::test]
@@ -5790,4 +5929,1753 @@ mod tests {
 
         server.abort();
     }
+
+    /* ---------------- PR12 LEG B: THE MASK BUFFER DOORS ----------------
+    (design §2; the decisions cited in docs/PR12-BUFFER-MASKS-DESIGN.md §7
+    and docs/PR12-REDTEAM.md. The doors ride the router like every door
+    family in this file; the ledger's own slot law carries its unit pins in
+    mask_ledger.rs and the slot-form grammar in e16.rs.) */
+
+    /// A plane for the mask doors: app-data in the controlled tempdir (the
+    /// spool, the ledger and the caps all live there via `plane_with_app_data`)
+    /// and the input root injected — the shelf the buffer writes.
+    fn mask_plane(dir: &std::path::Path, inputs: &std::path::Path) -> PlaneState {
+        let mut plane = plane_with_app_data(dir);
+        plane.input_root = Some(inputs.to_path_buf());
+        plane
+    }
+
+    /// The sha256 of the bytes, the door's own content-address law mirrored for
+    /// the assertion (the placement name IS the digest).
+    fn sha_of(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    /// One live spool row naming `placement` as its inputMask (the extras arm:
+    /// a row the bench claim collector reads through its flat intent).
+    fn mask_claim_row(id: &str, placement: &str, status: spool::RowStatus) -> spool::QueueRow {
+        spool::QueueRow {
+            id: id.to_owned(),
+            created_at: spool::now_ms(),
+            status,
+            envelope: serde_json::json!({}),
+            slots: super::super::fill_plane::Slots::default(),
+            extras: serde_json::from_str(&format!(r#"{{"inputMask":"{placement}"}}"#))
+                .expect("extras parse"),
+            job_id: None,
+            story_link: None,
+        }
+    }
+
+    /// A drain-ready inpaint row naming the mask slot form (the resolver slots
+    /// ride exactly the shipped i2i fixture's shape; the mask is the slot form
+    /// under test).
+    fn inpaint_row_naming(mask: &str) -> String {
+        format!(
+            r#"{{"family":"anima","mode":"inpaint","checkpoint":"anima/something.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{{"textEncoder":"qwen3-0.6b.safetensors","clipType":"stable_diffusion","vae":"wan_2.1_vae.safetensors","family":"anima"}},"inputImage":"deas-inputs/pic.png","inputMask":"{mask}","dials":{{"denoise":0.8}}}}"#
+        )
+    }
+
+    /// The receipt envelope's inputMask echo value, `None` when the row carries no
+    /// mask (PR12 F1: the receipt must name which mask the row renders).
+    fn envelope_input_mask(envelope: &Value) -> Option<Value> {
+        envelope["fields"]
+            .as_array()?
+            .iter()
+            .find(|field| field["field"] == "inputMask")
+            .map(|field| field["value"].clone())
+    }
+
+    /// The POST door's happy path: raw PNG bytes land content-addressed at the
+    /// chosen slot and the answer carries the door's OWN resolved values
+    /// (PR10c echo law) — the six keys the design pins.
+    #[tokio::test]
+    async fn the_mask_write_door_places_content_addressed_bytes_and_answers_the_six_keys() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let body_bytes = png_body(64);
+        let sha = sha_of(&body_bytes);
+        let (status, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", body_bytes.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["lane"], "inpaint");
+        assert_eq!(body["slot"], 1);
+        assert_eq!(
+            body["placement"],
+            format!("deas-masks/{sha}.png"),
+            "the placement IS the content address: {body}"
+        );
+        assert_eq!(body["bytes"], 64);
+        assert_eq!(body["sha256"], sha);
+        // The file on disk holds exactly the bytes that arrived.
+        let path = inputs
+            .path()
+            .join(format!("deas-masks/{sha}.png").replace('/', std::path::MAIN_SEPARATOR_STR));
+        assert_eq!(
+            std::fs::read(&path).expect("the placement file"),
+            body_bytes,
+            "the shelf holds the body's bytes"
+        );
+    }
+
+    /// The auto law at the door: the lowest free slot fills in order, and a
+    /// full lane's next write replaces the OLDEST record (the ledger's own law,
+    /// one home — the door rides it).
+    #[tokio::test]
+    async fn the_auto_slot_takes_the_lowest_free_then_replaces_the_oldest() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        for i in 0..10u64 {
+            let bytes = png_body(64 + i as usize);
+            let (status, body) = call(&app, raw_post("/v1/masks?lane=inpaint", bytes)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(
+                body["slot"],
+                i + 1,
+                "the lowest free fills in order: {body}"
+            );
+        }
+        // The lane is full: the next write replaces the OLDEST (slot 1).
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let bytes = png_body(999);
+        let (status, body) = call(&app, raw_post("/v1/masks?lane=inpaint", bytes)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["slot"], 1, "a full lane replaces the oldest: {body}");
+        // The table: ten held rows, never more.
+        let (status, body) = call(&app, test_request("/v1/masks?lane=inpaint")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rows = body["rows"].as_array().expect("rows");
+        assert_eq!(rows.len(), 10, "the cap IS the slot count: {body}");
+        assert!(rows.iter().all(|row| row["state"] == "held"));
+    }
+
+    /// An occupied slot replaces ONLY that slot: a sibling slot keeps its record
+    /// and its bytes.
+    #[tokio::test]
+    async fn an_occupied_slot_replaces_only_that_slot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let first = png_body(64);
+        let (_, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=3", first.clone()),
+        )
+        .await;
+        assert_eq!(body["slot"], 3);
+        let sibling = png_body(80);
+        let (_, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=4", sibling.clone()),
+        )
+        .await;
+        assert_eq!(body["slot"], 4);
+        // The replacement at slot 3 keeps the slot, carries the new address.
+        let second = png_body(96);
+        let second_sha = sha_of(&second);
+        let (status, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=3", second.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["slot"], 3, "the replacement keeps the slot");
+        assert_eq!(body["sha256"], second_sha);
+        // Slot 4's record is untouched by the law.
+        let (_, body) = call(&app, test_request("/v1/masks?lane=inpaint")).await;
+        let rows = body["rows"].as_array().expect("rows");
+        let slot4 = rows.iter().find(|row| row["slot"] == 4).expect("slot 4");
+        assert_eq!(
+            slot4["sha256"],
+            sha_of(&sibling),
+            "the sibling keeps its bytes"
+        );
+        // And the new bytes are on disk at their own content address.
+        let path = inputs.path().join(
+            format!("deas-masks/{second_sha}.png").replace('/', std::path::MAIN_SEPARATOR_STR),
+        );
+        assert_eq!(std::fs::read(path).expect("the replacement file"), second);
+    }
+
+    /// THE LIVE-ROW GUARD (PR12 decision 4): a POST to an occupied slot whose
+    /// placement a LIVE row references refuses 409 maskSlotBusy naming the slot
+    /// and the row; once the row is terminal the write lands. The claim set is
+    /// the bench door's own collector, so the two doors can never disagree.
+    #[tokio::test]
+    async fn a_live_row_holds_the_slot_until_it_is_terminal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let plane = mask_plane(dir.path(), inputs.path());
+        let app = router(plane.clone());
+        let first = png_body(64);
+        let (_, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", first.clone()),
+        )
+        .await;
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        // A live (queued) row references the slot's placement.
+        plane
+            .spool
+            .append(&mask_claim_row(
+                "live-row",
+                &placement,
+                spool::RowStatus::Queued,
+            ))
+            .expect("row queued");
+        let second = png_body(80);
+        let (status, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", second.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["reason"], "maskSlotBusy");
+        assert_eq!(body["error"], "MASK_SLOT_BUSY");
+        let hint = body["hint"].as_str().expect("hint");
+        assert!(hint.contains("inpaint/1"), "names the slot: {hint}");
+        assert!(hint.contains("live-row"), "names the claiming row: {hint}");
+        // The record keeps its bytes: the guard refused the whole write.
+        let (_, body) = call(&app, test_request("/v1/masks?lane=inpaint")).await;
+        let rows = body["rows"].as_array().expect("rows");
+        let slot1 = rows.iter().find(|row| row["slot"] == 1).expect("slot 1");
+        assert_eq!(
+            slot1["sha256"],
+            sha_of(&first),
+            "the held slot keeps its bytes"
+        );
+        // A terminal row never claims: flip the row and the write lands.
+        plane
+            .spool
+            .set_status("live-row", spool::RowStatus::Queued, spool::RowStatus::Done)
+            .expect("row terminal");
+        let (status, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", second.clone()),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "the terminal row claims nothing: {body}"
+        );
+        assert_eq!(body["sha256"], sha_of(&second));
+    }
+
+    /// THE SWEPT-SLOT RULE (PR12 decision 3, fail-closed by orchestrator ruling):
+    /// a POST to an occupied slot whose placement file the .bench sweep moved
+    /// refuses, naming the placement and the sweep law — no silent re-resolution,
+    /// no re-mint at the old path. The byte door answers the same miss with the
+    /// sweep law named.
+    #[tokio::test]
+    async fn a_swept_slot_refuses_fail_closed_naming_the_sweep_law() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let first = png_body(64);
+        let (_, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", first.clone()),
+        )
+        .await;
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        // The sweep moves the file away (the .bench law: move, never delete).
+        let path = inputs
+            .path()
+            .join(placement.replace('/', std::path::MAIN_SEPARATOR_STR));
+        std::fs::remove_file(&path).expect("the swept file");
+        let second = png_body(80);
+        let (status, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", second.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(body["reason"], "maintenanceActive");
+        let hint = body["hint"].as_str().expect("hint");
+        assert!(hint.contains(&placement), "names the placement: {hint}");
+        assert!(hint.contains(".bench"), "names the sweep law: {hint}");
+        // The record keeps its bytes: the refusal changed nothing.
+        let (_, body) = call(&app, test_request("/v1/masks?lane=inpaint")).await;
+        let rows = body["rows"].as_array().expect("rows");
+        let slot1 = rows.iter().find(|row| row["slot"] == 1).expect("slot 1");
+        assert_eq!(
+            slot1["sha256"],
+            sha_of(&first),
+            "the record keeps its bytes"
+        );
+        // The byte door answers the swept read with the sweep law named.
+        let (status, _headers, _bytes) = call_raw(&app, test_request("/v1/masks/inpaint/1")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    /// THE DEDUP LAW (PR12 decisions 1+7): the same content lands once — a
+    /// second POST of the same bytes skips the file write and takes its own
+    /// free slot pointing at the SAME placement.
+    #[tokio::test]
+    async fn the_dedup_law_writes_each_content_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let bytes = png_body(64);
+        let (_, body) = call(&app, raw_post("/v1/masks?lane=inpaint", bytes.clone())).await;
+        assert_eq!(body["slot"], 1);
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        let path = inputs
+            .path()
+            .join(placement.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let mtime_before = std::fs::metadata(&path)
+            .expect("the placement file")
+            .modified()
+            .expect("mtime");
+        // Distinct writes land in distinct milliseconds: a re-write would move
+        // the mtime, a skipped write leaves it exactly where it stood.
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let (status, body) = call(&app, raw_post("/v1/masks?lane=inpaint", bytes)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["slot"], 2, "the next write takes the lowest free slot");
+        assert_eq!(
+            body["placement"], placement,
+            "the same content is the same placement"
+        );
+        let mtime_after = std::fs::metadata(&path)
+            .expect("the placement file")
+            .modified()
+            .expect("mtime");
+        assert_eq!(
+            mtime_before, mtime_after,
+            "the dedup skip wrote nothing: the mtime never moved"
+        );
+        // The folder holds exactly ONE file for the two slots: content
+        // addressing dedupes the FILES, never the slots.
+        let files: Vec<_> = std::fs::read_dir(inputs.path().join("deas-masks"))
+            .expect("the mask folder")
+            .flatten()
+            .collect();
+        assert_eq!(files.len(), 1, "one file for two slots: {files:?}");
+    }
+
+    /// The write door's refusal family: the closed lane vocabulary, the canonical
+    /// slot grammar, the PNG mask table, the empty body and the configured cap
+    /// (the uploads door's own chain, decision 7 — reused, never restated).
+    #[tokio::test]
+    async fn the_write_door_refuses_by_name_every_shape_outside_the_grammar() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        // The lane vocabulary is closed.
+        for query in [
+            "/v1/masks?lane=studio",
+            "/v1/masks?lane=INPAINT",
+            "/v1/masks?slot=1",
+            "/v1/masks?lane=inpaint&slot=0",
+            "/v1/masks?lane=inpaint&slot=11",
+            "/v1/masks?lane=inpaint&slot=03",
+            "/v1/masks?lane=inpaint&slot=abc",
+            "/v1/masks?lane=inpaint&batch=x",
+        ] {
+            let (status, body) = call(&app, raw_post(query, png_body(64))).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+            assert_eq!(body["reason"], "bodyInvalid", "{query}: {body}");
+        }
+        // The mask table is PNG-only: a WAV body refuses.
+        let (status, body) =
+            call(&app, raw_post("/v1/masks?lane=inpaint", WAV_BYTES.to_vec())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid");
+        // The empty body refuses.
+        let (status, body) = call(&app, raw_post("/v1/masks?lane=inpaint", Vec::new())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid");
+        // The configured cap bites exactly as it does at the uploads door.
+        write_guard_caps(dir.path(), r#"{"uploadSingleMiB": 1}"#);
+        let (status, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint", png_body(1024 * 1024 + 1)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+        assert_eq!(body["reason"], "capExceeded");
+        assert!(
+            hint(&body).contains("1 MiB"),
+            "the override is named: {body}"
+        );
+    }
+
+    /* ---------------- PR14: THE PAINT DOOR'S TESTS ----------------
+    (the ruling set 2026-12-15: the rasterizer's own pins live in
+    mask_paint.rs; these ride the router like every door family in this
+    file — the grammar matrix, the fixed cap, the wall order, the echo and
+    the inherited buffer laws.) */
+
+    /// The IHDR dims of a PNG, big-endian at the header's offsets (the test's
+    /// own header read — no image library beyond the decode below).
+    fn png_ihdr(bytes: &[u8], at: usize) -> u32 {
+        u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    }
+
+    /// The happy path (R13): the spec rasterizes, the bytes land
+    /// content-addressed, and the answer carries the door's OWN resolved values
+    /// PLUS the resolved paint spec — seven keys, `paint` inside, lane/slot
+    /// top-level and never duplicated inside `paint`.
+    #[tokio::test]
+    async fn the_paint_door_rasterizes_the_spec_and_answers_the_seven_keys() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let spec = serde_json::json!({
+            "lane": "inpaint", "slot": 1, "width": 64, "height": 64,
+            "brush": {"size": 8},
+            "rects": [{"x": 8, "y": 8, "width": 16, "height": 16}]
+        });
+        let (status, body) = call(&app, post_request("/v1/masks/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["lane"], "inpaint");
+        assert_eq!(body["slot"], 1);
+        let sha = body["sha256"].as_str().expect("sha256").to_owned();
+        assert_eq!(sha.len(), 64);
+        assert_eq!(
+            body["placement"],
+            format!("deas-masks/{sha}.png"),
+            "the placement IS the content address: {body}"
+        );
+        // The RESOLVED spec: the brush type filled "round" when absent, the
+        // blur filled 0 when absent, the rects echoed as given.
+        let paint = body["paint"].as_object().expect("the resolved spec");
+        assert_eq!(paint["width"], 64);
+        assert_eq!(paint["height"], 64);
+        assert_eq!(paint["brush"]["type"], "round", "the default type rides");
+        assert_eq!(paint["brush"]["size"], 8);
+        assert_eq!(paint["blur"], 0, "absent blur resolves to 0");
+        assert_eq!(paint["rects"], spec["rects"], "the rects echo as given");
+        assert!(
+            paint.get("lane").is_none() && paint.get("slot").is_none(),
+            "lane/slot live top-level, never inside paint: {paint:?}"
+        );
+        // The file on disk: a real 64x64 grayscale PNG whose bytes hash to the
+        // placement name, holding exactly the spec's raster (the 16x16 rect
+        // white, everything else black).
+        let path = inputs
+            .path()
+            .join(format!("deas-masks/{sha}.png").replace('/', std::path::MAIN_SEPARATOR_STR));
+        let file = std::fs::read(&path).expect("the placement file");
+        assert_eq!(file.len(), body["bytes"].as_u64().expect("bytes") as usize);
+        assert_eq!(sha_of(&file), sha, "the name IS the hash");
+        assert!(file.starts_with(b"\x89PNG\r\n\x1a\n"), "a real PNG");
+        assert_eq!(png_ihdr(&file, 16), 64, "the IHDR width");
+        assert_eq!(png_ihdr(&file, 20), 64, "the IHDR height");
+        let mut reader = png::Decoder::new(file.as_slice())
+            .read_info()
+            .expect("the painted PNG parses");
+        let mut pixels = vec![0u8; reader.output_buffer_size()];
+        reader.next_frame(&mut pixels).expect("the frame decodes");
+        assert_eq!(reader.info().color_type, png::ColorType::Grayscale);
+        assert_eq!(
+            pixels.iter().filter(|value| **value == 255).count(),
+            256,
+            "the 16x16 rect is white, the field black (WHITE = EDIT)"
+        );
+    }
+
+    /// The echo's resolution law (R13), field by field: the type word, the
+    /// brush dims present only when given, the strokes echoed as given, an
+    /// EMPTY rects array echoed as given (it is legal beside a non-empty
+    /// strokes), and the slot as the RESOLVED one.
+    #[tokio::test]
+    async fn the_paint_door_echo_resolves_the_spec_field_by_field() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let spec = serde_json::json!({
+            "lane": "regional", "slot": 4, "width": 64, "height": 32,
+            "brush": {"type": "line", "size": 16, "width": 32},
+            "rects": [],
+            "strokes": [{"points": [[4, 4], [60, 28]]}],
+            "blur": 3
+        });
+        let (status, body) = call(&app, post_request("/v1/masks/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["lane"], "regional");
+        assert_eq!(body["slot"], 4);
+        let paint = body["paint"].as_object().expect("the resolved spec");
+        assert_eq!(paint["brush"]["type"], "line", "the given type rides");
+        assert_eq!(paint["brush"]["size"], 16);
+        assert_eq!(paint["brush"]["width"], 32, "the given rect width rides");
+        assert!(
+            paint["brush"].get("height").is_none() && paint["brush"].get("ratio").is_none(),
+            "absent brush dims stay absent: {:?}",
+            paint["brush"]
+        );
+        assert_eq!(paint["blur"], 3);
+        assert_eq!(
+            paint["rects"],
+            serde_json::json!([]),
+            "the empty array echoes"
+        );
+        assert_eq!(
+            paint["strokes"], spec["strokes"],
+            "the strokes echo as given"
+        );
+    }
+
+    /// The full refusal matrix (R15's grammar wall): every breach is 400
+    /// bodyInvalid naming its law — the closed key set (unknown keys BY NAME),
+    /// the lane/slot vocabularies, the canvas law, the brush, the rects'
+    /// containment, the strokes' bounds, the blur pair and the at-least-one law.
+    #[tokio::test]
+    async fn the_paint_door_refuses_the_full_grammar_matrix() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let base = serde_json::json!({
+            "lane": "inpaint", "width": 64, "height": 64,
+            "brush": {"size": 8},
+            "rects": [{"x": 0, "y": 0, "width": 8, "height": 8}]
+        });
+        let mut cases: Vec<(serde_json::Value, &str)> = Vec::new();
+        let mut case = base.clone();
+        case["color"] = serde_json::json!("red");
+        cases.push((case, "color"));
+        let mut case = base.clone();
+        case["brush"]["softness"] = serde_json::json!(0.5);
+        cases.push((case, "softness"));
+        let mut case = base.clone();
+        case.as_object_mut().unwrap().remove("brush");
+        cases.push((case, "brush"));
+        for lane in ["style", "Inpaint", ""] {
+            let mut case = base.clone();
+            case["lane"] = serde_json::json!(lane);
+            cases.push((case, "closed vocabulary"));
+        }
+        for slot in [0, 11, -1] {
+            let mut case = base.clone();
+            case["slot"] = serde_json::json!(slot);
+            cases.push((case, "slot"));
+        }
+        let canvas_rows: [(&str, serde_json::Value, &str); 5] = [
+            ("width", serde_json::json!(4), "8..=8192"),
+            ("width", serde_json::json!(12), "aligned to 8"),
+            ("height", serde_json::json!(0), "8..=8192"),
+            ("width", serde_json::json!(-8), "8..=8192"),
+            // A float refuses by shape at the parse (the hint names the law).
+            ("width", serde_json::json!(64.5), ""),
+        ];
+        for (field, value, needle) in canvas_rows {
+            let mut case = base.clone();
+            case[field] = value;
+            cases.push((case, needle));
+        }
+        {
+            // The 16.7M ceiling: 8192x8192 crosses the product law.
+            let mut case = base.clone();
+            case["width"] = serde_json::json!(8192);
+            case["height"] = serde_json::json!(8192);
+            cases.push((case, "16.7M"));
+        }
+        for size in [7, 8193] {
+            let mut case = base.clone();
+            case["brush"]["size"] = serde_json::json!(size);
+            cases.push((case, "8..=8192"));
+        }
+        for ratio in [0.04, 1.1] {
+            let mut case = base.clone();
+            case["brush"]["ratio"] = serde_json::json!(ratio);
+            cases.push((case, "ratio"));
+        }
+        {
+            let mut case = base.clone();
+            case["brush"]["type"] = serde_json::json!("circle");
+            cases.push((case, "circle"));
+        }
+        for rects in [
+            serde_json::json!([{"x": 60, "y": 0, "width": 8, "height": 8}]),
+            serde_json::json!([{"x": -1, "y": 0, "width": 8, "height": 8}]),
+            serde_json::json!([{"x": 0, "y": 0, "width": 0, "height": 8}]),
+            serde_json::json!((0..11)
+                .map(|index| serde_json::json!({"x": index, "y": 0, "width": 1, "height": 1}))
+                .collect::<Vec<_>>()),
+        ] {
+            let mut case = base.clone();
+            case["rects"] = rects;
+            cases.push((case, ""));
+        }
+        {
+            // The strokes: empty refuses, 11 refuses, 1001 points refuses, the
+            // i32 range refuses.
+            let mut case = base.clone();
+            case.as_object_mut().unwrap().remove("rects");
+            case["strokes"] = serde_json::json!([]);
+            cases.push((case, "strokes"));
+            let strokes: Vec<_> = (0..11)
+                .map(|index| serde_json::json!({"points": [[index, 0]]}))
+                .collect();
+            let mut case = base.clone();
+            case.as_object_mut().unwrap().remove("rects");
+            case["strokes"] = serde_json::json!(strokes);
+            cases.push((case, "1..=10"));
+            let many_points: Vec<_> = (0..1001)
+                .map(|index| serde_json::json!([index, 0]))
+                .collect();
+            let mut case = base.clone();
+            case.as_object_mut().unwrap().remove("rects");
+            case["strokes"] = serde_json::json!([{"points": many_points}]);
+            cases.push((case, "1..=1000"));
+            let mut case = base.clone();
+            case.as_object_mut().unwrap().remove("rects");
+            case["strokes"] = serde_json::json!([{"points": [[2147483648i64, 0]]}]);
+            cases.push((case, "i32"));
+        }
+        for (blur, width, height) in [(32, 64, 64), (31, 32, 24), (-1, 64, 64)] {
+            let mut case = base.clone();
+            case["blur"] = serde_json::json!(blur);
+            case["width"] = serde_json::json!(width);
+            case["height"] = serde_json::json!(height);
+            cases.push((case, "blur"));
+        }
+        {
+            // At least one non-empty: only-empty and only-absent refuse.
+            let mut case = base.clone();
+            case["rects"] = serde_json::json!([]);
+            cases.push((case, "at least one non-empty"));
+            let mut case = base.clone();
+            case.as_object_mut().unwrap().remove("rects");
+            cases.push((case, "at least one"));
+        }
+        for (case, needle) in cases {
+            let (status, body) =
+                call(&app, post_request("/v1/masks/paint", &case.to_string())).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: {body}");
+            assert_eq!(body["reason"], "bodyInvalid", "{case}: {body}");
+            if !needle.is_empty() {
+                assert!(
+                    hint(&body).contains(needle),
+                    "{case}: the hint names the law '{needle}': {body}"
+                );
+            }
+        }
+    }
+
+    /// The wall order (R14/R15): the shelf law fires BEFORE any CPU (a plane
+    /// with no input root refuses even a legal body); the body cap is the FIXED
+    /// 4 MiB — not guard-configurable (an `uploadSingleMiB` override changes
+    /// nothing here) — and it bites exactly at the boundary: 4 MiB + 1 is 413,
+    /// exactly 4 MiB rides through the cap and dies at the parse.
+    #[tokio::test]
+    async fn the_paint_door_shelf_law_first_and_the_cap_is_fixed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        // A plane with NO input root: the shelf law refuses before the body.
+        let rootless = plane_with_app_data(dir.path());
+        write_guard_caps(dir.path(), r#"{"uploadSingleMiB": 1}"#);
+        let rootless_app = router(rootless.clone());
+        let spec = serde_json::json!({
+            "lane": "inpaint", "width": 64, "height": 64,
+            "brush": {"size": 8},
+            "rects": [{"x": 0, "y": 0, "width": 8, "height": 8}]
+        });
+        let (status, body) = call(
+            &rootless_app,
+            post_request("/v1/masks/paint", &spec.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(body["reason"], "maintenanceActive", "{body}");
+        assert!(
+            hint(&body).contains("input root"),
+            "the shelf law names the cause: {body}"
+        );
+        // The cap is FIXED: the guard override above (1 MiB) does NOT bite the
+        // paint door — a 2 MiB body rides through the cap and dies at the parse.
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let filler = vec![b' '; 2 * 1024 * 1024];
+        let (status, body) = call(&app, raw_post("/v1/masks/paint", filler)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid", "the parse wall, not the cap");
+        assert!(
+            hint(&body).contains("closed key set"),
+            "the parse hint carries the closed grammar: {body}"
+        );
+        // Exactly 4 MiB rides the cap; 4 MiB + 1 is 413 naming the constant.
+        let at_cap = vec![b' '; 4 * 1024 * 1024];
+        let (status, body) = call(&app, raw_post("/v1/masks/paint", at_cap)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["reason"], "bodyInvalid",
+            "exactly the cap parses (and fails)"
+        );
+        let over_cap = vec![b' '; 4 * 1024 * 1024 + 1];
+        let (status, body) = call(&app, raw_post("/v1/masks/paint", over_cap)).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+        assert_eq!(body["reason"], "capExceeded", "{body}");
+        let hint_text = hint(&body);
+        assert!(
+            hint_text.contains("4194304") && hint_text.contains("FIXED"),
+            "the hint names the constant and its fixedness: {hint_text}"
+        );
+        assert!(
+            hint_text.contains("fewer/shorter strokes or smaller brush"),
+            "the hint names the fix: {hint_text}"
+        );
+        // The query string is IGNORED (R7): the body is the closed grammar.
+        let (status, body) = call(
+            &app,
+            post_request(
+                "/v1/masks/paint?junk=1&lane=style&slot=99",
+                &spec.to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "the query never parses: {body}");
+        assert_eq!(
+            body["lane"], "inpaint",
+            "the body's lane rides, not the query's"
+        );
+    }
+
+    /// The work bound (R1): the estimate fires BEFORE the CPU — a long stroke
+    /// at a big brush crosses 2^28 even on a small canvas, and the refusal
+    /// names the bound and the fix.
+    #[tokio::test]
+    async fn the_paint_door_work_bound_refuses_before_the_cpu() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let spec = serde_json::json!({
+            "lane": "inpaint", "width": 64, "height": 64,
+            "brush": {"size": 8192},
+            "strokes": [{"points": [[0, 0], [2000000000, 2000000000]]}]
+        });
+        let (status, body) = call(&app, post_request("/v1/masks/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid", "{body}");
+        let hint_text = hint(&body);
+        assert!(hint_text.contains("2^28"), "names the bound: {hint_text}");
+        assert!(
+            hint_text.contains("smaller brush"),
+            "names the fix: {hint_text}"
+        );
+        // The same spec under the bound lands (the bound is the estimate, not
+        // a size wall: a short stroke at the same brush is legal).
+        let spec = serde_json::json!({
+            "lane": "inpaint", "width": 64, "height": 64,
+            "brush": {"size": 8192},
+            "strokes": [{"points": [[0, 0], [16, 16]]}]
+        });
+        let (status, body) = call(&app, post_request("/v1/masks/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// The inherited buffer laws (R21/R22): the auto law (lowest free, then the
+    /// oldest), the dedup (the same spec twice is the same placement, one
+    /// file), and the live-row guard firing BEFORE the dedup skip (a re-post
+    /// of identical bytes to a busy slot still 409s).
+    #[tokio::test]
+    async fn the_paint_door_rides_the_buffers_own_laws() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let plane = mask_plane(dir.path(), inputs.path());
+        let app = router(plane.clone());
+        let spec_a = serde_json::json!({
+            "lane": "inpaint", "width": 64, "height": 64,
+            "brush": {"size": 8},
+            "rects": [{"x": 8, "y": 8, "width": 16, "height": 16}]
+        });
+        // Auto law: the lowest free fills in order.
+        let (_, body) = call(&app, post_request("/v1/masks/paint", &spec_a.to_string())).await;
+        assert_eq!(body["slot"], 1, "the lowest free: {body}");
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        let sha_a = body["sha256"].as_str().expect("sha256").to_owned();
+        // The dedup: the SAME spec again -> the SAME placement, the next free
+        // slot, and ONE file on the shelf.
+        let (_, body) = call(&app, post_request("/v1/masks/paint", &spec_a.to_string())).await;
+        assert_eq!(
+            body["slot"], 2,
+            "the next write takes the lowest free: {body}"
+        );
+        assert_eq!(
+            body["placement"], placement,
+            "the same content, same address"
+        );
+        let files: Vec<_> = std::fs::read_dir(inputs.path().join("deas-masks"))
+            .expect("the mask folder")
+            .flatten()
+            .collect();
+        assert_eq!(files.len(), 1, "one file for two slots: {files:?}");
+        // The live-row guard (R21): a queued row referencing slot 1's placement
+        // holds the slot — and the guard fires BEFORE the dedup skip: a
+        // re-post of the IDENTICAL bytes still 409s.
+        plane
+            .spool
+            .append(&mask_claim_row(
+                "live-row",
+                &placement,
+                spool::RowStatus::Queued,
+            ))
+            .expect("row queued");
+        // The guard fires against the TARGET slot: the re-post chooses the busy
+        // slot 1 in the BODY (auto-slot would resolve to the free slot 3 and
+        // never meet the guard).
+        let mut busy = spec_a.clone();
+        busy["slot"] = serde_json::json!(1);
+        let (status, body) = call(&app, post_request("/v1/masks/paint", &busy.to_string())).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["reason"], "maskSlotBusy", "{body}");
+        let hint_text = hint(&body);
+        assert!(
+            hint_text.contains("inpaint/1") && hint_text.contains("live-row"),
+            "names the slot and the row: {hint_text}"
+        );
+        // A terminal row never claims: flip it and the write lands.
+        plane
+            .spool
+            .set_status("live-row", spool::RowStatus::Queued, spool::RowStatus::Done)
+            .expect("row terminal");
+        // The slot rides the BODY (the query string is ignored — R7).
+        let spec_b = serde_json::json!({
+            "lane": "inpaint", "slot": 1, "width": 64, "height": 64,
+            "brush": {"size": 8},
+            "rects": [{"x": 32, "y": 32, "width": 16, "height": 16}]
+        });
+        let (status, body) = call(&app, post_request("/v1/masks/paint", &spec_b.to_string())).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "the terminal row claims nothing: {body}"
+        );
+        let sha_b = body["sha256"].as_str().expect("sha256").to_owned();
+        assert_ne!(sha_a, sha_b, "a different spec is different bytes");
+        // The painted bytes are content-addressed like any upload's: the same
+        // raster through the BYTE door lands at the same placement.
+        let path = inputs
+            .path()
+            .join(format!("deas-masks/{sha_b}.png").replace('/', std::path::MAIN_SEPARATOR_STR));
+        let file = std::fs::read(&path).expect("the second placement");
+        assert_eq!(sha_of(&file), sha_b);
+    }
+
+    /// THE TABLE (design §2): the full 20-slot table, FREE SLOTS INCLUDED — the
+    /// cap IS the slot count, never truncated like the listings. The optional
+    /// lane filter narrows to that lane's ten slots; the state pair is closed.
+    #[tokio::test]
+    async fn the_table_lists_all_twenty_slots_free_included() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let (status, body) = call(&app, test_request("/v1/masks")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["count"], 20, "the full table, free included: {body}");
+        let rows = body["rows"].as_array().expect("rows");
+        assert_eq!(rows.len(), 20);
+        let inpaint: Vec<_> = rows.iter().filter(|row| row["lane"] == "inpaint").collect();
+        let regional: Vec<_> = rows
+            .iter()
+            .filter(|row| row["lane"] == "regional")
+            .collect();
+        assert_eq!(inpaint.len(), 10);
+        assert_eq!(regional.len(), 10);
+        assert!(
+            rows.iter().all(|row| row["state"] == "free"),
+            "all free: {body}"
+        );
+        let inpaint_slots: Vec<u64> = inpaint
+            .iter()
+            .map(|row| row["slot"].as_u64().expect("slot number"))
+            .collect();
+        assert!(
+            inpaint_slots.windows(2).all(|pair| pair[0] < pair[1]),
+            "slots ride in 1..=10 order: {inpaint_slots:?}"
+        );
+        // One write: the regional lane's slot 5 holds, the rest of that lane stays free.
+        let bytes = png_body(64);
+        let sha = sha_of(&bytes);
+        let (_, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=regional&slot=5", bytes.clone()),
+        )
+        .await;
+        assert_eq!(body["slot"], 5);
+        let (status, body) = call(&app, test_request("/v1/masks?lane=regional")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["count"], 10, "the filter narrows to one lane");
+        let rows = body["rows"].as_array().expect("rows");
+        let slot5 = rows.iter().find(|row| row["slot"] == 5).expect("slot 5");
+        assert_eq!(slot5["state"], "held");
+        assert_eq!(slot5["placement"], format!("deas-masks/{sha}.png"));
+        assert_eq!(slot5["bytes"], 64);
+        assert_eq!(slot5["sha256"], sha);
+        assert!(slot5["createdAt"].as_u64().is_some_and(|ms| ms > 0));
+        assert!(
+            slot5["lastUsedBy"].is_null(),
+            "nothing has used the slot yet"
+        );
+        assert_eq!(
+            rows.iter().filter(|row| row["state"] == "free").count(),
+            9,
+            "the other nine slots stay free rows"
+        );
+        // The lane vocabulary is closed here too.
+        let (status, body) = call(&app, test_request("/v1/masks?lane=studio")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid");
+    }
+
+    /// THE BYTE DOOR: the slot's bytes ride the house byte-door law; every miss
+    /// answers by name — the free slot, the closed vocabularies, the swept file.
+    #[tokio::test]
+    async fn the_byte_door_serves_the_slots_bytes_and_names_every_miss() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let bytes = png_body(64);
+        let (_, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", bytes.clone()),
+        )
+        .await;
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        // The held slot answers its bytes.
+        let (status, headers, served) = call_raw(&app, test_request("/v1/masks/inpaint/1")).await;
+        assert_eq!(status, StatusCode::OK, "{served:?}");
+        assert_eq!(
+            headers.get("content-type").and_then(|v| v.to_str().ok()),
+            Some("image/png"),
+            "the mask rides the png content type"
+        );
+        assert_eq!(served, bytes, "the bytes are the slot's bytes");
+        // The free slot answers the honest miss, naming the table.
+        let (status, _headers, _bytes) = call_raw(&app, test_request("/v1/masks/inpaint/2")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // The closed vocabularies refuse by name.
+        for path in [
+            "/v1/masks/studio/1",
+            "/v1/masks/inpaint/0",
+            "/v1/masks/inpaint/11",
+            "/v1/masks/inpaint/x",
+        ] {
+            let (status, _headers, _bytes) = call_raw(&app, test_request(path)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+        }
+        // The swept read names the .bench law (the red-team A3 miss).
+        let path = inputs
+            .path()
+            .join(placement.replace('/', std::path::MAIN_SEPARATOR_STR));
+        std::fs::remove_file(&path).expect("the swept file");
+        let (status, _headers, _bytes) = call_raw(&app, test_request("/v1/masks/inpaint/1")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    /// THE ROW ADDRESSING WIRING (design §2 + decision 2): the queue door
+    /// resolves the slot form BEFORE the existence law (the row's mask file is
+    /// stat-checked as a placement), the receipt echoes the resolved placement,
+    /// and the row stamps the slot's `lastUsedBy`. Every refusal names its
+    /// problem.
+    #[tokio::test]
+    async fn the_queue_door_resolves_the_slot_form_stamps_the_row_and_refuses_by_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let plane = mask_plane(dir.path(), inputs.path());
+        let app = router(plane.clone());
+        // The mask door places the slot's bytes; the input leg is placed too
+        // (the existence law stats BOTH named references).
+        let bytes = png_body(64);
+        let (_, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", bytes.clone()),
+        )
+        .await;
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        let image_dir = inputs.path().join("deas-inputs");
+        std::fs::create_dir_all(&image_dir).expect("the inputs folder");
+        std::fs::write(image_dir.join("pic.png"), b"the input picture").expect("the input file");
+        // The row queues: the slot form resolved to a placement the existence
+        // law could stat — the pre-step home decision 2 demands.
+        let (status, body) = call(
+            &app,
+            post_request("/v1/queue", &inpaint_row_naming("mask:inpaint/1")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let row_id = body["id"].as_str().expect("row id").to_owned();
+        // The spool row carries the PLACEMENT (the envelope's own resolved
+        // value — PR10c echo law, never a second grammar downstream).
+        let rows = plane.spool.snapshot().expect("the spool reads");
+        let row = rows.iter().find(|row| row.id == row_id).expect("the row");
+        let intent = spool::flat_intent(row).expect("the flat intent");
+        assert_eq!(
+            intent["inputMask"],
+            serde_json::json!(placement),
+            "the row carries the resolved placement"
+        );
+        // The RECEIPT itself echoes the resolved placement (PR12 F1): an agent
+        // verifies from the answer which mask the row will render, without
+        // cross-referencing the ledger.
+        assert_eq!(
+            envelope_input_mask(&body["envelope"]),
+            Some(serde_json::json!(placement)),
+            "the receipt carries the row's own resolved mask"
+        );
+        // The stamp: the slot's lastUsedBy is the row that used it.
+        let (_, body) = call(&app, test_request("/v1/masks?lane=inpaint")).await;
+        let rows = body["rows"].as_array().expect("rows");
+        let slot1 = rows.iter().find(|row| row["slot"] == 1).expect("slot 1");
+        assert_eq!(
+            slot1["lastUsedBy"], row_id,
+            "the queue door stamped the row"
+        );
+        // A FREE slot refuses with the absent-reference word, naming the remedy.
+        let (status, body) = call(
+            &app,
+            post_request("/v1/queue", &inpaint_row_naming("mask:inpaint/2")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["reason"], "inputMissing");
+        let hint = body["hint"].as_str().expect("hint");
+        assert!(hint.contains("inpaint/2"), "names the slot: {hint}");
+        assert!(hint.contains("POST /v1/masks"), "names the remedy: {hint}");
+        // The closed vocabularies refuse by name at the door too.
+        for (mask, needle) in [
+            ("mask:studio/1", "outside the closed vocabulary"),
+            ("mask:inpaint/11", "outside 1..=10"),
+        ] {
+            let (status, body) =
+                call(&app, post_request("/v1/queue", &inpaint_row_naming(mask))).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{mask}: {body}");
+            assert_eq!(body["reason"], "bodyInvalid", "{mask}: {body}");
+            assert!(
+                body["hint"].as_str().is_some_and(|h| h.contains(needle)),
+                "{mask}: the hint names the law: {body}"
+            );
+        }
+    }
+
+    /// THE RECEIPT ECHO MATRIX (PR12 F1, design §2): the receipt carries the row's
+    /// OWN inputMask value after resolution — the placement form echoes as given,
+    /// the rest of the receipt (the extras key names, the ladder's own field
+    /// entries) is unchanged, and a row without the key invents no entry. The echo
+    /// reads the row, never the mode word: every non-inpaint row at the door is
+    /// refused the key by the mode grammar, and their receipts carry no entry.
+    #[tokio::test]
+    async fn the_queue_receipt_echoes_the_rows_own_resolved_input_mask() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let plane = mask_plane(dir.path(), inputs.path());
+        let app = router(plane.clone());
+        // The slot's bytes and the input picture the existence law stats.
+        let bytes = png_body(64);
+        let (_, body) = call(
+            &app,
+            raw_post("/v1/masks?lane=inpaint&slot=1", bytes.clone()),
+        )
+        .await;
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        let image_dir = inputs.path().join("deas-inputs");
+        std::fs::create_dir_all(&image_dir).expect("the inputs folder");
+        std::fs::write(image_dir.join("pic.png"), b"the input picture").expect("the input file");
+        // PLACEMENT FORM: the receipt carries the placement as given, under the
+        // request tier, and the key still rides the extras name list.
+        let (status, body) = call(
+            &app,
+            post_request("/v1/queue", &inpaint_row_naming(&placement)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            envelope_input_mask(&body["envelope"]),
+            Some(json!(placement)),
+            "the placement form echoes as given"
+        );
+        let envelope = &body["envelope"];
+        assert!(envelope["extras"]
+            .as_array()
+            .is_some_and(|names| names.contains(&json!("inputMask"))));
+        let denoise = envelope["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .find(|field| field["field"] == "denoise")
+            .expect("the denoise entry");
+        assert_eq!(denoise["value"], json!(0.8));
+        assert_eq!(
+            denoise["source"], "request",
+            "the ladder's own entries keep their values and tiers"
+        );
+        // SLOT FORM: the receipt carries the RESOLVED placement, not the slot word.
+        let (status, body) = call(
+            &app,
+            post_request("/v1/queue", &inpaint_row_naming("mask:inpaint/1")),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            envelope_input_mask(&body["envelope"]),
+            Some(json!(placement)),
+            "the slot form resolved to the placement the row will render"
+        );
+        // NON-INPAINT ROW: no entry is invented, and the receipt's own law is
+        // unchanged (the seedMode floor still rides, the extras list stays closed).
+        let t2i = r#"{"family":"anima","mode":"t2i","checkpoint":"anima/something.safetensors","positivePrompt":"a lighthouse at dusk","outputPrefix":"agent/run","diffusion":{"textEncoder":"qwen3-0.6b.safetensors","clipType":"stable_diffusion","vae":"wan_2.1_vae.safetensors","family":"anima"}}"#;
+        let (status, body) = call(&app, post_request("/v1/queue", t2i)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            envelope_input_mask(&body["envelope"]),
+            None,
+            "a row without the key carries no entry"
+        );
+        let seed_mode = body["envelope"]["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .find(|field| field["field"] == "seedMode")
+            .expect("the seedMode entry");
+        assert_eq!(seed_mode["value"], json!("random"));
+        assert_eq!(seed_mode["source"], "floor", "the floor entry is unchanged");
+    }
+
+    /* ---------------- PR15 LEG A: THE COLOUR PAINT DOOR ----------------
+    (docs/PR15-COLOR-PAINT-DESIGN.md §4 and the measured spec §7/§8. The
+    rasterizer's own grammar, blend, blur and clip pins live in
+    color_paint.rs; these ride the router like every door family in this
+    file — the wall order, the FIXED cap, the source wall, the geometry
+    wall, the work bound, the placement on disk and the content-address
+    dedup. The plane fixture is the mask doors' `mask_plane`: it injects the
+    input root, which is the only shelf fact this door needs.) */
+
+    /// A real 64x64 solid-colour PNG placed under the input root: the door's
+    /// accepted source set is png|webp, so the fixture is a real PNG written by
+    /// the same pinned encoder the door itself uses (a fake-PNG body would die
+    /// at the decode, which is a different wall than the ones these pin).
+    fn paint_source(inputs: &std::path::Path, name: &str, colour: [u8; 3]) -> String {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 64, 64);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let pixels: Vec<u8> = (0..64 * 64)
+            .flat_map(|_| [colour[0], colour[1], colour[2]])
+            .collect();
+        encoder
+            .write_header()
+            .and_then(|mut writer| writer.write_image_data(&pixels))
+            .expect("the source fixture encodes");
+        let target = inputs.join(name.replace('/', std::path::MAIN_SEPARATOR_STR));
+        std::fs::create_dir_all(target.parent().expect("a parent folder"))
+            .expect("the placement folder");
+        std::fs::write(&target, &bytes).expect("the source is placed");
+        name.to_owned()
+    }
+
+    /// The bytes at one placement under the input root.
+    fn placed_paint(inputs: &std::path::Path, placement: &str) -> Vec<u8> {
+        std::fs::read(inputs.join(placement.replace('/', std::path::MAIN_SEPARATOR_STR)))
+            .expect("the placement landed on disk")
+    }
+
+    /// The happy path: the source decodes, the ops composite IN ORDER, the bytes
+    /// land content-addressed under `deas-inputs/paints/`, and the answer carries
+    /// the door's OWN resolved values plus the RESOLVED spec.
+    #[tokio::test]
+    async fn the_colour_door_paints_the_source_and_answers_the_seven_keys() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let source = paint_source(inputs.path(), "deas-inputs/base.png", [10, 20, 30]);
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let spec = serde_json::json!({
+            "source": source,
+            "colors": [
+                {"color": "#ff0000", "type": "round", "x": 32, "y": 32, "size": 16},
+                {"color": "#0000ff", "type": "rect", "x": 8, "y": 8,
+                 "width": 8, "height": 8, "opacity": 0.5}
+            ]
+        });
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["ok"], true);
+        let sha = body["sha256"].as_str().expect("sha256").to_owned();
+        assert_eq!(sha.len(), 64);
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        assert_eq!(
+            placement,
+            format!("deas-inputs/paints/{sha}.png"),
+            "the placement IS the content address: {body}"
+        );
+        assert_eq!(body["width"], 64, "the canvas is the SOURCE's own size");
+        assert_eq!(body["height"], 64);
+        // The RESOLVED spec: the type rides as given, the opacity fills 1.0, the
+        // blur fills 0, and the optional extents echo only when given.
+        let colors = body["colors"].as_array().expect("the resolved ops");
+        assert_eq!(colors.len(), 2);
+        assert_eq!(colors[0]["type"], "round");
+        assert_eq!(colors[0]["opacity"], 1.0, "absent opacity resolves to 1.0");
+        assert_eq!(colors[0]["blur"], 0, "absent blur resolves to 0");
+        assert_eq!(colors[0]["color"], "#ff0000");
+        assert!(colors[0].get("size").is_some(), "the given size rides");
+        assert!(
+            colors[0].get("width").is_none() && colors[0].get("height").is_none(),
+            "absent extents stay absent: {:?}",
+            colors[0]
+        );
+        assert_eq!(colors[1]["opacity"], 0.5);
+        assert!(colors[1].get("width").is_some() && colors[1].get("height").is_some());
+        // The file on disk: a real 64x64 RGB PNG whose bytes hash to the name,
+        // holding the painted result (the disc red, the half-blue corner, the
+        // untouched field still the source's own colour).
+        let file = placed_paint(inputs.path(), &placement);
+        assert_eq!(file.len(), body["bytes"].as_u64().expect("bytes") as usize);
+        assert_eq!(sha_of(&file), sha, "the name IS the hash");
+        assert!(file.starts_with(b"\x89PNG\r\n\x1a\n"), "a real PNG");
+        assert_eq!(png_ihdr(&file, 16), 64, "the IHDR width");
+        let mut reader = png::Decoder::new(file.as_slice())
+            .read_info()
+            .expect("the painted PNG parses");
+        let mut pixels = vec![0u8; reader.output_buffer_size()];
+        reader.next_frame(&mut pixels).expect("the frame decodes");
+        assert_eq!(
+            reader.info().color_type,
+            png::ColorType::Rgb,
+            "the door's output is RGB 8-bit"
+        );
+        assert_eq!(reader.info().bit_depth, png::BitDepth::Eight);
+        let at = |x: usize, y: usize| {
+            [
+                pixels[(y * 64 + x) * 3],
+                pixels[(y * 64 + x) * 3 + 1],
+                pixels[(y * 64 + x) * 3 + 2],
+            ]
+        };
+        assert_eq!(at(32, 32), [255, 0, 0], "the disc's centre is painted");
+        assert_eq!(at(41, 32), [10, 20, 30], "outside the disc: untouched");
+        // The half-opacity corner, computed: opacity 0.5 -> alpha 128, and
+        // `base + ((target - base) * 128 + 128) >> 8` per channel over the
+        // source's own [10, 20, 30] against #0000ff.
+        assert_eq!(at(8, 8), [5, 10, 143], "the half-opacity corner blends");
+        // The `paints/` subfolder is created by the door (the E22 grammar).
+        assert!(
+            inputs.path().join("deas-inputs").join("paints").is_dir(),
+            "the paints/ subfolder is minted"
+        );
+    }
+
+    /// The wall order's grammar half: every refusal is `bodyInvalid` naming the
+    /// law it broke, and the parse wall names the closed key set.
+    #[tokio::test]
+    async fn the_colour_door_refuses_its_grammar_and_names_the_law() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let source = paint_source(inputs.path(), "deas-inputs/base.png", [0, 0, 0]);
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        // The owner's cap: 21 ops refuses, naming 1..=20 and the order law.
+        let ops: Vec<serde_json::Value> = (0..21)
+            .map(|index| json!({"color": "#ff0000", "x": index, "y": 0, "size": 8}))
+            .collect();
+        let spec = json!({"source": source, "colors": ops});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid");
+        assert!(hint(&body).contains("1..=20"), "names the cap: {body}");
+        // An unknown key refuses BY NAME.
+        let mut spec = json!({"source": source,
+                              "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        spec["blend"] = json!("multiply");
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(hint(&body).contains("blend"), "names the key: {body}");
+        // An unknown NESTED key refuses by name too.
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0, "soft": 1}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(hint(&body).contains("soft"), "names the nested key: {body}");
+        // The colour vocabulary.
+        let spec = json!({"source": source,
+                          "colors": [{"color": "red", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            hint(&body).contains("six hex digits"),
+            "names the colour law: {body}"
+        );
+        // The points law: a line with no points, and points under a round.
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "type": "line", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(hint(&body).contains("no points"), "names the law: {body}");
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0,
+                                      "points": [[1, 1]]}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(hint(&body).contains("'line' ONLY"), "names the law: {body}");
+        // The parse wall's own hint carries the closed grammar.
+        let (status, body) = call(&app, raw_post("/v1/images/paint", vec![b' '])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            hint(&body).contains("closed key set"),
+            "the parse hint names the grammar: {body}"
+        );
+    }
+
+    /// The shelf law first, and the cap is FIXED: the guard override does not
+    /// bite it, exactly the cap rides, one byte over is 413.
+    #[tokio::test]
+    async fn the_colour_door_shelf_law_first_and_the_cap_is_fixed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        // A plane with NO input root: the shelf law refuses before the body.
+        let rootless = plane_with_app_data(dir.path());
+        write_guard_caps(dir.path(), r#"{"uploadSingleMiB": 1}"#);
+        let rootless_app = router(rootless.clone());
+        let spec = json!({"source": "deas-inputs/base.png",
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        let (status, body) = call(
+            &rootless_app,
+            post_request("/v1/images/paint", &spec.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(body["reason"], "maintenanceActive", "{body}");
+        assert!(
+            hint(&body).contains("input root"),
+            "the shelf law names the cause: {body}"
+        );
+        // The cap is FIXED: the 1 MiB override above does NOT bite this door —
+        // a body at the cap rides through it and dies at the parse.
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let at_cap = vec![b' '; 2 * 1024 * 1024];
+        let (status, body) = call(&app, raw_post("/v1/images/paint", at_cap)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid", "the parse wall, not the cap");
+        let over_cap = vec![b' '; 2 * 1024 * 1024 + 1];
+        let (status, body) = call(&app, raw_post("/v1/images/paint", over_cap)).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+        assert_eq!(body["reason"], "capExceeded", "{body}");
+        let hint_text = hint(&body);
+        assert!(
+            hint_text.contains("2097152") && hint_text.contains("FIXED"),
+            "the hint names the constant and its fixedness: {hint_text}"
+        );
+        assert!(
+            hint_text.contains("fewer colour ops"),
+            "the hint names the fix: {hint_text}"
+        );
+        // The query string is IGNORED: the body is the closed grammar.
+        let (status, body) = call(
+            &app,
+            post_request(
+                "/v1/images/paint?junk=1&source=elsewhere",
+                &spec.to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert!(
+            hint(&body).contains("deas-inputs/base.png"),
+            "the body's source resolves, the query's never parses: {body}"
+        );
+        assert!(
+            !hint(&body).contains("elsewhere"),
+            "the query's source is ignored outright: {body}"
+        );
+    }
+
+    /// The source wall: the placement must exist under the input root, be a
+    /// format the door decodes, satisfy the canvas law, and agree with any
+    /// width/height the body carries.
+    #[tokio::test]
+    async fn the_colour_door_source_wall_names_every_way_a_source_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let source = paint_source(inputs.path(), "deas-inputs/base.png", [0, 0, 0]);
+        // A JPEG: no decoder is pinned for it, and the refusal NAMES it.
+        std::fs::write(
+            inputs.path().join("deas-inputs").join("fake.jpg"),
+            [0xff, 0xd8, 0xff, 0xe0],
+        )
+        .expect("the fixture writes");
+        // An off-canvas source: 1000 is not aligned to 8.
+        let off_grid = {
+            let mut bytes = Vec::new();
+            // 1004 is NOT a multiple of 8 (1000 is - the aligned size would
+            // ride through the wall this pin exists to prove bites).
+            let mut encoder = png::Encoder::new(&mut bytes, 1004, 1004);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .and_then(|mut writer| writer.write_image_data(&vec![0u8; 1004 * 1004 * 3]))
+                .expect("the fixture encodes");
+            std::fs::write(
+                inputs.path().join("deas-inputs").join("offgrid.png"),
+                &bytes,
+            )
+            .expect("the fixture writes");
+            "deas-inputs/offgrid.png"
+        };
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        // A missing placement: the containment walk's own word.
+        let spec = json!({"source": "deas-inputs/nothing-here.png",
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["reason"], "routeNotFound", "{body}");
+        // A path FORM refuses (the containment wall, never a guessed path).
+        let spec = json!({"source": "../escape.png",
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid", "{body}");
+        // The undecodable format, named.
+        let spec = json!({"source": "deas-inputs/fake.jpg",
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            hint(&body).contains("png|webp") && hint(&body).contains("jpeg"),
+            "names the accepted set and the found format: {body}"
+        );
+        // The canvas law on the source's own dims.
+        let spec = json!({"source": off_grid,
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            hint(&body).contains("aligned to 8"),
+            "names the canvas law: {body}"
+        );
+        // THE GEOMETRY WALL: a width that disagrees with the source refuses.
+        let spec = json!({"source": source, "width": 128, "height": 128,
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            hint(&body).contains("geometry wall") && hint(&body).contains("64"),
+            "names the wall and the source's own size: {body}"
+        );
+        // And a MATCHING width/height rides through.
+        let spec = json!({"source": source, "width": 64, "height": 64,
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0, "size": 8}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// The work bound: the estimate fires BEFORE the CPU and names the cap and
+    /// the fix (a unit is a three-channel blend tap or one blur tap).
+    #[tokio::test]
+    async fn the_colour_door_work_bound_refuses_before_the_cpu() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let source = paint_source(inputs.path(), "deas-inputs/base.png", [0, 0, 0]);
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        // One 8192x8192 box under a 31 px feather: the FULL bbox counts even
+        // though the canvas is 64x64 (the clipped-area reading would let it
+        // through while iterating billions of clipped-out pixels).
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "type": "rect", "x": 0, "y": 0,
+                                      "width": 8192, "height": 8192, "blur": 31}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["reason"], "bodyInvalid", "{body}");
+        assert!(hint(&body).contains("268435456"), "names the cap: {body}");
+        assert!(hint(&body).contains("fewer ops"), "names the fix: {body}");
+    }
+
+    /// The content-address law: the same spec twice is ONE file. The second call
+    /// takes the dedup path — it does not rewrite what is already there.
+    #[tokio::test]
+    async fn the_colour_door_content_address_dedups_the_same_paint() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let source = paint_source(inputs.path(), "deas-inputs/base.png", [10, 20, 30]);
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "type": "ellipse", "x": 32, "y": 32,
+                                      "width": 40, "height": 24, "opacity": 0.75, "blur": 4}]});
+        let (status, first) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        let placement = first["placement"].as_str().expect("placement").to_owned();
+        let target = inputs
+            .path()
+            .join(placement.replace('/', std::path::MAIN_SEPARATOR_STR));
+        // Push the file's mtime into the past so a rewrite is observable.
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .expect("the placement exists and is writable");
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .expect("the mtime moves");
+        let modified = std::fs::metadata(&target)
+            .expect("the metadata")
+            .modified()
+            .expect("the mtime reads");
+        let (status, second) =
+            call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{second}");
+        assert_eq!(second["placement"], placement, "the same content address");
+        assert_eq!(second["sha256"], first["sha256"]);
+        assert_eq!(second["bytes"], first["bytes"]);
+        let after = std::fs::metadata(&target)
+            .expect("the metadata")
+            .modified()
+            .expect("the mtime reads");
+        assert_eq!(
+            after, modified,
+            "the dedup path writes NOTHING: the placement was not touched"
+        );
+        // A DIFFERENT spec is a different content address (no collision).
+        let other = json!({"source": source,
+                           "colors": [{"color": "#00ff00", "x": 32, "y": 32, "size": 16}]});
+        let (status, third) =
+            call(&app, post_request("/v1/images/paint", &other.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{third}");
+        assert_ne!(
+            third["placement"], placement,
+            "a different paint, a different name"
+        );
+    }
+
+    /// A same-length file squatting a content address is REPLACED: the name IS
+    /// the hash, so the correct content is the only thing that may live there.
+    #[tokio::test]
+    async fn the_colour_door_replaces_a_file_squatting_its_own_content_address() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let source = paint_source(inputs.path(), "deas-inputs/base.png", [0, 0, 0]);
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "x": 32, "y": 32, "size": 16}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let placement = body["placement"].as_str().expect("placement").to_owned();
+        let target = inputs
+            .path()
+            .join(placement.replace('/', std::path::MAIN_SEPARATOR_STR));
+        // A same-LENGTH squatter: the length prefilter passes, the hash does
+        // not, and the door overwrites.
+        let honest = placed_paint(inputs.path(), &placement);
+        let mut wrong = honest.clone();
+        let index = wrong.len() / 2;
+        wrong[index] = wrong[index].wrapping_add(1);
+        std::fs::write(&target, &wrong).expect("the squat is written");
+        let (status, again) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{again}");
+        assert_eq!(again["placement"], placement);
+        assert_eq!(
+            placed_paint(inputs.path(), &placement),
+            honest,
+            "the correct content replaces the squatter"
+        );
+    }
+
+    /// The route index carries the door on the CONTROL lane (a short in-process
+    /// mutation, not a cycle-length holder), and the sibling mask door stays
+    /// unshadowed beside it.
+    #[test]
+    fn the_colour_door_is_indexed_control_lane() {
+        let row = super::routes::lookup("POST", "/v1/images/paint").expect("the door is indexed");
+        assert_eq!(row.operation, "imagesPaint");
+        assert_eq!(row.lane, super::super::lanes::Lane::Control);
+        let sibling =
+            super::routes::lookup("POST", "/v1/masks/paint").expect("the sibling survives");
+        assert_eq!(sibling.operation, "masksPaint");
+    }
+
+    // ── leg B: the three defects the live drive found, pinned on the wire ──
+
+    /// DEFECT 1 on the wire: `shape` is the op's CLIP, it is echoed as the
+    /// door's own RESOLVED value (its default is per type, so the echo carries
+    /// the word that actually ran), an elliptical shade paints NOTHING at its
+    /// box's corners, and the two laws that refuse do so BY NAME.
+    #[tokio::test]
+    async fn the_colour_door_clips_the_field_to_the_ops_shape() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        let source = paint_source(inputs.path(), "deas-inputs/base.png", [10, 20, 30]);
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        // The live drive's own shape: two shade ramps under a silhouette. The
+        // corners of the box are the BACKGROUND, so they must come back
+        // byte-identical to the source.
+        let spec = json!({"source": source,
+        "colors": [
+            {"color": "#c85a2a-#2a5ac8", "type": "shade",
+             "shape": "ellipse", "x": 8, "y": 8,
+             "width": 32, "height": 16},
+            {"color": "#ffffff", "type": "glow", "shape": "ellipse",
+             "x": 32, "y": 32, "size": 16}
+        ]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // THE FIRST PAINT's placement, held before the second spec rebinds `body`.
+        let shaded = body["placement"].as_str().expect("placement").to_owned();
+        // THE RESOLVED ECHO: the clip word is always there, filled per type.
+        let colors = body["colors"].as_array().expect("the resolved ops");
+        assert_eq!(colors[0]["shape"], "ellipse", "the given clip rides");
+        assert_eq!(
+            colors[0]["type"], "shade",
+            "the resolved spec keeps its own shape: {colors:?}"
+        );
+        // An absent clip resolves to the TYPE's default and echoes it.
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "type": "rect",
+                                      "x": 0, "y": 0, "width": 8, "height": 8},
+                                     {"color": "#00ff00", "type": "ellipse",
+                                      "x": 32, "y": 32, "size": 8}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let colors = body["colors"].as_array().expect("the resolved ops");
+        assert_eq!(colors[0]["shape"], "rect", "rect defaults to the box clip");
+        assert_eq!(
+            colors[1]["shape"], "ellipse",
+            "ellipse defaults to its own clip"
+        );
+        // THE PIXELS: read the FIRST paint back and prove the box's corners are
+        // the source's own colour — the measured worst variant (24-109 of change
+        // onto the background at exactly those corners).
+        let file = placed_paint(inputs.path(), &shaded);
+        let mut reader = png::Decoder::new(file.as_slice())
+            .read_info()
+            .expect("the painted PNG parses");
+        let mut pixels = vec![0u8; reader.output_buffer_size()];
+        reader.next_frame(&mut pixels).expect("the frame decodes");
+        let at = |x: usize, y: usize| {
+            [
+                pixels[(y * 64 + x) * 3],
+                pixels[(y * 64 + x) * 3 + 1],
+                pixels[(y * 64 + x) * 3 + 2],
+            ]
+        };
+        for (cx, cy) in [(8, 8), (39, 8), (8, 23), (39, 23)] {
+            assert_eq!(
+                at(cx, cy),
+                [10, 20, 30],
+                "the shade box corner ({cx},{cy}) is untouched"
+            );
+        }
+        assert_ne!(
+            at(24, 16),
+            [10, 20, 30],
+            "the ellipse's own centre is painted"
+        );
+        // The clip refusals name their laws.
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0,
+                                      "shape": "circle"}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            hint(&body).contains("circle"),
+            "an unknown clip word refuses by name: {body}"
+        );
+        let spec = json!({"source": source,
+                          "colors": [{"color": "#ff0000", "type": "line", "x": 0, "y": 0,
+                                      "size": 8, "shape": "ellipse",
+                                      "points": [[8, 8], [40, 40]]}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            hint(&body).contains("rect|ellipse")
+                && hint(&body).contains("no op paints one pixel outside"),
+            "the clip refusal states the law: {body}"
+        );
+    }
+
+    /// DEFECT 3 on the wire: a REAL still WebP — the plane's own output shape,
+    /// `VP8X` + `VP8` + `EXIF`, no animation chunks — decodes and paints. Leg A
+    /// answered `maintenanceActive: the colour rasterizer refused: the source
+    /// WebP carries no frames` for exactly these bytes, because `num_frames()`
+    /// counts ANMF chunks and a still has none.
+    #[tokio::test]
+    async fn the_colour_door_paints_from_a_still_webp_source() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let inputs = tempfile::tempdir().expect("input root");
+        // A real still lossy WebP, placed under the input root under its own
+        // placement name. 1280x720 satisfies the canvas law (both edges are
+        // multiples of 8 and under the 16.7M pixel ceiling).
+        let target = inputs.path().join("deas-inputs").join("still.webp");
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("folder");
+        std::fs::write(&target, STILL_WEBP_FIXTURE).expect("the source is placed");
+        let app = router(mask_plane(dir.path(), inputs.path()));
+        let spec = json!({"source": "deas-inputs/still.webp",
+                          "width": 1280, "height": 720,
+                          "colors": [{"color": "#ff0000", "type": "round",
+                                      "shape": "ellipse", "x": 640, "y": 360,
+                                      "size": 64}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body["width"], 1280,
+            "the canvas is the SOURCE's own size: {body}"
+        );
+        assert_eq!(body["height"], 720);
+        let file = placed_paint(
+            inputs.path(),
+            body["placement"].as_str().expect("placement"),
+        );
+        assert_eq!(
+            sha_of(&file),
+            body["sha256"].as_str().expect("sha"),
+            "the name IS the hash"
+        );
+        // The painted frame carries the disc AND the untouched WebP pixels.
+        let mut reader = png::Decoder::new(file.as_slice())
+            .read_info()
+            .expect("the painted PNG parses");
+        assert_eq!(
+            reader.info().color_type,
+            png::ColorType::Rgb,
+            "alpha dropped"
+        );
+        let mut pixels = vec![0u8; reader.output_buffer_size()];
+        reader.next_frame(&mut pixels).expect("the frame decodes");
+        let at = |x: usize, y: usize| {
+            [
+                pixels[(y * 1280 + x) * 3],
+                pixels[(y * 1280 + x) * 3 + 1],
+                pixels[(y * 1280 + x) * 3 + 2],
+            ]
+        };
+        assert_eq!(at(640, 360), [255, 0, 0], "the disc's centre");
+        assert_ne!(at(4, 4), [255, 0, 0], "a corner is the source's own pixel");
+        assert_ne!(at(4, 4), [0, 0, 0], "and not a blank canvas");
+        // And the refusal that used to fire for a GOOD still WebP is GONE. A
+        // genuinely broken file still refuses, and each one names the wall it
+        // actually died at: a cut so short the header carries no dims refuses at
+        // the source wall (400), and a file whose header is intact but whose
+        // pixels never arrive refuses at the raster with the decoder's own reason.
+        let short = inputs.path().join("deas-inputs").join("short.webp");
+        std::fs::write(&short, &STILL_WEBP_FIXTURE[..20]).expect("the fixture writes");
+        let spec = json!({"source": "deas-inputs/short.webp",
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            hint(&body).contains("no decodable dimensions"),
+            "names the header wall: {body}"
+        );
+        let broken = inputs.path().join("deas-inputs").join("broken.webp");
+        std::fs::write(&broken, &STILL_WEBP_FIXTURE[..1000]).expect("the fixture writes");
+        let spec = json!({"source": "deas-inputs/broken.webp",
+                          "colors": [{"color": "#ff0000", "x": 0, "y": 0}]});
+        let (status, body) = call(&app, post_request("/v1/images/paint", &spec.to_string())).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(
+            !hint(&body).contains("no frames"),
+            "the check's own word is gone: {body}"
+        );
+        assert!(
+            hint(&body).contains("png|webp"),
+            "names the accepted set: {body}"
+        );
+    }
+
+    /// A REAL still lossy WebP for the door pin above (the crate's own encoder
+    /// writes VP8L only, so a still VP8 has to come from a file).
+    const STILL_WEBP_FIXTURE: &[u8] = include_bytes!("../../test-data/paint/still-lossy-vp8.webp");
 }

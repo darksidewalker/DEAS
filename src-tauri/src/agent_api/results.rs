@@ -832,8 +832,21 @@ pub(crate) async fn refmod_status(
     };
     match state.refmods.status(id.to_owned()).await {
         Ok(refmod) => Ok(Json(json!({ "ok": true, "refmod": refmod }))),
-        Err(problem) => Err(refmod_unknown(problem, id)),
+        Err(problem) => refmod_unknown_or_missing(problem, id),
     }
+}
+
+/// Owner ruling 2026-12-17: an id this plane never submitted is the closed `missing`
+/// STATE the stock set already carries, not an error word — the state set's own `missing`
+/// word is the honest answer for "not a known bundle". A transport fault still rides
+/// [`stock_fault`] verbatim.
+fn refmod_unknown_or_missing(problem: String, id: &str) -> Result<Json<Value>, ApiError> {
+    if is_unknown_row(&problem) {
+        return Ok(Json(
+            json!({ "ok": true, "refmod": { "state": "missing" } }),
+        ));
+    }
+    Err(refmod_unknown(problem, id))
 }
 
 /// `POST /v1/refmods/{id}/cancel` — cancel one export through the stock scoped
@@ -971,6 +984,47 @@ pub(crate) async fn dial_create(
 /// carries `dial` — the `dials/<name>.safetensors` reference a rack row names,
 /// resolved through the one home (`jobs_dial_make::saved_dial_reference`); an
 /// empty name computed WITHOUT saving, so no reference rides.
+/// `GET /v1/dials` — the dial SHELF listing (owner ruling 2026-12-17: an agent should not
+/// have to guess a dial name). Every `*.safetensors` under `<models root>/loras/dials/`, in
+/// the seat form a rack row names (`dials/<name>`), sorted by name. An empty shelf answers
+/// `count: 0`, never an error; an unreadable/absent root answers `maintenanceActive`.
+pub(crate) async fn dials_list(
+    State(state): State<PlaneState>,
+    _request: Request,
+) -> Result<Json<Value>, ApiError> {
+    let Some(roots) = state.models_roots().filter(|roots| !roots.is_empty()) else {
+        return Err(ApiError::new(ErrorKind::MaintenanceActive).with_hint(
+            "GET /v1/dials lists `<models root>/loras/dials/`; no configured models folder is readable - open the owned DEAS environment",
+        ));
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    for root in roots {
+        let dir = root.join("loras").join("dials");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.to_ascii_lowercase().ends_with(".safetensors") {
+                continue;
+            }
+            let bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            rows.push(json!({ "dial": format!("dials/{name}"), "bytes": bytes }));
+        }
+    }
+    rows.sort_by(|a, b| a["dial"].as_str().cmp(&b["dial"].as_str()));
+    Ok(Json(
+        json!({ "ok": true, "count": rows.len(), "rows": rows }),
+    ))
+}
+
+pub(crate) fn dials_list_route(
+    state: State<PlaneState>,
+    request: Request,
+) -> BoxFuture<'static, Response> {
+    Box::pin(dials_list(state, request).map(IntoResponse::into_response))
+}
+
 pub(crate) async fn dial_status(
     State(state): State<PlaneState>,
     request: Request,
@@ -2054,22 +2108,19 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_refmod_id_answers_jobunknown_naming_the_id() {
-        let error = refmod_unknown("Unknown RefMod export".to_owned(), "no-such-id");
-        let body = error.body_json();
-        assert_eq!(
-            body["reason"], "jobUnknown",
-            "the existing word, never a new one"
-        );
-        assert!(
-            body["hint"].as_str().is_some_and(
-                |hint| hint.contains("no-such-id") && hint.contains("Unknown RefMod export")
-            ),
-            "the hint names the id and rides the stock string verbatim"
-        );
-        // Every other refusal keeps the honest maintenance word verbatim.
-        let other = refmod_unknown("Invalid backend endpoint".to_owned(), "id").body_json();
-        assert_eq!(other["reason"], "maintenanceActive");
+    fn an_unknown_refmod_id_answers_the_missing_state_not_an_error_word() {
+        // Owner ruling 2026-12-17: the closed state set's own `missing` word is the
+        // answer for "not a known bundle"; jobUnknown was the old mapping.
+        let ok = refmod_unknown_or_missing("Unknown RefMod export".to_owned(), "no-such-id")
+            .expect("an unknown id is a STATE, not a refusal");
+        let body = ok.0;
+        assert_eq!(body["refmod"]["state"], "missing");
+        // Every other fault keeps the honest word verbatim.
+        let other = refmod_unknown_or_missing("Invalid backend endpoint".to_owned(), "id")
+            .expect_err("a transport fault is still a refusal");
+        assert_eq!(other.body_json()["reason"], "maintenanceActive");
+        let unknown_word = refmod_unknown("Unknown RefMod export".to_owned(), "id").body_json();
+        assert_eq!(unknown_word["reason"], "jobUnknown");
     }
 
     /* ---------- LEG AF2-M25b: the continuity read/prepare doors ---------- */
@@ -2103,6 +2154,7 @@ mod tests {
                 Arc::new(watchdog::WatchdogSeams::defaults_for_tests()),
             )),
             ledger: Arc::new(idempotency::Ledger::new(app_data)),
+            masks: Arc::new(super::super::mask_ledger::MaskLedger::new(app_data)),
             resume: Arc::new(resume::ResumeWatch::scripted_for_tests(Arc::new(
                 resume::ScriptProbe::always(true),
             ))),
@@ -3169,6 +3221,7 @@ mod tests {
     fn the_dial_doors_are_indexed_control_lane_rows() {
         for (method, path, operation) in [
             ("POST", "/v1/dials", "dialCreate"),
+            ("GET", "/v1/dials", "dialsList"),
             ("GET", "/v1/dials/{id}", "dialStatus"),
         ] {
             let row = super::super::routes::lookup(method, path)
@@ -3177,8 +3230,8 @@ mod tests {
             assert_eq!(row.lane, super::super::lanes::Lane::Control, "{path}");
         }
         assert!(
-            super::super::routes::registered_methods("/v1/dials") == vec!["POST"],
-            "the create path serves POST only"
+            super::super::routes::registered_methods("/v1/dials") == vec!["POST", "GET"],
+            "the create path serves POST and the shelf listing serves GET (owner ruling 2026-12-17)"
         );
         assert!(
             super::super::routes::registered_methods("/v1/dials/{id}") == vec!["GET"],

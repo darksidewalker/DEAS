@@ -354,6 +354,7 @@
   "agentApi.readyUrl": "Ready URL",
   "agentApi.autoCycle": "Auto-cycle VRAM",
   "agentApi.freeOnQueueEnd": "Free VRAM at queue end",
+  "agentApi.freeOnRenderComplete": "Free VRAM after each render",
   "agentApi.guardHint": "With auto-cycle on, both commands must be set or the write is refused.",
   "agentApi.watchdog": "Watchdog",
   "agentApi.windowSec": "Window (seconds, 30–1800)",

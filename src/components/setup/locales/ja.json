@@ -354,6 +354,7 @@
   "agentApi.readyUrl": "レディ URL",
   "agentApi.autoCycle": "VRAM 自動サイクル",
   "agentApi.freeOnQueueEnd": "キュー終了時に VRAM を解放",
+  "agentApi.freeOnRenderComplete": "各レンダリング後に VRAM を解放",
   "agentApi.guardHint": "自動サイクルがオンの場合、両方のコマンドを設定しないと書き込みが拒否されます。",
   "agentApi.watchdog": "ウォッチドッグ",
   "agentApi.windowSec": "ウィンドウ (秒、30–1800)",

@@ -11,6 +11,12 @@ mod acceptance;
 mod auth;
 mod boot;
 mod caps;
+/// PR15 leg A: the colour painter — the server-side rasterizer behind POST
+/// /v1/images/paint (the closed colour grammar, the per-op clip law the premise
+/// test measured, the fixed-point blend, the work bound, the RGB PNG encode).
+/// No model, no card, no cycle: it composites agent-chosen COLOURS over an
+/// existing input image so the inpaint that follows needs far less denoise.
+mod color_paint;
 mod config;
 mod cycle;
 mod cycle_view;
@@ -34,6 +40,15 @@ mod intent_truth;
 mod intent_truth_settings;
 mod lanes;
 mod library;
+/// PR12: the mask slot ledger (design §2 slots -> content-addressed
+/// placements). Leg A landed the module; leg B wired it onto the wire — the
+/// three /v1/masks doors, the queue door's slot resolution and the plane-state
+/// field below.
+mod mask_ledger;
+/// PR14: the mask painter — the server-side rasterizer behind POST
+/// /v1/masks/paint (the closed JSON brush grammar, the stamps, the row-chain
+/// blur convention, the work bound, the grayscale PNG encode).
+mod mask_paint;
 mod resolver;
 mod results;
 mod resume;
@@ -78,6 +93,11 @@ pub(crate) struct PlaneState {
     /// generate door consults before the fence claim, so a re-POST with a known key
     /// can never start a second drain. One instance per plane; the file is the state.
     ledger: Arc<idempotency::Ledger>,
+    /// The mask slot ledger (PR12 design §2): the durable slot table the three
+    /// /v1/masks doors sit on and the queue door's slot form resolves through.
+    /// The idempotency ledger's wiring seam exactly: one instance per plane, the
+    /// file is the state, every leg reads and mutates through this same handle.
+    masks: Arc<mask_ledger::MaskLedger>,
     /// The restore-watch posture reader for `GET /v1/resume`: the one shared
     /// health-probe seam plus its ≤1/[`cycle::HEALTH_PROBE_GAP_MS`] cadence gate,
     /// so resume never invents a second prober and never out-probes the machine.
@@ -229,14 +249,18 @@ pub(crate) use errors::ApiError;
 pub(crate) use results::dial_row_view;
 pub(crate) use routes::{queue_enqueue, start_cycle_drain};
 
-/// The seven plane files whose atomic writers stage beside the target (every
+/// The eight plane files whose atomic writers stage beside the target (every
 /// `with_file_name(format!("{FILE}…​.tmp"))` home in the plane). The W3-16 boot sweep
 /// matches ONLY these families, prefix-exact.
-const STAGING_FAMILIES: [&str; 7] = [
+/// PR12 grew the family with the mask slot ledger: its writer stages
+/// `deas-agent-masks.json.<pid>.tmp` exactly like the idempotency ledger's,
+/// so a crash between staging and rename sweeps the same way.
+const STAGING_FAMILIES: [&str; 8] = [
     spool::FILE,
     cycle::FILE,
     defaults::FILE,
     idempotency::FILE,
+    mask_ledger::FILE,
     watchdog::JOURNAL_FILE,
     guard::FILE,
     config::FILE,
@@ -288,6 +312,29 @@ fn sweep_staging_litter(app_data: &Path) -> Vec<String> {
         }
     }
     swept
+}
+
+/// The boot mirror of the settings bridge's runtime seam: the guard file's
+/// `freeOnRenderComplete` word seeds the process-wide flag every in-app render
+/// completion reads ([`crate::jobs::FREE_ON_RENDER`]), so the owner's toggle
+/// survives a restart. Deliberately NOT gated on the plane's settings: the guard
+/// file is the operator's, the panel writes it before any plane is enabled, and
+/// in-app renders are not the plane's. Fail-closed like every other guard reader:
+/// an absent file is the shipped default (off), a refused file logs its reason
+/// once and stays off — a corrupt word never arms the free.
+pub fn init_free_on_render(app_data: &Path) {
+    let free = match guard::load(app_data) {
+        Ok(Some(config)) => config.free_on_render_complete,
+        Ok(None) => false,
+        Err(problem) => {
+            logs::push(
+                Source::Deas,
+                &format!("agent-api: guard refused at boot: {problem}"),
+            );
+            false
+        }
+    };
+    crate::jobs::FREE_ON_RENDER.store(free, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Starts the `/v1` plane when — and only when — operator settings opt in.
@@ -350,6 +397,7 @@ pub fn start_if_enabled(app: &tauri::AppHandle, app_data: &Path) {
             Arc::clone(&watchdog_seams),
         )),
         ledger: Arc::new(idempotency::Ledger::new(app_data)),
+        masks: Arc::new(mask_ledger::MaskLedger::new(app_data)),
         resume: Arc::new(resume::ResumeWatch::new(Arc::clone(&cycle_seams.health))),
         results: Arc::new(results::StockResultsBridge::new(app.clone())),
         refmods: Arc::new(results::StockRefmodBridge::new(app.clone())),
@@ -481,6 +529,7 @@ mod tests {
             format!("deas-agent-cycle.json.{pid}.tmp"),
             format!("deas-agent-watchdog.json.{pid}.tmp"),
             format!("deas-agent-idempotency.json.{pid}.tmp"),
+            format!("deas-agent-masks.json.{pid}.tmp"),
             format!("deas-agent-guard.json.{pid}.tmp"),
             format!("deas-agent-settings.json.{pid}.tmp"),
         ];
@@ -514,5 +563,37 @@ mod tests {
         for name in &kept {
             assert!(dir.path().join(name).exists(), "{name} must survive");
         }
+    }
+
+    /// The boot mirror's law: the guard file's word seeds the process-wide seam,
+    /// absent stays the shipped default (off), and a refused file logs once and
+    /// stays off — a corrupt word never arms the free. The seam is process-wide
+    /// RAM, so the test serializes on its gate and never inherits a sibling's word.
+    #[test]
+    fn init_free_on_render_seeds_the_seam_and_fails_closed() {
+        let _gate = crate::jobs::free_on_render_test_gate();
+        crate::jobs::FREE_ON_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
+        let dir = tempfile::tempdir().expect("tempdir");
+        init_free_on_render(dir.path());
+        assert!(
+            !crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "an absent guard file is the shipped default (off)"
+        );
+        std::fs::write(
+            dir.path().join(guard::FILE),
+            r#"{"autoCycleVram": false, "freeOnRenderComplete": true}"#,
+        )
+        .expect("fixture writes guard");
+        init_free_on_render(dir.path());
+        assert!(
+            crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "a valid on word arms the seam at boot"
+        );
+        std::fs::write(dir.path().join(guard::FILE), "{ not json").expect("corrupt fixture");
+        init_free_on_render(dir.path());
+        assert!(
+            !crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "a refused file fails closed to the shipped default"
+        );
     }
 }

@@ -2217,6 +2217,7 @@ mod tests {
                 ready_url: "http://127.0.0.1:18502/health".to_owned(),
                 auto_cycle_vram: auto,
                 free_on_queue_end: true,
+                free_on_render_complete: false,
                 watchdog: WatchdogConfig::default(),
                 caps: super::super::caps::Caps::default(),
             }

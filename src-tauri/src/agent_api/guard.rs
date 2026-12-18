@@ -32,6 +32,13 @@ pub(crate) struct GuardConfig {
     /// Free the owned backend at drain end even without the unload/restore legs
     /// (§7.2: free is nearly free and keeps the backend clean). Default true.
     pub(crate) free_on_queue_end: bool,
+    /// Free the owned backend after each IN-APP (studio) render completes, not only
+    /// at API queue end. Default FALSE: nothing changes until the operator flips it.
+    /// The word needs no command strings, so it carries no validation beyond the
+    /// bool; `jobs.rs` has no app-data access, so the settings bridge mirrors it
+    /// into the process-wide [`crate::jobs::FREE_ON_RENDER`] flag at every write
+    /// and [`super::init_free_on_render`] mirrors it at boot.
+    pub(crate) free_on_render_complete: bool,
     /// The watchdog's numbers (§8.1), read from the same operator file. The block is
     /// optional: absent is the shipped defaults, malformed is the same defaults with
     /// one honest log line — a broken watchdog block never disables the watchdog and
@@ -58,6 +65,7 @@ impl Default for GuardConfig {
             ready_url: String::new(),
             auto_cycle_vram: false,
             free_on_queue_end: true,
+            free_on_render_complete: false,
             watchdog: watchdog::WatchdogConfig::default(),
             caps: caps::Caps::default(),
         }
@@ -146,6 +154,10 @@ struct GuardFile {
     ready_url: String,
     auto_cycle_vram: bool,
     free_on_queue_end: bool,
+    /// The in-app free word: free the owned backend after each studio render
+    /// completes. Absent is the shipped default (off) — the hand-written
+    /// `Default` below carries it, like the two cycle words.
+    free_on_render_complete: bool,
     /// The watchdog block, kept raw so a malformed block costs the watchdog its
     /// defaults (plus one honest log line) instead of refusing the whole cycle file.
     watchdog: Option<serde_json::Value>,
@@ -167,6 +179,7 @@ impl Default for GuardFile {
             ready_url: String::new(),
             auto_cycle_vram: true,
             free_on_queue_end: true,
+            free_on_render_complete: false,
             watchdog: None,
             caps: None,
         }
@@ -268,6 +281,7 @@ fn finish(file: GuardFile) -> Result<GuardConfig, String> {
         ready_url: file.ready_url,
         auto_cycle_vram: file.auto_cycle_vram,
         free_on_queue_end: file.free_on_queue_end,
+        free_on_render_complete: file.free_on_render_complete,
         watchdog: watchdog_config,
         caps: file.caps.map(caps::Caps::from).unwrap_or_default(),
     };
@@ -436,6 +450,40 @@ mod tests {
         assert!(error.contains("unloadCommand"), "{error}");
         assert!(error.contains("restoreCommand"), "{error}");
         assert!(error.contains("readyUrl"), "{error}");
+    }
+
+    #[test]
+    fn free_on_render_complete_defaults_off_and_round_trips() {
+        // The in-app free word ships OFF: an existing file that never mentions it
+        // keeps the shipped default, so nothing changes until the operator flips it.
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(
+            dir.path(),
+            r#"{"unloadCommand": "u.bat", "restoreCommand": "r.bat",
+                "readyUrl": "http://127.0.0.1:18502/health"}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(
+            !config.free_on_render_complete,
+            "absent freeOnRenderComplete keeps the in-app free off"
+        );
+        write(
+            dir.path(),
+            r#"{"unloadCommand": "u.bat", "restoreCommand": "r.bat",
+                "readyUrl": "http://127.0.0.1:18502/health",
+                "freeOnRenderComplete": true}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(config.free_on_render_complete, "the word round-trips true");
+        write(
+            dir.path(),
+            r#"{"autoCycleVram": false, "freeOnRenderComplete": false}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(
+            !config.free_on_render_complete,
+            "the word round-trips false"
+        );
     }
 
     #[test]

@@ -145,6 +145,9 @@ fn audio_terminal_output_authority_stays_inside_owned_root() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("outputs");
     std::fs::create_dir(&root).unwrap();
+    // MediaRoot::capture canonicalizes, so the served path is the long form while
+    // a raw temp path is the 8.3 short form on Windows; compare against the same.
+    let root = dunce::canonicalize(&root).unwrap();
     let source = root.join("audio.flac");
     std::fs::write(&source, b"fLaC-test-retained-file").unwrap();
     let held = completed("http://127.0.0.1:8188/");

@@ -1527,6 +1527,10 @@ mod tests {
         assert!(native_png_input(
             "deas-inputs/00000000-0000-0000-0000-000000000001.png"
         ));
+        // PR12 decision 1: the content-addressed mask form rides the same predicate.
+        assert!(native_png_input(
+            "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png"
+        ));
         assert!(!native_png_input("deas-inputs/../secret.png"));
         assert!(!native_png_input("/etc/passwd"));
         let settings = AutoRefineSettings {

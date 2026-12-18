@@ -13,7 +13,7 @@ const REQUIRED_NODES: [&str; 6] = [
 ];
 /// Image-to-image (`LoadImage`, `VAEEncode`), split diffusion-model loading and the DaSiWa
 /// Civitai-metadata saver; their absence blocks only the recipe variant that needs them.
-const OPTIONAL_NODES: [&str; 43] = [
+const OPTIONAL_NODES: [&str; 49] = [
     "PreviewImage",
     // DEAS adapter (deas_ram_reserve.py): pre-stage RAM reserve; prepare inserts it only when listed.
     crate::ram_reserve::NODE,
@@ -60,6 +60,20 @@ const OPTIONAL_NODES: [&str; 43] = [
     "DaSiWa_MetadataConfig",
     "TextEncodeMageFlowEdit",
     "MiniMaxH3ImageConditioning",
+    // PR13 stage 1 — regional prompting: the stock conditioning nodes the regions arm
+    // emits (SetAreaPercentage for area locators, SetMask for mask locators, and
+    // ConditioningCombine — GENUINELY emitted since the additive-law re-shape: the
+    // fold that joins the untouched base entry with every region entry).
+    "ConditioningSetAreaPercentage",
+    "ConditioningSetMask",
+    "ConditioningCombine",
+    // PR13 stage 2 leg B — the invoke-style regions arm: the DaSiWa pack's per-family nodes
+    // that port InvokeAI's boolean cross-attention mask onto each family's DiT (anima,
+    // krea-2, sdxl). A backend without the 0.5.78+ pack simply does not list them, and the
+    // emitted-node wall refuses the row there.
+    "DaSiWaRegionalAnimaPrompting",
+    "DaSiWaRegionalKrea2Prompting",
+    "DaSiWaRegionalSdxlPrompting",
 ];
 /// Model-fixed sigma schedules (Qwen Image 2.1 Turbo, Flux.2): `ManualSigmas`/`Flux2Scheduler` → `SamplerCustomAdvanced` instead of `KSampler`.
 pub(crate) const SIGMA_NODES: [&str; 7] = [

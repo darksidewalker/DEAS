@@ -58,6 +58,16 @@ pub(crate) const MAX_OUTPUT_ROWS: usize = 500;
 /// their placement grammars untouched.
 pub(crate) const MAX_OUTPUT_PATH_SEGMENTS: usize = 8;
 
+/// Grammar ceiling of the INPUT byte door (PR15 leg B, defect 2): an
+/// input-root-relative path spans at most this many segments. The number is NOT
+/// a copy of the output ceiling — it is derived from the E22 placement grammar
+/// this door serves (`uploads::MAX_SUBFOLDER_SEGMENTS`), whose deepest legal form
+/// is `deas-inputs/` + up to 8 subfolder segments + one file name = **10**. A byte door that refused a placement the placement grammar
+/// itself mints would be a wall the writer never built; the paint door's own
+/// placement (`deas-inputs/paints/<sha256>.png`, three segments) sits far inside
+/// it.
+pub(crate) const MAX_INPUT_PATH_SEGMENTS: usize = 10;
+
 /// One generated media file under the output root, in the stock descriptor
 /// shape: the relative `subfolder` (`""` at the root), the bare `filename`,
 /// the stock media kind, and the file's own size/mtime facts.

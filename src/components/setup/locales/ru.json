@@ -383,6 +383,7 @@
   "agentApi.readyUrl": "URL готовности",
   "agentApi.autoCycle": "Автоматический цикл VRAM",
   "agentApi.freeOnQueueEnd": "Освобождать VRAM в конце очереди",
+  "agentApi.freeOnRenderComplete": "Освобождать VRAM после каждого рендера",
   "agentApi.guardHint": "При включённом автоматическом цикле обе команды должны быть заданы, иначе запись отклоняется.",
   "agentApi.watchdog": "Сторожевой таймер",
   "agentApi.windowSec": "Окно (секунды, 30–1800)",

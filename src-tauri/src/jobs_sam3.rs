@@ -276,4 +276,41 @@ mod tests {
         i["height"] = json!(8192);
         assert!(compile(&i).is_err());
     }
+
+    #[test]
+    fn requirements_treat_uuid_and_content_addressed_masks_as_masks() {
+        // The widened grammar flows through the filter callers: both mask forms
+        // need no "images" requirement (a placed mask is not a library image);
+        // any other name does. The sam3 mask check also demands lowercase — the
+        // content-hash form is lowercase by the image rule's minted law.
+        let mut i = intent();
+        i["inputImage"] = json!("deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png");
+        assert_eq!(
+            requirements(&i),
+            vec![
+                ("checkpoints", vec!["sam3.1.safetensors"]),
+                ("images", vec![])
+            ]
+        );
+        let mut i = intent();
+        i["inputImage"] = json!(
+            "deas-masks/9f2c6b1d4e7a8053c1b9d6f0e2a4c7891b3d5f0a2c4e6b8d0f1a3c5e7b9d1f3a.png"
+        );
+        assert_eq!(
+            requirements(&i),
+            vec![
+                ("checkpoints", vec!["sam3.1.safetensors"]),
+                ("images", vec![])
+            ]
+        );
+        let mut i = intent();
+        i["inputImage"] = json!("library/source.png");
+        assert_eq!(
+            requirements(&i),
+            vec![
+                ("checkpoints", vec!["sam3.1.safetensors"]),
+                ("images", vec!["library/source.png"])
+            ]
+        );
+    }
 }

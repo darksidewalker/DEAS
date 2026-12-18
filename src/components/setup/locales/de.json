@@ -354,6 +354,7 @@
   "agentApi.readyUrl": "Ready-URL",
   "agentApi.autoCycle": "VRAM automatisch zyklisieren",
   "agentApi.freeOnQueueEnd": "VRAM am Queue-Ende freigeben",
+  "agentApi.freeOnRenderComplete": "VRAM nach jedem Render freigeben",
   "agentApi.guardHint": "Bei automatischer Zyklisierung müssen beide Befehle gesetzt sein, sonst wird der Schreibvorgang abgelehnt.",
   "agentApi.watchdog": "Watchdog",
   "agentApi.windowSec": "Fenster (Sekunden, 30–1800)",

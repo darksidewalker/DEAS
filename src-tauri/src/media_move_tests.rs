@@ -44,7 +44,7 @@ fn moves_into_user_folders_with_suffix_on_collision_and_reports_failures() {
         report.moved,
         vec![Moved {
             old_path: text(&a).unwrap(),
-            path: text(&root.join("raw/Portraits/a-1.png")).unwrap(),
+            path: text(&root.join("raw").join("Portraits").join("a-1.png")).unwrap(),
             starred: false
         }]
     );
@@ -71,7 +71,7 @@ fn moves_into_user_folders_with_suffix_on_collision_and_reports_failures() {
     );
     assert_eq!(
         moved.moved[0].path,
-        text(&root.join("starred/Best/a-1.png")).unwrap()
+        text(&root.join("starred").join("Best").join("a-1.png")).unwrap()
     );
     assert!(moved.moved[0].starred);
     let same = move_many(
@@ -94,10 +94,16 @@ fn folder_paths_stay_below_raw_or_starred_with_plain_names() {
         "raw/a:b",
         "raw/CON",
         "raw/x ",
-        "starred/a\\b",
     ] {
         assert!(relative_folder(&root, &root.join(bad)).is_err(), "{bad}");
     }
+    // A backslash is a folder-name character only off Windows; on Windows it is a separator, so
+    // `starred/a\b` is the plain, valid `starred/a/b` there and must not be rejected.
+    #[cfg(not(windows))]
+    assert!(
+        relative_folder(&root, &root.join("starred/a\\b")).is_err(),
+        "starred/a\\b"
+    );
     assert!(
         relative_folder(&root, Path::new("raw/x")).is_err(),
         "relative"
@@ -140,7 +146,7 @@ fn rename_moves_nested_media_merges_and_keeps_non_media() {
         &with_jobs(&jobs, &root),
     )
     .unwrap();
-    assert_eq!(renamed.path, text(&root.join("raw/New")).unwrap());
+    assert_eq!(renamed.path, text(&root.join("raw").join("New")).unwrap());
     assert_eq!(renamed.moved.len(), 2);
     assert!(renamed.failed.is_empty() && !renamed.left);
     assert_eq!(fs::read(root.join("raw/New/one.png")).unwrap(), b"1");

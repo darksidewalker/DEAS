@@ -585,18 +585,23 @@ mod tests {
             );
         }
         push(Source::Deas, marker);
-        let (written, size_after) = {
+        let (written, size_after, entries) = {
             let mut s = store();
-            s.rotate_if_over(1)
+            let (written, size_after) = s.rotate_if_over(1);
+            // Read the tail under the SAME store lock the rotation ran under. The log
+            // store is process-wide, so a sibling test's push between rotation and read
+            // would otherwise append past what this rotation wrote and break the bound;
+            // holding the lock makes the (written, tail) snapshot atomic.
+            let entries = restore_entries(&read_tail(&path).unwrap());
+            (written, size_after, entries)
         };
-        let entries = restore_entries(&read_tail(&path).unwrap());
         assert!(written > 0, "an oversized file must rotate");
         assert!(
             entries.iter().any(|entry| entry.text == marker),
             "rotation keeps the entries the ring still retains"
         );
-        // The read is a bounded tail and other tests share the process-wide store, so only an upper
-        // bound is stable: rotation wrote `written` lines, and reading the tail can see no more.
+        // The tail is now read atomically with the rotation, so the bound is exact:
+        // rotation wrote `written` lines and the rewritten file's tail holds no more.
         assert!(
             entries.len() <= written,
             "the tail of the rewritten file cannot hold more than what rotation wrote: {} entries vs {written}",

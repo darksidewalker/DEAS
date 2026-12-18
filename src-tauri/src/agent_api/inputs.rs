@@ -8,7 +8,8 @@
 //!
 //! * `deas-inputs/<uuid>.<ext>` — images/audio (`jobs::upload_input`, and the plane's own
 //!   `POST /v1/uploads` through it);
-//! * `deas-masks/<uuid>.png` — masks (`jobs::native_mask_upload`, PNG-only stock law);
+//! * `deas-masks/<uuid>.png` and `deas-masks/<sha256>.png` — masks (the stock
+//!   `native_mask_upload` uuid seam plus PR12's content-addressed form; PNG-only law);
 //! * `deas-input-<uuid>.<ext>` at the input ROOT — videos, because core `LoadVideo` lists
 //!   top-level input files only.
 //!
@@ -23,7 +24,7 @@
 //! guessed folder. Ruling E22 (LEG M17a): `deas-inputs/` is walked RECURSIVELY (stack
 //! walk like the output listing; dot-prefixed entries skipped at every level — the
 //! bench law — and symlinks never followed or labeled), while `deas-masks/` and the
-//! input root stay top-level (uuid law). Rows sort most-recent-first (mtimeMs
+//! input root stay top-level (the mask law mints flat names only). Rows sort most-recent-first (mtimeMs
 //! descending, placement name as tiebreak — the E22 recency law), the row cap is
 //! honest ([`MAX_INPUT_ROWS`], stated in the answer and named in the note when
 //! it truncates), and refusal text never carries a local path.
@@ -151,7 +152,8 @@ fn labelable(name: &str) -> bool {
 /// `deas-inputs/` descends recursively (ruling E22: subfolders are first-class
 /// placement; the stack walk mirrors the output listing, dot-prefixed entries are
 /// skipped at every level so the bench folder hides itself, and symlinks are never
-/// followed). `deas-masks/` and the input root stay top-level (uuid law).
+/// followed). `deas-masks/` and the input root stay top-level (the mask law mints
+/// flat names only).
 ///
 /// The anchor identity is captured before the walk and re-checked after it: a root
 /// that was swapped mid-listing (a reparse-point substitution, a moved folder)
@@ -222,7 +224,8 @@ pub(crate) fn inventory(root: &Path) -> Result<Inventory, String> {
     }
 
     // 2. The mask folder stays top-level: a mask's kind is the folder's law (PNG
-    //    only, the stock mask seam's own magic rule; the uuid law is untouched).
+    //    only, the stock mask seam's own magic rule; the placement law — uuid or
+    //    content hash, PR12 — is flat by law, so the walk labels both forms).
     for entry in read_folder(&root.join(MASKS_FOLDER))? {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !labelable(&name) {
@@ -328,7 +331,8 @@ bench doors is computed from the drain's own reconstruction (`spool::flat_intent
 which merges the fill plane's validated extras — so a key the fill plane MINTS is
 invisible to the collector unless it appears in one of the arms below. The audit
 against the three compile arms (`jobs.rs`, `jobs_video.rs`, `jobs_music.rs` + the
-`fill_plane` passthrough tables) lands on exactly eleven carriers:
+`fill_plane` passthrough tables) lands on exactly twelve carriers (PR13 stage 1 added
+`regions[].mask`):
 
 | key                    | arm                      | compile consumer                                   |
 |------------------------|--------------------------|----------------------------------------------------|
@@ -342,6 +346,9 @@ against the three compile arms (`jobs.rs`, `jobs_video.rs`, `jobs_music.rs` + th
 |                        |                          | one `audio[]` reference — the W3-1 hole this audit |
 |                        |                          | closed: the cover row claimed NOTHING to the bench |
 | inputLayers[].image    | layered-object arm       | image layers (jobs.rs:540, graph :1949)            |
+| regions[].mask         | regions-object arm       | PR13 regional-prompting masks — the same          |
+|                        |                          | deas-masks/ contract as `inputMask`; the slot     |
+|                        |                          | form resolves to a placement before this law      |
 | imageReference.images[].image | reference-object arm | IP-Adapter leg (jobs.rs:642, graph :1956)        |
 | nativeImageReference.images[] | reference-object arm | native reference leg (jobs.rs:643, graph :1963) |
 | h3 / ltx / wan blocks  | recipe-block walk        | REF2VA media bags (`h3.media[].file`, minted),     |
@@ -423,6 +430,16 @@ pub(crate) fn referenced_placement_names(body: &Map<String, Value>) -> Vec<Strin
     if let Some(layers) = body.get("inputLayers").and_then(Value::as_array) {
         for layer in layers {
             if let Some(text) = layer.get("image").and_then(Value::as_str) {
+                push(text);
+            }
+        }
+    }
+    // PR13 stage 1: a regions entry's `mask` is a mask placement (the slot form resolves to a
+    // placement at the queue door BEFORE this law runs — e16), so it rides the existence law
+    // like `inputMask` does; an `area` entry names no file.
+    if let Some(items) = body.get("regions").and_then(Value::as_array) {
+        for region in items {
+            if let Some(text) = region.get("mask").and_then(Value::as_str) {
                 push(text);
             }
         }
@@ -1000,6 +1017,8 @@ mod tests {
                 "lastFrame":"deas-inputs/f2.png",
                 "sourceAudio":"deas-inputs/cover-source.flac",
                 "inputLayers":[{"image":"deas-inputs/layer.png","x":0,"y":0}],
+                "regions":[{"mask":"deas-masks/region.png","prompt":"a region prompt"},
+                           {"area":{"x":0,"y":0,"width":0.5,"height":0.5},"prompt":"an area prompt"}],
                 "imageReference":{"visionModel":"clip","images":[{"image":"deas-inputs/ip.png","strength":1.0}]},
                 "nativeImageReference":{"method":"krea-2","images":["deas-inputs/native.png"]},
                 "h3":{"mode":"REF2VA","media":[{"type":"image","file":"deas-inputs/bag.png","slot":0},
@@ -1029,6 +1048,7 @@ mod tests {
             "deas-inputs/stillref.png",
             "deas-inputs/key.png",
             "deas-inputs/export-bag.mp4",
+            "deas-masks/region.png",
         ] {
             assert!(
                 names.iter().any(|name| name == expected),
@@ -1037,9 +1057,33 @@ mod tests {
         }
         assert_eq!(
             names.len(),
-            17,
+            18,
             "the audit table is exactly this set: {names:?}"
         );
+    }
+
+    /// The regions half of the carrier table (PR13 stage 1): a mask locator rides the
+    /// existence law like `inputMask`; an area locator names no file and rides nothing;
+    /// a slot form is not placement form and never reaches this law unresolved (the e16
+    /// resolver rewrites it BEFORE the existence law runs — one home, one grammar).
+    #[test]
+    fn regions_masks_claim_their_placements_and_area_locators_claim_nothing() {
+        let body: Map<String, Value> = serde_json::from_str(
+            r#"{"regions":[{"mask":"deas-masks/a.png","prompt":"x"},
+                            {"area":{"x":0,"y":0,"width":1,"height":1},"prompt":"y"},
+                            {"mask":"deas-masks/b.png","prompt":"z"}]}"#,
+        )
+        .expect("body parses");
+        assert_eq!(
+            referenced_placement_names(&body),
+            vec!["deas-masks/a.png".to_owned(), "deas-masks/b.png".to_owned()],
+            "deduped and sorted; the area entry names no file"
+        );
+        // The slot form is not a placement: it never rides the existence law.
+        let body: Map<String, Value> =
+            serde_json::from_str(r#"{"regions":[{"mask":"mask:regional/2","prompt":"x"}]}"#)
+                .expect("body parses");
+        assert!(referenced_placement_names(&body).is_empty());
     }
 
     /// The export-row half of the carrier table (bench-behaviour leg P2): a
