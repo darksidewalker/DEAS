@@ -29,7 +29,7 @@ const BACKUPS: &str = "media-index-backups";
 const LATEST: &str = "latest.json";
 const FORMAT: &str = "deas-media-index";
 /// 2 adds `items.review` (L-06 M6); version 1 databases and backups are migrated/accepted.
-const SCHEMA: i64 = 2;
+const SCHEMA: i64 = 3;
 const REVIEW_KEEP: &str = "keep";
 const KEEP_DAILY: usize = 7;
 const KEEP_RESTORE: usize = 3;
@@ -46,6 +46,16 @@ const FACET_LIMIT: i64 = 60;
 const MAX_BACKUP: u64 = 64 * 1024 * 1024;
 const MAX_BACKUP_ITEMS: usize = 1_000_000;
 const BATCH: usize = 200;
+const MAX_RELEASES: usize = 16;
+const MAX_PLATFORM: usize = 40;
+const MAX_URL: usize = 2048;
+const MAX_RELEASE_NOTE: usize = 1024;
+const MAX_SOURCES: usize = 60;
+/// SQL condition (with `?1` = item id) for an item that holds no user data at all.
+const EMPTY_ITEM: &str = "rating IS NULL AND notes = '' AND review IS NULL
+   AND NOT EXISTS (SELECT 1 FROM item_tags WHERE item = ?1)
+   AND NOT EXISTS (SELECT 1 FROM item_releases WHERE item = ?1)
+   AND NOT EXISTS (SELECT 1 FROM item_sources WHERE item = ?1 OR source = ?1)";
 
 static DATA: OnceLock<PathBuf> = OnceLock::new();
 static SHARED: Mutex<Option<Store>> = Mutex::new(None);
@@ -100,6 +110,21 @@ pub(crate) fn relocated(old: &Path, new: &Path) {
     }
 }
 
+/// A DEAS export (TVE Finish, Movie Maker stitch) was made from these files (PLAN L-07 F6). Best effort and
+/// never fails the export; unlike the move hooks this creates the index, because provenance cannot be
+/// recovered later.
+pub(crate) fn derived(output: &Path, sources: &[String], kind: &str) {
+    let Some(output) = output.to_str() else {
+        return;
+    };
+    if DATA.get().is_none() {
+        return;
+    }
+    if let Err(error) = with(|store| store.derive(output, sources, kind)) {
+        log("WARN", &format!("provenance: {error}"));
+    }
+}
+
 /// A file left its folder: trash keeps its user data (a restore or rescan finds it again by path
 /// or fingerprint), permanent deletion drops it.
 pub(crate) fn removed(path: &str, keep_user_data: bool) {
@@ -120,6 +145,34 @@ pub struct ItemData {
     pub notes: String,
     /// `"keep"` once a review kept the file.
     pub review: Option<String>,
+    /// Where the file was posted (PLAN L-07 F5), one record per platform.
+    pub releases: Vec<Release>,
+    /// Files this one was made from (PLAN L-07 F6).
+    pub sources: Vec<Link>,
+    /// Files made from this one.
+    pub uses: Vec<Link>,
+}
+
+/// A manual record that a file was posted somewhere. Recording only: DEAS uploads nothing.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Release {
+    pub platform: String,
+    #[serde(default)]
+    pub url: String,
+    /// `YYYY-MM-DD` or empty.
+    #[serde(default)]
+    pub posted: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Link {
+    pub path: String,
+    /// `finish`, `join`, `stitch`, …
+    pub kind: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,6 +192,12 @@ pub struct Change {
     /// `"keep"` marks the file kept in a review, `""` clears it, absent leaves it.
     #[serde(default)]
     pub review: Option<String>,
+    /// Adds or replaces the record for its platform.
+    #[serde(default)]
+    pub release: Option<Release>,
+    /// Removes the record for this platform.
+    #[serde(default)]
+    pub remove_release: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -160,6 +219,8 @@ pub struct Query {
     pub tag: Option<String>,
     /// `"keep"` matches kept files, `""` files no review kept yet.
     pub review: Option<String>,
+    /// A platform matches files posted there, `""` files posted nowhere.
+    pub posted: Option<String>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -180,6 +241,7 @@ pub struct Facets {
     pub month: Vec<Bucket>,
     pub tag: Vec<Bucket>,
     pub review: Vec<Bucket>,
+    pub posted: Vec<Bucket>,
 }
 
 #[derive(Debug, Serialize)]
@@ -234,6 +296,11 @@ struct BackupItem {
     notes: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    releases: Vec<Release>,
+    /// Paths of the files this one was made from (each is an item of the same backup).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<Link>,
     #[serde(default)]
     updated: i64,
 }
@@ -267,6 +334,7 @@ enum Facet {
     Month,
     Tag,
     Review,
+    Posted,
 }
 
 fn now() -> i64 {
@@ -324,6 +392,58 @@ fn normalize_tag(tag: &str) -> Result<String, String> {
         return Err(format!("Tags are 1 to {MAX_TAG} visible characters"));
     }
     Ok(tag)
+}
+
+fn clean_platform(platform: &str) -> Result<String, String> {
+    let p = platform.split_whitespace().collect::<Vec<_>>().join(" ");
+    if p.is_empty() || p.chars().count() > MAX_PLATFORM || p.chars().any(char::is_control) {
+        return Err(format!("A platform name is 1 to {MAX_PLATFORM} characters"));
+    }
+    Ok(p)
+}
+
+fn valid_release(r: &Release) -> Result<Release, String> {
+    let platform = clean_platform(&r.platform)?;
+    let url = r.url.trim().to_owned();
+    if !url.is_empty()
+        && (url.len() > MAX_URL
+            || !(url.starts_with("https://") || url.starts_with("http://"))
+            || url.chars().any(|c| c.is_whitespace() || c.is_control()))
+    {
+        return Err("The post link must be an http(s) address without spaces".into());
+    }
+    let posted = r.posted.trim().to_owned();
+    let date_ok = posted.is_empty()
+        || (posted.len() == 10
+            && posted.as_bytes()[4] == b'-'
+            && posted.as_bytes()[7] == b'-'
+            && posted
+                .chars()
+                .enumerate()
+                .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+            && (1..=12).contains(&posted[5..7].parse::<u8>().unwrap_or(0))
+            && (1..=31).contains(&posted[8..10].parse::<u8>().unwrap_or(0)));
+    if !date_ok {
+        return Err("The post date is YYYY-MM-DD".into());
+    }
+    let note = r.note.trim().to_owned();
+    if note.len() > MAX_RELEASE_NOTE || note.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(format!(
+            "A release note is at most {MAX_RELEASE_NOTE} bytes"
+        ));
+    }
+    Ok(Release {
+        platform,
+        url,
+        posted,
+        note,
+    })
+}
+
+fn valid_kind(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind.len() <= 16
+        && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
 }
 
 fn file_path(path: &str) -> Result<PathBuf, String> {
@@ -429,6 +549,20 @@ impl Store {
                PRIMARY KEY (file, lora)
              ) WITHOUT ROWID;
              CREATE INDEX IF NOT EXISTS file_loras_by_lora ON file_loras(lora);
+             CREATE TABLE IF NOT EXISTS item_releases (
+               item INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+               platform TEXT NOT NULL COLLATE NOCASE, url TEXT NOT NULL DEFAULT '',
+               posted TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+               PRIMARY KEY (item, platform)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS item_releases_by_platform ON item_releases(platform);
+             CREATE TABLE IF NOT EXISTS item_sources (
+               item INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+               source INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+               kind TEXT NOT NULL, PRIMARY KEY (item, source),
+               CHECK (item <> source)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS item_sources_by_source ON item_sources(source);
              CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
                name, prompt, model, loras, tags, notes, tokenize = 'unicode61 remove_diacritics 2'
              );
@@ -632,6 +766,9 @@ impl Store {
                         tags: vec![],
                         notes: String::new(),
                         review: None,
+                        releases: vec![],
+                        sources: vec![],
+                        uses: vec![],
                     });
                 };
                 let mut query = self
@@ -649,9 +786,118 @@ impl Store {
                     tags,
                     notes,
                     review,
+                    releases: Self::releases_of(&self.db, id)?,
+                    sources: Self::links(&self.db, "SELECT s.path, l.kind FROM item_sources l JOIN items s ON s.id = l.source WHERE l.item = ?1 ORDER BY s.path", id)?,
+                    uses: Self::links(&self.db, "SELECT o.path, l.kind FROM item_sources l JOIN items o ON o.id = l.item WHERE l.source = ?1 ORDER BY o.path", id)?,
                 })
             })
             .collect()
+    }
+
+    fn releases_of(conn: &Connection, id: i64) -> Result<Vec<Release>, String> {
+        let mut query = conn
+            .prepare_cached("SELECT platform, url, posted, note FROM item_releases WHERE item = ?1 ORDER BY platform")
+            .map_err(db)?;
+        let rows = query
+            .query_map([id], |r| {
+                Ok(Release {
+                    platform: r.get(0)?,
+                    url: r.get(1)?,
+                    posted: r.get(2)?,
+                    note: r.get(3)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)
+    }
+
+    fn links(conn: &Connection, sql: &str, id: i64) -> Result<Vec<Link>, String> {
+        let mut query = conn.prepare_cached(sql).map_err(db)?;
+        let rows = query
+            .query_map([id], |r| {
+                Ok(Link {
+                    path: r.get(0)?,
+                    kind: r.get(1)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)
+    }
+
+    /// Records that `output` was made from `sources` (PLAN L-07 F6). Every existing file gets an item
+    /// (indexed now if needed); missing sources are skipped. An earlier record for the same output is replaced.
+    pub(crate) fn derive(
+        &mut self,
+        output: &str,
+        sources: &[String],
+        kind: &str,
+    ) -> Result<(), String> {
+        if !valid_kind(kind) || sources.is_empty() || sources.len() > MAX_SOURCES {
+            return Err("Invalid provenance record".into());
+        }
+        let mut seen = HashSet::new();
+        let mut prepared = Vec::new();
+        for path in std::iter::once(output).chain(sources.iter().map(String::as_str)) {
+            if !seen.insert(path.to_owned()) {
+                continue;
+            }
+            let Ok(file) = file_path(path) else {
+                if path == output {
+                    return Err("The export is not a readable file".into());
+                }
+                continue;
+            };
+            prepared.push((path.to_owned(), file.clone(), fingerprint(&file)?));
+        }
+        if prepared.len() < 2 {
+            return Ok(());
+        }
+        let missing: Vec<(Found, String, meta::Summary)> = prepared
+            .iter()
+            .filter(|(path, ..)| {
+                self.db
+                    .query_row("SELECT 1 FROM files WHERE path = ?1", [path], |_| Ok(()))
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .is_none()
+            })
+            .filter_map(|(_, file, fp)| Some((describe(file)?, fp.clone(), summarize(file))))
+            .collect();
+        let tx = self.db.transaction().map_err(db)?;
+        for (found, fp, summary) in &missing {
+            Self::put_file(&tx, found, fp, summary, None)?;
+        }
+        let stamp = now();
+        let mut ids = Vec::with_capacity(prepared.len());
+        for (path, _, fp) in &prepared {
+            tx.execute(
+                "INSERT INTO items (path, fingerprint, updated) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(path) DO UPDATE SET fingerprint = excluded.fingerprint, updated = excluded.updated",
+                params![path, fp, stamp],
+            )
+            .map_err(db)?;
+            ids.push(
+                tx.query_row("SELECT id FROM items WHERE path = ?1", [path], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(db)?,
+            );
+        }
+        tx.execute("DELETE FROM item_sources WHERE item = ?1", [ids[0]])
+            .map_err(db)?;
+        for source in &ids[1..] {
+            tx.execute(
+                "INSERT OR IGNORE INTO item_sources (item, source, kind) VALUES (?1, ?2, ?3)",
+                params![ids[0], source, kind],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)?;
+        if let Err(error) = self.write_backup() {
+            log("WARN", &format!("backup: {error}"));
+        }
+        Ok(())
     }
 
     /// Applies one change to up to 500 files. Files not in the cache yet are indexed now, so the
@@ -705,6 +951,12 @@ impl Store {
                 MAX_NOTES / 1024
             ));
         }
+        let release = change.release.as_ref().map(valid_release).transpose()?;
+        let remove_release = change
+            .remove_release
+            .as_deref()
+            .map(clean_platform)
+            .transpose()?;
         // Validate and fingerprint every file before anything is written.
         let mut prepared = Vec::with_capacity(paths.len());
         for path in &paths {
@@ -788,9 +1040,36 @@ impl Store {
                 )
                 .map_err(db)?;
             }
+            if let Some(platform) = &remove_release {
+                tx.execute(
+                    "DELETE FROM item_releases WHERE item = ?1 AND platform = ?2",
+                    params![id, platform],
+                )
+                .map_err(db)?;
+            }
+            if let Some(r) = &release {
+                let count: i64 = tx
+                    .query_row(
+                        "SELECT count(*) FROM item_releases WHERE item = ?1 AND platform <> ?2",
+                        params![id, r.platform],
+                        |row| row.get(0),
+                    )
+                    .map_err(db)?;
+                if count as usize >= MAX_RELEASES {
+                    return Err(format!(
+                        "A file holds at most {MAX_RELEASES} release records"
+                    ));
+                }
+                tx.execute(
+                    "INSERT INTO item_releases (item, platform, url, posted, note) VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(item, platform) DO UPDATE SET platform = excluded.platform, url = excluded.url,
+                       posted = excluded.posted, note = excluded.note",
+                    params![id, r.platform, r.url, r.posted, r.note],
+                )
+                .map_err(db)?;
+            }
             tx.execute(
-                "DELETE FROM items WHERE id = ?1 AND rating IS NULL AND notes = '' AND review IS NULL
-                   AND NOT EXISTS (SELECT 1 FROM item_tags WHERE item = ?1)",
+                &format!("DELETE FROM items WHERE id = ?1 AND {EMPTY_ITEM}"),
                 [id],
             )
             .map_err(db)?;
@@ -1031,6 +1310,19 @@ impl Store {
             query.review.clone().map(Value::Text),
             "coalesce(i.review, '') = ?",
         );
+        match &query.posted {
+            Some(p) if skip != Some(Facet::Posted) && p.is_empty() => {
+                sql.push("NOT EXISTS (SELECT 1 FROM item_releases r WHERE r.item = i.id)".into());
+            }
+            Some(p) if skip != Some(Facet::Posted) => {
+                sql.push(
+                    "EXISTS (SELECT 1 FROM item_releases r WHERE r.item = i.id AND r.platform = ?)"
+                        .into(),
+                );
+                values.push(Value::Text(p.clone()));
+            }
+            _ => (),
+        }
         (sql.join(" AND "), values)
     }
 
@@ -1046,6 +1338,8 @@ impl Store {
             Facet::Lora => format!("SELECT l.lora, count(DISTINCT f.id) {base} JOIN file_loras l ON l.file = f.id WHERE {filter} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {FACET_LIMIT}"),
             Facet::Tag => format!("SELECT t.tag, count(DISTINCT f.id) {base} JOIN item_tags t ON t.item = i.id WHERE {filter} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {FACET_LIMIT}"),
             Facet::Review => format!("SELECT coalesce(i.review, ''), count(*) {base} WHERE {filter} GROUP BY 1 ORDER BY 1 DESC"),
+            // One bucket per platform plus `""` (posted nowhere); a file posted twice counts in both platforms.
+            Facet::Posted => format!("SELECT coalesce(r.platform, ''), count(DISTINCT f.id) {base} LEFT JOIN item_releases r ON r.item = i.id WHERE {filter} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {FACET_LIMIT}"),
         };
         let mut statement = self.db.prepare(&sql).map_err(db)?;
         let rows = statement
@@ -1126,6 +1420,7 @@ impl Store {
             month: self.facet(query, Facet::Month)?,
             tag: self.facet(query, Facet::Tag)?,
             review: self.facet(query, Facet::Review)?,
+            posted: self.facet(query, Facet::Posted)?,
         };
         Ok(QueryResult {
             entries,
@@ -1193,6 +1488,8 @@ impl Store {
                 tags: item_tags,
                 notes,
                 review,
+                releases: Self::releases_of(&self.db, id)?,
+                sources: Self::links(&self.db, "SELECT s.path, l.kind FROM item_sources l JOIN items s ON s.id = l.source WHERE l.item = ?1 ORDER BY s.path", id)?,
                 updated,
             });
         }
@@ -1282,6 +1579,20 @@ impl Store {
                 .map(|t| normalize_tag(t))
                 .collect::<Result<Vec<_>, _>>()?;
             item.tags.truncate(MAX_TAGS);
+            item.releases = item
+                .releases
+                .iter()
+                .map(valid_release)
+                .collect::<Result<Vec<_>, _>>()?;
+            item.releases.truncate(MAX_RELEASES);
+            if item.sources.len() > MAX_SOURCES
+                || item
+                    .sources
+                    .iter()
+                    .any(|l| !Path::new(&l.path).is_absolute() || !valid_kind(&l.kind))
+            {
+                return Err(format!("Invalid backup entry for {}", item.path));
+            }
             items.insert(item.path.clone(), item);
         }
         let current = self.export()?;
@@ -1299,13 +1610,23 @@ impl Store {
             Some(path.to_string_lossy().into_owned())
         };
         let tx = self.db.transaction().map_err(db)?;
-        tx.execute_batch("DELETE FROM item_tags; DELETE FROM items;")
-            .map_err(db)?;
+        tx.execute_batch(
+            "DELETE FROM item_sources; DELETE FROM item_releases; DELETE FROM item_tags; DELETE FROM items;",
+        )
+        .map_err(db)?;
+        // A file that is only some export's source carries no data of its own but must stay an item.
+        let referenced: HashSet<&str> = items
+            .values()
+            .flat_map(|i| i.sources.iter().map(|l| l.path.as_str()))
+            .collect();
         for item in items.values() {
             if item.rating.is_none()
                 && item.tags.is_empty()
                 && item.notes.trim().is_empty()
                 && item.review.is_none()
+                && item.releases.is_empty()
+                && item.sources.is_empty()
+                && !referenced.contains(item.path.as_str())
             {
                 continue;
             }
@@ -1315,6 +1636,16 @@ impl Store {
             )
             .map_err(db)?;
             let id = tx.last_insert_rowid();
+            let mut platforms = HashSet::new();
+            for r in &item.releases {
+                if platforms.insert(r.platform.to_lowercase()) {
+                    tx.execute(
+                        "INSERT INTO item_releases (item, platform, url, posted, note) VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![id, r.platform, r.url, r.posted, r.note],
+                    )
+                    .map_err(db)?;
+                }
+            }
             let mut unique = HashSet::new();
             for tag in &item.tags {
                 if unique.insert(tag.to_lowercase()) {
@@ -1324,6 +1655,16 @@ impl Store {
                     )
                     .map_err(db)?;
                 }
+            }
+        }
+        for item in items.values() {
+            for link in &item.sources {
+                tx.execute(
+                    "INSERT OR IGNORE INTO item_sources (item, source, kind)
+                     SELECT o.id, s.id, ?3 FROM items o, items s WHERE o.path = ?1 AND s.path = ?2 AND o.id <> s.id",
+                    params![item.path, link.path, link.kind],
+                )
+                .map_err(db)?;
             }
         }
         let ids: Vec<i64> = {

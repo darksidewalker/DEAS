@@ -3,11 +3,14 @@ import type { MediaEntry } from './media';
 
 /** Library media index (PLAN L-06 M5): rating, tags and notes per file plus a searchable metadata cache. */
 /** `review` is `"keep"` once a review kept the file (L-06 M6). */
-export interface IndexItem {path:string;rating:number|null;tags:string[];notes:string;review?:string|null}
-export interface IndexChange {paths:string[];rating?:number;addTags?:string[];removeTags?:string[];notes?:string;/** 'keep' or '' (clear). */review?:''|'keep'}
-export interface IndexFilters {media?:string;model?:string;lora?:string;family?:string;rating?:number;month?:string;tag?:string;review?:string}
+export interface IndexItem {path:string;rating:number|null;tags:string[];notes:string;review?:string|null;releases?:IndexRelease[];sources?:IndexLink[];uses?:IndexLink[]}
+export interface IndexRelease {platform:string;url:string;posted:string;note:string}
+export interface IndexLink {path:string;kind:string}
+export interface IndexChange {paths:string[];rating?:number;addTags?:string[];removeTags?:string[];notes?:string;/** 'keep' or '' (clear). */review?:''|'keep';release?:IndexRelease;removeRelease?:string}
+export interface IndexFilters {media?:string;model?:string;lora?:string;family?:string;rating?:number;month?:string;tag?:string;review?:string;posted?:string}
 export type IndexFacet=keyof IndexFilters;
-export const indexFacets:readonly IndexFacet[]=['model','lora','family','rating','month','tag','review'];
+export const indexFacets:readonly IndexFacet[]=['model','lora','family','rating','month','tag','review','posted'];
+export const RELEASE_PLATFORMS=['Civitai'] as const;
 export interface IndexBucket {value:string;count:number}
 export interface IndexResult {entries:MediaEntry[];total:number;truncated:boolean;facets:Record<IndexFacet,IndexBucket[]>}
 export interface IndexScanReport {scanned:number;indexed:number;unchanged:number;removed:number;reassociated:number;failed:number;truncated:boolean;cancelled:boolean}
@@ -17,7 +20,7 @@ export interface IndexRestoreReport {restored:number;unmatched:number;snapshot:s
 export const INDEX_CHANGED='deas-media-index-changed';
 export const INDEX_PROGRESS='deas-media-index-progress';
 
-const isItem=(v:unknown):v is IndexItem=>{const i=v as IndexItem;return !!i&&typeof i.path==='string'&&(i.rating===null||Number.isInteger(i.rating))&&Array.isArray(i.tags)&&i.tags.every(t=>typeof t==='string')&&typeof i.notes==='string'&&(i.review==null||i.review==='keep');};
+const isItem=(v:unknown):v is IndexItem=>{const i=v as IndexItem;return !!i&&typeof i.path==='string'&&(i.rating===null||Number.isInteger(i.rating))&&Array.isArray(i.tags)&&i.tags.every(t=>typeof t==='string')&&typeof i.notes==='string'&&(i.review==null||i.review==='keep')&&(i.releases===undefined||Array.isArray(i.releases))&&(i.sources===undefined||Array.isArray(i.sources))&&(i.uses===undefined||Array.isArray(i.uses));};
 const items=(value:unknown,paths:string[])=>{
  if(!Array.isArray(value)||value.length!==paths.length||!value.every(isItem)||value.some((v,i)=>v.path!==paths[i]))throw new Error('Invalid native media index response');
  return value as IndexItem[];

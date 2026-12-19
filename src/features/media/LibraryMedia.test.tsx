@@ -3,6 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { DownloadWorkspace } from '../downloads/DownloadWorkspace';
+import { IndexBar, IndexDetails } from './MediaIndex';
+import type { IndexResult } from '../../lib/mediaIndex';
 import { clearInstalledListing } from '../downloads/installedListing';
 import { SEND_TO_TVE, type MediaEntry } from '../../lib/media';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true),convertFileSrc:(p:string)=>`asset://localhost/${p}`}));
@@ -173,7 +175,7 @@ it('dialog buttons carry the shared skin in the computed style, not only the cla
 
 // ── Media index (L-06 M5) ────────────────────────────────────────────────
 const deep={...file('/env/out/raw/sub/deep.png'),name:'sub/deep.png'};
-const facets=(model='MOSS/moss.safetensors')=>({media:[{value:'image',count:1}],model:[{value:model,count:1}],lora:[],family:[{value:'',count:1}],rating:[{value:'0',count:1}],month:[{value:'2026-12',count:1}],tag:[],review:[{value:'',count:1}]});
+const facets=(model='MOSS/moss.safetensors')=>({media:[{value:'image',count:1}],model:[{value:model,count:1}],lora:[],family:[{value:'',count:1}],rating:[{value:'0',count:1}],month:[{value:'2026-12',count:1}],tag:[],review:[{value:'',count:1}],posted:[{value:'',count:1},{value:'Civitai',count:1}]});
 const indexed=()=>{
  const items=new Map<string,{path:string;rating:number|null;tags:string[];notes:string}>();
  const item=(path:string)=>items.get(path)??{path,rating:null,tags:[],notes:''};
@@ -413,4 +415,88 @@ it('Send to TVE Finish hands only the picked videos over, from the selection bar
   expect(sent).toEqual([[clip],[clip]]);
   expect(mutations()).toEqual([]);
  }finally{window.removeEventListener('deas:send-to-tve-finish',listen);}
+});
+it('offers Top rated sort in the native app and loads ratings for the visible paths',async()=>{
+const base=vi.mocked(invoke).getMockImplementation()!;
+vi.mocked(invoke).mockImplementation(async(command,args)=>{
+if(command==='native_media_index_get')return (args as {paths:string[]}).paths.map(p=>({path:p,rating:p.endsWith('b.png')?5:null,tags:[],notes:''}));
+return base(command,args);
+});
+await openMedia();
+const select=document.querySelector('[data-dock-sort]') as HTMLSelectElement;
+expect(select).toBeTruthy();
+expect([...select.querySelectorAll('option')].map(o=>o.value)).toContain('rating');
+fireEvent.change(select,{target:{value:'rating'}});
+await waitFor(()=>expect(calls('native_media_index_get').length).toBeGreaterThan(0));
+expect(calls('native_media_index_get')[0]).toEqual({paths:['/env/out/raw/shot.png','/env/out/raw/clip.mp4']});
+});
+
+// ── Release records and provenance (PLAN L-07 F5/F6) ─────────────────────
+const releasePath='/env/out/raw/shot.png';
+const mockReleaseIndex=(item:Record<string,unknown>)=>{
+ const base=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(command,args)=>{
+  if(command==='native_media_index_get')return (args as {paths:string[]}).paths.map(p=>p===releasePath?item:{path:p,rating:null,tags:[],notes:''});
+  if(command==='native_media_index_set')return (args as {paths:string[]}).paths.map(p=>({path:p,rating:null,tags:[],notes:'',releases:[],sources:[],uses:[]}));
+  return base(command,args);
+ });
+};
+
+it('details pane shows a release and removing it sends removeRelease',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[{platform:'Civitai',url:'https://civitai.com/models/1',posted:'2026-12-01',note:'first'}],sources:[],uses:[]});
+ render(<I18nProvider><IndexDetails path={releasePath}/></I18nProvider>);
+ const release=within(await screen.findByRole('region',{name:'Posted on'}));
+ expect(release.getByText('Civitai')).toBeTruthy();
+ expect(release.getByText('2026-12-01')).toBeTruthy();
+ expect(release.getByText('first')).toBeTruthy();
+ // The link is shown and copyable, never opened inside the app window.
+ expect(release.getByText('https://civitai.com/models/1')).toBeTruthy();
+ expect(release.queryByRole('link')).toBeNull();
+ fireEvent.click(release.getByRole('button',{name:'Remove the Civitai record'}));
+ await waitFor(()=>expect(calls('native_media_index_set')).toEqual([{change:{paths:[releasePath],removeRelease:'Civitai'}}]));
+});
+
+it('submitting the release form sends change.release with the typed url',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[],uses:[]});
+ render(<I18nProvider><IndexDetails path={releasePath}/></I18nProvider>);
+ await screen.findByRole('region',{name:'Posted on'});
+ const formEl=(document.querySelector('[data-media-release-form]') as HTMLFormElement)!;
+ expect(formEl).toBeTruthy();
+ await waitFor(()=>expect(within(formEl).getByRole('button',{name:'Record post'})).toHaveProperty('disabled',false));
+ fireEvent.change(within(formEl).getByRole('textbox',{name:'Post link'}),{target:{value:'https://example.com/post/42'}});
+ fireEvent.click(within(formEl).getByRole('button',{name:'Record post'}));
+ await waitFor(()=>expect(calls('native_media_index_set')).toHaveLength(1));
+ const change=(calls('native_media_index_set')[0] as {change:{release:{platform:string;url:string;posted:string;note:string}}}).change;
+ expect(change.release.platform).toBe('Civitai');
+ expect(change.release.url).toBe('https://example.com/post/42');
+ expect(change.release.posted).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+});
+
+it('Made from lists a source and clicking it calls onOpen with its path',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[{path:'/env/in/base.png',kind:'finish'}],uses:[]});
+ const onOpen=vi.fn();
+ render(<I18nProvider><IndexDetails path={releasePath} onOpen={onOpen}/></I18nProvider>);
+ const sources=await screen.findByText('Made from');
+ expect(sources).toBeTruthy();
+ const box=document.querySelector('[data-media-sources]')!;
+ expect(within(box as HTMLElement).getByText('TVE Finish')).toBeTruthy();
+ fireEvent.click(within(box as HTMLElement).getByRole('button',{name:/base\.png/}));
+ expect(onOpen).toHaveBeenCalledWith('/env/in/base.png');
+});
+
+it('IndexBar posted facet: Not posted keeps posted:"" and Any removes it',async()=>{
+ const onFilters=vi.fn();
+ const result={entries:[],total:0,truncated:false,facets:facets()} as unknown as IndexResult;
+ const {container,rerender}=render(<I18nProvider><IndexBar result={result} filters={{}} onFilters={onFilters} progress={null} busy={false} onRescan={vi.fn()} onRebuild={vi.fn()} onRestore={vi.fn()} onCancel={vi.fn()} note={null}/></I18nProvider>);
+ const select=()=>container.querySelector('[data-media-facet="posted"]') as HTMLSelectElement;
+ expect(select()).toBeTruthy();
+ expect([...select().querySelectorAll('option')].map(o=>o.value)).toEqual(['','\u2205none','Civitai']);
+ expect([...select().querySelectorAll('option')].map(o=>o.textContent)).toEqual(['Any','Not posted (1)','Civitai (1)']);
+ fireEvent.change(select(),{target:{value:'\u2205none'}});
+ expect(onFilters).toHaveBeenCalledWith({posted:''});
+ onFilters.mockClear();
+ rerender(<I18nProvider><IndexBar result={result} filters={{posted:''}} onFilters={onFilters} progress={null} busy={false} onRescan={vi.fn()} onRebuild={vi.fn()} onRestore={vi.fn()} onCancel={vi.fn()} note={null}/></I18nProvider>);
+ expect(select().value).toBe('\u2205none');
+ fireEvent.change(select(),{target:{value:''}});
+ expect(onFilters).toHaveBeenCalledWith({});
 });

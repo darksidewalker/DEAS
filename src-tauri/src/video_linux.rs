@@ -185,6 +185,14 @@ impl Player {
                         b"mute" => "muted",
                         b"volume" => "volume",
                         b"eof-reached" => "ended",
+                        b"estimated-frame-number" => "frame",
+                        // The container rate wins; the decoder's estimate fills in when it is absent.
+                        b"container-fps" => "fps",
+                        b"estimated-vf-fps"
+                            if self.status.borrow()["fps"].as_f64().unwrap_or(0.0) <= 0.0 =>
+                        {
+                            "fps"
+                        }
                         _ => continue,
                     };
                     let value = match p.format {
@@ -299,13 +307,13 @@ pub fn open(
  if state.players.len()>=8 || state.players.contains_key(&id){return Err("Too many video previews".into());}
  unsafe{libc::setlocale(libc::LC_NUMERIC,c"C".as_ptr());}
  let api=unsafe{Api::load()?};let handle=unsafe{(api.mpv_create)()};if handle.is_null(){return Err("Cannot create video player".into());}
- let p=Rc::new(Player{api,handle,context:Cell::new(std::ptr::null_mut()),dirty:AtomicBool::new(true),status:RefCell::new(json!({"position":0,"duration":0,"width":0,"height":0,"paused":!auto_play,"muted":muted,"volume":100,"ended":false})),id:id.clone(),_temporary:temporary,probe:std::env::var_os("DEAS_VIDEO_PROBE").is_some(),frames:Cell::new(0),crop:Cell::new(false),audio_only:Cell::new(false),repeat,path:path.clone(),loaded:Cell::new(false)});
+ let p=Rc::new(Player{api,handle,context:Cell::new(std::ptr::null_mut()),dirty:AtomicBool::new(true),status:RefCell::new(json!({"position":0,"duration":0,"width":0,"height":0,"paused":!auto_play,"muted":muted,"volume":100,"ended":false,"fps":0,"frame":0})),id:id.clone(),_temporary:temporary,probe:std::env::var_os("DEAS_VIDEO_PROBE").is_some(),frames:Cell::new(0),crop:Cell::new(false),audio_only:Cell::new(false),repeat,path:path.clone(),loaded:Cell::new(false)});
  // shortcut: software decode until hardware decode is verified on supported native displays.
  for (key,value) in [("config","no"),("load-scripts","no"),("ytdl","no"),("vo","libmpv"),("hwdec","no"),("video-timing-offset","0"),("idle","yes"),("keep-open","yes"),("input-terminal","no"),("osc","no"),("audio-display","no"),("demuxer-lavf-o","protocol_whitelist=file"),("mute",if muted{"yes"}else{"no"}),("pause",if auto_play{"no"}else{"yes"}),("loop-file",if repeat{"inf"}else{"no"})] {
  let key=CString::new(key).unwrap();let value=CString::new(value).unwrap();Player::check(unsafe{(p.api.mpv_set_option_string)(handle,key.as_ptr(),value.as_ptr())}).map_err(|e|format!("{e}: {}",key.to_string_lossy()))?;
  }
  Player::check(unsafe{(p.api.mpv_initialize)(handle)})?;
- for (key,format) in [("time-pos",5),("duration",5),("width",4),("height",4),("pause",3),("mute",3),("volume",5),("eof-reached",3)] {let key=CString::new(key).unwrap();Player::check(unsafe{(p.api.mpv_observe_property)(handle,0,key.as_ptr(),format)})?;}
+ for (key,format) in [("time-pos",5),("duration",5),("width",4),("height",4),("pause",3),("mute",3),("volume",5),("eof-reached",3),("container-fps",5),("estimated-vf-fps",5),("estimated-frame-number",4)] {let key=CString::new(key).unwrap();Player::check(unsafe{(p.api.mpv_observe_property)(handle,0,key.as_ptr(),format)})?;}
  let area=gtk::GLArea::new();area.set_required_version(3,2);area.set_auto_render(false);area.set_size_request(1,1);area.set_no_show_all(true);
  // Native GL windows receive picture clicks before WebKit's DOM surface can.
  area.add_events(gtk::gdk::EventMask::BUTTON_PRESS_MASK | gtk::gdk::EventMask::BUTTON_RELEASE_MASK);
@@ -403,6 +411,26 @@ pub fn update(id: &str, action: Action) -> Result<Value, String> {
                 p.command(&["seek", &seconds.to_string(), "absolute+exact"])?
             }
             Action::Rate { rate } => p.command(&["set", "speed", &rate.to_string()])?,
+            Action::Step { frames } => {
+                p.clear_crop()?;
+                match frames {
+                    // mpv's own single-frame steps pause and land on the exact decoded frame.
+                    1 => p.command(&["frame-step"])?,
+                    -1 => p.command(&["frame-back-step"])?,
+                    _ => {
+                        let fps = p.status.borrow()["fps"].as_f64().unwrap_or(0.0);
+                        if !(fps.is_finite() && fps > 0.0) {
+                            return Err("Frame rate unknown".into());
+                        }
+                        p.command(&["set", "pause", "yes"])?;
+                        p.command(&[
+                            "seek",
+                            &(f64::from(frames) / fps).to_string(),
+                            "relative+exact",
+                        ])?
+                    }
+                }
+            }
             Action::Crop { start, end } => {
                 p.crop.set(true);
                 p.command(&["set", "pause", "yes"])?;

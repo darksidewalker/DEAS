@@ -87,7 +87,7 @@ If your tooling collapses `\\` to `\`, write bodies with a serializer, not strin
 
 | field | meaning |
 | --- | --- |
-| `model` | a model handle from `GET /v1/models` — e.g. `"<handle from GET /v1/models>"` (handles are the 12-hex prefix of the file's sha256; yours come from YOUR `GET /v1/models`) |
+| `model` | a model reference from `GET /v1/models` — the 12-hex handle (the prefix of the file's sha256; yours come from YOUR `GET /v1/models`), the full 64-hex sha256 (the fingerprint bypass), a ComfyUI-relative model name or an absolute file path — every form resolves at the queue door (Model identity & the component slots) |
 | `family` | optional family stamp (`"minimax-h3"`, `"anima"`, …) |
 | `mode` | `t2i`, `i2i`, `inpaint`, `refine`, `upscale` **[IMG]**; `t2v`, `i2v`, `ref2va`, `video`, `v2v` **[VID]**; `music`, `t2m` **[MUS]**; `refmod` (bundle export), `dialmake` (dial creation, §5.1b) **[H3]** — the closed 14-word set — but a family queues only when the library actually holds a model of
 it (`LIBRARY_SCAN_REQUIRED` otherwise; check `GET /v1/models?q=` first); which modes a family runs comes from `GET /v1/families`, AND the model's own declared pipelines — an undeclared mode answers `MODE_UNSUPPORTED` naming them |
@@ -96,6 +96,61 @@ it (`LIBRARY_SCAN_REQUIRED` otherwise; check `GET /v1/models?q=` first); which m
 | `seed` | optional; fixed seed = reproducible pixels |
 | `dials` | the knobs — closed set in the next table; on H3 video rows the same word also carries the Dial Rack ARRAY (§3.6b) |
 | `inputImage` | placement name of your input picture **[IMG i2i/inpaint/upscale/refine]** |
+| `checkpoint`, `diffusion` | the two model-identity resolver slots a row MAY state itself — the model file and the split-loader component recipe `{textEncoder, clipType, vae}`; a stated slot WINS over library resolution (Model identity & the component slots) |
+
+### Model identity & the component slots [ALL]
+
+The `model` field takes the resolver's reference forms: the 12-hex library handle (or the
+full 64-hex sha256 — the fingerprint bypass), a ComfyUI-relative model name, or an absolute
+file path. One reference landing on several entries is `FAMILY_AMBIGUOUS` naming the
+candidates; an unknown reference is `LIBRARY_SCAN_REQUIRED`.
+
+Two resolver slots a row MAY state itself: `checkpoint` (the model file) and `diffusion`
+(the split-loader component recipe — required for `loader:"diffusion"` families, the split
+law of `builtin.json`: every video family plus most image families). The door law (§9):
+**the resolved slots fill only what the request did not state itself** — a stated slot is
+kept VERBATIM and outranks every resolution source, in this order:
+
+1. the row's own `checkpoint` / `diffusion` — kept verbatim
+2. the operator's `componentOverrides` pin in `deas-agent-settings.json` (family → slot →
+   file name; accepted WITHOUT the header-verified architecture stamp — the operator asserts
+   the pairing, the stock backend stays the last arbiter; an override naming an entry absent
+   from the index keeps the honest `LIBRARY_SCAN_REQUIRED` posture)
+3. the library index — the first entry in stable name order whose category can hold the
+   slot and whose verified architecture the family accepts
+
+(`positivePrompt` and `outputPrefix` are the other two resolver slots — the plain row fields
+of §2; the same stated-wins law applies.)
+
+`diffusion` shape: `{textEncoder, clipType, vae}` plus optional `textEncoder2`/`family` —
+3..=5 keys, unknown keys refused BY NAME; `textEncoder`/`vae` must be safe ComfyUI model
+identifiers (`textEncoder2` must differ from `textEncoder`), `clipType`/`family` safe choice
+words (H3 rides `clipType:"minimax"`). The video arm's required `textEncoder` and `vae`
+intent fields are filled FROM this slot, and top-level `vae`/`textEncoder` keys are refused
+BY NAME on video rows (the closed key set, §3.6) — the slot is the only door. H3's
+`audioVae` is NOT part of this slot: it is the `h3` block's own required key (§3.6), which
+the resolver never fills — the row always states it.
+
+Omit the slots and the resolver fills them from the library; a family whose required
+component is missing answers `LIBRARY_SCAN_REQUIRED` naming the slot and the architecture
+ids that would satisfy it. The door validates shape and identifier grammar, NOT existence
+or family agreement — a file the backend refuses fails its row honestly at the drain.
+
+Fragment (manual video VAE + text encoder on an H3 row; names verbatim from
+`GET /v1/models`, the §3.6 `audioVae` rule):
+
+```json
+{ "model": "<handle from GET /v1/models>", "family": "minimax-h3", "mode": "i2v",
+  "diffusion": { "textEncoder": "<listed text-encoder name>",
+                 "clipType": "minimax",
+                 "vae": "<listed video-VAE name>" },
+  "h3": { "mode": "I2VA", "audioVae": "Minimax\\minimax_h3_audio_vae_fp32.safetensors",
+          "shiftVideo": 10, "shiftAudio": 3 } }
+```
+
+A stated `checkpoint` names the model file directly; the `model` reference still resolves
+the family when the row carries one. A row with neither a `model` reference nor an explicit
+`family` is refused — "the body must carry a family word or a model reference".
 
 ### The mode table — requires & forbids [ALL]
 
@@ -564,6 +619,12 @@ and the 5..=3600 range: off-grid refuses BY NAME (`frames 120 must be 17k+5 for 
 derivable from the seconds you send: a bare 5-second H3 video floors at 124. There is NO seed-frame bump: the
 engine's only 22 is the default continuation `overlapFrames`, never a count added to a
 row's frames. For films the story door mints the counts (§5.2) — do not derive them.
+
+Model identity: the video VAE and the text encoder of an H3 row ride the `diffusion` slot
+(`{textEncoder, clipType:"minimax", vae}`, names verbatim from `GET /v1/models`) — a stated
+slot wins over library resolution; omitted, the resolver fills the family's companions from
+the library (Model identity & the component slots). Top-level `vae`/`textEncoder` keys are
+refused BY NAME — the closed set is the one below.
 
 `enhancedPreview` (top-level, optional): `{ "model": "taeh3.safetensors", "decoder":
 "tiny" }` — fast decode preview.
@@ -1250,7 +1311,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `inputLayers` | [IMG] | top-level | 1..4 `{image,x,y,width,height}` layer skips (x/y bounded by 8192) |
 | `lyingSigma` | [H3 still] | top-level | the live H3 schedule dial (the family cards never listed it) |
 | `wildcard` | [ALL] | top-level | the wildcard rule set (the pack's preset-prompt builder rules) |
-| `componentOverrides` | [ALL] | top-level | pins a family's companions when the stamp is wrong (the owner panel's law, row-level) |
+| `componentOverrides` | [IMG] | top-level | the row-level stamp waiver: `{textEncoders, vaes, audioVaes, textProjections}` — exactly four slot BOOLEANS; a `true` slot accepts its selected component file without the family's verified architecture stamp (the owner panel's law, row-level; refused BY NAME on video/music rows). The SETTINGS-file lever of the same name (family → slot → file in `deas-agent-settings.json`) is the resolver's pin — see Model identity & the component slots |
 | `latentUpscale` | [H3 image] | top-level | `{model,scale,steps,denoise,advanced?}` OR `{model,regenerate:{lora,target,start?…}}` |
 | `frames`,`frameRate` | [VID] | top-level | frames on 17k+5 (H3); budget w×h×f ≤ 2^32 |
 | `images`,`videos`,`audio` | [VID] | top-level | placement strings; videos/audio gain `{file,trimStart?,trimEnd?}` |
@@ -1260,7 +1321,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `nativeImageReference` | [IMG] | top-level | `{method, images}` — the native reference lane (the clipType pairing law applies); qwen-image-2.1 rows may add `resolution` (integer 0..4096 — the core node's reference-resize knob; unset keeps the row's own-size law) |
 | `regions` | [IMG] | top-level | 1..8 `{mask\|area (exactly one), prompt, weight?, order?, style?}` — regional prompting (MASKS-AND-REGIONS.md §5); the global positive owns the BACKGROUND, the negative stays image-wide; refused BY NAME on `upscale` mode and on H3 rows, and — for the `area` locator — on temporal-latent families (mask locators only there); `inpaint` ADMITS it (the inpaint leg and the regions chain are orthogonal; one inpaint row preserves the unmasked source and pushes every region); `style:"invoke"` is anima/krea-2/sdxl-only, mask-shaped, per-row, and caps EVERY entry's weight at 2.0 row-level (MASKS-AND-REGIONS.md §5) |
 | `turbo` | [ALL] | top-level | the row-level turbo switch; a family with no turbo leg answers `TURBO_UNSUPPORTED` |
-| `checkpoint`, `diffusion` | [ALL] | slots | the two filled slots (model slot / sampler block) — the row MAY send them, the plane normally fills them |
+| `checkpoint`, `diffusion` | [ALL] | slots | the model-file slot and the split-loader component recipe `{textEncoder, clipType, vae}` (+ optional `textEncoder2`/`family`; 3..=5 keys, unknown BY NAME, safe ComfyUI ids; H3 clipType `minimax`) — the row MAY state them and a STATED SLOT WINS over library resolution (the resolver fills only what the request did not state); the video arm's required `textEncoder`/`vae` fields come from `diffusion` — top-level `vae`/`textEncoder` keys are refused BY NAME on video rows (Model identity & the component slots) |
 | `sourceVideo` | [LTX-2 VID] | top-level | the LTX-2 source-video key ONLY — refused BY NAME on every other family |
 | `firstFrame`,`lastFrame` | [VID] | top-level | uploaded input image names; NO family gate at the door |
 | `chunks`,`audioEnhance` | [VID] | top-level | `chunks` an integer 2..=16; `audioEnhance` the stock audio wrapper block |
@@ -1277,7 +1338,8 @@ mutation stay UI-only by design — the API reports, never repairs.
 and `restoreCommand` run verbatim around every generate cycle (budgets 120 s and 900 s), `readyUrl` is
 polled until it answers 2xx, and `autoCycleVram: false` switches the legs off.
 `freeOnRenderComplete: true` frees VRAM after EACH render instead of at queue end (default
-false). A validated shape for a
+false). `ramWatchdog: false` switches off the Linux RAM-pressure watchdog (default true). Both,
+with `freeOnQueueEnd`, are also edited in **Backend → Memory** ([BACKEND.md](BACKEND.md#memory-pane-free-now-and-the-standing-memory-settings)). A validated shape for a
 service that otherwise holds most of the VRAM:
 
 ```json

@@ -124,6 +124,8 @@ Library → Media keeps a **media index**: a rating (1–5 stars), tags and note
 plus a cache of what each file's embedded metadata says (prompt, model, LoRAs, seed,
 sampler, model family, picture size, duration). The star (favourite folder) and the
 rating are separate: starring moves the file into **starred/**, rating only records stars.
+The sort list gains **Top rated** (desktop app): most stars first, unrated files last, newest
+first within the same rating.
 
 - **Details pane:** pick a file; click a star to rate it (click the same star again to
   clear the rating), type tags separated by commas and choose **Add**, remove a tag with
@@ -178,18 +180,71 @@ videos play through the native player in the Linux app. Keys:
 | **Z** (or Ctrl+Z) | Undo the last keep, rating, star or trash of this review, back to 50 steps. Trash is undone by restoring the file from the trash (Linux; on Windows restore from the Recycle Bin) |
 | **←** / **→** | Previous / next file |
 | **I**, **L**, **M**, **V** | Info, Loop, Sound, Videos only |
+| **,** / **.**, **Shift+←** / **Shift+→** | One frame back / forward in a video (pauses) |
 | **Esc** | Close; the details pane then shows the last reviewed file |
 
 Nothing is changed before you press a key or click. The toolbar shows the file's stars and
 whether it is kept, and holds **Keep**, **Trash** and **Undo** buttons for the same actions.
-**Loop** repeats the current video, **Sound** plays video sound (off = muted), **Videos only**
+**Loop** repeats the current video, **Play through** moves on to the next file when a video ends (no effect while Loop is on), **Sound** plays video sound (off = muted), **Videos only**
 skips pictures and audio, and **Info** shows rating, tags, notes and the embedded metadata
-beside the file; typing there never triggers the review keys. All four are off by default
+beside the file; typing there never triggers the review keys. All five are off by default
 and remembered.
 
 **Privacy blur** (Library → Media toolbar, off by default) blurs picture thumbnails in every
 media browser, and the picture in the details pane, until you point at them. The full-window
 viewer and the native video player are never blurred.
+
+## Posted on (release records) and provenance
+
+The details pane's **Posted on** section records where a file was posted: platform (Civitai is
+suggested; any name up to 40 characters works), the post link, the date and a note, with
+**Record post**. One record per platform; recording the same platform again replaces it, and ×
+removes it. DEAS uploads nothing and opens no web page: this is your own record. Tiles of posted
+files carry a ✓ badge with the platforms, and the filter bar gains **Posted** (per platform, or
+*Not posted*). In the selection bar's rating/tag dialog, **Mark posted** records a platform and
+date for every picked file at once (an existing record for that platform is replaced, its link
+and note cleared).
+
+**Made from** / **Used in** link exports to their sources: a TVE Finish export (one clip or a
+join) and a Movie Maker film record the clips they were made from. Click a name to show that
+file. Like ratings, records follow files you move (in DEAS or outside, by content fingerprint),
+are part of the index backup and are restored with it.
+
+## Copy prompt and parameters
+
+The metadata list (Library → Media details, Studio's Metadata dock, Review's Info) has
+**Copy prompt**, **Copy negative prompt** and **Copy parameters**. **Copy parameters** copies
+the file's own A1111 text (the `parameters` text DEAS's saver writes, which Civitai reads when
+you upload) exactly as stored. When a file or a queue entry has none, it rebuilds that text from
+the settings it does have — prompt, LoRAs as `<lora:name:weight>`, Steps, Sampler, Schedule
+type, CFG scale, Seed, Size, Model — and the status says it was rebuilt. **Copy prompt** is also
+in a picture's or video's right-click menu and the preview's **More**.
+
+## Frame by frame
+
+The video in the Library → Media details pane, in Review and the full-window viewer, in Studio's
+preview (finished videos and browsed files), the Slider compare, Studio references, TVE → Finish and
+Dark Wizards' Movie Maker has two frame buttons left of the timeline, **◀|** one frame back and **|▶** one
+frame forward, and shows the current frame number. Each step pauses the video. Keys, while the
+player is on screen:
+
+| Key | Action |
+|---|---|
+| **,** or **Shift+←** | One frame back |
+| **.** or **Shift+→** | One frame forward |
+
+Text fields keep these keys, and a dialog that does not contain the player blocks them. With
+several players on screen the one you last clicked (or that holds focus) steps. On Linux the
+native player steps the exact decoded frame (a step back decodes from the previous keyframe, so
+it can take a moment on long clips). In the Windows app the frame rate comes from the same clip
+inspection TVE Finish uses; the buttons stay disabled while it is unknown. The adopted input
+video in Studio's preview steps too.
+
+In Studio's preview a row under a finished or browsed video, **Use frame N:**, offers what the
+current pipeline can do with a picture (first frame, last frame, reference, input …), the same
+choices as the frame picker in Media Analysis. A click extracts exactly the frame on screen with
+FFmpeg, copies it into Input (never replacing a file) and hands it to that action; nothing happens
+before the click.
 
 ## Delete files
 

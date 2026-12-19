@@ -781,6 +781,9 @@ fn start_job(p: Plan, target: PathBuf) -> Result<FinishStatus, String> {
             match &outcome {
                 Ok(path) => {
                     log(&format!("INFO: tve.finish operation=finish operationId={id} outcome=succeeded"));
+                    // Provenance (PLAN L-07 F6): the release links back to its clips in the media index.
+                    let sources: Vec<String> = p.clips.iter().map(|(c, _)| c.path.clone()).collect();
+                    crate::media_index::derived(path, &sources, if sources.len() > 1 { "join" } else { "finish" });
                     let path = path.to_string_lossy().into_owned();
                     update(&id, |s| {
                         s.state = "succeeded";

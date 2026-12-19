@@ -472,16 +472,16 @@ test('the character buttons keep tap order, retain one character, and a new labe
  const view=()=> <I18nProvider><ReferencesPanel refs={refs} onChange={onChange} family="minimax-h3" seconds={5} label={()=>''} onAdd={vi.fn()} onInsert={vi.fn()}/></I18nProvider>;
  const {rerender}=render(view());
  fireEvent.click(screen.getByRole('button',{name:'Edit a.png'}));fireEvent.click(screen.getByText('People & order'));
- fireEvent.click(screen.getByRole('button',{name:'Character 4 in a.png'}));
+ fireEvent.click(screen.getByRole('button',{name:'Subject 4 in a.png'}));
  expect(onChange.mock.lastCall![0][0]).toMatchObject({who:[2,4]});
  refs=onChange.mock.lastCall![0];rerender(view());
- fireEvent.change(screen.getByLabelText('Character order in a.png'),{target:{value:'z'}});
+ fireEvent.change(screen.getByLabelText('Subject order in a.png'),{target:{value:'z'}});
  expect(onChange.mock.lastCall![0][0]).toMatchObject({who:[2,4],whoAxis:'z'});
  refs=onChange.mock.lastCall![0];rerender(view());
- fireEvent.click(screen.getByRole('button',{name:'Character 2 in a.png'}));
+ fireEvent.click(screen.getByRole('button',{name:'Subject 2 in a.png'}));
  expect(onChange.mock.lastCall![0][0]).toMatchObject({who:[4],label:'character-4'});
  refs=onChange.mock.lastCall![0];rerender(view());
- expect(screen.getByRole('button',{name:'Character 4 in a.png'})).toHaveProperty('disabled',true);
+ expect(screen.getByRole('button',{name:'Subject 4 in a.png'})).toHaveProperty('disabled',true);
  fireEvent.change(screen.getByLabelText('Forge label of a.png'),{target:{value:'place'}});
  expect(onChange.mock.lastCall![0][0]).toMatchObject({label:'place',who:undefined,whoAxis:undefined});
 });
@@ -490,10 +490,10 @@ test('spatial order updates the legacy label without claiming left-to-right for 
  const onChange=vi.fn();let refs=[refAt('pair.png','image',{label:'group-21'})];
  const view=()=> <I18nProvider><ReferencesPanel refs={refs} onChange={onChange} family="minimax-h3" seconds={5} label={()=>''} onAdd={vi.fn()} onInsert={vi.fn()}/></I18nProvider>;
  const {rerender}=render(view());fireEvent.click(screen.getByRole('button',{name:'Edit pair.png'}));fireEvent.click(screen.getByText('People & order'));
- fireEvent.change(screen.getByLabelText('Character order in pair.png'),{target:{value:'y'}});
+ fireEvent.change(screen.getByLabelText('Subject order in pair.png'),{target:{value:'y'}});
  expect(onChange.mock.lastCall![0][0]).toMatchObject({label:'character-2',who:[2,1],whoAxis:'y'});
  refs=onChange.mock.lastCall![0];rerender(view());
- fireEvent.change(screen.getByLabelText('Character order in pair.png'),{target:{value:'x'}});
+ fireEvent.change(screen.getByLabelText('Subject order in pair.png'),{target:{value:'x'}});
  expect(onChange.mock.lastCall![0][0]).toMatchObject({label:'group-21',who:[2,1],whoAxis:undefined});
 });
 
@@ -535,7 +535,7 @@ test('manual people boxes can be added, moved by keyboard, renumbered and remove
  fireEvent.keyDown(screen.getByRole('button',{name:'Move person box 1'}),{key:'ArrowRight'});
  expect(onChange.mock.lastCall![0][0].boxes[0].box).toEqual([0.26,0.25,0.76,0.75]);
  refs=onChange.mock.lastCall![0];rerender(view());
- fireEvent.change(screen.getByLabelText('Character number for box 1'),{target:{value:'4'}});
+ fireEvent.change(screen.getByLabelText('Subject number for box 1'),{target:{value:'4'}});
  expect(onChange.mock.lastCall![0][0].boxes[0].n).toBe(4);
  expect(onChange.mock.lastCall![0][0].label).toBe('character-4');
  refs=onChange.mock.lastCall![0];rerender(view());
@@ -642,9 +642,9 @@ test('the panel edits the picture label and instructions',()=>{
  fireEvent.click(screen.getByRole('button',{name:'Edit a.png'}));
  const select=screen.getByLabelText('Forge label of a.png') as HTMLSelectElement;
  expect(select.value).toBe('character-1');
- expect(screen.getByRole('option',{name:'Character 1'})).toBeTruthy();
- expect(screen.getByRole('option',{name:'Character 32'})).toHaveProperty('value','character-32');
- expect(screen.getByRole('option',{name:'Characters 2 + 1 (left → right)'})).toHaveProperty('value','group-21');
+ expect(screen.getByRole('option',{name:'Subject 1'})).toBeTruthy();
+ expect(screen.getByRole('option',{name:'Subject 32'})).toHaveProperty('value','character-32');
+ expect(screen.getByRole('option',{name:'Subjects 2 + 1 (left → right)'})).toHaveProperty('value','group-21');
  fireEvent.change(select,{target:{value:'group-21'}});
  expect(onChange.mock.lastCall![0][0]).toMatchObject({label:'group-21'});
  fireEvent.change(select,{target:{value:'style'}});

@@ -474,7 +474,7 @@
   "wizards.movie.media.bulkRemoveConfirm": "Retirer {count} médias du film et de toutes les scènes qui les utilisent ?",
   "wizards.movie.media.bulkSkipped": "{count} des {total} médias sélectionnés n’ont pas pu prendre ce réglage (une étiquette demande une image utilisée comme référence ; une image clé une image, une source un clip).",
   "wizards.movie.media.chipAuto": "Étiquette : automatique",
-  "wizards.movie.media.chipCharacters": "Personnages {n}",
+  "wizards.movie.media.chipCharacters": "Sujets {n}",
   "wizards.movie.media.chipTakeMissing": "dites ce qu’il faut en reprendre",
   "wizards.movie.shot.state.remake": "à refaire",
   "wizards.movie.scene.keep": "Garder",

@@ -474,7 +474,7 @@
   "wizards.movie.media.bulkRemoveConfirm": "{count} 件のメディアを映画と使用中のすべてのシーンから削除しますか？",
   "wizards.movie.media.bulkSkipped": "選択した {total} 件中 {count} 件はこの設定を適用できませんでした（ラベルは参照として使う画像、フレームは画像、ソースはクリップが必要です）。",
   "wizards.movie.media.chipAuto": "ラベル：自動",
-  "wizards.movie.media.chipCharacters": "キャラクター {n}",
+  "wizards.movie.media.chipCharacters": "被写体 {n}",
   "wizards.movie.media.chipTakeMissing": "何を取り入れるか入力してください",
   "wizards.movie.shot.state.remake": "作り直し予定",
   "wizards.movie.scene.keep": "保持",

@@ -24,7 +24,7 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
   media:[{value:'image',count:1}],
   model:[{value:'MOSS/dasiwa_moss_twilightkiss_sft_int8_row-wise_convrot_runtime_mixed.safetensors',count:438},{value:'Krea2/DaSiWa-Krea2-Turbo-UC-DarkDesire-v3.safetensors',count:444}],
   lora:[{value:'Krea2/DaSiWa_AlluringAbyss_Krea2-v1.safetensors',count:212}],family:[{value:'krea-2',count:720},{value:'',count:94}],
-  rating:[{value:'5',count:3},{value:'0',count:2000}],month:[{value:'2026-12',count:563}],tag:[{value:'keeper',count:4}],review:[{value:'keep',count:12},{value:'',count:2136}]}};
+  rating:[{value:'5',count:3},{value:'0',count:2000}],month:[{value:'2026-12',count:563}],tag:[{value:'keeper',count:4}],review:[{value:'keep',count:12},{value:'',count:2136}],posted:[{value:'Civitai',count:7},{value:'',count:2141}]}};
  if(c==='native_tve_finish_inspect')return a.paths.map(p=>({path:p,name:p.split('/').at(-1),seconds:8,width:1216,height:704,fpsNumerator:24,fpsDenominator:1,hasAudio:true,videoCodec:'av1',pixelFormat:'yuv420p',audioCodec:'aac',sampleRate:48000,channels:2}));
  if(c==='native_tve_finish_plan')return {mode:'encode',reason:'trim',seconds:a.request.clips.reduce((n,c)=>n+c.end-c.start,0),width:1216,height:704};
  if(c==='native_tve_finish_status')return null;

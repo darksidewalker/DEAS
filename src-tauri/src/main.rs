@@ -337,6 +337,7 @@ fn main() {
             deas::native_backend_start,
             deas::native_backend_status,
             deas::native_backend_stop,
+            deas::native_free_memory,
             deas::native_backend_test,
             deas::native_backend_gpus,
             deas::native_backend_set_gpu,
@@ -347,7 +348,8 @@ fn main() {
             deas::agent_api::settings_bridge::native_agent_guard_read,
             deas::agent_api::settings_bridge::native_agent_guard_write,
             deas::agent_api::settings_bridge::native_agent_defaults_read,
-            deas::agent_api::settings_bridge::native_agent_defaults_write
+            deas::agent_api::settings_bridge::native_agent_defaults_write,
+            deas::agent_api::settings_bridge::native_memory_write
         ])
         .build(tauri::generate_context!())
         .expect("failed to build DEAS")

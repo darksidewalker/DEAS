@@ -474,7 +474,7 @@
   "wizards.movie.media.bulkRemoveConfirm": "영화와 이를 사용하는 모든 장면에서 {count} 미디어를 제거하시겠습니까?",
   "wizards.movie.media.bulkSkipped": "{total} 선택한 미디어의 {count}는 이 설정을 사용할 수 없습니다(레이블에는 참조로 사용되는 그림이 필요하고 프레임에는 그림이 필요하며 소스에는 클립이 필요합니다).",
   "wizards.movie.media.chipAuto": "라벨: 자동",
-  "wizards.movie.media.chipCharacters": "캐릭터 {n}",
+  "wizards.movie.media.chipCharacters": "피사체 {n}",
   "wizards.movie.media.chipTakeMissing": "그것에서 무엇을 가져갈지 말해보세요",
   "wizards.movie.shot.state.remake": "리메이크하다",
   "wizards.movie.scene.keep": "유지하다",

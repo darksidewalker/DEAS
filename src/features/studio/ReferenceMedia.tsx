@@ -6,6 +6,8 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { badTrim, type VideoRef } from './ReferencesPanel';
 import { NativeVideo, nativeVideo, type NativeVideoControl } from './NativeVideo';
+import { FrameStepButtons, frameRate } from './WebFrameVideo';
+import { stepVideoElement, useFrameStepKeys } from '../../lib/frameStep';
 import './reference-media.css';
 
 type Props={reference:VideoRef;onChange:(x:Partial<VideoRef>)=>void;compact?:boolean;active?:boolean;onActivate?:()=>void;onDeactivate?:()=>void};
@@ -77,6 +79,11 @@ function ReferencePlayer({reference:r,onChange,compact=false,active=false,onActi
  };
  const events={controls:true,preload:'metadata',onLoadedMetadata:metadata,onDurationChange:metadata,onTimeUpdate:progress,onSeeking:progress,onRateChange:arm,onPlaying:arm,onWaiting:clearTimer,onPause:()=>{clearTimer();crop.current=false;request.current++;setPlaying(false);},onEnded:()=>stop(),onError:()=>fail('loadError')};
  const image=r.item.media==='image',audio=r.item.media==='audio'||r.mediaMode==='audio';
+ const stepRoot=useRef<HTMLDivElement|null>(null);const [fps,setFps]=useState(0);
+ const webVideo=!native&&!image&&!audio&&!compact;
+ useEffect(()=>{let alive=true;setFps(0);if(webVideo&&r.item.path)void frameRate(r.item.path).then(v=>{if(alive)setFps(v);});return()=>{alive=false;};},[webVideo,r.item.path]);
+ const stepWeb=(frames:number)=>{const el=media.current as HTMLVideoElement|null;if(!el||!(fps>0))return;if(crop.current)stop();if(stepVideoElement(el,frames,fps))setPosition(el.currentTime);};
+ useFrameStepKeys(stepRoot,webVideo&&fps>0,stepWeb);
  const seconds=(n:number)=>Number.isFinite(n)?n.toFixed(2):t('studio.run.video.preview.unknown');
  const status=(s:import('./NativeVideo').NativeVideoStatus)=>{const seconds=!s.error&&Number.isFinite(s.duration)&&s.duration>0?s.duration:null;setDuration(seconds);if(s.error){pending.current=false;fail('loadError',s.error);return;}if(seconds!==null&&r.sourceDuration!==seconds)onChange({sourceDuration:seconds});setPosition(s.position);if(s.paused){crop.current=false;setPlaying(false);}};
  if(compact){
@@ -87,9 +94,12 @@ function ReferencePlayer({reference:r,onChange,compact=false,active=false,onActi
    {error&&<span className="reference-audio-error" role="status">{error}</span>}
   </div>;
  }
- return <div className="reference-media">
+ return <div className="reference-media" ref={stepRoot}>
   {image?<img className="reference-media-visual" src={r.item.src} alt={r.item.name} onError={()=>reportError('loadError')}/>:<>
-   {native?<NativeVideo source={{path:r.item.path!}} label={r.item.name} muted={!audio&&r.mediaMode==='video'} audioOnly={audio} controlRef={nativeControl} onStatus={status}/>:audio?<audio ref={el=>{media.current=el;}} src={r.item.src} aria-label={r.item.name} {...events}/>:<video className="reference-media-visual" ref={el=>{media.current=el;}} src={r.item.src} aria-label={r.item.name} muted={r.mediaMode==='video'} {...events}/>}
+   {native?<NativeVideo source={{path:r.item.path!}} label={r.item.name} muted={!audio&&r.mediaMode==='video'} audioOnly={audio} controlRef={nativeControl} onStatus={status} frameStep={!audio}/>:audio?<audio ref={el=>{media.current=el;}} src={r.item.src} aria-label={r.item.name} {...events}/>:<>
+    <video className="reference-media-visual" ref={el=>{media.current=el;}} src={r.item.src} aria-label={r.item.name} muted={r.mediaMode==='video'} {...events}/>
+    <div className="native-video-controls reference-media-steps"><FrameStepButtons enabled={fps>0} onStep={stepWeb}/></div>
+   </>}
    {r.item.media==='video'&&<select aria-label={t('studio.run.video.refMode',{name:r.item.name})} value={r.mediaMode} onChange={e=>onChange({mediaMode:e.target.value as VideoRef['mediaMode']})}>
     {(['video','video_audio','audio'] as const).map(mode=><option key={mode} value={mode}>{t(`studio.run.video.mode.${mode}`)}</option>)}
    </select>}

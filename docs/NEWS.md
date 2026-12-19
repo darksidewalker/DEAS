@@ -1,5 +1,21 @@
 # News
 
+## 0.4.18
+
+- **Added: keep track of what you posted.** Record where a file was posted (Civitai, link, date) in Library → Media, filter by *Posted* / *Not posted*, and see ✓ badges on posted tiles. Exports from TVE Finish and Movie Maker remember the clips they were made from.
+
+## 0.4.15
+
+- **Added: take any frame of a finished video into your next run.** Step to it in Studio's preview and pick **Use frame N:** → first frame, last frame, reference or input; the Slider compare steps original and processed video together.
+
+## 0.4.14
+
+- **Added: frame-exact trims in TVE Finish and frame step everywhere you review.** Step through a clip in Finish and press **Start here** / **End here** to cut on exactly that frame; Review, the full-window viewer and Studio references step frame by frame too, and Review can **Play through** to the next file when a video ends.
+
+## 0.4.13
+
+- **Added: step videos frame by frame.** The player in Library → Media and Movie Maker has one-frame back/forward buttons and a frame counter; **,** / **.** or **Shift+←** / **Shift+→** do the same.
+
 ## 0.4.11
 
 - **Added: Library → Media is now a real media manager (PLAN L-06 M5–M7).** Rate (1–5 stars), tag and note every file in an indexed, searchable library that is backed up and restorable; review pictures and videos full-window with keep/rate/star/trash keys and undo; blur thumbnails for privacy; and a **Finish** section in Studio → TVE trims, joins, watermarks and exports clips without generation metadata — lossless stream-copy joins when nothing needs re-encoding.

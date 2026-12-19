@@ -2,10 +2,11 @@ import {useEffect,useId,useRef,useState} from 'react';
 import {useI18n} from '../../i18n/I18nProvider';
 import {StartupPanel} from '../../features/settings/StartupPanel';
 import {AgentApiPanel} from '../../features/settings/AgentApiPanel';
+import {MemoryPanel} from '../../features/settings/MemoryPanel';
 import {LlmPanel} from '../../features/llm/LlmPanel';
 import {AuthPanel} from '../../features/downloads/DownloadPluginPanel';
 
-const panels=['startup','llm','auth','agentApi'] as const;
+const panels=['startup','memory','llm','auth','agentApi'] as const;
 type Panel=typeof panels[number];
 /** Visit lazily, then retain drafts while choosing another panel or top-level tab. */
 export function BackendPanels({root,modelsDir,onRestart,onAuthChange,llmSetupRequest=0,panelRequest}:{llmSetupRequest?:number;panelRequest?:{panel:Panel;nonce:number}|null;root:string;modelsDir?:string;onRestart:()=>void;onAuthChange:()=>void}){
@@ -14,8 +15,8 @@ export function BackendPanels({root,modelsDir,onRestart,onAuthChange,llmSetupReq
  useEffect(()=>{if(llmSetupRequest){setActive('llm');}},[llmSetupRequest]);
  // Global search selects a pane without mounting any of its controls.
  useEffect(()=>{if(panelRequest)setActive(panelRequest.panel);},[panelRequest?.nonce]);
- const selected=root||active==='llm'||active==='agentApi'?active:'auth',visited=useRef(new Set<Panel>());visited.current.add(selected);
- const labels={startup:t('startup.title'),llm:t('llm.title'),auth:t('downloads.auth'),agentApi:t('agentApi.title')};
+ const selected=root||active==='llm'||active==='agentApi'||active==='memory'?active:'auth',visited=useRef(new Set<Panel>());visited.current.add(selected);
+ const labels={startup:t('startup.title'),memory:t('memory.title'),llm:t('llm.title'),auth:t('downloads.auth'),agentApi:t('agentApi.title')};
  // ROOT-INDEPENDENT PANES (owner ruling 2026-12-15, B-11b): `llm` and `agentApi` stay reachable without an installed root - the LLM pane shows its setup guidance, and the agent plane's operator files live in app-data, not in a backend environment, so its tab opens its own pane. (The pre-ruling truth, LEG AF2-M18c D-3, coalesced every non-`llm` choice to `auth` while `root` was empty, so the agentApi tab showed AUTH and `<AgentApiPanel/>` never mounted.) Every other choice still coalesces to `auth` without a root; only `startup` is disabled.
  return <div className="backend-panels">
   <div className="backend-panel-menu" role="tablist" aria-label={t('setup.backendPanels')} aria-orientation="vertical" onKeyDown={e=>{
@@ -35,6 +36,7 @@ export function BackendPanels({root,modelsDir,onRestart,onAuthChange,llmSetupReq
      {panel==='llm'&&root&&<LlmPanel key={modelsDir??''} root={root}/>}
      {panel==='auth'&&<div className="backend-auth"><h3>{labels.auth}</h3><AuthPanel embedded onChange={onAuthChange}/></div>}
      {panel==='agentApi'&&<AgentApiPanel/>}
+     {panel==='memory'&&<MemoryPanel/>}
     </>}
    </div>)}
   </div>

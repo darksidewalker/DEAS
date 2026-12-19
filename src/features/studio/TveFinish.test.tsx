@@ -105,3 +105,30 @@ it('a finished job shows where the file went; the picked TVE video can be added;
  await act(async()=>{fireEvent.click(run);});
  expect(await screen.findByText('Another Finish export is still running.')).toBeTruthy();
 });
+
+it('Set start/end here cut on the frame on screen (half-frame rule, ms precision) in the web player',async()=>{
+ // nativeVideo() is isTauri() && /Linux/ on the UA: force the web <video> path on any host.
+ const agent=vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36');
+ try{
+  mount([video('/out/a.mp4')]);
+  const player=await waitFor(()=>{
+   const el=document.querySelector<HTMLVideoElement>('[data-tve-finish-player] video');
+   expect(el).toBeTruthy();
+   return el!;
+  });
+  expect(document.querySelector('[data-tve-finish-set-start]')).toBeTruthy();
+  expect(document.querySelector('[data-tve-finish-set-end]')).toBeTruthy();
+  // 2.5 s at 24 fps shows frame 60; the cut keeps it half a frame from each boundary: start (60-0.5)/24 = 2.479.
+  player.currentTime=2.5;
+  fireEvent.timeUpdate(player);
+  fireEvent.click(screen.getByRole('button',{name:'Start here'}));
+  await waitFor(()=>expect((clips().getAllByRole('spinbutton',{name:'Start (s)'})[0] as HTMLInputElement).value).toBe('2.479'));
+  // 4 s shows frame 96: end (96+0.5)/24 = 4.021.
+  player.currentTime=4;
+  fireEvent.timeUpdate(player);
+  fireEvent.click(screen.getByRole('button',{name:'End here'}));
+  await waitFor(()=>expect((clips().getAllByRole('spinbutton',{name:'End (s)'})[0] as HTMLInputElement).value).toBe('4.021'));
+  // The plan request follows the new cut points.
+  await waitFor(()=>expect(calls('native_tve_finish_plan').at(-1)).toMatchObject({request:{clips:[{path:'/out/a.mp4',start:2.479,end:4.021}]}}));
+ }finally{agent.mockRestore();}
+});

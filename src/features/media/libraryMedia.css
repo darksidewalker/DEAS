@@ -27,9 +27,21 @@
 .download-controls .library-media .media-intake { width: 11rem; }
 .download-controls .library-media label.media-depth { display: flex; }
 /* Narrow: stack and let the view scroll internally; the browser keeps a usable fixed share for its own scroller. */
-@media (max-width: 760px) { .library-media { grid-template-columns: minmax(0, 1fr); grid-template-rows: 28rem auto; overflow: hidden auto; overscroll-behavior: contain; } .library-media-details { overflow: visible; } }
+@media (max-width: 760px) { .library-media { grid-template-columns: minmax(0, 1fr); grid-template-rows: 32rem auto; overflow: hidden auto; overscroll-behavior: contain; } .library-media-details { overflow: visible; } }
 /* Media index: details section and the facet bar (layout only). */
 .media-index-details { display: grid; gap: .4rem; min-width: 0; padding: .4rem 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.media-release { display: grid; gap: .35rem; min-width: 0; font-size: .78rem; }
+.media-release-title { font-size: .78rem; color: var(--muted); }
+.media-release-row { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; min-width: 0; }
+.media-release-url { min-width: 0; overflow-wrap: anywhere; }
+.media-release form { display: flex; flex-wrap: wrap; gap: .4rem; min-width: 0; }
+.media-release form input { flex: 1 1 7rem; min-width: 0; padding: 4px 8px; font-size: .78rem; }
+.media-release form input[type=url] { flex-basis: 12rem; }
+.media-release button, .media-release [data-media-sources] button, .media-release [data-media-uses] button { padding: .3rem .6rem; font-size: .78rem; }
+.media-release :is([data-media-sources], [data-media-uses]) { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.download-controls .library-media .media-release form input { width: auto; height: auto; min-height: 0; }
+.media-dialog-check, .confirm-dialog label.media-dialog-check { display: flex; align-items: center; gap: .4rem; margin: 0 0 .6rem; font-size: .8rem; }
+.media-dialog-check input, .confirm-dialog label.media-dialog-check input { width: auto; flex: none; margin: 0; }
 .media-tag-add { display: flex; gap: .4rem; min-width: 0; }
 .media-tag-add input { flex: 1 1 8rem; min-width: 0; }
 .media-tag-add button, .media-index-details > button { padding: .3rem .6rem; font-size: .78rem; justify-self: start; }

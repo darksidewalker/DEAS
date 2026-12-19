@@ -2,6 +2,8 @@ import {cleanup,fireEvent,render,screen} from '@testing-library/react';
 import {afterEach,beforeEach,expect,test,vi} from 'vitest';
 import {I18nProvider} from '../../i18n/I18nProvider';
 import {ImageViewer} from './ImageViewer';
+// The viewer's video branch probes the frame rate through this module; keep it inert outside Tauri.
+vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(async()=>[{fpsNumerator:24,fpsDenominator:1}]),isTauri:vi.fn(()=>false),convertFileSrc:(p:string)=>p}));
 
 beforeEach(()=>{
  localStorage.setItem('deas.locale.v1','en');
@@ -76,4 +78,14 @@ test('video items play in place: native controls, no zoom tools, siblings still 
  const video=dialog.querySelector('video')!;
  fireEvent.keyDown(video,{key:'ArrowRight'});expect(next).toHaveBeenCalledTimes(1);
  fireEvent.keyDown(window,{key:'Escape'});expect(close).toHaveBeenCalledTimes(1);
+});
+test('a video item reports each end once and keeps the frame-step buttons reachable',()=>{
+ const onEnded=vi.fn();
+ render(<I18nProvider><ImageViewer src="asset://v.mp4" alt="clip" item={{name:'v.mp4',path:'/v.mp4',src:'asset://v.mp4',media:'video'}} video={{onEnded}} onClose={()=>{}}/></I18nProvider>);
+ const el=document.querySelector('[data-viewer-video]');
+ expect(el).not.toBeNull();
+ fireEvent.ended(el!);
+ expect(onEnded).toHaveBeenCalledTimes(1);
+ expect(screen.getByRole('button',{name:'One frame forward (. or Shift+→)'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'One frame back (, or Shift+←)'})).toBeTruthy();
 });

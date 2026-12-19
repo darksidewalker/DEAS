@@ -81,7 +81,7 @@ function startDragGhost(item:MediaItem):HTMLDivElement{
 }
 /** Environment folders the backend reads from and writes to; shown as quick chips. */
 export interface MediaRoots { input?: string; output?: string }
-export type MediaSort='date'|'name'|'size';
+export type MediaSort='date'|'name'|'size'|'rating';
 export const mediaViews=['tiles','thumbs','list'] as const;
 export type MediaView=typeof mediaViews[number];
 export const mediaTypes=['all','image','video','audio'] as const;
@@ -89,9 +89,9 @@ export type MediaType=typeof mediaTypes[number];
 /** Extra right-click entry; `blocked` (a reason) shows it disabled with that reason. */
 /** A right-click entry for a media file; Studio mirrors every entry as a button in the preview toolbar. */
 export interface MediaAction { label:string; /** Secondary preview action, retained in the media context menu. */ more?:boolean; onClick:()=>void; blocked?:string; /** Tooltip while enabled. */ hint?:string; /** Picks the file as the run's input, so the preview omits its generic "Use as input". */ input?:boolean; /** Collects pictures (references): Media Analysis' frame picker may send every picked frame through it at once. */ many?:boolean }
-export interface MediaLibraryProps { selected: MediaItem|null; onSelect: (item: MediaItem) => void; roots?: MediaRoots; /** Bump after a generation finished so an open output folder re-lists. */ outputRevision?: number; /** Case-insensitive name filter. */ filter?: string; /** Files by newest, name or largest; folders live in the navigator. */ sort?: MediaSort; /** Tiles, large thumbnails or a name list. */ view?: MediaView; /** Only this media type (folders stay in the navigator). */ type?: MediaType; /** Badge per file path, e.g. a reference label. */ marks?: Map<string,string>; /** Feature entries for a file's right-click menu. */ actions?: (item:MediaItem)=>MediaAction[]; /** Search results shown instead of the folder's files (folder tree and selection stay). */ indexed?: MediaEntry[]|null; /** The folder now listed. */ onFolder?: (path:string)=>void; /** The files shown now, in display order (review over the current view). */ onVisible?: (items:MediaItem[])=>void; /** Host buttons for the picked files in the selection bar. */ selectionActions?: (items:MediaItem[])=>MediaAction[] }
+export interface MediaLibraryProps { selected: MediaItem|null; onSelect: (item: MediaItem) => void; roots?: MediaRoots; /** Bump after a generation finished so an open output folder re-lists. */ outputRevision?: number; /** Case-insensitive name filter. */ filter?: string; /** Files by newest, name or largest; folders live in the navigator. */ sort?: MediaSort; /** Ratings by file path for the 'rating' sort (PLAN L-07 F4); unrated files sort last. */ ratings?: ReadonlyMap<string,number>; /** Tiles, large thumbnails or a name list. */ view?: MediaView; /** Only this media type (folders stay in the navigator). */ type?: MediaType; /** Badge per file path, e.g. a reference label. */ marks?: Map<string,string>; /** Feature entries for a file's right-click menu. */ actions?: (item:MediaItem)=>MediaAction[]; /** Search results shown instead of the folder's files (folder tree and selection stay). */ indexed?: MediaEntry[]|null; /** The folder now listed. */ onFolder?: (path:string)=>void; /** The files shown now, in display order (review over the current view). */ onVisible?: (items:MediaItem[])=>void; /** Host buttons for the picked files in the selection bar. */ selectionActions?: (items:MediaItem[])=>MediaAction[] }
 /** Media browser with explicit native-authorized physical starring. */
-export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter='',sort='date',view='tiles',type='all',marks,actions,indexed,onFolder,onVisible,selectionActions}:MediaLibraryProps){
+export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter='',sort='date',view='tiles',type='all',marks,actions,indexed,onFolder,onVisible,selectionActions,ratings}:MediaLibraryProps){
  const {t}=useI18n();
  const blur=usePrivacyBlur();
  const startTileDrag=useContext(MediaTileDrag);
@@ -276,7 +276,7 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
  const folderRef=useRef(onFolder);folderRef.current=onFolder;
  useEffect(()=>{if(listing)folderRef.current?.(listing.path);},[listing?.path]);
  const visible=useMemo(()=>{const q=filter.trim().toLowerCase();return (indexed??listing?.entries)?.filter(e=>e.kind==='file'&&e.media&&(type==='all'||e.media===type)&&(!q||e.name.toLowerCase().includes(q)))
-  .sort((a,b)=>sort==='date'?b.modified-a.modified:sort==='size'?b.size-a.size:a.name.localeCompare(b.name))??[];},[listing,indexed,filter,sort,type]);
+  .sort((a,b)=>sort==='rating'?((ratings?.get(b.path)??0)-(ratings?.get(a.path)??0))||(b.modified-a.modified):sort==='date'?b.modified-a.modified:sort==='size'?b.size-a.size:a.name.localeCompare(b.name))??[];},[listing,indexed,filter,sort,type,ratings]);
  const visibleRef=useRef(onVisible);visibleRef.current=onVisible;
  useEffect(()=>{visibleRef.current?.(visible.map(itemFromEntry).filter((i):i is MediaItem=>!!i));},[visible]);
  const selectable=visible.filter(entry=>!entry.symlink&&canDelete(itemFromEntry(entry)!));

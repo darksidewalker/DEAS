@@ -15,7 +15,11 @@
 .native-video-controls button[aria-pressed="true"]{color:var(--muted);background:var(--field)}
 .native-video-controls button:disabled{cursor:default}
 .native-video-controls button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.native-video-time,.native-video-percent{flex:none;white-space:nowrap;font-size:.72rem;font-variant-numeric:tabular-nums;color:var(--text-2)}
+.native-video-time,.native-video-percent,.native-video-frame{flex:none;white-space:nowrap;font-size:.72rem;font-variant-numeric:tabular-nums;color:var(--text-2)}
 .native-video-percent{min-width:4ch;text-align:right}
 .native-video[data-maximized]{position:fixed;inset:0;z-index:1000;max-height:none;padding:.75rem;background:rgb(var(--shadow-rgb))}
 .native-video[data-maximized] .native-video-surface{max-height:none;width:auto;height:100%;max-width:100%}
+/* Web <video> with frame stepping (WebFrameVideo): the element keeps the host's box, the step row sits below it. */
+.web-frame-video{display:flex;flex-direction:column;min-width:0;min-height:0;max-width:100%;max-height:100%}
+.web-frame-video>video{flex:1 1 auto;min-height:0;max-width:100%;max-height:100%}
+.web-frame-video-controls{justify-content:flex-start}

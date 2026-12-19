@@ -268,3 +268,18 @@ test('Linux video references reuse the native player and crop control with sourc
  expect(onChange).toHaveBeenLastCalledWith({trimEnd:2});
 });
 
+test('web video references probe the frame rate and step whole frames with the shared buttons',async()=>{
+ vi.mocked(isTauri).mockReturnValue(true);
+ const ua=vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0)');
+ vi.mocked(invoke).mockClear().mockImplementation(async command=>command==='native_tve_finish_inspect'?[{fpsNumerator:24,fpsDenominator:1}]:undefined);
+ const {container}=mount(reference({item:{name:'ref.mp4',path:'/refs/ref.mp4',src:'asset://ref.mp4',media:'video'},mediaMode:'video'}));
+ await act(async()=>{});
+ const forward=screen.getByRole('button',{name:'studio.video.frameForward'}) as HTMLButtonElement;
+ expect(forward.disabled).toBe(false);
+ const video=container.querySelector('video')!;
+ Object.defineProperty(video,'duration',{value:10,configurable:true});
+ video.currentTime=1;
+ await act(async()=>fireEvent.click(forward));
+ expect(video.currentTime).toBeCloseTo(25.5/24,6);
+ ua.mockRestore();
+});

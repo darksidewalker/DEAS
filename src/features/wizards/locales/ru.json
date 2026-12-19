@@ -474,7 +474,7 @@
   "wizards.movie.media.bulkRemoveConfirm": "Удалить {count} медиа из фильма и из всех сцен, где они используются?",
   "wizards.movie.media.bulkSkipped": "{count} из {total} выбранных медиа не смогли принять эту настройку (метке нужна картинка-референс; кадру — картинка, источнику — клип).",
   "wizards.movie.media.chipAuto": "Метка: автоматически",
-  "wizards.movie.media.chipCharacters": "Персонажи {n}",
+  "wizards.movie.media.chipCharacters": "Субъекты {n}",
   "wizards.movie.media.chipTakeMissing": "укажите, что взять",
   "wizards.movie.shot.state.remake": "будет переделана",
   "wizards.movie.scene.keep": "Оставить",

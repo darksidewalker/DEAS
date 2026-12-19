@@ -474,7 +474,7 @@
   "wizards.movie.media.bulkRemoveConfirm": "Remove {count} media from the movie and from every scene using them?",
   "wizards.movie.media.bulkSkipped": "{count} of {total} selected media could not take this setting (a label needs a picture used as a reference; a frame needs a picture, a source a clip).",
   "wizards.movie.media.chipAuto": "Label: automatic",
-  "wizards.movie.media.chipCharacters": "Characters {n}",
+  "wizards.movie.media.chipCharacters": "Subjects {n}",
   "wizards.movie.media.chipTakeMissing": "say what to take from it",
   "wizards.movie.shot.state.remake": "to remake",
   "wizards.movie.scene.keep": "Keep",

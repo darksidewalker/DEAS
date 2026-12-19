@@ -68,3 +68,28 @@ it('is inert without a known duration or without two finite endpoints', () => {
   pointer(strip, 'pointermove', 150);
   expect(onChange).not.toHaveBeenCalled();
 });
+
+it('Shift+arrow steps the window by exactly one frame (1/fps) when fps is known', () => {
+  const onChange = vi.fn();
+  const { container } = render(<TrimStrip path="/a.mp4" name="a" duration={10} start={2} end={4} fps={25} onChange={onChange} />);
+  const strip = rect(container);
+  fireEvent.keyDown(strip, { key: 'ArrowRight', shiftKey: true });
+  const step = onChange.mock.calls.at(-1)![0];
+  expect(step.trimStart).toBeCloseTo(2.04, 6); // 2 + 1/25
+  expect(step.trimEnd).toBeCloseTo(4.04, 6);
+});
+
+it('without fps Shift+arrow falls back to 0.1 s; plain arrows stay 0.5 s even with fps', () => {
+  const onChange = vi.fn();
+  const { container } = render(<TrimStrip path="/a.mp4" name="a" duration={10} start={2} end={4} onChange={onChange} />);
+  const strip = rect(container);
+  fireEvent.keyDown(strip, { key: 'ArrowRight', shiftKey: true });
+  const fine = onChange.mock.calls.at(-1)![0];
+  expect(fine.trimStart).toBeCloseTo(2.1, 5);
+  expect(fine.trimEnd).toBeCloseTo(4.1, 5);
+  cleanup();
+  const withFps = vi.fn();
+  const { container: c2 } = render(<TrimStrip path="/a.mp4" name="a" duration={10} start={2} end={4} fps={25} onChange={withFps} />);
+  fireEvent.keyDown(rect(c2), { key: 'ArrowLeft' });
+  expect(withFps).toHaveBeenCalledWith({ trimStart: 1.5, trimEnd: 3.5 });
+});

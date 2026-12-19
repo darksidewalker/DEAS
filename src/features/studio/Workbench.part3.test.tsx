@@ -1091,15 +1091,15 @@ test('H3 frame people are opt-in, reach the Forge and reset on a new source pict
  // People & order is an always-open section in the Forge tab, not a collapsed menu.
  expect(document.querySelector('[data-h3-forge-tab] details[data-ref-people]')).toBeNull();
  expect(screen.getByRole('region',{name:/^People & order · .*first\.png$/})).toBeTruthy();
- const people=screen.getByRole('button',{name:'Character 2 in first.png'});
+ const people=screen.getByRole('button',{name:'Subject 2 in first.png'});
  expect(people.getAttribute('aria-pressed')).toBe('false');
  fireEvent.click(people);
- fireEvent.change(screen.getByRole('combobox',{name:'Character order in first.png'}),{target:{value:'y'}});
+ fireEvent.change(screen.getByRole('combobox',{name:'Subject order in first.png'}),{target:{value:'y'}});
  expect(people.getAttribute('aria-pressed')).toBe('true');
  fireEvent.click(people);expect(people.getAttribute('aria-pressed')).toBe('false');
  fireEvent.click(people);
  await screen.findAllByRole('option',{name:'M'});
- fireEvent.change(screen.getByRole('textbox',{name:'Card of Character 2'}),{target:{value:'adult traveller, blue coat'}});
+ fireEvent.change(screen.getByRole('textbox',{name:'Card of Subject 2'}),{target:{value:'adult traveller, blue coat'}});
  fireEvent.change(screen.getByRole('textbox',{name:'Idea or prompt to enhance'}),{target:{value:'a walk'}});
  fireEvent.click(screen.getByRole('button',{name:'Write'}));
  await screen.findByRole('textbox',{name:'Result'});
@@ -1108,26 +1108,26 @@ test('H3 frame people are opt-in, reach the Forge and reset on a new source pict
  fireEvent.click(screen.getByRole('button',{name:'Return to Generate'}));
  expect(screen.getByRole('textbox',{name:'Prompt'})).toHaveProperty('value','a scene');
  fireEvent.click(screen.getByRole('button',{name:'Return to Forge'}));
- expect(screen.getByRole('textbox',{name:'Card of Character 2'})).toHaveProperty('value','adult traveller, blue coat');
+ expect(screen.getByRole('textbox',{name:'Card of Subject 2'})).toHaveProperty('value','adult traveller, blue coat');
  expect(screen.getByRole('textbox',{name:'Result'})).toHaveProperty('value','a scene');
  expect(document.querySelector('[data-forge-draft="1"]')).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'Return to Generate'}));
  fireEvent.click(screen.getByRole('button',{name:'other.png'}));adopt();
  fireEvent.click(document.querySelector('[data-open-prompt-forge]')!);
- expect(screen.getByRole('button',{name:'Character 2 in other.png'}).getAttribute('aria-pressed')).toBe('false');
+ expect(screen.getByRole('button',{name:'Subject 2 in other.png'}).getAttribute('aria-pressed')).toBe('false');
  fireEvent.click(screen.getByRole('button',{name:'Return to Generate'}));
  choosePipe('Multi-reference → Video');dock('References');fireEvent.click(document.querySelector('[data-video-role-remove="first"]')!);dock('Media');
  fireEvent.click(menuOf('first.png').getByRole('menuitem',{name:'Add as reference'}));
  fireEvent.click(document.querySelector('[data-open-prompt-forge]')!);
- fireEvent.click(screen.getByRole('button',{name:'Character 2 in first.png'}));
- fireEvent.change(screen.getByRole('combobox',{name:'Character order in first.png'}),{target:{value:'z'}});
+ fireEvent.click(screen.getByRole('button',{name:'Subject 2 in first.png'}));
+ fireEvent.change(screen.getByRole('combobox',{name:'Subject order in first.png'}),{target:{value:'z'}});
  fireEvent.click(screen.getByRole('button',{name:'Regenerate'}));
  await waitFor(()=>expect(calls.filter(c=>c.route==='h3')).toHaveLength(2));
  expect(calls.filter(c=>c.route==='h3')[1].body).toMatchObject({mode:'REF2VA',references:[{path:'first.png',who:[1,2],who_axis:'z'}]});
  fireEvent.click(screen.getByRole('button',{name:'Return to Generate'}));
  fireEvent.click(document.querySelector('[data-open-references]')!);
  fireEvent.click(within(screen.getByRole('dialog',{name:'References'})).getByRole('button',{name:'Edit first.png'}));
- expect(within(screen.getByRole('dialog',{name:'Edit first.png'})).getByRole('combobox',{name:'Character order in first.png'})).toHaveProperty('value','z');
+ expect(within(screen.getByRole('dialog',{name:'Edit first.png'})).getByRole('combobox',{name:'Subject order in first.png'})).toHaveProperty('value','z');
 });
 
 test('pre-mount Library additions survive asynchronous inventory and draft restoration with Windows roots',async()=>{

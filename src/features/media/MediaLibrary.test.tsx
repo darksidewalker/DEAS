@@ -830,3 +830,12 @@ it('selection checkboxes are always visible top-right and picking without select
  fireEvent.click(screen.getByRole('button',{name:'Clear selection'}));
  expect(screen.queryByRole('group',{name:'Select media'})).toBeNull();
 });
+it('sorts by rating descending with unrated files last by newest first',async()=>{
+vi.mocked(isTauri).mockReturnValue(true);
+const mixed={path:'/home/u',parent:'/home',entries:[entry('a.png','file','image',false,10),entry('b.png','file','image',false,5),entry('c.png','file','image',false,30),entry('d.png','file','image',false,20)],truncated:false};
+mockMediaInvoke(async c=>c==='native_media_list'?mixed:'/cache/t.png');
+const names=()=>within(screen.getByRole('list',{name:'Folder contents'})).getAllByRole('button').filter(b=>b.hasAttribute('data-media')).map(b=>b.title);
+render(<I18nProvider><MediaLibrary selected={null} onSelect={vi.fn()} sort="rating" ratings={new Map([['/home/u/b.png',5],['/home/u/a.png',3]])} /></I18nProvider>);
+await screen.findByRole('button',{name:'u',current:'location'});
+expect(names()).toEqual(['b.png','a.png','c.png','d.png']);
+});

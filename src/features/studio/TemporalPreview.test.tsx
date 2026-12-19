@@ -8,7 +8,7 @@ import { I18nProvider } from '../../i18n/I18nProvider';
 import type { TemporalPreviewData } from '../../lib/jobs';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true)}));
 vi.mock('./NativeVideo',()=>({nativeVideo:vi.fn(()=>false),NativeVideo:vi.fn(({label,source,muted,loop,autoPlay,onStatus,controlRef}:ComponentProps<typeof NativeVideo>)=>{emitStatus=onStatus;if(controlRef)controlRef.current=nativeControls;return <div aria-label={label} data-source={JSON.stringify(source)} data-muted={muted} data-loop={!!loop} data-autoplay={!!autoPlay}/>;})}));
-const nativeControls={seek:vi.fn(),setRate:vi.fn(),pause:vi.fn(),play:vi.fn(),playCrop:vi.fn()};
+const nativeControls={seek:vi.fn(),setRate:vi.fn(),pause:vi.fn(),play:vi.fn(),playCrop:vi.fn(),step:vi.fn()};
 const render=(element:ReactElement)=>renderTest(element,{wrapper:I18nProvider});
 const load=(player:HTMLVideoElement,duration=14)=>{
  Object.defineProperty(player,'duration',{configurable:true,value:duration});

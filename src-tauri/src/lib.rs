@@ -103,7 +103,7 @@ pub mod backend;
 pub(crate) mod backend_scope;
 pub use backend::{
     native_backend_gpus, native_backend_set_gpu, native_backend_start, native_backend_status,
-    native_backend_stop, native_backend_test,
+    native_backend_stop, native_backend_test, native_free_memory,
 };
 pub mod hardware;
 pub use hardware::native_detect_hardware;

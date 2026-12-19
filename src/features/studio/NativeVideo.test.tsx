@@ -161,3 +161,59 @@ test('maximize moves the same player into a full-window layer without reopening 
  render(<I18nProvider><NativeVideo source={{path:'/a.flac'}} label="Audio" audioOnly/></I18nProvider>);
  expect(screen.getAllByRole('button',{name:'Maximize video'})).toHaveLength(1);
 });
+test('frame step buttons and counter follow status fps and send bounded step actions',async()=>{
+ // Without fps the buttons exist but stay disabled and no counter is shown.
+ const ui=render(<I18nProvider><NativeVideo source={{path:'/clip.webm'}} label="Clip" frameStep/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('slider',{name:'Seek video'}).getAttribute('max')).toBe('5'));
+ expect(screen.queryByText(/^Frame /)).toBeNull();
+ const back=screen.getByRole('button',{name:'One frame back (, or Shift+←)'});
+ const forward=screen.getByRole('button',{name:'One frame forward (. or Shift+→)'});
+ expect(back.getAttribute('data-frame-step')).toBe('-1');
+ expect(forward.getAttribute('data-frame-step')).toBe('1');
+ expect((back as HTMLButtonElement).disabled).toBe(true);
+ expect((forward as HTMLButtonElement).disabled).toBe(true);
+ // Once the player reports fps the counter shows frame+1 and both buttons step.
+ vi.mocked(invoke).mockImplementation(async(cmd,args)=>cmd==='native_video_update'&&(args as {action:{kind:string}}).action.kind==='status'?{...state,fps:24,frame:11}:undefined);
+ await waitFor(()=>expect(screen.getByText('Frame 12')).toBeTruthy());
+ expect(ui.container.querySelector('[data-frame-counter]')?.textContent).toBe('Frame 12');
+ expect((screen.getByRole('button',{name:'One frame back (, or Shift+←)'}) as HTMLButtonElement).disabled).toBe(false);
+ vi.mocked(invoke).mockClear();
+ fireEvent.click(screen.getByRole('button',{name:'One frame back (, or Shift+←)'}));
+ fireEvent.click(screen.getByRole('button',{name:'One frame forward (. or Shift+→)'}));
+ const actions=vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_video_update').map(([,a])=>(a as {action:object}).action);
+ expect(actions).toContainEqual({kind:'step',frames:-1});
+ expect(actions).toContainEqual({kind:'step',frames:1});
+ expect(actions.filter(a=>(a as {kind:string}).kind==='step')).toHaveLength(2);
+ ui.unmount();
+});
+test('frame step keys drive the player and text fields keep their keys',async()=>{
+ // jsdom has no layout: give every element a client rect so the shared key handler sees the player as shown.
+ vi.spyOn(HTMLElement.prototype,'getClientRects').mockReturnValue([{width:10,height:10}] as unknown as DOMRectList);
+ vi.mocked(invoke).mockImplementation(async(cmd,args)=>cmd==='native_video_update'&&(args as {action:{kind:string}}).action.kind==='status'?{...state,fps:24,frame:11}:undefined);
+ render(<I18nProvider><NativeVideo source={{path:'/clip.webm'}} label="Clip" frameStep/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByText('Frame 12')).toBeTruthy());
+ const steps=()=>vi.mocked(invoke).mock.calls.filter(([c,a])=>c==='native_video_update'&&(a as {action:{kind:string}}).action.kind==='step').map(([,a])=>(a as {action:object}).action);
+ fireEvent.keyDown(window,{key:'.'});
+ fireEvent.keyDown(window,{key:','});
+ fireEvent.keyDown(window,{key:'ArrowLeft',shiftKey:true});
+ expect(steps()).toEqual([{kind:'step',frames:1},{kind:'step',frames:-1},{kind:'step',frames:-1}]);
+ // A text input keeps its keys: no step action leaves the player.
+ const input=document.createElement('input');input.type='text';document.body.append(input);input.focus();
+ vi.mocked(invoke).mockClear();
+ fireEvent.keyDown(input,{key:'.'});
+ fireEvent.keyDown(input,{key:','});
+ fireEvent.keyDown(input,{key:'ArrowLeft',shiftKey:true});
+ expect(steps()).toHaveLength(0);
+ input.remove();
+});
+test('without frameStep the player has no step buttons, counter or key handling',async()=>{
+ vi.mocked(invoke).mockImplementation(async(cmd,args)=>cmd==='native_video_update'&&(args as {action:{kind:string}}).action.kind==='status'?{...state,fps:24,frame:11}:undefined);
+ render(view());
+ await waitFor(()=>expect(screen.getByRole('slider',{name:'Seek video'}).getAttribute('max')).toBe('5'));
+ expect(document.querySelectorAll('[data-frame-step]')).toHaveLength(0);
+ expect(document.querySelector('[data-frame-counter]')).toBeNull();
+ expect(screen.queryByText(/^Frame /)).toBeNull();
+ vi.mocked(invoke).mockClear();
+ fireEvent.keyDown(window,{key:'.'});
+ expect(vi.mocked(invoke).mock.calls.filter(([c,a])=>c==='native_video_update'&&(a as {action:{kind:string}}).action.kind==='step')).toHaveLength(0);
+});

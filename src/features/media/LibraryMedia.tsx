@@ -5,14 +5,14 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { MediaPanel } from './MediaPanel';
 import { mediaTypes, mediaViews, type MediaAction, type MediaRoots, type MediaSort, type MediaType, type MediaView } from './MediaLibrary';
 import { StarMediaButton } from './StarMediaButton';
-import { MoviePlayer } from '../wizards/MoviePlayer';
+import { kindOf, MoviePlayer } from '../wizards/MoviePlayer';
 import { RecentlyDeleted } from './RecentlyDeleted';
 import { IndexBar, IndexBulkDialog, IndexDetails } from './MediaIndex';
 import { MediaReview } from './MediaReview';
 import { sendToTveFinish } from '../../lib/tveFinish';
 import { setPrivacyBlur, usePrivacyBlur } from '../../lib/mediaBlur';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { cancelIndexScan, INDEX_CHANGED, INDEX_PROGRESS, queryIndex, restoreIndex, scanIndex, type IndexFilters, type IndexResult } from '../../lib/mediaIndex';
+import { cancelIndexScan, getIndexItems, INDEX_CHANGED, INDEX_PROGRESS, queryIndex, restoreIndex, scanIndex, type IndexFilters, type IndexResult } from '../../lib/mediaIndex';
 import { GenerationMetadata } from '../studio/GenerationMetadata';
 import { type MediaEntry, exportWithoutMetadata, normalizedMediaPath, sendToTve, relocatedMediaItem, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { oneOf, usePref } from '../../lib/preferences';
@@ -29,7 +29,10 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
  const {t}=useI18n();
  const [selected,setSelected]=useState<MediaItem|null>(null);
  const [query,setQuery]=useState('');
- const [sort,setSort]=usePref<MediaSort>('library.media.sort','date',oneOf('date','name','size'));
+ const [sort,setSort]=usePref<MediaSort>('library.media.sort','date',oneOf('date','name','size','rating'));
+ const [ratings,setRatings]=useState<ReadonlyMap<string,number>>(new Map());
+ const [posted,setPosted]=useState<Map<string,string>>(new Map());
+ const ratingPathsRef=useRef('');
  const [view,setView]=usePref<MediaView>('library.media.view','thumbs',oneOf(...mediaViews));
  const [type,setType]=usePref<MediaType>('library.media.type','all',oneOf(...mediaTypes));
  const [status,setStatus]=useState<{text:string;error:boolean}|null>(null);
@@ -49,6 +52,30 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
  const [askRestore,setAskRestore]=useState(false);
  // Review (L-06 M6): over the files shown now, or over the picked ones.
  const [visibleItems,setVisibleItems]=useState<MediaItem[]>([]);
+ useEffect(()=>{
+  if(!native){ratingPathsRef.current='';return;}
+  let alive=true;
+  const load=async(force=false)=>{
+   const paths=visibleItems.map(i=>i.path).filter((p):p is string=>!!p);
+   const key=[...paths].sort().join('\n');
+   if(!force&&ratingPathsRef.current===key)return;
+   ratingPathsRef.current=key;
+   try{
+    const map=new Map<string,number>();const postedMap=new Map<string,string>();
+    for(let i=0;i<paths.length;i+=500){
+     if(!alive)return;
+     const items=await getIndexItems(paths.slice(i,i+500));
+     if(!alive)return;
+     for(const item of items){if(typeof item.rating==='number')map.set(item.path,item.rating);if(item.releases?.length)postedMap.set(item.path,'✓ '+item.releases.map(r=>r.platform).join(', '));}
+    }
+    if(alive){setRatings(map);setPosted(postedMap);}
+   }catch{/* keep the previous map on error */}
+  };
+  void load();
+  const onChanged=()=>{void load(true);};
+  window.addEventListener(INDEX_CHANGED,onChanged);
+  return()=>{alive=false;window.removeEventListener(INDEX_CHANGED,onChanged);};
+ },[native,visibleItems]);
  const [review,setReview]=useState<{items:MediaItem[];start:number}|null>(null);
  const blur=usePrivacyBlur();
  const openReview=(items:MediaItem[])=>{if(!items.length)return;const start=Math.max(0,items.findIndex(i=>i.path&&i.path===selected?.path));setReview({items,start});};
@@ -109,7 +136,7 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
  const reveal=()=>{if(path)invoke('native_media_reveal',{path}).catch(e=>setStatus({text:String(e),error:true}));};
  return <section className="library-media" data-library-media aria-label={t('downloads.view.media')}>
   <div className="library-media-browser">
-   <MediaPanel selected={selected} onSelect={setSelected} roots={roots} controls={{query,onQuery:setQuery,sort,onSort:setSort,view,onView:setView,type,onType:setType}} actions={actions}
+   <MediaPanel selected={selected} onSelect={setSelected} roots={roots} ratings={ratings} marks={posted} controls={{query,onQuery:setQuery,sort:sort==='rating'&&!native?'date':sort,onSort:setSort,view,onView:setView,type,onType:setType,sorts:native?['date','name','size','rating']:undefined}} actions={actions}
     filter={indexing?'':query} indexed={indexing?result?.entries??NONE:null} onFolder={setFolder} onVisible={items=>setVisibleItems(old=>sameItems(old,items)?old:items)}
     selectionActions={items=>native?[{label:t('media.index.bulk',{count:items.length}),hint:t('media.index.bulkHint'),onClick:()=>setBulk(items.map(i=>i.path!)),blocked:items.length?undefined:t('media.index.bulkNone')},{label:t('media.review.selected',{count:items.length}),hint:t('media.review.hint'),onClick:()=>openReview(items),blocked:items.length?undefined:t('media.index.bulkNone')},{label:t('studio.tve.finish.sendMany',{count:items.filter(i=>i.media==='video').length}),hint:t('studio.tve.finish.sendHint'),onClick:()=>{sendToTveFinish(items);},blocked:items.some(i=>i.media==='video')?undefined:t('studio.tve.finish.noVideos')}]:[]}
     bar={indexing&&<IndexBar result={result} filters={filters} onFilters={setFilters} progress={progress} busy={indexBusy} note={indexNote}
@@ -136,7 +163,7 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
      <button type="button" className="wb-dock-action" data-library-media-export disabled={!owned||exporting} title={owned?t('studio.run.exportClean.hint'):t('library.media.exportOwned')} onClick={()=>void exportClean()}>{t('studio.run.exportClean.label')}</button>
     </div>}
     {status&&<p className={status.error?'media-error':'media-help'} role={status.error?'alert':'status'}>{status.text}</p>}
-    {path&&native&&<IndexDetails path={path}/>}
+    {path&&native&&<IndexDetails path={path} onOpen={openPath=>setSelected({name:openPath.split(/[\\/]/).at(-1)??openPath,path:openPath,src:toSrc(openPath),media:kindOf(openPath)})}/>}
     <GenerationMetadata job={null} media={selected}/>
    </>}
   </aside>

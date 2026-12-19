@@ -1427,6 +1427,12 @@ fn capture<R: std::io::Read + Send + 'static>(reader: R, inner: Arc<Mutex<Inner>
         }
     });
 }
+/// The runtime word of the guard file's `ramWatchdog` (Backend → Memory). `true` is the shipped
+/// posture (the watchdog below runs on its own); the settings bridge mirrors every landed guard
+/// write into it and `agent_api::init_free_on_render` seeds it at boot, so a switch takes effect
+/// on the next 2 s tick without restarting the backend.
+pub(crate) static RAM_WATCHDOG: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
 /// Memory-pressure watchdog (owner decision 2026-12-16): while this backend runs, sample PSI and
 /// available RAM every 2 s; under pressure ask the backend's DEAS route to release the RAM copies of
 /// models the running prompt does not use (`ram_reserve.py`, never the running models). At most one
@@ -1469,7 +1475,10 @@ fn pressure_watchdog(inner: Arc<Mutex<Inner>>, serial: u64, port: u16) {
                 continue;
             }
         }
-        if route_missing || last.is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+        if route_missing
+            || !RAM_WATCHDOG.load(std::sync::atomic::Ordering::Relaxed)
+            || last.is_some_and(|t| t.elapsed() < Duration::from_secs(15))
+        {
             continue;
         }
         let available = fs::read_to_string("/proc/meminfo")
@@ -1741,6 +1750,50 @@ pub fn native_backend_test(
     engine: tauri::State<'_, crate::install::Engine>,
 ) -> Vec<DependencyCheck> {
     engine.backend_test()
+}
+/// Quick Settings / Backend → Memory "Free RAM/VRAM now": ComfyUI's own "Unload Models" + "Free
+/// model and node cache" in one call — `POST /free {"unload_models": true, "free_memory": true}` to
+/// the running owned backend (the same wire as free-after-render). ComfyUI acknowledges at once and
+/// frees when its queue is idle, so a render in flight finishes first. Refused while an agent-API
+/// cycle owns the card (its own end legs free it) and when no backend is running.
+#[tauri::command]
+pub async fn native_free_memory(
+    engine: tauri::State<'_, crate::install::Engine>,
+) -> Result<(), String> {
+    if let Some(refusal) = crate::resources::fence_wait("Free RAM/VRAM") {
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!("INFO: free-memory refused: {refusal}"),
+        );
+        return Err(refusal);
+    }
+    let status = engine.backend.status();
+    let endpoint = match (status.state.as_str(), status.endpoint) {
+        ("running", Some(endpoint)) => endpoint,
+        (state, _) => {
+            return Err(format!(
+                "No backend is running (state '{state}'); start it first."
+            ))
+        }
+    };
+    let base = reqwest::Url::parse(&endpoint)
+        .map_err(|_| format!("backend endpoint '{endpoint}' is not a URL"))?;
+    match crate::jobs::free_render_backend(base).await {
+        Ok(()) => {
+            crate::logs::push(
+                crate::logs::Source::Deas,
+                "INFO: free-memory: models unloaded and caches freed on request (ComfyUI /free; a running render finishes first)",
+            );
+            Ok(())
+        }
+        Err(problem) => {
+            crate::logs::push(
+                crate::logs::Source::Deas,
+                &format!("WARN: free-memory failed: {problem}"),
+            );
+            Err(problem)
+        }
+    }
 }
 #[tauri::command]
 pub fn native_backend_stop(engine: tauri::State<'_, crate::install::Engine>) -> Status {

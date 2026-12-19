@@ -47,7 +47,8 @@
 .tve-finish-order button:disabled { opacity: .45; }
 .tve-finish-trim { display: grid; gap: 8px; }
 .tve-finish-preview { display: grid; gap: 6px; justify-items: start; }
-.tve-finish-preview :is(video, .native-video) { width: min(100%, 42rem); max-height: 40vh; }
+.tve-finish-preview :is(video, .native-video, .web-frame-video) { width: min(100%, 42rem); max-height: 40vh; }
+.tve-finish-preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .tve-finish-mark { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .tve-finish-mark legend label { display: inline-flex; align-items: center; gap: 6px; }
 .tve-finish-still { max-width: min(100%, 42rem); max-height: 40vh; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; }

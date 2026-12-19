@@ -148,3 +148,37 @@ test('ACE metadata displays submitted identity, components, sampling and LM sett
  view.rerender(<I18nProvider><GenerationMetadata job={{...job,intent:{...aceIntent,family:'ace-step-1-0',diffusion:undefined}}}/></I18nProvider>);
  expect(meta.textContent).not.toContain('code.safetensors');expect(meta.textContent).not.toContain('ace-step-1-5-xl-sft');expect(meta.textContent).toContain('ace-step-1-0');
 });
+
+test('image-intent job renders three copy buttons and copies the positive prompt',async()=>{
+ localStorage.setItem('deas.locale.v1','en');
+ const writeText=vi.fn(async()=>{});
+ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+ render(<I18nProvider><GenerationMetadata job={job}/></I18nProvider>);
+ expect(screen.getByRole('button',{name:'Copy prompt'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Copy negative prompt'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Copy parameters'})).toBeTruthy();
+ {const button=await screen.findByRole('button',{name:'Copy prompt'});await act(async()=>button.click());}
+ expect(writeText).toHaveBeenCalledExactlyOnceWith('<img src=x onerror=alert(1)> forest');
+ expect(await screen.findByText('Copied.')).toBeTruthy();
+});
+
+test('file with a parameters entry copies that text verbatim',async()=>{
+ localStorage.setItem('deas.locale.v1','en');
+ const writeText=vi.fn(async()=>{});
+ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+ vi.mocked(readImageMetadata).mockResolvedValue([['parameters','a cat\nSteps: 20, Sampler: euler']]);
+ render(<I18nProvider><GenerationMetadata job={null} media={{name:'a.png',path:'/o/a.png',src:'asset://a.png',media:'image'}}/></I18nProvider>);
+ {const button=await screen.findByRole('button',{name:'Copy parameters'});await act(async()=>button.click());}
+ expect(writeText).toHaveBeenCalledExactlyOnceWith('a cat\nSteps: 20, Sampler: euler');
+ expect(await screen.findByText('Copied.')).toBeTruthy();
+});
+
+test('copy shows a failure status when writeText rejects',async()=>{
+ localStorage.setItem('deas.locale.v1','en');
+ const writeText=vi.fn(async()=>{throw new Error('denied');});
+ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText}});
+ render(<I18nProvider><GenerationMetadata job={job}/></I18nProvider>);
+ {const button=await screen.findByRole('button',{name:'Copy prompt'});await act(async()=>button.click());}
+ expect(writeText).toHaveBeenCalledExactlyOnceWith('<img src=x onerror=alert(1)> forest');
+ expect(await screen.findByText('Copying failed.')).toBeTruthy();
+});

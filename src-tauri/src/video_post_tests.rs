@@ -105,21 +105,9 @@ fn parser_reports_conservative_stable_blockers() {
             json!("rgba64le"),
             vec!["alpha", "unsupportedPixelFormat"],
         ),
-        (
-            "color_transfer",
-            json!("smpte2084"),
-            vec!["hdr"],
-        ),
-        (
-            "color_transfer",
-            json!("arib-std-b67"),
-            vec!["hdr"],
-        ),
-        (
-            "color_primaries",
-            json!("bt2020"),
-            vec!["hdr"],
-        ),
+        ("color_transfer", json!("smpte2084"), vec!["hdr"]),
+        ("color_transfer", json!("arib-std-b67"), vec!["hdr"]),
+        ("color_primaries", json!("bt2020"), vec!["hdr"]),
         ("color_transfer", json!("unknown"), vec!["colorUnknown"]),
         ("sample_aspect_ratio", json!("4:3"), vec!["nonSquarePixels"]),
         (
@@ -161,7 +149,10 @@ fn parser_reports_conservative_stable_blockers() {
         assert!(parse(&v).unwrap().blockers.iter().any(|b| b == blocker));
     }
     let mut v = metadata();
-    v["streams"][0].as_object_mut().unwrap().remove("field_order");
+    v["streams"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("field_order");
     let result = parse(&v).unwrap();
     assert!(!result.blockers.iter().any(|b| b == "fieldOrderUnknown"));
     assert!(result.notes.iter().any(|n| n == "fieldOrderUnknown"));

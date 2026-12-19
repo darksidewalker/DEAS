@@ -39,6 +39,11 @@ pub(crate) struct GuardConfig {
     /// into the process-wide [`crate::jobs::FREE_ON_RENDER`] flag at every write
     /// and [`super::init_free_on_render`] mirrors it at boot.
     pub(crate) free_on_render_complete: bool,
+    /// The Linux RAM-pressure watchdog word (Backend → Memory): `true` — the shipped
+    /// posture — lets `backend.rs` release idle models' RAM copies under memory
+    /// pressure; `false` switches that automatic release off. Mirrored into
+    /// [`crate::backend::RAM_WATCHDOG`] at boot and at every landed guard write.
+    pub(crate) ram_watchdog: bool,
     /// The watchdog's numbers (§8.1), read from the same operator file. The block is
     /// optional: absent is the shipped defaults, malformed is the same defaults with
     /// one honest log line — a broken watchdog block never disables the watchdog and
@@ -66,6 +71,7 @@ impl Default for GuardConfig {
             auto_cycle_vram: false,
             free_on_queue_end: true,
             free_on_render_complete: false,
+            ram_watchdog: true,
             watchdog: watchdog::WatchdogConfig::default(),
             caps: caps::Caps::default(),
         }
@@ -158,6 +164,8 @@ struct GuardFile {
     /// completes. Absent is the shipped default (off) — the hand-written
     /// `Default` below carries it, like the two cycle words.
     free_on_render_complete: bool,
+    /// The RAM-pressure watchdog word; absent is the shipped default (on).
+    ram_watchdog: bool,
     /// The watchdog block, kept raw so a malformed block costs the watchdog its
     /// defaults (plus one honest log line) instead of refusing the whole cycle file.
     watchdog: Option<serde_json::Value>,
@@ -180,6 +188,7 @@ impl Default for GuardFile {
             auto_cycle_vram: true,
             free_on_queue_end: true,
             free_on_render_complete: false,
+            ram_watchdog: true,
             watchdog: None,
             caps: None,
         }
@@ -282,6 +291,7 @@ fn finish(file: GuardFile) -> Result<GuardConfig, String> {
         auto_cycle_vram: file.auto_cycle_vram,
         free_on_queue_end: file.free_on_queue_end,
         free_on_render_complete: file.free_on_render_complete,
+        ram_watchdog: file.ram_watchdog,
         watchdog: watchdog_config,
         caps: file.caps.map(caps::Caps::from).unwrap_or_default(),
     };

@@ -731,7 +731,8 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
         // every reader decodes by the tags, so this is an informational note, not "unknown".
         note("colorNotBt709");
     }
-    let colour_untagged = (untagged(transfer) && untagged(primaries) && untagged(space)) || pack_colour;
+    let colour_untagged =
+        (untagged(transfer) && untagged(primaries) && untagged(space)) || pack_colour;
     match v.get("sample_aspect_ratio") {
         None => block("pixelAspectUnknown"),
         Some(Value::String(s)) if matches!(s.as_str(), "N/A" | "0:1" | "0:0") => {

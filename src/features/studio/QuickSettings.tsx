@@ -5,6 +5,7 @@ import './quickSettings.css';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { DICTIONARY_EVENT, reportPromptSpellcheckError, usePromptTools } from '../../lib/promptTools';
 import { ExperienceSwitch, type Experience } from '../beginner/Experience';
+import { freeMemoryNow } from '../../lib/memory';
 
 export function QuickSettings({root,experience='advanced',onExperience}:{root?:string;experience?:Experience;onExperience?:(value:Experience)=>void}={}){
  const themes=useThemeCatalog(root);
@@ -23,7 +24,9 @@ export function QuickSettings({root,experience='advanced',onExperience}:{root?:s
   void invoke<{available:boolean;installed:boolean}>('native_spellcheck_status',{language:tools.language}).then(status=>{if(alive&&typeof status?.installed==='boolean'&&!status.installed)reportPromptSpellcheckError(status.available===true?'settings.prompt.dictionaryMissing':'settings.spellcheck.unavailable');},()=>{if(alive)reportPromptSpellcheckError('settings.prompt.failed');});
   return()=>{alive=false;};
  },[tools.spellcheck,tools.language,dictionaries]);
- const {t}=useI18n();const [open,setOpen]=useState(false);const [scheme,setScheme]=useScheme();const host=useRef<HTMLDivElement>(null),button=useRef<HTMLButtonElement>(null);
+ const {t}=useI18n();const [open,setOpen]=useState(false);
+ const [freeing,setFreeing]=useState(false);const [freeNote,setFreeNote]=useState('');
+ const free=async()=>{setFreeing(true);setFreeNote('');const problem=await freeMemoryNow();setFreeing(false);setFreeNote(problem?t('memory.freeFailed',{error:problem}):t('memory.freed'));};const [scheme,setScheme]=useScheme();const host=useRef<HTMLDivElement>(null),button=useRef<HTMLButtonElement>(null);
  useEffect(()=>{
   if(!open)return;
   const outside=(e:PointerEvent)=>{if(!host.current?.contains(e.target as Node))setOpen(false);};
@@ -68,6 +71,9 @@ export function QuickSettings({root,experience='advanced',onExperience}:{root?:s
    {/* Unavailable spellcheck is only greyed here; the explanation lives under Backend. */}
    <button type="button" aria-pressed={tools.spellcheck} disabled={!!tools.error} title={tools.error?t(tools.error):undefined} onClick={()=>tools.update({spellcheck:!tools.spellcheck})}>{t('settings.prompt.spellcheck')}</button>
    <button type="button" aria-pressed={tools.autocomplete} onClick={()=>tools.update({autocomplete:!tools.autocomplete})}>{t('settings.prompt.autocomplete')}</button>
+   {/* ComfyUI's Unload Models + Free model and node cache, on the running backend; the standing words live under Backend → Memory. */}
+   <button type="button" data-quick-free-memory disabled={!isTauri()||freeing} title={t('memory.freeNowHelp')} onClick={()=>void free()}>{t('memory.freeNow')}</button>
+   {freeNote&&<p role="status" data-quick-free-note>{freeNote}</p>}
    <div className="studio-quick-schemes" role="group" aria-label={t('studio.quick.scheme')}>
     <span className="studio-quick-label">{t('studio.quick.scheme')}</span>
     {availableSchemes().map(s=><button key={s.id} type="button" data-scheme={s.id} aria-pressed={scheme===s.id} onClick={()=>setScheme(s.id)}>

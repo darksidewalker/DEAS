@@ -45,7 +45,7 @@ test('the agent API panel mounts from its own tab and reads the three operator f
 });
 test('vertical keyboard navigation wraps and focuses the chosen panel',async()=>{
  mount();const menu=screen.getByRole('tablist',{name:'Backend panels'});
- for(const [key,label] of [['ArrowDown','LLM backend'],['End','Agent API'],['Home','Startup optimizations'],['ArrowUp','Agent API']]){
+ for(const [key,label] of [['ArrowDown','Memory'],['ArrowDown','LLM backend'],['End','Agent API'],['Home','Startup optimizations'],['ArrowUp','Agent API']]){
   fireEvent.keyDown(menu,{key});expect(document.activeElement).toBe(screen.getByRole('tab',{name:label}));
   expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(document.activeElement?.id);
  }

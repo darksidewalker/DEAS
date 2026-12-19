@@ -49,6 +49,10 @@ pub enum Action {
     Rate {
         rate: f64,
     },
+    /// Pause and move by whole frames (negative = back); bounded so one key press cannot jump far.
+    Step {
+        frames: i32,
+    },
     Crop {
         start: f64,
         end: f64,
@@ -63,6 +67,8 @@ pub enum Action {
     PreviewError,
     Close,
 }
+/// Largest frame step one control call may ask for.
+pub const MAX_STEP_FRAMES: u32 = 600;
 impl Action {
     fn validate(&self) -> Result<(), String> {
         let valid = match self {
@@ -82,6 +88,7 @@ impl Action {
             }
             Self::Seek { seconds } => seconds.is_finite() && (0.0..=86400.0).contains(seconds),
             Self::Rate { rate } => rate.is_finite() && (1.0..=16.0).contains(rate),
+            Self::Step { frames } => *frames != 0 && frames.unsigned_abs() <= MAX_STEP_FRAMES,
             Self::Crop { start, end } => {
                 start.is_finite()
                     && end.is_finite()
@@ -582,5 +589,21 @@ mod tests {
         let url = output_url("http://127.0.0.1:8188/", "a & ü.webm", "sub", "output").unwrap();
         assert_eq!(url.path(), "/view");
         assert_eq!(url.query_pairs().next().unwrap().1, "a & ü.webm");
+    }
+    #[test]
+    fn step_action_is_bounded_and_rejects_unknown_fields() {
+        for frames in [1, -1, 600, -600] {
+            let action: Action =
+                serde_json::from_value(serde_json::json!({"kind":"step","frames":frames})).unwrap();
+            assert!(matches!(action, Action::Step { frames: value } if value == frames));
+            assert!(action.validate().is_ok());
+        }
+        for frames in [0, 601, -601, i32::MIN] {
+            assert!(Action::Step { frames }.validate().is_err());
+        }
+        assert!(serde_json::from_value::<Action>(
+            serde_json::json!({"kind":"step","frames":1,"x":2})
+        )
+        .is_err());
     }
 }

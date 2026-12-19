@@ -52,7 +52,7 @@ it('retained inline H3 editor waits for its tab and keeps shots, cards, drafts a
   await screen.findByRole('option',{name:'qwen'});
   fireEvent.change(screen.getByRole('combobox',{name:'Shots'}),{target:{value:'2'}});
   fireEvent.change(document.querySelector('[data-forge-shot="2"]')!,{target:{value:'turn left'}});
-  fireEvent.change(screen.getByRole('textbox',{name:'Card of Character 2'}),{target:{value:'blue coat'}});
+  fireEvent.change(screen.getByRole('textbox',{name:'Card of Subject 2'}),{target:{value:'blue coat'}});
   // Each step carries the writer's name for it (issue #83): readout, value text and the two ends.
   expect(document.querySelector('[data-forge-level="detail"] .forge-ladder-readout')?.textContent).toBe('5 · Standard');
   expect(document.querySelector('[data-forge-level="creativity"] .forge-ladder-readout')?.textContent).toBe('5 · Balanced');
@@ -63,7 +63,7 @@ it('retained inline H3 editor waits for its tab and keeps shots, cards, drafts a
   await screen.findByRole('button',{name:'Apply'});
   expect(forgeCalls().find(c=>c.route==='h3')!.body).toMatchObject({detail:7,shots:2,shot_briefs:['','turn left'],cast:{2:'blue coat'}});
   rerender(view(false));rerender(view(true));
-  expect(screen.getByRole('textbox',{name:'Card of Character 2'})).toHaveProperty('value','blue coat');
+  expect(screen.getByRole('textbox',{name:'Card of Subject 2'})).toHaveProperty('value','blue coat');
   expect(document.querySelector('[data-forge-shot="2"]')).toHaveProperty('value','turn left');
   expect(document.querySelector('[data-forge-draft="1"]')).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Apply'}));
@@ -480,7 +480,7 @@ it.each([
   fireEvent.change(screen.getByRole('combobox', { name: 'Write for' }), { target: { value: 'MiniMax H3' } });
   fireEvent.change(screen.getByRole('combobox', { name: 'Mode' }), { target: { value: 'REF2VA' } });
   fireEvent.click(await screen.findByText('a.png'));
-  expect(document.querySelector('.media-list li[data-mark]')?.getAttribute('data-mark')).toBe('Character 1');
+  expect(document.querySelector('.media-list li[data-mark]')?.getAttribute('data-mark')).toBe('Subject 1');
   fireEvent.change(screen.getByRole('combobox', { name: 'a.png' }), { target: { value: 'place' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Idea or prompt to enhance' }), { target: { value: 'Character 1 walks in' } });
   await waitFor(() => expect(screen.getByRole('option', { name: 'qwen' })).toBeTruthy());
@@ -717,14 +717,14 @@ it.each(['REF2VA', 'I2VA', 'FL2VA', 'L2VA'].flatMap(mode => ['replace', 'reorder
   fireEvent.click(screen.getByRole('button', { name: 'Prompt Forge' }));
   await screen.findByRole('option', { name: 'qwen' });
   const read = () => document.querySelector('[data-forge-read="1"]') as HTMLButtonElement;
-  fireEvent.change(screen.getByLabelText('Card of Character 1'), { target: { value: 'manual card' } });
+  fireEvent.change(screen.getByLabelText('Card of Subject 1'), { target: { value: 'manual card' } });
   fireEvent.click(read());
   const changed = change === 'replace' ? [{ ...refs[0], path: 'new.png' }, refs[1]] : [...refs].reverse();
   rerender(view(changed));
   expect(read().disabled).toBe(false);
   fireEvent.click(read());
   await act(async () => { pending[0].resolve({ text: 'stale card' }); });
-  expect((screen.getByLabelText('Card of Character 1') as HTMLTextAreaElement).value).toBe('manual card');
+  expect((screen.getByLabelText('Card of Subject 1') as HTMLTextAreaElement).value).toBe('manual card');
   expect(read().disabled).toBe(true); // the new read still owns the busy state
   rerender(view(refs));
   fireEvent.click(read());
@@ -732,7 +732,7 @@ it.each(['REF2VA', 'I2VA', 'FL2VA', 'L2VA'].flatMap(mode => ['replace', 'reorder
   expect(screen.queryByRole('alert')).toBeNull();
   expect(read().disabled).toBe(true);
   await act(async () => { pending[2].resolve({ text: 'current card' }); });
-  expect((screen.getByLabelText('Card of Character 1') as HTMLTextAreaElement).value).toBe('current card');
+  expect((screen.getByLabelText('Card of Subject 1') as HTMLTextAreaElement).value).toBe('current card');
   expect(read().disabled).toBe(false);
 });
 
@@ -746,11 +746,11 @@ it('H3 group cards deduplicate characters without changing reference order, supp
  await screen.findByRole('option', { name: 'qwen' });
  expect([...document.querySelectorAll('[data-forge-read]')].map(b => b.getAttribute('data-forge-read'))).toEqual(['1', '2', '3']);
  fireEvent.click(document.querySelector('[data-forge-read="2"]')!);
- await waitFor(() => expect((screen.getByLabelText('Card of Character 2') as HTMLTextAreaElement).value).toBe('adult woman, red coat'));
+ await waitFor(() => expect((screen.getByLabelText('Card of Subject 2') as HTMLTextAreaElement).value).toBe('adult woman, red coat'));
  expect(forgeCalls().find(c => c.route === 'cast')!.body).toMatchObject({ character:2, references:refs });
- fireEvent.change(screen.getByLabelText('Card of Character 3'), { target:{value:'no longer present'} });
+ fireEvent.change(screen.getByLabelText('Card of Subject 3'), { target:{value:'no longer present'} });
  rerender(view([refs[0]]));
- expect(screen.queryByLabelText('Card of Character 3')).toBeNull();
+ expect(screen.queryByLabelText('Card of Subject 3')).toBeNull();
  fireEvent.click(screen.getByRole('button', { name:'Write' }));
  await screen.findByRole('textbox', { name:'Result' });
  expect(forgeCalls().find(c => c.route === 'h3')!.body.references).toEqual([refs[0]]);
@@ -784,9 +784,9 @@ it.each(['I2VA', 'FL2VA', 'L2VA'])('H3 %s frame Cast uses explicit identities fo
   const keys = () => [...document.querySelectorAll('[data-forge-read]')].map(b => b.getAttribute('data-forge-read'));
   expect(keys()).toEqual(['2','3','4']);
   fireEvent.click(document.querySelector('[data-forge-read="2"]')!);
-  await waitFor(() => expect((screen.getByLabelText('Card of Character 2') as HTMLTextAreaElement).value).toBe('adult in a red coat'));
+  await waitFor(() => expect((screen.getByLabelText('Card of Subject 2') as HTMLTextAreaElement).value).toBe('adult in a red coat'));
   expect(forgeCalls().find(c => c.route === 'cast')!.body).toMatchObject({mode,character:2,references:refs,redo:false});
-  fireEvent.change(screen.getByLabelText('Card of Character 4'),{target:{value:'  edited adult  '}});
+  fireEvent.change(screen.getByLabelText('Card of Subject 4'),{target:{value:'  edited adult  '}});
   fireEvent.click(screen.getByRole('button',{name:'Write'}));
   await screen.findByRole('textbox',{name:'Result'});
   expect(forgeCalls().filter(c => c.route === 'h3').at(-1)!.body).toMatchObject({mode,references:refs,easy:false,cast:{2:'adult in a red coat',4:'edited adult'}});
@@ -874,7 +874,7 @@ it('H3 cast cards: one per labelled Character / place, Read fills a card, filled
   await waitFor(() => expect(screen.getByRole('option', { name: 'qwen' })).toBeTruthy());
   expect([...document.querySelectorAll('[data-forge-read]')].map(b => b.getAttribute('data-forge-read'))).toEqual(['1', '2', 'place']);
   fireEvent.click(document.querySelector('[data-forge-read="1"]')!);
-  await waitFor(() => expect((screen.getByLabelText('Card of Character 1') as HTMLTextAreaElement).value).toBe('tall woman, red coat'));
+  await waitFor(() => expect((screen.getByLabelText('Card of Subject 1') as HTMLTextAreaElement).value).toBe('tall woman, red coat'));
   expect(forgeCalls().find(c => c.route === 'cast')!.body).toMatchObject({ model: 'ollama:qwen', mode: 'REF2VA', character: 1, references: refs, brief: 'a duel', redo: false });
   fireEvent.change(screen.getByLabelText('Card of Place'), { target: { value: '  old  harbour ' } });
   fireEvent.click(screen.getByRole('button', { name: 'Write' }));

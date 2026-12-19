@@ -4,6 +4,7 @@ import { StarMediaButton } from '../media/StarMediaButton';
 import type { MediaItem } from '../../lib/media';
 import { zoomAt, type View } from './imageEditor';
 import { NativeVideo, nativeVideo, type NativeVideoStatus } from './NativeVideo';
+import { WebFrameVideo } from './WebFrameVideo';
 
 /** Video playback inside the viewer; the native player (Linux app) is used whenever the item has a local path. */
 export interface ViewerVideo {loop?:boolean;muted?:boolean;autoPlay?:boolean;onEnded?:()=>void}
@@ -22,7 +23,9 @@ export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position
  const isVideo=(relocated??item)?.media==='video';
  const videoPath=(relocated??item)?.path;
  const ended=useRef(video?.onEnded);ended.current=video?.onEnded;
- const status=(next:NativeVideoStatus)=>{if(next.ended)ended.current?.();};
+ // `ended` stays true while the finished video sits on its last frame: report the transition once.
+ const wasEnded=useRef(false);
+ const status=(next:NativeVideoStatus)=>{const now=!!next.ended;if(now&&!wasEnded.current)ended.current?.();wasEnded.current=now;};
  const centre=()=>{const r=box.current?.getBoundingClientRect();return {x:(r?.width??0)/2,y:(r?.height??0)/2};};
  const fit=()=>{const r=box.current?.getBoundingClientRect();if(!r||!size||!r.width||!r.height)return;const scale=Math.min(r.width/size.width,r.height/size.height);zoomLimit.current=Math.max(16,scale*16);setView({scale,x:(r.width-size.width*scale)/2,y:(r.height-size.height*scale)/2});};
  useEffect(fit,[size]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -63,7 +66,8 @@ export function ImageViewer({src,alt,onClose,item,onMoved,onPrev,onNext,position
   </div>
   <div className="wb-viewer-body">
   <div ref={box} className="wb-viewer-box">
-   {isVideo?(nativeVideo()&&videoPath?<NativeVideo key={videoPath} source={{path:videoPath}} label={alt} active autoPlay={video?.autoPlay??false} loop={video?.loop??false} muted={video?.muted} onStatus={status}/>
+   {isVideo?(nativeVideo()&&videoPath?<NativeVideo key={videoPath} source={{path:videoPath}} label={alt} active autoPlay={video?.autoPlay??false} loop={video?.loop??false} muted={video?.muted} onStatus={status} frameStep/>
+    :videoPath?<WebFrameVideo key={relocated?.src??src} path={videoPath} src={relocated?.src??src} label={alt} video={{'data-viewer-video':true,playsInline:true,autoPlay:video?.autoPlay,loop:video?.loop,muted:video?.muted,onEnded:()=>ended.current?.()}}/>
     :<video data-viewer-video key={relocated?.src??src} src={relocated?.src??src} controls playsInline preload="metadata" autoPlay={video?.autoPlay} loop={video?.loop} muted={video?.muted} onEnded={()=>ended.current?.()}/>):<img src={relocated?.src??src} alt={alt} draggable={false} onPointerDown={pan} onLoad={e=>setSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})}
     style={view?{width:size!.width,height:size!.height,transform:`translate(${view.x}px, ${view.y}px) scale(${view.scale})`}:{visibility:'hidden'}}/>}
   </div>

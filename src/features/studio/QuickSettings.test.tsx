@@ -152,3 +152,30 @@ test('Edit themes renders the offline editor inside DEAS and its bridge serves t
  view.unmount();await refreshThemePacks();
 });
 
+test('the Free RAM/VRAM now button frees through the native bridge and is greyed without one',async()=>{
+ localStorage.setItem('deas.locale.v1','en');
+ vi.mocked(isTauri).mockReturnValue(true);
+ vi.mocked(invoke).mockImplementation(async(command:string)=>{
+  if(command==='native_spellcheck_status')return {available:true,installed:true};
+  return undefined;
+ });
+ const view=render(<I18nProvider><QuickSettings/></I18nProvider>);
+ fireEvent.click(screen.getByRole('button',{name:'Quick Settings'}));
+ const free=document.querySelector('[data-quick-free-memory]') as HTMLButtonElement;
+ expect(free.textContent).toBe('Free RAM/VRAM now');
+ expect(free.disabled).toBe(false);
+ fireEvent.click(free);
+ await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_free_memory'));
+ await screen.findByText('Models unloaded and caches freed.');
+ expect(document.querySelector('[data-quick-free-note]')?.textContent).toBe('Models unloaded and caches freed.');
+ view.unmount();
+ // Without a native environment the same button is disabled and no free request can leave.
+ vi.mocked(isTauri).mockReturnValue(false);
+ const offline=render(<I18nProvider><QuickSettings/></I18nProvider>);
+ fireEvent.click(screen.getByRole('button',{name:'Quick Settings'}));
+ const offlineFree=document.querySelector('[data-quick-free-memory]') as HTMLButtonElement;
+ expect(offlineFree.disabled).toBe(true);
+ fireEvent.click(offlineFree);
+ expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_free_memory')).toHaveLength(1);
+ offline.unmount();
+});

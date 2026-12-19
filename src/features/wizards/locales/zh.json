@@ -474,7 +474,7 @@
   "wizards.movie.media.bulkRemoveConfirm": "从影片及使用它们的所有场景中移除 {count} 个媒体？",
   "wizards.movie.media.bulkSkipped": "所选 {total} 个媒体中有 {count} 个无法应用此设置（标签需要作为参考的图片；帧需要图片，源需要片段）。",
   "wizards.movie.media.chipAuto": "标签：自动",
-  "wizards.movie.media.chipCharacters": "角色 {n}",
+  "wizards.movie.media.chipCharacters": "主体 {n}",
   "wizards.movie.media.chipTakeMissing": "请说明要采用什么",
   "wizards.movie.shot.state.remake": "待重做",
   "wizards.movie.scene.keep": "保留",

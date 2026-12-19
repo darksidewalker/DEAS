@@ -126,11 +126,22 @@ ComfyUI keeps the RAM copies ("pins") of every model it used and a cache of node
 
 1. **Own memory scope.** The backend runs in a transient systemd user scope with `MemoryMax` = RAM minus a desktop reserve (a fifth of RAM, 4–16 GiB). ComfyUI sizes its cache and pins against that limit, and a memory-pressure kill takes only the backend, not the app. Skipped when DEAS already runs under a memory limit or without a user systemd; `DEAS_BACKEND_SCOPE=off` disables it. The Logs show `backend operation=scope`.
 2. **Pre-stage reserve.** Before a whole-video stage, video graphs pass through the internal `DEAS_RamReserve` node, which sizes the coming allocation and frees, in order, old-workflow cache entries, the RAM copies of models the running job does not use, then those of models the job used earlier and no longer runs (e.g. the text encoder after encoding). The stage's own model and any running model are never touched; nothing is unloaded from the GPU, and a released copy is re-read from the model file when that model runs again. The video savers also get their RAM reclaim (`free_memory_if_needed`). The ComfyUI log shows `[DEAS RAM reserve]`.
-3. **Pressure watchdog.** While the backend runs, DEAS samples memory pressure (PSI) and available RAM every 2 s; above 10 % stall or below half the reserve it asks the backend to release the RAM copies of models the running job does not reference (at most every 15 s). The Logs show `backend operation=ram-watchdog`.
+3. **Pressure watchdog.** While the backend runs, DEAS samples memory pressure (PSI) and available RAM every 2 s; above 10 % stall or below half the reserve it asks the backend to release the RAM copies of models the running job does not reference (at most every 15 s). The Logs show `backend operation=ram-watchdog`. On by default; **Backend → Memory → Release idle model RAM under memory pressure** switches it off (takes effect within 2 s, no restart).
 
 **Keep frames between nodes in fp16** (Advanced, `--fp16-intermediates`, off by default, experimental in ComfyUI) halves every full-video buffer between nodes (a 2x RelayVSR 2432×1408×192 output: 7.9 → 3.9 GB) at the cost of fp16 precision in intermediate frames; check output quality before relying on it.
 
 See [source](../src-tauri/src/startup.rs), [LLM settings](PROMPTING.md#shared-llm-backend) and [verification](VERIFICATION.md).
+
+### Memory pane: free now and the standing memory settings
+
+**Backend → Memory** (opens without an installed environment) holds what DEAS frees on its own and a manual button:
+
+- **Free RAM/VRAM now** — the same action as ComfyUI's **Unload Models** plus **Free model and node cache**: `POST /free {"unload_models": true, "free_memory": true}` to the running owned backend. ComfyUI acknowledges at once and frees when its queue is idle, so a render in progress finishes first and the next render loads its models again. Refused while no backend runs and while an Agent API VRAM cycle owns the card (its own end legs free it). Also in **Quick Settings** as **Free RAM/VRAM now**. The Logs show `free-memory`.
+- **Free VRAM after each render** — default **off**. After every finished in-app render DEAS sends the same `/free`; fire-and-forget, never fails or delays the job.
+- **Free VRAM at queue end** — default **on**. Frees when the Agent API queue drains; without the Agent API it does nothing.
+- **Release idle model RAM under memory pressure** — default **on** (Linux, automatic): the pressure watchdog above.
+
+The three switches are the `freeOnRenderComplete`, `freeOnQueueEnd` and `ramWatchdog` words of `deas-agent-guard.json` in the DEAS data folder, the same file as the Agent API pane's VRAM guard (both panes show the same values). An absent key keeps its default. On an install without unload/restore commands, saving here also writes `autoCycleVram: false` — the cycle cannot run without its commands, and the file would otherwise be refused.
 
 ## Multi-GPU hosts
 

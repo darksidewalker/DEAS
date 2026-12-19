@@ -115,6 +115,10 @@
    existing per-output Star controls remain associated with their filenames. */
 .wb-stage .wb-media-content { display: grid; grid-auto-rows: minmax(5rem, 1fr); min-height: 0; min-width: 0; overflow: auto; }
 .wb-stage .media-preview > .native-video { min-width: 0; overflow: auto; }
+/* A stepping player (StepVideo): the player takes the space, the frame-send row and its note sit under it. */
+.wb-stage .step-video { grid-template-rows: minmax(0, 1fr) auto auto; min-height: 0; min-width: 0; }
+.wb-stage .media-preview > .step-video { overflow: auto; }
+.wb-stage .step-video > :is(.native-video, .web-frame-video) { min-height: 0; min-width: 0; }
 /* Audio has no picture: its controls sit at the bottom like a video's, clear of the stage toolbar. */
 .wb-stage .media-preview audio { align-self: end; width: 100%; }
 .wb-stage .media-preview > figcaption { min-height: 0; min-width: 0; overflow: auto; }
@@ -160,6 +164,12 @@
 .wb-compare-play { position: absolute; top: 8px; right: 8px; z-index: 1; width: 2.4rem; height: 2.4rem; border-radius: 50%; border: 1px solid var(--accent, #c8762c); background: rgba(0, 0, 0, .55); color: #fff; cursor: pointer; }
 .wb-compare-play::before { content: '\25B6'; }
 .wb-compare-play[aria-pressed="true"]::before { content: '\23F8'; }
+.wb-compare-steps { position: absolute; top: 8px; right: calc(8px + 2.4rem + 6px); z-index: 1; display: flex; gap: 6px; }
+.wb-compare-steps button { display: inline-flex; align-items: center; justify-content: center; width: 2.4rem; height: 2.4rem; padding: .55rem; border-radius: 50%; border: 1px solid var(--accent, #c8762c); background: rgba(0, 0, 0, .55); color: #fff; cursor: pointer; }
+.wb-compare-steps button:disabled { opacity: .45; cursor: default; }
+.wb-compare-steps svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.step-video { display: grid; gap: 6px; min-width: 0; }
+.step-video-sends { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .wb-compare::after { content: ''; position: absolute; top: 0; bottom: 0; left: var(--divide); width: 2px; background: var(--accent, #c8762c); pointer-events: none; }
 .wb-compare input[type="range"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 .wb-compare input[type="range"]:focus-visible { opacity: .4; }
@@ -334,6 +344,7 @@
 .wb-viewer-box { position: relative; overflow: hidden; cursor: pointer; touch-action: none; background: transparent; }
 .wb-viewer-box img:active { cursor: grabbing; }
 .wb-viewer-box video { display: block; margin: auto; max-width: 100%; max-height: 100%; }
+.wb-viewer-box .web-frame-video { width: 100%; height: 100%; }
 .wb-viewer-box img { position: absolute; left: 0; top: 0; max-width: none; max-height: none; transform-origin: 0 0; user-select: none; cursor: grab; }
 
 /* Multi-reference list: name + remove on one row, its per-reference fields below. */

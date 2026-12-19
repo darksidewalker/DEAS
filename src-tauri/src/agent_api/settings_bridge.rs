@@ -52,13 +52,14 @@ const SETTINGS_KEYS: [&str; 5] = [
 /// one honest log line at read time, exactly as at boot — it never refuses the
 /// cycle file — while an out-of-bounds cap number is refused at WRITE time by
 /// the boot laws naming its key, the bat-cap honesty idiom).
-const GUARD_KEYS: [&str; 8] = [
+const GUARD_KEYS: [&str; 9] = [
     "unloadCommand",
     "restoreCommand",
     "readyUrl",
     "autoCycleVram",
     "freeOnQueueEnd",
     "freeOnRenderComplete",
+    "ramWatchdog",
     "watchdog",
     "caps",
 ];
@@ -120,6 +121,16 @@ pub fn native_agent_defaults_write(
     confirm: Option<bool>,
 ) -> Result<Value, String> {
     defaults_write(&app_data(&app)?, live_cell(), &key, &dials, confirm)
+}
+
+/// Backend → Memory: free after each render, free at queue end, RAM watchdog.
+/// Only those three words; see [`memory_write`].
+#[tauri::command]
+pub fn native_memory_write(
+    app: tauri::AppHandle,
+    patch: Map<String, Value>,
+) -> Result<Value, String> {
+    memory_write(&app_data(&app)?, live_cell(), &patch)
 }
 
 /* ------------------------------ state plumbing ------------------------------ */
@@ -429,6 +440,7 @@ pub(crate) fn guard_read(app_data: &Path) -> Result<Value, String> {
             "autoCycleVram": true,
             "freeOnQueueEnd": true,
             "freeOnRenderComplete": false,
+            "ramWatchdog": true,
             "watchdog": null,
         })
     });
@@ -466,6 +478,7 @@ pub(crate) fn guard_write(
         "autoCycleVram": true,
         "freeOnQueueEnd": true,
         "freeOnRenderComplete": false,
+        "ramWatchdog": true,
         "watchdog": null,
         "caps": null,
     });
@@ -497,12 +510,58 @@ pub(crate) fn guard_write(
         validated.free_on_render_complete,
         std::sync::atomic::Ordering::Relaxed,
     );
+    crate::backend::RAM_WATCHDOG
+        .store(validated.ram_watchdog, std::sync::atomic::Ordering::Relaxed);
     Ok(json!({
         "applied": true,
         "sourcePath": path.display().to_string(),
         "changes": changed_keys(&before, &candidate_value),
         "guard": candidate_value,
     }))
+}
+
+/* ------------------------------ memory words ------------------------------ */
+
+/// The Backend → Memory vocabulary: the in-app memory words of the guard file.
+const MEMORY_KEYS: [&str; 3] = ["freeOnRenderComplete", "freeOnQueueEnd", "ramWatchdog"];
+
+/// Backend → Memory: lands only the memory words, through the guard write (same
+/// mid-cycle wall, boot laws and runtime mirrors). A user who never set up the
+/// unload/restore cycle has no commands, and the file's absent `autoCycleVram`
+/// means `true` — which the boot laws refuse with empty commands. So when the file
+/// carries no cycle commands and no cycle word, the write also states the cycle word
+/// off: exactly the posture such a file already runs under (no legs without
+/// commands), now written down instead of refused.
+pub(crate) fn memory_write(
+    app_data: &Path,
+    cell: Option<&cycle::CycleCell>,
+    patch: &Map<String, Value>,
+) -> Result<Value, String> {
+    if let Some(key) = patch
+        .keys()
+        .find(|key| !MEMORY_KEYS.contains(&key.as_str()))
+    {
+        return Err(format!("refuse write: '{key}' is not a memory setting"));
+    }
+    if let Some((key, _)) = patch.iter().find(|(_, value)| !value.is_boolean()) {
+        return Err(format!("refuse write: '{key}' must be true or false"));
+    }
+    let current = read_object(&app_data.join(guard::FILE))?.unwrap_or_default();
+    let blank = |key: &str| {
+        current
+            .get(key)
+            .and_then(Value::as_str)
+            .is_none_or(|text| text.trim().is_empty())
+    };
+    let mut patch = patch.clone();
+    if !current.contains_key("autoCycleVram")
+        && blank("unloadCommand")
+        && blank("restoreCommand")
+        && blank("readyUrl")
+    {
+        patch.insert("autoCycleVram".to_owned(), json!(false));
+    }
+    guard_write(app_data, cell, &patch, Some(true))
 }
 
 /* ------------------------------ defaults plane ------------------------------ */
@@ -986,6 +1045,94 @@ mod tests {
         let snapshot = guard_read(dir2.path()).expect("read after");
         assert_eq!(snapshot["configured"], json!(true));
         assert_eq!(snapshot["autoCycleVram"], json!(false));
+    }
+
+    #[test]
+    fn memory_write_lands_on_a_fresh_install_without_cycle_commands() {
+        // Backend → Memory on a box that never set up the unload/restore cycle: the
+        // absent `autoCycleVram` means true, which the boot laws refuse with empty
+        // commands, so the memory write states the cycle word off and lands.
+        let _gate = crate::jobs::free_on_render_test_gate();
+        crate::jobs::FREE_ON_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let refused = guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "freeOnRenderComplete": true }"#),
+            Some(true),
+        );
+        assert!(
+            refused.is_err(),
+            "the raw guard write still refuses a cycle without commands"
+        );
+        memory_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "freeOnRenderComplete": true, "ramWatchdog": false }"#),
+        )
+        .expect("the memory write lands");
+        let snapshot = guard_read(dir.path()).expect("read after");
+        assert_eq!(snapshot["freeOnRenderComplete"], json!(true));
+        assert_eq!(snapshot["ramWatchdog"], json!(false));
+        assert_eq!(
+            snapshot["autoCycleVram"],
+            json!(false),
+            "no commands: the cycle word is written off"
+        );
+        assert_eq!(
+            snapshot["configured"],
+            json!(true),
+            "the landed file validates"
+        );
+        assert!(crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!crate::backend::RAM_WATCHDOG.load(std::sync::atomic::Ordering::Relaxed));
+        memory_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "freeOnRenderComplete": false, "ramWatchdog": true }"#),
+        )
+        .expect("the second memory write lands");
+        assert!(!crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(crate::backend::RAM_WATCHDOG.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    #[test]
+    fn memory_write_keeps_a_configured_cycle_and_refuses_other_keys() {
+        let _gate = crate::jobs::free_on_render_test_gate();
+        let dir = tempfile::tempdir().expect("tempdir");
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "unloadCommand": "u", "restoreCommand": "r", "readyUrl": "http://127.0.0.1:1/ready" }"#),
+            Some(true),
+        )
+        .expect("a configured cycle lands");
+        memory_write(dir.path(), None, &patch(r#"{ "freeOnQueueEnd": false }"#)).expect("lands");
+        let snapshot = guard_read(dir.path()).expect("read after");
+        assert_eq!(snapshot["freeOnQueueEnd"], json!(false));
+        assert!(
+            snapshot.get("autoCycleVram").is_none(),
+            "a configured cycle keeps its own (absent = on) word"
+        );
+        for bad in [r#"{ "unloadCommand": "x" }"#, r#"{ "ramWatchdog": "yes" }"#] {
+            assert!(
+                memory_write(dir.path(), None, &patch(bad)).is_err(),
+                "{bad} is refused"
+            );
+        }
+        assert_eq!(
+            guard_read(dir.path()).expect("read").get("unloadCommand"),
+            Some(&json!("u"))
+        );
+    }
+
+    #[test]
+    fn guard_read_answers_the_ram_watchdog_default_on() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(
+            guard_read(dir.path()).expect("read")["ramWatchdog"],
+            json!(true)
+        );
     }
 
     #[test]

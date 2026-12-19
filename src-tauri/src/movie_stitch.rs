@@ -259,10 +259,16 @@ pub fn stitch(req: &StitchRequest, cancel: &AtomicBool) -> Result<StitchResult, 
 }
 #[tauri::command]
 pub async fn native_movie_stitch(request: StitchRequest) -> Result<StitchResult, String> {
-    let out =
-        tauri::async_runtime::spawn_blocking(move || stitch(&request, &AtomicBool::new(false)))
-            .await
-            .map_err(|_| fail("MOVIE_STITCH_FFMPEG"))?;
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let out = stitch(&request, &AtomicBool::new(false));
+        // Provenance (PLAN L-07 F6): the film links back to its clips in the media index.
+        if let Ok(result) = &out {
+            crate::media_index::derived(Path::new(&result.path), &request.clips, "stitch");
+        }
+        out
+    })
+    .await
+    .map_err(|_| fail("MOVIE_STITCH_FFMPEG"))?;
     match &out {
         Ok(r) => crate::logs::push(
             crate::logs::Source::Deas,

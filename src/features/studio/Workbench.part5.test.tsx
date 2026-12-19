@@ -570,12 +570,12 @@ test('H3 duplicate pictures keep independent editors, moves and removal; Run upl
  fireEvent.change(document.querySelector('[data-ref-label]')!,{target:{value:'style'}});
  fireEvent.change(document.querySelector('[data-ref-instructions]')!,{target:{value:'Use the colors'}});
  fireEvent.click(within(screen.getByRole('dialog',{name:'Edit same.png'})).getByRole('button',{name:'Close'}));
- expect(rows()[0].querySelector('.reference-card-summary')?.textContent).toBe('Character 1');
+ expect(rows()[0].querySelector('.reference-card-summary')?.textContent).toBe('Subject 1');
  expect(rows()[1].querySelector('.reference-card-summary')?.textContent).toBe('Style');
  fireEvent.click(rows()[1].querySelector('.reference-icon-earlier')!);
  expect(rows()[0].querySelector('.reference-card-summary')?.textContent).toBe('Style');
  fireEvent.click(rows()[0].querySelector('.reference-icon-remove')!);
- expect(rows()).toHaveLength(1);expect(rows()[0].querySelector('.reference-card-summary')?.textContent).toBe('Character 1');
+ expect(rows()).toHaveLength(1);expect(rows()[0].querySelector('.reference-card-summary')?.textContent).toBe('Subject 1');
  assignRole('same.png','reference');closeRoles();
  fireEvent.click(screen.getByRole('button',{name:'Run'}));
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));

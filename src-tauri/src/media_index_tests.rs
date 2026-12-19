@@ -345,6 +345,8 @@ fn user_data_is_searchable_faceted_and_backed_up() {
         remove_tags: vec![],
         notes: notes.map(str::to_owned),
         review: None,
+        release: None,
+        remove_release: None,
     };
     let set = store
         .set(
@@ -383,6 +385,9 @@ fn user_data_is_searchable_faceted_and_backed_up() {
             tags: vec!["Keeper".into(), "release v1".into()],
             notes: "tail scales look right".into(),
             review: None,
+            releases: vec![],
+            sources: vec![],
+            uses: vec![],
         }
     );
     assert_eq!(
@@ -393,6 +398,9 @@ fn user_data_is_searchable_faceted_and_backed_up() {
             tags: vec![],
             notes: String::new(),
             review: None,
+            releases: vec![],
+            sources: vec![],
+            uses: vec![],
         }
     );
     // FTS over prompt, tags, notes, LoRAs, model and a plain name substring.
@@ -472,6 +480,8 @@ fn user_data_is_searchable_faceted_and_backed_up() {
                 remove_tags: vec!["keeper".into(), "RELEASE V1".into()],
                 notes: None,
                 review: None,
+                release: None,
+                remove_release: None,
             },
             &mut no_family,
         )
@@ -534,6 +544,8 @@ fn set_indexes_files_outside_scanned_folders() {
                 remove_tags: vec![],
                 notes: None,
                 review: None,
+                release: None,
+                remove_release: None,
             },
             &mut no_family,
         )
@@ -567,6 +579,8 @@ fn user_data_follows_moves_inside_and_outside_deas() {
                 remove_tags: vec![],
                 notes: None,
                 review: None,
+                release: None,
+                remove_release: None,
             },
             &mut no_family,
         )
@@ -621,6 +635,8 @@ fn ambiguous_fingerprints_do_not_re_associate() {
                 remove_tags: vec![],
                 notes: None,
                 review: None,
+                release: None,
+                remove_release: None,
             },
             &mut no_family,
         )
@@ -649,6 +665,8 @@ fn restore_replaces_user_data_and_snapshots_the_current_state() {
                 remove_tags: vec![],
                 notes: None,
                 review: None,
+                release: None,
+                remove_release: None,
             },
             &mut no_family,
         )
@@ -709,6 +727,8 @@ fn review_keep_is_user_data_a_filter_and_a_facet() {
         remove_tags: vec![],
         notes: None,
         review: Some(value.into()),
+        release: None,
+        remove_release: None,
     };
     let kept = store
         .set(&review(vec![text(&a)], "keep"), &mut no_family)
@@ -738,7 +758,7 @@ fn review_keep_is_user_data_a_filter_and_a_facet() {
         .set(&review(vec![text(&a)], "reject"), &mut no_family)
         .is_err());
     let latest = std::fs::read_to_string(data.path().join(BACKUPS).join(LATEST)).unwrap();
-    assert!(latest.contains("\"review\": \"keep\"") && latest.contains("\"version\": 2"));
+    assert!(latest.contains("\"review\": \"keep\"") && latest.contains("\"version\": 3"));
     // Clearing the only data removes the item.
     store
         .set(&review(vec![text(&a)], ""), &mut no_family)
@@ -816,6 +836,206 @@ fn index_commands_are_registered_and_permitted() {
             "{command} permitted"
         );
     }
+}
+
+#[test]
+fn release_records_are_user_data_a_filter_and_a_facet() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let (a, b) = (media.path().join("a.png"), media.path().join("b.png"));
+    png(&a, 2, 2, &[]);
+    png(&b, 4, 4, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, media.path());
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let with_release = |release: Release| Change {
+        paths: vec![text(&a)],
+        rating: None,
+        add_tags: vec![],
+        remove_tags: vec![],
+        notes: None,
+        review: None,
+        release: Some(release),
+        remove_release: None,
+    };
+    let release = Release {
+        platform: "Civitai".into(),
+        url: "https://civitai.red/posts/1".into(),
+        posted: "2026-12-19".into(),
+        note: String::new(),
+    };
+    store
+        .set(&with_release(release.clone()), &mut no_family)
+        .unwrap();
+    assert_eq!(
+        store.get(&[text(&a)]).unwrap()[0].releases,
+        vec![release.clone()]
+    );
+    assert_eq!(
+        store.status().unwrap().items,
+        1,
+        "a release alone is user data"
+    );
+    assert_eq!(
+        paths(
+            &store
+                .query(&Query {
+                    posted: Some("Civitai".into()),
+                    ..query(media.path())
+                })
+                .unwrap()
+        ),
+        vec!["a.png"]
+    );
+    assert_eq!(
+        paths(
+            &store
+                .query(&Query {
+                    posted: Some(String::new()),
+                    ..query(media.path())
+                })
+                .unwrap()
+        ),
+        vec!["b.png"]
+    );
+    // Both buckets have count 1, so ORDER BY 2 DESC, 1 puts "" before "Civitai".
+    let bucket = |value: &str, count| Bucket {
+        value: value.into(),
+        count,
+    };
+    assert_eq!(
+        store.query(&query(media.path())).unwrap().facets.posted,
+        vec![bucket("", 1), bucket("Civitai", 1)]
+    );
+    // Upsert for the same platform (case-insensitively) replaces the record.
+    let mut lower = release.clone();
+    lower.platform = "civitai".into();
+    store.set(&with_release(lower), &mut no_family).unwrap();
+    let upserted = store.get(&[text(&a)]).unwrap()[0].releases.clone();
+    assert_eq!(upserted.len(), 1);
+    assert_eq!(upserted[0].url, release.url);
+    assert_eq!(upserted[0].posted, release.posted);
+    let latest = std::fs::read_to_string(data.path().join(BACKUPS).join(LATEST)).unwrap();
+    assert!(latest.contains("\"releases\""), "backup holds the release");
+    for invalid in [
+        Release {
+            platform: "Civitai".into(),
+            url: "ftp://x".into(),
+            posted: String::new(),
+            note: String::new(),
+        },
+        Release {
+            platform: "Civitai".into(),
+            url: "https://a b".into(),
+            posted: String::new(),
+            note: String::new(),
+        },
+        Release {
+            platform: "Civitai".into(),
+            url: String::new(),
+            posted: "2026-13-01".into(),
+            note: String::new(),
+        },
+        Release {
+            platform: String::new(),
+            url: String::new(),
+            posted: String::new(),
+            note: String::new(),
+        },
+    ] {
+        assert!(store.set(&with_release(invalid), &mut no_family).is_err());
+    }
+    assert_eq!(
+        store.get(&[text(&a)]).unwrap()[0].releases.len(),
+        1,
+        "invalid changes write nothing"
+    );
+    store
+        .set(
+            &Change {
+                paths: vec![text(&a)],
+                rating: None,
+                add_tags: vec![],
+                remove_tags: vec![],
+                notes: None,
+                review: None,
+                release: None,
+                remove_release: Some("Civitai".into()),
+            },
+            &mut no_family,
+        )
+        .unwrap();
+    assert!(store.get(&[text(&a)]).unwrap()[0].releases.is_empty());
+    assert_eq!(
+        store.status().unwrap().items,
+        0,
+        "removing the only release removes the item"
+    );
+}
+
+#[test]
+fn provenance_links_exports_to_sources_and_survives_moves_and_restore() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let (src1, src2, out) = (
+        media.path().join("src1.png"),
+        media.path().join("src2.png"),
+        media.path().join("out.png"),
+    );
+    png(&src1, 2, 2, &[]);
+    png(&src2, 3, 3, &[]);
+    png(&out, 4, 4, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, media.path());
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    store
+        .derive(
+            &text(&out),
+            &[text(&src1), text(&src2), "/missing/x.png".into()],
+            "join",
+        )
+        .unwrap();
+    assert_eq!(
+        store.get(&[text(&out)]).unwrap()[0].sources,
+        vec![
+            Link {
+                path: text(&src1),
+                kind: "join".into()
+            },
+            Link {
+                path: text(&src2),
+                kind: "join".into()
+            },
+        ]
+    );
+    assert_eq!(
+        store.get(&[text(&src1)]).unwrap()[0].uses,
+        vec![Link {
+            path: text(&out),
+            kind: "join".into()
+        }]
+    );
+    assert_eq!(store.status().unwrap().items, 3);
+    // A DEAS move keeps the links: they hang off the item id, not the path.
+    let out2 = media.path().join("out2.png");
+    std::fs::rename(&out, &out2).unwrap();
+    store.relocate(&text(&out), &text(&out2)).unwrap();
+    assert_eq!(store.get(&[text(&out2)]).unwrap()[0].sources.len(), 2);
+    // The exported backup restores the links by path.
+    let backup_text = std::fs::read_to_string(data.path().join(BACKUPS).join(LATEST)).unwrap();
+    store.restore(&backup_text).unwrap();
+    assert_eq!(store.get(&[text(&out2)]).unwrap()[0].sources.len(), 2);
+    assert_eq!(
+        store.get(&[text(&src2)]).unwrap()[0].uses,
+        vec![Link {
+            path: text(&out2),
+            kind: "join".into()
+        }]
+    );
+    assert!(store
+        .derive(&text(&out2), &[text(&src1)], "Bad Kind")
+        .is_err());
+    assert!(store.derive(&text(&out2), &[], "join").is_err());
 }
 
 /// `DEAS_LIVE_MEDIA=<folder> cargo test --lib live_media_index -- --ignored --nocapture`: read-only

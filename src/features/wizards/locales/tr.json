@@ -474,7 +474,7 @@
   "wizards.movie.media.bulkRemoveConfirm": "{count} medya filmden ve onları kullanan tüm sahnelerden kaldırılsın mı?",
   "wizards.movie.media.bulkSkipped": "Seçilen {total} medyadan {count} tanesi bu ayarı alamadı (etiket, referans olarak kullanılan bir resim; kare bir resim, kaynak bir klip gerektirir).",
   "wizards.movie.media.chipAuto": "Etiket: otomatik",
-  "wizards.movie.media.chipCharacters": "Karakterler {n}",
+  "wizards.movie.media.chipCharacters": "Özneler {n}",
   "wizards.movie.media.chipTakeMissing": "ondan ne alınacağını yazın",
   "wizards.movie.shot.state.remake": "yeniden yapılacak",
   "wizards.movie.scene.keep": "Koru",

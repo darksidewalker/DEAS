@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
 import { TrimStrip } from './TrimStrip';
+import { WebFrameVideo } from './WebFrameVideo';
+import { cutAround, rateOf } from '../../lib/frameStep';
 import { NativeVideo, nativeVideo, type NativeVideoControl } from './NativeVideo';
 import { normalizedMediaPath, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { cancelFinish, finishPositions, finishQualities, finishStatus, inspectFinishClips, pickWatermark, planFinish, previewFinish, startFinish,
@@ -10,25 +12,39 @@ import { isBoolean, oneOf, usePref } from '../../lib/preferences';
 
 const MAX_CLIPS=60;
 interface Row {key:string;path:string;name:string;info:FinishClipInfo|null;error:string;start:number;end:number;audio:boolean}
-const round=(v:number)=>Math.round(v*100)/100;
+// Millisecond precision: frame-exact cuts (Set start/end here, one-frame strip steps) must not drift by 10 ms roundings.
+const round=(v:number)=>Math.round(v*1000)/1000;
 const clock=(s:number)=>`${Math.floor(s/60)}:${(s%60).toFixed(2).padStart(5,'0')}`;
 const CODES=['TVE_FINISH_TOOL','TVE_FINISH_BUSY','TVE_FINISH_WRITE','TVE_FINISH_FFMPEG','TVE_FINISH_TRIM','TVE_FINISH_WATERMARK','TVE_FINISH_CLIP','TVE_FINISH_PLAN'];
 const num=(v:unknown,min:number,max:number,fallback:number)=>typeof v==='number'&&Number.isFinite(v)&&v>=min&&v<=max?v:fallback;
 
-/** Plays the picked clip between its trim points: the native player's crop on Linux, a seeking <video> elsewhere. */
-function TrimmedPreview({row}:{row:Row}){
+/** Plays the picked clip between its trim points: the native player's crop on Linux, a seeking <video> elsewhere. Steps frame by
+ * frame and sets a trim point on the frame on screen, half a frame away from its boundaries (`cutAround`, PLAN L-07 F2). */
+function TrimmedPreview({row,onTrim,disabled}:{row:Row;onTrim:(change:Partial<Row>)=>void;disabled:boolean}){
  const {t}=useI18n();
  const control=useRef<NativeVideoControl|null>(null);
- const video=useRef<HTMLVideoElement>(null);
+ const video=useRef<HTMLVideoElement|null>(null);
+ const fps=row.info?rateOf(row.info.fpsNumerator,row.info.fpsDenominator):0;
+ const [position,setPosition]=useState(0);
+ useEffect(()=>setPosition(0),[row.path]);
  const play=()=>{
   if(nativeVideo()){control.current?.playCrop(row.start,row.end);return;}
   const el=video.current;if(!el)return;
   el.currentTime=row.start;void el.play?.()?.catch(()=>{});
  };
+ const seconds=row.info?.seconds??0;
+ const cut=fps>0?cutAround(position,fps):null;
+ const canStart=!!cut&&round(cut.start)<row.end-0.05;
+ const canEnd=!!cut&&round(Math.min(cut.end,seconds))>row.start+0.05;
  return <div className="tve-finish-preview" data-tve-finish-player>
-  {nativeVideo()?<NativeVideo key={row.path} source={{path:row.path}} label={row.name} active controlRef={control}/>
-   :<video ref={video} key={row.path} src={isTauri()?convertFileSrc(row.path):row.path} controls preload="metadata" aria-label={row.name} onTimeUpdate={e=>{if(e.currentTarget.currentTime>=row.end&&!e.currentTarget.paused)e.currentTarget.pause();}}/>}
-  <button type="button" className="wb-dock-action" data-tve-finish-play onClick={play}>{t('studio.tve.finish.playTrimmed')}</button>
+  {nativeVideo()?<NativeVideo key={row.path} source={{path:row.path}} label={row.name} active controlRef={control} frameStep onStatus={s=>setPosition(s.position)}/>
+   :<WebFrameVideo key={row.path} path={row.path} src={isTauri()?convertFileSrc(row.path):row.path} label={row.name} fps={fps} videoRef={video} onPosition={at=>setPosition(at)}
+     video={{onTimeUpdate:e=>{if(e.currentTarget.currentTime>=row.end&&!e.currentTarget.paused)e.currentTarget.pause();}}}/>}
+  <div className="tve-finish-preview-actions">
+   <button type="button" className="wb-dock-action" data-tve-finish-play onClick={play}>{t('studio.tve.finish.playTrimmed')}</button>
+   <button type="button" className="wb-dock-action" data-tve-finish-set-start disabled={disabled||!canStart} title={t('studio.tve.finish.setStartHint')} onClick={()=>{if(cut)onTrim({start:round(cut.start)});}}>{t('studio.tve.finish.setStart')}</button>
+   <button type="button" className="wb-dock-action" data-tve-finish-set-end disabled={disabled||!canEnd} title={t('studio.tve.finish.setEndHint')} onClick={()=>{if(cut)onTrim({end:round(Math.min(cut.end,seconds))});}}>{t('studio.tve.finish.setEnd')}</button>
+  </div>
  </div>;
 }
 
@@ -138,8 +154,8 @@ export function TveFinish({picked,incoming}:{picked:MediaItem|null;incoming?:{it
    </li>)}
   </ol>}
   {row?.info&&<div className="tve-finish-trim">
-   <TrimStrip path={row.path} name={row.name} duration={row.info.seconds} start={row.start} end={row.end} onChange={p=>patch(row.key,{start:round(p.trimStart),end:round(Math.min(p.trimEnd,row.info!.seconds))})}/>
-   <TrimmedPreview row={row}/>
+   <TrimStrip path={row.path} name={row.name} duration={row.info.seconds} fps={rateOf(row.info.fpsNumerator,row.info.fpsDenominator)} start={row.start} end={row.end} onChange={p=>patch(row.key,{start:round(p.trimStart),end:round(Math.min(p.trimEnd,row.info!.seconds))})}/>
+   <TrimmedPreview row={row} disabled={running} onTrim={change=>patch(row.key,change)}/>
   </div>}
   <fieldset className="tve-finish-mark" disabled={running}>
    <legend><label><input type="checkbox" data-tve-finish-watermark checked={marked} onChange={e=>setMarked(e.target.checked)}/>{t('studio.tve.finish.watermark')}</label></legend>

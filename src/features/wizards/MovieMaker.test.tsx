@@ -1029,7 +1029,7 @@ it('a reference medium takes Prompt Forge\'s Director options: Custom needs what
   const ref = () => JSON.parse(localStorage.getItem('deas.pref.wizards.movie.draft')!).movie.items.find((i: any) => i.id === 'seg-1').inputs.refs[0];
   // Prompt Forge's whole label list, groups included.
   const labels = [...(q('[data-movie-media-label]') as HTMLSelectElement).options].map(o => o.textContent);
-  expect(labels).toContain('Characters 1 + 2 (left → right)'); expect(labels).toContain('Custom'); expect(labels).toContain('Character 32');
+  expect(labels).toContain('Subjects 1 + 2 (left → right)'); expect(labels).toContain('Custom'); expect(labels).toContain('Subject 32');
   // Custom: what to take from the picture is required, and goes into the scene's reference.
   fireEvent.change(q('[data-movie-media-label]'), { target: { value: 'custom' } });
   expect(q('[data-movie-media-custom-needed]').textContent).toBe('Custom: say what to take from it (required)');
@@ -1040,7 +1040,7 @@ it('a reference medium takes Prompt Forge\'s Director options: Custom needs what
   fireEvent.change(q('[data-movie-media-label]'), { target: { value: 'character-1' } });
   const people = q('[data-movie-media-director] [data-ref-people]');
   expect(people.textContent).toContain('People & order');
-  fireEvent.click(within(people).getByRole('button', { name: 'Character 2 in pair.png' }));
+  fireEvent.click(within(people).getByRole('button', { name: 'Subject 2 in pair.png' }));
   expect((q('[data-movie-media-label]') as HTMLSelectElement).value).toBe('group-12');
   await waitFor(() => expect(ref()).toMatchObject({ label: 'group-12', who: [1, 2], instructions: 'only the red coat' }));
   // Only one reference, updated in place (not appended again).
@@ -1062,7 +1062,7 @@ it('a media card shows its label, characters and what to take; several media pic
   fireEvent.click(await waitFor(() => { const b = q(`[data-movie-open="${m.id}"]`); expect(b).toBeTruthy(); return b; }));
   await waitFor(() => expect(q('[data-movie-media-item="/in/a.png"]')).toBeTruthy());
   const chip = (p: string) => q(`[data-movie-media-item="${p}"] [data-movie-media-label-chip]`);
-  expect(chip('/in/a.png').textContent).toBe('Characters 1 + 2');
+  expect(chip('/in/a.png').textContent).toBe('Subjects 1 + 2');
   expect(chip('/in/b.png').textContent).toBe('Custom — say what to take from it');
   expect(chip('/in/b.png').classList.contains('is-missing')).toBe(true);
   expect(chip('/in/c.png').textContent).toBe('Label: automatic');

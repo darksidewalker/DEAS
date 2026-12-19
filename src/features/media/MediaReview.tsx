@@ -32,6 +32,8 @@ export function MediaReview({items,start=0,roots,onClose}:{items:MediaItem[];sta
  const [sound,setSound]=usePref('media.review.sound',false,isBoolean);
  const [videosOnly,setVideosOnly]=usePref('media.review.videosOnly',false,isBoolean);
  const [info,setInfo]=usePref('media.review.info',false,isBoolean);
+ // Play through (PLAN L-07 F2): at a video's end go to the next file; Loop wins (a looping video never ends). Off by default.
+ const [through,setThrough]=usePref('media.review.playThrough',false,isBoolean);
  const shown=videosOnly?list.filter(i=>i.media==='video'):list;
  const [path,setPath]=useState(()=>items[Math.min(Math.max(0,start),items.length-1)]?.path??items[0]?.src);
  const keyOf=(i:MediaItem)=>i.path??i.src;
@@ -146,10 +148,11 @@ export function MediaReview({items,start=0,roots,onClose}:{items:MediaItem[];sta
  const rating=data?.rating??0;
  return <ImageViewer className="media-review" src={current.src} alt={current.name} item={current} label={t('media.review.title')}
   position={{index,total:shown.length}} onPrev={index>0?prev:undefined} onNext={index<shown.length-1?next:undefined} onClose={close}
-  video={{loop,muted:!sound,autoPlay:true}}
+  video={{loop,muted:!sound,autoPlay:true,onEnded:through&&!loop&&index<shown.length-1?next:undefined}}
   tools={<span className="media-review-tools" role="group" aria-label={t('media.review.controls')}>
    {native&&current.path&&<span className="media-review-state" data-review-state aria-live="polite">{rating?'★'.repeat(rating):t('media.index.unrated')}{data?.review==='keep'&&<> · {t('media.review.kept')}</>}</span>}
    {toggle(loop,setLoop,t('media.review.loop'),t('media.review.loopHint'),'loop')}
+   {toggle(through,setThrough,t('media.review.playThrough'),t('media.review.playThroughHint'),'through')}
    {toggle(sound,setSound,t('media.review.sound'),t('media.review.soundHint'),'sound')}
    {toggle(videosOnly,setVideosOnly,t('media.review.videosOnly'),t('media.review.videosOnlyHint'),'videos')}
    {toggle(info,setInfo,t('media.review.info'),t('media.review.infoHint'),'info')}

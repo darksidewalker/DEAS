@@ -323,18 +323,21 @@ fn sweep_staging_litter(app_data: &Path) -> Vec<String> {
 /// an absent file is the shipped default (off), a refused file logs its reason
 /// once and stays off — a corrupt word never arms the free.
 pub fn init_free_on_render(app_data: &Path) {
-    let free = match guard::load(app_data) {
-        Ok(Some(config)) => config.free_on_render_complete,
-        Ok(None) => false,
+    // The RAM watchdog word keeps its shipped default (on) unless a valid file says
+    // otherwise: switching an automatic safety net off takes an explicit word.
+    let (free, ram_watchdog) = match guard::load(app_data) {
+        Ok(Some(config)) => (config.free_on_render_complete, config.ram_watchdog),
+        Ok(None) => (false, true),
         Err(problem) => {
             logs::push(
                 Source::Deas,
                 &format!("agent-api: guard refused at boot: {problem}"),
             );
-            false
+            (false, true)
         }
     };
     crate::jobs::FREE_ON_RENDER.store(free, std::sync::atomic::Ordering::Relaxed);
+    crate::backend::RAM_WATCHDOG.store(ram_watchdog, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Starts the `/v1` plane when — and only when — operator settings opt in.

@@ -749,7 +749,7 @@ fn maybe_free_after_render(base: &reqwest::Url) {
 /// dedicated shape exists because [`request`] parses the answer as JSON and the
 /// stock ack is an EMPTY body: this arm rides [`client`] and checks the status and
 /// emptiness itself, mirroring the cycle door's ack law (`cycle.rs` `free`).
-async fn free_render_backend(base: reqwest::Url) -> Result<(), String> {
+pub(crate) async fn free_render_backend(base: reqwest::Url) -> Result<(), String> {
     let client = client()?;
     let url = base
         .join("free")

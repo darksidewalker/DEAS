@@ -10,6 +10,8 @@ type Props = {
   start: number;
   end: number;
   onChange: (patch: { trimStart: number; trimEnd: number }) => void;
+  /** Frames per second: Shift+arrow then moves the window by exactly one frame instead of 0.1 s (PLAN L-07 F2). */
+  fps?: number;
 };
 
 const STRIP_THUMBS = 8;
@@ -22,7 +24,7 @@ const MOVE_STEP_FINE = 0.1;
  * span; the move is clamped to [-start, 3600-end] (3600 is the safety bound, not the source
  * duration) and needs two finite endpoints. These are trim nudges, not Director playhead keys.
  */
-export function TrimStrip({ path, name, duration, start, end, onChange }: Props) {
+export function TrimStrip({ path, name, duration, start, end, onChange, fps }: Props) {
   const { t } = useI18n();
   const known = duration !== null && Number.isFinite(duration) && duration > 0;
   const movable = known && Number.isFinite(start) && Number.isFinite(end) && end > start;
@@ -62,7 +64,7 @@ export function TrimStrip({ path, name, duration, start, end, onChange }: Props)
   const onPointerUp = () => { drag.current = null; };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!movable) return;
-    const step = e.shiftKey ? MOVE_STEP_FINE : MOVE_STEP;
+    const step = e.shiftKey ? (fps && fps > 0 ? 1 / fps : MOVE_STEP_FINE) : MOVE_STEP;
     if (e.key === 'ArrowLeft') { e.preventDefault(); move(-step); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); move(step); }
   };

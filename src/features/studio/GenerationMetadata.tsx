@@ -9,6 +9,18 @@ import { embeddedWorkflow, OpenComfyWorkflow, type ComfyWorkflow } from '../../l
 import { isImageIntent, type JobStatus } from '../../lib/jobs';
 import { useI18n } from '../../i18n/I18nProvider';
 import { generationDuration } from './generationDuration';
+import { composeParameters, savedParameters } from '../../lib/copyParameters';
+
+function CopyBar({prompt,negative,parameters,reconstructed}:{prompt?:string;negative?:string;parameters:string|null;reconstructed:boolean}) {
+ const {t}=useI18n();const [status,setStatus]=useState<'copied'|'reconstructed'|'failed'|null>(null);
+ const copy=async(text:string|undefined|null,isParameters:boolean)=>{if(!text)return;try{await navigator.clipboard.writeText(text);setStatus(isParameters&&reconstructed?'reconstructed':'copied');}catch{setStatus('failed');}};
+ return <div className="wb-metadata-copy" role="group" aria-label={t('studio.run.metadata.copy')}>
+  <button type="button" className="wb-dock-action" data-copy="prompt" disabled={!prompt} title={t('studio.run.metadata.copyPromptHint')} onClick={()=>copy(prompt,false)}>{t('studio.run.metadata.copyPrompt')}</button>
+  <button type="button" className="wb-dock-action" data-copy="negative" disabled={!negative} title={t('studio.run.metadata.copyNegativeHint')} onClick={()=>copy(negative,false)}>{t('studio.run.metadata.copyNegative')}</button>
+  <button type="button" className="wb-dock-action" data-copy="parameters" disabled={!parameters} title={t('studio.run.metadata.copyParametersHint')} onClick={()=>copy(parameters,true)}>{t('studio.run.metadata.copyParameters')}</button>
+  {status&&<span role="status" className="media-help">{t(status==='failed'?'studio.run.metadata.copyFailed':status==='reconstructed'?'studio.run.metadata.copiedReconstructed':'studio.run.metadata.copied')}</span>}
+ </div>;
+}
 
 function FileMetadata({media}:{media:MediaItem}) {
  const {t}=useI18n();const path=media.path;
@@ -27,6 +39,7 @@ function FileMetadata({media}:{media:MediaItem}) {
  if(!file.rows.length&&!file.workflow)return <p className="media-help">{t('studio.run.metadata.none')}</p>;
  const labels:Record<string,string>={prompt:'studio.run.positive',negativeprompt:'studio.run.negative',negative_prompt:'studio.run.negative',model:'studio.run.checkpoint',seed:'studio.run.seed',steps:'studio.run.steps',cfgscale:'studio.run.cfg',width:'studio.run.width',height:'studio.run.height',sampler:'studio.recipe.sampler',scheduler:'studio.recipe.scheduler',vae:'studio.run.vae',loras:'studio.run.loras',date:'studio.run.metadata.date',generation_time:'studio.run.metadata.time',frames:'studio.run.video.frames',fps:'studio.run.video.fps'};
  return <>{file.workflow&&<><button type="button" className="wb-dock-action" disabled={!openWorkflow||sending} title={t('studio.run.metadata.workflowHelp')} onClick={async()=>{if(!openWorkflow||!file.workflow)return;setSending(true);setSendError(false);try{await openWorkflow(file.workflow,media.name);}catch{setSendError(true);}finally{setSending(false);}}}>{t(sending?'studio.run.metadata.workflowLoading':'studio.run.metadata.workflow')}</button>{!openWorkflow&&<p className="media-help">{t('studio.run.metadata.workflowBackend')}</p>}{sendError&&<p className="media-help" role="alert">{t('studio.run.metadata.workflowFailed')}</p>}</>}{/* "Use these settings" lives in the preview's More menu now; the dock only displays the file's metadata. */}
+  {(file.settings||savedParameters(file.raw))&&<CopyBar prompt={file.settings?.positive} negative={file.settings?.negative} parameters={savedParameters(file.raw)??(file.settings?composeParameters({positive:file.settings.positive,negative:file.settings.negative,steps:file.settings.steps,sampler:file.settings.sampler,scheduler:file.settings.scheduler,cfg:file.settings.cfg,seed:file.settings.seed,width:file.settings.width,height:file.settings.height,model:file.settings.checkpoint,loras:file.settings.loras}):null)} reconstructed={savedParameters(file.raw)===null}/>}
   <dl>{file.rows.map(([name,value],index)=><div key={index}><dt>{Object.hasOwn(labels,name.toLowerCase())?t(labels[name.toLowerCase()]):name.replaceAll('_',' ')}</dt><dd>{value}</dd></div>)}</dl>{file.settings?.media==='video'&&<details><summary>{t('studio.recipe.details')}</summary><pre>{file.raw.filter(([key])=>['prompt','workflow'].includes(key.toLowerCase())).map(([key,value])=>`${key}\n${value}`).join('\n\n')}</pre></details>}</>;
 }
 
@@ -52,7 +65,7 @@ export function GenerationMetadata({job,media=null,onRestore}:{job:JobStatus|nul
    {row('studio.run.seed',m.seed)}{!flash&&<>{row('studio.run.steps',m.steps)}{row('studio.run.cfg',m.cfg)}{row('studio.recipe.sampler',m.sampler)}{row('studio.recipe.scheduler',m.scheduler)}</>}
    {audioRow}{ace?Object.entries(ace.ace).map(([k,v])=>row(`studio.music.ace.${k}`,typeof v==='boolean'?t(v?'studio.plan.yes':'studio.plan.no'):v)):!flash&&row('studio.music.generationSettings',JSON.stringify(m.generation))}{!ace&&!flash&&m.mode==='t2m'&&m.abc&&row('studio.music.abcSettings',JSON.stringify(m.abc))}
    {timing}{job?.appVersion&&row('studio.run.metadata.version',job?.appVersion)}
-  </dl>:v?<>{onRestore&&job&&<button type="button" className="wb-dock-action" data-metadata-apply onClick={()=>onRestore(job)}>{t('studio.run.metadata.apply')}</button>}<dl>
+  </dl>:v?<>{onRestore&&job&&<button type="button" className="wb-dock-action" data-metadata-apply onClick={()=>onRestore(job)}>{t('studio.run.metadata.apply')}</button>}<CopyBar prompt={v.positivePrompt} negative={v.negativePrompt} parameters={composeParameters({positive:v.positivePrompt,negative:v.negativePrompt,steps:v.steps,sampler:v.sampler,scheduler:v.scheduler,cfg:v.cfg,seed:v.seed,width:v.width,height:v.height,model:v.model,loras:v.loras})} reconstructed={true}/><dl>
    {row('studio.run.positive',v.positivePrompt)}{v.negativePrompt&&row('studio.run.negative',v.negativePrompt)}{row('studio.run.checkpoint',v.model)}{row('studio.run.resolution.title',`${v.width} × ${v.height} · ${extensionSeconds===undefined?`${v.frames} ${t('studio.run.video.frames')} · `:''}${v.frameRate} fps`)}
    {extensionSeconds!==undefined&&row('studio.run.cont.seconds',extensionSeconds)}{row('studio.run.seed',v.seed)}{row('studio.run.steps',v.steps)}{row('studio.run.cfg',v.cfg)}{row('studio.recipe.sampler',v.sampler)}{row('studio.recipe.scheduler',v.scheduler)}{row('studio.run.textEncoder',v.textEncoder)}{row('studio.run.vae',v.vae)}
    {!!v.loras?.length&&row('studio.run.loras',v.loras.map(l=>`${l.name} (${l.strength})`).join(', '))}{(v.firstFrame||v.lastFrame)&&row('studio.run.pipe.input',[v.firstFrame,v.lastFrame].filter(Boolean).join(' → '))}
@@ -62,7 +75,7 @@ export function GenerationMetadata({job,media=null,onRestore}:{job:JobStatus|nul
    {v.faceRefine&&row('studio.samVideo.title',JSON.stringify(v.faceRefine))}
    {v.videoPost&&row('studio.tve.post.title',`${describeVideoPost(v.videoPost)} · ${videoPostFrameRate(v.frameRate,v.videoPost)} fps`)}
    {timing}{job?.appVersion&&row('studio.run.metadata.version',job?.appVersion)}
-  </dl></>:i?<>{onRestore&&job&&<button type="button" className="wb-dock-action" data-metadata-apply onClick={()=>onRestore(job)}>{t('studio.run.metadata.apply')}</button>}<dl>
+  </dl></>:i?<>{onRestore&&job&&<button type="button" className="wb-dock-action" data-metadata-apply onClick={()=>onRestore(job)}>{t('studio.run.metadata.apply')}</button>}<CopyBar prompt={i.positivePrompt} negative={i.negativePrompt} parameters={composeParameters({positive:i.positivePrompt,negative:i.negativePrompt,steps:i.steps,sampler:i.sampler,scheduler:i.scheduler,cfg:i.cfg,seed:i.seed,width:i.width,height:i.height,model:i.checkpoint,loras:i.loras})} reconstructed={true}/><dl>
    {row('studio.run.positive',i.positivePrompt)}
    {i.negativePrompt&&row('studio.run.negative',i.negativePrompt)}
    {i.wildcard&&<>{row('wildcards.title',<><strong>{t(i.wildcard.auto_reroll?'wildcards.activeAuto':'wildcards.active')}</strong><p>{t('wildcards.baseNotice')}</p>{Object.entries(i.wildcard.selection_state).filter(([,s])=>s.enabled).map(([key,s])=><div key={key}>{key} ({s.weight})</div>)}</>)}{row('wildcards.style',i.wildcard.style)}{row('wildcards.seed',i.wildcard.seed)}{row('wildcards.budget',i.wildcard.token_budget)}</>}
