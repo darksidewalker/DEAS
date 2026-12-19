@@ -2155,22 +2155,39 @@ fn preview_step() -> Step {
 }
 
 fn enable_preview_upgrade(plan: &mut Plan) {
-    if plan.preview_ref.is_none() {
+    // A stale pin (an older DEAS recorded another revision) must be bumped, not kept:
+    // provision() refuses any preview_ref other than the current pin.
+    if plan.preview_ref.as_deref() != Some(KJNODES_REVISION) {
         plan.preview_ref = Some(KJNODES_REVISION.into());
-        let index = plan
-            .steps
-            .iter()
-            .position(|s| s.id == "nodes" || s.id == "verify")
-            .unwrap_or(plan.steps.len());
-        plan.steps.insert(index, preview_step());
+        if !plan.steps.iter().any(|s| s.id == "preview") {
+            let index = plan
+                .steps
+                .iter()
+                .position(|s| s.id == "nodes" || s.id == "verify")
+                .unwrap_or(plan.steps.len());
+            plan.steps.insert(index, preview_step());
+        }
     }
+}
+
+/// A well-formed 40-hex pin other than the current one is an outdated install
+/// (repairable via the pin-repair preview); anything else is not a pin at all.
+fn stale_preview_pin(reference: &str) -> bool {
+    reference.len() == 40
+        && reference.bytes().all(|b| b.is_ascii_hexdigit())
+        && reference != KJNODES_REVISION
 }
 
 fn validate_preview_sources(node: &Path, reference: &str) -> Result<(), String> {
     let source: serde_json::Value =
         serde_json::from_str(include_str!("../kjnodes-source.json")).map_err(|e| e.to_string())?;
     if source["revision"] != reference {
-        return Err("Unsupported immutable ComfyUI-KJNodes revision".into());
+        return Err(if stale_preview_pin(reference) {
+            "ComfyUI-KJNodes install does not match its pinned revision; re-provision required"
+                .into()
+        } else {
+            "Unsupported immutable ComfyUI-KJNodes revision".into()
+        });
     }
     for (name, expected) in source["files"]
         .as_object()
@@ -2191,7 +2208,12 @@ fn validate_preview_install(plan: &Plan, root: &Path) -> Result<(), String> {
         return Ok(());
     };
     if reference != KJNODES_REVISION {
-        return Err("Unsupported immutable ComfyUI-KJNodes revision".into());
+        return Err(if stale_preview_pin(reference) {
+            "ComfyUI-KJNodes install does not match its pinned revision; re-provision required"
+                .into()
+        } else {
+            "Unsupported immutable ComfyUI-KJNodes revision".into()
+        });
     }
     let manifest: serde_json::Value = serde_json::from_slice(&crate::backend::read_owned(
         &root.join("deas-install.json"),
@@ -3719,6 +3741,20 @@ mod tests {
             "0000000000000000000000000000000000000000\n",
         )
         .unwrap();
+        // A stale recorded pin (the 0.4.20 KJNodes revision) is repairable too:
+        // validate_preview_install must report the pinned-revision mismatch, not
+        // the opaque immutable error, and the upgrade must bump the pin.
+        let mut stale = saved.clone();
+        stale.preview_ref = Some("d3cfe21625e5170126ce06fbfcfe1d88108688c3".into());
+        assert!(validate_preview_install(&stale, root)
+            .unwrap_err()
+            .contains("ComfyUI-KJNodes install does not match its pinned revision"));
+        assert!(pin_outdated(
+            &validate_preview_install(&stale, root).unwrap_err()
+        ));
+        enable_preview_upgrade(&mut stale);
+        assert_eq!(stale.preview_ref.as_deref(), Some(KJNODES_REVISION));
+        assert!(stale.steps.iter().any(|s| s.id == "preview"));
         let before = std::fs::read(root.join("deas-plan.json")).unwrap();
         let engine = Engine::default();
         let mut r = request(root);

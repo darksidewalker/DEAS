@@ -1,5 +1,9 @@
 # News
 
+## 0.4.24
+
+- **Environments from before the KJNodes pin refresh open again.** Choosing an existing environment installed with the previous KJNodes revision no longer dead-ends with "Unsupported immutable ComfyUI-KJNodes revision"; it now offers the Update environment repair, which fetches the current pin and keeps models, inputs and outputs.
+
 ## 0.4.23
 
 - **H3 prompts leave the format to the job.** Prompt Forge, the hammer and Movie Maker no longer pass the aspect ratio and resolution to the H3 writer, so prompts stop repeating `16:9` and the like; the canvas still comes from Studio's settings.
