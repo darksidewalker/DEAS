@@ -19,6 +19,7 @@ import {ReferenceThumbnail} from './ReferenceThumbnail';
 
 /** A Multi-reference → Video pick: LTX uses images at a second with a guide strength; H3 (REF2VA) also takes videos/audio, optionally trimmed (seconds). */
 export interface VideoRef { /** UI identity of a reference slot, never sent in packs or generation intents. */ uiKey?:string; item:MediaItem; second:number; strength:number; mediaMode:'video'|'audio'|'video_audio'; trimStart?:number; trimEnd?:number; sourceDuration?:number;
+ /** Forge role for a video clip (REF2VA): whole-clip structure (default) or one movement done by `who` (PromptForge 7 Dec 2026). */ videoRole?:'motion'|'one_motion';
  /** Director Forge picture label (REF2VA images; unset = next free Character); `instructions` = what to take from this reference. */ label?:string; instructions?:string; who?:number[]; whoAxis?:'y'|'z'|'none'; boxes?:PeopleBox[];
  /** Forge keep / drop details (`forge_keep`/`forge_drop`) and the prefill's user description (the Director's `prompt`, not in packs). */ keep?:string; drop?:string; description?:string }
 /** Director picture labels (individual characters 1–32 and its seven left-to-right groups). */
@@ -60,7 +61,7 @@ export function forgeReferences(refs:VideoRef[],mode:string,inputRoot?:string,ou
  const labels=forgeLabels(refs);
  return refs.map((r,i)=>({r,i})).sort((a,b)=>rank[a.r.item.media??'']-rank[b.r.item.media??'']||slots[a.i]-slots[b.i]||a.i-b.i).map(({r,i}):H3Reference=>
   ({...(r.item.media==='image'?{kind:'image' as const,...rel(r),...(mode==='REF2VA'?{...labelRole(labels[i]),easy_role:labels[i],...(r.boxes?.length?{boxes:r.boxes}:{}),...(labelCharacters(labels[i]).length&&(r.who?.length||r.whoAxis)?{picture_kinds:['character'],who:r.who??labelCharacters(labels[i]).map(Number),...(r.whoAxis?{who_axis:r.whoAxis}:{})}:{})}:{role:'keyframe',subject_group:'',...(r.who?.length?{who:r.who}:{}),...(r.whoAxis?{who_axis:r.whoAxis}:{}),...(r.boxes?.length?{boxes:r.boxes}:{})})}
-  :r.item.media==='video'?{kind:'video' as const,role:'motion',stream:r.mediaMode==='audio'?'audio' as const:r.mediaMode==='video_audio'?'both' as const:'video' as const,...length(r)}
+  :r.item.media==='video'?{kind:'video' as const,role:r.videoRole??'motion',...(r.videoRole==='one_motion'&&r.who?.length?{who:r.who}:{}),stream:r.mediaMode==='audio'?'audio' as const:r.mediaMode==='video_audio'?'both' as const:'video' as const,...length(r)}
   :{kind:'audio' as const,...length(r)}),...(r.instructions?.trim()?{instructions:r.instructions.trim()}:{}),...(r.keep?.trim()?{keep:r.keep.trim()}:{}),...(r.drop?.trim()?{drop:r.drop.trim()}:{})}));
 }
 /** What the Director Forge gets for a MiniMax H3 video run: the mode and references the intent will carry (REF2VA for
@@ -257,6 +258,10 @@ export function ReferencesPanel({manager=false,assignment,frames,endpoint='',roo
     {/* Director Forge: which picture label (REF2VA) and what to take from this reference. */}
     {h3&&r.item.media==='image'&&<select data-ref-label aria-label={t('studio.run.video.labelOf',{name:r.item.name})} value={labels[n]} onChange={e=>set(n,{label:e.target.value,who:undefined,whoAxis:undefined,boxes:undefined})}>{pictureLabels.map(l=><option key={l} value={l}>{l.startsWith('group-')?t('forge.role.group',{n:labelCharacters(l).join(' + ')}):t(`forge.role.${l.replace(/-\d+$/,'')}`,{n:l.slice(10)})}</option>)}</select>}
     {h3&&r.item.media==='image'&&labelCharacters(labels[n]).length>0&&<ReferencePeople r={r} label={labels[n]} onChange={x=>set(n,x)} endpoint={endpoint} root={root} inputRoot={inputRoot} outputRoot={outputRoot}/>}
+    {h3&&r.item.media==='video'&&r.mediaMode!=='audio'&&<>
+     <select data-ref-video-role aria-label={t('studio.run.video.roleOf',{name:r.item.name})} value={r.videoRole??'motion'} onChange={e=>set(n,{videoRole:e.target.value as VideoRef['videoRole'],...(e.target.value==='motion'?{who:undefined}:{})})}>{(['motion','one_motion'] as const).map(role=><option key={role} value={role}>{t(role==='motion'?'studio.run.video.role.motion':'studio.run.video.role.oneMotion')}</option>)}</select>
+     {r.videoRole==='one_motion'&&<div data-ref-one-motion-who role="group" aria-label={t('studio.run.video.whoDoesMotionOf',{name:r.item.name})}>{Array.from({length:Math.max(6,...(r.who??[]).map(x=>x+1))},(_,i)=><button type="button" key={i+1} aria-pressed={(r.who??[]).includes(i+1)} aria-label={t('forge.role.character',{n:i+1})} onClick={()=>set(n,{who:(r.who??[]).includes(i+1)?(r.who??[]).filter(x=>x!==i+1):[...(r.who??[]),i+1]})}>{i+1}</button>)}</div>}
+    </>}
     {h3&&<input type="text" data-ref-instructions aria-label={t('studio.run.video.instructionsOf',{name:r.item.name})} placeholder={t(labels[n]==='custom'?'studio.run.video.instructionsNeeded':'studio.run.video.instructions')} maxLength={4000} value={r.instructions??''} onChange={e=>set(n,{instructions:e.target.value})}/>}
     {h3&&<details className="wb-ref-more"><summary>{t('studio.run.video.refDetails')}</summary>
      {(['description','keep','drop'] as const).map(key=><label key={key}><span>{t(`studio.run.video.ref.${key}`)}</span><input type="text" aria-label={t(`studio.run.video.ref.${key}Of`,{name:r.item.name})} maxLength={2000} value={r[key]??''} onChange={e=>set(n,{[key]:e.target.value})}/></label>)}
@@ -266,7 +271,7 @@ export function ReferencesPanel({manager=false,assignment,frames,endpoint='',roo
  // Dropping a card on another card of its lane moves it there; a dock tile dropped anywhere on the tab is added.
  const dropOn=(e:React.DragEvent,target:number)=>{const from=dragged.current;dragged.current=-1;if(from<0||from===target||laneOf(refs[from])!==laneOf(refs[target]))return;e.preventDefault();e.stopPropagation();const next=refs.filter((_,m)=>m!==from);next.splice(target,0,refs[from]);onChange(next);};
 
- const summary=(r:VideoRef,n:number)=>r.item.media==='image'?labels[n].startsWith('group-')?t('forge.role.group',{n:labelCharacters(labels[n]).join(' + ')}):t(`forge.role.${labels[n].replace(/-\d+$/,'')}`,{n:labels[n].slice(10)}):`${r.item.media==='video'?t(`studio.run.video.mode.${r.mediaMode}`)+' · ':''}${t('studio.run.video.preview.selection',{start:(r.trimStart??0).toFixed(2),end:(r.trimEnd??r.sourceDuration)?.toFixed(2)??t('studio.run.video.preview.unknown'),seconds:referenceSeconds(r)?.toFixed(2)??t('studio.run.video.preview.unknown')})}`;
+ const summary=(r:VideoRef,n:number)=>r.item.media==='image'?labels[n].startsWith('group-')?t('forge.role.group',{n:labelCharacters(labels[n]).join(' + ')}):t(`forge.role.${labels[n].replace(/-\d+$/,'')}`,{n:labels[n].slice(10)}):`${r.item.media==='video'?t(`studio.run.video.mode.${r.mediaMode}`)+(r.videoRole==='one_motion'?' · '+t('studio.run.video.role.oneMotion'):'')+' · ':''}${t('studio.run.video.preview.selection',{start:(r.trimStart??0).toFixed(2),end:(r.trimEnd??r.sourceDuration)?.toFixed(2)??t('studio.run.video.preview.unknown'),seconds:referenceSeconds(r)?.toFixed(2)??t('studio.run.video.preview.unknown')})}`;
  const frameCards=frames?(['first','last'] as const).flatMap(role=>{
   const item=frames[role];
   if(!item)return [];

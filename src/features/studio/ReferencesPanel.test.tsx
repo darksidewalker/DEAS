@@ -407,6 +407,14 @@ test('Director Forge context follows the intent: frame modes from first/last fra
  expect(h3ForgeContext({...base,pipeline:'ref2v',refs}).easy).toBe(false); // labels apply only when every reference is a picture
 });
 
+test('one motion: a video clip carries role one_motion, who performs it and the crop length; plain clips stay motion',()=>{
+ const canvas={width:1024,height:576},base={media:null,lastFrame:null,refs:[],sourceAudio:false,seconds:5,canvas,inputRoot:'/env/in'};
+ const clip=ref('spin.mp4','video',{videoRole:'one_motion',who:[2,1],trimStart:1,trimEnd:3,sourceDuration:8,keep:'the spin at the start'});
+ expect(h3ForgeContext({...base,pipeline:'ref2v',refs:[clip]}).references).toEqual([{kind:'video',role:'one_motion',who:[2,1],stream:'video',duration_seconds:2,keep:'the spin at the start'}]);
+ const plain=ref('structure.mp4','video',{trimStart:0,trimEnd:6,sourceDuration:6});
+ expect(h3ForgeContext({...base,pipeline:'ref2v',refs:[plain]}).references).toEqual([{kind:'video',role:'motion',stream:'video',duration_seconds:6}]);
+});
+
 test('frame Forge context preserves explicit people, axes and boxes without inventing identities',()=>{
  const first=at('a.png','image'),last=at('z.png','image');
  const boxes=[{n:4,box:[0.1,0.2,0.6,0.8] as [number,number,number,number]}];
