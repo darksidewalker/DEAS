@@ -34,6 +34,12 @@ it('references become the Director\'s labelled pictures with Cast cards from the
   expect(r.request).toMatchObject({ mode: 'REF2VA', easy: true, duration: 5, output_canvas: { width: 1152, height: 672 }, cast: { 1: 'Anna, red coat', place: 'a dark hall' } });
   // A picture outside the input/output folders keeps its file, to be uploaded when the request is sent.
   expect(r.request.references.map(x => [x.path ?? x.local, x.easy_role, x.instructions])).toEqual([['anna.png', 'character-1', 'her coat'], ['hall.png', 'place', undefined], ['/elsewhere/x.png', 'style', undefined]]);
+  // One motion survives the scene editor round trip and reaches the Forge request (it was rejected as an unknown key in 0.4.19).
+  const motion = setSceneInputs(film(), 'seg-1', { refs: [{ path: '/in/spin.mp4', media: 'video', mediaMode: 'video', second: 0, strength: 1, videoRole: 'one_motion', who: [2], keep: 'the spin', trimStart: 1, trimEnd: 3, sourceDuration: 8 }] });
+  const mr = sceneForgeRequest(motion, 'seg-1', settings);
+  if ('blocked' in mr) throw new Error(mr.blocked);
+  expect(mr.request.references).toEqual([expect.objectContaining({ kind: 'video', role: 'one_motion', who: [2], keep: 'the spin', duration_seconds: 2 })]);
+  expect(() => setSceneInputs(film(), 'seg-1', { refs: [{ path: '/in/spin.mp4', media: 'video', mediaMode: 'video', second: 0, strength: 1, videoRole: 'dance' as 'motion' }] })).toThrow(/bad reference role/);
   m = setSceneInputs(film(), 'seg-1', { first: { path: '/out/start.png', media: 'image' } });
   const f = sceneForgeRequest(m, 'seg-1', settings);
   expect('request' in f && [f.request.mode, f.request.references[0].path, f.request.references[0].role]).toEqual(['I2VA', 'start.png [output]', 'keyframe']);

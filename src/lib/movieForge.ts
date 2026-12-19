@@ -27,6 +27,7 @@ const item = (x: SceneMedia, toSrc: (p: string) => string): MediaItem => ({ name
 const asRef = (r: SceneRef, toSrc: (p: string) => string): VideoRef => ({
   item: item(r, toSrc), second: r.second, strength: r.strength, mediaMode: r.mediaMode,
   ...(r.trimStart !== undefined ? { trimStart: r.trimStart } : {}), ...(r.trimEnd !== undefined ? { trimEnd: r.trimEnd } : {}), ...(r.sourceDuration !== undefined ? { sourceDuration: r.sourceDuration } : {}),
+  ...(r.videoRole ? { videoRole: r.videoRole } : {}),
   ...(r.label ? { label: r.label } : {}), ...(r.instructions ? { instructions: r.instructions } : {}), ...(r.who ? { who: r.who } : {}), ...(r.whoAxis ? { whoAxis: r.whoAxis } : {}),
   ...(r.boxes ? { boxes: r.boxes } : {}), ...(r.keep ? { keep: r.keep } : {}), ...(r.drop ? { drop: r.drop } : {}), ...(r.description ? { description: r.description } : {}),
 });

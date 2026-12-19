@@ -1,5 +1,9 @@
 # News
 
+## 0.4.21
+
+- **H3 prompting stays licence-free end to end.** Chat's H3 guide now matches what Prompt Forge actually writes, and the DaSiWa node pack's H3 Prompt Forge (0.5.87, via Backend → Upgrade) no longer carries MiniMax's licensed guide text. **One motion** clips now also work in Movie Maker and are remembered in saved reference drafts.
+
 ## 0.4.20
 
 - **Upstream pins refreshed and the H3 guide made licence-proof.** KJNodes and ComfyUI-Dials move to their December heads (reviewed diffs, same node signatures) and PromptForge data is re-exported from 17 Dec 2026. Chat's MiniMax H3 guide no longer ships MiniMax's official documents: a DEAS-authored generic guide covers the structure without a licence, and a user-supplied `h3-guide.md` restores the full official guide.

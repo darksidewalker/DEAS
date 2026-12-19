@@ -94,7 +94,9 @@ fn validator_matches_the_typescript_rules() {
     m["items"][1]["inputs"] = json!({ "first": { "path": "/p/f.png", "media": "image" },
         "refs": [{ "path": "/p/a.png", "media": "image", "mediaMode": "video", "second": 0, "strength": 1, "label": "character-1",
                    "boxes": [{ "n": 1, "box": [0.1, 0.1, 0.5, 0.9] }], "who": [1], "whoAxis": "y", "description": "Anna" },
-                 { "path": "/p/c.mp4", "media": "video", "mediaMode": "video_audio", "second": 0, "strength": 1, "trimStart": 1, "trimEnd": 4 }] });
+                 { "path": "/p/c.mp4", "media": "video", "mediaMode": "video_audio", "second": 0, "strength": 1, "trimStart": 1, "trimEnd": 4 },
+                 // One motion (0.4.19): an H3 clip lends one movement, performed by `who`.
+                 { "path": "/p/spin.mp4", "media": "video", "mediaMode": "video", "second": 0, "strength": 1, "videoRole": "one_motion", "who": [2], "keep": "the spin" }] });
     assert_eq!(problem(&m), None);
     for bad in [
         json!({ "first": { "path": "/p/f.png", "media": "pdf" } }),
@@ -102,6 +104,7 @@ fn validator_matches_the_typescript_rules() {
         json!({ "other": {} }),
         json!({ "refs": [{ "path": "/p/a.png", "media": "image", "mediaMode": "video", "second": 0, "strength": 99 }] }),
         json!({ "refs": [{ "path": "/p/a.png", "media": "image", "mediaMode": "video", "second": 0, "strength": 1, "secret": 1 }] }),
+        json!({ "refs": [{ "path": "/p/c.mp4", "media": "video", "mediaMode": "video", "second": 0, "strength": 1, "videoRole": "dance" }] }),
         json!({ "refs": [{ "path": "/p/a.png", "media": "image", "mediaMode": "video", "second": 0, "strength": 1, "boxes": [{ "n": 1, "box": [0, 0, 2, 1] }] }] }),
         json!({ "refs": (0..17).map(|i| json!({ "path": format!("/p/{i}.png"), "media": "image", "mediaMode": "video", "second": 0, "strength": 1 })).collect::<Vec<_>>() }),
     ] {

@@ -88,6 +88,8 @@ export interface SceneMedia { path: string; media: SceneMediaKind }
 export interface SceneRef extends SceneMedia {
   mediaMode: 'video' | 'audio' | 'video_audio'; second: number; strength: number;
   trimStart?: number; trimEnd?: number; sourceDuration?: number;
+  /** Forge role of an H3 video clip (REF2VA): whole-clip structure (default) or one movement done by `who`. */
+  videoRole?: 'motion' | 'one_motion';
   label?: string; instructions?: string; who?: number[]; whoAxis?: 'y' | 'z' | 'none'; boxes?: { n: number; box: [number, number, number, number] }[];
   keep?: string; drop?: string; description?: string;
 }
@@ -278,7 +280,7 @@ const KINDS: readonly SceneMediaKind[] = ['image', 'video', 'audio'];
 const mediaOk = (x: unknown): boolean => !!x && typeof x === 'object' && pathOk((x as SceneMedia).path) && KINDS.includes((x as SceneMedia).media);
 const num = (x: unknown, lo: number, hi: number) => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
 const optText = (x: unknown, max: number) => x === undefined || (typeof x === 'string' && x.length <= max);
-const REF_KEYS = new Set(['path', 'media', 'mediaMode', 'second', 'strength', 'trimStart', 'trimEnd', 'sourceDuration', 'label', 'instructions', 'who', 'whoAxis', 'boxes', 'keep', 'drop', 'description']);
+const REF_KEYS = new Set(['path', 'media', 'mediaMode', 'second', 'strength', 'trimStart', 'trimEnd', 'sourceDuration', 'videoRole', 'label', 'instructions', 'who', 'whoAxis', 'boxes', 'keep', 'drop', 'description']);
 /** The first problem of a scene's inputs (bounded, typed, no unknown keys), or undefined. Mirrored by `movie_store.rs`. */
 export function sceneInputsProblem(x: unknown): string | undefined {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return 'not an object';
@@ -291,6 +293,7 @@ export function sceneInputsProblem(x: unknown): string | undefined {
     if (!mediaOk(r) || Object.keys(r).some(k => !REF_KEYS.has(k))) return 'bad reference';
     if (!['video', 'audio', 'video_audio'].includes(r.mediaMode) || !num(r.second, 0, 3600) || !num(r.strength, 0, 10)) return 'bad reference settings';
     if (![r.trimStart, r.trimEnd, r.sourceDuration].every(t => t === undefined || num(t, 0, 36000))) return 'bad trim';
+    if (r.videoRole !== undefined && r.videoRole !== 'motion' && r.videoRole !== 'one_motion') return 'bad reference role';
     if (!optText(r.label, 40) || ![r.instructions, r.keep, r.drop, r.description].every(t => optText(t, 4000))) return 'bad reference text';
     const people = peopleProblem(r);
     if (people) return people;

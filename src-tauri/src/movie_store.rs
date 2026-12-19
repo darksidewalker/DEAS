@@ -28,7 +28,7 @@ const MAX_LORAS: usize = crate::jobs::MAX_RUN_LORAS;
 const STATES: [&str; 4] = ["planned", "done", "stale", "failed"];
 
 const MEDIA: [&str; 3] = ["image", "video", "audio"];
-const REF_KEYS: [&str; 16] = [
+const REF_KEYS: [&str; 17] = [
     "path",
     "media",
     "mediaMode",
@@ -37,6 +37,7 @@ const REF_KEYS: [&str; 16] = [
     "trimStart",
     "trimEnd",
     "sourceDuration",
+    "videoRole",
     "label",
     "instructions",
     "who",
@@ -98,6 +99,10 @@ fn scene_inputs_problem(v: &Value) -> Option<&'static str> {
             && ["trimStart", "trimEnd", "sourceDuration"]
                 .iter()
                 .all(|k| ro.get(*k).is_none_or(|t| in_range(t, 0.0, 36000.0)))
+            && ro.get("videoRole").is_none_or(|v| {
+                v.as_str()
+                    .is_some_and(|v| ["motion", "one_motion"].contains(&v))
+            })
             && opt_text(ro.get("label"), 40)
             && ["instructions", "keep", "drop", "description"]
                 .iter()

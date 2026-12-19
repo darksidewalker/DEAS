@@ -61,7 +61,7 @@ export function forgeReferences(refs:VideoRef[],mode:string,inputRoot?:string,ou
  const labels=forgeLabels(refs);
  return refs.map((r,i)=>({r,i})).sort((a,b)=>rank[a.r.item.media??'']-rank[b.r.item.media??'']||slots[a.i]-slots[b.i]||a.i-b.i).map(({r,i}):H3Reference=>
   ({...(r.item.media==='image'?{kind:'image' as const,...rel(r),...(mode==='REF2VA'?{...labelRole(labels[i]),easy_role:labels[i],...(r.boxes?.length?{boxes:r.boxes}:{}),...(labelCharacters(labels[i]).length&&(r.who?.length||r.whoAxis)?{picture_kinds:['character'],who:r.who??labelCharacters(labels[i]).map(Number),...(r.whoAxis?{who_axis:r.whoAxis}:{})}:{})}:{role:'keyframe',subject_group:'',...(r.who?.length?{who:r.who}:{}),...(r.whoAxis?{who_axis:r.whoAxis}:{}),...(r.boxes?.length?{boxes:r.boxes}:{})})}
-  :r.item.media==='video'?{kind:'video' as const,role:r.videoRole??'motion',...(r.videoRole==='one_motion'&&r.who?.length?{who:r.who}:{}),stream:r.mediaMode==='audio'?'audio' as const:r.mediaMode==='video_audio'?'both' as const:'video' as const,...length(r)}
+  :r.item.media==='video'?{kind:'video' as const,...(r.videoRole==='one_motion'&&r.mediaMode!=='audio'?{role:'one_motion',...(r.who?.length?{who:r.who}:{})}:{role:'motion'}),stream:r.mediaMode==='audio'?'audio' as const:r.mediaMode==='video_audio'?'both' as const:'video' as const,...length(r)}
   :{kind:'audio' as const,...length(r)}),...(r.instructions?.trim()?{instructions:r.instructions.trim()}:{}),...(r.keep?.trim()?{keep:r.keep.trim()}:{}),...(r.drop?.trim()?{drop:r.drop.trim()}:{})}));
 }
 /** What the Director Forge gets for a MiniMax H3 video run: the mode and references the intent will carry (REF2VA for

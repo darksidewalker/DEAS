@@ -413,6 +413,9 @@ test('one motion: a video clip carries role one_motion, who performs it and the 
  expect(h3ForgeContext({...base,pipeline:'ref2v',refs:[clip]}).references).toEqual([{kind:'video',role:'one_motion',who:[2,1],stream:'video',duration_seconds:2,keep:'the spin at the start'}]);
  const plain=ref('structure.mp4','video',{trimStart:0,trimEnd:6,sourceDuration:6});
  expect(h3ForgeContext({...base,pipeline:'ref2v',refs:[plain]}).references).toEqual([{kind:'video',role:'motion',stream:'video',duration_seconds:6}]);
+ // Switched to Sound only after choosing One motion: the hidden choice does not travel (an audio track has no movement).
+ const sound=ref('spin.mp4','video',{videoRole:'one_motion',who:[2],mediaMode:'audio',trimStart:0,trimEnd:4,sourceDuration:4});
+ expect(h3ForgeContext({...base,pipeline:'ref2v',refs:[sound]}).references).toEqual([{kind:'video',role:'motion',stream:'audio',duration_seconds:4}]);
 });
 
 test('frame Forge context preserves explicit people, axes and boxes without inventing identities',()=>{

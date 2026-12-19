@@ -51,10 +51,11 @@ function decode(value:unknown,restore:boolean):H3ReferenceDraft|null {
  const sourceVideo=localItem(record.sourceVideo,['video'],restore);
  const refs=array(record.refs,12).flatMap<VideoRef>(raw=>{
   const ref=object(raw),item=localItem(ref.item,undefined,restore);
-  const {second,strength,mediaMode,trimStart,trimEnd,sourceDuration,label,instructions,keep,drop,description}=ref;
+  const {second,strength,mediaMode,trimStart,trimEnd,sourceDuration,videoRole,label,instructions,keep,drop,description}=ref;
   if(!item||!number(second)||!number(strength)||strength>4||(mediaMode!=='video'&&mediaMode!=='audio'&&mediaMode!=='video_audio'))return [];
   return [{item,second,strength,mediaMode,...people(ref),
    trimStart:number(trimStart)?trimStart:undefined,trimEnd:number(trimEnd)?trimEnd:undefined,sourceDuration:number(sourceDuration)?sourceDuration:undefined,
+   videoRole:videoRole==='one_motion'?'one_motion':undefined,
    label:typeof label==='string'&&pictureLabels.includes(label)?label:undefined,
    instructions:bounded(instructions,8192)?instructions:undefined,keep:bounded(keep,8192)?keep:undefined,
    drop:bounded(drop,8192)?drop:undefined,description:bounded(description,8192)?description:undefined}];

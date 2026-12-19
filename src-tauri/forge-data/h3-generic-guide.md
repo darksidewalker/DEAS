@@ -1,98 +1,138 @@
 # MiniMax H3 — DEAS generic guide
 
-This is a DEAS-authored generic guide to writing MiniMax H3 video prompts.
-It is **not** MiniMax's official guide and does not reproduce it. It teaches
-the prompt structure DEAS and the DaSiWa node pack use, from their own
-segment, builder and Director handling. It gets base modes right in most
-cases; for authoritative field-by-field rules, fetch the official guide
-from Chat's H3 guide panel (licence-gated, stored only on this machine).
+This is DEAS's own guide to how MiniMax H3 video prompts are written. It is
+**not** MiniMax's official guide and contains none of its text, so it carries
+no MiniMax licence terms. It states the same syntax as the H3 syntax notes
+that the DaSiWa node pack's H3 Prompt Forge writes with
+(`data/h3_syntax_notes/` in ComfyUI-DaSiWa-Nodes). In DEAS, H3 prompts are
+written in Studio → Prompt Forge → Write for → MiniMax H3; Chat explains, it
+does not write them. Someone who obtained MiniMax's official guide under its
+own licence can save it as `h3-guide.md` in `<environment>/forge-data`, and
+DEAS then shows that file here instead of this guide.
 
 ## The shape of every H3 prompt
 
-H3 takes one prompt and returns 5–15 seconds of video with native stereo
-audio. The prompt is a shooting script, not a description. Write it as
-shots, then say what is heard, then what music plays.
+H3 turns one prompt into 5–15 seconds of video with native stereo audio. The
+prompt is a shooting script, not a description: shots in playback order,
+then the non-musical sound, then the score. Write it in English; only the
+words inside `<d>` (speech, lyrics) and writing visible in the picture keep
+their own language. The whole prompt stays under about 7,000 characters — a
+prompt that runs long loses its ending.
 
 ### Base modes: three fields
 
-T2VA (text to video), I2VA (first frame), FL2VA (first + last frame) and
-L2VA (last frame) all use the same three fields, in this order:
+T2VA (text only), I2VA (first frame), FL2VA (first and last frame) and L2VA
+(last frame) all use the same three fields, in this order:
 
 ```
-integrated_multimodal_description: <shots, camera, dialogue, audio cues>
-overall_soundscape: <ambient and diegetic sound only>
-non_diegetic_music: <background score only, or none>
+integrated_multimodal_description: [Shot 1] ...
+
+overall_soundscape: ...
+
+non_diegetic_music: ...
 ```
 
-- `integrated_multimodal_description` carries everything visual and
-  spoken: who, where, what happens, in what order, and how the camera
-  moves. Anchor the timeline with `[Shot N]` markers and timestamps
-  (for example `At 00:05.000, ...`). Say the camera move in words —
-  push in, track, pan, tilt, orbit, static — and name the shot size
-  (wide, medium, close-up).
-- Reference pictures in endpoint modes are `<Picture 1>`, `<Picture 2>`,
-  … in timeline order. I2VA: `<Picture 1>` is the first frame at
-  0.00 seconds. FL2VA: `<Picture 1>` is the first frame and
-  `<Picture 2>` the last, at the clip's final second. L2VA: `<Picture 1>`
-  is the last frame.
-- Dialogue goes inside the description, tagged by speaker. Give each
-  speaker a stable label (`(S1)`, `(S2)`, …) the first time they speak
-  and write lines as `<d>[English] The line.</d>`. Keep each line short
-  and say who is speaking.
-- `overall_soundscape` is sound from the scene: room tone, footsteps,
-  weather, machinery, voices' ambience. No music here.
-- `non_diegetic_music` is the score the viewer hears but nobody in the
-  scene makes: genre, tempo, instruments, when it enters and resolves.
-  If there is no music, say so plainly instead of inventing a score.
+- `integrated_multimodal_description` is the script: what is seen, the shots
+  and the camera, who speaks or sings, and the sounds tied to on-screen
+  events.
+- `[Shot 1]` opens with the medium and look of the whole clip, then the
+  opening framing, and never carries a time. Every later shot opens with the
+  moment it cuts in: `[Shot 2] At 00:04.500, the camera cuts to ...` —
+  minutes, seconds, milliseconds, each later than the last and inside the
+  clip. Cut only when the next shot brings something new; a closer view of
+  the same action is a camera move.
+- One camera move per shot, written as a sentence: push in / pull out, zoom
+  in / out, pan, tilt, truck, pedestal, arc shot, tracking shot, static
+  shot, a slight or strong shake, POV, roll. Add `with small amplitude` /
+  `with large amplitude` and `at slow speed` / `at fast speed` only when it
+  matters.
+- Voices get a stable ID the first time they are heard — `(S1)`, `(S2)`,
+  a shared `(S1,S2)` for speaking together — with who they are and how they
+  sound. The words go inside `<d>[Language] …</d>`, exactly as given. Off-screen
+  narration uses `says in an off-screen voiceover` and then says the on-screen
+  person's lips stay closed. A line running over a cut is marked
+  `<scenetrans>` on both sides; a line cut off by the end of the clip ends
+  with `<cutoff>`.
+- Visible writing goes in double quotes exactly as written.
+- `overall_soundscape`: one to four sentences of ambience, action sounds,
+  breath and laughter — no dialogue, no music. `N/A` only when the person
+  asked for complete silence.
+- `non_diegetic_music`: one to three sentences on the score only the
+  audience hears — instruments, tempo, rhythm, level changes, not feelings.
+  Music inside the scene (a radio, a band) belongs in the description.
+  `N/A` when there is no score.
+
+### Frame modes: what the pictures fix
+
+- **I2VA** — `<Picture 1>` is the clip at 0.00 seconds, inside `[Shot 1]`:
+  restate what it fixes, then write forward from it.
+- **FL2VA** — `<Picture 1>` opens the clip and `<Picture 2>` closes it: write
+  the route between them, one continuous shot unless several were asked for;
+  the final shot ends on the last frame.
+- **L2VA** — `<Picture 1>` is the final frame, in the last shot: start from a
+  believable earlier moment and arrive at it.
+
+The line that pins each picture to its second is written by the MiniMax H3
+Director from the mode and the duration — a prompt must not write it again.
 
 ### REF2VA (full reference): six sections
 
-REF2VA borrows identity, style, motion, composition or sound from up to
-9 images, 3 videos and 3 audio clips (12 files total). It uses six
-sections, in this order:
+REF2VA borrows identity, style, motion, composition or sound from up to 9
+images, 3 videos and 3 audio clips (12 files in total). It uses six
+sections, in this order, all in English:
 
-1. `subject_definitions` — who or what each subject is. Use
-   `<Subject 1>`, `<Subject 2>`, … for people and things that recur.
-   Say what is borrowed (appearance, motion, style) and from which
-   reference.
-2. `summary` — one or two sentences: what the target clip is and what
-   it transfers from the references.
-3. `retention_analysis` — for each subject and reference, how much is
-   kept. Visual terms: `fully_preserved`, `partially_preserved`,
-   `attribute_transfer`, `weak_reference`. Audio terms: `fully_copy`,
-   `partially_copy`, `reference`, `weak_reference`. State explicitly
-   what must *not* follow: a motion clip lends movement only, unless
-   it also lends the performer, scene or camera.
-4. `detailed_description` — the shots themselves, as in base modes.
-   Cite references by label: `<Picture N>` for concrete frames,
-   `<Video N>` for structural pacing and editing, `<Audio N>` for sound
-   references. Times inside a reference are reference times; times in
-   the target are target times — never mix them.
-5. `overall_soundscape` — scene sound, as in base modes.
-6. `non_diegetic_music` — the score, as in base modes.
+1. `subject_definitions` — one line per tracked item. `<Subject N>` is
+   content the clip really uses (a person, place, prop, style, movement);
+   one subject may come from several files. A standalone `<Picture N>` line
+   is only for a picture that is an actual frame or a storyboard anchor; a
+   picture that only shows a look is cited inside its subject. `<Video N>`
+   is a whole-clip role (the source being edited or continued, or its
+   camera, cutting and rhythm); `<Audio N>` is a sound copied or borrowed
+   from. Video and audio labels are numbered separately.
+2. `summary` — one short paragraph opening with the task type in square
+   brackets, combined with ` + `: `keyframe completion`, `reference
+   generation`, `video editing`, `video continuation`, `audio reuse`,
+   `audio reference` — for example `[keyframe completion + reference
+   generation] ...`. Only labels already defined.
+3. `retention_analysis` — one line per label. Visual labels:
+   `fully_preserved`, `partially_preserved`, `attribute_transfer`,
+   `weak_reference`. Audio labels: `fully_copy`, `partially_copy`,
+   `reference`, `weak_reference`. A motion clip lends movement only unless
+   its role says more; new events in the target are not a loss of fidelity.
+4. `detailed_description` — the overall look in a sentence or two **before**
+   `[Shot 1]`, then the shots as in the base modes, with each label where its
+   content first shows. About 350–500 words for a generation task. Times
+   inside a reference are reference times; times in the target are target
+   times — never mix them.
+5. `overall_soundscape` — as in the base modes.
+6. `non_diegetic_music` — as in the base modes.
+
+## How DEAS and the Director handle it
+
+- Prompt Forge returns the finished prompt with the field names — and, in
+  the frame modes, the picture-timing line — already in place.
+- Mode, duration, resolution and seed are job settings in Studio. Do not put
+  sampler, steps or model names into the prompt; a base-mode prompt does not
+  restate duration or aspect ratio, while the REF2VA summary may name them.
 
 ## Rules that save rewrites
 
-- One idea per shot. If a shot needs two camera moves or two subjects
-  doing unrelated things, split it into two shots.
-- Describe what is visible and audible, not the mood in the abstract.
-  "Cold light through blinds, dust in a shaft of sun" beats "a melancholy
+- One idea per shot. Two camera moves or two unrelated actions mean two
+  shots.
+- Describe what is visible and audible, not mood in the abstract: "cold
+  light through blinds, dust in a shaft of sun" beats "a melancholy
   atmosphere".
-- Every human is an adult. Never use age-reducing words (girl, child,
-  teen, youthful, innocent, petite) for a person.
-- Keep the whole prompt within about 7,000 characters. A prompt that
-  runs long loses its ending.
-- Write in the language the brief uses; dialogue keeps its own language
-  tag. Do not translate the brief's named details away.
-- Say nothing about model settings, aspect ratio or duration inside the
-  prompt — those are job settings, not prompt text.
+- Every human is an adult. Never use age-reducing words (girl, child, teen,
+  youthful, innocent, petite) for a person.
+- Keep the characters the shot is about in focus unless the brief asks
+  otherwise.
 
-## Example (base mode)
+## Example (base mode, T2VA)
 
 ```
-integrated_multimodal_description: [Shot 1] At 00:00.000, a wide shot of a night harbour, rain on the quay, a lone figure in a yellow coat walking toward the camera. [Shot 2] At 00:04.000, the camera pushes in to a medium shot as she stops under a street lamp and looks out at the water. The young woman with a low, tired voice (S1) says: <d>[English] Still here?</d>
+integrated_multimodal_description: [Shot 1] Live-action, cinematic, cold blue night light. A wide shot of a rain-soaked harbour quay, a lone woman in a yellow coat walking toward the camera between stacked crates. The camera holds a static shot as she passes under a flickering lamp. [Shot 2] At 00:04.000, the camera cuts to a medium shot as she stops at the edge of the quay and looks out at the water; the camera pushes in with small amplitude at slow speed. The woman with a low, tired voice (S1) says: <d>[English] Still here?</d>
 
-overall_soundscape: Rain on wet stone and a distant harbour horn throughout. Footsteps on the quay in [Shot 1], then silence under the lamp in [Shot 2].
+overall_soundscape: Rain on wet stone and a distant ship's horn throughout, her heels on the quay in [Shot 1], then only rain and lapping water under the lamp in [Shot 2].
 
-non_diegetic_music: Sparse piano, slow and quiet, entering under [Shot 2] and holding one note to the end.
+non_diegetic_music: Sparse solo piano at a slow tempo, entering under [Shot 2] and holding one quiet note to the end.
 ```
