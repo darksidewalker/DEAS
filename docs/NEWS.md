@@ -4,11 +4,11 @@
 
 - **H3 prompts leave the format to the job.** Prompt Forge, the hammer and Movie Maker no longer pass the aspect ratio and resolution to the H3 writer, so prompts stop repeating `16:9` and the like; the canvas still comes from Studio's settings.
 
-## 0.4.22
+## 0.4.22 (untagged; shipped in 0.4.23)
 
 - **Chat's H3 guide matches the node pack's Prompt Forge** (no content policy), and the node pack's public history no longer contains MiniMax's licensed guide text.
 
-## 0.4.21
+## 0.4.21 (untagged; shipped in 0.4.23)
 
 - **H3 prompting stays licence-free end to end.** Chat's H3 guide now matches what Prompt Forge actually writes, and the DaSiWa node pack's H3 Prompt Forge (0.5.87, via Backend → Upgrade) no longer carries MiniMax's licensed guide text. **One motion** clips now also work in Movie Maker and are remembered in saved reference drafts.
 
