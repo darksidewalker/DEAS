@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.23
+
+- **Changed: H3 prompts no longer inherit the aspect ratio or resolution (owner request 2026-12-19).** The Prompt Forge tab, the hammer in a prompt field and Movie Maker stop sending `output_canvas` to the node pack's H3 writer, which then tells the model to omit aspect ratio and resolution; H3 takes the frame from the job settings. The Prompt Forge tab's Aspect still decides the canvas **Send** hands to Studio, and a hammer draft now stays valid when only the canvas changes (Continuity included). Chat's H3 guide says the same. A/B with the node pack's real writer and a local 35B-A3B model (canvas sent vs not sent): prompts that wrote a ratio or resolution 9/21 vs 0/21 overall — REF2VA full reference 5/5 vs 0/6 (`16:9` in Summary and the style sentence), portrait T2VA 3/5 vs 0/5, landscape T2VA 1/5 vs 0/5, labelled REF2VA 0/5 vs 0/5; format warnings unchanged. A third variant that kept the orientation but forbade ratio words also wrote 0 ratios but leaked "portrait-framed"/"vertical-framed", so it was not taken. Standalone ComfyUI use of the node pack is unchanged.
+
 ## 0.4.22
 
 - **Changed: Chat's H3 guide carries no content policy, matching the node pack's H3 Prompt Forge (owner decision 2026-12-19, "match").** The adult-only bullet is removed from `h3-generic-guide.md`; the node pack dropped its age rule in 0.5.83. Image-model writers keep PromptForge's own shared rules unchanged.

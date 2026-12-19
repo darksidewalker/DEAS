@@ -31,7 +31,8 @@ it('references become the Director\'s labelled pictures with Cast cards from the
   ] });
   const r = sceneForgeRequest(m, 'seg-1', settings);
   if ('blocked' in r) throw new Error(r.blocked);
-  expect(r.request).toMatchObject({ mode: 'REF2VA', easy: true, duration: 5, output_canvas: { width: 1152, height: 672 }, cast: { 1: 'Anna, red coat', place: 'a dark hall' } });
+  expect(r.request).toMatchObject({ mode: 'REF2VA', easy: true, duration: 5, cast: { 1: 'Anna, red coat', place: 'a dark hall' } });
+  expect(r.request).not.toHaveProperty('output_canvas'); // H3 prompts carry no aspect ratio or resolution
   // A picture outside the input/output folders keeps its file, to be uploaded when the request is sent.
   expect(r.request.references.map(x => [x.path ?? x.local, x.easy_role, x.instructions])).toEqual([['anna.png', 'character-1', 'her coat'], ['hall.png', 'place', undefined], ['/elsewhere/x.png', 'style', undefined]]);
   // One motion survives the scene editor round trip and reaches the Forge request (it was rejected as an unknown key in 0.4.19).

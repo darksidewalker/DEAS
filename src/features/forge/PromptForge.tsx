@@ -146,7 +146,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
       }));
       if (h3) {
         const references: H3Reference[] = resolved.map(p => mode === 'REF2VA' ? { kind: 'image', role: 'subject', path: p.path, easy_role: p.role } : { kind: 'image', role: 'keyframe', path: p.path });
-        const out = await forgeH3(endpoint, root, { model: forge.model, mode, brief, duration, shots, detail, creativity: forge.list?.creativity[creativity - 1] ?? '', references, easy: mode === 'REF2VA' && references.length > 0, see_pictures: mode === 'REF2VA' && see && shown.length > 0, ...(snapshot.canvas ? { output_canvas: { ...snapshot.canvas } } : {}) });
+        const out = await forgeH3(endpoint, root, { model: forge.model, mode, brief, duration, shots, detail, creativity: forge.list?.creativity[creativity - 1] ?? '', references, easy: mode === 'REF2VA' && references.length > 0, see_pictures: mode === 'REF2VA' && see && shown.length > 0 }); // no output_canvas: H3 prompts carry no aspect ratio or resolution; the canvas goes to Studio on Send
         if (canPublish()) { setResult(out.simple_prompt); setWarnings(out.warnings); setAssociation(snapshot); }
       } else {
         const out = await writePrompt(endpoint, root, { model: forge.model, write_for: target, idea: brief, detail, creativity, images: resolved.map(p => p.path) });

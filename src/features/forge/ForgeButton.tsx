@@ -124,7 +124,8 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
     }
     busyCallback.current?.(false);
   }, []);
-  // A draft fits only the run it was written for: mode, duration, canvas, references and model (as the Director checks on Apply).
+  // A draft fits only the run it was written for: mode, duration, references and model. Not the canvas: H3 prompts carry no
+  // aspect ratio or resolution (the job sets them), so the writer never receives it and a canvas change keeps the draft.
   const hasPictures = !!h3?.references.some(r => r.kind === 'image' && forgePicture(r));
   const labelledPictures = !!h3?.easy && h3.mode === 'REF2VA';
   const seeing = labelledPictures && hasPictures && see;
@@ -145,7 +146,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
     return () => { readRequest.current = null; };
   }, [readFit]);
   const cast = Object.fromEntries(castKeys.flatMap(k => cards[k]?.trim() ? [[wireKey(k), cards[k].trim().slice(0, 600)]] : []));
-  const fit = h3 ? JSON.stringify([endpoint, root, h3, forge.model, seeing, cast]) : '';
+  const fit = h3 ? JSON.stringify([endpoint, root, { ...h3, canvas: undefined }, forge.model, seeing, cast]) : '';
   const [drafts, setDrafts] = useState<{ text: string; fit: string }[]>([]);
   const [draftFit, setDraftFit] = useState('');
   const [expanded, setOpen] = useState(false);
@@ -188,7 +189,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
       if (h3) {
         current.id = crypto.randomUUID();
         const count = typeof shots === 'number' ? shots : 0;
-        const out = await forgeH3(endpoint, root!, { model: forge.model, mode: h3.mode, brief, duration: h3.duration, shots, shot_briefs: Array.from({ length: count }, (_, i) => shotBriefs[i] ?? ''), detail, creativity: forge.list?.creativity[creativity - 1] ?? '', references: h3.references, easy: h3.easy, see_pictures: seeing, ...(Object.keys(cast).length ? { cast } : {}), output_canvas: h3.canvas, request_id: current.id, ...(h3.continuity ? { continuity: h3.continuity } : {}) });
+        const out = await forgeH3(endpoint, root!, { model: forge.model, mode: h3.mode, brief, duration: h3.duration, shots, shot_briefs: Array.from({ length: count }, (_, i) => shotBriefs[i] ?? ''), detail, creativity: forge.list?.creativity[creativity - 1] ?? '', references: h3.references, easy: h3.easy, see_pictures: seeing, ...(Object.keys(cast).length ? { cast } : {}), request_id: current.id, ...(h3.continuity ? { continuity: h3.continuity } : {}) });
         if (request.current !== current || current.cancelled) return;
         setWarnings(Array.isArray(out.warnings) ? out.warnings.filter((w): w is string => typeof w === 'string').slice(0, 8).map(w => w.slice(0, 2048)) : []);
         setResult(out.simple_prompt); setDraftFit(fit); setDrafts(d => [{ text: out.simple_prompt, fit }, ...d].slice(0, 3));

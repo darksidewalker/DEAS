@@ -79,7 +79,8 @@ export function sceneForgeRequest(m: MovieManifest, sceneId: string, s: SceneFor
     request: {
       model: s.model, mode: ctx.mode, brief, duration: ctx.duration, shots: s.shots, detail: s.detail, creativity: s.creativity,
       references: ctx.references, easy: ctx.easy, see_pictures: ctx.mode === 'REF2VA' && ctx.easy && pictures && s.seePictures,
-      ...(Object.keys(cast).length ? { cast } : {}), output_canvas: ctx.canvas,
+      // No output_canvas: H3 prompts carry no aspect ratio or resolution, the shot's render settings set them.
+      ...(Object.keys(cast).length ? { cast } : {}),
     },
   };
 }

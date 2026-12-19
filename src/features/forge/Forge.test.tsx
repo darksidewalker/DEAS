@@ -125,7 +125,8 @@ const continuityRun: H3Context & { continuity: NonNullable<H3Context['continuity
   continuity: { source_kind: 'checkpoint' as const, session: 'session-a', clip_id: 'clip-a', overlap_frames: 22 as const, current_prompt: 'previous action', use_references: false as const },
 };
 
-it.each(['endpoint', 'root', 'source', 'session', 'overlap', 'current_prompt', 'duration', 'canvas', 'model'])('checkpoint Forge draft/history become stale after changing %s', async change => {
+// Not the canvas: H3 prompts carry no aspect ratio or resolution, so a canvas change keeps the draft (see the REF2VA test).
+it.each(['endpoint', 'root', 'source', 'session', 'overlap', 'current_prompt', 'duration', 'model'])('checkpoint Forge draft/history become stale after changing %s', async change => {
   const view = (run = continuityRun, endpoint = 'http://127.0.0.1:8188', root = '/env') => <I18nProvider><ForgeButton endpoint={endpoint} root={root} dialect="MiniMax H3" value="turn left" onApply={vi.fn()} h3={run}/></I18nProvider>;
   const { rerender } = render(view());
   fireEvent.click(screen.getByRole('button', { name: 'Prompt Forge' }));
@@ -580,11 +581,14 @@ it('H3 hammer is the Director Forge for the run: context, shots, detail/creativi
   fireEvent.click(screen.getByRole('button', { name: 'Write' }));
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Result' })).toBeTruthy());
   const body = forgeCalls().find(c => c.route === 'h3')!.body;
-  expect(body).toMatchObject({ model: 'ollama:qwen', mode: 'REF2VA', brief: 'a duel', duration: 5, shots: 2, shot_briefs: ['', 'close-up'], detail: 5, creativity: 'daring', references: run.references, easy: false, output_canvas: { width: 1024, height: 576 } });
+  expect(body).toMatchObject({ model: 'ollama:qwen', mode: 'REF2VA', brief: 'a duel', duration: 5, shots: 2, shot_briefs: ['', 'close-up'], detail: 5, creativity: 'daring', references: run.references, easy: false });
   expect(body).not.toHaveProperty('continuity');
+  expect(body).not.toHaveProperty('output_canvas'); // H3 prompts carry no aspect ratio or resolution
   expect(typeof body.request_id).toBe('string');
-  // Another canvas: the draft no longer fits, Apply waits for a new draft; the history marks it.
+  // Another canvas keeps the draft (the writer never sees it); another duration does not fit, Apply waits for a new draft.
   rerender(view({ ...run, canvas: { width: 576, height: 1024 } }));
+  expect(screen.queryByText(/written for other settings/)).toBeNull();
+  rerender(view({ ...run, canvas: { width: 576, height: 1024 }, duration: 8 }));
   expect(screen.getByRole('status').textContent).toContain('written for other settings');
   expect((screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByRole('button', { name: 'Draft 1 ⚠' })).toBeTruthy();

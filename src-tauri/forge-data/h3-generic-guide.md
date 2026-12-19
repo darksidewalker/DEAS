@@ -111,9 +111,12 @@ sections, in this order, all in English:
 
 - Prompt Forge returns the finished prompt with the field names — and, in
   the frame modes, the picture-timing line — already in place.
-- Mode, duration, resolution and seed are job settings in Studio. Do not put
-  sampler, steps or model names into the prompt; a base-mode prompt does not
-  restate duration or aspect ratio, while the REF2VA summary may name them.
+- Mode, duration, aspect ratio, resolution and seed are job settings in
+  Studio, and H3 takes the frame from them. Never write an aspect ratio,
+  resolution or format word (16:9, widescreen, 1080p) into the prompt — not
+  in the REF2VA summary or the style sentence either — and no sampler, steps
+  or model names. DEAS's Prompt Forge, hammer and Movie Maker do not even
+  tell the writer the canvas.
 
 ## Rules that save rewrites
 

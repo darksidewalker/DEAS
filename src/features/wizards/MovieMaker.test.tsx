@@ -2073,7 +2073,7 @@ it('the scenes\' real prompts are written by Prompt Forge\'s MiniMax H3 Director
   expect(body.brief).toContain('Anna runs through the rain.');
   expect(body.brief).toContain('Anna says: "Wait!"');
   expect(body.brief).toContain('At the end: Anna stops at the door.');
-  expect(body.output_canvas).toEqual({ width: 1152, height: 672 });
+  expect(body).not.toHaveProperty('output_canvas');
   expect(q('[data-movie-plan-diff]').textContent).toContain('REF2VA director prompt');
   fireEvent.click(q('[data-movie-plan-apply]'));
   pick('seg-1');
