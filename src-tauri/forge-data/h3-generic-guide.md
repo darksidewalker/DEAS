@@ -122,8 +122,6 @@ sections, in this order, all in English:
 - Describe what is visible and audible, not mood in the abstract: "cold
   light through blinds, dust in a shaft of sun" beats "a melancholy
   atmosphere".
-- Every human is an adult. Never use age-reducing words (girl, child, teen,
-  youthful, innocent, petite) for a person.
 - Keep the characters the shot is about in focus unless the brief asks
   otherwise.
 

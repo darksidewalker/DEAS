@@ -1,5 +1,9 @@
 # News
 
+## 0.4.22
+
+- **Chat's H3 guide matches the node pack's Prompt Forge** (no content policy), and the node pack's public history no longer contains MiniMax's licensed guide text.
+
 ## 0.4.21
 
 - **H3 prompting stays licence-free end to end.** Chat's H3 guide now matches what Prompt Forge actually writes, and the DaSiWa node pack's H3 Prompt Forge (0.5.87, via Backend → Upgrade) no longer carries MiniMax's licensed guide text. **One motion** clips now also work in Movie Maker and are remembered in saved reference drafts.
