@@ -18,6 +18,8 @@ pub fn bundled(name: &str) -> Option<&'static [u8]> {
         // Media Analysis' Describe: who else is in a series, and its instructions.
         "character_series.json" => Some(include_bytes!("../../forge-data/character_series.json")),
         "analysis-describe.md" => Some(include_bytes!("../../forge-data/analysis-describe.md")),
+        // DEAS-authored generic H3 guide (no MiniMax text); see forge-data/h3-generic-guide.md.
+        "h3-generic-guide.md" => Some(include_bytes!("../../forge-data/h3-generic-guide.md")),
         _ => None,
     }
 }

@@ -1,12 +1,12 @@
 # Bundled Prompt Forge data
 
-Source: [PromptForge-Public](https://github.com/yoimtrashgaming-prog/PromptForge-Public/tree/29a37c4e43f144f6ff4c0bc8c02f96b440b64826), commit `29a37c4e43f144f6ff4c0bc8c02f96b440b64826`.
+Source: [PromptForge-Public](https://github.com/yoimtrashgaming-prog/PromptForge-Public/tree/3786629c534f490acedebc0d8a3867952aeab778), commit `3786629c534f490acedebc0d8a3867952aeab778`.
 
 These files are embedded in the Linux and Windows executable. Discovery does not download or write anything. An existing same-named file in `<environment>/forge-data` (or the directory named by `DEAS_FORGE_DATA`) takes precedence. Missing files use the bundle; invalid or unreadable existing overrides remain errors, not silent replacement. `character-corrections.json` remains an optional local override; upstream does not ship this file.
 
 | File | Upstream source | Preparation |
 | --- | --- | --- |
-| `forge-pack.json` | Prompt, registry, guidance and tool loaders | `node tools/export-forge-pack.mjs /path/to/PromptForge 29a37c4e43f144f6ff4c0bc8c02f96b440b64826`; JSON compacted without changing values |
+| `forge-pack.json` | Prompt, registry, guidance and tool loaders | `node tools/export-forge-pack.mjs /path/to/PromptForge 3786629c534f490acedebc0d8a3867952aeab778` on a clean checkout (no H3 reference documents fetched); JSON compacted without changing values. **Licence-proof H3 guide:** the shipped H3 video guide (`shared.video_guides.h3.system`) is only PromptForge's own reduced note — MiniMax's official H3 prompt-writing guides (`prompts/video/h3/skill/`, separately licensed under the MiniMax H3 Community License and absent from git) are never shipped. A user-supplied `h3-guide.md` in this same directory replaces the reduced guide at load time (`Pack::apply_h3_guide_override`); users obtain the official guide themselves under its terms. Missing or blank `h3-guide.md` leaves the reduced guide in place. |
 | `randomizer.json` | `config/randomizer.json` | Unchanged |
 | `tags.sqlite` | `data/seed/tags.sqlite` | SQLite backup, journal mode DELETE, integrity checked |
 | `character_traits.sqlite` | `data/seed/character_traits.sqlite` | SQLite backup, journal mode DELETE, integrity checked |

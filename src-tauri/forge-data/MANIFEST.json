@@ -1,10 +1,10 @@
 {
   "repository": "https://github.com/yoimtrashgaming-prog/PromptForge-Public",
-  "commit": "29a37c4e43f144f6ff4c0bc8c02f96b440b64826",
+  "commit": "3786629c534f490acedebc0d8a3867952aeab778",
   "files": {
     "forge-pack.json": {
-      "sha256": "edf3fd2b58d849017b8fce27c6326bd673e0101f5a5fb43c0bc22a221c4fb392",
-      "bytes": 45960
+      "sha256": "ba786213f8d678d33c3ec4f775653f4bfbe551f00bb61eb1f74f302cf9679204",
+      "bytes": 45120
     },
     "randomizer.json": {
       "sha256": "9d95aeb3a73fe02669838c7db4f6e1f0a1a702b882d4079b90480e2326f182a3",

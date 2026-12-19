@@ -79,14 +79,14 @@ const HYPERFLOW_REVISION: &str = "356649c32dca9a1dd46608d530ccb5e025fb338d";
 // Optional Dial Rack pack for the experimental MiniMax H3 dials (docs/DIALS.md). The pin is a commit of
 // matlowai/ComfyUI-Dials; to control updates, fork that repository and point both constants at the fork.
 const DIALS: &str = "https://github.com/matlowai/ComfyUI-Dials.git";
-const DIALS_REVISION: &str = "9a6b474b3ecd53190ae6cd84c01e3a5605ab36f3";
+const DIALS_REVISION: &str = "5984e0865fa1e989c4791012042fb8a9d0b720b7";
 /// Triton build for Windows matching the CUDA 13 Torch 2.15 profiles — x86_64 (cu134) and
 /// ARM64 (cu135): Triton 3.9 <-> Torch 2.15 is the officially guaranteed pairing (triton-windows
 /// release notes), and PyPI ships win_amd64 + win_arm64 wheels. Linux wheels pull `triton~=3.9.0`
 /// through Torch itself. Needed by Torch Compile's inductor backend and Triton-based nodes.
 const WINDOWS_TRITON: &str = "triton-windows==3.9.0.post30";
 const KJNODES: &str = "https://github.com/kijai/ComfyUI-KJNodes.git";
-const KJNODES_REVISION: &str = "d3cfe21625e5170126ce06fbfcfe1d88108688c3";
+const KJNODES_REVISION: &str = "01cec8f4519e35fdbd4f3e40c8e72bcf3fe692db";
 #[path = "install_torch.rs"]
 pub(crate) mod torch_profile;
 /// Re-exported so backend commands can name the GPU types in their signatures.

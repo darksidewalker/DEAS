@@ -1,5 +1,9 @@
 # News
 
+## 0.4.20
+
+- **Upstream pins refreshed and the H3 guide made licence-proof.** KJNodes and ComfyUI-Dials move to their December heads (reviewed diffs, same node signatures) and PromptForge data is re-exported from 17 Dec 2026. Chat's MiniMax H3 guide no longer ships MiniMax's official documents: a DEAS-authored generic guide covers the structure without a licence, and a user-supplied `h3-guide.md` restores the full official guide.
+
 ## 0.4.18
 
 - **Added: keep track of what you posted.** Record where a file was posted (Civitai, link, date) in Library → Media, filter by *Posted* / *Not posted*, and see ✓ badges on posted tiles. Exports from TVE Finish and Movie Maker remember the clips they were made from.

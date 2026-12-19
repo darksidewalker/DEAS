@@ -98,7 +98,47 @@ impl Pack {
             .map(|o| o.defaults.image_reference_roles.0)
             .unwrap_or_default();
         pack.add_deas_models(&path.with_file_name("deas-models.json"))?;
+        pack.apply_h3_guide_override(&path.with_file_name("h3-guide.md"));
         Ok(pack)
+    }
+
+    /// Licence-proof H3 guide, in precedence order: a user-supplied `h3-guide.md`
+    /// beside `forge-pack.json` (the same directory as `DEAS_FORGE_DATA` /
+    /// `<environment>/forge-data`) — fetched by the consent-gated H3 guide
+    /// download, or supplied by the user — replaces the shipped guide; else, when
+    /// the pack only carries PromptForge's reduced note, the bundled DEAS-authored
+    /// generic guide takes over, so H3 works without any licence. MiniMax's own
+    /// documents are never shipped. Missing, unreadable or blank files leave the
+    /// previous guide untouched.
+    fn apply_h3_guide_override(&mut self, path: &Path) {
+        if let Ok(bytes) = std::fs::read(path) {
+            if bytes.len() <= 1024 * 1024 {
+                if let Ok(text) = String::from_utf8(bytes) {
+                    if !text.trim().is_empty() {
+                        if let Some(guide) = self.shared.video_guides.get_mut("h3") {
+                            guide.system = text;
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+        let reduced = self
+            .shared
+            .video_guides
+            .get("h3")
+            .is_some_and(|g| g.system.starts_with("# Note on reference material"));
+        if reduced {
+            if let Some(bytes) = super::data::bundled("h3-generic-guide.md") {
+                if let Ok(text) = std::str::from_utf8(bytes) {
+                    if !text.trim().is_empty() {
+                        if let Some(guide) = self.shared.video_guides.get_mut("h3") {
+                            guide.system = text.to_owned();
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// DEAS-owned writers (`deas-models.json`) for models the upstream pack lacks: each
@@ -278,4 +318,83 @@ pub fn segment_tail(pack: &Pack, model: &PackModel, labels: &[String]) -> String
         }
     }
     parts.join(SEPARATOR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_pack(dir: &Path) {
+        let pack = serde_json::json!({
+            "source": {"project": "PromptForge", "commit": "test"},
+            "config": {}, "defaults": {},
+            "shared": {"video_guides": {"h3": {"label": "MiniMax H3", "system": "REDUCED"}}},
+            "models": {}
+        });
+        std::fs::write(
+            dir.join("forge-pack.json"),
+            serde_json::to_vec(&pack).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn h3_guide_override_replaces_only_with_a_supplied_file() {
+        let dir = std::env::temp_dir().join(format!("deas-pack-h3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        minimal_pack(&dir);
+        assert_eq!(
+            Pack::load(&dir.join("forge-pack.json"))
+                .unwrap()
+                .shared
+                .video_guides["h3"]
+                .system,
+            "REDUCED"
+        );
+        std::fs::write(dir.join("h3-guide.md"), "FULL OFFICIAL GUIDE").unwrap();
+        assert_eq!(
+            Pack::load(&dir.join("forge-pack.json"))
+                .unwrap()
+                .shared
+                .video_guides["h3"]
+                .system,
+            "FULL OFFICIAL GUIDE"
+        );
+        std::fs::write(dir.join("h3-guide.md"), "  \n").unwrap();
+        assert_eq!(
+            Pack::load(&dir.join("forge-pack.json"))
+                .unwrap()
+                .shared
+                .video_guides["h3"]
+                .system,
+            "REDUCED"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reduced_h3_note_falls_back_to_the_bundled_generic_guide() {
+        let dir = std::env::temp_dir().join(format!("deas-pack-h3-generic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        minimal_pack(&dir);
+        // A pack carrying only PromptForge's reduced note gets the DEAS generic guide.
+        let raw = std::fs::read_to_string(dir.join("forge-pack.json")).unwrap();
+        std::fs::write(
+            dir.join("forge-pack.json"),
+            raw.replace("REDUCED", "# Note on reference material\\n\\nreduced"),
+        )
+        .unwrap();
+        let guide = Pack::load(&dir.join("forge-pack.json"))
+            .unwrap()
+            .shared
+            .video_guides["h3"]
+            .system
+            .clone();
+        assert!(
+            guide.starts_with("# MiniMax H3 — DEAS generic guide"),
+            "{guide}"
+        );
+        assert!(guide.contains("integrated_multimodal_description"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
