@@ -4,6 +4,14 @@
 
 - **Added: keep track of what you posted.** Record where a file was posted (Civitai, link, date) in Library → Media, filter by *Posted* / *Not posted*, and see ✓ badges on posted tiles. Exports from TVE Finish and Movie Maker remember the clips they were made from.
 
+## 0.4.17
+
+- **Added: copy a generation's prompt, negative prompt or parameters.** Studio's Metadata dock, Library → Media details and Review Info gain a copy row: **Copy prompt**, **Copy negative prompt** and **Copy parameters** — the A1111 text Civitai parses, rebuilt from the readable settings when a file stored none. Library → Media also sorts by **Top rated** in the desktop app.
+
+## 0.4.16
+
+- **Added: frame stepping reaches Windows and Studio's input preview.** Studio's video references step on Windows/WebView2 too, and the adopted input video in Studio's preview plays through the stepping player.
+
 ## 0.4.15
 
 - **Added: take any frame of a finished video into your next run.** Step to it in Studio's preview and pick **Use frame N:** → first frame, last frame, reference or input; the Slider compare steps original and processed video together.
@@ -15,6 +23,10 @@
 ## 0.4.13
 
 - **Added: step videos frame by frame.** The player in Library → Media and Movie Maker has one-frame back/forward buttons and a frame counter; **,** / **.** or **Shift+←** / **Shift+→** do the same.
+
+## 0.4.12
+
+- **Added: Free RAM/VRAM now, and a Backend → Memory pane.** One click frees the card like ComfyUI's **Unload Models** + **Free model and node cache** (Quick Settings and the new Memory pane); the pane keeps the standing choices — free VRAM after each render, free at queue end, and the idle-model-RAM watchdog. People are labelled **Subject 1**, **Subject 2** … — the word the video model itself uses.
 
 ## 0.4.11
 
