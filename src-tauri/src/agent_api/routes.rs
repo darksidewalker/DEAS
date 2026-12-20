@@ -45,6 +45,7 @@ use super::spool::{self, AppendError, DeleteOutcome, QueueRow, RowStatus};
 use super::uploads::{self, UploadKind};
 use super::wait::{self, Wait};
 use super::watchdog::{self, FAULT_SEVER};
+use super::wizards;
 use super::PlaneState;
 use crate::logs::{self, Source};
 use std::collections::BTreeMap;
@@ -95,7 +96,7 @@ pub(crate) struct RouteDef {
 /// `/v1/status`, `/v1/cycle` and `/v1/health` stay
 /// answerable while the generation side is busy. The pin test enumerates the Render set
 /// exactly; a new long holder has to be added there or the pin fails.
-pub(crate) const ROUTE_INDEX: [RouteDef; 54] = [
+pub(crate) const ROUTE_INDEX: [RouteDef; 55] = [
     RouteDef {
         method: "GET",
         path: "/v1",
@@ -167,6 +168,14 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 54] = [
         purpose: "the family plugin's families: id, loader, pipelines, stock defaults and the modes this build runs for each",
         operation: "families",
         handler: families_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/wizards",
+        lane: Lane::Control,
+        purpose: "the Dark Wizards surface: every wizard descriptor from src/wizards/builtin.json with its installed model seats per strategy and video method (path-free identity rows), the options the Studio wizard would offer",
+        operation: "wizards",
+        handler: wizards_route,
     },
     RouteDef {
         method: "GET",
@@ -628,6 +637,10 @@ fn defaults_route(state: State<PlaneState>, request: Request) -> BoxFuture<'stat
 
 fn families_route(_state: State<PlaneState>, _request: Request) -> BoxFuture<'static, Response> {
     Box::pin(families_surface().map(IntoResponse::into_response))
+}
+
+fn wizards_route(state: State<PlaneState>, _request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(wizards::wizards_surface(state).map(IntoResponse::into_response))
 }
 
 fn defaults_write_route(
@@ -2960,7 +2973,7 @@ fn resolve_lora_bag(
 /// boot-wired index source, then the `refresh:false` snapshot reader. An absent source or
 /// an unreadable snapshot is the honest `libraryScanRequired` naming the scan remedy —
 /// never an empty-library claim over an unreadable index.
-fn library_entries(state: &PlaneState) -> Result<Vec<resolver::LibraryEntry>, ApiError> {
+pub(crate) fn library_entries(state: &PlaneState) -> Result<Vec<resolver::LibraryEntry>, ApiError> {
     let Some(source) = state.index_source() else {
         return Err(ApiError::new(ErrorKind::LibraryScanRequired).with_hint(
             "no library index source is wired: open the DEAS environment so its saved model folders are readable, then POST /v1/scan if the library index is cold",
@@ -5790,7 +5803,7 @@ mod tests {
         // The complement is the fast-handlers list: every Control row must appear here,
         // so a row that starts holding a permit (a new wait-door, a byte writer) fails
         // this pin until it is placed in a lane deliberately.
-        const CONTROL_ROWS: [(&str, &str); 49] = [
+        const CONTROL_ROWS: [(&str, &str); 50] = [
             ("GET", "/v1"),
             ("GET", "/v1/health"),
             ("GET", "/v1/status"),
@@ -5800,6 +5813,7 @@ mod tests {
             ("GET", "/v1/errors"),
             ("GET", "/v1/openapi.json"),
             ("GET", "/v1/families"),
+            ("GET", "/v1/wizards"),
             ("GET", "/v1/defaults"),
             ("POST", "/v1/defaults"),
             ("GET", "/v1/queue"),

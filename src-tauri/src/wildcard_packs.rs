@@ -448,7 +448,7 @@ impl<C: ChoiceCatalog> Expansion<'_, C> {
                 .last()
                 .and_then(|parent| parent.rsplit_once('/'))
                 .filter(|_| !name.contains('/'))
-                .ok_or_else(&unknown)?;
+                .ok_or_else(unknown)?;
             resolved = format!("{folder}/{name}");
             let count = self
                 .lists

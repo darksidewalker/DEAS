@@ -60,6 +60,7 @@ mod transport;
 mod uploads;
 mod wait;
 mod watchdog;
+mod wizards;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
