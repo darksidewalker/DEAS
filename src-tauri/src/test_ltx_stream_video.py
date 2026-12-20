@@ -79,6 +79,21 @@ class MappedSinkTests(unittest.TestCase):
         self.assertAlmostEqual(float(last.max()), 1.0)
         self.assertTrue(all(0.0 <= float(f.min()) and float(f.max()) <= 1.0 for f in collected))
 
+    def test_mapped_sink_accepts_bf16_decode_chunks(self):
+        # The VAE decodes in vae_dtype (bf16 on GPU); stock order casts to
+        # vae_output_dtype() (float32) before process_output. The mapped sink
+        # must do the same, or every first chunk dies on the float32 law.
+        import torch
+        module = owned()
+        collected = []
+        sink = module.FrameSink((1, 3, 2, 4, 4), lambda f: collected.append(f.clone()), lambda: None)
+        mapped = module._MappedSink(sink, lambda t: t.add_(1.0).div_(2.0).clamp_(0.0, 1.0))
+        mapped[:, :, 0:2].copy_(torch.full((1, 3, 2, 4, 4), -1.0, dtype=torch.bfloat16))
+        mapped.finish()
+        self.assertEqual(len(collected), 2)
+        self.assertEqual(collected[0].dtype, torch.float32)
+        self.assertAlmostEqual(float(collected[0].min()), 0.0)
+
     def test_mapped_sink_rejects_a_mapping_that_leaves_the_unit_range(self):
         import torch
         module = owned()

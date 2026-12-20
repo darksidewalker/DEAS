@@ -972,7 +972,11 @@ class _MappedWrite:
         self.write, self.mapping = write, mapping
 
     def copy_(self, part):
-        return self.write.copy_(self.mapping(part))
+        import torch
+        # Stock order is decode in vae_dtype -> cast to vae_output_dtype()
+        # (float32) -> process_output; cast first so the in-place mapping
+        # runs in float32 and the sink's float32 law sees the same values.
+        return self.write.copy_(self.mapping(part.to(torch.float32)))
 
 
 class _MappedSink:
@@ -994,8 +998,10 @@ class _MappedSink:
         return self.sink.shape
 
     def copy_(self, part):
-        # Whole-remainder protocol: map first, write immediately, hand back what the stock sink returns.
-        return self.sink.copy_(self.mapping(part))
+        # Whole-remainder protocol: cast to float32 first (stock order), map,
+        # write immediately, hand back what the stock sink returns.
+        import torch
+        return self.sink.copy_(self.mapping(part.to(torch.float32)))
 
     def finish(self):
         return self.sink.finish()

@@ -934,7 +934,9 @@ pub(crate) fn validate_selected_context(
                         &source.dir.path.join(&source.name),
                     );
                 source.verify()?;
-                if detected.as_deref().is_some_and(|id| id != expected)
+                if detected
+                    .as_deref()
+                    .is_some_and(|id| !crate::model_families::family_matches_intent(expected, id))
                     || (expected.starts_with("ace-step") && detected.is_none())
                 {
                     return Err(
@@ -2851,6 +2853,47 @@ mod tests {
             Some("ace-step-1-5-turbo")
         )
         .is_err());
+    }
+
+    #[test]
+    fn ltx_25_native_checkpoint_loads_under_ltx_2_intent() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("diffusion_models");
+        std::fs::create_dir(&dir).unwrap();
+        // Native LTX 2.5 header (AVTransformer config + model_version 2.5), as detected in
+        // model_families::ltx_25_is_told_from_ltx_23_by_architecture_or_model_version_metadata.
+        let mut head = serde_json::json!({"audio_to_video_attn.to_q.weight": {"dtype":"BF16","shape":[1],"data_offsets":[0,2]}});
+        head["__metadata__"] = serde_json::json!({"config": serde_json::json!({"transformer":{"_class_name":"AVTransformer3DModel"}}).to_string(), "model_version":"2.5.0"});
+        let text = serde_json::to_vec(&head).unwrap();
+        let mut bytes = (text.len() as u64).to_le_bytes().to_vec();
+        bytes.extend(text);
+        bytes.extend([0, 0]); // payload exactly covers data_offsets [0, 2]
+        let path = dir.join("ltx-2.5-22b-dev.safetensors");
+        std::fs::write(&path, bytes).unwrap();
+        let roots = [root.path().to_owned()];
+        // Studio emits family ltx-2 (video.intentFamily) for a 2.5 selection.
+        assert!(validate_selected_family(
+            &roots,
+            "diffusionModels",
+            "ltx-2.5-22b-dev.safetensors",
+            Some("ltx-2")
+        )
+        .is_ok());
+        assert!(validate_selected_family(
+            &roots,
+            "diffusionModels",
+            "ltx-2.5-22b-dev.safetensors",
+            Some("ltx-2.5")
+        )
+        .is_ok());
+        assert!(validate_selected_family(
+            &roots,
+            "diffusionModels",
+            "ltx-2.5-22b-dev.safetensors",
+            Some("wan")
+        )
+        .unwrap_err()
+        .contains("MODEL_FAMILY_MISMATCH"));
     }
 
     #[test]

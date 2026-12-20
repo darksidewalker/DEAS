@@ -446,7 +446,16 @@ pub fn update(id: &str, action: Action) -> Result<Value, String> {
             Action::Volume { volume } => p.command(&["set", "volume", &volume.to_string()])?,
             Action::Status => {
                 p.poll();
-                return Ok(p.status.borrow().clone());
+                // mpv's estimated-frame-number does not update through the GL render
+                // context, so the counter froze on frame 1 while position advanced.
+                // Derive it from position x fps exactly like the web player does.
+                let mut status = p.status.borrow().clone();
+                let fps = status["fps"].as_f64().unwrap_or(0.0);
+                let position = status["position"].as_f64().unwrap_or(0.0);
+                if fps.is_finite() && fps > 0.0 && position.is_finite() && position >= 0.0 {
+                    status["frame"] = json!((position * fps + 1e-6).floor() as i64);
+                }
+                return Ok(status);
             }
             Action::Close | Action::PreviewError => unreachable!(),
         };

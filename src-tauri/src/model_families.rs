@@ -137,6 +137,22 @@ struct CondNode {
 struct VideoPoints {
     #[serde(default, rename = "modelSlots")]
     model_slots: Vec<ModelSlot>,
+    /// Intent/graph family a catalog family runs as when it differs from its own id
+    /// (LTX 2.5 runs as `ltx-2`: the compiler differs only in encoder loading).
+    #[serde(default, rename = "intentFamily")]
+    intent_family: Option<String>,
+}
+
+/// True when a header-detected family may back an intent for `expected`: identical ids, or
+/// the detected family declares `expected` as its `intentFamily` (a native LTX 2.5 checkpoint
+/// detected as `ltx-2.5` is exactly what an `ltx-2` intent loads). The converse does not hold:
+/// an `ltx-2` intent naming a 2.3 file is fine, but a `ltx-2.5` intent must not accept 2.3.
+pub(crate) fn family_matches_intent(expected: &str, detected: &str) -> bool {
+    expected == detected
+        || families()
+            .iter()
+            .find(|f| f.id == detected)
+            .is_some_and(|f| f.video.intent_family.as_deref() == Some(expected))
 }
 
 /// Slot ids a family declares for a multi-file checkpoint, the primary slot first
@@ -1390,6 +1406,18 @@ pub fn detect_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intent_family_alias_accepts_only_the_declaring_family() {
+        assert!(family_matches_intent("ltx-2", "ltx-2"));
+        // Native LTX 2.5 checkpoints detect as ltx-2.5 but run as ltx-2 intents.
+        assert!(family_matches_intent("ltx-2", "ltx-2.5"));
+        assert!(family_matches_intent("ltx-2.5", "ltx-2.5"));
+        // Not symmetric: an ltx-2.5 intent must not accept a 2.3 file, nor any other family.
+        assert!(!family_matches_intent("ltx-2.5", "ltx-2"));
+        assert!(!family_matches_intent("wan", "ltx-2.5"));
+        assert!(!family_matches_intent("ltx-2", "wan"));
+    }
 
     #[test]
     fn split_checkpoint_slots_are_family_data() {

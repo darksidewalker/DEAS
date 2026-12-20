@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.28
+
+- **Fixed: native LTX 2.5 checkpoints rejected with `MODEL_FAMILY_MISMATCH`.** Studio runs a 2.5 selection as an `ltx-2` intent (`video.intentFamily`), but the selected-model gate compared the header-detected family (`ltx-2.5`) for exact equality with the intent and refused the file. The gate now accepts a detected family whose bundled `video.intentFamily` is the intent family (data-driven, not a hardcoded pair; the converse still refuses a 2.3 file under an `ltx-2.5` intent). Regression tests cover the alias at both the family-helper and the `validate_selected_family` layers. Not verified: a real native 2.5 run through the app.
+
+
+## 0.4.27 (untagged; shipped in 0.4.28)
+
+- **Fixed: native video frame counter froze on "Frame 1" while the clock advanced.** The counter was fed by mpv's `estimated-frame-number`, which does not update through the GL render context; `Action::Status` now derives `frame` from `position × fps` exactly like the web player does. Also removed the "Use frame N" send row (first/last frame, reference) from the plain browsed-media and job-output video previews — frame extraction belongs in the Analysis frame picker and the working source-video surface, not in a preview. Frame stepping itself is unchanged in ReferenceMedia, TVE Finish and the media review.
+
+## 0.4.26 (untagged; shipped in 0.4.28)
+
+- **Fixed: LTX 2.5 dev checkpoints no longer start with distilled settings.** Dev and distilled share the `model_version: 2.5` header, so the family applied its distilled defaults (8 steps, CFG 1) to every 2.5 file. The `ltx-2.5` family now declares filename variants (the existing `variants` mechanism, already applied in Studio's starting settings): `*-dev-*` starts at 15 steps / CFG 3.0 / `euler_cfg_pp` / `linear_quadratic`, `*-distilled-*` at 8 steps / CFG 1 / `euler` / `linear_quadratic` (never euler_ancestral). Values are the official LTX-2.5 Full Model vs Distilled table (ltx.io): the full model pairs 15 steps with RES4LYF `res_2s` and separate audio/video guiders, which DEAS's core `BasicScheduler` graph cannot express, so the dev variant is the closest core-only equivalent. Unverified on GPU in DEAS.
+
+## 0.4.25 (untagged; shipped in 0.4.28)
+
+- **Fixed: LTX streaming video save no longer dies at decode with `stream finalized write shape/dtype changed`.** The VideoVAE decodes in `vae_dtype` (bf16 on GPU), but `_MappedSink` applied `process_output` to the raw chunk and fed the bf16 result straight into the float32-only `FrameSink`, so the first write was rejected (generation itself completed; only the streamed save failed). The mapped sink now casts each write to float32 before `process_output`, mirroring the stock `decode -> .to(vae_output_dtype()) -> process_output` order (same fix in the Wan mapped sink). Regression test `test_mapped_sink_accepts_bf16_decode_chunks` fails on the old code and passes on the fix. Not verified: a real LTX generation through the streaming saver on GPU.
+
 ## 0.4.24
 
 - **Fixed: environments installed with the previous KJNodes pin (`d3cfe21`, 0.4.20 and earlier) no longer dead-end with `Technical error: Unsupported immutable ComfyUI-KJNodes revision`.** `validate_preview_install` returned that opaque error for any recorded `preview_ref` other than the current pin (`01cec8f`), before the pinned-revision check `pin_outdated` recognises — so choosing the folder offered no repair. A well-formed stale hex pin now reports `ComfyUI-KJNodes install does not match its pinned revision; re-provision required`, which routes to the explicit Update-environment repair preview; malformed pins still get the immutable error. `enable_preview_upgrade` also bumps a stale pin to the current one (previously it only set `preview_ref` when unset, so a repair would have re-hit the refusal in `provision`). Not verified: a real KJNodes upgrade on a throwaway backend — the stale-pin path is covered by the `outdated_pack_pin_previews_an_explicit_repair_instead_of_a_dead_end` regression test; confirm by relaunching and running Backend → Upgrade on the existing environment.

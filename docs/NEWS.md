@@ -1,5 +1,21 @@
 # News
 
+## 0.4.28
+
+- **Native LTX 2.5 models load again.** Selecting a native LTX 2.5 checkpoint no longer fails with `MODEL_FAMILY_MISMATCH`; the file is now accepted under the `ltx-2` intent it runs as.
+
+## 0.4.27
+
+- **The video frame counter keeps up.** In the Linux video player the frame number now advances with the clock instead of freezing on Frame 1, and plain previews no longer offer a frame-send row (frame extraction lives in the Analysis frame picker).
+
+## 0.4.26
+
+- **LTX 2.5 dev checkpoints start with dev settings.** A `*-dev-*` file now starts at 15 steps / CFG 3.0 instead of the distilled 8 steps / CFG 1; `*-distilled-*` files keep the distilled settings.
+
+## 0.4.25
+
+- **LTX streaming saves survive decode.** Streamed LTX video saves no longer die at decode with a shape/dtype error; the decoded chunks are cast to float32 before the sink, as in the stock path.
+
 ## 0.4.24
 
 - **Environments from before the KJNodes pin refresh open again.** Choosing an existing environment installed with the previous KJNodes revision no longer dead-ends with "Unsupported immutable ComfyUI-KJNodes revision"; it now offers the Update environment repair, which fetches the current pin and keeps models, inputs and outputs.
