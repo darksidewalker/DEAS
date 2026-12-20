@@ -1,5 +1,16 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.28 (published)
+
+Published as GitHub release `v0.4.28` (Latest, not a draft, not a prerelease), from source commit `e3c3faf7f9da8cda2342d33a8f7cddfe974344b2` (tree `26ee16b7216de5ab2319075a9cc6153cf0a66a5e`); the tag pins the built commit on both remotes. Rolls up the untagged 0.4.25–0.4.27. No hosted release CI: the four-asset set was built and published locally on the owner workstation — unsigned — via `bash build-linux.sh --release`, which staged `artifacts/releases/v0.4.28/` (Linux + cargo-xwin Windows, `SHA256SUMS`, `BUILD-MANIFEST.json`) and rebuilt the loose `artifacts/deas-linux-amd64` with a hash identical to the staged asset. Both binaries embed the current frontend bundle (`index-BgVV7hOK.js`).
+
+Server-side asset digests verified by downloading the published set into a fresh directory (`sha256sum -c` all OK, byte-identical to the staged set): `deas-linux-amd64` `08dccfd8358883cd89f3b04778fad08407722af878cd6cb9b0cf5fc286a0134d` (derived glibc floor **2.39** via `objdump -T`; `ldd` reports no missing libraries), `deas.exe` `deeb8dd5997350f17125dd49702ea7fd85ae273be92d2e97b6c0e4f7c786d478` (cargo-xwin MSVC cross-build; benign `LNK4099` missing-debug-info linker warning), `BUILD-MANIFEST.json` `ae2e91d7dd9e98817a496d712b937121150247670691cc499410e0a5081fef09`, `SHA256SUMS` `d01ad9da758cda551741f5abf00bcc2185553b578e44c38b300eb41cf00e90f2`.
+
+Fresh gates on the release tree: `npm run typecheck` clean; `test:core` pass; Vitest **2823/2823**; `cargo fmt --check` clean; `cargo clippy --locked --release --lib --bins -D warnings` clean; serial `cargo test --locked --lib -- --test-threads=1` **2566 passed / 2 failed / 92 ignored** — the two failures are the documented `backend::tests` host-RAM load flakes (`no_console_python_shutdown_pipe_wakes_asyncio_and_runs_finally`, `stop_allows_python_finally_and_drains_shutdown_output_before_restarting`), green on a serial module rerun (38 passed); `src/backend.rs` was untouched this cycle; `cargo xwin check` + `cargo xwin clippy --all-targets -D warnings` clean. The LTX 2.5 gate fix is covered by the `intent_family_alias_accepts_only_the_declaring_family` and `ltx_25_native_checkpoint_loads_under_ltx_2_intent` regression tests.
+
+Not runtime-accepted (honest gaps): the cross-built `deas.exe` (its first real Windows launch is the acceptance test); a real native LTX 2.5 run through the app; a real LTX generation through the streaming saver on GPU; deb/AppImage/NSIS installers were skipped (no `patchelf`/`makensis` on the build host).
+
+
 ## Release 0.4.24 (published)
 
 Published as GitHub release `v0.4.24` (Latest, not a draft, not a prerelease), from source commit `dac703b3462d38c5383f2b8a179323e58821287d` (tree `d48afe420166b924117012c0e045b4c3836bcbde`); the tag pins the built commit on both remotes. No hosted release CI: the four-asset set was built and published locally on the owner workstation — unsigned — via `bash build-linux.sh --release`, which staged `artifacts/releases/v0.4.24/` (Linux + cargo-xwin Windows, `SHA256SUMS`, `BUILD-MANIFEST.json`) and rebuilt the loose `artifacts/deas-linux-amd64` with a hash identical to the staged asset. Both binaries embed the current frontend bundle (`index-C_LqHCAL.js`).
