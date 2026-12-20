@@ -10,6 +10,67 @@ pub(crate) mod ace;
 #[path = "jobs_music_flash.rs"]
 pub(crate) mod flash;
 
+/// The saver's format law, shared by all three music arms: `SaveAudioAdvanced`
+/// (comfy_extras/nodes_audio.py) takes format flac|mp3|opus; mp3 carries a quality
+/// (V0|128k|320k, node default V0) and opus a quality (64k..320k, node default 128k).
+/// FLAC takes no quality. The stock compile keeps format "flac" with no quality key;
+/// an `audioFormat` intent key rides the saver node verbatim.
+pub(crate) const AUDIO_FORMATS: [&str; 3] = ["flac", "mp3", "opus"];
+pub(crate) const AUDIO_MP3_QUALITIES: [&str; 3] = ["V0", "128k", "320k"];
+pub(crate) const AUDIO_OPUS_QUALITIES: [&str; 5] = ["64k", "96k", "128k", "192k", "320k"];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct AudioFormat {
+    pub format: String,
+    pub quality: Option<String>,
+}
+
+/// Validates one `audioFormat` value the way the saver node reads it: the format is
+/// one of the three, and a quality rides only mp3/opus (flac takes none).
+pub(crate) fn valid_audio_format(a: &AudioFormat) -> Result<(), String> {
+    if !AUDIO_FORMATS.contains(&a.format.as_str()) {
+        return Err(format!(
+            "Invalid audioFormat.format: one of {}",
+            AUDIO_FORMATS.join("|")
+        ));
+    }
+    match (a.format.as_str(), &a.quality) {
+        ("flac", Some(_)) => Err("Invalid audioFormat: flac carries no quality".to_owned()),
+        ("mp3", Some(q)) if AUDIO_MP3_QUALITIES.contains(&q.as_str()) => Ok(()),
+        ("mp3", Some(_)) => Err(format!(
+            "Invalid audioFormat.quality: one of {}",
+            AUDIO_MP3_QUALITIES.join("|")
+        )),
+        ("mp3", None) => Ok(()),
+        ("opus", Some(q)) if AUDIO_OPUS_QUALITIES.contains(&q.as_str()) => Ok(()),
+        ("opus", Some(_)) => Err(format!(
+            "Invalid audioFormat.quality: one of {}",
+            AUDIO_OPUS_QUALITIES.join("|")
+        )),
+        ("opus", None) => Ok(()),
+        _ => unreachable!("format already checked"),
+    }
+}
+
+/// The saver node's inputs for one intent: format always, quality only when the
+/// format carries one (the node's DynamicCombo takes quality for mp3/opus only).
+pub(crate) fn audio_saver_inputs(
+    audio: Value,
+    prefix: &str,
+    format: Option<&AudioFormat>,
+) -> Value {
+    match format {
+        Some(a) => match &a.quality {
+            Some(q) => {
+                json!({"audio": audio, "filename_prefix": prefix, "format": a.format, "quality": q})
+            }
+            None => json!({"audio": audio, "filename_prefix": prefix, "format": a.format}),
+        },
+        None => json!({"audio": audio, "filename_prefix": prefix, "format": "flac"}),
+    }
+}
+
 /// Every class the graphs can emit; prepare() checks the compiled graph's nodes against object_info.
 /// (`CheckpointLoaderSimple`/`KSampler` are already core-required.)
 pub(crate) const MUSIC_NODES: [&str; 12] = [
@@ -74,6 +135,7 @@ struct Intent {
     abc: Option<Abc>,
     source_audio: Option<String>,
     audio_encoder: Option<String>,
+    audio_format: Option<AudioFormat>,
 }
 
 fn range(name: &str, v: f64, min: f64, max: f64) -> Result<(), String> {
@@ -168,6 +230,9 @@ fn validate(i: &Value) -> Result<Intent, String> {
     if let Some(a) = &m.abc {
         abc_settings(a)?;
     }
+    if let Some(f) = &m.audio_format {
+        valid_audio_format(f)?;
+    }
     Ok(m)
 }
 
@@ -192,7 +257,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         "L":{"class_type":"EmptyYuE2LatentAudio","inputs":{"seconds":["M",1],"batch_size":1}},
         "S":{"class_type":"KSampler","inputs":{"model":["1",0],"positive":["M",0],"negative":["Z",0],"latent_image":["L",0],"seed":m.seed,"steps":m.steps,"cfg":m.cfg,"sampler_name":m.sampler,"scheduler":m.scheduler,"denoise":1.0}},
         "D":{"class_type":"VAEDecodeAudio","inputs":{"samples":["S",0],"vae":["1",2]}},
-        "7":{"class_type":"SaveAudioAdvanced","inputs":{"audio":["D",0],"filename_prefix":m.output_prefix,"format":"flac"}}
+        "7": {"class_type":"SaveAudioAdvanced","inputs":audio_saver_inputs(json!(["D",0]), &m.output_prefix, m.audio_format.as_ref())}
     });
     if let Some(a) = &m.abc {
         graph["A"] = json!({"class_type":"YuE2GenerateABC","inputs":{"clip":["1",1],"style":m.style,"lyrics":m.lyrics,"seed":m.seed,"mode":mode,"max_abc_tokens":a.max_tokens,"temperature":a.temperature,"top_p":a.top_p,"top_k":a.top_k,"repetition_penalty":a.repetition_penalty,"penalty_window":a.penalty_window}});

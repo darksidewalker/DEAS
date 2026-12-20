@@ -190,12 +190,13 @@ pub(crate) const MUSIC_REQUIRED_FIELDS: [&str; 16] = [
 ];
 
 /// The music arm's optional intent keys: the whole `Option` half of the stock struct
-/// (`abc`, `sourceAudio`, `audioEncoder`). The arm's deny law is absolute — the stock
-/// derive is `deny_unknown_fields` — so the emitted key set is exactly
+/// (`abc`, `sourceAudio`, `audioEncoder`, `audioFormat`). The arm's deny law is absolute —
+/// the stock derive is `deny_unknown_fields` — so the emitted key set is exactly
 /// `MUSIC_REQUIRED_FIELDS` plus the members of this list the request carried. No LoRA
 /// bag, no `options` bag, no image key can ride a music intent, and the whitelist
-/// test says so.
-static MUSIC_PASSTHROUGH_KEYS: [&str; 3] = ["abc", "sourceAudio", "audioEncoder"];
+/// test says so. `audioFormat` is shared by all three arms (each stock Intent counts
+/// it as an Option field), so it rides every music door.
+static MUSIC_PASSTHROUGH_KEYS: [&str; 4] = ["abc", "sourceAudio", "audioEncoder", "audioFormat"];
 
 /// The music arm's YuE2 family. Stock dispatch is one test
 /// (`jobs_music::compile`: `if i["family"] != "yue2" { return ace::compile(i) }`);
@@ -3962,6 +3963,13 @@ fn fill_music_ace(
                 }
                 extras.insert("loras".to_owned(), value.clone());
             }
+            "audioFormat" => {
+                let fmt: crate::jobs_music::AudioFormat = serde_json::from_value(value.clone())
+                    .map_err(|e| invalid(format!("Invalid audioFormat: {e}")))?;
+                crate::jobs_music::valid_audio_format(&fmt)
+                    .map_err(|e| invalid(format!("Invalid audioFormat: {e}")))?;
+                extras.insert("audioFormat".to_owned(), value.clone());
+            }
             "generation" | "abc" | "sourceAudio" | "audioEncoder" => {
                 return Err(invalid(format!(
                     "'{key}' is a YuE2 music key: the stock ACE-Step struct is deny_unknown_fields and counts no '{key}' (jobs_music_ace::Intent) — the ACE arm carries its settings in the required 'ace' block and runs mode t2m with no cover row"
@@ -3969,7 +3977,7 @@ fn fill_music_ace(
             }
             other => {
                 return Err(invalid(format!(
-                    "'{other}' is not an intent key the '{}' door accepts on an ACE-Step family; the closed set is the slots {SLOT_KEYS:?}, the control keys seed/style/lyrics/planning/maxDuration/ace, the loras bag, and the reference arrays images/videos/audio (all three have no ACE intent key and are refused)",
+                    "'{other}' is not an intent key the '{}' door accepts on an ACE-Step family; the closed set is the slots {SLOT_KEYS:?}, the control keys seed/style/lyrics/planning/maxDuration/ace, the loras bag, the audioFormat block, and the reference arrays images/videos/audio (all three have no ACE intent key and are refused)",
                     spec.mode
                 )));
             }
@@ -4095,6 +4103,7 @@ fn fill_music_flash(
     let mut fields = defaults::resolve(Some(family), Some(spec.mode), request_dials, sheet);
     let mut slots = Slots::default();
     let mut seed_request: Option<&Value> = None;
+    let mut extras = Map::new();
 
     for (key, value) in request_extras.into_iter().flatten() {
         if DIAL_NAMES.contains(&key.as_str()) {
@@ -4135,6 +4144,13 @@ fn fill_music_flash(
                     "'diffusion' is not a key the flash door accepts: the family is the official all-in-one checkpoint (loader: checkpoint) and the stock flash Intent counts no component field — the split triple has no lane (jobs_music_flash.rs, deny_unknown_fields)".to_owned(),
                 ));
             }
+            "audioFormat" => {
+                let fmt: crate::jobs_music::AudioFormat = serde_json::from_value(value.clone())
+                    .map_err(|e| invalid(format!("Invalid audioFormat: {e}")))?;
+                crate::jobs_music::valid_audio_format(&fmt)
+                    .map_err(|e| invalid(format!("Invalid audioFormat: {e}")))?;
+                extras.insert("audioFormat".to_owned(), value.clone());
+            }
             "ace" | "generation" | "sourceAudio" | "audioEncoder" | "planning" => {
                 return Err(invalid(format!(
                     "'{key}' is not an intent key the flash door accepts: the stock flash Intent counts the two text keys, the bool abc, the grid maxDuration, the seed and the slots — the ACE block, the YuE2 generation block, the cover keys and the planning word belong to the other music arms"
@@ -4147,7 +4163,7 @@ fn fill_music_flash(
             }
             other => {
                 return Err(invalid(format!(
-                    "'{other}' is not an intent key the '{}' door accepts on an ACE Music Flash family; the closed set is the slots {SLOT_KEYS:?} and the control keys style/lyrics/seed/maxDuration/abc",
+                    "'{other}' is not an intent key the '{}' door accepts on an ACE Music Flash family; the closed set is the slots {SLOT_KEYS:?}, the control keys style/lyrics/seed/maxDuration/abc and the audioFormat block",
                     spec.mode
                 )));
             }
@@ -4241,7 +4257,7 @@ fn fill_music_flash(
         seed_mode,
         seed_mode_source,
         seed_value_source,
-        extras: Map::new(),
+        extras,
         slots,
         dropped: Vec::new(),
         recipe_id: MUSIC_RECIPE_ID,
@@ -4353,8 +4369,14 @@ fn check_music_passthrough_shape(key: &str, value: &Value) -> Result<(), ApiErro
             }
             Ok(())
         }
+        "audioFormat" => {
+            let fmt: crate::jobs_music::AudioFormat = serde_json::from_value(value.clone())
+                .map_err(|e| invalid(format!("Invalid audioFormat: {e}")))?;
+            crate::jobs_music::valid_audio_format(&fmt)
+                .map_err(|e| invalid(format!("Invalid audioFormat: {e}")))
+        }
         other => {
-            unreachable!("MUSIC_PASSTHROUGH_KEYS holds only abc/sourceAudio/audioEncoder: {other}")
+            unreachable!("MUSIC_PASSTHROUGH_KEYS holds only abc/sourceAudio/audioEncoder/audioFormat: {other}")
         }
     }
 }
@@ -11053,6 +11075,64 @@ mod tests {
     }
 
     #[test]
+    fn audio_format_rides_the_music_intent_on_every_arm() {
+        // YuE2 arm: the block rides the extras lane into the flat intent verbatim.
+        let mut request = music_slots();
+        extend(
+            &mut request,
+            r#"{"audioFormat":{"format":"mp3","quality":"320k"}}"#,
+        );
+        let intent = fill("yue2", "music", None, &sheet("{}"), Some(&request))
+            .expect("music fills")
+            .plan()
+            .complete_or_refuse()
+            .expect("complete");
+        assert_eq!(intent["audioFormat"]["format"], "mp3");
+        assert_eq!(intent["audioFormat"]["quality"], "320k");
+        // ACE arm: the same block rides its extras lane.
+        let mut request = ace_slots("ace/ace.safetensors");
+        extend(
+            &mut request,
+            r#"{"audioFormat":{"format":"opus","quality":"192k"}}"#,
+        );
+        let intent = fill("ace-step-1-0", "music", None, &sheet("{}"), Some(&request))
+            .expect("ace music fills")
+            .plan()
+            .complete_or_refuse()
+            .expect("complete");
+        assert_eq!(intent["audioFormat"]["format"], "opus");
+        assert_eq!(intent["audioFormat"]["quality"], "192k");
+        // Flash arm: same again.
+        let mut request = music_slots();
+        extend(&mut request, r#"{"audioFormat":{"format":"mp3"}}"#);
+        let intent = fill(
+            "ace-music-flash",
+            "music",
+            None,
+            &sheet("{}"),
+            Some(&request),
+        )
+        .expect("flash music fills")
+        .plan()
+        .complete_or_refuse()
+        .expect("complete");
+        assert_eq!(intent["audioFormat"]["format"], "mp3");
+        assert!(intent["audioFormat"].get("quality").is_none());
+        // A malformed block is refused at the door, naming the key.
+        let mut request = music_slots();
+        extend(&mut request, r#"{"audioFormat":{"format":"wav"}}"#);
+        let answer = body(
+            fill("yue2", "music", None, &sheet("{}"), Some(&request))
+                .expect_err("wav is not a saver format"),
+        );
+        assert_eq!(answer["reason"], "bodyInvalid");
+        assert!(
+            hint_names(&answer, "audioFormat"),
+            "the refusal names the key: {answer}"
+        );
+    }
+
+    #[test]
     fn a_lora_on_a_music_mode_refuses_naming_the_family_has_no_loras() {
         let mut request = music_slots();
         extend(&mut request, r#"{"--lora":"one.safetensors:0.5"}"#);
@@ -11464,7 +11544,7 @@ mod tests {
             }
         }
         assert!(
-            required.len() == 11 && optional.is_empty(),
+            required.len() == 11 && optional == ["audioFormat".to_owned()],
             "the stock flash struct parsed: {required:?} | {optional:?}"
         );
         required.sort();
@@ -11483,9 +11563,10 @@ mod tests {
     fn the_ace_music_key_law_is_the_stock_ace_intent_struct_exactly() {
         // Source-lift gate (law): the YuE2 twin's gate, run against the stock ACE
         // struct. Required half vs `MUSIC_ACE_REQUIRED_FIELDS`; the struct's whole
-        // Option half is `diffusion` (a resolver-slot key, never a passthrough) and
+        // Option half is `diffusion` (a resolver-slot key, never a passthrough),
         // `loras` (Studio/Movie Maker only; this door still refuses it, see the
-        // no-loras test), and no YuE2 optional key can ride the ACE arm.
+        // no-loras test) and `audioFormat` (shared by all three arms, rides the
+        // extras lane), and no YuE2 optional key can ride the ACE arm.
         const SOURCE: &str = include_str!("../jobs_music_ace.rs");
         let start = SOURCE
             .find("struct Intent {")
@@ -11521,7 +11602,13 @@ mod tests {
             }
         }
         assert!(
-            required.len() > 10 && optional == ["diffusion".to_owned(), "loras".to_owned()],
+            required.len() > 10
+                && optional
+                    == [
+                        "diffusion".to_owned(),
+                        "loras".to_owned(),
+                        "audioFormat".to_owned()
+                    ],
             "the stock ACE struct parsed: {required:?} | {optional:?}"
         );
         required.sort();

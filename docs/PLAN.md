@@ -592,6 +592,7 @@ YuE2 delivered in 0.1.66; ACE-Step Text to Music delivered in 0.2.16 (see [MUSIC
 - [ ] Real Text to Music (Full/Melody/Off), audio and video covers, scoped cancellation.
 - [ ] Native FLAC playback on WebKitGTK and WebView2; Windows runtime.
 - [ ] ACE-Step: real-model inference for authorized local original 1.0 and representative 1.5 AIO/split Base/SFT/Turbo/XL weights, plus native Linux/Windows picker, FLAC playback/export and audio post-processing acceptance (§4.5 F3b).
+- [x] Native MP3/Opus music export (`audioFormat`, 0.4.29): all three music arms save FLAC by stock; a row may now carry `audioFormat {format, quality?}` (flac/mp3/opus, the node's own quality ladders) riding the saver node verbatim. Compiler + door + key-law tests pin it; real-model MP3/Opus playback acceptance stays under the rows above.
 
 Constraints kept from the implementation plan: signatures from one checkpoint do not cover every YuE2 variant (unknown variants stay unavailable; no filename fallback); missing optional nodes disable only the affected modes; no transcription, voice cloning, extra codecs, cloud fallback or automatic installer changes.
 

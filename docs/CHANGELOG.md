@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.29 (unreleased)
+
+- **Added: music rows can save MP3 or Opus natively (`audioFormat`).** All three music arms (YuE2, ACE-Step, ACE Music Flash) hard-wired the saver to FLAC; `SaveAudioAdvanced` itself takes `flac`/`mp3`/`opus`. A music row may now carry `audioFormat: {format, quality?}` — `flac` (stock default, no quality), `mp3` (quality `V0`|`128k`|`320k`) or `opus` (quality `64k`|`96k`|`128k`|`192k`|`320k`) — and the block rides the intent verbatim into the saver node. The door validates the block with the node's own ladder and refuses a quality beside `flac`, an unknown format or an off-ladder quality. Tests: the compiler arm tests (format/quality ride node 7, flac-with-quality refused, off-ladder refused), the door fill tests (the block rides every arm's extras lane, malformed refused by name), and the three key-law source-lift pins moved with the structs.
+
 ## 0.4.28
 
 - **Fixed: native LTX 2.5 checkpoints rejected with `MODEL_FAMILY_MISMATCH`.** Studio runs a 2.5 selection as an `ltx-2` intent (`video.intentFamily`), but the selected-model gate compared the header-detected family (`ltx-2.5`) for exact equality with the intent and refused the file. The gate now accepts a detected family whose bundled `video.intentFamily` is the intent family (data-driven, not a hardcoded pair; the converse still refuses a 2.3 file under an `ltx-2.5` intent). Regression tests cover the alias at both the family-helper and the `validate_selected_family` layers. Not verified: a real native 2.5 run through the app.

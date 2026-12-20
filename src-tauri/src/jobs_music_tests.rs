@@ -212,3 +212,43 @@ fn music_rejects_malformed_and_cross_recipe_fields() {
     assert!(compile(&json!([])).is_err());
     assert!(compile(&json!({"recipeId":"music-generation"})).is_err());
 }
+
+#[test]
+fn audio_format_rides_the_saver_node_and_validates() {
+    // The stock compile keeps flac; an audioFormat key rides the saver verbatim.
+    let mut i = full();
+    i["audioFormat"] = json!({"format":"mp3","quality":"320k"});
+    let g = compile(&i).unwrap();
+    assert_eq!(g["7"]["inputs"]["format"], "mp3");
+    assert_eq!(g["7"]["inputs"]["quality"], "320k");
+    // mp3 without a quality is legal (the node's default V0 rides the node, not us).
+    let mut i = full();
+    i["audioFormat"] = json!({"format":"mp3"});
+    let g = compile(&i).unwrap();
+    assert_eq!(g["7"]["inputs"]["format"], "mp3");
+    assert!(g["7"]["inputs"].get("quality").is_none());
+    // opus carries its own quality ladder.
+    let mut i = full();
+    i["audioFormat"] = json!({"format":"opus","quality":"192k"});
+    let g = compile(&i).unwrap();
+    assert_eq!(g["7"]["inputs"]["format"], "opus");
+    assert_eq!(g["7"]["inputs"]["quality"], "192k");
+    // flac carries no quality; the node refuses one.
+    let mut i = full();
+    i["audioFormat"] = json!({"format":"flac","quality":"320k"});
+    assert!(compile(&i).is_err(), "flac carries no quality");
+    // An unknown format or quality is refused.
+    let mut i = full();
+    i["audioFormat"] = json!({"format":"wav"});
+    assert!(compile(&i).is_err(), "wav is not a saver format");
+    let mut i = full();
+    i["audioFormat"] = json!({"format":"mp3","quality":"256k"});
+    assert!(compile(&i).is_err(), "256k is not an mp3 quality");
+    let mut i = full();
+    i["audioFormat"] = json!({"format":"opus","quality":"320k"});
+    assert!(compile(&i).is_ok(), "320k is a legal opus quality");
+    // A non-object audioFormat is refused by the deny_unknown_fields derive.
+    let mut i = full();
+    i["audioFormat"] = json!("mp3");
+    assert!(compile(&i).is_err(), "audioFormat must be an object");
+}

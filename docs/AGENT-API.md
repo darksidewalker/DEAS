@@ -826,8 +826,8 @@ word `t2m`; the intent's own `mode` field carries `t2m`. `cover` is NOT a door w
 the stock intent's second mode word, reached by SENDING AN AUDIO REFERENCE — a music row with
 an audio reference is a cover of it, one without is text-to-music.
 
-Music keys (the closed music set, beside the dials): `abc`, `sourceAudio`, `audioEncoder`, the
-per-model slots, the control keys `seed`/`style`/`lyrics`/`planning`/`maxDuration`/`generation`,
+Music keys (the closed music set, beside the dials): `abc`, `sourceAudio`, `audioEncoder`,
+`audioFormat`, the per-model slots, the control keys `seed`/`style`/`lyrics`/`planning`/`maxDuration`/`generation`,
 and the reference arrays `images`/`videos`/`audio` — that is the door's own sentence when you send
 a key it does not accept, and it is closed AND complete: the two sub-blocks refuse a key each
 (`'abc' carries an unknown key; the stock abc block is {maxTokens, temperature, topP, topK,
@@ -835,6 +835,13 @@ repetitionPenalty, penaltyWindow}`; `generation` is {temperature, topP, topK, re
 cfgScale}) and `topK`/`maxTokens`/`penaltyWindow` must be integers. The family's own defaults ride
 dial-free rows as ever. (Measured on the plane: yue2 `music` and `t2m` rows both rendered files,
 and every refusal above was provoked and quoted in `tools/deas_call.examples.md`.)
+
+`audioFormat` (all three arms — YuE2, ACE-Step, ACE Music Flash) selects the saver's output
+format: `{format, quality?}` where `format` is one of `flac` (the stock default, no quality),
+`mp3` (quality `V0`|`128k`|`320k`, node default `V0`) or `opus` (quality `64k`|`96k`|`128k`|
+`192k`|`320k`, node default `128k`). The block rides the intent verbatim into the saver node
+(`SaveAudioAdvanced`); a quality beside `flac`, an unknown format or an off-ladder quality is
+refused at the door by the same sentence the compiler gives.
 
 ACE-Step music rows also admit `loras`: the video arm's
 shape law — `{name, strength}` pairs, name = the FULL index name, the 12-hex handle or the
