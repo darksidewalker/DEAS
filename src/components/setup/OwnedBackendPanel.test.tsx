@@ -528,4 +528,16 @@ describe('AiO integration — mock installation/IPC fixtures only',()=>{
   await installFixture('failed');expect(screen.queryByRole('button',{name:'Start'})).toBeNull();
   expect(vi.mocked(invoke).mock.calls.some(([command])=>command==='native_backend_start')).toBe(false);
  });
+ it('reports the installed build and asks for a restart when it differs from the running one',async()=>{
+  vi.mocked(invoke).mockImplementation(async (c:string)=>c==='native_backend_test'?DEPS:fixture('stopped'));
+  render(<I18nProvider><OwnedBackendPanel installSucceeded onConnectExisting={vi.fn()} appVersion={{running:'0.4.28',installed:'0.4.29'}}/></I18nProvider>);
+  await screen.findByText(/Installed build v0\.4\.29/);
+  expect(screen.getByText(/Restart DEAS to run it/)).toBeTruthy();
+ });
+ it('shows no restart hint when the installed build is the running one',async()=>{
+  vi.mocked(invoke).mockImplementation(async (c:string)=>c==='native_backend_test'?DEPS:fixture('stopped'));
+  render(<I18nProvider><OwnedBackendPanel installSucceeded onConnectExisting={vi.fn()} appVersion={{running:'0.4.29',installed:'0.4.29'}}/></I18nProvider>);
+  await screen.findByText(/Installed build v0\.4\.29/);
+  expect(screen.queryByText(/Restart DEAS/)).toBeNull();
+ });
 });

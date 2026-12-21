@@ -474,6 +474,14 @@ impl Engine {
             .as_ref()
             .map(|a| a.plan().clone())
     }
+    /// The environment root the maintenance actions (update, documentation
+    /// refresh) write to: the open environment when the backend is active,
+    /// otherwise the last prepared plan (issue #113).
+    pub fn environment_root(&self) -> Result<PathBuf, String> {
+        let g = lock(&self.inner);
+        let plan = self.maintenance_plan(&g)?;
+        Ok(Path::new(&plan.request.storage_path).to_path_buf())
+    }
     pub fn shutdown_backend(&self) {
         self.backend.stop();
     }

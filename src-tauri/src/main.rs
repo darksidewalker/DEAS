@@ -260,6 +260,8 @@ fn main() {
             deas::native_update_check,
             deas::native_app_update,
             deas::native_app_restart,
+            deas::native_installed_app_version,
+            deas::native_update_docs,
             deas::native_settings_read,
             deas::native_presets_read,
             deas::native_presets_write,
