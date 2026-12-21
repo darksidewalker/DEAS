@@ -2,6 +2,8 @@
 
 ## 0.4.29
 
+- **Internal: TVE processing-plan model (PLAN P-09a).** `src/lib/tvePlan.ts` holds the per-item plan for the coming consolidated TVE queue (cut range, enhance settings, merge group, sound), its reducer, the per-item chip line and `buildPlan`, which orders Cut → Enhance → Assemble+Finish under the 2026-12-21 decisions (merge last; a per-item run of a grouped item stops after Enhance; one export per group; silenced items skip audio enhance). No UI yet.
+
 - **Added: provenance for frames and grid exports (PLAN L-07 F6b).** A frame copied into Input from a video (Analysis frame picker, **Use frame N**, Dark Wizards, Prompt Forge video references) now records its video, and every cell of a Grid wizard export records the output it was copied from; both show under **Made from** / **Used in** in Library → Media (kinds *frame* and *grid*, eight locales). `native_media_copy_in` takes an optional `from` (only an absolute video path is recorded; provenance never blocks the copy). TVE enhance outputs remain open.
 - **Fixed: `App.test.tsx`'s startup IPC list knew nothing of the read-only `native_installed_app_version` added for issue #113**, which left the full UI suite red on main.
 
