@@ -146,7 +146,10 @@ pub use token_page::{
     native_open_civitai_creator, native_open_civitai_model, native_open_token_page,
 };
 pub mod app_update;
-pub use app_update::{cleanup_previous_update, native_app_restart, native_app_update};
+pub use app_update::{
+    cleanup_previous_update, native_app_restart, native_app_update, native_installed_app_version,
+    native_update_docs,
+};
 pub mod repo;
 pub use repo::{
     native_open_releases, native_open_repo, native_repo_star, native_repo_stars,
