@@ -162,6 +162,7 @@
   "media.release.kind.stitch": "Movie Maker",
   "media.release.kind.frame": "帧",
   "media.release.kind.grid": "网格",
+  "media.release.kind.enhance": "TVE 增强",
   "media.release.bulkMark": "标记为已发布",
   "media.release.bulkHint": "为每个文件记录一次发布；该平台的现有记录将被替换（其链接和备注将被清除）。DEAS 不会上传任何内容。",
   "media.review.title": "审阅",

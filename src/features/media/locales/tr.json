@@ -162,6 +162,7 @@
   "media.release.kind.stitch": "Movie Maker",
   "media.release.kind.frame": "kare",
   "media.release.kind.grid": "ızgara",
+  "media.release.kind.enhance": "TVE iyileştirme",
   "media.release.bulkMark": "Yayınlandı olarak işaretle",
   "media.release.bulkHint": "Her dosya için bir gönderi kaydı oluşturur; bu platform için mevcut kayıt değiştirilir (bağlantısı ve notu temizlenir). DEAS hiçbir şeyi yüklemez.",
   "media.review.title": "İnceleme",

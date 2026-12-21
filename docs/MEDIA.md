@@ -210,7 +210,8 @@ section for the new file in Library → Media; nothing is recorded until you sav
 **Made from** / **Used in** link exports to their sources: a TVE Finish export (one clip or a
 join) and a Movie Maker film record the clips they were made from; a frame sent from a video
 (Analysis frame picker, **Use frame N**, Dark Wizards, Prompt Forge video references) records its
-video, and every cell of a Grid wizard export records the output it was copied from. Click a name to show that
+video, every cell of a Grid wizard export records the output it was copied from, and a TVE
+enhance result records the source video it was enhanced from. Click a name to show that
 file. Like ratings, records follow files you move (in DEAS or outside, by content fingerprint),
 are part of the index backup and are restored with it.
 

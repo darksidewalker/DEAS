@@ -162,6 +162,7 @@
   "media.release.kind.stitch": "Movie Maker",
   "media.release.kind.frame": "кадр",
   "media.release.kind.grid": "сетка",
+  "media.release.kind.enhance": "улучшение TVE",
   "media.release.bulkMark": "Отметить как опубликованное",
   "media.release.bulkHint": "Создаёт публикацию для каждого файла; существующая запись для этой платформы заменяется (её ссылка и заметка очищаются). DEAS ничего не загружает.",
   "media.review.title": "Ревью",
