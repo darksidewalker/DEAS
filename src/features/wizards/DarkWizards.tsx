@@ -148,7 +148,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     setClipBusy(true); setClip(null); setEditedFrame(null); setChain(null); place('target', null);
     try {
       const info = await openClip(video.path);
-      const copied = await invoke<string>('native_media_copy_in', { path: await clipFrame(video.path, 0, info.count) });
+      const copied = await invoke<string>('native_media_copy_in', { path: await clipFrame(video.path, 0, info.count), from: video.path });
       const frame = (await describeMedia([copied])).map(itemFromEntry).find(Boolean);
       if (frame?.media !== 'image' || !frame.path) throw new Error(t('wizards.picture.unsupported'));
       setClip({ ...video, width: info.width, height: info.height, seconds: info.duration });

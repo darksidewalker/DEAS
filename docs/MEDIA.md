@@ -208,7 +208,9 @@ After a **Studio → TVE → Finish** export, **Record release** on the finished
 section for the new file in Library → Media; nothing is recorded until you save it.
 
 **Made from** / **Used in** link exports to their sources: a TVE Finish export (one clip or a
-join) and a Movie Maker film record the clips they were made from. Click a name to show that
+join) and a Movie Maker film record the clips they were made from; a frame sent from a video
+(Analysis frame picker, **Use frame N**, Dark Wizards, Prompt Forge video references) records its
+video, and every cell of a Grid wizard export records the output it was copied from. Click a name to show that
 file. Like ratings, records follow files you move (in DEAS or outside, by content fingerprint),
 are part of the index backup and are restored with it.
 

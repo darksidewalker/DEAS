@@ -357,7 +357,7 @@ it('a video as the picture to change edits its first frame, then hands the edite
   // The first frame comes from Media Analysis' exact frame path and is copied into Input.
   expect(calls('native_analysis_frames_open')).toEqual([{ path: '/clips/street.mp4' }]);
   expect(calls('native_analysis_frame')).toEqual([{ path: '/clips/street.mp4', index: 0, count: 192 }]);
-  expect(calls('native_media_copy_in')).toEqual([{ path: '/runtime/frames/0.png' }]);
+  expect(calls('native_media_copy_in')).toEqual([{ path: '/runtime/frames/0.png', from: '/clips/street.mp4' }]);
   expect(screen.getByText(/Video street\.mp4 · 1280×720 · 8\.0 s/)).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Edit video (LTX 2.3)', pressed: true })).toBeTruthy();
   expect(screen.getByText(/In strongly moving shots the old object comes back/)).toBeTruthy();

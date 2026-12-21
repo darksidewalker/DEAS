@@ -160,6 +160,8 @@
   "media.release.kind.finish": "TVE Finish",
   "media.release.kind.join": "zusammengeführt",
   "media.release.kind.stitch": "Movie Maker",
+  "media.release.kind.frame": "Einzelbild",
+  "media.release.kind.grid": "Raster",
   "media.release.bulkMark": "Als veröffentlicht markieren",
   "media.release.bulkHint": "Erstellt pro Datei eine Veröffentlichung; ein vorhandener Eintrag für diese Plattform wird ersetzt (seine Verknüpfung und Notiz werden gelöscht). DEAS lädt nichts hoch.",
   "media.review.title": "Review",

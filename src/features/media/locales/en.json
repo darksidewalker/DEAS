@@ -160,6 +160,8 @@
   "media.release.kind.finish": "TVE Finish",
   "media.release.kind.join": "joined",
   "media.release.kind.stitch": "Movie Maker",
+  "media.release.kind.frame": "frame",
+  "media.release.kind.grid": "grid",
   "media.release.bulkMark": "Mark posted",
   "media.release.bulkHint": "Records a post per file; an existing record for that platform is replaced (its link and note are cleared). DEAS uploads nothing.",
   "media.review.title": "Review",

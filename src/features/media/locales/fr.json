@@ -160,6 +160,8 @@
   "media.release.kind.finish": "TVE Finish",
   "media.release.kind.join": "assemblé",
   "media.release.kind.stitch": "Movie Maker",
+  "media.release.kind.frame": "image",
+  "media.release.kind.grid": "grille",
   "media.release.bulkMark": "Marquer comme publié",
   "media.release.bulkHint": "Enregistre une publication par fichier ; une entrée existante pour cette plateforme est remplacée (son lien et sa note sont effacés). DEAS ne téléverse rien.",
   "media.review.title": "Révision",

@@ -139,7 +139,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
       // action only — never on navigation or selection.
       const resolved = await Promise.all(shown.map(async p => {
         if (!p.pending) return p;
-        const copied = await invoke<string>('native_media_copy_in', { path: p.video ? p.framePath ?? p.nativePath : p.nativePath });
+        const copied = await invoke<string>('native_media_copy_in', p.video && p.framePath ? { path: p.framePath, from: p.nativePath } : { path: p.nativePath });
         const rel = inputDir ? relativeMediaPath(copied, inputDir) : '';
         if (!rel) throw new Error('The copied picture did not land in the input folder.');
         return { ...p, path: rel, pending: false };

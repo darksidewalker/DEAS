@@ -230,7 +230,24 @@ pub fn export(
         let _ = fs::remove_dir_all(&dir);
         return Err(e);
     }
+    // Provenance (PLAN L-07 F6b): every copied cell links back to its source in the media index.
+    for (cell, source) in cell_provenance(&dir, req, &sources) {
+        crate::media_index::derived(&cell, &[source], "grid");
+    }
     Ok(dir)
+}
+
+/// Pairs each copied cell file with the source it was copied from, in file order (PLAN L-07 F6b).
+fn cell_provenance(
+    dir: &Path,
+    req: &GridExportRequest,
+    sources: &[PathBuf],
+) -> Vec<(PathBuf, String)> {
+    req.files
+        .iter()
+        .zip(sources)
+        .map(|(f, source)| (dir.join(&f.target), source.to_string_lossy().into_owned()))
+        .collect()
 }
 
 /// A copy without generation metadata: pictures through the clean-export chunk filter, videos through a stream-copy remux.
@@ -563,6 +580,32 @@ mod tests {
         assert_eq!(
             check(&req(vec![]), &[out.path().to_path_buf()]).unwrap_err(),
             "GRID_EXPORT_EMPTY"
+        );
+    }
+
+    #[test]
+    fn cell_provenance_pairs_each_copied_cell_with_its_source() {
+        let request = req(vec![
+            ("/out/a.png".to_string(), "cells/c0.png"),
+            ("/out/b.png".to_string(), "cells/c1.png"),
+        ]);
+        let pairs = cell_provenance(
+            Path::new("/g/dir"),
+            &request,
+            &[PathBuf::from("/out/a.png"), PathBuf::from("/out/b.png")],
+        );
+        assert_eq!(
+            pairs,
+            vec![
+                (
+                    PathBuf::from("/g/dir/cells/c0.png"),
+                    "/out/a.png".to_string()
+                ),
+                (
+                    PathBuf::from("/g/dir/cells/c1.png"),
+                    "/out/b.png".to_string()
+                ),
+            ]
         );
     }
 }

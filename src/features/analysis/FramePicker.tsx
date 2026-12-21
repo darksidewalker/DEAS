@@ -156,7 +156,7 @@ export function FramePicker({ video, start = 0, startPicked, onPicked, onUse, fr
   };
   // Generate gets a copy in Input (no-clobber), never a path into the pruned frame cache.
   const inputItem = async (i: number): Promise<MediaItem> => {
-    const copied = await invoke<string>('native_media_copy_in', { path: await clipFrame(video.path, i, clip.count) });
+    const copied = await invoke<string>('native_media_copy_in', { path: await clipFrame(video.path, i, clip.count), from: video.path });
     const described = (await describeMedia([copied])).map(itemFromEntry).find(Boolean);
     const item = described ?? { name: copied.split(/[\\/]/).pop() ?? 'frame.png', path: copied, src: src(copied), media: 'image' as const };
     inInput.set(`${video.path}\n${i}`, item);

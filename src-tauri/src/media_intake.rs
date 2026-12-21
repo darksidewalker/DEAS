@@ -127,6 +127,21 @@ pub(crate) fn copy_into(root: &Path, source: &Path) -> Result<PathBuf, String> {
     publish(root, &stem, ext, &bytes)
 }
 
+/// The video a copied frame was taken from (PLAN L-07 F6b): only a non-empty absolute path with a
+/// known video extension qualifies; anything else is ignored so provenance never blocks the copy.
+fn frame_source(from: Option<&str>) -> Option<String> {
+    let from = from?.trim();
+    if from.is_empty() || !Path::new(from).is_absolute() {
+        return None;
+    }
+    let ext = Path::new(from).extension()?.to_str()?.to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "mp4" | "mov" | "m4v" | "mkv" | "webm" | "avi" | "mpg" | "mpeg"
+    )
+    .then(|| from.to_owned())
+}
+
 fn reply(result: Result<PathBuf, String>) -> Result<String, String> {
     crate::logs::push(
         crate::logs::Source::Deas,
@@ -172,15 +187,22 @@ pub fn native_media_save_derived(
 }
 
 /// A dropped picture/video file is copied (never moved) into Input under its own readable name.
+///
+/// `from`: the video a frame was taken from; recorded as provenance (L-07 F6b)
 #[tauri::command]
 pub fn native_media_copy_in(
     path: String,
+    from: Option<String>,
     engine: tauri::State<'_, crate::install::Engine>,
     operations: tauri::State<'_, crate::FolderOperations>,
 ) -> Result<String, String> {
     reply((|| {
         let _guard = operations.enter()?;
-        copy_into(&input_root(&engine)?, Path::new(&path))
+        let copied = copy_into(&input_root(&engine)?, Path::new(&path))?;
+        if let Some(video) = frame_source(from.as_deref()) {
+            crate::media_index::derived(&copied, &[video], "frame");
+        }
+        Ok(copied)
     })())
 }
 
@@ -238,5 +260,21 @@ mod tests {
         std::fs::write(&text, b"hello").unwrap();
         assert!(copy_into(dst.path(), &text).is_err());
         assert!(copy_into(dst.path(), src.path()).is_err());
+    }
+
+    #[test]
+    fn frame_source_accepts_only_absolute_video_paths() {
+        assert_eq!(
+            frame_source(Some("/v/clip.MP4")).as_deref(),
+            Some("/v/clip.MP4")
+        );
+        assert_eq!(
+            frame_source(Some("/v/a.webm")).as_deref(),
+            Some("/v/a.webm")
+        );
+        assert_eq!(frame_source(None), None);
+        assert_eq!(frame_source(Some("")), None);
+        assert_eq!(frame_source(Some("clip.mp4")), None);
+        assert_eq!(frame_source(Some("/v/a.png")), None);
     }
 }

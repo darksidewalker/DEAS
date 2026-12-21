@@ -2,6 +2,9 @@
 
 ## 0.4.29
 
+- **Added: provenance for frames and grid exports (PLAN L-07 F6b).** A frame copied into Input from a video (Analysis frame picker, **Use frame N**, Dark Wizards, Prompt Forge video references) now records its video, and every cell of a Grid wizard export records the output it was copied from; both show under **Made from** / **Used in** in Library → Media (kinds *frame* and *grid*, eight locales). `native_media_copy_in` takes an optional `from` (only an absolute video path is recorded; provenance never blocks the copy). TVE enhance outputs remain open.
+- **Fixed: `App.test.tsx`'s startup IPC list knew nothing of the read-only `native_installed_app_version` added for issue #113**, which left the full UI suite red on main.
+
 - **Added: Record release after a TVE Finish export (PLAN L-07 F5b).** A finished Finish job now offers **Record release** beside **Open in folder**: it switches to Library → Media, selects the exported file and brings its release editor (platform, URL, date, note) into view. Nothing is recorded until you save there. Eight locales and a global-search entry. Not verified: the native click-through.
 
 - **Added: waveform audio tiles (PLAN L-07 F8).** Audio files in every Media panel (Library → Media, the Studio dock, pickers) show a small waveform instead of the ♪ glyph. Peaks come from the existing native decoder and are now cached on disk per file (`<app cache>/audio-peaks`, keyed by canonical path, size/modification identity and bucket count), which also speeds up the music player and trim waveforms on a second open. Files without audio, or whose peaks cannot be read, keep the glyph and are not retried on every scroll. Not verified: the native visual check on a large music folder.
