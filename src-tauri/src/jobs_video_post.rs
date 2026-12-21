@@ -10,7 +10,7 @@ pub(crate) const RTX_QUALITIES: [&str; 4] = ["Low", "Medium", "High", "Ultra"];
 pub(crate) const RTX_UPSCALE_MODES: [&str; 4] =
     ["VSR", "High Bitrate", "Streaming Medium", "Streaming Ultra"];
 pub(crate) const FRAME_GEN_MODES: [&str; 3] = ["LOW", "MEDIUM", "HIGH"];
-pub(crate) const POST_NODES: [&str; 16] = [
+pub(crate) const POST_NODES: [&str; 17] = [
     "UpscaleModelLoader",
     "ImageUpscaleWithModel",
     // Core RelayVSR (ComfyUI `comfy_extras/nodes_wan.py`); its loaders/sampler are core nodes listed elsewhere.
@@ -31,6 +31,8 @@ pub(crate) const POST_NODES: [&str; 16] = [
     "SplitSigmasDenoise",
     // Window audio of a continued new-segment capture for De-rope.
     "VAEDecodeAudio",
+    // Core trim of the TVE source for a queued cut (PLAN P-09d): only the range is decoded.
+    "Video Slice",
     STREAM_SAVER,
 ];
 /// Bundled DEAS saver that reads, upscales/interpolates and encodes a TVE source window by window.
@@ -48,7 +50,9 @@ const ENHANCE_FIELDS: [&str; 6] = [
     "seed",
     "videoPost",
 ];
-const ENHANCE_OPTIONAL: [&str; 2] = ["outputPrefix", "output"];
+const ENHANCE_OPTIONAL: [&str; 3] = ["outputPrefix", "output", "sourceRange"];
+/// Longest `sourceRange` start or duration accepted, in seconds (24 h).
+const MAX_RANGE_SECONDS: f64 = 86_400.0;
 
 pub(crate) fn is_enhance(i: &Value) -> bool {
     i["recipeId"] == "video-enhance"
@@ -557,10 +561,44 @@ pub(crate) fn validate_enhance(i: &Value) -> Result<(), String> {
     {
         return Err("Unsafe output prefix".into());
     }
+    if let Some(range) = i.get("sourceRange") {
+        valid_range(range)?;
+    }
     if i["videoPost"].get("derope").is_some() {
         return Err("videoPost.derope re-renders a MiniMax H3 generation from its own latent; it is not a TVE stage".into());
     }
     validate(&i["videoPost"])
+}
+
+/// `sourceRange` (PLAN P-09d): `{start, duration}` in seconds, closed. The enhance job decodes only
+/// that part of the source (Core `Video Slice`), so a trim needs no re-encode before enhancement.
+fn valid_range(range: &Value) -> Result<(), String> {
+    let object = range.as_object().ok_or("Invalid sourceRange")?;
+    let seconds = |key: &str, positive: bool| {
+        object[key].as_f64().is_some_and(|v| {
+            v.is_finite() && v <= MAX_RANGE_SECONDS && if positive { v > 0.0 } else { v >= 0.0 }
+        })
+    };
+    if object.len() != 2
+        || !object.contains_key("start")
+        || !object.contains_key("duration")
+        || !seconds("start", false)
+        || !seconds("duration", true)
+    {
+        return Err("sourceRange: {start >= 0, duration > 0} in seconds".into());
+    }
+    Ok(())
+}
+
+/// The source video the chain reads: `LoadVideo` "SV", or its `Video Slice` "SVT" when the intent
+/// carries a `sourceRange`.
+fn source_video(g: &mut Value, i: &Value) -> Value {
+    let Some(range) = i.get("sourceRange") else {
+        return json!(["SV", 0]);
+    };
+    g["SVT"] = json!({"class_type":"Video Slice","inputs":{"video":["SV",0],
+        "start_time":range["start"],"duration":range["duration"],"strict_duration":false}});
+    json!(["SVT", 0])
 }
 
 /// Stages the streaming saver can run per window: model upscale and RIFE are frame-local (RIFE
@@ -578,12 +616,13 @@ pub(crate) fn streamable(p: &Value) -> bool {
 fn compile_stream(i: &Value) -> Value {
     let p = &i["videoPost"];
     let mut g = json!({"SV":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}}});
+    let source = source_video(&mut g, i);
     combine(&mut g, Value::Null, None, json!(0), i);
     let inputs = g["7"]["inputs"].as_object_mut().unwrap();
     for key in ["images", "frame_rate", "pingpong", "pass_frames", "audio"] {
         inputs.remove(key);
     }
-    inputs.insert("video".into(), json!(["SV", 0]));
+    inputs.insert("video".into(), source);
     if let Some(model) = p.get("upscaleModel") {
         inputs.insert("upscale_model".into(), json!(["PU", 0]));
         g["PU"] = json!({"class_type":"UpscaleModelLoader","inputs":{"model_name":model}});
@@ -615,10 +654,9 @@ pub(crate) fn compile_enhance(i: &Value) -> Result<Value, String> {
     if streamable(&i["videoPost"]) {
         return Ok(compile_stream(i));
     }
-    let mut g = json!({
-        "SV":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}},
-        "SVC":{"class_type":"GetVideoComponents","inputs":{"video":["SV",0]}},
-    });
+    let mut g = json!({"SV":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}}});
+    let source = source_video(&mut g, i);
+    g["SVC"] = json!({"class_type":"GetVideoComponents","inputs":{"video":source}});
     let (images, audio) = seamless_loop(
         &mut g,
         json!(["SVC", 0]),
@@ -1030,6 +1068,43 @@ mod tests {
             &json!({"loop":{"backend":"rife","model":"rife_v4.26.SafeTensors","audio":"beat"}})
         )
         .is_ok());
+    }
+
+    #[test]
+    fn a_source_range_slices_the_input_in_both_graph_shapes_and_is_validated() {
+        let output = json!({"codec":"AV1","container":"MKV","bitDepth":"10-bit","quality":18,"audioCodec":"Opus","audioBitrate":"128k","saveFirstFrame":false,"saveLastFrame":false});
+        let range = json!({"start":2.0,"duration":6.5});
+        let slice = json!({"class_type":"Video Slice","inputs":{"video":["SV",0],"start_time":2.0,"duration":6.5,"strict_duration":false}});
+        // Streamed chain: the windowed saver reads the slice, so only that part is decoded.
+        let streamed = json!({"recipeId":"video-enhance","version":1,"sourceVideo":"deas-input-1.mp4","frameRate":24,"seed":7,
+            "videoPost":{"upscaleModel":"4x.safetensors"},"output":output,"sourceRange":range});
+        let g = compile_enhance(&streamed).unwrap();
+        assert_eq!(g["SVT"], slice);
+        assert_eq!(g["7"]["inputs"]["video"], json!(["SVT", 0]));
+        // Whole-clip chain: GetVideoComponents (images and audio) reads the slice.
+        let batch = json!({"recipeId":"video-enhance","version":1,"sourceVideo":"deas-input-1.mp4","frameRate":24,"seed":7,
+            "videoPost":post(),"output":output,"sourceRange":range});
+        let g = compile_enhance(&batch).unwrap();
+        assert_eq!(g["SVT"], slice);
+        assert_eq!(g["SVC"]["inputs"]["video"], json!(["SVT", 0]));
+        // Without a range nothing changes.
+        let mut whole = streamed.clone();
+        whole.as_object_mut().unwrap().remove("sourceRange");
+        let g = compile_enhance(&whole).unwrap();
+        assert!(g.get("SVT").is_none());
+        assert_eq!(g["7"]["inputs"]["video"], json!(["SV", 0]));
+        for bad in [
+            json!({"start":-1.0,"duration":2.0}),
+            json!({"start":0.0,"duration":0.0}),
+            json!({"start":0.0}),
+            json!({"start":0.0,"duration":2.0,"extra":1}),
+            json!({"start":0.0,"duration":86_401.0}),
+            json!("0-2"),
+        ] {
+            let mut i = streamed.clone();
+            i["sourceRange"] = bad.clone();
+            assert!(compile_enhance(&i).is_err(), "{bad}");
+        }
     }
 
     #[test]

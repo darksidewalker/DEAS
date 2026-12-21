@@ -146,9 +146,12 @@ describe('runPlan', () => {
     ]);
     expect(fake.calls.startFinish).toHaveLength(1);
     expect(fake.calls.startFinish[0].clips).toEqual([
-      { path: '/enhanced/job-1.mp4', start: 1, end: 4, audio: true },
+      // P-09d: the trimmed item was enhanced from its cut range, so its output is exported whole.
+      { path: '/enhanced/job-1.mp4', start: 0, end: 3, audio: true },
       { path: '/enhanced/job-2.mp4', start: 0, end: 12, audio: false },
     ]);
+    expect(fake.calls.submit[0].intent.sourceRange).toEqual({ start: 1, duration: 3 });
+    expect(fake.calls.submit[1].intent.sourceRange).toBeUndefined();
     expect(fake.calls.startFinish[0].quality).toBe('high');
     expect(fake.calls.startFinish[0].watermark).toBe(watermark);
     expect(updates.some(([k, r]) => k === 'a' && r.state === 'exporting' && r.progress === 0.5)).toBe(true);
@@ -336,5 +339,16 @@ describe('runPlan robustness (review additions)', () => {
     const runs = await runPlan(plan, makeCtx({ infos: infosFor({ a: { seconds: 4, hasAudio: true } }) }), fake.deps, () => {}, { stopped: false });
     expect(asked).toBe(20);
     expect(runs.a).toEqual({ state: 'failed', error: 'The export status was lost.' });
+  });
+});
+
+describe('cut handling (P-09d)', () => {
+  it('a pass-through item (nothing enabled) is trimmed in the export instead', async () => {
+    const a = planItem('a', { cut: { start: 2, end: 5 }, enhance: { ...defaultTve }, exported: true });
+    const plan: TveBuiltPlan = { enhance: [{ item: a, skipAudioEnhance: false }], finish: [{ group: null, items: [a] }], idle: [] };
+    const fake = fakeDeps();
+    await runPlan(plan, makeCtx({ infos: infosFor({ a: { seconds: 10, hasAudio: true } }) }), fake.deps, () => {}, { stopped: false });
+    expect(fake.calls.submit).toHaveLength(0);
+    expect(fake.calls.startFinish[0].clips).toEqual([{ path: '/v/a.mp4', start: 2, end: 5, audio: true }]);
   });
 });

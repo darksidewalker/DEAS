@@ -8,7 +8,8 @@ import type { TvePref } from '../features/studio/TvePostControls';
 
 export type ItemRunState = 'waiting' | 'enhancing' | 'enhanced' | 'exporting' | 'done' | 'failed' | 'skipped' | 'stopped';
 
-export interface ItemRun { state: ItemRunState; jobId?: string; output?: string; error?: string; progress?: number }
+/** `trimmed`: the enhanced output already is the item's cut (the job read only that range, PLAN P-09d). */
+export interface ItemRun { state: ItemRunState; jobId?: string; output?: string; error?: string; progress?: number; trimmed?: boolean }
 
 export interface RunDeps {
   inspect(path: string): Promise<{ sourceId?: string; fpsNumerator: number; fpsDenominator: number } | null>;
@@ -110,6 +111,9 @@ export async function runPlan(
         seed: deps.seed(),
         videoPost: vp,
         output: ctx.output,
+        // A cut is enhanced as just that range, so the GPU never processes discarded frames and no
+        // extra encode happens before enhancement (P-09d).
+        ...(step.item.cut ? { sourceRange: { start: step.item.cut.start, duration: step.item.cut.end - step.item.cut.start } } : {}),
       }, epoch);
     } catch (e) {
       set(key, { state: 'failed', error: e instanceof Error ? e.message : String(e) });
@@ -141,7 +145,7 @@ export async function runPlan(
       current = found;
       if (found.state === 'succeeded') {
         const out = deps.outputPath(found);
-        if (out) set(key, { state: 'enhanced', output: out });
+        if (out) set(key, { state: 'enhanced', output: out, ...(step.item.cut ? { trimmed: true } : {}) });
         else set(key, { state: 'failed', error: 'The job finished without a video.' });
         break;
       }
@@ -167,12 +171,18 @@ export async function runPlan(
       continue;
     }
     const request: FinishRequest = {
-      clips: step.items.map(it => ({
-        path: runs[it.key]?.state === 'enhanced' ? runs[it.key].output! : it.path,
-        start: it.cut?.start ?? 0,
-        end: it.cut?.end ?? ctx.infos[it.key].seconds,
-        audio: it.audio && ctx.infos[it.key].hasAudio,
-      })),
+      clips: step.items.map(it => {
+        const run = runs[it.key];
+        const enhanced = run?.state === 'enhanced';
+        // An output enhanced from the cut range is exported whole; otherwise the cut applies here.
+        if (enhanced && run.trimmed && it.cut) return { path: run.output!, start: 0, end: it.cut.end - it.cut.start, audio: it.audio && ctx.infos[it.key].hasAudio };
+        return {
+          path: enhanced ? run.output! : it.path,
+          start: it.cut?.start ?? 0,
+          end: it.cut?.end ?? ctx.infos[it.key].seconds,
+          audio: it.audio && ctx.infos[it.key].hasAudio,
+        };
+      }),
       quality: ctx.quality,
       ...(ctx.watermark ? { watermark: ctx.watermark } : {}),
     };

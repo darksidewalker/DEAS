@@ -1186,14 +1186,16 @@ def _discard_store():
     return Discard()
 
 
-def enhance_source(path, interrupt):
+def enhance_source(path, interrupt, trim=(0.0, 0.0)):
     """(width, height, fps, frames) of Core's decode of a whole file, without decoding it all.
 
     Width/height come from Core's first decoded frame (rotation/crop applied); the frame count is
-    the stream's own count, else its non-empty video packets (one decoded frame each)."""
+    the stream's own count, else its non-empty video packets (one decoded frame each). With a
+    non-zero trim the first frame is the trimmed decode's and the count is the trimmed frame
+    count, so only the slice is announced."""
     import av
     from comfy_api.latest import InputImpl
-    source = InputImpl.VideoFromFile(path)
+    source = InputImpl.VideoFromFile(path, start_time=trim[0], duration=trim[1])
     with av.open(path, mode="r") as container:
         stream = source._get_first_video_stream(container)
         fps = Fraction(stream.average_rate) if stream.average_rate else None
@@ -1201,7 +1203,9 @@ def enhance_source(path, interrupt):
         first = next(iter(source._decode_frames(container, stream, None, [], _discard_store())), None)
     if first is None or not fps or fps <= 0:
         raise ValueError(f"{ENHANCE_TAG}: the source has no decodable video frames or frame rate")
-    if frames <= 0:
+    if trim != (0.0, 0.0):
+        frames = source.get_frame_count()
+    elif frames <= 0:
         with av.open(path, mode="r") as container:
             stream = container.streams.video[0]
             for packet in container.demux(stream):
@@ -1210,12 +1214,14 @@ def enhance_source(path, interrupt):
     return int(first.shape[1]), int(first.shape[0]), fps, frames
 
 
-def enhance_windows(path, length, interrupt):
-    """Core's own decode of the whole file in one pass, yielded as float IMAGE windows of `length` frames."""
+def enhance_windows(path, length, interrupt, trim=(0.0, 0.0)):
+    """Core's own decode of the whole file in one pass, yielded as float IMAGE windows of `length` frames.
+
+    With a non-zero trim only the trimmed slice is decoded."""
     import av
     from comfy_api.latest import InputImpl
     from comfy_api.latest._input_impl import video_types
-    source = InputImpl.VideoFromFile(path)
+    source = InputImpl.VideoFromFile(path, start_time=trim[0], duration=trim[1])
     with av.open(path, mode="r") as container:
         stream = source._get_first_video_stream(container)
         stream.thread_type = "AUTO"
@@ -1271,13 +1277,13 @@ def relay_memory(width, height, scale, frames, length):
     return keyframes * source + source * 3 * length + RELAY_WINDOW_FRAMES * (source + out) + out * 40
 
 
-def relay_keyframe_batch(path, length, interrupt):
+def relay_keyframe_batch(path, length, interrupt, trim=(0.0, 0.0)):
     """(decoded frame count, float keyframes) from one Core decode pass; the keyframes are exactly
     `images[relay_keyframes(count)]` of the whole-clip decode (every 15th frame plus the last)."""
     import torch
     from comfy.ldm.wan.model_vsr import RELAY_KEYFRAME_INTERVAL
     picked, count, last = [], 0, None
-    for images in enhance_windows(path, length, interrupt):
+    for images in enhance_windows(path, length, interrupt, trim=trim):
         for k in range(images.shape[0]):
             if (count + k) % RELAY_KEYFRAME_INTERVAL == 0:
                 picked.append(images[k:k + 1].clone())
@@ -1309,7 +1315,7 @@ def relay_keyframe_latent(model, keyframes, seed=0):
                                  {"samples": latent}, denoise=1.0)[0]["samples"]
 
 
-def relay_windows(vae, latent, path, count, length, detail, interrupt):
+def relay_windows(vae, latent, path, count, length, detail, interrupt, trim=(0.0, 0.0)):
     """VSR Decode window by window: the Flash decoder restarts its history at every keyframe and
     reads only the two keyframe latents around a window, so decoding [k_i, k_i+1] alone with
     latent[:, :, i:i+2] gives exactly the whole-clip frames (the shared keyframe is emitted once)."""
@@ -1322,7 +1328,7 @@ def relay_windows(vae, latent, path, count, length, detail, interrupt):
         return out.reshape(-1, *out.shape[-3:])
 
     buffer, window, index = [], 0, 0
-    with contextlib.closing(enhance_windows(path, length, interrupt)) as windows:
+    with contextlib.closing(enhance_windows(path, length, interrupt, trim=trim)) as windows:
         for images in windows:
             for frame in images:
                 if index >= count:
@@ -1368,8 +1374,13 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
     house = stream._pack()
     interrupt = mm.throw_exception_if_processing_interrupted
     path = source_file(video)
+    trim = tuple(float(x) for x in video.get_active_trim_window())
+    if not (trim[0] >= 0 and trim[1] >= 0):
+        raise ValueError(f"{ENHANCE_TAG}: trim start and duration must be >= 0, got {trim}")
+    if trim != (0.0, 0.0):
+        _log.info("%s trim start=%.3f duration=%.3f", ENHANCE_TAG, trim[0], trim[1])
     # One sequential Core decode: any frame rate (NTSC, variable) and no per-window seeking.
-    width, height, fps, total = enhance_source(path, interrupt)
+    width, height, fps, total = enhance_source(path, interrupt, trim=trim)
     if relay:
         flash = getattr(relay_vae, "first_stage_model", None)
         diffusion = getattr(getattr(relay_model, "model", None), "diffusion_model", None)
@@ -1394,7 +1405,7 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
             raise MemoryError(f"{ENHANCE_TAG}: RelayVSR needs about {need / 2**30:.1f} GiB free RAM for "
                               f"{total} frames at {width}x{height} (keyframes + one window); free memory or trim the clip")
         # Pass 1: the exact decoded count and the keyframes; the one-step keyframe model runs once.
-        total, keyframes = relay_keyframe_batch(path, length, interrupt)
+        total, keyframes = relay_keyframe_batch(path, length, interrupt, trim=trim)
         with relay_memory_saver(memory_saver):
             relay_latent = relay_keyframe_latent(relay_model, keyframes)
         _log.info("%s RelayVSR x%d keyframes=%d frames=%d", ENHANCE_TAG, scale, keyframes.shape[0], total)
@@ -1402,7 +1413,7 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
     frames_out = enhance_total_frames(total, multiplier)
     _log.info("%s frames=%d->%d window_frames=%d %dx%d->%dx%d x%d", ENHANCE_TAG, total, frames_out,
               length, width, height, out_w, out_h, multiplier)
-    audio_value = window_audio(path, 0, 0, interrupt)
+    audio_value = window_audio(path, trim[0], trim[1], interrupt)
     audio, _ = house._audio_file(audio_value)
     shape = (1, 3, frames_out, out_h, out_w)
     last_reclaim = 0.
@@ -1428,8 +1439,8 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
             position += 1
 
         read = 0
-        source = (relay_windows(relay_vae, relay_latent, path, total, length, relay_detail, check_export)
-                  if relay else enhance_windows(path, length, check_export))
+        source = (relay_windows(relay_vae, relay_latent, path, total, length, relay_detail, check_export, trim=trim)
+                  if relay else enhance_windows(path, length, check_export, trim=trim))
         with contextlib.closing(source) as windows:
             for index, images in enumerate(windows):
                 if relay:

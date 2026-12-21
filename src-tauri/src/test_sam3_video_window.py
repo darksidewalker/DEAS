@@ -682,6 +682,24 @@ class CoreWindowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"top-level"):
                 window.SAM3VideoWindow().window(self.source(),self.model(),0,0.25,4)
 
+    def test_enhance_source_and_windows_follow_a_trim_window(self):
+        import torch
+        from comfy_api.latest import InputImpl
+        trimmed = InputImpl.VideoFromFile(self.path, start_time=0.5, duration=0.5)
+        expected = trimmed.get_frame_count()
+        width, height, fps, frames = window.enhance_source(self.path, lambda: None, trim=(0.5, 0.5))
+        self.assertEqual((width, height, fps), (64, 48, Fraction(24)))
+        self.assertEqual(frames, expected)
+        decoded = list(window.enhance_windows(self.path, 5, lambda: None, trim=(0.5, 0.5)))
+        self.assertEqual(len(decoded), (expected + 4) // 5)
+        joined = torch.cat(decoded)
+        self.assertEqual(joined.shape[0], expected)
+        self.assertTrue(torch_equal(joined[0], trimmed.get_components().images[0]))
+        width, height, fps, frames = window.enhance_source(self.path, lambda: None)
+        self.assertEqual((width, height, fps, frames), (64, 48, Fraction(24), 24))
+        joined = torch.cat(list(window.enhance_windows(self.path, 5, lambda: None)))
+        self.assertEqual(joined.shape[0], 24)
+
 
 class CoreShotTests(unittest.TestCase):
     @classmethod
@@ -1184,7 +1202,7 @@ class CoreEnhanceTests(unittest.TestCase):
             rife = window._node_result(FrameInterpolationModelLoader.execute(self.rife))
         return upscale, rife
 
-    def streamed(self, upscale, rife, multiplier, window_frames, source=None):
+    def streamed(self, upscale, rife, multiplier, window_frames, source=None, video=None):
         import torch
         from types import SimpleNamespace
         from comfy_api.latest import InputImpl
@@ -1202,7 +1220,7 @@ class CoreEnhanceTests(unittest.TestCase):
                 patch.object(window, "_stream_module", return_value=SimpleNamespace(
                     _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
                 patch.object(window, "enhance_window_frames", return_value=window_frames):
-            window.VideoEnhanceStreamSave().save(InputImpl.VideoFromFile(source or self.source), upscale_model=upscale,
+            window.VideoEnhanceStreamSave().save(video or InputImpl.VideoFromFile(source or self.source), upscale_model=upscale,
                                                  interp_model=rife, multiplier=multiplier, **saver)
         return recorded, published
 
@@ -1225,6 +1243,29 @@ class CoreEnhanceTests(unittest.TestCase):
                 self.assertEqual(len(recorded), expected.shape[0])
                 difference = max((frame - expected[k].float()).abs().max().item() for k, frame in enumerate(recorded))
                 self.assertLess(difference, 2e-3, difference)
+
+    def test_a_sliced_source_enhances_only_its_range_like_the_core_nodes_on_that_slice(self):
+        # PLAN P-09d: Core `Video Slice` hands the saver a trimmed VideoFromFile; frames, count and
+        # audio must be the slice's, equal to the whole-clip Core nodes run on the same slice.
+        from comfy_api.latest import InputImpl
+        from comfy_extras.nodes_upscale_model import ImageUpscaleWithModel
+        from comfy_extras.nodes_frame_interpolation import FrameInterpolate
+        upscale, rife = self.models()
+        sliced = InputImpl.VideoFromFile(self.source).as_trimmed(0.25, 0.5)
+        images = sliced.get_components().images
+        self.assertLess(images.shape[0], 24)
+        whole = window._node_result(ImageUpscaleWithModel.execute(upscale, images))
+        whole_rife = window._node_result(FrameInterpolate.execute(rife, whole, 2))
+        for multiplier, expected in [(1, whole), (2, whole_rife)]:
+            with self.subTest(multiplier=multiplier):
+                recorded, published = self.streamed(upscale, rife if multiplier > 1 else None, multiplier, 5,
+                                                     video=InputImpl.VideoFromFile(self.source).as_trimmed(0.25, 0.5))
+                self.assertEqual(published["shape"], (1, 3, expected.shape[0], 96, 128))
+                self.assertEqual(len(recorded), expected.shape[0])
+                difference = max((frame - expected[k].float()).abs().max().item() for k, frame in enumerate(recorded))
+                self.assertLess(difference, 2e-3, difference)
+                # The soundtrack is the slice's too (0.5 s at 48 kHz), not the whole second.
+                self.assertLessEqual(published["audio"][0].shape[-1], int(0.5 * 48000) + 1024)
 
     def test_ntsc_rate_and_a_container_without_a_frame_count_stream_too(self):
         import subprocess
