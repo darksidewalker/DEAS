@@ -7,7 +7,7 @@ import { cutAround, rateOf } from '../../lib/frameStep';
 import { NativeVideo, nativeVideo, type NativeVideoControl } from './NativeVideo';
 import { normalizedMediaPath, openRelease, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { cancelFinish, finishPositions, finishQualities, finishStatus, inspectFinishClips, pickWatermark, planFinish, previewFinish, startFinish,
- type FinishClipInfo, type FinishPosition, type FinishQuality, type FinishRequest, type FinishStatus, type FinishVerdict } from '../../lib/tveFinish';
+ type FinishClip, type FinishClipInfo, type FinishPosition, type FinishQuality, type FinishRequest, type FinishStatus, type FinishVerdict } from '../../lib/tveFinish';
 import { isBoolean, oneOf, usePref } from '../../lib/preferences';
 
 const MAX_CLIPS=60;
@@ -59,20 +59,7 @@ export function TveFinish({picked,incoming}:{picked:MediaItem|null;incoming?:{it
  const say=(e:unknown)=>{const code=String(e).replace(/^Error: /,'');return CODES.includes(code)?t(`studio.tve.finish.error.${code}`):code;};
  const [rows,setRows]=useState<Row[]>([]);
  const [current,setCurrent]=useState('');
- const [quality,setQuality]=usePref<FinishQuality>('tve.finish.quality','balanced',oneOf(...finishQualities));
- const [marked,setMarked]=usePref<boolean>('tve.finish.watermark',false,isBoolean);
- const [markPath,setMarkPath]=usePref<string>('tve.finish.watermarkPath','',(v):v is string=>typeof v==='string'&&v.length<4096);
- const [position,setPosition]=usePref<FinishPosition>('tve.finish.position','bottom-right',oneOf(...finishPositions));
- const [size,setSize]=usePref<number>('tve.finish.size',12,(v):v is number=>num(v,2,50,-1)!==-1);
- const [opacity,setOpacity]=usePref<number>('tve.finish.opacity',80,(v):v is number=>num(v,0,100,-1)!==-1);
- const [margin,setMargin]=usePref<number>('tve.finish.margin',3,(v):v is number=>num(v,0,20,-1)!==-1);
- const [verdict,setVerdict]=useState<FinishVerdict|null>(null);
- const [verdictError,setVerdictError]=useState('');
- const [still,setStill]=useState('');
- const [stillBusy,setStillBusy]=useState(false);
- const [job,setJob]=useState<FinishStatus|null>(null);
- const [error,setError]=useState('');
- const running=job?.state==='running';
+ const [running,setRunning]=useState(false);
  const counter=useRef(0);
  const add=(items:MediaItem[])=>{
   const fresh=items.filter(i=>i.media==='video'&&i.path).slice(0,Math.max(0,MAX_CLIPS-rows.length));
@@ -94,41 +81,10 @@ export function TveFinish({picked,incoming}:{picked:MediaItem|null;incoming?:{it
   return()=>{window.removeEventListener('deas-media-deleted',removed);window.removeEventListener('deas-media-relocated',moved);};
  },[]);
  const ready=rows.length>0&&rows.every(r=>r.info&&!r.error);
- const request=():FinishRequest=>({clips:rows.map(r=>({path:r.path,start:r.start,end:r.end,audio:r.audio})),quality,...(marked&&markPath?{watermark:{path:markPath,position,size,opacity,margin}}:{})});
- const requestKey=ready?JSON.stringify(request()):'';
- useEffect(()=>{
-  setVerdict(null);setVerdictError('');setStill('');
-  if(!requestKey||!native)return;
-  let alive=true;
-  const timer=setTimeout(()=>{planFinish(JSON.parse(requestKey)).then(v=>{if(alive)setVerdict(v);},e=>{if(alive)setVerdictError(say(e));});},250);
-  return()=>{alive=false;clearTimeout(timer);};
- },[requestKey,native]);
- // A job outlives the tab: pick it up again and poll while it runs.
- useEffect(()=>{if(native)void finishStatus().then(s=>{if(s)setJob(s);},()=>{});},[native]);
- useEffect(()=>{
-  if(!running)return;
-  const timer=setInterval(()=>{void finishStatus().then(s=>{if(s)setJob(s);},()=>{});},500);
-  return()=>clearInterval(timer);
- },[running]);
+ const clips:FinishClip[]|null=ready?rows.map(r=>({path:r.path,start:r.start,end:r.end,audio:r.audio})):null;
  const patch=(key:string,change:Partial<Row>)=>setRows(old=>old.map(r=>r.key===key?{...r,...change}:r));
  const move=(index:number,by:number)=>setRows(old=>{const next=[...old];const [row]=next.splice(index,1);next.splice(Math.max(0,Math.min(next.length,index+by)),0,row);return next;});
  const row=rows.find(r=>r.key===current)??rows[0];
- const run=async()=>{
-  setError('');
-  try{const status=await startFinish(request(),t('studio.tve.finish.saveTitle'));if(status)setJob(status);}
-  catch(e){setError(say(e));}
- };
- const preview=async()=>{
-  if(!row)return;setStillBusy(true);setError('');
-  try{const path=await previewFinish(request(),rows.indexOf(row),0);setStill(convertFileSrc(path));}
-  catch(e){setError(say(e));}
-  finally{setStillBusy(false);}
- };
- const choose=async()=>{
-  try{const path=await pickWatermark(t('studio.tve.finish.watermarkTitle'));if(path){setMarkPath(path);setMarked(true);}}
-  catch(e){setError(say(e));}
- };
- const reason=verdict?.reason?t(`studio.tve.finish.reason.${verdict.reason}`):'';
  return <section className="tve-panel tve-finish" data-tve-finish aria-label={t('studio.tve.finish.title')}>
   <h3>{t('studio.tve.finish.title')}</h3>
   <p className="field-help">{t('studio.tve.finish.help')}</p>
@@ -157,6 +113,65 @@ export function TveFinish({picked,incoming}:{picked:MediaItem|null;incoming?:{it
    <TrimStrip path={row.path} name={row.name} duration={row.info.seconds} fps={rateOf(row.info.fpsNumerator,row.info.fpsDenominator)} start={row.start} end={row.end} onChange={p=>patch(row.key,{start:round(p.trimStart),end:round(Math.min(p.trimEnd,row.info!.seconds))})}/>
    <TrimmedPreview row={row} disabled={running} onTrim={change=>patch(row.key,change)}/>
   </div>}
+  <FinishOutput clips={clips} previewIndex={row?Math.max(0,rows.indexOf(row)):0} onRunning={setRunning}/>
+ </section>;
+}
+
+/** Finish's output half (PLAN P-09b2b): watermark, quality, verdict, explicit export with progress/Stop and the finished job's
+ * actions. `clips` null = not ready. Shared by the Finish clip list and the TVE processing queue. */
+export function FinishOutput({clips,previewIndex=0,onRunning}:{clips:FinishClip[]|null;previewIndex?:number;onRunning?:(running:boolean)=>void}){
+ const {t}=useI18n();
+ const native=isTauri();
+ const say=(e:unknown)=>{const code=String(e).replace(/^Error: /,'');return CODES.includes(code)?t(`studio.tve.finish.error.${code}`):code;};
+ const [quality,setQuality]=usePref<FinishQuality>('tve.finish.quality','balanced',oneOf(...finishQualities));
+ const [marked,setMarked]=usePref<boolean>('tve.finish.watermark',false,isBoolean);
+ const [markPath,setMarkPath]=usePref<string>('tve.finish.watermarkPath','',(v):v is string=>typeof v==='string'&&v.length<4096);
+ const [position,setPosition]=usePref<FinishPosition>('tve.finish.position','bottom-right',oneOf(...finishPositions));
+ const [size,setSize]=usePref<number>('tve.finish.size',12,(v):v is number=>num(v,2,50,-1)!==-1);
+ const [opacity,setOpacity]=usePref<number>('tve.finish.opacity',80,(v):v is number=>num(v,0,100,-1)!==-1);
+ const [margin,setMargin]=usePref<number>('tve.finish.margin',3,(v):v is number=>num(v,0,20,-1)!==-1);
+ const [verdict,setVerdict]=useState<FinishVerdict|null>(null);
+ const [verdictError,setVerdictError]=useState('');
+ const [still,setStill]=useState('');
+ const [stillBusy,setStillBusy]=useState(false);
+ const [job,setJob]=useState<FinishStatus|null>(null);
+ const [error,setError]=useState('');
+ const running=job?.state==='running';
+ useEffect(()=>{onRunning?.(!!running);},[running]); // eslint-disable-line react-hooks/exhaustive-deps
+ const ready=!!clips&&clips.length>0;
+ const request=():FinishRequest=>({clips:clips??[],quality,...(marked&&markPath?{watermark:{path:markPath,position,size,opacity,margin}}:{})});
+ const requestKey=ready?JSON.stringify(request()):'';
+ useEffect(()=>{
+  setVerdict(null);setVerdictError('');setStill('');
+  if(!requestKey||!native)return;
+  let alive=true;
+  const timer=setTimeout(()=>{planFinish(JSON.parse(requestKey)).then(v=>{if(alive)setVerdict(v);},e=>{if(alive)setVerdictError(say(e));});},250);
+  return()=>{alive=false;clearTimeout(timer);};
+ },[requestKey,native]);
+ // A job outlives the tab: pick it up again and poll while it runs.
+ useEffect(()=>{if(native)void finishStatus().then(s=>{if(s)setJob(s);},()=>{});},[native]);
+ useEffect(()=>{
+  if(!running)return;
+  const timer=setInterval(()=>{void finishStatus().then(s=>{if(s)setJob(s);},()=>{});},500);
+  return()=>clearInterval(timer);
+ },[running]);
+ const run=async()=>{
+  setError('');
+  try{const status=await startFinish(request(),t('studio.tve.finish.saveTitle'));if(status)setJob(status);}
+  catch(e){setError(say(e));}
+ };
+ const preview=async()=>{
+  if(!ready)return;setStillBusy(true);setError('');
+  try{const path=await previewFinish(request(),Math.min(previewIndex,(clips?.length??1)-1),0);setStill(convertFileSrc(path));}
+  catch(e){setError(say(e));}
+  finally{setStillBusy(false);}
+ };
+ const choose=async()=>{
+  try{const path=await pickWatermark(t('studio.tve.finish.watermarkTitle'));if(path){setMarkPath(path);setMarked(true);}}
+  catch(e){setError(say(e));}
+ };
+ const reason=verdict?.reason?t(`studio.tve.finish.reason.${verdict.reason}`):'';
+ return <>
   <fieldset className="tve-finish-mark" disabled={running}>
    <legend><label><input type="checkbox" data-tve-finish-watermark checked={marked} onChange={e=>setMarked(e.target.checked)}/>{t('studio.tve.finish.watermark')}</label></legend>
    {/* Owner click-through 2026-12-18: the controls render only while the switch is on, so an empty Finish stays compact and the columns keep their height. */}
@@ -192,5 +207,5 @@ export function TveFinish({picked,incoming}:{picked:MediaItem|null;incoming?:{it
    {job.state==='succeeded'&&job.path&&<> <button type="button" className="wb-dock-action" onClick={()=>void invoke('native_media_reveal',{path:job.path}).catch(e=>setError(say(e)))}>{t('media.reveal')}</button> <button type="button" className="wb-dock-action" data-tve-finish-release title={t('studio.tve.finish.recordReleaseHint')} onClick={()=>openRelease(job.path!)}>{t('studio.tve.finish.recordRelease')}</button></>}
   </p>}
   {error&&<p className="error-message" role="alert">{error}</p>}
- </section>;
+ </>;
 }
