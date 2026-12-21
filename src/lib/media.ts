@@ -96,6 +96,11 @@ export async function renameMediaFolder(path:string,name:string):Promise<MediaFo
 }
 /** Library/Studio → TVE hand-over: the shell opens Studio → TVE and TVE inspects this local video like a picked tile. */
 export const SEND_TO_TVE='deas:send-to-tve';
+/** TVE Finish → Library → Media: open a file's release editor (L-07 F5b). The request is kept until Library → Media takes it, so it works whether or not that view is mounted yet. */
+export const OPEN_RELEASE='deas:open-release';
+let pendingRelease:string|null=null;
+export function openRelease(path:string){pendingRelease=path;window.dispatchEvent(new CustomEvent<string>(OPEN_RELEASE,{detail:path}));}
+export function takePendingRelease():string|null{const path=pendingRelease;pendingRelease=null;return path;}
 export function sendToTve(item:MediaItem):boolean {
  if(item.media!=='video'||!item.path)return false;
  window.dispatchEvent(new CustomEvent<MediaItem>(SEND_TO_TVE,{detail:{name:item.name,src:item.src,media:item.media,path:item.path}}));

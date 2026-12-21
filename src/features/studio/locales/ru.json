@@ -1758,6 +1758,8 @@
   "studio.tve.finish.progress": "Ход экспорта",
   "studio.tve.finish.running": "Идёт экспорт… {percent} %",
   "studio.tve.finish.done": "Сохранено: {path}",
+  "studio.tve.finish.recordRelease": "Записать публикацию",
+  "studio.tve.finish.recordReleaseHint": "Открыть запись о публикации этого файла в Библиотека → Медиа",
   "studio.tve.finish.cancelled": "Экспорт остановлен; ничего не сохранено.",
   "studio.tve.finish.failed": "Ошибка экспорта: {error}",
   "studio.tve.finish.send": "Отправить в TVE Finish",

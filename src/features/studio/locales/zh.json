@@ -1758,6 +1758,8 @@
   "studio.tve.finish.progress": "导出进度",
   "studio.tve.finish.running": "正在导出… {percent} %",
   "studio.tve.finish.done": "已保存 {path}",
+  "studio.tve.finish.recordRelease": "记录发布",
+  "studio.tve.finish.recordReleaseHint": "在 库 → 媒体 中打开此文件的发布记录",
   "studio.tve.finish.cancelled": "导出已停止；未保存任何内容。",
   "studio.tve.finish.failed": "导出失败：{error}",
   "studio.tve.finish.send": "发送到 TVE Finish",

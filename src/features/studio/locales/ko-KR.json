@@ -1758,6 +1758,8 @@
   "studio.tve.finish.progress": "내보내기 진행 상황",
   "studio.tve.finish.running": "내보내는 중… {percent} %",
   "studio.tve.finish.done": "{path} 저장됨",
+  "studio.tve.finish.recordRelease": "게시 기록",
+  "studio.tve.finish.recordReleaseHint": "라이브러리 → 미디어에서 이 파일의 게시 기록 열기",
   "studio.tve.finish.cancelled": "내보내기를 중지했습니다. 아무것도 저장되지 않았습니다.",
   "studio.tve.finish.failed": "내보내기 실패: {error}",
   "studio.tve.finish.send": "TVE Finish로 보내기",

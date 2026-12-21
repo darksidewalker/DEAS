@@ -1758,6 +1758,8 @@
   "studio.tve.finish.progress": "Export progress",
   "studio.tve.finish.running": "Exporting… {percent} %",
   "studio.tve.finish.done": "Saved {path}",
+  "studio.tve.finish.recordRelease": "Record release",
+  "studio.tve.finish.recordReleaseHint": "Open this file's release record in Library → Media",
   "studio.tve.finish.cancelled": "Export stopped; nothing was saved.",
   "studio.tve.finish.failed": "Export failed: {error}",
   "studio.tve.finish.send": "Send to TVE Finish",

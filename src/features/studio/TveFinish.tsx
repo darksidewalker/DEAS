@@ -5,7 +5,7 @@ import { TrimStrip } from './TrimStrip';
 import { WebFrameVideo } from './WebFrameVideo';
 import { cutAround, rateOf } from '../../lib/frameStep';
 import { NativeVideo, nativeVideo, type NativeVideoControl } from './NativeVideo';
-import { normalizedMediaPath, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
+import { normalizedMediaPath, openRelease, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { cancelFinish, finishPositions, finishQualities, finishStatus, inspectFinishClips, pickWatermark, planFinish, previewFinish, startFinish,
  type FinishClipInfo, type FinishPosition, type FinishQuality, type FinishRequest, type FinishStatus, type FinishVerdict } from '../../lib/tveFinish';
 import { isBoolean, oneOf, usePref } from '../../lib/preferences';
@@ -189,7 +189,7 @@ export function TveFinish({picked,incoming}:{picked:MediaItem|null;incoming?:{it
    {job.state==='running'?t('studio.tve.finish.running',{percent:Math.round(job.progress*100)})
     :job.state==='succeeded'?t('studio.tve.finish.done',{path:job.path??''})
     :job.state==='cancelled'?t('studio.tve.finish.cancelled'):t('studio.tve.finish.failed',{error:say(job.error??'')})}
-   {job.state==='succeeded'&&job.path&&<> <button type="button" className="wb-dock-action" onClick={()=>void invoke('native_media_reveal',{path:job.path}).catch(e=>setError(say(e)))}>{t('media.reveal')}</button></>}
+   {job.state==='succeeded'&&job.path&&<> <button type="button" className="wb-dock-action" onClick={()=>void invoke('native_media_reveal',{path:job.path}).catch(e=>setError(say(e)))}>{t('media.reveal')}</button> <button type="button" className="wb-dock-action" data-tve-finish-release title={t('studio.tve.finish.recordReleaseHint')} onClick={()=>openRelease(job.path!)}>{t('studio.tve.finish.recordRelease')}</button></>}
   </p>}
   {error&&<p className="error-message" role="alert">{error}</p>}
  </section>;

@@ -1758,6 +1758,8 @@
   "studio.tve.finish.progress": "エクスポートの進行状況",
   "studio.tve.finish.running": "エクスポート中… {percent} %",
   "studio.tve.finish.done": "{path} を保存しました",
+  "studio.tve.finish.recordRelease": "公開を記録",
+  "studio.tve.finish.recordReleaseHint": "このファイルの公開記録をライブラリ → メディアで開く",
   "studio.tve.finish.cancelled": "エクスポートを停止しました。何も保存されていません。",
   "studio.tve.finish.failed": "エクスポートに失敗しました: {error}",
   "studio.tve.finish.send": "TVE Finish に送信",

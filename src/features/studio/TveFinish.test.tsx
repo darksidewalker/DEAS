@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { TveFinish } from './TveFinish';
-import type { MediaItem } from '../../lib/media';
+import { takePendingRelease, type MediaItem } from '../../lib/media';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true),convertFileSrc:(p:string)=>`asset://localhost/${p}`}));
 
 const video=(path:string):MediaItem=>({name:path.split('/').at(-1)!,path,src:`asset://${path}`,media:'video'});
@@ -131,4 +131,19 @@ it('Set start/end here cut on the frame on screen (half-frame rule, ms precision
   // The plan request follows the new cut points.
   await waitFor(()=>expect(calls('native_tve_finish_plan').at(-1)).toMatchObject({request:{clips:[{path:'/out/a.mp4',start:2.479,end:4.021}]}}));
  }finally{agent.mockRestore();}
+});
+
+it('a finished export offers Record release, which hands the file to Library → Media',async()=>{
+ status={id:'job-0',state:'succeeded',progress:1,mode:'copy',seconds:8,path:'/films/finish-2.mp4',error:null};
+ mount([],video('/out/c.mp4'));
+ expect(await screen.findByText(/Saved \/films\/finish-2\.mp4/)).toBeTruthy();
+ const heard=vi.fn();const listen=(e:Event)=>heard((e as CustomEvent).detail);
+ window.addEventListener('deas:open-release',listen);
+ try{
+  fireEvent.click(screen.getByRole('button',{name:'Record release'}));
+  expect(heard).toHaveBeenCalledTimes(1);
+  expect(heard).toHaveBeenCalledWith('/films/finish-2.mp4');
+  expect(takePendingRelease()).toBe('/films/finish-2.mp4');
+  expect(takePendingRelease()).toBeNull();
+ }finally{window.removeEventListener('deas:open-release',listen);}
 });

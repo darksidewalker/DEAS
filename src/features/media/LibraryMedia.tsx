@@ -14,7 +14,7 @@ import { setPrivacyBlur, usePrivacyBlur } from '../../lib/mediaBlur';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { cancelIndexScan, getIndexItems, INDEX_CHANGED, INDEX_PROGRESS, queryIndex, restoreIndex, scanIndex, type IndexFilters, type IndexResult } from '../../lib/mediaIndex';
 import { GenerationMetadata } from '../studio/GenerationMetadata';
-import { type MediaEntry, exportWithoutMetadata, normalizedMediaPath, sendToTve, relocatedMediaItem, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
+import { type MediaEntry, exportWithoutMetadata, normalizedMediaPath, OPEN_RELEASE, sendToTve, takePendingRelease, relocatedMediaItem, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { oneOf, usePref } from '../../lib/preferences';
 import './libraryMedia.css';
 
@@ -115,6 +115,13 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
   finally{setIndexBusy(false);setRevision(r=>r+1);}
  };
  useEffect(()=>{setStatus(null);},[selected?.path]);
+ // TVE Finish's "Record release": select the exported file and bring its release editor into view (L-07 F5b).
+ const [releaseFocus,setReleaseFocus]=useState(0);
+ useEffect(()=>{
+  const take=()=>{const path=takePendingRelease();if(!path)return;setSelected({name:path.split(/[\\/]/).at(-1)??path,path,src:toSrc(path),media:kindOf(path)});setReleaseFocus(n=>n+1);};
+  take();window.addEventListener(OPEN_RELEASE,take);return()=>window.removeEventListener(OPEN_RELEASE,take);
+ },[]);
+ useEffect(()=>{if(!releaseFocus)return;const id=window.requestAnimationFrame(()=>document.querySelector<HTMLElement>('[data-media-release]')?.scrollIntoView?.({block:'nearest'}));return()=>window.cancelAnimationFrame(id);},[releaseFocus]);
  useEffect(()=>{
   const removed=(event:Event)=>{const paths=new Set((event as CustomEvent<MediaDeletion>).detail.deleted.map(normalizedMediaPath));setSelected(item=>item?.path&&paths.has(normalizedMediaPath(item.path))?null:item);};
   const moved=(event:Event)=>{const move=(event as CustomEvent<MediaRelocation>).detail;setSelected(item=>item?relocatedMediaItem(item,move):item);};

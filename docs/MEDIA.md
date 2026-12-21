@@ -204,6 +204,8 @@ files carry a ✓ badge with the platforms, and the filter bar gains **Posted** 
 *Not posted*). In the selection bar's rating/tag dialog, **Mark posted** records a platform and
 date for every picked file at once (an existing record for that platform is replaced, its link
 and note cleared).
+After a **Studio → TVE → Finish** export, **Record release** on the finished job opens this
+section for the new file in Library → Media; nothing is recorded until you save it.
 
 **Made from** / **Used in** link exports to their sources: a TVE Finish export (one clip or a
 join) and a Movie Maker film record the clips they were made from. Click a name to show that

@@ -2,6 +2,8 @@
 
 ## 0.4.29
 
+- **Added: Record release after a TVE Finish export (PLAN L-07 F5b).** A finished Finish job now offers **Record release** beside **Open in folder**: it switches to Library → Media, selects the exported file and brings its release editor (platform, URL, date, note) into view. Nothing is recorded until you save there. Eight locales and a global-search entry. Not verified: the native click-through.
+
 - **Added: waveform audio tiles (PLAN L-07 F8).** Audio files in every Media panel (Library → Media, the Studio dock, pickers) show a small waveform instead of the ♪ glyph. Peaks come from the existing native decoder and are now cached on disk per file (`<app cache>/audio-peaks`, keyed by canonical path, size/modification identity and bucket count), which also speeds up the music player and trim waveforms on a second open. Files without audio, or whose peaks cannot be read, keep the glyph and are not retried on every scroll. Not verified: the native visual check on a large music folder.
 
 - **Internal: `Workbench.tsx` sheds its pure preference module (PLAN UX-31).** The 37 top-of-file preference types, defaults and validators (video/latent/Hi-Res prefs, LoRA, seed, pipeline and music guards) moved verbatim to `src/features/studio/workbenchPrefs.ts`; no behaviour change (typecheck clean, all 21 Workbench suites green — one timing-sensitive Dials assertion failed once under full-suite load and passes alone).

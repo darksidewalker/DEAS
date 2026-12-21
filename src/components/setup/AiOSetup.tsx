@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { SEND_TO_TVE } from '../../lib/media';
+import { OPEN_RELEASE, SEND_TO_TVE } from '../../lib/media';
 import { SEND_TO_TVE_FINISH } from '../../lib/tveFinish';
 import { startupPhase, startupReady } from '../../lib/startup';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -96,6 +96,7 @@ export function AiOSetup({ experience='advanced',onExperience,beginnerPage='gene
  const [llmSetupRequest,setLlmSetupRequest]=useState(0);
  useEffect(()=>{const open=()=>{setLlmSetupRequest(n=>n+1);setView('backend');};window.addEventListener(llmSetupEvent,open);return()=>window.removeEventListener(llmSetupEvent,open);},[]);
  const [librarySearch,setLibrarySearch]=useState<{query:string;n:number}>();
+ useEffect(()=>{const open=()=>{setView('downloads');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('deas:library-view',{detail:'media'})),50);};window.addEventListener(OPEN_RELEASE,open);return()=>window.removeEventListener(OPEN_RELEASE,open);},[]);
  useEffect(()=>{const open=(e:Event)=>{const query=(e as CustomEvent).detail;if(typeof query!=='string'||!query.trim())return;setLibrarySearch(s=>({query:query.trim().slice(0,200),n:(s?.n??0)+1}));setView('downloads');};window.addEventListener(librarySearchEvent,open);return()=>window.removeEventListener(librarySearchEvent,open);},[]);
  const [backendStatus,setBackendStatus]=useState<NativeBackendStatus|null>(null);
  const [backendStartedNotice,setBackendStartedNotice]=useState(false);

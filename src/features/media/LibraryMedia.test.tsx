@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
@@ -6,7 +6,7 @@ import { DownloadWorkspace } from '../downloads/DownloadWorkspace';
 import { IndexBar, IndexDetails } from './MediaIndex';
 import type { IndexResult } from '../../lib/mediaIndex';
 import { clearInstalledListing } from '../downloads/installedListing';
-import { SEND_TO_TVE, type MediaEntry } from '../../lib/media';
+import { openRelease, SEND_TO_TVE, takePendingRelease, type MediaEntry } from '../../lib/media';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true),convertFileSrc:(p:string)=>`asset://localhost/${p}`}));
 vi.mock('@tauri-apps/api/webview',()=>({getCurrentWebview:()=>({onDragDropEvent:async()=>()=>{}})}));
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async()=>()=>{})}));
@@ -499,4 +499,25 @@ it('IndexBar posted facet: Not posted keeps posted:"" and Any removes it',async(
  expect(select().value).toBe('\u2205none');
  fireEvent.change(select(),{target:{value:''}});
  expect(onFilters).toHaveBeenCalledWith({});
+});
+
+it('a release request made before Library → Media mounts selects the file on mount',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[],uses:[]});
+ openRelease(releasePath);
+ await openMedia();
+ await waitFor(()=>expect(document.querySelector('[data-media-release]')).toBeTruthy());
+ const details=within(screen.getByRole('complementary',{name:'Media details'}));
+ expect(details.getByRole('heading',{name:'shot.png'})).toBeTruthy();
+ expect(takePendingRelease()).toBeNull();
+});
+
+it('a release request while Library → Media is open selects the file',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[],uses:[]});
+ await openMedia();
+ expect(screen.getByText('Select a file to preview it, read its metadata and star or export it.')).toBeTruthy();
+ act(()=>{openRelease(releasePath);});
+ await waitFor(()=>expect(document.querySelector('[data-media-release]')).toBeTruthy());
+ const details=within(screen.getByRole('complementary',{name:'Media details'}));
+ expect(details.getByRole('heading',{name:'shot.png'})).toBeTruthy();
+ expect(takePendingRelease()).toBeNull();
 });

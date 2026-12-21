@@ -1758,6 +1758,8 @@
   "studio.tve.finish.progress": "Dışa aktarma ilerlemesi",
   "studio.tve.finish.running": "Dışa aktarılıyor… {percent} %",
   "studio.tve.finish.done": "{path} kaydedildi",
+  "studio.tve.finish.recordRelease": "Yayını kaydet",
+  "studio.tve.finish.recordReleaseHint": "Bu dosyanın yayın kaydını Kitaplık → Medya'da aç",
   "studio.tve.finish.cancelled": "Dışa aktarma durduruldu; hiçbir şey kaydedilmedi.",
   "studio.tve.finish.failed": "Dışa aktarma başarısız: {error}",
   "studio.tve.finish.send": "TVE Finish’e gönder",
