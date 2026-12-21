@@ -23,7 +23,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, maxRunLoras, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
 import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, readLtxSession, pollWorkbench, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus, type H3ImportedVideo } from '../../lib/jobs';
-import { chunkCount, defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, rtxPostRefusedLeg, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
+import { chunkCount, defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, postStreamable, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, rtxPostRefusedLeg, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
 import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicMaxDuration, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
 import { MusicPrompts, aceMusicFlashDialect, type MusicField } from './MusicPrompts';
 import { MusicSettings } from './MusicSettings';
@@ -827,13 +827,15 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // A join's generated transitions sample their own window: not offered while a row with a time curve is on.
  const dialTransitionBlock=dialCurveConflicts({rows:dials,steps,transition:true}).includes('transition');
  const streamRequested=streamVideoFamily&&streamDecode;
- const streamNode=videoFamily==='minimax-h3'?'DEAS_H3StreamVideoSave':videoFamily==='ltx-2'?'DEAS_LTXStreamVideoSave':'DEAS_WanStreamVideoSave';
- // H3 alone requires its latent upscale/regenerate; the segment exclusion is H3/LTX (Wan has no continuity);
- // the full-IMAGE and container exclusions are shared and the node name is family-specific.
+ // P-02d: with a streamable TVE chain the control streams the processed output (one saver for every family).
+ const streamPost=!!videoPost&&postStreamable(videoPost);
+ const streamNode=streamPost?'DEAS_VideoPostStreamSave':videoFamily==='minimax-h3'?'DEAS_H3StreamVideoSave':videoFamily==='ltx-2'?'DEAS_LTXStreamVideoSave':'DEAS_WanStreamVideoSave';
+ // H3 requires its latent upscale/regenerate unless a streamable chain is on; the segment exclusion is H3/LTX
+ // (Wan has no continuity); the full-IMAGE and container exclusions are shared and the node name follows the path.
  const streamReason=!streamVideoFamily?'':
-  isH3Video(videoFamily)&&!(latentEnabled||regenerateEnabled)?t('studio.run.streamDecode.requires')
+  isH3Video(videoFamily)&&!(latentEnabled||regenerateEnabled)&&!streamPost?t('studio.run.streamDecode.requires')
   :continuityOn&&plan.outputMode==='segment'&&(isH3Video(videoFamily)||videoFamily==='ltx-2')?t('studio.run.streamDecode.fullTimeline')
-  :videoPost||faceRefine.auto?t('studio.run.streamDecode.fullImage')
+  :(videoPost&&!streamPost)||faceRefine.auto?t('studio.run.streamDecode.fullImage')
   :['Animated WebP','Animated AVIF'].includes(optionsPref.output?.container??'Auto')?t('studio.run.streamDecode.container')
   :choices&&!choices.nodes.includes(streamNode)?t('studio.run.streamDecode.nodeMissing',{node:streamNode}):'';
  // Explicit enables belong to this model draft; inherited selections keep family-filtered inactivity.

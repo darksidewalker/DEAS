@@ -3275,6 +3275,9 @@ impl Jobs {
         // input off the card (the door mirrors this in `fill_plane::check_pairing_laws`).
         crate::jobs::check_input_canvas(input_root, &intent)?;
         let mut graph = compile(&intent)?;
+        // The full-path intent/graph an automatic activation replaced (restored below when the
+        // backend lacks the streamed post saver, which a backend restart installs).
+        let mut auto_full: Option<(Value, Value)> = None;
         // P-02a automatic streaming-path activation (owner decision 2026-12-15): when the
         // full-path host-memory estimate exceeds the RAM the OS currently reports as
         // available, this job's bounded decode-to-encoder path activates itself. The
@@ -3290,8 +3293,10 @@ impl Jobs {
             bounded_intent["streamDecode"] = json!(true);
             match compile(&bounded_intent) {
                 Ok(bounded_graph) => {
-                    intent = bounded_intent;
-                    graph = bounded_graph;
+                    auto_full = Some((
+                        std::mem::replace(&mut intent, bounded_intent),
+                        std::mem::replace(&mut graph, bounded_graph),
+                    ));
                     crate::logs::push(crate::logs::Source::Deas, &message);
                 }
                 Err(error) => {
@@ -3326,6 +3331,21 @@ impl Jobs {
             let prerequisites =
                 crate::recipe_prerequisites::recipe_prerequisites(base.to_string(), None).await?;
             let allow = &prerequisites["allowlist"];
+            if let Some((full_intent, full_graph)) = auto_full.take() {
+                let saver = crate::jobs_video_post::POST_STREAM_SAVER;
+                if graph["7"]["class_type"] == saver
+                    && !allow["nodes"]
+                        .as_array()
+                        .is_some_and(|n| n.contains(&json!(saver)))
+                {
+                    intent = full_intent;
+                    graph = full_graph;
+                    crate::logs::push(
+                        crate::logs::Source::Deas,
+                        "HOST_MEMORY: the streamed post-processing saver is not installed on this backend yet (a backend restart installs it); this job keeps the full path",
+                    );
+                }
+            }
             if intent["videoPost"]["derope"]["keepBackground"] == true
                 && allow["deropeKeepBackground"] != true
             {
@@ -4273,6 +4293,7 @@ pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, St
                 | "DEAS_LTXStreamVideoSave"
                 | "DEAS_WanStreamVideoSave"
                 | "DEAS_H3FaceRefineStreamSave"
+                | "DEAS_VideoPostStreamSave"
         )
     ) {
         for outputs in [&mut final_outputs, &mut originals] {
@@ -4491,6 +4512,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                                             | "DEAS_LTXStreamVideoSave"
                                             | "DEAS_WanStreamVideoSave"
                                             | "DEAS_H3FaceRefineStreamSave"
+                                            | "DEAS_VideoPostStreamSave"
                                     )
                                 ) || o["format"]
                                     .as_str()

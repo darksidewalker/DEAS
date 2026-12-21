@@ -1,9 +1,9 @@
 {
   "studio.run.streamDecode.label": "Decodierung/Export streamen",
-  "studio.run.streamDecode.hint": "Begrenzt den RAM für decodierte Pixel durch Streaming des Videos, nicht den Speicher für Modell, Upscaler oder Audio. Nur kausale Standard-Video-VAE und Batch 1.",
-  "studio.run.streamDecode.requires": "Zuerst H3-Latent-Upscale oder Regenerate aktivieren.",
+  "studio.run.streamDecode.hint": "Begrenzt den RAM für decodierte Pixel durch Streaming des Videos; mit TVE-Modell-Upscale oder RelayVSR (optional RIFE) wird stattdessen die bearbeitete Ausgabe aus den decodierten Frames gestreamt. Begrenzt nicht den Speicher für Modell, Upscaler oder Audio. Nur kausale Standard-Video-VAE und Batch 1.",
+  "studio.run.streamDecode.requires": "Zuerst H3-Latent-Upscale oder Regenerate aktivieren, oder ein TVE-Modell-Upscale bzw. RelayVSR.",
   "studio.run.streamDecode.fullTimeline": "Nur vollständige Zeitleiste: Segment-Export benötigt die exakte Decode-/Crop- und Audio-Verdrahtung des Packs.",
-  "studio.run.streamDecode.fullImage": "Nicht mit TVE, De-rope, Seamless Loop oder Face Refine: Diese benötigen den gesamten IMAGE-Batch.",
+  "studio.run.streamDecode.fullImage": "Nicht mit RTX-Refine/-Frame-Generation, De-rope, Seamless Loop oder Face Refine: Diese benötigen den gesamten IMAGE-Batch.",
   "studio.run.streamDecode.container": "Einen Videocontainer statt Animated WebP/AVIF wählen.",
   "studio.run.streamDecode.nodeMissing": "Kompatibler {node} fehlt; eigenen Backend aktualisieren/neu starten und Fähigkeiten neu prüfen.",
   "studio.run.cont.join.smoothAudioSeams": "Audioübergänge glätten",

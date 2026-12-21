@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.31
+
+- **Added: Stream decode/export bounds a generation's TVE post-processing output (PLAN P-02d).** With a model upscale or RelayVSR (optionally followed by RIFE) on a H3, LTX or Wan video row, the Stream switch now runs that chain window by window from the decoded frames into the encoder (`DEAS_VideoPostStreamSave`, sharing TVE's windowed enhance core) instead of refusing it, so the full-size processed batch is never built (the 2026-12-16 H3 + RelayVSR case: about 7.9 GB). Same quality as the whole-clip chain (CPU oracles against the Core nodes with real RCAN/RIFE weights and a release-architecture RelayVSR decoder); the decode and the Original are unchanged, and the frames, audio and post models are lazy behind the Original's filename, so the Original is still published first and kept on failure or Stop (real-executor probe incl. an eager negative control). H3 no longer needs a latent upscale for the switch when such a chain is on. Automatic activation under memory pressure covers these rows; a backend not yet restarted keeps the full path with a Logs line. RTX refine/frame generation, Seamless loop, De-rope and Face Refine still need the whole clip. Real GPU acceptance is still open.
+
 ## 0.4.30
 
 - **Added: edited metadata in the media index (PLAN L-07 F9).** Library → Media's details pane gains **Edited metadata**: set a file's prompt, model, family, seed or sampler in the index (mainly for files DEAS did not make, such as Suno tracks). Edited values carry an *edited* marker, win over the file's own in search and the Model/Family filters and counts, survive **Rebuild**, follow moved files and round-trip through the index backup; × removes one. The file itself is never rewritten. Native: `item_overrides` table, index schema 4 (older indexes gain it on open), `Change.setOverride`/`clearOverride`, `ItemData.overrides`.

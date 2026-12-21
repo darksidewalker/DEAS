@@ -61,6 +61,12 @@ export interface VideoPost {
  /** MiniMax H3 de-rope second pass (generation only, never TVE); `lora` = turbo pass, absent = base model. */
  derope?:{ preset:DeropePreset; inject:typeof deropeInjects[number]; lora?:string; keepBackground?:boolean; distilled?:true };
 }
+/** Whether the Stream control can run this chain window by window from the decoded frames (PLAN P-02d):
+ * model upscale or RelayVSR with optional RIFE. One mirror of `jobs_video_post.rs::post_streamable`
+ * (RTX refine/frame generation, Seamless loop and De-rope need the whole clip). */
+export function postStreamable(p:VideoPost):boolean{
+ return !p.rtx&&!p.loop&&!p.derope&&(!p.frameGeneration||p.frameGeneration.engine==='rife');
+}
 /** `DaSiWa_RTX_UpscalerRefiner.disk_output` (issue #86). */
 export const diskOutputModes=['off','auto','always'] as const;
 export type DiskOutputMode=typeof diskOutputModes[number];

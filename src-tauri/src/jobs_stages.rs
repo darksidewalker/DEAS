@@ -279,6 +279,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         | "DEAS_LTXStreamVideoSave"
         | "DEAS_WanStreamVideoSave"
         | "DEAS_SourceVideoStreamSave"
+        | "DEAS_VideoPostStreamSave"
         | "DaSiWa_EnhancedVideoCombine"
         | "SaveAudioAdvanced" => "save",
         "YuE2GenerateMusic" => "music-tokens",
@@ -522,6 +523,7 @@ mod tests {
             ("7", "DEAS_LTXStreamVideoSave", "save"),
             ("B7", "DEAS_LTXStreamVideoSave", "save"),
             ("7", "DEAS_WanStreamVideoSave", "save"),
+            ("7", "DEAS_VideoPostStreamSave", "save"),
             ("7", "DaSiWa_MetadataImageSaver", "save"),
             ("7", "SaveAudioAdvanced", "save"),
             ("M", "YuE2GenerateMusic", "music-tokens"),

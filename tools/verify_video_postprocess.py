@@ -233,7 +233,7 @@ with tempfile.TemporaryDirectory(prefix='deas-pp1c-', dir=args.scratch) as direc
         for p in Path(directory).iterdir():
             p.unlink()
 
-    def run(g, expected, baseline=True, processed=False, real_loop=False):
+    def run(g, expected, baseline=True, processed=False, real_loop=False, processed_size=(W, H)):
         valid = asyncio.run(execution.validate_prompt('proof', g, None))
         assert valid[0], valid
         executor = execution.PromptExecutor(Server(), cache_type=execution.CacheType.CLASSIC, cache_args={'ram': 0, 'ram_inactive': 0, 'lru': 128})
@@ -248,7 +248,8 @@ with tempfile.TemporaryDirectory(prefix='deas-pp1c-', dir=args.scratch) as direc
             for item in outputs[node_id].get('gifs', []):
                 # Both products: same geometry, fps, frame count and a muxed audio stream.
                 frames = FRAMES - 1 if node_id == '7' and real_loop else FRAMES
-                assert probe(Path(directory) / item['subfolder'] / item['filename']) == (W, H, '12/1', frames, 1), (node_id, probe(Path(directory) / item['filename']))
+                width, height = processed_size if node_id == '7' else (W, H)
+                assert probe(Path(directory) / item['subfolder'] / item['filename']) == (width, height, '12/1', frames, 1), (node_id, probe(Path(directory) / item['filename']))
         return executor
 
     clear()
@@ -316,6 +317,82 @@ with tempfile.TemporaryDirectory(prefix='deas-pp1c-', dir=args.scratch) as direc
             if mode == 'interrupt':
                 assert any(event == 'execution_interrupted' for event, _ in executor.status_messages)
             results.append(f'{family} {mode}: lazy upscale closure, encoded Original retained or failure blocks upscale')
+    # PLAN P-02d: the streamed post saver (DEAS_VideoPostStreamSave from src-tauri/src) is saver 7 itself:
+    # frames, audio and the model loader are its lazy inputs behind B7's filename. The upscale model is a
+    # recording stand-in (nearest x2), so this proves scheduling/retention and the encoded product, not
+    # model numerics (those are the CPU oracles in test_sam3_video_window.py).
+    src = Path(__file__).resolve().parents[1] / 'src-tauri/src'
+    stream = load('deas_h3_stream_video_probe', src / 'h3_stream_video.py')
+    stream._pack = lambda: combine
+    window = load('deas_sam3_video_window_probe', src / 'sam3_video_window.py')
+    window._stream_module = lambda: stream
+
+    class StreamLoader:
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {'required': {'mode': ('STRING',)}}
+        RETURN_TYPES = ('UPSCALE_MODEL',)
+        FUNCTION = 'load'
+
+        def load(self, mode):
+            calls.append('loader')
+            assert originals(), 'post model loaded before the baseline video was encoded'
+            if mode == 'loader-fail':
+                raise RuntimeError('synthetic post model loader failure')
+            return (types.SimpleNamespace(scale=2, mode=mode),)
+
+    def upscale(model, images, interrupt, batch=4):
+        calls.append('upscale')
+        assert originals(), 'post chain ran before the baseline video was encoded'
+        if model.mode == 'fail':
+            raise RuntimeError('synthetic upscale failure')
+        if model.mode == 'interrupt':
+            raise comfy.model_management.InterruptProcessingException()
+        return images.repeat_interleave(2, dim=1).repeat_interleave(2, dim=2)
+    window.upscale_frames = upscale
+
+    class EagerPostStream(window.VideoPostStreamSave):
+        """Negative control: the same saver with eager inputs runs its loader before B7."""
+        @classmethod
+        def INPUT_TYPES(cls):
+            schema = super().INPUT_TYPES()
+            for group in ('required', 'optional'):
+                for name, spec in schema[group].items():
+                    if len(spec) > 1 and isinstance(spec[1], dict) and spec[1].get('lazy'):
+                        schema[group][name] = (spec[0], {k: v for k, v in spec[1].items() if k != 'lazy'})
+            return schema
+
+    nodes.NODE_CLASS_MAPPINGS.update(DEAS_VideoPostStreamSave=window.VideoPostStreamSave, PP_StreamLoader=StreamLoader,
+                                     PP_EagerPostStream=EagerPostStream)
+
+    def stream_graph(mode, baseline='DaSiWa_EnhancedVideoCombine', saver_class='DEAS_VideoPostStreamSave'):
+        g = graph(mode, baseline=baseline)
+        decoded = g['B7']['inputs']['images']
+        for node_id in ('RL', 'R6', 'PG'):
+            del g[node_id]
+        g['SL'] = {'class_type': 'PP_StreamLoader', 'inputs': {'mode': mode}}
+        inputs = {k: v for k, v in g['7']['inputs'].items() if k not in ('pingpong', 'pass_frames')}
+        inputs.update(images=decoded, baseline=['B7', 1], upscale_model=['SL', 0], filename_prefix='proof_processed')
+        g['7'] = {'class_type': saver_class, 'inputs': inputs}
+        return g
+
+    clear()
+    run(stream_graph('loader-fail', saver_class='PP_EagerPostStream'), False, baseline=False)
+    assert calls == ['loader'], calls
+    results.append('stream negative control: eager saver inputs load the post model before the baseline exists')
+    for mode in ['ok', 'loader-fail', 'fail', 'interrupt', 'baseline-fail']:
+        clear()
+        g = stream_graph(mode, baseline='PP_BrokenCombine' if mode == 'baseline-fail' else 'DaSiWa_EnhancedVideoCombine')
+        executor = run(g, mode == 'ok', baseline=mode != 'baseline-fail', processed=mode == 'ok', processed_size=(2 * W, 2 * H))
+        # One upscale call per frame window after the single loader call.
+        expected_calls = [] if mode == 'baseline-fail' else ['loader'] if mode == 'loader-fail' else None
+        assert calls == expected_calls if expected_calls is not None else (calls[0] == 'loader' and len(calls) > 1 and set(calls[1:]) == {'upscale'}), calls
+        if mode == 'interrupt':
+            assert any(event == 'execution_interrupted' for event, _ in executor.status_messages)
+        if mode != 'baseline-fail':
+            assert len(originals()) == 1
+        results.append(f'stream {mode}: streamed post saver loads and runs only after the encoded Original'
+                       + (', x2 product with audio' if mode == 'ok' else ', Original retained' if mode != 'baseline-fail' else ''))
 revisions = {name: subprocess.check_output(['git', '-C', str(path), 'rev-parse', 'HEAD'], text=True).strip()
              for name, path in [('core', args.comfyui_root), ('pack', args.node_pack)]}
 print(json.dumps({'python': sys.version.split()[0], 'torch': torch.__version__, 'device': str(comfy.model_management.get_torch_device()), 'revisions': revisions, 'passed': len(results), 'checks': results}, indent=2))

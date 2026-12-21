@@ -1,9 +1,9 @@
 {
   "studio.run.streamDecode.label": "Stream decode/export",
-  "studio.run.streamDecode.hint": "Bounds decoded-pixel RAM by streaming the video; does not bound model, upscaler or audio memory. Stock causal video VAE and batch 1 only.",
-  "studio.run.streamDecode.requires": "Enable H3 latent upscale or Regenerate first.",
+  "studio.run.streamDecode.hint": "Bounds decoded-pixel RAM by streaming the video; with a TVE model upscale or RelayVSR (optional RIFE) it streams the processed output from the decoded frames instead. Does not bound model, upscaler or audio memory. Stock causal video VAE and batch 1 only.",
+  "studio.run.streamDecode.requires": "Enable H3 latent upscale or Regenerate first, or a TVE model upscale or RelayVSR.",
   "studio.run.streamDecode.fullTimeline": "Full timeline only: new-segment export needs the pack’s exact decode/crop and audio wiring.",
-  "studio.run.streamDecode.fullImage": "Unavailable with TVE, De-rope, Seamless loop or Face Refine: these require the whole IMAGE batch.",
+  "studio.run.streamDecode.fullImage": "Unavailable with RTX refine/frame generation, De-rope, Seamless loop or Face Refine: these require the whole IMAGE batch.",
   "studio.run.streamDecode.container": "Select a video container, not Animated WebP/AVIF.",
   "studio.run.streamDecode.nodeMissing": "Missing compatible {node}; update/restart the owned backend and refresh capabilities.",
   "studio.run.cont.join.smoothAudioSeams": "Smooth audio seams",

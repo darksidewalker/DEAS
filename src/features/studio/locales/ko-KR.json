@@ -1,9 +1,9 @@
 {
   "studio.run.streamDecode.label": "스트림 디코드/내보내기",
-  "studio.run.streamDecode.hint": "동영상을 스트리밍하여 디코딩된 픽셀 RAM의 경계를 정합니다. 모델, 업스케일러 또는 오디오 메모리를 바인딩하지 않습니다. 스톡 인과 동영상 VAE 및 배치 1만 해당됩니다.",
-  "studio.run.streamDecode.requires": "H3 잠재 확장을 활성화하거나 먼저 재생성을 활성화합니다.",
+  "studio.run.streamDecode.hint": "동영상을 스트리밍하여 디코딩된 픽셀 RAM을 제한합니다. TVE 모델 업스케일 또는 RelayVSR(RIFE 선택)을 사용하면 디코딩된 프레임에서 처리된 출력을 대신 스트리밍합니다. 모델, 업스케일러 또는 오디오 메모리는 제한하지 않습니다. 스톡 인과 동영상 VAE 및 배치 1만 해당됩니다.",
+  "studio.run.streamDecode.requires": "먼저 H3 잠재 업스케일 또는 재생성, 또는 TVE 모델 업스케일이나 RelayVSR을 활성화하세요.",
   "studio.run.streamDecode.fullTimeline": "전체 타임라인에만 해당: 새 세그먼트 내보내기에는 팩의 정확한 디코드/자르기 및 오디오 배선이 필요합니다.",
-  "studio.run.streamDecode.fullImage": "TVE, De-rope, Seamless loop 또는 Face Refine에서는 사용할 수 없습니다. 전체 IMAGE 배치가 필요합니다.",
+  "studio.run.streamDecode.fullImage": "RTX 리파인/프레임 생성, De-rope, Seamless loop 또는 Face Refine에서는 사용할 수 없습니다. 전체 IMAGE 배치가 필요합니다.",
   "studio.run.streamDecode.container": "애니메이션 WebP/AVIF가 아닌 영상 컨테이너를 선택하세요.",
   "studio.run.streamDecode.nodeMissing": "호환되는 {node}가 없습니다. DEAS 관리 백엔드를 업데이트/다시 시작하고 기능을 새로 고칩니다.",
   "studio.run.cont.join.smoothAudioSeams": "부드러운 오디오 이음새",

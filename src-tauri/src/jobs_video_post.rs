@@ -10,7 +10,7 @@ pub(crate) const RTX_QUALITIES: [&str; 4] = ["Low", "Medium", "High", "Ultra"];
 pub(crate) const RTX_UPSCALE_MODES: [&str; 4] =
     ["VSR", "High Bitrate", "Streaming Medium", "Streaming Ultra"];
 pub(crate) const FRAME_GEN_MODES: [&str; 3] = ["LOW", "MEDIUM", "HIGH"];
-pub(crate) const POST_NODES: [&str; 17] = [
+pub(crate) const POST_NODES: [&str; 18] = [
     "UpscaleModelLoader",
     "ImageUpscaleWithModel",
     // Core RelayVSR (ComfyUI `comfy_extras/nodes_wan.py`); its loaders/sampler are core nodes listed elsewhere.
@@ -34,9 +34,13 @@ pub(crate) const POST_NODES: [&str; 17] = [
     // Core trim of the TVE source for a queued cut (PLAN P-09d): only the range is decoded.
     "Video Slice",
     STREAM_SAVER,
+    POST_STREAM_SAVER,
 ];
 /// Bundled DEAS saver that reads, upscales/interpolates and encodes a TVE source window by window.
 pub(crate) const STREAM_SAVER: &str = "DEAS_VideoEnhanceStreamSave";
+/// Its in-memory twin for a generation job's decoded frames (PLAN P-02d): same windowed chain,
+/// frames/audio/models lazy behind the baseline `B7` filename.
+pub(crate) const POST_STREAM_SAVER: &str = "DEAS_VideoPostStreamSave";
 /// De-rope oracle presets (DaSiWa De-rope Prepare) and Motion Lab's two inject fractions.
 pub(crate) const DEROPE_PRESETS: [&str; 3] = ["balanced", "max quality", "economy"];
 pub(crate) const DEROPE_INJECT: [f64; 2] = [0.48, 0.7];
@@ -611,20 +615,16 @@ pub(crate) fn streamable(p: &Value) -> bool {
             .is_none_or(|f| f["engine"] == "rife")
 }
 
-/// LoadVideo → `DEAS_VideoEnhanceStreamSave` "7": the source is decoded, processed and encoded in
-/// memory-bounded windows, so a TVE upscale of any length never builds a whole-clip IMAGE batch.
-fn compile_stream(i: &Value) -> Value {
-    let p = &i["videoPost"];
-    let mut g = json!({"SV":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}}});
-    let source = source_video(&mut g, i);
-    combine(&mut g, Value::Null, None, json!(0), i);
-    let inputs = g["7"]["inputs"].as_object_mut().unwrap();
-    for key in ["images", "frame_rate", "pingpong", "pass_frames", "audio"] {
-        inputs.remove(key);
-    }
-    inputs.insert("video".into(), source);
+/// A generation job's `videoPost` the windowed post saver can run (PLAN P-02d): the TVE stream
+/// rules, and no De-rope (a whole-clip re-sample that only generation graphs offer).
+pub(crate) fn post_streamable(p: &Value) -> bool {
+    streamable(p) && p.get("derope").is_none()
+}
+
+/// Model loaders and chain settings of a streamed saver "7" (TVE source or generation frames).
+pub(crate) fn stream_models(g: &mut Value, p: &Value) {
     if let Some(model) = p.get("upscaleModel") {
-        inputs.insert("upscale_model".into(), json!(["PU", 0]));
+        g["7"]["inputs"]["upscale_model"] = json!(["PU", 0]);
         g["PU"] = json!({"class_type":"UpscaleModelLoader","inputs":{"model_name":model}});
     }
     if let Some(r) = p.get("relayVsr") {
@@ -643,6 +643,21 @@ fn compile_stream(i: &Value) -> Value {
         g["7"]["inputs"]["multiplier"] = f["multiplier"].clone();
         g["PFL"] = json!({"class_type":"FrameInterpolationModelLoader","inputs":{"model_name":f["model"]}});
     }
+}
+
+/// LoadVideo → `DEAS_VideoEnhanceStreamSave` "7": the source is decoded, processed and encoded in
+/// memory-bounded windows, so a TVE upscale of any length never builds a whole-clip IMAGE batch.
+fn compile_stream(i: &Value) -> Value {
+    let p = &i["videoPost"];
+    let mut g = json!({"SV":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}}});
+    let source = source_video(&mut g, i);
+    combine(&mut g, Value::Null, None, json!(0), i);
+    let inputs = g["7"]["inputs"].as_object_mut().unwrap();
+    for key in ["images", "frame_rate", "pingpong", "pass_frames", "audio"] {
+        inputs.remove(key);
+    }
+    inputs.insert("video".into(), source);
+    stream_models(&mut g, p);
     g["7"]["class_type"] = json!(STREAM_SAVER);
     g
 }

@@ -1,9 +1,9 @@
 {
   "studio.run.streamDecode.label": "デコード／書き出しをストリーミング",
-  "studio.run.streamDecode.hint": "デコード済みピクセル用RAMをストリーミングで制限します。モデル・アップスケーラー・音声のメモリは対象外です。標準の因果的動画VAE、バッチ1のみ対応。",
-  "studio.run.streamDecode.requires": "先にH3潜在アップスケールまたはRegenerateを有効にしてください。",
+  "studio.run.streamDecode.hint": "デコード済みピクセル用RAMをストリーミングで制限します。TVEのモデルアップスケールまたはRelayVSR（RIFEは任意）を使う場合は、デコード済みフレームから処理後の出力をストリーミングします。モデル・アップスケーラー・音声のメモリは対象外です。標準の因果的動画VAE、バッチ1のみ対応。",
+  "studio.run.streamDecode.requires": "先にH3潜在アップスケールまたはRegenerate、あるいはTVEのモデルアップスケールかRelayVSRを有効にしてください。",
   "studio.run.streamDecode.fullTimeline": "全タイムラインのみ対応。新規セグメントの書き出しにはパック固有のデコード・切り抜き・音声接続が必要です。",
-  "studio.run.streamDecode.fullImage": "TVE、De-rope、Seamless loop、Face Refineとは併用できません。これらはIMAGEバッチ全体を必要とします。",
+  "studio.run.streamDecode.fullImage": "RTXリファイン/フレーム生成、De-rope、Seamless loop、Face Refineとは併用できません。これらはIMAGEバッチ全体を必要とします。",
   "studio.run.streamDecode.container": "Animated WebP/AVIFではなく動画コンテナーを選択してください。",
   "studio.run.streamDecode.nodeMissing": "互換性のある{node}がありません。管理対象バックエンドを更新・再起動し、機能を再確認してください。",
   "studio.run.cont.join.smoothAudioSeams": "音声の継ぎ目を滑らかにする",
