@@ -1,9 +1,9 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { describeMedia, draggedItem, dragItem, dropCssPoint, MEDIA_DRAG, itemFromEntry, itemFromFile, listMedia, normalizedMediaPath as normalizedPath, pasteToInput, pastedPictures, type MediaEntry, type MediaItem, type MediaListing } from '../../lib/media';
-import { usePref } from '../../lib/preferences';
+import { isBoolean, usePref } from '../../lib/preferences';
 import { usePrivacyBlur } from '../../lib/mediaBlur';
 import { StarMediaButton } from './StarMediaButton';
 import { MediaTileDrag } from './MediaTileDrag';
@@ -21,6 +21,23 @@ const underRoot=(path:string,root?:string)=>!!root&&(normalizedPath(path)===norm
 const listings=new Map<string,MediaListing>();
 const thumbs=new Map<string,string>();
 const thumbKey=(entry:MediaEntry)=>`${entry.path}\0${entry.size}\0${entry.modified}`;
+/** Scrubbing (opt-in via SCRUB_PREF): native_media_filmstrip answers one PNG of FILMSTRIP_FRAMES frames side by side; cached per thumbKey ('' = extraction failed, never retried). */
+export const SCRUB_PREF='media.tiles.scrub';
+export const FILMSTRIP_FRAMES=10;
+const strips=new Map<string,string>();
+const SCRUB_EVENT='deas:media-scrub';
+/** The scrub preference shared by the toggle and every mounted tile: usePref alone is per instance, so a change is broadcast. */
+export function useScrubPref(){
+ const [scrub,setScrub]=usePref<boolean>(SCRUB_PREF,false,isBoolean);
+ useEffect(()=>{const on=(e:Event)=>setScrub((e as CustomEvent<boolean>).detail===true);window.addEventListener(SCRUB_EVENT,on);return()=>window.removeEventListener(SCRUB_EVENT,on);},[setScrub]);
+ const change=useCallback((next:boolean)=>{setScrub(next);window.dispatchEvent(new CustomEvent<boolean>(SCRUB_EVENT,{detail:next}));},[setScrub]);
+ return [scrub,change] as const;
+}
+/** Index 0..FILMSTRIP_FRAMES-1 of the filmstrip frame under pointer x within a tile of `width`. */
+export function scrubFrame(x:number,width:number):number{
+ if(width<=0)return 0;
+ return Math.min(FILMSTRIP_FRAMES-1,Math.max(0,Math.floor(x/width*FILMSTRIP_FRAMES)));
+}
 /** First frame only: an animated <img> tile keeps WebKitGTK's decoder threads busy and the window repainting for as long as it is shown. */
 function Still({src}:{src:string}){
  const ref=useRef<HTMLCanvasElement>(null);
@@ -29,10 +46,16 @@ function Still({src}:{src:string}){
 }
 /** Image tile: asks the native side for its cached small PNG, falls back to the original file (its first frame for formats that may animate).
  *  Video tile: the first frame as a cached FFmpeg still (no <video> per tile); the ▶ glyph stays when extraction fails. Tiles only mount while visible. */
-function Thumb({entry}:{entry:MediaEntry}){
+export function Thumb({entry}:{entry:MediaEntry}){
  const video=entry.media==='video';
  const key=thumbKey(entry);
  const [src,setSrc]=useState(()=>thumbs.get(key)??'');
+ const [scrub]=useScrubPref();
+ // Scrub state: the cached strip URL and the frame under the pointer; both stay idle while the preference is off.
+ const [strip,setStrip]=useState<string|null>(()=>strips.get(key)||null);
+ const [frame,setFrame]=useState<number|null>(null);
+ const stripBusy=useRef(false),mounted=useRef(true);
+ useEffect(()=>()=>{mounted.current=false;},[]);
  useEffect(()=>{
   if(thumbs.has(key)){setSrc(thumbs.get(key)!);return;}
   let alive=true;
@@ -41,7 +64,14 @@ function Thumb({entry}:{entry:MediaEntry}){
   void still.then(s=>{thumbs.set(key,s);if(alive)setSrc(s);});
   return()=>{alive=false;};
  },[key]); // eslint-disable-line react-hooks/exhaustive-deps
- if(video)return src?<span className="media-video-still"><img src={src} alt="" draggable={false} loading="lazy" decoding="async"/><span className="media-video-badge" aria-hidden="true">▶</span></span>:<span className="media-glyph" aria-hidden="true">▶</span>;
+ const enterStrip=()=>{
+  const cached=strips.get(key);
+  if(cached!==undefined){setStrip(cached||null);return;}
+  if(stripBusy.current)return; // one extraction per tile, however many enters arrive before it resolves
+  stripBusy.current=true;
+  void invoke<string>('native_media_filmstrip',{path:entry.path}).then(p=>convertFileSrc(p),()=>'').then(s=>{strips.set(key,s);stripBusy.current=false;if(mounted.current)setStrip(s||null);});
+ };
+ if(video)return src?<span className="media-video-still"{...(scrub?{onPointerEnter:enterStrip,onPointerMove:e=>{const r=e.currentTarget.getBoundingClientRect();setFrame(scrubFrame(e.clientX-r.left,r.width));},onPointerLeave:()=>setFrame(null)}:{})}><img src={src} alt="" draggable={false} loading="lazy" decoding="async"/>{scrub&&strip&&frame!==null&&<span className="media-scrub" data-scrub-frame={frame} aria-hidden="true" style={{backgroundImage:`url("${strip}")`,backgroundPosition:`${frame*100/(FILMSTRIP_FRAMES-1)}% 0`}}/>}<span className="media-video-badge" aria-hidden="true">▶</span></span>:<span className="media-glyph" aria-hidden="true">▶</span>;
  if(!src)return <span className="media-glyph" aria-hidden="true"/>;
  return src.startsWith(convertFileSrc(entry.path)+'?')&&/\.(webp|gif|apng)$/i.test(entry.name)?<Still src={src}/>:<img src={src} alt="" draggable={false} loading="lazy" decoding="async"/>;
 }

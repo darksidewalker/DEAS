@@ -163,6 +163,8 @@
   "media.release.kind.frame": "frame",
   "media.release.kind.grid": "grid",
   "media.release.kind.enhance": "TVE enhance",
+  "media.scrub": "Scrub video tiles",
+  "media.scrub.hint": "Hover a video tile to see its frames: the picture follows the mouse from start (left) to end (right).",
   "media.release.bulkMark": "Mark posted",
   "media.release.bulkHint": "Records a post per file; an existing record for that platform is replaced (its link and note are cleared). DEAS uploads nothing.",
   "media.review.title": "Review",

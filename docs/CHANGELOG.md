@@ -2,6 +2,8 @@
 
 ## 0.4.29
 
+- **Added: Scrub video tiles (PLAN L-07 F7).** A new **Scrub video tiles** switch beside the view picker (off by default, shared by every Media panel) lets a video tile follow the mouse: hovering shows the frame under the pointer, from start (left) to end (right). Each video gets one cached 10-frame filmstrip (`native_media_filmstrip`, FFmpeg, made on the first hover); the tile moves it with CSS only, so no video decoder runs per tile. Eight locales, global search. Not verified: the native click-through on a large video folder.
+
 - **Internal: TVE processing-plan model (PLAN P-09a).** `src/lib/tvePlan.ts` holds the per-item plan for the coming consolidated TVE queue (cut range, enhance settings, merge group, sound), its reducer, the per-item chip line and `buildPlan`, which orders Cut → Enhance → Assemble+Finish under the 2026-12-21 decisions (merge last; a per-item run of a grouped item stops after Enhance; one export per group; silenced items skip audio enhance). No UI yet.
 
 - **Added: provenance for frames and grid exports (PLAN L-07 F6b).** A frame copied into Input from a video (Analysis frame picker, **Use frame N**, Dark Wizards, Prompt Forge video references) now records its video, and every cell of a Grid wizard export records the output it was copied from; both show under **Made from** / **Used in** in Library → Media (kinds *frame* and *grid*, eight locales). `native_media_copy_in` takes an optional `from` (only an absolute video path is recorded; provenance never blocks the copy). A TVE enhance result now also records its source video (kind *TVE enhance*): DEAS remembers which local file each uploaded backend input came from this session and links the finished job's outputs to it.

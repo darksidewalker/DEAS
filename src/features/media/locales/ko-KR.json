@@ -163,6 +163,8 @@
   "media.release.kind.frame": "프레임",
   "media.release.kind.grid": "그리드",
   "media.release.kind.enhance": "TVE 향상",
+  "media.scrub": "동영상 타일 스크럽",
+  "media.scrub.hint": "동영상 타일 위로 마우스를 움직이면 프레임이 표시됩니다. 왼쪽이 시작, 오른쪽이 끝입니다.",
   "media.release.bulkMark": "게시됨으로 표시",
   "media.release.bulkHint": "파일마다 게시 기록을 만듭니다. 해당 플랫폼의 기존 기록은 교체되며 링크와 메모가 지워집니다. DEAS는 아무것도 업로드하지 않습니다.",
   "media.review.title": "리뷰",

@@ -77,6 +77,8 @@
 .media-video-still { position: relative; display: block; flex: none; line-height: 0; }
 .media-library[data-view="list"] .media-video-badge { display: none; }
 .media-video-badge { position: absolute; right: 4px; bottom: 4px; padding: 0 .3rem; border-radius: .25rem; border: 1px solid var(--blue-hi); background: var(--panel); color: var(--chalk); font-size: .62rem; line-height: 1.1rem; pointer-events: none; }
+.media-scrub { position: absolute; inset: 0; background-repeat: no-repeat; background-size: 1000% 100%; border-radius: inherit; pointer-events: none; }
+.media-scrub-toggle { display: inline-flex; align-items: center; gap: .3rem; font-size: .78rem; color: var(--text-2); white-space: nowrap; }
 .media-selection { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; font-size:.78rem; }
 .media-selection button { padding:.25rem .5rem; font-size:.75rem; }
 /* Selection lives top-right, away from the star chip top-left; always visible for selectable files. */

@@ -163,6 +163,8 @@
   "media.release.kind.frame": "フレーム",
   "media.release.kind.grid": "グリッド",
   "media.release.kind.enhance": "TVE 補正",
+  "media.scrub": "動画タイルをスクラブ",
+  "media.scrub.hint": "動画タイルにマウスを重ねるとフレームを表示します。左が先頭、右が末尾です。",
   "media.release.bulkMark": "投稿済みとしてマーク",
   "media.release.bulkHint": "ファイルごとに投稿を記録します。同プラットフォームの既存の記録は置き換えられ、そのリンクとメモは消去されます。DEAS は何もアップロードしません。",
   "media.review.title": "レビュー",

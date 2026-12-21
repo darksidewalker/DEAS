@@ -163,6 +163,8 @@
   "media.release.kind.frame": "image",
   "media.release.kind.grid": "grille",
   "media.release.kind.enhance": "amélioration TVE",
+  "media.scrub": "Parcourir les vignettes vidéo",
+  "media.scrub.hint": "Survolez une vignette vidéo pour voir ses images : l'image suit la souris du début (gauche) à la fin (droite).",
   "media.release.bulkMark": "Marquer comme publié",
   "media.release.bulkHint": "Enregistre une publication par fichier ; une entrée existante pour cette plateforme est remplacée (son lien et sa note sont effacés). DEAS ne téléverse rien.",
   "media.review.title": "Révision",
