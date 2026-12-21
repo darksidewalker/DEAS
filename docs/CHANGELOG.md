@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.30
+
+- **Added: edited metadata in the media index (PLAN L-07 F9).** Library → Media's details pane gains **Edited metadata**: set a file's prompt, model, family, seed or sampler in the index (mainly for files DEAS did not make, such as Suno tracks). Edited values carry an *edited* marker, win over the file's own in search and the Model/Family filters and counts, survive **Rebuild**, follow moved files and round-trip through the index backup; × removes one. The file itself is never rewritten. Native: `item_overrides` table, index schema 4 (older indexes gain it on open), `Change.setOverride`/`clearOverride`, `ItemData.overrides`.
+
 ## 0.4.29
 
 - **Changed: a trimmed video is enhanced as just its trim range (PLAN P-09d).** When the processing queue enhances a video that has a trim, the job reads only that part of the source: the `video-enhance` intent gains an optional `sourceRange`, the compiler inserts Core's **Video Slice** after `LoadVideo` in both graph shapes, and DEAS's streaming saver now honours the sliced video's trim window for decode, frame count, RelayVSR keyframes and the soundtrack. The GPU never processes discarded frames and there is no extra lossy encode before enhancement; the export takes the enhanced file whole. Pinned on CPU with real RCAN and RIFE models: a sliced source streams to exactly the frames and soundtrack Core's whole-clip nodes produce on the same slice. Not verified: a real GPU run.

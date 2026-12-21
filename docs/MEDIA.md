@@ -215,6 +215,22 @@ enhance result records the source video it was enhanced from. Click a name to sh
 file. Like ratings, records follow files you move (in DEAS or outside, by content fingerprint),
 are part of the index backup and are restored with it.
 
+## Edited metadata
+
+The details pane's **Edited metadata** section lets you correct or add a file's prompt, model,
+family, seed or sampler in the index, mainly for files DEAS did not make (for example a Suno
+track in Input, which carries no generation metadata). Pick the **Field**, type the **Value**
+(up to 8 KiB; surrounding spaces are trimmed) and **Save**; choosing a field that already has an
+edited value fills it in for changing. Each edited value is listed with an *edited* marker and ×
+removes it, bringing the file's own value back.
+
+Edited values win over the file's own in the index: the search box finds the edited prompt and
+model (not the file's own any more), and the **Model** and **Family** filters and their counts
+use the edited model and family. The file itself is never rewritten, and the **Metadata** panel
+below keeps showing what is embedded in the file. Edits are user data like ratings: **Rebuild**
+keeps them, they follow moved files, and they are part of the index backup and its restore
+(index schema 4; older indexes gain the table on first open).
+
 ## Copy prompt and parameters
 
 The metadata list (Library → Media details, Studio's Metadata dock, Review's Info) has
