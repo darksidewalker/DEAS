@@ -40,6 +40,7 @@ mod intent_truth;
 mod intent_truth_settings;
 mod lanes;
 mod library;
+mod llm;
 /// PR12: the mask slot ledger (design §2 slots -> content-addressed
 /// placements). Leg A landed the module; leg B wired it onto the wire — the
 /// three /v1/masks doors, the queue door's slot resolution and the plane-state
@@ -219,6 +220,18 @@ impl PlaneState {
             let app = self.app.as_ref()?;
             crate::media::star::output_root(&app.state::<crate::install::Engine>()).ok()
         })
+    }
+
+    /// The approved environment's root — the home the LLM settings file
+    /// (`deas-llm.json`) lives in, read by `crate::llm::read`. The same law as
+    /// [`Self::input_root`]: the approved plan's `storage_path`, resolved live
+    /// through `app`. `None` is the honest no-readable-environment posture.
+    pub(crate) fn environment_root(&self) -> Option<PathBuf> {
+        use tauri::Manager as _;
+        let app = self.app.as_ref()?;
+        app.state::<crate::install::Engine>()
+            .approved_plan()
+            .map(|p| std::path::PathBuf::from(&p.request.storage_path))
     }
 
     /// The live cycle cell behind this plane. The native settings bridge reads it

@@ -96,7 +96,7 @@ pub(crate) struct RouteDef {
 /// `/v1/status`, `/v1/cycle` and `/v1/health` stay
 /// answerable while the generation side is busy. The pin test enumerates the Render set
 /// exactly; a new long holder has to be added there or the pin fails.
-pub(crate) const ROUTE_INDEX: [RouteDef; 62] = [
+pub(crate) const ROUTE_INDEX: [RouteDef; 64] = [
     RouteDef {
         method: "GET",
         path: "/v1",
@@ -593,6 +593,22 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 62] = [
         operation: "movieMix",
         handler: movies_mix_route,
     },
+    RouteDef {
+        method: "GET",
+        path: "/v1/llm",
+        lane: Lane::Control,
+        purpose: "the LLM backend the studio's planner and Prompt Forge reach: the saved provider (local|ollama|openai), endpoint and the available models with warnings, read from the approved environment's deas-llm.json through the studio's own llm::read/llm::models; read-only",
+        operation: "llmStatus",
+        handler: llm_status_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/llm/generate",
+        lane: Lane::Control,
+        purpose: "one completion through the configured LLM backend: body {model, provider?, system?, prompt, maxTokens?, temperature?, contextTokens?, json?} through the studio's own llm::generate (the same native_llm_generate the studio calls); answers {text, backend}; the request law is llm::validate_request (prompt nonempty, system+prompt <=128 KiB, maxTokens 1-4095, temperature [0,2], contextTokens 4096/8192/16384/32768)",
+        operation: "llmGenerate",
+        handler: llm_generate_route,
+    },
 ];
 
 /// Finds the index row for a method + path pair. Template rows (one `{parameter}`
@@ -883,6 +899,14 @@ fn movies_mix_route(state: State<PlaneState>, request: Request) -> BoxFuture<'st
         super::movies::movie_mix(state, axum::extract::Path(id), request)
             .map(IntoResponse::into_response),
     )
+}
+
+fn llm_status_route(state: State<PlaneState>, _request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(super::llm::llm_status(state).map(IntoResponse::into_response))
+}
+
+fn llm_generate_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(super::llm::llm_generate(state, request).map(IntoResponse::into_response))
 }
 
 /// `GET /v1` — self-describing entry point: plane identity plus the route index.
@@ -5942,7 +5966,7 @@ mod tests {
         // The complement is the fast-handlers list: every Control row must appear here,
         // so a row that starts holding a permit (a new wait-door, a byte writer) fails
         // this pin until it is placed in a lane deliberately.
-        const CONTROL_ROWS: [(&str, &str); 57] = [
+        const CONTROL_ROWS: [(&str, &str); 59] = [
             ("GET", "/v1"),
             ("GET", "/v1/health"),
             ("GET", "/v1/status"),
@@ -6000,6 +6024,8 @@ mod tests {
             ("POST", "/v1/movies/{id}/music"),
             ("POST", "/v1/movies/{id}/assemble"),
             ("POST", "/v1/movies/{id}/mix"),
+            ("GET", "/v1/llm"),
+            ("POST", "/v1/llm/generate"),
         ];
         let control: Vec<(&str, &str)> = ROUTE_INDEX
             .iter()

@@ -1345,6 +1345,61 @@ manifest or plan is `bodyInvalid` 400 (each naming its law), an over-8-MiB body 
 
 ---
 
+## 5.6 LLM — the LLM backend exposed [LLM]
+
+The studio reaches its LLM through the native commands `native_llm_read`,
+`native_llm_models` and `native_llm_generate`, which read the saved `deas-llm.json` from
+the approved environment and call the configured provider (local GGUF, Ollama or
+OpenAI-compatible). These two doors expose the SAME seam to an agent: the plane never
+re-decides the provider — it reads the saved config and calls the studio's own
+`llm::read` / `llm::models` / `llm::generate`, so the API and the studio can never
+disagree. The LLM cycles with the box's engine automatically: the guard's VRAM handoff
+unloads the serving engine before a render and restores it after, exactly as it does for
+a queue row.
+
+| door | verb | what it answers |
+|---|---|---|
+| `/v1/llm` | GET | the saved provider (`local`\|`ollama`\|`openai`), `baseUrl`, `apiKeySet`, the available `models` (`{id,name,provider}`) and `warnings` — read from the approved environment's `deas-llm.json` through `llm::read`/`llm::models`; read-only |
+| `/v1/llm/generate` | POST | one completion through the configured backend: body `{model, provider?, system?, prompt, maxTokens?, temperature?, contextTokens?, json?}`; answers `{ok, text, backend}` |
+
+**The request law is the studio's own `llm::validate_request`:** `prompt` nonempty;
+`system`+`prompt` together ≤128 KiB and without NUL bytes; `maxTokens` 1–4095 (default
+1024); `temperature` finite in [0,2] (default 0.7); `contextTokens` one of
+4096/8192/16384/32768 (optional); `provider` one of `local|ollama|openai` (optional,
+default `openai`); `json` a boolean (optional, default false — ask the backend for JSON
+out). `model` is required — a model id from `GET /v1/llm`. The wire body is capped at
+256 KiB (`capExceeded`), and a missing approved environment is `maintenanceActive` 503
+("open an owned environment first").
+
+**Minimal — list the backend, then one completion:**
+
+```
+GET /v1/llm
+→ {"ok":true,"provider":"ollama","baseUrl":"http://127.0.0.1:11434","apiKeySet":false,
+   "models":[{"id":"qwen2.5:7b","name":"qwen2.5:7b","provider":"ollama"}],"warnings":[]}
+POST /v1/llm/generate
+{"model":"qwen2.5:7b","prompt":"Say ok."}
+→ {"ok":true,"text":"ok","backend":"ollama"}
+```
+
+**Full options — system, caps, context and JSON out:**
+
+```
+POST /v1/llm/generate
+{"model":"llama-3-8b","provider":"local","system":"You are a planner.",
+ "prompt":"Outline three scenes.","maxTokens":2048,"temperature":0.4,
+ "contextTokens":8192,"json":true}
+→ {"ok":true,"text":"{...}","backend":"local"}
+```
+
+**Refusals** ride the closed taxonomy: a bad body (missing `model`/`prompt`, an
+off-law `maxTokens`/`temperature`/`contextTokens`, a >128 KiB or NUL-bearing text) is
+`bodyInvalid` 400 naming its law; an over-256-KiB wire body is `capExceeded` 413; an
+unreadable `deas-llm.json`, an unreadable model list or a refused generation is
+`maintenanceActive` 503 with the reason.
+
+---
+
 ## 6. APPENDICES
 
 ### A. Door cheat table
@@ -1367,7 +1422,7 @@ route index") · `GET /v1/resume` (the ONLY resume door — restore-watch postur
 `GET /v1/outputs/{id}/{index}` (one output as a JSON preview, `bytesBase64`) · `GET /v1/history` (stock
 job records, NOT cycles) · `/v1/inputs`,`/v1/outputs` · `/v1/files/*` ·
 `POST /v1/uploads?kind=` · `/v1/masks` (POST `?lane=` slot write · GET the full 20-slot table · GET `/{lane}/{slot}` the bytes) · `/v1/masks/paint` (POST the server-side brush rasterizer — the closed JSON spec, WHITE=EDIT, the resolved spec in the answer) · `/v1/images/paint` (POST the server-side colour painter — composite agent colours over an existing input, no model/card/cycle, the painted placement is already an input at `deas-inputs/paints/<sha256>.png`, the resolved spec in the answer) · `POST /v1/inputs/promote` · `/v1/refmods*` · `/v1/dials` (POST create · GET `/{id}` status) ·
-`POST /v1/videos/prepare|story|join` · `/v1/movies` (GET the saved listing · POST the manifest save · GET `/{id}` the manifest plus derived facts · POST `/{id}/plan|music|assemble|mix` the studio's action cards — §5.5) · `GET /v1/sessions/{id}` (an UNKNOWN session id answers
+`POST /v1/videos/prepare|story|join` · `/v1/movies` (GET the saved listing · POST the manifest save · GET `/{id}` the manifest plus derived facts · POST `/{id}/plan|music|assemble|mix` the studio's action cards — §5.5) · `/v1/llm` (GET the saved provider/endpoint/models+warnings · POST `/v1/llm/generate` one completion through the configured backend — §5.6) · `GET /v1/sessions/{id}` (an UNKNOWN session id answers
 200 with an EMPTY view `{ok, session:{clips:[],latestId:null}}` — not not-found; and NO
 undo/revert door exists anywhere on /v1: the only "undo" is the manual bench restore, moving
 the folder back — an owner action, §4 HAZARD) ·
