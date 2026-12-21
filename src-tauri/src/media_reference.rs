@@ -244,18 +244,66 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
         .collect())
 }
 
+/// Disk cache for `peaks`, keyed by canonical path, source identity and bucket
+/// count, so each audio file is decoded once per identity. Stale or corrupt
+/// cache entries are ignored and rewritten; cache write failures never fail the
+/// call.
+fn cached_peaks(path: &Path, buckets: usize, cache: &Path) -> Result<Vec<f64>, String> {
+    let buckets = buckets.clamp(16, 512);
+    let file = open_source(path)?;
+    let before = identity(&file)?;
+    let source = dunce::canonicalize(path).map_err(|_| "Cannot resolve reference audio")?;
+    let key = Sha256::digest(format!(
+        "peaks-v1\0{}\0{before:?}\0{buckets}",
+        source.display()
+    ));
+    let target = cache.join(format!("{key:x}.json"));
+    if target.is_file() {
+        if let Ok(bytes) = std::fs::read(&target) {
+            if let Ok(cached) = serde_json::from_slice::<Vec<f64>>(&bytes) {
+                if (cached.is_empty() || cached.len() == buckets)
+                    && cached
+                        .iter()
+                        .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                {
+                    return Ok(cached);
+                }
+            }
+        }
+    }
+    let fresh = peaks(path, buckets)?;
+    if let Ok(payload) = serde_json::to_vec(&fresh) {
+        let _ = std::fs::create_dir_all(cache);
+        let temporary = cache.join(format!("{key:x}.json.tmp-{}", std::process::id()));
+        if std::fs::write(&temporary, payload).is_ok() {
+            let _ = std::fs::rename(&temporary, &target);
+        }
+    }
+    Ok(fresh)
+}
+
 /// Returns per-bucket audio peaks (0..1) for the trim waveform; empty when the
 /// source carries no audio stream.
 #[tauri::command]
-pub async fn native_media_audio_peaks(path: String, buckets: usize) -> Result<Vec<f64>, String> {
+pub async fn native_media_audio_peaks(
+    app: tauri::AppHandle,
+    path: String,
+    buckets: usize,
+) -> Result<Vec<f64>, String> {
+    use tauri::Manager;
     let result = async {
+        let cache = app
+            .path()
+            .app_cache_dir()
+            .map_err(|e| e.to_string())?
+            .join("audio-peaks");
         let permit = tokio::time::timeout(Duration::from_secs(30), PEAKS.acquire())
             .await
             .map_err(|_| "Reference waveform extraction is busy; try again")?
             .map_err(|_| "Reference waveform extraction is unavailable")?;
         tauri::async_runtime::spawn_blocking(move || {
             let _permit = permit;
-            finish(peaks(Path::new(&path), buckets))
+            finish(cached_peaks(Path::new(&path), buckets, &cache))
         })
         .await
         .map_err(|_| "Reference waveform worker failed".to_string())?
@@ -383,6 +431,103 @@ mod tests {
         run_probe(fixture, Duration::from_secs(10)).unwrap();
         assert_eq!(peaks(&video_only, 32).unwrap(), Vec::<f64>::new());
         assert!(peaks(&root.path().join("missing.mp4"), 32).is_err());
+    }
+
+    #[test]
+    fn cached_peaks_decode_once_and_follow_file_changes() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg unavailable; cached waveform fixture skipped");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let tone = root.path().join("tone.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=1",
+            "-c:a",
+            "aac",
+        ]);
+        fixture.arg(&tone);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        let first = cached_peaks(&tone, 32, &cache).unwrap();
+        assert_eq!(first.len(), 32);
+        let json_files = || {
+            std::fs::read_dir(&cache)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().map(|x| x == "json").unwrap_or(false))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(json_files().len(), 1);
+        // Overwrite the cache entry: the next call must read it instead of decoding.
+        std::fs::write(
+            json_files()[0].path(),
+            serde_json::to_vec(&vec![0.5f64; 32]).unwrap(),
+        )
+        .unwrap();
+        let reused = cached_peaks(&tone, 32, &cache).unwrap();
+        assert!(reused.iter().all(|p| *p == 0.5));
+        // Regenerate the tone with a different duration: new identity, new key.
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=2",
+            "-c:a",
+            "aac",
+            "-y",
+        ]);
+        fixture.arg(&tone);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        let regenerated = cached_peaks(&tone, 32, &cache).unwrap();
+        assert!(!regenerated.iter().all(|p| *p == 0.5));
+    }
+
+    #[test]
+    fn cached_peaks_rejects_invalid_cache_contents() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg unavailable; cached waveform fixture skipped");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let tone = root.path().join("tone.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=1",
+            "-c:a",
+            "aac",
+        ]);
+        fixture.arg(&tone);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        cached_peaks(&tone, 32, &cache).unwrap();
+        let json: Vec<_> = std::fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().map(|x| x == "json").unwrap_or(false))
+            .collect();
+        assert_eq!(json.len(), 1);
+        std::fs::write(json[0].path(), b"[2.0]").unwrap();
+        let repaired = cached_peaks(&tone, 32, &cache).unwrap();
+        assert_eq!(repaired.len(), 32);
+        assert!(repaired.iter().all(|p| (0.0..=1.0).contains(p)));
     }
 
     #[test]

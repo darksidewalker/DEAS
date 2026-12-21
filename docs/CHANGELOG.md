@@ -2,6 +2,8 @@
 
 ## 0.4.29
 
+- **Added: waveform audio tiles (PLAN L-07 F8).** Audio files in every Media panel (Library → Media, the Studio dock, pickers) show a small waveform instead of the ♪ glyph. Peaks come from the existing native decoder and are now cached on disk per file (`<app cache>/audio-peaks`, keyed by canonical path, size/modification identity and bucket count), which also speeds up the music player and trim waveforms on a second open. Files without audio, or whose peaks cannot be read, keep the glyph and are not retried on every scroll. Not verified: the native visual check on a large music folder.
+
 - **Internal: `Workbench.tsx` sheds its pure preference module (PLAN UX-31).** The 37 top-of-file preference types, defaults and validators (video/latent/Hi-Res prefs, LoRA, seed, pipeline and music guards) moved verbatim to `src/features/studio/workbenchPrefs.ts`; no behaviour change (typecheck clean, all 21 Workbench suites green — one timing-sensitive Dials assertion failed once under full-suite load and passes alone).
 
 - **Added: ACE Music V1 Flash in the Downloads catalog (PLAN M-03).** The bundled catalog (`downloads/default.toml`) offers Comfy-Org's repository `Comfy-Org/ACE-Music-V1-Flash` with its all-in-one `ace_music_v1_flash_int8_convrot.safetensors` into `checkpoints/`, where ComfyUI loads it, labelled with the ACE Music v1 Flash Community License. Not verified: a real download through the app.
