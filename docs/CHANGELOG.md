@@ -2,6 +2,9 @@
 
 ## 0.4.29
 
+- **Added: TVE processing queue, first slice (PLAN P-09b1).** Below TVE's two columns, beside Finish, a **Processing queue** plans each video before anything runs: **Add to queue**, then per video a trim range, an enhance snapshot of the current settings, a merge group and sound, shown as one line (`trim 2.0–8.5 · RelayVSR ×2 · group A (2) · export`), plus counts of what would run and **Watermark every export**. **Process** stays disabled until running lands in the next slice. Session-only; eight locales, global search. The queue and Finish share one bounded row, so the TVE tab still never scrolls as a page (layout gate green at 1440×420).
+- **Fixed: the browser verify fixtures (`tools/verify_*.py`) now answer `native_installed_app_version`**, which the #113 change added at startup and the layout gate rejected as unexpected.
+
 - **Added: Scrub video tiles (PLAN L-07 F7).** A new **Scrub video tiles** switch beside the view picker (off by default, shared by every Media panel) lets a video tile follow the mouse: hovering shows the frame under the pointer, from start (left) to end (right). Each video gets one cached 10-frame filmstrip (`native_media_filmstrip`, FFmpeg, made on the first hover); the tile moves it with CSS only, so no video decoder runs per tile. Eight locales, global search. Not verified: the native click-through on a large video folder.
 
 - **Internal: TVE processing-plan model (PLAN P-09a).** `src/lib/tvePlan.ts` holds the per-item plan for the coming consolidated TVE queue (cut range, enhance settings, merge group, sound), its reducer, the per-item chip line and `buildPlan`, which orders Cut → Enhance → Assemble+Finish under the 2026-12-21 decisions (merge last; a per-item run of a grouped item stops after Enhance; one export per group; silenced items skip audio enhance). No UI yet.

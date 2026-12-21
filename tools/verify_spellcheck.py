@@ -31,6 +31,7 @@ def fixture():
     base = base.replace("id:'fixture-install-plan',request:args.request", "id:'fixture-install-plan',reopenId:'fixture-install-plan',request:args.request")
     extra = r"""
 if(command==='native_update_check')return {app:null,comfy:false,nodepack:false};
+if(command==='native_installed_app_version')return {running:'0.4.29',installed:'0.4.29'};
 if(command==='native_models_scan')return [];
 if(command==='native_files_present')return [true];
 if(command==='native_install_open')return {state:'succeeded',stepId:null,logs:[],error:null};
