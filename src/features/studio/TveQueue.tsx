@@ -6,13 +6,27 @@ import { readPref } from '../../lib/preferences';
 import { inspectFinishClips, type FinishClip, type FinishClipInfo } from '../../lib/tveFinish';
 import { rateOf } from '../../lib/frameStep';
 import { TrimStrip } from './TrimStrip';
-import { FinishOutput, TrimmedPreview } from './TveFinish';
+import { FinishOutput, TrimmedPreview, readFinishSettings } from './TveFinish';
+import { runPlan, type ItemRun, type RunDeps } from '../../lib/tveRun';
+import { pollWorkbench, readCurrentWorkbench, runWorkbenchJob, stopWorkbenchJob, type JobStatus } from '../../lib/jobs';
+import { inspectVideoPostPath, uploadVideoPostSource } from '../../lib/videoPost';
+import { cancelFinish, finishStatus, startFinish } from '../../lib/tveFinish';
+import { defaultVideoOutput, isVideoOutput, type VideoOutput } from '../../lib/videoIntent';
+import { announceWorkbenchAdmission } from '../../lib/workbenchEvents';
+import { jobOutputPath } from '../../lib/wizards';
 import { buildPlan, emptyPlan, enhanceChips, itemChips, planReducer, type FinishStep, type PlanChip } from '../../lib/tvePlan';
 import type { RecipeAllowlist } from '../../lib/execution';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
-import { TvePostControls, defaultTve, isTvePref } from './TvePostControls';
+import { TvePostControls, defaultTve, isTvePref, toVideoPost } from './TvePostControls';
 
 type Inspection = FinishClipInfo | 'error';
+
+/** The enhance job's final video: the audio-processed copy when there is one, else its last video output. */
+export function finalVideo(job: JobStatus): string | undefined {
+  const videos = job.outputs.filter(o => !o.format || o.format.startsWith('video/'));
+  const pick = videos.find(o => o.role === 'processed') ?? videos.filter(o => o.role !== 'original').at(-1) ?? videos.at(-1);
+  return pick ? jobOutputPath(job, pick) : undefined;
+}
 // Millisecond precision, like Finish: frame-exact cuts must not drift.
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -34,6 +48,49 @@ export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaIte
   const [open, setOpen] = useState<string | null>(null);
   const current = useRef(state); current.current = state;
   const plan = buildPlan(state);
+  // P-09c: Process runs the plan (tveRun.ts); one run at a time, Stop ends it, editing is locked meanwhile.
+  const [runs, setRuns] = useState<Record<string, ItemRun>>({});
+  const [running, setRunning] = useState(false);
+  const signal = useRef({ stopped: false });
+  const known = (keys: string[]) => keys.every(k => { const i = infos[k]; return i && i !== 'error'; });
+  /** Why a run cannot start, or '' when it can (`only` = one item's own run). */
+  const blocked = (only?: string): string => {
+    const p = buildPlan(state, only);
+    const keys = [...p.enhance.map(s => s.item.key), ...p.finish.flatMap(s => s.items.map(i => i.key))];
+    if (!isTauri()) return t('studio.tve.queue.processNative');
+    if (!keys.length) return t('studio.tve.queue.processNothing');
+    if (!known(keys)) return t('studio.tve.queue.processReading');
+    if (p.enhance.length && !endpoint.trim()) return t('studio.tve.queue.processBackend');
+    return '';
+  };
+  const process = async (only?: string) => {
+    if (running || blocked(only)) return;
+    const p = buildPlan(state, only);
+    const okInfos: Record<string, { seconds: number; hasAudio: boolean }> = {};
+    for (const [k, v] of Object.entries(infos)) if (v !== 'error') okInfos[k] = { seconds: v.seconds, hasAudio: v.hasAudio };
+    const { imageFormat, imageCompression, ...output } = readPref<VideoOutput>('studio.tve.output', defaultVideoOutput, isVideoOutput); void imageFormat; void imageCompression;
+    const deps: RunDeps = {
+      inspect: path => inspectVideoPostPath(path),
+      upload: sourceId => uploadVideoPostSource(endpoint, sourceId),
+      epoch: async () => (await readCurrentWorkbench()).admissionEpoch,
+      submit: async (intent, epoch) => { const job = await runWorkbenchJob(endpoint, intent, epoch); announceWorkbenchAdmission(); return job; },
+      poll: async () => (await pollWorkbench()).jobs,
+      stopJob: job => stopWorkbenchJob(job),
+      outputPath: finalVideo,
+      startFinish: request => startFinish(request, t('studio.tve.finish.saveTitle')),
+      finishStatus: () => finishStatus(),
+      cancelFinish: id => cancelFinish(id),
+      wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
+      seed: () => Math.floor(Math.random() * 2 ** 32),
+    };
+    signal.current = { stopped: false };
+    setRuns({}); setRunning(true);
+    try {
+      await runPlan(p, { output: output as VideoOutput, videoPost: pref => toVideoPost(pref), infos: okInfos, ...readFinishSettings() }, deps,
+        (key, run) => setRuns(old => ({ ...old, [key]: run })), signal.current);
+    } finally { setRunning(false); }
+  };
+  const runLabel = (run: ItemRun) => t(`studio.tve.queue.run.${run.state}`, { percent: Math.round((run.progress ?? 0) * 100), error: run.error ?? '' });
   const chipLine = (chips: PlanChip[]) => chips.map(c => t(c.key, c.values)).join(' · ');
   const [target, setTarget] = useState(0);
   const addItems = (media: MediaItem[], group?: string) => {
@@ -80,9 +137,9 @@ export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaIte
   return <section className="tve-panel tve-queue" data-tve-queue aria-label={t('studio.tve.queue.title')}>
     <h3>{t('studio.tve.queue.title')}</h3>
     <p className="field-help">{t('studio.tve.queue.help')}</p>
-    <button type="button" className="wb-dock-action" data-tve-queue-add disabled={!(picked?.media === 'video' && picked.path)} onClick={add}>{t('studio.tve.queue.add')}</button>
+    <button type="button" className="wb-dock-action" data-tve-queue-add disabled={running || !(picked?.media === 'video' && picked.path)} onClick={add}>{t('studio.tve.queue.add')}</button>
     {!state.items.length ? <p className="field-help">{t('studio.tve.queue.empty')}</p> :
-    <ol className="tve-queue-items" aria-label={t('studio.tve.queue.title')}>
+    <fieldset className="tve-queue-lock" disabled={running}><ol className="tve-queue-items" aria-label={t('studio.tve.queue.title')}>
       {state.items.map((item, i) => {
         const info = infos[item.key];
         const isOpen = open === item.key;
@@ -91,8 +148,10 @@ export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaIte
           <button type="button" className="tve-queue-summary" aria-expanded={isOpen} data-tve-queue-summary onClick={() => setOpen(isOpen ? null : item.key)}>
             {i + 1}. {item.name}
             <span className="tve-queue-chips">{itemChips(item, state).length ? chipLine(itemChips(item, state)) : t('studio.tve.queue.nothing')}</span>
+            {runs[item.key] && <span className="tve-queue-state" data-tve-queue-state={runs[item.key].state} role="status">{runLabel(runs[item.key])}</span>}
           </button>
           <span className="tve-queue-order">
+            <button type="button" data-tve-queue-process-item aria-label={t('studio.tve.queue.processItem', { name: item.name })} title={blocked(item.key) || t('studio.tve.queue.processItem', { name: item.name })} disabled={running || !!blocked(item.key)} onClick={() => void process(item.key)}>▶</button>
             <button type="button" aria-label={t('studio.tve.finish.up', { name: item.name })} disabled={i === 0} onClick={() => dispatch({ type: 'move', key: item.key, by: -1 })}>↑</button>
             <button type="button" aria-label={t('studio.tve.finish.down', { name: item.name })} disabled={i === state.items.length - 1} onClick={() => dispatch({ type: 'move', key: item.key, by: 1 })}>↓</button>
             <button type="button" aria-label={t('studio.tve.finish.remove', { name: item.name })} onClick={() => dispatch({ type: 'remove', key: item.key })}>×</button>
@@ -133,16 +192,18 @@ export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaIte
           </div>}
         </li>;
       })}
-    </ol>}
+    </ol></fieldset>}
     <div className="tve-queue-run" data-tve-queue-run>
       <p className="field-help">{t('studio.tve.queue.counts', { enhance: plan.enhance.length, exports: plan.finish.length, idle: plan.idle.length })}</p>
-      <button type="button" className="action-button" data-tve-queue-process disabled title={t('studio.tve.queue.processPending')}>{t('studio.tve.queue.process')}</button>
+      <button type="button" className="action-button" data-tve-queue-process disabled={running || !!blocked()} title={blocked() || t('studio.tve.queue.processHint')} onClick={() => void process()}>{t('studio.tve.queue.process')}</button>
+      {running && <button type="button" className="wb-dock-action" data-tve-queue-stop onClick={() => { signal.current.stopped = true; }}>{t('studio.tve.queue.stop')}</button>}
     </div>
     <div className="tve-queue-export" data-tve-queue-export>
       {plan.finish.length ? <label>{t('studio.tve.queue.exportTarget')}<select data-tve-queue-target value={Math.min(target, plan.finish.length - 1)} onChange={e => setTarget(Number(e.target.value))}>
         {plan.finish.map((step, i) => <option key={step.group ?? step.items[0].key} value={i}>{step.group ? t('studio.tve.queue.exportGroup', { group: step.group, count: step.items.length }) : step.items[0].name}</option>)}
       </select></label> : <p className="field-help">{t('studio.tve.queue.exportNone')}</p>}
       {plan.enhance.length > 0 && <p className="field-help">{t('studio.tve.queue.exportOriginals')}</p>}
+      <p className="field-help">{t('studio.tve.queue.processHint')}</p>
       {/* Finish's own layout rules (one-line labels, rows, progress) are scoped under .tve-finish. */}
       <div className="tve-finish" data-tve-finish><FinishOutput clips={clipsFor(exportStep)} onWatermark={on => dispatch({ type: 'watermark', on })} /></div>
     </div>

@@ -6,8 +6,8 @@ import { cutAround, rateOf } from '../../lib/frameStep';
 import { NativeVideo, nativeVideo, type NativeVideoControl } from './NativeVideo';
 import { openRelease } from '../../lib/media';
 import { cancelFinish, finishPositions, finishQualities, finishStatus, pickWatermark, planFinish, previewFinish, startFinish,
- type FinishClip, type FinishClipInfo, type FinishPosition, type FinishQuality, type FinishRequest, type FinishStatus, type FinishVerdict } from '../../lib/tveFinish';
-import { isBoolean, oneOf, usePref } from '../../lib/preferences';
+ type FinishClip, type FinishClipInfo, type FinishPosition, type FinishWatermark, type FinishQuality, type FinishRequest, type FinishStatus, type FinishVerdict } from '../../lib/tveFinish';
+import { isBoolean, oneOf, readPref, usePref } from '../../lib/preferences';
 
 // Millisecond precision: frame-exact cuts (Set start/end here, one-frame strip steps) must not drift by 10 ms roundings.
 const round=(v:number)=>Math.round(v*1000)/1000;
@@ -44,6 +44,20 @@ export function TrimmedPreview({row,onTrim,disabled}:{row:TrimmedClip;onTrim:(ch
    <button type="button" className="wb-dock-action" data-tve-finish-set-end disabled={disabled||!canEnd} title={t('studio.tve.finish.setEndHint')} onClick={()=>{if(cut)onTrim({end:round(Math.min(cut.end,seconds))});}}>{t('studio.tve.finish.setEnd')}</button>
   </div>
  </div>;
+}
+
+/** The Finish settings FinishOutput shows, read without mounting it (the queue's Process runs exports, PLAN P-09c).
+ * Same keys and validators as FinishOutput; the watermark only when it is on and a PNG is chosen. */
+export function readFinishSettings():{quality:FinishQuality;watermark?:FinishWatermark}{
+ const quality=readPref<FinishQuality>('tve.finish.quality','balanced',oneOf(...finishQualities));
+ const marked=readPref<boolean>('tve.finish.watermark',false,isBoolean);
+ const path=readPref<string>('tve.finish.watermarkPath','',(v):v is string=>typeof v==='string'&&v.length<4096);
+ if(!marked||!path)return {quality};
+ return {quality,watermark:{path,
+  position:readPref<FinishPosition>('tve.finish.position','bottom-right',oneOf(...finishPositions)),
+  size:readPref<number>('tve.finish.size',12,(v):v is number=>num(v,2,50,-1)!==-1),
+  opacity:readPref<number>('tve.finish.opacity',80,(v):v is number=>num(v,0,100,-1)!==-1),
+  margin:readPref<number>('tve.finish.margin',3,(v):v is number=>num(v,0,20,-1)!==-1)}};
 }
 
 /** Finish's output half (PLAN P-09b2b): watermark, quality, verdict, explicit export with progress/Stop and the finished job's

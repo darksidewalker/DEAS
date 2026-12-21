@@ -73,6 +73,8 @@
 .tve-queue-stages fieldset { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .tve-queue-stages fieldset > label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .tve-queue-chips { display: block; font-size: .78rem; opacity: .8; }
+.tve-queue-state { display: block; font-size: .78rem; color: var(--muted); }
+.tve-queue-lock { min-width: 0; margin: 0; padding: 0; border: 0; }
 .tve-queue-stages { grid-column: 1 / -1; display: grid; gap: .4rem; }
 .tve-queue-run { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .tve-queue-export { display: grid; gap: 10px; }
