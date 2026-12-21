@@ -20,6 +20,7 @@ pub mod randomizer;
 pub mod refs;
 pub mod search;
 pub mod segments;
+pub mod tagpass;
 pub mod tags;
 pub mod tools;
 
