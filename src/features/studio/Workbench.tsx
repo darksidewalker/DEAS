@@ -8,7 +8,7 @@ import { useModelOrganization } from '../../lib/modelOrganization';
 import { MODEL_LIBRARY_UPDATED,applyLibraryUpdate,backendIndexGap,backendModelNameKey,modelPathKey,type ModelLibraryUpdate } from '../../lib/modelLibrary';
 import { ModelPreview } from '../../components/models/ModelPreview';
 import { PromptNotesPanel } from './PromptNotesPanel';
-import { LoraSetsDialog,type SelectedLora } from './LoraSetsDialog';
+import { LoraSetsDialog } from './LoraSetsDialog';
 import { STUDIO_LORA_ADD, takeStudioLoras } from '../../lib/studioLoraSelection';
 import { ModelAutoLoad, ModelViewAllControl } from '../../components/ModelAutoLoad';
 import { modelFolderHidden, validHiddenModelFolders, type HiddenModelFolders } from '../../lib/modelFolders';
@@ -24,7 +24,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, maxRunLoras, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
 import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, readLtxSession, pollWorkbench, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus, type H3ImportedVideo } from '../../lib/jobs';
 import { chunkCount, defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, rtxPostRefusedLeg, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
-import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicBounds, musicMaxDuration, type AbcSettings, type MusicGenerationSettings, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
+import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicMaxDuration, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
 import { MusicPrompts, aceMusicFlashDialect, type MusicField } from './MusicPrompts';
 import { MusicSettings } from './MusicSettings';
 import { AceMusicSettings } from './AceMusicSettings';
@@ -124,58 +124,13 @@ import type {BeginnerPage} from '../beginner/Experience';
 import { StepVideo } from './StepVideo';
 import { NativeVideo, nativeVideo } from './NativeVideo';
 import { TemporalPreview } from './TemporalPreview';
+import { type VideoPref,type LatentPref,defaultLatent,isLatentPref,type RegeneratePref,defaultRegenerate,currentRegenerate,isRegeneratePref,latentModels,defaultLayout,defaultVideo,isVideoPref,modelCategories,supportedModelFormat,supportedLoraFormat,type Lora,LORA_STRENGTH_MEMORY,isLoraStrengths,isLoras,isFaceRefineSettings,h3ScalingKey,videoPipelines,outputKind,isImagePipe,draftPipe,randomSeed,isSeed,isWildcardSeed,isSeeds,dockTabs,pipelines,type Pipeline,inBounds,isAbc,isMusicGeneration,isMusicDuration,editModes } from './workbenchPrefs';
 /** Data-only family plugin (also read natively for header detection): loader, runnable pipelines, encoder/VAE file patterns, starting settings. */
 /** One file of a multi-file checkpoint family (Wan 2.2 HIGH/LOW): the first declared slot is
  * the primary chain, the rest are companions resolved by manual pick or name-pair swap. */
 interface ModelSlot {id:string;primary?:boolean;namePair?:[string,string]}
 interface Family extends ComponentFamily { id:string; name:string; multiple?:number; temporalLatent?:boolean; imagePrompting?:'revision'|'qwen-image-2.1'|'krea-2'|'moss-image'|'minimax-h3'; loader:string; pipelines:string[]; clipType?:string; /** One condensing node per recipe (MiniMax H3 Image): carries prompt + canvas, emits the image latent; it also IS the reference encoder when refs ride. */ condNode?:{node:string;latent:number}; /** Two-encoder families (Flux.1, SD3): slot 2 is picked by its filename pattern. */ clip?:{loader:'single'|'dual';encoders?:string[]}; textEncoders?:string[]; textProjections?:string[]; vaes?:string[]; audioVaes?:string[]; defaults?:{width:number;height:number;steps:number;cfg:number;sampler:string;scheduler:string}; sigmas?:number[]; loraFamily?:string; /** Video families: native fps/seconds, fixed fps (H3 is 24), Wan's high→low file-name pair. */ video?:VideoRoles&{fps:number;seconds:number;fixedFps?:boolean;modelSlots?:ModelSlot[];/** The intent/graph family this catalog family runs as (LTX 2.5 runs as ltx-2 with a single-file text encoder). */intentFamily?:VideoFamily}; /** Per-variant recipe points (HyperFlow Flash). */ ggufLoader?:string; safetensorsLoader?:string; videoSigmaNode?:string; fixedSampler?:string; stepChoices?:number[]; variants?: { id: string; fileMatch: string[]; defaults: Partial<{ steps: number; cfg: number; sampler: string; scheduler: string }>; evidence?: string; note?: string }[]; defaultsNote?:string }
-/** Remembered video controls; family rows read only their own keys. */
-interface VideoPref { seconds:number; fps:number; passes:1|2|3; upscaler:string; shiftHigh:number; shiftLow:number; refinerStep:number; shiftVideo:number; shiftAudio:number; audioVae:string; textProjection:string }
-interface LatentPref {enabled:boolean;model:string;scale:number;steps:number;denoise:number;advanced?:H3LatentAdvanced}
-const defaultLatent:LatentPref={enabled:false,model:'',scale:2,steps:1,denoise:0.2};
-const isLatentPref=(v:unknown):v is LatentPref=>{const p=v as LatentPref;return !!p&&typeof p.enabled==='boolean'&&typeof p.model==='string'&&[p.scale,p.steps,p.denoise].every(Number.isFinite)&&p.denoise>=0&&p.denoise<=1&&(p.advanced?.sharpness===undefined||Number.isInteger(p.advanced.sharpness)&&p.advanced.sharpness>=1&&p.advanced.sharpness<=6);};
-/** H3 Hi-Res Regenerate card; `model` is the latent upscaler (the card's own diffusion model is not offered yet). */
-/** `denoise` is Hi-Res's own (0.3.63); a pref without it was saved while denoise was shared and tiling defaulted on. */
-/** `start` = Hi-Res start noise (node pack 0.5.68 `refine_start`; 0 = upscale only, 0.909375 = the full published recipe). `v:3` prefs carry it; older ones held a step-selecting `denoise` (`v:2` under the short-lived 0.33 default). */
-interface RegeneratePref {enabled:boolean;lora:string;target:H3RegenerateTarget;model:string;spatialTiling:boolean;temporalChunking?:boolean;strength?:number;denoise?:number;start?:number;v?:2|3}
-// Start noise 0.6 = 0.1 under the measured sweet spot 0.70: composition held to 0.70 and moved from 0.75 on three clips; the published
-// 3-step recipe (0.909) re-draws most of the frame and invented a figure in a lightning flash (A/B 2026-12-05).
-const defaultRegenerate:RegeneratePref={enabled:false,lora:'',target:'2K',model:'',spatialTiling:false,start:REGENERATE_DEFAULT_START,v:3};
-/** Older prefs move to a start noise once: a default (1 before 0.3.88, 0.33 in its builds, none before 0.3.63) takes 0.6, a chosen
- * value the first sigma of the schedule tail it ran; pre-0.3.63 prefs also turn spatial tiling off. Every read carries `v:3`. */
-const currentRegenerate=(p:RegeneratePref):RegeneratePref=>{
- if(p.v===3&&p.start!==undefined)return p;
- const {denoise,...rest}=p;
- const fallback=denoise===undefined||(p.v===undefined&&denoise===1)||(p.v===2&&denoise===0.33);
- return {...rest,...(denoise===undefined?{spatialTiling:false}:{}),start:fallback?REGENERATE_DEFAULT_START:regenerateStartOf({denoise}),v:3};
-};
-const isRegeneratePref=(v:unknown):v is RegeneratePref=>{const p=v as RegeneratePref;return !!p&&typeof p.enabled==='boolean'&&typeof p.lora==='string'&&typeof p.model==='string'&&typeof p.spatialTiling==='boolean'&&h3RegenerateTargets.includes(p.target)&&(p.strength===undefined||Number.isFinite(p.strength)&&p.strength>=0&&p.strength<=2)&&(p.denoise===undefined||Number.isFinite(p.denoise)&&p.denoise>=0&&p.denoise<=1)&&(p.start===undefined||Number.isFinite(p.start)&&p.start>=0&&p.start<=REGENERATE_FULL_START)&&(p.v===undefined||p.v===2||p.v===3);};
-const latentModels=(family:VideoFamily|undefined,allow:RecipeAllowlist|null)=>(family==='minimax-h3'?allow?.h3LatentUpscaleModels:allow?.latentUpscaleModels)?.filter(m=>{
- const file=m.split(/[/\\]/).pop()!.toLowerCase();
- return /\.(safetensors|sft)$/.test(m)&&(family==='minimax-h3'?!/ltx/i.test(m):file.startsWith('ltx')&&file.includes('spatial')&&file.includes('upscal'));
-})??[];
-const defaultLayout={settings:272,queue:152,dock:220};
-const defaultVideo:VideoPref={seconds:5,fps:24,passes:1,upscaler:'',shiftHigh:5,shiftLow:5,refinerStep:2,shiftVideo:10,shiftAudio:3,audioVae:'',textProjection:''};
-const isVideoPref=(v:unknown):v is VideoPref=>{const o=v as VideoPref;return !!o&&typeof o==='object'&&Object.keys(defaultVideo).every(k=>typeof (o as unknown as Record<string,unknown>)[k]===typeof (defaultVideo as unknown as Record<string,unknown>)[k])&&[1,2,3].includes(o.passes);};
 const families=new Map((builtinFamilies as Family[]).map(f=>[f.id,f]));
-const modelCategories=['checkpoints','diffusion_models','unet'];
-const supportedModelFormat=(m:LocalModel)=>/\.(safetensors|sft|ckpt|pt|pth|gguf)$/i.test(m.name);
-// LoRAs stay safetensors-only: a GGUF LoRA needs a proven LoRA loader first.
-const supportedLoraFormat=(m:LocalModel)=>/\.safetensors$/i.test(m.name);
-type Lora=SelectedLora&{target?:'high'|'low'};
-/** Last strength per LoRA (backend name key), so switching a LoRA off and on again keeps it; 1 is not stored. */
-const LORA_STRENGTH_MEMORY=256;
-const isLoraStrengths=(v:unknown):v is Record<string,number>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length<=LORA_STRENGTH_MEMORY&&Object.values(v).every(x=>typeof x==='number'&&Number.isFinite(x)&&Math.abs(x)<=10);
-const isLoras=(v:unknown):v is Lora[]=>Array.isArray(v)&&v.every(l=>l&&typeof l.name==='string'&&typeof l.strength==='number'&&(l.enabled===undefined||typeof l.enabled==='boolean')&&(l.target===undefined||l.target==='high'||l.target==='low'));
-const isFaceRefineSettings=(v:unknown):v is FaceRefineSettings=>!!v&&typeof v==='object'&&typeof (v as FaceRefineSettings).auto==='boolean'&&typeof (v as FaceRefineSettings).prompt==='string'&&(['denoise','cropFactor','feather'] as const).every(k=>typeof (v as FaceRefineSettings)[k]==='number')&&((v as FaceRefineSettings).minFace===undefined||typeof (v as FaceRefineSettings).minFace==='number')&&((v as FaceRefineSettings).primaryOnly===undefined||typeof (v as FaceRefineSettings).primaryOnly==='boolean');
-/** Locale keys of the Director scaling modes (shared with the image input-scaling labels). */
-const h3ScalingKey:Record<H3Scaling,string>={Off:'off',Auto:'h3auto',Target:'target',Fit:'fit','Fill and crop':'crop','Fit and pad':'pad','Long side with divisible crop':'long'};
-const videoPipelines:readonly string[]=['t2v','i2v','v2v','ref2v'];
-const outputKind=(p:string)=>videoPipelines.includes(p)?'video':p==='t2m'||p==='cover'?'music':'image';
-/** One Image pipeline: t2i/i2i stay internal ids (intents, projects, history) and share one draft; the picture to edit decides which. */
-const isImagePipe=(p:string)=>p==='t2i'||p==='i2i';
-const draftPipe=(p:string)=>p==='i2i'?'t2i':p==='cover'?'t2m':videoPipelines.includes(p)?'t2v':p;
-const randomSeed=()=>Math.floor(Math.random()*2**32);
 /** WebKitGTK media needs a blob URL; asset fetches also need connect-src permission in the app CSP. */
 function useBlobSrc(src:string|undefined,active:boolean):{url?:string;error?:string}{
  const [state,setState]=useState<{url?:string;error?:string}>({});
@@ -189,19 +144,6 @@ function useBlobSrc(src:string|undefined,active:boolean):{url?:string;error?:str
 }
 /** Media element failures are invisible in the native webview; the caption shows them. */
 const mediaError=(e:React.SyntheticEvent<HTMLMediaElement>)=>{const m=e.currentTarget.error;return m?`error ${m.code}${m.message?`: ${m.message}`:''}`:'';};
-const isSeed=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
-const isWildcardSeed=(v:unknown):v is number=>isSeed(v)&&v<=0xffffffff;
-const isSeeds=(v:unknown):v is number[]=>Array.isArray(v)&&v.length<=10&&v.every(isSeed);
-const dockTabs=['media','models','loras','notes','presets','wildcards','post','options'] as const;
-/** Pipeline taxonomy. `t2i`/`i2i` (images) and `t2v`/`i2v` (LTX, Wan, MiniMax H3 per family data) have native recipes; `v2v`/`ref2v` stay listed but disabled. */
-const pipelines=['t2i','i2i','t2v','i2v','v2v','ref2v','t2m','cover'] as const;
-type Pipeline=typeof pipelines[number];
-const inBounds=<T,>(bounds:Record<keyof T&string,readonly [number,number,boolean]>)=>(v:unknown):v is T=>!!v&&typeof v==='object'&&Object.keys(bounds).every(k=>{const n=(v as Record<string,unknown>)[k];const [min,max,integer]=bounds[k as keyof T&string];return typeof n==='number'&&n>=min&&n<=max&&(!integer||Number.isInteger(n));});
-const isAbc=inBounds<AbcSettings>(musicBounds.abc);
-const isMusicGeneration=inBounds<MusicGenerationSettings>(musicBounds.generation);
-const isMusicDuration=(v:unknown):v is {t2m:number;cover:number}=>!!v&&typeof v==='object'&&(['t2m','cover'] as const).every(k=>{const n=(v as Record<string,unknown>)[k];return typeof n==='number'&&n>=musicMaxDuration.step&&n<=musicMaxDuration.limit;});
-/** Edits of the shown image: plain image-to-image (`resample`) or inpaint; refine/upscale live in the Post-Processing tab. */
-const editModes=['resample','inpaint'] as const;
 export interface WorkbenchProps { beginner?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(page:BeginnerPage)=>void; endpoint:string; ownedBackend?:boolean; planVisible?:boolean; forgeHost?:HTMLElement|null; forgeActive?:boolean; onOpenPromptForge?:()=>void; onH3ForgeAvailable?:(available:boolean)=>void; onOpenVideoPost?:()=>void; /** Environment folders: models are listed directly from disk (without it the running backend is asked), output enables direct previews of finished files. `extraModels` are additional model roots on other drives. */ roots?:MediaRoots&{models?:string;extraModels?:string[]}; /** Environment root for Prompt Forge (its saved LLM endpoint). */ root?:string; /** Prompts sent from the Prompt Forge tab; `n` changes per send. */ incoming?:{positive:string;negative:string;n:number;canvas?:ForgeSendCanvas}; onCanvasContext?:(context:ForgeCanvasContext|undefined)=>void; /** A picture Chat asks Generate to draw with its current settings; `id` changes per ask. */ chatRender?:ChatRenderRequest; onChatRender?:(id:string,outcome:ChatRenderOutcome)=>void; /** What Chat can draw with right now. */ onChatStudio?:(studio:ChatStudio)=>void; /** Media's right-click "Open in Media Analysis". */ onAnalyze?:(item:MediaItem)=>void; /** Hands Media Analysis' frame picker the input actions a picture would get here. */ onFrameActions?:(actions:(item:MediaItem)=>MediaAction[])=>void; /** A Dark Wizards draft to prepare here, and with `run` started through Generate's own Run path; `n` changes per hand-over. `run` reports that hand-over's progress and result. */ wizard?:WizardHandoff; onWizardApplied?:(n:number,error?:string,run?:WizardRun)=>void; /** Why SAM 3.1 text→mask cannot run here (empty when it can), so the wizard can disable its masked one-click run. */ onSamAvailability?:(reason:string)=>void; /** The Grid wizard's starting point: the current draft, reported while it changes. */ onGridBase?:(base:GridBase)=>void }
 /** Text-to-image workbench: settings left, preview over the prompts, queue right, bottom dock with Media · Models · LoRAs tabs. */
 export function Workbench(props:WorkbenchProps){

@@ -1274,7 +1274,7 @@ with the user; no live generation is started.
 - [ ] Pure intent builders (video, image, music `buildXIntent` bodies) out of `run()` into plain functions fed by one settings snapshot object.
 - [ ] The continuity plan runner as one hook: **checked in 0.3.35 and not done** — the runner starts steps through `run()` and `run()` registers the running step (`planRun`), so a hook would need `run` and its refs passed back and forth. UX-22d4b1 used a plan selector instead; only the pure `pinStep` was extracted. Revisit after the intent builders are out of `run()`.
 - [ ] Group related state into a few reducers/contexts (references, SAM/masking, run queue) before extracting further hooks, so hooks take a handful of values instead of dozens of setters.
-- [ ] Remaining top-of-file constants and validators into modules (`studioGuards.ts` is the pattern).
+- [ ] Remaining top-of-file family declarations (`ModelSlot`, `Family`, `families`) and the `useBlobSrc` hook into modules; the 37 preference types, defaults and validators moved to `workbenchPrefs.ts` in 0.4.29.
 
 #### UX-32 · My wildcards — imported wildcard packs and inline `{a|b}` choices
 
