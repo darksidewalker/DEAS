@@ -49,6 +49,10 @@ mod mask_ledger;
 /// /v1/masks/paint (the closed JSON brush grammar, the stamps, the row-chain
 /// blur convention, the work bound, the grayscale PNG encode).
 mod mask_paint;
+/// The Movie Maker doors: the studio's movie manifest surface (list, read, save) plus
+/// its three action cards (plan, music, mix) and the film-plan read, mirrored law for
+/// law against `movie_store.rs` / `movieStory.ts` / `movieMusic.ts` / `movieAssemble.ts`.
+mod movies;
 mod resolver;
 mod results;
 mod resume;

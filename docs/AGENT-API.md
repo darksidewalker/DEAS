@@ -1250,6 +1250,101 @@ sent it.
 
 ---
 
+## 5.5 MOVIES — the Movie Maker surface [MOV]
+
+The Movie Maker wizard edits a versioned movie manifest (story, media pool, scenes, music,
+score) through the native movie store. Seven doors expose that surface: the manifest's own
+crud and the studio's three action cards (plan, music, mix) plus the film-plan read. Every
+bound is the studio's own — `movie_store::problem` for the manifest schema, the family data
+for the segment limits, `MUSIC_TEXT_LIMITS`/`MIX_LIMITS` for the music and score cards — so
+the API and the studio can never disagree.
+
+| door | verb | what it answers |
+|---|---|---|
+| `/v1/movies` | GET | the saved-movie listing: `{ok, count, movies:[{id,title,items,targetSeconds,updated}], damaged}` — damaged files counted, never listed |
+| `/v1/movies` | POST | create/update: the body IS the manifest, validated by the store's own schema and written atomically; answers `{ok, id}` |
+| `/v1/movies/{id}` | GET | the manifest verbatim plus `scenesSeconds`, `musicOn`, `filmClip`, `scoredClip`, and path-free identity rows for every model the manifest names (when the library index reads) |
+| `/v1/movies/{id}/plan` | POST | without `plan`: the planner request facts; with `plan`: validated and applied |
+| `/v1/movies/{id}/music` | POST | the music card's settings: on/off, song/instrumental, preset, bpm, language, lyrics, style, LoRAs, file |
+| `/v1/movies/{id}/assemble` | POST | the film plan: ordered clips (or the missing ones with why), `expectedSeconds`, and the exact `h3-join` intent |
+| `/v1/movies/{id}/mix` | POST | the score card's mix: mode, levelDb, duckDb, fadeSeconds |
+
+**The manifest** is the studio's schema verbatim: `version` 1, `id` (1–80 of
+`[A-Za-z0-9_-]`), `title`, `targetSeconds` (>0), `aspect`, optional `media` pool (≤32, no
+duplicate paths, each `{path, media:image|video|audio, note?, role?, label?, placedBy?|'plan', everywhere?, instructions?, who?, whoAxis?, boxes?}`), optional `render`
+(`{source:'movie'|'generate', model?, resolution?, steps? 1..150, cfg? 0..30}`), optional
+`wanted` (`{seconds? ≤900, scenes? 1..60}`) and `items` (≤400). An item is one of the seven
+kinds `brief|story|voice|music|segment|assemble|score` with `deps` (≤32, no cycles), a
+revision history (≤20), and the kind's own fields: a segment carries `seconds`,
+`continuous`, `blend` (0.25–3, never with `continuous`), `inputs` (first/last/source + ≤16
+references with the full Director options), `dialogue` (≤32), `model`, `loras` (strength
+-4..4), `sampling`; a music item carries `lyrics` (≤4000), `bpm` (10–300), `language`
+(2–8 lower-case letters), `preset`, `vocals`, `file`, `enabled`; a score item carries `mix`
+(`{mode:'mix'|'h3-reference', levelDb -40..6, duckDb 0..30, fadeSeconds 0..10}`).
+
+**Minimal — save a movie and read it back:**
+
+```
+POST /v1/movies
+{"version":1,"id":"my-film","title":"My film","targetSeconds":10,"aspect":"16:9",
+ "items":[{"id":"brief","kind":"brief","title":"My film","deps":[],"state":"planned",
+           "text":"a story","revision":1,"revisions":[{"n":1,"text":"a story"}]}]}
+→ {"ok":true,"id":"my-film"}
+GET /v1/movies/my-film
+```
+
+**Full options — plan, music, assemble, mix:**
+
+```
+POST /v1/movies/my-film/plan
+{"mode":"suggest"}                      → the request facts: segmentLimits (min 2, max 15,
+                                          step 0.5, family minimax-h3), segmentMax 60,
+                                          wanted, story, media pool with m-ids, scenes,
+                                          musicOn, nextMove
+POST /v1/movies/my-film/plan
+{"mode":"suggest","plan":{"lore":"...","segments":[{"title":"...","prompt":"...",
+  "seconds":5,"continuous":false,"dialogue":[],"inputs":[{"media":"m1","role":"reference"}]}]},
+ "options":{"rewriteMade":false,"replan":true,"rePlaceMine":false}}
+→ {"ok":true,"id":"my-film","mode":"suggest","segments":1,"targetSeconds":5}
+POST /v1/movies/my-film/music
+{"on":true,"vocals":false,"preset":"cinematic-orchestral","bpm":90,"language":"en",
+ "lyrics":"","style":"","loras":[{"name":"x.safetensors","strength":1}],"file":"R:/m/t.wav"}
+→ {"ok":true,"id":"my-film","musicOn":true,"music":{...},"score":{...}}
+POST /v1/movies/my-film/assemble
+→ {"ok":true,"clips":[...],"expectedSeconds":10,
+   "nextMove":{"recipeId":"h3-join","version":1,"h3":{"join":{"kind":"files",...}}}}
+POST /v1/movies/my-film/mix
+{"mode":"mix","levelDb":-14,"duckDb":12,"fadeSeconds":2}
+→ {"ok":true,"id":"my-film","mix":{...}}
+```
+
+**The plan door's law.** `mode` is `suggest` (the planner proposes the scene list) or
+`write` (it writes the user's scenes, keeping their number, lengths and inputs — a count
+mismatch is refused). A plan holds at most 60 segments; a suggested segment's `seconds`
+must sit inside the family's own bounds (MiniMax H3: 2–15 s); `continuous` is false on the
+first segment; `blend` is 0.25–3 s and never with `continuous`; dialogue lines carry a
+speaker ≤80 and a line ≤1000. Pool media are named `m1…` and a role is `reference|first|last`
+(a non-picture frame becomes a reference, as the studio's warning law says). Applying runs
+the studio's `applyPlan`: the lore rides the story item, scenes take the plan's text by
+position (locked and made scenes are kept unless `rewriteMade`), the plan's placements
+merge into the scene's own references within MiniMax H3's counts (≤12 items, ≤9 pictures,
+≤3 clips, ≤3 sounds), surplus scenes without inputs go, the final film depends on every
+scene, the music fills only empty fields, media kept in every scene go into every scene the
+plan made, and `targetSeconds` re-sums. `options.replan` (default true for `suggest`)
+lets the plan re-place media it placed before; `rePlaceMine` also frees the user's own
+placements.
+
+**The plane never runs the studio's LLM planner, its Prompt Forge pass or its FFmpeg
+stitch.** Without a `plan` the plan door answers the request facts so the caller composes
+the LLM call itself; `assemble` answers the join intent for `POST /v1/videos/join`; the
+music and mix doors mutate the manifest only.
+
+**Refusals** ride the closed taxonomy: an unknown id is `routeNotFound` 404, a schema-bad
+manifest or plan is `bodyInvalid` 400 (each naming its law), an over-8-MiB body is
+`capExceeded` 413, an unwritable store is `maintenanceActive` 503.
+
+---
+
 ## 6. APPENDICES
 
 ### A. Door cheat table
@@ -1272,7 +1367,7 @@ route index") · `GET /v1/resume` (the ONLY resume door — restore-watch postur
 `GET /v1/outputs/{id}/{index}` (one output as a JSON preview, `bytesBase64`) · `GET /v1/history` (stock
 job records, NOT cycles) · `/v1/inputs`,`/v1/outputs` · `/v1/files/*` ·
 `POST /v1/uploads?kind=` · `/v1/masks` (POST `?lane=` slot write · GET the full 20-slot table · GET `/{lane}/{slot}` the bytes) · `/v1/masks/paint` (POST the server-side brush rasterizer — the closed JSON spec, WHITE=EDIT, the resolved spec in the answer) · `/v1/images/paint` (POST the server-side colour painter — composite agent colours over an existing input, no model/card/cycle, the painted placement is already an input at `deas-inputs/paints/<sha256>.png`, the resolved spec in the answer) · `POST /v1/inputs/promote` · `/v1/refmods*` · `/v1/dials` (POST create · GET `/{id}` status) ·
-`POST /v1/videos/prepare|story|join` · `GET /v1/sessions/{id}` (an UNKNOWN session id answers
+`POST /v1/videos/prepare|story|join` · `/v1/movies` (GET the saved listing · POST the manifest save · GET `/{id}` the manifest plus derived facts · POST `/{id}/plan|music|assemble|mix` the studio's action cards — §5.5) · `GET /v1/sessions/{id}` (an UNKNOWN session id answers
 200 with an EMPTY view `{ok, session:{clips:[],latestId:null}}` — not not-found; and NO
 undo/revert door exists anywhere on /v1: the only "undo" is the manual bench restore, moving
 the folder back — an owner action, §4 HAZARD) ·
