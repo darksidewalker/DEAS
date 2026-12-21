@@ -96,7 +96,7 @@ pub(crate) struct RouteDef {
 /// `/v1/status`, `/v1/cycle` and `/v1/health` stay
 /// answerable while the generation side is busy. The pin test enumerates the Render set
 /// exactly; a new long holder has to be added there or the pin fails.
-pub(crate) const ROUTE_INDEX: [RouteDef; 64] = [
+pub(crate) const ROUTE_INDEX: [RouteDef; 68] = [
     RouteDef {
         method: "GET",
         path: "/v1",
@@ -594,6 +594,38 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 64] = [
         handler: movies_mix_route,
     },
     RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/scene",
+        lane: Lane::Control,
+        purpose: "the scene door: one scene's whole editing surface through the studio's own laws — patch fields seconds (>0, family min-max), text (≤4000), continuous, blend (0.25-3, never with continuous), dialogue (≤32 lines), entry/exit (≤20000), model (1-300 no NUL), loras (unique, -4..4), sampling (steps 1-150, cfg 0-30), remake (only true, only done+unlocked), forged (only true), locked (every revise refuses locked unless force), inputs (the full sceneInputsProblem law); ops add/remove/move/missing (addScene/removeScene/moveScene/markResultsMissing ports)",
+        operation: "movieScene",
+        handler: movies_scene_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/media",
+        lane: Lane::Control,
+        purpose: "the media pool door: ops add/remove/note/assign/everywhere/move/bulk through the studio's own laws — assignMedia role laws (first/last need a picture, source a clip; a scene that would mix frames with references is refused and named), setEverywhere (a reference kept in every scene; frames become references), bulkMedia (role/label/instructions/scene/auto/everywhere/remove with skipped/refused/full reports), moveMedia (the pool order; the planner's m-ids follow it)",
+        operation: "movieMedia",
+        handler: movies_media_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/render",
+        lane: Lane::Control,
+        purpose: "the movie's render settings: source movie|generate, model (1-300 no NUL), resolution (1-20 chars), steps (1-150) and cfg (0-30) — renderProblem validated at the door, setRender clamps steps/cfg; not a revision, settings apply to shots made from now on",
+        operation: "movieRender",
+        handler: movies_render_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/movies/{id}/check",
+        lane: Lane::Control,
+        purpose: "the store's own file check (movie_store::check): which files the stored movie points at are gone (media pool paths, every scene's inputs and results, the music file), by metadata only, capped at 2000 checks; the answer is {missing, checked, truncated}",
+        operation: "movieCheck",
+        handler: movies_check_route,
+    },
+    RouteDef {
         method: "GET",
         path: "/v1/llm",
         lane: Lane::Control,
@@ -898,6 +930,37 @@ fn movies_mix_route(state: State<PlaneState>, request: Request) -> BoxFuture<'st
     Box::pin(
         super::movies::movie_mix(state, axum::extract::Path(id), request)
             .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_scene_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_scene(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_media_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_media(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_render_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_render(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_check_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_check(state, axum::extract::Path(id)).map(IntoResponse::into_response),
     )
 }
 
@@ -5966,7 +6029,7 @@ mod tests {
         // The complement is the fast-handlers list: every Control row must appear here,
         // so a row that starts holding a permit (a new wait-door, a byte writer) fails
         // this pin until it is placed in a lane deliberately.
-        const CONTROL_ROWS: [(&str, &str); 59] = [
+        const CONTROL_ROWS: [(&str, &str); 63] = [
             ("GET", "/v1"),
             ("GET", "/v1/health"),
             ("GET", "/v1/status"),
@@ -6024,6 +6087,10 @@ mod tests {
             ("POST", "/v1/movies/{id}/music"),
             ("POST", "/v1/movies/{id}/assemble"),
             ("POST", "/v1/movies/{id}/mix"),
+            ("POST", "/v1/movies/{id}/scene"),
+            ("POST", "/v1/movies/{id}/media"),
+            ("POST", "/v1/movies/{id}/render"),
+            ("GET", "/v1/movies/{id}/check"),
             ("GET", "/v1/llm"),
             ("POST", "/v1/llm/generate"),
         ];

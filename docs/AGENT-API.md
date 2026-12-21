@@ -1253,21 +1253,26 @@ sent it.
 ## 5.5 MOVIES — the Movie Maker surface [MOV]
 
 The Movie Maker wizard edits a versioned movie manifest (story, media pool, scenes, music,
-score) through the native movie store. Seven doors expose that surface: the manifest's own
-crud and the studio's three action cards (plan, music, mix) plus the film-plan read. Every
-bound is the studio's own — `movie_store::problem` for the manifest schema, the family data
-for the segment limits, `MUSIC_TEXT_LIMITS`/`MIX_LIMITS` for the music and score cards — so
-the API and the studio can never disagree.
+score) through the native movie store. Eleven doors expose that surface: the manifest's own
+crud, the studio's three action cards (plan, music, mix) plus the film-plan read, and the
+studio's whole editing surface (scene, media, render, check). Every bound is the studio's own
+— `movie_store::problem` for the manifest schema, the family data for the segment limits,
+`MUSIC_TEXT_LIMITS`/`MIX_LIMITS` for the music and score cards, `movieManifest.ts` for every
+scene/media/render law — so the API and the studio can never disagree.
 
 | door | verb | what it answers |
 |---|---|---|
 | `/v1/movies` | GET | the saved-movie listing: `{ok, count, movies:[{id,title,items,targetSeconds,updated}], damaged}` — damaged files counted, never listed |
 | `/v1/movies` | POST | create/update: the body IS the manifest, validated by the store's own schema and written atomically; answers `{ok, id}` |
 | `/v1/movies/{id}` | GET | the manifest verbatim plus `scenesSeconds`, `musicOn`, `filmClip`, `scoredClip`, and path-free identity rows for every model the manifest names (when the library index reads) |
-| `/v1/movies/{id}/plan` | POST | without `plan`: the planner request facts; with `plan`: validated and applied |
-| `/v1/movies/{id}/music` | POST | the music card's settings: on/off, song/instrumental, preset, bpm, language, lyrics, style, LoRAs, file |
+| `/v1/movies/{id}/plan` | POST | without `plan`: the planner request facts; with `plan`: validated and applied; `wanted` sets/clears what the plan is asked for |
+| `/v1/movies/{id}/music` | POST | the music card's settings: on/off, song/instrumental, preset, bpm, language, lyrics, style, LoRAs, file (`null` clears it) |
 | `/v1/movies/{id}/assemble` | POST | the film plan: ordered clips (or the missing ones with why), `expectedSeconds`, and the exact `h3-join` intent |
 | `/v1/movies/{id}/mix` | POST | the score card's mix: mode, levelDb, duckDb, fadeSeconds |
+| `/v1/movies/{id}/scene` | POST | one scene's whole editing surface: patch fields + ops add/remove/move/missing |
+| `/v1/movies/{id}/media` | POST | the media pool's ops: add/remove/note/assign/everywhere/move/bulk |
+| `/v1/movies/{id}/render` | POST | the movie's render settings: source, model, resolution, steps, cfg |
+| `/v1/movies/{id}/check` | GET | the store's file check: which files the movie points at are gone |
 
 **The manifest** is the studio's schema verbatim: `version` 1, `id` (1–80 of
 `[A-Za-z0-9_-]`), `title`, `targetSeconds` (>0), `aspect`, optional `media` pool (≤32, no
@@ -1318,26 +1323,99 @@ POST /v1/movies/my-film/mix
 → {"ok":true,"id":"my-film","mix":{...}}
 ```
 
+**Full options — the editing doors (scene, media, render, check):**
+
+```
+POST /v1/movies/my-film/scene
+{"id":"seg-1","patch":{"seconds":6,"text":"a new prompt","continuous":false,
+  "blend":1,"dialogue":[{"speaker":"A","line":"hi"}],"entry":"","exit":"",
+  "model":"h3.safetensors","loras":[{"name":"x.safetensors","strength":1}],
+  "sampling":{"steps":20,"cfg":4},"remake":false,"forged":false,"locked":false,
+  "inputs":{"first":{"path":"R:/a/hero.png","media":"image"}}},"force":false}
+→ {"ok":true,"id":"my-film","scene":{...},"targetSeconds":6}
+POST /v1/movies/my-film/scene
+{"op":"add","after":"seg-1","seconds":5}
+→ {"ok":true,"id":"my-film","scene":null,"targetSeconds":11}
+POST /v1/movies/my-film/scene
+{"op":"remove","id":"seg-2"}
+POST /v1/movies/my-film/scene
+{"op":"move","id":"seg-2","before":"seg-1"}
+POST /v1/movies/my-film/scene
+{"op":"missing","ids":["seg-1"]}
+POST /v1/movies/my-film/media
+{"op":"add","items":[{"path":"R:/a/new.png","media":"image","note":"a picture"}]}
+POST /v1/movies/my-film/media
+{"op":"assign","path":"R:/a/hero.png","scenes":["seg-1"],"role":"reference","label":"character-1"}
+→ {"ok":true,"id":"my-film","refused":[]}
+POST /v1/movies/my-film/media
+{"op":"everywhere","path":"R:/a/hero.png","on":true}
+→ {"ok":true,"id":"my-film","skipped":[]}
+POST /v1/movies/my-film/media
+{"op":"bulk","paths":["R:/a/hero.png"],"action":{"kind":"label","label":"character-2"}}
+→ {"ok":true,"id":"my-film","skipped":[],"refused":[],"full":[]}
+POST /v1/movies/my-film/media
+{"op":"move","path":"R:/a/clip.mp4","to":0}
+POST /v1/movies/my-film/media
+{"op":"note","path":"R:/a/hero.png","note":"the hero's look"}
+POST /v1/movies/my-film/media
+{"op":"remove","path":"R:/a/new.png"}
+POST /v1/movies/my-film/render
+{"source":"movie","model":"h3.safetensors","resolution":"720p","steps":20,"cfg":4}
+→ {"ok":true,"id":"my-film","render":{...}}
+GET /v1/movies/my-film/check
+→ {"ok":true,"id":"my-film","missing":[...],"checked":3,"truncated":false}
+```
+
+**The scene door's law.** `patch` fields mirror the studio's item laws: `seconds` (>0, family
+min–max), `text` (prompt, ≤ 4000), `continuous` (bool; the first scene never), `blend`
+(0.25–3, never with `continuous`), `dialogue` (≤32 lines, speaker ≤80, line ≤1000, delivery
+≤200), `entry`/`exit` (≤20000), `model` (1–300, no NUL), `loras` (unique names 1–300,
+strength -4..4), `sampling` (steps 1–150, cfg 0–30), `remake` (only true, only a made,
+unlocked scene), `forged` (only true), `locked` (bool), `inputs` (the full
+`sceneInputsProblem` law: first/last/source exactly `{path, media}`; refs ≤ 16 with
+mediaMode video/audio/video_audio, second 0–3600, strength 0–10, trims 0–36000, videoRole
+motion/one_motion, label ≤40, instructions/keep/drop/description ≤4000, people bounds).
+Every revise refuses a locked scene unless `force`. Ops: `add` (≤60 scenes, the new scene
+takes the media kept in every scene), `remove` (never locked), `move` (the seamless chain
+moves with it; the film goes outdated), `missing` (the named scenes go back to not made).
+
+**The media door's law.** Ops mirror the studio's pool laws: `add` (≤32 unique paths,
+note ≤2000), `remove`, `note` (≤2000), `assign` (first/last need a picture, source a clip;
+a scene that would mix frames with references is refused and named), `everywhere` (a
+reference kept in every scene; the scene's frames become references), `move` (the pool
+order; the planner's m-ids follow it), `bulk` (role/label/instructions/scene/auto/
+everywhere/remove with skipped/refused/full reports).
+
+**The render and check doors.** `render` validates `renderProblem` (source movie|generate,
+model 1–300 no NUL, resolution 1–20 chars) and clamps steps 1–150 / cfg 0–30. `check` runs
+the store's own file check (metadata only, ≤2000 checks) and names the missing files.
+
 **The plan door's law.** `mode` is `suggest` (the planner proposes the scene list) or
 `write` (it writes the user's scenes, keeping their number, lengths and inputs — a count
 mismatch is refused). A plan holds at most 60 segments; a suggested segment's `seconds`
 must sit inside the family's own bounds (MiniMax H3: 2–15 s); `continuous` is false on the
-first segment; `blend` is 0.25–3 s and never with `continuous`; dialogue lines carry a
+first segment; a segment's `transition` word (`seamless|cut|blend`) wins over `continuous`,
+and `blend` rides only a `blend` transition (0.25–3 s, default 1); dialogue lines carry a
 speaker ≤80 and a line ≤1000. Pool media are named `m1…` and a role is `reference|first|last`
-(a non-picture frame becomes a reference, as the studio's warning law says). Applying runs
-the studio's `applyPlan`: the lore rides the story item, scenes take the plan's text by
+(a non-picture frame becomes a reference, as the studio's warning law says; media the user
+placed are binding and never moved; a medium kept in every scene makes every scene a
+reference scene). The body's `wanted` (`{"seconds": ≤900, "scenes": 1–60}`) sets or clears
+what the plan is asked for — it steers the next suggestion and never goes stale. Applying
+runs the studio's `applyPlan`: the lore rides the story item, scenes take the plan's text by
 position (locked and made scenes are kept unless `rewriteMade`), the plan's placements
 merge into the scene's own references within MiniMax H3's counts (≤12 items, ≤9 pictures,
 ≤3 clips, ≤3 sounds), surplus scenes without inputs go, the final film depends on every
 scene, the music fills only empty fields, media kept in every scene go into every scene the
-plan made, and `targetSeconds` re-sums. `options.replan` (default true for `suggest`)
-lets the plan re-place media it placed before; `rePlaceMine` also frees the user's own
-placements.
+plan made (their frames become references), and `targetSeconds` re-sums. `options.replan`
+(default true for `suggest`) lets the plan re-place media it placed before; `rePlaceMine`
+also frees the user's own placements.
 
 **The plane never runs the studio's LLM planner, its Prompt Forge pass or its FFmpeg
 stitch.** Without a `plan` the plan door answers the request facts so the caller composes
-the LLM call itself; `assemble` answers the join intent for `POST /v1/videos/join`; the
-music and mix doors mutate the manifest only.
+the LLM call itself; `assemble` answers the join intent for `POST /v1/videos/join` — and its
+`note` says the join's files are placement names: copy each clip into the backend Input
+folder and upload it before the join runs, the raw paths are not runnable as-is; the music,
+mix, scene, media, render and check doors mutate the manifest (or read it) only.
 
 **Refusals** ride the closed taxonomy: an unknown id is `routeNotFound` 404, a schema-bad
 manifest or plan is `bodyInvalid` 400 (each naming its law), an over-8-MiB body is
