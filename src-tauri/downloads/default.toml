@@ -91,6 +91,17 @@ media = "video"
 license = "MiniMax H3 Community License Agreement"
 
 [[entries]]
+id = "comfy-org-ace-music-v1-flash"
+label = "ACE Music V1 Flash all-in-one checkpoint (Comfy-Org) · checkpoints/ace_music_v1_flash_int8_convrot"
+providerId = "huggingface"
+scope = "repo"
+locator = "models:Comfy-Org/ACE-Music-V1-Flash"
+kind = "repo"
+target = "checkpoints"
+base = "ACE Music V1 Flash"
+license = "ACE Music v1 Flash Community License Agreement"
+
+[[entries]]
 id = "comfy-org-relayvsr-models"
 label = "RelayVSR video upscaler models (Comfy-Org) · x2 = relayvsr_x2_lightx2v_int8_convrot, x4 = relayvsr_x4_int8_convrot"
 providerId = "huggingface"

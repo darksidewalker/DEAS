@@ -139,7 +139,21 @@ fn strict_catalog_and_extension() {
             .as_array()
             .unwrap()
             .len(),
-        19 + 39
+        20 + 39
+    );
+    // ACE Music V1 Flash: Comfy-Org's all-in-one checkpoint lands in checkpoints/, where ComfyUI loads it (M-03).
+    let ace = c
+        .entries
+        .iter()
+        .find(|e| e.id == "comfy-org-ace-music-v1-flash")
+        .unwrap();
+    assert_eq!(
+        (ace.locator.as_str(), ace.target.as_str(), ace.base.as_deref()),
+        (
+            "models:Comfy-Org/ACE-Music-V1-Flash",
+            "checkpoints",
+            Some("ACE Music V1 Flash")
+        )
     );
     // RelayVSR: one repository, its models and Flash decoders land in their own folders.
     for (id, target) in [
