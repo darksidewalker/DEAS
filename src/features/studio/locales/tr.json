@@ -1787,6 +1787,7 @@
   "studio.tve.queue.inspectError": "Bu video okunamıyor.",
   "studio.tve.queue.enhanceCurrent": "Geçerli ayarlarla iyileştir",
   "studio.tve.queue.enhanceNone": "Geçerli ayarlar hiçbir iyileştirme etkindir.",
+  "studio.tve.queue.enhanceReset": "Geçerli iyileştirme ayarlarını yeniden kullan",
   "studio.tve.queue.group": "Birleştirme grubu",
   "studio.tve.queue.groupHint": "Aynı grup adındaki videolar, iyileştirmeden sonra tek bir dışa aktarımda birleştirilir.",
   "studio.tve.queue.watermark": "Her dışa aktarıma filigran",

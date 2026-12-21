@@ -1787,6 +1787,7 @@
   "studio.tve.queue.inspectError": "이 동영상은 읽을 수 없습니다.",
   "studio.tve.queue.enhanceCurrent": "현재 설정으로 향상",
   "studio.tve.queue.enhanceNone": "현재 설정은 향상을 활성화하지 않습니다.",
+  "studio.tve.queue.enhanceReset": "현재 향상 설정을 다시 사용",
   "studio.tve.queue.group": "병합 그룹",
   "studio.tve.queue.groupHint": "같은 그룹 이름의 동영상은 향상 후 하나의 내보내기로 병합됩니다.",
   "studio.tve.queue.watermark": "모든 내보내기에 워터마크",

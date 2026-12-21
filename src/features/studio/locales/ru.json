@@ -1787,6 +1787,7 @@
   "studio.tve.queue.inspectError": "Это видео не читается.",
   "studio.tve.queue.enhanceCurrent": "Улучшить текущими настройками",
   "studio.tve.queue.enhanceNone": "Текущие настройки не включают улучшение.",
+  "studio.tve.queue.enhanceReset": "Снова использовать текущие настройки улучшения",
   "studio.tve.queue.group": "Группа объединения",
   "studio.tve.queue.groupHint": "Видео с одним именем группы объединяются в один экспорт после улучшения.",
   "studio.tve.queue.watermark": "Водяной знак на каждом экспорте",

@@ -1787,6 +1787,7 @@
   "studio.tve.queue.inspectError": "此视频无法读取。",
   "studio.tve.queue.enhanceCurrent": "用当前设置增强",
   "studio.tve.queue.enhanceNone": "当前设置未启用任何增强。",
+  "studio.tve.queue.enhanceReset": "再次使用当前增强设置",
   "studio.tve.queue.group": "合并分组",
   "studio.tve.queue.groupHint": "相同分组名的视频会在增强后合并为一个导出。",
   "studio.tve.queue.watermark": "每个导出都加水印",

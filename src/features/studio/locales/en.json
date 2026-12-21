@@ -1787,6 +1787,7 @@
   "studio.tve.queue.inspectError": "This video cannot be read.",
   "studio.tve.queue.enhanceCurrent": "Enhance with the current settings",
   "studio.tve.queue.enhanceNone": "The current settings enable no enhancement.",
+  "studio.tve.queue.enhanceReset": "Use the current Enhance settings again",
   "studio.tve.queue.group": "Merge group",
   "studio.tve.queue.groupHint": "Videos with the same group name are joined into one export, after enhancement.",
   "studio.tve.queue.watermark": "Watermark every export",

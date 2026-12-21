@@ -1787,6 +1787,7 @@
   "studio.tve.queue.inspectError": "Dieses Video kann nicht gelesen werden.",
   "studio.tve.queue.enhanceCurrent": "Mit den aktuellen Einstellungen verbessern",
   "studio.tve.queue.enhanceNone": "Die aktuellen Einstellungen aktivieren keine Verbesserung.",
+  "studio.tve.queue.enhanceReset": "Die aktuellen Verbesserungseinstellungen erneut verwenden",
   "studio.tve.queue.group": "Merge-Gruppe",
   "studio.tve.queue.groupHint": "Videos mit demselben Gruppennamen werden nach der Verbesserung zu einem Export zusammengefasst.",
   "studio.tve.queue.watermark": "Wasserzeichen auf jedem Export",

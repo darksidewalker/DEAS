@@ -1787,6 +1787,7 @@
   "studio.tve.queue.inspectError": "この動画は読み込めません。",
   "studio.tve.queue.enhanceCurrent": "現在の設定で強調",
   "studio.tve.queue.enhanceNone": "現在の設定では強調されません。",
+  "studio.tve.queue.enhanceReset": "現在の強調設定を再適用する",
   "studio.tve.queue.group": "統合グループ",
   "studio.tve.queue.groupHint": "同じグループ名の動画は、強調後に1つの書き出しへ統合されます。",
   "studio.tve.queue.watermark": "すべての書き出しに透かし",

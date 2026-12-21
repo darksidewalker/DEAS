@@ -1787,6 +1787,7 @@
   "studio.tve.queue.inspectError": "Cette vidéo ne peut pas être lue.",
   "studio.tve.queue.enhanceCurrent": "Améliorer avec les réglages actuels",
   "studio.tve.queue.enhanceNone": "Les réglages actuels n'activent aucune amélioration.",
+  "studio.tve.queue.enhanceReset": "Utiliser à nouveau les réglages d'amélioration actuels",
   "studio.tve.queue.group": "Groupe de fusion",
   "studio.tve.queue.groupHint": "Les vidéos portant le même nom de groupe sont regroupées en un seul export, après amélioration.",
   "studio.tve.queue.watermark": "Filigrane sur chaque export",

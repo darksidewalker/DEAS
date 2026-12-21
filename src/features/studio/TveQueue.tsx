@@ -1,10 +1,13 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
 import { normalizedMediaPath, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { readPref } from '../../lib/preferences';
 import { inspectFinishClips } from '../../lib/tveFinish';
 import { buildPlan, emptyPlan, enhanceChips, itemChips, planReducer, type PlanChip } from '../../lib/tvePlan';
-import { defaultTve, isTvePref } from './TvePostControls';
+import type { RecipeAllowlist } from '../../lib/execution';
+import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
+import { TvePostControls, defaultTve, isTvePref } from './TvePostControls';
 
 type Inspection = { seconds: number; hasAudio: boolean } | 'error';
 
@@ -13,9 +16,13 @@ type Inspection = { seconds: number; hasAudio: boolean } | 'error';
  * lets the user set per-item decisions (trim, enhance snapshot, merge group, sound) and shows the run counts.
  * Nothing runs from here yet — the Process button stays disabled until a later slice.
  */
-export function TveQueue({ picked }: { picked: MediaItem | null }) {
+export function TveQueue({ picked, endpoint = '' }: { picked: MediaItem | null; endpoint?: string }) {
   const { t } = useI18n();
   const [state, dispatch] = useReducer(planReducer, emptyPlan);
+  const [choices, setChoices] = useState<RecipeAllowlist | null>(null);
+  const reading = useRef(false);
+  useEffect(() => { reading.current = false; setChoices(null); }, [endpoint]);
+  const loadChoices = () => { if (!isTauri() || choices || reading.current || !endpoint.trim()) return; reading.current = true; void checkRecipePrerequisites(endpoint).then(v => setChoices(v.allowlist), () => undefined).finally(() => { reading.current = false; }); };
   const [infos, setInfos] = useState<Record<string, Inspection>>({});
   const [open, setOpen] = useState<string | null>(null);
   const current = useRef(state); current.current = state;
@@ -76,7 +83,11 @@ export function TveQueue({ picked }: { picked: MediaItem | null }) {
             <fieldset>
               <legend>{t('studio.tve.queue.stage.enhance')}</legend>
               <label><input type="checkbox" data-tve-queue-enhance checked={item.enhance !== null} onChange={e => dispatch({ type: 'enhance', key: item.key, enhance: e.target.checked ? readPref('studio.tve.post', defaultTve, isTvePref) : null })} />{t('studio.tve.queue.enhanceCurrent')}</label>
-              {item.enhance && <p className="field-help">{enhanceChips(item.enhance).length ? chipLine(enhanceChips(item.enhance)) : t('studio.tve.queue.enhanceNone')}</p>}
+              {item.enhance && <>
+                <p className="field-help">{enhanceChips(item.enhance).length ? chipLine(enhanceChips(item.enhance)) : t('studio.tve.queue.enhanceNone')}</p>
+                <TvePostControls value={item.enhance} onChange={next => dispatch({ type: 'enhance', key: item.key, enhance: next })} allow={choices} onRead={loadChoices} modelCard />
+                <button type="button" className="wb-dock-action" data-tve-queue-enhance-reset onClick={() => dispatch({ type: 'enhance', key: item.key, enhance: readPref('studio.tve.post', defaultTve, isTvePref) })}>{t('studio.tve.queue.enhanceReset')}</button>
+              </>}
             </fieldset>
             <fieldset>
               <legend>{t('studio.tve.queue.stage.assemble')}</legend>

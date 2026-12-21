@@ -51,6 +51,6 @@ export function TrueVideoEnhancer({ endpoint = '', roots, incoming, incomingFini
       </section>
       <TveBackendEnhance endpoint={endpoint} source={source} disabled={busy}/>
     </div>
-    <div className="tve-lower" data-tve-lower><TveQueue picked={picked}/><TveFinish picked={picked} incoming={incomingFinish}/></div>
+    <div className="tve-lower" data-tve-lower><TveQueue picked={picked} endpoint={endpoint}/><TveFinish picked={picked} incoming={incomingFinish}/></div>
   </section>;
 }
