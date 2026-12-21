@@ -239,6 +239,20 @@ fn new_item(id: &str, kind: &str, title: &str, deps: &[&str], text: &str) -> Val
     })
 }
 
+/// The studio's `newMovie` always seeds a `brief` item, and every music/score/
+/// scene/final item depends on `'brief'`. A manifest saved with no items has no
+/// brief, so a dependent item's dep would dangle and the store would reject it.
+/// Mirror `newMovie`: ensure a brief item exists before anything depends on it.
+fn ensure_brief(m: &mut Value) {
+    if has_kind(m, "brief").is_none() {
+        let title = m["title"].as_str().unwrap_or("Movie").to_owned();
+        m["items"]
+            .as_array_mut()
+            .expect("items")
+            .push(new_item("brief", "brief", &title, &[], ""));
+    }
+}
+
 /// The deps of a fresh item built from owned ids (the final film's scene list).
 fn new_item_owned(id: &str, kind: &str, title: &str, deps: &[String], text: &str) -> Value {
     let deps: Vec<&str> = deps.iter().map(String::as_str).collect();
@@ -1105,7 +1119,7 @@ pub(crate) async fn movie_plan(
 ) -> Result<axum::Json<Value>, ApiError> {
     let dir = movies_dir(&state);
     let text = movie_store::open(&dir, &id).map_err(|code| store_err(&code))?;
-    let manifest: Value = serde_json::from_str(&text).map_err(|_| {
+    let mut manifest: Value = serde_json::from_str(&text).map_err(|_| {
         ApiError::new(ErrorKind::BodyInvalid).with_hint("the stored movie is not valid JSON")
     })?;
     let body = body_json(request).await?;
@@ -1164,7 +1178,10 @@ pub(crate) async fn movie_plan(
     } else {
         opts
     };
-    let next = apply_plan(&manifest, &lore, &planned, music.as_ref(), &opts)?;
+    let next = {
+        ensure_brief(&mut manifest);
+        apply_plan(&manifest, &lore, &planned, music.as_ref(), &opts)?
+    };
     let written = serde_json::to_string(&next).map_err(|error| {
         ApiError::new(ErrorKind::BodyInvalid).with_hint(format!("manifest is not JSON: {error}"))
     })?;
@@ -1193,6 +1210,7 @@ pub(crate) async fn movie_music(
         ApiError::new(ErrorKind::BodyInvalid).with_hint("the stored movie is not valid JSON")
     })?;
     let body = body_json(request).await?;
+    ensure_brief(&mut manifest);
     if let Some(on) = body["on"].as_bool() {
         set_music_on(&mut manifest, on);
     }
@@ -1714,5 +1732,28 @@ mod tests {
         assert_eq!(store_err("MOVIE_INVALID").reason(), "bodyInvalid");
         assert_eq!(store_err("MOVIE_TOO_LARGE").reason(), "capExceeded");
         assert_eq!(store_err("MOVIE_WRITE").reason(), "maintenanceActive");
+    }
+
+    /// The studio's `newMovie` seeds a brief; a manifest saved without one must get
+    /// it before a music/score/scene item depends on 'brief', or the store rejects
+    /// the dangling dep. `ensure_brief` mirrors `newMovie`.
+    #[test]
+    fn ensure_brief_seeds_the_brief_a_dependent_item_needs() {
+        let mut bare =
+            json!({"version":1,"id":"m","title":"T","targetSeconds":10,"aspect":"16:9","items":[]});
+        ensure_brief(&mut bare);
+        assert!(
+            has_kind(&bare, "brief").is_some(),
+            "a bare manifest gains its brief"
+        );
+        assert_eq!(bare["items"][0]["id"], "brief");
+        // Idempotent: a manifest that already has a brief is untouched.
+        let before = bare["items"].as_array().unwrap().len();
+        ensure_brief(&mut bare);
+        assert_eq!(
+            bare["items"].as_array().unwrap().len(),
+            before,
+            "ensure_brief is idempotent"
+        );
     }
 }

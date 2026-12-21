@@ -821,14 +821,16 @@ fn masks_read_route(state: State<PlaneState>, request: Request) -> BoxFuture<'st
     Box::pin(serve_mask_file(state, request).map(IntoResponse::into_response))
 }
 
-/// The movie id a `/v1/movies/{id}/...` path carries: segment 2 of the split (the
-/// template law guarantees it is non-empty and single-segment).
+/// The movie id a `/v1/movies/{id}/...` path carries: segment 3 of the split (the
+/// template law guarantees it is non-empty and single-segment). The path splits as
+/// ["", "v1", "movies", <id>, ...], so the id is index 3 — not 2 (which is the
+/// literal "movies" segment).
 fn movie_id_from(request: &Request) -> String {
     request
         .uri()
         .path()
         .split('/')
-        .nth(2)
+        .nth(3)
         .unwrap_or_default()
         .to_owned()
 }
@@ -5840,6 +5842,25 @@ mod tests {
             lookup("DELETE", "/v1/queue/a/b").is_none(),
             "one id never spans two segments"
         );
+    }
+
+    /// The movie id extraction: `/v1/movies/{id}` splits as ["", "v1", "movies", <id>],
+    /// so the id is segment 3 — not 2 (the literal "movies"). A regression here made
+    /// every `{id}` door read "movies" and answer ROUTE_NOT_FOUND for a saved movie.
+    #[test]
+    fn movie_id_from_reads_the_id_segment_not_the_movies_segment() {
+        let req = Request::builder()
+            .method("GET")
+            .uri("http://127.0.0.1:8790/v1/movies/agent-test-movie")
+            .body(body::Body::empty())
+            .expect("a request");
+        assert_eq!(movie_id_from(&req), "agent-test-movie");
+        let req2 = Request::builder()
+            .method("POST")
+            .uri("http://127.0.0.1:8790/v1/movies/probe2/music")
+            .body(body::Body::empty())
+            .expect("a request");
+        assert_eq!(movie_id_from(&req2), "probe2");
     }
 
     /// LEG AF2-M29: the output byte door is ONE catch-all row. The root probe,
