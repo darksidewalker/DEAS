@@ -4,13 +4,14 @@ import type { TvePref } from '../features/studio/TvePostControls';
 
 /** Seconds; end > start >= 0. Until a standalone cut stage exists, the trim rides along in the final export. */
 export interface PlanCut { start: number; end: number }
-export interface PlanItem { key: string; path: string; name: string; cut: PlanCut | null; enhance: TvePref | null; group: string | null; audio: boolean }
+/** `exported`: export this video even with nothing else planned (P-09b2b — what Send to TVE Finish asks for). */
+export interface PlanItem { key: string; path: string; name: string; cut: PlanCut | null; enhance: TvePref | null; group: string | null; audio: boolean; exported: boolean }
 export interface TvePlanState { items: PlanItem[]; watermark: boolean; next: number }
 export const emptyPlan: TvePlanState = { items: [], watermark: false, next: 0 };
 
 export type PlanAction =
   /** Keys `p${next}`, next increments per item; audio true, everything else null. */
-  | { type: 'add'; items: { path: string; name: string }[] }
+  | { type: 'add'; items: { path: string; name: string; exported?: boolean }[] }
   | { type: 'remove'; key: string }
   /** Clamp to bounds. */
   | { type: 'move'; key: string; by: number }
@@ -20,6 +21,7 @@ export type PlanAction =
   /** '' is treated as null; trimmed; max 40 chars (longer: unchanged state). */
   | { type: 'group'; key: string; group: string | null }
   | { type: 'audio'; key: string; audio: boolean }
+  | { type: 'exported'; key: string; exported: boolean }
   | { type: 'watermark'; on: boolean }
   /** Drop items whose path is in the list. */
   | { type: 'removePaths'; paths: string[] }
@@ -43,8 +45,8 @@ export function planReducer(state: TvePlanState, action: PlanAction): TvePlanSta
   switch (action.type) {
     case 'add': {
       let next = state.next;
-      const items = action.items.map(({ path, name }) => ({
-        key: `p${next++}`, path, name, cut: null, enhance: null, group: null, audio: true,
+      const items = action.items.map(({ path, name, exported }) => ({
+        key: `p${next++}`, path, name, cut: null, enhance: null, group: null, audio: true, exported: exported === true,
       }));
       return items.length === 0 ? state : { ...state, next, items: [...state.items, ...items] };
     }
@@ -77,6 +79,8 @@ export function planReducer(state: TvePlanState, action: PlanAction): TvePlanSta
     }
     case 'audio':
       return hasKey(state, action.key) ? replace(state, action.key, { audio: action.audio }) : state;
+    case 'exported':
+      return hasKey(state, action.key) ? replace(state, action.key, { exported: action.exported }) : state;
     case 'watermark':
       return state.watermark === action.on ? state : { ...state, watermark: action.on };
     case 'removePaths': {
@@ -119,9 +123,9 @@ export function enhanceChips(p: TvePref): PlanChip[] {
   return chips;
 }
 
-/** True when cut, enhance, group, !audio, or the global watermark is set for the item. */
+/** True when cut, enhance, group, !audio, an explicit export, or the global watermark is set for the item. */
 export function isPlanned(item: PlanItem, state: TvePlanState): boolean {
-  return item.cut !== null || item.enhance !== null || item.group !== null || !item.audio || state.watermark;
+  return item.exported || item.cut !== null || item.enhance !== null || item.group !== null || !item.audio || state.watermark;
 }
 
 /** Unplanned item returns []. Otherwise: trim, enhance chips, group chip, then finish chips (silence, watermark, export). */

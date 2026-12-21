@@ -3,20 +3,27 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
 import { normalizedMediaPath, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { readPref } from '../../lib/preferences';
-import { inspectFinishClips } from '../../lib/tveFinish';
-import { buildPlan, emptyPlan, enhanceChips, itemChips, planReducer, type PlanChip } from '../../lib/tvePlan';
+import { inspectFinishClips, type FinishClip, type FinishClipInfo } from '../../lib/tveFinish';
+import { rateOf } from '../../lib/frameStep';
+import { TrimStrip } from './TrimStrip';
+import { FinishOutput, TrimmedPreview } from './TveFinish';
+import { buildPlan, emptyPlan, enhanceChips, itemChips, planReducer, type FinishStep, type PlanChip } from '../../lib/tvePlan';
 import type { RecipeAllowlist } from '../../lib/execution';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { TvePostControls, defaultTve, isTvePref } from './TvePostControls';
 
-type Inspection = { seconds: number; hasAudio: boolean } | 'error';
+type Inspection = FinishClipInfo | 'error';
+// Millisecond precision, like Finish: frame-exact cuts must not drift.
+const round = (v: number) => Math.round(v * 1000) / 1000;
 
 /**
  * TVE processing queue (PLAN P-09b1): lists the queued videos with their planned processing as a chip line,
  * lets the user set per-item decisions (trim, enhance snapshot, merge group, sound) and shows the run counts.
- * Nothing runs from here yet — the Process button stays disabled until a later slice.
+ * Exports (P-09b2b) go through Finish's output half per merge group or single video; Process (running the
+ * planned enhancement first) stays disabled until P-09c, so exports use the original videos.
+ * `incoming`: Media's "Send to TVE Finish" — several videos sent together become one merge group, as Finish joined them.
  */
-export function TveQueue({ picked, endpoint = '' }: { picked: MediaItem | null; endpoint?: string }) {
+export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaItem | null; endpoint?: string; incoming?: { items: MediaItem[]; n: number } }) {
   const { t } = useI18n();
   const [state, dispatch] = useReducer(planReducer, emptyPlan);
   const [choices, setChoices] = useState<RecipeAllowlist | null>(null);
@@ -28,16 +35,39 @@ export function TveQueue({ picked, endpoint = '' }: { picked: MediaItem | null; 
   const current = useRef(state); current.current = state;
   const plan = buildPlan(state);
   const chipLine = (chips: PlanChip[]) => chips.map(c => t(c.key, c.values)).join(' · ');
-  const add = () => {
-    if (!picked || picked.media !== 'video' || !picked.path) return;
-    const key = `p${state.next}`;
-    const path = picked.path;
-    dispatch({ type: 'add', items: [{ path, name: picked.name }] });
-    void inspectFinishClips([path]).then(
-      ([info]) => setInfos(old => ({ ...old, [key]: { seconds: info.seconds, hasAudio: info.hasAudio } })),
-      () => setInfos(old => ({ ...old, [key]: 'error' })),
-    );
+  const [target, setTarget] = useState(0);
+  const addItems = (media: MediaItem[], group?: string) => {
+    const videos = media.filter(m => m.media === 'video' && m.path);
+    if (!videos.length) return;
+    const first = current.current.next;
+    dispatch({ type: 'add', items: videos.map(v => ({ path: v.path!, name: v.name, exported: true })) });
+    videos.forEach((v, i) => {
+      const key = `p${first + i}`;
+      if (group) dispatch({ type: 'group', key, group });
+      void inspectFinishClips([v.path!]).then(
+        ([info]) => setInfos(old => ({ ...old, [key]: info })),
+        () => setInfos(old => ({ ...old, [key]: 'error' })),
+      );
+    });
   };
+  const add = () => { if (picked) addItems([picked]); };
+  const addRef = useRef(addItems); addRef.current = addItems;
+  useEffect(() => {
+    const items = incoming?.items ?? [];
+    if (items.length) addRef.current(items, items.length > 1 ? t('studio.tve.queue.joinGroup', { n: incoming!.n }) : undefined);
+  }, [incoming?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** One export: its clips with trim and sound, or null while a clip is still being read or unreadable. */
+  const clipsFor = (step: FinishStep | undefined): FinishClip[] | null => {
+    if (!step) return null;
+    const out: FinishClip[] = [];
+    for (const item of step.items) {
+      const info = infos[item.key];
+      if (!info || info === 'error') return null;
+      out.push({ path: item.path, start: item.cut?.start ?? 0, end: item.cut?.end ?? round(info.seconds), audio: item.audio && info.hasAudio });
+    }
+    return out;
+  };
+  const exportStep = plan.finish[Math.min(target, Math.max(0, plan.finish.length - 1))];
   // Files deleted or moved elsewhere in DEAS leave or follow the queue, as in Finish.
   useEffect(() => {
     // Compare normalized on both sides (separators/case on Windows), then drop the stored paths that matched.
@@ -58,7 +88,7 @@ export function TveQueue({ picked, endpoint = '' }: { picked: MediaItem | null; 
         const isOpen = open === item.key;
         const cut = item.cut;
         return <li key={item.key} data-tve-queue-item={item.name}>
-          <button type="button" aria-expanded={isOpen} data-tve-queue-summary onClick={() => setOpen(isOpen ? null : item.key)}>
+          <button type="button" className="tve-queue-summary" aria-expanded={isOpen} data-tve-queue-summary onClick={() => setOpen(isOpen ? null : item.key)}>
             {i + 1}. {item.name}
             <span className="tve-queue-chips">{itemChips(item, state).length ? chipLine(itemChips(item, state)) : t('studio.tve.queue.nothing')}</span>
           </button>
@@ -75,6 +105,8 @@ export function TveQueue({ picked, endpoint = '' }: { picked: MediaItem | null; 
                 : <>
                   <label><input type="checkbox" data-tve-queue-trim checked={cut !== null} onChange={e => dispatch({ type: 'cut', key: item.key, cut: e.target.checked ? { start: 0, end: info.seconds } : null })} />{t('studio.tve.queue.trim')}</label>
                   {cut && <>
+                    <TrimStrip path={item.path} name={item.name} duration={info.seconds} fps={rateOf(info.fpsNumerator, info.fpsDenominator)} start={cut.start} end={cut.end} onChange={p => dispatch({ type: 'cut', key: item.key, cut: { start: round(p.trimStart), end: round(Math.min(p.trimEnd, info.seconds)) } })} />
+                    <TrimmedPreview row={{ path: item.path, name: item.name, info, start: cut.start, end: cut.end }} disabled={false} onTrim={change => dispatch({ type: 'cut', key: item.key, cut: { start: change.start ?? cut.start, end: change.end ?? cut.end } })} />
                     <label>{t('studio.tve.finish.start')}<input type="number" min={0} max={info.seconds} step={0.1} value={cut.start} onChange={e => dispatch({ type: 'cut', key: item.key, cut: { start: Math.max(0, Math.min(Number(e.target.value) || 0, cut.end - 0.05)), end: cut.end } })} /></label>
                     <label>{t('studio.tve.finish.end')}<input type="number" min={0} max={info.seconds} step={0.1} value={cut.end} onChange={e => dispatch({ type: 'cut', key: item.key, cut: { start: cut.start, end: Math.min(info.seconds, Math.max(Number(e.target.value) || 0, cut.start + 0.05)) } })} /></label>
                   </>}
@@ -95,6 +127,7 @@ export function TveQueue({ picked, endpoint = '' }: { picked: MediaItem | null; 
             </fieldset>
             <fieldset>
               <legend>{t('studio.tve.queue.stage.finish')}</legend>
+              <label><input type="checkbox" data-tve-queue-export-item checked={item.exported} onChange={e => dispatch({ type: 'exported', key: item.key, exported: e.target.checked })} />{t('studio.tve.queue.exportItem')}</label>
               <label title={info && info !== 'error' && !info.hasAudio ? t('studio.tve.finish.noSound') : undefined}><input type="checkbox" checked={item.audio} disabled={!!info && info !== 'error' && !info.hasAudio} onChange={e => dispatch({ type: 'audio', key: item.key, audio: e.target.checked })} />{t('studio.tve.finish.sound')}</label>
             </fieldset>
           </div>}
@@ -102,9 +135,16 @@ export function TveQueue({ picked, endpoint = '' }: { picked: MediaItem | null; 
       })}
     </ol>}
     <div className="tve-queue-run" data-tve-queue-run>
-      <label><input type="checkbox" data-tve-queue-watermark checked={state.watermark} onChange={e => dispatch({ type: 'watermark', on: e.target.checked })} />{t('studio.tve.queue.watermark')}</label>
       <p className="field-help">{t('studio.tve.queue.counts', { enhance: plan.enhance.length, exports: plan.finish.length, idle: plan.idle.length })}</p>
       <button type="button" className="action-button" data-tve-queue-process disabled title={t('studio.tve.queue.processPending')}>{t('studio.tve.queue.process')}</button>
+    </div>
+    <div className="tve-queue-export" data-tve-queue-export>
+      {plan.finish.length ? <label>{t('studio.tve.queue.exportTarget')}<select data-tve-queue-target value={Math.min(target, plan.finish.length - 1)} onChange={e => setTarget(Number(e.target.value))}>
+        {plan.finish.map((step, i) => <option key={step.group ?? step.items[0].key} value={i}>{step.group ? t('studio.tve.queue.exportGroup', { group: step.group, count: step.items.length }) : step.items[0].name}</option>)}
+      </select></label> : <p className="field-help">{t('studio.tve.queue.exportNone')}</p>}
+      {plan.enhance.length > 0 && <p className="field-help">{t('studio.tve.queue.exportOriginals')}</p>}
+      {/* Finish's own layout rules (one-line labels, rows, progress) are scoped under .tve-finish. */}
+      <div className="tve-finish" data-tve-finish><FinishOutput clips={clipsFor(exportStep)} onWatermark={on => dispatch({ type: 'watermark', on })} /></div>
     </div>
   </section>;
 }

@@ -26,14 +26,18 @@ const mount = (picked: MediaItem | null = null) => render(<I18nProvider><TveQueu
 const items = () => within(screen.getByRole('list', { name: 'Processing queue' }));
 const summaries = () => Array.from(document.querySelectorAll('[data-tve-queue-summary]'));
 
-it('starts empty, disables Add without a picked video, and adds the picked video as nothing planned', async () => {
+it('starts empty, disables Add without a picked video, and adds the picked video for export; Export this video turns that off', async () => {
   const view = mount();
   expect(screen.getByText('Pick a video in the media list and add it to plan its processing.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Add to queue' })).toHaveProperty('disabled', true);
   view.rerender(<I18nProvider><TveQueue picked={video('/out/a.mp4')} /></I18nProvider>);
   fireEvent.click(screen.getByRole('button', { name: 'Add to queue' }));
   await waitFor(() => expect(items().getAllByRole('listitem')).toHaveLength(1));
+  expect(items().getByText('export')).toBeTruthy();
+  fireEvent.click(items().getByRole('button', { name: /1\. / }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Export this video' }));
   expect(items().getByText('nothing planned')).toBeTruthy();
+  expect(screen.getByText('0 to enhance · 0 exports · 1 unplanned')).toBeTruthy();
 });
 
 it('trim chips follow the cut points', async () => {

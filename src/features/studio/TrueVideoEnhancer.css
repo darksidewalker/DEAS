@@ -32,9 +32,11 @@
 @media (max-width: 760px) { .tve { padding: 8px; } .tve-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; min-height: auto; } .tve-panel { padding: 12px; } .tve-columns > .tve-panel:not([data-tve-backend]), .tve-columns > [data-tve-backend] { overflow: visible; } .tve-media { flex: none; min-height: 14rem; } .tve-finish, .tve-queue { max-height: none; overflow: visible; } .tve-lower { grid-template-columns: minmax(0, 1fr); } }
 /* Finish (L-06 M7): layout only; buttons use the shared skins. */
 /* P-09b1: the queue and Finish share one bounded row (side by side), so adding the queue never grows the tab (P-08 gate). */
-.tve-lower { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; margin-top: 16px; flex: none; }
+.tve-lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 16px; flex: none; }
 .tve-queue { display: grid; gap: 10px; max-height: 45vh; overflow: auto; align-content: start; }
 .tve-finish { display: grid; gap: 10px; flex: none; max-height: 45vh; overflow: auto; }
+/* Inside the queue (P-09b2b) the queue panel owns the scroll; Finish's block just flows. */
+.tve-queue .tve-finish { max-height: none; overflow: visible; }
 .tve-finish h3 { margin-bottom: 0; }
 .tve-finish-add, .tve-finish-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .tve-finish-row label { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; }
@@ -62,6 +64,16 @@
 /* Queue (P-09b1): layout only; buttons use the shared skins. */
 .tve-queue-items { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
 .tve-queue-items > li { display: grid; grid-template-columns: 1fr auto; gap: .3rem; align-items: start; }
+/* Rows look like the Finish clip rows they replace (same tokens as .tve-finish-clips li / .tve-finish-order). */
+.tve-queue-summary { min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.tve-queue-summary[aria-expanded="true"] { border-color: var(--ok); }
+.tve-queue-order { display: inline-flex; gap: 4px; }
+.tve-queue-order button { min-width: 28px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: inherit; }
+.tve-queue-order button:disabled { opacity: .45; }
+.tve-queue-stages fieldset { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.tve-queue-stages fieldset > label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .tve-queue-chips { display: block; font-size: .78rem; opacity: .8; }
 .tve-queue-stages { grid-column: 1 / -1; display: grid; gap: .4rem; }
 .tve-queue-run { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.tve-queue-export { display: grid; gap: 10px; }
+.tve-queue-export > label { display: grid; gap: 4px; justify-self: start; color: var(--muted); font-size: 12px; }

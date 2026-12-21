@@ -68,7 +68,7 @@ meanwhile is skipped. Not offered for pictures, audio, browser drops without a l
 or in Beginner (which has no TVE tab).
 
 **Send to TVE Finish** (tile menu, and **Send to TVE Finish (n)** for picked files in Library →
-Media) appends the videos to the clip list of **Studio → TVE → Finish** for a trimmed, joined,
+Media) adds the videos to **Studio → TVE**'s processing queue (several at once as one merge group) for a trimmed, joined,
 optionally watermarked release export without metadata; see
 [Studio → TVE workspace](STUDIO.md#tve-workspace). Nothing is exported until you choose **Export…**.
 

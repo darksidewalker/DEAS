@@ -7,7 +7,7 @@ import {
 
 const pref = (patch: Partial<TvePref>): TvePref => ({ ...defaultTve, ...patch });
 const item = (patch: Partial<PlanItem> & { key: string }): PlanItem => ({
-  path: `/v/${patch.key}.mp4`, name: patch.key, cut: null, enhance: null, group: null, audio: true, ...patch,
+  path: `/v/${patch.key}.mp4`, name: patch.key, cut: null, enhance: null, group: null, audio: true, exported: false, ...patch,
 });
 const state = (items: PlanItem[], extra?: Partial<TvePlanState>): TvePlanState =>
   ({ items, watermark: false, next: items.length, ...extra });
@@ -17,7 +17,7 @@ describe('planReducer', () => {
     const a = planReducer(emptyPlan, { type: 'add', items: [{ path: '/a.mp4', name: 'a' }, { path: '/b.mp4', name: 'b' }] });
     expect(a.items.map(i => i.key)).toEqual(['p0', 'p1']);
     expect(a.next).toBe(2);
-    expect(a.items[0]).toEqual({ key: 'p0', path: '/a.mp4', name: 'a', cut: null, enhance: null, group: null, audio: true });
+    expect(a.items[0]).toEqual({ key: 'p0', path: '/a.mp4', name: 'a', cut: null, enhance: null, group: null, audio: true, exported: false });
     const b = planReducer(a, { type: 'add', items: [{ path: '/c.mp4', name: 'c' }] });
     expect(b.items.map(i => i.key)).toEqual(['p0', 'p1', 'p2']);
     expect(b.next).toBe(3);
@@ -218,5 +218,19 @@ describe('buildPlan', () => {
 
   it('an unknown only key yields an empty plan', () => {
     expect(buildPlan(s, 'zz')).toEqual({ enhance: [], finish: [], idle: [] });
+  });
+});
+
+describe('explicit export (P-09b2b)', () => {
+  it('an item added for export is planned with only the export chip, and the flag can be turned off', () => {
+    let s = planReducer(emptyPlan, { type: 'add', items: [{ path: '/a.mp4', name: 'a', exported: true }] });
+    const [a] = s.items;
+    expect(a.exported).toBe(true);
+    expect(isPlanned(a, s)).toBe(true);
+    expect(itemChips(a, s)).toEqual([{ stage: 'finish', key: 'studio.tve.plan.chip.export' }]);
+    expect(buildPlan(s).finish).toEqual([{ group: null, items: [a] }]);
+    s = planReducer(s, { type: 'exported', key: 'p0', exported: false });
+    expect(isPlanned(s.items[0], s)).toBe(false);
+    expect(planReducer(s, { type: 'exported', key: 'nope', exported: true })).toBe(s);
   });
 });
