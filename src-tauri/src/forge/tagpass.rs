@@ -145,20 +145,21 @@ fn card_pattern(bare: &str) -> bool {
     let low = bare.trim().to_lowercase();
     if let Some(rest) = low.strip_prefix("score_") {
         let mut it = rest.chars();
-        return it
-            .next()
-            .is_some_and(|c| c.is_ascii_digit())
-            && matches!(it.as_str(), "" | "_up");
+        return it.next().is_some_and(|c| c.is_ascii_digit()) && matches!(it.as_str(), "" | "_up");
     }
     if let Some(rest) = low.strip_prefix("year ") {
         let mut it = rest.chars();
-        return (0..4).all(|_| it.next().is_some_and(|c| c.is_ascii_digit())) && it.next().is_none();
+        return (0..4).all(|_| it.next().is_some_and(|c| c.is_ascii_digit()))
+            && it.next().is_none();
     }
     false
 }
 
 fn items(s: &str) -> Vec<&str> {
-    s.split(',').map(str::trim).filter(|x| !x.is_empty()).collect()
+    s.split(',')
+        .map(str::trim)
+        .filter(|x| !x.is_empty())
+        .collect()
 }
 
 /// A user's text-modifier vocabulary: every backticked term under the
@@ -225,8 +226,7 @@ pub fn tag_pass(
         };
     };
     let allowed_keys: HashSet<String> = allowed.iter().map(|s| key_of(s)).collect();
-    let spared_keys: HashSet<String> =
-        spared.iter().flat_map(|s| items(s)).map(key_of).collect();
+    let spared_keys: HashSet<String> = spared.iter().flat_map(|s| items(s)).map(key_of).collect();
     let mut dropped = Vec::new();
     let mut moved = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -276,7 +276,11 @@ pub fn tag_pass(
     // repeats a tag already on the line goes — a modifier never duplicates a
     // native tag.
     let mut mods = Vec::new();
-    for m in moved.iter().map(String::as_str).chain(items(&labelled.modifiers)) {
+    for m in moved
+        .iter()
+        .map(String::as_str)
+        .chain(items(&labelled.modifiers))
+    {
         let k = key_of(m);
         if k.is_empty() || !seen.insert(k) {
             continue;
@@ -320,8 +324,9 @@ mod tests {
 
     #[test]
     fn split_tolerates_markdown_case_and_whitespace() {
-        let l = split_labelled("**Core tags:**  1girl\nTEXT MODIFIERS: grain\n  description: prose")
-            .unwrap();
+        let l =
+            split_labelled("**Core tags:**  1girl\nTEXT MODIFIERS: grain\n  description: prose")
+                .unwrap();
         assert_eq!(l.tags, "1girl");
         assert_eq!(l.modifiers, "grain");
         assert_eq!(l.description, "prose");
@@ -400,7 +405,10 @@ mod tests {
             &["user_tag"],
             &HashSet::new(),
         );
-        assert_eq!(out.text, "masterpiece, 1girl, (chibi:2), $wild_card, user_tag, prose.");
+        assert_eq!(
+            out.text,
+            "masterpiece, 1girl, (chibi:2), $wild_card, user_tag, prose."
+        );
         assert!(out.dropped.is_empty());
     }
 
@@ -433,7 +441,13 @@ mod tests {
 
     #[test]
     fn pass_hands_an_unlabelled_prompt_back_untouched() {
-        let out = tag_pass("1girl, solo, she walks.", Some(&|_: &str| false), &[], &[], &HashSet::new());
+        let out = tag_pass(
+            "1girl, solo, she walks.",
+            Some(&|_: &str| false),
+            &[],
+            &[],
+            &HashSet::new(),
+        );
         assert!(!out.labelled);
         assert_eq!(out.text, "1girl, solo, she walks.");
         assert!(out.dropped.is_empty());

@@ -1258,7 +1258,12 @@ fn allowed_tags(data: &Data, model: &PackModel) -> Vec<String> {
         .get("lexicon")
         .and_then(|l| l.get("always_valid"))
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
         .unwrap_or_default();
     for key in ["quality_presets", "styles"] {
         if let Some(obj) = model.entry.get(key).and_then(Value::as_object) {
@@ -1798,11 +1803,11 @@ mod tests {
         assert!(body.contains("three-quarter view"), "{body}");
         assert!(body.contains("cinematic lighting"), "{body}");
         assert!(body.contains("grain not a word"), "{body}");
-        assert!(body.ends_with("She walks alone through the hall."), "{body}");
         assert!(
-            fixes.iter().any(|f| f.contains("madeuptag")),
-            "{fixes:?}"
+            body.ends_with("She walks alone through the hall."),
+            "{body}"
         );
+        assert!(fixes.iter().any(|f| f.contains("madeuptag")), "{fixes:?}");
         assert!(
             fixes.iter().any(|f| f.contains("three-quarter view")),
             "{fixes:?}"

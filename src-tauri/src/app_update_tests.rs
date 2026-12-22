@@ -612,7 +612,10 @@ fn docs_refresh_extracts_the_tree_and_prunes_stale() {
     assert_eq!(files, 2);
     assert_eq!(commit, "abc1234");
     assert_eq!(std::fs::read(docs.join("A.md")).unwrap(), b"# A");
-    assert_eq!(std::fs::read(docs.join("sub").join("B.md")).unwrap(), b"# B");
+    assert_eq!(
+        std::fs::read(docs.join("sub").join("B.md")).unwrap(),
+        b"# B"
+    );
     assert!(!docs.join("src").exists(), "non-docs paths never land");
     assert!(!docs.join("stale.md").exists(), "stale files are pruned");
     assert!(!docs.join("old").join("B.md").exists());

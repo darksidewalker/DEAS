@@ -148,7 +148,11 @@ fn strict_catalog_and_extension() {
         .find(|e| e.id == "comfy-org-ace-music-v1-flash")
         .unwrap();
     assert_eq!(
-        (ace.locator.as_str(), ace.target.as_str(), ace.base.as_deref()),
+        (
+            ace.locator.as_str(),
+            ace.target.as_str(),
+            ace.base.as_deref()
+        ),
         (
             "models:Comfy-Org/ACE-Music-V1-Flash",
             "checkpoints",

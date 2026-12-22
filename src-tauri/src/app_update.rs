@@ -17,6 +17,12 @@ use serde::Deserialize;
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 use sha2::{Digest, Sha256};
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(
     test,
@@ -24,12 +30,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 use std::time::Duration;
-#[cfg(any(
-    test,
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-use std::collections::HashSet;
 use tauri::Manager;
 
 #[cfg(any(
@@ -1057,7 +1057,11 @@ fn prune_docs(docs: &std::path::Path, written: &HashSet<String>) -> Result<(), S
     all(target_os = "linux", target_arch = "x86_64"),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
-fn collect_files(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, String)>) {
+fn collect_files(
+    base: &std::path::Path,
+    dir: &std::path::Path,
+    out: &mut Vec<(std::path::PathBuf, String)>,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
