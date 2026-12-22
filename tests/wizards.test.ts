@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { builtinWizards, editGrid, preferredChoice, strategyCfg, strategyPrompt, videoPrompt, quickVariant, videoSeconds, wizardVideoChoices, usesObject, validWizard, wizardCanvas, wizardChoices, wizardPrompt, wizardReady, type WizardModel } from '../src/lib/wizards.ts';
+import { builtinWizards, editGrid, lookDenoise, lookGroups, lookText, toggleLook, preferredChoice, strategyCfg, strategyPrompt, videoPrompt, quickVariant, videoSeconds, wizardVideoChoices, usesObject, validWizard, wizardCanvas, wizardChoices, wizardPrompt, wizardReady, type WizardModel } from '../src/lib/wizards.ts';
 
 const replace = builtinWizards.find(w => w.id === 'replace')!;
 const model = (name: string, family: string | null, category = 'diffusion_models'): WizardModel => ({ name, family, category, path: `/m/${name}` });
@@ -142,4 +142,47 @@ test('video step defaults to the Turbo/int8 variant of its family, then by name'
   assert.deepEqual(out[0].models.slice(1).map(x => x.name), ['a_full_bf16.safetensors', 'b_fp16.safetensors']);
   assert.equal(quickVariant('turbonado.safetensors'), false);
   assert.equal(quickVariant('ltx-2.3_distilled.safetensors'), true);
+});
+
+const mood = builtinWizards.find(w => w.id === 'mood')!;
+test('bundled Mood wizard: Qwen restyle first, a light redraw on other families as the fallback, and a look in every prompt', () => {
+  assert.ok(mood);
+  assert.deepEqual(mood.strategies.map(s => [s.id, s.pipeline, s.source, s.edit]), [['reference', 't2i', 'reference', undefined], ['resample', 'i2i', 'edit', 'resample']]);
+  assert.equal(preferredChoice(wizardChoices(mood, [model('sdxl.safetensors', 'sdxl', 'checkpoints'), model('qwen.safetensors', 'qwen-image-2.1-turbo')]))?.strategy.id, 'reference');
+  assert.equal(preferredChoice(wizardChoices(mood, [model('sdxl.safetensors', 'sdxl', 'checkpoints')]))?.strategy.id, 'resample');
+  for (const group of lookGroups) assert.ok(mood.looks!.filter(l => l.group === group).length >= 8, group);
+  // Changing the light must redraw less than changing the medium.
+  const strongest = (g: string) => Math.max(...mood.looks!.filter(l => l.group === g).map(l => l.denoise)), weakest = (g: string) => Math.min(...mood.looks!.filter(l => l.group === g).map(l => l.denoise));
+  assert.ok(strongest('light') < weakest('art'));
+});
+
+test('one or two looks fill the prompt; the subject is optional and a missing look blocks the hand-over', () => {
+  const [reference, resample] = mood.strategies;
+  assert.deepEqual(toggleLook([], 'noir'), ['noir']);
+  assert.deepEqual(toggleLook(['noir'], 'horror'), ['noir', 'horror']);
+  assert.deepEqual(toggleLook(['noir', 'horror'], 'anime'), ['noir', 'anime']);
+  assert.deepEqual(toggleLook(['noir', 'horror'], 'noir'), ['horror']);
+  assert.equal(wizardReady(reference, { look: lookText(mood, []) }), false);
+  const ids = ['autumn', 'calligraphy'], look = lookText(mood, ids);
+  assert.match(look, /^autumn mood.*, mixed with expressive brush calligraphy/);
+  assert.equal(wizardReady(reference, { look }), true);
+  assert.match(strategyPrompt(reference, { look }), /^Restyle the picture: autumn mood.* Keep the same people, faces, poses and objects recognisable/);
+  assert.match(strategyPrompt(resample, { look, subject: 'an old lighthouse' }), /^an old lighthouse, autumn mood/);
+  // A mix is redrawn as strongly as its stronger look; a reference edit has no strength at all.
+  assert.equal(lookDenoise(mood, resample, ids), mood.looks!.find(l => l.id === 'calligraphy')!.denoise);
+  assert.equal(lookDenoise(mood, reference, ids), undefined);
+  assert.equal(lookDenoise(replace, replace.strategies[1], []), 1);
+});
+
+test('look data is validated: unique ids, known groups, plain prompts, and looks exactly when the prompts use them', () => {
+  const broken = (patch: (w: typeof mood) => void) => { const w = structuredClone(mood); patch(w); return validWizard(w); };
+  assert.equal(broken(() => {}), true);
+  assert.equal(broken(w => { w.looks![1].id = w.looks![0].id; }), false);
+  assert.equal(broken(w => { (w.looks![0] as { group: string }).group = 'other'; }), false);
+  assert.equal(broken(w => { w.looks![0].prompt = 'a {target}'; }), false);
+  assert.equal(broken(w => { w.looks![0].denoise = 0; }), false);
+  assert.equal(broken(w => { w.looks = []; }), false);
+  assert.equal(broken(w => { delete w.looks; }), false);
+  assert.equal(broken(w => { w.strategies[0].positive = 'no look here'; }), false);
+  assert.equal(broken(w => { w.fields = ['look']; }), false); // the look comes from the picker, never from a text field
 });

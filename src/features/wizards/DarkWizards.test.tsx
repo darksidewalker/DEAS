@@ -438,3 +438,66 @@ it('lists Movie Maker next to Replace and swaps the form without touching Replac
   fireEvent.click(document.querySelector('[data-wizard="movie"]')!);
   expect((document.querySelector('[data-movie-title]') as HTMLInputElement).value).toBe('My film');
 });
+
+const openMood = () => fireEvent.click(screen.getByRole('button', { name: /^Mood/ }));
+it('Mood restyles with Qwen from the picked looks and needs only a picture and a look', async () => {
+  const { onPrepare } = ui();
+  openMood();
+  await choosePicture();
+  const prepare = screen.getByRole('button', { name: 'Prepare in Generate' }) as HTMLButtonElement;
+  expect(prepare.disabled).toBe(true);
+  expect(screen.queryByRole('textbox', { name: 'Replace what' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Choose… object to put in' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Horror' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Calligraphy' }));
+  expect(screen.getByRole('button', { name: 'Horror', pressed: true })).toBeTruthy();
+  fireEvent.click(prepare);
+  const handoff = onPrepare.mock.calls[0][0];
+  expect(handoff).toMatchObject({ wizard: 'mood', strategy: 'reference', pipeline: 't2i', source: 'reference', model: { path: qwen.path }, picture: { path: '/pics/street.png' } });
+  expect(handoff.positive).toMatch(/^Restyle the picture: horror atmosphere.*mixed with expressive brush calligraphy/);
+  expect(handoff.denoise).toBeUndefined(); expect(handoff.size.width % 32).toBe(0);
+});
+
+it('Mood without a Qwen model redraws lightly on the model grid at the look\'s own strength and passes the picture size', async () => {
+  models = [sdxl];
+  const { onPrepare } = ui();
+  openMood();
+  await choosePicture(4000, 3000);
+  fireEvent.click(screen.getByRole('button', { name: 'Golden hour' }));
+  type('What is in the picture (optional)', 'an old lighthouse');
+  // The picture is scaled to the model's size, so the inpaint grid notice has no place here.
+  expect(document.querySelector('[data-wizard-off-grid]')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Prepare and run' }));
+  const handoff = onPrepare.mock.calls[0][0];
+  expect(handoff).toMatchObject({ strategy: 'resample', pipeline: 'i2i', source: 'edit', edit: 'resample', denoise: 0.4, pictureSize: { width: 4000, height: 3000 }, run: true });
+  expect(handoff.positive).toMatch(/^an old lighthouse, golden hour light/);
+  expect(handoff.size.width % 64).toBe(0); expect(handoff.size.width * handoff.size.height).toBeLessThan(1.2 * 1024 * 1024);
+  expect(handoff.mask).toBeUndefined();
+});
+
+it('Mood compares its result with the picture it started from, also after another picture was chosen; Replace keeps the plain result', async () => {
+  const view = (props: object) => <I18nProvider><DarkWizards active roots={{ models: '/m', input: '/in' }} onPrepare={vi.fn()} {...props}/></I18nProvider>;
+  const done = { state: 'succeeded' as const, picture: { path: '/out/new.png', width: 1024, height: 576, seed: 1, checkpoint: 'q' } };
+  const { rerender } = render(view({ handoff: 4, outcome: { n: 4 } }));
+  openMood();
+  await choosePicture();
+  fireEvent.click(screen.getByRole('button', { name: 'Anime' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Prepare and run' }));
+  rerender(view({ handoff: 5, outcome: { n: 5, run: done } }));
+  const compare = document.querySelector('[data-wizard-compare]')!;
+  expect(compare.querySelector('img[alt="Original"]')?.getAttribute('src')).toBe('asset:///pics/street.png');
+  expect(compare.querySelector('img[alt="With the new look"]')?.getAttribute('src')).toBe('asset:///out/new.png');
+  picks = ['/pics/other.png']; await choosePicture(800, 800, 'picture to change', 'other.png');
+  expect(document.querySelector('[data-wizard-compare] img[alt="Original"]')?.getAttribute('src')).toBe('asset:///pics/street.png');
+  // A hand-over this form did not send (Movie Maker, Grid) has no original to compare with.
+  rerender(view({ handoff: 6, outcome: { n: 6, run: done } }));
+  expect(document.querySelector('[data-wizard-compare]')).toBeNull();
+});
+
+it('Mood refuses a video with its own words', async () => {
+  picks = ['/pics/clip.mp4'];
+  ui(); openMood();
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose… picture to change' }));
+  expect(await screen.findByText('This wizard takes PNG, JPEG and WebP pictures.')).toBeTruthy();
+  expect(calls('native_analysis_frames_open')).toEqual([]);
+});

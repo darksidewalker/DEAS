@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.31 (unreleased)
+
+- **Added: Mood wizard in Dark Wizards (PLAN UX-22).** Gives a picture another light, world or art style: pick one of 38 looks, or two to mix them (golden hour, film noir, horror, twisted nightmare, medieval, fantasy, calligraphy, stained glass, …), and optionally say what is in the picture. With a Qwen Image 2.1 model it restyles by reference edit; otherwise it redraws lightly with Flux.2, Z-Image, Krea 2, Flux.1 or SDXL at a strength that belongs to the look. The result is shown against the original with a slider. Available in Advanced and Beginner, eight locales, global search. The prompts and strengths are not measured on real models yet. See [Dark Wizards → Mood](DARK-WIZARDS.md#mood).
+- **Fixed: out-of-date browser checks.** `tools/verify_workbench_run_stop.py` and `tools/verify_beginner_layout.py` run again (new read-only commands, the seed rolled at each press, Turkish), and one flaky settings-restore test now waits for the restored values.
+- **Internal: Studio's run queue is its own hook (PLAN UX-31).** Jobs, run tickets, Stop and polling moved from `Workbench.tsx` into `useRunQueue.ts` with their own tests, and the SAM/mask settings and the draft's references are grouped the same way since 0.4.30. No behaviour change.
+
 ## 0.4.30
 
 - **Fixed: DEAS 0.4.29 opened to an empty window on Linux and Windows.** The published 0.4.29 files contained two copies of React, so the interface crashed before it drew anything; settings and media were not touched. The release was built in a folder whose copied `node_modules` held a link back to the original one. The build now always uses one React and stops if it ever finds two (`vite.config.ts`).

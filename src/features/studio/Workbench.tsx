@@ -2093,6 +2093,8 @@ const promptTools=forgeContext&&<>
   if(wizard.source==='movie'&&draft.video&&!draft.music&&!nextMoviePlan)for(const set of [setUserPlan,setLtxPlan])set(p=>p.enabled?{...p,enabled:false}:p);
   if(draft.seconds!==undefined){const seconds=draft.seconds,fps=draft.fps;setVideo(v=>({...v,seconds,...(fps?{fps}:{})}));}
   if(draft.edit)setEdit(draft.edit);
+  // A resample draft brings its canvas: the picture is scaled onto it (trimming the few pixels the model grid costs), whatever scaling Generate was left at.
+  if(draft.edit==='resample'&&wizard.size&&wizard.pictureSize&&draft.media){setMediaSize({src:draft.media.src,...wizard.pictureSize});setInputScaling('crop');}
   if(draft.denoise)(draft.denoise.inpaint?setInpaintDenoise:setDenoise)(draft.denoise.value);
   if(draft.maskBlur!==undefined)setMaskBlur(draft.maskBlur);
   if(draft.loras){const picked=draft.loras.map(l=>({name:l.name,strength:l.strength}));setLoras(picked.map(l=>({...l,enabled:true})));if(beginner){beginnerLoraDraft.current={model:identity(m),loras:picked};writePref('beginner.loras',beginnerLoraDraft.current);}}

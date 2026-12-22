@@ -833,3 +833,23 @@ test('a Movie Maker music hand-over with lyrics sets ACE-Step 1.5\'s tempo and l
   expect(intent).toMatchObject({ recipeId: 'music-generation', style: 'noir jazz', lyrics: '[Verse]\nRegen', maxDuration: 30, steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple' });
   expect([intent.ace.bpm, intent.ace.language, intent.ace.shift]).toEqual([85, 'de', 3]);
 });
+
+test.each([false, true])('a Mood redraw hand-over runs at once on the wizard canvas with the picture scaled onto it, whatever scaling Generate was left at (Beginner: %s)', async beginner => {
+  vi.mocked(scanModels).mockResolvedValue([{ category: 'checkpoints', name: 'b.safetensors', path: '/m/b', size: 1, info: null, family: 'sdxl' }, { category: 'checkpoints', name: 'a.safetensors', path: '/m/a', size: 1, info: null, family: 'sdxl' }]);
+  localStorage.setItem('deas.pref.studio.run.checkpoint', '"b.safetensors"');
+  localStorage.setItem('deas.pref.studio.run.inputScaling', '"off"');
+  localStorage.setItem('deas.pref.studio.run.edit', '"inpaint"');
+  vi.mocked(uploadInput).mockResolvedValue('deas-inputs/street.png');
+  vi.mocked(runWorkbenchJob).mockResolvedValue({ ...heldJob('mood-run', 'running') });
+  const applied = vi.fn(), props = { endpoint: evidence.baseUrl, roots: { models: '/m', output: '/out' }, onWizardApplied: applied, beginner };
+  const view = render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+  await waitFor(() => expect(document.querySelector(beginner ? '.beginner-selected-model' : '[data-model-picker]')?.textContent).toBeTruthy());
+  // No image load event is fired: the run must not depend on Generate's preview having measured the picture.
+  view.rerender(<I18nProvider><Workbench {...props} wizard={{ n: 7, wizard: 'mood', strategy: 'resample', pipeline: 'i2i', source: 'edit', edit: 'resample', model: { name: 'a.safetensors', path: '/m/a' }, picture,
+    positive: 'an old lighthouse, golden hour light', denoise: 0.4, size: { width: 1152, height: 896 }, pictureSize: { width: 4000, height: 3000 }, run: true }}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(7, undefined, expect.objectContaining({ state: 'running' })));
+  const intent = vi.mocked(runWorkbenchJob).mock.calls.at(-1)![1];
+  expect(intent).toMatchObject({ checkpoint: 'a.safetensors', positivePrompt: 'an old lighthouse, golden hour light', inputImage: 'deas-inputs/street.png', denoise: 0.4, width: 1152, height: 896,
+    inputResize: { width: 1152, height: 896, crop: 'center' } });
+  expect(intent).not.toHaveProperty('inputMask');
+});

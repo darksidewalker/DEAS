@@ -35,7 +35,21 @@ The picture to change can also be an MP4, MOV, WebM or MKV video (drop, paste or
 
 **Run both steps** edits the frame through Generate and, when that picture is done, hands the edited frame to the chosen video method and runs it there — both are ordinary Generate jobs in the queue with their Run Plan, Stop and history. **Edit the first frame** runs only step 1; after any finished frame edit, **Run the video step** reuses that edited frame (for example to try the other method) without editing the frame again. The video result plays in the wizard and is in Generate's queue and Media. A video method without an installed model is greyed out with *No installed model for this video method*. The video model list is sorted by the method's family order, then Turbo/distilled/int8/fp8 files first, then by name (so the default is the faster variant of the family); pick the model you want before running (an H3 base model runs at its family's starting settings, a Turbo model at its own).
 
-### In Beginner
+## Mood
+
+Gives a picture another light, world or art style while its content stays.
+
+1. **Picture to change** — a PNG, JPEG or WebP picture, chosen, dropped or pasted as in Replace. Videos are refused.
+2. **Look** — 38 looks in three groups: *Light and colour* (golden hour, film noir, bleach bypass, neon night, …), *Worlds and genres* (horror, twisted nightmare, medieval, fantasy, cyberpunk, …) and *Art and craft* (calligraphy, ink wash, oil painting, woodcut, stained glass, anime, …). Pick one, or two to mix them; a third replaces the second. Point at a look to read the prompt text it adds.
+3. **What is in the picture** (optional) — for example *a woman with a red umbrella on a street*.
+4. **Method**
+   - **Restyle (Qwen Image 2.1)**, used whenever a Qwen Image 2.1 or 2.1 Turbo model is installed: the picture becomes the prompt reference of a text-to-image edit, as in Replace's reference edit, and the prompt asks to keep the people, faces, poses, objects and composition.
+   - **Redraw lightly (image to image)**, the fallback on Flux.2, Z-Image, Krea 2, Flux.1 or SDXL: Generate redraws the picture at a strength that belongs to the look — 0.4–0.5 for light and colour, 0.5–0.6 for worlds, 0.55–0.65 for art styles; a mix uses the stronger one. These models see only your text, so describing the content helps. The picture is scaled to the model's own size in the same aspect (Generate's input scaling becomes *Crop*, which trims the few edge pixels the model grid costs).
+5. **Prepare in Generate** or **Prepare and run**, exactly as in Replace. The finished picture is shown against the original with a slider: drag to compare, wheel to zoom.
+
+The prompts and strengths are starting points and **have not been measured on real models yet**. If a redraw is too weak or changes too much, press **Prepare in Generate** and change the strength there.
+
+## In Beginner
 
 **Wizards** in Beginner's band opens the same wizard. **Prepare in Generate** switches to Beginner's **Generation** page; **Prepare and run** stays on the wizard as in Advanced. Only models Beginner can use itself are accepted (the same ones its Models page offers); any other choice is refused with a note and nothing changes. What Beginner shows of the prepared draft:
 
@@ -45,17 +59,17 @@ The picture to change can also be an MP4, MOV, WebM or MKV video (drop, paste or
 
 The wizard clears Beginner's LoRAs for that model, like Advanced's draft. Leaving Beginner returns Advanced's own references and edit mode, as for every Beginner draft.
 
-### When no model fits
+## When no model fits
 
 The wizard says which model it prefers and offers **Find in Library**, which opens the Library catalog filtered to that name. Downloads stay in the Library with its license and consent steps; the wizard never downloads anything. After installing, press **Look again**.
 
 ## What a wizard is
 
-A wizard is a data entry in `src/wizards/builtin.json`: its input fields, whether it takes an object picture and, per method, the accepted model families in preference order, the families that can read the object picture, the Generate pipeline, whether the picture is a reference or the picture to edit, the edit mode and the prompt templates (`{field}` required, `{field|fallback}` optional). DEAS validates these entries (known families only, matching pipeline/source/mask) and ignores invalid ones. The wizard only reads the model index, describes the chosen file and asks Generate to prepare a draft — and, only when you press **Prepare and run**, to start it; it never uploads, compiles or submits jobs itself, and it follows just the job its own hand-over started.
+A wizard is a data entry in `src/wizards/builtin.json`: its input fields, whether it takes an object picture, its looks (name, group, prompt text, redraw strength) and, per method, the accepted model families in preference order, the families that can read the object picture, the Generate pipeline, whether the picture is a reference or the picture to edit, the edit mode and the prompt templates (`{field}` required, `{field|fallback}` optional). DEAS validates these entries (known families only, matching pipeline/source/mask) and ignores invalid ones. The wizard only reads the model index, describes the chosen file and asks Generate to prepare a draft — and, only when you press **Prepare and run**, to start it; it never uploads, compiles or submits jobs itself, and it follows just the job its own hand-over started.
 
 ## Not yet included
 
-The planned Mood wizard is tracked in the [plan](PLAN.md#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator).
+The planned Promo/Trailer wizard is tracked in the [plan](PLAN.md#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator).
 
 ## Movie Maker
 
