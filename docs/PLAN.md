@@ -1282,12 +1282,12 @@ with the user; no live generation is started.
 
 **Type:** SLICE · **Needs:** CPU
 
-`src/features/studio/Workbench.tsx` is 353 KB: one `WorkbenchContent` component of about 2,600 lines with 33 `useState`, 29 `useRef` and 60 `useEffect` calls, about 120 lines over 400 characters. Duplication is low (three repeated snippets); the problem is that every concern shares the same state. Done in 0.3.34: the wizard hand-over's decisions as the pure `wizardDraft.ts`, shared guards in `studioGuards.ts`, orphan imports/exports removed. A hook that takes the remaining wizard effects would need a ~60-member parameter bag (all the setters and refs), which only moves the tangle; do these first, in this order, each with the full Workbench suites green and no behaviour change:
+`src/features/studio/Workbench.tsx` is 390 KB after 0.4.30: one `WorkbenchContent` component of about 2,950 lines with 88 `useState`, 78 `useRef` and 64 `useEffect` calls, about 140 lines over 400 characters. Duplication is low (three repeated snippets); the problem is that every concern shares the same state. Done in 0.3.34: the wizard hand-over's decisions as the pure `wizardDraft.ts`, shared guards in `studioGuards.ts`, orphan imports/exports removed. A hook that takes the remaining wizard effects would need a ~60-member parameter bag (all the setters and refs), which only moves the tangle; do these first, in this order, each with the full Workbench suites green and no behaviour change:
 
-- [ ] Pure intent builders (video, image, music `buildXIntent` bodies) out of `run()` into plain functions fed by one settings snapshot object.
-- [ ] The continuity plan runner as one hook: **checked in 0.3.35 and not done** — the runner starts steps through `run()` and `run()` registers the running step (`planRun`), so a hook would need `run` and its refs passed back and forth. UX-22d4b1 used a plan selector instead; only the pure `pinStep` was extracted. Revisit after the intent builders are out of `run()`.
-- [ ] Group related state into a few reducers/contexts (references, SAM/masking, run queue) before extracting further hooks, so hooks take a handful of values instead of dozens of setters.
-- [ ] Remaining top-of-file family declarations (`ModelSlot`, `Family`, `families`) and the `useBlobSrc` hook into modules; the 37 preference types, defaults and validators moved to `workbenchPrefs.ts` in 0.4.29.
+Done in 0.4.30: the video, image and music intent builders as plain functions on one settings snapshot (`workbenchIntents.ts`), the SAM/mask settings (`useSamSettings`), the draft's references (`useReferenceDraft`), the family declarations (`workbenchFamilies.ts`) and `useBlobSrc`.
+
+- [ ] Group the run-queue state (`jobs`, `planRun`, `autoPlan`, `resolving`, the preparation/admission refs) into one reducer or hook. Every other part of the component reads its blocked flags, so do this before the plan runner.
+- [ ] The continuity plan runner as one hook: **checked in 0.3.35 and not done** — the runner starts steps through `run()` and `run()` registers the running step (`planRun`), so a hook would need `run` and its refs passed back and forth. UX-22d4b1 used a plan selector instead; only the pure `pinStep` was extracted. Unblocked by the builders leaving `run()`; needs the run-queue group above first.
 
 #### UX-32 · My wildcards — imported wildcard packs and inline `{a|b}` choices
 

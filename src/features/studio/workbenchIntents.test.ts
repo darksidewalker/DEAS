@@ -1,0 +1,317 @@
+import { describe, expect, it } from 'vitest';
+import { imageIntent, musicIntent, videoIntent, type ImageSettings, type MusicSettingsSnapshot, type VideoSettings } from './workbenchIntents';
+import { defaultVideoOutput } from '../../lib/videoIntent';
+import { defaultPlan } from '../../lib/continuity';
+import { defaultAbc, defaultAceSettings, defaultMusicGeneration, isAceMusicIntent } from '../../lib/musicIntent';
+import { defaultLyingSigma } from '../../lib/lyingSigma';
+import { defaultWildcard } from '../../lib/wildcard';
+import { defaultVideo } from './workbenchPrefs';
+import { families } from './workbenchFamilies';
+import { defaultComponentOverrides } from '../../lib/modelComponents';
+import type { MediaItem } from '../../lib/media';
+import type { VideoRef, RefMod } from './ReferencesPanel';
+import type { Size } from '../../lib/resolution';
+import type { H3FaceRefineBlock } from '../../lib/sam3';
+import type { AudioEnhanceIntent } from '../../lib/audioEnhance';
+
+const item = (name: string, media: MediaItem['media']): MediaItem => ({ name, media, src: `asset://${name}`, path: `/in/${name}` });
+const ref = (name: string, media: MediaItem['media'], over: Partial<VideoRef> = {}): VideoRef => ({ item: item(name, media), second: 0, strength: 1, mediaMode: 'video', ...over });
+
+const image = (over: Partial<ImageSettings> = {}): ImageSettings => ({
+  activeLoras: [],
+  componentOverrides: { ...defaultComponentOverrides },
+  checkpoint: 'ckpt.safetensors',
+  seed: 42,
+  steps: 20,
+  cfg: 7,
+  sampler: 'euler',
+  scheduler: 'simple',
+  pipeline: 't2i',
+  textEncoder: 'enc.safetensors',
+  vae: 'vae.safetensors',
+  submittedPrompts: { positive: 'a cat', negative: 'blurry' },
+  positive: 'a cat',
+  negative: 'blurry',
+  wildcard: { ...defaultWildcard },
+  wildcardEnabled: false,
+  variables: {},
+  split: false,
+  dualClip: false,
+  textEncoder2: '',
+  audioVae: '',
+  outputSize: { width: 512, height: 512 },
+  up: (size: Size) => size,
+  upscaleModel: '',
+  refineDenoise: 0.5,
+  post: false,
+  tiled: null,
+  layers: [],
+  inputImage: '',
+  strength: 0.75,
+  scaled: null,
+  media: null,
+  comfyName: (entry: MediaItem | null) => entry?.name ?? '',
+  imageRefs: [],
+  refVision: '',
+  imageRefmods: [],
+  h3Image: false,
+  h3Director: false,
+  h3Denoise: 0.5,
+  denoisePinned: false,
+  video: { ...defaultVideo },
+  lyingSigma: { ...defaultLyingSigma },
+  lyingSigmaActive: false,
+  animaLoraRequested: false,
+  mossSkip: '',
+  ...over,
+});
+
+const music = (over: Partial<MusicSettingsSnapshot> = {}): MusicSettingsSnapshot => ({
+  activeLoras: [],
+  componentOverrides: { ...defaultComponentOverrides },
+  checkpoint: 'music.safetensors',
+  seed: 42,
+  steps: 20,
+  cfg: 7,
+  sampler: 'euler',
+  scheduler: 'simple',
+  pipeline: 't2m',
+  textEncoder: 'enc.safetensors',
+  vae: 'vae.safetensors',
+  textEncoder2: '',
+  style: 'rock',
+  lyrics: 'la la',
+  planning: 'off',
+  duration: { t2m: 60, cover: 120 },
+  generation: { ...defaultMusicGeneration },
+  abc: { ...defaultAbc },
+  audioEncoder: 'audio-enc.safetensors',
+  ...over,
+});
+
+const video = (over: Partial<VideoSettings> = {}): VideoSettings => ({
+  activeLoras: [],
+  componentOverrides: { ...defaultComponentOverrides },
+  checkpoint: 'video.safetensors',
+  seed: 42,
+  steps: 20,
+  cfg: 7,
+  sampler: 'euler',
+  scheduler: 'simple',
+  pipeline: 't2v',
+  textEncoder: 'enc.safetensors',
+  vae: 'vae.safetensors',
+  submittedPrompts: { positive: 'a wave', negative: 'blurry' },
+  audioVae: 'audio-vae.safetensors',
+  textProjection: '',
+  spatialUpscaler: '',
+  lowModel: 'wan-low.safetensors',
+  outputSize: { width: 640, height: 360 },
+  fps: 24,
+  video: { ...defaultVideo },
+  plan: defaultPlan(),
+  h3Scaling: 'Fill and crop',
+  frameVideo: false,
+  firstFrame: null,
+  lastFrame: null,
+  media: null,
+  videoSource: null,
+  sourceAudio: false,
+  sourceStrength: 1,
+  refs: [],
+  refmods: [],
+  streamDecode: false,
+  dials: [],
+  dialSpan: { seconds: 5, frames: 121, edges: [], basis: 'clip' },
+  ...over,
+});
+
+const nameOf = (calls: { item: MediaItem; force?: boolean }[]) => (entry: MediaItem, force?: boolean): string => {
+  calls.push({ item: entry, force });
+  return entry.name;
+};
+
+const faceRefine: H3FaceRefineBlock = { samCheckpoint: 'sam.safetensors', prompt: 'face', threshold: 0.5, maxObjects: 4, detectInterval: 1, denoise: 0.5, cropFactor: 2, feather: 0.1 };
+const audioEnhance: AudioEnhanceIntent = { mode: 'clean', profile: 'mix' };
+
+describe('imageIntent', () => {
+  it('plain t2i takes size, steps, cfg, seed and prompts from the snapshot and adds no optional keys', () => {
+    const result = imageIntent(image({ outputSize: { width: 640, height: 480 }, steps: 12, cfg: 3.5, seed: 99 }), 'test', defaultVideoOutput);
+    expect(result.width).toBe(640);
+    expect(result.height).toBe(480);
+    expect(result.steps).toBe(12);
+    expect(result.cfg).toBe(3.5);
+    expect(result.seed).toBe(99);
+    expect(result.positivePrompt).toBe('a cat');
+    expect(result.negativePrompt).toBe('blurry');
+    expect('inputImage' in result).toBe(false);
+    expect('refine' in result).toBe(false);
+    expect('wildcard' in result).toBe(false);
+    expect('wildcardSeed' in result).toBe(false);
+    expect(Object.isFrozen(result)).toBe(true);
+  });
+
+  it('only run uses refineTail sigmas and steps, and upscaleOnly zeroes denoise with no sigmas', () => {
+    const tail = [0.9, 0.5, 0.1, 0];
+    const result = imageIntent(image({ refineTail: tail, refineDenoise: 0.42 }), 'test', defaultVideoOutput, { image: 'src.png', size: { width: 256, height: 256 } });
+    expect(result.inputImage).toBe('src.png');
+    expect(result.denoise).toBe(0.42);
+    expect(result.sigmas).toEqual(tail);
+    expect(result.steps).toBe(tail.length - 1);
+    expect('latentUpscale' in result).toBe(false);
+
+    const upscaleOnly = imageIntent(image({ refineTail: tail, refineDenoise: 0.42 }), 'test', defaultVideoOutput, { image: 'src.png', size: { width: 256, height: 256 }, upscaleOnly: true });
+    expect(upscaleOnly.denoise).toBe(0);
+    expect('sigmas' in upscaleOnly).toBe(false);
+    expect('latentUpscale' in upscaleOnly).toBe(false);
+  });
+
+  it('keeps wildcardSeed 0 and omits it when undefined', () => {
+    const seeded = imageIntent(image({ wildcardSeed: 0 }), 'test', defaultVideoOutput);
+    expect('wildcardSeed' in seeded).toBe(true);
+    expect((seeded as unknown as Record<string, unknown>).wildcardSeed).toBe(0);
+    expect('wildcardSeed' in imageIntent(image(), 'test', defaultVideoOutput)).toBe(false);
+  });
+
+  it('keeps rtxStill on a plain row and drops it on a refine (post) row', () => {
+    const rtxStill = { denoise: 'Medium' as const };
+    expect(imageIntent(image({ rtxStill }), 'test', defaultVideoOutput).rtxPost).toEqual(rtxStill);
+    expect('rtxPost' in imageIntent(image({ rtxStill, post: true }), 'test', defaultVideoOutput)).toBe(false);
+  });
+});
+
+describe('musicIntent', () => {
+  it('flash set selects ace-music-flash with its duration and abc flag', () => {
+    const result = musicIntent(music({ flash: { duration: 30, abc: true } }), 'test', 7);
+    expect(result.family).toBe('ace-music-flash');
+    if (result.family === 'ace-music-flash') {
+      expect(result.maxDuration).toBe(30);
+      expect(result.abc).toBe(true);
+      expect(result.seed).toBe(7);
+    }
+  });
+
+  it('ace set uses the family id, ace settings, duration, and diffusion only when split', () => {
+    const aceFamily = families.get('ace-step-1-5-base');
+    if (!aceFamily) throw new Error('ace-step-1-5-base missing from families');
+    const settings = { ...defaultAceSettings };
+    const split = musicIntent(music({ family: aceFamily, ace: { settings, duration: 90, split: true } }), 'test', 7);
+    expect(split.family).toBe('ace-step-1-5-base');
+    if (isAceMusicIntent(split)) {
+      expect(split.maxDuration).toBe(90);
+      expect(split.ace).toEqual(settings);
+      expect(split.ace).not.toBe(settings);
+      expect(split.diffusion).toEqual({ textEncoder: 'enc.safetensors', textEncoder2: '', vae: 'vae.safetensors' });
+    }
+    const unsplit = musicIntent(music({ family: aceFamily, ace: { settings, duration: 90, split: false } }), 'test', 7);
+    expect('diffusion' in unsplit).toBe(false);
+  });
+
+  it('neither flash nor ace falls back to yue2, with abc only for full planning', () => {
+    const off = musicIntent(music({ planning: 'off' }), 'test', 7);
+    expect(off.family).toBe('yue2');
+    expect('abc' in off).toBe(false);
+    const full = musicIntent(music({ planning: 'full' }), 'test', 7);
+    expect(full.family).toBe('yue2');
+    if (full.family === 'yue2' && full.planning === 'full') expect(full.abc).toEqual(defaultAbc);
+  });
+
+  it('cover pipeline carries sourceAudio and audioEncoder', () => {
+    const result = musicIntent(music({ pipeline: 'cover' }), 'test', 7, 'song.mp3');
+    expect(result.family).toBe('yue2');
+    if (result.family === 'yue2' && result.mode === 'cover') {
+      expect(result.sourceAudio).toBe('song.mp3');
+      expect(result.audioEncoder).toBe('audio-enc.safetensors');
+      expect(result.maxDuration).toBe(120);
+    }
+  });
+
+  it('returned generation and abc are copies, not the snapshot objects', () => {
+    const snapshot = music({ planning: 'full' });
+    const result = musicIntent(snapshot, 'test', 7);
+    if (result.family === 'yue2' && result.planning === 'full') {
+      expect(result.generation).toEqual(snapshot.generation);
+      expect(result.generation).not.toBe(snapshot.generation);
+      expect(result.abc).toEqual(snapshot.abc);
+      expect(result.abc).not.toBe(snapshot.abc);
+    } else {
+      throw new Error('expected yue2 full planning');
+    }
+  });
+});
+
+describe('videoIntent', () => {
+  it.each([
+    ['none', {}, 'T2VA', []],
+    ['first only', { firstFrame: item('first.png', 'image') }, 'I2VA', [0]],
+    ['last only', { lastFrame: item('last.png', 'image') }, 'L2VA', [1]],
+    ['both', { firstFrame: item('first.png', 'image'), lastFrame: item('last.png', 'image') }, 'FL2VA', [0, 1]],
+  ] as const)('H3 mode for %s frames', (_label, over, mode, slots) => {
+    const calls: { item: MediaItem; force?: boolean }[] = [];
+    const result = videoIntent(video(over), 'minimax-h3', 'test', defaultVideoOutput, nameOf(calls));
+    expect(result.family).toBe('minimax-h3');
+    if (result.family === 'minimax-h3') {
+      expect(result.h3.mode).toBe(mode);
+      expect(result.h3.references.map((r) => r.slot)).toEqual(slots);
+    }
+    expect(calls.every((c) => c.force === true)).toBe(true);
+  });
+
+  it('wan omits audioEnhance but keeps lowModel; H3 emits audioEnhance', () => {
+    const wan = videoIntent(video({ audioEnhance }), 'wan', 'test', defaultVideoOutput, nameOf([]));
+    expect('audioEnhance' in wan).toBe(false);
+    if (wan.family === 'wan') expect(wan.wan.lowModel).toBe('wan-low.safetensors');
+
+    const h3 = videoIntent(video({ audioEnhance }), 'minimax-h3', 'test', defaultVideoOutput, nameOf([]));
+    expect(h3.audioEnhance).toEqual(audioEnhance);
+  });
+
+  it('latentUpscale only on minimax-h3, and ltxLatentModel gives ltx-2 scale 2', () => {
+    const upscale = { model: 'up.safetensors', scale: 2, steps: 1, denoise: 0.2 };
+    const h3 = videoIntent(video({ latentUpscale: upscale }), 'minimax-h3', 'test', defaultVideoOutput, nameOf([]));
+    expect(h3.latentUpscale).toEqual(upscale);
+    const wan = videoIntent(video({ latentUpscale: upscale }), 'wan', 'test', defaultVideoOutput, nameOf([]));
+    expect('latentUpscale' in wan).toBe(false);
+
+    const ltx = videoIntent(video({ ltxLatentModel: 'ltx-up.safetensors' }), 'ltx-2', 'test', defaultVideoOutput, nameOf([]));
+    expect(ltx.latentUpscale).toEqual({ model: 'ltx-up.safetensors', scale: 2 });
+    const plain = videoIntent(video(), 'ltx-2', 'test', defaultVideoOutput, nameOf([]));
+    expect('latentUpscale' in plain).toBe(false);
+  });
+
+  it('faceRefine and streamDecode only when set', () => {
+    const plain = videoIntent(video(), 'minimax-h3', 'test', defaultVideoOutput, nameOf([]));
+    expect('faceRefine' in plain).toBe(false);
+    expect('streamDecode' in plain).toBe(false);
+    const set = videoIntent(video({ faceRefine, streamDecode: true }), 'minimax-h3', 'test', defaultVideoOutput, nameOf([]));
+    expect(set.faceRefine).toEqual(faceRefine);
+    expect(set.streamDecode).toBe(true);
+  });
+
+  it('ref2v H3 uses REF2VA, media in refs order, and refmods numbered from slot 1', () => {
+    const refs = [ref('a.png', 'image'), ref('b.png', 'image')];
+    const refmods: RefMod[] = [{ name: 'hero', strength: 0.8, description: ' main ' }];
+    const result = videoIntent(video({ pipeline: 'ref2v', refs, refmods }), 'minimax-h3', 'test', defaultVideoOutput, nameOf([]));
+    expect(result.family).toBe('minimax-h3');
+    if (result.family === 'minimax-h3') {
+      expect(result.h3.mode).toBe('REF2VA');
+      expect(result.h3.media?.map((m) => m.file)).toEqual(['a.png', 'b.png']);
+      expect(result.h3.media?.map((m) => m.slot)).toEqual([0, 1]);
+      expect(result.h3.refmods).toEqual([{ slot: 1, name: 'hero', strength: 0.8, description: 'main' }]);
+    }
+  });
+
+  it('does not mutate the snapshot', () => {
+    const dropFunctions = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(dropFunctions);
+      if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v !== 'function').map(([k, v]) => [k, dropFunctions(v)]));
+      }
+      return value;
+    };
+    const snapshot = video({ firstFrame: item('first.png', 'image'), audioEnhance });
+    const before = structuredClone(dropFunctions(snapshot));
+    videoIntent(snapshot, 'minimax-h3', 'test', defaultVideoOutput, nameOf([]));
+    expect(structuredClone(dropFunctions(snapshot))).toEqual(before);
+  });
+});

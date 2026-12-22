@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.30 (unreleased)
+
+- **Fixed: a picture used as a prompt reference lost its file after a move.** Starring, unstarring or renaming a picture that was already a reference of an image draft (Image → Image references, MiniMax H3 picture edits) left the draft pointing at the old path. The reference now follows the file, also in drafts held for another pipeline or model and in Advanced's draft while Beginner is open; video references already did.
+- **Internal: Studio's intent builders are plain functions (PLAN UX-31).** The image, music and video builders moved out of `Workbench.tsx` into `workbenchIntents.ts`, each fed by one settings snapshot, so Run, the plan preview and tests build from the same values; they have their own unit tests. The SAM/mask settings and the draft's references became the hooks `useSamSettings` and `useReferenceDraft`; the family declarations and the blob-URL hook moved to `workbenchFamilies.ts` and `useBlobSrc.ts`. No other behaviour change.
+
 ## 0.4.29
 
 - **Added: refine a saved clip without generating it again (issue #96, PLAN V-20).** Continuity (MiniMax H3) gains **Refine a saved clip**: pick a clip this session has saved, optionally edit its prompt, and run only the finish — Hi-Res Regenerate with its Post-Processing settings, or Latent upscale when that is switched on. The saved draft is only read, so several passes with other settings or seeds all start from the same original. The result is one new video, streamed from the latent into the encoder. Clips made with references are refined from their text alone, because references are not saved with a clip; the panel says so. New job `h3-clip-refine` and the adapter node `DEAS_H3ClipLoad`; restart the backend once to install it. Eight locales and a global-search entry. Not verified: a real GPU pass and the native click-through.
