@@ -7,7 +7,7 @@
  * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
  */
 import { MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
-import { checkPlan, extractJson, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
+import { fitPlan, checkPlan, extractJson, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
 
 /** Context windows the planner can ask for (the native side accepts exactly these). */
 export const CONTEXT_CHOICES = [4096, 8192, 16384, 32768] as const;
@@ -131,7 +131,7 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
       const used = scenes.map((s, k) => (s.inputs && [s.inputs.first?.path, s.inputs.last?.path, s.inputs.source?.path, ...(s.inputs.refs ?? []).map(r => r.path)].includes(x.path) ? k + 1 : 0)).filter(Boolean);
       return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)}${x.note?.trim() ? ` — ${clip(x.note.trim(), NOTE_CHARS)}` : ' (no description)'}${x.everywhere ? ' (IN EVERY SCENE: the user keeps it in every scene as the main reference; do not place it, and write every scene so it is in it)' : used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`;
     })] : []),
-    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
+    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''}${i.family ? ', LTX video model: never seamless with its neighbours, pictures only as first or last frame' : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
   ].join('\n');
   return { system, user, chars: system.length + user.length };
 }
@@ -171,7 +171,7 @@ export function checkOutline(raw: unknown, m: MovieManifest, limits: SegmentLimi
   }
   // In a suggested plan the one length line above says it all; the per-scene grid notes would only repeat it.
   const notes = mode === 'suggest' ? check.warnings.filter(x => !/ s became .* s \(MiniMax H3 takes/.test(x)) : check.warnings;
-  return { outline: { plan, cast, ...(style ? { style } : {}) }, errors: [], warnings: [...notes, ...warnings] };
+  return { outline: { plan: fitPlan(m, plan), cast, ...(style ? { style } : {}) }, errors: [], warnings: [...notes, ...warnings] };
 }
 export const parseOutline = (answer: string, m: MovieManifest, limits: SegmentLimits, mode: PlanMode): OutlineCheck => {
   try { return checkOutline(extractJson(answer), m, limits, mode); } catch (e) { return { errors: [e instanceof Error ? e.message : String(e)], warnings: [] }; }
@@ -198,7 +198,7 @@ export function parseBible(text: string): { lore: string; style?: string; cast: 
 export interface SceneContext {
   title: string; aspect: string; lore: string; style?: string; cast: CastEntry[];
   index: number; total: number;
-  scene: { title: string; beat: string; seconds: number; transition: Transition; inputs: string };
+  scene: { title: string; beat: string; seconds: number; transition: Transition; inputs: string; /** Made with an LTX model instead of MiniMax H3. */ ltx?: true };
   /** Beats of the scenes before the previous one, oldest first (cut from the oldest when they do not fit). */
   storySoFar: { n: number; title: string; beat: string; transition: Transition }[];
   previous?: { title: string; beat: string; transition: Transition; text?: string; exit?: string };
@@ -218,9 +218,10 @@ export function sceneRequest(c: SceneContext, context: number): { system: string
   const maxTokens = answerTokens(context, Math.ceil(promptLimit().maxChars / 3) + 600);
   const promptMax = scenePromptMax(maxTokens) - styleRoom(c.style);
   const system = [
-    'You write one scene (one shot) of a film for the MiniMax H3 video model, which makes picture and sound from your text. Answer with one JSON object only, no prose and no code fence.',
+    `You write one scene (one shot) of a film for the ${c.scene.ltx ? 'LTX' : 'MiniMax H3'} video model, which makes picture and sound from your text. Answer with one JSON object only, no prose and no code fence.`,
     'Schema: {"prompt": string, "entry"?: string, "exit"?: string, "dialogue"?: [{"speaker": string, "line": string, "delivery"?: string}]}.',
     '"prompt" describes in the present tense what happens in this scene, every visible person by name with their look from the cast sheet, the place, the light, the camera and the sound. Name every speaker in "dialogue.speaker" exactly as the prompt names that person. "entry"/"exit" say what the frame looks like when the scene starts/ends.',
+    ...(c.scene.ltx ? ['"prompt" is one flowing paragraph of 60 to 120 words: one continuous action, with the sounds woven in beside what makes them.'] : []),
     CONTINUITY_RULES,
     `Prompt, entry, exit and dialogue together stay under ${promptMax} characters. Write only this scene.`,
   ].join('\n');
@@ -312,7 +313,7 @@ export function outlineSceneContext(m: MovieManifest, o: Outline, n: number, wri
   const nextTransition = transitionOf(next, n + 1);
   return {
     title: m.title, aspect: m.aspect, lore: o.plan.lore, ...(o.style ? { style: o.style } : {}), cast: o.cast, index: n, total: list.length,
-    scene: { title: s.title, beat: s.prompt, seconds: s.seconds, transition: transitionOf(s, n), inputs: plannedInputsLine(m, s.inputs, ownInputs(n)) },
+    scene: { title: s.title, beat: s.prompt, seconds: s.seconds, transition: transitionOf(s, n), inputs: plannedInputsLine(m, s.inputs, ownInputs(n)), ...(segs(m)[n]?.family ? { ltx: true as const } : {}) },
     storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: x.title, beat: x.prompt, transition: transitionOf(x, k) })),
     ...(prev ? { previous: { title: prev.title, beat: prev.prompt, transition: transitionOf(prev, n - 1), ...(written[n - 1] ? { text: written[n - 1]!.prompt } : {}), ...(written[n - 1]?.exit ? { exit: written[n - 1]!.exit } : {}) } } : {}),
     ...(next && nextTransition !== 'first' ? { next: { title: next.title, beat: next.prompt, transition: nextTransition, ...(written[n + 1] ? { text: written[n + 1]!.prompt } : {}), ...(written[n + 1]?.entry ? { entry: written[n + 1]!.entry } : {}) } } : {}),
@@ -442,7 +443,7 @@ export function existingSceneContext(m: MovieManifest, id: string, inputs: strin
   const nextTransition = itemTransition(next, n + 1);
   return {
     title: m.title, aspect: m.aspect, lore: bible.lore, ...(bible.style ? { style: bible.style } : {}), cast: bible.cast, index: n, total: list.length,
-    scene: { title: name(s, n), beat: s.text.trim() || s.title.trim() || 'Invent a scene that fits between its neighbours.', seconds: s.seconds ?? 5, transition: itemTransition(s, n), inputs },
+    scene: { title: name(s, n), beat: s.text.trim() || s.title.trim() || 'Invent a scene that fits between its neighbours.', seconds: s.seconds ?? 5, transition: itemTransition(s, n), inputs, ...(s.family ? { ltx: true as const } : {}) },
     storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: name(x, k), beat: beat(x), transition: itemTransition(x, k) })),
     ...(prev ? { previous: { title: name(prev, n - 1), beat: beat(prev), transition: itemTransition(prev, n - 1), ...(prev.text.trim() ? { text: prev.text.trim() } : {}), ...(prev.exit?.trim() ? { exit: prev.exit.trim() } : {}) } } : {}),
     ...(next && nextTransition !== 'first' ? { next: { title: name(next, n + 1), beat: beat(next), transition: nextTransition, ...(next.text.trim() ? { text: next.text.trim() } : {}), ...(next.entry?.trim() ? { entry: next.entry.trim() } : {}) } } : {}),

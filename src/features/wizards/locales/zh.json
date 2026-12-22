@@ -513,8 +513,10 @@
   "wizards.movie.forge.blocked.noText": "请先写出场景中发生的事；Prompt Forge 会据此编写提示词。",
   "wizards.movie.forge.blocked.noWriter": "此场景模型尚无 Prompt Forge 编写器。",
   "wizards.movie.forge.empty": "Prompt Forge 没有返回提示词。",
-  "wizards.movie.forge.forged": "由 Prompt Forge（MiniMax H3）编写：开头、结尾和台词已在文本中，不会再次添加。",
+  "wizards.movie.forge.forged": "由 Prompt Forge（{model}）编写：开头、结尾和台词已在文本中，不会再次添加。",
   "wizards.movie.forge.one": "用 Prompt Forge 编写",
   "wizards.movie.forge.oneHint": "Prompt Forge 的 MiniMax H3 Director 根据此场景的文本、媒体（标签、人物、要采用的内容）和时长编写提示词。替换前你会先看到它。",
+  "wizards.movie.forge.oneHintLtx": "Prompt Forge 的 LTX 写作器把此场景的文本、图片和时长写成一个流畅的段落。替换前你会先看到它。",
+  "wizards.movie.forge.hintLtx": "LTX 场景由 Prompt Forge 的 LTX 写作器编写。",
   "wizards.movie.forge.proposal": "Prompt Forge 建议"
 }

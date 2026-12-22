@@ -344,10 +344,16 @@ export function withoutPlanPlacements(m: MovieManifest, o: ApplyOptions): MovieM
 const untouched = (i: MovieItem, o: ApplyOptions) => !!i.locked || (!o.rewriteMade && i.state === 'done');
 /** Scenes a suggestion may not drop: untouched ones and ones holding the user's media. */
 const keeps = (i: MovieItem, o: ApplyOptions = {}) => untouched(i, o) || !!i.inputs;
+/** The plan on the scenes it lands on (paired by position): next to a scene with an LTX model a seamless join is a cut, as applying it makes it. */
+export function fitPlan(m: MovieManifest, plan: StoryPlan): StoryPlan {
+  const old = segs(m);
+  if (!old.some(i => i.family)) return plan;
+  return { ...plan, segments: plan.segments.map((s, n) => s.continuous && (old[n]?.family || old[n - 1]?.family) ? { ...s, continuous: false } : s) };
+}
 export interface PlanDiff { story: 'new' | 'changed' | 'same' | 'locked'; music: 'none' | 'set' | 'kept'; added: number; changed: string[]; unchanged: string[]; lockedKept: string[]; removed: string[]; staleAfter: string[] }
 /** What applying the plan would do, for approval before anything is touched. Segments pair with existing ones by position. */
-export function planDiff(given: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): PlanDiff {
-  const m = withoutPlanPlacements(given, o);
+export function planDiff(given: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): PlanDiff {
+  const m = withoutPlanPlacements(given, o), plan = fitPlan(m, raw);
   const story = m.items.find(i => i.kind === 'story');
   const old = segs(m);
   const musicItem = m.items.find(i => i.kind === 'music');
@@ -369,16 +375,16 @@ export function planDiff(given: MovieManifest, plan: StoryPlan, o: ApplyOptions 
 }
 
 /** One scene of the proposal as it would end up: `new`, `changed` (with what it was), `same`, or `kept` (a made scene the plan leaves alone — the scene as it is, plus the plan's suggestion). */
-export interface PlanRow { n: number; status: 'new' | 'changed' | 'same' | 'kept'; id?: string; planned: PlannedSegment; current?: { title: string; text: string; seconds?: number; continuous?: boolean; entry?: string; exit?: string; dialogue?: MovieDialogue[] } }
+export interface PlanRow { n: number; status: 'new' | 'changed' | 'same' | 'kept'; id?: string; /** The scene's own model family when it is not MiniMax H3. */ family?: MovieItem['family']; planned: PlannedSegment; current?: { title: string; text: string; seconds?: number; continuous?: boolean; entry?: string; exit?: string; dialogue?: MovieDialogue[] } }
 /** The proposal scene by scene, in the order the film would have them, plus the scenes that would be removed and the ones kept after the plan's scenes. */
-export function planRows(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): { rows: PlanRow[]; removed: { id: string; title: string }[]; keptAfter: { id: string; title: string }[] } {
-  const d = planDiff(m, plan, o), old = segs(withoutPlanPlacements(m, o));
+export function planRows(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): { rows: PlanRow[]; removed: { id: string; title: string }[]; keptAfter: { id: string; title: string }[] } {
+  const plan = fitPlan(m, raw), d = planDiff(m, plan, o), old = segs(withoutPlanPlacements(m, o));
   const snap = (i: MovieItem) => ({ title: i.title, text: i.text, seconds: i.seconds, continuous: i.continuous, entry: i.entry, exit: i.exit, dialogue: i.dialogue });
   const rows: PlanRow[] = plan.segments.map((planned, n) => {
     const cur = old[n];
     if (!cur) return { n: n + 1, status: 'new', planned };
     const status = d.lockedKept.includes(cur.id) ? 'kept' : d.changed.includes(cur.id) ? 'changed' : 'same';
-    return { n: n + 1, status, id: cur.id, planned, current: snap(cur) };
+    return { n: n + 1, status, id: cur.id, planned, current: snap(cur), ...(cur.family ? { family: cur.family } : {}) };
   });
   const after = old.slice(plan.segments.length);
   return {
@@ -392,7 +398,8 @@ export function planRows(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}
  * are kept; a scene's inputs are never touched), surplus scenes without inputs are removed, and the final film depends on every scene.
  * Changed items get a new revision; everything built from them is marked stale.
  */
-export function applyPlan(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): MovieManifest {
+export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): MovieManifest {
+  const plan = fitPlan(m, raw);
   let next = m;
   let story = next.items.find(i => i.kind === 'story');
   if (!story) {

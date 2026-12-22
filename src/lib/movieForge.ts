@@ -3,20 +3,21 @@
  * prompt each scene is generated with is then written by the scene model's own Prompt Forge writer — for MiniMax H3 the Director
  * (`/dasiwa/h3/forge`) with the scene's real mode (REF2VA / I2VA / FL2VA / L2VA / T2VA), its references with their labels, people and
  * "what to take", its length, the movie canvas and Cast cards from the media notes — exactly the request the Prompt Forge tab and the
- * hammer send for a Generate run. Other scene families get their writer here as they are added (`sceneWriter`).
+ * hammer send for a Generate run. An LTX scene is written by the node pack's LTX writer (`/dasiwa/llm/write`), the one Generate's
+ * hammer uses for LTX. Other scene families get their writer here as they are added (`sceneWriter`).
  */
 import families from '../families/builtin.json' with { type: 'json' };
-import { dialectOf, forgeH3, forgePicture, H3, labelCharacters, type H3Request } from './forge';
+import { dialectOf, forgeH3, forgePicture, H3, labelCharacters, stageReferences, writePrompt, type H3Reference, type H3Request, type H3Result, type WriteRequest } from './forge';
 import type { MediaItem } from './media';
-import type { MovieItem, MovieManifest, SceneMedia, SceneRef } from './movieManifest';
-import { forgeLabels, h3ForgeContext, type VideoRef } from '../features/studio/ReferencesPanel';
+import { isSceneFamily, type MovieItem, type MovieManifest, type SceneMedia, type SceneRef } from './movieManifest';
+import { forgeLabels, forgeReferences, h3ForgeContext, type VideoRef } from '../features/studio/ReferencesPanel';
 
 /** The writer a scene family's prompts come from (`null`: none yet; the planner's text is used). */
-export const sceneWriter = (family: string): 'h3' | null => dialectOf(family) === H3 ? 'h3' : null;
+export const sceneWriter = (family: string): 'h3' | 'ltx' | null => dialectOf(family) === H3 ? 'h3' : isSceneFamily(family) ? 'ltx' : null;
 
 export interface SceneForgeSettings {
   /** Prompt Forge model id (the Forge tab's own list) and the Director's Detail / Creativity preset / Shots / See pictures. */
-  model: string; detail: number; creativity: string; shots: string | number; seePictures: boolean;
+  model: string; detail: number; creativity: string; /** Creativity as its 1–10 step (the LTX writer takes the number). */ creativityStep?: number; shots: string | number; seePictures: boolean;
   /** The canvas every shot is made at (the movie's resolution on its aspect; the model's default for *Auto*). */
   canvas: { width: number; height: number };
   inputRoot?: string; outputRoot?: string;
@@ -90,6 +91,48 @@ export function forgeCanvas(fixed: { width: number; height: number } | undefined
   if (fixed) return fixed;
   const d = (families as { id: string; defaults?: { width?: number; height?: number } }[]).find(f => f.id === family)?.defaults;
   return { width: d?.width ?? 1024, height: d?.height ?? 768 };
+}
+
+/** The pictures of an LTX scene in the order they appear, with what their notes say they show. */
+function ltxPictures(m: MovieManifest, scene: MovieItem): { path: string; media: 'image'; line: string; start: boolean }[] {
+  const v = scene.inputs ?? {}, notes = new Map((m.media ?? []).map(x => [x.path, x.note?.trim() ?? '']));
+  const shows = (path: string) => { const note = notes.get(path); return note ? `: ${note.slice(0, 600)}` : '.'; };
+  const pic = (x: SceneMedia, line: string, start = false) => ({ path: x.path, media: 'image' as const, line: line + shows(x.path), start });
+  return [
+    ...(v.first ? [pic(v.first, 'It opens on a given picture', true)] : []),
+    ...[...(v.refs ?? [])].sort((a, b) => a.second - b.second).map(r => pic(r, r.second > 0 ? `About ${r.second} s in, it reaches a given picture` : 'It opens on a given picture', r.second === 0)),
+    ...(v.last ? [pic(v.last, 'It ends on a given picture')] : []),
+  ];
+}
+/**
+ * The LTX writer's request for one scene. Its guide reads the first attached picture as the opening one, so pictures are attached only
+ * when the scene opens on one (and *See pictures* is on); otherwise they are described from their notes.
+ */
+export function ltxForgeRequest(m: MovieManifest, sceneId: string, s: SceneForgeSettings): { request: Omit<WriteRequest, 'images'>; pictures: H3Reference[] } | { blocked: 'noScene' | 'noText' | 'noWriter' } {
+  const scene = m.items.find(i => i.id === sceneId && i.kind === 'segment');
+  if (!scene) return { blocked: 'noScene' };
+  const dialect = dialectOf(scene.family);
+  if (!scene.family || !dialect) return { blocked: 'noWriter' };
+  if (!scene.text.trim()) return { blocked: 'noText' };
+  const list = ltxPictures(m, scene);
+  const idea = [sceneBrief(m, scene), ...list.map(x => x.line), ...(scene.inputs?.source ? ['It follows the movement of a given source clip.'] : []), `It lasts ${scene.seconds ?? 5} seconds.`].join('\n');
+  const pictures = s.seePictures && list[0]?.start ? forgeReferences(list.slice(0, 8).map(x => ({ item: item(x, s.toSrc), second: 0, strength: 1, mediaMode: 'video' as const })), 'I2VA', s.inputRoot, s.outputRoot).filter(forgePicture) : [];
+  return { request: { model: s.model, write_for: dialect, idea: idea.slice(0, 16000), detail: s.detail, creativity: s.creativityStep ?? 5 }, pictures };
+}
+
+/** A scene's Prompt Forge write, whichever writer its model has; `run` does the call. */
+export function sceneForgeJob(m: MovieManifest, sceneId: string, s: SceneForgeSettings): { run: (endpoint: string, root: string, requestId: string) => Promise<H3Result> } | { blocked: 'noScene' | 'noText' | 'noWriter' } {
+  if (!m.items.find(i => i.id === sceneId)?.family) {
+    const r = sceneForgeRequest(m, sceneId, s);
+    return 'blocked' in r ? r : { run: (endpoint, root, id) => forgeScene(endpoint, root, r.request, id) };
+  }
+  const r = ltxForgeRequest(m, sceneId, s);
+  if ('blocked' in r) return r;
+  return { run: async (endpoint, root) => {
+    const images = (await stageReferences(endpoint, r.pictures)).flatMap(x => x.path ? [x.path] : []);
+    const out = await writePrompt(endpoint, root, { ...r.request, images });
+    return { simple_prompt: out.prompt, warnings: images.length && !out.saw_images ? ['The model cannot read pictures; the prompt was written from the text only.'] : [] };
+  } };
 }
 
 /** Writes one scene's prompt with the Director; `request_id` lets Stop cancel it. */

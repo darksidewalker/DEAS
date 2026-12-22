@@ -1964,7 +1964,7 @@ it('the outline chooses each transition, the continuity review has a broken scen
   expect(q('[data-movie-plan-continuity] summary').textContent).toBe('Continuity review: 1 scene(s) rewritten, 0 still with a problem');
   expect(q('[data-movie-plan-continuity] li').textContent).toBe('Scene 3 rewritten: Anna wears a blue coat here but a red coat in scene 2.');
   // Without a running backend Prompt Forge cannot write the prompts, and the proposal says so (the planner's text is used).
-  expect([...document.querySelectorAll('[data-movie-plan-warning]')].map(x => x.textContent)).toEqual(["Prompt Forge (MiniMax H3) did not write the scene prompts: Prompt Forge needs the desktop app and a running backend. The scene prompts are the planner's text."]);
+  expect([...document.querySelectorAll('[data-movie-plan-warning]')].map(x => x.textContent)).toEqual(["Prompt Forge did not write the scene prompts: Prompt Forge needs the desktop app and a running backend. The scene prompts are the planner's text."]);
   fireEvent.click(q('[data-movie-plan-apply]'));
   expect((q('[data-movie-transition="seg-2"]') as HTMLSelectElement).value).toBe('blend:1');
   expect((q('[data-movie-transition="seg-3"]') as HTMLSelectElement).value).toBe('seamless');

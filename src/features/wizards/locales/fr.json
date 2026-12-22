@@ -513,8 +513,10 @@
   "wizards.movie.forge.blocked.noText": "Écrivez d’abord ce qui se passe dans la scène ; Prompt Forge en écrit le prompt.",
   "wizards.movie.forge.blocked.noWriter": "Ce modèle de scène n’a pas encore de rédacteur Prompt Forge.",
   "wizards.movie.forge.empty": "Prompt Forge n’a renvoyé aucun prompt.",
-  "wizards.movie.forge.forged": "Écrit par Prompt Forge (MiniMax H3) : le début, la fin et les répliques sont dans le texte et ne sont pas ajoutés à nouveau.",
+  "wizards.movie.forge.forged": "Écrit par Prompt Forge ({model}) : le début, la fin et les répliques sont dans le texte et ne sont pas ajoutés à nouveau.",
   "wizards.movie.forge.one": "Écrire avec Prompt Forge",
   "wizards.movie.forge.oneHint": "Le Director MiniMax H3 de Prompt Forge écrit le prompt de cette scène à partir de son texte, de ses médias (étiquettes, personnes, ce qu’il faut reprendre) et de sa durée. Vous le voyez avant qu’il ne remplace quoi que ce soit.",
+  "wizards.movie.forge.oneHintLtx": "Le rédacteur LTX de Prompt Forge transforme le texte, les images et la durée de cette scène en un paragraphe fluide. Vous le voyez avant qu'il ne remplace quoi que ce soit.",
+  "wizards.movie.forge.hintLtx": "Les scènes LTX sont écrites par le rédacteur LTX de Prompt Forge.",
   "wizards.movie.forge.proposal": "Proposition de Prompt Forge"
 }

@@ -1,12 +1,12 @@
 import { useI18n } from '../../i18n/I18nProvider';
-import { h3ActualSeconds, musicDiff, planRows, type ApplyOptions, type PlanRow, type StoryPlan } from '../../lib/movieStory';
+import { musicDiff, planRows, type ApplyOptions, type PlanRow, type StoryPlan, sceneActualSeconds } from '../../lib/movieStory';
 import type { MovieManifest } from '../../lib/movieManifest';
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 /**
  * The proposal in full before anything changes (UX-22d8): the story bible, then every scene as the film would have it — status (new /
- * changed / unchanged / kept as made), title, length and what H3 will really make, transition, what happens, start and end state, the
+ * changed / unchanged / kept as made), title, length and what the scene's model will really make, transition, what happens, start and end state, the
  * spoken lines and the media placed in it; a changed scene shows what it was. Scenes that would be removed, the music the plan suggests
  * (style, tempo, lyrics) and what would go outdated close the list. Read-only: *Apply plan* / *Discard* stay with the caller.
  */
@@ -17,7 +17,7 @@ export function MoviePlanPreview({ movie, plan, options }: { movie: MovieManifes
   const music = musicDiff(movie, plan);
   const pool = movie.media ?? [];
   const seconds = (n: number) => (Math.round(n * 100) / 100).toString();
-  const total = plan.segments.reduce((a, s, n) => a + h3ActualSeconds(s.seconds, s.continuous && n > 0), 0);
+  const total = rows.reduce((a, r) => a + sceneActualSeconds({ seconds: r.planned.seconds, family: r.family }, r.planned.continuous && r.n > 1), 0);
   const scene = (r: PlanRow) => {
     // A kept (made) scene stays as it is: show the scene, and the plan's suggestion only as a note.
     const shown = r.status === 'kept' && r.current ? { ...r.planned, title: r.current.title, prompt: r.current.text, seconds: r.current.seconds ?? r.planned.seconds, continuous: !!r.current.continuous, entry: r.current.entry, exit: r.current.exit, dialogue: r.current.dialogue ?? [] } : r.planned;
@@ -27,7 +27,7 @@ export function MoviePlanPreview({ movie, plan, options }: { movie: MovieManifes
         <span className="movie-step-n">{r.n}</span>
         <strong>{shown.title}</strong>
         <span className={`movie-plan-badge is-${r.status}`}>{t(`wizards.movie.plan.row.${r.status}`)}</span>
-        <span className="forge-note">{t('wizards.movie.plan.rowLength', { seconds: seconds(shown.seconds), actual: seconds(h3ActualSeconds(shown.seconds, shown.continuous && r.n > 1)) })}</span>
+        <span className="forge-note">{t('wizards.movie.plan.rowLength', { seconds: seconds(shown.seconds), actual: seconds(sceneActualSeconds({ seconds: shown.seconds, family: r.family }, shown.continuous && r.n > 1)) })}</span>
         {r.n > 1 && <span className="forge-note" data-movie-plan-transition>{shown.continuous ? t('wizards.movie.transition.seamless') : shown.blend ? t('wizards.movie.transition.blend', { seconds: String(shown.blend) }) : t('wizards.movie.transition.cut')}</span>}
       </div>
       <p className="movie-plan-text" data-movie-plan-prompt>{shown.prompt}</p>

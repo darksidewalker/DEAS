@@ -513,8 +513,10 @@
   "wizards.movie.forge.blocked.noText": "Write what happens in the scene first; Prompt Forge writes the prompt from it.",
   "wizards.movie.forge.blocked.noWriter": "This scene model has no Prompt Forge writer yet.",
   "wizards.movie.forge.empty": "Prompt Forge returned no prompt.",
-  "wizards.movie.forge.forged": "Written by Prompt Forge (MiniMax H3): the start, end and spoken lines are in the text and are not added again.",
+  "wizards.movie.forge.forged": "Written by Prompt Forge ({model}): the start, end and spoken lines are in the text and are not added again.",
   "wizards.movie.forge.one": "Write with Prompt Forge",
   "wizards.movie.forge.oneHint": "Prompt Forge's MiniMax H3 Director writes this scene's prompt from its text, its media (labels, people, what to take) and its length. You see it before it replaces anything.",
+  "wizards.movie.forge.oneHintLtx": "Prompt Forge's LTX writer turns this scene's text, pictures and length into one flowing paragraph. You see it before it replaces anything.",
+  "wizards.movie.forge.hintLtx": "LTX scenes are written by Prompt Forge's LTX writer.",
   "wizards.movie.forge.proposal": "Prompt Forge suggests"
 }

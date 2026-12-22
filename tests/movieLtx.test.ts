@@ -6,7 +6,9 @@ import { shotHandoff } from '../src/lib/movieSegments.ts';
 import { chainHandoff } from '../src/lib/movieChainRun.ts';
 import { assembleMovie, assemblyPlan, type AssembleDeps } from '../src/lib/movieAssemble.ts';
 import { previewMovieRun } from '../src/lib/movieRunPreview.ts';
-import { applyPlan, sceneActualSeconds, withoutPlanPlacements } from '../src/lib/movieStory.ts';
+import { applyPlan, planRows, sceneActualSeconds, withoutPlanPlacements } from '../src/lib/movieStory.ts';
+import { existingSceneContext, outlineRequest, parseOutline, sceneRequest } from '../src/lib/moviePlanSteps.ts';
+import { segmentLimits } from '../src/lib/movieStory.ts';
 import { videoFrames } from '../src/lib/videoIntent.ts';
 
 const h3 = { name: 'h3.safetensors', path: '/m/h3' }, ltx = { name: 'ltx-2.5-distilled.safetensors', path: '/m/ltx', family: 'ltx-2.5' };
@@ -131,4 +133,22 @@ test('a film with an LTX scene is stitched natively with hard cuts; one LTX clip
   assert.deepEqual(calls, []);
   const plain = assemblyPlan(made(three()));
   assert.ok(plain.ok && plain.mixed === undefined);
+});
+
+test('the planner knows which scenes are LTX: no seamless join beside them, an LTX scene text, and the proposal shows real cuts', () => {
+  const m = { ...withLtx(), items: withLtx().items.map(i => i.id === 'brief' ? { ...i, text: 'story' } : i) }, limits = segmentLimits('minimax-h3')!;
+  assert.match(outlineRequest(m, limits, 'write').user, /2\. 5s, .*LTX video model: never seamless/);
+  const seg = (transition: string) => ({ title: 't', beat: 'b', seconds: 5, transition });
+  const o = parseOutline(JSON.stringify({ lore: 'l', style: 's', cast: [], segments: ['cut', 'seamless', 'seamless'].map(seg) }), { ...m, wanted: { seconds: 15 } }, limits, 'suggest');
+  assert.deepEqual(o.outline?.plan.segments.map(x => x.continuous), [false, false, false]);
+  const ask = (id: string) => sceneRequest(existingSceneContext(m, id, 'none')!, 8192).system;
+  assert.match(ask('seg-2'), /for the LTX video model[\s\S]*60 to 120 words/);
+  assert.match(ask('seg-1'), /for the MiniMax H3 video model/);
+  assert.doesNotMatch(ask('seg-1'), /60 to 120 words/);
+  const plan = { lore: 'l', segments: [1, 2, 3].map(n => ({ title: `${n}`, prompt: 'p', seconds: 5, continuous: n > 1, dialogue: [] })) };
+  const rows = planRows(m, plan).rows;
+  assert.deepEqual(rows.map(r => [r.family, r.planned.continuous]), [[undefined, false], ['ltx-2.5', false], [undefined, false]]);
+  // What the proposal says is what applying it does, and applying it twice changes nothing more.
+  const once = applyPlan(m, plan);
+  assert.deepEqual(applyPlan(once, plan), once);
 });

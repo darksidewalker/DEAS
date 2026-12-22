@@ -16,7 +16,7 @@ import { aceLanguages } from '../../lib/musicIntent';
 import { forgetPref, isString, readPref, usePref, writePref } from '../../lib/preferences';
 import { cancelForge, forgeError, forgeModels, type ForgeModels } from '../../lib/forge';
 import { forgeMusic, musicWriterApplies } from '../../lib/movieMusicForge';
-import { forgeCanvas, forgeScene, sceneForgeRequest, type SceneForgeSettings } from '../../lib/movieForge';
+import { forgeCanvas, sceneForgeJob, type SceneForgeSettings } from '../../lib/movieForge';
 import { AssemblyError, assemblyPlan, assembleMovie, recordFilm } from '../../lib/movieAssemble';
 import { realAssembleDeps, stopAssemblyJob } from '../../lib/movieAssembleRun';
 import { advanceItemEpochs, canApplyMusicGeneration, canApplySceneStep, canCompleteFilm, canCompleteMix, captureFilmSubmission, captureMixSubmission, captureMusicSubmission, captureSceneSubmission, needsStitch, nextMovieStep, pendingTargetShot, recordCompletedChainShot, shouldRestitchAfterShot, type PendingGeneration, type SceneInputContext, type ShotOrigin, type SubmittedFilm, type SubmittedMix } from '../../lib/movieRun';
@@ -315,7 +315,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const forgeSettings = (): SceneForgeSettings => {
     const n = readPref<number>('forge.creativity', 5, (v): v is number => typeof v === 'number' && Number.isFinite(v));
     return {
-      model: forgeModel, detail: readPref<number>('forge.detail', 5, (v): v is number => typeof v === 'number' && Number.isFinite(v)), creativity: forgeList?.creativity[n - 1] ?? '',
+      model: forgeModel, detail: readPref<number>('forge.detail', 5, (v): v is number => typeof v === 'number' && Number.isFinite(v)), creativity: forgeList?.creativity[n - 1] ?? '', creativityStep: n,
       shots: readPref<string | number>('forge.h3.shots', 'Auto', (v): v is string | number => v === 'Auto' || (typeof v === 'number' && Number.isFinite(v))), seePictures: readPref<boolean>('forge.h3.see', false, (v): v is boolean => typeof v === 'boolean'),
       canvas: forgeCanvas(movieSize(movieRef.current.aspect, movieRender(movieRef.current).resolution, SHOT_FAMILY)), inputRoot: mediaRoots?.input, outputRoot: mediaRoots?.output, toSrc: convertFileSrc,
     };
@@ -441,7 +441,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
    * warnings, or null when the draft changed or Stop was pressed (the stepped plan stays, *Continue writing* resumes).
    */
   const forgePlan = async (plan: StoryPlan, j: PlanJob, startDraft: number): Promise<string[] | null> => {
-    if (forgeBlocked) return [`Prompt Forge (MiniMax H3) did not write the scene prompts: ${forgeBlocked} The scene prompts are the planner's text.`];
+    if (forgeBlocked) return [`Prompt Forge did not write the scene prompts: ${forgeBlocked} The scene prompts are the planner's text.`];
     const settings = forgeSettings(), warnings: string[] = [];
     const preview = applyPlan(planView(movieRef.current, j.mode, !!j.rePlaceMine), plan, planOpts(j.mode, !!j.rePlaceMine));
     const scenes = preview.items.filter(i => i.kind === 'segment');
@@ -449,12 +449,12 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       if (stopWriting.current) return null;
       const g = scenes[k];
       if (!g || g.state === 'done' || g.locked) continue;
-      const r = sceneForgeRequest(preview, g.id, settings);
+      const r = sceneForgeJob(preview, g.id, settings);
       if ('blocked' in r) continue;
       setWriting({ kind: 'forge', n: k + 1, total: plan.segments.length, title: seg.title });
       const id = crypto.randomUUID(); forgeRequest.current = id;
       try {
-        const out = await forgeScene(endpoint!, root!, r.request, id);
+        const out = await r.run(endpoint!, root!, id);
         if (draftRef.current !== startDraft) return null;
         if (stopWriting.current && forgeRequest.current !== id) return null;
         const text = out.simple_prompt?.trim();
@@ -473,12 +473,12 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const forgeOne = async (id: string) => {
     if (forgeBlocked || rewriting) return;
     const startDraft = draftRef.current;
-    const r = sceneForgeRequest(movieRef.current, id, forgeSettings());
+    const r = sceneForgeJob(movieRef.current, id, forgeSettings());
     if ('blocked' in r) { setError(t(`wizards.movie.forge.blocked.${r.blocked}`)); return; }
     setRewriting(id); setSceneProposal(null); setError('');
     const req = crypto.randomUUID(); forgeRequest.current = req;
     try {
-      const out = await forgeScene(endpoint!, root!, r.request, req);
+      const out = await r.run(endpoint!, root!, req);
       if (draftRef.current !== startDraft || forgeRequest.current !== req) return;
       const text = out.simple_prompt?.trim();
       if (text) setSceneProposal({ id, forged: true, scene: { prompt: text.slice(0, promptLimit().maxChars), dialogue: [] } });
@@ -937,7 +937,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       {!!llm?.length && <p className="forge-note" id="movie-llm-context-hint" data-movie-llm-context-hint>{t('wizards.movie.plan.contextHint')}</p>}
       <div className="movie-forge" data-movie-forge>
         <strong className="movie-subtitle">{t('wizards.movie.forge.title')}</strong>
-        <p className="forge-note">{t('wizards.movie.forge.hint')}</p>
+        <p className="forge-note">{t('wizards.movie.forge.hint')}{segments.some(g => g.family) ? ` ${t('wizards.movie.forge.hintLtx')}` : ''}</p>
         {forgeUsable.length > 0 && <label className="forge-field"><span>{t('wizards.movie.forge.model')}</span>
           <select data-movie-forge-model value={forgeModel} disabled={planning || !!writing} onChange={e => setForgeModelPref(e.target.value)}>
             {forgeUsable.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
@@ -1088,9 +1088,9 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
               onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) change(m => setSceneSeconds(m, g.id, v)); }}/></label>
           </div>
           <textarea aria-label={t('wizards.movie.plan.segPrompt')} data-movie-seg-prompt rows={3} maxLength={promptLimit().maxChars} disabled={!!g.locked} value={g.text} placeholder={t('wizards.movie.scene.promptPlaceholder')} onChange={e => change(m => editItem(m, g.id, e.target.value))}/>
-          {g.forged && <p className="forge-note" data-movie-scene-forged>{t('wizards.movie.forge.forged')}</p>}
+          {g.forged && <p className="forge-note" data-movie-scene-forged>{t('wizards.movie.forge.forged', { model: familyData(g.family ?? PLAN_FAMILY)?.name ?? '' })}</p>}
           <div className="wizards-row movie-button-group">
-            <button type="button" className="action-button" data-movie-scene-forge disabled={!!g.locked || !!rewriting || !!forgeBlocked || !g.text.trim()} title={forgeBlocked || t('wizards.movie.forge.oneHint')} onClick={() => void forgeOne(g.id)}>{t(rewriting === g.id ? 'wizards.movie.plan.busy' : 'wizards.movie.forge.one')}</button>
+            <button type="button" className="action-button" data-movie-scene-forge disabled={!!g.locked || !!rewriting || !!forgeBlocked || !g.text.trim()} title={forgeBlocked || t(g.family ? 'wizards.movie.forge.oneHintLtx' : 'wizards.movie.forge.oneHint')} onClick={() => void forgeOne(g.id)}>{t(rewriting === g.id ? 'wizards.movie.plan.busy' : 'wizards.movie.forge.one')}</button>
             <button type="button" className="forge-ghost" data-movie-scene-rewrite disabled={!!g.locked || !!rewriting || !llmModel || !native || !root} title={!llmModel ? t('wizards.movie.plan.noModel') : t('wizards.movie.scene.rewriteHint')} onClick={() => void rewriteScene(g.id)}>{t(rewriting === g.id ? 'wizards.movie.plan.busy' : 'wizards.movie.scene.rewrite')}</button>
           </div>
           {sceneProposal?.id === g.id && <div className="wizards-step" data-movie-scene-proposal>

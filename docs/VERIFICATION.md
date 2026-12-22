@@ -137,6 +137,16 @@ The owner approved the candidate follow-up ("expose Studio's stream toggle for L
 
 > **Version numbers (2026-12-22):** the unreleased numbers 0.4.30–0.4.33 were folded into 0.4.29, the next release after 0.4.28. Entries below name 0.4.29; commit messages and builds from before that day may show the old numbers.
 
+## Movie Maker LTX scene writer (UX-22d7b3, 0.4.29, 2026-12-22)
+
+**What changed.** `sceneForgeJob` picks the writer by the scene's family: H3 scenes keep the Director request unchanged, LTX scenes go to the node pack's `/dasiwa/llm/write` (`write_for: "LTX 2.3"`) with the brief from `ltxForgeRequest`. Pictures are attached only with *See pictures* on and when the scene opens on one, because the writer's guide reads the first picture as the opening one. `fitPlan` turns a planned seamless join beside an LTX scene into a cut in the outline, the proposal and on apply; scene requests name the right video model; the proposal shows LTX lengths.
+
+**Gates (this host, CPU/fixture).** `typecheck` clean; `test:core` **340/0**; full `test:ui` 176 files / 2899 tests, green on the second run (the first failed two untouched tests, `NativeVideo` and `Workbench.part3`, both green alone twice); `test:layout` (Chromium) and build green. No native code changed since the 2606/0 Rust run of UX-22d7b2.
+
+**Real model, prompt only.** The pack's `ltx.md` guide with a brief in DEAS's format, sent directly to a local 35B model (not through the pack's route), gave one 103-word paragraph with the look, the quoted line and both pictures in their order.
+
+**Open.** The route end to end from the app, the owner's verdict on LTX prompts, any LTX video made from them. The pack's write route has no cancel: Stop drops the answer, the model still finishes.
+
 ## Movie Maker LTX scene inputs (UX-22d7b2, 0.4.29, 2026-12-22)
 
 **What changed.** `ltxParts` hands an LTX scene's first/last frame, keyframe pictures (at most 8, second and strength) and source clip over in one take (`WizardHandoff.mixed`), always with an explicit source strength (`inputs.sourceStrength`, 0–1, only with a source; TS and `movie_store.rs`). `SceneInputs` shows the role bar above LTX's plain list, as Generate does; before, the LTX layout had none. Switching a scene between H3 and LTX removes references and source clip after a question. Keyframes the user set survive label edits in the media pool and a new plan (both would have removed them; found in review, pinned by tests).

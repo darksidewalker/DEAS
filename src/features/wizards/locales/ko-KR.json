@@ -513,8 +513,10 @@
   "wizards.movie.forge.blocked.noText": "먼저 장면에서 무슨 일이 일어나는지 적어보세요.  Prompt Forge는 여기에서 프롬프트를 작성합니다.",
   "wizards.movie.forge.blocked.noWriter": "이 장면 모델에는 아직 Prompt Forge 작성자가 없습니다.",
   "wizards.movie.forge.empty": "Prompt Forge는 프롬프트를 반환하지 않았습니다.",
-  "wizards.movie.forge.forged": "Prompt Forge(MiniMax H3) 작성: 시작, 끝 및 음성 대사가 텍스트에 있으며 다시 추가되지 않습니다.",
+  "wizards.movie.forge.forged": "Prompt Forge({model}) 작성: 시작, 끝 및 음성 대사가 텍스트에 있으며 다시 추가되지 않습니다.",
   "wizards.movie.forge.one": "Prompt Forge로 쓰기",
   "wizards.movie.forge.oneHint": "Prompt Forge의 MiniMax H3 Director는 텍스트, 미디어(레이블, 사람, 무엇을 가져갈지) 및 길이를 통해 이 장면의 프롬프트를 작성합니다. 그것이 무엇이든 대체하기 전에 그것을 볼 수 있습니다.",
+  "wizards.movie.forge.oneHintLtx": "Prompt Forge의 LTX 작성기는 이 장면의 텍스트, 사진, 길이를 하나의 자연스러운 단락으로 만듭니다. 무엇이든 대체하기 전에 확인할 수 있습니다.",
+  "wizards.movie.forge.hintLtx": "LTX 장면은 Prompt Forge의 LTX 작성기로 작성됩니다.",
   "wizards.movie.forge.proposal": "Prompt Forge 제안"
 }

@@ -513,8 +513,10 @@
   "wizards.movie.forge.blocked.noText": "Сначала опишите, что происходит в сцене; Prompt Forge напишет по этому промпт.",
   "wizards.movie.forge.blocked.noWriter": "Для этой модели сцен пока нет автора Prompt Forge.",
   "wizards.movie.forge.empty": "Prompt Forge не вернул промпт.",
-  "wizards.movie.forge.forged": "Написано Prompt Forge (MiniMax H3): начало, конец и реплики уже в тексте и не добавляются повторно.",
+  "wizards.movie.forge.forged": "Написано Prompt Forge ({model}): начало, конец и реплики уже в тексте и не добавляются повторно.",
   "wizards.movie.forge.one": "Написать с Prompt Forge",
   "wizards.movie.forge.oneHint": "Director MiniMax H3 из Prompt Forge пишет промпт этой сцены по её тексту, медиа (метки, люди, что взять) и длине. Вы увидите его, прежде чем он что-то заменит.",
+  "wizards.movie.forge.oneHintLtx": "LTX-модуль Prompt Forge превращает текст, картинки и длину этой сцены в один связный абзац. Вы увидите его, прежде чем он что-то заменит.",
+  "wizards.movie.forge.hintLtx": "Сцены LTX пишет LTX-модуль Prompt Forge.",
   "wizards.movie.forge.proposal": "Предложение Prompt Forge"
 }

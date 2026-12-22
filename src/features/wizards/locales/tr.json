@@ -513,8 +513,10 @@
   "wizards.movie.forge.blocked.noText": "Önce sahnede ne olduğunu yazın; Prompt Forge istemi buradan yazar.",
   "wizards.movie.forge.blocked.noWriter": "Bu sahne modelinin henüz Prompt Forge yazarı yok.",
   "wizards.movie.forge.empty": "Prompt Forge istem döndürmedi.",
-  "wizards.movie.forge.forged": "Prompt Forge (MiniMax H3) tarafından yazıldı: başlangıç, bitiş ve konuşmalar metinde, tekrar eklenmez.",
+  "wizards.movie.forge.forged": "Prompt Forge ({model}) tarafından yazıldı: başlangıç, bitiş ve konuşmalar metinde, tekrar eklenmez.",
   "wizards.movie.forge.one": "Prompt Forge ile yaz",
   "wizards.movie.forge.oneHint": "Prompt Forge’un MiniMax H3 Director’ı bu sahnenin istemini metninden, medyasından (etiketler, kişiler, ne alınacağı) ve uzunluğundan yazar. Bir şeyin yerini almadan önce görürsünüz.",
+  "wizards.movie.forge.oneHintLtx": "Prompt Forge’un LTX yazarı bu sahnenin metnini, resimlerini ve uzunluğunu akan tek bir paragrafta birleştirir. Bir şeyin yerini almadan önce görürsünüz.",
+  "wizards.movie.forge.hintLtx": "LTX sahneleri Prompt Forge’un LTX yazarı tarafından yazılır.",
   "wizards.movie.forge.proposal": "Prompt Forge önerisi"
 }
