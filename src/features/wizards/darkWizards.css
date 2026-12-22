@@ -70,6 +70,8 @@
 .movie-wide-card { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 3rem; padding: 8px 12px; text-align: left; }
 .movie-wide-glyph { font-size: 1.2rem; }
 .movie-lore textarea { width: 100%; box-sizing: border-box; }
+.movie-run-preview summary { cursor: pointer; }
+.movie-run-preview ol { margin: 6px 0 0; padding-inline-start: 24px; max-height: 240px; overflow-y: auto; overflow-wrap: anywhere; }
 .movie-timeline > li { flex: 0 0 auto; min-width: 0; }
 /* Video, music and film read as different lanes. */
 .movie-lane.is-video .movie-card { border-top: 3px solid var(--blue); }

@@ -895,8 +895,14 @@ it('Make the movie runs every scene one after another, stitches the film, and a 
   const view = render(ui());
   fireEvent.click(await waitFor(() => { const b = q(`[data-movie-open="${m.id}"]`); expect(b).toBeTruthy(); return b; }));
   await waitFor(() => expect(q('[data-movie-run]')).toBeTruthy());
+  // Before anything starts, the preview lists every step with its size and length; it starts nothing.
+  const steps = () => [...document.querySelectorAll('[data-movie-run-preview-step]')].map(e => e.textContent);
+  expect(steps()).toEqual([expect.stringMatching(/^Make A · \d+ × \d+ · 5\.17 s$/), expect.stringMatching(/^Make B · \d+ × \d+ · 4\.46 s$/), 'Stitch 2 clip(s) into the film · 9.63 s']);
+  expect(q('[data-movie-run-preview-stop]')).toBeNull();
+  expect(onPrepare).not.toHaveBeenCalled();
   fireEvent.click(q('[data-movie-run]'));
   await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
+  expect(q('[data-movie-run-preview]')).toBeNull(); // the running line takes over
   expect(onPrepare.mock.calls[0][0]).toMatchObject({ strategy: 'seg-1', run: true });
   expect(q('[data-movie-run-step]').textContent).toContain('A');
   // The header says what Movie Maker is working on.
@@ -908,6 +914,7 @@ it('Make the movie runs every scene one after another, stitches the film, and a 
   await waitFor(() => expect(joins).toEqual([['/out/a.mp4', '/out/b.mp4']])); // then the film
   await waitFor(() => expect(q('[data-movie-note]')?.textContent).toBe('The movie is made.'));
   expect(q('[data-movie-working]')).toBeNull();
+  expect(q('[data-movie-run-preview-nothing]')).toBeTruthy();
   expect(stateOf('seg-1')).toBe('made');
   // A made scene's own button says it starts right away.
   expect(inScene('seg-2', '[data-movie-shot-make]').textContent).toBe('Make it again now');

@@ -135,6 +135,14 @@ The owner approved the candidate follow-up ("expose Studio's stream toggle for L
 
 **Known seam.** Wan rows still ride only the automatic activation and the Agent API door in Studio — the explicit dock switch has no Wan home yet (no latent group; the latent category is closed for Wan). The placement is an open owner decision (a dedicated category would move the H3 switch; greying the latent category open for Wan alone would mislabel it). No backend change: the Wan compile arm, admission and door from P-02c2 already accept `streamDecode`.
 
+## Movie Maker run preview (UX-22d7d, 0.4.32, 2026-12-22)
+
+**What changed.** `src/lib/movieRunPreview.ts::previewMovieRun` walks the run's own `nextMovieStep`, records each step as made on a copy of the manifest and returns the ordered steps plus the end (done, blocked, or refused by a hand-over). `MovieMaker.tsx` passes the real `shotHandoff`/`chainHandoff`/`musicHandoff` checks; `MovieRunPreview.tsx` shows the list while nothing runs.
+
+**Gates (this host, CPU/fixture).** `typecheck` clean; `test:core` **329/0** (new `tests/movieRunPreview.test.ts`, 5 tests: chain/scene/film/music/mix order with exact H3 lengths and an unchanged manifest, remake and blend, finished scenes remade with a chain, chosen track and H3 audio-reference mode, every early stop); `npm run build` and `test:layout` (Chromium) green; full `test:ui` **175 files / 2892 tests** green on the second run. The first run failed one untouched test (`Workbench.part2`, issue #84), which passed 3/3 alone; a full run of the unmodified base failed a different one (`Workbench.dials`), so both are recorded as load-dependent flakes, not fixed here. The extended *Make the movie* fixture checks the list before the start, its absence during the run and the nothing-left note after it.
+
+**Open.** Native Linux/Windows click-through and a real run compared with its preview. The preview covers checks known before the start, not failures during generation.
+
 ## P-02d — streamed TVE post output for generation rows (slices d1 + d2, CPU gates, 2026-12-21)
 
 Owner decisions 2026-12-21 (all recommendations): the streamed chain reads the in-memory decoded frames (not the encoded Original); activation follows the existing policy (automatic under memory pressure plus the Stream switch); scope = the chains `streamable()` already admits.

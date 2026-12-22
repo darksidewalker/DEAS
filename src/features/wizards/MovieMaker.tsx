@@ -28,6 +28,8 @@ import { MovieTimeline, sceneState, type MoviePanelTarget } from './MovieTimelin
 import { MoviePanel } from './MoviePanel';
 import { MoviePlayer } from './MoviePlayer';
 import { MovieMediaPool, MovieMediaSettings, describeMediaPicture } from './MovieMedia';
+import { MovieRunPreview } from './MovieRunPreview';
+import { previewMovieRun } from '../../lib/movieRunPreview';
 import { MoviePlanPreview } from './MoviePlanPreview';
 import '../downloads/installedGallery.css';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
@@ -772,6 +774,20 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   useEffect(() => { onWorkingRef.current?.(working); }, [working]);
   // Scenes *Make the movie* will make: not made, outdated, or switched to Remake under their card.
   const toMake = segments.filter(g => g.state !== 'done' || g.remake).length;
+  // Every step the run will take, with the refusals its hand-overs would give (the same checks makeShot/makeChain/makeMusic run).
+  const runPreview = segments.length && h3Model && !autoRun && !busy ? previewMovieRun(movie, {
+    caps, musicSeconds,
+    refusal: (s, m) => {
+      if (s.kind === 'music') {
+        const r = musicModel && musicHandoff(m, { name: musicModel.name, path: musicModel.path, family: musicModel.family }, true, name => musicLoraModels.some(x => x.name === name), true);
+        return r && 'blocked' in r ? { key: r.blocked, ...('detail' in r ? { detail: r.detail } : {}) } : undefined;
+      }
+      const def = { name: h3Model.name, path: h3Model.path }, found = chainOf(m, s.id);
+      if (!s.chain && referenceMode && !track) return { key: 'wizards.movie.music.trackUnknown' };
+      const r = s.chain && found ? chainHandoff(m, found.chain, found.index, def, true, convertFileSrc, env, referenceMode) : shotHandoff(m, s.id, def, true, convertFileSrc, env, track);
+      return 'blocked' in r ? { key: r.blocked, ...(r.detail ? { detail: r.detail } : {}) } : undefined;
+    },
+  }) : undefined;
   const pickedMedia = mediaSel.filter(p => movie.media?.some(x => x.path === p));
   const bulk = (action: MediaBulk) => {
     if (!pickedMedia.length) return;
@@ -1054,6 +1070,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         <button type="button" className="action-button" data-movie-run disabled={!native || !onPrepare || !h3Model || autoRun || busy || !segments.length} title={!h3Model ? t('wizards.movie.shot.noModel') : undefined} onClick={startRun}>{autoRun ? t('wizards.movie.run.running') : toMake && toMake < segments.length ? t('wizards.movie.run.startCount', { count: String(toMake) }) : t(step.kind === 'done' ? 'wizards.movie.run.again' : 'wizards.movie.run.start')}</button>
         {autoRun && <button type="button" className="forge-ghost" data-movie-run-stop onClick={stopRun}>{t('wizards.movie.run.stop')}</button>}
       </div>
+      {runPreview && <MovieRunPreview preview={runPreview} size={fixedSize} sceneName={sceneName}/>}
       {autoRun && <p className="forge-note" role="status" data-movie-run-step>{t(`wizards.movie.run.step.${step.kind}`, { name: step.kind === 'scene' ? (movie.items.find(i => i.id === step.id)?.title || t('wizards.movie.scene.untitled', { n: String(segments.findIndex(i => i.id === step.id) + 1) })) : '' })}</p>}
       {joining && <p className="forge-note" data-movie-run-joining>{joining}</p>}
       {finalClip && <div className="movie-result" data-movie-result>
