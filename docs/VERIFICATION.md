@@ -137,6 +137,16 @@ The owner approved the candidate follow-up ("expose Studio's stream toggle for L
 
 > **Version numbers (2026-12-22):** the unreleased numbers 0.4.30–0.4.33 were folded into 0.4.29, the next release after 0.4.28. Entries below name 0.4.29; commit messages and builds from before that day may show the old numbers.
 
+## Export without metadata, loose ends (UX-25, 0.4.29, 2026-12-22)
+
+**Reproduced first (FFmpeg n9.1).** `-map 0 -map_metadata -1` on a Matroska file with an attached file failed (*Attachment stream has no mimetype tag*), so nothing could be exported; a PNG or JPEG cover in a FLAC kept its `secret workflow` text in the clean copy.
+
+**What changed.** `media_export.rs::remux` maps `0:V?`, `0:a?`, `0:s?` only; `strip_jpeg` walks every scan, drops the MPF index and anything after the end marker, and refuses a picture cut off inside a scan; `run_until` stops FFmpeg after 60 s plus 1 s per MiB and keeps its error text. The Grid wizard's clean export uses the same functions.
+
+**Evidence.** `media_export` and `grid_export` tests with real FFmpeg fixtures (attached file, FLAC cover, no temp file left). A real progressive JPEG and a real baseline JPEG with restart markers, both with a comment and appended text: 0 differing pixels after cleaning, no trace of the text. Full Rust lib suite (`--test-threads=1`) and clippy `-D warnings`: **2609 passed; 0 failed**, clean.
+
+**Open.** Native save dialog on Linux and Windows. No C2PA or timestamp (`tIME`) removal; neither was in this item.
+
 ## Movie Maker LTX-only movies (UX-22d7b4, 0.4.29, 2026-12-22)
 
 **What changed.** `render.family` names a default model that is not MiniMax H3 (always with `render.model`; TS and `movie_store.rs`). `sceneFamily` is the one answer to what a scene is made with (its own model, else the default) for joins, canvas, lengths, sampling, LoRAs, hand-over, Prompt Forge, planning and assembly. `setMovieModel` converts scenes that follow the default when the family changes and pins made and locked ones to the model they were made with. *Auto* aspect is refused only for a scene whose family differs from the default's. An LTX scene never gets a planned or automatic reference; the plan's notes say what was left out.
