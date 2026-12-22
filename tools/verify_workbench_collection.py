@@ -90,6 +90,7 @@ window.__TAURI_INTERNALS__={convertFileSrc:path=>{f.paths.push(path);return png;
  if(command==='native_auth_status')return [];
  if(command==='native_update_check')return {app:null,comfy:false,nodepack:false};
  if(command==='native_installed_app_version')return {running:'0.4.29',installed:'0.4.29'};
+ if(command==='native_media_audio_peaks')return []; // waveform tiles (0.4.29); no peaks keeps the glyph
  if(command==='native_repo_stars')return {count:0,starred:null};
  if(command==='native_install_defaults')return {storagePath:'/fixture-unused',backend:'cpu',warnings:[]};
  // Logs reads the mirrored log file after a restart (0.3.7x, #69); the fixture has none.

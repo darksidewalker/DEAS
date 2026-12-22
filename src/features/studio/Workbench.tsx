@@ -22,7 +22,7 @@ import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, maxRunLoras, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
-import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, readLtxSession, pollWorkbench, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus, type H3ImportedVideo } from '../../lib/jobs';
+import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readLtxSession, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus } from '../../lib/jobs';
 import type { ClipRefineSetup } from './ContinuityRefine';
 import { clipRefineNodes, type H3ClipRefineIntentV1 } from '../../lib/clipRefine';
 import { defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, postStreamable, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, rtxPostRefusedLeg, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3LatentUpscale,type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
@@ -54,7 +54,6 @@ import { ModelSortControl } from '../../components/ModelSortControl';
 import { isModelSort, sortModels, useModelUsage, recordModelUse, modelUsageKey } from '../../lib/modelBrowsing';
 import { ModelMetadataTarget, ModelDeclaredBadge, useModelMetadataUpdates } from '../../components/models/ModelMetadataEditor';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { WORKBENCH_ADMITTED } from '../../lib/workbenchEvents';
 import { componentFiles, componentFilesNamed, componentMiss, defaultComponentOverrides, isComponentOverrides, type ComponentSlot } from '../../lib/modelComponents';
 import { liveAssignment } from '../../lib/modelAssignments';
 import { ComponentPicker } from './ComponentPicker';
@@ -95,6 +94,7 @@ import { families, type Family } from './workbenchFamilies';
 import { useBlobSrc } from './useBlobSrc';
 import { useReferenceDraft } from './useReferenceDraft';
 import { useSamSettings } from './useSamSettings';
+import { useQueueObserver, useRunQueue } from './useRunQueue';
 import { imageIntent, musicIntent, videoIntent } from './workbenchIntents';
 import { AspectPicker } from './AspectPicker';
 import { aspects, aspectOf, resolutions, scalingModes, canvasSize, scaleInput, validCanvas, type Size, type ScalingMode } from '../../lib/resolution';
@@ -198,7 +198,10 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [query,setQuery]=useState('');
  const [models,setModels]=useState<LocalModel[]|null>(null);
  useModelMetadataUpdates(setModels);
- const [working,setBusy]=useState(false);const [scanning,setScanning]=useState(false);const busy=working||scanning;const [error,setErrorState]=useState('');const lastError=useRef('');const setError=(message:string)=>{lastError.current=message;setErrorState(message);};
+ const [scanning,setScanning]=useState(false);const [error,setErrorState]=useState('');const lastError=useRef('');const setError=(message:string)=>{lastError.current=message;setErrorState(message);};
+ const queue=useRunQueue({native,scanning,setError});
+ const {jobs,setJobs,working,busy,nativeRefining,stopping,stopAvailable,stopStatus,setStopStatus,recovered,setRecovered,preparing,frontendAdmitting,autoPlan,setAutoPlan,resolving,setResolving,live,lock,stopLock,preparationGeneration,admissionEpoch,stopped,planRun,current,admissionBlocked,serialBlocked,
+  reobserve,beginRun,activeRun,finishRun,addJob,endPlanRun,adoptSnapshot,beginStop,endStop}=queue;
  const [positive,setPositive]=usePref('studio.run.positive','',isString);
  const [negative,setNegative]=usePref('studio.run.negative','',isString);
  // YuE2 music authoring is separate state: never relabel image prompts, never serialize into image projects.
@@ -391,7 +394,6 @@ const referencesButton=useRef<HTMLButtonElement>(null);
  const dialsButton=useRef<HTMLButtonElement>(null),dialsDialog=useRef<HTMLDialogElement>(null),dialsClose=useRef<HTMLButtonElement>(null);
  const [rackOpen,setRackOpen]=useState(false);const [dialPresetsOpen,setDialPresetsOpen]=useState(false);const rackButton=useRef<HTMLButtonElement>(null);
  const closeDials=()=>{dialsDialog.current?.close();setDialsOpen(false);dialsButton.current?.focus();};
- const planRun=useRef<{jobId:string;index:number;all:boolean;ltx:boolean;imported?:H3ImportedVideo}|null>(null);const [autoPlan,setAutoPlan]=useState(false);const [resolving,setResolving]=useState(false);
  const [edit,setEdit]=usePref('studio.run.edit','resample',oneOf(...editModes));
  // Post-Processing (SwarmUI Refine / Upscale): opt-in second pass after every run, or applied alone to the shown image.
  const [post,setPost]=usePref('studio.run.post',false,isBoolean);
@@ -408,16 +410,15 @@ const referencesButton=useRef<HTMLButtonElement>(null);
  // Off by default; denoise/crop/feather start from the reference node's defaults (unverified on H3 quality).
  const [faceRefine,setFaceRefine]=usePref<FaceRefineSettings>('studio.run.faceRefine',{auto:false,denoise:0.25,cropFactor:2.5,feather:6,prompt:'',minFace:24},isFaceRefineSettings);
  const [imageFaceRefine,setImageFaceRefine]=usePref('studio.run.imageFaceRefine',false,isBoolean);
- const [samBusy,setSamBusy]=useState(false);const [nativeRefining,setNativeRefining]=useState(false);const [samStatus,setSamStatus]=useState('');
+ const [samBusy,setSamBusy]=useState(false);const [samStatus,setSamStatus]=useState('');
  const [masked,setMasked]=useState(false);
  const editorRef=useRef<EditorHandle>(null);
  const sourceEpoch=useRef(0);const draftEpoch=useRef(0);
  const [strength,setStrength]=edit==='inpaint'?[inpaintDenoise,setInpaintDenoise]:[denoise,setDenoise];
  // Source image of each edit job, for the original/edited split view.
  const [sources,setSources]=useState<Record<string,MediaItem>>({});const [slider,setSlider]=useState(false);
- const [jobs,setJobs]=useState<JobStatus[]>([]);const [selectedJob,setSelectedJob]=useState('');const [selectedOutput,setSelectedOutput]=useState(0);
- const live=useRef(false);const lock=useRef(false);const epoch=useRef(0);
- const preparationGeneration=useRef(0);const localPreparations=useRef(0);const stopLock=useRef(false);const stopped=useRef(new Set<string>());const admissionEpoch=useRef(0);
+ const [selectedJob,setSelectedJob]=useState('');const [selectedOutput,setSelectedOutput]=useState(0);
+ const epoch=useRef(0);
  const [stopChoice,setStopChoice]=useState<{jobId:string}|null>(null);
  // Deferred DOM confirm instead of window.confirm: native video surfaces always draw over WebKit, so JS dialogs would blend behind the preview (and never trigger NativeVideo's modal occlusion rule).
  const [ask,setAsk]=useState<{message:ReactNode;run:()=>void}|null>(null);
@@ -431,15 +432,12 @@ const referencesButton=useRef<HTMLButtonElement>(null);
   document.addEventListener('mousedown',onDown);document.addEventListener('keydown',onKey);
   return()=>{document.removeEventListener('mousedown',onDown);document.removeEventListener('keydown',onKey);};
  },[stopChoice]);
- const [stopping,setStopping]=useState(false);const [stopAvailable,setStopAvailable]=useState(false);const [stopStatus,setStopStatus]=useState('');
- const observation=useRef(0);const [recovered,setRecovered]=useState(!native);const [preparing,setPreparing]=useState(0);const [frontendAdmitting,setFrontendAdmitting]=useState(false);
  const MEDIA_IMAGE_RE=/\.(png|jpe?g|webp|bmp|avif|gif)$/i;
 // shortcut: webkit-injected File.path only exists in Tauri; upgrade when Tauri's onDragDropEvent lands.
 const droppedImage=(dt:DataTransfer):MediaItem|null=>{const f=dt.files?.[0] as (File&{path?:string})|undefined;return f?.path&&MEDIA_IMAGE_RE.test(f.name)?{name:f.name,path:f.path,media:'image',src:convertFileSrc(f.path)}:null;};
 // A backend that was still warming up when first read is re-read until its capabilities arrive.
  useEffect(()=>{if(!native||!endpoint.trim()||choices)return;const timer=window.setInterval(()=>void refreshChoices(false,true),3000);return()=>window.clearInterval(timer);},[native,endpoint,choices,refreshChoices]);
 const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(false);};
- useEffect(()=>{live.current=true;return()=>{live.current=false;preparationGeneration.current++;};},[]);
  // A native <select> opens synchronously on the first click; a list fetched on that click only shows on the second one.
  useEffect(()=>{setChoices(null);setLatentDownload(null);if(native&&endpoint.trim())void refreshChoices(false);return()=>{capabilityEpoch.current++;};},[native,endpoint,modelsDir,root]);
  // Models come from the environment's models folder (read-only scan, no backend probe); the backend list is the fallback.
@@ -1066,14 +1064,6 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const ratio=aspect==='auto'?(source?source.width/source.height:1):aspect==='custom'?aspectWidth/aspectHeight:Number(aspect.split(':')[0])/Number(aspect.split(':')[1]);
  const swatchRatio=Number.isFinite(ratio)&&ratio>0?ratio:1;
  const readMediaSize=(width:number,height:number)=>{if(inputPreview&&width>0&&height>0){const size={src:inputPreview.src,width,height};if(media)setMediaSize(size);if(inputPreview.src===videoSource?.src)setSourceVideoSize(size);}};
- // Unknown jobs the user already stopped must not hold the next generation back.
- const current=jobs.find(j=>j.state==='queued'||j.state==='running'||(j.state==='unknown'&&!stopped.current.has(j.id)));
- const admissionBlocked=stopping||(!recovered&&!localPreparations.current)||(frontendAdmitting&&!localPreparations.current);
- const serialBlocked=!!current||busy||nativeRefining||preparing>0||frontendAdmitting||!!planRun.current;
- const beginRun=()=>{localPreparations.current++;lock.current=true;setBusy(true);setError('');return {generation:preparationGeneration.current,admissionEpoch:admissionEpoch.current};};
- const activeRun=(ticket:{generation:number})=>live.current&&ticket.generation===preparationGeneration.current;
- // Press revisions must not delay reconciliation after the last Run reply settles.
- const finishRun=(ticket:{generation:number},admitted:boolean)=>{if(!activeRun(ticket))return;localPreparations.current--;lock.current=localPreparations.current>0;setBusy(lock.current);if(admitted&&!lock.current){setObservationRetry(0);setRecovered(false);}};
  function buildImageIntent(naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
   return imageIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,positive,negative,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,wildcard,wildcardEnabled,variables:wildcardVars.lib,
    split:!!split,dualClip,textEncoder2,audioVae,outputSize,up,upscaleModel,sigmas,refineTail:tail(refineDenoise),refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,
@@ -1112,7 +1102,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const automaticSam=!only&&!beginner&&sam.enabled?structuredClone(sam.settings()):null;
   if(automaticSam&&(sam.unavailable||!automaticSam.targets.length)){setError(sam.unavailable||t('studio.sam.needsTargets'));return;}
   const from=only?.item??(pipeline==='i2i'?media:null);
-  observation.current++;setObservationRetry(n=>n+1);const ticket=beginRun();
+  const ticket=beginRun();
   let admitted=false;let started:JobStatus|undefined;
   try{
    // Canvas paint is mutable and cannot be structured-cloned.
@@ -1161,8 +1151,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    if(rtxPostRefusedLeg(sentRow))delete sentRow.rtxPost;
    const job=await runWorkbenchJob(endpoint,Object.freeze(sentRow),ticket.admissionEpoch);
    started=job;
-   if(activeRun(ticket)){setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSelectedJob(job.id);if(from)setSources(s=>({...s,[job.id]:from}));setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));}
-   if(automaticSam&&activeRun(ticket)){setSamBusy(true);const result=await autoRefine(endpoint,intent,automaticSam,ticket.admissionEpoch,job.id);if(activeRun(ticket)){if(result.job){setJobs(list=>[result.job!,...list.filter(j=>j.id!==result.job!.id)]);setSelectedJob(result.job.id);setSelectedOutput(0);}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}}
+   if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSelectedJob(job.id);if(from)setSources(s=>({...s,[job.id]:from}));setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));}
+   if(automaticSam&&activeRun(ticket)){setSamBusy(true);const result=await autoRefine(endpoint,intent,automaticSam,ticket.admissionEpoch,job.id);if(activeRun(ticket)){if(result.job){addJob(result.job);setSelectedJob(result.job.id);setSelectedOutput(0);}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}}
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
   finally{if(activeRun(ticket))setSamBusy(false);finishRun(ticket,admitted);}
   return started&&{job:started,intent};
@@ -1174,7 +1164,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const size={...editableSource},settings=structuredClone(sam.settings());
   const targets=selection?['']:only??settings.targets;if(!targets.length)return;
   const image=editor.sourcePng();const revision=editor.contentRevision();const results:{png:Uint8Array;name:string}[]=[];
-  observation.current++;setObservationRetry(n=>n+1);const ticket=beginRun();setSamBusy(true);setSamStatus('');let admitted=false;
+  const ticket=beginRun();setSamBusy(true);setSamStatus('');let admitted=false;
   const active=()=>activeRun(ticket)&&sourceVersion===sourceEpoch.current&&draftVersion===draftEpoch.current;
   try{
    const input=await uploadMask(endpoint,await image);
@@ -1182,7 +1172,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     if(!active()||editor.contentRevision()!==revision)return;
     const intent:Sam3MaskIntentV1={recipeId:'sam3-mask',version:1,checkpoint:settings.checkpoint,inputImage:input,width:size.width,height:size.height,outputPrefix:'DEAS/SAM3/mask',threshold:settings.threshold,...(selection??{prompt})};
     admitted=true;const job=await runWorkbenchJob(endpoint,intent,ticket.admissionEpoch);
-    if(!active())return;setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);
+    if(!active())return;addJob(job);
     const done=await waitForWorkbenchJob(job,active);if(!active()||editor.contentRevision()!==revision)return;
     const output=await loadDiagnosticJobOutput(done.id,0);if(!active()||editor.contentRevision()!==revision)return;
     results.push({png:new Uint8Array(output.bytes),name:prompt||t('studio.sam.selection')});
@@ -1203,7 +1193,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const settings=structuredClone(sam.settings());
   const intent={...structuredClone(buildImageIntent('DEAS/AutoRefine',optionsPref.output??defaultVideoOutput,undefined,false))};
   const refs=imageRefs.map(r=>({...r,item:{...r.item}})),method=referenceMethod,vision=refVision;
-  observation.current++;setObservationRetry(n=>n+1);const ticket=beginRun();setSamBusy(true);setSamStatus('');let admitted=false;
+  const ticket=beginRun();setSamBusy(true);setSamStatus('');let admitted=false;
   try{
    const [selectedMasks,sourcePng]=await Promise.all([masks??[],image??null]);
    // Imported SAM layers already represent these named groups: do not refine them twice.
@@ -1219,7 +1209,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    if(refs.length&&method){const uploaded=await Promise.all(refs.map(r=>uploadInput(endpoint,r.item.path!)));if(method==='revision')intent.imageReference={visionModel:vision,images:uploaded.map((image,i)=>({image,strength:refs[i].strength}))};else intent.nativeImageReference={method,images:uploaded};}
    if(!activeRun(ticket))return;
    admitted=true;const result=await autoRefine(endpoint,intent,settings,ticket.admissionEpoch,null,selectedMasks.map(m=>({name:m.name,png:Array.from(m.png)})));
-   if(activeRun(ticket)){if(result.job){setJobs(list=>[result.job!,...list.filter(j=>j.id!==result.job!.id)]);setBrowsed(null);setSelectedJob(result.job.id);setSelectedOutput(0);if(picked)setSources(s=>({...s,[result.job!.id]:picked}));}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}
+   if(activeRun(ticket)){if(result.job){addJob(result.job);setBrowsed(null);setSelectedJob(result.job.id);setSelectedOutput(0);if(picked)setSources(s=>({...s,[result.job!.id]:picked}));}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
   finally{if(activeRun(ticket))setSamBusy(false);finishRun(ticket,admitted);}
  }
@@ -1235,7 +1225,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   if(pipeline==='cover'&&(!sourcePath||!musicEncoder)){setError(t(sourcePath?'studio.music.needsEncoder':'studio.music.needsSource'));return;}
   // Snapshot everything before the first await; later edits belong to the next job.
   const draft=structuredClone(buildMusicIntent(naming,capturedSeed));
-  observation.current++;setObservationRetry(n=>n+1);const ticket=beginRun();
+  const ticket=beginRun();
   let admitted=false;
   try{
    // A sound-less video or a source too long to decode in one piece is refused here, before any upload.
@@ -1245,7 +1235,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    if(!activeRun(ticket))return;
    admitted=true;
    const job=await runWorkbenchJob(endpoint,Object.freeze(intent),ticket.admissionEpoch);
-   if(activeRun(ticket)){setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));}
+   if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));}
    return activeRun(ticket)?{job,intent}:undefined;
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
   finally{finishRun(ticket,admitted);}
@@ -1270,7 +1260,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const cont=next?{...next,continuity:{...next.continuity}}:null;
   if(cont&&!continuityReferences)delete cont.continuity.useReferences;
   if(step&&cont?.index!==step.index){setError(t('studio.run.cont.stale'));return;}
-  observation.current++;setObservationRetry(n=>n+1);const ticket=beginRun();
+  const ticket=beginRun();
   let admitted=false;
   try{
    const uploads=new Set<string>();
@@ -1283,13 +1273,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    admitted=true;
    const job=await runWorkbenchJob(endpoint,Object.freeze(intent),ticket.admissionEpoch);
    if(activeRun(ticket)){
-    setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));
+    addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));
     if(cont&&step){planRun.current={jobId:job.id,...step,ltx:intent.family==='ltx-2',...(cont.continuity.sourceKind==='video'&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?{imported:{sourceId:cont.continuity.sourceId,width:intent.width,height:intent.height,modeFamily:intent.h3.mode==='REF2VA'?'ref2va' as const:'fl2va' as const}}:{})};setPlan(p=>({...p,steps:p.steps.map((x,i)=>i===cont.index?{...x,jobId:job.id}:x)}));
      if(moviePlan&&moviePlan.shotIds[cont.index]){const info={n:moviePlan.n,index:cont.index,shotId:moviePlan.shotIds[cont.index],total:moviePlan.shotIds.length};if(job.state==='queued'||job.state==='running'){movieJobs.current.set(job.id,{...info,intent,last:job});onWizardApplied?.(info.n,undefined,{state:job.state,job,step:{index:info.index,shotId:info.shotId,total:info.total}});}else movieJobs.current.set(job.id,{...info,intent});}}
    }
    if(cont&&step&&activeRun(ticket)){
     if(job.state==='succeeded')void pinClip(job);
-    else if(job.state==='failed'||job.state==='cancelled'){planRun.current=null;setAutoPlan(false);}
+    else if(job.state==='failed'||job.state==='cancelled')endPlanRun();
    }
    return activeRun(ticket)?{job,intent}:undefined;
   }catch(e){if(activeRun(ticket)){setError(e instanceof Error?e.message:String(e));setAutoPlan(false);}}
@@ -1329,40 +1319,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   }catch(e){if(live.current&&generation===preparationGeneration.current){const message=e instanceof Error?e.message:String(e);setError(message);setAutoPlan(false);if(activeChain&&step.index<activeChain.shotIds.length-1)abortMovieChain(activeChain.n,step.index+1,activeChain.shotIds,message);}}
   finally{if(live.current&&generation===preparationGeneration.current)setResolving(false);}
  }
- const [observationRetry,setObservationRetry]=useState(0);
- // A job admitted from the TVE tab joins the shared session while this queue may be idle: observe it once, then follow it like any active job.
- const [externalAdmissions,setExternalAdmissions]=useState(0);const externalAdmission=useRef(false);
- useEffect(()=>{const admitted=()=>{externalAdmission.current=true;setExternalAdmissions(n=>n+1);};window.addEventListener(WORKBENCH_ADMITTED,admitted);return()=>window.removeEventListener(WORKBENCH_ADMITTED,admitted);},[]);
- useEffect(()=>{
-  // samBusy: Auto Refine's SAM/refine passes are native held jobs; keep polling so they appear in the queue while the chain runs.
-  if(!native||stopLock.current||(recovered&&!current&&!preparing&&!frontendAdmitting&&!stopping&&!nativeRefining&&!samBusy&&!externalAdmission.current))return;
-  let cancelled=false;const version=observation.current;
-  const observe=async()=>{
-   try{
-    const next=await (recovered&&!stopping&&(!frontendAdmitting||!!current)?pollWorkbench():readCurrentWorkbench());
-    if(cancelled||!live.current||version!==observation.current||stopLock.current||next.admissionEpoch<admissionEpoch.current)return;
-    admissionEpoch.current=next.admissionEpoch;externalAdmission.current=false;setNativeRefining(!!next.autoRefining);setStopping(next.stopping);setStopAvailable(next.stopAvailable);setPreparing(next.preparing);setFrontendAdmitting(!!next.frontendAdmitting);setRecovered(true);
-    // Native order is oldest first; the queue displays newest first without truncating active peers.
-    setJobs([...next.jobs].reverse());
-    // Re-reading admitted mask jobs must not replace an explicitly adopted editor draft.
-    if(!recovered&&!media)setSelectedJob(id=>id||next.jobs.filter(job=>!job.intent||!isSam3Intent(job.intent)).at(-1)?.id||'');
-    for(const job of next.jobs){
-     if(job.state==='succeeded'&&jobs.find(j=>j.id===job.id)?.state!=='succeeded')setOutputRevision(r=>r+1);
-     if(job.id!==planRun.current?.jobId)continue;
-     if(job.state==='succeeded')void pinClip(job);
-     // Issue #84: `unknown` is not final (native keeps polling it and it usually turns `succeeded`); dropping the step here lost its clip.
-     // Stop, or Stop on this job, clears the step; an unknown left over from a Stop no longer holds it.
-     else if(job.state==='failed'||job.state==='cancelled'||(job.state==='unknown'&&stopped.current.has(job.id))){planRun.current=null;setAutoPlan(false);}
-    }
-   }catch(e){
-    if(cancelled||!live.current||version!==observation.current)return;
-    setError(e instanceof Error?e.message:String(e));setObservationRetry(n=>n+1);
-   }
-  };
-  const timer=recovered||observationRetry?window.setTimeout(()=>void observe(),1000):undefined;
-  if(timer===undefined)void observe();
-  return()=>{cancelled=true;window.clearTimeout(timer);};
- },[jobs,native,working,stopping,preparing,frontendAdmitting,recovered,observationRetry,nativeRefining,samBusy,media,externalAdmissions]); // eslint-disable-line react-hooks/exhaustive-deps
+ useQueueObserver(queue,{native,samBusy,media,setError,
+  // Re-reading admitted mask jobs must not replace an explicitly adopted editor draft.
+  onRecovered:next=>{if(!media)setSelectedJob(id=>id||next.jobs.filter(job=>!job.intent||!isSam3Intent(job.intent)).at(-1)?.id||'');},
+  onSucceeded:()=>setOutputRevision(r=>r+1),
+  onPlanStepDone:job=>void pinClip(job)});
  // Run all: start the next planned step once the previous clip is pinned and nothing is in flight.
  const chainStartError=()=>lastError.current||(!native?t('studio.backendHelp'):backendPending?t('studio.run.backendPending'):historyProblems.length?t('studio.history.blocked',{items:historyProblems.join(' · ')}):unavailable.length?t('studio.quick.unavailable',{names:unavailable.join(', ')}):t('wizards.run.notStarted'));
  useEffect(()=>{
@@ -1400,13 +1361,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    if([...movieJobs.current.values()].some(m=>m.n===activeChain.n))activeChain.stopped=true;
    else abortMovieChain(activeChain.n,activeChain.completed,activeChain.shotIds,t('wizards.run.cancelled'));
   }
-  stopLock.current=true;setStopping(true);setAutoPlan(false);planRun.current=null;
-  preparationGeneration.current++;observation.current++;localPreparations.current=0;lock.current=false;setBusy(false);setSamBusy(false);setResolving(false);setError('');setStopStatus('');
+  beginStop();setSamBusy(false);
   try{
    if(!stopAvailable)throw new Error(t('studio.run.stop.unsupported'));
    const next=await stopWorkbench();
    if(!live.current)return;
-   admissionEpoch.current=next.admissionEpoch;setNativeRefining(!!next.autoRefining);setJobs([...next.jobs].reverse());setPreparing(next.preparing);setFrontendAdmitting(!!next.frontendAdmitting);setRecovered(true);
+   adoptSnapshot(next);
    for(const job of next.jobs)stopped.current.add(job.id);
    if(activeChain&&movieChain.current?.n===activeChain.n&&![...movieJobs.current.entries()].some(([id,m])=>m.n===activeChain.n&&next.jobs.some(j=>j.id===id))){
     for(const [id,m] of movieJobs.current)if(m.n===activeChain.n)movieJobs.current.delete(id);
@@ -1415,7 +1375,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    // Unresolved jobs settle via polling or stay dismissed; details go to the native log only.
    if(next.outcome!=='partial')setStopStatus(t(`studio.run.stop.${next.outcome}`));
   }catch(e){if(live.current){setError(`${t('studio.run.stop.failed')} ${e instanceof Error?e.message:String(e)}`);setRecovered(false);}}
-  finally{stopLock.current=false;if(live.current)setStopping(false);}
+  finally{endStop();}
  }
  // Ctrl+Enter presses Run itself, so a disabled Run stays disabled. Not from a retained hidden tab or over a dialog.
  const runButton=useRef<HTMLButtonElement>(null);
@@ -1439,10 +1399,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const generation=preparationGeneration.current;
   itemStopLock.current=true;setError('');setStopStatus('');
   // Only this job owns the H3 sequence; peer preparations and admission keep their tickets.
-  if(planRun.current?.jobId===selected.id){planRun.current=null;setAutoPlan(false);}
+  if(planRun.current?.jobId===selected.id)endPlanRun();
   const chained=movieJobs.current.get(selected.id);
-  if(chained&&movieChain.current?.n===chained.n){planRun.current=null;setAutoPlan(false);movieChain.current.stopped=true;}
-  try{const next=await stopWorkbenchJob(selected);if(!live.current||generation!==preparationGeneration.current)return;observation.current++;setObservationRetry(n=>n+1);setJobs(list=>list.map(j=>j.id===next.id?next:j));if(next.error)setError(`${t('studio.run.stop.failed')} ${next.error}`);}
+  if(chained&&movieChain.current?.n===chained.n){endPlanRun();movieChain.current.stopped=true;}
+  try{const next=await stopWorkbenchJob(selected);if(!live.current||generation!==preparationGeneration.current)return;reobserve();setJobs(list=>list.map(j=>j.id===next.id?next:j));if(next.error)setError(`${t('studio.run.stop.failed')} ${next.error}`);}
   catch(e){if(live.current&&generation===preparationGeneration.current)setError(`${t('studio.run.stop.failed')} ${e instanceof Error?e.message:String(e)}`);}
   finally{itemStopLock.current=false;}
  }
@@ -1660,14 +1620,14 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  async function analyzeFaceMasks(){
   if(lock.current||samVideoUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||!isH3Video(videoFamily))return;
   const sourcePath=samVideoSource.path,capturedEndpoint=endpoint,draft=Object.freeze({...samVideoDraft});
-  observation.current++;setObservationRetry(n=>n+1);const ticket=beginRun();let admitted=false;
+  const ticket=beginRun();let admitted=false;
   try{
    const sourceVideo=await uploadInput(capturedEndpoint,sourcePath);
    if(!activeRun(ticket))return;
    const intent=Object.freeze({...draft,sourceVideo});
    if(!isSam3VideoIntent(intent))throw new Error(t('studio.samVideo.invalid'));
    admitted=true;const job=await runWorkbenchJob(capturedEndpoint,intent,ticket.admissionEpoch);
-   if(activeRun(ticket)){setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
+   if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
   finally{finishRun(ticket,admitted);}
  }
@@ -1680,12 +1640,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const sourcePath=samVideoSource.path,capturedEndpoint=endpoint;
   const draft:Omit<H3FaceRefineIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-face-refine',version:1,family:videoFamily,model:checkpoint,textEncoder,vae,audioVae,startSeconds:0,durationSeconds:0,
    seed:capturedSeed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,outputPrefix:'raw/video/DEAS_face_refine',faceRefine:faceRefineBlock});
-  observation.current++;setObservationRetry(n=>n+1);const ticket=beginRun();let admitted=false;
+  const ticket=beginRun();let admitted=false;
   try{
    const sourceVideo=await uploadInput(capturedEndpoint,sourcePath);
    if(!activeRun(ticket))return;
    admitted=true;const job=await runWorkbenchJob(capturedEndpoint,Object.freeze({...draft,sourceVideo}),ticket.admissionEpoch);
-   if(activeRun(ticket)){setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
+   if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
   finally{finishRun(ticket,admitted);}
  }
@@ -1711,10 +1671,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     const intent:H3ClipRefineIntentV1=Object.freeze({recipeId:'h3-clip-refine',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,session:plan.session,clipId:clip.clipId,
      width:clip.width,height:clip.height,frames:clip.frames,prompt,seed:seedMode==='random'?rollSeed():seed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,
      latentUpscale:clipUpscale(),...(latentEnabled&&activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(output?{output}:{}),outputPrefix:'raw/video/DEAS_clip_refine'});
-    observation.current++;setObservationRetry(n=>n+1);const ticket=beginRun();let admitted=false;
+    const ticket=beginRun();let admitted=false;
     try{
      admitted=true;const job=await runWorkbenchJob(capturedEndpoint,intent,ticket.admissionEpoch);
-     if(activeRun(ticket)){setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
+     if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
      return true;
     }finally{finishRun(ticket,admitted);}
    }}:undefined;
