@@ -1,5 +1,19 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.29 (published 2026-12-22)
+
+Local unsigned build of `fa31b2fa` in a separate worktree (no hosted CI); tag `v0.4.29` on both remotes; draft first, all four asset digests compared server-side, then downloaded again and checked with `SHA256SUMS`.
+
+```
+206e28465ba33eb80a58de9c02d13a7bfed89ca75702be38032c58a8cc0ca1e2  BUILD-MANIFEST.json
+0f3d57aae9d6fe68237c5953f6769239135febdc5280a171aec04455333e9c59  deas.exe
+1c8975060d9bd1091c3e1b9ac1df8ac4b278770881ec8545fe947f7154de35bf  deas-linux-amd64
+```
+
+**Gates.** `typecheck`, `test:core` **343/0**, tool tests 277, `test:ui` **2906/0**, `cargo fmt`, clippy `-D warnings` (Linux release and all targets), `cargo xwin check` and clippy for Windows: green. The serial Rust suite had no fully green run on the release commit: 2613 passed, `llm::tests::listing_scans_local_and_fetches_remote_in_parallel` failed on timing and passed alone three times; on the commit before (formatting aside identical) the two known RAM-dependent `backend::tests` shutdown tests failed and passed alone twice and in the later full run. The same code base ran 2614/0 earlier that day.
+
+**Binaries.** glibc floor 2.39, `ldd` clean, both embed the current frontend bundle. **Not tested:** `deas.exe` was cross-built and never started on Windows; no GPU run of the new LTX scenes, clip refinement or streamed post output; no deb, AppImage or NSIS bundle.
+
 ## Release 0.4.28 (published)
 
 Published as GitHub release `v0.4.28` (Latest, not a draft, not a prerelease), from source commit `e3c3faf7f9da8cda2342d33a8f7cddfe974344b2` (tree `26ee16b7216de5ab2319075a9cc6153cf0a66a5e`); the tag pins the built commit on both remotes. Rolls up the untagged 0.4.25–0.4.27. No hosted release CI: the four-asset set was built and published locally on the owner workstation — unsigned — via `bash build-linux.sh --release`, which staged `artifacts/releases/v0.4.28/` (Linux + cargo-xwin Windows, `SHA256SUMS`, `BUILD-MANIFEST.json`) and rebuilt the loose `artifacts/deas-linux-amd64` with a hash identical to the staged asset. Both binaries embed the current frontend bundle (`index-BgVV7hOK.js`).
@@ -148,7 +162,7 @@ The owner approved the candidate follow-up ("expose Studio's stream toggle for L
 - Offline Core validation of both graphs (`dump_clip_refine_graphs` → `tools/validate_video_graphs.py`, which now also loads this checkout's `h3_stream_video.py`): `valid=True outputs=['7']` twice.
 - Gates: Rust lib **2614/0** (`--test-threads=1`), clippy `-D warnings` clean; `typecheck` clean; `test:core` **343/0**; full `test:ui` **177 files / 2906 tests**; `test:layout` (Chromium) and build green. A first full UI run failed `Workbench.part5` because the section read clips on every opening (fixed: it is folded) and the untouched `Analysis.test.tsx` (green alone twice and in the next full run).
 
-**Open.** No refine pass has run on a GPU: quality against the same-run finish, clips made with references, RAM and seams on long continued clips. No native click-through. The issue is not answered yet.
+**Open.** No refine pass has run on a GPU: quality against the same-run finish, clips made with references, RAM and seams on long continued clips. No native click-through.
 
 ## Export without metadata, loose ends (UX-25, 0.4.29, 2026-12-22)
 
