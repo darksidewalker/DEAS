@@ -1,5 +1,17 @@
 # News
 
+## 0.4.29
+
+- **Refine a saved H3 clip without generating it again.** Continuity's new *Refine a saved clip* runs only Hi-Res Regenerate or Latent upscale on a clip you already have, as often as you like; the saved draft never changes. Restart the backend once so DEAS can install its clip reader.
+- **LTX in Movie Maker.** A scene, or the whole movie, can use LTX 2 / 2.3 or 2.5: text, first and last frame, keyframe pictures and a source clip. MiniMax H3 is no longer required. Prompt Forge and the planner write for LTX too. New and not yet proven on a real GPU run, like the clip refinement above: please report what you see.
+- **Movie Maker shows what *Make the movie* will do** before it starts: every scene, the join, the music, with sizes and lengths, and where it would stop.
+- **TVE has a processing queue.** Plan trim, enhancement, joining and export per video and run it in one go; a trimmed video is enhanced only in its trim range. It replaces the separate Finish list.
+- **Less RAM for enhanced videos.** Stream now also covers model upscale and RelayVSR on H3, LTX and Wan generations.
+- **Library → Media:** switch on *Scrub video tiles* to skim a video by hovering, see audio waveforms, correct prompt, model or seed in the index, and find where a frame or grid picture came from.
+- **Export without metadata is thorough.** Attached files and cover pictures no longer carry a prompt along, and MKV files with attachments can be exported.
+- **Fixed:** a single Movie Maker scene no longer runs on your own Continuity or Storyboard plan; Chat, Prompt Forge and Describe work with xAI Grok again; Anima prompts no longer contain section labels.
+- **Also new:** ACE Music V1 Flash in Downloads, *Update documentation* in the installer, *Record release* after a TVE export.
+
 ## 0.4.28
 
 - **Native LTX 2.5 models load again.** Selecting a native LTX 2.5 checkpoint no longer fails with `MODEL_FAMILY_MISMATCH`; the file is now accepted under the `ltx-2` intent it runs as.

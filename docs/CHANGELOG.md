@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.29 (unreleased)
+## 0.4.29
 
 - **Added: refine a saved clip without generating it again (issue #96, PLAN V-20).** Continuity (MiniMax H3) gains **Refine a saved clip**: pick a clip this session has saved, optionally edit its prompt, and run only the finish — Hi-Res Regenerate with its Post-Processing settings, or Latent upscale when that is switched on. The saved draft is only read, so several passes with other settings or seeds all start from the same original. The result is one new video, streamed from the latent into the encoder. Clips made with references are refined from their text alone, because references are not saved with a clip; the panel says so. New job `h3-clip-refine` and the adapter node `DEAS_H3ClipLoad`; restart the backend once to install it. Eight locales and a global-search entry. Not verified: a real GPU pass and the native click-through.
 - **Fixed: Export without metadata (PLAN UX-25).** A Matroska file with an attached file could not be exported at all; cover pictures embedded in audio or video kept their own metadata, including a prompt or workflow; JPEG metadata after the first scan and data appended behind the picture survived. Clean copies now hold only picture, sound and subtitle streams (attached files, covers and data tracks are left out), JPEGs are cleaned through to their end, and an FFmpeg copy that hangs is stopped instead of waiting forever. The Grid wizard's clean export shares these rules.
