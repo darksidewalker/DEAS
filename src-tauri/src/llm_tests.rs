@@ -1768,3 +1768,53 @@ fn local_failure_log_line_names_the_file_step_and_type_but_no_message() {
         "ERROR: Local LLM worker failed: model=m.gguf stage=timeout"
     );
 }
+
+/// A local model can take the whole backend process down (segfault in its vision encoder). That request and every retry must name the
+/// backend; a failure while the backend is still listening, and a refusal before anything is sent, keep their own message.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn forge_names_a_dead_backend_instead_of_a_bare_upload_or_request_failure() {
+    let (root, _approved) = crate::backend::tests::fixture("# no service launched");
+    let output = root.path().join("ComfyUI/output");
+    std::fs::create_dir_all(&output).unwrap();
+    std::fs::write(output.join("frame.png"), b"\x89PNG\r\n\x1a\nimage").unwrap();
+    let root_text = root.path().to_str().unwrap().to_owned();
+    let picture = json!({"references":[{"kind":"image","path":"frame.png [output]"}]});
+    let forge = |url: String, body: Value| native_forge(url, root_text.clone(), "h3".into(), body);
+    // Retry after the crash: the picture upload is the first thing to notice.
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    assert_eq!(
+        forge(closed.clone(), picture).await.unwrap_err(),
+        "forge.backendRequired"
+    );
+    let refused = json!({"references":[{"kind":"image","path":"../x.png [output]"}]});
+    assert_ne!(
+        forge(closed, refused).await.unwrap_err(),
+        "forge.backendRequired"
+    );
+    for dies in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let _ = socket.read(&mut [0; 4096]);
+            let kept = (!dies).then_some(listener); // dropping it is the process going away
+            drop(socket);
+            std::thread::sleep(Duration::from_millis(500));
+            drop(kept);
+        });
+        let error = forge(url, json!({})).await.unwrap_err();
+        server.join().unwrap();
+        assert_eq!(
+            error,
+            if dies {
+                "forge.backendRequired"
+            } else {
+                "Prompt Forge request failed"
+            }
+        );
+    }
+}

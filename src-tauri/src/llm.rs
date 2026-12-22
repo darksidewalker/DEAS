@@ -1368,6 +1368,34 @@ async fn forge_images(
     Ok(())
 }
 
+/// What to tell the user about a failed Forge step: a backend that is no longer listening (never started, stopped, or crashed while a
+/// local model ran in it) is the reason itself, whichever step noticed it; otherwise `error` stands.
+async fn forge_failure(base_url: &str, error: &str) -> String {
+    // Refusals decided before anything was sent (bad paths, unreadable files) have nothing to do with the backend.
+    if !["Upload failed", "Prompt Forge request failed"].contains(&error) {
+        return error.into();
+    }
+    let gone = match crate::validate_base_url(base_url)
+        .ok()
+        .and_then(|url| url.socket_addrs(|| None).ok())
+    {
+        Some(addresses) => !matches!(
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                tokio::net::TcpStream::connect(&addresses[..])
+            )
+            .await,
+            Ok(Ok(_)) | Err(_)
+        ),
+        None => false,
+    };
+    if gone {
+        "forge.backendRequired".into()
+    } else {
+        error.into()
+    }
+}
+
 pub(crate) async fn forge(
     base_url: &str,
     root: &str,
@@ -1434,10 +1462,14 @@ pub(crate) async fn forge(
             tokio::select! {
                 biased;
                 _ = cancelled.changed() => return Err(if route == "people" { "People detection cancelled" } else { "Prompt Forge cancelled" }.into()),
-                result = forge_images(base_url, Path::new(root), route, &mut body) => result?,
+                result = forge_images(base_url, Path::new(root), route, &mut body) => {
+                    if let Err(error) = result { return Err(forge_failure(base_url, &error).await); }
+                }
             }
         } else {
-            forge_images(base_url, Path::new(root), route, &mut body).await?;
+            if let Err(error) = forge_images(base_url, Path::new(root), route, &mut body).await {
+                return Err(forge_failure(base_url, &error).await);
+            }
         }
     }
     // A local 27B can take minutes to load and write; the node pack's own limit is 600 s.
@@ -1448,13 +1480,10 @@ pub(crate) async fn forge(
         .timeout(Duration::from_secs(900))
         .build()
         .map_err(|_| "Cannot create Prompt Forge HTTP client")?;
-    let mut response = client.post(url).json(&body).send().await.map_err(|e| {
-        if e.is_connect() {
-            "forge.backendRequired"
-        } else {
-            "Prompt Forge request failed"
-        }
-    })?;
+    let mut response = match client.post(url).json(&body).send().await {
+        Ok(response) => response,
+        Err(_) => return Err(forge_failure(base_url, "Prompt Forge request failed").await),
+    };
     let status = response.status();
     let limit = 4 * MAX_RESPONSE;
     if response.content_length().is_some_and(|n| n > limit as u64) {
