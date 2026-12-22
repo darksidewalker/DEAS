@@ -1,5 +1,10 @@
 # News
 
+## 0.4.30
+
+- **Fixes the empty window of 0.4.29.** The 0.4.29 files for Linux and Windows opened without any interface. If you have 0.4.29, download 0.4.30 by hand once: the updater inside DEAS cannot open there. Settings, projects and media are untouched.
+- **Fixed:** a picture used as a reference in an image draft keeps working after you star, unstar or rename it.
+
 ## 0.4.29
 
 - **Refine a saved H3 clip without generating it again.** Continuity's new *Refine a saved clip* runs only Hi-Res Regenerate or Latent upscale on a clip you already have, as often as you like; the saved draft never changes. Restart the backend once so DEAS can install its clip reader.

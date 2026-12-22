@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.4.30 (unreleased)
+## 0.4.30
 
+- **Fixed: DEAS 0.4.29 opened to an empty window on Linux and Windows.** The published 0.4.29 files contained two copies of React, so the interface crashed before it drew anything; settings and media were not touched. The release was built in a folder whose copied `node_modules` held a link back to the original one. The build now always uses one React and stops if it ever finds two (`vite.config.ts`).
 - **Fixed: a picture used as a prompt reference lost its file after a move.** Starring, unstarring or renaming a picture that was already a reference of an image draft (Image → Image references, MiniMax H3 picture edits) left the draft pointing at the old path. The reference now follows the file, also in drafts held for another pipeline or model and in Advanced's draft while Beginner is open; video references already did.
 - **Internal: Studio's intent builders are plain functions (PLAN UX-31).** The image, music and video builders moved out of `Workbench.tsx` into `workbenchIntents.ts`, each fed by one settings snapshot, so Run, the plan preview and tests build from the same values; they have their own unit tests. The SAM/mask settings and the draft's references became the hooks `useSamSettings` and `useReferenceDraft`; the family declarations and the blob-URL hook moved to `workbenchFamilies.ts` and `useBlobSrc.ts`. No other behaviour change.
 
