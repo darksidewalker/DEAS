@@ -1957,6 +1957,56 @@ it('a stepped plan can stop after a scene, survives leaving the tab, continues w
   expect(q('[data-movie-lore]')).toBeTruthy();
 });
 
+it('the outline can be edited until a scene is written, and the scenes are written from the edited version', async () => {
+  llmReply = JSON.stringify({ lore: 'Dusk.', style: 'warm film', cast: [{ name: 'Anna', look: 'red coat' }], segments: [
+    { title: 'One', prompt: 'Anna runs', seconds: 5, transition: 'cut' }, { title: 'Two', prompt: 'Ben hides', seconds: 5, transition: 'cut' },
+  ] }); llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  await prepare(false);
+  wantReply();
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
+  const at = (n: number, sel: string) => q(`[data-movie-outline-scene="${n}"] ${sel}`) as unknown as HTMLInputElement;
+  // A scene without a text cannot be written; the reason names it.
+  fireEvent.change(at(2, '[data-movie-outline-beat]'), { target: { value: '' } });
+  expect((q('[data-movie-outline-write]') as unknown as HTMLButtonElement).disabled).toBe(true);
+  expect(q('[data-movie-outline-gaps]').textContent).toContain('2');
+  fireEvent.change(at(2, '[data-movie-outline-beat]'), { target: { value: 'Ben hides in a tram' } });
+  expect(q('[data-movie-outline-gaps]')).toBeNull();
+  fireEvent.change(q('[data-movie-outline-look]'), { target: { value: 'blue coat' } });
+  fireEvent.change(at(2, '[data-movie-outline-transition]'), { target: { value: 'blend' } });
+  // A length can be typed freely; leaving the field puts it on the grid.
+  fireEvent.change(at(2, '[data-movie-outline-seconds]'), { target: { value: '' } });
+  fireEvent.change(at(2, '[data-movie-outline-seconds]'), { target: { value: '7.3' } });
+  expect(at(2, '[data-movie-outline-seconds]').value).toBe('7.3');
+  fireEvent.blur(at(2, '[data-movie-outline-seconds]'));
+  expect(at(2, '[data-movie-outline-seconds]').value).toBe('7.5');
+  expect(at(1, '[data-movie-outline-transition]')).toBeNull();
+  // The edits survive leaving the tab.
+  cleanup();
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect((q('[data-movie-outline-write]') as unknown as HTMLButtonElement)?.disabled).toBe(false));
+  expect(at(2, '[data-movie-outline-beat]').value).toBe('Ben hides in a tram');
+  // Stopped after scene 1: that scene was built on the outline, so it is read-only from here.
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_llm_generate' && /THIS SCENE 1 of/.test((args as any).request.prompt)) { const r = await previous(command, args); fireEvent.click(q('[data-movie-outline-stop]')); return r; }
+    return previous(command, args);
+  });
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-outline-write]')?.textContent).toBe('Continue writing (1 left)'));
+  expect(q('[data-movie-outline-edit]')).toBeNull();
+  const first = generated[generated.length - 1].request.prompt;
+  expect(first).toContain('Next scene "Two" (crossfade): Ben hides in a tram');
+  expect(first).toContain('- Anna: blue coat');
+  vi.mocked(invoke).mockImplementation(previous);
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-plan-apply]')).toBeTruthy());
+  expect(generated.map(g => g.request.prompt).find(p => /THIS SCENE 2 of 2/.test(p))).toContain('"Two", 7.5 s.');
+  fireEvent.click(q('[data-movie-plan-apply]'));
+  expect((q('[data-movie-lore]') as unknown as HTMLTextAreaElement).value).toContain('- Anna: blue coat');
+});
+
 it('one scene can be rewritten by the planner; the suggestion replaces the text only when applied', async () => {
   llmReply = JSON.stringify({ lore: 'Dusk.', segments: [{ title: 'One', prompt: 'Anna runs', seconds: 5, continuous: false }, { title: 'Two', prompt: 'Ben hides', seconds: 5, continuous: false }] });
   llmBase = 'http://127.0.0.1:11434'; generated = [];

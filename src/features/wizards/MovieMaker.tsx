@@ -6,6 +6,7 @@ import type { LlmModel } from '../../lib/llm';
 import { applyMusic, applyPlan, inputsLine, actualSeconds, withoutPlanPlacements, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
 import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestScene } from '../../lib/movieStoryRun';
 import { CONTEXT_CHOICES, DEFAULT_CONTEXT, WANTED_FIT_KEYS, wantedFit, wantedFor, composePlan, existingSceneContext, outlineRequest, outlineSceneContext, reviewWindows, type ContinuityIssue, type Outline, type WrittenScene } from '../../lib/moviePlanSteps';
+import { finishOutline, outlineGaps } from '../../lib/movieOutlineEdit';
 import { recordShotRun, shotHandoff, type ShotEnv } from '../../lib/movieSegments';
 import { chainHandoff, chainOf } from '../../lib/movieChainRun';
 import { MUSIC_FAMILIES, isRestrictedMusicFamily, lyricsFit, mixMusic, musicInfo, mixPlan, musicHandoff, musicSeconds, pickMusic, recordGeneratedMusic, recordScore, setMusicFields, setMusicLoras, setMusicOn, setMusicPrompt, styleText } from '../../lib/movieMusic';
@@ -30,6 +31,7 @@ import { MoviePlayer } from './MoviePlayer';
 import { MovieMediaPool, MovieMediaSettings, describeMediaPicture } from './MovieMedia';
 import { MovieRunPreview } from './MovieRunPreview';
 import { previewMovieRun } from '../../lib/movieRunPreview';
+import { MovieOutlineEditor } from './MovieOutlineEditor';
 import { MoviePlanPreview } from './MoviePlanPreview';
 import '../downloads/installedGallery.css';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
@@ -376,10 +378,12 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   // Step 2 and 3: every scene that is not written yet, one request each, then the music; Stop ends after the scene being written.
   const writeScenes = async () => {
     const start = jobRef.current;
-    if (!start || !llmModel || !limits || !root || writing) return;
+    if (!start || !llmModel || !limits || !root || writing || outlineGaps(start.outline).length) return;
     const startDraft = draftRef.current;
     stopWriting.current = false; setError(''); setNote('');
-    let cur: PlanJob = { ...start, approved: true, failed: [] };
+    // Until a scene is written the outline may have been edited: the scenes get it cleaned up and on the model's grid.
+    const outline = start.written.some(Boolean) ? start.outline : finishOutline(start.outline, movieRef.current, limits, start.mode);
+    let cur: PlanJob = { ...start, outline, approved: true, failed: [] };
     setJob(cur);
     const total = cur.outline.plan.segments.length;
     try {
@@ -994,10 +998,13 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       </div>}
       {job && (() => {
         const list = job.outline.plan.segments, done = job.written.filter(Boolean).length;
+        // Written scenes were built on the outline, so it is only editable while there are none.
+        const editing = !writing && !done && !!limits, gaps = editing ? outlineGaps(job.outline) : [];
         const seconds = Math.round(list.reduce((a, x) => a + x.seconds, 0) * 10) / 10;
         return <div className="wizards-step movie-outline" data-movie-outline>
           <strong>{t('wizards.movie.plan.outlineTitle', { scenes: String(list.length), seconds: String(seconds) })}</strong>
           <p className="forge-note">{t(job.approved ? 'wizards.movie.plan.outlineProgress' : 'wizards.movie.plan.outlineIntro', { done: String(done), total: String(list.length) })}</p>
+          {editing ? <MovieOutlineEditor outline={job.outline} movie={movie} mode={job.mode} limits={limits} onChange={outline => { const cur = jobRef.current; if (cur) setJob({ ...cur, outline }); }}/> : <>
           <details className="movie-outline-bible" data-movie-outline-bible open={!job.approved}>
             <summary className="forge-note">{t('wizards.movie.plan.lore')}</summary>
             <p className="forge-note">{job.outline.plan.lore}</p>
@@ -1010,13 +1017,15 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
               {job.written[n] && <span className="movie-outline-mark"> ✓</span>}
               {failed && <span className="error-message" data-movie-outline-failed> {failed.error}</span>}
             </li>; })}</ol>
+          </>}
           {job.warnings.map((w, n) => <p key={n} className="forge-note" data-movie-plan-warning>{w}</p>)}
           {writing && <p className="forge-note" role="status" data-movie-writing>{writing.kind === 'forge' ? t('wizards.movie.forge.writing', { n: String(writing.n), total: String(writing.total), title: writing.title })
             : writing.kind === 'review' ? t('wizards.movie.plan.checkingContinuity', { n: String(writing.n), total: String(writing.total) })
             : writing.kind === 'fix' ? t('wizards.movie.plan.fixingScene', { n: String(writing.n), title: writing.title })
             : t('wizards.movie.plan.writingScene', { n: String(writing.n), total: String(writing.total), title: writing.title })}</p>}
+          {!!gaps.length && <p className="forge-note" role="status" data-movie-outline-gaps>{t('wizards.movie.plan.outlineGaps', { scenes: gaps.join(', ') })}</p>}
           <div className="wizards-row movie-button-group">
-            {!writing && <button type="button" className="action-button" data-movie-outline-write disabled={!llmModel || planning} onClick={() => void writeScenes()}>{t(done ? 'wizards.movie.plan.continueWriting' : 'wizards.movie.plan.writeScenes', { count: String(list.length - done) })}</button>}
+            {!writing && <button type="button" className="action-button" data-movie-outline-write disabled={!llmModel || planning || !!gaps.length} onClick={() => void writeScenes()}>{t(done ? 'wizards.movie.plan.continueWriting' : 'wizards.movie.plan.writeScenes', { count: String(list.length - done) })}</button>}
             {writing && <button type="button" className="forge-ghost" data-movie-outline-stop onClick={() => { stopWriting.current = true; stopForge(); }}>{t('wizards.movie.plan.stopWriting')}</button>}
             {!writing && <button type="button" className="forge-ghost" data-movie-outline-discard onClick={() => setJob(null)}>{t('wizards.movie.plan.discard')}</button>}
           </div>

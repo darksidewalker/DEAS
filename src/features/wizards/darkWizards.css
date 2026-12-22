@@ -160,6 +160,18 @@
 /* The stepped plan's outline. */
 .movie-outline-scenes { margin: 0; padding-left: 1.6em; display: grid; gap: 4px; max-height: 50vh; overflow: auto; }
 .movie-outline-cast { margin: 4px 0 0; padding-left: 1.2em; }
+.movie-outline-edit { display: grid; gap: 8px; min-width: 0; }
+.movie-outline-edit textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.movie-outline-cast.is-edit { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.movie-outline-cast.is-edit li { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+.movie-outline-cast.is-edit input { flex: 0 1 11rem; min-width: 0; }
+.movie-outline-cast.is-edit textarea { flex: 1 1 16rem; width: auto; min-width: 0; }
+.movie-outline-edit .movie-outline-scenes { gap: 10px; }
+.movie-outline-edit .movie-outline-scenes li > .wizards-row { margin-bottom: 4px; }
+.movie-outline-edit [data-movie-outline-title] { flex: 1 1 12rem; min-width: 0; }
+.movie-outline-edit [data-movie-outline-seconds] { width: 5.5rem; }
+.movie-outline-edit select[data-movie-outline-transition] { flex: 0 1 10rem; width: auto; min-width: 0; }
+.movie-outline-edit textarea[data-movie-outline-style] { min-height: 0; height: calc(1.4em * 2 + 18px); }
 .movie-media-added-item .movie-media-remove { position: static; }
 /* 0.3.58: every Movie Maker text button has the same height (the shared skin's paddings differ between action and ghost buttons). */
 .movie-maker :is(.action-button, .forge-ghost):not(.movie-icon-button) { min-height: 32px; padding-block: 0; padding-inline: 12px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; line-height: 1.2; }
