@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.30 (published 2026-12-22)
+
+Fix release for the empty window of 0.4.29. Source commit `982cd6fd5e46f6a59668b40e8bb604c03cb89f79`, built with `build-linux.sh --release` in a clean worktree seeded with `npm ci`.
+
+- **Cause, proven:** the 0.4.29 worktree got its `node_modules` by `cp -a`; an absolute symlink `node_modules/node_modules` in it pointed back to the main checkout, so `react-dom` used a second React. Rebuilding the tag that way gave a bundle byte-identical to the published one (528 modules, two Reacts, `TypeError: null is not an object (evaluating 'V.H.useMemo')`); a clean build has 524 and one.
+- **Guard:** `vite.config.ts` dedupes react/react-dom and fails the build on a second copy; both tested against the same poisoned `node_modules`.
+- **Launch check, the step 0.4.29 lacked:** the staged Linux file in a virtual KWin session (X11, DMA-BUF renderer off, empty profile) and the staged `deas.exe` on Windows 11 (WebView2 over CDP, session 0) both drew the interface. The 0.4.29 files failed the same two checks. Not covered: an existing profile, an interactive Windows desktop, a generation.
+- **Gates:** typecheck; core 343/343; UI 2923/2924 (one Dial Rack test failed under load, its file passes alone, 26/26); fmt; Rust 2611 passed, 3 failed. All three pass alone (`llm::tests::listing_scans_local_and_fetches_remote_in_parallel` is timing-sensitive and needed a second try); the Rust source equals 0.4.29 apart from the version. Clippy was not re-run.
+
+```
+e8d13a193ce3efe51538d92f956e5364daa76ee297a96110ccc029276a428926  BUILD-MANIFEST.json
+0288a3724c154da364311fcd820615b8c7d0579055666ddb9dab3b69bb39fcda  deas.exe
+03987eb4e4146b76856f60e1ed5d6e1c4b25cf79139b369d7fb73faeec4657c5  deas-linux-amd64
+```
+
 ## Release 0.4.29 (published 2026-12-22)
 
 Local unsigned build of `fa31b2fa` in a separate worktree (no hosted CI); tag `v0.4.29` on both remotes; draft first, all four asset digests compared server-side, then downloaded again and checked with `SHA256SUMS`.
