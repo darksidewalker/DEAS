@@ -42,6 +42,7 @@ export const searchIndex: readonly SearchEntry[] = [
   {view:studio,studioTab:'generate',beginnerTab:'generate',tab:'setup.tab.studio',section:'tagCompletion.title',label:'tagCompletion.import',target:'[data-tag-option="import"]',aliases:['autocomplete','prompt tags']},
   {view:studio,studioTab:'generate',dockTab:'post',tab:'setup.tab.studio',section:'studio.run.post.group.stream',label:'studio.run.streamDecode.label',target:'[data-stream-decode]',aliases:['H3','LTX','Wan','streaming','bounded pixel RAM','decode','export','RelayVSR RAM','stream post-processing','upscale out of memory'],reason:'studio.run.streamDecode.hint'},
   {view:studio,studioTab:'generate',tab:'setup.tab.studio',section:'studio.run.cont.join.title',label:'studio.run.cont.join.smoothAudioSeams',target:'[data-cont-join-smooth-audio]',aliases:['audio','seam','smoothing','fade','join'],reason:'studio.run.cont.join.smoothAudioSeamsHint'},
+  {view:studio,studioTab:'generate',tab:'setup.tab.studio',section:'studio.run.cont.refine.title',label:'studio.run.cont.refine.run',target:'[data-cont-refine]',aliases:['H3','refine','hi-res','regenerate','upscale','saved draft','checkpoint','again'],reason:'studio.run.cont.refine.hint'},
   {view:studio,studioTab:'generate',tab:'setup.tab.studio',section:'studio.run.cont.join.title',label:'studio.run.cont.join.transitions',target:'[data-cont-join-transition]',aliases:['H3','transition','join'],reason:'studio.run.cont.join.hint'},
   {view:studio,studioTab:'generate',tab:'setup.tab.studio',section:'studio.run.cont.join.title',label:'studio.run.cont.join.context',target:'[data-cont-join-context]',aliases:['H3','transition','join'],reason:'studio.run.cont.join.hint'},
   {view:studio,studioTab:'generate',tab:'setup.tab.studio',section:'studio.run.cont.join.title',label:'studio.run.cont.join.length',target:'[data-cont-join-length]',aliases:['H3','transition','join'],reason:'studio.run.cont.join.hint'},
@@ -577,7 +578,7 @@ export function revealTarget(target: string): RevealOutcome {
   if(target.startsWith('[data-tag-option=')&&!document.querySelector(target))flushSync(()=>document.querySelector<HTMLButtonElement>('[data-prompt-tag-options]')?.click());
   if((target==='[data-catalog-detail-notes]'||target==='[data-catalog-detail-tags]')&&!document.querySelector(target))flushSync(()=>document.querySelector<HTMLButtonElement>('[data-catalog-gallery] .catalog-details')?.click());
   if(target.includes(' [data-studio-selection='))flushSync(()=>document.querySelector<HTMLButtonElement>(`${target.split(' ')[0]} [data-family-select][aria-pressed="false"]`)?.click());
-  if(target.startsWith('[data-cont-join-'))flushSync(()=>{
+  if(target.startsWith('[data-cont-join-')||target==='[data-cont-refine]')flushSync(()=>{
     document.querySelector<HTMLButtonElement>('[data-pane-toggle="settings"][aria-expanded="false"]')?.click();
     document.querySelector<HTMLButtonElement>('[data-continuity-open][aria-expanded="false"]')?.click();
   });

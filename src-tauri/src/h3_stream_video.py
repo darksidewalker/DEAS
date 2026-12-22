@@ -689,6 +689,60 @@ class DEAS_H3StreamVideoSave:
         return float('nan')
 
 
+_CLIP_CORE = ('custom_nodes', 'ComfyUI-DaSiWa-Nodes', 'nodes', 'h3_continuity', 'core.py')
+
+
+def _clip_store():
+    """The node pack's own checkpoint store: its identity, shape and parent-chain checks apply."""
+    import folder_paths
+    expected = os.path.normcase(os.path.abspath(str(Path(folder_paths.base_path).joinpath(*_CLIP_CORE))))
+    for module in tuple(sys.modules.values()):
+        path = getattr(module, '__file__', None)
+        if not path or os.path.basename(path) != 'core.py' or not hasattr(module, 'ClipStore'):
+            continue
+        if os.path.normcase(os.path.abspath(path)) == expected:
+            return module.ClipStore()
+    raise RuntimeError('The DaSiWa node pack with H3 Continuity must be loaded to refine a saved clip')
+
+
+class DEAS_H3ClipLoad:
+    """Read-only: one finished Continuity checkpoint as the draft latent of a later refine pass."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {
+            'session': ('STRING', {'default': ''}), 'clip_id': ('STRING', {'default': ''}),
+            'width': ('INT', {'default': 0, 'min': 0, 'max': 8192}),
+            'height': ('INT', {'default': 0, 'min': 0, 'max': 8192}),
+            'frames': ('INT', {'default': 0, 'min': 0, 'max': 1_000_000})}}
+
+    RETURN_TYPES = ('LATENT',)
+    RETURN_NAMES = ('latent',)
+    FUNCTION = 'load'
+    CATEGORY = 'DEAS/Video'
+
+    @staticmethod
+    def _check(metadata, width, height, frames):
+        found = (metadata['width'], metadata['height'], metadata['frames'])
+        if found != (width, height, frames):
+            raise ValueError(f'The saved clip is {found[0]}x{found[1]} with {found[2]} frames, not the '
+                             f'{width}x{height} with {frames} frames that were chosen; read the clips again')
+
+    def load(self, session, clip_id, width, height, frames):
+        store = _clip_store()
+        # Headers first: a clip that is not the chosen one never reaches the RAM.
+        self._check(store.inspect(session, clip_id), width, height, frames)
+        latent, metadata = store.load(session, clip_id)
+        self._check(metadata, width, height, frames)
+        return (latent,)
+
+    @classmethod
+    def IS_CHANGED(cls, session, clip_id, **kwargs):
+        # A finished checkpoint never changes; its completion stamp covers a deleted and reused id.
+        data = _clip_store().metadata(session, clip_id)
+        return f"{session}/{clip_id}/{data.get('completed_ns')}"
+
+
 class DEAS_LTXStreamVideoSave:
     @classmethod
     def INPUT_TYPES(cls):
@@ -901,8 +955,8 @@ class DEAS_WanStreamVideoSave:
         return float('nan')
 
 
-NODE_CLASS_MAPPINGS = {'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
-NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
+NODE_CLASS_MAPPINGS = {'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
+NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
 
 
 class FrameSink:

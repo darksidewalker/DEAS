@@ -538,7 +538,10 @@ impl Jobs {
             if job.plan.intent.get("videoPost").is_some() && image["role"] != "original" {
                 // shortcut: a model/RTX upscale scale is only known at run time, accept the decoded size within the caps below; upgrade when the chain reports its geometry.
                 (Some(u64::from(width)), Some(u64::from(height)))
-            } else if job.plan.graph.get("B7").is_some() && image["role"] == "processed" {
+            } else if (job.plan.graph.get("B7").is_some() && image["role"] == "processed")
+                // A saved clip's refine pass has one product, at the finish's size.
+                || crate::jobs_clip_refine::is_clip_refine(&job.plan.intent)
+            {
                 if crate::jobs_video::is_video(&job.plan.intent)
                     || (job.plan.intent.get("h3Edit").is_some()
                         && job.plan.intent.get("latentUpscale").is_some())

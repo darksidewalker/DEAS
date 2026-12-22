@@ -368,7 +368,9 @@ async fn h3_session_imported_video_metadata_identifies_backend_parent_without_le
         assert!(clip.get("importedVideo").is_none());
         assert_eq!(
             clip.as_object().unwrap().len(),
-            if clip["modeFamily"].is_null() { 5 } else { 6 }
+            // Width and height ride together, only when both are usable (*Refine a saved clip* names the clip with them).
+            5 + usize::from(!clip["modeFamily"].is_null())
+                + 2 * usize::from(!clip["width"].is_null())
         );
     }
     assert!(rows[1]["modeFamily"].is_null()); // the extension clip reported no family

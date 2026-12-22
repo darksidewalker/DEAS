@@ -29,7 +29,7 @@ import nodes, execution
 loop.run_until_complete(nodes.init_extra_nodes(init_custom_nodes=True))
 # The DEAS adapter as this checkout ships it (the backend's deployed copy may predate it).
 import importlib.util
-for adapter_name in ('image_postprocess', 'sam3_video_window'):
+for adapter_name in ('image_postprocess', 'sam3_video_window', 'h3_stream_video'):
     adapter_spec = importlib.util.spec_from_file_location('deas_' + adapter_name, Path(__file__).resolve().parents[1] / f'src-tauri/src/{adapter_name}.py')
     adapter = importlib.util.module_from_spec(adapter_spec); adapter_spec.loader.exec_module(adapter)
     nodes.NODE_CLASS_MAPPINGS.update(adapter.NODE_CLASS_MAPPINGS)

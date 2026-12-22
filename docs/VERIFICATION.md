@@ -137,6 +137,19 @@ The owner approved the candidate follow-up ("expose Studio's stream toggle for L
 
 > **Version numbers (2026-12-22):** the unreleased numbers 0.4.30–0.4.33 were folded into 0.4.29, the next release after 0.4.28. Entries below name 0.4.29; commit messages and builds from before that day may show the old numbers.
 
+## Refine a saved H3 clip (V-20, issue #96, 0.4.29, 2026-12-22)
+
+**Checked first.** Issue #96 was closed on 2026-12-08 with an answer, not a change: no commit, PR or recipe refined a saved checkpoint. The node pack has no node that loads one either (only *Append* and *Segment Prepare* read clips, while continuing), so DEAS ships `DEAS_H3ClipLoad` in `deas_h3_stream_video.py`; it uses the pack's own `ClipStore`.
+
+**What changed.** Recipe `h3-clip-refine` (`jobs_clip_refine.rs`): saved latent → `DaSiWaH3HiResRegenerate` or `DaSiWaH3TiledUpscale` → `DEAS_H3StreamVideoSave`. No sampler of a new clip, no Director, no checkpoint write; conditioned on the text alone. The clip's width, height and frame count travel with the job and are checked against the checkpoint before anything is loaded. Continuity gains the folded section *Refine a saved clip* (`ContinuityRefine.tsx`), which reads the session only when opened. The session listing now carries width, height and prompt.
+
+**Evidence (CPU, real Core and installed node pack `1e2a4a4`, scratch output folder).**
+- `DEAS_H3ClipLoad` on clips written by the pack's store: a take comes back bit-identical (video and audio); a continued clip stored as a delta comes back as its whole timeline (226 frames, starts with take 1, 377 audio tokens); an unfinished clip, a wrong size, a wrong length, an unknown clip and a path escape are refused; every file in the store is byte-identical afterwards.
+- Offline Core validation of both graphs (`dump_clip_refine_graphs` → `tools/validate_video_graphs.py`, which now also loads this checkout's `h3_stream_video.py`): `valid=True outputs=['7']` twice.
+- Gates: Rust lib **2614/0** (`--test-threads=1`), clippy `-D warnings` clean; `typecheck` clean; `test:core` **343/0**; full `test:ui` **177 files / 2906 tests**; `test:layout` (Chromium) and build green. A first full UI run failed `Workbench.part5` because the section read clips on every opening (fixed: it is folded) and the untouched `Analysis.test.tsx` (green alone twice and in the next full run).
+
+**Open.** No refine pass has run on a GPU: quality against the same-run finish, clips made with references, RAM and seams on long continued clips. No native click-through. The issue is not answered yet.
+
 ## Export without metadata, loose ends (UX-25, 0.4.29, 2026-12-22)
 
 **Reproduced first (FFmpeg n9.1).** `-map 0 -map_metadata -1` on a Matroska file with an attached file failed (*Attachment stream has no mimetype tag*), so nothing could be exported; a PNG or JPEG cover in a FLAC kept its `secret workflow` text in the clean copy.

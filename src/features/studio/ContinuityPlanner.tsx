@@ -9,10 +9,11 @@ import { h3OverlapFrames, isH3OverlapFrames, isLtxOverlapFrames, ltxOverlapFrame
 import { LtxStoryboard } from './LtxStoryboard';
 import type { VideoRef } from './ReferencesPanel';
 import { ContinuityJoin, type ContinuityJoinProps } from './ContinuityJoin';
+import { ContinuityRefine, type ClipRefineSetup } from './ContinuityRefine';
 
-export interface ContinuityPlannerProps { onJoinBusyChange?:ContinuityJoinProps['onBusyChange']; captureTransition?:ContinuityJoinProps['captureTransition']; endpoint?:string; root?:string; forgeContext?:H3Context; /** `ltx` = LTX 2.x tail-pinning continuity (8k+1 overlap grid, full timeline only, no references/video import/Forge/Join); default MiniMax H3. */ family?:'h3'|'ltx'; passes?:number; /** LTX storyboard: the dock prompt, the References media and the overlay opener. */ mainPrompt?:string; onMainPrompt?:(value:string)=>void; refs?:VideoRef[]; onRefs?:(refs:VideoRef[])=>void; onOpenReferences?:()=>void; frames?:{first?:string;last?:string}; allowReferences?:boolean; plan:ContinuityPlan; onChange:(plan:ContinuityPlan)=>void; /** Run the next planned step (or every remaining one in sequence). */ onRun:(all:boolean)=>void; running:boolean; disabled:boolean; /** Set after a step run re-attached the pinned source to the current backend endpoint (issue #87). */ sourceRebound?:boolean }
+export interface ContinuityPlannerProps { /** Refine a saved clip with Generate's current finish (MiniMax H3 only). */ clipRefine?:ClipRefineSetup; onJoinBusyChange?:ContinuityJoinProps['onBusyChange']; captureTransition?:ContinuityJoinProps['captureTransition']; endpoint?:string; root?:string; forgeContext?:H3Context; /** `ltx` = LTX 2.x tail-pinning continuity (8k+1 overlap grid, full timeline only, no references/video import/Forge/Join); default MiniMax H3. */ family?:'h3'|'ltx'; passes?:number; /** LTX storyboard: the dock prompt, the References media and the overlay opener. */ mainPrompt?:string; onMainPrompt?:(value:string)=>void; refs?:VideoRef[]; onRefs?:(refs:VideoRef[])=>void; onOpenReferences?:()=>void; frames?:{first?:string;last?:string}; allowReferences?:boolean; plan:ContinuityPlan; onChange:(plan:ContinuityPlan)=>void; /** Run the next planned step (or every remaining one in sequence). */ onRun:(all:boolean)=>void; running:boolean; disabled:boolean; /** Set after a step run re-attached the pinned source to the current backend endpoint (issue #87). */ sourceRebound?:boolean }
 /** MiniMax H3 continuity planner: planned segments with their own seconds and next action, run one or all; finished steps show the checkpoint clip they produced. */
-export function ContinuityPlanner({endpoint,root,forgeContext,captureTransition,onJoinBusyChange,family='h3',passes=1,mainPrompt='',onMainPrompt,refs=[],onRefs,onOpenReferences,frames,allowReferences=false,plan,onChange,onRun,running,disabled,sourceRebound}:ContinuityPlannerProps){
+export function ContinuityPlanner({clipRefine,endpoint,root,forgeContext,captureTransition,onJoinBusyChange,family='h3',passes=1,mainPrompt='',onMainPrompt,refs=[],onRefs,onOpenReferences,frames,allowReferences=false,plan,onChange,onRun,running,disabled,sourceRebound}:ContinuityPlannerProps){
  const {t}=useI18n();
  const [sessionDraft,setSessionDraft]=useState(plan.session);const sessionHintId=useId();
  useEffect(()=>setSessionDraft(plan.session),[plan.session]);
@@ -92,6 +93,7 @@ export function ContinuityPlanner({endpoint,root,forgeContext,captureTransition,
    {runButtons}
   </div>
   {enabled&&<ContinuityJoin onBusyChange={onJoinBusyChange} captureTransition={captureTransition} endpoint={endpoint} session={plan.session} running={locked} disabled={disabled}/>}
+  {clipRefine&&<ContinuityRefine endpoint={endpoint} session={plan.session} running={locked} setup={clipRefine}/>}
   <p className="media-help">{t('studio.run.cont.hint')}</p>
  </div>;
 }

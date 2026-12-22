@@ -103,7 +103,8 @@ const H3_INPUT_SCALING: [&str; 7] = [
     "Long side with divisible crop",
 ];
 /// Every class the three graphs can emit; prepare() checks each against object_info.
-pub(crate) const VIDEO_NODES: [&str; 44] = [
+pub(crate) const VIDEO_NODES: [&str; 45] = [
+    "DEAS_H3ClipLoad",
     "DEAS_H3StreamVideoSave",
     "DEAS_LTXStreamVideoSave",
     "DEAS_WanStreamVideoSave",
@@ -203,6 +204,10 @@ pub(crate) fn dial_blend_steps(steps: u64) -> u64 {
 /// exclude segment export and full-IMAGE post-processing.
 pub(crate) fn stream_candidate(i: &Value) -> bool {
     let family = i["family"].as_str().unwrap_or_default();
+    // A saved clip's refine pass is always streamed; it has no switch to turn on.
+    if crate::jobs_clip_refine::is_clip_refine(i) {
+        return false;
+    }
     let post = i.get("videoPost");
     let scoped = if is_h3(family) {
         i.get("latentUpscale").is_some() || post.is_some()
@@ -232,7 +237,8 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
 
 /// The fused bounded decode-to-encoder savers (P-02a–c): `streamDecode` on a row without a TVE chain.
 pub(crate) fn stream_decode(i: &Value) -> bool {
-    i["streamDecode"] == true && i.get("videoPost").is_none()
+    crate::jobs_clip_refine::is_clip_refine(i)
+        || (i["streamDecode"] == true && i.get("videoPost").is_none())
 }
 
 /// P-02d: `streamDecode` on a row with a (streamable) TVE chain bounds the processed output instead:
@@ -261,6 +267,7 @@ pub(crate) fn is_video(intent: &Value) -> bool {
         || crate::jobs_video_post::is_enhance(intent)
         || is_join(intent)
         || crate::jobs_face_refine::is_face_refine(intent)
+        || crate::jobs_clip_refine::is_clip_refine(intent)
 }
 
 pub(crate) fn is_join(intent: &Value) -> bool {
@@ -999,6 +1006,7 @@ pub(crate) fn still_dial_rack(i: &Value) -> Option<String> {
 /// prepare() must look up the pinned clip's frame count before compiling this intent.
 pub(crate) fn needs_source_frames(i: &Value) -> bool {
     is_video(i)
+        && !crate::jobs_clip_refine::is_clip_refine(i)
         && i["family"] == "minimax-h3"
         && (((i.get("latentUpscale").is_some() || i["videoPost"].get("derope").is_some())
             && i["h3"]["continuity"]["capture"] == true
@@ -2095,6 +2103,9 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     if crate::jobs_face_refine::is_face_refine(i) {
         return crate::jobs_face_refine::compile(i);
     }
+    if crate::jobs_clip_refine::is_clip_refine(i) {
+        return crate::jobs_clip_refine::compile(i);
+    }
     if crate::jobs_video_post::is_enhance(i) {
         return crate::jobs_video_post::compile_enhance(i);
     }
@@ -2158,7 +2169,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
 /// LoRAs, then the experimental Dial Rack (H3 only), then the Options patches, then the family's
 /// feed-forward chunking; returns the final model link.
 /// `clip` is `None` for model-only chains (Wan high/low, H3).
-fn model_chain(
+pub(crate) fn model_chain(
     g: &mut Value,
     prefix: &str,
     mut model: Value,
@@ -3208,6 +3219,9 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
     }
     if crate::jobs_face_refine::is_face_refine(i) {
         return crate::jobs_face_refine::requirements(i);
+    }
+    if crate::jobs_clip_refine::is_clip_refine(i) {
+        return crate::jobs_clip_refine::requirements(i);
     }
     if crate::jobs_video_post::is_enhance(i) {
         return crate::jobs_video_post::requirements(&i["videoPost"]);

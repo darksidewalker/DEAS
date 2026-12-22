@@ -3398,6 +3398,7 @@ impl Jobs {
             if video
                 && intent["streamDecode"] != true
                 && !crate::jobs_video_post::is_enhance(&intent)
+                && !crate::jobs_clip_refine::is_clip_refine(&intent)
                 && (intent.get("videoPost").is_some() || intent.get("faceRefine").is_some() || intent.get("latentUpscale").is_some())
                 && !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!("DEAS_VideoPostprocessGate")))
             {
@@ -5367,6 +5368,14 @@ async fn read_continuity_session(
             // out of the row when the pack did not report one, so older listings keep the shape the UI already knows.
             if let Some(family) = c["mode_family"].as_str().filter(|m| ["fl2va", "ref2va"].contains(m)) {
                 clip["modeFamily"] = json!(family);
+            }
+            // What *Refine a saved clip* needs to name the clip and rebuild its text.
+            if ["width", "height"].iter().all(|k| h3_video_edge(&c[*k])) {
+                clip["width"] = c["width"].clone();
+                clip["height"] = c["height"].clone();
+            }
+            if let Some(prompt) = c["prompt"].as_str().filter(|p| p.encode_utf16().count() <= 16384) {
+                clip["prompt"] = json!(prompt);
             }
             // ClipStore lists provenance at the clip root; its clip_id is the backend's VAE cache identity.
             let provenance = &c["provenance"];
