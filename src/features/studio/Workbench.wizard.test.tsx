@@ -396,6 +396,46 @@ test('a Movie Maker shot without pictures runs H3 text-to-video at its seconds a
   expect(intent.sourceVideo).toBeUndefined();
 });
 
+test('a Movie Maker LTX scene runs LTX at the film\'s 24 fps with its frame and settings, whatever rate Generate was left at', async () => {
+  localStorage.setItem('deas.pref.studio.run.video', JSON.stringify({ seconds: 3, fps: 50, passes: 1, shiftHigh: 5, shiftLow: 5, shiftVideo: 10, shiftAudio: 3 }));
+  const { applied, props, view } = await videoWorkbench();
+  const handoff: WizardHandoff = { n: 34, wizard: 'movie', strategy: 'seg-2', pipeline: 'i2v', source: 'movie', model: { name: 'LTX2/ltx.safetensors', path: '/m/unet/LTX2/ltx.safetensors' },
+    frames: { first: { name: 'open.png', path: '/pics/open.png', src: 'asset://localhost//pics/open.png' } }, seconds: 5, fps: 24, size: { width: 1216, height: 672 }, sampling: { steps: 7, cfg: 1, sampler: 'euler', scheduler: 'linear_quadratic' }, positive: 'Rain starts', run: true };
+  view.rerender(<I18nProvider><Workbench {...props} wizard={handoff}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(34, undefined, expect.objectContaining({ state: 'running' })), { timeout: 5000 });
+  const intent = vi.mocked(runWorkbenchJob).mock.calls.at(-1)![1] as unknown as Record<string, any>;
+  expect(intent).toMatchObject({ family: 'ltx-2', model: 'LTX2/ltx.safetensors', width: 1216, height: 672, frames: 121, frameRate: 24, steps: 7, positivePrompt: 'Rain starts' });
+  expect(intent.firstFrame).toContain('open.png');
+  expect(intent.ltx.continuity).toBeUndefined();
+});
+
+test('a Movie Maker LTX scene submits frames, keyframes and its source clip together, at the scene\'s own source strength', async () => {
+  localStorage.setItem('deas.pref.studio.run.video.sourceStrength', '0.1');
+  const { applied, props, view } = await videoWorkbench();
+  const pic = (n: string) => ({ name: n, path: `/pics/${n}`, src: `asset://localhost//pics/${n}` });
+  const handoff: WizardHandoff = { n: 36, wizard: 'movie', strategy: 'seg-2', pipeline: 'v2v', source: 'movie', mixed: true, model: { name: 'LTX2/ltx.safetensors', path: '/m/unet/LTX2/ltx.safetensors' },
+    frames: { first: pic('open.png'), last: pic('close.png') }, videoRefs: [vref('mid.png', { second: 2.5, strength: 0.6 })], sourceVideo: clipItem, sourceStrength: 0.7, seconds: 5, fps: 24, size: { width: 1216, height: 672 }, positive: 'Rain', run: true };
+  view.rerender(<I18nProvider><Workbench {...props} wizard={handoff}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(36, undefined, expect.objectContaining({ state: 'running' })), { timeout: 5000 });
+  const intent = vi.mocked(runWorkbenchJob).mock.calls.at(-1)![1] as unknown as Record<string, any>;
+  expect([intent.firstFrame, intent.lastFrame, intent.sourceVideo].map(x => String(x).split('/').at(-1))).toEqual(['open.png', 'close.png', 'street.mp4']);
+  expect(intent.ltx.keyframes).toEqual([{ image: expect.stringContaining('mid.png'), frame: 60, strength: 0.6 }]);
+  expect(intent.ltx.sourceStrength).toBe(0.7);
+});
+
+test.each([['LTX', 'studio.run.continuity.ltx', 'LTX2/ltx.safetensors', '/m/unet/LTX2/ltx.safetensors'], ['H3', 'studio.run.continuity', 'h3.safetensors', '/m/h3']])('a single Movie Maker scene (%s) never runs on the user\'s own Continuity plan', async (_f, key, name, path) => {
+  const mine = { enabled: true, session: 'my-session', outputMode: 'full', steps: [{ id: 'm1', seconds: 3, action: 'mine' }] };
+  localStorage.setItem(`deas.pref.${key}`, JSON.stringify(mine));
+  const { applied, props, view } = await videoWorkbench();
+  const handoff: WizardHandoff = { n: 35, wizard: 'movie', strategy: 'seg-1', pipeline: 't2v', source: 'movie', model: { name, path }, seconds: 5, size: { width: 1216, height: 672 }, positive: 'Anna runs', run: true };
+  view.rerender(<I18nProvider><Workbench {...props} wizard={handoff}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(35, undefined, expect.objectContaining({ state: 'running' })), { timeout: 5000 });
+  const intent = vi.mocked(runWorkbenchJob).mock.calls.at(-1)![1] as unknown as Record<string, any>;
+  expect(intent.positivePrompt).toBe('Anna runs');
+  expect((intent.ltx ?? intent.h3).continuity).toBeUndefined();
+  expect(JSON.parse(localStorage.getItem(`deas.pref.${key}`)!)).toEqual({ ...mine, enabled: false }); // switched off, nothing lost
+});
+
 const vref = (n: string, extra: Record<string, unknown> = {}) => ({ name: n, path: `/pics/${n}`, src: `asset://localhost//pics/${n}`, media: 'image' as const, mediaMode: 'video' as const, second: 0, strength: 1, ...extra });
 test('a Movie Maker scene with references runs H3 REF2VA with exactly those references and their labels', async () => {
   const { applied, props, view } = await videoWorkbench();

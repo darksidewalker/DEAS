@@ -4,7 +4,7 @@
  * manual content is never overwritten, every change is a revision, and stale/rerun bookkeeping reuses the manifest core. Nothing here
  * sends anything: `plannerRequest` only builds the text and states what it contains so the caller can disclose the transfer first.
  */
-import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SegmentLimits } from './movieManifest.ts';
+import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SegmentLimits } from './movieManifest.ts';
 
 /** Where the planner puts a pool file: index into `MovieManifest.media`, as a reference or a frame. */
 export interface PlannedInput { media: number; role: 'reference' | 'first' | 'last' }
@@ -43,7 +43,7 @@ export function inputsLine(i: MovieItem): string {
   for (const r of v.refs ?? []) {
     const what = r.media === 'image' ? 'picture' : r.media === 'audio' || r.mediaMode === 'audio' ? 'sound' : 'clip';
     const note = [r.label, r.description, r.instructions].filter(Boolean).join(' — ');
-    parts.push(`reference ${what}${note ? ` (${note})` : ''}`);
+    parts.push(`${i.family ? `keyframe at ${r.second} s, a` : 'reference'} ${what}${note ? ` (${note})` : ''}`);
   }
   return parts.join('; ');
 }
@@ -331,8 +331,8 @@ function strippedInputs(m: MovieManifest, i: MovieItem, o: ApplyOptions): SceneI
   const planned = new Set((m.media ?? []).filter(x => o.rePlaceMine || x.placedBy === 'plan').map(x => x.path));
   if (!planned.size) return i.inputs;
   const v = i.inputs, keep = (p?: { path: string }) => !!p && !planned.has(p.path);
-  const refs = (v.refs ?? []).filter(r => !planned.has(r.path));
-  const inputs: SceneInputs = { ...(keep(v.first) ? { first: v.first } : {}), ...(keep(v.last) ? { last: v.last } : {}), ...(keep(v.source) ? { source: v.source } : {}), ...(refs.length ? { refs } : {}) };
+  const refs = (v.refs ?? []).filter(r => !!i.family || !planned.has(r.path)); // LTX keyframes are only ever the user's
+  const inputs: SceneInputs = { ...(keep(v.first) ? { first: v.first } : {}), ...(keep(v.last) ? { last: v.last } : {}), ...(keep(v.source) ? { source: v.source, ...(v.sourceStrength !== undefined ? { sourceStrength: v.sourceStrength } : {}) } : {}), ...(refs.length ? { refs } : {}) };
   return Object.keys(inputs).length ? inputs : undefined;
 }
 /** The movie as a suggested plan sees it: the placements it may redo are taken out (what the planner reads and is checked against). */
@@ -406,7 +406,9 @@ export function applyPlan(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {
     const cur = old[n];
     // A scene keeps its own inputs; the plan's placements are added to them (references next to references, within H3's counts —
     // never next to frames), and an empty scene simply takes them.
-    const placed = plannedInputs(next, s.inputs);
+    const planned = plannedInputs(next, s.inputs);
+    // An LTX reference is a keyframe, not a likeness: references planned for such a scene are left out.
+    const placed = cur?.family && planned?.refs ? (({ refs: _r, ...frames }) => Object.keys(frames).length ? frames : undefined)(planned) : planned;
     if (cur) { if (!untouched(cur, o)) { const merged = mergeInputs(strippedInputs(m, cur, o), placed); next = reviseItem(next, cur.id, { ...segmentPatch(s, storyId), ...(merged ? { inputs: merged } : {}) }); } return; }
     let k = n + 1; while (used.has(`seg-${k}`)) k++;
     const id = `seg-${k}`; used.add(id);
@@ -437,6 +439,7 @@ export function applyPlan(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {
     const view = withoutPlanPlacements(m, o);
     if (next.media) next = { ...next, media: next.media.map(x => placedNow.has(x.path) && !placedByUser(view, x.path).length ? { ...x, placedBy: 'plan' as const } : x) };
   }
+  next = cutForeignSeams(next);
   // Media kept in every scene go into every scene the plan made or changed (made scenes stay as they are).
   next = ensureEverywhere(next, i => i.state !== 'done').movie;
   const total = Math.round(segs(next).reduce((a, i) => a + (i.seconds ?? 0), 0) * 1000) / 1000;
@@ -463,3 +466,6 @@ export function h3ActualSeconds(seconds: number, continuous: boolean): number {
     : (() => { const n = Math.max(5, Math.round(seconds * 24)); return n + (((5 - (n % 17)) % 17) + 17) % 17; })();
   return frames / 24;
 }
+/** Seconds a scene's own model produces: MiniMax H3 as above, LTX on its 8k+1 grid (`videoIntent.ts::videoFrames`), both at 24 fps. */
+export const sceneActualSeconds = (scene: Pick<MovieItem, 'seconds' | 'family'>, continued: boolean): number =>
+  scene.family ? Math.max(9, Math.round((scene.seconds ?? 0) * 24 / 8) * 8 + 1) / 24 : h3ActualSeconds(scene.seconds ?? 0, continued);

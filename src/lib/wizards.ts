@@ -79,6 +79,10 @@ export interface WizardHandoff {
   sampling?: { steps: number; cfg: number; sampler: string; scheduler: string };
   /** Video step (`source: 'video'`): `picture` is the edited first frame; `sourceVideo` the clip (`v2v` only) with its guide strength; `seconds` the length. */
   sourceVideo?: WizardPicture; sourceStrength?: number; seconds?: number;
+  /** Movie Maker scene of a family with a free frame rate (LTX): the film's rate, so the scene has the length the plan says. */
+  fps?: number;
+  /** Movie Maker scene of a family that takes frames, references and a source clip together (LTX); without it a take uses one kind. */
+  mixed?: true;
   /** Movie Maker shot (`source: 'movie'`, `t2v` or `ref2v`): there is no `picture`; `references` are the cast pictures, `labels`/`notes` the Director picture label and the description per reference (same order). */
   labels?: (string | undefined)[]; notes?: (string | undefined)[];
   /** Movie Maker chain: the chain's own in-memory continuity plan (steps = shots, in order) and the shot ids, step for step. Generate holds it apart from the user's saved plan. */

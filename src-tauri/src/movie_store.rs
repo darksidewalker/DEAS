@@ -67,7 +67,7 @@ fn scene_inputs_problem(v: &Value) -> Option<&'static str> {
         return Some("bad scene inputs");
     };
     if o.keys()
-        .any(|k| !["first", "last", "source", "refs"].contains(&k.as_str()))
+        .any(|k| !["first", "last", "source", "sourceStrength", "refs"].contains(&k.as_str()))
     {
         return Some("bad scene inputs");
     }
@@ -77,6 +77,12 @@ fn scene_inputs_problem(v: &Value) -> Option<&'static str> {
                 return Some("bad scene inputs");
             }
         }
+    }
+    // How closely an LTX scene follows its source clip.
+    if o.get("sourceStrength")
+        .is_some_and(|s| !in_range(s, 0.0, 1.0) || !o.contains_key("source"))
+    {
+        return Some("bad scene inputs");
     }
     let refs = o.get("refs")?;
     let Some(refs) = refs.as_array() else {
@@ -410,6 +416,7 @@ pub fn problem(m: &Value) -> Option<&'static str> {
             "entry",
             "exit",
             "model",
+            "family",
             "remake",
             "forged",
         ]
@@ -467,6 +474,12 @@ pub fn problem(m: &Value) -> Option<&'static str> {
                     .is_some_and(|m| (1..=300).contains(&m.len()) && !m.contains('\0'))
             }) {
                 return Some("bad shot model");
+            }
+            // A scene model that is not MiniMax H3: always named together with its family.
+            if i.get("family").is_some_and(|f| {
+                !matches!(f.as_str(), Some("ltx-2" | "ltx-2.5")) || i.get("model").is_none()
+            }) {
+                return Some("bad shot family");
             }
             if let Some(d) = i.get("dialogue") {
                 let ok = d.as_array().is_some_and(|a| {

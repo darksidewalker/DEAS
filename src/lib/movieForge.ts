@@ -53,7 +53,7 @@ export function sceneBrief(m: MovieManifest, scene: MovieItem): string {
 export function sceneForgeRequest(m: MovieManifest, sceneId: string, s: SceneForgeSettings): { request: H3Request } | { blocked: 'noScene' | 'noText' | 'noWriter' } {
   const scene = m.items.find(i => i.id === sceneId && i.kind === 'segment');
   if (!scene) return { blocked: 'noScene' };
-  const family = 'minimax-h3';
+  const family = scene.family ?? 'minimax-h3';
   if (sceneWriter(family) !== 'h3') return { blocked: 'noWriter' };
   const brief = sceneBrief(m, scene);
   if (!scene.text.trim()) return { blocked: 'noText' };

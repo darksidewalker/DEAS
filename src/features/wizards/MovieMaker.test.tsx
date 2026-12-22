@@ -8,6 +8,7 @@ import { setMusicOn, setMusicPrompt } from '../../lib/movieMusic';
 import { applyPlan } from '../../lib/movieStory';
 import * as assembleRun from '../../lib/movieAssembleRun';
 
+vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }) }));
 vi.mock('../../lib/movieAssembleRun', () => ({ realAssembleDeps: vi.fn(), stopAssemblyJob: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true, convertFileSrc: (p: string) => `asset://${p}`, Channel: class { onmessage: (e: unknown) => void = () => undefined; } }));
 
@@ -742,6 +743,40 @@ it('every shot can have its own model and LoRAs; continued shots inherit; the ha
   expect(onPrepare.mock.calls[1][0].loras).toBeUndefined();
   pick('seg-3'); fireEvent.click(box('seg-3').querySelector('[data-movie-lora-remove]')!);
   expect(box('seg-3').querySelector('[data-movie-lora]')).toBeNull();
+});
+
+it('a scene can use an LTX model: its own LoRAs and inputs, no seamless join, handed over at 24 fps and its clip recorded', async () => {
+  let m = applyPlan(setBrief(newMovie('movie-ltx', 'Film'), { story: 's' }), { lore: 'L', segments: ['A', 'B', 'C'].map((title, n) => ({ title, prompt: title, seconds: 5, continuous: n > 0, dialogue: [] })) });
+  stored[m.id] = JSON.stringify(m);
+  const ltx = { category: 'diffusion_models', name: 'LTX2/ltx-2.5-distilled.safetensors', path: '/m/ltx', family: 'ltx-2.5' };
+  const loras = [{ category: 'loras', name: 'h3-style.safetensors', path: '/l/h', family: 'minimax-h3' }, { category: 'loras', name: 'ltx-style.safetensors', path: '/l/l', family: 'ltx-2' }];
+  const onPrepare = vi.fn();
+  const ui = (outcome?: any, handoff?: number) => <I18nProvider><MovieMaker root="/env" endpoint="http://backend" models={[h3, ltx, ...loras] as any} onPrepare={onPrepare} outcome={outcome} handoff={handoff}/></I18nProvider>;
+  const view = render(ui());
+  fireEvent.click(await waitFor(() => { const b = q(`[data-movie-open="${m.id}"]`); expect(b).toBeTruthy(); return b; }));
+  await waitFor(() => expect(q('[data-movie-timeline]')).toBeTruthy());
+  fireEvent.change(q('[data-movie-transition="seg-2"]'), { target: { value: 'cut' } }); // a chain's own scenes inherit its model
+  fireEvent.change(inScene('seg-2', '[data-movie-shot-own-model]'), { target: { value: ltx.name } });
+  expect(inScene('seg-2', '[data-movie-shot-own-model] optgroup').getAttribute('label')).toBe('LTX 2.5');
+  expect(inScene('seg-2', '[data-movie-shot-ltx]').textContent).toContain('LTX scene');
+  expect(inScene('seg-2', '[data-movie-shot-sampling-note]').textContent).toContain('8');
+  expect(inScene('seg-2', '[data-movie-seg-actual]').textContent).toContain('5.04');
+  // The seam behind it became a cut, and neither side offers a seamless join.
+  for (const id of ['seg-2', 'seg-3']) {
+    const sel = q(`[data-movie-transition="${id}"]`) as HTMLSelectElement;
+    expect([sel.value, (sel.querySelector('option[value="seamless"]') as HTMLOptionElement).disabled]).toEqual(['cut', true]);
+  }
+  fireEvent.click(inScene('seg-2', '[data-movie-lora-add]'));
+  expect([...(inScene('seg-2', '[data-movie-lora-name]') as unknown as HTMLSelectElement).options].map(o => o.value)).toEqual(['ltx-style.safetensors']);
+  // Its inputs offer every LTX role; the source clip brings its strength.
+  fireEvent.click(inScene('seg-2', '[data-movie-scene-inputs-open]'));
+  await waitFor(() => expect(q('[data-video-roles]')).toBeTruthy());
+  expect([...(q('[data-video-roles] select') as HTMLSelectElement).options].map(o => o.value)).toEqual(['first', 'last', 'both', 'reference', 'source']);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  fireEvent.click(inScene('seg-2', '[data-movie-shot-make]'));
+  expect(onPrepare.mock.calls[0][0]).toMatchObject({ strategy: 'seg-2', pipeline: 't2v', model: { name: ltx.name, path: '/m/ltx' }, fps: 24, seconds: 5, loras: [{ name: 'ltx-style.safetensors', strength: 1 }], sampling: { steps: 8, cfg: 1 }, run: true });
+  view.rerender(ui({ n: 1, run: { state: 'succeeded', job: { id: 'j1' }, picture: vid('/out/b.mp4') } }, 1));
+  await waitFor(() => expect(stateOf('seg-2')).toBe('made'));
 });
 
 it('a LoRA or model that is no longer installed blocks that shot with its name', async () => {

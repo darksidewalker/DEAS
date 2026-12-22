@@ -24,6 +24,7 @@ export function chainHandoff(m: MovieManifest, chain: Chain, index: number, defa
   if (referenceMode && chain.ids.length > 1) return { blocked: 'wizards.movie.shot.audioNoChain' };
   const shots = chain.ids.map(id => m.items.find(i => i.id === id && i.kind === 'segment')!);
   if (shots.some(s => !s)) return { blocked: 'wizards.movie.shot.unknown' };
+  if (chain.ids.length > 1 && shots.some(s => s.family)) return { blocked: 'wizards.movie.shot.ltxSeamless' };
   // The continuity plan carries one model and one LoRA set for the whole chain: the first shot's (continued shots inherit them).
   const settings = shotSettings(shots[0], defaultModel, env);
   if ('blocked' in settings) return settings;

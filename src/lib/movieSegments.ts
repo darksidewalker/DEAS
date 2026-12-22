@@ -4,7 +4,7 @@
  * (a cut) are handled; continued shots need H3 Continuity and are reported as not supported yet. Nothing here runs anything.
  */
 import { completeItem, failItem, type MovieItem, type MovieManifest } from './movieManifest.ts';
-import { h3ActualSeconds } from './movieStory.ts';
+import { sceneActualSeconds } from './movieStory.ts';
 import type { WizardHandoff, WizardPicture } from './wizards.ts';
 import { renderCanvas, renderSampling } from './movieRender.ts';
 
@@ -29,19 +29,33 @@ export function sceneParts(scenes: MovieItem[], toSrc: (path: string) => string)
   if (first?.source) return { pipeline: 'v2v', source: pic(first.source), ...(frames ? { frames } : {}) };
   return frames ? { pipeline: 'i2v', frames } : { pipeline: 't2v' };
 }
+/** Keyframes of one LTX scene (`jobs_video.rs`: 1–8 `ltx.keyframes`). */
+export const LTX_KEYFRAME_LIMIT = 8;
+/** An LTX scene's inputs: frames, keyframe pictures at their second and a source clip, all together (`family.video.mixReferences`). */
+export function ltxParts(scene: MovieItem, toSrc: (path: string) => string): (SceneHandoffParts & { sourceStrength?: number }) | { blocked: string } {
+  const v = scene.inputs ?? {}, refs = v.refs ?? [];
+  if (refs.length > LTX_KEYFRAME_LIMIT || refs.some(r => r.media !== 'image')) return { blocked: 'wizards.movie.shot.ltxInputs' };
+  const pic = (x: { path: string }): WizardPicture => ({ name: fileName(x.path), path: x.path, src: toSrc(x.path) });
+  return {
+    pipeline: v.source ? 'v2v' : refs.length ? 'ref2v' : v.first || v.last ? 'i2v' : 't2v',
+    ...(v.first || v.last ? { frames: { ...(v.first ? { first: pic(v.first) } : {}), ...(v.last ? { last: pic(v.last) } : {}) } } : {}),
+    ...(refs.length ? { videoRefs: refs.map(r => ({ ...r, strength: Math.min(1, r.strength), name: fileName(r.path), src: toSrc(r.path) })) } : {}),
+    ...(v.source ? { source: pic(v.source), sourceStrength: v.sourceStrength ?? 1 } : {}),
+  };
+}
 /** What Generate has installed, so a shot's own model and LoRAs can be checked before anything is handed over. */
-export interface ShotEnv { resolveModel: (name: string) => { name: string; path: string } | undefined; hasLora: (name: string) => boolean }
+export interface ShotEnv { resolveModel: (name: string) => { name: string; path: string; /** Absent = MiniMax H3. */ family?: string } | undefined; hasLora: (name: string, family?: string) => boolean }
 export type ShotBlock = { blocked: 'wizards.movie.shot.modelMissing' | 'wizards.movie.shot.loraMissing'; detail: string };
 /** The model and LoRAs a shot is made with: its own model when set (it must be installed), else the default; its LoRAs must all be installed. */
 export function shotSettings(shot: MovieItem, defaultModel: { name: string; path: string }, env?: ShotEnv): { model: { name: string; path: string }; loras: { name: string; strength: number }[] } | ShotBlock {
   let model = defaultModel;
   if (shot.model) {
     const own = env?.resolveModel(shot.model);
-    if (env && !own) return { blocked: 'wizards.movie.shot.modelMissing', detail: shot.model };
-    if (own) model = own;
+    if (env && (!own || (own.family ?? SHOT_FAMILY) !== (shot.family ?? SHOT_FAMILY))) return { blocked: 'wizards.movie.shot.modelMissing', detail: shot.model };
+    if (own) model = { name: own.name, path: own.path };
   }
   const loras = (shot.loras ?? []).map(l => ({ name: l.name, strength: l.strength }));
-  const gone = env ? loras.find(l => !env.hasLora(l.name)) : undefined;
+  const gone = env ? loras.find(l => !env.hasLora(l.name, shot.family)) : undefined;
   if (gone) return { blocked: 'wizards.movie.shot.loraMissing', detail: gone.name };
   return { model, loras };
 }
@@ -49,7 +63,7 @@ export function shotSettings(shot: MovieItem, defaultModel: { name: string; path
 export function shotOffset(m: MovieManifest, shotId: string): number {
   const shots = m.items.filter(i => i.kind === 'segment');
   const at = shots.findIndex(s => s.id === shotId);
-  return shots.slice(0, Math.max(at, 0)).reduce((a, s, n) => a + h3ActualSeconds(s.seconds ?? 0, !!s.continuous && n > 0), 0);
+  return shots.slice(0, Math.max(at, 0)).reduce((a, s, n) => a + sceneActualSeconds(s, !!s.continuous && n > 0), 0);
 }
 export type AudioBlock = { blocked: 'wizards.movie.shot.audioNeedsPicture' | 'wizards.movie.shot.audioTrackShort' | 'wizards.movie.shot.audioNoChain' | 'wizards.movie.shot.audioClipLength'; detail?: string };
 /** The music track as the shot's audio reference: its slice of the track (start = the shot's place in the film, length = the shot's seconds). Reference mode only. */
@@ -86,10 +100,16 @@ export function shotHandoff(m: MovieManifest, segmentId: string, defaultModel: {
   if (!shot) return { blocked: 'wizards.movie.shot.unknown' };
   const order = m.items.filter(i => i.kind === 'segment');
   if (shot.continuous && order[0]?.id !== shot.id) return { blocked: 'wizards.movie.shot.continued' };
+  const ltx = shot.family;
+  if (ltx) {
+    // *Auto* lets each family pick its own canvas; the film needs one.
+    if (m.aspect === 'auto') return { blocked: 'wizards.movie.shot.ltxAspect' };
+    if (track) return { blocked: 'wizards.movie.shot.ltxAudio' };
+  }
   const settings = shotSettings(shot, defaultModel, env);
   if ('blocked' in settings) return settings;
   const { model, loras } = settings;
-  const parts = sceneParts([shot], toSrc);
+  const parts: ReturnType<typeof ltxParts> = ltx ? ltxParts(shot, toSrc) : sceneParts([shot], toSrc);
   if ('blocked' in parts) return parts;
   const pictures = !!parts.videoRefs?.some(r => r.media === 'image');
   const audio = track ? shotAudio(m, shot, pictures, track, toSrc) : undefined;
@@ -99,8 +119,8 @@ export function shotHandoff(m: MovieManifest, segmentId: string, defaultModel: {
     skipped: 0,
     handoff: {
       wizard: 'movie', strategy: shot.id, pipeline, source: 'movie', model,
-      ...(parts.frames ? { frames: parts.frames } : {}), ...(parts.videoRefs ? { videoRefs: parts.videoRefs } : {}), ...(parts.source ? { sourceVideo: parts.source } : {}),
-      positive: shotPrompt(m, shot), ...movieCanvas(m), ...renderSampling(m, shot, SHOT_FAMILY, model.name, defaultModel.name), seconds: shot.seconds, run, ...(loras.length ? { loras } : {}), ...(audio ? audio : {}),
+      ...(parts.frames ? { frames: parts.frames } : {}), ...(parts.videoRefs ? { videoRefs: parts.videoRefs } : {}), ...(parts.source ? { sourceVideo: parts.source } : {}), ...(ltx ? { mixed: true as const } : {}), ...(parts.sourceStrength !== undefined ? { sourceStrength: parts.sourceStrength } : {}),
+      positive: shotPrompt(m, shot), ...movieCanvas(m), ...renderSampling(m, shot, ltx ?? SHOT_FAMILY, model.name, defaultModel.name), seconds: shot.seconds, ...(ltx ? { fps: 24 } : {}), run, ...(loras.length ? { loras } : {}), ...(audio ? audio : {}),
     },
   };
 }

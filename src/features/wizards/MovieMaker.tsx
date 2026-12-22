@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { LORA_STRENGTH, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest } from '../../lib/movieManifest';
+import { LORA_STRENGTH, SCENE_FAMILIES, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest } from '../../lib/movieManifest';
 import type { LlmModel } from '../../lib/llm';
-import { applyMusic, applyPlan, h3ActualSeconds, inputsLine, withoutPlanPlacements, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
+import { applyMusic, applyPlan, inputsLine, sceneActualSeconds, withoutPlanPlacements, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
 import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestScene } from '../../lib/movieStoryRun';
 import { CONTEXT_CHOICES, DEFAULT_CONTEXT, WANTED_FIT_KEYS, wantedFit, wantedFor, composePlan, existingSceneContext, outlineRequest, outlineSceneContext, reviewWindows, type ContinuityIssue, type Outline, type WrittenScene } from '../../lib/moviePlanSteps';
-import { recordShotRun, shotHandoff } from '../../lib/movieSegments';
+import { recordShotRun, shotHandoff, type ShotEnv } from '../../lib/movieSegments';
 import { chainHandoff, chainOf } from '../../lib/movieChainRun';
 import { MUSIC_FAMILIES, isRestrictedMusicFamily, lyricsFit, mixMusic, musicInfo, mixPlan, musicHandoff, musicSeconds, pickMusic, recordGeneratedMusic, recordScore, setMusicFields, setMusicLoras, setMusicOn, setMusicPrompt, styleText } from '../../lib/movieMusic';
 import { MUSIC_BPM, MUSIC_PRESETS, musicPreset, presetDialect, presetName, styleFor } from '../../lib/musicPresets';
@@ -61,6 +61,9 @@ const languageLabel = (code: string, locale: string) => { try { return `${new In
  * submits a job or analyses a picture, and reopening a saved movie never resumes anything.
  */
 const PLAN_FAMILY = 'minimax-h3';
+const familyData = (id: string) => (builtinFamilies as { id: string; name: string; loraFamily?: string }[]).find(f => f.id === id);
+/** The family a model family's LoRAs are listed under (LTX 2.5 takes LTX 2.3's). */
+const loraFamilyOf = (id: string) => familyData(id)?.loraFamily ?? id;
 export interface MovieMakerProps {
   /** The environment root Prompt Forge and Chat use for their LLM configuration and models (not the models folder). */
   root?: string;
@@ -148,7 +151,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   // The default video model is part of the movie (its Steps/CFG belong to it); the first installed one when unset or gone.
   const render = movieRender(movie);
   const h3Model = h3Models.find(m => m.name === render.model) ?? h3Models[0];
-  const startFor = (shot?: MovieItem) => shotSampling(movie, shot, SHOT_FAMILY, shot?.model || h3Model?.name || '', h3Model?.name ?? '');
+  const startFor = (shot?: MovieItem) => shotSampling(movie, shot, shot?.family ?? SHOT_FAMILY, shot?.model || h3Model?.name || '', h3Model?.name ?? '');
   const movieSampling = startFor();
   const variant = h3Model ? modelVariant(SHOT_FAMILY, h3Model.name) : undefined;
   const fixedSize = movieSize(movie.aspect, render.resolution, SHOT_FAMILY);
@@ -167,25 +170,19 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   // A shot's own model and LoRAs are checked against what is installed before anything is handed over.
   const modelsRef = useRef(models); modelsRef.current = models;
   const h3Loras = models ? models.filter(x => x.category === 'loras' && x.family === PLAN_FAMILY) : [];
-  const env = {
-    resolveModel: (name: string) => { const x = h3Models.find(y => y.name === name); return x && { name: x.name, path: x.path }; },
-    hasLora: (name: string) => h3Loras.some(x => x.name === name),
-  };
+  // A scene may use an LTX model of its own (UX-22d7b1); the movie's default model stays MiniMax H3.
+  const ltxModels = models ? modelsForFamilies(SCENE_FAMILIES, models) : [];
+  const lorasFor = (g: MovieItem) => g.family ? (models ?? []).filter(x => x.category === 'loras' && x.family === loraFamilyOf(g.family!)) : h3Loras;
+  const envOf = (all: readonly WizardModel[]): ShotEnv => ({
+    resolveModel: name => { const x = modelsForFamilies([PLAN_FAMILY, ...SCENE_FAMILIES], all).find(y => y.name === name); return x && { name: x.name, path: x.path, ...(isSceneFamily(x.family) ? { family: x.family } : {}) }; },
+    hasLora: (name, family) => all.some(x => x.category === 'loras' && x.name === name && x.family === (family ? loraFamilyOf(family) : PLAN_FAMILY)),
+  });
+  const env = envOf(models ?? []);
   const sceneCtxFor = (m: MovieManifest): SceneInputContext => {
-    const all = modelsRef.current;
-    const h3List = all ? modelsForFamilies([PLAN_FAMILY], all) : [];
-    const loras = all ? all.filter(x => x.category === 'loras' && x.family === PLAN_FAMILY) : [];
+    const all = modelsRef.current ?? [];
+    const h3List = modelsForFamilies([PLAN_FAMILY], all);
     const def = h3List.find(x => x.name === movieRender(m).model) ?? h3List[0];
-    const tInfo = trackInfoRef.current;
-    return {
-      defaultModel: def && { name: def.name, path: def.path },
-      toSrc: convertFileSrc,
-      env: {
-        resolveModel: (name: string) => { const x = h3List.find(y => y.name === name); return x && { name: x.name, path: x.path }; },
-        hasLora: (name: string) => loras.some(x => x.name === name),
-      },
-      track: tInfo ?? undefined,
-    };
+    return { defaultModel: def && { name: def.name, path: def.path }, toSrc: convertFileSrc, env: envOf(all), track: trackInfoRef.current ?? undefined };
   };
   const makeShot = (id: string, run: boolean, origin: ShotOrigin = 'manual'): boolean => {
     if (isGenBusy() || !onPrepare || !h3Model) return false;
@@ -195,7 +192,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     if ('blocked' in r) { setError(r.detail ? `${t(r.blocked)} ${r.detail}` : t(r.blocked)); return false; }
     const shot = cur.items.find(i => i.id === id && i.kind === 'segment');
     const found = chainOf(cur, id), isContinued = !!found && found.chain.ids[0] !== id;
-    const sub = captureSceneSubmission((handoff ?? 0) + 1, draftRef.current, cur, epochsRef.current, [id], [shot?.seconds ? h3ActualSeconds(shot.seconds, isContinued) : undefined], run, origin, false, sceneCtxFor(cur));
+    const sub = captureSceneSubmission((handoff ?? 0) + 1, draftRef.current, cur, epochsRef.current, [id], [shot?.seconds ? sceneActualSeconds(shot, isContinued) : undefined], run, origin, false, sceneCtxFor(cur));
     if (!sub) { setError(t('wizards.movie.staleSubmission')); logMovieNotice('submission-stale'); return false; }
     setError(''); setNote(r.skipped ? t('wizards.movie.shot.skipped', { count: String(r.skipped) }) : '');
     setPending(sub); setChainActive(false); setShotState(run ? { draft: sub.draft, id, state: 'queued' } : null);
@@ -1034,7 +1031,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     <section className="wizards-step movie-section" data-movie-scenes>
       <div className="wizards-step-head">
         <h4 className="movie-section-title"><span className="movie-step-n">{steps[2].n}</span> {t('wizards.movie.steps.scenes')}</h4>
-        <span className="forge-note" data-movie-length>{t('wizards.movie.scenesLength', { seconds: String(scenesSeconds(movie)), actual: String(Math.round(segments.reduce((a, g, n) => a + h3ActualSeconds(g.seconds ?? 0, !!g.continuous && n > 0), 0) * 100) / 100) })}</span>
+        <span className="forge-note" data-movie-length>{t('wizards.movie.scenesLength', { seconds: String(scenesSeconds(movie)), actual: String(Math.round(segments.reduce((a, g, n) => a + sceneActualSeconds(g, !!g.continuous && n > 0), 0) * 100) / 100) })}</span>
       </div>
       <p className="forge-note">{t('wizards.movie.scenesHint')}</p>
       {!!segments.length && !h3Model && <p className="forge-note" data-movie-shot-nomodel>{t('wizards.movie.shot.noModel')}</p>}
@@ -1115,11 +1112,13 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
             <summary className="forge-note">{t('wizards.movie.shot.settings', { count: String(g.loras?.length ?? 0) })}</summary>
             {continued(g.id) ? <p className="forge-note" data-movie-shot-inherits>{t('wizards.movie.shot.inherits')}</p> : <>
               <label className="forge-field"><span>{t('wizards.movie.shot.ownModel')}</span>
-                <select data-movie-shot-own-model value={g.model ?? ''} disabled={!!g.locked} onChange={e => change(m => setShotModel(m, g.id, e.target.value || null))}>
+                <select data-movie-shot-own-model value={g.model ?? ''} disabled={!!g.locked} onChange={e => { const x = ltxModels.find(y => y.name === e.target.value); if (!x !== !g.family && (g.inputs?.refs?.length || g.inputs?.source) && !window.confirm(t('wizards.movie.shot.ltxDropInputs'))) return; change(m => setShotModel(m, g.id, e.target.value || null, x && isSceneFamily(x.family) ? x.family : undefined)); }}>
                   <option value="">{t('wizards.movie.shot.defaultModel', { name: h3Model?.name ?? '—' })}</option>
-                  {g.model && !h3Models.some(x => x.name === g.model) && <option value={g.model}>{g.model}</option>}
+                  {g.model && ![...h3Models, ...ltxModels].some(x => x.name === g.model) && <option value={g.model}>{g.model}</option>}
                   {h3Models.map(x => <option key={x.path} value={x.name}>{x.name}</option>)}
+                  {SCENE_FAMILIES.map(f => { const list = ltxModels.filter(x => x.family === f); return !!list.length && <optgroup key={f} label={familyData(f)?.name ?? f}>{list.map(x => <option key={x.path} value={x.name}>{x.name}</option>)}</optgroup>; })}
                 </select></label>
+              {g.family && <p className="forge-note" data-movie-shot-ltx>{t('wizards.movie.shot.ltxNote')}</p>}
               {(() => { const eff = startFor(g); return <div className="wizards-row" data-movie-shot-sampling={g.id}>
                 <label className="forge-note">{t('studio.run.steps')} <input type="number" data-movie-shot-steps min={SAMPLING_LIMITS.steps[0]} max={SAMPLING_LIMITS.steps[1]} step={1} value={g.sampling?.steps ?? ''} placeholder={String(eff?.steps ?? '')} disabled={!!g.locked}
                   onChange={e => { const v = Number(e.target.value); change(m => setShotSampling(m, g.id, { ...g.sampling, steps: e.target.value === '' || !Number.isFinite(v) ? undefined : v })); }}/></label>
@@ -1130,14 +1129,14 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
               {(g.loras ?? []).map(l => <div className="wizards-row" key={l.name} data-movie-lora={l.name}>
                 <select aria-label={t('wizards.movie.shot.loraName')} data-movie-lora-name value={l.name} disabled={!!g.locked}
                   onChange={e => change(m => setShotLoras(m, g.id, (g.loras ?? []).map(x => x.name === l.name ? { ...x, name: e.target.value } : x)))}>
-                  <option value={l.name}>{l.name}{h3Loras.some(x => x.name === l.name) ? '' : ` — ${t('wizards.movie.shot.loraGone')}`}</option>
-                  {h3Loras.filter(x => x.name !== l.name && !(g.loras ?? []).some(y => y.name === x.name)).map(x => <option key={x.path} value={x.name}>{x.name}</option>)}
+                  <option value={l.name}>{l.name}{lorasFor(g).some(x => x.name === l.name) ? '' : ` — ${t('wizards.movie.shot.loraGone')}`}</option>
+                  {lorasFor(g).filter(x => x.name !== l.name && !(g.loras ?? []).some(y => y.name === x.name)).map(x => <option key={x.path} value={x.name}>{x.name}</option>)}
                 </select>
                 <input type="number" aria-label={t('wizards.movie.shot.loraStrength', { name: l.name })} data-movie-lora-strength min={LORA_STRENGTH[0]} max={LORA_STRENGTH[1]} step={0.05} value={l.strength} disabled={!!g.locked}
                   onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v)) change(m => setShotLoras(m, g.id, (g.loras ?? []).map(x => x.name === l.name ? { ...x, strength: v } : x))); }}/>
                 <button type="button" className="forge-ghost" data-movie-lora-remove disabled={!!g.locked} aria-label={t('wizards.movie.shot.loraRemove', { name: l.name })} onClick={() => change(m => setShotLoras(m, g.id, (g.loras ?? []).filter(x => x.name !== l.name)))}>{t('wizards.movie.castRemove')}</button>
               </div>)}
-              {(() => { const free = h3Loras.find(x => !(g.loras ?? []).some(l => l.name === x.name)); return <button type="button" className="forge-ghost" data-movie-lora-add disabled={!!g.locked || !free || (g.loras?.length ?? 0) >= 8} title={h3Loras.length ? undefined : t('wizards.movie.shot.noLora')}
+              {(() => { const free = lorasFor(g).find(x => !(g.loras ?? []).some(l => l.name === x.name)); return <button type="button" className="forge-ghost" data-movie-lora-add disabled={!!g.locked || !free || (g.loras?.length ?? 0) >= 8} title={lorasFor(g).length ? undefined : t('wizards.movie.shot.noLora')}
                 onClick={() => free && change(m => setShotLoras(m, g.id, [...(g.loras ?? []), { name: free.name, strength: 1 }]))}>{t('wizards.movie.shot.loraAdd')}</button>; })()}
             </>}
           </details>
@@ -1149,7 +1148,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
           {g.state === 'done' && !continued(g.id) && <p className="forge-note" data-movie-shot-again-note>{t('wizards.movie.shot.againHint')}</p>}
           {currentShotState?.id === g.id && currentShotState.error && <p className="error-message" role="alert" data-movie-shot-error>{currentShotState.error}</p>}
           {g.state === 'done' && (() => { const out = g.revisions.find(r => r.n === g.revision)?.result?.outputId; return out && /\.(mp4|webm|mkv|mov)$/i.test(out) ? <MoviePlayer path={out} media="video" toSrc={convertFileSrc} data-movie-shot-video/> : null; })()}
-          <p className="forge-note" data-movie-seg-actual>{t('wizards.movie.plan.actual', { seconds: (Math.round(h3ActualSeconds(g.seconds ?? 0, !!g.continuous) * 100) / 100).toString() })}</p>
+          <p className="forge-note" data-movie-seg-actual>{t('wizards.movie.plan.actual', { seconds: (Math.round(sceneActualSeconds(g, !!g.continuous) * 100) / 100).toString() })}</p>
           {(g.dialogue ?? []).map((d, k) => <p key={k} className="forge-note" data-movie-seg-line>{t('wizards.movie.plan.line', { name: d.speaker, line: d.line })}</p>)}
       </div>
     </MoviePanel>; })()}
@@ -1233,7 +1232,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
 
       </div>
     </MoviePanel>}
-      {inputsOpen && (() => { const g = segments.find(i => i.id === inputsOpen); return g ? <SceneInputs family="minimax-h3" title={g.title || t('wizards.movie.scene.untitled', { n: String(segments.indexOf(g) + 1) })} inputs={g.inputs} seconds={g.seconds ?? 5} roots={mediaRoots} endpoint={endpoint} root={root} toSrc={convertFileSrc}
+      {inputsOpen && (() => { const g = segments.find(i => i.id === inputsOpen); return g ? <SceneInputs family={g.family ? 'ltx-2' : 'minimax-h3'} title={g.title || t('wizards.movie.scene.untitled', { n: String(segments.indexOf(g) + 1) })} inputs={g.inputs} seconds={g.seconds ?? 5} roots={mediaRoots} endpoint={endpoint} root={root} toSrc={convertFileSrc}
         onChange={inputs => change(m => setSceneInputs(m, g.id, inputs))} onInsert={tag => change(m => editItem(m, g.id, `${m.items.find(i => i.id === g.id)?.text.trimEnd() ?? ''} ${tag}`.trim()))} onClose={() => setInputsOpen('')}/> : null; })()}
     <div className="wizards-step" data-movie-saved>
       <span className="forge-note">{t('wizards.movie.open')}</span>

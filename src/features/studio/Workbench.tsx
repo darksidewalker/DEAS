@@ -2180,7 +2180,9 @@ const promptTools=forgeContext&&<>
   // A Movie Maker chain brings its own continuity plan; any other hand-over releases a movie plan and leaves the user's own alone.
   const nextMoviePlan=wizard.continuity?{n:wizard.n,plan:structuredClone(wizard.continuity.plan),shotIds:[...wizard.continuity.shotIds]}:null;
   moviePlanRef.current=nextMoviePlan;setMoviePlan(nextMoviePlan);
-  if(draft.seconds!==undefined){const seconds=draft.seconds;setVideo(v=>({...v,seconds}));}
+  // A single movie scene is a take of its own: the user's Continuity/Storyboard is switched off (its steps and session stay), or the scene would run as its next step.
+  if(wizard.source==='movie'&&draft.video&&!draft.music&&!nextMoviePlan)for(const set of [setUserPlan,setLtxPlan])set(p=>p.enabled?{...p,enabled:false}:p);
+  if(draft.seconds!==undefined){const seconds=draft.seconds,fps=draft.fps;setVideo(v=>({...v,seconds,...(fps?{fps}:{})}));}
   if(draft.edit)setEdit(draft.edit);
   if(draft.denoise)(draft.denoise.inpaint?setInpaintDenoise:setDenoise)(draft.denoise.value);
   if(draft.maskBlur!==undefined)setMaskBlur(draft.maskBlur);

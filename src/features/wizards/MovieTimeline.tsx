@@ -108,12 +108,13 @@ export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemo
             const selected = open?.kind === 'scene' && open.id === g.id;
             const kind = transitionOf(g), value = kind === 'blend' ? `blend:${g.blend}` : kind;
             const blends = kind === 'blend' && !BLENDS.includes(g.blend!) ? [...BLENDS, g.blend!].sort((a, b) => a - b) : BLENDS;
+            const foreign = !!g.family || !!scenes[n - 1]?.family;
             return <Fragment key={g.id}>
             {n > 0 && <li className={`movie-boundary is-${kind}`} data-movie-boundary={g.id}>
               <span className="movie-boundary-glyph" aria-hidden="true">{GLYPH[kind]}</span>
               <select data-movie-transition={g.id} aria-label={t('wizards.movie.transition.label', { a: name(scenes[n - 1], n - 1), b: name(g, n) })} title={t(`wizards.movie.transition.${kind}Hint`)} value={value}
                 onChange={e => { const [k, sec] = e.target.value.split(':'); onTransition(g.id, k as SceneTransition, sec ? Number(sec) : undefined); }}>
-                <option value="seamless">{t('wizards.movie.transition.seamless')}</option>
+                <option value="seamless" disabled={foreign} title={foreign ? t('wizards.movie.shot.ltxSeamless') : undefined}>{t('wizards.movie.transition.seamless')}</option>
                 <option value="cut">{t('wizards.movie.transition.cut')}</option>
                 {blends.map(b => <option key={b} value={`blend:${b}`}>{t('wizards.movie.transition.blend', { seconds: String(b) })}</option>)}
               </select>

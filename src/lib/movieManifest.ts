@@ -18,6 +18,10 @@ const states: readonly MovieItemState[] = ['planned', 'done', 'stale', 'failed']
 /** A finished result of one revision. `outputId` is the output identity the shared job path reported; the file itself is not copied here. */
 export interface MovieResult { outputId: string; jobId?: string; seconds?: number }
 export interface MovieRevision { n: number; text: string; result?: MovieResult }
+/** Scene model families besides MiniMax H3 (the default, stored as absence). */
+export const SCENE_FAMILIES = ['ltx-2', 'ltx-2.5'] as const;
+export type SceneFamily = typeof SCENE_FAMILIES[number];
+export const isSceneFamily = (x: unknown): x is SceneFamily => SCENE_FAMILIES.includes(x as SceneFamily);
 export interface MovieItem {
   id: string;
   kind: MovieItemKind;
@@ -45,6 +49,8 @@ export interface MovieItem {
   exit?: string;
   /** Segments only: this shot's own diffusion model (its file name as the model list shows it) and LoRAs for that model; unset = the movie's default model, no LoRAs. A continued shot inherits both from the first shot of its chain. */
   model?: string;
+  /** Segments only: the family of `model` when it is not MiniMax H3 (always set together with it). An LTX scene is a take of its own: never `continuous`, and never continued. */
+  family?: SceneFamily;
   loras?: MovieLora[];
   /** Segments only: this shot's own Steps/CFG (unset = the movie's values for the default model, or its own model's starting values). */
   sampling?: ShotSampling;
@@ -94,7 +100,7 @@ export interface SceneRef extends SceneMedia {
   keep?: string; drop?: string; description?: string;
 }
 /** A scene's inputs, assigned like Generate assigns them (`videoRoles.ts`): frames, an optional source clip, references. */
-export interface SceneInputs { first?: SceneMedia; last?: SceneMedia; source?: SceneMedia; refs?: SceneRef[] }
+export interface SceneInputs { first?: SceneMedia; last?: SceneMedia; source?: SceneMedia; /** LTX: how closely the scene follows its source clip, 0–1 (unset = 1). */ sourceStrength?: number; refs?: SceneRef[] }
 /** A file thrown into the movie before it is planned: the planner places it into scenes. `note` is the user's or the picture description's words. */
 /** `role`/`label`: how the medium is used when it is put into scenes (reference by default; a Director label for reference pictures). Where it is used is read from the scenes' inputs. */
 /** `placedBy: 'plan'`: the planner put it into its scenes, so a new suggested plan may place it again; without it, scenes holding it are the user's binding choice. */
@@ -200,9 +206,10 @@ function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
     if (v.blend !== undefined && (!num(v.blend, BLEND_LIMITS[0], BLEND_LIMITS[1]) || v.continuous)) return `${at}: bad blend`;
     if ((v.entry !== undefined && !textOk(v.entry)) || (v.exit !== undefined && !textOk(v.exit))) return `${at}: bad scene state`;
     if (v.model !== undefined && (typeof v.model !== 'string' || v.model.length < 1 || v.model.length > 300 || v.model.includes('\0'))) return `${at}: bad shot model`;
+    if (v.family !== undefined && (!isSceneFamily(v.family) || v.model === undefined)) return `${at}: bad shot family`;
     if (v.dialogue !== undefined && (!Array.isArray(v.dialogue) || v.dialogue.length > MOVIE_LIMITS.dialogue
       || v.dialogue.some(d => !d || typeof d.speaker !== 'string' || d.speaker.length < 1 || d.speaker.length > 80 || typeof d.line !== 'string' || d.line.length < 1 || d.line.length > 1000 || (d.delivery !== undefined && (typeof d.delivery !== 'string' || d.delivery.length > 200))))) return `${at}: bad dialogue`;
-  } else if (v.seconds !== undefined || v.continuous !== undefined || v.dialogue !== undefined || v.entry !== undefined || v.exit !== undefined || v.model !== undefined || v.blend !== undefined) return `${at}: seconds/continuity are segment-only`;
+  } else if (v.seconds !== undefined || v.continuous !== undefined || v.dialogue !== undefined || v.entry !== undefined || v.exit !== undefined || v.model !== undefined || v.family !== undefined || v.blend !== undefined) return `${at}: seconds/continuity are segment-only`;
   return undefined;
 }
 /** The first problem found, or undefined for a valid manifest (schema, bounds, dangling or cyclic dependencies). */
@@ -285,8 +292,9 @@ const REF_KEYS = new Set(['path', 'media', 'mediaMode', 'second', 'strength', 't
 export function sceneInputsProblem(x: unknown): string | undefined {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return 'not an object';
   const v = x as SceneInputs;
-  if (Object.keys(v).some(k => !['first', 'last', 'source', 'refs'].includes(k))) return 'unknown field';
+  if (Object.keys(v).some(k => !['first', 'last', 'source', 'sourceStrength', 'refs'].includes(k))) return 'unknown field';
   for (const k of ['first', 'last', 'source'] as const) if (v[k] !== undefined && (!mediaOk(v[k]) || Object.keys(v[k]!).length !== 2)) return `bad ${k}`;
+  if (v.sourceStrength !== undefined && (!v.source || !num(v.sourceStrength, 0, 1))) return 'bad source strength';
   if (v.refs === undefined) return undefined;
   if (!Array.isArray(v.refs) || v.refs.length > MOVIE_LIMITS.sceneRefs) return 'bad references';
   for (const r of v.refs) {
@@ -346,12 +354,14 @@ export function assignMedia(m: MovieManifest, path: string, scenes: readonly str
     const v = scene.inputs ?? {};
     const without: SceneInputs = {
       ...(v.first && v.first.path !== path ? { first: v.first } : {}), ...(v.last && v.last.path !== path ? { last: v.last } : {}),
-      ...(v.source && v.source.path !== path ? { source: v.source } : {}), ...((v.refs ?? []).some(r => r.path !== path) ? { refs: (v.refs ?? []).filter(r => r.path !== path) } : {}),
+      ...(v.source && v.source.path !== path ? { source: v.source, ...(v.sourceStrength !== undefined ? { sourceStrength: v.sourceStrength } : {}) } : {}), ...((v.refs ?? []).some(r => r.path !== path) ? { refs: (v.refs ?? []).filter(r => r.path !== path) } : {}),
     };
     let inputs = without;
     if (want.has(scene.id)) {
       const frames = !!(without.first || without.last), refs = !!without.refs?.length;
-      if (role === 'reference' ? frames : refs) { refused.push(scene.id); }
+      // An LTX scene's keyframes are set in its own Inputs (they need a time); one already there stays exactly as it is.
+      if (scene.family && role === 'reference') { inputs = v; if (!(v.refs ?? []).some(r => r.path === path)) refused.push(scene.id); }
+      else if (role === 'reference' ? frames : refs && !scene.family) { refused.push(scene.id); }
       else if (role === 'reference') {
         // Already a reference there: updated in its place, keeping what the scene set itself (strength, trims, keep/drop).
         const had = (v.refs ?? []).find(r => r.path === path);
@@ -379,6 +389,8 @@ export function ensureEverywhere(m: MovieManifest, only?: (scene: MovieItem) => 
     const v = scene.inputs ?? {};
     const missing = keep.filter(x => !sceneFiles(scene).includes(x.path) || v.first?.path === x.path || v.last?.path === x.path);
     if (!missing.length) continue;
+    // An LTX reference is a keyframe — the picture itself appears in the clip — so a medium meant for every scene stays out of it.
+    if (scene.family) { missing.forEach(x => skipped.push({ scene: scene.id, path: x.path })); continue; }
     const asRef = (p: SceneMedia): SceneRef => { const x = (m.media ?? []).find(y => y.path === p.path); return x ? mediaRef(x) : { path: p.path, media: p.media, mediaMode: 'video', second: 0, strength: 1 }; };
     const refs: SceneRef[] = [...(v.refs ?? [])];
     for (const f of [v.first, v.last]) if (f && !refs.some(r => r.path === f.path)) refs.push(asRef(f));
@@ -483,7 +495,7 @@ export function removeScene(m: MovieManifest, id: string): MovieManifest {
   let next: MovieManifest = { ...m, items: m.items.filter(i => i.id !== id).map(i => ({ ...i, deps: i.deps.filter(d => d !== id), ...(stale.has(i.id) && i.state === 'done' ? { state: 'stale' as const } : {}) })) };
   if (after?.continuous && (at === 0 || !scenes[at - 1])) next = reviseItem(next, after.id, { continuous: false }, true);
   if (!next.items.some(i => i.kind === 'segment')) next = { ...next, items: next.items.filter(i => i.id !== 'final') };
-  return withTotal(next);
+  return withTotal(cutForeignSeams(next));
 }
 /** Moves a pool medium to position `to` (clamped). Only the order changes: the planner's ids (m1, m2, …) follow it, nothing goes stale. */
 export function moveMedia(m: MovieManifest, path: string, to: number): MovieManifest {
@@ -545,7 +557,7 @@ export function moveScene(m: MovieManifest, id: string, beforeId: string | null)
 /** Replaces a scene's inputs (empty parts dropped); a change is a new revision and stales what was built from the scene. */
 export function setSceneInputs(m: MovieManifest, id: string, inputs: SceneInputs): MovieManifest {
   if (!m.items.some(i => i.id === id && i.kind === 'segment')) throw new Error(`Unknown scene ${id}.`);
-  const clean: SceneInputs = { ...(inputs.first ? { first: inputs.first } : {}), ...(inputs.last ? { last: inputs.last } : {}), ...(inputs.source ? { source: inputs.source } : {}), ...(inputs.refs?.length ? { refs: inputs.refs } : {}) };
+  const clean: SceneInputs = { ...(inputs.first ? { first: inputs.first } : {}), ...(inputs.last ? { last: inputs.last } : {}), ...(inputs.source ? { source: inputs.source, ...(inputs.sourceStrength !== undefined ? { sourceStrength: inputs.sourceStrength } : {}) } : {}), ...(inputs.refs?.length ? { refs: inputs.refs } : {}) };
   const p = sceneInputsProblem(clean);
   if (p) throw new Error(`These scene inputs cannot be kept: ${p}.`);
   return reviseItem(m, id, { inputs: Object.keys(clean).length ? clean : undefined });
@@ -561,6 +573,7 @@ export function setTransition(m: MovieManifest, id: string, kind: SceneTransitio
   const scenes = m.items.filter(i => i.kind === 'segment'), cur = scenes.find(i => i.id === id);
   if (!cur) throw new Error(`Unknown scene ${id}.`);
   if (scenes[0]?.id === id) throw new Error('The first scene has no transition.');
+  if (kind === 'seamless' && (cur.family || scenes[scenes.indexOf(cur) - 1]?.family)) throw new Error('Only two MiniMax H3 scenes can be joined seamlessly.');
   const blend = kind === 'blend' ? Math.min(BLEND_LIMITS[1], Math.max(BLEND_LIMITS[0], seconds)) : undefined;
   if ((kind === 'seamless') !== !!cur.continuous) return reviseItem(m, id, { continuous: kind === 'seamless', blend }, true);
   if (blend === cur.blend) return m;
@@ -658,10 +671,24 @@ export function setShotSampling(m: MovieManifest, id: string, sampling: ShotSamp
   if (sampling.cfg !== undefined && Number.isFinite(sampling.cfg)) s.cfg = Math.min(SAMPLING_LIMITS.cfg[1], Math.max(SAMPLING_LIMITS.cfg[0], sampling.cfg));
   return reviseItem(m, id, { sampling: Object.keys(s).length ? s : undefined });
 }
-/** Sets (or clears, with null) a shot's own model; a revision, so the shot and what follows it go outdated. */
-export function setShotModel(m: MovieManifest, id: string, model: string | null): MovieManifest {
-  if (!m.items.some(i => i.id === id && i.kind === 'segment')) throw new Error(`Unknown shot ${id}.`);
-  return reviseItem(m, id, { model: model ?? undefined });
+/**
+ * Sets (or clears, with null) a shot's own model; a revision, so the shot and what follows it go outdated. `family` names a model that is
+ * not MiniMax H3. Another family drops the shot's Steps/CFG, and between H3 and LTX also its LoRAs, its references and source clip (an H3
+ * reference shows who or what is meant, an LTX one is a keyframe) and its seamless joins; first and last frame stay.
+ */
+export function setShotModel(m: MovieManifest, id: string, model: string | null, family?: SceneFamily): MovieManifest {
+  const cur = m.items.find(i => i.id === id && i.kind === 'segment');
+  if (!cur) throw new Error(`Unknown shot ${id}.`);
+  const next = model ? family : undefined;
+  const { first, last } = cur.inputs ?? {}, frames = first || last ? { ...(first ? { first } : {}), ...(last ? { last } : {}) } : undefined;
+  const changed = cutForeignSeams(reviseItem(m, id, { model: model ?? undefined, family: next, ...(next !== cur.family ? { sampling: undefined } : {}), ...(!next !== !cur.family ? { loras: undefined, inputs: frames } : {}) }));
+  // Back to H3, the media kept in every scene return to this one.
+  return cur.family && !next ? ensureEverywhere(changed, i => i.id === id).movie : changed;
+}
+/** Only MiniMax H3 continues a take, and only its own: a seamless join next to a scene of another family becomes a cut. */
+export function cutForeignSeams(m: MovieManifest): MovieManifest {
+  const scenes = m.items.filter(i => i.kind === 'segment');
+  return scenes.reduce((out, s, n) => s.continuous && (s.family || scenes[n - 1]?.family) ? reviseItem(out, s.id, { continuous: false }, true) : out, m);
 }
 /** Replaces a shot's or the music item's LoRAs (no repeats, strength clamped to the limits); an empty list clears them. */
 export function setShotLoras(m: MovieManifest, id: string, loras: readonly MovieLora[]): MovieManifest {
