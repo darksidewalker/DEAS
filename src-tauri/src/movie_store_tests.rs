@@ -412,6 +412,18 @@ fn media_pool_is_typed_bounded_and_checked_on_reopen() {
 #[test]
 fn render_settings_shot_sampling_and_music_settings_follow_the_rules() {
     let mut m = movie("a");
+    m["render"] = json!({ "source": "movie", "model": "LTX2/ltx.safetensors", "family": "ltx-2" });
+    assert_eq!(problem(&m), None);
+    for bad in [
+        json!({ "source": "movie", "family": "ltx-2" }),
+        json!({ "source": "movie", "model": "x", "family": "wan" }),
+    ] {
+        m["render"] = bad;
+        assert!(
+            problem(&m).is_some(),
+            "a family needs its model and must be known"
+        );
+    }
     m["render"] = json!({ "source": "movie", "model": "MiniMaxH3/h3_turbo.safetensors", "resolution": "720p", "steps": 8, "cfg": 1 });
     m["items"][1]["sampling"] = json!({ "steps": 30, "cfg": 3.5 });
     let mut music = item("music", "music", &["brief"]);

@@ -9,7 +9,7 @@
 import families from '../families/builtin.json' with { type: 'json' };
 import { dialectOf, forgeH3, forgePicture, H3, labelCharacters, stageReferences, writePrompt, type H3Reference, type H3Request, type H3Result, type WriteRequest } from './forge';
 import type { MediaItem } from './media';
-import { isSceneFamily, type MovieItem, type MovieManifest, type SceneMedia, type SceneRef } from './movieManifest';
+import { isSceneFamily, sceneFamily, type MovieItem, type MovieManifest, type SceneMedia, type SceneRef } from './movieManifest';
 import { forgeLabels, forgeReferences, h3ForgeContext, type VideoRef } from '../features/studio/ReferencesPanel';
 
 /** The writer a scene family's prompts come from (`null`: none yet; the planner's text is used). */
@@ -54,7 +54,7 @@ export function sceneBrief(m: MovieManifest, scene: MovieItem): string {
 export function sceneForgeRequest(m: MovieManifest, sceneId: string, s: SceneForgeSettings): { request: H3Request } | { blocked: 'noScene' | 'noText' | 'noWriter' } {
   const scene = m.items.find(i => i.id === sceneId && i.kind === 'segment');
   if (!scene) return { blocked: 'noScene' };
-  const family = scene.family ?? 'minimax-h3';
+  const family = sceneFamily(m, scene) ?? 'minimax-h3';
   if (sceneWriter(family) !== 'h3') return { blocked: 'noWriter' };
   const brief = sceneBrief(m, scene);
   if (!scene.text.trim()) return { blocked: 'noText' };
@@ -111,8 +111,8 @@ function ltxPictures(m: MovieManifest, scene: MovieItem): { path: string; media:
 export function ltxForgeRequest(m: MovieManifest, sceneId: string, s: SceneForgeSettings): { request: Omit<WriteRequest, 'images'>; pictures: H3Reference[] } | { blocked: 'noScene' | 'noText' | 'noWriter' } {
   const scene = m.items.find(i => i.id === sceneId && i.kind === 'segment');
   if (!scene) return { blocked: 'noScene' };
-  const dialect = dialectOf(scene.family);
-  if (!scene.family || !dialect) return { blocked: 'noWriter' };
+  const family = sceneFamily(m, scene), dialect = dialectOf(family);
+  if (!family || !dialect) return { blocked: 'noWriter' };
   if (!scene.text.trim()) return { blocked: 'noText' };
   const list = ltxPictures(m, scene);
   const idea = [sceneBrief(m, scene), ...list.map(x => x.line), ...(scene.inputs?.source ? ['It follows the movement of a given source clip.'] : []), `It lasts ${scene.seconds ?? 5} seconds.`].join('\n');
@@ -122,7 +122,8 @@ export function ltxForgeRequest(m: MovieManifest, sceneId: string, s: SceneForge
 
 /** A scene's Prompt Forge write, whichever writer its model has; `run` does the call. */
 export function sceneForgeJob(m: MovieManifest, sceneId: string, s: SceneForgeSettings): { run: (endpoint: string, root: string, requestId: string) => Promise<H3Result> } | { blocked: 'noScene' | 'noText' | 'noWriter' } {
-  if (!m.items.find(i => i.id === sceneId)?.family) {
+  const scene = m.items.find(i => i.id === sceneId);
+  if (!scene || !sceneFamily(m, scene)) {
     const r = sceneForgeRequest(m, sceneId, s);
     return 'blocked' in r ? r : { run: (endpoint, root, id) => forgeScene(endpoint, root, r.request, id) };
   }

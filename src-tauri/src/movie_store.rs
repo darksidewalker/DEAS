@@ -157,13 +157,17 @@ fn sampling_ok(v: &Value, extra: &[&str]) -> bool {
 }
 /// Same rules as `movieManifest.ts::renderProblem`.
 fn render_ok(v: &Value) -> bool {
-    sampling_ok(v, &["source", "model", "resolution"])
+    sampling_ok(v, &["source", "model", "family", "resolution"])
         && v["source"]
             .as_str()
             .is_some_and(|s| s == "movie" || s == "generate")
         && v.get("model").is_none_or(|m| {
             m.as_str()
                 .is_some_and(|m| (1..=300).contains(&m.len()) && !m.contains('\0'))
+        })
+        // A default model that is not MiniMax H3 is always named together with its family.
+        && v.get("family").is_none_or(|f| {
+            matches!(f.as_str(), Some("ltx-2" | "ltx-2.5")) && v.get("model").is_some()
         })
         && v.get("resolution")
             .is_none_or(|r| r.as_str().is_some_and(|r| (1..=20).contains(&r.len())))

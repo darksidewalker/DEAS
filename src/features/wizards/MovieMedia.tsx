@@ -32,11 +32,12 @@ export async function describeMediaPicture(root: string, modelId: string, src: s
   return (out.description || out.text).trim();
 }
 
-/** The roles a medium can take in an H3 scene, from the family's declared capabilities (as Generate's role bar offers them). */
+/** The roles a medium can take in a scene of the family (LTX: when the whole movie is LTX), from the family's declared capabilities (as Generate's role bar offers them). */
 export function mediaRoles(media: PoolItem['media'], family = 'minimax-h3'): MediaRole[] {
   const caps = sceneCaps(family);
   const roles: MediaRole[] = [];
-  if (caps?.referenceMedia.includes(media)) roles.push('reference');
+  // An LTX reference is a keyframe with a time of its own: set in the scene's Inputs, not here.
+  if (family === 'minimax-h3' && caps?.referenceMedia.includes(media)) roles.push('reference');
   if (media === 'image') for (const r of ['first', 'last'] as const) if (caps?.roles.includes(r)) roles.push(r);
   if (media === 'video' && caps?.roles.includes('source')) roles.push('source');
   return roles;
@@ -85,10 +86,12 @@ export interface MovieMediaProps {
   onBulk?: (action: MediaBulk) => void;
   /** What a setting for the selection could not do (media that cannot take it, scenes that refused it). */
   bulkNote?: string;
+  /** The family every scene is made with; a movie of both offers H3's roles. */
+  family?: string;
 }
 
 /** Step 1's media: thrown in from Generate's own media panel; each card shows the whole picture, its note and where it is used. */
-export function MovieMediaPool({ media, scenes, usedIn, roleOf, planPlaced = () => false, roots, onAdd, onRemove, onOpen, onDropOnScene, onMove, onDescribe, describing, open, toSrc, selected = [], onSelect, onBulk, bulkNote = '' }: MovieMediaProps) {
+export function MovieMediaPool({ media, scenes, usedIn, roleOf, planPlaced = () => false, roots, onAdd, onRemove, onOpen, onDropOnScene, onMove, onDescribe, describing, open, toSrc, selected = [], onSelect, onBulk, bulkNote = '', family }: MovieMediaProps) {
   const { t } = useI18n();
   const anchor = useRef<string | null>(null);
   const isSelected = (path: string) => selected.includes(path);
@@ -102,7 +105,7 @@ export function MovieMediaPool({ media, scenes, usedIn, roleOf, planPlaced = () 
     anchor.current = path;
   };
   const [take, setTake] = useState('');
-  const bulkRoles = [...new Set(media.filter(x => isSelected(x.path)).flatMap(x => mediaRoles(x.media)))];
+  const bulkRoles = [...new Set(media.filter(x => isSelected(x.path)).flatMap(x => mediaRoles(x.media, family)))];
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<MediaItem | null>(null);
   const [query, setQuery] = useState(''), [sort, setSort] = useState<MediaSort>('date'), [view, setView] = useState<MediaView>('tiles'), [type, setType] = useState<MediaType>('all');
@@ -234,9 +237,9 @@ export function MovieMediaPool({ media, scenes, usedIn, roleOf, planPlaced = () 
  * none = Auto: the planner decides), as what (the roles the scene model can take) and, for a reference picture, its Director label.
  * What the user sets here is binding for the planner.
  */
-export function MovieMediaSettings({ item, scenes, used, current, refused, onNote, onAssign, onEverywhere = null, onDescribe = null, describing = false, toSrc, endpoint = '', root, roots }: { item: PoolItem; scenes: PoolScene[]; used: string[]; current: MediaRole; refused: string[]; onNote: (note: string) => void; onAssign: (scenes: string[], role: MediaRole, label?: string, director?: Omit<MediaDirector, 'label'>) => void; onEverywhere?: ((on: boolean) => void) | null; onDescribe?: (() => void) | null; describing?: boolean; toSrc: (p: string) => string; /** Prompt Forge's people finder (backend and environment) and the folders it reads pictures from. */ endpoint?: string; root?: string; roots?: MediaRoots }) {
+export function MovieMediaSettings({ item, scenes, used, current, refused, onNote, onAssign, onEverywhere = null, onDescribe = null, describing = false, toSrc, endpoint = '', root, roots, family }: { item: PoolItem; scenes: PoolScene[]; used: string[]; current: MediaRole; refused: string[]; onNote: (note: string) => void; onAssign: (scenes: string[], role: MediaRole, label?: string, director?: Omit<MediaDirector, 'label'>) => void; onEverywhere?: ((on: boolean) => void) | null; onDescribe?: (() => void) | null; describing?: boolean; toSrc: (p: string) => string; /** Prompt Forge's people finder (backend and environment) and the folders it reads pictures from. */ endpoint?: string; root?: string; roots?: MediaRoots ; family?: string }) {
   const { t } = useI18n();
-  const roles = mediaRoles(item.media);
+  const roles = mediaRoles(item.media, family);
   const role = roles.includes(current) ? current : roles[0] ?? 'reference';
   const label = role === 'reference' && item.media === 'image' ? item.label ?? '' : '';
   const name = (id: string) => scenes.find(s => s.id === id)?.name ?? id;

@@ -5,7 +5,7 @@
  * When the backend join cannot make the film (refused, failed, never admitted), the same clips are stitched natively with FFmpeg
  * (`native_movie_stitch`, hard cuts) instead, and the result says why — so a finished set of scenes always ends in a film.
  */
-import { completeItem, type MovieManifest } from './movieManifest.ts';
+import { sceneFamily, completeItem, type MovieManifest } from './movieManifest.ts';
 import type { H3JoinIntentV1 } from './videoIntent.ts';
 
 const VIDEO = /\.(mp4|webm|mkv|mov)$/i;
@@ -27,7 +27,7 @@ export function assemblyPlan(m: MovieManifest): AssemblyPlan {
   if (!shots.length) return { ok: false, missing: [] };
   if (missing.length) return { ok: false, missing };
   const known = clips.every(c => c.seconds !== undefined);
-  return { ok: true, clips, ...(shots.some(s => s.family) ? { mixed: true as const } : {}), expectedSeconds: known ? Math.round(clips.reduce((a, c) => a + c.seconds! - (c.blend ?? 0), 0) * 1000) / 1000 : undefined };
+  return { ok: true, clips, ...(shots.some(s => sceneFamily(m, s)) ? { mixed: true as const } : {}), expectedSeconds: known ? Math.round(clips.reduce((a, c) => a + c.seconds! - (c.blend ?? 0), 0) * 1000) / 1000 : undefined };
 }
 
 export interface AssembleDeps {

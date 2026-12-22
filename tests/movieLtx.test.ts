@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addMedia, addScene, assignMedia, completeItem, manifestProblem, newMovie, removeScene, setEverywhere, setSceneInputs, setShotLoras, setShotModel, setShotSampling, setTransition, type MovieManifest } from '../src/lib/movieManifest.ts';
+import { addMedia, addScene, assignMedia, completeItem, manifestProblem, newMovie, removeScene, sceneFamily, setEverywhere, setLocked, setMovieModel, setSceneInputs, setShotLoras, setShotModel, setShotSampling, setTransition, type MovieManifest } from '../src/lib/movieManifest.ts';
 import { chains } from '../src/lib/movieChains.ts';
 import { shotHandoff } from '../src/lib/movieSegments.ts';
 import { chainHandoff } from '../src/lib/movieChainRun.ts';
@@ -151,4 +151,69 @@ test('the planner knows which scenes are LTX: no seamless join beside them, an L
   // What the proposal says is what applying it does, and applying it twice changes nothing more.
   const once = applyPlan(m, plan);
   assert.deepEqual(applyPlan(once, plan), once);
+});
+
+const ltxMovie = (n = 3) => Array.from({ length: n }).reduce<MovieManifest>(m => addScene(m, 5), setMovieModel(newMovie('m2', 'F'), ltx.name, 'ltx-2.5'));
+
+test('an LTX movie: scenes follow the default model without one of their own, in canvas, length, sampling, hand-over and film', async () => {
+  const m = ltxMovie();
+  assert.equal(manifestProblem(m), undefined);
+  assert.deepEqual([by(m, 'seg-1').model, by(m, 'seg-1').family, sceneFamily(m, by(m, 'seg-1'))], [undefined, undefined, 'ltx-2.5']);
+  assert.throws(() => setTransition(m, 'seg-2', 'seamless'), /MiniMax H3/);
+  const r = shotHandoff(m, 'seg-2', ltx, true, src, env);
+  assert.ok('handoff' in r);
+  assert.deepEqual([r.handoff.model.name, r.handoff.mixed, r.handoff.fps, r.handoff.sampling?.steps, r.handoff.size], [ltx.name, true, 24, 8, { width: 1248, height: 704 }]);
+  assert.deepEqual(shotHandoff(setShotLoras(m, 'seg-2', [{ name: 'h3-lora', strength: 1 }]), 'seg-2', ltx, true, src, env), { blocked: 'wizards.movie.shot.loraMissing', detail: 'h3-lora' });
+  // *Auto* works when every scene is LTX; an H3 scene in it would get another picture size.
+  const auto = { ...m, aspect: 'auto' };
+  assert.ok('handoff' in shotHandoff(auto, 'seg-2', ltx, true, src, env));
+  const mixed = setShotModel(auto, 'seg-2', h3.name);
+  assert.equal(sceneFamily(mixed, by(mixed, 'seg-2')), undefined);
+  assert.deepEqual(shotHandoff(mixed, 'seg-2', ltx, true, src, env), { blocked: 'wizards.movie.shot.ltxAspect' });
+  assert.deepEqual(previewMovieRun(m, { caps: { musicModel: true, canStitch: true }, musicSeconds: () => 1 }).steps.map(s => s.seconds), [121 / 24, 121 / 24, 121 / 24, 363 / 24].map(n => Math.round(n * 1000) / 1000));
+  const done = ['seg-1', 'seg-2', 'seg-3'].reduce((x, id) => completeItem(x, id, { outputId: `/out/${id}.mp4`, seconds: 5 }), m), plan = assemblyPlan(done);
+  assert.ok(plan.ok && plan.mixed);
+  assert.match(manifestProblem({ ...m, render: { source: 'movie', family: 'ltx-2.5' } })!, /render/);
+  assert.match(manifestProblem({ ...m, render: { source: 'movie', model: 'x', family: 'wan' as never } })!, /render/);
+});
+
+test('changing the default from H3 to LTX converts the scenes that follow it; made, locked and own-model scenes keep theirs', () => {
+  let m = setTransition(addScene(addScene(three(), 5), 5), 'seg-2', 'seamless');
+  const ref = { refs: [key('/in/a.png', 0)], first: undefined };
+  m = completeItem(completeItem(m, 'seg-1', { outputId: '/o/1.mp4', seconds: 5 }), 'seg-2', { outputId: '/o/2.mp4', seconds: 5 });
+  m = setLocked(setSceneInputs(m, 'seg-3', ref), 'seg-3', true);
+  m = setShotModel(m, 'seg-4', 'own-h3.safetensors');
+  m = setTransition(setShotLoras(setSceneInputs(m, 'seg-5', ref), 'seg-5', [{ name: 'h3-lora', strength: 1 }]), 'seg-5', 'seamless');
+  const next = setMovieModel(m, ltx.name, 'ltx-2.5', h3.name);
+  assert.deepEqual(['seg-1', 'seg-2', 'seg-3', 'seg-4', 'seg-5'].map(id => [by(next, id).model, sceneFamily(next, by(next, id))]),
+    [[h3.name, undefined], [h3.name, undefined], [h3.name, undefined], ['own-h3.safetensors', undefined], [undefined, 'ltx-2.5']]);
+  assert.deepEqual([by(next, 'seg-1').state, by(next, 'seg-2').state, by(next, 'seg-2').continuous, by(next, 'seg-3').inputs?.refs?.length], ['done', 'done', true, 1]);
+  assert.deepEqual([by(next, 'seg-5').inputs, by(next, 'seg-5').loras, by(next, 'seg-5').continuous], [undefined, undefined, false]);
+  assert.deepEqual([next.render?.steps, next.render?.family], [undefined, 'ltx-2.5']);
+  assert.equal(manifestProblem(next), undefined);
+  // Another model of the same kind only changes the default.
+  assert.deepEqual(setMovieModel(next, 'other-ltx.safetensors', 'ltx-2.5', ltx.name).items, next.items);
+  // Back to H3: what follows is H3 again, and the media kept in every scene return to it.
+  const all = setEverywhere(addMedia(ltxMovie(1), [{ path: '/in/anna.png', media: 'image' }]), '/in/anna.png', true);
+  assert.equal(by(all.movie, 'seg-1').inputs, undefined);
+  const back = setMovieModel(all.movie, h3.name, undefined, ltx.name);
+  assert.deepEqual([back.render?.family, by(back, 'seg-1').inputs?.refs?.length], [undefined, 1]);
+});
+
+test('planning an LTX movie: the planner is told, references are never placed and that is said', () => {
+  let m = addMedia(setMovieModel(newMovie('m3', 'F'), ltx.name, 'ltx-2.5'), [{ path: '/in/a.png', media: 'image' }, { path: '/in/b.png', media: 'image' }, { path: '/in/c.png', media: 'image' }]);
+  m = { ...m, wanted: { seconds: 10 } };
+  const limits = segmentLimits('minimax-h3')!;
+  assert.match(outlineRequest(m, limits, 'suggest').system, /made with the LTX video model/);
+  assert.doesNotMatch(outlineRequest(three(), limits, 'suggest').system, /LTX/);
+  const o = parseOutline(JSON.stringify({ lore: 'l', style: 's', cast: [], segments: [
+    { title: 'A', beat: 'a', seconds: 5, transition: 'cut', inputs: [{ media: 'm1', role: 'first' }, { media: 'm2', role: 'reference' }] }, { title: 'B', beat: 'b', seconds: 5, transition: 'seamless' }] }), m, limits, 'suggest');
+  assert.deepEqual(o.outline?.plan.segments.map(s => [s.continuous, s.inputs]), [[false, [{ media: 0, role: 'first' }]], [false, undefined]]);
+  assert.match(o.warnings.join(' '), /m2 is not used as a reference/);
+  assert.match(o.warnings.join(' '), /Not placed in any scene: m2, m3 \(LTX/);
+  const applied = applyPlan(m, o.outline!.plan);
+  assert.deepEqual(applied.items.filter(i => i.kind === 'segment').map(i => i.inputs), [{ first: { path: '/in/a.png', media: 'image' } }, undefined]);
+  // A clip can be the source of an LTX scene, never of an H3 one.
+  const clip = addMedia(applied, [{ path: '/in/v.mp4', media: 'video' }]);
+  assert.deepEqual([assignMedia(clip, '/in/v.mp4', ['seg-1'], 'source').refused, assignMedia(setShotModel(clip, 'seg-1', h3.name), '/in/v.mp4', ['seg-1'], 'source').refused], [[], ['seg-1']]);
 });

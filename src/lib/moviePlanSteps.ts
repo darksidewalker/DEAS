@@ -6,7 +6,7 @@
  * scenes with real breaks rewritten, then the music. Each request only carries what that step needs and is sized for the chosen
  * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
  */
-import { MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
+import { familyAt, sceneFamily, MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
 import { fitPlan, checkPlan, extractJson, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
 
 /** Context windows the planner can ask for (the native side accepts exactly these). */
@@ -124,6 +124,7 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
     mode === 'write'
       ? `Plan exactly ${scenes.length} segments, one per given scene, in the given order, keeping what each scene is about and fitting each scene to the transition it already has (seamless = the same take continues in the same place and moment; hard cut = a new camera setup; crossfade = a passage of time or a change of place).`
       : `Choose each segment's "transition" deliberately: "seamless" when the camera keeps rolling in the same place and moment (one continuous take split into parts, good for an ongoing action or movement), "cut" for a new camera setup — another angle, framing or a short jump within the action, "blend" for a crossfade that shows a passage of time, a change of place or a memory. The first segment's transition is ignored. Each segment is ${limits.min}-${limits.max} seconds in steps of ${limits.step ?? 0.1}; the segments' seconds must add up to the film's length given below${wantedFor(m).scenes ? `, in exactly ${wantedFor(m).scenes} segments` : ''}. Keep the given scenes that have inputs, in order.${pool.length ? ' Every listed medium must appear in "inputs" of the scene(s) it belongs to (its id like "m1"; "reference" for people, places, objects, style, clips and sound; "first"/"last" only for a picture that is the exact opening/closing frame; a scene takes either references or frames, not both). The media are listed in the order the user wants them in the story: unless the story needs otherwise, earlier media belong to earlier scenes.' : ''}${pool.some(x => x.everywhere) ? ' A medium marked IN EVERY SCENE is in every scene as a reference, so no scene uses "first"/"last" frames.' : ''}`,
+    ...(mode === 'suggest' && m.render?.family ? ['This film is made with the LTX video model: use only "cut" and "blend" transitions, never "seamless". A picture placed in a scene is shown in it, so place pictures only as "first" or "last" frame, never as "reference".'] : []),
   ].join('\n');
   const user = [
     `Title: ${m.title}`, `Aspect: ${m.aspect}`, ...(mode === 'suggest' ? (() => { const w = wantedFor(m); return [`Film length: ${w.seconds} s in total`, w.scenes ? `Scenes: exactly ${w.scenes}` : `Scenes: as many as the story needs (each ${limits.min}–${limits.max} s; about ${Math.max(1, Math.round(w.seconds / 6))} for ${w.seconds} s)`]; })() : []), '', 'Story:', brief?.text ?? '',
@@ -131,7 +132,7 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
       const used = scenes.map((s, k) => (s.inputs && [s.inputs.first?.path, s.inputs.last?.path, s.inputs.source?.path, ...(s.inputs.refs ?? []).map(r => r.path)].includes(x.path) ? k + 1 : 0)).filter(Boolean);
       return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)}${x.note?.trim() ? ` — ${clip(x.note.trim(), NOTE_CHARS)}` : ' (no description)'}${x.everywhere ? ' (IN EVERY SCENE: the user keeps it in every scene as the main reference; do not place it, and write every scene so it is in it)' : used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`;
     })] : []),
-    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''}${i.family ? ', LTX video model: never seamless with its neighbours, pictures only as first or last frame' : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
+    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''}${sceneFamily(m, i) ? ', LTX video model: never seamless with its neighbours, pictures only as first or last frame' : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
   ].join('\n');
   return { system, user, chars: system.length + user.length };
 }
@@ -313,7 +314,7 @@ export function outlineSceneContext(m: MovieManifest, o: Outline, n: number, wri
   const nextTransition = transitionOf(next, n + 1);
   return {
     title: m.title, aspect: m.aspect, lore: o.plan.lore, ...(o.style ? { style: o.style } : {}), cast: o.cast, index: n, total: list.length,
-    scene: { title: s.title, beat: s.prompt, seconds: s.seconds, transition: transitionOf(s, n), inputs: plannedInputsLine(m, s.inputs, ownInputs(n)), ...(segs(m)[n]?.family ? { ltx: true as const } : {}) },
+    scene: { title: s.title, beat: s.prompt, seconds: s.seconds, transition: transitionOf(s, n), inputs: plannedInputsLine(m, s.inputs, ownInputs(n)), ...(familyAt(m, n) ? { ltx: true as const } : {}) },
     storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: x.title, beat: x.prompt, transition: transitionOf(x, k) })),
     ...(prev ? { previous: { title: prev.title, beat: prev.prompt, transition: transitionOf(prev, n - 1), ...(written[n - 1] ? { text: written[n - 1]!.prompt } : {}), ...(written[n - 1]?.exit ? { exit: written[n - 1]!.exit } : {}) } } : {}),
     ...(next && nextTransition !== 'first' ? { next: { title: next.title, beat: next.prompt, transition: nextTransition, ...(written[n + 1] ? { text: written[n + 1]!.prompt } : {}), ...(written[n + 1]?.entry ? { entry: written[n + 1]!.entry } : {}) } } : {}),
@@ -443,7 +444,7 @@ export function existingSceneContext(m: MovieManifest, id: string, inputs: strin
   const nextTransition = itemTransition(next, n + 1);
   return {
     title: m.title, aspect: m.aspect, lore: bible.lore, ...(bible.style ? { style: bible.style } : {}), cast: bible.cast, index: n, total: list.length,
-    scene: { title: name(s, n), beat: s.text.trim() || s.title.trim() || 'Invent a scene that fits between its neighbours.', seconds: s.seconds ?? 5, transition: itemTransition(s, n), inputs, ...(s.family ? { ltx: true as const } : {}) },
+    scene: { title: name(s, n), beat: s.text.trim() || s.title.trim() || 'Invent a scene that fits between its neighbours.', seconds: s.seconds ?? 5, transition: itemTransition(s, n), inputs, ...(sceneFamily(m, s) ? { ltx: true as const } : {}) },
     storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: name(x, k), beat: beat(x), transition: itemTransition(x, k) })),
     ...(prev ? { previous: { title: name(prev, n - 1), beat: beat(prev), transition: itemTransition(prev, n - 1), ...(prev.text.trim() ? { text: prev.text.trim() } : {}), ...(prev.exit?.trim() ? { exit: prev.exit.trim() } : {}) } } : {}),
     ...(next && nextTransition !== 'first' ? { next: { title: name(next, n + 1), beat: beat(next), transition: nextTransition, ...(next.text.trim() ? { text: next.text.trim() } : {}), ...(next.entry?.trim() ? { entry: next.entry.trim() } : {}) } } : {}),

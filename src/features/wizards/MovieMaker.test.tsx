@@ -779,6 +779,48 @@ it('a scene can use an LTX model: its own LoRAs and inputs, no seamless join, ha
   await waitFor(() => expect(stateOf('seg-2')).toBe('made'));
 });
 
+it('with only LTX installed a new movie is an LTX movie: scenes are made, joined by cuts, and media are frames', async () => {
+  const ltx = { category: 'diffusion_models', name: 'LTX2/ltx-2.5-distilled.safetensors', path: '/m/ltx', family: 'ltx-2.5' };
+  const onPrepare = vi.fn();
+  const ui = (models: any[]) => <I18nProvider><MovieMaker root="/env" endpoint="http://backend" models={models as any} onPrepare={onPrepare}/></I18nProvider>;
+  const view = render(ui([ltx]));
+  await waitFor(() => expect(q('[data-movie-render-note]').textContent).toContain('1248×704'));
+  fireEvent.click(q('[data-movie-scene-add]')); fireEvent.click(q('[data-movie-scene-add]'));
+  expect(q('[data-movie-shot-nomodel]')).toBeNull();
+  expect((q('[data-movie-transition="seg-2"] option[value="seamless"]') as HTMLOptionElement).disabled).toBe(true);
+  expect(q('[data-movie-run-preview]').textContent).toContain('1248 × 704 · 5.04 s');
+  fireEvent.change(inScene('seg-1', '[data-movie-seg-prompt]'), { target: { value: 'Rain falls' } });
+  expect(inScene('seg-1', '[data-movie-shot-own-model] option').textContent).toBe('Default (LTX2/ltx-2.5-distilled.safetensors)');
+  fireEvent.click(inScene('seg-1', '[data-movie-shot-make]'));
+  expect(onPrepare.mock.calls[0][0]).toMatchObject({ strategy: 'seg-1', positive: 'Rain falls', model: { name: ltx.name, path: '/m/ltx' }, fps: 24, mixed: true, size: { width: 1248, height: 704 } });
+  // Without any LTX model the movie says so and offers what is there; it does not turn into an H3 movie by itself.
+  view.rerender(ui([h3]));
+  expect(q('[data-movie-shot-nomodel]').textContent).toContain('choose another one');
+  expect((q('[data-movie-shot-model]') as HTMLSelectElement).value).toBe('');
+});
+
+it('the movie model switches between H3 and LTX after a question when scenes lose references', async () => {
+  let m = applyPlan(setBrief(newMovie('movie-sw', 'Film'), { story: 's' }), { lore: 'L', segments: [{ title: 'A', prompt: 'a', seconds: 5, continuous: false, dialogue: [] }] });
+  m = setSceneInputs(m, 'seg-1', { refs: [{ path: '/in/a.png', media: 'image', mediaMode: 'video', second: 0, strength: 1 }] });
+  stored[m.id] = JSON.stringify(m);
+  const ltx = { category: 'diffusion_models', name: 'ltx.safetensors', path: '/m/ltx', family: 'ltx-2' };
+  render(<I18nProvider><MovieMaker root="/env" endpoint="http://backend" models={[h3, ltx] as any} onPrepare={vi.fn()}/></I18nProvider>);
+  fireEvent.click(await waitFor(() => { const b = q(`[data-movie-open="${m.id}"]`); expect(b).toBeTruthy(); return b; }));
+  const model = () => q('[data-movie-shot-model]') as HTMLSelectElement;
+  await waitFor(() => expect(model()).toBeTruthy());
+  const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+  fireEvent.change(model(), { target: { value: ltx.name } });
+  expect(ask.mock.calls[0][0]).toContain('1 scene(s) lose their references');
+  expect(model().value).toBe(h3.name);
+  fireEvent.change(model(), { target: { value: ltx.name } });
+  expect(model().value).toBe(ltx.name);
+  expect(inScene('seg-1', '[data-movie-shot-ltx]')).toBeTruthy();
+  expect(q('[data-movie-scene-inputs="seg-1"] [data-scene-no-inputs]')).toBeTruthy();
+  fireEvent.change(model(), { target: { value: h3.name } }); // nothing left to lose: no question
+  expect([ask.mock.calls.length, model().value]).toEqual([2, h3.name]);
+  ask.mockRestore();
+});
+
 it('a LoRA or model that is no longer installed blocks that shot with its name', async () => {
   llmReply = chainReply; llmBase = 'http://127.0.0.1:11434'; generated = [];
   planMock([{ id: 'q', provider: 'local', name: 'q' }]);

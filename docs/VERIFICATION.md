@@ -137,6 +137,14 @@ The owner approved the candidate follow-up ("expose Studio's stream toggle for L
 
 > **Version numbers (2026-12-22):** the unreleased numbers 0.4.30–0.4.33 were folded into 0.4.29, the next release after 0.4.28. Entries below name 0.4.29; commit messages and builds from before that day may show the old numbers.
 
+## Movie Maker LTX-only movies (UX-22d7b4, 0.4.29, 2026-12-22)
+
+**What changed.** `render.family` names a default model that is not MiniMax H3 (always with `render.model`; TS and `movie_store.rs`). `sceneFamily` is the one answer to what a scene is made with (its own model, else the default) for joins, canvas, lengths, sampling, LoRAs, hand-over, Prompt Forge, planning and assembly. `setMovieModel` converts scenes that follow the default when the family changes and pins made and locked ones to the model they were made with. *Auto* aspect is refused only for a scene whose family differs from the default's. An LTX scene never gets a planned or automatic reference; the plan's notes say what was left out.
+
+**Gates (this host, CPU/fixture).** `typecheck` clean; `test:core` **343/0**; full `test:ui` **176 files / 2901 tests**; `test:layout` (Chromium) and build green; Rust lib **2606/0** (`--test-threads=1`), clippy `-D warnings` clean. A fixture with only an LTX model installed makes a new movie, adds scenes and hands one over; another switches the model both ways.
+
+**Open.** No LTX-only movie made on a real GPU; no native click-through.
+
 ## Movie Maker LTX scene writer (UX-22d7b3, 0.4.29, 2026-12-22)
 
 **What changed.** `sceneForgeJob` picks the writer by the scene's family: H3 scenes keep the Director request unchanged, LTX scenes go to the node pack's `/dasiwa/llm/write` (`write_for: "LTX 2.3"`) with the brief from `ltxForgeRequest`. Pictures are attached only with *See pictures* on and when the scene opens on one, because the writer's guide reads the first picture as the opening one. `fitPlan` turns a planned seamless join beside an LTX scene into a cut in the outline, the proposal and on apply; scene requests name the right video model; the proposal shows LTX lengths.

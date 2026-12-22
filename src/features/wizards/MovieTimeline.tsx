@@ -32,6 +32,8 @@ export interface MovieTimelineProps {
   moveBlocked?: string;
   /** The *Keep / Remake* switch under a made scene's card (Remake: *Make the movie* makes it again). */
   onRemake?: (id: string, on: boolean) => void;
+  /** Scenes made with an LTX model cannot be joined seamlessly. */
+  isLtx?: (scene: MovieItem) => boolean;
   toSrc: (path: string) => string;
 }
 
@@ -50,7 +52,7 @@ function SceneCover({ scene, toSrc }: { scene: MovieItem; toSrc: (p: string) => 
  */
 const BLENDS = [0.5, 1, 2];
 const GLYPH: Record<SceneTransition, string> = { seamless: '⟿', cut: '│', blend: '⧖' };
-export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemove, onRename, onTransition, running, onMove, moveBlocked = '', onRemake, toSrc }: MovieTimelineProps) {
+export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemove, onRename, onTransition, running, onMove, moveBlocked = '', onRemake, isLtx = g => !!g.family, toSrc }: MovieTimelineProps) {
   const { t } = useI18n();
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [ghost, setGhost] = useState<{ name: string; x: number; y: number } | null>(null);
@@ -108,7 +110,7 @@ export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemo
             const selected = open?.kind === 'scene' && open.id === g.id;
             const kind = transitionOf(g), value = kind === 'blend' ? `blend:${g.blend}` : kind;
             const blends = kind === 'blend' && !BLENDS.includes(g.blend!) ? [...BLENDS, g.blend!].sort((a, b) => a - b) : BLENDS;
-            const foreign = !!g.family || !!scenes[n - 1]?.family;
+            const foreign = isLtx(g) || (n > 0 && isLtx(scenes[n - 1]));
             return <Fragment key={g.id}>
             {n > 0 && <li className={`movie-boundary is-${kind}`} data-movie-boundary={g.id}>
               <span className="movie-boundary-glyph" aria-hidden="true">{GLYPH[kind]}</span>

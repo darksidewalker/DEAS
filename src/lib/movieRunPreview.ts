@@ -6,7 +6,7 @@ import { assemblyPlan } from './movieAssemble.ts';
 import { chains } from './movieChains.ts';
 import { completeItem, setMusicFile, type MovieManifest } from './movieManifest.ts';
 import { nextMovieStep, type MovieRunCaps, type MovieStep } from './movieRun.ts';
-import { sceneActualSeconds } from './movieStory.ts';
+import { actualSeconds } from './movieStory.ts';
 
 export type RunPreviewStep =
   /** One scene, or a seamless chain made together. `again`: finished scenes of the chain that are made again with it. */
@@ -41,7 +41,7 @@ export function previewMovieRun(movie: MovieManifest, env: RunPreviewEnv): RunPr
       const ids = (step.chain ? chains(m).find(c => c.ids[0] === step.id)?.ids : undefined) ?? [step.id];
       if (refused) return { steps, end: { kind: 'refused', ids, ...refused } };
       const items = ids.map(id => m.items.find(i => i.id === id)!);
-      const lengths = items.map((i, k) => sceneActualSeconds(i, k > 0));
+      const lengths = items.map((i, k) => actualSeconds(m, i, k > 0));
       steps.push({ kind: 'scene', ids, seconds: round(lengths.reduce((a, s) => a + s, 0)), again: items.filter(i => i.state === 'done' && !i.remake).length });
       ids.forEach((id, k) => { m = completeItem(m, id, { outputId: path(id), seconds: lengths[k] }); });
     } else if (step.kind === 'film') {
