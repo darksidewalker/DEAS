@@ -41,13 +41,24 @@
 - **I-05:** two SDXL areas: at weight 1.0 the left region leaks, at 2.0 both are placed correctly.
 - **UX-22 Mood:** the Qwen restyle keeps face and composition in every look tried. The light redraw on Krea 2 is too weak at the shipped strengths (golden hour unchanged, noir stays in colour).
 
+**Real app on Windows** (cross-built 0.4.31 from the integration branch, WebView2 driven by DOM clicks over CDP in session 0; owned backend started by the app, extra models folder set):
+
+- Launch, first-run dialog, open the environment, backend start. The written `deas-models.yaml` lists `frame_interpolation` for both model roots.
+- Advanced: Krea 2 picture 14 s; H3 video. **Stop** on the running video with one job waiting: cancelled in 1.3 s, the next job started by itself and its clip played in WebView2.
+- Beginner: a video with Steps edited to 6 ran. Open: a Beginner picture from text; Beginner's Image mode kept H3, which only edits pictures, so Run asked for one.
+- Grid: 2x2 pictures and 2x2 videos rendered and exported; the share-safe picture export carries no prompt and no PNG metadata; comparison video through `av1_nvenc`, 1664x960, 124 frames; a saved grid reopened after a reload recognises 4 of 4 cells. Without FFmpeg the comparison video failed as `GRID_VIDEO_CELL`; Logs now name FFmpeg.
+- **Make the movie**: three hand-written scenes, 1-2 seamless and 3 a cut, all made and stitched in 96 s: 214 frames with sound, one cut at frame 141 and no peak at the seamless join (frame 73). This is the chain-then-single-scene case fixed in 0.4.31.
+- Not covered: OS file choosers, keyboard, a visible desktop session.
+- For the owner to decide: picking a turbo file after another H3 file keeps Steps 30 / CFG 3 (models of one family share settings by design), so the turbo file runs with base settings unless changed.
+
 **Subagent work, reviewed and fixture-verified:** outline add/remove/move and editing after *Stop*; the hooks of UX-31; nine confirmed hand-over and lifecycle defects, each with a test that failed first. At the last step: typecheck, `test:core` 368/368, `test:ui` 2995/2995. No real language model and no native click-through.
 
 **Still queued or open in this session**
 
-- [ ] Linux queue: P-04 without turbo LoRA, face refine at 1920x1088 and 62 s, 62 s RCAN and RelayVSR, long-clip Regenerate, Mood strength sweep, Lying Sigma 0.05-0.2, Stems on CUDA (A-03), 362 frames with upscale and with Regenerate 2K, UX-17 and the corrected gates.
+- [x] P-04 set; face refine of 12.25 s at 1920x1088 (536 s) and of 62 s (1590 s): completed, seams not measured yet.
+- [ ] Linux queue: 62 s RCAN and RelayVSR, long-clip Regenerate, Mood strength sweep, Lying Sigma 0.05-0.2, Stems on CUDA (A-03), 362 frames with upscale and with Regenerate 2K, UX-17 and the corrected gates.
 - [ ] Then a backend with the 0.4.31 adapter: LTX streamed sound against plain, RIFE from the custom models folder.
-- [ ] Real app on Windows (0.4.31 build): launch, backend, one Beginner run, one Grid run. Linux app: Agent API battery, chat with a local GGUF.
+- [ ] Linux app: Agent API battery, chat with a local GGUF. Windows app: Beginner picture from text.
 - [ ] No model here: MD-08 (GGUF diffusion), MD-10 (H3-Image), MD-11 (FLUX 3 Klein), RelayVSR x4, MOSS turbo.
 - [ ] Full Rust suite, clippy, layout gate and the PLAN clean-up after the last run.
 
