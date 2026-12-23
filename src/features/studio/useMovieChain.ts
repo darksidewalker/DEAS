@@ -34,7 +34,10 @@ export function useMovieChain(queue:RunQueue,{t,onWizardApplied}:MovieChainHost)
   const next=continuity?{n,plan:structuredClone(continuity.plan),shotIds:[...continuity.shotIds]}:null;
   moviePlanRef.current=next;setMoviePlan(next);return next;
  };
- const updatePlan=(v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan))=>setMoviePlan(m=>m&&{...m,plan:typeof v==='function'?v(m.plan):v});
+ /** With `of`, only that hand-over's plan is written; one that replaced it is left alone. */
+ const updatePlan=(v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan),of?:number)=>setMoviePlan(m=>m&&(of===undefined||m.n===of)?{...m,plan:typeof v==='function'?v(m.plan):v}:m);
+ /** The held plan of hand-over `n`, if it was not replaced or released. Reads the ref, so it is current after an await. */
+ const planOf=(n:number)=>moviePlanRef.current?.n===n?moviePlanRef.current.plan:undefined;
  /** The user's release: the chain ends without a notice and the user's own plan is back. */
  const release=()=>{chain.current=null;moviePlanRef.current=null;setMoviePlan(null);};
  /** A new hand-over forgets the previous chain and a notice not yet sent. */
@@ -73,7 +76,7 @@ export function useMovieChain(queue:RunQueue,{t,onWizardApplied}:MovieChainHost)
   const shot=shots.current.get(jobId);
   if(shot&&chain.current?.n===shot.n){queue.endPlanRun();chain.current.stopped=true;}
  };
- return {moviePlan,hold,updatePlan,release,reset,start,activeChain,owns,finish,abort,trackShot,stopAll,stopShot,
+ return {moviePlan,hold,updatePlan,planOf,release,reset,start,activeChain,owns,finish,abort,trackShot,stopAll,stopShot,
   /** For `useMovieChainObserver` only. */
   observed:{chain,shots,abortNotice,setAbortNotice}};
 }

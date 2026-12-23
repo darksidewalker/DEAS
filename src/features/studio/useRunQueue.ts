@@ -5,8 +5,8 @@ import type { MediaItem } from '../../lib/media';
 
 /** One local preparation (uploads, snapshot, submit). A Stop invalidates every ticket handed out before it. */
 export interface RunTicket { generation:number; admissionEpoch:number }
-/** The Continuity step whose job is running; its clip is pinned when the job succeeds. */
-export interface PlanRun { jobId:string; index:number; all:boolean; ltx:boolean; imported?:H3ImportedVideo }
+/** The Continuity step whose job is running; its clip is pinned when the job succeeds. `movie` is the hand-over whose plan it is, absent for the user's own. */
+export interface PlanRun { jobId:string; index:number; all:boolean; ltx:boolean; movie?:number; imported?:H3ImportedVideo }
 
 /**
  * Studio's run queue: the jobs, what is being prepared, stopped or planned right now, and whether the next Run may start. The native

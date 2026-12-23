@@ -655,10 +655,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // H3 keeps its Director continuity; LTX 2.x pins the source checkpoint's latent tail (DaSiWa LTX Continuity nodes, one pass, full timeline).
  const continuityH3=isH3Video(videoFamily)&&isVideo;
  const continuityLtx=videoFamily==='ltx-2'&&isVideo;
- const planOf=(ltx:boolean)=>moviePlan?.plan??(ltx?ltxPlan:userPlan);
- const setPlanOf=(ltx:boolean,v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan))=>{if(moviePlan)movie.updatePlan(v);else if(ltx)setLtxPlan(v);else setUserPlan(v);};
- const plan=planOf(continuityLtx);
- const setPlan=(v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan))=>setPlanOf(continuityLtx,v);
+ // `of` names a plan: a movie hand-over's number, or null for the user's own.
+ const planOf=(ltx:boolean,of:number|null)=>of===null?(ltx?ltxPlan:userPlan):movie.planOf(of);
+ const setPlanOf=(ltx:boolean,v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan),of:number|null)=>{if(of!==null)movie.updatePlan(v,of);else if(ltx)setLtxPlan(v);else setUserPlan(v);};
+ const plan=moviePlan?.plan??(continuityLtx?ltxPlan:userPlan);
+ const setPlan=(v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan))=>setPlanOf(continuityLtx,v,moviePlan?.n??null);
  const continuityAvailable=continuityH3||continuityLtx;
  const continuityOn=continuityAvailable&&plan.enabled===true;
  const continuityReferences=pipeline==='v2v'||pipeline==='ref2v';
@@ -1271,7 +1272,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const job=await runWorkbenchJob(endpoint,Object.freeze(intent),ticket.admissionEpoch);
    if(activeRun(ticket)){
     addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));
-    if(cont&&step){planRun.current={jobId:job.id,...step,ltx:intent.family==='ltx-2',...(cont.continuity.sourceKind==='video'&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?{imported:{sourceId:cont.continuity.sourceId,width:intent.width,height:intent.height,modeFamily:intent.h3.mode==='REF2VA'?'ref2va' as const:'fl2va' as const}}:{})};setPlan(p=>({...p,steps:p.steps.map((x,i)=>i===cont.index?{...x,jobId:job.id}:x)}));
+    if(cont&&step){planRun.current={jobId:job.id,...step,ltx:intent.family==='ltx-2',...(moviePlan?{movie:moviePlan.n}:{}),...(cont.continuity.sourceKind==='video'&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?{imported:{sourceId:cont.continuity.sourceId,width:intent.width,height:intent.height,modeFamily:intent.h3.mode==='REF2VA'?'ref2va' as const:'fl2va' as const}}:{})};setPlan(p=>({...p,steps:p.steps.map((x,i)=>i===cont.index?{...x,jobId:job.id}:x)}));
      movie.trackShot(job,intent,cont.index);}
    }
    if(cont&&step&&activeRun(ticket)){

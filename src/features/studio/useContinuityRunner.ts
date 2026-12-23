@@ -12,8 +12,9 @@ export interface ContinuityInForce {
  plan:ContinuityPlan;
  /** The plan is enabled and the model can continue clips. */
  on:boolean;
- planOf:(ltx:boolean)=>ContinuityPlan;
- setPlanOf:(ltx:boolean,value:PlanUpdate)=>void;
+ /** The plan a started step belongs to (`movie`: that hand-over's, null: the user's own); nothing once a movie plan is gone. */
+ planOf:(ltx:boolean,movie:number|null)=>ContinuityPlan|undefined;
+ setPlanOf:(ltx:boolean,value:PlanUpdate,movie:number|null)=>void;
 }
 export interface PlanStepHost {
  /** Studio's Run for one planned step; resolves to nothing when Run refused it. */
@@ -41,20 +42,27 @@ export function useContinuityRunner(queue:RunQueue,movie:MovieChainState,{plan,o
  async function pinClip(job:JobStatus){
   const generation=preparationGeneration.current;const step=planRun.current;
   if(!step||step.jobId!==job.id)return;
-  const activeChain=movie.activeChain();
   planRun.current=null;
+  // The pin belongs to the plan the step was started for: that plan of the family that ran the job, even if the model
+  // changed or a movie chain was handed over meanwhile.
+  const of=step.movie??null;const owner=planOf(step.ltx,of);
+  if(!owner)return;
+  const running=movie.activeChain();const activeChain=running&&running.n===step.movie?running:null;
   setResolving(true);
   try{
-   // The plan of the family that ran the job, even if the model changed meanwhile.
-   const owner=planOf(step.ltx);
    const session=await (step.ltx?readLtxSession:readH3Session)(job.baseUrl,owner.session);
    const clipId=resolveClip(session.clips,continuitySource(owner,step.index),step.imported);
-   if(!live.current||generation!==preparationGeneration.current)return;
+   if(!live.current||generation!==preparationGeneration.current||!planOf(step.ltx,of))return;
    if(!clipId)throw new Error(t('studio.run.cont.noClip'));
    // The clip's own family is what the next step must continue in; recorded with the pin (issue #87).
    const family=session.clips.find(c=>c.clipId===clipId)?.modeFamily;
-   setPlanOf(step.ltx,pinStep(owner,step.index,clipId,job.id,family));
-  }catch(e){if(live.current&&generation===preparationGeneration.current){const message=e instanceof Error?e.message:String(e);setError(message);setAutoPlan(false);if(activeChain&&step.index<activeChain.shotIds.length-1)movie.abort(activeChain.n,step.index+1,activeChain.shotIds,message);}}
+   setPlanOf(step.ltx,pinStep(owner,step.index,clipId,job.id,family),of);
+  }catch(e){if(live.current&&generation===preparationGeneration.current&&planOf(step.ltx,of)){
+   const message=e instanceof Error?e.message:String(e);setError(message);
+   // Another plan's failure does not stop a chain that is running.
+   if(activeChain||!movie.activeChain())setAutoPlan(false);
+   if(activeChain&&step.index<activeChain.shotIds.length-1)movie.abort(activeChain.n,step.index+1,activeChain.shotIds,message);
+  }}
   finally{if(live.current&&generation===preparationGeneration.current)setResolving(false);}
  }
  // Run all: start the next planned step once the previous clip is pinned and nothing is in flight.

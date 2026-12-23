@@ -1,5 +1,5 @@
 import { evidence, heldJob, ltxModels, referenceModels, referenceNodes, refsEvidence, collection, videoEvidence, mountAce } from './Workbench.testHarness';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { Workbench } from './Workbench';
 import { I18nProvider } from '../../i18n/I18nProvider';
@@ -881,4 +881,58 @@ test('a running Movie Maker plan is reported to the wizards, also between two sh
   fireEvent.click(screen.getByRole('button', { name: 'Run all' }));
   await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(3), { timeout: 8000 });
   await waitFor(() => expect(running.mock.calls.map(c => c[0]).slice(-2)).toEqual([true, false]));
+}, 30000);
+
+/** The chain's Continuity block of the `i`th submitted job. */
+const submittedContinuity = (i: number) => (vi.mocked(runWorkbenchJob).mock.calls[i][1] as unknown as { h3: { continuity: Record<string, unknown> } }).h3.continuity;
+const sessionClips = { latestId: null, clips: [{ clipId: 'take1', parent: null, frames: 124, completed: 1, export: null }, { clipId: 'take2', parent: 'take1', frames: 221, completed: 2, export: null }] } as never;
+
+test.each(['arrives', 'fails'])('the next chain can be handed over while the last clip of the previous one is still being pinned: the late read %s and leaves the new chain alone', async outcome => {
+  const { applied, props, view } = await videoWorkbench();
+  let n = 0;
+  vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => ({ ...heldJob(`chain-${++n}`, 'queued', base), intent }));
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(async (r, i) => ({
+    ...(await r.value), ...(i < 2 ? { state: 'succeeded' as const, outputRoot: '/out', outputs: [{ filename: `shot${i + 1}.mp4`, subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] } : {}) })))));
+  let reply!: (value: never) => void, refuse!: (error: Error) => void;
+  vi.mocked(readH3Session).mockResolvedValueOnce(sessionClips).mockImplementationOnce(() => new Promise((resolve, reject) => { reply = resolve; refuse = reject; }));
+  view.rerender(<I18nProvider><Workbench {...props} wizard={{ ...chain, n: 80, run: true }}/></I18nProvider>);
+  await waitFor(() => expect(readH3Session).toHaveBeenCalledTimes(2), { timeout: 8000 });
+  // Movie Maker has its last clip and hands the next chain over; the read for that clip's pin has not come back.
+  await waitFor(() => expect(applied.mock.calls.filter(c => c[0] === 80).at(-1)![2]).toMatchObject({ state: 'succeeded', step: { index: 1, total: 2 } }), { timeout: 8000 });
+  const next: WizardHandoff = { ...chain, n: 81, run: true, continuity: { shotIds: ['seg-3', 'seg-4'], plan: { ...chain.continuity!.plan, session: 'mm-movie-x-c2', steps: [{ id: 'seg-3', seconds: 5, action: 'Ben waits' }, { id: 'seg-4', seconds: 4, action: 'Ben leaves' }] } } };
+  view.rerender(<I18nProvider><Workbench {...props} wizard={next}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(81, undefined, expect.objectContaining({ state: 'queued' })));
+  await act(async () => { if (outcome === 'arrives') reply(sessionClips); else refuse(new Error('late session read failed')); });
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(3), { timeout: 8000 });
+  // The new chain starts with its own first take: nothing of the previous plan was written into it.
+  expect(submittedContinuity(2)).toMatchObject({ session: 'mm-movie-x-c2', sourceId: '', capture: true });
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(81, undefined, expect.objectContaining({ state: 'queued', step: { index: 0, shotId: 'seg-3', total: 2 } })));
+}, 30000);
+
+test.each(['arrives', 'fails'])('a step of the user\'s own plan is pinned only into that plan when a movie chain was handed over while it ran: the read %s and the chain starts fresh', async outcome => {
+  const userPlan = { enabled: true, session: 'my-session', outputMode: 'segment', steps: [{ id: 'u1', seconds: 5, action: 'one' }, { id: 'u2', seconds: 4, action: 'two' }] };
+  localStorage.setItem('deas.pref.studio.run.continuity', JSON.stringify(userPlan));
+  localStorage.setItem('deas.pref.studio.run.pipeline', '"t2v"');
+  localStorage.setItem('deas.pref.studio.run.checkpoint', '"h3.safetensors"');
+  const { applied, props, view } = await videoWorkbench();
+  let n = 0, finished = false;
+  vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => ({ ...heldJob(`job-${++n}`, 'queued', base), intent }));
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(async (r, i) => ({ ...(await r.value), ...(i === 0 && finished ? { state: 'succeeded' as const } : {}) })))));
+  vi.mocked(readH3Session).mockResolvedValue(sessionClips);
+  await waitFor(() => expect(document.querySelector('[data-continuity-open]')).not.toBeNull());
+  fireEvent.click(document.querySelector('[data-continuity-open]')!);
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Run all' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: 'Run all' }));
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+  view.rerender(<I18nProvider><Workbench {...props} wizard={{ ...chain, n: 82, run: true }}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(82, undefined, expect.objectContaining({ state: 'queued' })));
+  // The step is still running after the hand-over, for more than one read of the queue.
+  const polls = vi.mocked(pollWorkbench).mock.calls.length;
+  await waitFor(() => expect(vi.mocked(pollWorkbench).mock.calls.length).toBeGreaterThan(polls + 1), { timeout: 8000 });
+  if (outcome === 'fails') vi.mocked(readH3Session).mockRejectedValueOnce(new Error('user session read failed'));
+  finished = true;
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(2), { timeout: 8000 });
+  expect(submittedContinuity(1)).toMatchObject({ session: 'mm-movie-x-c1', sourceId: '', capture: true });
+  const saved = JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!);
+  expect([saved.session, saved.steps[0].clipId]).toEqual(['my-session', outcome === 'arrives' ? 'take1' : undefined]);
 }, 30000);

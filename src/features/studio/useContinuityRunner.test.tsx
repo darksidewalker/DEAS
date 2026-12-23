@@ -80,7 +80,7 @@ it('ends Run all when the step left no clip, and tells the movie chain which sho
   vi.mocked(readH3Session).mockResolvedValue(clips());
   const m = mount();
   act(() => { m.get().movie.hold(3, { plan, shotIds: ['seg-1', 'seg-2'] }); });
-  act(() => { m.get().movie.start(3, ['seg-1', 'seg-2']); m.get().queue.planRun.current = { jobId: 'j1', index: 0, all: true, ltx: false }; });
+  act(() => { m.get().movie.start(3, ['seg-1', 'seg-2']); m.get().queue.planRun.current = { jobId: 'j1', index: 0, all: true, ltx: false, movie: 3 }; });
   m.run.mockClear();
   await act(() => m.get().runner.pinClip(job('j1')));
   expect(m.setError).toHaveBeenLastCalledWith('studio.run.cont.noClip');
