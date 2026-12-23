@@ -43,7 +43,7 @@ import { continuityRoleBlock, videoRoles, videoRoleBlock, videoRolePipeline, typ
 import { isMaskBlur, isMaskGrow, isNumber, isUnit, clamp } from './studioGuards';
 import { wizardDraft } from './wizardDraft';
 import { h3PlanKey, ltxPlanKey, splitContinuityPlans } from '../../lib/continuityPlans';
-import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, resolveClip, continuitySource, pinStep, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
+import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
 import { LyingSigmaControls } from './LyingSigmaControls';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
@@ -96,6 +96,7 @@ import { useReferenceDraft } from './useReferenceDraft';
 import { useSamSettings } from './useSamSettings';
 import { useQueueObserver, useRunQueue } from './useRunQueue';
 import { useMovieChain, useMovieChainObserver } from './useMovieChain';
+import { useContinuityRunner } from './useContinuityRunner';
 import { imageIntent, musicIntent, videoIntent } from './workbenchIntents';
 import { AspectPicker } from './AspectPicker';
 import { aspects, aspectOf, resolutions, scalingModes, canvasSize, scaleInput, validCanvas, type Size, type ScalingMode } from '../../lib/resolution';
@@ -201,7 +202,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  useModelMetadataUpdates(setModels);
  const [scanning,setScanning]=useState(false);const [error,setErrorState]=useState('');const lastError=useRef('');const setError=(message:string)=>{lastError.current=message;setErrorState(message);};
  const queue=useRunQueue({native,scanning,setError});
- const {jobs,setJobs,working,busy,nativeRefining,stopping,stopAvailable,stopStatus,setStopStatus,recovered,setRecovered,preparing,frontendAdmitting,autoPlan,setAutoPlan,resolving,setResolving,live,lock,stopLock,preparationGeneration,admissionEpoch,stopped,planRun,current,admissionBlocked,serialBlocked,
+ const {jobs,setJobs,working,busy,nativeRefining,stopping,stopAvailable,stopStatus,setStopStatus,recovered,setRecovered,preparing,frontendAdmitting,autoPlan,setAutoPlan,resolving,live,lock,stopLock,preparationGeneration,admissionEpoch,stopped,planRun,current,admissionBlocked,serialBlocked,
   reobserve,beginRun,activeRun,finishRun,addJob,endPlanRun,adoptSnapshot,beginStop,endStop}=queue;
  const [positive,setPositive]=usePref('studio.run.positive','',isString);
  const [negative,setNegative]=usePref('studio.run.negative','',isString);
@@ -1274,7 +1275,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
      movie.trackShot(job,intent,cont.index);}
    }
    if(cont&&step&&activeRun(ticket)){
-    if(job.state==='succeeded')void pinClip(job);
+    if(job.state==='succeeded')void runner.pinClip(job);
     else if(job.state==='failed'||job.state==='cancelled')endPlanRun();
    }
    return activeRun(ticket)?{job,intent}:undefined;
@@ -1295,61 +1296,15 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    setPlan(plan=>({...plan,source:{...plan.source!,endpoint}}));setSourceRebound(true);return true;
   }catch(e){if(live.current)setError(e instanceof Error?e.message:String(e));return false;}
  }
- // Planner: after a step's job succeeded, read the session once and pin the newest clip that continues the previous one.
- async function pinClip(job:JobStatus){
-  const generation=preparationGeneration.current;const step=planRun.current;
-  if(!step||step.jobId!==job.id)return;
-  const activeChain=movie.activeChain();
-  planRun.current=null;
-  setResolving(true);
-  try{
-   // The plan of the family that ran the job, even if the model changed meanwhile.
-   const owner=planOf(step.ltx);
-   const session=await (step.ltx?readLtxSession:readH3Session)(job.baseUrl,owner.session);
-   const clipId=resolveClip(session.clips,continuitySource(owner,step.index),step.imported);
-   if(!live.current||generation!==preparationGeneration.current)return;
-   if(!clipId)throw new Error(t('studio.run.cont.noClip'));
-   // The clip's own family is what the next step must continue in; recorded with the pin (issue #87).
-   const family=session.clips.find(c=>c.clipId===clipId)?.modeFamily;
-   setPlanOf(step.ltx,pinStep(owner,step.index,clipId,job.id,family));
-  }catch(e){if(live.current&&generation===preparationGeneration.current){const message=e instanceof Error?e.message:String(e);setError(message);setAutoPlan(false);if(activeChain&&step.index<activeChain.shotIds.length-1)movie.abort(activeChain.n,step.index+1,activeChain.shotIds,message);}}
-  finally{if(live.current&&generation===preparationGeneration.current)setResolving(false);}
- }
  useQueueObserver(queue,{native,samBusy,media,setError,
   // Re-reading admitted mask jobs must not replace an explicitly adopted editor draft.
   onRecovered:next=>{if(!media)setSelectedJob(id=>id||next.jobs.filter(job=>!job.intent||!isSam3Intent(job.intent)).at(-1)?.id||'');},
   onSucceeded:()=>setOutputRevision(r=>r+1),
-  onPlanStepDone:job=>void pinClip(job)});
- // Run all: start the next planned step once the previous clip is pinned and nothing is in flight.
+  onPlanStepDone:job=>void runner.pinClip(job)});
+ // The planner's runner: pins each step's clip and, under Run all, starts the next one. Its effect belongs here, after the observer's.
  const chainStartError=()=>lastError.current||(!native?t('studio.backendHelp'):backendPending?t('studio.run.backendPending'):historyProblems.length?t('studio.history.blocked',{items:historyProblems.join(' · ')}):unavailable.length?t('studio.quick.unavailable',{names:unavailable.join(', ')}):t('wizards.run.notStarted'));
- useEffect(()=>{
-  const activeChain=movie.activeChain();
-  if(!autoPlan||stopLock.current||current||admissionBlocked||serialBlocked||(activeChain&&samBusy)||resolving)return;
-  if(wildcardPacks.pending)return;
-  if(wildcardPacks.error){setAutoPlan(false);return;}
-  const next=nextStep(plan);
-  if(!next||!continuityOn){
-   setAutoPlan(false);
-   if(activeChain){
-    if(plan.steps.length>0&&plan.steps.every(s=>!!s.clipId))movie.finish();
-    else movie.abort(activeChain.n,Math.max(0,plan.steps.findIndex(s=>!s.clipId)),activeChain.shotIds,chainStartError());
-   }
-   return;
-  }
-  if(!activeChain){void run(undefined,{index:next.index,all:true});return;}
-  lastError.current='';
-  const targetN=activeChain.n,stepIndex=next.index,shotIds=activeChain.shotIds;
-  void run(undefined,{index:stepIndex,all:true}).then(started=>{
-   if(started||!movie.owns(targetN))return;
-   setAutoPlan(false);
-   movie.abort(targetN,stepIndex,shotIds,chainStartError());
-  },e=>{
-   if(!movie.owns(targetN))return;
-   setAutoPlan(false);
-   movie.abort(targetN,stepIndex,shotIds,e instanceof Error?e.message:String(e));
-  });
- },[autoPlan,current,admissionBlocked,serialBlocked,samBusy,busy,resolving,plan,continuityOn,wildcardPacks.pending,wildcardPacks.error]); // eslint-disable-line react-hooks/exhaustive-deps
- const runPlan=(all:boolean)=>{if(stopLock.current||admissionBlocked||serialBlocked||resolving||wildcardPacks.pending||historyProblems.length||unavailable.length)return;const next=nextStep(plan);if(!next||!continuityOn)return;if(all)setAutoPlan(true);else void run(undefined,{index:next.index,all:false});};
+ const runner=useContinuityRunner(queue,movie,{plan,on:continuityOn,planOf,setPlanOf},{run:step=>run(undefined,step),samBusy,wildcards:wildcardPacks,
+  unready:historyProblems.length>0||unavailable.length>0,forgetError:()=>{lastError.current='';},startError:chainStartError,setError,t});
  async function stop(){
   if(stopLock.current)return;
   const settleChain=movie.stopAll();
@@ -3001,6 +2956,6 @@ const promptTools=forgeContext&&<>
       const names=new Map(await Promise.all([...uploads].map(async path=>[path,await uploadInput(capturedEndpoint,path)] as const)));
       return JSON.parse(JSON.stringify(intent),(key,value:unknown)=>['image','file','sourceVideo','firstFrame','lastFrame'].includes(key)&&typeof value==='string'&&names.has(value)?names.get(value):value) as VideoIntentV1;
     }};
-  }:undefined} clipRefine={clipRefine} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} passes={video.passes} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runPlan} sourceRebound={sourceRebound} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
+  }:undefined} clipRefine={clipRefine} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} passes={video.passes} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runner.runPlan} sourceRebound={sourceRebound} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
  </div></>;
 }
