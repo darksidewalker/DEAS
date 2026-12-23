@@ -87,10 +87,12 @@ export interface MovieMakerProps {
   handoff?: number;
   /** What Movie Maker is working on right now ('' = nothing), so the wizard list can show it while another wizard is open. */
   onWorking?: (text: string) => void;
-  /** Why no hand-over may be sent right now ('' = free): Generate is running a movie chain or job. Gates the buttons only. */
+  /** Reports whether *Make the movie* is under way, between its Generate jobs too. */
+  onRunning?: (running: boolean) => void;
+  /** Why no hand-over may be sent right now ('' = free): what Generate is running. Gates the buttons only, never the run's own steps. */
   busyReason?: string;
 }
-export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepare, outcome, handoff, onWorking, busyReason = '' }: MovieMakerProps) {
+export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepare, outcome, handoff, onWorking, onRunning, busyReason = '' }: MovieMakerProps) {
   const { t, locale } = useI18n();
   const native = isTauri();
   const restored = useRef<MovieDraft | null | undefined>(undefined);
@@ -711,6 +713,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   // --- Make the movie: one step after the other until the film (and its music) is done; Stop ends admission of the next wizard stage.
   const [autoRun, setAutoRun] = useState(false);
   const autoRunRef = useRef(false);
+  useEffect(() => { onRunning?.(autoRun); }, [autoRun, onRunning]);
   const [restitch, setRestitch] = useState(false);
   const lastStep = useRef('');
   const busy = making || !!joining || mixing;

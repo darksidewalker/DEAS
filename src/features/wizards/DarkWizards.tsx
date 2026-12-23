@@ -28,7 +28,7 @@ async function cropPicture(src: string, r: { x: number; y: number; width: number
   const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/png')); if (!blob) throw new Error('canvas');
   return blob;
 }
-const busyReasons = { movie: 'wizards.movie.run.running', plan: 'wizards.busy.plan' } as const;
+const busyReasons = { movie: 'wizards.movie.run.running', plan: 'wizards.busy.plan', grid: 'wizards.busy.grid', wizard: 'wizards.busy.wizard' } as const;
 /** `target` is the picture to change (reference 1 / picture to edit); `object` the optional picture whose content goes in (reference 2). */
 type Slot = 'target' | 'object';
 export interface DarkWizardsProps {
@@ -61,6 +61,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const [movie, setMovie] = useState(false);
   // What Movie Maker is working on, shown on its entry even while another wizard is open.
   const [movieWorking, setMovieWorking] = useState('');
+  // *Make the movie* is under way, between its Generate jobs too.
+  const [movieRunning, setMovieRunning] = useState(false);
   // Movie Maker stays mounted once opened, so switching to another wizard (or tab) never throws its unsaved work away.
   const movieOpened = useRef(false); if (movie) movieOpened.current = true;
   // The Grid wizard stays mounted once opened, like Movie Maker, so a running grid keeps following its cells.
@@ -122,7 +124,10 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const run = !!handoff && outcome?.n === handoff ? outcome.run : undefined;
   const running = run?.state === 'queued' || run?.state === 'running';
   // Between two shots the last report reads finished although the run is not; this is the reason shown meanwhile.
-  const planBusy = busy ? t(busyReasons[busy]) : '';
+  const generateBusy = busy ? t(busyReasons[busy]) : '';
+  // *Make the movie*'s own next step would take another wizard's place, also while Generate is free between its steps. Movie Maker
+  // itself is only held back by what Generate runs.
+  const planBusy = generateBusy || (movieRunning ? t('wizards.movie.run.running') : '');
   // A masked method gets its mask from Generate's SAM 3.1 text path with *Replace what* as the target, so it needs both.
   const maskTarget = strategy?.needsMask ? fields.target?.replace(/\s+/g, ' ').trim() ?? '' : '';
   const runBlocked = !native ? t('wizards.run.native') : !strategy?.needsMask ? '' : !maskTarget ? t('wizards.run.maskTarget') : sam ?? t('studio.sam.checking');
@@ -306,7 +311,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
         {gridWorking && <span className="movie-working" data-grid-working-pick><span className="movie-working-dot" aria-hidden="true"/>{gridWorking}</span>}
       </button>
     </nav>
-    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onWorking={setMovieWorking} busyReason={planBusy}/></div>}
+    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onWorking={setMovieWorking} onRunning={setMovieRunning} busyReason={generateBusy}/></div>}
     {gridOpened.current && <div className="wizards-movie-host" hidden={!gridOpen} data-grid-host><GridWizard base={gridBase} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onOpenGenerate={onOpenGenerate} onWorking={setGridWorking} busyReason={planBusy}/></div>}
     {!movie && !gridOpen && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
       <div className="forge-card-head"><h3 className="forge-card-title">{t(`wizards.${wizard.id}.name`)}</h3></div>

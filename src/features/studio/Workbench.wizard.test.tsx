@@ -1,4 +1,4 @@
-import { evidence, heldJob, ltxModels, referenceModels, referenceNodes, refsEvidence, collection, videoEvidence, mountAce } from './Workbench.testHarness';
+import { evidence, heldJob, ltxModels, referenceModels, referenceNodes, refsEvidence, collection, videoEvidence, mountAce, choosePipe } from './Workbench.testHarness';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
 import { expect, test, vi } from 'vitest';
@@ -1059,3 +1059,76 @@ test.each(refusedDuringMyPlan)('while the user\'s own plan runs %s is refused wi
   expect(runWorkbenchJob).toHaveBeenCalledTimes(2);
   expect(applied).toHaveBeenCalledTimes(1);
 }, 30000);
+
+const reanimate: WizardHandoff = { n: 98, wizard: 'replace', strategy: 'reanimate', pipeline: 'i2v', source: 'video', model: { name: 'h3.safetensors', path: '/m/h3' }, picture: editedFrame, seconds: 5, size: { width: 1216, height: 672 }, positive: 'A red apple.', run: true };
+const gridCell: WizardHandoff = { n: 98, wizard: 'grid', strategy: 'grid', pipeline: 't2v', source: 'grid', model: { name: 'h3.safetensors', path: '/m/h3' }, positive: 'a red apple',
+  grid: { cell: { model: { name: 'h3.safetensors', path: '/m/h3' }, loras: [], positive: 'a red apple', negative: '', seed: 7, wildcardSeed: 3 } }, run: true };
+
+test.each([['wizard', 'a Replace run', reanimate], ['grid', 'a Grid cell', gridCell]] as const)('%s: %s is reported to the wizards from its hand-over to its result', async (kind, _name, handoff) => {
+  localStorage.setItem('deas.pref.studio.run.pipeline', '"t2v"');
+  localStorage.setItem('deas.pref.studio.run.checkpoint', '"h3.safetensors"');
+  const { applied, props, view } = await videoWorkbench();
+  const busy = vi.fn(), at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...props} onWizardBusy={busy} wizard={wizard}/></I18nProvider>;
+  let finished = false, submit!: () => void;
+  const held = new Promise<void>(resolve => { submit = resolve; });
+  vi.mocked(runWorkbenchJob).mockImplementation(async (url, intent) => { await held; return { ...heldJob('one', 'queued', url), intent }; });
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(async r => ({ ...(await r.value),
+    ...(finished ? { state: 'succeeded' as const, outputRoot: '/out', outputs: [{ filename: 'clip.mp4', subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] } : {}) })))));
+  view.rerender(at(handoff));
+  // Already before the queue has admitted the job: another hand-over would take this one's reports away.
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  expect(busy).toHaveBeenLastCalledWith(kind);
+  submit();
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(98, undefined, expect.objectContaining({ state: 'queued' })));
+  expect(busy).toHaveBeenLastCalledWith(kind);
+  finished = true;
+  await waitFor(() => expect(busy).toHaveBeenLastCalledWith(''), { timeout: 8000 });
+  // A draft that is only prepared blocks nothing (a grid cell is always run), and a run the queue refuses is over with its report.
+  if (kind === 'wizard') {
+    busy.mockClear();
+    view.rerender(at({ ...handoff, n: 99, run: false }));
+    await waitFor(() => expect(applied).toHaveBeenCalledWith(99));
+    expect(busy.mock.calls.filter(c => c[0])).toEqual([]);
+  }
+  vi.mocked(runWorkbenchJob).mockRejectedValueOnce(new Error('rejected'));
+  view.rerender(at({ ...handoff, n: 100 }));
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(100, undefined, expect.objectContaining({ state: 'unknown', error: 'rejected' })), { timeout: 8000 });
+  await waitFor(() => expect(busy.mock.calls.map(c => c[0]).slice(-2)).toEqual([kind, '']));
+}, 30000);
+
+test.each([['finds nothing', false], ['finds the target', true]] as const)('a masked wizard run is reported as running while SAM 3.1 %s', async (_name, found) => {
+  vi.mocked(checkRecipePrerequisites).mockResolvedValue(samEvidence());
+  maskCanvas(found);
+  const busy = vi.fn();
+  vi.mocked(scanModels).mockResolvedValue([{ category: 'checkpoints', name: 'a.safetensors', family: 'sdxl', path: '/m/a', size: 1, info: null }]);
+  const applied = vi.fn(), sam = vi.fn(), props = { endpoint: evidence.baseUrl, roots: { models: '/m', output: '/out' }, onWizardApplied: applied, onSamAvailability: sam, onWizardBusy: busy };
+  const view = render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+  await waitFor(() => expect(sam).toHaveBeenLastCalledWith(''));
+  view.rerender(<I18nProvider><Workbench {...props} wizard={{ ...masked, n: 101 }}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(101, undefined, { state: 'queued', masking: true }));
+  expect(busy).toHaveBeenLastCalledWith('wizard');
+  for (const img of screen.queryAllByRole('img', { name: 'street.png' })) { Object.defineProperties(img, { naturalWidth: { value: 1024 }, naturalHeight: { value: 640 } }); fireEvent.load(img); }
+  if (found) {
+    // The drawing job is running: still busy.
+    await waitFor(() => expect(applied).toHaveBeenCalledWith(101, undefined, expect.objectContaining({ state: 'running' })), { timeout: 4000 });
+    expect(busy).toHaveBeenLastCalledWith('wizard');
+  } else {
+    await waitFor(() => expect(applied).toHaveBeenCalledWith(101, undefined, expect.objectContaining({ state: 'unknown' })), { timeout: 4000 });
+    await waitFor(() => expect(busy).toHaveBeenLastCalledWith(''));
+  }
+});
+
+test('a masked wizard run still waiting for its picture stops blocking the wizards once Generate leaves that draft', async () => {
+  vi.mocked(checkRecipePrerequisites).mockResolvedValue(samEvidence());
+  maskCanvas(true);
+  const busy = vi.fn();
+  vi.mocked(scanModels).mockResolvedValue([{ category: 'checkpoints', name: 'a.safetensors', family: 'sdxl', path: '/m/a', size: 1, info: null }]);
+  const applied = vi.fn(), sam = vi.fn(), props = { endpoint: evidence.baseUrl, roots: { models: '/m', output: '/out' }, onWizardApplied: applied, onSamAvailability: sam, onWizardBusy: busy };
+  const view = render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+  await waitFor(() => expect(sam).toHaveBeenLastCalledWith(''));
+  view.rerender(<I18nProvider><Workbench {...props} wizard={{ ...masked, n: 102 }}/></I18nProvider>);
+  await waitFor(() => expect(busy).toHaveBeenLastCalledWith('wizard'));
+  // The picture never loads, so the mask cannot be made; the user turns to a video instead.
+  choosePipe('Text → Video');
+  await waitFor(() => expect(busy).toHaveBeenLastCalledWith(''));
+});

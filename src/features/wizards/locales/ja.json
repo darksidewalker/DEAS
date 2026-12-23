@@ -31,6 +31,8 @@
   "wizards.prepare": "生成で準備",
   "wizards.prepareNote": "まだ何も実行されません。生成に下書きと実行プランが表示されます。",
   "wizards.busy.plan": "生成があなたの連続性プランを実行中 …",
+  "wizards.busy.grid": "グリッドウィザードを実行中 …",
+  "wizards.busy.wizard": "ウィザードの実行中 …",
   "wizards.run": "準備して実行",
   "wizards.run.native": "ワンクリック実行はデスクトップアプリで行えます。",
   "wizards.run.maskHint": "マスク方式は、生成で「置き換える対象」から SAM 3.1 でマスクを見つけます。SAM 3.1 チェックポイントと SAM3_Detect ノードが必要です。",

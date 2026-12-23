@@ -31,6 +31,8 @@
   "wizards.prepare": "In Generieren vorbereiten",
   "wizards.prepareNote": "Noch läuft nichts: Generieren zeigt den Entwurf und seinen Ablaufplan.",
   "wizards.busy.plan": "Generieren führt gerade deinen Kontinuitätsplan aus …",
+  "wizards.busy.grid": "Der Raster-Assistent läuft …",
+  "wizards.busy.wizard": "Ein Assistentenlauf ist aktiv …",
   "wizards.run": "Vorbereiten und ausführen",
   "wizards.run.native": "Ausführen mit einem Klick braucht die Desktop-App.",
   "wizards.run.maskHint": "Das Masken-Verfahren findet seine Maske in Generieren mit SAM 3.1 aus „Was ersetzen“; dafür braucht es einen SAM-3.1-Checkpoint und den Node SAM3_Detect.",

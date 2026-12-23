@@ -494,14 +494,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // A wizard hand-over replaces the draft and the plan in force, so none may arrive while Generate runs a plan, between its steps
  // too. `preparingStep`: the step Run next or Run all is preparing, before its job exists, and whose plan it is.
  const preparingStep=useRef<'movie'|'user'|null>(null);
- // A single Movie Maker job (a scene or the music track) has no plan: the next hand-over would take its reports away, so it
- // counts from its own hand-over (held here by number) until its last report.
- const [movieJob,setMovieJob]=useState<number>();
- const movieJobEnded=(n:number)=>setMovieJob(held=>held===n?undefined:held);
+ // A wizard run without a plan (a picture, a clip, a grid cell, a Movie Maker scene or track): the next hand-over would take its
+ // reports away, so it counts from its own hand-over (held here by number) until its last report.
+ const [heldRun,setHeldRun]=useState<{n:number;kind:'movie'|'grid'|'wizard'}>();
+ const runEnded=(n:number)=>setHeldRun(held=>held?.n===n?undefined:held);
  const planStepsRunning=autoPlan||resolving||!!planRun.current||preparingStep.current!==null;
  const userPlanRunning=!moviePlan&&planStepsRunning;
- const wizardBusy:WizardBusy=movieJob!==undefined||!!moviePlan&&planStepsRunning?'movie':userPlanRunning?'plan':'';
- useEffect(()=>{onWizardBusy?.(wizardBusy);},[wizardBusy,onWizardBusy]);
  // Media sorting also serves the References picker while a model dock is active.
  const sort=sortPref;
  const [folders,setFolders]=useState<Record<string,string>>({});const folder=folders[dockTab]??'';
@@ -1956,7 +1954,7 @@ const promptTools=forgeContext&&<>
   if(cell.width&&cell.height){setWidth(cell.width);setHeight(cell.height);setResolution('fixed');}
   if(cell.seconds!==undefined){const seconds=cell.seconds;setVideo(v=>({...v,seconds}));}
   if(cell.denoise!==undefined)setDenoise(cell.denoise);
-  setError('');setWizardStart(w.n);
+  setError('');setWizardStart(w.n);setHeldRun({n:w.n,kind:'grid'});
  };
  const submittedSettings=(i:DiagnosticImageIntentV1|VideoIntentV1)=>({model:'checkpoint' in i?i.checkpoint:i.model,positive:i.positivePrompt,negative:i.negativePrompt,seed:i.seed,steps:i.steps,cfg:i.cfg,sampler:i.sampler,scheduler:i.scheduler,width:i.width,height:i.height,loras:(i.loras??[]).map(l=>({name:l.name,strength:l.strength})),...('frames' in i?{frames:i.frames,frameRate:i.frameRate}:{}),...('denoise' in i&&i.denoise!==undefined?{denoise:i.denoise}:{})});
  const gridBase:GridBase={pipeline,media:isImagePipe(pipeline)?'image':isVideo?'video':null,
@@ -1972,6 +1970,9 @@ const promptTools=forgeContext&&<>
  const [wizardStart,setWizardStart]=useState<number>();
  // A masked one-click run first waits for the editor to hold the picture, then masks it with SAM 3.1 from *Replace what*.
  const [wizardMask,setWizardMask]=useState<{n:number;targets:string[];grow:number}>();
+ // A masked run still waiting for its picture blocks only while Generate holds its draft, or it could block for ever.
+ const wizardBusy:WizardBusy=!!moviePlan&&planStepsRunning?'movie':userPlanRunning?'plan':heldRun&&!(wizardMask&&!inpaint)?heldRun.kind:'';
+ useEffect(()=>{onWizardBusy?.(wizardBusy);},[wizardBusy,onWizardBusy]);
  const applySampling=(x:NonNullable<WizardHandoff['sampling']>)=>{if(Number.isInteger(x.steps)&&x.steps>=1&&x.steps<=150)setSteps(x.steps);if(Number.isFinite(x.cfg)&&x.cfg>=0&&x.cfg<=30)setCfg(x.cfg);if(x.sampler)setSampler(x.sampler);if(x.scheduler)setScheduler(x.scheduler);};
  const wizardJob=useRef<{n:number;job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>(undefined);
  useEffect(()=>{
@@ -1980,7 +1981,7 @@ const promptTools=forgeContext&&<>
   // rewrite the draft the user's next step is built from, and a chain that is only prepared would be run by the user's Run all.
   // A grid's restore still passes. A refused hand-over touches nothing, so an earlier one's pending start stays its own.
   if(userPlanRunning&&!(wizard.continuity&&wizard.run)&&!wizard.grid?.restore){wizardRefused.current=wizard.n;onWizardApplied?.(wizard.n,t('wizards.busy.plan'));return;}
-  wizardApplied.current=wizard.n;wizardJob.current=undefined;movie.reset();setWizardStart(undefined);setWizardMask(undefined);setMovieJob(undefined);
+  wizardApplied.current=wizard.n;wizardJob.current=undefined;movie.reset();setWizardStart(undefined);setWizardMask(undefined);setHeldRun(undefined);
   if(wizard.source==='grid'){applyGridHandoff(wizard);return;}
   const fail=(key:string)=>{setError(t(key));onWizardApplied?.(wizard.n,t(key));};
   const m=allModels.find(x=>x.path===wizard.model.path)??allModels.find(x=>x.name===wizard.model.name);
@@ -2036,10 +2037,10 @@ const promptTools=forgeContext&&<>
   if(maskTargets.length){
    // The draft stays prepared in Generate either way; without SAM the user masks there by hand.
    if(sam.unavailable)onWizardApplied?.(wizard.n,undefined,{state:'unknown',error:sam.unavailable});
-   else {setWizardMask({n:wizard.n,targets:maskTargets,grow:wizard.maskGrow??0});onWizardApplied?.(wizard.n,undefined,{state:'queued',masking:true});}
+   else {setWizardMask({n:wizard.n,targets:maskTargets,grow:wizard.maskGrow??0});setHeldRun({n:wizard.n,kind:'wizard'});onWizardApplied?.(wizard.n,undefined,{state:'queued',masking:true});}
   }
   else if(wizard.run&&wizard.continuity)movie.start(wizard.n,wizard.continuity.shotIds);
-  else if(wizard.run){setWizardStart(wizard.n);if(wizard.source==='movie')setMovieJob(wizard.n);}else onWizardApplied?.(wizard.n);
+  else if(wizard.run){setWizardStart(wizard.n);setHeldRun({n:wizard.n,kind:wizard.source==='movie'?'movie':'wizard'});}else onWizardApplied?.(wizard.n);
  },[wizard?.n,models===null]); // eslint-disable-line react-hooks/exhaustive-deps
  // The wizard's own Run goes through Workbench's Run path — the same capture, upload, admission and queue a Generate press uses.
  useEffect(()=>{
@@ -2050,11 +2051,11 @@ const promptTools=forgeContext&&<>
   if(admissionBlocked||samBusy||nativeRefining||scanning||(!isMusic&&wildcardPacks.pending))return;
   setWizardStart(undefined);lastError.current='';
   void run().then(started=>{
-   if(!started){movieJobEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:lastError.current||t('wizards.run.notStarted')});return;}
+   if(!started){runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:lastError.current||t('wizards.run.notStarted')});return;}
    wizardJob.current={n,job:started.job,intent:started.intent};
-   if(started.job.state!=='queued'&&started.job.state!=='running')movieJobEnded(n);
+   if(started.job.state!=='queued'&&started.job.state!=='running')runEnded(n);
    onWizardApplied?.(n,undefined,{state:started.job.state,job:started.job,...(started.job.progress?{value:started.job.progress.value,max:started.job.progress.max}:{})});
-  },e=>{movieJobEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:e instanceof Error?e.message:String(e)});});
+  },e=>{runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:e instanceof Error?e.message:String(e)});});
  },[wizardStart,admissionBlocked,samBusy,nativeRefining,scanning,wildcardPacks.pending]); // eslint-disable-line react-hooks/exhaustive-deps
  // Masking needs the mounted editor with the picture's size; Run starts one commit after the mask layers exist.
  useEffect(()=>{
@@ -2062,7 +2063,7 @@ const promptTools=forgeContext&&<>
   if(!pending||wizardApplied.current!==pending.n)return;
   if(!inpaint||!editableSource||!editorRef.current||samBusy||serialBlocked||admissionBlocked)return;
   setWizardMask(undefined);
-  const n=pending.n,report=(error:string)=>onWizardApplied?.(n,undefined,{state:'unknown',error});
+  const n=pending.n,report=(error:string)=>{runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error});};
   // An off-grid picture would block Run after the SAM pass anyway; say so before spending it.
   if(sizeError){report(t(sizeError,{multiple:String(grid)}));return;}
   if(sam.unavailable){report(sam.unavailable);return;}
@@ -2080,7 +2081,7 @@ const promptTools=forgeContext&&<>
   const found=jobs.find(j=>j.id===held.job.id);if(!found||found===held.job)return;
   held.job=found;
   if(found.state==='queued'||found.state==='running'){onWizardApplied?.(held.n,undefined,{state:found.state,job:found,...(found.progress?{value:found.progress.value,max:found.progress.max}:{}),...(found.preview?{preview:found.preview}:{})});return;}
-  wizardJob.current=undefined;movieJobEnded(held.n);
+  wizardJob.current=undefined;runEnded(held.n);
   // A video step's result is its video; picture runs keep their picture (a video job's first-frame PNG is not the result).
   const isVideoRun=held.intent.recipeId==='video-generation',isMusicRun=held.intent.recipeId==='music-generation';
   const output=isMusicRun?found.outputs.find(o=>o.format?.startsWith('audio/')||/\.(flac|wav|mp3|ogg|opus|m4a)$/i.test(o.filename)):isVideoRun?found.outputs.find(o=>o.format?.startsWith('video/')||/\.(mp4|webm|mkv|mov)$/i.test(o.filename)):found.outputs.find(o=>!o.format?.startsWith('video/'));

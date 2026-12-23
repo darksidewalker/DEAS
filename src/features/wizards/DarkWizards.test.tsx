@@ -540,3 +540,52 @@ it('names the user\'s own Continuity run as the reason no hand-over is offered w
   const movie = document.querySelector('[data-movie-run]') as HTMLButtonElement;
   expect([movie.disabled, movie.getAttribute('title')]).toEqual([true, reason]);
 });
+
+const movieModel = { category: 'diffusion_models', name: 'h3_turbo.safetensors', path: '/m/diffusion_models/h3_turbo.safetensors', size: 1, info: null, family: 'minimax-h3' };
+
+it.each([['wizard', 'A wizard run is in progress …'], ['grid', 'The Grid wizard is running …']] as const)('a running %s hand-over closes Movie Maker too, with its own reason', async (busy, reason) => {
+  models = [qwen, movieModel];
+  ui({ busy });
+  fireEvent.click(await screen.findByRole('button', { name: /Movie Maker/ }));
+  fireEvent.click(document.querySelector('[data-movie-scene-add]')!);
+  fireEvent.click(document.querySelector('[data-movie-scene-card="seg-1"]')!);
+  await waitFor(() => expect(document.querySelector('[data-movie-shot-nomodel]')).toBeNull()); // the model scan is in
+  for (const sel of ['[data-movie-run]', '[data-movie-shot-prepare]', '[data-movie-shot-make]']) {
+    const button = document.querySelector(sel) as HTMLButtonElement;
+    expect([button.disabled, button.getAttribute('title')], sel).toEqual([true, reason]);
+  }
+});
+
+it('Make the movie keeps the other wizards closed until it is done, and no busy flag holds its own next step back', async () => {
+  models = [qwen, movieModel];
+  const onPrepare = vi.fn();
+  const at = (props: Partial<Parameters<typeof DarkWizards>[0]> = {}) => <I18nProvider><DarkWizards active roots={{ models: '/m', input: '/in' }} onPrepare={onPrepare} {...props}/></I18nProvider>;
+  const view = render(at());
+  await choosePicture();
+  type('With what', 'a blue bicycle'); type('Replace what', 'the red car');
+  fireEvent.click(screen.getByRole('button', { name: /Movie Maker/ }));
+  for (const id of ['seg-1', 'seg-2']) {
+    fireEvent.click(document.querySelector('[data-movie-scene-add]')!);
+    fireEvent.change(document.querySelector(`[data-movie-segment="${id}"] [data-movie-seg-prompt]`)!, { target: { value: id } });
+  }
+  await waitFor(() => expect((document.querySelector('[data-movie-run]') as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(document.querySelector('[data-movie-run]')!);
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
+  // Between the run's own steps Generate is free, but the next step would take another wizard's place.
+  const closed = () => {
+    fireEvent.click(document.querySelector('[data-wizard="replace"]')!);
+    const replace = screen.getByRole('button', { name: 'Prepare and run' }) as HTMLButtonElement;
+    fireEvent.click(document.querySelector('[data-wizard="grid"]')!);
+    const grid = document.querySelector('[data-grid-run]') as HTMLButtonElement;
+    return [replace.disabled, replace.getAttribute('title'), grid.disabled, grid.getAttribute('title')];
+  };
+  expect(closed()).toEqual([true, 'Making the movie …', true, 'Making the movie …']);
+  // Generate still reports the finished shot's job when the next step is due; that must not hold the run's own step back.
+  view.rerender(at({ handoff: 1, busy: 'movie', outcome: { n: 1, run: { state: 'succeeded', picture: { path: '/out/a.mp4', video: true, width: 1, height: 1, seed: 1, checkpoint: 'h3' } } } }));
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(2));
+  expect(onPrepare.mock.calls[1][0]).toMatchObject({ strategy: 'seg-2', run: true });
+  fireEvent.click(document.querySelector('[data-wizard="movie"]')!);
+  fireEvent.click(document.querySelector('[data-movie-run-stop]')!);
+  view.rerender(at({ handoff: 1, outcome: { n: 1 } })); // and Generate is free
+  expect(closed()[0]).toBe(false);
+});

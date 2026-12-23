@@ -31,6 +31,8 @@
   "wizards.prepare": "在生成中准备",
   "wizards.prepareNote": "现在还不会运行：生成会显示草稿及其运行计划。",
   "wizards.busy.plan": "生成正在运行你的连续性计划 …",
+  "wizards.busy.grid": "网格向导正在运行 …",
+  "wizards.busy.wizard": "向导任务正在运行 …",
   "wizards.run": "准备并运行",
   "wizards.run.native": "一键运行需要桌面应用。",
   "wizards.run.maskHint": "遮罩方法会在生成中用 SAM 3.1 根据“替换什么”找到遮罩；需要 SAM 3.1 检查点和 SAM3_Detect 节点。",

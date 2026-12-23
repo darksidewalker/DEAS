@@ -5,9 +5,11 @@
 The tab is in Advanced's top band; Beginner reaches the same wizards as the **Wizards** page of its band (see [In Beginner](#in-beginner)).
 
 <a id="while-generate-is-busy"></a>
-**While Generate is busy.** A hand-over replaces Generate's draft, so the wizards offer none while Generate is running something it would disturb. **Prepare**, **Make**, **Run** and **Run grid** are then disabled and say why:
+**While Generate is busy.** A hand-over replaces Generate's draft and takes over the reports of the run before it, so the wizards offer none while something is running that it would disturb. This holds for every wizard: **Prepare**, **Make**, **Run** and **Run grid** are then disabled and say why. A wizard run counts from its hand-over (input uploads and a SAM mask pass included) until its last result. Ordinary jobs you started yourself with **Run** do not close the wizards.
 
-- *Making the movie …* — Movie Maker's chain or single scene or music job.
+- *Making the movie …* — Movie Maker's chain or single scene or music job. For Replace, Mood and Grid also the whole of *Make the movie*, while it stitches or mixes too; Movie Maker's own next step is never held back.
+- *The Grid wizard is running …* — a grid cell.
+- *A wizard run is in progress …* — a Replace or Mood picture or video. A masked run still waiting for its picture stops counting when Generate leaves that inpaint draft.
 - *Generate is running your Continuity plan …* — your own **Run all** or **Run next** (Continuity or LTX Storyboard). If *Make the movie* reaches its next step while your plan runs: a chain takes over once your running step has ended (also when that step fails or you stop it) and the rest of your plan is not run; a single scene or the music track is not handed over and the movie run stops with this reason.
 
 ## Replace
