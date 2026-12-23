@@ -1008,7 +1008,7 @@ async function ownPlanRunning(button: 'Run all' | 'Run next' = 'Run all', onSubm
   const ui = await videoWorkbench(), busy = vi.fn(), states: Record<string, 'succeeded' | 'failed' | 'cancelled'> = {};
   let n = 0;
   vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => { const i = ++n; await onSubmit?.(i); return { ...heldJob(`job-${i}`, 'queued', base), intent }; });
-  vi.mocked(pollWorkbench).mockImplementation(async () => collection((await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(r => Promise.race([r.value, new Promise<null>(done => setTimeout(() => done(null), 0))]))))
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection((await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(r => Promise.race([r.value.catch(() => null), new Promise<null>(done => setTimeout(() => done(null), 0))]))))
     .filter(job => !!job).map(job => ({ ...job!, state: states[job!.id] ?? job!.state }))));
   vi.mocked(readH3Session).mockResolvedValue(sessionClips);
   const at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...ui.props} onWizardBusy={busy} wizard={wizard}/></I18nProvider>;
@@ -1132,3 +1132,52 @@ test('a masked wizard run still waiting for its picture stops blocking the wizar
   choosePipe('Text → Video');
   await waitFor(() => expect(busy).toHaveBeenLastCalledWith(''));
 });
+
+/** Hand-over 110 whose submission is held back, so its reply can arrive after hand-over 111 replaced it. */
+async function replacedRun() {
+  localStorage.setItem('deas.pref.studio.run.pipeline', '"t2v"');
+  localStorage.setItem('deas.pref.studio.run.checkpoint', '"h3.safetensors"');
+  const ui = await videoWorkbench();
+  let n = 0, reply!: () => void, refuse!: (error: Error) => void;
+  const late = new Promise<void>((resolve, reject) => { reply = resolve; refuse = reject; });
+  const finished = new Set<string>();
+  vi.mocked(runWorkbenchJob).mockImplementation(async (url, intent) => { const i = ++n; if (i === 1) await late; return { ...heldJob(`run-${i}`, 'queued', url), intent }; });
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection((await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(r => Promise.race([r.value.catch(() => null), new Promise<null>(done => setTimeout(() => done(null), 0))]))))
+    .filter(job => !!job).map(job => ({ ...job!, ...(finished.has(job!.id) ? { state: 'succeeded' as const, outputRoot: '/out', outputs: [{ filename: `${job!.id}.mp4`, subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] } : {}) }))));
+  const at = (wizard: WizardHandoff) => <I18nProvider><Workbench {...ui.props} wizard={wizard}/></I18nProvider>;
+  ui.view.rerender(at({ ...reanimate, n: 110 }));
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  const reports = (of: number) => ui.applied.mock.calls.filter(c => c[0] === of).map(c => c[2]);
+  return { ...ui, at, reply, refuse, finished, reports };
+}
+
+test.each(['arrives', 'fails'])('a late run reply of a replaced wizard run leaves the newer run its reports: the reply %s', async outcome => {
+  const { view, at, reply, refuse, finished, reports } = await replacedRun();
+  view.rerender(at({ ...reanimate, n: 111, positive: 'A green apple.' }));
+  await waitFor(() => expect(reports(111).at(-1)).toMatchObject({ state: 'queued' }), { timeout: 8000 });
+  await act(async () => { if (outcome === 'arrives') reply(); else refuse(new Error('late submission failed')); });
+  finished.add('run-1'); finished.add('run-2');
+  await waitFor(() => expect(reports(111).at(-1)).toMatchObject({ state: 'succeeded', picture: { path: '/out/video/run-2.mp4' } }), { timeout: 8000 });
+  expect(reports(110)).toEqual([]);
+}, 30000);
+
+test('a late run reply of a replaced wizard run does not keep the newer run from starting', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let expand!: () => void;
+  const expansion = new Promise<void>(resolve => { expand = resolve; });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_wildcard_packs') return [];
+    if (command === 'native_expand_wildcard_packs') { await expansion; return { positive: 'A green apple.', negative: '' }; }
+    return base(command, args);
+  });
+  try {
+    const { view, at, reply, reports } = await replacedRun();
+    view.rerender(at({ ...reanimate, n: 111, positive: 'A __colour__ apple.' }));
+    await waitFor(() => expect(prompt()).toBe('A __colour__ apple.'));
+    await act(async () => { reply(); }); // while the newer run still waits for its wildcard expansion
+    await act(async () => { expand(); });
+    await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(2), { timeout: 8000 });
+    await waitFor(() => expect(reports(111).at(-1)).toMatchObject({ state: 'queued' }));
+    expect(reports(110)).toEqual([]);
+  } finally { vi.mocked(invoke).mockImplementation(base); }
+}, 30000);

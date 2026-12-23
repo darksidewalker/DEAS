@@ -2050,12 +2050,14 @@ const promptTools=forgeContext&&<>
   // A grid cell may change the prompt or wildcard seed: wait until the wildcard expansion matches the draft.
   if(admissionBlocked||samBusy||nativeRefining||scanning||(!isMusic&&wildcardPacks.pending))return;
   setWizardStart(undefined);lastError.current='';
+  // A later hand-over replaced this run: its late reply must not take the newer run's place.
   void run().then(started=>{
+   if(wizardApplied.current!==n)return;
    if(!started){runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:lastError.current||t('wizards.run.notStarted')});return;}
    wizardJob.current={n,job:started.job,intent:started.intent};
    if(started.job.state!=='queued'&&started.job.state!=='running')runEnded(n);
    onWizardApplied?.(n,undefined,{state:started.job.state,job:started.job,...(started.job.progress?{value:started.job.progress.value,max:started.job.progress.max}:{})});
-  },e=>{runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:e instanceof Error?e.message:String(e)});});
+  },e=>{if(wizardApplied.current!==n)return;runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:e instanceof Error?e.message:String(e)});});
  },[wizardStart,admissionBlocked,samBusy,nativeRefining,scanning,wildcardPacks.pending]); // eslint-disable-line react-hooks/exhaustive-deps
  // Masking needs the mounted editor with the picture's size; Run starts one commit after the mask layers exist.
  useEffect(()=>{
