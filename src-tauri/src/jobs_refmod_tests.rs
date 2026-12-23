@@ -18,7 +18,7 @@ async fn refmod_media_ownership_blocks_deletion_until_verified_terminal_status()
         (200, body.to_string())
     })
     .await;
-    native_h3_refmod_submit(base.clone(), request(), None)
+    refmod_submit_inner(base.clone(), request(), None)
         .await
         .unwrap();
     assert!(
@@ -52,7 +52,7 @@ async fn refmod_media_ownership_blocks_deletion_until_verified_terminal_status()
 #[tokio::test]
 async fn lost_refmod_submit_reply_keeps_a_bounded_active_reservation() {
     let (base, task) = crate::jobs::tests::server(|_, _| (200, "not json".into())).await;
-    assert!(native_h3_refmod_submit(base.clone(), request(), None)
+    assert!(refmod_submit_inner(base.clone(), request(), None)
         .await
         .is_err());
     let url = crate::validate_base_url(&base).unwrap();
@@ -285,7 +285,7 @@ async fn submit_fills_blank_lanes_from_the_advertised_library() {
     let mut r = request();
     r.as_object_mut().unwrap().remove("vae");
     r["audioVae"] = json!("");
-    let id = native_h3_refmod_submit(base, r, None).await.unwrap();
+    let id = refmod_submit_inner(base, r, None).await.unwrap();
     assert_eq!(id["promptId"], PROMPT);
     assert_eq!(
         reads.load(Ordering::SeqCst),
@@ -310,9 +310,7 @@ async fn submit_fills_blank_lanes_from_the_advertised_library() {
 async fn an_explicit_vae_pair_wins_over_the_library_default() {
     let (base, posted, reads, task) = library_backend(library()).await;
     assert_eq!(
-        native_h3_refmod_submit(base, request(), None)
-            .await
-            .unwrap()["promptId"],
+        refmod_submit_inner(base, request(), None).await.unwrap()["promptId"],
         PROMPT
     );
     assert_eq!(reads.load(Ordering::SeqCst), 0);
@@ -337,7 +335,7 @@ async fn an_unresolved_lane_keeps_the_existing_refusal() {
     r.as_object_mut().unwrap().remove("vae");
     r["audioVae"] = json!("");
     assert_eq!(
-        native_h3_refmod_submit(base, r.clone(), None)
+        refmod_submit_inner(base, r.clone(), None)
             .await
             .unwrap_err(),
         "Video references need the MiniMax H3 video VAE"
@@ -604,7 +602,7 @@ async fn live_refmod_export() {
     let request = json!({"name":format!("deas-probe-{}", uuid::Uuid::new_v4().simple()),"description":"probe","conceptType":"identity",
         "media":[{"type":"image","file":"deas-inputs/probe.png","slot":0,"description":"noise"}],"refmods":[],
         "vae":"MiniMaxH3/minimax_h3_video_vae_fp16.safetensors"});
-    let id = native_h3_refmod_submit(base.clone(), request, None)
+    let id = refmod_submit_inner(base.clone(), request, None)
         .await
         .unwrap()["promptId"]
         .as_str()

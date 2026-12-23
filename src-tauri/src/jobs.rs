@@ -40,7 +40,9 @@ pub use dial_make::{native_dial_make_models, native_dial_make_status, native_dia
 mod stages;
 #[path = "jobs_stop.rs"]
 mod stop;
-pub use refmod::{native_h3_refmod_cancel, native_h3_refmod_status, native_h3_refmod_submit};
+pub use refmod::{
+    native_h3_refmod_cancel, native_h3_refmod_status, native_h3_refmod_submit, refmod_submit_inner,
+};
 #[path = "jobs_workbench.rs"]
 mod workbench;
 pub use cancel::{native_workbench_cancel_pending, native_workbench_interrupt_running};
@@ -789,7 +791,9 @@ the `UNLOADED` one-shot the chat seam already reads, so no new success-site call
 needed. The seam is the chat render's own (`gpu_swap::free_llm`), reused verbatim:
 remote servers, the local runner and an absent model all answer `Freed{skipped}`, so
 the enforcement never errors and never blocks a render. Enforced at the COMMAND layer
-— awaited in the two native submit commands before the job is submitted — because
+— awaited before the job is submitted in every in-app generation command (`native_job_submit`,
+`native_workbench_run`, `native_auto_refine`, `native_h3_refmod_submit`,
+`native_dial_make_submit`) — because
 `submit`/`submit_inner` carry ~30 test call sites and threading `env_root` through
 them would be churn for one word.
 
@@ -837,6 +841,27 @@ pub(crate) async fn free_llm_for_render(engine: Option<&crate::install::Engine>)
                 freed.unloaded.join(", ")
             ),
         ),
+    }
+}
+
+/// The one gate every in-app generation command rides before its render: the word ON,
+/// the submit confirmed, and no agent-API cycle owning the card (a cycle-managed submit
+/// never unloads for nothing — the cycle's own legs own the VRAM then). One home so the
+/// generation commands cannot drift on the gate's shape.
+pub(crate) async fn gate_llm_cycle_for_submit(
+    confirmed: bool,
+    engine: Option<&crate::install::Engine>,
+) {
+    if confirmed && !crate::resources::fence_held() {
+        free_llm_for_render(engine).await;
+    }
+}
+
+/// The same gate for generation commands that carry no confirm flag (RefMod create,
+/// dial make): the word ON and no cycle fence owning the card is the whole law.
+pub(crate) async fn gate_llm_cycle(engine: Option<&crate::install::Engine>) {
+    if !crate::resources::fence_held() {
+        free_llm_for_render(engine).await;
     }
 }
 
@@ -4659,9 +4684,7 @@ pub async fn native_job_submit(
     // VRAM. Awaited, never erroring: `free_llm` answers `Freed{skipped}` for
     // remote/local/absent, and the word OFF is a silent no-op. Gated on `confirmed`
     // and the cycle fence so a refused or cycle-owned submit never unloads for nothing.
-    if confirmed && !crate::resources::fence_held() {
-        free_llm_for_render(Some(&engine)).await;
-    }
+    crate::jobs::gate_llm_cycle_for_submit(confirmed, Some(&engine)).await;
     state.submit(plan_id, confirmed).await
 }
 #[tauri::command]

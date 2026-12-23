@@ -275,10 +275,11 @@ pub(crate) trait RefmodBridge: Send + Sync {
     fn cancel(&self, prompt_id: String) -> BoxFuture<'static, Result<Value, String>>;
 }
 
-/// Production bridge: `crate::jobs::native_h3_refmod_submit` called in-process (the fn
+/// Production bridge: `crate::jobs::refmod_submit_inner` called in-process (the fn
 /// is `pub` and takes no `State`, so the only managed state it needs is the running
 /// backend's endpoint — the uploads.rs/cycle.rs running-endpoint read, never a
-/// hardcoded port). `models_dir` stays `None` on purpose: the stock submit resolves the
+/// hardcoded port). The command wrapper `native_h3_refmod_submit` adds the Tauri
+/// State and the LLM-cycle gate; the bridge rides the inner so it stays State-free. `models_dir` stays `None` on purpose: the stock submit resolves the
 /// H3 VAE lanes from the backend's own `object_info/VAELoader` list first, and adding a
 /// disk walk here would put a second model authority on the plane.
 pub(crate) struct StockRefmodBridge {
@@ -322,7 +323,7 @@ impl RefmodBridge for StockRefmodBridge {
         let app = self.app.clone();
         Box::pin(async move {
             let base_url = Self::endpoint_gated(&app).await?;
-            crate::jobs::native_h3_refmod_submit(base_url, request, None).await
+            crate::jobs::refmod_submit_inner(base_url, request, None).await
         })
     }
 

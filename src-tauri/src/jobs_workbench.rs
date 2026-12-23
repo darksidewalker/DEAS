@@ -492,9 +492,7 @@ pub async fn native_workbench_run(
     // VRAM. Awaited, never erroring: `free_llm` answers `Freed{skipped}` for
     // remote/local/absent, and the word OFF is a silent no-op. Gated on `confirmed`
     // and the cycle fence so a refused or cycle-owned submit never unloads for nothing.
-    if confirmed && !crate::resources::fence_held() {
-        crate::jobs::free_llm_for_render(Some(&engine)).await;
-    }
+    crate::jobs::gate_llm_cycle_for_submit(confirmed, Some(&engine)).await;
     state
         .workbench_run(base_url, intent, confirmed, admission_epoch, Some(&engine))
         .await
