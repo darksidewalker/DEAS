@@ -255,6 +255,29 @@ class NodeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             node.check_lazy_status(samples=None, baseline='/nonexistent/baseline.mp4')
 
+    @unittest.skipUnless(HAS_CORE, 'optional torch/Core absent')
+    def test_sound_reaches_the_file_and_a_latent_without_sound_is_refused(self):
+        """GPU session 2026-12-23: a separated video latent saved a silent file, and the joint one died on the
+        V3 NodeOutput wrapper of Core's audio decoder. The real Core node runs here, with a fake audio VAE."""
+        from unittest.mock import patch
+        torch = core_classes()[0]
+        from comfy.nested_tensor import NestedTensor
+        module, seen = owned(), {}
+        house = types.SimpleNamespace(_audio_file=lambda value: (seen.setdefault('audio', value), None))
+        audio_vae = types.SimpleNamespace(decode=lambda latent: torch.ones(1, 480, 2),
+                                          first_stage_model=types.SimpleNamespace(output_sample_rate=48000))
+        joint = NestedTensor((torch.zeros(1, 128, 2, 4, 4), torch.zeros(1, 8, 5, 16)))
+        def save(samples):
+            with patch.object(module, '_pack', return_value=house), patch.object(module, 'validate_ltx', return_value=(1, 3, 9, 32, 32)), \
+                    patch.object(module, 'publish', side_effect=lambda decode, shape, audio, *a, **k: audio):
+                return module.DEAS_LTXStreamVideoSave().combine(
+                    {'samples': samples}, None, audio_vae, 24, 'Auto', 'Auto', '8-bit', 20, True, 'x', True)
+        saved = save(joint)
+        self.assertIs(saved, seen['audio'])
+        self.assertEqual((tuple(saved['waveform'].shape), saved['sample_rate']), ((1, 2, 480), 48000))
+        with self.assertRaisesRegex(ValueError, 'no sound'):
+            save(torch.zeros(1, 128, 2, 4, 4))
+
     def test_registry_names_both_families(self):
         module = owned()
         self.assertEqual(module.NODE_CLASS_MAPPINGS.get('DEAS_LTXStreamVideoSave').__name__, 'DEAS_LTXStreamVideoSave')

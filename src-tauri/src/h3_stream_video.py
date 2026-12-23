@@ -805,7 +805,7 @@ class DEAS_LTXStreamVideoSave:
                 last_reclaim = now
         interrupt()
         # Audio remains the exact Core full-timeline decode, not a second eager input.
-        audio_value = LTXVAudioVAEDecode.execute(samples, audio_vae)
+        audio_value = LTXVAudioVAEDecode.execute(samples, audio_vae).result[0]  # V3 node: a NodeOutput, not the value
         audio, _ = house._audio_file(audio_value)
         check_export()
         def decode(sink):

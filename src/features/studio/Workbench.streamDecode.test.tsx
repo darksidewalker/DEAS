@@ -101,7 +101,7 @@ test('LTX rows expose the stream toggle and emit only explicit true',async()=>{
 });
 
 test('LTX 2.5 cannot stream its decode and says so before Run',async()=>{
- await mountLtx(true,true,ltxModels.map(m=>m.family==='ltx-2'?{...m,family:'ltx-2.5'}:m));
+ await mountLtx(true,true,ltxModels.map(m=>'family' in m?{...m,family:'ltx-2.5'}:m) as unknown as typeof ltxModels);
  expect(document.querySelector('#wb-stream-help')?.textContent).toContain('LTX 2.5');
  expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
 });
