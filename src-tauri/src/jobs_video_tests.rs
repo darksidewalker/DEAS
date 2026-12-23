@@ -168,12 +168,22 @@ fn ltx_stream_decode_replaces_the_whole_rgb_decoder() {
         assert!(g[id]["inputs"].get("audio").is_none());
         assert!(g[id]["inputs"].get("images").is_none());
     }
-    // B7 rides the pre-upscale latent (exactly what the eager B6 decoded), 7 the upscaled one.
-    assert_eq!(
-        g["B7"]["inputs"]["samples"],
-        original["B6"]["inputs"]["samples"]
-    );
-    assert_eq!(g["7"]["inputs"]["samples"], json!(["U", 0]));
+    // B7 rides the pre-upscale latent (exactly what the eager B6 decoded), 7 the upscaled one, both
+    // joined with the sound the eager decoder read: the node only finds it in a joint latent.
+    for (id, video) in [
+        ("B7", original["B6"]["inputs"]["samples"].clone()),
+        ("7", json!(["U", 0])),
+    ] {
+        assert_eq!(
+            g[id]["inputs"]["samples"],
+            json!([format!("AV{id}"), 0]),
+            "{id}"
+        );
+        assert_eq!(
+            g[format!("AV{id}")],
+            json!({"class_type":"LTXVConcatAVLatent","inputs":{"video_latent":video,"audio_latent":original["AD"]["inputs"]["samples"]}})
+        );
+    }
     assert_eq!(g["7"]["inputs"]["baseline"], json!(["B7", 1]));
     // The eager decode/trim/audio legs die.
     for id in ["6", "TR", "AD", "B6", "TRB"] {
@@ -191,16 +201,37 @@ fn ltx_stream_decode_needs_no_upscale_and_keeps_one_saver() {
     i["streamDecode"] = json!(true);
     let g = compile(&i).unwrap();
     assert_eq!(g["7"]["class_type"], "DEAS_LTXStreamVideoSave");
-    // The single saver rides the sampled latent the eager decoder read.
+    // The single saver rides the sampled latent the eager decoders read, picture and sound.
+    assert_eq!(g["7"]["inputs"]["samples"], json!(["AV7", 0]));
     assert_eq!(
-        g["7"]["inputs"]["samples"],
-        original["6"]["inputs"]["samples"]
+        g["AV7"]["inputs"],
+        json!({"video_latent":original["6"]["inputs"]["samples"],"audio_latent":original["AD"]["inputs"]["samples"]})
     );
     assert!(g.get("B7").is_none());
     assert!(g["7"]["inputs"].get("baseline").is_none());
     for id in ["6", "TR", "AD"] {
         assert!(g.get(id).is_none(), "whole RGB node {id}");
     }
+}
+
+/// GPU session 2026-12-23: the 2.5 decoder failed at the save, after the whole clip was sampled.
+#[test]
+fn ltx_25_has_no_streamed_decode_but_streams_processed_output() {
+    let mut i = ltx();
+    i["ltx"].as_object_mut().unwrap().remove("textProjection");
+    assert!(
+        !stream_candidate(&i),
+        "memory pressure must not switch it on"
+    );
+    let mut on = i.clone();
+    on["streamDecode"] = json!(true);
+    assert!(compile(&on).unwrap_err().contains("LTX 2.5"));
+    i["videoPost"] = json!({"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"});
+    assert!(stream_candidate(&i));
+    i["streamDecode"] = json!(true);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["7"]["class_type"], "DEAS_VideoPostStreamSave");
+    assert!(stream_candidate(&ltx()), "2.3 keeps the streamed decode");
 }
 
 #[test]

@@ -196,6 +196,12 @@ pub(crate) fn dial_blend_steps(steps: u64) -> u64 {
     }
 }
 
+/// LTX 2.5 runs as an `ltx-2` intent; only 2.3 names a separate text projection. Its video VAE is a
+/// diffusion decoder without the 2.3 decoder's finalized-window output, so it has no streamed decode.
+fn is_ltx_25(i: &Value) -> bool {
+    is_ltx(i["family"].as_str().unwrap_or_default()) && i["ltx"].get("textProjection").is_none()
+}
+
 /// Whether the bounded streaming decode path is available for this intent at all (same rules as
 /// the `streamDecode` validation in `validate`). Host-memory admission uses it to word its advice;
 /// P-02a automatic activation (owner decision 2026-12-15) uses it at prepare time to decide when
@@ -211,7 +217,10 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
     let post = i.get("videoPost");
     let scoped = if is_h3(family) {
         i.get("latentUpscale").is_some() || post.is_some()
-    } else if is_ltx(family) || is_wan(family) {
+    } else if is_ltx(family) {
+        // The LTX 2.5 decoder cannot be streamed; its processed output can (it is decoded whole first).
+        !is_ltx_25(i) || post.is_some()
+    } else if is_wan(family) {
         true
     } else {
         return false;
@@ -1808,6 +1817,9 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         if is_h3(family) && i.get("latentUpscale").is_none() && i.get("videoPost").is_none() {
             return Err("streamDecode requires H3 latent upscale or regenerate, or a streamable TVE post chain".into());
         }
+        if is_ltx_25(i) && i.get("videoPost").is_none() {
+            return Err("streamDecode cannot stream the LTX 2.5 video VAE; turn Stream off, or add a TVE model upscale or RelayVSR to stream the processed output".into());
+        }
         // Wan has no continuity concept; H3 and LTX exclude segment export.
         let stream_continuity = if is_h3(family) {
             Some(&i["h3"])
@@ -2672,6 +2684,8 @@ fn ltx(i: &Value) -> Value {
         // Keep the exact house encoding/naming settings; the stream node decodes the video pixels
         // and the full-timeline audio itself, so the eager decode/audio legs die and the savers
         // ride latents. Baseline-first ordering stays: B7 feeds 7's baseline.
+        // The node reads the sound from the joint latent, and the two streams were separated above.
+        let sound = g["AD"]["inputs"]["samples"].clone();
         let savers: Vec<(&str, Value)> = vec![
             ("7", video.clone()),
             ("B7", stream_baseline.unwrap_or_else(|| video.clone())),
@@ -2680,6 +2694,8 @@ fn ltx(i: &Value) -> Value {
             if g.get(id).is_none() {
                 continue;
             }
+            let joint = format!("AV{id}");
+            g[&joint] = json!({"class_type":"LTXVConcatAVLatent","inputs":{"video_latent":samples,"audio_latent":sound}});
             let saver = &mut g[id];
             saver["class_type"] = json!("DEAS_LTXStreamVideoSave");
             let inputs = saver["inputs"].as_object_mut().unwrap();
@@ -2687,7 +2703,7 @@ fn ltx(i: &Value) -> Value {
             inputs.remove("audio");
             inputs.remove("pingpong");
             inputs.remove("pass_frames");
-            inputs.insert("samples".into(), samples);
+            inputs.insert("samples".into(), json!([joint, 0]));
             inputs.insert("vae".into(), json!(["V", 0]));
             inputs.insert("audio_vae".into(), json!(["AV", 0]));
         }

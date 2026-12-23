@@ -4,6 +4,7 @@
   "studio.run.streamDecode.requires": "Activez d’abord l’agrandissement latent H3 ou Regenerate, ou un agrandissement TVE par modèle ou RelayVSR.",
   "studio.run.streamDecode.fullTimeline": "Chronologie complète uniquement : l’export du nouveau segment exige le câblage exact décodage/recadrage et audio du pack.",
   "studio.run.streamDecode.fullImage": "Indisponible avec l’affinage ou la génération d’images RTX, De-rope, Seamless loop ou Face Refine : ils exigent tout le lot IMAGE.",
+  "studio.run.streamDecode.ltx25": "Le VAE vidéo de LTX 2.5 ne peut pas être décodé en flux ; ajoutez un agrandissement TVE par modèle ou RelayVSR pour diffuser la sortie traitée.",
   "studio.run.streamDecode.container": "Choisissez un conteneur vidéo, pas Animated WebP/AVIF.",
   "studio.run.streamDecode.nodeMissing": "{node} compatible manquant ; mettez à jour/redémarrez le backend géré et actualisez les capacités.",
   "studio.run.cont.join.smoothAudioSeams": "Lisser les raccords audio",

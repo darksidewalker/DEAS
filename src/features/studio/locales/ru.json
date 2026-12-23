@@ -4,6 +4,7 @@
   "studio.run.streamDecode.requires": "Сначала включите latent upscale H3 или Regenerate либо TVE-апскейл моделью или RelayVSR.",
   "studio.run.streamDecode.fullTimeline": "Только полная таймлайн: экспорт нового сегмента требует точного декодирования/кадрирования пака и подключения аудио.",
   "studio.run.streamDecode.fullImage": "Недоступно с RTX-улучшением/генерацией кадров, De-rope, Seamless loop или Face Refine: им требуется весь batch IMAGE.",
+  "studio.run.streamDecode.ltx25": "Видео-VAE LTX 2.5 нельзя декодировать потоково; добавьте TVE-апскейл моделью или RelayVSR, чтобы потоково сохранять обработанный результат.",
   "studio.run.streamDecode.container": "Выберите контейнер видео, а не Animated WebP/AVIF.",
   "studio.run.streamDecode.nodeMissing": "Не найден совместимый {node}; обновите/перезапустите собственный бэкенд и перечитайте возможности.",
   "studio.run.cont.join.smoothAudioSeams": "Сглаживать стыки аудио",

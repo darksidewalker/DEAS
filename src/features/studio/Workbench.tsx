@@ -792,6 +792,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const streamReason=!streamVideoFamily?'':
   isH3Video(videoFamily)&&!(latentEnabled||regenerateEnabled)&&!streamPost?t('studio.run.streamDecode.requires')
   :continuityOn&&plan.outputMode==='segment'&&(isH3Video(videoFamily)||videoFamily==='ltx-2')?t('studio.run.streamDecode.fullTimeline')
+  :family?.id==='ltx-2.5'&&!videoPost?t('studio.run.streamDecode.ltx25')
   :(videoPost&&!streamPost)||faceRefine.auto?t('studio.run.streamDecode.fullImage')
   :['Animated WebP','Animated AVIF'].includes(optionsPref.output?.container??'Auto')?t('studio.run.streamDecode.container')
   :choices&&!choices.nodes.includes(streamNode)?t('studio.run.streamDecode.nodeMissing',{node:streamNode}):'';

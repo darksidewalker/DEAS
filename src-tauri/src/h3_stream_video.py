@@ -789,7 +789,8 @@ class DEAS_LTXStreamVideoSave:
                 raise ValueError('Expected single-batch nested LTX video/audio latent')
             video = parts[0]
         else:
-            video = packed
+            # LTX always samples a sound stream: saving without it would lose it silently.
+            raise ValueError('Expected the joint LTX video/audio latent; a separated video latent has no sound')
         shape = validate_ltx(vae, video)
         interrupt = mm.throw_exception_if_processing_interrupted
         import time
@@ -804,7 +805,7 @@ class DEAS_LTXStreamVideoSave:
                 last_reclaim = now
         interrupt()
         # Audio remains the exact Core full-timeline decode, not a second eager input.
-        audio_value = LTXVAudioVAEDecode.execute(samples, audio_vae) if getattr(packed, 'is_nested', False) else None
+        audio_value = LTXVAudioVAEDecode.execute(samples, audio_vae)
         audio, _ = house._audio_file(audio_value)
         check_export()
         def decode(sink):

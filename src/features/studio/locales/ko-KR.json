@@ -4,6 +4,7 @@
   "studio.run.streamDecode.requires": "먼저 H3 잠재 업스케일 또는 재생성, 또는 TVE 모델 업스케일이나 RelayVSR을 활성화하세요.",
   "studio.run.streamDecode.fullTimeline": "전체 타임라인에만 해당: 새 세그먼트 내보내기에는 팩의 정확한 디코드/자르기 및 오디오 배선이 필요합니다.",
   "studio.run.streamDecode.fullImage": "RTX 리파인/프레임 생성, De-rope, Seamless loop 또는 Face Refine에서는 사용할 수 없습니다. 전체 IMAGE 배치가 필요합니다.",
+  "studio.run.streamDecode.ltx25": "LTX 2.5의 동영상 VAE는 스트리밍할 수 없습니다. TVE 모델 업스케일 또는 RelayVSR을 추가하면 처리된 출력을 스트리밍합니다.",
   "studio.run.streamDecode.container": "애니메이션 WebP/AVIF가 아닌 영상 컨테이너를 선택하세요.",
   "studio.run.streamDecode.nodeMissing": "호환되는 {node}가 없습니다. DEAS 관리 백엔드를 업데이트/다시 시작하고 기능을 새로 고칩니다.",
   "studio.run.cont.join.smoothAudioSeams": "부드러운 오디오 이음새",

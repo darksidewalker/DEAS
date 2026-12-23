@@ -77,10 +77,10 @@ test('saved explicit streaming cannot silently fall back when its capability is 
 
 // P-02b2/P-02c2 follow-up: LTX rows expose the same explicit switch (the Stream category is their home);
 // the reason chain names the family's own stream node, and the H3 latent-upscale prerequisite never gates LTX.
-async function mountLtx(saved?:boolean,node=true){
+async function mountLtx(saved?:boolean,node=true,models=ltxModels){
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  if(saved!==undefined)localStorage.setItem('deas.pref.studio.run.streamDecode',JSON.stringify(saved));
- vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ vi.mocked(scanModels).mockResolvedValue([...models]);
  vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'UNETLoader','CLIPLoader','DualCLIPLoader','VAELoader',...(node?['DEAS_LTXStreamVideoSave']:[])]}});
  vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('stream-ltx','failed',evidence.baseUrl));
  const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
@@ -98,6 +98,12 @@ test('LTX rows expose the stream toggle and emit only explicit true',async()=>{
  expect(toggle).not.toBeNull();
  expect(toggle!.checked).toBe(true);
  expect(captureStudioSettings()['studio.run.streamDecode']).toBe(true);
+});
+
+test('LTX 2.5 cannot stream its decode and says so before Run',async()=>{
+ await mountLtx(true,true,ltxModels.map(m=>m.family==='ltx-2'?{...m,family:'ltx-2.5'}:m));
+ expect(document.querySelector('#wb-stream-help')?.textContent).toContain('LTX 2.5');
+ expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
 });
 
 test('LTX streaming without latent upscale is not gated by the H3 prerequisite and names its own node',async()=>{

@@ -4,6 +4,7 @@
   "studio.run.streamDecode.requires": "先にH3潜在アップスケールまたはRegenerate、あるいはTVEのモデルアップスケールかRelayVSRを有効にしてください。",
   "studio.run.streamDecode.fullTimeline": "全タイムラインのみ対応。新規セグメントの書き出しにはパック固有のデコード・切り抜き・音声接続が必要です。",
   "studio.run.streamDecode.fullImage": "RTXリファイン/フレーム生成、De-rope、Seamless loop、Face Refineとは併用できません。これらはIMAGEバッチ全体を必要とします。",
+  "studio.run.streamDecode.ltx25": "LTX 2.5の動画VAEはストリーミングできません。TVEのモデルアップスケールかRelayVSRを追加すると、処理後の出力をストリーミングできます。",
   "studio.run.streamDecode.container": "Animated WebP/AVIFではなく動画コンテナーを選択してください。",
   "studio.run.streamDecode.nodeMissing": "互換性のある{node}がありません。管理対象バックエンドを更新・再起動し、機能を再確認してください。",
   "studio.run.cont.join.smoothAudioSeams": "音声の継ぎ目を滑らかにする",

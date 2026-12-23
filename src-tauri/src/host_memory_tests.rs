@@ -498,7 +498,8 @@ fn auto_bounded_covers_ltx_full_timeline_rows() {
     let ltx_intent = json!({
         "recipeId": "video-generation", "family": "ltx-2", "version": 1.0,
         "frames": 362, "frameRate": 24, "width": 736, "height": 928,
-        "output": {"container": "MP4"}
+        "output": {"container": "MP4"},
+        "ltx": {"textProjection": "ltx-2.3_text_projection_bf16.safetensors"}
     });
     let message = auto_bounded(&json!({}), &ltx_intent, &roots, headroom(0.5))
         .expect("the pixel batch alone exceeds the available RAM: the bounded path activates");

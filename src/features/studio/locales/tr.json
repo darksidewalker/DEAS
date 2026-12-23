@@ -4,6 +4,7 @@
   "studio.run.streamDecode.requires": "Önce H3 gizil büyütmeyi veya Regenerate’i ya da bir TVE model büyütme veya RelayVSR’ı etkinleştirin.",
   "studio.run.streamDecode.fullTimeline": "Yalnızca tam zaman çizelgesi: yeni bölüm dışa aktarımı paketin tam çözme/kırpma ve ses bağlantılarını gerektirir.",
   "studio.run.streamDecode.fullImage": "RTX iyileştirme/kare üretimi, De-rope, Seamless loop veya Face Refine ile kullanılamaz: tüm IMAGE partisini gerektirirler.",
+  "studio.run.streamDecode.ltx25": "LTX 2.5’in video VAE’si akışla çözülemez; bunun yerine işlenmiş çıktıyı akışla kaydetmek için bir TVE model büyütme veya RelayVSR ekleyin.",
   "studio.run.streamDecode.container": "Animated WebP/AVIF yerine bir video kapsayıcısı seçin.",
   "studio.run.streamDecode.nodeMissing": "Uyumlu {node} eksik; yönetilen arka ucu güncelleyin/yeniden başlatın ve yetenekleri yenileyin.",
   "studio.run.cont.join.smoothAudioSeams": "Ses birleşimlerini yumuşat",
