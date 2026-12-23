@@ -171,6 +171,7 @@
 .movie-outline-edit [data-movie-outline-title] { flex: 1 1 12rem; min-width: 0; }
 .movie-outline-order { display: flex; gap: 4px; margin-left: auto; }
 .movie-outline-notice { margin: 0; }
+.movie-outline-rewrite p { margin: 2px 0; }
 .movie-outline-edit [data-movie-outline-seconds] { width: 5.5rem; }
 .movie-outline-edit select[data-movie-outline-transition] { flex: 0 1 10rem; width: auto; min-width: 0; }
 .movie-outline-edit textarea[data-movie-outline-style] { min-height: 0; height: calc(1.4em * 2 + 18px); }

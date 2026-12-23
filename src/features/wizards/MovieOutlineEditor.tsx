@@ -14,10 +14,11 @@ function Seconds({ value, limits, disabled, title, label, onChange }: { value: n
 }
 
 /**
- * The outline as fields, shown until its first scene is written: story, style, cast, and each scene's title, length, transition and beat;
- * scenes can be added, removed and moved. `movie` is the movie as the plan sees it.
+ * The outline as fields, shown whenever nothing is being written: story, style, cast, and each scene's title, length, transition and
+ * beat. Until the first scene is written, scenes can also be added, removed and moved; from then on (`written`: each scene's state) their
+ * number and order stay. `movie` is the movie as the plan sees it.
  */
-export function MovieOutlineEditor({ outline, movie, mode, limits, onChange }: { outline: Outline; movie: MovieManifest; mode: PlanMode; limits: SegmentLimits; onChange: (o: Outline, from?: OutlineChange['from']) => void }) {
+export function MovieOutlineEditor({ outline, movie, mode, limits, written, failed = [], onChange }: { outline: Outline; movie: MovieManifest; mode: PlanMode; limits: SegmentLimits; written?: readonly ('written' | 'again' | undefined)[]; failed?: readonly { n: number; error: string }[]; onChange: (o: Outline, from?: OutlineChange['from']) => void }) {
   const { t } = useI18n();
   const list = outline.plan.segments;
   // A key per scene that moves with it, so a field keeps what is being typed and focus can follow the scene.
@@ -53,16 +54,17 @@ export function MovieOutlineEditor({ outline, movie, mode, limits, onChange }: {
     : b.why === 'only' ? t('wizards.movie.plan.outlineOrderOnly')
     : t('wizards.movie.plan.outlineOrderMax', { max: String(WANTED_LIMITS.scenes) });
   // What limits the order here, said once above the scenes (a disabled button cannot be reached by keyboard to read its title).
-  const bound = mode === 'write' ? [] : outlineBound(movie).filter(k => k <= list.length).map(k => k + 1);
-  const kept = list.map((_, n) => outlineRemoveBlock(outline, movie, mode, n)).find(b => b?.why === 'kept');
-  const limitsNote = mode === 'write' ? [reason({ why: 'write' })!] : [
+  const frozen = !!written, order = !frozen && mode !== 'write';
+  const bound = !order ? [] : outlineBound(movie).filter(k => k <= list.length).map(k => k + 1);
+  const kept = order ? list.map((_, n) => outlineRemoveBlock(outline, movie, mode, n)).find(b => b?.why === 'kept') : undefined;
+  const limitsNote = mode === 'write' ? [reason({ why: 'write' })!] : frozen ? [t('wizards.movie.plan.outlineOrderStopped')] : [
     bound.length ? t('wizards.movie.plan.outlineOrderBound', { scenes: bound.join(', ') }) : '',
     kept ? reason(kept)! : '',
     list.length <= 1 ? reason({ why: 'only' })! : '',
     list.length >= WANTED_LIMITS.scenes ? reason({ why: 'max' })! : '',
   ].filter(Boolean);
   return <div ref={root} className="movie-outline-edit" role="group" aria-label={t('wizards.movie.plan.outlineEdit')} data-movie-outline-edit>
-    <p className="forge-note">{t('wizards.movie.plan.outlineEditHint')}</p>
+    <p className="forge-note">{t('wizards.movie.plan.outlineEditHint')}{frozen ? ` ${t('wizards.movie.plan.outlineEditWritten')}` : ''}</p>
     <label className="forge-field"><span>{t('wizards.movie.plan.lore')}</span>
       <textarea data-movie-outline-lore rows={5} maxLength={OUTLINE_LIMITS.lore} value={outline.plan.lore} onChange={e => edit({ ...outline, plan: { ...outline.plan, lore: e.target.value } })}/></label>
     <label className="forge-field"><span>{t('wizards.movie.plan.outlineStyle')}</span>
@@ -79,7 +81,8 @@ export function MovieOutlineEditor({ outline, movie, mode, limits, onChange }: {
         <button type="button" className="forge-ghost movie-icon-button" {...{ [`data-movie-outline-${what}`]: true }} aria-label={label} title={reason(block) ?? label} disabled={!!block}
           aria-describedby={block && block.why !== 'edge' && limitsNote.length ? noteId : undefined} onClick={act}>{glyph}</button>;
       const move = (to: number, fields: string[]) => () => take(moveOutlineScene(outline, movie, mode, n, to), t('wizards.movie.plan.outlineMoved', { n: String(to + 1) }), to + 1, fields);
-      return <li key={keys[n] ?? `at-${n}`} data-movie-outline-scene={n + 1}>
+      const state = written?.[n], error = failed.find(f => f.n === n)?.error;
+      return <li key={keys[n] ?? `at-${n}`} className={state === 'written' ? 'is-done' : error ? 'is-failed' : undefined} data-movie-outline-scene={n + 1}>
         <div className="wizards-row">
           <input type="text" data-movie-outline-title aria-label={t('wizards.movie.plan.segTitle')} maxLength={OUTLINE_LIMITS.title} value={s.title} onChange={e => edit(editOutlineScene(outline, n, { title: e.target.value }))}/>
           <Seconds value={s.seconds} limits={limits} disabled={fixed} title={why} label={t('wizards.movie.plan.segSeconds')} onChange={seconds => edit(editOutlineScene(outline, n, { seconds }))}/>
@@ -88,7 +91,7 @@ export function MovieOutlineEditor({ outline, movie, mode, limits, onChange }: {
             <option value="cut">{t('wizards.movie.transition.cut')}</option>
             <option value="blend">{t('wizards.movie.transition.blend', { seconds: String(s.blend ?? 1) })}</option>
           </select>}
-          {mode !== 'write' && <span className="movie-outline-order" role="group" aria-label={t('wizards.movie.plan.outlineOrder', { n: num })}>
+          {order && <span className="movie-outline-order" role="group" aria-label={t('wizards.movie.plan.outlineOrder', { n: num })}>
             {button('up', '↑', t('wizards.movie.plan.outlineUp', { n: num }), outlineMoveBlock(outline, movie, mode, n, n - 1), move(n - 1, ['up', 'down', 'title']))}
             {button('down', '↓', t('wizards.movie.plan.outlineDown', { n: num }), outlineMoveBlock(outline, movie, mode, n, n + 1), move(n + 1, ['down', 'up', 'title']))}
             {button('add', '+', t('wizards.movie.plan.outlineAdd', { n: num }), outlineAddBlock(outline, movie, mode, n + 1),
@@ -98,6 +101,8 @@ export function MovieOutlineEditor({ outline, movie, mode, limits, onChange }: {
           </span>}
         </div>
         <textarea data-movie-outline-beat aria-label={t('wizards.movie.plan.segPrompt')} rows={2} maxLength={OUTLINE_LIMITS.beat} value={s.prompt} onChange={e => edit(editOutlineScene(outline, n, { prompt: e.target.value }))}/>
+        {state && <span className="forge-note movie-outline-mark" data-movie-outline-mark={state}>{state === 'written' ? '✓' : '↻'} {t(state === 'written' ? 'wizards.movie.plan.sceneWritten' : 'wizards.movie.plan.sceneAgain')}</span>}
+        {error && <span className="error-message" data-movie-outline-failed>{error}</span>}
       </li>; })}</ol>
   </div>;
 }

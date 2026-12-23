@@ -1992,7 +1992,7 @@ it('scenes cannot be added or removed while a stepped plan is in progress, with 
   expect([add().disabled, remove('seg-1').disabled, add().title]).toEqual([false, false, 'Add a scene after the selected one']);
 });
 
-it('the outline can be edited until a scene is written, and the scenes are written from the edited version', async () => {
+it('the outline is edited before its scenes are written, and they are written from the edited version', async () => {
   llmReply = JSON.stringify({ lore: 'Dusk.', style: 'warm film', cast: [{ name: 'Anna', look: 'red coat' }], segments: [
     { title: 'One', prompt: 'Anna runs', seconds: 5, transition: 'cut' }, { title: 'Two', prompt: 'Ben hides', seconds: 5, transition: 'cut' },
   ] }); llmBase = 'http://127.0.0.1:11434'; generated = [];
@@ -2022,7 +2022,7 @@ it('the outline can be edited until a scene is written, and the scenes are writt
   render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
   await waitFor(() => expect((q('[data-movie-outline-write]') as unknown as HTMLButtonElement)?.disabled).toBe(false));
   expect(at(2, '[data-movie-outline-beat]').value).toBe('Ben hides in a tram');
-  // Stopped after scene 1: that scene was built on the outline, so it is read-only from here.
+  // Stopped after scene 1: the fields stay, the number and order of scenes no longer change (the edits after Stop are tested below).
   const previous = vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === 'native_llm_generate' && /THIS SCENE 1 of/.test((args as any).request.prompt)) { const r = await previous(command, args); fireEvent.click(q('[data-movie-outline-stop]')); return r; }
@@ -2030,7 +2030,7 @@ it('the outline can be edited until a scene is written, and the scenes are writt
   });
   fireEvent.click(q('[data-movie-outline-write]'));
   await waitFor(() => expect(q('[data-movie-outline-write]')?.textContent).toBe('Continue writing (1 left)'));
-  expect(q('[data-movie-outline-edit]')).toBeNull();
+  expect([q('[data-movie-outline-edit]') !== null, q('[data-movie-outline-add]'), marks()]).toEqual([true, null, 'written -']);
   const first = generated[generated.length - 1].request.prompt;
   expect(first).toContain('Next scene "Two" (crossfade): Ben hides in a tram');
   expect(first).toContain('- Anna: blue coat');
@@ -2167,6 +2167,178 @@ it('writing my own scenes offers no adding, removing or moving in the outline, a
   await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
   expect(q('[data-movie-outline-order-note]').textContent).toContain('their number and order stay');
   for (const what of ['up', 'down', 'add', 'remove']) expect(q(`[data-movie-outline-${what}]`)).toBeNull();
+});
+
+/** A planner whose every scene answer is a new take, as a real model's is; `during(request)` runs while that request is answered. */
+const takes = (during: (req: { system: string; prompt: string }) => void = () => undefined) => {
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  let take = 0;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== 'native_llm_generate') return previous(command, args);
+    const reply = await previous(command, args) as { text: string };
+    const req = (args as any).request, n = /THIS SCENE (\d+) of/.exec(req.prompt);
+    during(req);
+    return n && req.system.includes('You write one scene') ? { ...reply, text: JSON.stringify({ prompt: `Take ${++take} of scene ${n[1]}.`, dialogue: [] }) } : reply;
+  });
+};
+const scenesAsked = () => generated.map(g => /THIS SCENE (\d+) of/.exec(g.request.prompt)?.[1]).filter(Boolean).map(Number);
+const marks = () => [...document.querySelectorAll('[data-movie-outline-scene]')].map(x => x.querySelector('[data-movie-outline-mark]')?.getAttribute('data-movie-outline-mark') ?? '-').join(' ');
+const rewriteNote = () => q('[data-movie-outline-rewrite]')?.textContent ?? '';
+const writeButton = () => q('[data-movie-outline-write]')?.textContent;
+const type = (el: Element, value: string) => fireEvent.change(el, { target: { value } });
+
+it('after Stop the outline stays editable: only scenes whose request changed are written again, and undo keeps the written one', async () => {
+  llmReply = JSON.stringify({ lore: 'Dusk.', style: 'warm film', segments: ['One', 'Two', 'Three', 'Four'].map(title => ({ title, prompt: `${title} happens`, seconds: 5, transition: 'cut' })) });
+  llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  await prepare(false);
+  wantReply();
+  let stopped = false;
+  takes(req => { if (!stopped && /THIS SCENE 3 of/.test(req.prompt)) { stopped = true; fireEvent.click(q('[data-movie-outline-stop]')); } });
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-write]')).toBeTruthy());
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(writeButton()).toBe('Continue writing (1 left)'));
+  // The fields are back; the number and order of scenes are fixed from here, and that is said.
+  expect(q('[data-movie-outline-edit]')).toBeTruthy();
+  for (const what of ['up', 'down', 'add', 'remove']) expect(q(`[data-movie-outline-${what}]`)).toBeNull();
+  expect(q('[data-movie-outline-order-note]').textContent).toContain('can no longer be added, removed or moved');
+  expect(marks()).toBe('written written written -');
+  expect(rewriteNote()).toBe('');
+  // A length is only in its own request; the next scene was written from that scene's text.
+  type(row(2, '[data-movie-outline-seconds]'), '7');
+  expect(marks()).toBe('written again again -');
+  expect(rewriteNote()).toContain('2 written scene(s) will be written again');
+  expect(rewriteNote()).toContain('Scenes 2: their own title, text, length or transition changed.');
+  expect(rewriteNote()).toContain('Scenes 3: they follow a scene that is written again.');
+  expect(writeButton()).toBe('Continue writing (3 left)');
+  expect(q('[data-movie-outline]').textContent).toContain('1 of 4 scenes written');
+  type(row(2, '[data-movie-outline-seconds]'), '5');
+  expect([marks(), rewriteNote(), writeButton()]).toEqual(['written written written -', '', 'Continue writing (1 left)']);
+  type(row(1, '[data-movie-outline-title]'), 'One ');
+  expect(rewriteNote()).toBe('');
+  // The transition into scene 4 is in the request of scene 3 only; a beat is in every request that tells of it.
+  type(row(4, '[data-movie-outline-transition]'), 'blend');
+  expect(marks()).toBe('written written again -');
+  expect(rewriteNote()).toContain('Scenes 3: what they are told about other scenes changed');
+  type(row(4, '[data-movie-outline-transition]'), 'cut');
+  type(row(3, '[data-movie-outline-beat]'), 'Three changes');
+  expect(marks()).toBe('again again again -');
+  expect(rewriteNote()).toContain('Scenes 1, 2: what they are told');
+  type(row(3, '[data-movie-outline-beat]'), 'Three happens');
+  expect(rewriteNote()).toBe('');
+  type(q('[data-movie-outline-style]'), 'noir');
+  expect(marks()).toBe('again again again -');
+  expect(rewriteNote()).toContain("Scenes 1, 2, 3: the film's story bible, visual style, cast, title or aspect changed.");
+  type(q('[data-movie-outline-style]'), 'warm film');
+  expect(rewriteNote()).toBe('');
+  // The edit and its consequences survive leaving the tab.
+  type(row(2, '[data-movie-outline-seconds]'), '7');
+  cleanup();
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect((q('[data-movie-outline-write]') as unknown as HTMLButtonElement)?.disabled).toBe(false));
+  expect([marks(), writeButton()]).toEqual(['written again again -', 'Continue writing (3 left)']);
+  generated = [];
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-plan-apply]')).toBeTruthy());
+  expect(scenesAsked()).toEqual([2, 3, 4]);
+  const second = generated.find(g => /THIS SCENE 2 of/.test(g.request.prompt))!.request.prompt;
+  expect(second).toContain('As it was written: Take 1 of scene 1.');
+  expect(second).not.toContain('It is written as:'); // scene 3's old text is being replaced and must not steer the rewrite
+  expect(generated.some(g => g.request.system.includes('continuity supervisor'))).toBe(true);
+  expect(q('[data-movie-plan-diff]').textContent).toContain('Take 1 of scene 1.');
+});
+
+it('an edit after the continuity review runs the review again, rewrites only what changed and writes the music again', async () => {
+  llmReply = JSON.stringify({ lore: 'Dusk.', music: { style: 'warm strings' }, segments: ['One', 'Two', 'Three'].map(title => ({ title, prompt: `${title} happens`, seconds: 5, transition: 'cut' })) });
+  llmBase = 'http://127.0.0.1:11434'; generated = [];
+  // The review has scene 2 rewritten: scene 3 is not written again for that (the review is what checks the seam).
+  reviewIssues = [{ scene: 2, problem: 'Wrong coat.' }];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let stopInForge = true;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const a = args as Record<string, any>;
+    if (command === 'native_forge' && a.route === 'models') return { models: [{ id: 'ollama:director', label: 'director' }], errors: {}, creativity: ['balanced'], shot_counts: [], default_shots: 'Auto' };
+    if (command === 'native_forge' && a.route === 'h3') { if (stopInForge) { stopInForge = false; fireEvent.click(q('[data-movie-outline-stop]')); } return { simple_prompt: 'Director prompt.', warnings: [] }; }
+    if (command === 'native_forge') return {};
+    return base(command, args);
+  });
+  takes();
+  render(<I18nProvider><MovieMaker root="/env" endpoint="http://backend" mediaRoots={{ input: '/in', output: '/out' }}/></I18nProvider>);
+  fireEvent.change(q('[data-movie-story]'), { target: { value: 'Anna runs.' } });
+  fireEvent.click(q('[data-movie-music-on]'));
+  await waitFor(() => expect((q('[data-movie-forge-model]') as HTMLSelectElement)?.value).toBe('ollama:director'));
+  await waitFor(() => expect(q('[data-movie-llm]')).toBeTruthy());
+  wantReply();
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-write]')).toBeTruthy());
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(writeButton()).toBe('Continue writing (0 left)'));
+  const composed = () => generated.filter(g => g.request.system.includes('film composer')).length;
+  const reviews = () => generated.filter(g => g.request.system.includes('continuity supervisor')).length;
+  expect([scenesAsked(), reviews(), composed()]).toEqual([[1, 2, 3, 2], 1, 1]);
+  expect([marks(), rewriteNote()]).toEqual(['written written written', '']);
+  type(row(3, '[data-movie-outline-seconds]'), '6');
+  expect(marks()).toBe('written written again');
+  expect(rewriteNote()).toContain('The music is written again too.');
+  generated = []; reviewIssues = [];
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-plan-apply]')).toBeTruthy());
+  expect([scenesAsked(), reviews(), composed()]).toEqual([[3], 1, 1]);
+  // The earlier finding was about scene 2, which was kept: it is still true and still listed.
+  expect([...document.querySelectorAll('[data-movie-plan-continuity] li')].map(x => x.textContent)).toEqual(['Scene 2 rewritten: Wrong coat.']);
+});
+
+it('a failed rewrite keeps the scene to be written again and does not go on to the review', async () => {
+  llmReply = JSON.stringify({ lore: 'Dusk.', segments: ['One', 'Two'].map(title => ({ title, prompt: `${title} happens`, seconds: 5, transition: 'cut' })) });
+  llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  await prepare(false);
+  wantReply();
+  let stopped = false;
+  takes(req => { if (!stopped && /THIS SCENE 2 of/.test(req.prompt)) { stopped = true; fireEvent.click(q('[data-movie-outline-stop]')); } });
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-write]')).toBeTruthy());
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(writeButton()).toBe('Continue writing (0 left)'));
+  type(row(1, '[data-movie-outline-seconds]'), '7');
+  const working = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_llm_generate' && /THIS SCENE 1 of/.test((args as any).request.prompt) ? { text: 'no' } : working(command, args));
+  generated = [];
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-outline-failed]')).toBeTruthy());
+  await waitFor(() => expect(writeButton()).toBe('Continue writing (2 left)'));
+  expect([q('[data-movie-plan-apply]'), marks(), scenesAsked()]).toEqual([null, 'again again', []]);
+  // Undoing the edit still brings the written scene back.
+  type(row(1, '[data-movie-outline-seconds]'), '5');
+  expect([marks(), writeButton()]).toEqual(['written written', 'Continue writing (0 left)']);
+});
+
+it('a plan stopped by the released version (no edit information) is editable the same way', async () => {
+  const m = addMedia(setBrief(newMovie('movie-old', 'Chase'), { story: 'Anna runs.' }), [{ path: '/in/anna.png', media: 'image' }]);
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: true }));
+  const scene = (title: string) => ({ title, prompt: `${title} happens`, seconds: 5, continuous: false, dialogue: [], ...(title === 'Two' ? { inputs: [{ media: 0, role: 'reference' }] } : {}) });
+  localStorage.setItem('deas.pref.wizards.movie.planJob', JSON.stringify({ movieId: 'movie-old', mode: 'suggest', outline: { plan: { lore: 'Dusk.', segments: ['One', 'Two', 'Three'].map(scene) }, cast: [] }, warnings: [], approved: true,
+    written: [{ prompt: 'Text one', dialogue: [] }, { prompt: 'Text two', dialogue: [] }, null], failed: [], musicDone: true }));
+  llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
+  expect([marks(), rewriteNote(), writeButton()]).toEqual(['written written -', '', 'Continue writing (1 left)']);
+  type(row(1, '[data-movie-outline-seconds]'), '7');
+  expect(marks()).toBe('again again -');
+  cleanup();
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
+  expect(marks()).toBe('again again -'); // the edit is not forgotten
+  type(row(1, '[data-movie-outline-seconds]'), '5');
+  expect(marks()).toBe('written written -');
+  // A medium's note is part of the request of the scene that shows it.
+  fireEvent.click(q('[data-movie-media-open="/in/anna.png"]'));
+  type(await waitFor(() => { const el = q('[data-movie-media-note]'); expect(el).toBeTruthy(); return el; }), 'Anna in a red coat');
+  expect(marks()).toBe('written again -');
+  expect(rewriteNote()).toContain('Scenes 2: their media, inputs or video model changed.');
 });
 
 it('one scene can be rewritten by the planner; the suggestion replaces the text only when applied', async () => {
