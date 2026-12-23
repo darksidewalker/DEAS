@@ -13,6 +13,7 @@
 - **Fixed: Movie Maker, the other wizards and your own Continuity run no longer take each other's place.** A hand-over in the wrong moment could write a clip into your saved Continuity plan, start a job nobody asked for, or leave Movie Maker busy for ever. While Generate runs one of them the others are closed, with the reason shown.
 - **Fixed: *Make the movie* stopped after a seamless chain that is followed by a single scene.**
 - **Fixed: scenes could be added or removed while a Movie Maker plan was in progress**, which shifted the scene each planned one landed on; outline notes with scene numbers now follow such changes.
+- **Fixed: Grid's comparison video names a missing FFmpeg in Logs** instead of an unreadable cell.
 - **Internal: Movie Maker's chain and the Continuity plan runner are their own hooks (PLAN UX-31)**: `useMovieChain.ts` and `useContinuityRunner.ts`.
 
 ## 0.4.30

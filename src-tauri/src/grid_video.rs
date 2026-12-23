@@ -124,7 +124,7 @@ pub fn plan(req: &GridVideoRequest, folder: &Path) -> Result<Plan, String> {
         if !CLIP_EXT.contains(&ext.as_str()) || !path.is_file() {
             return Err("GRID_VIDEO_CELL".into());
         }
-        let info = inspect_source(&path).map_err(|_| "GRID_VIDEO_CELL".to_string())?;
+        let info = inspect_source(&path).map_err(|e| tool_code(&e, "GRID_VIDEO_CELL"))?;
         if info.width == 0 || info.height == 0 {
             return Err("GRID_VIDEO_CELL".into());
         }
@@ -317,6 +317,28 @@ fn font() -> Option<PathBuf> {
     candidates.iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
+/// A missing FFmpeg/ffprobe keeps its own code; any other failure is `other`.
+fn tool_code(error: &str, other: &str) -> String {
+    if error.starts_with("VIDEO_TOOL_MISSING") {
+        "GRID_VIDEO_TOOL".into()
+    } else {
+        other.into()
+    }
+}
+
+/// What the Logs add to a failure code the user can act on.
+fn advice(code: &str) -> &'static str {
+    match code {
+        "GRID_VIDEO_TOOL" => {
+            ": FFmpeg (with ffprobe) is not installed; make it available on PATH and restart DEAS"
+        }
+        "GRID_VIDEO_ENCODER" => {
+            ": this FFmpeg has no AV1 encoder (av1_nvenc, libsvtav1 or libaom-av1)"
+        }
+        _ => "",
+    }
+}
+
 fn tool(args: &[&str]) -> Command {
     let mut c = Command::new("ffmpeg");
     c.args(args);
@@ -335,13 +357,7 @@ pub fn stitch(
         cancel,
         None,
     )
-    .map_err(|e| {
-        if e.starts_with("VIDEO_TOOL_MISSING") {
-            "GRID_VIDEO_TOOL".to_string()
-        } else {
-            "GRID_VIDEO_FFMPEG".to_string()
-        }
-    })?;
+    .map_err(|e| tool_code(&e, "GRID_VIDEO_FFMPEG"))?;
     let available = encoders(&String::from_utf8_lossy(&listing));
     if available.is_empty() {
         return Err("GRID_VIDEO_ENCODER".into());
@@ -422,7 +438,10 @@ pub async fn native_grid_video(
                 "INFO: Grid wizard operation=video completed encoder={} size={}x{} labels={}",
                 r.encoder, r.width, r.height, r.labels
             ),
-            Err(code) => format!("WARN: Grid wizard operation=video failed code={code}"),
+            Err(code) => format!(
+                "WARN: Grid wizard operation=video failed code={code}{}",
+                advice(code)
+            ),
         },
     );
     out
@@ -544,6 +563,18 @@ mod tests {
             plan(&req(vec![None, None], 2, 1), dir.path()).unwrap_err(),
             "GRID_VIDEO_OUTPUT"
         );
+    }
+
+    /// Windows session 2026-12-23: without FFmpeg every cell looked broken (`GRID_VIDEO_CELL`).
+    #[test]
+    fn a_missing_ffmpeg_is_named_instead_of_blaming_the_cells() {
+        assert_eq!(
+            tool_code("VIDEO_TOOL_MISSING: Install", "GRID_VIDEO_CELL"),
+            "GRID_VIDEO_TOOL"
+        );
+        assert_eq!(tool_code("other", "GRID_VIDEO_CELL"), "GRID_VIDEO_CELL");
+        assert!(advice("GRID_VIDEO_TOOL").contains("FFmpeg"));
+        assert_eq!(advice("GRID_VIDEO_CELL"), "");
     }
 
     /// Real FFmpeg run on two tiny generated clips (skipped when FFmpeg or an AV1 encoder is missing on this host).
