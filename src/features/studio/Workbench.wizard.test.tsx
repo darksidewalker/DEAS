@@ -1181,3 +1181,44 @@ test('a late run reply of a replaced wizard run does not keep the newer run from
     expect(reports(110)).toEqual([]);
   } finally { vi.mocked(invoke).mockImplementation(base); }
 }, 30000);
+
+const otherChain: WizardHandoff = { ...chain, n: 121, positive: 'Ben waits', continuity: { shotIds: ['seg-3', 'seg-4'], plan: { ...chain.continuity!.plan, session: 'mm-movie-x-c2', steps: [{ id: 'seg-3', seconds: 5, action: 'Ben waits' }, { id: 'seg-4', seconds: 4, action: 'Ben leaves' }] } } };
+/** What the Continuity dialog shows: the plan in force. */
+const planShown = () => {
+  fireEvent.click(document.querySelector('[data-continuity-open]')!);
+  return { session: (screen.getByRole('textbox', { name: 'Session name' }) as HTMLInputElement).value,
+    actions: [...document.querySelectorAll('[data-step]')].length, enabled: document.querySelector('[data-continuity-open]')!.getAttribute('data-continuity-enabled') };
+};
+
+test('switching Beginner back to Advanced keeps a chain that was handed over in Beginner', async () => {
+  const { applied, props, view } = await videoWorkbench();
+  const at = (wizard: WizardHandoff, beginner: boolean) => <I18nProvider><Workbench {...props} beginner={beginner} wizard={wizard}/></I18nProvider>;
+  const first = { ...chain, n: 120 };
+  view.rerender(at(first, false));
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(120));
+  view.rerender(at(first, true));
+  view.rerender(at(otherChain, true));
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(121));
+  view.rerender(at(otherChain, false));
+  await waitFor(() => expect(document.querySelector('[data-movie-plan-notice]')).not.toBeNull());
+  expect(planShown()).toEqual({ session: 'mm-movie-x-c2', actions: 2, enabled: 'true' });
+});
+
+test('switching Beginner back to Advanced switches the held chain on again and keeps the clip it pinned meanwhile', async () => {
+  const { applied, props, view } = await videoWorkbench();
+  const wizard: WizardHandoff = { ...chain, n: 122, run: true };
+  const at = (beginner: boolean) => <I18nProvider><Workbench {...props} beginner={beginner} wizard={wizard}/></I18nProvider>;
+  let reply!: () => void;
+  vi.mocked(runWorkbenchJob).mockImplementation(async (url, intent) => ({ ...heldJob('chain-1', 'queued', url), intent }));
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(async r => ({ ...(await r.value), state: 'succeeded' as const, outputRoot: '/out',
+    outputs: [{ filename: 'shot1.mp4', subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] })))));
+  vi.mocked(readH3Session).mockImplementationOnce(() => new Promise(resolve => { reply = () => resolve(sessionClips); }));
+  view.rerender(at(false));
+  await waitFor(() => expect(readH3Session).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  view.rerender(at(true));
+  await act(async () => { reply(); }); // the first shot's clip is pinned while Beginner is shown
+  view.rerender(at(false));
+  expect(planShown()).toEqual({ session: 'mm-movie-x-c1', actions: 2, enabled: 'true' });
+  expect(document.querySelector('[data-step="0"] .wb-cont-state')!.textContent).toContain('take1');
+  expect(applied).toHaveBeenCalledWith(122, undefined, expect.objectContaining({ state: 'succeeded' }));
+}, 30000);
