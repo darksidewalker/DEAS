@@ -2,16 +2,16 @@
 
 ## Real-model GPU session on Linux and Windows (2026-12-23, 0.4.31 working tree)
 
-**State: in progress; this entry is updated as gates finish.** Owner-approved. Two throwaway ComfyUI backends ran at the same time: Linux (32 GB test GPU, 61 GB RAM, backend capped at 52 GB) and Windows 11 (16 GB test GPU, 32 GB RAM). Graphs came from the current Rust compiler, not from hand-made JSON. Direct backend runs: they prove generation, not clicks in the app. Evidence (graphs, intents, results, media, scripts): `artifacts/verification/gpu-session-20261223/` (ignored).
+Owner-approved; finished the same day. Two throwaway ComfyUI backends ran at the same time: Linux (32 GB test GPU, 61 GB RAM, backend capped at 52 GB) and Windows 11 (16 GB test GPU, 32 GB RAM). Graphs came from the current Rust compiler, not from hand-made JSON. Direct backend runs: they prove generation, not clicks in the app. Evidence (graphs, intents, results, media, scripts): `artifacts/verification/gpu-session-20261223/` (ignored).
 
 **Defects found by the runs**
 
 | Defect | Status |
 | --- | --- |
-| LTX 2.3 with `streamDecode` saved a silent file: the saver was wired to the separated video latent | Fixed; graph and real-Core CPU tests. **GPU re-run open** |
-| The same saver passed Core's `NodeOutput` on instead of the audio (hidden by the first defect) | Fixed; test runs the real Core node. **GPU re-run open** |
+| LTX 2.3 with `streamDecode` saved a silent file: the saver was wired to the separated video latent | Fixed; graph and real-Core CPU tests. GPU re-run: 121 of 121 frames identical to the plain save, sound present with the same 240480 samples, also with latent upscale |
+| The same saver passed Core's `NodeOutput` on instead of the audio (hidden by the first defect) | Fixed; test runs the real Core node; covered by the same re-run |
 | LTX 2.5 with `streamDecode` failed at the save after sampling; memory pressure could switch it on | Fixed: refused before sampling (seen on the compiler), no automatic activation |
-| `frame_interpolation` was not in the backend's model paths, so RIFE was unavailable with a custom models folder | Fixed; red/green test. **Linux RIFE GPU run open** (RIFE itself passed on Windows) |
+| `frame_interpolation` was not in the backend's model paths, so RIFE was unavailable with a custom models folder | Fixed; red/green test. RIFE frame generation, RIFE loop and RelayVSR + RIFE ran on Linux from the custom models folder |
 
 **Passed on both machines** (H3 832x480, 124 frames, 8 steps; frame count, canvas and sound length exact on every product)
 
@@ -21,15 +21,17 @@
 | V-14 / V-16 latent upscale, Regenerate 2K | Linux 102 s / 144 s, Windows 150 s / 251 s |
 | V-09 bridge after two generations, no manual `/free` | Admitted on both. Windows join: 249 frames, but a hard cut from bridge to second clip (two very different scenes) |
 | P-02d H3 1216x704, 192 frames, RelayVSR x2, streamed | Linux 164 s; Windows completed: the shape of the 2026-12-16 incident |
-| P-01 TVE stages | RCAN, RTX denoise, deblur, VSR, RTX frame generation, RTX loop pass; RIFE, RIFE loop, RelayVSR + RIFE and trim range on Windows |
+| P-01 TVE stages | RCAN, RTX denoise, deblur, VSR, RTX frame generation, RTX loop pass; RIFE, RIFE loop, RelayVSR + RIFE and trim range |
 | P-03 face refine, whole source, and combined with latent upscale | 124 of 124 frames with sound; refined region not sharper than the source |
 | P-06 paired products, P-07 RelayVSR x2, segment with source-tail context | Pass; no detail jump at the segment join |
-| V-07 RefMod | Audio on both; video + sound and use in REF2VA on Windows. The node pack refuses more than about 3 s at 832x480 (36 bytes per pixel against a fixed 1 GiB) |
+| V-07 RefMod | Audio, video + sound and use in REF2VA on both. The node pack refuses more than about 3 s at 832x480 (36 bytes per pixel against a fixed 1 GiB) |
 | M-01 / M-03 music | YuE2 full, melody, off, cover from audio and from video; ACE-Step 1.5 Turbo; ACE Music Flash |
 
-**Windows only so far:** UX-17 (a pending job deleted, foreign and non-running stop answered 409, exact stop 200, next job ran); P-02 362 frames at 736x928 + latent upscale, streamed: 715 s, 362 frames, sound intact; V-13 time-curve dial on a continued segment; P-04 de-rope; I2VA; tiled SDXL refine; Krea 2 INT4; H3 image face refine. The earlier note that H3 is impractical on this PC is outdated.
+**UX-17 on both:** a pending job deleted, foreign and non-running stop answered 409, exact stop 200, next job ran. **P-02, 362 frames at 736x928, streamed, sound intact:** latent upscale 429 s on Linux and 715 s on Windows; Regenerate 2K (1440x1824) 349 s on Linux with 39.6 GiB backend memory and 10.1 GiB swap. **V-13** time-curve dial on a continued segment on both.
 
-**Linux only so far**
+**Windows only:** P-04 de-rope; I2VA; tiled SDXL refine; Krea 2 INT4; H3 image face refine. The earlier note that H3 is impractical on this PC is outdated.
+
+**Linux only**
 
 - **V-19 LTX 2.5 seam:** with the official Lightricks weights the change at the seam is 1.0-1.4x the clip's median in 7 continuations (distilled, dev, 2-pass, latent upscale). The earlier 7-13x flow peak belonged to the community merge. **LTX 2.3 with 2 or 3 passes jumps at the seam** (2.6-3.3x; the head moves, 2-pass turns soft); 2.3 single pass is clean (0.6-1.1x).
 - **P-02c Wan:** streamed and plain output frame-identical.
@@ -37,15 +39,15 @@
 - **V-12:** LTX text, source clip and keyframes; H3 image edit with and without mask. **V-13:** HyperFlow Flash with and without dials, de-rope with a dial.
 - **D-12:** untiled Anima refine runs, tiled is refused; tiled SDXL runs. **D-15:** exact output at 16 px (Anima, Krea 2, MOSS) and 64 px (SDXL); no 8-grid model here.
 - **MD-05:** MOSS base 50 steps with SLG 22: 95 s cold. **MD-12:** Qwen Image 2.1 at 2048x2048 and an alpha reference are good; 16 references run, but the model mixes up colours and numbers.
-- **MD-01:** Lying Sigma 0.5 on Anima leaves a grey, washed-out picture.
-- **I-05:** two SDXL areas: at weight 1.0 the left region leaks, at 2.0 both are placed correctly.
-- **UX-22 Mood:** the Qwen restyle keeps face and composition in every look tried. The light redraw on Krea 2 is too weak at the shipped strengths (golden hour unchanged, noir stays in colour).
+- **MD-01:** Lying Sigma on Anima: 0.05 raises contrast strongly, 0.2 breaks the picture, 0.5 washes it out.
+- **I-05:** two SDXL areas: at weight 1.0 the left region leaks, at 2.0 both are placed correctly. `style: invoke` cannot run: the published node pack has none of the three nodes it compiles to.
+- **UX-22 Mood:** the Qwen restyle keeps face and composition in every look tried. The light redraw on Krea 2 did not show at the shipped strengths; 0.7 works, from 0.8 the face drifts (one portrait), so 0.4.31 uses at least 0.7 there.
 
 **Real app on Windows** (cross-built 0.4.31 from the integration branch, WebView2 driven by DOM clicks over CDP in session 0; owned backend started by the app, extra models folder set):
 
 - Launch, first-run dialog, open the environment, backend start. The written `deas-models.yaml` lists `frame_interpolation` for both model roots.
 - Advanced: Krea 2 picture 14 s; H3 video. **Stop** on the running video with one job waiting: cancelled in 1.3 s, the next job started by itself and its clip played in WebView2.
-- Beginner: a video with Steps edited to 6 ran. Open: a Beginner picture from text; Beginner's Image mode kept H3, which only edits pictures, so Run asked for one.
+- Beginner: a video with Steps edited to 6 and a picture from text (SDXL, chosen on the Models page) ran. After a video, Beginner's Image mode kept H3, which only edits pictures, so Run asked for one.
 - Grid: 2x2 pictures and 2x2 videos rendered and exported; the share-safe picture export carries no prompt and no PNG metadata; comparison video through `av1_nvenc`, 1664x960, 124 frames; a saved grid reopened after a reload recognises 4 of 4 cells. Without FFmpeg the comparison video failed as `GRID_VIDEO_CELL`; Logs now name FFmpeg.
 - **Make the movie**: three hand-written scenes, 1-2 seamless and 3 a cut, all made and stitched in 96 s: 214 frames with sound, one cut at frame 141 and no peak at the seamless join (frame 73). This is the chain-then-single-scene case fixed in 0.4.31.
 - Not covered: OS file choosers, keyboard, a visible desktop session.
@@ -53,14 +55,14 @@
 
 **Subagent work, reviewed and fixture-verified:** outline add/remove/move and editing after *Stop*; the hooks of UX-31; nine confirmed hand-over and lifecycle defects, each with a test that failed first. At the last step: typecheck, `test:core` 368/368, `test:ui` 2995/2995. No real language model and no native click-through.
 
-**Still queued or open in this session**
+- **P-03 long sources:** 12.25 s at 1920x1088 (536 s) and 62 s at 832x480 (1590 s): every frame and the full sound kept; no jump at any window join (largest extra frame change 0.23 of 255).
+- **P-01 long sources:** 62 s RCAN 736 s, 62 s RelayVSR 65 s, 1488 of 1488 frames. **V-20:** a 226-frame continued clip regenerated at 2K in 309 s.
+- **P-04 on one fast kick:** strength 0.48 keeps the background sharp (99 against 91), 0.7 rewrites the motion and loses 19 %. No grey field in any variant; the owner's clip B was not repeated.
+- **A-03 stems on CUDA:** binding provisioned in 25 s, 9 s of sound separated in 15.4 s, exact lengths. Run on a copy of the installed runtime whose package lock is older than the current one; the installed runtime itself counts as not installed until it is installed again.
 
-- [x] P-04 set; face refine of 12.25 s at 1920x1088 (536 s) and of 62 s (1590 s): completed, seams not measured yet.
-- [ ] Linux queue: 62 s RCAN and RelayVSR, long-clip Regenerate, Mood strength sweep, Lying Sigma 0.05-0.2, Stems on CUDA (A-03), 362 frames with upscale and with Regenerate 2K, UX-17 and the corrected gates.
-- [ ] Then a backend with the 0.4.31 adapter: LTX streamed sound against plain, RIFE from the custom models folder.
-- [ ] Linux app: Agent API battery, chat with a local GGUF. Windows app: Beginner picture from text.
-- [ ] No model here: MD-08 (GGUF diffusion), MD-10 (H3-Image), MD-11 (FLUX 3 Klein), RelayVSR x4, MOSS turbo.
-- [ ] Full Rust suite, clippy, layout gate and the PLAN clean-up after the last run.
+**Gates on the integrated code:** typecheck; `test:core` 368; `test:ui` 2996; layout; Rust 2618 passed, 0 failed (one thread); fmt; clippy for Linux and the Windows target. After them only the Mood strength and doc text changed (typecheck, core and wizard tests green).
+
+**Not run:** Agent API battery (B-11), chat with a local GGUF (UX-06), a movie planned by a real language model, native clicks on Linux, OS dialogs. No model here for MD-08, MD-10, MD-11, RelayVSR x4 and MOSS turbo. Nobody has judged the clips by eye or ear except from still frames.
 
 ## Release 0.4.30 (published 2026-12-22)
 
