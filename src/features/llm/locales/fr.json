@@ -26,5 +26,7 @@
   "llm.test.model": "Modèle de test",
   "llm.test.choose": "Choisir un modèle…",
   "llm.models.local": "llama.cpp local",
-  "llm.models.empty": "Aucun modèle découvert."
+  "llm.models.empty": "Aucun modèle découvert.",
+  "llm.llmCycleWithRender": "Décharger le LLM avant chaque rendu, le recharger ensuite",
+  "llm.guardError": "Échec de l'écriture du garde"
 }

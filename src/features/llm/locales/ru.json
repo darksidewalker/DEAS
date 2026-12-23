@@ -26,5 +26,7 @@
   "llm.test.model": "Тестовая модель",
   "llm.test.choose": "Выберите модель…",
   "llm.models.local": "Локальный llama.cpp",
-  "llm.models.empty": "Модели не найдены."
+  "llm.models.empty": "Модели не найдены.",
+  "llm.llmCycleWithRender": "Выгружать LLM перед каждым рендером и загружать снова после",
+  "llm.guardError": "Не удалось записать страж"
 }

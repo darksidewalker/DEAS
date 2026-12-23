@@ -26,5 +26,7 @@
   "llm.test.model": "测试模型",
   "llm.test.choose": "选择模型…",
   "llm.models.local": "本地 llama.cpp",
-  "llm.models.empty": "未发现模型。"
+  "llm.models.empty": "未发现模型。",
+  "llm.llmCycleWithRender": "每次渲染前卸载 LLM，之后重新加载",
+  "llm.guardError": "守卫写入失败"
 }

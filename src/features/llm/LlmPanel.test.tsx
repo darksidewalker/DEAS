@@ -34,6 +34,7 @@ beforeEach(() => {
     if (command === 'native_llm_models') return listing;
     if (command === 'native_llm_write') return (args as { config: LlmConfig }).config;
     if (command === 'native_llm_generate') return completion;
+    if (command === 'native_agent_guard_read') return { configured: true, exists: true, sourcePath: '/env/deas-agent-guard.json' };
     throw new Error(`Unexpected command: ${command}`);
   });
 });
@@ -55,9 +56,11 @@ it('indexes every LLM option so global search finds each backend option', async 
 
 it('only reads config and all models on mount, with no global model/path/tuning controls or implicit selection', async () => {
   render(ui()); await ready();
-  expect(commands()).toEqual(['native_llm_read', 'native_llm_models']);
+  expect(commands()).toEqual(['native_llm_read', 'native_agent_guard_read', 'native_llm_models']);
   expect(screen.getAllByRole('textbox').map(input => input.getAttribute('type'))).toEqual(['url', null]);
-  expect(screen.queryByRole('checkbox')).toBeNull();
+  // The guard word is the panel's one checkbox now — and it rides the guard file, not a
+  // global model/path/tuning control.
+  expect(screen.getByRole('checkbox')).toBeTruthy();
   expect(screen.queryByRole('spinbutton')).toBeNull();
   expect(button('Test request').disabled).toBe(true);
   expect((screen.getByRole('combobox', { name: 'Test model' }) as HTMLSelectElement).value).toBe('');

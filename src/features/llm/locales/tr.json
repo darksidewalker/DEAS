@@ -26,5 +26,7 @@
   "llm.test.model": "Test modeli",
   "llm.test.choose": "Bir model seçin…",
   "llm.models.local": "Yerel llama.cpp",
-  "llm.models.empty": "Model bulunamadı."
+  "llm.models.empty": "Model bulunamadı.",
+  "llm.llmCycleWithRender": "Her render öncesi LLM'i boşalt, sonra yeniden yükle",
+  "llm.guardError": "Guard yazımı başarısız"
 }

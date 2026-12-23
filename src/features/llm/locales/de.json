@@ -26,5 +26,7 @@
   "llm.test.model": "Testmodell",
   "llm.test.choose": "Modell auswählen…",
   "llm.models.local": "Lokales llama.cpp",
-  "llm.models.empty": "Keine Modelle gefunden."
+  "llm.models.empty": "Keine Modelle gefunden.",
+  "llm.llmCycleWithRender": "LLM vor jedem Render entladen, danach neu laden",
+  "llm.guardError": "Guard-Schreiben fehlgeschlagen"
 }

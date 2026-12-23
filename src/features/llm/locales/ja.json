@@ -26,5 +26,7 @@
   "llm.test.model": "テストモデル",
   "llm.test.choose": "モデルを選択…",
   "llm.models.local": "ローカル llama.cpp",
-  "llm.models.empty": "モデルが見つかりません。"
+  "llm.models.empty": "モデルが見つかりません。",
+  "llm.llmCycleWithRender": "各レンダリング前に LLM をアンロードし、後に再読み込み",
+  "llm.guardError": "ガード書き込み失敗"
 }

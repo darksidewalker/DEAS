@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
 import { discoverLlmModels, generateLlm, type LlmConfig, type LlmModel, type LlmProvider, type LlmResult } from '../../lib/llm';
+import type { GuardSnapshot } from '../settings/AgentApiPanel';
 import './llm.css';
 
 const modelKey = (model: LlmModel) => JSON.stringify([model.provider, model.id]);
@@ -24,6 +25,11 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
   const [message, setMessage] = useState(false);
   const [result, setResult] = useState<LlmResult | null>(null);
   const [prompt, setPrompt] = useState('');
+  // The guard word lives here too: the LLM panel owns the LLM, so the cycle word rides
+  // its own panel. Read from the same guard file, written through the same confirm wall.
+  const [guard, setGuard] = useState<GuardSnapshot | null>(null);
+  const [guardBusy, setGuardBusy] = useState(false);
+  const [guardError, setGuardError] = useState('');
   const epoch = useRef(0);
   const lock = useRef(false);
 
@@ -53,6 +59,7 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
         } catch (e) { if (epoch.current === token) setError(String(e)); }
         finally { if (epoch.current === token) { lock.current = false; setBusy(false); } }
       })();
+      invoke<GuardSnapshot>('native_agent_guard_read').then(setGuard, e => { if (epoch.current === token) setGuardError(String(e)); });
     }
     return () => { ++epoch.current; lock.current = false; };
   }, [native, root]);
@@ -88,6 +95,26 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
     } catch (e) { if (epoch.current === token) setError(String(e)); }
     finally { if (epoch.current === token) { lock.current = false; setBusy(false); } }
   };
+  // The guard word's own write: preview diff first (confirm:false), explicit confirm second,
+  // the same two-leg wall the Agent API panel rides. The native side mirrors the landed
+  // word into the process-wide seam, so no restart is needed.
+  const toggleGuard = async (checked: boolean) => {
+    if (guardBusy || !native) return;
+    const token = ++epoch.current;
+    setGuardBusy(true); setGuardError('');
+    try {
+      const answer = await invoke<{ applied: boolean; guard?: GuardSnapshot }>('native_agent_guard_write', { patch: { llmCycleWithRender: checked }, confirm: false });
+      if (epoch.current !== token) return;
+      if (!answer.applied) {
+        const landed = await invoke<{ applied: boolean; guard?: GuardSnapshot }>('native_agent_guard_write', { patch: { llmCycleWithRender: checked }, confirm: true });
+        if (epoch.current !== token) return;
+        if (landed.guard) setGuard(landed.guard);
+        return;
+      }
+      if (answer.guard) setGuard(answer.guard);
+    } catch (e) { if (epoch.current === token) setGuardError(String(e)); }
+    finally { if (epoch.current === token) setGuardBusy(false); }
+  };
   return <section className="aio-detail startup-panel llm-panel" aria-label={t('llm.title')}>
     <h3>{t('llm.title')}</h3>
     <p className="aio-help">{t('llm.help')}</p>
@@ -100,6 +127,8 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
         {config.provider === 'openai' && <label className="startup-field" data-llm-field="apiKey"><span>{t('llm.apiKey')}</span><input type="password" autoComplete="off" value={config.apiKey ?? ''} onChange={e => { const apiKey = e.target.value.trim(); const { apiKey: _, ...rest } = config; edit(apiKey ? { ...rest, apiKey } : rest); }} /></label>}
       </fieldset>
       <div className="aio-actions"><button type="button" className="aio-confirm-button" data-llm-action="save" disabled={busy || !dirty || !valid} onClick={() => void request('save')}>{t('llm.save')}</button><button type="button" data-llm-action="refresh" disabled={busy || dirty} onClick={() => void request('refresh')}>{t('llm.refresh')}</button></div>
+      {guard && <label className="download-check" data-llm-check="llmCycleWithRender"><input type="checkbox" checked={guard.llmCycleWithRender ?? false} disabled={guardBusy} onChange={e => void toggleGuard(e.target.checked)} /><span>{t('llm.llmCycleWithRender')}</span></label>}
+      {guardError && <p className="aio-help llm-warning" data-llm-guard-error>{t('llm.guardError')}: {guardError}</p>}
       {dirty && <p className="aio-help">{t('llm.dirty')}</p>}
       {dirty && !valid && <p className="aio-help">{t('llm.invalid')}</p>}
       <label className="startup-field" data-llm-field="testModel"><span>{t('llm.test.model')}</span><select value={selected} disabled={busy || dirty} onChange={e => { setSelected(e.target.value); setResult(null); }}>
