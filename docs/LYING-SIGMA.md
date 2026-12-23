@@ -58,7 +58,9 @@ The extension computes `reported_sigma = sigma * (1 + factor)` in the chosen
 interval. A factor of -0.05 reports 95% of the current sigma to the model. It
 does not directly inject fresh random noise. Fine texture may increase, but
 excessive settings can produce grain or an oversharpened result; quality depends
-on the model, sampler and input.
+on the model, sampler and input. Measured on Anima (`er_sde`, 30 steps, CFG 4,
+20%–60%): +0.05 already raises contrast strongly, +0.2 breaks the picture into
+noise and +0.5 washes it out to grey, so start at a few hundredths there.
 
 Changing the controls edits a draft. It never queues generation. Run captures the
 exact factor and timing, together with the existing model, seed, conditioning,

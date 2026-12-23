@@ -171,6 +171,10 @@ test('one or two looks fill the prompt; the subject is optional and a missing lo
   // A mix is redrawn as strongly as its stronger look; a reference edit has no strength at all.
   assert.equal(lookDenoise(mood, resample, ids), mood.looks!.find(l => l.id === 'calligraphy')!.denoise);
   assert.equal(lookDenoise(mood, reference, ids), undefined);
+  // Krea 2 needs more than any look asks for (measured); other families keep the look's own strength.
+  assert.equal(lookDenoise(mood, resample, ['noir'], 'krea-2'), 0.7);
+  assert.equal(lookDenoise(mood, resample, ['noir'], 'sdxl'), 0.45);
+  assert.equal(lookDenoise(mood, reference, ids, 'krea-2'), undefined);
   assert.equal(lookDenoise(replace, replace.strategies[1], []), 1);
 });
 

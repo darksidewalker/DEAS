@@ -14,6 +14,7 @@
 - **Fixed: *Make the movie* stopped after a seamless chain that is followed by a single scene.**
 - **Fixed: scenes could be added or removed while a Movie Maker plan was in progress**, which shifted the scene each planned one landed on; outline notes with scene numbers now follow such changes.
 - **Fixed: Grid's comparison video names a missing FFmpeg in Logs** instead of an unreadable cell.
+- **Fixed: Mood's light redraw now shows on Krea 2.** At the looks' own strength of 0.4–0.6 the picture hardly changed; Krea 2 now gets at least 0.7 (measured). Other models are unchanged.
 - **Internal: Movie Maker's chain and the Continuity plan runner are their own hooks (PLAN UX-31)**: `useMovieChain.ts` and `useContinuityRunner.ts`.
 
 ## 0.4.30

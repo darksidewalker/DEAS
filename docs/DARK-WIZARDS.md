@@ -52,10 +52,10 @@ Gives a picture another light, world or art style while its content stays.
 3. **What is in the picture** (optional) — for example *a woman with a red umbrella on a street*.
 4. **Method**
    - **Restyle (Qwen Image 2.1)**, used whenever a Qwen Image 2.1 or 2.1 Turbo model is installed: the picture becomes the prompt reference of a text-to-image edit, as in Replace's reference edit, and the prompt asks to keep the people, faces, poses, objects and composition.
-   - **Redraw lightly (image to image)**, the fallback on Flux.2, Z-Image, Krea 2, Flux.1 or SDXL: Generate redraws the picture at a strength that belongs to the look — 0.4–0.5 for light and colour, 0.5–0.6 for worlds, 0.55–0.65 for art styles; a mix uses the stronger one. These models see only your text, so describing the content helps. The picture is scaled to the model's own size in the same aspect (Generate's input scaling becomes *Crop*, which trims the few edge pixels the model grid costs).
+   - **Redraw lightly (image to image)**, the fallback on Flux.2, Z-Image, Krea 2, Flux.1 or SDXL: Generate redraws the picture at a strength that belongs to the look — 0.4–0.5 for light and colour, 0.5–0.6 for worlds, 0.55–0.65 for art styles; a mix uses the stronger one. Krea 2 always gets at least 0.7: below that the look does not arrive. These models see only your text, so describing the content helps. The picture is scaled to the model's own size in the same aspect (Generate's input scaling becomes *Crop*, which trims the few edge pixels the model grid costs).
 5. **Prepare in Generate** or **Prepare and run**, exactly as in Replace. The finished picture is shown against the original with a slider: drag to compare, wheel to zoom.
 
-The prompts and strengths are starting points and **have not been measured on real models yet**. If a redraw is too weak or changes too much, press **Prepare in Generate** and change the strength there.
+Tried on real models on 2026-12-23 with one portrait: **Restyle** on Qwen Image 2.1 Turbo kept the face and composition in all looks tried (golden hour, film noir, horror, medieval, calligraphy, ink wash, illuminated manuscript and one mix). **Redraw lightly** is weaker: on Krea 2 it works at 0.7 and drifts from 0.8; an anime SDXL model turns a photo into a drawing at any strength. The other redraw families are unmeasured. If a redraw is too weak or changes too much, press **Prepare in Generate** and change the strength there.
 
 ## In Beginner
 

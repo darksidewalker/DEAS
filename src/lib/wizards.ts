@@ -42,6 +42,11 @@ export interface WizardStrategy {
    * CFG 4 in 6 of 6; a larger mask did not help. Families not listed keep their own value (Turbo is distilled for CFG 1).
    */
   cfg?: Record<string, number>;
+  /**
+   * Least strength per model family for a look-dependent redraw. Measured 2026-12-23 on Krea 2 Turbo (8 steps, one portrait,
+   * five looks): at 0.4 and 0.55 the look does not arrive, at 0.7 it does with the person kept, from 0.8 the face drifts.
+   */
+  minDenoise?: Record<string, number>;
   /** With an object picture this strategy hands over the named strategy instead (when the chosen model fits it). */
   objectVia?: string;
 }
@@ -269,10 +274,11 @@ export const toggleLook = (picked: readonly string[], id: string): string[] => p
 const pickedLooks = (wizard: WizardDescriptor, ids: readonly string[]) => ids.map(id => wizard.looks?.find(l => l.id === id)).filter((l): l is WizardLook => !!l);
 /** The text for `{look}`: the picked looks in the order they were picked. */
 export const lookText = (wizard: WizardDescriptor, ids: readonly string[]) => pickedLooks(wizard, ids).map(l => l.prompt).join(', mixed with ');
-/** The strength of a strategy for the picked looks: a mix takes the stronger one. Only a resample edit has a look-dependent strength. */
-export const lookDenoise = (wizard: WizardDescriptor, strategy: WizardStrategy, ids: readonly string[]): number | undefined => {
+/** The strength of a strategy for the picked looks: a mix takes the stronger one, a family may need a minimum. Only a resample edit has a look-dependent strength. */
+export const lookDenoise = (wizard: WizardDescriptor, strategy: WizardStrategy, ids: readonly string[], family?: string | null): number | undefined => {
   const looks = pickedLooks(wizard, ids);
-  return strategy.edit === 'resample' && looks.length ? Math.max(...looks.map(l => l.denoise)) : strategy.denoise;
+  if (strategy.edit !== 'resample' || !looks.length) return strategy.denoise;
+  return Math.max(...looks.map(l => l.denoise), (family && strategy.minDenoise?.[family]) || 0);
 };
 
 /** Opens the Library with the bundled catalog narrowed to `query`; it never downloads (consent stays in the Library). */

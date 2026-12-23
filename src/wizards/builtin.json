@@ -105,6 +105,9 @@
         "source": "edit",
         "edit": "resample",
         "denoise": 0.5,
+        "minDenoise": {
+          "krea-2": 0.7
+        },
         "positive": "{subject|the same scene and composition}, {look}",
         "needsMask": false
       }

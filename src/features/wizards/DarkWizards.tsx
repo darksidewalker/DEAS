@@ -231,7 +231,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const prepare = (withRun = false): boolean => {
     if (!wizard || !strategy || !model || !picture || !ready || (withRun && !runnable)) return false;
     const s = strategy, family = model.family ?? '';
-    const denoise = lookDenoise(wizard, s, looks);
+    const denoise = lookDenoise(wizard, s, looks, family);
     // A resample edit keeps the picture's aspect at the model's own pixel count too: a phone photo is far larger than the model can draw.
     const sized = s.source === 'reference' || s.edit === 'resample';
     const canvas = sized && pictureSize ? wizardCanvas(family, pictureSize) : undefined;
