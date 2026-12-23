@@ -1004,7 +1004,9 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         return <div className="wizards-step movie-outline" data-movie-outline>
           <strong>{t('wizards.movie.plan.outlineTitle', { scenes: String(list.length), seconds: String(seconds) })}</strong>
           <p className="forge-note">{t(job.approved ? 'wizards.movie.plan.outlineProgress' : 'wizards.movie.plan.outlineIntro', { done: String(done), total: String(list.length) })}</p>
-          {editing ? <MovieOutlineEditor outline={job.outline} movie={movie} mode={job.mode} limits={limits} onChange={outline => { const cur = jobRef.current; if (cur) setJob({ ...cur, outline }); }}/> : <>
+          {editing ? <MovieOutlineEditor outline={job.outline} movie={planView(movie, job.mode, !!job.rePlaceMine)} mode={job.mode} limits={limits}
+            // Nothing is written yet, so what is kept per scene (the written text, a failure) starts over with the scenes as they now are.
+            onChange={outline => { const cur = jobRef.current; if (cur) setJob({ ...cur, outline, written: outline.plan.segments.map(() => null), failed: [] }); }}/> : <>
           <details className="movie-outline-bible" data-movie-outline-bible open={!job.approved}>
             <summary className="forge-note">{t('wizards.movie.plan.lore')}</summary>
             <p className="forge-note">{job.outline.plan.lore}</p>

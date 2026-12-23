@@ -2007,6 +2007,100 @@ it('the outline can be edited until a scene is written, and the scenes are writt
   expect((q('[data-movie-lore]') as unknown as HTMLTextAreaElement).value).toContain('- Anna: blue coat');
 });
 
+/** Outline row `n` (1-based) and one of its fields or buttons. */
+const row = (n: number, sel: string) => q(`[data-movie-outline-scene="${n}"] ${sel}`) as unknown as HTMLInputElement;
+const rowTitles = () => [...document.querySelectorAll('[data-movie-outline-title]')].map(x => (x as HTMLInputElement).value);
+const threeBeats = () => JSON.stringify({ lore: 'Dusk.', segments: [
+  { title: 'One', prompt: 'Anna runs', seconds: 5, transition: 'cut' }, { title: 'Two', prompt: 'Ben hides', seconds: 5, transition: 'seamless' }, { title: 'Three', prompt: 'Anna finds him', seconds: 5, transition: 'cut' },
+] });
+
+it('scenes are added, removed and moved in the outline, and the scene requests and the movie follow the new structure', async () => {
+  llmReply = threeBeats(); llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  await prepare(false);
+  wantReply();
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
+  expect(row(1, '[data-movie-outline-up]').disabled).toBe(true);
+  expect(row(3, '[data-movie-outline-down]').disabled).toBe(true);
+  expect(row(2, '[data-movie-outline-up]').getAttribute('aria-label')).toBe('Move scene 2 up');
+  // Moving the seamless scene to the opening removes its transition, says so, and the focus goes with the scene.
+  row(2, '[data-movie-outline-up]').focus();
+  fireEvent.click(row(2, '[data-movie-outline-up]'));
+  expect(rowTitles()).toEqual(['Two', 'One', 'Three']);
+  expect(q('[data-movie-outline-notice]').textContent).toContain('The scene is now scene 1.');
+  expect(q('[data-movie-outline-notice]').textContent).toContain('its seamless join or blend was removed');
+  expect(document.activeElement).toBe(row(1, '[data-movie-outline-down]')); // up is disabled at the top
+  fireEvent.click(row(1, '[data-movie-outline-down]'));
+  expect(rowTitles()).toEqual(['One', 'Two', 'Three']);
+  expect(document.activeElement).toBe(row(2, '[data-movie-outline-down]'));
+  expect(row(2, '[data-movie-outline-transition]').value).toBe('cut');
+  // A new scene has to be filled in before anything is written.
+  fireEvent.click(row(3, '[data-movie-outline-add]'));
+  expect(rowTitles()).toEqual(['One', 'Two', 'Three', '']);
+  expect(document.activeElement).toBe(row(4, '[data-movie-outline-title]'));
+  expect(q('[data-movie-outline]').textContent).toContain('Outline: 4 scenes · 20 s');
+  expect((q('[data-movie-outline-write]') as unknown as HTMLButtonElement).disabled).toBe(true);
+  expect(q('[data-movie-outline-gaps]').textContent).toContain('4');
+  fireEvent.change(row(4, '[data-movie-outline-title]'), { target: { value: 'Tram' } });
+  fireEvent.change(row(4, '[data-movie-outline-beat]'), { target: { value: 'Ben takes a tram' } });
+  expect(q('[data-movie-outline-notice]').textContent).toBe('');
+  fireEvent.click(row(4, '[data-movie-outline-up]'));
+  fireEvent.click(row(1, '[data-movie-outline-remove]'));
+  expect(rowTitles()).toEqual(['Two', 'Tram', 'Three']);
+  expect(document.activeElement).toBe(row(1, '[data-movie-outline-title]'));
+  // The new structure survives leaving the tab, with the scene bookkeeping sized to it.
+  cleanup();
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect((q('[data-movie-outline-write]') as unknown as HTMLButtonElement)?.disabled).toBe(false));
+  expect(rowTitles()).toEqual(['Two', 'Tram', 'Three']);
+  expect(JSON.parse(localStorage.getItem('deas.pref.wizards.movie.planJob')!).written).toEqual([null, null, null]);
+  llmReply = JSON.stringify({ lore: 'Dusk.', segments: [{ title: 'Two', prompt: 'Ben hides', seconds: 5 }, { title: 'Tram', prompt: 'Ben takes a tram', seconds: 5 }, { title: 'Three', prompt: 'Anna finds him', seconds: 5 }] });
+  generated = [];
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-plan-apply]')).toBeTruthy());
+  const asked = generated.map(g => g.request.prompt).filter(p => /THIS SCENE/.test(p));
+  expect(asked.map(p => /THIS SCENE (\d+ of \d+): "(\w+)"/.exec(p)!.slice(1).join(' '))).toEqual(['1 of 3 Two', '2 of 3 Tram', '3 of 3 Three']);
+  expect(asked[1]).toContain('Previous scene 1 "Two": Ben hides');
+  fireEvent.click(q('[data-movie-plan-apply]'));
+  expect(document.querySelectorAll('[data-movie-scene-card]')).toHaveLength(3);
+  expect((inScene('seg-2', '[data-movie-seg-prompt]') as unknown as HTMLTextAreaElement).value).toBe('Ben takes a tram');
+});
+
+it('a scene of the movie with something of its own keeps its number in the outline, with the reason shown', async () => {
+  let m = setBrief(newMovie('movie-bound', 'Chase'), { story: 'Anna runs.' });
+  m = addScene(addScene(addScene(m, 5), 5), 5);
+  m = setSceneInputs(m, 'seg-2', { first: { path: '/in/anna.png', media: 'image' } });
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: true }));
+  llmReply = threeBeats(); llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect(q('[data-movie-llm]')).toBeTruthy());
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
+  const note = q('[data-movie-outline-order-note]');
+  expect(note.textContent).toContain('Keeping their number: movie scene 2');
+  for (const [n, what] of [[1, 'remove'], [1, 'down'], [1, 'add'], [2, 'remove'], [2, 'up'], [2, 'down'], [3, 'up']] as const) {
+    expect([n, what, row(n, `[data-movie-outline-${what}]`).disabled]).toEqual([n, what, true]);
+    expect(row(n, `[data-movie-outline-${what}]`).getAttribute('aria-describedby')).toBe(note.id);
+  }
+  expect(row(1, '[data-movie-outline-remove]').title).toContain('movie scene 2');
+  expect(row(2, '[data-movie-outline-add]').disabled).toBe(false); // behind it everything is free
+  expect(row(3, '[data-movie-outline-remove]').disabled).toBe(false);
+});
+
+it('writing my own scenes offers no adding, removing or moving in the outline, and says why', async () => {
+  llmReply = JSON.stringify({ lore: 'Dusk.', segments: [{ title: 'Run', prompt: 'Anna runs' }, { title: 'Hide', prompt: 'Ben hides' }] });
+  llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  await prepare();
+  fireEvent.click(q('[data-movie-scene-add]')); fireEvent.click(q('[data-movie-scene-add]'));
+  fireEvent.click(q('[data-movie-plan-write]'));
+  await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
+  expect(q('[data-movie-outline-order-note]').textContent).toContain('their number and order stay');
+  for (const what of ['up', 'down', 'add', 'remove']) expect(q(`[data-movie-outline-${what}]`)).toBeNull();
+});
+
 it('one scene can be rewritten by the planner; the suggestion replaces the text only when applied', async () => {
   llmReply = JSON.stringify({ lore: 'Dusk.', segments: [{ title: 'One', prompt: 'Anna runs', seconds: 5, continuous: false }, { title: 'Two', prompt: 'Ben hides', seconds: 5, continuous: false }] });
   llmBase = 'http://127.0.0.1:11434'; generated = [];
