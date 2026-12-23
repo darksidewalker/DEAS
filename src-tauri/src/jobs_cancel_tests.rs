@@ -135,6 +135,7 @@ fn root_row(id: &str, state: &'static str) -> Job {
         polling: false,
         metadata: None,
         transition: None,
+        llm_root: None,
         live: Arc::new(Mutex::new(Live::default())),
     }
 }

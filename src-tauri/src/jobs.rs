@@ -103,6 +103,10 @@ struct Session {
     preparing: Option<String>,
     plan: Option<Plan>,
     job: Option<Job>,
+    // The approved environment's root, stamped by the submit paths that hold an
+    // engine (`native_job_submit`, `workbench_run_inner`): the Job copies it at
+    // construction so the reload-after-render leg can read the LLM settings from it.
+    llm_root: Option<String>,
     output: Option<std::sync::Arc<job_outputs::CachedOutput>>,
     completed: std::collections::VecDeque<job_outputs::CompletedOutputs>,
 }
@@ -487,6 +491,10 @@ struct Job {
     metadata: Option<Value>,
     // H3 transition bridge (`h3_transitions/<name>.mp4` in input), only for DaSiWaH3TransitionRender jobs.
     transition: Option<String>,
+    // The approved environment's root (the engine's approved plan's storage path),
+    // stamped at submit: the reload-after-render leg reads the LLM settings from it.
+    // `None` when no engine was available at submit — reload then simply does not run.
+    llm_root: Option<String>,
     live: Arc<Mutex<Live>>,
 }
 
@@ -705,10 +713,18 @@ and `agent_api::init_free_on_render` mirrors it at boot. */
 pub(crate) static FREE_ON_RENDER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// The process-wide runtime word of the `llmCycleWithRender` guard toggle: the chat
-/// LLM cycles with every in-app render. `false` is the shipped posture: nothing is
-/// unloaded until the operator flips it on.
-pub(crate) static LLM_CYCLE_WITH_RENDER: std::sync::atomic::AtomicBool =
+/// The process-wide runtime word of the `llmCycleUnload` guard toggle: the chat LLM
+/// is unloaded off this PC's card before every in-app render. `false` is the shipped
+/// posture: nothing is unloaded until the operator flips it on.
+pub(crate) static LLM_CYCLE_UNLOAD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The process-wide runtime word of the `llmCycleReload` guard toggle: the chat LLM
+/// is loaded back on its server after every in-app render completes. `false` is the
+/// shipped posture: the model stays unloaded and the next chat answer reloads it
+/// lazily. Non-functional while [`LLM_CYCLE_UNLOAD`] is off (the UI greys the word
+/// out; the runtime ignores it too).
+pub(crate) static LLM_CYCLE_RELOAD: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// The in-app completion hook: called at EVERY `job.state = "succeeded"` site so
@@ -782,13 +798,15 @@ pub(crate) async fn free_render_backend(base: reqwest::Url) -> Result<(), String
     Ok(())
 }
 
-/* ---------------- in-app LLM cycle (owner toggle: llmCycleWithRender) ----------------
+/* ---------------- in-app LLM cycle (owner toggles: llmCycleUnload + llmCycleReload) ----------------
 
-The owner-requested toggle's enforcement arm: when the word is ON, the chat LLM is
-unloaded off THIS PC's card before every in-app (studio/diagnostic/workbench)
-generation, so the picture gets the VRAM, and reloads lazily after — `free_llm` arms
-the `UNLOADED` one-shot the chat seam already reads, so no new success-site call is
-needed. The seam is the chat render's own (`gpu_swap::free_llm`), reused verbatim:
+The owner-requested toggle's enforcement arm: when the UNLOAD word is ON, the chat
+LLM is unloaded off THIS PC's card before every in-app (studio/diagnostic/workbench)
+generation, so the picture gets the VRAM; when the RELOAD word is ON (and the UNLOAD
+word is ON with it — reload is non-functional without unload), the LLM is loaded
+back on its server after the render completes. `free_llm` arms the `UNLOADED`
+one-shot the chat seam already reads, so no new success-site call is needed for the
+unload leg. The seam is the chat render's own (`gpu_swap::free_llm`), reused verbatim:
 remote servers, the local runner and an absent model all answer `Freed{skipped}`, so
 the enforcement never errors and never blocks a render. Enforced at the COMMAND layer
 — awaited before the job is submitted in every in-app generation command (`native_job_submit`,
@@ -797,15 +815,20 @@ the enforcement never errors and never blocks a render. Enforced at the COMMAND 
 `submit`/`submit_inner` carry ~30 test call sites and threading `env_root` through
 them would be churn for one word.
 
-Like the free word above, this module has no app-data access: the settings bridge
-mirrors the file's word into [`LLM_CYCLE_WITH_RENDER`] at every landed guard write,
-and `agent_api::init_free_on_render` mirrors it at boot. */
+The reload leg is the completion seam's mirror: `maybe_reload_llm_after_render` is
+fire-and-forget at the two succeeded sites inside `poll_present`, rides the Job's own
+`llm_root` (stamped at submit from the engine's approved plan) to read the LLM
+settings, and calls `gpu_swap::reload_llm` — POST `/load`, then poll `/v1/models`
+until the model reports loaded. Like the free word above, this module has no
+app-data access: the settings bridge mirrors the file's words into
+[`LLM_CYCLE_UNLOAD`] / [`LLM_CYCLE_RELOAD`] at every landed guard write, and
+`agent_api::init_free_on_render` mirrors them at boot. */
 
 /// Enforced in-app LLM unload: when the word is ON, free the chat LLM off this PC's
 /// card before a generation so the picture gets the VRAM. Never errors — `free_llm`
 /// answers `Freed{skipped}` for remote/local/absent. Awaits the settle.
 pub(crate) async fn free_llm_for_render(engine: Option<&crate::install::Engine>) {
-    if !LLM_CYCLE_WITH_RENDER.load(std::sync::atomic::Ordering::Relaxed) {
+    if !LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     // The environment root is the approved plan's storage path: the same fact the
@@ -865,16 +888,80 @@ pub(crate) async fn gate_llm_cycle(engine: Option<&crate::install::Engine>) {
     }
 }
 
+/// Stamps the approved environment's root on the session so the Job built at submit
+/// carries it: the reload leg reads the LLM settings from this root after the render
+/// (`Jobs` holds no Engine, and Engine is not Clone-cheap — the root string rides the
+/// Job instead). Called at the two submit paths that hold an engine
+/// (`native_job_submit`, `workbench_run_inner`).
+pub(crate) fn note_llm_root(jobs: &Jobs, engine: Option<&crate::install::Engine>) {
+    let root = engine
+        .and_then(|e| e.approved_plan())
+        .map(|p| p.request.storage_path);
+    if let Ok(mut session) = jobs.lock() {
+        session.llm_root = root;
+    }
+}
+
+/// The completion seam's reload arm: when the RELOAD word is ON (and the UNLOAD word
+/// is ON with it — reload is non-functional without unload), load the chat LLM back
+/// on its server after the render. Fire-and-forget like [`maybe_free_after_render`]:
+/// a miss is one honest log line from [`crate::forge::gpu_swap::reload_llm`], never
+/// a retry, never a fault, never a block on the completion path. The Job's own
+/// `llm_root` says where the LLM settings live; no root means nothing to reload.
+fn maybe_reload_llm_after_render(llm_root: Option<&str>) {
+    if !LLM_CYCLE_RELOAD.load(std::sync::atomic::Ordering::Relaxed)
+        || !LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return;
+    }
+    // The card-owner law (E14, resources.rs): while an agent-API cycle owns the
+    // card, the cycle's own legs own the VRAM — an in-app reload here would race
+    // the handoff. One honest line, then silence.
+    if crate::resources::fence_held() {
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            "INFO: llm-cycle: reload-after-render skipped: an agent-API cycle owns the card",
+        );
+        return;
+    }
+    let Some(root) = llm_root else { return };
+    // Fire-and-forget: the render is DONE, so the reload may never block or fail the
+    // completion path. `try_current` keeps the never-panic law structural: with no
+    // tokio runtime there is nothing to spawn on, and the line says so instead.
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            let root = root.to_owned();
+            handle.spawn(async move {
+                let config = match crate::llm::read(std::path::Path::new(&root)) {
+                    Ok(config) => config,
+                    Err(problem) => {
+                        crate::logs::push(
+                            crate::logs::Source::Deas,
+                            &format!("INFO: llm-cycle: LLM settings unreadable: {problem}"),
+                        );
+                        return;
+                    }
+                };
+                crate::forge::gpu_swap::reload_llm(&config).await;
+            });
+        }
+        Err(_) => crate::logs::push(
+            crate::logs::Source::Deas,
+            "INFO: llm-cycle: reload-after-render skipped: no async runtime to run it on",
+        ),
+    }
+}
+
 /* -------- test gate for the process-wide free seam (the FENCE_TEST_GATE idiom) -------- */
 
-/// `FREE_ON_RENDER` and `LLM_CYCLE_WITH_RENDER` are one static per test binary, so
-/// every test that flips them — the settings-bridge seam tests and the free-after-render
-/// tests — races every other such test under cargo's default multi-threaded runner,
-/// exactly like [`crate::resources::FENCE_TEST_GATE`] does for the cycle fence. The
-/// serialized gate is the house answer: take the ticket for the whole flip-test-release
-/// span. The lock payload is a unit and the atomics carry nothing worth halting a
-/// binary over, so a poisoned lock carries nothing worth a stop either: take the
-/// inner value and let the run continue.
+/// `FREE_ON_RENDER`, `LLM_CYCLE_UNLOAD` and `LLM_CYCLE_RELOAD` are one static per test
+/// binary, so every test that flips them — the settings-bridge seam tests and the
+/// free/reload-after-render tests — races every other such test under cargo's default
+/// multi-threaded runner, exactly like [`crate::resources::FENCE_TEST_GATE`] does for
+/// the cycle fence. The serialized gate is the house answer: take the ticket for the
+/// whole flip-test-release span. The lock payload is a unit and the atomics carry
+/// nothing worth halting a binary over, so a poisoned lock carries nothing worth a
+/// stop either: take the inner value and let the run continue.
 #[cfg(test)]
 pub(crate) static FREE_ON_RENDER_TEST_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -3923,6 +4010,7 @@ impl Jobs {
                 outputs: vec![],
                 history_outputs: vec![],
                 transition: None,
+                llm_root: session.llm_root.clone(),
                 error: Some("Submission in progress; do not retry".into()),
                 submitting: true,
                 polling: false,
@@ -4586,6 +4674,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                     job.state = "succeeded";
                     job.error = None;
                     maybe_free_after_render(&job.plan.base);
+                    maybe_reload_llm_after_render(job.llm_root.as_deref());
                     return Ok(true);
                 }
                 let images = job_outputs(entry, &job.plan.graph)?;
@@ -4621,6 +4710,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                 job.state = "succeeded";
                 job.error = None;
                 maybe_free_after_render(&job.plan.base);
+                maybe_reload_llm_after_render(job.llm_root.as_deref());
                 return Ok(true);
             }
             Some("success") => {}
@@ -4685,6 +4775,9 @@ pub async fn native_job_submit(
     // remote/local/absent, and the word OFF is a silent no-op. Gated on `confirmed`
     // and the cycle fence so a refused or cycle-owned submit never unloads for nothing.
     crate::jobs::gate_llm_cycle_for_submit(confirmed, Some(&engine)).await;
+    // The reload leg's root: stamp the approved environment's root on the session so
+    // the Job built at submit carries it (the reload-after-render seam reads it).
+    crate::jobs::note_llm_root(&state, Some(&engine));
     state.submit(plan_id, confirmed).await
 }
 #[tauri::command]

@@ -27,7 +27,9 @@
   "llm.test.choose": "モデルを選択…",
   "llm.models.local": "ローカル llama.cpp",
   "llm.models.empty": "モデルが見つかりません。",
-  "llm.llmCycleWithRender": "各レンダリング前に LLM をアンロードし、後に再読み込み",
+  "llm.llmCycleUnload": "各レンダリング前に LLM をアンロード",
+  "llm.llmCycleReload": "各レンダリング後に LLM を再読み込み",
+  "llm.llmCycleReloadNote": "反復作業や1プロンプトでの複数実行では再読み込みをオフのままに — モデルは同時にチャットでも使えます。チャットから画像をレンダリングして、メッセージを待たずにモデルを戻したい場合だけオンにしてください。",
   "llm.guardError": "ガード書き込み失敗",
-  "llm.llmCycleWithRenderHelp": "VRAM ガードファイルが必要：Backend → Agent API（VRAM guard セクション）のアンロードコマンド、リストアコマンド、準備 URL。設定すると各レンダリング前に LLM がアンロードされ、後に再読み込みされます。"
+  "llm.llmCycleUnloadHelp": "VRAM ガードファイルが必要：Backend → Agent API（VRAM guard セクション）のアンロードコマンド、リストアコマンド、準備 URL。設定すると各レンダリング前に LLM がアンロードされ、再読み込みをオンにするとレンダリング後に再読み込みされます。"
 }

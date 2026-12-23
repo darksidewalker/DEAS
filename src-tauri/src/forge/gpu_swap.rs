@@ -32,6 +32,7 @@ static UNLOADED: Mutex<Option<String>> = Mutex::new(None);
 enum Kind {
     Ollama,
     LlamaSwap,
+    Basalt,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -89,7 +90,8 @@ fn with_key(r: reqwest::RequestBuilder, config: &LlmConfig) -> reqwest::RequestB
     }
 }
 
-/// Ollama's `/api/ps` or llama-swap's `/running`; anything else cannot say what it holds.
+/// Ollama's `/api/ps`, llama-swap's `/running` or a Basalt-style `/v1/models` with
+/// `status.value` entries; anything else cannot say what it holds.
 fn parse_loaded(kind: Kind, body: &Value) -> Option<Loaded> {
     let models: Vec<(String, Option<u64>)> = match kind {
         Kind::Ollama => body["models"]
@@ -107,6 +109,22 @@ fn parse_loaded(kind: Kind, body: &Value) -> Option<Loaded> {
             .iter()
             .filter_map(|m| Some((m["model"].as_str()?.to_string(), None)))
             .collect(),
+        Kind::Basalt => {
+            let entries = body["data"].as_array()?;
+            // The kind only matches when at least one entry carries a status object with a
+            // string value; otherwise this is not a Basalt-style server.
+            if !entries
+                .iter()
+                .any(|m| m["status"]["value"].as_str().is_some())
+            {
+                return None;
+            }
+            entries
+                .iter()
+                .filter(|m| m["status"]["value"].as_str() == Some("loaded"))
+                .filter_map(|m| Some((m["id"].as_str()?.to_string(), None)))
+                .collect()
+        }
     };
     Some(Loaded { kind, models })
 }
@@ -116,12 +134,13 @@ async fn loaded(client: &Client, config: &LlmConfig) -> Option<Loaded> {
     let order: &[Kind] = if config.provider == Provider::Ollama {
         &[Kind::Ollama]
     } else {
-        &[Kind::LlamaSwap, Kind::Ollama]
+        &[Kind::LlamaSwap, Kind::Ollama, Kind::Basalt]
     };
     for &kind in order {
         let path = match kind {
             Kind::Ollama => "/api/ps",
             Kind::LlamaSwap => "/running",
+            Kind::Basalt => "/v1/models",
         };
         let Ok(r) = with_key(client.get(format!("{base}{path}")), config)
             .send()
@@ -157,6 +176,12 @@ async fn unload(client: &Client, config: &LlmConfig, kind: Kind, model: &str) ->
                 .replace('?', "%3F")
                 .replace('#', "%23")
         )),
+        // Basalt unloads the engine as a whole: no model name in the path. It wants a
+        // JSON content type even for an empty body (control.py sends exactly this).
+        Kind::Basalt => client
+            .post(format!("{base}/unload"))
+            .header("content-type", "application/json")
+            .body("{}"),
     };
     with_key(request, config)
         .send()
@@ -270,6 +295,70 @@ pub fn take_reloading() -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .take()
         .is_some()
+}
+
+/// The model this app last unloaded, taken once: the reload leg asks for exactly this
+/// model back, and a concurrent chat answer's `take_reloading` never steals it twice.
+pub(crate) fn take_unloaded() -> Option<String> {
+    UNLOADED.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// How long a reload may take to show up on the server: a cold model load is minutes,
+/// not seconds, and the leg is fire-and-forget behind the render's completion.
+const RELOAD_POLL: Duration = Duration::from_secs(120);
+/// The gap between two `/v1/models` readings while waiting for the model to come back.
+const RELOAD_STEP: Duration = Duration::from_secs(4);
+
+/// After an in-app render: load the chat LLM back on the server, then wait until it
+/// reports loaded. Skips (false) for the local runner and remote servers — the same
+/// posture as [`free_llm`]; the POST wants a JSON content type even for an empty body
+/// (Basalt 415s without it, the same wire the unload leg rides). One honest log line
+/// either way, never a fault and never a block on the completion path.
+pub async fn reload_llm(config: &LlmConfig) -> bool {
+    if config.provider == Provider::Local {
+        return false;
+    }
+    let server = base(config);
+    if remote(&server) {
+        return false;
+    }
+    let Ok(client) = client() else {
+        return false;
+    };
+    let requested = take_unloaded();
+    let posted = with_key(
+        client
+            .post(format!("{server}/load"))
+            .header("content-type", "application/json")
+            .body("{}"),
+        config,
+    )
+    .send()
+    .await
+    .is_ok_and(|r| r.status().is_success());
+    let deadline = tokio::time::Instant::now() + RELOAD_POLL;
+    while tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(RELOAD_STEP).await;
+        let Some(found) = loaded(&client, config).await else {
+            continue;
+        };
+        let back = match &requested {
+            Some(name) => found.models.iter().any(|(m, _)| m == name),
+            None => !found.models.is_empty(),
+        };
+        if back {
+            crate::logs::push(
+                crate::logs::Source::Deas,
+                "INFO: llm-cycle: reloaded the LLM after the render",
+            );
+            return true;
+        }
+    }
+    crate::logs::push(
+        crate::logs::Source::Deas,
+        "INFO: llm-cycle: the LLM did not come back after the render",
+    );
+    posted
 }
 
 /// Before a chat answer on a local LLM server: let DEAS's own ComfyUI release an idle
@@ -387,6 +476,70 @@ mod tests {
             }
         });
         (url, rx)
+    }
+
+    /// A Basalt-style server: `/v1/models` with status entries, `POST /unload`, and 404
+    /// for everything else (so the LlamaSwap and Ollama probes fail).
+    async fn basalt_server(models: Value) -> (String, tokio::sync::mpsc::Receiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = vec![0; 8192];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let _ = tx.send(head.clone()).await;
+                let (status, body) = if head.starts_with("GET /v1/models") {
+                    ("200 OK", models.to_string())
+                } else if head.starts_with("POST /unload") {
+                    ("200 OK", "{}".into())
+                } else {
+                    ("404 Not Found", "{}".into())
+                };
+                let _ = s.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        (url, rx)
+    }
+
+    #[tokio::test]
+    async fn basalt_style_servers_report_loaded_models_and_unload_whole() {
+        let models = json!({"data":[
+            {"id":"m1","status":{"value":"loaded"}},
+            {"id":"m2","status":{"value":"unloaded"}}
+        ]});
+        // On this card: 8 GB used, 5 GB of it frees after the unload.
+        let (url, mut rx) = basalt_server(models).await;
+        let config = LlmConfig {
+            provider: Provider::Openai,
+            base_url: url,
+            api_key: String::new(),
+        };
+        let mut readings = vec![8u64 << 30, 3 << 30].into_iter();
+        let freed = free_llm_with(&config, Duration::from_secs(2), || {
+            let v = readings.next().or(Some(3 << 30));
+            async move { v }
+        })
+        .await;
+        assert_eq!(freed.unloaded, vec!["m1".to_string()]);
+        assert!(freed.skipped.is_none());
+        let mut heads = vec![];
+        while let Ok(h) = rx.try_recv() {
+            heads.push(h);
+        }
+        assert!(
+            heads.iter().any(|h| h.starts_with("POST /unload")),
+            "{heads:?}"
+        );
     }
 
     #[tokio::test]

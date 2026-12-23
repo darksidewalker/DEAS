@@ -572,6 +572,7 @@
   "studio.run.reload": "Neu laden",
   "studio.run.loadHelp": "Liest die Modellliste deines laufenden Backends. Nichts wird gestartet oder geändert.",
   "studio.run.checkpoint": "Checkpoint",
+  "studio.run.checkpointFilter": "Modelle filtern…",
   "studio.run.noModels": "Keine Checkpoints gefunden. Füge zuerst Modelle in der Bibliothek hinzu.",
   "studio.run.loras": "LoRAs",
   "studio.run.loras.limit": "{count} LoRAs sind aktiv; ein Lauf unterstützt höchstens {max}. Deaktiviere LoRAs, bis höchstens {max} aktiv sind. Gespeicherte Sammlungen bleiben unverändert.",

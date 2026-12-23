@@ -1576,9 +1576,10 @@ mutation stay UI-only by design — the API reports, never repairs.
 and `restoreCommand` run verbatim around every generate cycle (budgets 120 s and 900 s), `readyUrl` is
 polled until it answers 2xx, and `autoCycleVram: false` switches the legs off.
 `freeOnRenderComplete: true` frees VRAM after EACH render instead of at queue end (default
-false). `llmCycleWithRender: true` unloads the chat LLM off this PC's card before EVERY
-in-app generation and reloads it lazily after (default false; remote, local-runner and
-absent-LLM environments answer a skip and never block the render). `ramWatchdog: false` switches off the Linux RAM-pressure watchdog (default true). `llmCycleWithRender` is edited only here; the other two, with `freeOnQueueEnd`, are also edited in **Backend → Memory** ([BACKEND.md](BACKEND.md#memory-pane-free-now-and-the-standing-memory-settings)). A validated shape for a
+false). `llmCycleUnload: true` unloads the chat LLM off this PC's card before EVERY
+in-app generation, and `llmCycleReload: true` loads it back after the render completes
+(both default false; reload is non-functional unless unload is on; remote, local-runner and
+absent-LLM environments answer a skip and never block the render). `ramWatchdog: false` switches off the Linux RAM-pressure watchdog (default true). The two LLM-cycle words are edited only here; the other two, with `freeOnQueueEnd`, are also edited in **Backend → Memory** ([BACKEND.md](BACKEND.md#memory-pane-free-now-and-the-standing-memory-settings)). A validated shape for a
 service that otherwise holds most of the VRAM:
 
 ```json

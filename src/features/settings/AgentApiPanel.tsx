@@ -11,7 +11,7 @@ export interface SettingsSnapshot extends AgentSettings { exists:boolean; source
 export interface Watchdog { windowSec?:number; utilMedianPct?:number; vramStaticMiB?:number; graceSec?:number; guardOwnRuns?:boolean }
 /** The guard file's `caps` block (ruling E21): every key optional, absent is the shipped native default; whole numbers 1..=8192 MiB. */
 export interface GuardCaps { uploadSingleMiB?:number; jobUploadMiB?:number; downloadSingleMiB?:number }
-export interface GuardSnapshot { unloadCommand?:string; restoreCommand?:string; readyUrl?:string; autoCycleVram?:boolean; freeOnQueueEnd?:boolean; freeOnRenderComplete?:boolean; llmCycleWithRender?:boolean; watchdog?:Watchdog|null; caps?:GuardCaps|null; configured:boolean; exists:boolean; problem?:string; sourcePath:string }
+export interface GuardSnapshot { unloadCommand?:string; restoreCommand?:string; readyUrl?:string; autoCycleVram?:boolean; freeOnQueueEnd?:boolean; freeOnRenderComplete?:boolean; llmCycleUnload?:boolean; llmCycleReload?:boolean; watchdog?:Watchdog|null; caps?:GuardCaps|null; configured:boolean; exists:boolean; problem?:string; sourcePath:string }
 /** One dial block: dial names are the closed native vocabulary, absent means "fall through". */
 export interface Dials { [dial:string]:unknown }
 export interface DefaultsSnapshot { configured:boolean; sourcePath:string; sheet:{version:number;global:Dials;families:Record<string,Dials>;combos:Record<string,Dials>} }
@@ -30,9 +30,9 @@ const watchdogDefault:Watchdog={windowSec:60,utilMedianPct:20,vramStaticMiB:3072
 // Shipped cap defaults (caps.rs DEFAULT_*_MIB) shown as placeholders only: a blank field omits the key and lets the native default stand.
 const capKeys=['uploadSingleMiB','jobUploadMiB','downloadSingleMiB'] as const;
 const capsDefault:Required<GuardCaps>={uploadSingleMiB:50,jobUploadMiB:100,downloadSingleMiB:500};
-interface GuardDraft { unloadCommand:string; restoreCommand:string; readyUrl:string; autoCycleVram:boolean; freeOnQueueEnd:boolean; freeOnRenderComplete:boolean; llmCycleWithRender:boolean; watchdog:Watchdog; caps:GuardDraftCaps }
+interface GuardDraft { unloadCommand:string; restoreCommand:string; readyUrl:string; autoCycleVram:boolean; freeOnQueueEnd:boolean; freeOnRenderComplete:boolean; llmCycleUnload:boolean; llmCycleReload:boolean; watchdog:Watchdog; caps:GuardDraftCaps }
 type GuardDraftCaps={[K in keyof Required<GuardCaps>]?:number};
-const guardDraftOf=(g:GuardSnapshot):GuardDraft=>({unloadCommand:g.unloadCommand??'',restoreCommand:g.restoreCommand??'',readyUrl:g.readyUrl??'',autoCycleVram:g.autoCycleVram??true,freeOnQueueEnd:g.freeOnQueueEnd??true,freeOnRenderComplete:g.freeOnRenderComplete??false,llmCycleWithRender:g.llmCycleWithRender??false,watchdog:{...watchdogDefault,...g.watchdog??{}},caps:{...g.caps??{}}});
+const guardDraftOf=(g:GuardSnapshot):GuardDraft=>({unloadCommand:g.unloadCommand??'',restoreCommand:g.restoreCommand??'',readyUrl:g.readyUrl??'',autoCycleVram:g.autoCycleVram??true,freeOnQueueEnd:g.freeOnQueueEnd??true,freeOnRenderComplete:g.freeOnRenderComplete??false,llmCycleUnload:g.llmCycleUnload??false,llmCycleReload:g.llmCycleReload??false,watchdog:{...watchdogDefault,...g.watchdog??{}},caps:{...g.caps??{}}});
 const settingsDraftOf=(s:SettingsSnapshot)=>({enabled:s.enabled,port:s.port,standingKey:s.standingKey??'',origins:(s.originAllowlist??[]).join(', ')});
 const fmt=(v:unknown)=>v===undefined?'—':JSON.stringify(v);
 const maskKey=(k:string,v:unknown)=>k!=='standingKey'?fmt(v):(v===null||v===undefined||v===''?'null':'"••••••"');
@@ -89,7 +89,7 @@ export function AgentApiPanel(){
   if(origins.join('\n')!==(settings.originAllowlist??[]).join('\n'))p.originAllowlist=origins;
   return p;};
  const guardPatch=():Dials=>{if(!guard||!gdraft)return{};const base=guardDraftOf(guard);const p:Dials={};
-  for(const k of ['unloadCommand','restoreCommand','readyUrl','autoCycleVram','freeOnQueueEnd','freeOnRenderComplete','llmCycleWithRender'] as const)if(gdraft[k]!==base[k])p[k]=gdraft[k];
+  for(const k of ['unloadCommand','restoreCommand','readyUrl','autoCycleVram','freeOnQueueEnd','freeOnRenderComplete','llmCycleUnload','llmCycleReload'] as const)if(gdraft[k]!==base[k])p[k]=gdraft[k];
   if(JSON.stringify(gdraft.watchdog)!==JSON.stringify(base.watchdog))p.watchdog=gdraft.watchdog; // one whole block: the shown numbers are the sent numbers
   if(JSON.stringify(gdraft.caps)!==JSON.stringify(base.caps)){const set=Object.fromEntries(Object.entries(gdraft.caps).filter(([,v])=>v!==undefined));p.caps=Object.keys(set).length?set:null;} // caps: whole block like watchdog; an emptied block clears to the native defaults
   return p;};

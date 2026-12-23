@@ -351,6 +351,10 @@ impl Jobs {
             session.workbench.push(held.clone());
         }
         let jobs = self.clone();
+        // The reload leg's root: stamp the approved environment's root on the held
+        // session so the Job built at submit carries it (the reload-after-render
+        // seam reads it). Stamped before the spawn, so the submit cannot race it.
+        crate::jobs::note_llm_root(&held, engine);
         let media_root = engine.and_then(|engine| {
             crate::validate_base_url(&base_url)
                 .ok()

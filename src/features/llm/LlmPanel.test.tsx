@@ -58,9 +58,13 @@ it('only reads config and all models on mount, with no global model/path/tuning 
   render(ui()); await ready();
   expect(commands()).toEqual(['native_llm_read', 'native_agent_guard_read', 'native_llm_models']);
   expect(screen.getAllByRole('textbox').map(input => input.getAttribute('type'))).toEqual(['url', null]);
-  // The guard word is the panel's one checkbox now — and it rides the guard file, not a
-  // global model/path/tuning control.
-  expect(screen.getByRole('checkbox')).toBeTruthy();
+  // The two guard words are the panel's checkboxes now — and they ride the guard file,
+  // not a global model/path/tuning control. Reload is greyed out until unload is checked.
+  const checkboxes = screen.getAllByRole('checkbox');
+  expect(checkboxes).toHaveLength(2);
+  expect((checkboxes[0] as HTMLInputElement).closest('label')!.getAttribute('data-llm-check')).toBe('llmCycleUnload');
+  expect((checkboxes[1] as HTMLInputElement).closest('label')!.getAttribute('data-llm-check')).toBe('llmCycleReload');
+  expect((checkboxes[1] as HTMLInputElement).disabled).toBe(true);
   expect(screen.queryByRole('spinbutton')).toBeNull();
   expect(button('Test request').disabled).toBe(true);
   expect((screen.getByRole('combobox', { name: 'Test model' }) as HTMLSelectElement).value).toBe('');

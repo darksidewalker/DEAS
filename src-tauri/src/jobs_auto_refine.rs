@@ -1591,6 +1591,7 @@ mod tests {
             polling: false,
             metadata: None,
             transition: None,
+            llm_root: None,
             live: Arc::new(Mutex::new(Live::default())),
         }
     }
@@ -1650,6 +1651,7 @@ mod tests {
             polling: false,
             metadata: None,
             transition: None,
+            llm_root: None,
             live: Arc::new(Mutex::new(Live::default())),
         });
         held

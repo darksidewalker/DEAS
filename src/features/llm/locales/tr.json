@@ -27,7 +27,9 @@
   "llm.test.choose": "Bir model seçin…",
   "llm.models.local": "Yerel llama.cpp",
   "llm.models.empty": "Model bulunamadı.",
-  "llm.llmCycleWithRender": "Her render öncesi LLM'i boşalt, sonra yeniden yükle",
+  "llm.llmCycleUnload": "Her renderdan önce LLM'i boşalt",
+  "llm.llmCycleReload": "Her renderdan sonra LLM'i yeniden yükle",
+  "llm.llmCycleReloadNote": "Yinelemeli çalışma veya prompt başına birden çok çalıştırma için yeniden yüklemeyi kapalı bırak — model aynı anda sohbet için de kullanılabilir. Yalnızca sohbet üzerinden görüntü render ediyorsan ve modeli mesaj beklerken değil, hemen geri istiyorsan aç.",
   "llm.guardError": "Guard yazımı başarısız",
-  "llm.llmCycleWithRenderHelp": "VRAM guard dosyaları gerekir: Backend → Agent API'deki (VRAM guard bölümü) boşaltma komutu, geri yükleme komutu ve hazırlık URL'si. Ayarlanırsa her render öncesi LLM boşaltılır, sonra yeniden yüklenir."
+  "llm.llmCycleUnloadHelp": "VRAM guard dosyaları gerekir: Backend → Agent API'deki (VRAM guard bölümü) boşaltma komutu, geri yükleme komutu ve hazırlık URL'si. Ayarlanırsa her render öncesi LLM boşaltılır; yeniden yükleme açlıksa renderdan sonra yeniden yüklenir."
 }

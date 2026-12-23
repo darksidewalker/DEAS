@@ -20,6 +20,7 @@ fn job(intent: Value) -> Job {
         outputs: vec![],
         history_outputs: vec![],
         transition: None,
+        llm_root: None,
         error: Some("secret HTTP body token=private".into()),
         submitting: true,
         polling: false,
