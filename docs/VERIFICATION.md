@@ -1,5 +1,56 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Real-model GPU session on Linux and Windows (2026-12-23, 0.4.31 working tree)
+
+**State: in progress; this entry is updated as gates finish.** Owner-approved. Two throwaway ComfyUI backends ran at the same time: Linux (32 GB test GPU, 61 GB RAM, backend capped at 52 GB) and Windows 11 (16 GB test GPU, 32 GB RAM). Graphs came from the current Rust compiler, not from hand-made JSON. Direct backend runs: they prove generation, not clicks in the app. Evidence (graphs, intents, results, media, scripts): `artifacts/verification/gpu-session-20261223/` (ignored).
+
+**Defects found by the runs**
+
+| Defect | Status |
+| --- | --- |
+| LTX 2.3 with `streamDecode` saved a silent file: the saver was wired to the separated video latent | Fixed; graph and real-Core CPU tests. **GPU re-run open** |
+| The same saver passed Core's `NodeOutput` on instead of the audio (hidden by the first defect) | Fixed; test runs the real Core node. **GPU re-run open** |
+| LTX 2.5 with `streamDecode` failed at the save after sampling; memory pressure could switch it on | Fixed: refused before sampling (seen on the compiler), no automatic activation |
+| `frame_interpolation` was not in the backend's model paths, so RIFE was unavailable with a custom models folder | Fixed; red/green test. **Linux RIFE GPU run open** (RIFE itself passed on Windows) |
+
+**Passed on both machines** (H3 832x480, 124 frames, 8 steps; frame count, canvas and sound length exact on every product)
+
+| Gate | Result |
+| --- | --- |
+| V-20 refine a saved clip | Linux, same seed: latent upscale and Hi-Res Regenerate 2K are frame- and sample-identical to the same-run finish. Windows ran with another refine seed, so only completion is shown there |
+| V-14 / V-16 latent upscale, Regenerate 2K | Linux 102 s / 144 s, Windows 150 s / 251 s |
+| V-09 bridge after two generations, no manual `/free` | Admitted on both. Windows join: 249 frames, but a hard cut from bridge to second clip (two very different scenes) |
+| P-02d H3 1216x704, 192 frames, RelayVSR x2, streamed | Linux 164 s; Windows completed: the shape of the 2026-12-16 incident |
+| P-01 TVE stages | RCAN, RTX denoise, deblur, VSR, RTX frame generation, RTX loop pass; RIFE, RIFE loop, RelayVSR + RIFE and trim range on Windows |
+| P-03 face refine, whole source, and combined with latent upscale | 124 of 124 frames with sound; refined region not sharper than the source |
+| P-06 paired products, P-07 RelayVSR x2, segment with source-tail context | Pass; no detail jump at the segment join |
+| V-07 RefMod | Audio on both; video + sound and use in REF2VA on Windows. The node pack refuses more than about 3 s at 832x480 (36 bytes per pixel against a fixed 1 GiB) |
+| M-01 / M-03 music | YuE2 full, melody, off, cover from audio and from video; ACE-Step 1.5 Turbo; ACE Music Flash |
+
+**Windows only so far:** UX-17 (a pending job deleted, foreign and non-running stop answered 409, exact stop 200, next job ran); P-02 362 frames at 736x928 + latent upscale, streamed: 715 s, 362 frames, sound intact; V-13 time-curve dial on a continued segment; P-04 de-rope; I2VA; tiled SDXL refine; Krea 2 INT4; H3 image face refine. The earlier note that H3 is impractical on this PC is outdated.
+
+**Linux only so far**
+
+- **V-19 LTX 2.5 seam:** with the official Lightricks weights the change at the seam is 1.0-1.4x the clip's median in 7 continuations (distilled, dev, 2-pass, latent upscale). The earlier 7-13x flow peak belonged to the community merge. **LTX 2.3 with 2 or 3 passes jumps at the seam** (2.6-3.3x; the head moves, 2-pass turns soft); 2.3 single pass is clean (0.6-1.1x).
+- **P-02c Wan:** streamed and plain output frame-identical.
+- **P-07:** RelayVSR sharpens every 15th frame more than the rest: +19 % on LTX, +24 % on Wan, about +13 % on H3, absent in the LTX and Wan sources. Detail 0.75 lowers the added frame change on H3 from 10 % to 7 %.
+- **V-12:** LTX text, source clip and keyframes; H3 image edit with and without mask. **V-13:** HyperFlow Flash with and without dials, de-rope with a dial.
+- **D-12:** untiled Anima refine runs, tiled is refused; tiled SDXL runs. **D-15:** exact output at 16 px (Anima, Krea 2, MOSS) and 64 px (SDXL); no 8-grid model here.
+- **MD-05:** MOSS base 50 steps with SLG 22: 95 s cold. **MD-12:** Qwen Image 2.1 at 2048x2048 and an alpha reference are good; 16 references run, but the model mixes up colours and numbers.
+- **MD-01:** Lying Sigma 0.5 on Anima leaves a grey, washed-out picture.
+- **I-05:** two SDXL areas: at weight 1.0 the left region leaks, at 2.0 both are placed correctly.
+- **UX-22 Mood:** the Qwen restyle keeps face and composition in every look tried. The light redraw on Krea 2 is too weak at the shipped strengths (golden hour unchanged, noir stays in colour).
+
+**Subagent work, reviewed and fixture-verified:** outline add/remove/move and editing after *Stop*; the hooks of UX-31; nine confirmed hand-over and lifecycle defects, each with a test that failed first. At the last step: typecheck, `test:core` 368/368, `test:ui` 2995/2995. No real language model and no native click-through.
+
+**Still queued or open in this session**
+
+- [ ] Linux queue: P-04 without turbo LoRA, face refine at 1920x1088 and 62 s, 62 s RCAN and RelayVSR, long-clip Regenerate, Mood strength sweep, Lying Sigma 0.05-0.2, Stems on CUDA (A-03), 362 frames with upscale and with Regenerate 2K, UX-17 and the corrected gates.
+- [ ] Then a backend with the 0.4.31 adapter: LTX streamed sound against plain, RIFE from the custom models folder.
+- [ ] Real app on Windows (0.4.31 build): launch, backend, one Beginner run, one Grid run. Linux app: Agent API battery, chat with a local GGUF.
+- [ ] No model here: MD-08 (GGUF diffusion), MD-10 (H3-Image), MD-11 (FLUX 3 Klein), RelayVSR x4, MOSS turbo.
+- [ ] Full Rust suite, clippy, layout gate and the PLAN clean-up after the last run.
+
 ## Release 0.4.30 (published 2026-12-22)
 
 Fix release for the empty window of 0.4.29. Source commit `982cd6fd5e46f6a59668b40e8bb604c03cb89f79`, built with `build-linux.sh --release` in a clean worktree seeded with `npm ci`.
