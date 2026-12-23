@@ -70,7 +70,12 @@ export function useContinuityRunner(queue:RunQueue,movie:MovieChainState,{plan,o
   const activeChain=movie.activeChain();
   if(!autoPlan||stopLock.current||current||admissionBlocked||serialBlocked||(activeChain&&samBusy)||resolving)return;
   if(wildcards.pending)return;
-  if(wildcards.error){setAutoPlan(false);return;}
+  if(wildcards.error){
+   setAutoPlan(false);
+   // A movie chain cannot go on: end it with the reason. With every shot made there is nothing left to end.
+   if(activeChain){const index=plan.steps.findIndex(s=>!s.clipId);if(index<0)movie.finish();else movie.abort(activeChain.n,index,activeChain.shotIds,wildcards.error);}
+   return;
+  }
   const next=nextStep(plan);
   if(!next||!on){
    setAutoPlan(false);

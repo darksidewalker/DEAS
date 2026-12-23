@@ -99,6 +99,17 @@ it('aborts the movie chain with the reason when Run refuses its step', async () 
   expect(m.get().movie.observed.abortNotice).toMatchObject({ n: 4, index: 0, error: 'not started' });
 });
 
+it('ends the movie chain with the wildcard error, but lets a chain with every shot made just finish', async () => {
+ const wildcards = { pending: false, error: 'bad wildcard' };
+ for (const [steps, notice] of [[plan.steps, { n: 5, index: 0, shotId: 'seg-1', error: 'bad wildcard' }], [plan.steps.map(s => ({ ...s, clipId: s.id })), null]] as const) {
+  const m = mount({ wildcards });
+  act(() => { m.get().movie.hold(5, { plan: { ...plan, steps: [...steps] }, shotIds: ['seg-1', 'seg-2'] }); });
+  await act(async () => { m.get().movie.start(5, ['seg-1', 'seg-2']); });
+  expect([m.get().queue.autoPlan, m.get().movie.owns(5), m.run.mock.calls.length]).toEqual([false, false, 0]);
+  if (notice) expect(m.get().movie.observed.abortNotice).toMatchObject(notice); else expect(m.get().movie.observed.abortNotice).toBeNull();
+ }
+});
+
 it('starts a step by hand only when Studio is ready and the plan is on', () => {
   for (const [host, on] of [[{ unready: true }, true], [{ wildcards: { pending: true, error: '' } }, true], [{}, false]] as const) {
     const held = mount(host, on);

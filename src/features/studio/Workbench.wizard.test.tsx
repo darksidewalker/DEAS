@@ -1,5 +1,6 @@
 import { evidence, heldJob, ltxModels, referenceModels, referenceNodes, refsEvidence, collection, videoEvidence, mountAce } from './Workbench.testHarness';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { invoke } from '@tauri-apps/api/core';
 import { expect, test, vi } from 'vitest';
 import { Workbench } from './Workbench';
 import { I18nProvider } from '../../i18n/I18nProvider';
@@ -935,4 +936,35 @@ test.each(['arrives', 'fails'])('a step of the user\'s own plan is pinned only i
   expect(submittedContinuity(1)).toMatchObject({ session: 'mm-movie-x-c1', sourceId: '', capture: true });
   const saved = JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!);
   expect([saved.session, saved.steps[0].clipId]).toEqual(['my-session', outcome === 'arrives' ? 'take1' : undefined]);
+}, 30000);
+
+test('a wildcard error during a movie chain ends it with one notice that carries the reason, after the finished shot was delivered', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  const reason = 'Unknown wildcard __nope__';
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_wildcard_packs') return [];
+    if (command === 'native_expand_wildcard_packs') throw new Error(reason);
+    return base(command, args);
+  });
+  try {
+    const { applied, props, view } = await videoWorkbench();
+    const running = vi.fn();
+    let finished = false;
+    vi.mocked(runWorkbenchJob).mockImplementation(async (url, intent) => ({ ...heldJob('chain-1', 'queued', url), intent }));
+    vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(async r => ({ ...(await r.value),
+      ...(finished ? { state: 'succeeded' as const, outputRoot: '/out', outputs: [{ filename: 'shot1.mp4', subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] } : {}) })))));
+    vi.mocked(readH3Session).mockResolvedValue(sessionClips);
+    view.rerender(<I18nProvider><Workbench {...props} onMoviePlanRunning={running} wizard={{ ...chain, n: 90, run: true }}/></I18nProvider>);
+    await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
+    // The prompt gets a wildcard nothing can resolve while the first shot is still being made.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'Anna runs __nope__' } });
+    finished = true;
+    const reports = () => applied.mock.calls.filter(c => c[0] === 90).map(c => c[2]).filter(Boolean);
+    await waitFor(() => expect(reports().at(-1)).toEqual({ state: 'unknown', error: reason, step: { index: 1, shotId: 'seg-2', total: 2 } }), { timeout: 8000 });
+    expect(reports().some(r => r.state === 'succeeded' && r.step?.shotId === 'seg-1' && r.picture?.path === '/out/video/shot1.mp4')).toBe(true);
+    await waitFor(() => expect(running).toHaveBeenLastCalledWith(false));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(reports().filter(r => r.state === 'unknown')).toHaveLength(1);
+    expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
+  } finally { vi.mocked(invoke).mockImplementation(base); }
 }, 30000);
