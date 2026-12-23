@@ -1,8 +1,12 @@
-import { expect, it } from 'vitest';
-import { completeItem, newMovie, setBrief, setSceneInputs, type MovieManifest } from './movieManifest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { completeItem, newMovie, setBrief, setSceneInputs, setShotModel, type MovieManifest } from './movieManifest';
 import { applyPlan } from './movieStory';
-import { forgeCanvas, sceneBrief, sceneForgeRequest, sceneWriter } from './movieForge';
+import { forgeCanvas, ltxForgeRequest, sceneBrief, sceneForgeJob, sceneForgeRequest, sceneWriter } from './movieForge';
 import { shotPrompt } from './movieSegments';
+
+vi.mock('@tauri-apps/api/core', async original => ({ ...await original<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn() }));
+afterEach(() => { vi.mocked(invoke).mockReset(); });
 
 const film = (): MovieManifest => {
   const m = applyPlan(setBrief(newMovie('f', 'F'), { story: 's' }), { lore: 'l', segments: [
@@ -13,8 +17,9 @@ const film = (): MovieManifest => {
 };
 const settings = { model: 'm', detail: 5, creativity: 'balanced', shots: 'Auto' as const, seePictures: false, canvas: { width: 1152, height: 672 }, inputRoot: '/in', outputRoot: '/out', toSrc: (p: string) => `asset://${p}` };
 
-it('MiniMax H3 scenes are written by the Director; other families have no writer yet', () => {
+it('MiniMax H3 scenes are written by the Director, LTX scenes by the LTX writer; other families have no writer yet', () => {
   expect(sceneWriter('minimax-h3')).toBe('h3');
+  expect([sceneWriter('ltx-2'), sceneWriter('ltx-2.5')]).toEqual(['ltx', 'ltx']);
   expect(sceneWriter('sdxl')).toBeNull();
 });
 
@@ -56,4 +61,29 @@ it('a Prompt Forge prompt goes to Generate as it is; a planner text still gets i
   expect(shotPrompt(m, b)).toBe('Anna steps through. Anna says: "Hello?" (whisper).');
   expect(shotPrompt(m, { ...b, text: 'Forged.', forged: true })).toBe('Forged.');
   expect(completeItem(m, 'seg-1', { outputId: '/o.mp4' })).toBeTruthy();
+});
+
+it('an LTX scene goes to the LTX writer with its text, lines, pictures in time order and length; pictures only when it opens on one', async () => {
+  const key = (path: string, second: number) => ({ path, media: 'image' as const, mediaMode: 'video' as const, second, strength: 1 });
+  let m = setShotModel(film(), 'seg-2', 'ltx.safetensors', 'ltx-2.5');
+  m = setSceneInputs(m, 'seg-2', { first: { path: '/in/hall.png', media: 'image' }, refs: [key('/elsewhere/k2.png', 3), key('/in/anna.png', 1.5)], last: { path: '/out/end.png', media: 'image' } });
+  const see = { ...settings, seePictures: true, creativityStep: 7 };
+  const r = ltxForgeRequest(m, 'seg-2', see);
+  if ('blocked' in r) throw new Error(r.blocked);
+  expect(r.request).toEqual({ model: 'm', write_for: 'LTX 2.3', detail: 5, creativity: 7, idea: ['Anna steps through.', 'Anna says: "Hello?" (whisper).',
+    'It opens on a given picture: a dark hall', 'About 1.5 s in, it reaches a given picture: Anna, red coat', 'About 3 s in, it reaches a given picture.', 'It ends on a given picture.', 'It lasts 4 seconds.'].join('\n') });
+  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_input_upload' ? 'deas-inputs/k2.png' : { prompt: 'Anna steps into the hall.', saw_images: 0, args });
+  const job = sceneForgeJob(m, 'seg-2', see);
+  if ('blocked' in job) throw new Error(job.blocked);
+  const out = await job.run('http://b', '/env', 'id');
+  expect(out.simple_prompt).toBe('Anna steps into the hall.');
+  expect(out.warnings).toEqual([expect.stringContaining('cannot read pictures')]);
+  const sent = vi.mocked(invoke).mock.calls.find(c => c[0] === 'native_forge')![1] as { route: string; body: { images: string[] } };
+  expect([sent.route, sent.body.images]).toEqual(['write', ['hall.png', 'anna.png', 'deas-inputs/k2.png', 'end.png [output]']]);
+  // Without See pictures, or without an opening picture (the writer reads the first one as the opening), nothing is attached.
+  const none = (x: MovieManifest, s = see) => { const q = ltxForgeRequest(x, 'seg-2', s); return 'pictures' in q && q.pictures.length; };
+  expect(none(m, { ...see, seePictures: false })).toBe(0);
+  expect(none(setSceneInputs(m, 'seg-2', { last: { path: '/out/end.png', media: 'image' } }))).toBe(0);
+  expect(sceneForgeJob(m, 'nope', see)).toEqual({ blocked: 'noScene' });
+  expect(ltxForgeRequest(m, 'seg-1', see)).toEqual({ blocked: 'noWriter' }); // an H3 scene stays with the Director
 });

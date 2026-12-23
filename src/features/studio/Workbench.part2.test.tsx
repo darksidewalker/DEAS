@@ -2443,6 +2443,8 @@ test('an Upscale-alone output restores the generation from its source upload, it
  settingsDrop('/outside/12-08-10-upscaled.png');
  expect(await screen.findByText(/post-process result/)).toBeTruthy();
  expect(readImageMetadata).toHaveBeenCalledWith('/in/deas-inputs/cfb3ec09-e98e-49e1-8b5d-d2bdbfcd29d4.png');
+ // Settings register for capture in an effect after the commit that shows the message.
+ await waitFor(()=>expect(captureStudioSettings()['studio.run.seed']).toBe(122329910));
  const saved=captureStudioSettings();
  expect(screen.getByLabelText('Prompt')).toHaveProperty('value','the original prompt');
  expect(saved).toMatchObject({'studio.run.seed':122329910,'studio.run.width':896,'studio.run.height':1152,'studio.run.resolution':'fixed','studio.run.aspect':'7:9',

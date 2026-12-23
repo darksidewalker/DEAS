@@ -3,10 +3,13 @@ import type { MediaEntry } from './media';
 
 /** Library media index (PLAN L-06 M5): rating, tags and notes per file plus a searchable metadata cache. */
 /** `review` is `"keep"` once a review kept the file (L-06 M6). */
-export interface IndexItem {path:string;rating:number|null;tags:string[];notes:string;review?:string|null;releases?:IndexRelease[];sources?:IndexLink[];uses?:IndexLink[]}
+export interface IndexItem {path:string;rating:number|null;tags:string[];notes:string;review?:string|null;releases?:IndexRelease[];sources?:IndexLink[];uses?:IndexLink[];/** PLAN L-07 F9: user-edited metadata by key; wins in search, facets and filters. */overrides?:Partial<Record<OverrideKey,string>>}
+/** Metadata a user may override in the index (native OVERRIDE_KEYS). */
+export const overrideKeys=['prompt','model','family','seed','sampler'] as const;
+export type OverrideKey=typeof overrideKeys[number];
 export interface IndexRelease {platform:string;url:string;posted:string;note:string}
 export interface IndexLink {path:string;kind:string}
-export interface IndexChange {paths:string[];rating?:number;addTags?:string[];removeTags?:string[];notes?:string;/** 'keep' or '' (clear). */review?:''|'keep';release?:IndexRelease;removeRelease?:string}
+export interface IndexChange {paths:string[];rating?:number;addTags?:string[];removeTags?:string[];notes?:string;/** 'keep' or '' (clear). */review?:''|'keep';release?:IndexRelease;removeRelease?:string;setOverride?:{key:OverrideKey;value:string};clearOverride?:OverrideKey}
 export interface IndexFilters {media?:string;model?:string;lora?:string;family?:string;rating?:number;month?:string;tag?:string;review?:string;posted?:string}
 export type IndexFacet=keyof IndexFilters;
 export const indexFacets:readonly IndexFacet[]=['model','lora','family','rating','month','tag','review','posted'];

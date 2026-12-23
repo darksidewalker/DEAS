@@ -70,5 +70,275 @@
         "positive": "{replacement|The new object from the first frame} stays in the scene with natural motion; the camera, lighting and everything else continue as in the first frame."
       }
     ]
+  },
+  {
+    "id": "mood",
+    "media": "image",
+    "compare": true,
+    "fields": [
+      "subject"
+    ],
+    "strategies": [
+      {
+        "id": "reference",
+        "families": [
+          "qwen-image-2.1",
+          "qwen-image-2.1-turbo"
+        ],
+        "pipeline": "t2i",
+        "source": "reference",
+        "positive": "Restyle the picture: {look}. Keep {subject|the same people, faces, poses and objects} recognisable, in the same composition and camera angle.",
+        "needsMask": false
+      },
+      {
+        "id": "resample",
+        "families": [
+          "flux2",
+          "z-image",
+          "krea-2",
+          "flux",
+          "sdxl",
+          "qwen-image-2.1",
+          "qwen-image-2.1-turbo"
+        ],
+        "pipeline": "i2i",
+        "source": "edit",
+        "edit": "resample",
+        "denoise": 0.5,
+        "positive": "{subject|the same scene and composition}, {look}",
+        "needsMask": false
+      }
+    ],
+    "library": "Qwen Image 2.1",
+    "looks": [
+      {
+        "id": "golden-hour",
+        "group": "light",
+        "denoise": 0.4,
+        "prompt": "golden hour light, low warm sun, long soft shadows, glowing highlights"
+      },
+      {
+        "id": "moody-blue",
+        "group": "light",
+        "denoise": 0.4,
+        "prompt": "moody blue hour, cool blue shadows, dim ambient light, quiet melancholic atmosphere"
+      },
+      {
+        "id": "noir",
+        "group": "light",
+        "denoise": 0.45,
+        "prompt": "film noir, black and white, hard side light, deep shadows, venetian blind patterns, smoke in the air"
+      },
+      {
+        "id": "high-contrast-bw",
+        "group": "light",
+        "denoise": 0.4,
+        "prompt": "high-contrast black and white photography, deep blacks, bright whites, fine silver grain"
+      },
+      {
+        "id": "warm-film",
+        "group": "light",
+        "denoise": 0.4,
+        "prompt": "warm analog film, faded blacks, gentle grain, amber and cream tones, soft halation"
+      },
+      {
+        "id": "bleach-bypass",
+        "group": "light",
+        "denoise": 0.4,
+        "prompt": "bleach bypass film look, desaturated colours, harsh contrast, metallic highlights"
+      },
+      {
+        "id": "teal-orange",
+        "group": "light",
+        "denoise": 0.4,
+        "prompt": "cinematic teal and orange colour grade, warm skin tones against cool teal shadows"
+      },
+      {
+        "id": "neon-night",
+        "group": "light",
+        "denoise": 0.5,
+        "prompt": "neon-lit night, wet reflective surfaces, magenta and cyan light, dark sky"
+      },
+      {
+        "id": "soft-pastel",
+        "group": "light",
+        "denoise": 0.4,
+        "prompt": "soft pastel palette, bright diffuse light, low contrast, airy and gentle"
+      },
+      {
+        "id": "dreamy",
+        "group": "light",
+        "denoise": 0.45,
+        "prompt": "dreamy glow, soft focus bloom, light haze, delicate lens flare"
+      },
+      {
+        "id": "stormy",
+        "group": "light",
+        "denoise": 0.45,
+        "prompt": "approaching storm, dark heavy clouds, cold diffuse light, wind and rain, dramatic tension"
+      },
+      {
+        "id": "autumn",
+        "group": "light",
+        "denoise": 0.45,
+        "prompt": "autumn mood, russet, gold and copper leaves, soft misty light"
+      },
+      {
+        "id": "winter",
+        "group": "light",
+        "denoise": 0.45,
+        "prompt": "deep winter, snow and frost, pale cold light, muted blue-white palette"
+      },
+      {
+        "id": "horror",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "horror atmosphere, sickly dim light, decay and grime, creeping fog, unsettling shadows, dread"
+      },
+      {
+        "id": "twisted",
+        "group": "world",
+        "denoise": 0.6,
+        "prompt": "twisted surreal nightmare, warped architecture, distorted perspective, uncanny details, sickly colours"
+      },
+      {
+        "id": "gothic",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "gothic, pointed arches, wrought iron, candlelight, black velvet and crimson, solemn darkness"
+      },
+      {
+        "id": "medieval",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "medieval world, rough stone and timber, wool and linen clothing, torchlight, muddy earth tones"
+      },
+      {
+        "id": "fantasy",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "high fantasy, enchanted light, ornate elven details, lush magical landscape, epic scale"
+      },
+      {
+        "id": "dark-fantasy",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "dark fantasy, ancient ruins, tarnished armour, ember light, brooding sky, grim grandeur"
+      },
+      {
+        "id": "fairy-tale",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "storybook fairy tale, whimsical shapes, warm glowing windows, sparkling dust, gentle wonder"
+      },
+      {
+        "id": "cyberpunk",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "cyberpunk megacity, holographic signs, cables and chrome, rain, dense neon haze"
+      },
+      {
+        "id": "steampunk",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "steampunk, brass gears, copper pipes, leather and rivets, steam, warm gaslight"
+      },
+      {
+        "id": "post-apocalyptic",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "post-apocalyptic wasteland, rust and dust, overgrown ruins, scavenged clothing, bleak hazy sun"
+      },
+      {
+        "id": "retro-scifi",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "1970s retro science fiction, rounded spacecraft shapes, orange and teal palette, optimistic space-age design"
+      },
+      {
+        "id": "western",
+        "group": "world",
+        "denoise": 0.5,
+        "prompt": "dusty western frontier, sun-bleached wood, wide desert, hot hazy light, worn leather"
+      },
+      {
+        "id": "underwater",
+        "group": "world",
+        "denoise": 0.55,
+        "prompt": "underwater world, drifting light rays, blue-green depth, floating particles and bubbles"
+      },
+      {
+        "id": "calligraphy",
+        "group": "art",
+        "denoise": 0.65,
+        "prompt": "expressive brush calligraphy artwork, sweeping black ink strokes of varying weight, splatter, bare rice paper, a red seal"
+      },
+      {
+        "id": "ink-wash",
+        "group": "art",
+        "denoise": 0.6,
+        "prompt": "East Asian ink wash painting, diluted grey ink, soft bleeding edges, large empty areas of paper"
+      },
+      {
+        "id": "illuminated-manuscript",
+        "group": "art",
+        "denoise": 0.65,
+        "prompt": "medieval illuminated manuscript, flat figures, gold leaf, ornate vine borders, tempera colours on parchment"
+      },
+      {
+        "id": "oil-painting",
+        "group": "art",
+        "denoise": 0.55,
+        "prompt": "classical oil painting, visible impasto brushwork, rich glazes, chiaroscuro light, canvas texture"
+      },
+      {
+        "id": "watercolour",
+        "group": "art",
+        "denoise": 0.55,
+        "prompt": "loose watercolour painting, transparent washes, pigment blooms, white paper showing through"
+      },
+      {
+        "id": "pencil-sketch",
+        "group": "art",
+        "denoise": 0.6,
+        "prompt": "detailed graphite pencil sketch, cross-hatching, construction lines, white sketchbook paper"
+      },
+      {
+        "id": "woodcut",
+        "group": "art",
+        "denoise": 0.65,
+        "prompt": "old woodcut print, bold carved black lines, coarse hatching, limited ink colours, aged paper"
+      },
+      {
+        "id": "ukiyo-e",
+        "group": "art",
+        "denoise": 0.6,
+        "prompt": "ukiyo-e woodblock print, flat colour areas, flowing outlines, patterned textiles, Prussian blue gradients"
+      },
+      {
+        "id": "stained-glass",
+        "group": "art",
+        "denoise": 0.65,
+        "prompt": "stained glass window, thick lead lines, luminous coloured glass panes, light shining through"
+      },
+      {
+        "id": "comic",
+        "group": "art",
+        "denoise": 0.6,
+        "prompt": "comic book art, bold ink outlines, flat colours, halftone dots, dynamic shading"
+      },
+      {
+        "id": "anime",
+        "group": "art",
+        "denoise": 0.6,
+        "prompt": "hand-drawn anime film style, clean line art, cel shading, painted background, luminous sky"
+      },
+      {
+        "id": "paper-cut",
+        "group": "art",
+        "denoise": 0.65,
+        "prompt": "layered paper cut-out art, crisp cut edges, stacked coloured paper, soft drop shadows"
+      }
+    ]
   }
 ]

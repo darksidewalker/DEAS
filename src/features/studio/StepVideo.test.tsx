@@ -41,7 +41,7 @@ test('the send row offers the actions for the frame on screen and sends that exa
   await waitFor(() => expect(onClick).toHaveBeenCalledTimes(1));
   // The frame goes to FFmpeg by number; the whole clip length keeps the index exact.
   expect(invoke).toHaveBeenCalledWith('native_analysis_frame', { path: '/s/send.mp4', index: 60, count: 240 });
-  expect(invoke).toHaveBeenCalledWith('native_media_copy_in', { path: '/cache/frames/f.png' });
+  expect(invoke).toHaveBeenCalledWith('native_media_copy_in', { path: '/cache/frames/f.png', from: '/s/send.mp4' });
   // The factory is asked again with the copied Input frame. The row re-asks for the placeholder on
   // the follow-up render, so the copied call is found rather than assumed to be the last one.
   const sent = frameActions.mock.calls.find(([item]) => item?.path === '/in/frame.png')?.[0];

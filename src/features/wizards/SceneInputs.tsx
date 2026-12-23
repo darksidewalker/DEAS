@@ -56,17 +56,17 @@ export interface SceneInputsProps {
  */
 export function SceneInputs({ family, title, inputs, seconds, roots, endpoint, root, toSrc, onChange, onInsert, onClose }: SceneInputsProps) {
   const { t } = useI18n();
-  const caps = sceneCaps(family);
+  const caps = sceneCaps(family), ltx = family === 'ltx-2';
   const [refs, setRefs] = useState<VideoRef[]>(() => sceneRefs(inputs, toSrc));
   const [picked, setPicked] = useState<MediaItem | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState(''), [sort, setSort] = useState<MediaSort>('date'), [view, setView] = useState<MediaView>('tiles'), [type, setType] = useState<MediaType>('all');
   const frames = { first: inputs?.first ? toItem(inputs.first, toSrc) : null, last: inputs?.last ? toItem(inputs.last, toSrc) : null };
-  const emit = (next: { refs?: VideoRef[]; first?: SceneMedia | null; last?: SceneMedia | null; source?: SceneMedia | null }) => {
+  const emit = (next: { refs?: VideoRef[]; first?: SceneMedia | null; last?: SceneMedia | null; source?: SceneMedia | null; sourceStrength?: number }) => {
     const r = next.refs ?? refs;
     if (next.refs) setRefs(next.refs);
     const pick = (k: 'first' | 'last' | 'source') => (next[k] === undefined ? inputs?.[k] : next[k] ?? undefined);
-    onChange({ ...(pick('first') ? { first: pick('first')! } : {}), ...(pick('last') ? { last: pick('last')! } : {}), ...(pick('source') ? { source: pick('source')! } : {}), ...(r.length ? { refs: r.map(fromRef) } : {}) });
+    onChange({ ...(pick('first') ? { first: pick('first')! } : {}), ...(pick('last') ? { last: pick('last')! } : {}), ...(pick('source') ? { source: pick('source')!, ...((next.sourceStrength ?? inputs?.sourceStrength) !== undefined ? { sourceStrength: next.sourceStrength ?? inputs?.sourceStrength } : {}) } : {}), ...(r.length ? { refs: r.map(fromRef) } : {}) });
   };
   const state = (count = refs.length) => ({ first: !!inputs?.first, last: !!inputs?.last, source: !!inputs?.source, references: count });
   const refBlock = (item: MediaItem, next = refs) => {
@@ -75,13 +75,15 @@ export function SceneInputs({ family, title, inputs, seconds, roots, endpoint, r
     if (!caps?.referenceMedia.includes(item.media)) return 'studio.run.video.roles.media';
     return family !== 'ltx-2' && over(refCounts([...next, { item, second: 0, strength: 1, mediaMode: 'video' }])) ? 'studio.run.video.refFull' : '';
   };
+  // A keyframe starts where no other picture is: at the beginning, else at the end, else in the middle between the frames.
+  const keySecond = (next: VideoRef[]) => !next.length && !inputs?.first ? 0 : !inputs?.last && !next.some(r => r.second === seconds) ? seconds : Math.round(seconds) / 2;
   const add = (adds: RefAdd[]) => {
     let next = refs; const refused: string[] = [];
     for (const { item, ...rest } of adds) {
       if (!item.path) continue;
       const why = refBlock(item, next);
       if (why) refused.push(`${item.name}: ${t(why)}`);
-      else next = [...next, { item, second: next.length && family === 'ltx-2' ? seconds : 0, strength: 1, mediaMode: 'video', ...rest, uiKey: crypto.randomUUID() }];
+      else next = [...next, { item, second: ltx ? keySecond(next) : 0, strength: 1, mediaMode: 'video', ...rest, uiKey: crypto.randomUUID() }];
     }
     setError(refused.join(' · '));
     if (next !== refs) emit({ refs: next });
@@ -102,12 +104,16 @@ export function SceneInputs({ family, title, inputs, seconds, roots, endpoint, r
   const actions = videoRoles.filter(role => caps?.roles.includes(role) && (family !== 'minimax-h3' || !picked || role === 'reference' || (role === 'source' ? picked.media === 'video' : picked.media === 'image')))
     .map(role => { const why = picked ? (role === 'reference' ? refBlock(picked) : videoRoleBlock(caps, role, picked, state())) : 'studio.run.video.roles.pick'; return { id: role, label: t(`studio.run.video.roles.${role}`), reason: why ? t(why) : undefined, assign: () => { if (picked) assign(role, picked); } }; });
   const tags = directorTags(refs);
-  return <ReferencesOverlay manager={family !== 'ltx-2'} subtitle={title} pickerHint={t('studio.run.video.roles.pick')} onClose={onClose}
-    onDropItems={items => { for (const item of items) { if (refBlock(item)) setPicked(item); else add([{ item }]); } }}
+  // As in Generate: the H3 manager has a slot for the role bar, LTX's plain list shows it above.
+  const roleBar = <ReferenceAssignmentBar selected={picked} actions={actions}><>{(ltx ? (['first', 'last', 'source'] as const) : (['source'] as const)).map(role => { const m = inputs?.[role]; return m && <div key={role} className="reference-role-chip" data-video-role-card={role}><span>{t(`studio.run.video.roles.${role}`)}</span><strong title={m.path}>{fileName(m.path)}</strong><button type="button" data-video-role-remove={role} aria-label={t('studio.run.video.roles.remove', { role: t(`studio.run.video.roles.${role}`) })} onClick={() => emit({ [role]: null })}>×</button></div>; })}
+        {ltx && inputs?.source && <label className="forge-field" data-scene-source-strength><span>{t('studio.run.video.sourceStrength')}</span><input type="number" min={0} max={1} step={0.05} value={inputs.sourceStrength ?? 1} title={t('wizards.movie.shot.ltxSourceHint')} onChange={e => { const n = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(n)) emit({ sourceStrength: Math.min(1, Math.max(0, n)) }); }}/><span className="forge-note">{t('wizards.movie.shot.ltxSourceHint')}</span></label>}</></ReferenceAssignmentBar>;
+  return <ReferencesOverlay manager={!ltx} subtitle={title} pickerHint={t('studio.run.video.roles.pick')} onClose={onClose}
+    onDropItems={ltx ? undefined : items => { for (const item of items) { if (refBlock(item)) setPicked(item); else add([{ item }]); } }}
     picker={<MediaPanel toolbar={error ? <p role="alert" className="error-message" data-scene-inputs-error>{error}</p> : undefined} selected={picked} onSelect={setPicked} roots={roots}
       controls={{ query, onQuery: setQuery, sort, onSort: setSort, view, onView: setView, type, onType: setType }}/>}>
-    <ReferencesPanel manager={family !== 'ltx-2'} frames={{ ...frames, onRemove: role => emit({ [role]: null }) }}
-      assignment={<ReferenceAssignmentBar selected={picked} actions={actions}>{inputs?.source && <div className="reference-role-chip" data-video-role-card="source"><span>{t('studio.run.video.roles.source')}</span><strong title={inputs.source.path}>{fileName(inputs.source.path)}</strong><button type="button" data-video-role-remove="source" aria-label={t('studio.run.video.roles.remove', { role: t('studio.run.video.roles.source') })} onClick={() => emit({ source: null })}>×</button></div>}</ReferenceAssignmentBar>}
+    {ltx && roleBar}
+    <ReferencesPanel manager={!ltx} frames={{ ...frames, onRemove: role => emit({ [role]: null }) }}
+      assignment={ltx ? undefined : roleBar}
       endpoint={endpoint} root={root} refs={refs} onChange={next => emit({ refs: next })} family={family} seconds={seconds}
       label={(r, i) => family === 'ltx-2' ? t('studio.run.video.mark.at', { second: String(r.second) }) : tags[i]} onAdd={add} onInsert={onInsert} inputRoot={roots?.input} outputRoot={roots?.output}/>
   </ReferencesOverlay>;

@@ -12,7 +12,7 @@ The Media dock browses configured Input/Output folders and previews local image/
 
 The left folder navigator starts at the configured Output folder, displayed as **root**, with `raw/`, `starred/` and their relative subfolders beneath it. It does not show filesystem ancestors such as `/data/…`; parent navigation stops at the anchor. Input outside Output has its own Input anchor, and explicitly picked external folders start at that selected folder. Clicking/expanding folder names, Output/Starred/Input shortcuts, depth (1–5, default 3), search and sorting help locate media. Native operations still use validated full paths internally. The drag/drop guidance is plain inline text immediately after Depth, not an overlay on the file view; it wraps with the header on narrow windows. Depth uses a compact selector, and the sort/type/view dropdowns share the search field's height. Tiles contain files rather than folders. Symlink/hidden-tree descent remains restricted. Search/sort and the **View** picker (Tiles, Large thumbnails, List) in the dock also serve Models/LoRAs without changing their stored selections.
 
-Images use native cached thumbnails where available; animated WebP/GIF tiles show a still frame to avoid persistent decoder/repaint work. Only visible tile rows plus spare rows render. Selecting a file loads its preview and bounded embedded metadata; OS-dropped files can also be inspected. Right-click a file for **Open in folder**: the system file manager opens the folder that contains it (on Windows and macOS with the file selected). Source files are not rewritten by browsing.
+**Scrub video tiles** (beside the view picker, off by default) lets a video tile follow the mouse: hover it and the picture moves from the start (left edge) to the end (right edge) through ten cached frames, without playing the video. The frames are made once per file and cached. Images use native cached thumbnails where available; animated WebP/GIF tiles show a still frame to avoid persistent decoder/repaint work. Audio tiles show a small waveform from the native peak decoder, cached on disk per file (path, size and modification time), so a file is decoded once; files without an audio track, or whose peaks cannot be read, keep the ♪ glyph. Only visible tile rows plus spare rows render. Selecting a file loads its preview and bounded embedded metadata; OS-dropped files can also be inspected. Right-click a file for **Open in folder**: the system file manager opens the folder that contains it (on Windows and macOS with the file selected). Source files are not rewritten by browsing.
 
 ## Starred generated media
 
@@ -68,7 +68,7 @@ meanwhile is skipped. Not offered for pictures, audio, browser drops without a l
 or in Beginner (which has no TVE tab).
 
 **Send to TVE Finish** (tile menu, and **Send to TVE Finish (n)** for picked files in Library →
-Media) appends the videos to the clip list of **Studio → TVE → Finish** for a trimmed, joined,
+Media) adds the videos to **Studio → TVE**'s processing queue (several at once as one merge group) for a trimmed, joined,
 optionally watermarked release export without metadata; see
 [Studio → TVE workspace](STUDIO.md#tve-workspace). Nothing is exported until you choose **Export…**.
 
@@ -204,11 +204,32 @@ files carry a ✓ badge with the platforms, and the filter bar gains **Posted** 
 *Not posted*). In the selection bar's rating/tag dialog, **Mark posted** records a platform and
 date for every picked file at once (an existing record for that platform is replaced, its link
 and note cleared).
+After a **Studio → TVE → Finish** export, **Record release** on the finished job opens this
+section for the new file in Library → Media; nothing is recorded until you save it.
 
 **Made from** / **Used in** link exports to their sources: a TVE Finish export (one clip or a
-join) and a Movie Maker film record the clips they were made from. Click a name to show that
+join) and a Movie Maker film record the clips they were made from; a frame sent from a video
+(Analysis frame picker, **Use frame N**, Dark Wizards, Prompt Forge video references) records its
+video, every cell of a Grid wizard export records the output it was copied from, and a TVE
+enhance result records the source video it was enhanced from. Click a name to show that
 file. Like ratings, records follow files you move (in DEAS or outside, by content fingerprint),
 are part of the index backup and are restored with it.
+
+## Edited metadata
+
+The details pane's **Edited metadata** section lets you correct or add a file's prompt, model,
+family, seed or sampler in the index, mainly for files DEAS did not make (for example a Suno
+track in Input, which carries no generation metadata). Pick the **Field**, type the **Value**
+(up to 8 KiB; surrounding spaces are trimmed) and **Save**; choosing a field that already has an
+edited value fills it in for changing. Each edited value is listed with an *edited* marker and ×
+removes it, bringing the file's own value back.
+
+Edited values win over the file's own in the index: the search box finds the edited prompt and
+model (not the file's own any more), and the **Model** and **Family** filters and their counts
+use the edited model and family. The file itself is never rewritten, and the **Metadata** panel
+below keeps showing what is embedded in the file. Edits are user data like ratings: **Rebuild**
+keeps them, they follow moved files, and they are part of the index backup and its restore
+(index schema 4; older indexes gain the table on first open).
 
 ## Copy prompt and parameters
 

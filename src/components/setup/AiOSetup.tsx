@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { SEND_TO_TVE } from '../../lib/media';
+import { OPEN_RELEASE, SEND_TO_TVE } from '../../lib/media';
 import { SEND_TO_TVE_FINISH } from '../../lib/tveFinish';
 import { startupPhase, startupReady } from '../../lib/startup';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { comfyDropPoint, readComfyDropFiles, sendComfyDrop } from '../../lib/comfyDrop';
 import { useI18n } from '../../i18n/I18nProvider';
-import { initialSetupState, storageTarget, setupPlan, transitionSetup, validateBackend, type FeatureId, type InstallOptions, type NativeInstallPlan, type NativeInstallStatus, type NativeInstallDefaults, type NativeBackendStatus } from '../../lib/setup';
+import { initialSetupState, storageTarget, setupPlan, transitionSetup, validateBackend, type FeatureId, type InstallOptions, type NativeAppVersion, type NativeDocsUpdate, type NativeInstallPlan, type NativeInstallStatus, type NativeInstallDefaults, type NativeBackendStatus } from '../../lib/setup';
 import './setup.css';
 import { OpenComfyWorkflow, sendComfyWorkflow, type ComfyWorkflow } from '../../lib/comfyWorkflow';
 import { OwnedBackendPanel } from './OwnedBackendPanel';
@@ -96,6 +96,7 @@ export function AiOSetup({ experience='advanced',onExperience,beginnerPage='gene
  const [llmSetupRequest,setLlmSetupRequest]=useState(0);
  useEffect(()=>{const open=()=>{setLlmSetupRequest(n=>n+1);setView('backend');};window.addEventListener(llmSetupEvent,open);return()=>window.removeEventListener(llmSetupEvent,open);},[]);
  const [librarySearch,setLibrarySearch]=useState<{query:string;n:number}>();
+ useEffect(()=>{const open=()=>{setView('downloads');window.setTimeout(()=>window.dispatchEvent(new CustomEvent('deas:library-view',{detail:'media'})),50);};window.addEventListener(OPEN_RELEASE,open);return()=>window.removeEventListener(OPEN_RELEASE,open);},[]);
  useEffect(()=>{const open=(e:Event)=>{const query=(e as CustomEvent).detail;if(typeof query!=='string'||!query.trim())return;setLibrarySearch(s=>({query:query.trim().slice(0,200),n:(s?.n??0)+1}));setView('downloads');};window.addEventListener(librarySearchEvent,open);return()=>window.removeEventListener(librarySearchEvent,open);},[]);
  const [backendStatus,setBackendStatus]=useState<NativeBackendStatus|null>(null);
  const [backendStartedNotice,setBackendStartedNotice]=useState(false);
@@ -164,6 +165,17 @@ export function AiOSetup({ experience='advanced',onExperience,beginnerPage='gene
  const restartPrompt=!!available?.appRestartPrompt;const [restartChoice,setRestartChoice]=useState<''|'now'|'later'>('');
  const [updateBlocked,setUpdateBlocked]=useState(false);
 const [updateNotice,setUpdateNotice]=useState('');
+ // The documentation refresh (issue #113): explicit button, and folded into upgrade-all.
+ const [confirmDocs,setConfirmDocs]=useState(false);const [docsBusy,setDocsBusy]=useState(false);const [docsNotice,setDocsNotice]=useState('');
+ // The build recorded as installed on disk; an in-place app update replaces the binary while this
+ // process keeps its compile-time version until restart (issue #113).
+ const [appVersion,setAppVersion]=useState<NativeAppVersion|null>(null);
+ useEffect(()=>{
+  if(!native)return;
+  let alive=true;
+  invoke<NativeAppVersion>('native_installed_app_version').then(v=>{if(alive)setAppVersion(v);},()=>{});
+  return()=>{alive=false;};
+ },[native]);
  // A finished update re-checks; a replaced binary still reports its old version until the restart.
  useEffect(()=>{if(!native)return;let alive=true;invoke<NonNullable<typeof available>>('native_update_check').then(value=>{if(alive)setAvailable(appReplaced?{...value,app:null}:value);},()=>{});return()=>{alive=false;};},[native,updates]);
  const pending=available?[available.app&&`DEAS ${available.app}`,available.comfy&&'ComfyUI',available.nodepack&&t('app.updateNodes')].filter(Boolean):[];
@@ -373,10 +385,18 @@ const [updateNotice,setUpdateNotice]=useState('');
    setManualAppTag('');
    if(!reinstall&&(scope==='all'||scope==='app')&&manualApp)setManualAppTag(available?.app??'');
    else if(!reinstall&&(scope==='all'||scope==='app')){const replaced=await invoke<boolean>('native_app_update',{confirmed:true}).catch(e=>{if(available?.app)setManualAppTag(available.app);throw e;});if(replaced){setAppReplaced(true);setAvailable(old=>old?{...old,app:null}:old);}}
-   if(reinstall||(installed&&scope!=='app')){const next=await invoke<NativeInstallStatus>('native_install_update',{reinstall,confirmed:true,...(scope==='torch'?{scope:'torch'}:{})});updating.current=true;setStatus(next);}
+   if(reinstall||(installed&&scope!=='app')){const next=await invoke<NativeInstallStatus>('native_install_update',{reinstall,confirmed:true,...(scope==='torch'?{scope:'torch'}:{})});updating.current=true;setStatus(next);if(scope==='all'&&!reinstall){void invoke<NativeDocsUpdate>('native_update_docs').then(r=>setDocsNotice(t('setup.updateDocsDone',{files:r.files,commit:r.commit})),()=>{});}}
   }
   catch(e){setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);}
+ };
+ const updateDocs=async()=>{
+  setDocsBusy(true);setDocsNotice('');
+  try{
+   const r=await invoke<NativeDocsUpdate>('native_update_docs');
+   setDocsNotice(t('setup.updateDocsDone',{files:r.files,commit:r.commit}));
+  }catch(e){setDocsNotice(String(e));}
+  finally{setDocsBusy(false);setConfirmDocs(false);}
  };
  useEffect(()=>{if(updating.current&&status&&status.state!=='running'){updating.current=false;setUpdateBlocked(status.state!=='succeeded');setUpdates(n=>n+1);}},[status,appReplaced]);
  useEffect(()=>{
@@ -486,10 +506,13 @@ const [updateNotice,setUpdateNotice]=useState('');
     </details>}
    </fieldset>{busy&&<p className="aio-help" role="status">{t('setup.busy')}</p>}
   </section>}
-  {installed&&<OwnedBackendPanel key={`${panelRoots.current[installedRoot]??(installedRoot||startedPlan.current?.request.storagePath)}`} installSucceeded autoStart={resumeAfterUpdate?resumeAfterUpdate==='running':autoStart} refreshSignal={updates} onConnectExisting={onConnectExisting} onStatusChange={setBackendStatus} locked={running||busy} restartSignal={restartSignal} actions={<>
+  {installed&&<OwnedBackendPanel key={`${panelRoots.current[installedRoot]??(installedRoot||startedPlan.current?.request.storagePath)}`} installSucceeded autoStart={resumeAfterUpdate?resumeAfterUpdate==='running':autoStart} refreshSignal={updates} onConnectExisting={onConnectExisting} onStatusChange={setBackendStatus} locked={running||busy} restartSignal={restartSignal} appVersion={appVersion} actions={<>
    <button type="button" data-upgrade title={t('setup.upgradeHint')} disabled={running||busy} onClick={()=>setConfirmUpgrade(true)}>{t('setup.upgrade')}</button>
    <button type="button" className="aio-danger" data-setup-action="reinstall" disabled={running||busy} onClick={()=>setConfirmReinstall(true)}>{t('setup.reinstall')}</button>
+   <button type="button" data-setup-action="update-docs" disabled={running||busy} onClick={()=>setConfirmDocs(true)}>{t('setup.updateDocs')}</button>
   </>}><button type="button" className="download-switch backend-autostart" role="switch" aria-label={t('setup.backendAutostart')} aria-checked={autoStart} onClick={()=>{setResumeAfterUpdate('');setAutoStart(v=>!v);}}><span>{t('setup.backendAutostart')}</span><span className="download-switch-knob" aria-hidden="true"/><span>{t(autoStart?'setup.autostartOn':'setup.autostartOff')}</span></button></OwnedBackendPanel>}
+  {docsNotice&&<p role="status" data-docs-notice className="aio-help">{docsNotice}</p>}
+  {confirmDocs&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="docs-title" onKeyDown={e=>{if(e.key==='Escape')setConfirmDocs(false);}}><div className="download-dialog-card"><h3 id="docs-title">{t('setup.updateDocsTitle')}</h3><p>{t('setup.updateDocsText')}</p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmDocs(false)}>{t('setup.reinstallCancel')}</button><button disabled={docsBusy} onClick={()=>void updateDocs()}>{t('setup.updateDocsConfirm')}</button></div></div></div>}
   {confirmReinstall&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="reinstall-title"><div className="download-dialog-card"><h3 id="reinstall-title">{t('setup.reinstallTitle')}</h3><p>{t('setup.reinstallWarning')}</p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmReinstall(false)}>{t('setup.reinstallCancel')}</button><button type="button" className="aio-danger" onClick={()=>void update(true)}>{t('setup.reinstallConfirm')}</button></div></div></div>}
   {moveTarget&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="move-env-title"><div className="download-dialog-card"><h3 id="move-env-title">{t('setup.moveEnvironmentTitle')}</h3><p>{t('setup.moveEnvironmentWarning')}</p><p><code>{moveTarget}</code></p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setMoveTarget('')}>{t('setup.takeover.cancel')}</button><button type="button" onClick={()=>void moveEnvironment()}>{t('setup.moveEnvironmentConfirm')}</button></div></div></div>}
   {confirmTakeover&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="takeover-title"><div className="download-dialog-card"><h3 id="takeover-title">{t('setup.takeover.title')}</h3><p>{t('setup.takeover.warning')}</p><p><code>{takeoverPath}</code></p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmTakeover(false)}>{t('setup.takeover.cancel')}</button><button type="button" className="aio-danger" onClick={()=>{setConfirmTakeover(false);void start();}}>{t('setup.takeover.confirm')}</button></div></div></div>}

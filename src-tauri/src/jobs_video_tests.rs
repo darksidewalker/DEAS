@@ -77,11 +77,7 @@ fn h3_stream_decode_refuses_unsupported_explicit_requests() {
             json!({"derope":{"preset":"balanced","inject":0.48}}),
             "full-IMAGE",
         ),
-        (
-            "videoPost",
-            json!({"upscaleModel":"2x.safetensors"}),
-            "full-IMAGE",
-        ),
+        ("videoPost", json!({"rtx":{"denoise":"High"}}), "full-IMAGE"),
         (
             "videoPost",
             json!({"loop":{"backend":"rtx","audio":"crossfade"}}),
@@ -141,11 +137,7 @@ fn wan_stream_decode_refuses_post_and_animated_images() {
     base["streamDecode"] = json!(true);
     for (field, value, reason) in [
         ("faceRefine", face_block(), "full-IMAGE"),
-        (
-            "videoPost",
-            json!({"upscaleModel":"2x.safetensors"}),
-            "full-IMAGE",
-        ),
+        ("videoPost", json!({"rtx":{"denoise":"High"}}), "full-IMAGE"),
         (
             "output",
             json!({"container":"Animated WebP"}),
@@ -217,11 +209,7 @@ fn ltx_stream_decode_refuses_segments_post_and_animated_images() {
     base["streamDecode"] = json!(true);
     for (field, value, reason) in [
         ("faceRefine", face_block(), "full-IMAGE"),
-        (
-            "videoPost",
-            json!({"upscaleModel":"2x.safetensors"}),
-            "full-IMAGE",
-        ),
+        ("videoPost", json!({"rtx":{"denoise":"High"}}), "full-IMAGE"),
         (
             "output",
             json!({"container":"Animated WebP"}),
@@ -1108,10 +1096,145 @@ fn relay_vsr_runs_behind_the_baseline_gate_for_every_video_family() {
             "relayVsrVaes",
             vec!["relayvsr_flash_vae_x4_fp32.safetensors"]
         )));
-        // H3 streaming decode cannot carry a full-IMAGE post stage.
+        // P-02d: RelayVSR is streamable, so the Stream control moves the chain into saver 7.
         i["streamDecode"] = json!(true);
-        assert!(compile(&i).is_err());
+        let streamed = compile(&i).unwrap();
+        assert_eq!(
+            streamed["7"]["class_type"],
+            crate::jobs_video_post::POST_STREAM_SAVER
+        );
+        assert_eq!(streamed["7"]["inputs"]["images"], decoded);
+        assert!(streamed.get("RVD").is_none() && streamed.get("PG").is_none());
     }
+}
+
+#[test]
+fn streamed_post_chain_moves_into_saver_7_behind_the_baseline_for_every_family() {
+    // PLAN P-02d2: `streamDecode` with a streamable chain keeps the house decode and baseline and
+    // turns saver 7 into the windowed post saver; the whole-clip chain nodes and the gate vanish.
+    let post = json!({
+        "relayVsr":{"scale":2,"model":"relayvsr_x2.safetensors","vae":"relayvsr_flash_vae_x2.safetensors"},
+        "frameGeneration":{"engine":"rife","multiplier":2,"model":"rife_v4.26.safetensors"}
+    });
+    for (mut i, decoded, audio) in [
+        (ltx(), json!(["6", 0]), Some(json!(["AD", 0]))),
+        (wan(), json!(["6", 0]), None),
+        (h3(), json!(["SD", 0]), Some(json!(["SD", 1]))),
+    ] {
+        i["videoPost"] = post.clone();
+        let whole = compile(&i).unwrap();
+        i["streamDecode"] = json!(true);
+        let g = compile(&i).unwrap();
+        let saver = &g["7"];
+        assert_eq!(
+            saver["class_type"],
+            crate::jobs_video_post::POST_STREAM_SAVER
+        );
+        let inputs = &saver["inputs"];
+        assert_eq!(inputs["images"], decoded, "{}", i["family"]);
+        assert_eq!(inputs["audio"], audio.clone().unwrap_or(Value::Null));
+        assert_eq!(inputs["baseline"], json!(["B7", 1]));
+        // The saver multiplies the rate itself: it gets the decode's own rate, like B7.
+        assert_eq!(inputs["frame_rate"], whole["B7"]["inputs"]["frame_rate"]);
+        assert_eq!(inputs["relay_model"], json!(["RVM", 0]));
+        assert_eq!(inputs["relay_vae"], json!(["RVV", 0]));
+        assert_eq!(inputs["relay_detail"], json!(1.0));
+        assert_eq!(inputs["relay_memory_saver"], json!(true));
+        assert_eq!(inputs["interp_model"], json!(["PFL", 0]));
+        assert_eq!(inputs["multiplier"], json!(2));
+        assert!(inputs.get("pingpong").is_none() && inputs.get("pass_frames").is_none());
+        for key in [
+            "codec",
+            "container",
+            "bit_depth",
+            "quality",
+            "filename_prefix",
+            "save_output",
+            "seed",
+        ] {
+            assert_eq!(inputs[key], whole["7"]["inputs"][key], "{key}");
+        }
+        assert_eq!(g["RVM"]["inputs"]["unet_name"], "relayvsr_x2.safetensors");
+        assert_eq!(
+            g["RVV"]["inputs"]["vae_name"],
+            "relayvsr_flash_vae_x2.safetensors"
+        );
+        assert_eq!(g["PFL"]["inputs"]["model_name"], "rife_v4.26.safetensors");
+        // The baseline product is byte-identical; no whole-clip chain node and no gate remain.
+        assert_eq!(g["B7"], whole["B7"]);
+        for id in ["PG", "RVC", "RVK", "RVD", "RVS", "PF", "PM"] {
+            assert!(g.get(id).is_none(), "{id} in {}", i["family"]);
+        }
+        assert!(!g.as_object().unwrap().values().any(|n| n["class_type"]
+            .as_str()
+            .is_some_and(|c| c.ends_with("StreamVideoSave"))));
+        // Requirements follow the intent, so prepare still checks every model file.
+        let mut plain = i.clone();
+        plain.as_object_mut().unwrap().remove("streamDecode");
+        assert_eq!(requirements(&i), requirements(&plain));
+    }
+    // H3 with a latent upscale: the pre-upscale decode stays the baseline, the chain reads the
+    // upscale decode, and its audio is a lazy saver input instead of a gate pass-through.
+    let mut i = h3();
+    i["latentUpscale"] =
+        json!({"model":"minimax_h3_latent_upscaler.safetensors","scale":2,"steps":1,"denoise":0.2});
+    i["videoPost"] = json!({"upscaleModel":"2x.safetensors"});
+    let whole = compile(&i).unwrap();
+    i["streamDecode"] = json!(true);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["B7"], whole["B7"]);
+    assert_eq!(g["U"], whole["U"]);
+    assert_eq!(g["7"]["inputs"]["images"], json!(["SD", 0]));
+    assert_eq!(g["7"]["inputs"]["audio"], json!(["SD", 1]));
+    assert_eq!(g["7"]["inputs"]["upscale_model"], json!(["PU", 0]));
+    assert!(g.get("PG").is_none() && g.get("PM").is_none());
+}
+
+#[test]
+fn streamed_post_chain_admits_only_streamable_chains() {
+    let relay = json!({"relayVsr":{"scale":2,"model":"relayvsr_x2.safetensors","vae":"relayvsr_flash_vae_x2.safetensors"}});
+    for mut i in [h3(), ltx(), wan()] {
+        i["streamDecode"] = json!(true);
+        i["videoPost"] = relay.clone();
+        assert!(compile(&i).is_ok(), "{}", i["family"]);
+        assert!(stream_candidate(&i));
+        for chain in [
+            json!({"rtx":{"denoise":"High"}}),
+            json!({"upscaleModel":"2x.safetensors","frameGeneration":{"engine":"rtx","multiplier":2,"mode":"HIGH"}}),
+            json!({"upscaleModel":"2x.safetensors","loop":{"backend":"rife","model":"rife_v4.26.safetensors","audio":"crossfade"}}),
+        ] {
+            let mut bad = i.clone();
+            bad["videoPost"] = chain;
+            assert!(
+                compile(&bad).unwrap_err().contains("full-IMAGE"),
+                "{}",
+                i["family"]
+            );
+            assert!(!stream_candidate(&bad));
+        }
+        let mut face = i.clone();
+        face["faceRefine"] = face_block();
+        if compile(&{
+            let mut plain = face.clone();
+            plain.as_object_mut().unwrap().remove("streamDecode");
+            plain
+        })
+        .is_ok()
+        {
+            assert!(compile(&face).unwrap_err().contains("Face Refine"));
+        }
+        assert!(!stream_candidate(&face));
+    }
+    let mut derope = h3();
+    derope["streamDecode"] = json!(true);
+    derope["videoPost"] = json!({"derope":{"preset":"balanced","inject":0.48}});
+    assert!(compile(&derope).unwrap_err().contains("full-IMAGE"));
+    // Without the control nothing changes: the whole-clip chain behind the gate.
+    let mut plain = h3();
+    plain["videoPost"] = relay;
+    let g = compile(&plain).unwrap();
+    assert_eq!(g["7"]["class_type"], "DaSiWa_EnhancedVideoCombine");
+    assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
 }
 
 #[test]
@@ -2923,6 +3046,20 @@ fn dump_tve_graphs() {
         i["videoPost"] = relay.clone();
         graphs[format!("{name}_relay_vsr")] = compile(&i).unwrap();
     }
+    // PLAN P-02d: the same chains streamed from the decoded frames (Stream control on).
+    for (name, mut i) in [("ltx", ltx()), ("wan", wan()), ("h3", h3())] {
+        i["streamDecode"] = json!(true);
+        i["videoPost"] = json!({"relayVsr":relay["relayVsr"].clone(),
+            "frameGeneration":{"engine":"rife","multiplier":2,"model":"rife_v4.26.safetensors"}});
+        graphs[format!("{name}_post_stream_relay_rife")] = compile(&i).unwrap();
+        i["videoPost"] = json!({"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"});
+        graphs[format!("{name}_post_stream_upscale")] = compile(&i).unwrap();
+    }
+    let mut streamed_upscale = h3();
+    streamed_upscale["streamDecode"] = json!(true);
+    streamed_upscale["latentUpscale"] = json!({"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":1.5,"steps":3,"denoise":0.25});
+    streamed_upscale["videoPost"] = json!({"relayVsr":relay["relayVsr"].clone()});
+    graphs["h3_post_stream_latent_upscale"] = compile(&streamed_upscale).unwrap();
     let relay_enhance = json!({"recipeId":"video-enhance","version":1,"sourceVideo":"source.mp4","frameRate":24,"seed":7,
         "videoPost":{"relayVsr":relay["relayVsr"].clone()}});
     graphs["enhance_relay_vsr"] = compile(&relay_enhance).unwrap();

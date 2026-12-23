@@ -82,6 +82,15 @@ impl Session {
         if self.completed.iter().any(|record| record.job_id == job.id) {
             return;
         }
+        let links = enhance_provenance(job.state, &job.plan.intent, &root.path, &job.outputs);
+        if !links.is_empty() {
+            // Fingerprinting reads the files: never under the session lock.
+            std::thread::spawn(move || {
+                for (output, source) in links {
+                    crate::media_index::derived(&output, &[source], "enhance");
+                }
+            });
+        }
         self.completed.push_back(CompletedOutputs {
             job_id: job.id.clone(),
             root: root.clone(),
@@ -91,6 +100,31 @@ impl Session {
             self.completed.pop_front();
         }
     }
+}
+
+/// A succeeded TVE `video-enhance` job's published videos, each paired with the local original its
+/// `sourceVideo` was uploaded from this session (PLAN L-07 F6b). Empty for anything else.
+fn enhance_provenance(
+    state: &str,
+    intent: &Value,
+    root: &std::path::Path,
+    outputs: &[Value],
+) -> Vec<(std::path::PathBuf, String)> {
+    if state != "succeeded" || intent["recipeId"] != "video-enhance" {
+        return Vec::new();
+    }
+    let Some(source) = intent["sourceVideo"]
+        .as_str()
+        .and_then(crate::video_post_source::uploaded_original)
+        .and_then(|p| p.to_str().map(str::to_owned))
+    else {
+        return Vec::new();
+    };
+    outputs
+        .iter()
+        .filter(|o| o["type"] == "output")
+        .map(|o| (output_path(root, o), source.clone()))
+        .collect()
 }
 
 fn output_path(root: &std::path::Path, output: &Value) -> std::path::PathBuf {
@@ -504,7 +538,10 @@ impl Jobs {
             if job.plan.intent.get("videoPost").is_some() && image["role"] != "original" {
                 // shortcut: a model/RTX upscale scale is only known at run time, accept the decoded size within the caps below; upgrade when the chain reports its geometry.
                 (Some(u64::from(width)), Some(u64::from(height)))
-            } else if job.plan.graph.get("B7").is_some() && image["role"] == "processed" {
+            } else if (job.plan.graph.get("B7").is_some() && image["role"] == "processed")
+                // A saved clip's refine pass has one product, at the finish's size.
+                || crate::jobs_clip_refine::is_clip_refine(&job.plan.intent)
+            {
                 if crate::jobs_video::is_video(&job.plan.intent)
                     || (job.plan.intent.get("h3Edit").is_some()
                         && job.plan.intent.get("latentUpscale").is_some())

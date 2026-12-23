@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
@@ -6,7 +6,7 @@ import { DownloadWorkspace } from '../downloads/DownloadWorkspace';
 import { IndexBar, IndexDetails } from './MediaIndex';
 import type { IndexResult } from '../../lib/mediaIndex';
 import { clearInstalledListing } from '../downloads/installedListing';
-import { SEND_TO_TVE, type MediaEntry } from '../../lib/media';
+import { openRelease, SEND_TO_TVE, takePendingRelease, type MediaEntry } from '../../lib/media';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true),convertFileSrc:(p:string)=>`asset://localhost/${p}`}));
 vi.mock('@tauri-apps/api/webview',()=>({getCurrentWebview:()=>({onDragDropEvent:async()=>()=>{}})}));
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async()=>()=>{})}));
@@ -472,6 +472,34 @@ it('submitting the release form sends change.release with the typed url',async()
  expect(change.release.posted).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 });
 
+// ── Metadata overrides (PLAN L-07 F9) ─────────────────────────────────────
+it('details pane marks an edited value and removing it sends clearOverride',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[],uses:[],overrides:{model:'suno-v4'}});
+ render(<I18nProvider><IndexDetails path={releasePath}/></I18nProvider>);
+ const box=within(await screen.findByRole('region',{name:'Edited metadata'}));
+ expect(box.getByText('suno-v4')).toBeTruthy();
+ expect(box.getByText('edited')).toBeTruthy();
+ fireEvent.click(box.getByRole('button',{name:'Remove the edited Model'}));
+ await waitFor(()=>expect(calls('native_media_index_set')).toEqual([{change:{paths:[releasePath],clearOverride:'model'}}]));
+});
+
+it('the edit form sends setOverride for the chosen field and prefills an existing value',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[],uses:[],overrides:{family:'suno'}});
+ render(<I18nProvider><IndexDetails path={releasePath}/></I18nProvider>);
+ await screen.findByRole('region',{name:'Edited metadata'});
+ const formEl=document.querySelector('[data-media-override-form]') as HTMLFormElement;
+ const form=within(formEl);
+ const save=()=>form.getByRole('button',{name:'Save'}) as HTMLButtonElement;
+ expect(save().disabled).toBe(true);
+ fireEvent.change(form.getByRole('combobox',{name:'Field'}),{target:{value:'family'}});
+ expect((form.getByRole('textbox',{name:'Value'}) as HTMLInputElement).value).toBe('suno');
+ fireEvent.change(form.getByRole('combobox',{name:'Field'}),{target:{value:'prompt'}});
+ fireEvent.change(form.getByRole('textbox',{name:'Value'}),{target:{value:'late night synthwave'}});
+ await waitFor(()=>expect(save().disabled).toBe(false));
+ fireEvent.click(save());
+ await waitFor(()=>expect(calls('native_media_index_set')).toEqual([{change:{paths:[releasePath],setOverride:{key:'prompt',value:'late night synthwave'}}}]));
+});
+
 it('Made from lists a source and clicking it calls onOpen with its path',async()=>{
  mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[{path:'/env/in/base.png',kind:'finish'}],uses:[]});
  const onOpen=vi.fn();
@@ -499,4 +527,25 @@ it('IndexBar posted facet: Not posted keeps posted:"" and Any removes it',async(
  expect(select().value).toBe('\u2205none');
  fireEvent.change(select(),{target:{value:''}});
  expect(onFilters).toHaveBeenCalledWith({});
+});
+
+it('a release request made before Library → Media mounts selects the file on mount',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[],uses:[]});
+ openRelease(releasePath);
+ await openMedia();
+ await waitFor(()=>expect(document.querySelector('[data-media-release]')).toBeTruthy());
+ const details=within(screen.getByRole('complementary',{name:'Media details'}));
+ expect(details.getByRole('heading',{name:'shot.png'})).toBeTruthy();
+ expect(takePendingRelease()).toBeNull();
+});
+
+it('a release request while Library → Media is open selects the file',async()=>{
+ mockReleaseIndex({path:releasePath,rating:null,tags:[],notes:'',releases:[],sources:[],uses:[]});
+ await openMedia();
+ expect(screen.getByText('Select a file to preview it, read its metadata and star or export it.')).toBeTruthy();
+ act(()=>{openRelease(releasePath);});
+ await waitFor(()=>expect(document.querySelector('[data-media-release]')).toBeTruthy());
+ const details=within(screen.getByRole('complementary',{name:'Media details'}));
+ expect(details.getByRole('heading',{name:'shot.png'})).toBeTruthy();
+ expect(takePendingRelease()).toBeNull();
 });

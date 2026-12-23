@@ -1,9 +1,9 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { describeMedia, draggedItem, dragItem, dropCssPoint, MEDIA_DRAG, itemFromEntry, itemFromFile, listMedia, normalizedMediaPath as normalizedPath, pasteToInput, pastedPictures, type MediaEntry, type MediaItem, type MediaListing } from '../../lib/media';
-import { usePref } from '../../lib/preferences';
+import { isBoolean, usePref } from '../../lib/preferences';
 import { usePrivacyBlur } from '../../lib/mediaBlur';
 import { StarMediaButton } from './StarMediaButton';
 import { MediaTileDrag } from './MediaTileDrag';
@@ -21,6 +21,23 @@ const underRoot=(path:string,root?:string)=>!!root&&(normalizedPath(path)===norm
 const listings=new Map<string,MediaListing>();
 const thumbs=new Map<string,string>();
 const thumbKey=(entry:MediaEntry)=>`${entry.path}\0${entry.size}\0${entry.modified}`;
+/** Scrubbing (opt-in via SCRUB_PREF): native_media_filmstrip answers one PNG of FILMSTRIP_FRAMES frames side by side; cached per thumbKey ('' = extraction failed, never retried). */
+export const SCRUB_PREF='media.tiles.scrub';
+export const FILMSTRIP_FRAMES=10;
+const strips=new Map<string,string>();
+const SCRUB_EVENT='deas:media-scrub';
+/** The scrub preference shared by the toggle and every mounted tile: usePref alone is per instance, so a change is broadcast. */
+export function useScrubPref(){
+ const [scrub,setScrub]=usePref<boolean>(SCRUB_PREF,false,isBoolean);
+ useEffect(()=>{const on=(e:Event)=>setScrub((e as CustomEvent<boolean>).detail===true);window.addEventListener(SCRUB_EVENT,on);return()=>window.removeEventListener(SCRUB_EVENT,on);},[setScrub]);
+ const change=useCallback((next:boolean)=>{setScrub(next);window.dispatchEvent(new CustomEvent<boolean>(SCRUB_EVENT,{detail:next}));},[setScrub]);
+ return [scrub,change] as const;
+}
+/** Index 0..FILMSTRIP_FRAMES-1 of the filmstrip frame under pointer x within a tile of `width`. */
+export function scrubFrame(x:number,width:number):number{
+ if(width<=0)return 0;
+ return Math.min(FILMSTRIP_FRAMES-1,Math.max(0,Math.floor(x/width*FILMSTRIP_FRAMES)));
+}
 /** First frame only: an animated <img> tile keeps WebKitGTK's decoder threads busy and the window repainting for as long as it is shown. */
 function Still({src}:{src:string}){
  const ref=useRef<HTMLCanvasElement>(null);
@@ -29,10 +46,16 @@ function Still({src}:{src:string}){
 }
 /** Image tile: asks the native side for its cached small PNG, falls back to the original file (its first frame for formats that may animate).
  *  Video tile: the first frame as a cached FFmpeg still (no <video> per tile); the ▶ glyph stays when extraction fails. Tiles only mount while visible. */
-function Thumb({entry}:{entry:MediaEntry}){
+export function Thumb({entry}:{entry:MediaEntry}){
  const video=entry.media==='video';
  const key=thumbKey(entry);
  const [src,setSrc]=useState(()=>thumbs.get(key)??'');
+ const [scrub]=useScrubPref();
+ // Scrub state: the cached strip URL and the frame under the pointer; both stay idle while the preference is off.
+ const [strip,setStrip]=useState<string|null>(()=>strips.get(key)||null);
+ const [frame,setFrame]=useState<number|null>(null);
+ const stripBusy=useRef(false),mounted=useRef(true);
+ useEffect(()=>()=>{mounted.current=false;},[]);
  useEffect(()=>{
   if(thumbs.has(key)){setSrc(thumbs.get(key)!);return;}
   let alive=true;
@@ -41,9 +64,32 @@ function Thumb({entry}:{entry:MediaEntry}){
   void still.then(s=>{thumbs.set(key,s);if(alive)setSrc(s);});
   return()=>{alive=false;};
  },[key]); // eslint-disable-line react-hooks/exhaustive-deps
- if(video)return src?<span className="media-video-still"><img src={src} alt="" draggable={false} loading="lazy" decoding="async"/><span className="media-video-badge" aria-hidden="true">▶</span></span>:<span className="media-glyph" aria-hidden="true">▶</span>;
+ const enterStrip=()=>{
+  const cached=strips.get(key);
+  if(cached!==undefined){setStrip(cached||null);return;}
+  if(stripBusy.current)return; // one extraction per tile, however many enters arrive before it resolves
+  stripBusy.current=true;
+  void invoke<string>('native_media_filmstrip',{path:entry.path}).then(p=>convertFileSrc(p),()=>'').then(s=>{strips.set(key,s);stripBusy.current=false;if(mounted.current)setStrip(s||null);});
+ };
+ if(video)return src?<span className="media-video-still"{...(scrub?{onPointerEnter:enterStrip,onPointerMove:e=>{const r=e.currentTarget.getBoundingClientRect();setFrame(scrubFrame(e.clientX-r.left,r.width));},onPointerLeave:()=>setFrame(null)}:{})}><img src={src} alt="" draggable={false} loading="lazy" decoding="async"/>{scrub&&strip&&frame!==null&&<span className="media-scrub" data-scrub-frame={frame} aria-hidden="true" style={{backgroundImage:`url("${strip}")`,backgroundPosition:`${frame*100/(FILMSTRIP_FRAMES-1)}% 0`}}/>}<span className="media-video-badge" aria-hidden="true">▶</span></span>:<span className="media-glyph" aria-hidden="true">▶</span>;
  if(!src)return <span className="media-glyph" aria-hidden="true"/>;
  return src.startsWith(convertFileSrc(entry.path)+'?')&&/\.(webp|gif|apng)$/i.test(entry.name)?<Still src={src}/>:<img src={src} alt="" draggable={false} loading="lazy" decoding="async"/>;
+}
+/** Audio tile: a small waveform from native peaks (values 0..1); the ♪ glyph stays while loading, when the file has no audio track or when extraction fails. */
+const waves=new Map<string,number[]>();
+const WAVE_BUCKETS=48;
+export function AudioWave({entry}:{entry:MediaEntry}){
+ const key=thumbKey(entry);
+ const [peaks,setPeaks]=useState<number[]>(()=>waves.get(key)??[]);
+ useEffect(()=>{
+  if(waves.has(key)){setPeaks(waves.get(key)!);return;}
+  let alive=true;
+  // A rejected or silent file caches [] so scrolling does not retry it every time the tile mounts.
+  void invoke<number[]>('native_media_audio_peaks',{path:entry.path,buckets:WAVE_BUCKETS}).then(p=>Array.isArray(p)?p:[],()=>[] as number[]).then(p=>{waves.set(key,p);if(alive)setPeaks(p);});
+  return()=>{alive=false;};
+ },[key]); // eslint-disable-line react-hooks/exhaustive-deps
+ if(peaks.length)return <svg className="media-wave" data-wave viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none" aria-hidden="true">{peaks.map((p,i)=>{const h=Math.max(4,p*100);return <rect key={i} x={i+0.15} width={0.7} height={h} y={(100-h)/2}/>;})}</svg>;
+ return <span className="media-glyph" aria-hidden="true">♪</span>;
 }
 /** First-frame still of a local video by path (queue rows); `fallback` while loading or when FFmpeg cannot read it. */
 export function VideoStill({path,fallback}:{path:string;fallback:React.ReactNode}){
@@ -455,7 +501,7 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
    // Select mode: plain/Ctrl click toggles, Shift click takes the whole range. Outside it, Ctrl/Alt click starts selecting here.
    if(!selectMode){if((e.ctrlKey||e.metaKey||e.altKey)&&!entry.symlink&&canDelete(itemFromEntry(entry)!)){setSelectMode(true);setPicked(new Set([entry.path]));lastPicked.current=entry.path;}else choose(entry);return;}
    if(!entry.symlink&&canDelete(itemFromEntry(entry)!)){if(e.shiftKey&&lastPicked.current){const from=visible.findIndex(x=>x.path===lastPicked.current),to=visible.findIndex(x=>x.path===entry.path);if(from>=0&&to>=0){const [a,b]=from<to?[from,to]:[to,from];setPicked(old=>{const next=new Set(old);visible.slice(a,b+1).forEach(x=>next.add(x.path));return next;});lastPicked.current=entry.path;return;}}togglePicked(entry.path);lastPicked.current=entry.path;}
-  }}>{native&&(entry.media==='image'||entry.media==='video')?<Thumb key={thumbKey(entry)} entry={entry}/>:thumb(entry.media,null)}<span className="media-name">{entry.name}{entry.symlink&&<span className="media-symlink" aria-label={t('media.symlink')}> ⤳</span>}</span></button>{native&&canDelete(itemFromEntry(entry)!)&&<input className="media-pick" type="checkbox" aria-label={t('media.select.file',{name:entry.name})} checked={picked.has(entry.path)} disabled={busy} onChange={()=>togglePicked(entry.path)} onClick={e=>e.stopPropagation()}/>}{badge(entry.path)}{!selectMode&&canStar(itemFromEntry(entry)!)&&<StarMediaButton key={`${entry.path}:${outputRevision}`} item={itemFromEntry(entry)!}/>}</li>}/>}
+  }}>{native&&(entry.media==='image'||entry.media==='video')?<Thumb key={thumbKey(entry)} entry={entry}/>:native&&entry.media==='audio'?<AudioWave key={thumbKey(entry)} entry={entry}/>:thumb(entry.media,null)}<span className="media-name">{entry.name}{entry.symlink&&<span className="media-symlink" aria-label={t('media.symlink')}> ⤳</span>}</span></button>{native&&canDelete(itemFromEntry(entry)!)&&<input className="media-pick" type="checkbox" aria-label={t('media.select.file',{name:entry.name})} checked={picked.has(entry.path)} disabled={busy} onChange={()=>togglePicked(entry.path)} onClick={e=>e.stopPropagation()}/>}{badge(entry.path)}{!selectMode&&canStar(itemFromEntry(entry)!)&&<StarMediaButton key={`${entry.path}:${outputRevision}`} item={itemFromEntry(entry)!}/>}</li>}/>}
   {menu&&<div className="media-menu" role="menu" aria-label={menu.item.name} style={{left:Math.min(menu.x,window.innerWidth-200),top:Math.min(menu.y,window.innerHeight-48*(2+menu.actions.length))}}>
    {menu.actions.map((a,i)=><button key={a.label} type="button" role="menuitem" autoFocus={i===0} disabled={!!a.blocked} title={a.blocked?undefined:a.hint} onClick={()=>{setMenu(null);a.onClick();}}>{a.label}{a.blocked&&<small>{a.blocked}</small>}</button>)}
    {native&&menu.item.path&&<button type="button" role="menuitem" autoFocus={!menu.actions.length} onClick={()=>reveal(menu.item.path!)}>{t('media.reveal')}</button>}

@@ -3,7 +3,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import type { VideoPostInspection } from '../../lib/videoPost';
 import { VideoPostProcessing } from './VideoPostProcessing';
 import { TveBackendEnhance } from './TveBackendEnhance';
-import { TveFinish } from './TveFinish';
+import { TveQueue } from './TveQueue';
 import { MediaPanel } from '../media/MediaPanel';
 import { mediaTypes, mediaViews, type MediaRoots, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
 import { normalizedMediaPath, type MediaDeletion, type MediaItem } from '../../lib/media';
@@ -50,6 +50,6 @@ export function TrueVideoEnhancer({ endpoint = '', roots, incoming, incomingFini
       </section>
       <TveBackendEnhance endpoint={endpoint} source={source} disabled={busy}/>
     </div>
-    <TveFinish picked={picked} incoming={incomingFinish}/>
+    <div className="tve-lower" data-tve-lower><TveQueue picked={picked} endpoint={endpoint} incoming={incomingFinish}/></div>
   </section>;
 }

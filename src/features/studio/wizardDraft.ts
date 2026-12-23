@@ -18,6 +18,7 @@ export interface WizardDraft {
   /** Video drafts: multi-reference slots (REF2VA) and the clip kept as a guide; both are reset for every video hand-over. */
   video?: { refs: VideoRef[]; sourceVideo: MediaItem | null; sourceStrength?: number; /** Movie Maker scene: its last frame (with no first frame it is a last-frame-only take). */ lastFrame?: MediaItem | null };
   seconds?: number;
+  fps?: number;
   edit?: 'resample' | 'inpaint';
   denoise?: { inpaint: boolean; value: number };
   maskBlur?: number;
@@ -47,13 +48,13 @@ export function wizardDraft(wizard: WizardHandoff, comfyName: (item: MediaItem) 
   if (wizard.source === 'movie') {
     // A Movie Maker scene: its frames (I2VA/FL2VA), its references with every Director option (REF2VA) or text only (t2v), exactly as
     // the scene editor assigned them; plus, in the music-reference mode, the scene's slice of the track as an audio reference.
-    const refs: VideoRef[] = (wizard.pipeline === 'ref2v' ? wizard.videoRefs ?? [] : []).map(({ name, src, path, media, ...r }) => ({ ...r, item: { name, path, src, media }, uiKey: uiKey() }));
+    const refs: VideoRef[] = (wizard.pipeline === 'ref2v' || wizard.mixed ? wizard.videoRefs ?? [] : []).map(({ name, src, path, media, ...r }) => ({ ...r, item: { name, path, src, media }, uiKey: uiKey() }));
     const ar = wizard.audioRef;
     if (ar && wizard.pipeline === 'ref2v') refs.push({ item: { name: ar.name, path: ar.path, src: ar.src, media: 'audio' }, second: 0, strength: 1, mediaMode: 'audio', trimStart: ar.trimStart, trimEnd: ar.trimEnd, uiKey: uiKey() });
-    const f = wizard.pipeline === 'ref2v' ? undefined : wizard.frames;
+    const f = wizard.pipeline === 'ref2v' && !wizard.mixed ? undefined : wizard.frames;
     const sv = wizard.pipeline === 'v2v' ? wizard.sourceVideo : undefined;
     return { imageRefs: [], media: f?.first ? asImage(f.first) : f?.last ? asImage(f.last) : null, wizardPicture: null,
-      video: { refs, sourceVideo: sv ? { name: sv.name, path: sv.path, src: sv.src, media: 'video' } : null, lastFrame: f?.last ? asImage(f.last) : null }, ...seconds,
+      video: { refs, sourceVideo: sv ? { name: sv.name, path: sv.path, src: sv.src, media: 'video' } : null, lastFrame: f?.last ? asImage(f.last) : null, ...(sv && wizard.sourceStrength !== undefined && isUnit(wizard.sourceStrength) ? { sourceStrength: wizard.sourceStrength } : {}) }, ...seconds, ...(wizard.fps ? { fps: wizard.fps } : {}),
       ...(wizard.loras?.length ? { loras: wizard.loras.map(l => ({ name: l.name, strength: l.strength })) } : {}) };
   }
   if (wizard.source === 'reference') return { imageRefs: [{ item: picture, strength: 0.6 }, ...references], media: null, wizardPicture: null };

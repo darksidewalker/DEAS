@@ -12,7 +12,7 @@ import type { LocalModel } from '../../lib/models';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels, writeModelFamily } from '../../lib/models';
-import { autoRefine, waitForWorkbenchJob, stopWorkbench, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, uploadMask, uploadInput, prepareH3Video, loadDiagnosticJobOutput, type JobStatus } from '../../lib/jobs';
+import { readH3Session, autoRefine, waitForWorkbenchJob, stopWorkbench, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, uploadMask, uploadInput, prepareH3Video, loadDiagnosticJobOutput, type JobStatus } from '../../lib/jobs';
 
 test.each([false,true])('H3 face analysis is explicit, snapshots source/settings/endpoint before upload and previews its shared queue output (cuts=%s)',async cuts=>{
  const {view,sourceJob}=await faceAnalysisFixture();
@@ -1430,4 +1430,36 @@ test.each((['1080P','Original'] as const).flatMap(target=>[false,true].map(tuned
  await openHistoryRecord();fireEvent.click(document.querySelector('[data-history-apply]')!);
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.regenerate.h3')!)).toMatchObject({enabled:false,lora:'regen.safetensors'});
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.latent.h3')!)).toMatchObject({enabled:true,model:'up.safetensors',scale:2});
+});
+
+test('Refine a saved clip submits only the finish on the saved draft and leaves plan, prompt and switches alone',async()=>{
+ vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
+ const d3='minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors',d2='minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors',lora='H3/open_h3_regenerate_2k_h3.safetensors';
+ const allow=(nodes:string[])=>({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3TiledUpscale','DaSiWaH3HiResRegenerate','DEAS_H3StreamVideoSave',...nodes],h3LatentUpscaleModels:[d2,d3],h3RegenerateTuning:true,h3RegenerateStart:true,loras:[lora]}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(allow([]));
+ vi.mocked(readH3Session).mockResolvedValue({latestId:'take1',clips:[{clipId:'take1',parent:null,frames:124,completed:1,export:null,width:1152,height:672,prompt:'Anna runs'}]});
+ vi.mocked(runWorkbenchJob).mockImplementation(async(base,intent)=>({...heldJob('refined','running',base),intent}) as never);
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ const mine={enabled:false,session:'film',outputMode:'full',steps:[{id:'a',seconds:5,action:'mine'}]};
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify(mine));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ const open=async()=>{fireEvent.click(document.querySelector('[data-continuity-open]')!);fireEvent.click(document.querySelector('[data-cont-refine-open]')!);await waitFor(()=>expect(document.querySelector('[data-cont-refine-clip] option[value="take1"]')).toBeTruthy());fireEvent.change(document.querySelector('[data-cont-refine-clip]')!,{target:{value:'take1'}});};
+ await open();
+ // A backend from before this feature says what to do instead of failing.
+ expect(document.querySelector('[data-cont-refine-problem]')?.textContent).toContain('Restart the backend');
+ fireEvent.click(within(document.querySelector('.continuity-overlay') as HTMLElement).getByRole('button',{name:'Close'}));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(allow(['DEAS_H3ClipLoad']));
+ fireEvent.click(screen.getByRole('tab',{name:'Options'}));
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,30));});
+ await open();
+ await waitFor(()=>expect(document.querySelector('[data-cont-refine-run]')).toHaveProperty('disabled',false));
+ expect(document.querySelector('[data-cont-refine-finish]')?.textContent).toContain('2560 × 1440');
+ await act(async()=>{fireEvent.click(document.querySelector('[data-cont-refine-run]')!);});
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const intent=vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as Record<string,any>;
+ expect(intent).toMatchObject({recipeId:'h3-clip-refine',version:1,family:'minimax-h3',session:'film',clipId:'take1',width:1152,height:672,frames:124,prompt:'Anna runs',latentUpscale:{model:d3,regenerate:{lora,target:'2K',start:0.6}}});
+ expect(Object.keys(intent).filter(k=>!['recipeId','version','family','model','textEncoder','vae','audioVae','session','clipId','width','height','frames','prompt','seed','steps','sampler','scheduler','shiftVideo','shiftAudio','latentUpscale','loras','options','outputPrefix','output'].includes(k))).toEqual([]);
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!)).toEqual(mine);
+ expect(localStorage.getItem('deas.pref.studio.run.regenerate.h3')??'').not.toContain('"enabled":true');
 });

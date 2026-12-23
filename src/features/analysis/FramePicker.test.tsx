@@ -85,7 +85,7 @@ it('sends a frame with whatever Generate offers, refusing what Generate blocks',
   fireEvent.click(screen.getByRole('button', { name: 'Use as first frame' }));
   // Generate gets a copy in Input, not the pruned frame cache.
   await waitFor(() => expect(first).toHaveBeenCalledWith('E:/input/clip-f0004.png'));
-  expect(calls('native_media_copy_in')).toEqual([{ path: 'C:/frames/clip-f0004.png' }]);
+  expect(calls('native_media_copy_in')).toEqual([{ path: 'C:/frames/clip-f0004.png', from: 'E:/out/clip.mp4' }]);
   expect(await screen.findByText('Frame 4: Use as first frame. It is set in the Generate tab.')).toBeTruthy();
   expect((screen.getByRole('button', { name: 'Add as reference' }) as HTMLButtonElement).disabled).toBe(true);
   cleanup();

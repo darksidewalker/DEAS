@@ -131,7 +131,7 @@ fn non_streaming_path_estimates_both_pixel_batches() {
     // 362 frames at 736x928 = 2.763 GiB and at 1440x1824 = 10.626 GiB (float32 RGB), the exact
     // numbers recorded for the reported job.
     let expected = 362u64 * 12 * (736 * 928 + 1440 * 1824);
-    let estimate = pixel_batches(&incident_intent(false));
+    let estimate = pixel_batches(&incident_intent(false), true);
     assert_eq!(estimate, expected);
     assert!(
         (gib(estimate) - 13.39).abs() < 0.02,
@@ -145,13 +145,16 @@ fn relay_vsr_adds_its_scaled_output_batch_after_any_latent_upscale() {
     // H3 768x1344, 241 frames, RelayVSR x2: the decode output is 1536x2688 float32 RGB (~11.1 GiB).
     let plain = json!({"recipeId":"video-generation","frames":241,"width":768,"height":1344,
         "videoPost":{"relayVsr":{"scale":2,"model":"m.safetensors","vae":"v.safetensors"}}});
-    assert_eq!(pixel_batches(&plain), 241 * 12 * (768 * 1344 + 1536 * 2688));
+    assert_eq!(
+        pixel_batches(&plain, true),
+        241 * 12 * (768 * 1344 + 1536 * 2688)
+    );
     // After the incident's latent upscale the x4 output scales the upscaled batch.
     let mut upscaled = incident_intent(false);
     upscaled["videoPost"] =
         json!({"relayVsr":{"scale":4,"model":"m.safetensors","vae":"v.safetensors"}});
     assert_eq!(
-        pixel_batches(&upscaled),
+        pixel_batches(&upscaled, true),
         362 * 12 * (736 * 928 + 1440 * 1824 + 1440 * 4 * 1824 * 4)
     );
 }
@@ -159,7 +162,7 @@ fn relay_vsr_adds_its_scaled_output_batch_after_any_latent_upscale() {
 #[test]
 fn streaming_decode_removes_the_pixel_buffers_from_the_estimate() {
     let stream = incident_intent(true);
-    assert!(bounded_path(&stream));
+    assert!(crate::jobs_video::stream_decode(&stream));
     let root = tempfile::tempdir().unwrap();
     let estimate = footprint(&incident_graph(), &stream, &[root.path().into()]);
     assert_eq!(
@@ -168,7 +171,7 @@ fn streaming_decode_removes_the_pixel_buffers_from_the_estimate() {
     );
     assert!(estimate.bounded_decode);
     let plan = incident_intent(false);
-    assert!(!bounded_path(&plan));
+    assert!(!crate::jobs_video::stream_decode(&plan));
     assert!(footprint(&incident_graph(), &plan, &[root.path().into()]).pixel_bytes > 0);
 }
 
@@ -526,10 +529,52 @@ fn auto_bounded_covers_wan_full_timeline_rows() {
         message.contains("Stream Wan decode/export control stays"),
         "{message}"
     );
-    // Post-processing keeps wan on the full path (the exclusion the stream scope shares).
+    // A whole-clip chain (RTX) keeps wan on the full path; a streamable one (P-02d) rides the
+    // policy with the streamed post-processing output.
     let mut posted = wan_intent.clone();
-    posted["videoPost"] = json!({"upscaleModel":"2x.safetensors"});
+    posted["videoPost"] = json!({"rtx":{"denoise":"High"}});
     assert!(auto_bounded(&json!({}), &posted, &roots, headroom(0.5)).is_none());
+    posted["videoPost"] = json!({"upscaleModel":"2x.safetensors"});
+    let message = auto_bounded(&json!({}), &posted, &roots, headroom(0.5)).unwrap();
+    assert!(
+        message.contains("streamed post-processing output (P-02d)"),
+        "{message}"
+    );
+}
+
+/// P-02d: the incident of 2026-12-16 (H3 + RelayVSR x2 at 1216x704x192): the whole-clip estimate
+/// counts RelayVSR's float output batch; the streamed chain keeps only the house decode.
+#[test]
+fn streamed_post_chain_drops_only_the_processed_batch_from_the_estimate() {
+    let root = tempfile::tempdir().unwrap();
+    let roots = [root.path().to_path_buf()];
+    let mut intent = json!({
+        "recipeId": "video-generation", "family": "minimax-h3", "version": 1.0,
+        "frames": 192, "frameRate": 24, "width": 1216, "height": 704,
+        "output": {"container": "MP4"},
+        "videoPost": {"relayVsr": {"scale": 2, "model": "r.safetensors", "vae": "f.safetensors"}}
+    });
+    let decode: u64 = 192 * 1216 * 704 * 12;
+    let processed: u64 = 192 * 2432 * 1408 * 12;
+    assert_eq!(
+        footprint(&json!({}), &intent, &roots).pixel_bytes,
+        decode + processed
+    );
+    let message = auto_bounded(&json!({}), &intent, &roots, headroom(2.0))
+        .expect("7.9 GiB of RelayVSR output does not fit in 2 GiB");
+    assert!(
+        message.contains("streamed post-processing output (P-02d)"),
+        "{message}"
+    );
+    intent["streamDecode"] = json!(true);
+    let streamed = footprint(&json!({}), &intent, &roots);
+    assert_eq!(
+        streamed.pixel_bytes, decode,
+        "the decode stays, the processed batch is streamed"
+    );
+    assert!(streamed.bounded_decode);
+    // The explicit control owns the path: no second activation.
+    assert!(auto_bounded(&json!({}), &intent, &roots, headroom(0.1)).is_none());
 }
 
 /// Never invent a switch when nothing resolved; a pixel batch alone is still a real demand the

@@ -1704,3 +1704,30 @@ fn agent_parts_split_exposes_descriptors_and_payload_without_widening_fields() {
     assert_eq!(sha256, "beef");
     assert_eq!(bytes, &[1, 2, 3]);
 }
+
+#[test]
+fn enhance_provenance_links_a_succeeded_enhance_job_to_its_uploaded_original() {
+    crate::video_post_source::remember_upload_for_tests(
+        "deas-input-prov.mp4",
+        "/videos/original clip.mp4",
+    );
+    let root = std::path::Path::new("/out");
+    let intent = json!({"recipeId":"video-enhance","sourceVideo":"deas-input-prov.mp4"});
+    let outputs = vec![
+        json!({"type":"output","subfolder":"tve","filename":"clip_00001.mp4"}),
+        json!({"type":"temp","subfolder":"","filename":"preview.png"}),
+    ];
+    assert_eq!(
+        enhance_provenance("succeeded", &intent, root, &outputs),
+        vec![(
+            std::path::PathBuf::from("/out/tve/clip_00001.mp4"),
+            "/videos/original clip.mp4".to_string()
+        )]
+    );
+    // Not succeeded, another recipe, or an input this session never uploaded: nothing.
+    assert!(enhance_provenance("failed", &intent, root, &outputs).is_empty());
+    let other = json!({"recipeId":"video-generation","sourceVideo":"deas-input-prov.mp4"});
+    assert!(enhance_provenance("succeeded", &other, root, &outputs).is_empty());
+    let unknown = json!({"recipeId":"video-enhance","sourceVideo":"deas-input-never.mp4"});
+    assert!(enhance_provenance("succeeded", &unknown, root, &outputs).is_empty());
+}

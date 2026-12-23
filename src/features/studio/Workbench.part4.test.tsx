@@ -813,6 +813,17 @@ test.each(['relocated','deleted'] as const)('H3 image reference picker cannot re
   expect(card.querySelector('img')).toMatchObject({alt:'renamed.png'});
   expect(card.querySelector('img')?.getAttribute('src')).toBe(`asset://localhost/${path}`);
   expect(card.innerHTML).not.toContain(oldPath);
+  // A picture that is already a reference follows a later move too, both on screen and in a draft held by another pipeline.
+  const second='/env/ComfyUI/input/second.png',third='/env/ComfyUI/input/third.png';
+  fireEvent(window,new CustomEvent('deas-media-relocated',{detail:{oldPath:path,path:second}}));
+  expect(dialog.querySelector('[data-reference-controls] strong')).toHaveProperty('title',second);
+  fireEvent.click(within(dialog).getByRole('button',{name:'Close'}));
+  choosePipe('Text → Video');
+  fireEvent(window,new CustomEvent('deas-media-relocated',{detail:{oldPath:second,path:third}}));
+  choosePipe('Image → Image');
+  fireEvent.click(document.querySelector('[data-open-references]')!);
+  expect(screen.getByRole('dialog',{name:'References'}).querySelector('[data-reference-controls] strong')).toHaveProperty('title',third);
+  return;
  }else{
   fireEvent(window,new CustomEvent('deas-media-deleted',{detail:{deleted:[oldPath],failed:[]}}));
   expect(add).toHaveProperty('disabled',true);

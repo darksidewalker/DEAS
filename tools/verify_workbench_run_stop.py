@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 from playwright.sync_api import expect, sync_playwright
 
 LOCALES = ('de', 'en', 'fr', 'ja', 'ru', 'tr', 'zh')
-BROWSER_CASES = 18  # recovery, fixed, random, settled, partial, unreachable + 12 layouts
+BROWSER_CASES = 20  # recovery, fixed, random, settled, partial, unreachable + 14 layouts
 FIXTURE = r"""
 // Skip the mandatory first-run experience dialog (Node selfcheck has no localStorage).
 globalThis.localStorage?.setItem('deas.pref.interface.experience', JSON.stringify('advanced'));
@@ -85,10 +85,12 @@ window.__TAURI_INTERNALS__={convertFileSrc:()=>png,invoke:async(command,input)=>
  if(command==='native_install_plan')return {id:'fixture-plan',request:args.request,steps:[],warnings:[],unsupportedOptions:[],canExecute:true};
  if(command==='native_auth_status')return [];
  if(command==='native_update_check')return {app:null,comfy:false,nodepack:false};
+ if(command==='native_installed_app_version')return {running:'0.4.29',installed:'0.4.29'};
  if(command==='native_repo_stars')return {count:0,starred:null};
  if(command==='native_install_defaults')return {storagePath:'/fixture-unused',backend:'cpu',warnings:[]};
  // Read-only startup/side-panel probes added after this fixture: inert answers, no mutation.
  if(command==='native_startup_ready')return null;
+ if(command==='native_window_read')return 'maximized';
  if(command==='native_spellcheck_status')return {available:false,installed:false};
  if(command==='native_spellcheck_check')return [];
  if(command==='native_wildcard_library')return {categories:[]};
@@ -253,12 +255,12 @@ def repeated(browser, url, passed):
         # Existing seed-mode button order is random, fixed; do not infer behavior from translations.
         page.locator('.wb-seed-row button[aria-pressed]').first.click()
         for index in range(2):
-            captured = int(seed.input_value())
             page.locator('[data-run-positive]').fill(f'Random captured {index}')
             page.locator('[data-run]').click()
             expect(page.locator('[data-job-id]')).to_have_count(4 + index)
             submitted = calls(page, 'native_workbench_run')[-1]['args']['intent']
-            assert submitted['seed'] == captured, submitted
+            # Random mode rolls at the press and shows the seed it submitted.
+            assert submitted['seed'] == int(seed.input_value()), submitted
             assert submitted['positivePrompt'] == f'Random captured {index}'
         # No assertion that random values differ: valid randomness can collide.
         random_intents = page.evaluate('__runstop.jobs.map(j=>j.intent)')

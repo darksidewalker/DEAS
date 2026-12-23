@@ -3341,6 +3341,9 @@ impl Jobs {
         // input off the card (the door mirrors this in `fill_plane::check_pairing_laws`).
         crate::jobs::check_input_canvas(input_root, &intent)?;
         let mut graph = compile(&intent)?;
+        // The full-path intent/graph an automatic activation replaced (restored below when the
+        // backend lacks the streamed post saver, which a backend restart installs).
+        let mut auto_full: Option<(Value, Value)> = None;
         // P-02a automatic streaming-path activation (owner decision 2026-12-15): when the
         // full-path host-memory estimate exceeds the RAM the OS currently reports as
         // available, this job's bounded decode-to-encoder path activates itself. The
@@ -3356,8 +3359,10 @@ impl Jobs {
             bounded_intent["streamDecode"] = json!(true);
             match compile(&bounded_intent) {
                 Ok(bounded_graph) => {
-                    intent = bounded_intent;
-                    graph = bounded_graph;
+                    auto_full = Some((
+                        std::mem::replace(&mut intent, bounded_intent),
+                        std::mem::replace(&mut graph, bounded_graph),
+                    ));
                     crate::logs::push(crate::logs::Source::Deas, &message);
                 }
                 Err(error) => {
@@ -3392,6 +3397,21 @@ impl Jobs {
             let prerequisites =
                 crate::recipe_prerequisites::recipe_prerequisites(base.to_string(), None).await?;
             let allow = &prerequisites["allowlist"];
+            if let Some((full_intent, full_graph)) = auto_full.take() {
+                let saver = crate::jobs_video_post::POST_STREAM_SAVER;
+                if graph["7"]["class_type"] == saver
+                    && !allow["nodes"]
+                        .as_array()
+                        .is_some_and(|n| n.contains(&json!(saver)))
+                {
+                    intent = full_intent;
+                    graph = full_graph;
+                    crate::logs::push(
+                        crate::logs::Source::Deas,
+                        "HOST_MEMORY: the streamed post-processing saver is not installed on this backend yet (a backend restart installs it); this job keeps the full path",
+                    );
+                }
+            }
             if intent["videoPost"]["derope"]["keepBackground"] == true
                 && allow["deropeKeepBackground"] != true
             {
@@ -3444,6 +3464,7 @@ impl Jobs {
             if video
                 && intent["streamDecode"] != true
                 && !crate::jobs_video_post::is_enhance(&intent)
+                && !crate::jobs_clip_refine::is_clip_refine(&intent)
                 && (intent.get("videoPost").is_some() || intent.get("faceRefine").is_some() || intent.get("latentUpscale").is_some())
                 && !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!("DEAS_VideoPostprocessGate")))
             {
@@ -4339,6 +4360,7 @@ pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, St
                 | "DEAS_LTXStreamVideoSave"
                 | "DEAS_WanStreamVideoSave"
                 | "DEAS_H3FaceRefineStreamSave"
+                | "DEAS_VideoPostStreamSave"
         )
     ) {
         for outputs in [&mut final_outputs, &mut originals] {
@@ -4557,6 +4579,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                                             | "DEAS_LTXStreamVideoSave"
                                             | "DEAS_WanStreamVideoSave"
                                             | "DEAS_H3FaceRefineStreamSave"
+                                            | "DEAS_VideoPostStreamSave"
                                     )
                                 ) || o["format"]
                                     .as_str()
@@ -5419,6 +5442,14 @@ async fn read_continuity_session(
             // out of the row when the pack did not report one, so older listings keep the shape the UI already knows.
             if let Some(family) = c["mode_family"].as_str().filter(|m| ["fl2va", "ref2va"].contains(m)) {
                 clip["modeFamily"] = json!(family);
+            }
+            // What *Refine a saved clip* needs to name the clip and rebuild its text.
+            if ["width", "height"].iter().all(|k| h3_video_edge(&c[*k])) {
+                clip["width"] = c["width"].clone();
+                clip["height"] = c["height"].clone();
+            }
+            if let Some(prompt) = c["prompt"].as_str().filter(|p| p.encode_utf16().count() <= 16384) {
+                clip["prompt"] = json!(prompt);
             }
             // ClipStore lists provenance at the clip root; its clip_id is the backend's VAE cache identity.
             let provenance = &c["provenance"];

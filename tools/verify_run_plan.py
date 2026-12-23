@@ -21,6 +21,7 @@ window.__calls.push({command,args});
 if(command==='native_auth_status')return [];
 if(command==='native_repo_stars')return {count:0,starred:null};
 if(command==='native_update_check')return {app:null,comfy:false,nodepack:false};
+if(command==='native_installed_app_version')return {running:'0.4.29',installed:'0.4.29'};
 if(command==='native_install_defaults')return {storagePath:'/fixture',backend:'cpu',warnings:[]};
 if(command==='native_media_list')return {path:'/fixture',parent:null,entries:[],truncated:false};
 if(command==='native_recipe_prerequisites')return {baseUrl:args.baseUrl,recipeId:'checkpoint-text-to-image-diagnostic',version:1,allowlist:{nodes:['CheckpointLoaderSimple','CLIPTextEncode','EmptyLatentImage','KSampler','VAEDecode','SaveImage'],checkpoints:['plan.safetensors'],samplers:['euler'],schedulers:['normal']},missingNodes:[],generationReady:false};

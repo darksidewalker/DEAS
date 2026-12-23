@@ -9,11 +9,11 @@ use super::message::{self, Controls};
 use super::pack::{segment_tail, Keys, Pack, PackModel, SEPARATOR};
 use super::refs;
 use super::segments::{self, Segment};
-use super::{chat, clean, tools};
+use super::{chat, clean, tagpass, tools};
 use crate::llm::{LlmConfig, Provider};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -1131,6 +1131,26 @@ fn post_process(
             }
         }
     }
+    // Anima v5 writes the positive prompt as three labelled lines; upstream's
+    // third pass joins them into the one line Anima takes and validates the
+    // core tags. Before clean_positive, which does not know the labels
+    // (issue #112). Only for models with a tag style, as upstream.
+    if tag_style.is_some() {
+        if let Some(s) = segs.iter_mut().find(|s| s.label == "Positive prompt") {
+            let allowed = allowed_tags(data, model);
+            let modifiers = modifier_words(data, model);
+            let out = tagpass::tag_pass(&s.body, known, &allowed, &spared_refs, &modifiers);
+            if out.labelled {
+                s.body = out.text;
+                if !out.dropped.is_empty() {
+                    fixes.push(format!("removed unverified {}", out.dropped.join(", ")));
+                }
+                if !out.moved.is_empty() {
+                    fixes.push(format!("moved {} to text modifiers", out.moved.join(", ")));
+                }
+            }
+        }
+    }
     if let Some(s) = segs.iter_mut().find(|s| s.label == "Positive prompt") {
         let mut protected = spared_refs.clone();
         protected.push(brief);
@@ -1227,6 +1247,64 @@ fn post_process(
         }
     }
     keep_as_written(model, controls, segs, fixes);
+}
+
+/// Upstream's `allowed` list for the third pass: the always-valid words from
+/// the pack config plus the model's own quality presets and styles.
+fn allowed_tags(data: &Data, model: &PackModel) -> Vec<String> {
+    let mut v: Vec<String> = data
+        .pack
+        .config
+        .get("lexicon")
+        .and_then(|l| l.get("always_valid"))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    for key in ["quality_presets", "styles"] {
+        if let Some(obj) = model.entry.get(key).and_then(Value::as_object) {
+            for val in obj.values() {
+                if let Some(items) = val.as_array() {
+                    v.extend(items.iter().filter_map(Value::as_str).map(String::from));
+                }
+            }
+        }
+    }
+    v
+}
+
+/// The user's text-modifier vocabulary, read from the bundled visual-direction
+/// document that `config.lexicon.modifier_vocabulary` names. The guidance
+/// docs are keyed by name while the config path names the same file
+/// (".../visual-direction-compact.md" -> key "visual-direction"); the longest
+/// matching key wins.
+fn modifier_words(data: &Data, model: &PackModel) -> HashSet<String> {
+    let Some(rel) = data
+        .pack
+        .config
+        .get("lexicon")
+        .and_then(|l| l.get("modifier_vocabulary"))
+        .and_then(Value::as_str)
+    else {
+        return HashSet::new();
+    };
+    let stem = rel
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(rel)
+        .trim_end_matches(".md");
+    let mut best: Option<(&String, &String)> = None;
+    for (key, doc) in &model.guidance_docs {
+        if stem.starts_with(key.as_str()) && best.is_none_or(|(b, _)| key.len() > b.len()) {
+            best = Some((key, doc));
+        }
+    }
+    best.map(|(_, doc)| tagpass::modifier_vocabulary(doc))
+        .unwrap_or_default()
 }
 
 /// Custom positive, negative and camera picks, as typed, whatever the model did.
@@ -1666,6 +1744,74 @@ mod tests {
             .unwrap();
         server.await.unwrap();
         assert!(out.prompt.contains("a fox"));
+    }
+
+    #[test]
+    fn labelled_anima_lines_are_joined_and_core_tags_validated() {
+        let data = Data {
+            pack: serde_json::from_value(json!({
+                "source": {}, "config": { "lexicon": {
+                    "always_valid": ["masterpiece", "best quality"],
+                    "modifier_vocabulary": "prompts/image/references/anima-skill/references/visual-direction-compact.md"
+                } }, "defaults": {}, "shared": {},
+                "models": { "anima": {
+                    "entry": {
+                        "label": "Anima", "segments": ["Positive prompt"], "tag_style": "space",
+                        "quality_presets": { "masterpiece": ["masterpiece", "best quality", "score_7"] }
+                    },
+                    "system": "Anima instructions",
+                    "guidance_docs": {
+                        "visual-direction": "## Text modifiers\n\n`cinematic lighting`, `subtle film grain`, `three-quarter view`\n"
+                    }
+                } }
+            }))
+            .unwrap(),
+            tags: Some(crate::forge::tags::tests::fixture()),
+            canon: None,
+        };
+        let model = &data.pack.models["anima"];
+        let mut segs = vec![Segment {
+            label: "Positive prompt".into(),
+            body: "Core tags: masterpiece, red eyes, long hair, madeuptag, score_7, three-quarter view\nText modifiers: cinematic lighting, grain_not_a_word\nDescription: She walks alone through the hall.".into(),
+        }];
+        let mut warnings = Vec::new();
+        let mut fixes = Vec::new();
+        post_process(
+            &data,
+            model,
+            None,
+            &Controls::default(),
+            "a walker in a hall",
+            &mut segs,
+            &mut warnings,
+            &mut fixes,
+        );
+        let body = &segs[0].body;
+        // The labels and the line breaks are gone; one line, tags first, prose last.
+        assert!(!body.contains("Core tags"), "{body}");
+        assert!(!body.contains("Text modifiers"), "{body}");
+        assert!(!body.contains("Description:"), "{body}");
+        assert!(!body.contains('\n'), "{body}");
+        // Real tags, always-valid words and card patterns survive; the invented one does not.
+        assert!(body.contains("masterpiece"), "{body}");
+        assert!(body.contains("red eyes"), "{body}");
+        assert!(body.contains("long hair"), "{body}");
+        assert!(body.contains("score_7"), "{body}");
+        assert!(!body.contains("madeuptag"), "{body}");
+        // A known modifier on the tag line moves; an unknown modifier stays as
+        // written (space_underscores has already respelled its underscores).
+        assert!(body.contains("three-quarter view"), "{body}");
+        assert!(body.contains("cinematic lighting"), "{body}");
+        assert!(body.contains("grain not a word"), "{body}");
+        assert!(
+            body.ends_with("She walks alone through the hall."),
+            "{body}"
+        );
+        assert!(fixes.iter().any(|f| f.contains("madeuptag")), "{fixes:?}");
+        assert!(
+            fixes.iter().any(|f| f.contains("three-quarter view")),
+            "{fixes:?}"
+        );
     }
 
     #[test]

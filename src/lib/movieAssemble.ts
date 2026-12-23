@@ -5,13 +5,13 @@
  * When the backend join cannot make the film (refused, failed, never admitted), the same clips are stitched natively with FFmpeg
  * (`native_movie_stitch`, hard cuts) instead, and the result says why — so a finished set of scenes always ends in a film.
  */
-import { completeItem, type MovieManifest } from './movieManifest.ts';
+import { sceneFamily, completeItem, type MovieManifest } from './movieManifest.ts';
 import type { H3JoinIntentV1 } from './videoIntent.ts';
 
 const VIDEO = /\.(mp4|webm|mkv|mov)$/i;
 /** `blend`: crossfade seconds into this clip (a *Blend* transition); unset = hard cut (or the seamless continuation's own cut). */
 export interface AssemblyClip { id: string; title: string; path: string; seconds?: number; blend?: number }
-export type AssemblyPlan = { ok: true; clips: AssemblyClip[]; expectedSeconds: number | undefined } | { ok: false; missing: { id: string; title: string; why: 'none' | 'outdated' | 'failed' | 'not-a-clip' }[] };
+export type AssemblyPlan = { ok: true; clips: AssemblyClip[]; expectedSeconds: number | undefined; /** Clips of different model families: only the native stitch brings them to one format. */ mixed?: true } | { ok: false; missing: { id: string; title: string; why: 'none' | 'outdated' | 'failed' | 'not-a-clip' }[] };
 
 /** The ordered clips to join, or which shots keep the film from being assembled (not made, outdated, failed, not a video file, continued). */
 export function assemblyPlan(m: MovieManifest): AssemblyPlan {
@@ -27,7 +27,7 @@ export function assemblyPlan(m: MovieManifest): AssemblyPlan {
   if (!shots.length) return { ok: false, missing: [] };
   if (missing.length) return { ok: false, missing };
   const known = clips.every(c => c.seconds !== undefined);
-  return { ok: true, clips, expectedSeconds: known ? Math.round(clips.reduce((a, c) => a + c.seconds! - (c.blend ?? 0), 0) * 1000) / 1000 : undefined };
+  return { ok: true, clips, ...(shots.some(s => sceneFamily(m, s)) ? { mixed: true as const } : {}), expectedSeconds: known ? Math.round(clips.reduce((a, c) => a + c.seconds! - (c.blend ?? 0), 0) * 1000) / 1000 : undefined };
 }
 
 export interface AssembleDeps {
@@ -61,8 +61,13 @@ export interface AssemblyResult { job: AssemblyJob; path: string; seconds?: numb
 export async function assembleMovie(m: MovieManifest, deps: AssembleDeps, active: () => boolean, onStep: (step: 'copy' | 'check' | 'join', n?: number, total?: number) => void = () => undefined): Promise<AssemblyResult> {
   const plan = assemblyPlan(m);
   if (!plan.ok) throw new AssemblyError('blocked', 'Some shots are not ready to be joined.');
-  // A blend is a crossfade the Join clips recipe cannot make: the whole film is then stitched natively with FFmpeg.
-  if (plan.clips.some(c => c.blend)) {
+  // One LTX clip is the film itself (the Join clips recipe is H3's).
+  if (plan.mixed && plan.clips.length === 1) {
+    const { path, seconds } = plan.clips[0];
+    return { job: { id: 'stitch', state: 'succeeded', outputs: [] }, path, ...(seconds ? { seconds, expectedSeconds: seconds } : {}), mismatch: false };
+  }
+  // A blend is a crossfade the Join clips recipe cannot make, and it joins H3 clips only: the film is then stitched natively with FFmpeg.
+  if (plan.mixed || plan.clips.some(c => c.blend)) {
     if (!active()) throw new AssemblyError('cancelled', 'Stopped.');
     onStep('join');
     let r: { path: string; seconds: number };

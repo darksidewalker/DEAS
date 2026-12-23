@@ -573,3 +573,71 @@ fn a_windows_restart_relaunches_the_swapped_executable_not_the_renamed_aside_one
         "an ordinary restart keeps the running path"
     );
 }
+
+/// A gzipped tar with the given `name -> bytes` entries, as the GitHub tarball
+/// endpoint answers it.
+fn tarball(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    {
+        let enc = flate2::write::GzEncoder::new(&mut buf, flate2::Compression::default());
+        let mut ar = tar::Builder::new(enc);
+        for (name, data) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_path(name).unwrap();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_cksum();
+            ar.append(&header, *data).unwrap();
+        }
+        ar.into_inner().unwrap().finish().unwrap();
+    }
+    buf
+}
+
+#[test]
+fn docs_refresh_extracts_the_tree_and_prunes_stale() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    std::fs::create_dir_all(docs.join("old")).unwrap();
+    std::fs::write(docs.join("stale.md"), b"gone").unwrap();
+    std::fs::write(docs.join("old").join("B.md"), b"gone too").unwrap();
+    let bytes = tarball(&[
+        ("owner-repo-abc1234/docs/A.md", b"# A".as_slice()),
+        ("owner-repo-abc1234/docs/sub/B.md", b"# B".as_slice()),
+        ("owner-repo-abc1234/src/x.rs", b"fn main(){}".as_slice()),
+        ("owner-repo-abc1234/README.md", b"root".as_slice()),
+    ]);
+    let (files, commit) = super::extract_docs(&bytes, &docs).unwrap();
+    assert_eq!(files, 2);
+    assert_eq!(commit, "abc1234");
+    assert_eq!(std::fs::read(docs.join("A.md")).unwrap(), b"# A");
+    assert_eq!(
+        std::fs::read(docs.join("sub").join("B.md")).unwrap(),
+        b"# B"
+    );
+    assert!(!docs.join("src").exists(), "non-docs paths never land");
+    assert!(!docs.join("stale.md").exists(), "stale files are pruned");
+    assert!(!docs.join("old").join("B.md").exists());
+}
+
+#[test]
+fn docs_refresh_without_a_tree_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = tarball(&[("owner-repo-abc1234/src/x.rs", b"x".as_slice())]);
+    assert!(super::extract_docs(&bytes, &dir.path().join("docs")).is_err());
+}
+
+#[test]
+fn version_record_round_trips_and_falls_back_to_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("deas-app.json");
+    super::write_version(Some(&path), "v0.4.29");
+    assert_eq!(super::read_version(Some(&path), "0.4.0"), "v0.4.29");
+    assert_eq!(
+        super::read_version(Some(&dir.path().join("missing.json")), "0.4.0"),
+        "0.4.0",
+        "no record means the running build is the installed one"
+    );
+    assert_eq!(super::read_version(None, "0.4.0"), "0.4.0");
+}

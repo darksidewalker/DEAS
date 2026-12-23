@@ -53,6 +53,7 @@ pub mod api;
 pub use api::native_negotiate_api;
 pub(crate) mod host_memory;
 pub mod jobs;
+pub mod jobs_clip_refine;
 pub mod jobs_face_refine;
 pub mod jobs_music;
 pub mod jobs_sam3;
@@ -140,13 +141,18 @@ pub use media::{
     native_media_star_status, native_media_thumbnail, native_media_unstar,
 };
 pub use media_metadata::native_media_metadata;
-pub use media_reference::{native_media_audio_peaks, native_media_reference_thumbnail};
+pub use media_reference::{
+    native_media_audio_peaks, native_media_filmstrip, native_media_reference_thumbnail,
+};
 pub mod token_page;
 pub use token_page::{
     native_open_civitai_creator, native_open_civitai_model, native_open_token_page,
 };
 pub mod app_update;
-pub use app_update::{cleanup_previous_update, native_app_restart, native_app_update};
+pub use app_update::{
+    cleanup_previous_update, native_app_restart, native_app_update, native_installed_app_version,
+    native_update_docs,
+};
 pub mod repo;
 pub use repo::{
     native_open_releases, native_open_repo, native_repo_star, native_repo_stars,

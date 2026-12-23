@@ -61,6 +61,12 @@ export interface VideoPost {
  /** MiniMax H3 de-rope second pass (generation only, never TVE); `lora` = turbo pass, absent = base model. */
  derope?:{ preset:DeropePreset; inject:typeof deropeInjects[number]; lora?:string; keepBackground?:boolean; distilled?:true };
 }
+/** Whether the Stream control can run this chain window by window from the decoded frames (PLAN P-02d):
+ * model upscale or RelayVSR with optional RIFE. One mirror of `jobs_video_post.rs::post_streamable`
+ * (RTX refine/frame generation, Seamless loop and De-rope need the whole clip). */
+export function postStreamable(p:VideoPost):boolean{
+ return !p.rtx&&!p.loop&&!p.derope&&(!p.frameGeneration||p.frameGeneration.engine==='rife');
+}
 /** `DaSiWa_RTX_UpscalerRefiner.disk_output` (issue #86). */
 export const diskOutputModes=['off','auto','always'] as const;
 export type DiskOutputMode=typeof diskOutputModes[number];
@@ -161,7 +167,7 @@ export type H3JoinIntentV1={readonly recipeId:'h3-join';readonly version:1;reado
  |{readonly kind:'segments';readonly session:string;readonly chain:readonly string[];readonly copyVideo?:boolean;readonly smoothAudioSeams?:boolean;readonly filenamePrefix?:string}
  |{readonly kind:'files';readonly files:readonly {readonly filename:string;readonly trimStart?:number|null;readonly trimEnd?:number|null}[];readonly copyVideo?:boolean;readonly smoothAudioSeams?:boolean;readonly filenamePrefix?:string}}};
 /** TVE tab: enhance an uploaded source video with the same chain (native `compile_enhance`); the source stays the baseline. */
-export interface VideoEnhanceIntentV1 { readonly audioEnhance?:AudioEnhanceIntent; readonly recipeId:'video-enhance'; readonly version:1; readonly sourceVideo:string; readonly frameRate:number; readonly seed:number; readonly videoPost:VideoPost; readonly output?:Omit<VideoOutput,'imageFormat'|'imageCompression'>; readonly outputPrefix?:string }
+export interface VideoEnhanceIntentV1 { readonly audioEnhance?:AudioEnhanceIntent; readonly recipeId:'video-enhance'; readonly version:1; readonly sourceVideo:string; readonly frameRate:number; readonly seed:number; readonly videoPost:VideoPost; readonly output?:Omit<VideoOutput,'imageFormat'|'imageCompression'>; readonly outputPrefix?:string; /** PLAN P-09d: enhance only this part of the source (Core `Video Slice`), in seconds. */ sourceRange?: { start: number; duration: number };}
 export const isVideoEnhanceIntent=(i:{recipeId:string}):i is VideoEnhanceIntentV1=>i.recipeId==='video-enhance';
 /** Frame counts as the owner's workflows compute them: LTX/Wan `round(s·fps/8)·8+1`, MiniMax H3 `17k+5` at 24 fps (snapped up). */
 export function videoFrames(family:VideoFamily,seconds:number,fps:number):number{

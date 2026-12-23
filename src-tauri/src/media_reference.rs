@@ -134,6 +134,117 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
     Ok(target)
 }
 
+/// Cached filmstrip sprite for scrubbing video tiles (PLAN L-07 F7): one PNG
+/// holding `FILMSTRIP_FRAMES` evenly spaced frames side by side.
+pub(crate) const FILMSTRIP_FRAMES: u32 = 10;
+const FILMSTRIP_W: u32 = 192;
+const FILMSTRIP_H: u32 = 108;
+
+fn filmstrip(path: &Path, cache: &Path) -> Result<PathBuf, String> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let demuxer = match ext.as_str() {
+        "mp4" | "mov" | "m4v" => "mov",
+        "mkv" | "webm" => "matroska",
+        "avi" => "avi",
+        "mpg" | "mpeg" => "mpeg",
+        _ => return Err("Reference filmstrips require a video file".into()),
+    };
+    let file = open_source(path)?;
+    let before = identity(&file)?;
+    let source = dunce::canonicalize(path).map_err(|_| "Cannot resolve reference video")?;
+    let duration = probe_duration(&source)
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .ok_or("Filmstrip needs a video with a known duration")?;
+    let key = Sha256::digest(format!("filmstrip-v1\0{}\0{before:?}", source.display()));
+    let target = cache.join(format!("{key:x}.png"));
+    if target.is_file() {
+        return Ok(target);
+    }
+    let vf = format!("fps={FILMSTRIP_FRAMES}/{duration},scale={FILMSTRIP_W}:{FILMSTRIP_H}:force_original_aspect_ratio=decrease,pad={FILMSTRIP_W}:{FILMSTRIP_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,tile={FILMSTRIP_FRAMES}x1");
+    // The shared runner caps stdout at 1 MiB, stderr at 16 KiB and owns process-tree cleanup.
+    let mut command = Command::new("ffmpeg");
+    command.args([
+        "-v",
+        "error",
+        "-nostdin",
+        "-max_alloc",
+        "67108864",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        demuxer,
+        "-probesize",
+        "4194304",
+        "-analyzeduration",
+        "1000000",
+        "-threads",
+        "1",
+    ]);
+    if demuxer == "mov" {
+        command.args(["-enable_drefs", "0", "-use_absolute_path", "0"]);
+    }
+    command.args(["-i"]).arg(&source).args([
+        "-map",
+        "0:v:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        &vf,
+        "-frames:v",
+        "1",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+        "-pix_fmt",
+        "rgb24",
+        "-c:v",
+        "png",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ]);
+    let bytes = run_probe(command, Duration::from_secs(30)).map_err(|error| {
+        let kind = error.split(':').next().unwrap_or("VIDEO_PROBE");
+        let message = format!("Reference filmstrip FFmpeg extraction failed ({kind}); check FFmpeg is on PATH and the video is decodable");
+        crate::logs::native_logs_reference_media_detail(&message);
+        message
+    })?;
+    let reader = png::Decoder::new(bytes.as_slice())
+        .read_info()
+        .map_err(|error| {
+            let message = "FFmpeg produced no reference filmstrip".to_string();
+            crate::logs::native_logs_reference_media_detail(&message);
+            let _ = error;
+            message
+        })?;
+    let info = reader.info();
+    if info.width != FILMSTRIP_W * FILMSTRIP_FRAMES || info.height != FILMSTRIP_H {
+        return Err("FFmpeg filmstrip has an unexpected size".into());
+    }
+    if identity(&file)? != before || identity(&open_source(path)?)? != before {
+        return Err("Reference video changed during filmstrip extraction".into());
+    }
+    std::fs::create_dir_all(cache).map_err(|_| "Cannot create reference filmstrip cache")?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(cache).map_err(|_| "Cannot stage reference filmstrip")?;
+    temporary
+        .write_all(&bytes)
+        .map_err(|_| "Cannot write reference filmstrip")?;
+    match temporary.persist_noclobber(&target) {
+        Ok(_) => {}
+        Err(error)
+            if error.error.kind() == std::io::ErrorKind::AlreadyExists && target.is_file() => {}
+        Err(_) => return Err("Cannot publish reference filmstrip".into()),
+    }
+    Ok(target)
+}
+
 fn probe_duration(source: &Path) -> Option<f64> {
     let mut command = Command::new("ffprobe");
     command.args([
@@ -244,18 +355,66 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
         .collect())
 }
 
+/// Disk cache for `peaks`, keyed by canonical path, source identity and bucket
+/// count, so each audio file is decoded once per identity. Stale or corrupt
+/// cache entries are ignored and rewritten; cache write failures never fail the
+/// call.
+fn cached_peaks(path: &Path, buckets: usize, cache: &Path) -> Result<Vec<f64>, String> {
+    let buckets = buckets.clamp(16, 512);
+    let file = open_source(path)?;
+    let before = identity(&file)?;
+    let source = dunce::canonicalize(path).map_err(|_| "Cannot resolve reference audio")?;
+    let key = Sha256::digest(format!(
+        "peaks-v1\0{}\0{before:?}\0{buckets}",
+        source.display()
+    ));
+    let target = cache.join(format!("{key:x}.json"));
+    if target.is_file() {
+        if let Ok(bytes) = std::fs::read(&target) {
+            if let Ok(cached) = serde_json::from_slice::<Vec<f64>>(&bytes) {
+                if (cached.is_empty() || cached.len() == buckets)
+                    && cached
+                        .iter()
+                        .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+                {
+                    return Ok(cached);
+                }
+            }
+        }
+    }
+    let fresh = peaks(path, buckets)?;
+    if let Ok(payload) = serde_json::to_vec(&fresh) {
+        let _ = std::fs::create_dir_all(cache);
+        let temporary = cache.join(format!("{key:x}.json.tmp-{}", std::process::id()));
+        if std::fs::write(&temporary, payload).is_ok() {
+            let _ = std::fs::rename(&temporary, &target);
+        }
+    }
+    Ok(fresh)
+}
+
 /// Returns per-bucket audio peaks (0..1) for the trim waveform; empty when the
 /// source carries no audio stream.
 #[tauri::command]
-pub async fn native_media_audio_peaks(path: String, buckets: usize) -> Result<Vec<f64>, String> {
+pub async fn native_media_audio_peaks(
+    app: tauri::AppHandle,
+    path: String,
+    buckets: usize,
+) -> Result<Vec<f64>, String> {
+    use tauri::Manager;
     let result = async {
+        let cache = app
+            .path()
+            .app_cache_dir()
+            .map_err(|e| e.to_string())?
+            .join("audio-peaks");
         let permit = tokio::time::timeout(Duration::from_secs(30), PEAKS.acquire())
             .await
             .map_err(|_| "Reference waveform extraction is busy; try again")?
             .map_err(|_| "Reference waveform extraction is unavailable")?;
         tauri::async_runtime::spawn_blocking(move || {
             let _permit = permit;
-            finish(peaks(Path::new(&path), buckets))
+            finish(cached_peaks(Path::new(&path), buckets, &cache))
         })
         .await
         .map_err(|_| "Reference waveform worker failed".to_string())?
@@ -292,6 +451,36 @@ pub async fn native_media_reference_thumbnail(
         })
         .await
         .map_err(|_| "Reference thumbnail worker failed".to_string())?
+    }
+    .await;
+    finish(result)
+}
+
+/// Returns a cached PNG path for a `FILMSTRIP_FRAMES`-frame filmstrip sprite,
+/// for scrubbing video tiles; one decode per source identity.
+#[tauri::command]
+pub async fn native_media_filmstrip(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    use tauri::Manager;
+    let result = async {
+        let cache = app
+            .path()
+            .app_cache_dir()
+            .map_err(|e| e.to_string())?
+            .join("filmstrips");
+        let permit = tokio::time::timeout(Duration::from_secs(30), EXTRACTING.acquire())
+            .await
+            .map_err(|_| "Reference filmstrip extraction is busy; try again")?
+            .map_err(|_| "Reference filmstrip extraction is unavailable")?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let _permit = permit;
+            finish(filmstrip(Path::new(&path), &cache).and_then(|p| {
+                p.into_os_string()
+                    .into_string()
+                    .map_err(|_| "Filmstrip path is not UTF-8".into())
+            }))
+        })
+        .await
+        .map_err(|_| "Reference filmstrip worker failed".to_string())?
     }
     .await;
     finish(result)
@@ -383,6 +572,103 @@ mod tests {
         run_probe(fixture, Duration::from_secs(10)).unwrap();
         assert_eq!(peaks(&video_only, 32).unwrap(), Vec::<f64>::new());
         assert!(peaks(&root.path().join("missing.mp4"), 32).is_err());
+    }
+
+    #[test]
+    fn cached_peaks_decode_once_and_follow_file_changes() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg unavailable; cached waveform fixture skipped");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let tone = root.path().join("tone.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=1",
+            "-c:a",
+            "aac",
+        ]);
+        fixture.arg(&tone);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        let first = cached_peaks(&tone, 32, &cache).unwrap();
+        assert_eq!(first.len(), 32);
+        let json_files = || {
+            std::fs::read_dir(&cache)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().map(|x| x == "json").unwrap_or(false))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(json_files().len(), 1);
+        // Overwrite the cache entry: the next call must read it instead of decoding.
+        std::fs::write(
+            json_files()[0].path(),
+            serde_json::to_vec(&vec![0.5f64; 32]).unwrap(),
+        )
+        .unwrap();
+        let reused = cached_peaks(&tone, 32, &cache).unwrap();
+        assert!(reused.iter().all(|p| *p == 0.5));
+        // Regenerate the tone with a different duration: new identity, new key.
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=2",
+            "-c:a",
+            "aac",
+            "-y",
+        ]);
+        fixture.arg(&tone);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        let regenerated = cached_peaks(&tone, 32, &cache).unwrap();
+        assert!(!regenerated.iter().all(|p| *p == 0.5));
+    }
+
+    #[test]
+    fn cached_peaks_rejects_invalid_cache_contents() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg unavailable; cached waveform fixture skipped");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let tone = root.path().join("tone.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100:duration=1",
+            "-c:a",
+            "aac",
+        ]);
+        fixture.arg(&tone);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        cached_peaks(&tone, 32, &cache).unwrap();
+        let json: Vec<_> = std::fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().map(|x| x == "json").unwrap_or(false))
+            .collect();
+        assert_eq!(json.len(), 1);
+        std::fs::write(json[0].path(), b"[2.0]").unwrap();
+        let repaired = cached_peaks(&tone, 32, &cache).unwrap();
+        assert_eq!(repaired.len(), 32);
+        assert!(repaired.iter().all(|p| (0.0..=1.0).contains(p)));
     }
 
     #[test]
@@ -525,5 +811,59 @@ mod tests {
             .write_all(b"cache invalidation")
             .unwrap();
         assert_ne!(thumbnail(&replacement, 0.0, &cache).unwrap(), previous);
+    }
+
+    #[test]
+    fn real_ffmpeg_filmstrip_is_one_cached_sprite() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg unavailable; filmstrip fixture skipped");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let clip = root.path().join("clip.mp4");
+        let mut fixture = Command::new("ffmpeg");
+        fixture.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=24:duration=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+        ]);
+        fixture.arg(&clip);
+        run_probe(fixture, Duration::from_secs(20)).unwrap();
+        let first = filmstrip(&clip, &cache).unwrap();
+        let reader = png::Decoder::new(std::fs::File::open(&first).unwrap())
+            .read_info()
+            .unwrap();
+        let info = reader.info();
+        assert_eq!(
+            (info.width, info.height),
+            (FILMSTRIP_W * FILMSTRIP_FRAMES, FILMSTRIP_H)
+        );
+        let second = filmstrip(&clip, &cache).unwrap();
+        assert_eq!(first, second);
+        let pngs = std::fs::read_dir(&cache)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().map(|x| x == "png").unwrap_or(false))
+            .count();
+        assert_eq!(pngs, 1);
+    }
+
+    #[test]
+    fn filmstrip_rejects_non_video_paths_without_cache_writes() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        std::fs::write(root.path().join("image.png"), b"").unwrap();
+        assert!(filmstrip(&root.path().join("image.png"), &cache).is_err());
+        assert!(filmstrip(&root.path().join("missing.mp4"), &cache).is_err());
+        assert!(!cache.exists());
     }
 }

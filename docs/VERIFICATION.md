@@ -1,5 +1,34 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.30 (published 2026-12-22)
+
+Fix release for the empty window of 0.4.29. Source commit `982cd6fd5e46f6a59668b40e8bb604c03cb89f79`, built with `build-linux.sh --release` in a clean worktree seeded with `npm ci`.
+
+- **Cause, proven:** the 0.4.29 worktree got its `node_modules` by `cp -a`; an absolute symlink `node_modules/node_modules` in it pointed back to the main checkout, so `react-dom` used a second React. Rebuilding the tag that way gave a bundle byte-identical to the published one (528 modules, two Reacts, `TypeError: null is not an object (evaluating 'V.H.useMemo')`); a clean build has 524 and one.
+- **Guard:** `vite.config.ts` dedupes react/react-dom and fails the build on a second copy; both tested against the same poisoned `node_modules`.
+- **Launch check, the step 0.4.29 lacked:** the staged Linux file in a virtual KWin session (X11, DMA-BUF renderer off, empty profile) and the staged `deas.exe` on Windows 11 (WebView2 over CDP, session 0) both drew the interface. The 0.4.29 files failed the same two checks. Not covered: an existing profile, an interactive Windows desktop, a generation.
+- **Gates:** typecheck; core 343/343; UI 2923/2924 (one Dial Rack test failed under load, its file passes alone, 26/26); fmt; Rust 2611 passed, 3 failed. All three pass alone (`llm::tests::listing_scans_local_and_fetches_remote_in_parallel` is timing-sensitive and needed a second try); the Rust source equals 0.4.29 apart from the version. Clippy was not re-run.
+
+```
+e8d13a193ce3efe51538d92f956e5364daa76ee297a96110ccc029276a428926  BUILD-MANIFEST.json
+0288a3724c154da364311fcd820615b8c7d0579055666ddb9dab3b69bb39fcda  deas.exe
+03987eb4e4146b76856f60e1ed5d6e1c4b25cf79139b369d7fb73faeec4657c5  deas-linux-amd64
+```
+
+## Release 0.4.29 (published 2026-12-22)
+
+Local unsigned build of `fa31b2fa` in a separate worktree (no hosted CI); tag `v0.4.29` on both remotes; draft first, all four asset digests compared server-side, then downloaded again and checked with `SHA256SUMS`.
+
+```
+206e28465ba33eb80a58de9c02d13a7bfed89ca75702be38032c58a8cc0ca1e2  BUILD-MANIFEST.json
+0f3d57aae9d6fe68237c5953f6769239135febdc5280a171aec04455333e9c59  deas.exe
+1c8975060d9bd1091c3e1b9ac1df8ac4b278770881ec8545fe947f7154de35bf  deas-linux-amd64
+```
+
+**Gates.** `typecheck`, `test:core` **343/0**, tool tests 277, `test:ui` **2906/0**, `cargo fmt`, clippy `-D warnings` (Linux release and all targets), `cargo xwin check` and clippy for Windows: green. The serial Rust suite had no fully green run on the release commit: 2613 passed, `llm::tests::listing_scans_local_and_fetches_remote_in_parallel` failed on timing and passed alone three times; on the commit before (formatting aside identical) the two known RAM-dependent `backend::tests` shutdown tests failed and passed alone twice and in the later full run. The same code base ran 2614/0 earlier that day.
+
+**Binaries.** glibc floor 2.39, `ldd` clean, both embed the current frontend bundle. **Not tested:** `deas.exe` was cross-built and never started on Windows; no GPU run of the new LTX scenes, clip refinement or streamed post output; no deb, AppImage or NSIS bundle.
+
 ## Release 0.4.28 (published)
 
 Published as GitHub release `v0.4.28` (Latest, not a draft, not a prerelease), from source commit `e3c3faf7f9da8cda2342d33a8f7cddfe974344b2` (tree `26ee16b7216de5ab2319075a9cc6153cf0a66a5e`); the tag pins the built commit on both remotes. Rolls up the untagged 0.4.25–0.4.27. No hosted release CI: the four-asset set was built and published locally on the owner workstation — unsigned — via `bash build-linux.sh --release`, which staged `artifacts/releases/v0.4.28/` (Linux + cargo-xwin Windows, `SHA256SUMS`, `BUILD-MANIFEST.json`) and rebuilt the loose `artifacts/deas-linux-amd64` with a hash identical to the staged asset. Both binaries embed the current frontend bundle (`index-BgVV7hOK.js`).
@@ -134,6 +163,89 @@ The owner approved the candidate follow-up ("expose Studio's stream toggle for L
 **Gates (2026-12-15, this host).** `npm run typecheck` clean. `tests/i18n.test.ts` eight-language key/placeholder parity green (`test:core` **301/0** after the ko-KR/ru strings were aligned). Full vitest **161 files / 2737 tests** (the 2735 baseline plus the two new LTX tests); the studio suite 72 files / 1585 green. New tests in `Workbench.streamDecode.test.tsx`: an LTX row exposes the toggle and emits only explicit true; the LTX missing-node reason names `DEAS_LTXStreamVideoSave` and never the H3 node, and the H3 prerequisite never gates LTX.
 
 **Known seam.** Wan rows still ride only the automatic activation and the Agent API door in Studio — the explicit dock switch has no Wan home yet (no latent group; the latent category is closed for Wan). The placement is an open owner decision (a dedicated category would move the H3 switch; greying the latent category open for Wan alone would mislabel it). No backend change: the Wan compile arm, admission and door from P-02c2 already accept `streamDecode`.
+
+> **Version numbers (2026-12-22):** the unreleased numbers 0.4.30–0.4.33 were folded into 0.4.29, the next release after 0.4.28. Entries below name 0.4.29; commit messages and builds from before that day may show the old numbers.
+
+## Refine a saved H3 clip (V-20, issue #96, 0.4.29, 2026-12-22)
+
+**Checked first.** Issue #96 was closed on 2026-12-08 with an answer, not a change: no commit, PR or recipe refined a saved checkpoint. The node pack has no node that loads one either (only *Append* and *Segment Prepare* read clips, while continuing), so DEAS ships `DEAS_H3ClipLoad` in `deas_h3_stream_video.py`; it uses the pack's own `ClipStore`.
+
+**What changed.** Recipe `h3-clip-refine` (`jobs_clip_refine.rs`): saved latent → `DaSiWaH3HiResRegenerate` or `DaSiWaH3TiledUpscale` → `DEAS_H3StreamVideoSave`. No sampler of a new clip, no Director, no checkpoint write; conditioned on the text alone. The clip's width, height and frame count travel with the job and are checked against the checkpoint before anything is loaded. Continuity gains the folded section *Refine a saved clip* (`ContinuityRefine.tsx`), which reads the session only when opened. The session listing now carries width, height and prompt.
+
+**Evidence (CPU, real Core and installed node pack `1e2a4a4`, scratch output folder).**
+- `DEAS_H3ClipLoad` on clips written by the pack's store: a take comes back bit-identical (video and audio); a continued clip stored as a delta comes back as its whole timeline (226 frames, starts with take 1, 377 audio tokens); an unfinished clip, a wrong size, a wrong length, an unknown clip and a path escape are refused; every file in the store is byte-identical afterwards.
+- Offline Core validation of both graphs (`dump_clip_refine_graphs` → `tools/validate_video_graphs.py`, which now also loads this checkout's `h3_stream_video.py`): `valid=True outputs=['7']` twice.
+- Gates: Rust lib **2614/0** (`--test-threads=1`), clippy `-D warnings` clean; `typecheck` clean; `test:core` **343/0**; full `test:ui` **177 files / 2906 tests**; `test:layout` (Chromium) and build green. A first full UI run failed `Workbench.part5` because the section read clips on every opening (fixed: it is folded) and the untouched `Analysis.test.tsx` (green alone twice and in the next full run).
+
+**Open.** No refine pass has run on a GPU: quality against the same-run finish, clips made with references, RAM and seams on long continued clips. No native click-through.
+
+## Export without metadata, loose ends (UX-25, 0.4.29, 2026-12-22)
+
+**Reproduced first (FFmpeg n9.1).** `-map 0 -map_metadata -1` on a Matroska file with an attached file failed (*Attachment stream has no mimetype tag*), so nothing could be exported; a PNG or JPEG cover in a FLAC kept its `secret workflow` text in the clean copy.
+
+**What changed.** `media_export.rs::remux` maps `0:V?`, `0:a?`, `0:s?` only; `strip_jpeg` walks every scan, drops the MPF index and anything after the end marker, and refuses a picture cut off inside a scan; `run_until` stops FFmpeg after 60 s plus 1 s per MiB and keeps its error text. The Grid wizard's clean export uses the same functions.
+
+**Evidence.** `media_export` and `grid_export` tests with real FFmpeg fixtures (attached file, FLAC cover, no temp file left). A real progressive JPEG and a real baseline JPEG with restart markers, both with a comment and appended text: 0 differing pixels after cleaning, no trace of the text. Full Rust lib suite (`--test-threads=1`) and clippy `-D warnings`: **2609 passed; 0 failed**, clean.
+
+**Open.** Native save dialog on Linux and Windows. No C2PA or timestamp (`tIME`) removal; neither was in this item.
+
+## Movie Maker LTX-only movies (UX-22d7b4, 0.4.29, 2026-12-22)
+
+**What changed.** `render.family` names a default model that is not MiniMax H3 (always with `render.model`; TS and `movie_store.rs`). `sceneFamily` is the one answer to what a scene is made with (its own model, else the default) for joins, canvas, lengths, sampling, LoRAs, hand-over, Prompt Forge, planning and assembly. `setMovieModel` converts scenes that follow the default when the family changes and pins made and locked ones to the model they were made with. *Auto* aspect is refused only for a scene whose family differs from the default's. An LTX scene never gets a planned or automatic reference; the plan's notes say what was left out.
+
+**Gates (this host, CPU/fixture).** `typecheck` clean; `test:core` **343/0**; full `test:ui` **176 files / 2901 tests**; `test:layout` (Chromium) and build green; Rust lib **2606/0** (`--test-threads=1`), clippy `-D warnings` clean. A fixture with only an LTX model installed makes a new movie, adds scenes and hands one over; another switches the model both ways.
+
+**Open.** No LTX-only movie made on a real GPU; no native click-through.
+
+## Movie Maker LTX scene writer (UX-22d7b3, 0.4.29, 2026-12-22)
+
+**What changed.** `sceneForgeJob` picks the writer by the scene's family: H3 scenes keep the Director request unchanged, LTX scenes go to the node pack's `/dasiwa/llm/write` (`write_for: "LTX 2.3"`) with the brief from `ltxForgeRequest`. Pictures are attached only with *See pictures* on and when the scene opens on one, because the writer's guide reads the first picture as the opening one. `fitPlan` turns a planned seamless join beside an LTX scene into a cut in the outline, the proposal and on apply; scene requests name the right video model; the proposal shows LTX lengths.
+
+**Gates (this host, CPU/fixture).** `typecheck` clean; `test:core` **340/0**; full `test:ui` 176 files / 2899 tests, green on the second run (the first failed two untouched tests, `NativeVideo` and `Workbench.part3`, both green alone twice); `test:layout` (Chromium) and build green. No native code changed since the 2606/0 Rust run of UX-22d7b2.
+
+**Real model, prompt only.** The pack's `ltx.md` guide with a brief in DEAS's format, sent directly to a local 35B model (not through the pack's route), gave one 103-word paragraph with the look, the quoted line and both pictures in their order.
+
+**Open.** The route end to end from the app, the owner's verdict on LTX prompts, any LTX video made from them. The pack's write route has no cancel: Stop drops the answer, the model still finishes.
+
+## Movie Maker LTX scene inputs (UX-22d7b2, 0.4.29, 2026-12-22)
+
+**What changed.** `ltxParts` hands an LTX scene's first/last frame, keyframe pictures (at most 8, second and strength) and source clip over in one take (`WizardHandoff.mixed`), always with an explicit source strength (`inputs.sourceStrength`, 0–1, only with a source; TS and `movie_store.rs`). `SceneInputs` shows the role bar above LTX's plain list, as Generate does; before, the LTX layout had none. Switching a scene between H3 and LTX removes references and source clip after a question. Keyframes the user set survive label edits in the media pool and a new plan (both would have removed them; found in review, pinned by tests).
+
+**Gates (this host, CPU/fixture).** `typecheck` clean; `test:core` **339/0**; full `test:ui` **176 files / 2898 tests**; `test:layout` (Chromium) and build green; Rust lib **2606/0** (`--test-threads=1`), clippy `-D warnings` clean. The submitted Generate intent is checked for frames, keyframe 60 at 2.5 s, source clip and strength together.
+
+**Open.** No real LTX run with keyframes or a source clip from Movie Maker; no native click-through. Source clips are read at their own frame rate (existing Generate limit).
+
+## Movie Maker LTX scenes (UX-22d7b1, 0.4.29, 2026-12-22)
+
+**What changed.** A segment may carry `family` (`ltx-2` or `ltx-2.5`, always with `model`; validated in TS and `movie_store.rs`). `setShotModel` drops the other family's LoRAs and Steps/CFG, `cutForeignSeams` keeps seamless joins between H3 scenes only (also after removing a scene or applying a plan). `shotHandoff` hands over the LTX model, frames, the movie canvas, its starting sampling and 24 fps; `sceneActualSeconds` follows `videoFrames` (8k+1). `assembleMovie` stitches a film with an LTX scene natively.
+
+**Defect found and fixed.** A single movie scene ran as the next step of the user's own Continuity (H3: captured into the user's session) or Storyboard (LTX: its text joined to the scene prompt) when that was switched on in Generate. Reproduced for both families in `Workbench.wizard.test.tsx` before the fix.
+
+**Gates (this host, CPU/fixture).** `typecheck` clean; `test:core` **336/0** (new `tests/movieLtx.test.ts`, 7 tests); full `test:ui` 175 files / 2896 tests, green on the second run; the first run failed `Workbench.dials` (untouched; also failed on the unmodified base this day, 3/3 green alone); build and `test:layout` (Chromium) green; Rust lib **2606/0** (`--test-threads=1`), clippy `-D warnings` clean.
+
+**Open.** No LTX or mixed H3 + LTX film has been made on a real GPU: picture size, loudness and look across the cut are unproven, and LTX lengths up to Movie Maker's 15 s are not measured. No native click-through.
+
+## Movie Maker run preview (UX-22d7d, 0.4.29, 2026-12-22)
+
+**What changed.** `src/lib/movieRunPreview.ts::previewMovieRun` walks the run's own `nextMovieStep`, records each step as made on a copy of the manifest and returns the ordered steps plus the end (done, blocked, or refused by a hand-over). `MovieMaker.tsx` passes the real `shotHandoff`/`chainHandoff`/`musicHandoff` checks; `MovieRunPreview.tsx` shows the list while nothing runs.
+
+**Gates (this host, CPU/fixture).** `typecheck` clean; `test:core` **329/0** (new `tests/movieRunPreview.test.ts`, 5 tests: chain/scene/film/music/mix order with exact H3 lengths and an unchanged manifest, remake and blend, finished scenes remade with a chain, chosen track and H3 audio-reference mode, every early stop); `npm run build` and `test:layout` (Chromium) green; full `test:ui` **175 files / 2892 tests** green on the second run. The first run failed one untouched test (`Workbench.part2`, issue #84), which passed 3/3 alone; a full run of the unmodified base failed a different one (`Workbench.dials`), so both are recorded as load-dependent flakes, not fixed here. The extended *Make the movie* fixture checks the list before the start, its absence during the run and the nothing-left note after it.
+
+**Open.** Native Linux/Windows click-through and a real run compared with its preview. The preview covers checks known before the start, not failures during generation.
+
+## P-02d — streamed TVE post output for generation rows (slices d1 + d2, CPU gates, 2026-12-21)
+
+Owner decisions 2026-12-21 (all recommendations): the streamed chain reads the in-memory decoded frames (not the encoded Original); activation follows the existing policy (automatic under memory pressure plus the Stream switch); scope = the chains `streamable()` already admits.
+
+**Implementation (0.4.29).** `sam3_video_window.py`: the TVE stream core became source-agnostic (`_stream_enhance` reads `windows(length, interrupt)`; `relay_keyframe_batch`/`relay_windows` take the same factory), the file path (`stream_enhance_save`) is unchanged in behaviour, and `stream_post_save` + `DEAS_VideoPostStreamSave` feed it views of the decoded IMAGE batch (`tensor_windows`). Frames, audio and the four model inputs are lazy behind a required eager `baseline` filename (`check_lazy_status` validates the file). Native: `jobs_video::stream_post` (`streamDecode` + `videoPost`) skips the whole-clip chain and gate in `post_with_context` and converts saver `7` after the family compile (`stream_post_saver`: house encode/naming kept, `pingpong`/`pass_frames` dropped, `baseline=["B7",1]`, loaders via the shared `jobs_video_post::stream_models`); the fused decode streams now require no `videoPost` (`stream_decode`). Validation admits `post_streamable` chains (no RTX, loop, De-rope, non-RIFE frame generation) and drops H3's latent-upscale requirement for them; Face Refine, segment export and animated containers stay refused. `stream_candidate`, `footprint` (the decode batches stay counted, RelayVSR's output does not) and the auto-activation wording follow; an automatically activated job on a backend without the saver (`post_stream_ready` ABI check) falls back to the full path with a Logs line. Studio: `postStreamable` (TS mirror), reason chain and missing-node name follow the path; hint/requires/fullImage reworded in eight locales; search aliases.
+
+**CPU evidence (this host, owned Core `3345662d`, dev pack `1e2a4a47`).**
+- Python oracles (`test_sam3_video_window.py --comfy-root <owned Core>`, `DEAS_TEST_UPSCALE_MODEL=2x-AnimeSharpV4_RCAN`, `DEAS_TEST_RIFE_MODEL=rife_v4.26`, CPU): **72/72** (65 before + 7). The in-memory saver equals the whole-clip Core `ImageUpscaleWithModel`/`FrameInterpolate` on the same frames within 2e-3 for windows 5/7/24 with ×1/×2, and the whole-clip Core RelayVSR (`RelayVSRConditioning` + 1-step sampler stand-in + `VSRDecode`, random-weight release-architecture Flash decoder) within 1e-5 for windows 7/16/34 with the keyframe model run once on the same keyframes; the decoded batch is bit-identical afterwards; Auto bit-depth rule, ABI/lazy-gate and refusal contracts pinned. The refactor kept every existing file-source oracle green. Core-free run 23/23 (5 skipped).
+- Real executor probe (`tools/verify_video_postprocess.py`, real Core executor + dev-pack house saver as B7): **32/32** (26 before + 6). Streamed saver: loader and upscale run only after the encoded Original exists; ok = ×2 product with audio, loader failure / upscale failure / interrupt keep the Original, a failing baseline saver blocks every post root; negative control: the same saver with eager inputs loads the post model before the Original (caught). The upscaler there is a recording nearest-×2 stand-in: scheduling and products, not model numerics.
+- Offline graph validation (`dump_tve_graphs` → `validate_video_graphs.py`): all 7 new streamed graphs (H3/LTX/Wan × RelayVSR+RIFE and model upscale, H3 + latent upscale + RelayVSR) `valid=True` with every expected root (`7`, `B7`, `P`). The validator's model config lists no `frame_interpolation` folder, which already failed the pre-existing `*_tve_rife` graphs; with a scratch config copy adding it every graph in the dump validates.
+- Gates: Rust lib **2606 passed / 0 failed** (`--test-threads=1`, `TMPDIR` outside `/tmp`), clippy `-D warnings` clean, rustfmt on the touched files; `typecheck` clean, `test:core` **324/0**, `test:ui` **175 files / 2892 tests**.
+
+**Open.** No real GPU run yet: the reported H3 + RelayVSR ×2 case (2432×1408×192) streamed on an isolated backend with measured RAM/VRAM, and a visual comparison against the whole-clip product, ride the P-02 GPU session. No native click-through of the Stream switch with TVE on.
 
 ## P-02c2 — the Wan graph wiring, admission coverage and the door (slice + gates, 2026-12-15)
 

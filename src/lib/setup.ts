@@ -52,6 +52,10 @@ export interface NativeInstallPlan {id:string;ggufRef?:string;reopenId?:string;r
 export interface NativeInstallStatus {state:'idle'|'running'|'succeeded'|'failed'|'cancelled';stepId:string|null;logs:string[];error:string|null}
 export interface NativeBackendStatus {state:'starting'|'running'|'failed'|'stopped';endpoint:string|null;error:string|null;generationReady:false}
 export interface DependencyCheck {id:string;ok:boolean}
+/** The build recorded as installed on disk versus the running image's compile-time version (issue #113). */
+export interface NativeAppVersion {running:string;installed:string}
+/** What a documentation refresh wrote into the environment (issue #113). */
+export interface NativeDocsUpdate {files:number;commit:string;path:string}
 export type SetupPlan = {version:2;provisioningAvailable:false;status:'NOT INSTALLED';route:'managed'} & NativeInstallRequest;
 export function setupPlan(state: SetupState): SetupPlan|null {
  if(activeSetupStep(state)!=='review'||! /^[\w./-]{1,120}$/.test(state.comfyRef)) return null;

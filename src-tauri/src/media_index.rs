@@ -10,7 +10,7 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -28,8 +28,9 @@ const FILE: &str = "media-index.sqlite3";
 const BACKUPS: &str = "media-index-backups";
 const LATEST: &str = "latest.json";
 const FORMAT: &str = "deas-media-index";
-/// 2 adds `items.review` (L-06 M6); version 1 databases and backups are migrated/accepted.
-const SCHEMA: i64 = 3;
+/// 2 adds `items.review` (L-06 M6), 4 `item_overrides` (L-07 F9); older databases and backups are
+/// migrated/accepted.
+const SCHEMA: i64 = 4;
 const REVIEW_KEEP: &str = "keep";
 const KEEP_DAILY: usize = 7;
 const KEEP_RESTORE: usize = 3;
@@ -51,10 +52,16 @@ const MAX_PLATFORM: usize = 40;
 const MAX_URL: usize = 2048;
 const MAX_RELEASE_NOTE: usize = 1024;
 const MAX_SOURCES: usize = 60;
+/// Metadata a user may edit in the index (PLAN L-07 F9). Edited values win over the file's own in
+/// full-text search and the Model/Family filters and facets; the file itself is never rewritten.
+pub(crate) const OVERRIDE_KEYS: [&str; 5] = ["prompt", "model", "family", "seed", "sampler"];
+/// Bytes per edited value (prompt-sized).
+const MAX_OVERRIDE: usize = 8 * 1024;
 /// SQL condition (with `?1` = item id) for an item that holds no user data at all.
 const EMPTY_ITEM: &str = "rating IS NULL AND notes = '' AND review IS NULL
    AND NOT EXISTS (SELECT 1 FROM item_tags WHERE item = ?1)
    AND NOT EXISTS (SELECT 1 FROM item_releases WHERE item = ?1)
+   AND NOT EXISTS (SELECT 1 FROM item_overrides WHERE item = ?1)
    AND NOT EXISTS (SELECT 1 FROM item_sources WHERE item = ?1 OR source = ?1)";
 
 static DATA: OnceLock<PathBuf> = OnceLock::new();
@@ -151,6 +158,16 @@ pub struct ItemData {
     pub sources: Vec<Link>,
     /// Files made from this one.
     pub uses: Vec<Link>,
+    /// User-edited metadata by `OVERRIDE_KEYS` key (PLAN L-07 F9).
+    pub overrides: BTreeMap<String, String>,
+}
+
+/// One edited metadata value.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Override {
+    pub key: String,
+    pub value: String,
 }
 
 /// A manual record that a file was posted somewhere. Recording only: DEAS uploads nothing.
@@ -198,6 +215,12 @@ pub struct Change {
     /// Removes the record for this platform.
     #[serde(default)]
     pub remove_release: Option<String>,
+    /// Sets one edited metadata value (PLAN L-07 F9).
+    #[serde(default)]
+    pub set_override: Option<Override>,
+    /// Removes the edited value for this key.
+    #[serde(default)]
+    pub clear_override: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -301,6 +324,8 @@ struct BackupItem {
     /// Paths of the files this one was made from (each is an item of the same backup).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sources: Vec<Link>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    overrides: BTreeMap<String, String>,
     #[serde(default)]
     updated: i64,
 }
@@ -440,6 +465,41 @@ fn valid_release(r: &Release) -> Result<Release, String> {
     })
 }
 
+fn override_key(key: &str) -> Result<&'static str, String> {
+    OVERRIDE_KEYS
+        .iter()
+        .find(|k| **k == key)
+        .copied()
+        .ok_or_else(|| format!("Unknown metadata field: {key}"))
+}
+
+/// A trimmed edited value: not empty (clear it instead), at most 8 KiB, no control characters
+/// besides newline and tab.
+fn valid_override(o: &Override) -> Result<(&'static str, String), String> {
+    let key = override_key(&o.key)?;
+    let value = o.value.trim();
+    if value.is_empty() {
+        return Err("An edited value cannot be empty; remove it instead".into());
+    }
+    if value.len() > MAX_OVERRIDE
+        || value
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Err(format!(
+            "Edited metadata is at most {} KiB of text",
+            MAX_OVERRIDE / 1024
+        ));
+    }
+    Ok((key, value.to_owned()))
+}
+
+/// SQL for a file's effective `key` (edited value, else the cached `f.<column>`); needs `files f`
+/// joined with `items i` on the path. `key` and `column` are crate constants, never user input.
+fn effective(key: &str, column: &str) -> String {
+    format!("coalesce((SELECT o.value FROM item_overrides o WHERE o.item = i.id AND o.key = '{key}'), f.{column})")
+}
+
 fn valid_kind(kind: &str) -> bool {
     !kind.is_empty()
         && kind.len() <= 16
@@ -563,6 +623,10 @@ impl Store {
                CHECK (item <> source)
              ) WITHOUT ROWID;
              CREATE INDEX IF NOT EXISTS item_sources_by_source ON item_sources(source);
+             CREATE TABLE IF NOT EXISTS item_overrides (
+               item INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+               key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (item, key)
+             ) WITHOUT ROWID;
              CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
                name, prompt, model, loras, tags, notes, tokenize = 'unicode61 remove_diacritics 2'
              );
@@ -594,7 +658,9 @@ impl Store {
             .map_err(db)?;
         conn.execute(
             "INSERT INTO search (rowid, name, prompt, model, loras, tags, notes)
-             SELECT f.id, f.name, coalesce(f.prompt, ''), coalesce(f.model, ''),
+             SELECT f.id, f.name,
+               coalesce((SELECT o.value FROM items i JOIN item_overrides o ON o.item = i.id WHERE i.path = f.path AND o.key = 'prompt'), f.prompt, ''),
+               coalesce((SELECT o.value FROM items i JOIN item_overrides o ON o.item = i.id WHERE i.path = f.path AND o.key = 'model'), f.model, ''),
                coalesce((SELECT group_concat(lora, ' ') FROM file_loras WHERE file = f.id), ''),
                coalesce((SELECT group_concat(t.tag, ' ') FROM items i JOIN item_tags t ON t.item = i.id WHERE i.path = f.path), ''),
                coalesce((SELECT notes FROM items WHERE path = f.path), '')
@@ -769,6 +835,7 @@ impl Store {
                         releases: vec![],
                         sources: vec![],
                         uses: vec![],
+                        overrides: BTreeMap::new(),
                     });
                 };
                 let mut query = self
@@ -789,9 +856,20 @@ impl Store {
                     releases: Self::releases_of(&self.db, id)?,
                     sources: Self::links(&self.db, "SELECT s.path, l.kind FROM item_sources l JOIN items s ON s.id = l.source WHERE l.item = ?1 ORDER BY s.path", id)?,
                     uses: Self::links(&self.db, "SELECT o.path, l.kind FROM item_sources l JOIN items o ON o.id = l.item WHERE l.source = ?1 ORDER BY o.path", id)?,
+                    overrides: Self::overrides_of(&self.db, id)?,
                 })
             })
             .collect()
+    }
+
+    fn overrides_of(conn: &Connection, id: i64) -> Result<BTreeMap<String, String>, String> {
+        let mut query = conn
+            .prepare_cached("SELECT key, value FROM item_overrides WHERE item = ?1")
+            .map_err(db)?;
+        let rows = query
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)
     }
 
     fn releases_of(conn: &Connection, id: i64) -> Result<Vec<Release>, String> {
@@ -957,6 +1035,16 @@ impl Store {
             .as_deref()
             .map(clean_platform)
             .transpose()?;
+        let set_override = change
+            .set_override
+            .as_ref()
+            .map(valid_override)
+            .transpose()?;
+        let clear_override = change
+            .clear_override
+            .as_deref()
+            .map(override_key)
+            .transpose()?;
         // Validate and fingerprint every file before anything is written.
         let mut prepared = Vec::with_capacity(paths.len());
         for path in &paths {
@@ -1065,6 +1153,21 @@ impl Store {
                      ON CONFLICT(item, platform) DO UPDATE SET platform = excluded.platform, url = excluded.url,
                        posted = excluded.posted, note = excluded.note",
                     params![id, r.platform, r.url, r.posted, r.note],
+                )
+                .map_err(db)?;
+            }
+            if let Some(key) = clear_override {
+                tx.execute(
+                    "DELETE FROM item_overrides WHERE item = ?1 AND key = ?2",
+                    params![id, key],
+                )
+                .map_err(db)?;
+            }
+            if let Some((key, value)) = &set_override {
+                tx.execute(
+                    "INSERT INTO item_overrides (item, key, value) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(item, key) DO UPDATE SET value = excluded.value",
+                    params![id, key, value],
                 )
                 .map_err(db)?;
             }
@@ -1278,12 +1381,12 @@ impl Store {
         add(
             Facet::Model,
             query.model.clone().map(Value::Text),
-            "f.model = ?",
+            &format!("{} = ?", effective("model", "model")),
         );
         add(
             Facet::Family,
             query.family.clone().map(Value::Text),
-            "coalesce(f.family, '') = ?",
+            &format!("coalesce({}, '') = ?", effective("family", "family")),
         );
         add(
             Facet::Rating,
@@ -1329,10 +1432,11 @@ impl Store {
     fn facet(&self, query: &Query, facet: Facet) -> Result<Vec<Bucket>, String> {
         let (filter, values) = Self::conditions(query, Some(facet));
         let base = "FROM files f LEFT JOIN items i ON i.path = f.path";
+        let (model, family) = (effective("model", "model"), effective("family", "family"));
         let sql = match facet {
             Facet::Media => format!("SELECT f.media, count(*) {base} WHERE {filter} GROUP BY 1 ORDER BY 2 DESC, 1"),
-            Facet::Model => format!("SELECT f.model, count(*) {base} WHERE {filter} AND f.model IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {FACET_LIMIT}"),
-            Facet::Family => format!("SELECT coalesce(f.family, ''), count(*) {base} WHERE {filter} GROUP BY 1 ORDER BY 2 DESC, 1"),
+            Facet::Model => format!("SELECT {model}, count(*) {base} WHERE {filter} AND {model} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {FACET_LIMIT}"),
+            Facet::Family => format!("SELECT coalesce({family}, ''), count(*) {base} WHERE {filter} GROUP BY 1 ORDER BY 2 DESC, 1"),
             Facet::Rating => format!("SELECT coalesce(i.rating, 0), count(*) {base} WHERE {filter} GROUP BY 1 ORDER BY 1 DESC"),
             Facet::Month => format!("SELECT strftime('%Y-%m', f.modified, 'unixepoch', 'localtime'), count(*) {base} WHERE {filter} GROUP BY 1 ORDER BY 1 DESC LIMIT {FACET_LIMIT}"),
             Facet::Lora => format!("SELECT l.lora, count(DISTINCT f.id) {base} JOIN file_loras l ON l.file = f.id WHERE {filter} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {FACET_LIMIT}"),
@@ -1490,6 +1594,7 @@ impl Store {
                 review,
                 releases: Self::releases_of(&self.db, id)?,
                 sources: Self::links(&self.db, "SELECT s.path, l.kind FROM item_sources l JOIN items s ON s.id = l.source WHERE l.item = ?1 ORDER BY s.path", id)?,
+                overrides: Self::overrides_of(&self.db, id)?,
                 updated,
             });
         }
@@ -1593,6 +1698,18 @@ impl Store {
             {
                 return Err(format!("Invalid backup entry for {}", item.path));
             }
+            item.overrides = item
+                .overrides
+                .iter()
+                .map(|(key, value)| {
+                    valid_override(&Override {
+                        key: key.clone(),
+                        value: value.clone(),
+                    })
+                    .map(|(k, v)| (k.to_owned(), v))
+                })
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("Invalid backup entry for {}: {e}", item.path))?;
             items.insert(item.path.clone(), item);
         }
         let current = self.export()?;
@@ -1611,7 +1728,7 @@ impl Store {
         };
         let tx = self.db.transaction().map_err(db)?;
         tx.execute_batch(
-            "DELETE FROM item_sources; DELETE FROM item_releases; DELETE FROM item_tags; DELETE FROM items;",
+            "DELETE FROM item_overrides; DELETE FROM item_sources; DELETE FROM item_releases; DELETE FROM item_tags; DELETE FROM items;",
         )
         .map_err(db)?;
         // A file that is only some export's source carries no data of its own but must stay an item.
@@ -1626,6 +1743,7 @@ impl Store {
                 && item.review.is_none()
                 && item.releases.is_empty()
                 && item.sources.is_empty()
+                && item.overrides.is_empty()
                 && !referenced.contains(item.path.as_str())
             {
                 continue;
@@ -1645,6 +1763,13 @@ impl Store {
                     )
                     .map_err(db)?;
                 }
+            }
+            for (key, value) in &item.overrides {
+                tx.execute(
+                    "INSERT INTO item_overrides (item, key, value) VALUES (?1, ?2, ?3)",
+                    params![id, key, value],
+                )
+                .map_err(db)?;
             }
             let mut unique = HashSet::new();
             for tag in &item.tags {

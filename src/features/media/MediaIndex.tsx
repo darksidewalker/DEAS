@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
-import { getIndexItems, INDEX_CHANGED, indexFacets, parseTags, RELEASE_PLATFORMS, setIndexItems, type IndexBucket, type IndexChange, type IndexFacet, type IndexFilters, type IndexItem, type IndexLink, type IndexResult } from '../../lib/mediaIndex';
+import { getIndexItems, INDEX_CHANGED, indexFacets, overrideKeys, parseTags, type OverrideKey, RELEASE_PLATFORMS, setIndexItems, type IndexBucket, type IndexChange, type IndexFacet, type IndexFilters, type IndexItem, type IndexLink, type IndexResult } from '../../lib/mediaIndex';
 import '../../components/confirmDialog.css';
 
 const NONE='\u2205none';
@@ -13,6 +13,7 @@ export function IndexDetails({path,onOpen}:{path:string;onOpen?:(path:string)=>v
  const {t}=useI18n();
  const [item,setItem]=useState<IndexItem|null>(null);
  const [tags,setTags]=useState(''),[notes,setNotes]=useState('');
+ const [ovKey,setOvKey]=useState<OverrideKey>('prompt'),[ovValue,setOvValue]=useState('');
  const [relPlatform,setRelPlatform]=useState('Civitai'),[relUrl,setRelUrl]=useState(''),[relDate,setRelDate]=useState(todayLocal()),[relNote,setRelNote]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const revision=useRef(0);
@@ -60,6 +61,17 @@ export function IndexDetails({path,onOpen}:{path:string;onOpen?:(path:string)=>v
    </form>
    {item?.sources?.length?<div data-media-sources><span>{t('media.release.madeFrom')}</span>{item.sources.map((link:IndexLink)=><button type="button" key={`${link.path}:${link.kind}`} disabled={!onOpen} title={link.path} onClick={()=>onOpen?.(link.path)}>{link.path.split(/[\\/]/).at(-1)??link.path} <span className="media-help">{t(`media.release.kind.${link.kind}`)}</span></button>)}</div>:null}
    {item?.uses?.length?<div data-media-uses><span>{t('media.release.usedIn')}</span>{item.uses.map((link:IndexLink)=><button type="button" key={`${link.path}:${link.kind}`} disabled={!onOpen} title={link.path} onClick={()=>onOpen?.(link.path)}>{link.path.split(/[\\/]/).at(-1)??link.path} <span className="media-help">{t(`media.release.kind.${link.kind}`)}</span></button>)}</div>:null}
+  </section>
+  {/* PLAN L-07 F9: edited metadata wins in search and the Model/Family filters; the file itself is never rewritten. */}
+  <section className="media-release media-overrides" data-media-overrides aria-label={t('media.override.title')}>
+   <span className="media-release-title">{t('media.override.title')}</span>
+   {overrideKeys.filter(k=>item?.overrides?.[k]!==undefined).map(k=>{const value=item!.overrides![k]!;const label=t(`media.override.key.${k}`);return <div key={k} className="media-release-row" data-media-override={k}><span>{label}</span><span className="media-release-url" title={value}>{value}</span><span className="media-help">{t('media.override.edited')}</span><button type="button" disabled={busy} aria-label={t('media.override.clear',{key:label})} onClick={()=>void apply({clearOverride:k})}>×</button></div>;})}
+   <form data-media-override-form onSubmit={e=>{e.preventDefault();if(!item||busy||!ovValue.trim())return;void apply({setOverride:{key:ovKey,value:ovValue}}).then(()=>setOvValue(''));}}>
+    <select value={ovKey} disabled={busy||!item} aria-label={t('media.override.key')} onChange={e=>{const k=e.target.value as OverrideKey;setOvKey(k);setOvValue(item?.overrides?.[k]??'');}}>{overrideKeys.map(k=><option key={k} value={k}>{t(`media.override.key.${k}`)}</option>)}</select>
+    <input value={ovValue} maxLength={8192} disabled={busy||!item} aria-label={t('media.override.value')} placeholder={t('media.override.value')} onChange={e=>setOvValue(e.target.value)}/>
+    <button type="submit" className="wb-dock-action" disabled={busy||!item||!ovValue.trim()}>{t('media.override.save')}</button>
+   </form>
+   <p className="media-help">{t('media.override.hint')}</p>
   </section>
   {error&&<p className="media-error" role="alert">{error}</p>}
  </section>;

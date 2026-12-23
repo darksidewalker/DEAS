@@ -103,7 +103,8 @@ const H3_INPUT_SCALING: [&str; 7] = [
     "Long side with divisible crop",
 ];
 /// Every class the three graphs can emit; prepare() checks each against object_info.
-pub(crate) const VIDEO_NODES: [&str; 44] = [
+pub(crate) const VIDEO_NODES: [&str; 45] = [
+    "DEAS_H3ClipLoad",
     "DEAS_H3StreamVideoSave",
     "DEAS_LTXStreamVideoSave",
     "DEAS_WanStreamVideoSave",
@@ -203,8 +204,13 @@ pub(crate) fn dial_blend_steps(steps: u64) -> u64 {
 /// exclude segment export and full-IMAGE post-processing.
 pub(crate) fn stream_candidate(i: &Value) -> bool {
     let family = i["family"].as_str().unwrap_or_default();
+    // A saved clip's refine pass is always streamed; it has no switch to turn on.
+    if crate::jobs_clip_refine::is_clip_refine(i) {
+        return false;
+    }
+    let post = i.get("videoPost");
     let scoped = if is_h3(family) {
-        i.get("latentUpscale").is_some()
+        i.get("latentUpscale").is_some() || post.is_some()
     } else if is_ltx(family) || is_wan(family) {
         true
     } else {
@@ -221,7 +227,7 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
     is_video(i)
         && scoped
         && continuity.is_none_or(|c| c["continuity"]["outputMode"] != "segment")
-        && i.get("videoPost").is_none()
+        && post.is_none_or(crate::jobs_video_post::post_streamable)
         && i.get("faceRefine").is_none()
         && !matches!(
             i["output"]["container"].as_str(),
@@ -229,11 +235,39 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
         )
 }
 
+/// The fused bounded decode-to-encoder savers (P-02a–c): `streamDecode` on a row without a TVE chain.
+pub(crate) fn stream_decode(i: &Value) -> bool {
+    crate::jobs_clip_refine::is_clip_refine(i)
+        || (i["streamDecode"] == true && i.get("videoPost").is_none())
+}
+
+/// P-02d: `streamDecode` on a row with a (streamable) TVE chain bounds the processed output instead:
+/// the decode stays the house one, saver "7" runs the chain window by window from those frames.
+pub(crate) fn stream_post(i: &Value) -> bool {
+    i["streamDecode"] == true && i.get("videoPost").is_some()
+}
+
+/// Turns the house saver "7" (fed the un-processed frames by `post_with_context`) into the
+/// windowed post saver behind the baseline `B7` filename. Encoding/naming settings are kept.
+fn stream_post_saver(g: &mut Value, i: &Value) -> Result<(), String> {
+    if g["7"]["class_type"] != "DaSiWa_EnhancedVideoCombine" || g.get("B7").is_none() {
+        return Err("Streamed post-processing needs the house saver 7 and the baseline B7".into());
+    }
+    let inputs = g["7"]["inputs"].as_object_mut().unwrap();
+    inputs.remove("pingpong");
+    inputs.remove("pass_frames");
+    inputs.insert("baseline".into(), json!(["B7", 1]));
+    g["7"]["class_type"] = json!(crate::jobs_video_post::POST_STREAM_SAVER);
+    crate::jobs_video_post::stream_models(g, &i["videoPost"]);
+    Ok(())
+}
+
 pub(crate) fn is_video(intent: &Value) -> bool {
     intent["recipeId"] == "video-generation"
         || crate::jobs_video_post::is_enhance(intent)
         || is_join(intent)
         || crate::jobs_face_refine::is_face_refine(intent)
+        || crate::jobs_clip_refine::is_clip_refine(intent)
 }
 
 pub(crate) fn is_join(intent: &Value) -> bool {
@@ -972,6 +1006,7 @@ pub(crate) fn still_dial_rack(i: &Value) -> Option<String> {
 /// prepare() must look up the pinned clip's frame count before compiling this intent.
 pub(crate) fn needs_source_frames(i: &Value) -> bool {
     is_video(i)
+        && !crate::jobs_clip_refine::is_clip_refine(i)
         && i["family"] == "minimax-h3"
         && (((i.get("latentUpscale").is_some() || i["videoPost"].get("derope").is_some())
             && i["h3"]["continuity"]["capture"] == true
@@ -1769,8 +1804,9 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         if !is_h3(family) && !is_ltx(family) && !is_wan(family) {
             return Err("streamDecode requires MiniMax H3, LTX or Wan video rows".into());
         }
-        if is_h3(family) && i.get("latentUpscale").is_none() {
-            return Err("streamDecode requires H3 latent upscale or regenerate".into());
+        // P-02d: with a TVE chain the bound is the processed output, so H3 needs no upscale then.
+        if is_h3(family) && i.get("latentUpscale").is_none() && i.get("videoPost").is_none() {
+            return Err("streamDecode requires H3 latent upscale or regenerate, or a streamable TVE post chain".into());
         }
         // Wan has no continuity concept; H3 and LTX exclude segment export.
         let stream_continuity = if is_h3(family) {
@@ -1783,8 +1819,13 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         if stream_continuity.is_some_and(|c| c["continuity"]["outputMode"] == "segment") {
             return Err("streamDecode requires the full timeline; new-segment decode needs the pack's exact crop and audio wiring".into());
         }
-        if i.get("videoPost").is_some() || i.get("faceRefine").is_some() {
-            return Err("streamDecode cannot run full-IMAGE post-processing (TVE, De-rope, Seamless loop or Face Refine)".into());
+        if i.get("faceRefine").is_some() {
+            return Err("streamDecode cannot run Face Refine: full-IMAGE post-processing needs the whole decoded clip".into());
+        }
+        if i.get("videoPost")
+            .is_some_and(|p| !crate::jobs_video_post::post_streamable(p))
+        {
+            return Err("streamDecode streams only model upscale or RelayVSR with optional RIFE; RTX refine/frame generation, Seamless loop and De-rope are full-IMAGE stages that need the whole clip".into());
         }
         if matches!(
             i["output"]["container"].as_str(),
@@ -2062,6 +2103,9 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     if crate::jobs_face_refine::is_face_refine(i) {
         return crate::jobs_face_refine::compile(i);
     }
+    if crate::jobs_clip_refine::is_clip_refine(i) {
+        return crate::jobs_clip_refine::compile(i);
+    }
     if crate::jobs_video_post::is_enhance(i) {
         return crate::jobs_video_post::compile_enhance(i);
     }
@@ -2070,6 +2114,9 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         "wan" => wan(i)?,
         _ => h3(i),
     };
+    if stream_post(i) {
+        stream_post_saver(&mut graph, i)?;
+    }
     if let Some(data) = transition_data(i)? {
         transition_graph(&mut graph, &data);
     }
@@ -2122,7 +2169,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
 /// LoRAs, then the experimental Dial Rack (H3 only), then the Options patches, then the family's
 /// feed-forward chunking; returns the final model link.
 /// `clip` is `None` for model-only chains (Wan high/low, H3).
-fn model_chain(
+pub(crate) fn model_chain(
     g: &mut Value,
     prefix: &str,
     mut model: Value,
@@ -2296,6 +2343,8 @@ fn post_with_context(
     context: Option<(Value, u64, u64)>,
 ) -> (Value, Value, Option<Value>) {
     match i.get("videoPost") {
+        // The streamed saver runs the chain itself, behind its own lazy baseline gate.
+        Some(_) if stream_post(i) => (images, frame_rate, audio),
         Some(p) => {
             let looped = p.get("loop").is_some();
             let (images, audio) =
@@ -2619,7 +2668,7 @@ fn ltx(i: &Value) -> Value {
             i,
         );
     }
-    if i["streamDecode"] == true {
+    if stream_decode(i) {
         // Keep the exact house encoding/naming settings; the stream node decodes the video pixels
         // and the full-timeline audio itself, so the eager decode/audio legs die and the savers
         // ride latents. Baseline-first ordering stays: B7 feeds 7's baseline.
@@ -2735,7 +2784,7 @@ fn wan(i: &Value) -> Result<Value, String> {
     if needs_post_baseline(i) {
         baseline_combine(&mut g, json!(["6", 0]), None, i["frameRate"].clone(), i);
     }
-    if i["streamDecode"] == true {
+    if stream_decode(i) {
         // Keep the exact house encoding/naming settings; the Wan stream saver decodes the video
         // pixels itself (the adapter replicates its stock window loop), so the eager decode leg
         // dies and the saver rides the KL latent. Wan rows are video-only and stream scope never
@@ -3047,7 +3096,12 @@ fn h3(i: &Value) -> Value {
     // With latent upscale the saver's audio comes from the upscale decode: pass it through the gate
     // too, else saver 7 pulls the upscale (and everything before it) ahead of the baseline B7.
     let audio = match audio {
-        Some(a) if upscale && !segment_capture && g["PG"]["inputs"].get("audio").is_none() => {
+        Some(a)
+            if upscale
+                && !segment_capture
+                && g.get("PG").is_some()
+                && g["PG"]["inputs"].get("audio").is_none() =>
+        {
             g["PG"]["inputs"]["audio"] = a;
             Some(json!(["PG", 1]))
         }
@@ -3117,7 +3171,7 @@ fn h3(i: &Value) -> Value {
         "7"
     };
     g["P"] = json!({"class_type":"DaSiWaH3ContinuityPublish","inputs":{"filename":[exporter,1],"ticket":["SP",2]}});
-    if i["streamDecode"] == true {
+    if stream_decode(i) {
         // Keep the exact house encoding/naming settings; no IMAGE or eager audio can pull U before B7.
         for (id, samples) in [("B7", json!(["SP", 0])), ("7", json!(["U", 0]))] {
             let saver = &mut g[id];
@@ -3165,6 +3219,9 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
     }
     if crate::jobs_face_refine::is_face_refine(i) {
         return crate::jobs_face_refine::requirements(i);
+    }
+    if crate::jobs_clip_refine::is_clip_refine(i) {
+        return crate::jobs_clip_refine::requirements(i);
     }
     if crate::jobs_video_post::is_enhance(i) {
         return crate::jobs_video_post::requirements(&i["videoPost"]);

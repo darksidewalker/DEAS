@@ -580,6 +580,47 @@ pub(crate) fn relay_vsr_stream_ready(nodes: &Value) -> bool {
         && optional["relay_detail"][0] == "FLOAT"
 }
 
+/// The generation post stream saver (PLAN P-02d): house saver fields, a lazy IMAGE batch, an
+/// eager baseline filename, and lazy audio/models — an older install without the lazy gate must
+/// never run the chain ahead of the Original.
+pub(crate) fn post_stream_ready(nodes: &Value) -> bool {
+    let node = &nodes[crate::jobs_video_post::POST_STREAM_SAVER];
+    let required = &node["input"]["required"];
+    let optional = &node["input"]["optional"];
+    let lazy = |spec: &Value, kind: &str| spec[0] == kind && spec[1]["lazy"] == true;
+    let eager = |spec: &Value, kind: &str| {
+        spec[0] == kind && spec[1].get("lazy").is_none_or(|lazy| lazy == false)
+    };
+    node["output_node"] == true
+        && node["output"] == json!(["IMAGE", "STRING"])
+        && lazy(&required["images"], "IMAGE")
+        && eager(&required["baseline"], "STRING")
+        && [
+            ("frame_rate", "FLOAT"),
+            ("quality", "INT"),
+            ("filename_prefix", "STRING"),
+            ("save_output", "BOOLEAN"),
+        ]
+        .iter()
+        .all(|(key, kind)| eager(&required[*key], kind))
+        && [
+            ("audio", "AUDIO"),
+            ("upscale_model", "UPSCALE_MODEL"),
+            ("interp_model", "INTERP_MODEL"),
+            ("relay_model", "MODEL"),
+            ("relay_vae", "VAE"),
+        ]
+        .iter()
+        .all(|(key, kind)| lazy(&optional[*key], kind))
+        && [
+            ("multiplier", "INT"),
+            ("relay_detail", "FLOAT"),
+            ("relay_memory_saver", "BOOLEAN"),
+        ]
+        .iter()
+        .all(|(key, kind)| eager(&optional[*key], kind))
+}
+
 pub(crate) fn face_refine_stream_ready(nodes: &Value) -> bool {
     let window = |node: &Value| {
         let required = &node["input"]["required"];
@@ -642,7 +683,7 @@ fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
     let mut evidence = json!({
         "baseUrl":base.as_str(), "recipeId":"checkpoint-text-to-image-diagnostic", "version":1,
         "allowlist":{
-            "nodes":REQUIRED_NODES.iter().chain(OPTIONAL_NODES.iter()).chain(SIGMA_NODES.iter()).chain(OPTION_NODES.iter()).chain(crate::jobs_sam3::NODES.iter()).chain(crate::jobs_sam3_video::NODES.iter()).chain(crate::jobs_face_refine::ALLOW_NODES.iter()).chain(crate::jobs::H3_EDIT_NODES.iter()).chain(crate::jobs_video::VIDEO_NODES.iter()).chain(crate::jobs_video::H3_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_DIRECTOR_NODES.iter()).chain(crate::jobs_video::DIAL_NODES.iter()).chain(crate::jobs_video_post::POST_NODES.iter()).chain(crate::jobs_music::MUSIC_NODES.iter()).chain(crate::jobs_music::ace::NODES.iter()).filter(|name| definitions.contains_key(**name) && (**name != "DEAS_LyingSigmaSampler" || lying_sigma_ready(nodes)) && (**name != crate::jobs::ANIMA_LORA_NODE || anima_lora_ready(nodes)) && (**name != "DEAS_SAM3ShotMask" || sam3_shot_mask_ready(nodes)) && (**name != "DEAS_SAM3VideoWindow" || sam3_video_window_ready(nodes)) && (**name != "DEAS_H3FaceRefine" || face_refine_ready(nodes)) && (!crate::jobs_face_refine::STREAM_NODES.contains(*name) || face_refine_stream_ready(nodes)) && (**name != "DEAS_ImagePostprocessGate" || image_postprocess_ready(nodes)) && (**name != "DEAS_VideoPostprocessGate" || video_postprocess_ready(nodes)) && ((**name != "DEAS_H3StreamVideoSave" && **name != "DEAS_LTXStreamVideoSave" && **name != "DEAS_WanStreamVideoSave") || stream_saver_ready(nodes, name)) && (**name != "ModelPreviewOverrideKJ" || video_preview_ready(nodes)) && (**name != "DaSiWa_SeamlessLoop" || seamless_loop_ready(nodes))).collect::<Vec<_>>(),
+            "nodes":REQUIRED_NODES.iter().chain(OPTIONAL_NODES.iter()).chain(SIGMA_NODES.iter()).chain(OPTION_NODES.iter()).chain(crate::jobs_sam3::NODES.iter()).chain(crate::jobs_sam3_video::NODES.iter()).chain(crate::jobs_face_refine::ALLOW_NODES.iter()).chain(crate::jobs::H3_EDIT_NODES.iter()).chain(crate::jobs_video::VIDEO_NODES.iter()).chain(crate::jobs_video::H3_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_DIRECTOR_NODES.iter()).chain(crate::jobs_video::DIAL_NODES.iter()).chain(crate::jobs_video_post::POST_NODES.iter()).chain(crate::jobs_music::MUSIC_NODES.iter()).chain(crate::jobs_music::ace::NODES.iter()).filter(|name| definitions.contains_key(**name) && (**name != "DEAS_LyingSigmaSampler" || lying_sigma_ready(nodes)) && (**name != crate::jobs::ANIMA_LORA_NODE || anima_lora_ready(nodes)) && (**name != "DEAS_SAM3ShotMask" || sam3_shot_mask_ready(nodes)) && (**name != "DEAS_SAM3VideoWindow" || sam3_video_window_ready(nodes)) && (**name != "DEAS_H3FaceRefine" || face_refine_ready(nodes)) && (!crate::jobs_face_refine::STREAM_NODES.contains(*name) || face_refine_stream_ready(nodes)) && (**name != "DEAS_ImagePostprocessGate" || image_postprocess_ready(nodes)) && (**name != "DEAS_VideoPostprocessGate" || video_postprocess_ready(nodes)) && ((**name != "DEAS_H3StreamVideoSave" && **name != "DEAS_LTXStreamVideoSave" && **name != "DEAS_WanStreamVideoSave") || stream_saver_ready(nodes, name)) && (**name != "ModelPreviewOverrideKJ" || video_preview_ready(nodes)) && (**name != "DaSiWa_SeamlessLoop" || seamless_loop_ready(nodes)) && (**name != crate::jobs_video_post::POST_STREAM_SAVER || post_stream_ready(nodes))).collect::<Vec<_>>(),
             "checkpoints":combo(nodes, "CheckpointLoaderSimple", "ckpt_name")?,
             "videos":options(nodes, "LoadVideo", "file", crate::jobs::model_name),
             "loras":combo(nodes, "LoraLoader", "lora_name")?,
@@ -813,6 +854,38 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn post_stream_saver_needs_lazy_frames_models_and_an_eager_baseline() {
+        let saver = crate::jobs_video_post::POST_STREAM_SAVER;
+        let lazy = |kind: &str| json!([kind, {"lazy": true}]);
+        let mut info = json!({});
+        info[saver] = json!({"output":["IMAGE","STRING"],"output_node":true,"input":{
+            "required":{"images":lazy("IMAGE"),"frame_rate":["FLOAT",{"default":24.0}],
+                "baseline":["STRING",{"forceInput":true}],"quality":["INT"],"filename_prefix":["STRING"],
+                "save_output":["BOOLEAN"]},
+            "optional":{"audio":lazy("AUDIO"),"upscale_model":lazy("UPSCALE_MODEL"),
+                "interp_model":lazy("INTERP_MODEL"),"relay_model":lazy("MODEL"),"relay_vae":lazy("VAE"),
+                "multiplier":["INT"],"relay_detail":["FLOAT"],"relay_memory_saver":["BOOLEAN"]}}});
+        assert!(post_stream_ready(&info));
+        // Eager frames or models would run the chain ahead of the Original.
+        for (group, key) in [
+            ("required", "images"),
+            ("optional", "relay_model"),
+            ("optional", "audio"),
+        ] {
+            let mut eager = info.clone();
+            eager[saver]["input"][group][key][1] = json!({});
+            assert!(!post_stream_ready(&eager), "{key}");
+        }
+        let mut lazy_baseline = info.clone();
+        lazy_baseline[saver]["input"]["required"]["baseline"] = lazy("STRING");
+        assert!(!post_stream_ready(&lazy_baseline));
+        let mut no_saver_output = info.clone();
+        no_saver_output[saver]["output_node"] = json!(false);
+        assert!(!post_stream_ready(&no_saver_output));
+        assert!(!post_stream_ready(&json!({})));
+    }
 
     #[test]
     fn relay_vsr_stream_needs_the_updated_saver_inputs() {

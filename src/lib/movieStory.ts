@@ -4,7 +4,7 @@
  * manual content is never overwritten, every change is a revision, and stale/rerun bookkeeping reuses the manifest core. Nothing here
  * sends anything: `plannerRequest` only builds the text and states what it contains so the caller can disclose the transfer first.
  */
-import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SegmentLimits } from './movieManifest.ts';
+import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SegmentLimits } from './movieManifest.ts';
 
 /** Where the planner puts a pool file: index into `MovieManifest.media`, as a reference or a frame. */
 export interface PlannedInput { media: number; role: 'reference' | 'first' | 'last' }
@@ -34,7 +34,7 @@ export function withinH3References(kinds: readonly (string | undefined)[]): bool
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
 const segs = (m: MovieManifest) => m.items.filter(i => i.kind === 'segment');
 /** What the planner is told about a scene's inputs: kinds, roles, labels and the user's own notes — never a file or its name. */
-export function inputsLine(i: MovieItem): string {
+export function inputsLine(i: MovieItem, ltx = !!i.family): string {
   const v = i.inputs; if (!v) return 'no inputs';
   const parts: string[] = [];
   if (v.first) parts.push('first frame: a picture');
@@ -43,7 +43,7 @@ export function inputsLine(i: MovieItem): string {
   for (const r of v.refs ?? []) {
     const what = r.media === 'image' ? 'picture' : r.media === 'audio' || r.mediaMode === 'audio' ? 'sound' : 'clip';
     const note = [r.label, r.description, r.instructions].filter(Boolean).join(' — ');
-    parts.push(`reference ${what}${note ? ` (${note})` : ''}`);
+    parts.push(`${ltx ? `keyframe at ${r.second} s, a` : 'reference'} ${what}${note ? ` (${note})` : ''}`);
   }
   return parts.join('; ');
 }
@@ -190,7 +190,12 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
         else if (!inputs.some(i => i.media === idx)) inputs.push({ media: idx, role: x.role as PlannedInput['role'] });
       }
       // A medium kept in every scene makes every scene a reference scene: frames become references too.
-      if ((m.media ?? []).some(x => x.everywhere)) for (const i of inputs) i.role = 'reference';
+      const ltx = !!familyAt(m, n);
+      if (ltx && inputs.some(i => i.role === 'reference')) {
+        warnings.push(`${at}: LTX shows a placed picture instead of taking a likeness from it, so ${inputs.filter(i => i.role === 'reference').map(i => `m${i.media + 1}`).join(', ')} is not used as a reference; set keyframes in the scene's Inputs.`);
+        inputs.splice(0, inputs.length, ...inputs.filter(i => i.role !== 'reference'));
+      }
+      if (!ltx && (m.media ?? []).some(x => x.everywhere)) for (const i of inputs) i.role = 'reference';
       if (inputs.some(i => i.role === 'reference') && inputs.some(i => i.role !== 'reference')) {
         warnings.push(`${at}: references and frames cannot be combined on MiniMax H3; the frames are used as references.`);
         for (const i of inputs) i.role = 'reference';
@@ -212,7 +217,8 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
       const placedEverywhere: number[] = [];
       for (const n of unused) {
         let placed = false;
-        for (const seg of segments) {
+        for (const [k, seg] of segments.entries()) {
+          if (familyAt(m, k)) continue; // a reference in an LTX scene would be shown, not followed
           const list = seg.inputs ?? [];
           if (list.some(i => i.role !== 'reference')) continue;
           const next = [...list, { media: n, role: 'reference' as const }];
@@ -223,7 +229,7 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
       }
       if (placedEverywhere.length) warnings.push(`The plan did not say where ${placedEverywhere.map(n => `m${n + 1}`).join(', ')} belong${placedEverywhere.length > 1 ? '' : 's'}; DEAS put ${placedEverywhere.length > 1 ? 'them' : 'it'} into every scene as a reference.`);
       const left = unused.filter(n => !placedEverywhere.includes(n));
-      if (left.length) warnings.push(`Not placed in any scene: ${left.map(n => `m${n + 1}`).join(', ')} (no scene had room for another reference).`);
+      if (left.length) warnings.push(`Not placed in any scene: ${left.map(n => `m${n + 1}`).join(', ')} (${segments.some((_, k) => familyAt(m, k)) ? 'LTX scenes take pictures only where you or the plan put them as a frame or keyframe' : 'no scene had room for another reference'}).`);
     }
     const kept = scenes.filter(i => i.inputs).length;
     if (segments.length < kept) warnings.push(`The plan has ${segments.length} scenes but ${kept} of yours have inputs; those are kept after the plan's scenes.`);
@@ -331,8 +337,8 @@ function strippedInputs(m: MovieManifest, i: MovieItem, o: ApplyOptions): SceneI
   const planned = new Set((m.media ?? []).filter(x => o.rePlaceMine || x.placedBy === 'plan').map(x => x.path));
   if (!planned.size) return i.inputs;
   const v = i.inputs, keep = (p?: { path: string }) => !!p && !planned.has(p.path);
-  const refs = (v.refs ?? []).filter(r => !planned.has(r.path));
-  const inputs: SceneInputs = { ...(keep(v.first) ? { first: v.first } : {}), ...(keep(v.last) ? { last: v.last } : {}), ...(keep(v.source) ? { source: v.source } : {}), ...(refs.length ? { refs } : {}) };
+  const refs = (v.refs ?? []).filter(r => !!sceneFamily(m, i) || !planned.has(r.path)); // LTX keyframes are only ever the user's
+  const inputs: SceneInputs = { ...(keep(v.first) ? { first: v.first } : {}), ...(keep(v.last) ? { last: v.last } : {}), ...(keep(v.source) ? { source: v.source, ...(v.sourceStrength !== undefined ? { sourceStrength: v.sourceStrength } : {}) } : {}), ...(refs.length ? { refs } : {}) };
   return Object.keys(inputs).length ? inputs : undefined;
 }
 /** The movie as a suggested plan sees it: the placements it may redo are taken out (what the planner reads and is checked against). */
@@ -344,10 +350,15 @@ export function withoutPlanPlacements(m: MovieManifest, o: ApplyOptions): MovieM
 const untouched = (i: MovieItem, o: ApplyOptions) => !!i.locked || (!o.rewriteMade && i.state === 'done');
 /** Scenes a suggestion may not drop: untouched ones and ones holding the user's media. */
 const keeps = (i: MovieItem, o: ApplyOptions = {}) => untouched(i, o) || !!i.inputs;
+/** The plan on the scenes it lands on (paired by position): next to a scene with an LTX model a seamless join is a cut, as applying it makes it. */
+export function fitPlan(m: MovieManifest, plan: StoryPlan): StoryPlan {
+  if (!m.render?.family && !segs(m).some(i => i.family)) return plan;
+  return { ...plan, segments: plan.segments.map((s, n) => s.continuous && (familyAt(m, n) || (n > 0 && familyAt(m, n - 1))) ? { ...s, continuous: false } : s) };
+}
 export interface PlanDiff { story: 'new' | 'changed' | 'same' | 'locked'; music: 'none' | 'set' | 'kept'; added: number; changed: string[]; unchanged: string[]; lockedKept: string[]; removed: string[]; staleAfter: string[] }
 /** What applying the plan would do, for approval before anything is touched. Segments pair with existing ones by position. */
-export function planDiff(given: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): PlanDiff {
-  const m = withoutPlanPlacements(given, o);
+export function planDiff(given: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): PlanDiff {
+  const m = withoutPlanPlacements(given, o), plan = fitPlan(m, raw);
   const story = m.items.find(i => i.kind === 'story');
   const old = segs(m);
   const musicItem = m.items.find(i => i.kind === 'music');
@@ -369,16 +380,16 @@ export function planDiff(given: MovieManifest, plan: StoryPlan, o: ApplyOptions 
 }
 
 /** One scene of the proposal as it would end up: `new`, `changed` (with what it was), `same`, or `kept` (a made scene the plan leaves alone — the scene as it is, plus the plan's suggestion). */
-export interface PlanRow { n: number; status: 'new' | 'changed' | 'same' | 'kept'; id?: string; planned: PlannedSegment; current?: { title: string; text: string; seconds?: number; continuous?: boolean; entry?: string; exit?: string; dialogue?: MovieDialogue[] } }
+export interface PlanRow { n: number; status: 'new' | 'changed' | 'same' | 'kept'; id?: string; /** The scene's own model family when it is not MiniMax H3. */ family?: MovieItem['family']; planned: PlannedSegment; current?: { title: string; text: string; seconds?: number; continuous?: boolean; entry?: string; exit?: string; dialogue?: MovieDialogue[] } }
 /** The proposal scene by scene, in the order the film would have them, plus the scenes that would be removed and the ones kept after the plan's scenes. */
-export function planRows(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): { rows: PlanRow[]; removed: { id: string; title: string }[]; keptAfter: { id: string; title: string }[] } {
-  const d = planDiff(m, plan, o), old = segs(withoutPlanPlacements(m, o));
+export function planRows(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): { rows: PlanRow[]; removed: { id: string; title: string }[]; keptAfter: { id: string; title: string }[] } {
+  const plan = fitPlan(m, raw), d = planDiff(m, plan, o), old = segs(withoutPlanPlacements(m, o));
   const snap = (i: MovieItem) => ({ title: i.title, text: i.text, seconds: i.seconds, continuous: i.continuous, entry: i.entry, exit: i.exit, dialogue: i.dialogue });
   const rows: PlanRow[] = plan.segments.map((planned, n) => {
-    const cur = old[n];
-    if (!cur) return { n: n + 1, status: 'new', planned };
+    const cur = old[n], family = familyAt(m, n) ? { family: familyAt(m, n) } : {};
+    if (!cur) return { n: n + 1, status: 'new', planned, ...family };
     const status = d.lockedKept.includes(cur.id) ? 'kept' : d.changed.includes(cur.id) ? 'changed' : 'same';
-    return { n: n + 1, status, id: cur.id, planned, current: snap(cur) };
+    return { n: n + 1, status, id: cur.id, planned, current: snap(cur), ...family };
   });
   const after = old.slice(plan.segments.length);
   return {
@@ -392,7 +403,8 @@ export function planRows(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}
  * are kept; a scene's inputs are never touched), surplus scenes without inputs are removed, and the final film depends on every scene.
  * Changed items get a new revision; everything built from them is marked stale.
  */
-export function applyPlan(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): MovieManifest {
+export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): MovieManifest {
+  const plan = fitPlan(m, raw);
   let next = m;
   let story = next.items.find(i => i.kind === 'story');
   if (!story) {
@@ -406,7 +418,9 @@ export function applyPlan(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {
     const cur = old[n];
     // A scene keeps its own inputs; the plan's placements are added to them (references next to references, within H3's counts —
     // never next to frames), and an empty scene simply takes them.
-    const placed = plannedInputs(next, s.inputs);
+    const planned = plannedInputs(next, s.inputs);
+    // An LTX reference is a keyframe, not a likeness: references planned for such a scene are left out.
+    const placed = (cur ? sceneFamily(next, cur) : next.render?.family) && planned?.refs ? (({ refs: _r, ...frames }) => Object.keys(frames).length ? frames : undefined)(planned) : planned;
     if (cur) { if (!untouched(cur, o)) { const merged = mergeInputs(strippedInputs(m, cur, o), placed); next = reviseItem(next, cur.id, { ...segmentPatch(s, storyId), ...(merged ? { inputs: merged } : {}) }); } return; }
     let k = n + 1; while (used.has(`seg-${k}`)) k++;
     const id = `seg-${k}`; used.add(id);
@@ -437,6 +451,7 @@ export function applyPlan(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {
     const view = withoutPlanPlacements(m, o);
     if (next.media) next = { ...next, media: next.media.map(x => placedNow.has(x.path) && !placedByUser(view, x.path).length ? { ...x, placedBy: 'plan' as const } : x) };
   }
+  next = cutForeignSeams(next);
   // Media kept in every scene go into every scene the plan made or changed (made scenes stay as they are).
   next = ensureEverywhere(next, i => i.state !== 'done').movie;
   const total = Math.round(segs(next).reduce((a, i) => a + (i.seconds ?? 0), 0) * 1000) / 1000;
@@ -463,3 +478,8 @@ export function h3ActualSeconds(seconds: number, continuous: boolean): number {
     : (() => { const n = Math.max(5, Math.round(seconds * 24)); return n + (((5 - (n % 17)) % 17) + 17) % 17; })();
   return frames / 24;
 }
+/** Seconds a scene's own model produces: MiniMax H3 as above, LTX on its 8k+1 grid (`videoIntent.ts::videoFrames`), both at 24 fps. */
+export const sceneActualSeconds = (scene: Pick<MovieItem, 'seconds' | 'family'>, continued: boolean): number =>
+  scene.family ? Math.max(9, Math.round((scene.seconds ?? 0) * 24 / 8) * 8 + 1) / 24 : h3ActualSeconds(scene.seconds ?? 0, continued);
+/** The same for a scene of a movie, whose default model may be LTX. */
+export const actualSeconds = (m: MovieManifest, scene: MovieItem, continued: boolean): number => sceneActualSeconds({ seconds: scene.seconds, family: sceneFamily(m, scene) }, continued);

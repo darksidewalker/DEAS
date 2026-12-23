@@ -17,6 +17,12 @@ use serde::Deserialize;
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 use sha2::{Digest, Sha256};
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(
     test,
@@ -814,7 +820,67 @@ pub async fn native_app_update(
 ) -> Result<bool, String> {
     // Cache the original executable path before Linux replacement unlinks its inode.
     tauri::process::current_binary(&app.env()).map_err(|_| "Cannot locate restart executable")?;
-    execute(confirmed, &auth).await
+    let replaced = execute(confirmed, &auth).await?;
+    if replaced {
+        // Record the build now on disk so the UI can report it before the restart
+        // (issue #113): the running image keeps its compile-time version until then.
+        if let Ok(Some(tag)) = crate::repo::newer_release(&auth).await {
+            record_installed_version(&app, &tag);
+        }
+    }
+    Ok(replaced)
+}
+
+/// The build recorded as installed on disk, distinct from the running image's
+/// compile-time version: an in-place app update replaces the binary, but the
+/// running process keeps reporting its own build until it restarts (issue #113).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppVersion {
+    pub running: String,
+    pub installed: String,
+}
+
+fn version_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("deas-app.json"))
+}
+
+fn record_installed_version(app: &tauri::AppHandle, tag: &str) {
+    write_version(version_file(app).as_deref(), tag);
+}
+
+/// Pure halves of the record, so the tests need no `AppHandle`.
+fn write_version(path: Option<&std::path::Path>, tag: &str) {
+    let Some(path) = path else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(
+        path,
+        serde_json::to_vec(&serde_json::json!({ "version": tag })).unwrap_or_default(),
+    );
+}
+
+fn read_version(path: Option<&std::path::Path>, running: &str) -> String {
+    path.and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| {
+            value
+                .get("version")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        })
+        .unwrap_or_else(|| running.to_string())
+}
+
+#[tauri::command]
+pub fn native_installed_app_version(app: tauri::AppHandle) -> AppVersion {
+    let running = env!("CARGO_PKG_VERSION").to_string();
+    let installed = read_version(version_file(&app).as_deref(), &running);
+    AppVersion { running, installed }
 }
 
 async fn execute(confirmed: bool, auth: &crate::auth::AuthState) -> Result<bool, String> {
@@ -837,6 +903,181 @@ async fn execute(confirmed: bool, auth: &crate::auth::AuthState) -> Result<bool,
 /// kills the cycle mid-leg. Extracted so the refusal is testable without a live `AppHandle`.
 fn restart_fence_gate() -> Result<(), String> {
     crate::resources::fence_wait("application restart").map_or(Ok(()), Err)
+}
+
+/// The repository tarball the documentation refresh downloads (issue #113): one
+/// request carrying the whole `docs/` tree at the default branch, which is what
+/// a fresh checkout would carry.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+const DOCS_TARBALL: &str = "https://api.github.com/repos/darksidewalker/DEAS/tarball/main";
+
+/// What a documentation refresh wrote: file count, the commit the tarball was
+/// cut at, and the folder it landed in.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocsUpdate {
+    pub files: usize,
+    pub commit: String,
+    pub path: String,
+}
+
+/// Refresh the repository documentation into `<environment>/docs`, replacing its
+/// contents so it mirrors a fresh checkout. Explicit and idempotent; also runs
+/// as part of an upgrade-all (issue #113). The download/extract machinery is
+/// self-update-platform only; elsewhere the command answers honestly.
+#[tauri::command]
+pub async fn native_update_docs(
+    app: tauri::AppHandle,
+    auth: tauri::State<'_, crate::auth::AuthState>,
+) -> Result<DocsUpdate, String> {
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    ))]
+    {
+        refresh_docs(app, auth).await
+    }
+    #[cfg(not(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+    )))]
+    {
+        let _ = (app, auth);
+        Err("Documentation refresh is unavailable on this platform".to_string())
+    }
+}
+
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+async fn refresh_docs(
+    app: tauri::AppHandle,
+    auth: tauri::State<'_, crate::auth::AuthState>,
+) -> Result<DocsUpdate, String> {
+    let root = app.state::<crate::install::Engine>().environment_root()?;
+    let docs = root.join("docs");
+    let client = client()?;
+    let url = Url::parse(DOCS_TARBALL).map_err(|_| "Invalid documentation URL")?;
+    let authorization = auth.authorization("github", &url)?;
+    let response = response(&client, DOCS_TARBALL, MAX_BINARY, authorization, true).await?;
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|_| "Documentation download transport failed")?;
+    let (files, commit) = extract_docs(&bytes, &docs)?;
+    Ok(DocsUpdate {
+        files,
+        commit,
+        path: docs.display().to_string(),
+    })
+}
+
+/// Extract the `docs/` tree from a repository tarball into `docs`, replacing its
+/// contents; returns the file count and the commit the tarball was cut at. The
+/// tarball root is `<owner>-<repo>-<shortsha>`; only files under `docs/` land,
+/// and anything already under `docs/` that the archive did not carry is pruned,
+/// because the folder is fully owned by this refresh.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn extract_docs(tarball: &[u8], docs: &std::path::Path) -> Result<(usize, String), String> {
+    let decoder = flate2::read::GzDecoder::new(tarball);
+    let mut archive = tar::Archive::new(decoder);
+    let mut written: HashSet<String> = HashSet::new();
+    let mut commit = String::new();
+    for entry in archive
+        .entries()
+        .map_err(|_| "Documentation archive is unreadable")?
+    {
+        let mut entry = entry.map_err(|_| "Documentation archive entry failed")?;
+        let path = entry
+            .path()
+            .map_err(|_| "Documentation archive path failed")?
+            .to_path_buf();
+        let Some(first) = path.components().next() else {
+            continue;
+        };
+        let prefix = first.as_os_str().to_string_lossy().to_string();
+        if commit.is_empty() {
+            commit = prefix.rsplit('-').next().unwrap_or("").to_string();
+        }
+        let rel = path.strip_prefix(&prefix).unwrap_or(&path);
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let Some(in_docs) = rel_str.strip_prefix("docs/") else {
+            continue;
+        };
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let target = docs.join(in_docs);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|_| "Cannot create documentation folder")?;
+        }
+        entry
+            .unpack(&target)
+            .map_err(|_| "Documentation file failed to write")?;
+        written.insert(in_docs.to_string());
+    }
+    if written.is_empty() {
+        return Err("The repository archive carried no docs/ tree".into());
+    }
+    prune_docs(docs, &written)?;
+    Ok((written.len(), commit))
+}
+
+/// Remove files under `docs/` the refresh did not just write.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn prune_docs(docs: &std::path::Path, written: &HashSet<String>) -> Result<(), String> {
+    let mut existing = Vec::new();
+    collect_files(docs, docs, &mut existing);
+    for (path, rel) in existing {
+        if !written.contains(&rel) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn collect_files(
+    base: &std::path::Path,
+    dir: &std::path::Path,
+    out: &mut Vec<(std::path::PathBuf, String)>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(base, &path, out);
+        } else if path.is_file() {
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((path, rel));
+        }
+    }
 }
 
 /// Only a successful, confirmed replacement authorizes restarting this process.

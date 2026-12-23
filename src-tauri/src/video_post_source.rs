@@ -11,6 +11,44 @@ struct Session {
 }
 static SESSION: Mutex<Session> = Mutex::new(Session { source: None });
 
+/// Backend input name -> the local original it was uploaded or placed from (PLAN L-07 F6b), so a
+/// finished `video-enhance` job can link its output to the source video. Session-only and bounded.
+static UPLOADS: Mutex<Vec<(String, std::path::PathBuf)>> = Mutex::new(Vec::new());
+const UPLOAD_MEMORY: usize = 64;
+
+fn remember_in(
+    uploads: &mut Vec<(String, std::path::PathBuf)>,
+    name: &str,
+    original: &std::path::Path,
+) {
+    uploads.retain(|(n, _)| n != name);
+    uploads.push((name.to_owned(), original.to_path_buf()));
+    let excess = uploads.len().saturating_sub(UPLOAD_MEMORY);
+    uploads.drain(..excess);
+}
+
+fn remember_upload(name: &str, original: &std::path::Path) {
+    if let Ok(mut uploads) = UPLOADS.lock() {
+        remember_in(&mut uploads, name, original);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn remember_upload_for_tests(name: &str, original: &str) {
+    remember_upload(name, std::path::Path::new(original));
+}
+
+/// The local original behind a backend input name this session uploaded or placed, if any.
+pub(crate) fn uploaded_original(name: &str) -> Option<std::path::PathBuf> {
+    UPLOADS
+        .lock()
+        .ok()?
+        .iter()
+        .rev()
+        .find(|(n, _)| n == name)
+        .map(|(_, p)| p.clone())
+}
+
 pub(crate) fn retain_source(source: RetainedSource) -> Result<VideoSourceInspection, String> {
     SESSION.lock().map_err(|_| INVALID)?.admit_source(source)
 }
@@ -194,10 +232,13 @@ async fn upload_for(
                         started.elapsed().as_millis()
                     ),
                 );
+                remember_upload(&name, std::path::Path::new(&path));
                 return Ok(name);
             }
         }
-        crate::jobs::upload_input(&base_url, &path, true).await
+        let name = crate::jobs::upload_input(&base_url, &path, true).await?;
+        remember_upload(&name, std::path::Path::new(&path));
+        Ok(name)
     }
     .await;
     crate::logs::push(
@@ -218,6 +259,27 @@ async fn upload_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_memory_keeps_the_latest_original_per_name_and_stays_bounded() {
+        let mut uploads = Vec::new();
+        remember_in(&mut uploads, "a.mp4", std::path::Path::new("/v/one.mp4"));
+        remember_in(&mut uploads, "a.mp4", std::path::Path::new("/v/two.mp4"));
+        assert_eq!(
+            uploads,
+            vec![("a.mp4".to_string(), std::path::PathBuf::from("/v/two.mp4"))]
+        );
+        for n in 0..UPLOAD_MEMORY + 5 {
+            remember_in(
+                &mut uploads,
+                &format!("fill-{n}.mp4"),
+                std::path::Path::new("/v/x.mp4"),
+            );
+        }
+        assert_eq!(uploads.len(), UPLOAD_MEMORY);
+        assert!(!uploads.iter().any(|(n, _)| n == "a.mp4"));
+        assert_eq!(uploaded_original("deas-input-never-uploaded.mp4"), None);
+    }
     use std::fs;
 
     #[tokio::test]

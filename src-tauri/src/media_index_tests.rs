@@ -347,6 +347,8 @@ fn user_data_is_searchable_faceted_and_backed_up() {
         review: None,
         release: None,
         remove_release: None,
+        set_override: None,
+        clear_override: None,
     };
     let set = store
         .set(
@@ -388,6 +390,7 @@ fn user_data_is_searchable_faceted_and_backed_up() {
             releases: vec![],
             sources: vec![],
             uses: vec![],
+            overrides: BTreeMap::new(),
         }
     );
     assert_eq!(
@@ -401,6 +404,7 @@ fn user_data_is_searchable_faceted_and_backed_up() {
             releases: vec![],
             sources: vec![],
             uses: vec![],
+            overrides: BTreeMap::new(),
         }
     );
     // FTS over prompt, tags, notes, LoRAs, model and a plain name substring.
@@ -482,6 +486,8 @@ fn user_data_is_searchable_faceted_and_backed_up() {
                 review: None,
                 release: None,
                 remove_release: None,
+                set_override: None,
+                clear_override: None,
             },
             &mut no_family,
         )
@@ -546,6 +552,8 @@ fn set_indexes_files_outside_scanned_folders() {
                 review: None,
                 release: None,
                 remove_release: None,
+                set_override: None,
+                clear_override: None,
             },
             &mut no_family,
         )
@@ -581,6 +589,8 @@ fn user_data_follows_moves_inside_and_outside_deas() {
                 review: None,
                 release: None,
                 remove_release: None,
+                set_override: None,
+                clear_override: None,
             },
             &mut no_family,
         )
@@ -637,6 +647,8 @@ fn ambiguous_fingerprints_do_not_re_associate() {
                 review: None,
                 release: None,
                 remove_release: None,
+                set_override: None,
+                clear_override: None,
             },
             &mut no_family,
         )
@@ -667,6 +679,8 @@ fn restore_replaces_user_data_and_snapshots_the_current_state() {
                 review: None,
                 release: None,
                 remove_release: None,
+                set_override: None,
+                clear_override: None,
             },
             &mut no_family,
         )
@@ -729,6 +743,8 @@ fn review_keep_is_user_data_a_filter_and_a_facet() {
         review: Some(value.into()),
         release: None,
         remove_release: None,
+        set_override: None,
+        clear_override: None,
     };
     let kept = store
         .set(&review(vec![text(&a)], "keep"), &mut no_family)
@@ -758,7 +774,7 @@ fn review_keep_is_user_data_a_filter_and_a_facet() {
         .set(&review(vec![text(&a)], "reject"), &mut no_family)
         .is_err());
     let latest = std::fs::read_to_string(data.path().join(BACKUPS).join(LATEST)).unwrap();
-    assert!(latest.contains("\"review\": \"keep\"") && latest.contains("\"version\": 3"));
+    assert!(latest.contains("\"review\": \"keep\"") && latest.contains("\"version\": 4"));
     // Clearing the only data removes the item.
     store
         .set(&review(vec![text(&a)], ""), &mut no_family)
@@ -857,6 +873,8 @@ fn release_records_are_user_data_a_filter_and_a_facet() {
         review: None,
         release: Some(release),
         remove_release: None,
+        set_override: None,
+        clear_override: None,
     };
     let release = Release {
         platform: "Civitai".into(),
@@ -961,6 +979,8 @@ fn release_records_are_user_data_a_filter_and_a_facet() {
                 review: None,
                 release: None,
                 remove_release: Some("Civitai".into()),
+                set_override: None,
+                clear_override: None,
             },
             &mut no_family,
         )
@@ -1036,6 +1056,192 @@ fn provenance_links_exports_to_sources_and_survives_moves_and_restore() {
         .derive(&text(&out2), &[text(&src1)], "Bad Kind")
         .is_err());
     assert!(store.derive(&text(&out2), &[], "join").is_err());
+}
+
+#[test]
+fn metadata_overrides_win_in_search_filters_and_facets_and_survive_rebuild_and_restore() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let (a, b) = (media.path().join("a.png"), media.path().join("b.png"));
+    png(&a, 2, 2, &[("parameters", PARAMETERS)]);
+    png(&b, 3, 3, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, media.path());
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let edit = |paths: Vec<String>, set: Option<(&str, &str)>, clear: Option<&str>| Change {
+        paths,
+        rating: None,
+        add_tags: vec![],
+        remove_tags: vec![],
+        notes: None,
+        review: None,
+        release: None,
+        remove_release: None,
+        set_override: set.map(|(key, value)| Override {
+            key: key.into(),
+            value: value.into(),
+        }),
+        clear_override: clear.map(str::to_owned),
+    };
+    // A file with no metadata of its own (e.g. a Suno track) gets model, family and prompt.
+    for (key, value) in [
+        ("model", "suno-v4"),
+        ("family", "suno"),
+        ("prompt", "  late night synthwave "),
+    ] {
+        store
+            .set(
+                &edit(vec![text(&b)], Some((key, value)), None),
+                &mut no_family,
+            )
+            .unwrap();
+    }
+    let got = store.get(&[text(&b)]).unwrap();
+    assert_eq!(
+        got[0].overrides,
+        BTreeMap::from([
+            ("family".to_owned(), "suno".to_owned()),
+            ("model".to_owned(), "suno-v4".to_owned()),
+            ("prompt".to_owned(), "late night synthwave".to_owned()),
+        ]),
+        "values are trimmed"
+    );
+    // An edited prompt replaces the file's own in search.
+    store
+        .set(
+            &edit(vec![text(&a)], Some(("prompt", "castle keep")), None),
+            &mut no_family,
+        )
+        .unwrap();
+    let check = |store: &Store| {
+        let search = |text: &str| {
+            paths(
+                &store
+                    .query(&Query {
+                        text: text.into(),
+                        ..query(media.path())
+                    })
+                    .unwrap(),
+            )
+        };
+        assert_eq!(search("synthwave"), vec!["b.png"]);
+        assert_eq!(
+            search("suno"),
+            vec!["b.png"],
+            "the edited model is searchable"
+        );
+        assert_eq!(search("castle"), vec!["a.png"]);
+        assert_eq!(
+            search("dragon"),
+            Vec::<String>::new(),
+            "the edited prompt wins"
+        );
+        let by_model = store
+            .query(&Query {
+                model: Some("suno-v4".into()),
+                ..query(media.path())
+            })
+            .unwrap();
+        assert_eq!(paths(&by_model), vec!["b.png"]);
+        assert!(by_model.facets.model.contains(&Bucket {
+            value: "suno-v4".into(),
+            count: 1
+        }));
+        assert_eq!(by_model.facets.model.len(), 2, "a keeps its own model");
+        let by_family = store
+            .query(&Query {
+                family: Some("suno".into()),
+                ..query(media.path())
+            })
+            .unwrap();
+        assert_eq!(paths(&by_family), vec!["b.png"]);
+        assert!(by_family.facets.family.contains(&Bucket {
+            value: "suno".into(),
+            count: 1
+        }));
+    };
+    check(&store);
+    // Rebuild clears the metadata cache only; the edits are user data.
+    store
+        .scan(
+            &[media.path().to_path_buf()],
+            true,
+            &mut no_family,
+            &mut |_, _| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+    check(&store);
+    // Invalid edits change nothing.
+    let items = store.status().unwrap().items;
+    for bad in [
+        edit(vec![text(&a)], Some(("steps", "30")), None),
+        edit(vec![text(&a)], Some(("seed", "   ")), None),
+        edit(vec![text(&a)], Some(("seed", "1\u{7}")), None),
+        edit(
+            vec![text(&a)],
+            Some(("prompt", &"x".repeat(MAX_OVERRIDE + 1))),
+            None,
+        ),
+        edit(vec![text(&a)], None, Some("steps")),
+    ] {
+        assert!(store.set(&bad, &mut no_family).is_err());
+    }
+    assert_eq!(store.status().unwrap().items, items);
+    assert_eq!(store.get(&[text(&a)]).unwrap()[0].overrides.len(), 1);
+    // The backup carries the edits; a file whose only user data is an edit is restored.
+    let latest = std::fs::read_to_string(data.path().join(BACKUPS).join(LATEST)).unwrap();
+    assert!(latest.contains("\"overrides\"") && latest.contains("synthwave"));
+    for key in ["model", "family", "prompt"] {
+        store
+            .set(&edit(vec![text(&b)], None, Some(key)), &mut no_family)
+            .unwrap();
+    }
+    assert_eq!(store.status().unwrap().items, 1, "b held only edits");
+    store.restore(&latest).unwrap();
+    assert_eq!(store.get(&[text(&b)]).unwrap()[0].overrides.len(), 3);
+    check(&store);
+    // Clearing the edited prompt brings the file's own back.
+    store
+        .set(&edit(vec![text(&a)], None, Some("prompt")), &mut no_family)
+        .unwrap();
+    assert_eq!(
+        paths(
+            &store
+                .query(&Query {
+                    text: "dragon".into(),
+                    ..query(media.path())
+                })
+                .unwrap()
+        ),
+        vec!["a.png"]
+    );
+    // A backup with an invalid edit is refused and changes nothing.
+    let bad = serde_json::json!({"format": FORMAT, "version": 4, "exported": 0, "items": [
+        {"path": text(&a), "fingerprint": fingerprint(&a).unwrap(), "overrides": {"steps": "30"}}]})
+    .to_string();
+    assert!(store.restore(&bad).is_err());
+    assert_eq!(store.get(&[text(&b)]).unwrap()[0].overrides.len(), 3);
+}
+
+#[test]
+fn a_version_3_index_gains_the_overrides_table() {
+    let data = tempfile::tempdir().unwrap();
+    drop(Store::open(data.path()).unwrap());
+    rusqlite::Connection::open(data.path().join(FILE))
+        .unwrap()
+        .execute_batch("DROP TABLE item_overrides; PRAGMA user_version = 3;")
+        .unwrap();
+    let store = Store::open(data.path()).unwrap();
+    let version: i64 = store
+        .db
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA);
+    assert_eq!(
+        store.get(&["/x/a.png".into()]).unwrap()[0].overrides,
+        BTreeMap::new()
+    );
 }
 
 /// `DEAS_LIVE_MEDIA=<folder> cargo test --lib live_media_index -- --ignored --nocapture`: read-only

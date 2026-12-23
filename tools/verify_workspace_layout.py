@@ -261,9 +261,9 @@ def verify(browser, url, shots):
             page.set_viewport_size({'width': width, 'height': height})
             page.locator('[data-studio-tab="tve"]').click()
             page.wait_for_timeout(35)
-            state = page.evaluate("""()=>{const h=document.querySelector('.studio-generate-host:not([hidden])');const f=document.querySelector('.tve-finish');const hr=h.getBoundingClientRect(),fr=f.getBoundingClientRect();return {hostScroll:h.scrollHeight,hostClient:h.clientHeight,finishBottom:fr.bottom,hostBottom:hr.bottom};}""")
+            state = page.evaluate("""()=>{const h=document.querySelector('.studio-generate-host:not([hidden])');const f=document.querySelector('.tve-queue');const hr=h.getBoundingClientRect(),fr=f.getBoundingClientRect();return {hostScroll:h.scrollHeight,hostClient:h.clientHeight,finishBottom:fr.bottom,hostBottom:hr.bottom};}""")
             assert state['hostScroll'] <= state['hostClient'] + 2, (f'TVE tab grows past the viewport at {width}x{height}; panes must scroll inside', state)
-            assert state['finishBottom'] <= state['hostBottom'] + 2, (f'Finish is not inside the visible TVE area at {width}x{height}', state)
+            assert state['finishBottom'] <= state['hostBottom'] + 2, (f'The processing queue (with Finish) is not inside the visible TVE area at {width}x{height}', state)
             checks.append(f'TVE panes scroll inside the viewport at {width}x{height}')
         page.locator('[data-studio-tab="tve"]').click()
         page.evaluate("""()=>{

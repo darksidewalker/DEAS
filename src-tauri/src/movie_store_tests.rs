@@ -91,6 +91,17 @@ fn validator_matches_the_typescript_rules() {
     m["items"][0]["inputs"] = json!({});
     assert_eq!(problem(&m), Some("bad scene inputs (scenes only)"));
     m["items"][0].as_object_mut().unwrap().remove("inputs");
+    // The source strength is 0-1 and only ever rides with a source clip.
+    let clip = json!({ "path": "/p/c.mp4", "media": "video" });
+    m["items"][1]["inputs"] = json!({ "source": clip, "sourceStrength": 0.4 });
+    assert_eq!(problem(&m), None);
+    for bad in [
+        json!({ "sourceStrength": 0.4 }),
+        json!({ "source": clip, "sourceStrength": 1.2 }),
+    ] {
+        m["items"][1]["inputs"] = bad;
+        assert_eq!(problem(&m), Some("bad scene inputs"));
+    }
     m["items"][1]["inputs"] = json!({ "first": { "path": "/p/f.png", "media": "image" },
         "refs": [{ "path": "/p/a.png", "media": "image", "mediaMode": "video", "second": 0, "strength": 1, "label": "character-1",
                    "boxes": [{ "n": 1, "box": [0.1, 0.1, 0.5, 0.9] }], "who": [1], "whoAxis": "y", "description": "Anna" },
@@ -208,7 +219,16 @@ fn shot_model_and_loras_follow_the_rules() {
     m["items"][1]["loras"] = json!([]);
     m["items"][1]["model"] = json!("");
     assert_eq!(problem(&m), Some("bad shot model"));
+    // A family is named only together with its model, and only one Movie Maker knows.
+    m["items"][1]["model"] = json!("LTX2/ltx.safetensors");
+    m["items"][1]["family"] = json!("ltx-2.5");
+    assert_eq!(problem(&m), None);
+    m["items"][1]["family"] = json!("wan");
+    assert_eq!(problem(&m), Some("bad shot family"));
+    m["items"][1]["family"] = json!("ltx-2");
     m["items"][1].as_object_mut().unwrap().remove("model");
+    assert_eq!(problem(&m), Some("bad shot family"));
+    m["items"][1].as_object_mut().unwrap().remove("family");
     m["items"][0]["loras"] = json!([]);
     assert_eq!(problem(&m), Some("bad LoRAs (shots and the music only)"));
     m["items"][0].as_object_mut().unwrap().remove("loras");
@@ -392,6 +412,18 @@ fn media_pool_is_typed_bounded_and_checked_on_reopen() {
 #[test]
 fn render_settings_shot_sampling_and_music_settings_follow_the_rules() {
     let mut m = movie("a");
+    m["render"] = json!({ "source": "movie", "model": "LTX2/ltx.safetensors", "family": "ltx-2" });
+    assert_eq!(problem(&m), None);
+    for bad in [
+        json!({ "source": "movie", "family": "ltx-2" }),
+        json!({ "source": "movie", "model": "x", "family": "wan" }),
+    ] {
+        m["render"] = bad;
+        assert!(
+            problem(&m).is_some(),
+            "a family needs its model and must be known"
+        );
+    }
     m["render"] = json!({ "source": "movie", "model": "MiniMaxH3/h3_turbo.safetensors", "resolution": "720p", "steps": 8, "cfg": 1 });
     m["items"][1]["sampling"] = json!({ "steps": 30, "cfg": 3.5 });
     let mut music = item("music", "music", &["brief"]);

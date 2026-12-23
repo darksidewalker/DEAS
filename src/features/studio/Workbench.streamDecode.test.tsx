@@ -107,3 +107,36 @@ test('LTX streaming without latent upscale is not gated by the H3 prerequisite a
  expect(document.body.textContent).toContain('DEAS_LTXStreamVideoSave');
  expect(document.body.textContent).not.toContain('DEAS_H3StreamVideoSave');
 });
+
+// PLAN P-02d: on any stream family a streamable TVE chain (model upscale or RelayVSR, optional RIFE) makes the
+// Stream control available without H3's latent upscale; the reason chain names the post saver, and a whole-clip
+// chain (RTX) keeps it unavailable.
+async function mountPost(node:boolean){
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DEAS_H3StreamVideoSave',...(node?['DEAS_VideoPostStreamSave']:[])]}});
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
+ render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toBeTruthy());
+ dock('Post-Processing');
+ act(()=>{expect(applyStudioSettings({'studio.run.tve':{...defaultTve,upscaleModel:'2x.safetensors'}})).toBe(true);});
+ fireEvent.click(document.querySelector('[data-post-card="stream"]')!);
+ return document.querySelector<HTMLInputElement>('[data-stream-decode]')!;
+}
+
+test('a streamable TVE chain offers H3 streaming without latent upscale and names the post saver',async()=>{
+ const toggle=await mountPost(true);
+ await waitFor(()=>expect(toggle.disabled).toBe(false));
+ expect(document.querySelector('#wb-stream-help')?.textContent).toContain('processed output');
+ // A whole-clip chain on top makes it unavailable again: H3 without latent upscale names both ways in.
+ act(()=>{expect(applyStudioSettings({'studio.run.tve':{...defaultTve,upscaleModel:'2x.safetensors',denoise:true}})).toBe(true);});
+ await waitFor(()=>expect(toggle.disabled).toBe(true));
+ expect(document.querySelector('#wb-stream-help')?.textContent).toContain('a TVE model upscale or RelayVSR');
+});
+
+test('a backend without the post stream saver names it instead of the fused H3 saver',async()=>{
+ const toggle=await mountPost(false);
+ await waitFor(()=>expect(document.querySelector('#wb-stream-help')?.textContent).toContain('DEAS_VideoPostStreamSave'));
+ expect(toggle.disabled).toBe(true);
+ expect(document.querySelector('#wb-stream-help')?.textContent).not.toContain('DEAS_H3StreamVideoSave');
+});

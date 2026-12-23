@@ -12,7 +12,7 @@ const fileSrc = (path: string) => (isTauri() ? convertFileSrc(path) : path);
 
 /** The exact FFmpeg frame `index` copied into Input (no-clobber), as a media item Generate can use. Same path as FramePicker's sends. */
 export async function frameToInput(video: string, index: number, count: number): Promise<MediaItem> {
-  const copied = await invoke<string>('native_media_copy_in', { path: await clipFrame(video, index, count) });
+  const copied = await invoke<string>('native_media_copy_in', { path: await clipFrame(video, index, count), from: video });
   const described = (await describeMedia([copied])).map(itemFromEntry).find(Boolean);
   return described ?? { name: copied.split(/[\\/]/).pop() ?? 'frame.png', path: copied, src: fileSrc(copied), media: 'image' };
 }

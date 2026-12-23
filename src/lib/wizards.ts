@@ -9,7 +9,7 @@ import type { ContinuityPlan } from './continuity.ts';
  * Generate pipeline it uses and the prompt template it fills. A wizard never guesses unknown models and never
  * runs anything itself — it hands an ordinary draft to Generate, where Run Plan and Run stay the authority.
  */
-export type WizardField = 'target' | 'replacement';
+export type WizardField = 'target' | 'replacement' | 'subject' | 'look';
 export interface WizardStrategy {
   id: string;
   families: string[];
@@ -58,8 +58,14 @@ export interface WizardVideoMethod {
   sourceStrength?: number;
   maxSeconds: number;
 }
-/** `object`: the wizard also takes an optional object picture whose content goes into the picture to change. `video`: it also takes a clip. */
-export interface WizardDescriptor { id: string; media: 'image'; fields: WizardField[]; strategies: WizardStrategy[]; library: string; object?: boolean; video?: WizardVideoMethod[] }
+export const lookGroups = ['light', 'world', 'art'] as const;
+/**
+ * One look of a mood wizard: `prompt` fills the strategies' `{look}`. `denoise` replaces a resample strategy's strength, because a colour
+ * grade needs far less redrawing than another art style. The strengths are starting points, not yet measured on real models.
+ */
+export interface WizardLook { id: string; group: typeof lookGroups[number]; prompt: string; denoise: number }
+/** `looks`: the user picks one or two of them. `compare`: the finished picture is shown against the original with a slider. `object`: the wizard also takes an optional object picture whose content goes into the picture to change. `video`: it also takes a clip. */
+export interface WizardDescriptor { id: string; media: 'image'; fields: WizardField[]; strategies: WizardStrategy[]; library: string; object?: boolean; video?: WizardVideoMethod[]; looks?: WizardLook[]; compare?: boolean }
 /** The model facts a wizard needs; a subset of the native scan's LocalModel. */
 export interface WizardModel { category: string; name: string; path: string; family?: string | null }
 export interface WizardChoice { strategy: WizardStrategy; models: WizardModel[] }
@@ -71,6 +77,8 @@ export interface WizardPicture { name: string; path: string; src: string }
 export interface WizardHandoff {
   n: number; wizard: string; strategy: string; pipeline: 't2i' | 'i2i' | 'v2v' | 'i2v' | 't2v' | 'ref2v' | 't2m'; source: 'reference' | 'edit' | 'video' | 'movie' | 'grid'; edit?: 'inpaint' | 'resample';
   model: { name: string; path: string }; picture?: WizardPicture; references?: WizardPicture[]; positive: string; size?: Size; /** Movie Maker without a fixed size: Generate's aspect becomes this choice (`auto` = its own first-reference rule) and keeps or takes `resolution`. */ aspect?: string; /** Movie Maker: Generate's resolution choice (`model` or a Settings → resolution name) for an `aspect` hand-over. */ resolution?: string; run?: boolean; mask?: string; denoise?: number;
+  /** Resample edits: the picture's own size, known before Generate's preview has loaded it, so a one-click run need not wait for it. */
+  pictureSize?: Size;
   /** Masked edits: grow the SAM mask by this many pixels and set Generate's Mask blur. */
   maskGrow?: number; maskBlur?: number;
   /** Generate's CFG for this draft (the strategy's per-family value). */
@@ -79,6 +87,10 @@ export interface WizardHandoff {
   sampling?: { steps: number; cfg: number; sampler: string; scheduler: string };
   /** Video step (`source: 'video'`): `picture` is the edited first frame; `sourceVideo` the clip (`v2v` only) with its guide strength; `seconds` the length. */
   sourceVideo?: WizardPicture; sourceStrength?: number; seconds?: number;
+  /** Movie Maker scene of a family with a free frame rate (LTX): the film's rate, so the scene has the length the plan says. */
+  fps?: number;
+  /** Movie Maker scene of a family that takes frames, references and a source clip together (LTX); without it a take uses one kind. */
+  mixed?: true;
   /** Movie Maker shot (`source: 'movie'`, `t2v` or `ref2v`): there is no `picture`; `references` are the cast pictures, `labels`/`notes` the Director picture label and the description per reference (same order). */
   labels?: (string | undefined)[]; notes?: (string | undefined)[];
   /** Movie Maker chain: the chain's own in-memory continuity plan (steps = shots, in order) and the shot ids, step for step. Generate holds it apart from the user's saved plan. */
@@ -125,7 +137,8 @@ export function jobOutputPath(job: JobStatus, output: JobStatus['outputs'][numbe
 
 const modelCategories = ['checkpoints', 'diffusion_models', 'unet'];
 const familyIds = new Set((families as { id: string }[]).map(f => f.id));
-const fieldNames: WizardField[] = ['target', 'replacement'];
+/** Fields the user types; `look` comes from the look picker. */
+const fieldNames: WizardField[] = ['target', 'replacement', 'subject'];
 /** Families whose prompt encoder takes ordered reference pictures as `image 1`, `image 2` (TextEncodeQwenImage21). */
 const referenceFamilies = new Set((families as { id: string; imagePrompting?: string }[]).filter(f => f.imagePrompting === 'qwen-image-2.1').map(f => f.id));
 
@@ -158,6 +171,14 @@ function validVideoMethod(m: unknown): m is WizardVideoMethod {
     && (v.pipeline === 'v2v' ? typeof v.sourceStrength === 'number' && v.sourceStrength >= 0 && v.sourceStrength <= 1 : v.sourceStrength === undefined)
     && typeof v.maxSeconds === 'number' && Number.isFinite(v.maxSeconds) && v.maxSeconds >= 1 && v.maxSeconds <= 30;
 }
+const usesLook = (s: WizardStrategy) => s.positive.includes('{look}');
+function validLook(l: unknown): l is WizardLook {
+  if (!l || typeof l !== 'object') return false;
+  const v = l as Record<string, unknown>;
+  return typeof v.id === 'string' && /^[a-z][a-z0-9-]*$/.test(v.id) && (lookGroups as readonly unknown[]).includes(v.group)
+    && typeof v.prompt === 'string' && v.prompt.trim().length > 0 && v.prompt.length <= 400 && !/[{}]/.test(v.prompt)
+    && typeof v.denoise === 'number' && v.denoise > 0 && v.denoise <= 1;
+}
 /** Rejects malformed descriptors instead of half-applying them (unknown families, mismatched pipeline/source). */
 export function validWizard(w: unknown): w is WizardDescriptor {
   if (!w || typeof w !== 'object') return false;
@@ -169,6 +190,10 @@ export function validWizard(w: unknown): w is WizardDescriptor {
     && (v.strategies as WizardStrategy[]).every(s => s.objectVia === undefined || (v.strategies as WizardStrategy[]).some(o => o.id === s.objectVia && !!o.objectPositive))
     && typeof v.library === 'string' && v.library.trim().length > 0
     && (v.object === undefined || typeof v.object === 'boolean')
+    && (v.compare === undefined || typeof v.compare === 'boolean')
+    // Looks and the `{look}` placeholder only make sense together.
+    && (v.looks === undefined ? !(v.strategies as WizardStrategy[]).some(usesLook) : Array.isArray(v.looks) && v.looks.length > 0 && v.looks.every(validLook)
+      && new Set((v.looks as WizardLook[]).map(l => l.id)).size === v.looks.length && (v.strategies as WizardStrategy[]).every(usesLook))
     && (v.video === undefined || (Array.isArray(v.video) && v.video.length > 0 && v.video.every(validVideoMethod)
       && new Set((v.video as WizardVideoMethod[]).map(m => m.id)).size === v.video.length));
 }
@@ -204,7 +229,7 @@ export function videoSeconds(clipSeconds: number, maxSeconds: number): number | 
 /** The first strategy (in descriptor order) that has an installed model, or undefined when the Library is needed. */
 export const preferredChoice = (choices: readonly WizardChoice[]) => choices.find(c => c.models.length > 0);
 
-const placeholder = /\{(target|replacement)(?:\|([^{}]*))?\}/g;
+const placeholder = /\{(target|replacement|subject|look)(?:\|([^{}]*))?\}/g;
 /** The strategy's CFG for a model family, or undefined when the family keeps its own starting value. */
 export const strategyCfg = (strategy: WizardStrategy, family: string | null | undefined) => family ? strategy.cfg?.[family] : undefined;
 /** Whether the object picture is used: the strategy has an object template and the chosen model's family takes reference pictures. */
@@ -236,6 +261,17 @@ export function wizardCanvas(familyId: string, picture: Size, grid?: number): Si
   const size = canvasSize('auto', 'model', picture, 1, picture, { width: d.width, height: d.height }, picture, g);
   return validCanvas(size) && size.width % g === 0 && size.height % g === 0 ? size : undefined;
 }
+
+/** At most two looks: picking a third replaces the second, picking a chosen one removes it. */
+export const toggleLook = (picked: readonly string[], id: string): string[] => picked.includes(id) ? picked.filter(p => p !== id) : [...picked.slice(0, 1), id];
+const pickedLooks = (wizard: WizardDescriptor, ids: readonly string[]) => ids.map(id => wizard.looks?.find(l => l.id === id)).filter((l): l is WizardLook => !!l);
+/** The text for `{look}`: the picked looks in the order they were picked. */
+export const lookText = (wizard: WizardDescriptor, ids: readonly string[]) => pickedLooks(wizard, ids).map(l => l.prompt).join(', mixed with ');
+/** The strength of a strategy for the picked looks: a mix takes the stronger one. Only a resample edit has a look-dependent strength. */
+export const lookDenoise = (wizard: WizardDescriptor, strategy: WizardStrategy, ids: readonly string[]): number | undefined => {
+  const looks = pickedLooks(wizard, ids);
+  return strategy.edit === 'resample' && looks.length ? Math.max(...looks.map(l => l.denoise)) : strategy.denoise;
+};
 
 /** Opens the Library with the bundled catalog narrowed to `query`; it never downloads (consent stays in the Library). */
 export const librarySearchEvent = 'deas:library-search';

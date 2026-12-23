@@ -26,7 +26,7 @@ class WindowTests(unittest.TestCase):
     def test_managed_mapping_and_shot_schema_import_without_core(self):
         self.assertEqual(set(window.NODE_CLASS_MAPPINGS), {"DEAS_SAM3VideoWindow", "DEAS_SAM3ShotMask", "DEAS_H3FaceRefine",
                                                           "DEAS_SourceVideoStreamSave", "DEAS_H3FaceRefineStreamSave",
-                                                          "DEAS_VideoEnhanceStreamSave"})
+                                                          "DEAS_VideoEnhanceStreamSave", "DEAS_VideoPostStreamSave"})
         node = window.NODE_CLASS_MAPPINGS["DEAS_SAM3ShotMask"]
         self.assertEqual(node.RETURN_TYPES, ("MASK",))
         self.assertEqual(node.FUNCTION,"mask")
@@ -235,6 +235,74 @@ class WindowTests(unittest.TestCase):
             raise RuntimeError("cancelled")
         with self.assertRaisesRegex(RuntimeError,"cancelled"):
             list(window.checked_frames(iter([Frame()]),64,48,1,cancelled))
+
+
+class PostStreamContractTests(unittest.TestCase):
+    """PLAN P-02d1: the generation post stream saver's ABI and its baseline-first lazy gate."""
+    def schema(self):
+        from types import SimpleNamespace
+        pack = SimpleNamespace(DaSiWa_EnhancedVideoCombine=SimpleNamespace(INPUT_TYPES=lambda: {
+            "required": {"frame_rate": ("FLOAT", {"default": 24.0})}, "optional": {}}))
+        with patch.object(window, "_saver_schema", return_value={"required": {"codec": (["Auto"],)}, "optional": {}}), \
+                patch.object(window, "_stream_module", return_value=SimpleNamespace(_pack=lambda: pack)):
+            return window.VideoPostStreamSave.INPUT_TYPES()
+
+    def test_frames_audio_and_models_are_lazy_behind_a_required_baseline_filename(self):
+        node = self.schema()
+        self.assertEqual(node["required"]["images"], ("IMAGE", {"lazy": True}))
+        self.assertEqual(node["required"]["frame_rate"], ("FLOAT", {"default": 24.0}))
+        self.assertEqual(node["required"]["baseline"], ("STRING", {"forceInput": True}))
+        self.assertIn("codec", node["required"])
+        for name, kind in [("audio", "AUDIO"), ("upscale_model", "UPSCALE_MODEL"), ("interp_model", "INTERP_MODEL"),
+                           ("relay_model", "MODEL"), ("relay_vae", "VAE")]:
+            self.assertEqual(node["optional"][name], (kind, {"lazy": True}), name)
+        self.assertEqual(node["optional"]["multiplier"][0], "INT")
+        self.assertEqual(node["optional"]["relay_detail"][0], "FLOAT")
+        self.assertEqual(window.VideoPostStreamSave.RETURN_TYPES, ("IMAGE", "STRING"))
+        self.assertTrue(window.VideoPostStreamSave.OUTPUT_NODE)
+
+    def test_lazy_inputs_are_requested_only_once_the_baseline_file_exists(self):
+        node = window.VideoPostStreamSave()
+        self.assertEqual(node.check_lazy_status(baseline=None, images=None, relay_model=None), ["baseline"])
+        with tempfile.TemporaryDirectory() as root:
+            missing = os.path.join(root, "missing.mp4")
+            with self.assertRaisesRegex(ValueError, "completed file"):
+                node.check_lazy_status(baseline=missing, images=None)
+            done = os.path.join(root, "done.mp4")
+            Path(done).write_bytes(b"x")
+            # Connected-but-unevaluated inputs arrive as None; unconnected ones are absent.
+            self.assertEqual(node.check_lazy_status(baseline=done, images=None, audio=None, relay_model=None,
+                                                    relay_vae=None, frame_rate=24.0),
+                             ["images", "audio", "relay_model", "relay_vae"])
+            self.assertEqual(node.check_lazy_status(baseline=done, images=object(), upscale_model=object()), [])
+
+    def test_invalid_frames_rate_and_unknown_inputs_are_refused(self):
+        import torch
+        node = window.VideoPostStreamSave()
+        with tempfile.TemporaryDirectory() as root:
+            done = os.path.join(root, "done.mp4")
+            Path(done).write_bytes(b"x")
+            saver = dict(codec="H.264", container="MP4", bit_depth="8-bit", quality=20, save_metadata=False,
+                         filename_prefix="p", save_output=True)
+            interp = object()
+            with self.assertRaisesRegex(ValueError, "unknown inputs"):
+                node.save(torch.zeros(2, 4, 4, 3), 24.0, done, interp_model=interp, multiplier=2, pingpong=True, **saver)
+            with self.assertRaisesRegex(ValueError, "non-empty IMAGE batch"):
+                node.save(torch.zeros(0, 4, 4, 3), 24.0, done, interp_model=interp, multiplier=2, **saver)
+            with self.assertRaisesRegex(ValueError, "frame_rate"):
+                node.save(torch.zeros(2, 4, 4, 3), 0.0, done, interp_model=interp, multiplier=2, **saver)
+            with self.assertRaisesRegex(ValueError, "choose an upscale model"):
+                node.save(torch.zeros(2, 4, 4, 3), 24.0, done, **saver)
+
+    def test_tensor_windows_are_views_in_order_and_check_for_stop(self):
+        import torch
+        images = torch.arange(7 * 2 * 2 * 3, dtype=torch.float32).reshape(7, 2, 2, 3)
+        stops = []
+        parts = list(window.tensor_windows(images)(3, lambda: stops.append(1)))
+        self.assertEqual([p.shape[0] for p in parts], [3, 3, 1])
+        self.assertTrue(torch.equal(torch.cat(parts), images))
+        self.assertTrue(all(p.data_ptr() == images[3 * k].data_ptr() for k, p in enumerate(parts)), "views, not copies")
+        self.assertEqual(len(stops), 3)
 
 
 class RelayMemorySaverTests(unittest.TestCase):
@@ -681,6 +749,24 @@ class CoreWindowTests(unittest.TestCase):
         with patch("folder_paths.get_input_directory",return_value=os.path.join(self.root,"other")):
             with self.assertRaisesRegex(ValueError,"top-level"):
                 window.SAM3VideoWindow().window(self.source(),self.model(),0,0.25,4)
+
+    def test_enhance_source_and_windows_follow_a_trim_window(self):
+        import torch
+        from comfy_api.latest import InputImpl
+        trimmed = InputImpl.VideoFromFile(self.path, start_time=0.5, duration=0.5)
+        expected = trimmed.get_frame_count()
+        width, height, fps, frames = window.enhance_source(self.path, lambda: None, trim=(0.5, 0.5))
+        self.assertEqual((width, height, fps), (64, 48, Fraction(24)))
+        self.assertEqual(frames, expected)
+        decoded = list(window.enhance_windows(self.path, 5, lambda: None, trim=(0.5, 0.5)))
+        self.assertEqual(len(decoded), (expected + 4) // 5)
+        joined = torch.cat(decoded)
+        self.assertEqual(joined.shape[0], expected)
+        self.assertTrue(torch_equal(joined[0], trimmed.get_components().images[0]))
+        width, height, fps, frames = window.enhance_source(self.path, lambda: None)
+        self.assertEqual((width, height, fps, frames), (64, 48, Fraction(24), 24))
+        joined = torch.cat(list(window.enhance_windows(self.path, 5, lambda: None)))
+        self.assertEqual(joined.shape[0], 24)
 
 
 class CoreShotTests(unittest.TestCase):
@@ -1184,7 +1270,7 @@ class CoreEnhanceTests(unittest.TestCase):
             rife = window._node_result(FrameInterpolationModelLoader.execute(self.rife))
         return upscale, rife
 
-    def streamed(self, upscale, rife, multiplier, window_frames, source=None):
+    def streamed(self, upscale, rife, multiplier, window_frames, source=None, video=None):
         import torch
         from types import SimpleNamespace
         from comfy_api.latest import InputImpl
@@ -1202,7 +1288,7 @@ class CoreEnhanceTests(unittest.TestCase):
                 patch.object(window, "_stream_module", return_value=SimpleNamespace(
                     _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
                 patch.object(window, "enhance_window_frames", return_value=window_frames):
-            window.VideoEnhanceStreamSave().save(InputImpl.VideoFromFile(source or self.source), upscale_model=upscale,
+            window.VideoEnhanceStreamSave().save(video or InputImpl.VideoFromFile(source or self.source), upscale_model=upscale,
                                                  interp_model=rife, multiplier=multiplier, **saver)
         return recorded, published
 
@@ -1225,6 +1311,29 @@ class CoreEnhanceTests(unittest.TestCase):
                 self.assertEqual(len(recorded), expected.shape[0])
                 difference = max((frame - expected[k].float()).abs().max().item() for k, frame in enumerate(recorded))
                 self.assertLess(difference, 2e-3, difference)
+
+    def test_a_sliced_source_enhances_only_its_range_like_the_core_nodes_on_that_slice(self):
+        # PLAN P-09d: Core `Video Slice` hands the saver a trimmed VideoFromFile; frames, count and
+        # audio must be the slice's, equal to the whole-clip Core nodes run on the same slice.
+        from comfy_api.latest import InputImpl
+        from comfy_extras.nodes_upscale_model import ImageUpscaleWithModel
+        from comfy_extras.nodes_frame_interpolation import FrameInterpolate
+        upscale, rife = self.models()
+        sliced = InputImpl.VideoFromFile(self.source).as_trimmed(0.25, 0.5)
+        images = sliced.get_components().images
+        self.assertLess(images.shape[0], 24)
+        whole = window._node_result(ImageUpscaleWithModel.execute(upscale, images))
+        whole_rife = window._node_result(FrameInterpolate.execute(rife, whole, 2))
+        for multiplier, expected in [(1, whole), (2, whole_rife)]:
+            with self.subTest(multiplier=multiplier):
+                recorded, published = self.streamed(upscale, rife if multiplier > 1 else None, multiplier, 5,
+                                                     video=InputImpl.VideoFromFile(self.source).as_trimmed(0.25, 0.5))
+                self.assertEqual(published["shape"], (1, 3, expected.shape[0], 96, 128))
+                self.assertEqual(len(recorded), expected.shape[0])
+                difference = max((frame - expected[k].float()).abs().max().item() for k, frame in enumerate(recorded))
+                self.assertLess(difference, 2e-3, difference)
+                # The soundtrack is the slice's too (0.5 s at 48 kHz), not the whole second.
+                self.assertLessEqual(published["audio"][0].shape[-1], int(0.5 * 48000) + 1024)
 
     def test_ntsc_rate_and_a_container_without_a_frame_count_stream_too(self):
         import subprocess
@@ -1304,6 +1413,63 @@ class CoreEnhanceTests(unittest.TestCase):
         upscale, _ = self.models()
         with self.assertRaisesRegex(MemoryError, "one 128x96 frame window"):
             self.streamed(upscale, None, 1, 0)
+
+    def post_streamed(self, images, audio, upscale, rife, multiplier, window_frames, bit_depth="8-bit", codec="H.264"):
+        import torch
+        from types import SimpleNamespace
+        stream = window._stream_module()
+        recorded, published = [], {}
+        house = SimpleNamespace(_audio_file=lambda audio: ((audio["waveform"][0], audio["sample_rate"]) if audio else None, None),
+                                _reclaim_encode_ram=lambda target: None, detect_bit_depth=lambda images: 10)
+        def publish(decode, shape, audio, depth, **kwargs):
+            published.update(shape=shape, audio=audio, depth=depth, **kwargs)
+            decode(stream.FrameSink(shape, recorded.append, lambda: None))
+            return {"result": (torch.empty(0), "out.mp4")}
+        saver = dict(codec=codec, container="MP4", bit_depth=bit_depth, quality=20, save_metadata=False,
+                     filename_prefix="processed", save_output=True)
+        baseline = os.path.join(self.root, "baseline.mp4")
+        Path(baseline).write_bytes(b"x")
+        with patch.object(window, "_stream_module", return_value=SimpleNamespace(
+                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                patch.object(window, "enhance_window_frames", return_value=window_frames):
+            window.VideoPostStreamSave().save(images, 24.0, baseline, audio=audio, upscale_model=upscale,
+                                              interp_model=rife, multiplier=multiplier, **saver)
+        return recorded, published
+
+    def test_in_memory_post_stream_equals_the_whole_clip_core_upscale_and_interpolation(self):
+        # PLAN P-02d1: a generation job's decoded frames, not a file, feed the same windowed core.
+        import torch
+        from comfy_api.latest import InputImpl
+        from comfy_extras.nodes_upscale_model import ImageUpscaleWithModel
+        from comfy_extras.nodes_frame_interpolation import FrameInterpolate
+        upscale, rife = self.models()
+        components = InputImpl.VideoFromFile(self.source).get_components()
+        images, audio = components.images, components.audio
+        before = images.clone()
+        whole = window._node_result(ImageUpscaleWithModel.execute(upscale, images))
+        whole_rife = window._node_result(FrameInterpolate.execute(rife, whole, 2))
+        for multiplier, expected, window_frames in [(1, whole, 7), (2, whole_rife, 7), (2, whole_rife, 24), (2, whole_rife, 5)]:
+            with self.subTest(multiplier=multiplier, window_frames=window_frames):
+                recorded, published = self.post_streamed(images, audio, upscale, rife if multiplier > 1 else None,
+                                                         multiplier, window_frames)
+                self.assertEqual(published["shape"], (1, 3, expected.shape[0], 96, 128))
+                self.assertEqual(published["frame_rate"], 24.0 * multiplier)
+                self.assertEqual(published["audio"][0].data_ptr(), audio["waveform"][0].data_ptr(), "the job's own soundtrack")
+                self.assertEqual(published["log_tag"], window.POST_TAG)
+                self.assertEqual(len(recorded), expected.shape[0])
+                difference = max((frame - expected[k].float()).abs().max().item() for k, frame in enumerate(recorded))
+                self.assertLess(difference, 2e-3, difference)
+        self.assertTrue(torch.equal(images, before), "the decoded batch is never modified")
+
+    def test_in_memory_post_stream_bit_depth_follows_the_house_auto_rule(self):
+        import torch
+        upscale, _ = self.models()
+        images = torch.rand(3, 48, 64, 3)
+        for bit_depth, codec, depth in [("Auto", "Auto", 8), ("Auto", "H.264", 10), ("8-bit", "H.264", 8), ("10-bit", "Auto", 10)]:
+            with self.subTest(bit_depth=bit_depth, codec=codec):
+                _, published = self.post_streamed(images, None, upscale, None, 1, 2, bit_depth=bit_depth, codec=codec)
+                self.assertEqual(published["depth"], depth)
+                self.assertIsNone(published["audio"])
 
 
 
@@ -1433,6 +1599,39 @@ class CoreRelayTests(unittest.TestCase):
         self.assertEqual(len(recorded), 67)
         difference = max((frame - expected[k].float().clamp(0, 1)).abs().max().item() for k, frame in enumerate(recorded))
         self.assertLess(difference, 2e-3, difference)
+
+    def test_in_memory_post_stream_equals_the_whole_clip_core_relay_vsr(self):
+        import nodes
+        import torch
+        from types import SimpleNamespace
+        vae = self.flash()
+        stream = window._stream_module()
+        images, expected, whole_calls = self.whole(vae, 1.0)
+        before = images.clone()
+        for window_frames in (7, 16, 34):
+            with self.subTest(window_frames=window_frames):
+                recorded, published, calls = [], {}, []
+                house = SimpleNamespace(_audio_file=lambda audio: (None, None), _reclaim_encode_ram=lambda target: None)
+                def publish(decode, shape, audio, depth, **kwargs):
+                    published.update(shape=shape, **kwargs)
+                    decode(stream.FrameSink(shape, recorded.append, lambda: None))
+                    return {"result": (torch.empty(0), "out.mp4")}
+                baseline = os.path.join(self.root, "baseline.mp4")
+                Path(baseline).write_bytes(b"x")
+                with patch.object(window, "_stream_module", return_value=SimpleNamespace(
+                            _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                        patch.object(window, "enhance_window_frames", return_value=window_frames), \
+                        patch.object(nodes, "common_ksampler", side_effect=self.sampler(calls)):
+                    window.VideoPostStreamSave().save(images, 24.0, baseline, relay_model=self.model(), relay_vae=vae,
+                                                      relay_detail=1.0, codec="H.264", container="MP4", bit_depth="8-bit",
+                                                      quality=20, save_metadata=False, filename_prefix="p", save_output=True)
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(torch.equal(calls[0].pop("keyframes"), whole_calls[0]["keyframes"]))
+                self.assertEqual(published["shape"], (1, 3, 34, 96, 128))
+                self.assertEqual(len(recorded), 34)
+                difference = max((frame - expected[k].float().clamp(0, 1)).abs().max().item() for k, frame in enumerate(recorded))
+                self.assertLess(difference, 1e-5, difference)
+        self.assertTrue(torch.equal(images, before))
 
     def test_mismatched_factor_and_half_inputs_are_refused_before_decoding(self):
         with self.assertRaisesRegex(ValueError, "x2, the Flash decoder x4"):

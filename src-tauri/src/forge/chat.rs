@@ -67,6 +67,22 @@ pub struct Round<'a> {
     pub timeout: Duration,
 }
 
+/// True for a versioned xAI Grok id (e.g. "grok-4.1", "x-ai/grok-3.5-fast", "GROK-4.20"):
+/// the last `/`-segment, lowercased, must START with "grok-" then digits, '.', digits.
+fn versioned_grok(model: &str) -> bool {
+    let segment = model.rsplit('/').next().unwrap_or(model);
+    let lower = segment.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("grok-") else {
+        return false;
+    };
+    let Some((major, tail)) = rest.split_once('.') else {
+        return false;
+    };
+    !major.is_empty()
+        && major.bytes().all(|b| b.is_ascii_digit())
+        && tail.starts_with(|c: char| c.is_ascii_digit())
+}
+
 /// The request for a round: endpoint, body and which wire shape answers.
 fn request(r: &Round<'_>, stream: bool) -> Result<(reqwest::Url, Value, bool), String> {
     let ollama = match r.config.provider {
@@ -95,7 +111,13 @@ fn request(r: &Round<'_>, stream: bool) -> Result<(reqwest::Url, Value, bool), S
         }
         json!({ "model": r.model, "messages": r.messages, "stream": stream, "think": false, "options": options })
     } else {
-        let mut b = json!({ "model": r.model, "messages": r.messages, "stream": stream, "chat_template_kwargs": { "enable_thinking": false } });
+        // xAI Grok rejects the thinking switch and the presence penalty it does not know.
+        let grok = versioned_grok(r.model);
+        let mut b = if grok {
+            json!({ "model": r.model, "messages": r.messages, "stream": stream })
+        } else {
+            json!({ "model": r.model, "messages": r.messages, "stream": stream, "chat_template_kwargs": { "enable_thinking": false } })
+        };
         if let Some(t) = r.temperature {
             b["temperature"] = json!(t);
         }
@@ -103,7 +125,9 @@ fn request(r: &Round<'_>, stream: bool) -> Result<(reqwest::Url, Value, bool), S
             b["top_p"] = json!(p);
         }
         if let Some(p) = r.presence_penalty {
-            b["presence_penalty"] = json!(p);
+            if !grok {
+                b["presence_penalty"] = json!(p);
+            }
         }
         if let Some(n) = r.max_tokens {
             b["max_tokens"] = json!(n);
@@ -159,6 +183,53 @@ fn http_error(status: reqwest::StatusCode, bytes: &[u8]) -> String {
         status.as_u16(),
         detail.trim()
     )
+}
+
+/// Names the optional field a 400/422 body explicitly says the server does not support.
+fn unsupported_field(status: u16, bytes: &[u8]) -> Option<&'static str> {
+    if status != 400 && status != 422 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    const MARKERS: [&str; 7] = [
+        "unsupported_parameter",
+        "unknown_parameter",
+        "unsupported parameter",
+        "unknown parameter",
+        "does not support parameter",
+        "not supported",
+        "unrecognized request argument",
+    ];
+    if !MARKERS.iter().any(|marker| text.contains(marker)) {
+        return None;
+    }
+    if text.contains("presence_penalty") || text.contains("presencepenalty") {
+        Some("presence_penalty")
+    } else if text.contains("chat_template_kwargs") {
+        Some("chat_template_kwargs")
+    } else {
+        None
+    }
+}
+
+/// A clone of `body` with the top-level `field` key removed.
+fn without(body: &Value, field: &str) -> Value {
+    let mut clone = body.clone();
+    if let Value::Object(map) = &mut clone {
+        map.remove(field);
+    }
+    clone
+}
+
+/// Records that a retry dropped a field the server rejected (origin only, no secrets).
+fn warn_retry(url: &reqwest::Url, model: &str, field: &str) {
+    crate::logs::push(
+        crate::logs::Source::Deas,
+        &format!(
+            "WARN LLM: {} does not support {field} for {model}; retried once without it",
+            url.origin().ascii_serialization()
+        ),
+    );
 }
 
 /// Gemma's `{query:<|"|>red kimono<|"|>,limit:3}`, as JSON: its string quote is a token and its keys are bare.
@@ -294,14 +365,31 @@ pub async fn round(r: Round<'_>) -> Result<Reply, String> {
         return local_round(&r).await;
     }
     let (url, body, ollama) = request(&r, false)?;
-    let mut response = post(r.config, url, &body, r.timeout).await?;
-    let status = response.status();
+    let mut response = post(r.config, url.clone(), &body, r.timeout).await?;
+    let mut status = response.status();
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
         if bytes.len() + chunk.len() > MAX_RESPONSE {
             return Err("LLM response exceeds byte limit".into());
         }
         bytes.extend_from_slice(&chunk);
+    }
+    // A server that explicitly rejects an optional field gets one retry without it.
+    if !status.is_success() && !ollama {
+        if let Some(field) =
+            unsupported_field(status.as_u16(), &bytes).filter(|field| body.get(field).is_some())
+        {
+            warn_retry(&url, r.model, field);
+            response = post(r.config, url, &without(&body, field), r.timeout).await?;
+            status = response.status();
+            bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
+                if bytes.len() + chunk.len() > MAX_RESPONSE {
+                    return Err("LLM response exceeds byte limit".into());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+        }
     }
     if !status.is_success() {
         return Err(http_error(status, &bytes));
@@ -333,8 +421,8 @@ pub async fn stream_round(
     let (url, body, ollama) = request(&r, true)?;
     let mut parser = StreamParser::new(ollama);
     let receive = async {
-        let mut response = post(r.config, url, &body, r.timeout).await?;
-        let status = response.status();
+        let mut response = post(r.config, url.clone(), &body, r.timeout).await?;
+        let mut status = response.status();
         if !status.is_success() {
             let mut bytes = Vec::new();
             while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
@@ -344,7 +432,34 @@ pub async fn stream_round(
                     break;
                 }
             }
-            return Err(http_error(status, &bytes));
+            // A server that explicitly rejects an optional field gets one retry without it.
+            let field = if !ollama {
+                unsupported_field(status.as_u16(), &bytes).filter(|field| body.get(field).is_some())
+            } else {
+                None
+            };
+            match field {
+                Some(field) => {
+                    warn_retry(&url, r.model, field);
+                    response =
+                        post(r.config, url.clone(), &without(&body, field), r.timeout).await?;
+                    status = response.status();
+                    if !status.is_success() {
+                        let mut bytes = Vec::new();
+                        while let Some(chunk) =
+                            response.chunk().await.map_err(|_| "LLM response failed")?
+                        {
+                            let take = chunk.len().min(4096 - bytes.len());
+                            bytes.extend_from_slice(&chunk[..take]);
+                            if bytes.len() == 4096 {
+                                break;
+                            }
+                        }
+                        return Err(http_error(status, &bytes));
+                    }
+                }
+                None => return Err(http_error(status, &bytes)),
+            }
         }
         let mut total = 0usize;
         while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
@@ -1147,5 +1262,131 @@ pub(super) mod tests {
             assistant_turn("", &r.calls, false)["tool_calls"][0]["function"]["arguments"],
             json!("{\"name\":\"anima-model\"}")
         );
+    }
+
+    #[test]
+    fn versioned_grok_matches_only_versioned_ids() {
+        for model in ["grok-4.1", "x-ai/grok-3.5-fast", "GROK-4.20"] {
+            assert!(versioned_grok(model), "{model}");
+        }
+        for model in ["grok-beta", "grok-4", "gpt-4.1", "my-grok-4.1", ""] {
+            assert!(!versioned_grok(model), "{model}");
+        }
+    }
+
+    #[test]
+    fn grok_body_omits_rejected_fields_and_others_are_unchanged() {
+        let config = LlmConfig {
+            provider: Provider::Openai,
+            base_url: "http://127.0.0.1:1".into(),
+            api_key: String::new(),
+        };
+        let messages: Vec<Value> = vec![];
+        let r = Round {
+            config: &config,
+            model: "x-ai/grok-4.1",
+            messages: &messages,
+            tools: None,
+            temperature: Some(0.7),
+            top_p: None,
+            presence_penalty: Some(1.5),
+            max_tokens: None,
+            timeout: Duration::from_secs(1),
+        };
+        let (_, body, _) = request(&r, false).unwrap();
+        assert!(body.get("presence_penalty").is_none());
+        assert!(body.get("chat_template_kwargs").is_none());
+        assert_eq!(body["temperature"], json!(0.7));
+
+        let r = Round {
+            config: &config,
+            model: "qwen3",
+            messages: &messages,
+            tools: None,
+            temperature: Some(0.7),
+            top_p: None,
+            presence_penalty: Some(1.5),
+            max_tokens: None,
+            timeout: Duration::from_secs(1),
+        };
+        let (_, body, _) = request(&r, false).unwrap();
+        assert_eq!(body["presence_penalty"], json!(1.5));
+        assert_eq!(
+            body["chat_template_kwargs"]["enable_thinking"],
+            json!(false)
+        );
+    }
+
+    #[test]
+    fn unsupported_field_names_only_explicit_rejections() {
+        let body = br#"{"error":{"code":"unsupported_parameter","message":"presencePenalty is not supported"}}"#;
+        assert_eq!(unsupported_field(400, body), Some("presence_penalty"));
+        let body = b"Unknown parameter: chat_template_kwargs";
+        assert_eq!(unsupported_field(422, body), Some("chat_template_kwargs"));
+        let body = b"presence_penalty must be between -2 and 2";
+        assert_eq!(unsupported_field(400, body), None);
+        let body = b"unsupported_parameter presence_penalty";
+        assert_eq!(unsupported_field(500, body), None);
+    }
+
+    #[tokio::test]
+    async fn round_retries_once_without_an_unsupported_field() {
+        let error_body = r#"{"error":{"code":"unsupported_parameter","message":"presencePenalty is not supported"}}"#;
+        let error = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{error_body}",
+            error_body.len()
+        );
+        let ok = complete(r#"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#);
+        let (url, _received, server) = fixture(vec![error, ok]).await;
+        let config = LlmConfig {
+            provider: Provider::Openai,
+            base_url: url,
+            api_key: String::new(),
+        };
+        let messages: Vec<Value> = vec![];
+        let r = Round {
+            config: &config,
+            model: "qwen3",
+            messages: &messages,
+            tools: None,
+            temperature: None,
+            top_p: None,
+            presence_penalty: Some(1.5),
+            max_tokens: None,
+            timeout: Duration::from_secs(2),
+        };
+        let reply = round(r).await.unwrap();
+        assert_eq!(reply.content, "ok");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn round_does_not_retry_a_value_error() {
+        let error_body = "presence_penalty must be between -2 and 2";
+        let error = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{error_body}",
+            error_body.len()
+        );
+        let (url, _received, server) = fixture(vec![error]).await;
+        let config = LlmConfig {
+            provider: Provider::Openai,
+            base_url: url,
+            api_key: String::new(),
+        };
+        let messages: Vec<Value> = vec![];
+        let r = Round {
+            config: &config,
+            model: "qwen3",
+            messages: &messages,
+            tools: None,
+            temperature: None,
+            top_p: None,
+            presence_penalty: Some(1.5),
+            max_tokens: None,
+            timeout: Duration::from_secs(2),
+        };
+        let err = round(r).await.unwrap_err();
+        assert!(err.contains("HTTP 400"), "{err}");
+        server.await.unwrap();
     }
 }

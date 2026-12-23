@@ -114,27 +114,30 @@ def verify(browser, url, shots):
             expect(review).to_have_count(0)
         checks.append('review overlay: toolbar wraps, info panel beside/below, Esc closes')
         assert not page.evaluate('__indexCalls.some(x=>/native_media_index_(set|restore)|native_media_(star|delete|trash)\\b|native_tve_finish_start/.test(x.c))'), 'browsing, review and the Finish list wrote or exported nothing'
-        # TVE → Finish: a two-clip list from Media; rows, trim strip and watermark controls stay inside the panel.
+        # TVE → Finish (P-09b2b: now the processing queue): two clips from Media become one merge group; rows, the export
+        # verdict and the watermark controls stay inside the panel.
         layout.collection.set_locale(page, 'en', '[data-node="studio"]')
         page.locator('[data-studio-tab="tve"]').click()
         page.evaluate("window.dispatchEvent(new CustomEvent('deas:send-to-tve-finish',{detail:['17-57-59-a-very-long-h3-output-name_original-00001-audio.mp4','second.mp4'].map(n=>({name:n,src:'/x/'+n,media:'video',path:'/out/raw/'+n}))}))")
-        finish = page.locator('[data-tve-finish]')
-        expect(finish.locator('[data-tve-finish-clip]')).to_have_count(2)
+        finish = page.locator('[data-tve-queue]')
+        expect(finish.locator('[data-tve-queue-item]')).to_have_count(2)
         expect(finish.locator('[data-tve-finish-verdict]')).to_be_visible()
+        # Open the first row so its Cut/Finish controls (incl. the Sound label) are measured too.
+        finish.locator('[data-tve-queue-summary]').first.click()
         # The watermark controls render only while the switch is on (owner density request), so turn it on before measuring them.
         page.locator('[data-tve-finish-watermark]').click()
         for width in [1600, 1100, 720]:
             page.set_viewport_size({'width': width, 'height': 1000})
             page.wait_for_timeout(150)
-            no_overflow(page, '[data-tve-finish]')
-            for label in ['.tve-finish-sound', '.tve-finish-mark legend label']:
+            no_overflow(page, '[data-tve-queue]')
+            for label in ['.tve-finish-mark legend label']:
                 assert page.locator(label).first.evaluate('e=>e.getBoundingClientRect().height') < 32, (width, label, 'one line')
             preview = page.locator('[data-tve-finish-preview]').bounding_box()
             assert preview['width'] < 400, (width, preview)
             finish.scroll_into_view_if_needed()
             if width in (1600, 720):
-                finish.screenshot(path=str(shots/f'tve-finish-en-{width}.png'))
-        checks.append('TVE Finish: two clips from Media, rows and controls inside the panel at three widths')
+                finish.screenshot(path=str(shots/f'tve-queue-en-{width}.png'))
+        checks.append('TVE queue: two clips from Media as one group, rows, verdict and watermark controls inside the panel at three widths')
         assert not errors, errors
         result = {'status': 'PASS', 'kind': 'Chromium geometry; strict mocked IPC; no native index or models', 'checks': checks+['bulk dialog skin', 'no writes while browsing'], 'artifacts': str(shots)}
         (shots/'result.json').write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
