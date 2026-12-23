@@ -28,7 +28,7 @@ const filename=(m:LocalModel)=>m.name.split(/[\\/]/).at(-1)??m.name;
 const titleOf=(m:LocalModel)=>m.info?.civitai?.name??filename(m).replace(/\.(safetensors|sft|ckpt|pt|pth|gguf|bin)$/i,'');
 const familyOf=(m:LocalModel)=>m.familyOverride?(builtinFamilies.find(f=>f.id===m.familyOverride)?.name??m.familyOverride):m.info?.civitai?.base??m.family??'';
 const sizeOf=(bytes:number)=>bytes>=1073741824?`${(bytes/1073741824).toFixed(1)} GB`:`${Math.max(0,Math.round(bytes/1048576))} MB`;
-const order=['models','loras','vae','text_encoders','clip_vision','controlnet','upscale_models','embeddings'];
+const order=['models','loras','vae','text_encoders','clip_vision','controlnet','upscale_models','frame_interpolation','embeddings'];
 const PAGE_SIZE=60;
 
 

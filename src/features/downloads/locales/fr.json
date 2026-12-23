@@ -81,6 +81,7 @@
   "downloads.folder.clip_vision": "CLIP vision",
   "downloads.folder.controlnet": "ControlNet",
   "downloads.folder.upscale_models": "Modèles d’upscale",
+  "downloads.folder.frame_interpolation": "Modèles d’interpolation d’images",
   "downloads.folder.embeddings": "Embeddings",
   "downloads.folder.workflows": "Workflows",
   "downloads.folder.other": "Autres",

@@ -103,7 +103,7 @@ function Preview({src,alt}:{src?:string;alt:string}) {
  return <img className="download-preview" src={src} alt={alt} loading="lazy"/>;
 }
 // ComfyUI model folder order; unknown catalog targets follow alphabetically.
-const categoryOrder=['models','loras','dials','vae','text_encoders','clip_vision','controlnet','upscale_models','embeddings','workflows'];
+const categoryOrder=['models','loras','dials','vae','text_encoders','clip_vision','controlnet','upscale_models','frame_interpolation','embeddings','workflows'];
 // Checkpoints and diffusion models share one "Models" tab; the entry's own target stays the destination folder.
 const modelFolders=['checkpoints','diffusion_models'];
 const tabOf=(target:string)=>modelFolders.includes(target)?'models':target;

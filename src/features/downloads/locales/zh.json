@@ -81,6 +81,7 @@
   "downloads.folder.clip_vision": "CLIP 视觉",
   "downloads.folder.controlnet": "ControlNet",
   "downloads.folder.upscale_models": "放大模型",
+  "downloads.folder.frame_interpolation": "插帧模型",
   "downloads.folder.embeddings": "嵌入",
   "downloads.folder.workflows": "工作流",
   "downloads.folder.other": "其他",

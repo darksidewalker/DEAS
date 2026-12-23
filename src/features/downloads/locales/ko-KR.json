@@ -81,6 +81,7 @@
   "downloads.folder.clip_vision": "CLIP 비전",
   "downloads.folder.controlnet": "컨트롤넷",
   "downloads.folder.upscale_models": "고급 모델",
+  "downloads.folder.frame_interpolation": "프레임 보간 모델",
   "downloads.folder.embeddings": "임베딩",
   "downloads.folder.workflows": "워크플로",
   "downloads.folder.other": "기타",

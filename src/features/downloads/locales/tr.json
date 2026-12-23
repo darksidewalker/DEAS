@@ -81,6 +81,7 @@
   "downloads.folder.clip_vision": "CLIP vision",
   "downloads.folder.controlnet": "ControlNet",
   "downloads.folder.upscale_models": "Upscale modelleri",
+  "downloads.folder.frame_interpolation": "Ara kare modelleri",
   "downloads.folder.embeddings": "Gömmeler",
   "downloads.folder.workflows": "Workflows",
   "downloads.folder.other": "Diğer",

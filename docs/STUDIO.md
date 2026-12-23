@@ -831,7 +831,7 @@ Every video pipeline (LTX 2.3, Wan 2.2, MiniMax H3) can run the TrueVideoEnhance
 
 1. **Upscale model** — a file from `upscale_models` through core `UpscaleModelLoader` → `ImageUpscaleWithModel` (the model's own factor, 2× or 4×). **Or RelayVSR video upscale** (0.3.89, see below) — one spatial upscaler per chain.
 2. **RTX refine (NVIDIA)** — `DaSiWa_RTX_UpscalerRefiner`: **Denoise** and **Deblur** (each Low/Medium/High/Ultra) and **RTX upscale (VSR)** with mode VSR / High Bitrate / Streaming Medium / Streaming Ultra, quality and a 1–4 scale (`resize_type` Scale, 8-pixel alignment). The backend's listed modes decide which presets are offered; the node must be installed (`DaSiWa_RTX_UpscalerRefiner` in `object_info`).
-3. **Frame generation** — either **RTX Frame Generation (NVIDIA)** (`DaSiWa_RTX_FrameGeneration`, frame-rate multiplier 2–16, LOW/MEDIUM/HIGH) or **RIFE** (core `FrameInterpolationModelLoader` → `FrameInterpolate` with a file from `frame_interpolation`, multiplier 2–16). The combine's frame rate is the source rate × multiplier.
+3. **Frame generation** — either **RTX Frame Generation (NVIDIA)** (`DaSiWa_RTX_FrameGeneration`, frame-rate multiplier 2–16, LOW/MEDIUM/HIGH) or **RIFE** (core `FrameInterpolationModelLoader` → `FrameInterpolate` with a file from the configured models root's `frame_interpolation` folder, multiplier 2–16; before 0.4.31 the owned backend read only its own `ComfyUI/models/frame_interpolation`). The combine's frame rate is the source rate × multiplier.
 
 #### RelayVSR video upscale (0.3.89)
 
