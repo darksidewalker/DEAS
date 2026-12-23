@@ -1,4 +1,4 @@
-import { evidence, heldJob, ltxModels, referenceModels, referenceNodes, refsEvidence, collection, videoEvidence, mountAce, choosePipe } from './Workbench.testHarness';
+import { evidence, heldJob, ltxModels, referenceModels, referenceNodes, refsEvidence, collection, videoEvidence, mountAce, choosePipe, aceModel, aceNodes } from './Workbench.testHarness';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
 import { expect, test, vi } from 'vitest';
@@ -316,10 +316,11 @@ const h3Set = [
   { category: 'vae', name: 'h3_audio_vae.safetensors', path: '/m/ha', size: 1, info: null }];
 const editedFrame = { name: 'edit.png', path: '/out/raw/edit.png', src: 'asset://localhost//out/raw/edit.png' };
 const clipItem = { name: 'street.mp4', path: '/clips/street.mp4', src: 'asset://localhost//clips/street.mp4' };
-async function videoWorkbench(beginner = false) {
-  const ms = [...ltxModels, ...h3Set];
+async function videoWorkbench(beginner = false, extra: { category: string; name: string; path: string; family?: string; size: number; info: null }[] = [], nodes: string[] = []) {
+  const ms = [...ltxModels, ...h3Set, ...extra];
   vi.mocked(scanModels).mockResolvedValue(ms as never);
-  vi.mocked(checkRecipePrerequisites).mockResolvedValue({ ...videoEvidence, allowlist: { ...videoEvidence.allowlist, nodes: [...videoEvidence.allowlist.nodes, 'UNETLoader', 'CLIPLoader', 'DualCLIPLoader', 'VAELoader'],
+  vi.mocked(checkRecipePrerequisites).mockResolvedValue({ ...videoEvidence, allowlist: { ...videoEvidence.allowlist, nodes: [...videoEvidence.allowlist.nodes, 'UNETLoader', 'CLIPLoader', 'DualCLIPLoader', 'VAELoader', ...nodes],
+    checkpoints: [...videoEvidence.allowlist.checkpoints, ...extra.filter(m => m.category === 'checkpoints').map(m => m.name)],
     diffusionModels: ms.filter(m => 'family' in m && m.family).map(m => m.name), textEncoders: ms.filter(m => m.category === 'text_encoders').map(m => m.name), vaes: ms.filter(m => m.category === 'vae').map(m => m.name), clipTypes: ['ltxv', 'minimax'] } });
   vi.mocked(uploadInput).mockImplementation(async (_base, path) => `deas-inputs/${path.split('/').at(-1)}`);
   vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => ({ ...heldJob('wizard-video', 'running', base), intent }));
@@ -1221,4 +1222,31 @@ test('switching Beginner back to Advanced switches the held chain on again and k
   expect(planShown()).toEqual({ session: 'mm-movie-x-c1', actions: 2, enabled: 'true' });
   expect(document.querySelector('[data-step="0"] .wb-cont-state')!.textContent).toContain('take1');
   expect(applied).toHaveBeenCalledWith(122, undefined, expect.objectContaining({ state: 'succeeded' }));
+}, 30000);
+
+const nextShot: WizardHandoff = { n: 131, wizard: 'movie', strategy: 'seg-3', pipeline: 't2v', source: 'movie', model: { name: 'h3.safetensors', path: '/m/h3' }, seconds: 5, size: { width: 1216, height: 672 }, positive: 'Ben waits', run: true };
+const musicBed: WizardHandoff = { n: 131, wizard: 'movie', strategy: 'music', pipeline: 't2m', source: 'movie', positive: '', run: true,
+  model: { name: 'ace-step-1-5-turbo.safetensors', path: '/m/checkpoints/ace-step-1-5-turbo.safetensors' }, music: { style: 'calm piano', lyrics: '', seconds: 10 } };
+
+test.each([['a single scene', nextShot, 'video-generation'], ['the music track', musicBed, 'music-generation']] as const)('Make the movie can hand over %s while the last clip of its chain is still being pinned', async (_name, next, recipeId) => {
+  // The user's own plan is switched on: nothing may run it when the movie's plan is released.
+  localStorage.setItem('deas.pref.studio.run.continuity', JSON.stringify(myPlan));
+  const { applied, props, view } = await videoWorkbench(false, [aceModel('ace-step-1-5-turbo')], aceNodes);
+  const busy = vi.fn();
+  let n = 0;
+  vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => ({ ...heldJob(`chain-${++n}`, 'queued', base), intent }));
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(async (r, i) => ({
+    ...(await r.value), ...(i < 2 ? { state: 'succeeded' as const, outputRoot: '/out', outputs: [{ filename: `shot${i + 1}.mp4`, subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] } : {}) })))));
+  let reply!: () => void;
+  vi.mocked(readH3Session).mockResolvedValueOnce(sessionClips).mockImplementationOnce(() => new Promise(resolve => { reply = () => resolve(sessionClips); }));
+  const at = (wizard: WizardHandoff) => <I18nProvider><Workbench {...props} onWizardBusy={busy} wizard={wizard}/></I18nProvider>;
+  view.rerender(at({ ...chain, n: 130, run: true }));
+  await waitFor(() => expect(applied.mock.calls.filter(c => c[0] === 130).at(-1)![2]).toMatchObject({ state: 'succeeded', step: { index: 1, total: 2 } }), { timeout: 8000 });
+  view.rerender(at(next));
+  await waitFor(() => expect(busy).toHaveBeenLastCalledWith('movie'));
+  await act(async () => { reply(); });
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(131, undefined, expect.objectContaining({ state: 'queued' })), { timeout: 8000 });
+  expect(vi.mocked(runWorkbenchJob).mock.calls[2][1]).toMatchObject({ recipeId });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(runWorkbenchJob).toHaveBeenCalledTimes(3);
 }, 30000);

@@ -1971,7 +1971,7 @@ const promptTools=forgeContext&&<>
  // A masked one-click run first waits for the editor to hold the picture, then masks it with SAM 3.1 from *Replace what*.
  const [wizardMask,setWizardMask]=useState<{n:number;targets:string[];grow:number}>();
  // A masked run still waiting for its picture blocks only while Generate holds its draft, or it could block for ever.
- const wizardBusy:WizardBusy=!!moviePlan&&planStepsRunning?'movie':userPlanRunning?'plan':heldRun&&!(wizardMask&&!inpaint)?heldRun.kind:'';
+ const wizardBusy:WizardBusy=!!moviePlan&&planStepsRunning?'movie':heldRun&&!(wizardMask&&!inpaint)?heldRun.kind:userPlanRunning?'plan':'';
  useEffect(()=>{onWizardBusy?.(wizardBusy);},[wizardBusy,onWizardBusy]);
  const applySampling=(x:NonNullable<WizardHandoff['sampling']>)=>{if(Number.isInteger(x.steps)&&x.steps>=1&&x.steps<=150)setSteps(x.steps);if(Number.isFinite(x.cfg)&&x.cfg>=0&&x.cfg<=30)setCfg(x.cfg);if(x.sampler)setSampler(x.sampler);if(x.scheduler)setScheduler(x.scheduler);};
  const wizardJob=useRef<{n:number;job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>(undefined);
@@ -2006,6 +2006,8 @@ const promptTools=forgeContext&&<>
   }
   else setWizardPicture(draft.wizardPicture);
   // A Movie Maker chain brings its own continuity plan; any other hand-over releases a movie plan and leaves the user's own alone.
+  // Releasing a movie plan ends its Run all, also while its last clip is still being pinned, or it would run on as the user's.
+  if(moviePlan)setAutoPlan(false);
   const nextMoviePlan=movie.hold(wizard.n,wizard.continuity);
   // A single movie scene is a take of its own: the user's Continuity/Storyboard is switched off (its steps and session stay), or the scene would run as its next step.
   if(wizard.source==='movie'&&draft.video&&!draft.music&&!nextMoviePlan)for(const set of [setUserPlan,setLtxPlan])set(p=>p.enabled?{...p,enabled:false}:p);
@@ -2048,7 +2050,8 @@ const promptTools=forgeContext&&<>
   if(n===undefined||wizardApplied.current!==n||wizardJob.current)return;
   // After the SAM pass Generate re-reads the native queue before it admits the next job; Run waits for that instead of failing.
   // A grid cell may change the prompt or wildcard seed: wait until the wildcard expansion matches the draft.
-  if(admissionBlocked||samBusy||nativeRefining||scanning||(!isMusic&&wildcardPacks.pending))return;
+  // A movie chain's last clip may still be read for pinning when Movie Maker hands its next step over: Run would refuse it now.
+  if(admissionBlocked||samBusy||nativeRefining||scanning||resolving||(!isMusic&&wildcardPacks.pending))return;
   setWizardStart(undefined);lastError.current='';
   // A later hand-over replaced this run: its late reply must not take the newer run's place.
   void run().then(started=>{
@@ -2058,7 +2061,7 @@ const promptTools=forgeContext&&<>
    if(started.job.state!=='queued'&&started.job.state!=='running')runEnded(n);
    onWizardApplied?.(n,undefined,{state:started.job.state,job:started.job,...(started.job.progress?{value:started.job.progress.value,max:started.job.progress.max}:{})});
   },e=>{if(wizardApplied.current!==n)return;runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:e instanceof Error?e.message:String(e)});});
- },[wizardStart,admissionBlocked,samBusy,nativeRefining,scanning,wildcardPacks.pending]); // eslint-disable-line react-hooks/exhaustive-deps
+ },[wizardStart,admissionBlocked,samBusy,nativeRefining,scanning,resolving,wildcardPacks.pending]); // eslint-disable-line react-hooks/exhaustive-deps
  // Masking needs the mounted editor with the picture's size; Run starts one commit after the mask layers exist.
  useEffect(()=>{
   const pending=wizardMask;
