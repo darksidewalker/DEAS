@@ -128,6 +128,7 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
       </fieldset>
       <div className="aio-actions"><button type="button" className="aio-confirm-button" data-llm-action="save" disabled={busy || !dirty || !valid} onClick={() => void request('save')}>{t('llm.save')}</button><button type="button" data-llm-action="refresh" disabled={busy || dirty} onClick={() => void request('refresh')}>{t('llm.refresh')}</button></div>
       {guard && <label className="download-check" data-llm-check="llmCycleWithRender"><input type="checkbox" checked={guard.llmCycleWithRender ?? false} disabled={guardBusy} onChange={e => void toggleGuard(e.target.checked)} /><span>{t('llm.llmCycleWithRender')}</span></label>}
+      {guard && <p className="aio-help">{t('llm.llmCycleWithRenderHelp')}</p>}
       {guardError && <p className="aio-help llm-warning" data-llm-guard-error>{t('llm.guardError')}: {guardError}</p>}
       {dirty && <p className="aio-help">{t('llm.dirty')}</p>}
       {dirty && !valid && <p className="aio-help">{t('llm.invalid')}</p>}

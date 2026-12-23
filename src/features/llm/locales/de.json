@@ -28,5 +28,6 @@
   "llm.models.local": "Lokales llama.cpp",
   "llm.models.empty": "Keine Modelle gefunden.",
   "llm.llmCycleWithRender": "LLM vor jedem Render entladen, danach neu laden",
-  "llm.guardError": "Guard-Schreiben fehlgeschlagen"
+  "llm.guardError": "Guard-Schreiben fehlgeschlagen",
+  "llm.llmCycleWithRenderHelp": "Benötigt die VRAM-Guard-Dateien:Unload-Befehl, Restore-Befehl und Ready-URL unter Backend → Agent API (Abschnitt VRAM guard). Mit gesetzten Werten wird das LLM vor jedem Render entladen und danach neu geladen."
 }

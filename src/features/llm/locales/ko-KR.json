@@ -28,5 +28,6 @@
   "llm.models.local": "로컬 llama.cpp",
   "llm.models.empty": "검색된 모델이 없습니다.",
   "llm.llmCycleWithRender": "각 렌더링 전에 LLM을 언로드하고 나중에 다시 로드",
-  "llm.guardError": "가드 쓰기 실패"
+  "llm.guardError": "가드 쓰기 실패",
+  "llm.llmCycleWithRenderHelp": "VRAM 가드 파일이 필요합니다: Backend → Agent API(VRAM guard 섹션)의 언로드 명령, 복원 명령, 준비 URL. 설정하면 각 렌더링 전에 LLM이 언로드되고 나중에 다시 로드됩니다."
 }

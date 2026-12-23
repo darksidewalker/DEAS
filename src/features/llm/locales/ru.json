@@ -28,5 +28,6 @@
   "llm.models.local": "Локальный llama.cpp",
   "llm.models.empty": "Модели не найдены.",
   "llm.llmCycleWithRender": "Выгружать LLM перед каждым рендером и загружать снова после",
-  "llm.guardError": "Не удалось записать страж"
+  "llm.guardError": "Не удалось записать страж",
+  "llm.llmCycleWithRenderHelp": "Нужны файлы стража VRAM: команда выгрузки, команда восстановления и URL готовности в Backend → Agent API (раздел VRAM guard). С ними LLM выгружается перед каждым рендером и загружается снова после."
 }

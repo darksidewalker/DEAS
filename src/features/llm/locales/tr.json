@@ -28,5 +28,6 @@
   "llm.models.local": "Yerel llama.cpp",
   "llm.models.empty": "Model bulunamadı.",
   "llm.llmCycleWithRender": "Her render öncesi LLM'i boşalt, sonra yeniden yükle",
-  "llm.guardError": "Guard yazımı başarısız"
+  "llm.guardError": "Guard yazımı başarısız",
+  "llm.llmCycleWithRenderHelp": "VRAM guard dosyaları gerekir: Backend → Agent API'deki (VRAM guard bölümü) boşaltma komutu, geri yükleme komutu ve hazırlık URL'si. Ayarlanırsa her render öncesi LLM boşaltılır, sonra yeniden yüklenir."
 }

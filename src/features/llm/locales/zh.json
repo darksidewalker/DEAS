@@ -28,5 +28,6 @@
   "llm.models.local": "本地 llama.cpp",
   "llm.models.empty": "未发现模型。",
   "llm.llmCycleWithRender": "每次渲染前卸载 LLM，之后重新加载",
-  "llm.guardError": "守卫写入失败"
+  "llm.guardError": "守卫写入失败",
+  "llm.llmCycleWithRenderHelp": "需要 VRAM 守卫文件：Backend → Agent API（VRAM guard 部分）的卸载命令、恢复命令和就绪 URL。设置后，LLM 会在每次渲染前卸载、之后重新加载。"
 }

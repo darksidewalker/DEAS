@@ -139,7 +139,6 @@ export function AgentApiPanel(){
    <label className="download-check" data-agentapi-check="autoCycleVram"><input type="checkbox" checked={gdraft.autoCycleVram} onChange={e=>setGdraft({...gdraft,autoCycleVram:e.target.checked})}/><span>{t('agentApi.autoCycle')}</span></label>
    <label className="download-check" data-agentapi-check="freeOnQueueEnd"><input type="checkbox" checked={gdraft.freeOnQueueEnd} onChange={e=>setGdraft({...gdraft,freeOnQueueEnd:e.target.checked})}/><span>{t('agentApi.freeOnQueueEnd')}</span></label>
    <label className="download-check" data-agentapi-check="freeOnRenderComplete"><input type="checkbox" checked={gdraft.freeOnRenderComplete} onChange={e=>setGdraft({...gdraft,freeOnRenderComplete:e.target.checked})}/><span>{t('agentApi.freeOnRenderComplete')}</span></label>
-   <label className="download-check" data-agentapi-check="llmCycleWithRender"><input type="checkbox" checked={gdraft.llmCycleWithRender} onChange={e=>setGdraft({...gdraft,llmCycleWithRender:e.target.checked})}/><span>{t('agentApi.llmCycleWithRender')}</span></label>
    <p className="aio-help">{t('agentApi.guardHint')}</p>
    <p className="aio-help">{t('agentApi.watchdog')}</p>
    {addRow(t('agentApi.windowSec'),<NumberField min={30} max={1800} step={1} reject={false} text={String(gdraft.watchdog.windowSec)} onCommit={n=>setGdraft({...gdraft,watchdog:{...gdraft.watchdog,windowSec:n}})}/>,'windowSec')}

@@ -28,5 +28,6 @@
   "llm.models.local": "Local llama.cpp",
   "llm.models.empty": "No models discovered.",
   "llm.llmCycleWithRender": "Unload the LLM before each render, reload after",
-  "llm.guardError": "Guard write failed"
+  "llm.guardError": "Guard write failed",
+  "llm.llmCycleWithRenderHelp": "Needs the VRAM guard files set up: the unload command, restore command and ready URL in Backend → Agent API (the VRAM guard section). With them set, the LLM is unloaded before each render and reloads after."
 }

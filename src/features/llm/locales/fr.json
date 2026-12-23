@@ -28,5 +28,6 @@
   "llm.models.local": "llama.cpp local",
   "llm.models.empty": "Aucun modèle découvert.",
   "llm.llmCycleWithRender": "Décharger le LLM avant chaque rendu, le recharger ensuite",
-  "llm.guardError": "Échec de l'écriture du garde"
+  "llm.guardError": "Échec de l'écriture du garde",
+  "llm.llmCycleWithRenderHelp": "Nécessite les fichiers de garde VRAM : commande de déchargement, commande de restauration et URL de préparation dans Backend → Agent API (section VRAM guard). Avec eux, le LLM est déchargé avant chaque rendu et rechargé ensuite."
 }
