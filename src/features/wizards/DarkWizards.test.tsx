@@ -517,4 +517,8 @@ it('keeps every hand-over closed while Generate runs a movie plan, with the reas
   view.rerender(at(false));
   expect((screen.getByRole('button', { name: 'Prepare and run' }) as HTMLButtonElement).disabled).toBe(false);
   expect(screen.queryByText('Making the movie …')).toBeNull();
+  view.rerender(at(true));
+  fireEvent.click(document.querySelector('[data-wizard="grid"]')!);
+  const grid = document.querySelector('[data-grid-run]') as HTMLButtonElement;
+  expect([grid.disabled, grid.getAttribute('title')]).toEqual([true, 'Making the movie …']);
 });

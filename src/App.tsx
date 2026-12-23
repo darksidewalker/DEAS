@@ -102,7 +102,7 @@ export default function App(){
  const [wizardOutcome,setWizardOutcome]=useState<{n:number;error?:string;run?:WizardRun}>();
  // Generate's SAM 3.1 readiness, so the wizard can disable a masked one-click run with the same reason.
  const [wizardSam,setWizardSam]=useState<string>();
- // While Generate runs a Movie Maker plan the wizards hand nothing over.
+ // While Generate runs a Movie Maker chain or single job the wizards hand nothing over.
  const [moviePlanRunning,setMoviePlanRunning]=useState(false);
  // Generate's current draft, the Grid wizard's starting point.
  const [gridBase,setGridBase]=useState<GridBase>();

@@ -20,7 +20,7 @@ export interface GridWizardProps {
   onOpenGenerate?: () => void;
   /** Reports the running grid's progress line for the wizard list ('' when idle). */
   onWorking?: (text: string) => void;
-  /** Why no hand-over may be sent right now ('' = free): Generate is running a Movie Maker plan. A running grid keeps going. */
+  /** Why no hand-over may be sent right now ('' = free): Generate is running a Movie Maker chain or job. A running grid keeps going. */
   busyReason?: string;
 }
 

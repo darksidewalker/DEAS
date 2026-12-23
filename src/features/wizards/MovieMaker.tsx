@@ -87,7 +87,7 @@ export interface MovieMakerProps {
   handoff?: number;
   /** What Movie Maker is working on right now ('' = nothing), so the wizard list can show it while another wizard is open. */
   onWorking?: (text: string) => void;
-  /** Why no hand-over may be sent right now ('' = free): Generate is running a movie plan. Gates the buttons only. */
+  /** Why no hand-over may be sent right now ('' = free): Generate is running a movie chain or job. Gates the buttons only. */
   busyReason?: string;
 }
 export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepare, outcome, handoff, onWorking, busyReason = '' }: MovieMakerProps) {

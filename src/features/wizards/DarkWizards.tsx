@@ -44,7 +44,7 @@ export interface DarkWizardsProps {
   handoff?: number;
   /** Generate's reason why SAM 3.1 text→mask cannot run (empty when it can; undefined while unknown). */
   sam?: string;
-  /** Generate is running a Movie Maker plan; a hand-over would release it, so none is offered. */
+  /** Generate is running a Movie Maker chain or single job; a hand-over would take its place, so none is offered. */
   planRunning?: boolean;
   /** Backend address, for the film assembly of Movie Maker. */
   endpoint?: string;

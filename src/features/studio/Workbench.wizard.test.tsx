@@ -968,3 +968,33 @@ test('a wildcard error during a movie chain ends it with one notice that carries
     expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
   } finally { vi.mocked(invoke).mockImplementation(base); }
 }, 30000);
+
+test('a single Movie Maker job is reported to the wizards as running from its hand-over to its result, like a chain', async () => {
+  const { applied, props, view } = await videoWorkbench();
+  const running = vi.fn(), at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...props} onMoviePlanRunning={running} wizard={wizard}/></I18nProvider>;
+  let n = 0, finished = false, submit!: () => void;
+  const held = new Promise<void>(resolve => { submit = resolve; });
+  vi.mocked(runWorkbenchJob).mockImplementation(async (url, intent) => { const i = ++n; if (i === 1) await held; return { ...heldJob(`shot-${i}`, 'queued', url), intent }; });
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(async r => ({ ...(await r.value),
+    ...(finished ? { state: 'succeeded' as const, outputRoot: '/out', outputs: [{ filename: 'shot.mp4', subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] } : {}) })))));
+  const shot: WizardHandoff = { n: 95, wizard: 'movie', strategy: 'seg-1', pipeline: 't2v', source: 'movie', model: { name: 'h3.safetensors', path: '/m/h3' }, seconds: 5, size: { width: 1216, height: 672 }, positive: 'Anna runs', run: true };
+  view.rerender(at(shot));
+  // Already before the queue has admitted the job: another wizard's hand-over would take the shot's reports away.
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  expect(running).toHaveBeenLastCalledWith(true);
+  submit();
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(95, undefined, expect.objectContaining({ state: 'queued' })));
+  expect(running).toHaveBeenLastCalledWith(true);
+  finished = true;
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(95, undefined, expect.objectContaining({ state: 'succeeded' })), { timeout: 8000 });
+  await waitFor(() => expect(running).toHaveBeenLastCalledWith(false));
+  // A shot that is only prepared blocks nothing, and one the queue refuses is over with its report.
+  running.mockClear();
+  view.rerender(at({ ...shot, n: 96, run: false }));
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(96));
+  expect(running).not.toHaveBeenCalledWith(true);
+  vi.mocked(runWorkbenchJob).mockRejectedValueOnce(new Error('rejected'));
+  view.rerender(at({ ...shot, n: 97 }));
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(97, undefined, expect.objectContaining({ state: 'unknown', error: 'rejected' })), { timeout: 8000 });
+  await waitFor(() => expect(running.mock.calls.map(c => c[0]).slice(-2)).toEqual([true, false]));
+}, 30000);

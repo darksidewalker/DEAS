@@ -492,7 +492,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const allModels=(models??[]).filter(m=>modelCategories.includes(m.category)).sort(byName);
  useEffect(()=>{onSamAvailability?.(sam.unavailable);},[sam.unavailable,onSamAvailability]);
  // A wizard hand-over releases the held movie plan, so none may arrive while that plan is being run, between its steps too.
- const moviePlanRunning=!!moviePlan&&(autoPlan||resolving||working||!!planRun.current);
+ // A single Movie Maker job (a scene or the music track) has no plan: the next hand-over would take its reports away, so it
+ // counts from its own hand-over (held here by number) until its last report.
+ const [movieJob,setMovieJob]=useState<number>();
+ const movieJobEnded=(n:number)=>setMovieJob(held=>held===n?undefined:held);
+ const moviePlanRunning=movieJob!==undefined||!!moviePlan&&(autoPlan||resolving||working||!!planRun.current);
  useEffect(()=>{onMoviePlanRunning?.(moviePlanRunning);},[moviePlanRunning,onMoviePlanRunning]);
  // Media sorting also serves the References picker while a model dock is active.
  const sort=sortPref;
@@ -1966,7 +1970,7 @@ const promptTools=forgeContext&&<>
  const wizardJob=useRef<{n:number;job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>(undefined);
  useEffect(()=>{
   if(!wizard||wizardApplied.current===wizard.n||models===null)return;
-  wizardApplied.current=wizard.n;wizardJob.current=undefined;movie.reset();setWizardStart(undefined);setWizardMask(undefined);
+  wizardApplied.current=wizard.n;wizardJob.current=undefined;movie.reset();setWizardStart(undefined);setWizardMask(undefined);setMovieJob(undefined);
   if(wizard.source==='grid'){applyGridHandoff(wizard);return;}
   const fail=(key:string)=>{setError(t(key));onWizardApplied?.(wizard.n,t(key));};
   const m=allModels.find(x=>x.path===wizard.model.path)??allModels.find(x=>x.name===wizard.model.name);
@@ -2025,7 +2029,7 @@ const promptTools=forgeContext&&<>
    else {setWizardMask({n:wizard.n,targets:maskTargets,grow:wizard.maskGrow??0});onWizardApplied?.(wizard.n,undefined,{state:'queued',masking:true});}
   }
   else if(wizard.run&&wizard.continuity)movie.start(wizard.n,wizard.continuity.shotIds);
-  else if(wizard.run)setWizardStart(wizard.n);else onWizardApplied?.(wizard.n);
+  else if(wizard.run){setWizardStart(wizard.n);if(wizard.source==='movie')setMovieJob(wizard.n);}else onWizardApplied?.(wizard.n);
  },[wizard?.n,models===null]); // eslint-disable-line react-hooks/exhaustive-deps
  // The wizard's own Run goes through Workbench's Run path — the same capture, upload, admission and queue a Generate press uses.
  useEffect(()=>{
@@ -2036,10 +2040,11 @@ const promptTools=forgeContext&&<>
   if(admissionBlocked||samBusy||nativeRefining||scanning||(!isMusic&&wildcardPacks.pending))return;
   setWizardStart(undefined);lastError.current='';
   void run().then(started=>{
-   if(!started){onWizardApplied?.(n,undefined,{state:'unknown',error:lastError.current||t('wizards.run.notStarted')});return;}
+   if(!started){movieJobEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:lastError.current||t('wizards.run.notStarted')});return;}
    wizardJob.current={n,job:started.job,intent:started.intent};
+   if(started.job.state!=='queued'&&started.job.state!=='running')movieJobEnded(n);
    onWizardApplied?.(n,undefined,{state:started.job.state,job:started.job,...(started.job.progress?{value:started.job.progress.value,max:started.job.progress.max}:{})});
-  },e=>onWizardApplied?.(n,undefined,{state:'unknown',error:e instanceof Error?e.message:String(e)}));
+  },e=>{movieJobEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:e instanceof Error?e.message:String(e)});});
  },[wizardStart,admissionBlocked,samBusy,nativeRefining,scanning,wildcardPacks.pending]); // eslint-disable-line react-hooks/exhaustive-deps
  // Masking needs the mounted editor with the picture's size; Run starts one commit after the mask layers exist.
  useEffect(()=>{
@@ -2065,7 +2070,7 @@ const promptTools=forgeContext&&<>
   const found=jobs.find(j=>j.id===held.job.id);if(!found||found===held.job)return;
   held.job=found;
   if(found.state==='queued'||found.state==='running'){onWizardApplied?.(held.n,undefined,{state:found.state,job:found,...(found.progress?{value:found.progress.value,max:found.progress.max}:{}),...(found.preview?{preview:found.preview}:{})});return;}
-  wizardJob.current=undefined;
+  wizardJob.current=undefined;movieJobEnded(held.n);
   // A video step's result is its video; picture runs keep their picture (a video job's first-frame PNG is not the result).
   const isVideoRun=held.intent.recipeId==='video-generation',isMusicRun=held.intent.recipeId==='music-generation';
   const output=isMusicRun?found.outputs.find(o=>o.format?.startsWith('audio/')||/\.(flac|wav|mp3|ogg|opus|m4a)$/i.test(o.filename)):isVideoRun?found.outputs.find(o=>o.format?.startsWith('video/')||/\.(mp4|webm|mkv|mov)$/i.test(o.filename)):found.outputs.find(o=>!o.format?.startsWith('video/'));
