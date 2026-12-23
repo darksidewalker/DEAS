@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addMedia, addScene, newMovie, setBrief, type MovieItem, type MovieManifest, type SegmentLimits } from '../src/lib/movieManifest.ts';
 import { applyPlan } from '../src/lib/movieStory.ts';
-import { bibleText, composePlan, outlineSceneContext, parseBible, type Outline } from '../src/lib/moviePlanSteps.ts';
-import { addOutlineScene, canBeSeamless, editOutlineCast, editOutlineScene, finishOutline, moveOutlineScene, outlineAddBlock, outlineBound, outlineFixed, outlineGaps, outlineMoveBlock, outlineRemoveBlock, removeOutlineScene, setOutlineTransition, snapSeconds } from '../src/lib/movieOutlineEdit.ts';
+import { bibleText, checkOutline, composePlan, outlineSceneContext, parseBible, type Outline } from '../src/lib/moviePlanSteps.ts';
+import { addOutlineScene, canBeSeamless, editOutlineCast, editOutlineScene, finishOutline, followOutlineWarnings, moveOutlineScene, outlineAddBlock, outlineBound, outlineFixed, outlineGaps, outlineMoveBlock, outlineRemoveBlock, removeOutlineScene, setOutlineTransition, snapSeconds } from '../src/lib/movieOutlineEdit.ts';
 
 const limits: SegmentLimits = { min: 2, max: 15, step: 0.5 };
 const movie = (): MovieManifest => setBrief(newMovie('m1', 'Chase', 30, '16:9'), { story: 'Anna chases Ben.' });
@@ -159,4 +159,42 @@ test('an added and moved outline is what the scene requests and the finished pla
   const plan = composePlan(movie(), o, ['a', 'b', 'c'].map(prompt => ({ prompt, dialogue: [] })), limits, 'suggest').plan!;
   assert.deepEqual(plan.segments.map(s => [s.title, s.seconds]), [['Start', 5], ['Tram', 5], ['Roof', 6]]);
   assert.equal(applyPlan(movie(), plan).items.filter(i => i.kind === 'segment').length, 3);
+});
+
+test('outline warnings follow their scenes and never keep a wrong scene number, count or total', () => {
+  // Real warnings from the outline check, so a reworded message fails here.
+  let m = addMedia(movie(), [{ path: '/in/run.mp4', media: 'video' }, { path: '/in/anna.png', media: 'image' }]);
+  m = addScene(addScene(addScene(addScene(m, 5), 5), 5), 5);
+  // Four scenes with inputs of their own for three planned ones.
+  m = { ...m, items: m.items.map(i => i.kind === 'segment' ? { ...i, inputs: { first: { path: '/in/own.png', media: 'image' as const } } } : i), wanted: { seconds: 18, scenes: 3 } };
+  const beat = (title: string, extra: object = {}) => ({ title, beat: `${title} happens`, seconds: 5, transition: 'cut', ...extra });
+  const check = checkOutline({ lore: 'Night.', cast: 'nobody', segments: [beat('A'), beat('B', { inputs: [{ media: 'm1', role: 'first' }], dialogue: [{ speaker: 'Zed', line: 'Hi' }] }), beat('C')] }, m, limits, 'suggest');
+  const o = check.outline!, all = check.warnings;
+  const at = (n: number) => [`Segment ${n}: Zed speaks but the prompt does not name them.`, `Segment ${n}: m1 is not a picture, so it is used as a reference instead of a frame.`];
+  const unplaced = all.find(w => w.startsWith('The plan did not say where m2'))!, kept = all.find(w => w.startsWith('The plan has 3 scenes but'))!;
+  const lengths = 'Scene lengths adjusted to 18 s in total (the planner gave 15 s).', cast = '"cast" is not a list; the outline has no cast sheet.';
+  assert.deepEqual(all, [...at(2), unplaced, kept, cast, lengths]);
+  // Nothing changed, or only a text: everything stays.
+  assert.deepEqual(followOutlineWarnings(all, o, editOutlineScene(o, 0, { prompt: 'x' })), all);
+  const moved = moveOutlineScene(o, movie(), 'suggest', 1, 0)!;
+  assert.deepEqual(followOutlineWarnings(all, o, moved.outline, moved.from), [...at(1), unplaced, kept, cast, lengths]);
+  const added = addOutlineScene(o, movie(), 'suggest', 1, 5)!;
+  assert.deepEqual(followOutlineWarnings(all, o, added.outline, added.from), [...at(3), cast]);
+  const removed = removeOutlineScene(o, movie(), 'suggest', 0)!;
+  assert.deepEqual(followOutlineWarnings(all, o, removed.outline, removed.from), [...at(1), unplaced, cast]);
+  const gone = removeOutlineScene(o, movie(), 'suggest', 1)!;
+  assert.deepEqual(followOutlineWarnings(all, o, gone.outline, gone.from), [unplaced, cast]);
+  // A length typed into the outline changes the total as well.
+  assert.deepEqual(followOutlineWarnings(all, o, editOutlineScene(o, 0, { seconds: 9 })), all.filter(w => w !== lengths));
+});
+
+test('a total that cannot be reached and media without room are dropped when they stop holding', () => {
+  const pictures = Array.from({ length: 10 }, (_, n) => ({ path: `/in/${n}.png`, media: 'image' as const }));
+  const m = { ...addMedia(movie(), pictures), wanted: { seconds: 29.9 } };
+  const check = checkOutline({ lore: 'Night.', segments: [{ title: 'A', beat: 'a', seconds: 15, transition: 'cut' }, { title: 'B', beat: 'b', seconds: 15, transition: 'cut' }] }, m, limits, 'suggest');
+  const total = check.warnings.find(w => w.startsWith('The scenes make 30 s'))!, full = check.warnings.find(w => w.startsWith('Not placed in any scene'))!;
+  assert.ok(total && full, check.warnings.join(' | '));
+  const added = addOutlineScene(check.outline!, m, 'suggest', 2, 5)!;
+  const left = followOutlineWarnings(check.warnings, check.outline!, added.outline, added.from);
+  assert.ok(!left.includes(total) && !left.includes(full), left.join(' | '));
 });

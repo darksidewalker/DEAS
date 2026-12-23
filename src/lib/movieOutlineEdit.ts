@@ -124,6 +124,28 @@ export function moveOutlineScene(o: Outline, m: MovieManifest, mode: PlanMode, n
   const from = order(o); [from[n], from[to]] = [from[to], from[n]];
   return rearranged(o, m, from);
 }
+const outlineSeconds = (o: Outline) => Math.round(o.plan.segments.reduce((a, s) => a + s.seconds, 0) * 1000) / 1000;
+/**
+ * The outline's warnings after an edit, so that none of them states a scene number, a scene count or a total length that no longer
+ * holds; `from` is `OutlineChange.from` when scenes were added, removed or moved. `Segment n` notes follow their scene and go with a
+ * removed one; notes about the total go when it changed; notes about "every scene" or "any scene" go when a scene was added. The
+ * finished plan is checked again, so a note dropped here comes back there if it still applies. The texts are those of
+ * `movieStory.ts::checkPlan` and `moviePlanSteps.ts::checkOutline` (held to them by `tests/movieOutlineEdit.test.ts`).
+ */
+export function followOutlineWarnings(warnings: readonly string[], before: Outline, after: Outline, from?: readonly (number | null)[]): string[] {
+  const counted = after.plan.segments.length !== before.plan.segments.length;
+  const resized = counted || outlineSeconds(after) !== outlineSeconds(before);
+  const added = !!from?.includes(null);
+  return warnings.flatMap(w => {
+    if (resized && /^(Scene lengths adjusted to |The scenes make )/.test(w)) return [];
+    if (counted && /^The plan has \d+ scenes but /.test(w)) return [];
+    if (added && /^(The plan did not say where |Not placed in any scene: )/.test(w)) return [];
+    const scene = from && /^Segment (\d+): /.exec(w);
+    if (!scene) return [w];
+    const n = from.indexOf(Number(scene[1]) - 1);
+    return n < 0 ? [] : [`Segment ${n + 1}: ${w.slice(scene[0].length)}`];
+  });
+}
 /** The scenes (1-based) that lack a title or a text; the outline cannot be written out before they have one. */
 export const outlineGaps = (o: Outline): number[] => o.plan.segments.flatMap((s, n) => clean(s.title) && clean(s.prompt) ? [] : [n + 1]);
 

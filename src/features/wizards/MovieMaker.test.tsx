@@ -2124,6 +2124,39 @@ it('a scene of the movie with something of its own keeps its number in the outli
   expect(row(3, '[data-movie-outline-remove]').disabled).toBe(false);
 });
 
+it('outline warnings follow added, removed, moved and resized scenes: no wrong scene number or total length, on screen or in the proposal', async () => {
+  const m = addMedia(setBrief(newMovie('movie-warn', 'Chase'), { story: 'Anna runs.' }), [{ path: '/in/run.mp4', media: 'video' }]);
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: true }));
+  // Scene 2 gets a clip as its first frame (not possible) and the lengths have to be fitted to the film length.
+  llmReply = JSON.stringify({ lore: 'Dusk.', segments: [
+    { title: 'One', prompt: 'Anna runs', seconds: 5, transition: 'cut' }, { title: 'Two', prompt: 'Ben hides', seconds: 5, transition: 'cut', inputs: [{ media: 'm1', role: 'first' }] }, { title: 'Three', prompt: 'Anna finds him', seconds: 5, transition: 'cut' },
+  ] }); llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect(q('[data-movie-llm]')).toBeTruthy());
+  fireEvent.change(q('[data-movie-wanted-seconds]'), { target: { value: '18' } });
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
+  const warnings = () => [...document.querySelectorAll('[data-movie-plan-warning]')].map(x => x.textContent!).filter(w => !w.startsWith('Prompt Forge'));
+  const clip = (n: number) => `Segment ${n}: m1 is not a picture, so it is used as a reference instead of a frame.`;
+  const fitted = 'Scene lengths adjusted to 18 s in total (the planner gave 15 s).';
+  expect(warnings()).toEqual([clip(2), fitted]);
+  fireEvent.click(row(2, '[data-movie-outline-up]')); // same scenes, same total: the note moves with its scene
+  expect(warnings()).toEqual([clip(1), fitted]);
+  fireEvent.click(row(1, '[data-movie-outline-add]'));
+  expect(q('[data-movie-outline] strong').textContent).toBe('Outline: 4 scenes · 23 s');
+  expect(warnings()).toEqual([clip(1)]);
+  fireEvent.click(row(2, '[data-movie-outline-remove]'));
+  fireEvent.click(row(1, '[data-movie-outline-down]'));
+  expect(warnings()).toEqual([clip(2)]);
+  fireEvent.click(row(2, '[data-movie-outline-remove]'));
+  expect(warnings()).toEqual([]);
+  llmReply = JSON.stringify({ lore: 'Dusk.', segments: [{ title: 'One', prompt: 'Anna runs', seconds: 5 }, { title: 'Three', prompt: 'Anna finds him', seconds: 5 }] });
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-plan-apply]')).toBeTruthy());
+  expect(warnings().filter(w => /Segment \d|in total/.test(w))).toEqual([]);
+});
+
 it('writing my own scenes offers no adding, removing or moving in the outline, and says why', async () => {
   llmReply = JSON.stringify({ lore: 'Dusk.', segments: [{ title: 'Run', prompt: 'Anna runs' }, { title: 'Hide', prompt: 'Ben hides' }] });
   llmBase = 'http://127.0.0.1:11434'; generated = [];

@@ -17,7 +17,7 @@ function Seconds({ value, limits, disabled, title, label, onChange }: { value: n
  * The outline as fields, shown until its first scene is written: story, style, cast, and each scene's title, length, transition and beat;
  * scenes can be added, removed and moved. `movie` is the movie as the plan sees it.
  */
-export function MovieOutlineEditor({ outline, movie, mode, limits, onChange }: { outline: Outline; movie: MovieManifest; mode: PlanMode; limits: SegmentLimits; onChange: (o: Outline) => void }) {
+export function MovieOutlineEditor({ outline, movie, mode, limits, onChange }: { outline: Outline; movie: MovieManifest; mode: PlanMode; limits: SegmentLimits; onChange: (o: Outline, from?: OutlineChange['from']) => void }) {
   const { t } = useI18n();
   const list = outline.plan.segments;
   // A key per scene that moves with it, so a field keeps what is being typed and focus can follow the scene.
@@ -45,7 +45,7 @@ export function MovieOutlineEditor({ outline, movie, mode, limits, onChange }: {
       change.orphaned.length ? t('wizards.movie.plan.outlineOrphaned', { names: change.orphaned.map(k => movie.media?.[k]?.path.split(/[\\/]/).pop() ?? '').join(', ') }) : '',
     ].filter(Boolean).join(' '));
     focus.current = { scene, fields };
-    onChange(change.outline);
+    onChange(change.outline, change.from);
   };
   const reason = (b: OutlineBlock | undefined) => !b || b.why === 'edge' ? undefined
     : 'n' in b ? b.why === 'bound' ? t('wizards.movie.plan.outlineOrderBound', { scenes: String(b.n) }) : t('wizards.movie.plan.outlineOrderKept', { n: String(b.n) })

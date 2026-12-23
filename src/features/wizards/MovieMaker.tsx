@@ -6,7 +6,7 @@ import type { LlmModel } from '../../lib/llm';
 import { applyMusic, applyPlan, inputsLine, actualSeconds, withoutPlanPlacements, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
 import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestScene } from '../../lib/movieStoryRun';
 import { CONTEXT_CHOICES, DEFAULT_CONTEXT, WANTED_FIT_KEYS, wantedFit, wantedFor, composePlan, existingSceneContext, outlineRequest, outlineSceneContext, reviewWindows, type ContinuityIssue, type Outline, type WrittenScene } from '../../lib/moviePlanSteps';
-import { finishOutline, outlineGaps } from '../../lib/movieOutlineEdit';
+import { finishOutline, followOutlineWarnings, outlineGaps } from '../../lib/movieOutlineEdit';
 import { recordShotRun, shotHandoff, type ShotEnv } from '../../lib/movieSegments';
 import { chainHandoff, chainOf } from '../../lib/movieChainRun';
 import { MUSIC_FAMILIES, isRestrictedMusicFamily, lyricsFit, mixMusic, musicInfo, mixPlan, musicHandoff, musicSeconds, pickMusic, recordGeneratedMusic, recordScore, setMusicFields, setMusicLoras, setMusicOn, setMusicPrompt, styleText } from '../../lib/movieMusic';
@@ -1008,7 +1008,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
           <p className="forge-note">{t(job.approved ? 'wizards.movie.plan.outlineProgress' : 'wizards.movie.plan.outlineIntro', { done: String(done), total: String(list.length) })}</p>
           {editing ? <MovieOutlineEditor outline={job.outline} movie={planView(movie, job.mode, !!job.rePlaceMine)} mode={job.mode} limits={limits}
             // Nothing is written yet, so what is kept per scene (the written text, a failure) starts over with the scenes as they now are.
-            onChange={outline => { const cur = jobRef.current; if (cur) setJob({ ...cur, outline, written: outline.plan.segments.map(() => null), failed: [] }); }}/> : <>
+            onChange={(outline, from) => { const cur = jobRef.current; if (cur) setJob({ ...cur, outline, written: outline.plan.segments.map(() => null), failed: [], warnings: followOutlineWarnings(cur.warnings, cur.outline, outline, from) }); }}/> : <>
           <details className="movie-outline-bible" data-movie-outline-bible open={!job.approved}>
             <summary className="forge-note">{t('wizards.movie.plan.lore')}</summary>
             <p className="forge-note">{job.outline.plan.lore}</p>
