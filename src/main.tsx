@@ -11,8 +11,10 @@ import "@fontsource/manrope/latin-800.css";
 import "./styles.css";
 import "./themes.css";
 import { applySavedScheme } from "./lib/theme";
+import { migrateRelayDetailDefault } from "./features/studio/TvePostControls";
 
 applySavedScheme();
+migrateRelayDetailDefault();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

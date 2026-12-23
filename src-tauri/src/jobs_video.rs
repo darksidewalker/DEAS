@@ -2410,15 +2410,8 @@ fn ltx_pass(
     denoise: f64,
     i: &Value,
 ) -> (Value, Value) {
-    let (mut cond, mut latent) = (json!(["CN"]), video);
-    for (n, (image, idx, strength)) in guides.iter().enumerate() {
-        let id = format!("G{}{suffix}", n + 1);
-        g[&id] = json!({"class_type":"LTXVAddGuide","inputs":{"positive":[cond[0].clone(),0],"negative":[cond[0].clone(),1],"vae":["V",0],"latent":latent,"image":image,"frame_idx":idx,"strength":strength}});
-        cond = json!([id]);
-        latent = json!([id, 2]);
-    }
-    let (mut pos, mut neg) = (json!([cond[0].clone(), 0]), json!([cond[0].clone(), 1]));
-    let mut audio = audio;
+    let (mut pos, mut neg) = (json!(["CN", 0]), json!(["CN", 1]));
+    let (mut latent, mut audio) = (video, audio);
     // Every sampling pass pins the tail at its own canvas: the first pass of a multi-pass run the checkpoint's half-size tail.
     let continuity = i["ltx"].get("continuity");
     if let Some(c) = continuity {
@@ -2432,12 +2425,26 @@ fn ltx_pass(
             "positive":pos,"negative":neg,"vae":["V",0],"video_latent":latent,"audio_latent":audio,
             "session":c["session"],"source_id":c["sourceId"],"overlap_frames":c.get("overlapFrames").cloned().unwrap_or(json!(25)),
             "strength":1.0,"fps":i["frameRate"],"capture":c["capture"],"stream":stream}});
+        // A refine pass starts from a window that already holds a redrawn overlap; as a guide alone the tail only sits beside
+        // it and the seam jumps (V-19). Write the tail into the window and freeze it, without the second copy as guide tokens.
+        if !suffix.is_empty() {
+            g[&prepare]["inputs"]["freeze_overlap"] = json!(true);
+            g[&prepare]["inputs"]["use_guide"] = json!(false);
+        }
         (pos, neg, latent, audio) = (
             json!([prepare.clone(), 0]),
             json!([prepare.clone(), 1]),
             json!([prepare.clone(), 2]),
             json!([prepare, 3]),
         );
+    }
+    // Guides come after the pinned tail: they append keyframes to the latent, which Prepare would count as window frames.
+    for (n, (image, idx, strength)) in guides.iter().enumerate() {
+        let id = format!("G{}{suffix}", n + 1);
+        g[&id] = json!({"class_type":"LTXVAddGuide","inputs":{"positive":pos,"negative":neg,"vae":["V",0],"latent":latent,"image":image,"frame_idx":idx,"strength":strength}});
+        pos = json!([id.clone(), 0]);
+        neg = json!([id.clone(), 1]);
+        latent = json!([id, 2]);
     }
     let guided = !guides.is_empty() || continuity.is_some_and(|c| c["sourceId"] != "");
     let (cat, z, gu, s, sep, cr) = (
@@ -2605,7 +2612,10 @@ fn ltx(i: &Value) -> Value {
     if passes > 1 {
         g["UL"] = json!({"class_type":"LatentUpscaleModelLoader","inputs":{"model_name":l["spatialUpscaler"]}});
         g["UP"] = json!({"class_type":"LTXVLatentUpsampler","inputs":{"samples":video,"upscale_model":["UL",0],"vae":["V",0]}});
-        // OmniForge pass 2/3 steps and denoise.
+        // OmniForge pass 2/3 steps and denoise. A continuation needs a stronger second pass: the half-size pass follows its
+        // own tail, which the source's refine passes have since changed, and 0.4 cannot bridge the two (measured, V-19).
+        let continues = l.get("continuity").is_some_and(|c| c["sourceId"] != "");
+        let (steps, denoise) = if continues { (6, 0.75) } else { (4, 0.4) };
         (video, audio) = ltx_pass(
             &mut g,
             "b",
@@ -2613,8 +2623,8 @@ fn ltx(i: &Value) -> Value {
             audio,
             &model,
             &full,
-            json!(4),
-            0.4,
+            json!(steps),
+            denoise,
             i,
         );
         if passes == 3 {

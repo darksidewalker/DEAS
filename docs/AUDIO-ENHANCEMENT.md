@@ -67,7 +67,7 @@ FFmpeg libraries that this runtime does not ship and has no checked Windows whee
 upstream CLI through its own small launcher (`audio-io-shim.py`, written next to the lock and refreshed at launch),
 which replaces only `torchaudio.load`/`torchaudio.save` with the already-locked `soundfile` (its wheel carries
 libsndfile). Models, resampling and the real FlexAttention compile stay upstream, and the GPU path keeps TorchCodec
-from its checked extras. The install receipt hashes the package lock, so an older Stems runtime reinstalls by itself.
+from its checked extras. The install receipt hashes the package lock: after a DEAS update changes the lock, Stems counts as not installed and **Install** replaces the outdated runtime (since 0.4.31; before, it asked you to delete the folder by hand). The old one is removed only after the new one passed its checks. A folder without a DEAS receipt is never replaced.
 
 Before any Deep/Stems processing, and before the GPU smoke, native admission measures host RAM and GPU VRAM. If the reserve is insufficient, the owned ComfyUI backend is asked to release **its own** model/VRAM caches (`/free`, models + empty-cache) — but only while that backend is owned, running and queue-idle. HTTP acknowledgement is never trusted alone: memory is re-measured afterwards. Foreign services, running backend jobs and unrelated processes are never stopped, and no service is restarted. Insufficient resources fail with `AUDIO_MEMORY`/`AUDIO_DEVICE` instead of unbounded fallbacks.
 

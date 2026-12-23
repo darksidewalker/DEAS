@@ -1555,12 +1555,17 @@ fn ltx_continuity_pins_the_checkpoint_tail_and_publishes_the_export() {
     assert_eq!(g["CA"]["inputs"]["video_latent"], json!(["CR", 2]));
     assert_eq!(g["EL"]["inputs"]["length"], json!(121));
 
-    // Keyframes still ride the first pass before the tail guide.
+    // The tail is pinned first: keyframes append to the latent and must not count as window frames.
     let mut keyed = next.clone();
     keyed["ltx"]["keyframes"] = json!([{"image":"deas-inputs/k.png","frame":-1,"strength":1.0}]);
     let g = compile(&keyed).unwrap();
-    assert_eq!(g["CP"]["inputs"]["positive"], json!(["G1", 0]));
-    assert_eq!(g["CP"]["inputs"]["video_latent"], json!(["G1", 2]));
+    assert_eq!(g["CP"]["inputs"]["positive"], json!(["CN", 0]));
+    assert_eq!(g["CP"]["inputs"]["video_latent"], json!(["EL", 0]));
+    assert_eq!(g["G1"]["inputs"]["positive"], json!(["CP", 0]));
+    assert_eq!(g["G1"]["inputs"]["latent"], json!(["CP", 2]));
+    assert_eq!(g["GU"]["inputs"]["positive"], json!(["G1", 0]));
+    assert_eq!(g["CAT"]["inputs"]["video_latent"], json!(["G1", 2]));
+    assert_eq!(g["CAT"]["inputs"]["audio_latent"], json!(["CP", 3]));
 
     for (label, edit) in [
         ("post-processing", json!({"videoPost":{"stages":[]}})),
@@ -1609,6 +1614,20 @@ fn ltx_continuity_pins_the_checkpoint_tail_and_publishes_the_export() {
     assert_eq!(g["CPb"]["inputs"]["stream"], json!("final"));
     assert_eq!(g["CPc"]["inputs"]["stream"], json!("final"));
     assert_eq!(g["CPb"]["inputs"]["video_latent"], json!(["UP", 0]));
+    // Refine passes freeze the source tail inside the window instead of only guiding with it (V-19 seam).
+    assert!(g["CP"]["inputs"].get("freeze_overlap").is_none());
+    for pass in ["CPb", "CPc"] {
+        assert_eq!(g[pass]["inputs"]["freeze_overlap"], json!(true));
+        assert_eq!(g[pass]["inputs"]["use_guide"], json!(false));
+    }
+    assert_eq!(g["Zb"]["inputs"]["steps"], json!(6));
+    assert_eq!(g["Zb"]["inputs"]["denoise"], json!(0.75));
+    // A new take keeps the usual refine strength.
+    let mut fresh = multi.clone();
+    fresh["ltx"]["continuity"]["sourceId"] = json!("");
+    let first = compile(&fresh).unwrap();
+    assert_eq!(first["Zb"]["inputs"]["steps"], json!(4));
+    assert_eq!(first["Zb"]["inputs"]["denoise"], json!(0.4));
     assert_eq!(g["CA"]["inputs"]["video_latent"], json!(["CRc", 2]));
     assert_eq!(g["CA"]["inputs"]["first_pass_latent"], json!(["CR", 2]));
     assert_eq!(g["CA"]["inputs"]["context"], json!(["CP", 4]));

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../../i18n/I18nProvider';
 import { TveBackendEnhance } from './TveBackendEnhance';
-import { TvePostControls, defaultTve, describeVideoPost, fromVideoPost, isTvePref, toVideoPost } from './TvePostControls';
+import { TvePostControls, defaultTve, describeVideoPost, fromVideoPost, isTvePref, migrateRelayDetailDefault, toVideoPost } from './TvePostControls';
 import { isVideoPost } from '../../lib/videoIntent';
 import { librarySearchEvent } from '../../lib/wizards';
 import type { VideoPostInspection } from '../../lib/videoPost';
@@ -309,10 +309,28 @@ test('RelayVSR round-trips through the intent block and omits the default detail
   expect(toVideoPost({ ...defaultTve, relayModel: 'm4.safetensors' })).toBeUndefined();
 });
 
+test('RelayVSR detail starts at 0.75; a stored former default moves once, a later 1 and old history stay 1', () => {
+  const files = { relayVsr: true, relayModel: 'm.safetensors', relayVae: 'v.safetensors' };
+  expect(toVideoPost({ ...defaultTve, ...files })!.relayVsr!.detail).toBe(0.75);
+  // An intent without the field ran at 1.
+  expect(fromVideoPost({ relayVsr: { scale: 2, model: 'm.safetensors', vae: 'v.safetensors' } }).relayDetail).toBe(1);
+  expect(fromVideoPost({ rtx: { denoise: 'High' } }).relayDetail).toBe(0.75);
+  const keys = ['deas.pref.studio.run.tve', 'deas.pref.studio.tve.post'];
+  const detail = (key: string) => JSON.parse(localStorage.getItem(key)!).relayDetail;
+  localStorage.setItem(keys[0], JSON.stringify({ ...defaultTve, relayDetail: 1, deblur: true }));
+  localStorage.setItem(keys[1], JSON.stringify({ ...defaultTve, relayDetail: 0.5 }));
+  migrateRelayDetailDefault();
+  expect(keys.map(detail)).toEqual([0.75, 0.5]);
+  expect(JSON.parse(localStorage.getItem(keys[0])!).deblur).toBe(true);
+  localStorage.setItem(keys[0], JSON.stringify({ ...defaultTve, relayDetail: 1 }));
+  migrateRelayDetailDefault();
+  expect(detail(keys[0])).toBe(1);
+});
+
 test('the RelayVSR memory saver defaults on, turns off explicitly and degrades on older packs', () => {
   const pref = { ...defaultTve, relayVsr: true, relayModel: 'm2.safetensors', relayVae: 'v2.safetensors' };
-  // ON is the default: the intent stays byte-identical.
-  expect(toVideoPost(pref)).toEqual({ relayVsr: { scale: 2, model: 'm2.safetensors', vae: 'v2.safetensors' } });
+  // ON is the default: the intent does not carry it.
+  expect(toVideoPost(pref)).toEqual({ relayVsr: { scale: 2, model: 'm2.safetensors', vae: 'v2.safetensors', detail: 0.75 } });
   // Off is explicit in the intent.
   expect(toVideoPost({ ...pref, relayMemorySaver: false })!.relayVsr).toMatchObject({ memorySaver: false });
   // An older node pack forces it off even when the preference says on.
@@ -357,7 +375,7 @@ test('enabling RelayVSR picks header-identified files of the chosen scale, clear
   expect(run.disabled).toBe(false);
   await act(async () => { fireEvent.click(run); });
   const submitted = calls.find(([c]) => c === 'native_workbench_run')![1] as { intent: Record<string, unknown> };
-  expect(submitted.intent.videoPost).toEqual({ relayVsr: { scale: 4, model: 'relayvsr_x4.safetensors', vae: 'flash_x4.safetensors' } });
+  expect(submitted.intent.videoPost).toEqual({ relayVsr: { scale: 4, model: 'relayvsr_x4.safetensors', vae: 'flash_x4.safetensors', detail: 0.75 } });
 });
 
 test.each([

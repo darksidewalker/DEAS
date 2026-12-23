@@ -1,5 +1,26 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## LTX multi-pass continuity seam (2026-12-23)
+
+LTX 2.3 INT8, 768x512, euler, 8 steps, 73-frame take continued to 145 frames (overlap 25), throwaway backend on Linux. Five street clips (seeds 7-11), a running dog, a talking man. Value: largest frame change at frames 71-82 divided by the take's median.
+
+| Variant | 2 passes | 3 passes |
+| --- | --- | --- |
+| Before | 1.2-3.6 (6 clips here; the seventh 3.3 in the GPU session) | 1.3-4.2 (6 clips; the seventh 2.6) |
+| Tail frozen in the refine passes, 0.4 | 1.0-3.9 (5 clips) | not measured on all clips |
+| Tail frozen **and** kept as guide, 0.6 / 4 steps | 1.0-1.3 (5 clips), but a face broke up in one clip | 0.9-1.3 (5 clips) |
+| Tail frozen, 0.75 / 4 steps | 0.8-2.4, late frames smear | 0.8-2.5 |
+| **Tail frozen, 0.75 / 6 steps (shipped)** | 0.9-1.2 in 5 clips, 1.8 and 2.4 in 2 | 0.8-1.3 in 5 clips, 1.8 and 2.6 in 2 |
+| Control: one full-size pass | 1.0-1.6 | 0.9-1.6 |
+
+The two high values of the shipped variant peak at frames 80-82, 7-9 frames after the seam, and grow with the motion; the seam itself is flat. Cause: the first-pass window is continuous by itself; the source's final picture differs from its own first pass, and a 0.4 refine cannot close that gap.
+
+Also run with the shipped graph: a three-step chain (1.3 and 1.4 at its seams), 1280x704 (1.5), scheduler `simple` (1.0), overlap 9 (0.9), an end keyframe with 1 and 2 passes (0.9), *New segment only* (join at the median), LTX 2.5 distilled with 2 passes (1.0 and 1.1). No sound step at the seam in the four clips checked. Not run: Windows (no LTX models there; the graph is the same), CFG above 1 on 2.3, clicks in the app.
+
+**Stems runtime replaced on Linux:** the owner's outdated runtime was replaced through the real installer in 93 s, with its CPU inference check and the GPU binding; a real 9 s CUDA separation then passed (15.9 s, exact lengths). **On Windows 11** the swap test and a full install over an outdated runtime passed in a scratch folder (202 s, CPU; the GPU binding is Linux only). Not run: the Install button itself.
+
+**Gates on this code:** typecheck, `test:core`, `test:ui` 3000, layout, fmt, clippy for Linux and the Windows target, Rust 2620 passed and 0 failed (one thread). `artifacts/` was not rebuilt.
+
 ## Real-model GPU session on Linux and Windows (2026-12-23, 0.4.31 working tree)
 
 Owner-approved; finished the same day. Two throwaway ComfyUI backends ran at the same time: Linux (32 GB test GPU, 61 GB RAM, backend capped at 52 GB) and Windows 11 (16 GB test GPU, 32 GB RAM). Graphs came from the current Rust compiler, not from hand-made JSON. Direct backend runs: they prove generation, not clicks in the app. Evidence (graphs, intents, results, media, scripts): `artifacts/verification/gpu-session-20261223/` (ignored).
@@ -51,7 +72,7 @@ Owner-approved; finished the same day. Two throwaway ComfyUI backends ran at the
 - Grid: 2x2 pictures and 2x2 videos rendered and exported; the share-safe picture export carries no prompt and no PNG metadata; comparison video through `av1_nvenc`, 1664x960, 124 frames; a saved grid reopened after a reload recognises 4 of 4 cells. Without FFmpeg the comparison video failed as `GRID_VIDEO_CELL`; Logs now name FFmpeg.
 - **Make the movie**: three hand-written scenes, 1-2 seamless and 3 a cut, all made and stitched in 96 s: 214 frames with sound, one cut at frame 141 and no peak at the seamless join (frame 73). This is the chain-then-single-scene case fixed in 0.4.31.
 - Not covered: OS file choosers, keyboard, a visible desktop session.
-- For the owner to decide: picking a turbo file after another H3 file keeps Steps 30 / CFG 3 (models of one family share settings by design), so the turbo file runs with base settings unless changed.
+- Picking a turbo file after another H3 file keeps Steps 30 / CFG 3; the owner decided to keep it so, because turbos need different steps.
 
 **Subagent work, reviewed and fixture-verified:** outline add/remove/move and editing after *Stop*; the hooks of UX-31; nine confirmed hand-over and lifecycle defects, each with a test that failed first. At the last step: typecheck, `test:core` 368/368, `test:ui` 2995/2995. No real language model and no native click-through.
 

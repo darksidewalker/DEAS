@@ -1877,10 +1877,10 @@ test('session drafts restore last edited controls and prompts per full model pat
  const a={positive:'A edited, never run',negative:'A negative',steps:37,cfg:4.5,seed:123,seedMode:'fixed',loras:[{name:'style.safetensors',strength:0.35}],options:{...defaultOptions,outputNaming:'a/%seed%'},post:true,upscale:2,textEncoder:'a-encoder',vae:'a-vae',componentOverrides:{textEncoders:true,vaes:true,audioVaes:false,textProjections:false}};
  sessionSettings(a);sessionModel('other/a.safetensors');
  expect((screen.getByLabelText('Steps') as HTMLInputElement).value).toBe('37'); // first visit to a same-family checkpoint keeps the current settings for comparison
- sessionSettings({positive:'B draft',negative:'B negative',steps:41,seed:456,post:false});
+ sessionSettings({positive:'B draft',negative:'B negative',steps:41,seed:456,seedMode:'random',wildcardPackSeed:9,wildcardSeedMode:'random',post:false});
  sessionModel('folder/a.safetensors');
- // The checkpoint's settings return; the prompts on screen stay.
- expect(captureStudioSettings()).toMatchObject(Object.fromEntries(Object.entries({...a,positive:'B draft',negative:'B negative'}).map(([key,value])=>['studio.run.'+key,value])));
+ // The checkpoint's settings return; the prompts on screen and the seed settings stay.
+ expect(captureStudioSettings()).toMatchObject(Object.fromEntries(Object.entries({...a,positive:'B draft',negative:'B negative',seed:456,seedMode:'random',wildcardPackSeed:9,wildcardSeedMode:'random'}).map(([key,value])=>['studio.run.'+key,value])));
  // Text → Image and Image → Image are one Image pipeline with one draft per model: nothing switches.
  choosePipe('Image → Image');
  expect(document.querySelector('[data-model-picker]')).toHaveProperty('value','folder/a.safetensors');

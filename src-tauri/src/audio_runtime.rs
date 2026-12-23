@@ -550,6 +550,44 @@ fn win_arm64_audio_block(win_arm64: bool) -> Option<&'static str> {
     }
 }
 
+/// A runtime an older DEAS finished installing: its receipt names other pins, so `available`
+/// rejects it and a new install takes its place. A folder without a receipt is never touched.
+fn outdated(mode: &str, dir: &Path) -> bool {
+    let own = if mode == "deep" {
+        "deep-filter="
+    } else {
+        "smule-windowed-roformer="
+    };
+    let marker = dir.join("installed.txt");
+    safe_directory(dir)
+        && regular(&marker)
+        && fs::read_to_string(marker)
+            .is_ok_and(|text| text.starts_with(own) && text != receipt(mode))
+}
+/// Move the finished install into place. An outdated runtime steps aside first and is deleted only
+/// after the new one stands; if the swap fails it returns.
+fn publish(stage: &Path, target: &Path) -> Result<(), String> {
+    const FAILED: &str = "AUDIO_INSTALL: Cannot publish runtime";
+    if !target.exists() {
+        return fs::rename(stage, target).map_err(|_| FAILED.into());
+    }
+    let aside = tempfile::Builder::new()
+        .prefix(".replaced-")
+        .tempdir_in(target.parent().ok_or(FAILED)?)
+        .map_err(|_| FAILED)?;
+    let old = aside.path().join("runtime");
+    fs::rename(target, &old).map_err(|_| {
+        "AUDIO_INSTALL: The outdated runtime is in use; wait for audio jobs to finish and install again"
+    })?;
+    if fs::rename(stage, target).is_err() {
+        if fs::rename(&old, target).is_err() {
+            // Never delete the only copy.
+            let _ = aside.keep();
+        }
+        return Err(FAILED.into());
+    }
+    Ok(())
+}
 async fn install(mode: &str, preferred_uv: Option<PathBuf>) -> Result<(), String> {
     if let Some(reason) = win_arm64_audio_block(cfg!(all(windows, target_arch = "aarch64"))) {
         return Err(reason.to_owned());
@@ -598,7 +636,7 @@ async fn install(mode: &str, preferred_uv: Option<PathBuf>) -> Result<(), String
         }
         return Ok(());
     }
-    if target.exists() {
+    if target.exists() && !outdated(mode, &target) {
         return Err(
             "AUDIO_INSTALL: Incomplete runtime exists; remove its mode folder before reinstalling"
                 .into(),
@@ -764,8 +802,7 @@ async fn install(mode: &str, preferred_uv: Option<PathBuf>) -> Result<(), String
     check_cancel()?;
     fs::write(stage.path().join("installed.txt"), receipt(mode))
         .map_err(|_| "AUDIO_INSTALL: Cannot write receipt")?;
-    fs::rename(stage.path(), &target).map_err(|_| "AUDIO_INSTALL: Cannot publish runtime")?;
-    Ok(())
+    publish(stage.path(), &target)
 }
 /// Optional CUDA binding for the pinned upstream Smule CLI. Read-only reuse of the
 /// approved owned environment's GPU Torch plus the isolated extras already installed
@@ -1852,6 +1889,50 @@ mod tests {
             "Smule CUDA multi-window elapsed={:?} complementMaxError={error}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn an_outdated_runtime_is_replaced_and_an_unknown_folder_is_not() {
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("smule-stems");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("file"), "old").unwrap();
+        // No receipt: an aborted or foreign folder.
+        assert!(!outdated("stems", &target));
+        fs::write(target.join("installed.txt"), "deep-filter=0.5.6").unwrap();
+        assert!(!outdated("stems", &target));
+        fs::write(target.join("installed.txt"), receipt("stems")).unwrap();
+        assert!(!outdated("stems", &target));
+        fs::write(
+            target.join("installed.txt"),
+            "smule-windowed-roformer=a;requirements=0",
+        )
+        .unwrap();
+        assert!(outdated("stems", &target));
+
+        let stage = base.path().join("stage");
+        // The new install is gone: the old runtime returns.
+        assert!(publish(&stage, &target).is_err());
+        assert_eq!(fs::read_to_string(target.join("file")).unwrap(), "old");
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("file"), "new").unwrap();
+        publish(&stage, &target).unwrap();
+        assert_eq!(fs::read_to_string(target.join("file")).unwrap(), "new");
+        let left: Vec<_> = fs::read_dir(base.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["smule-stems"]);
+    }
+
+    #[test]
+    #[ignore = "installs or replaces the real Stems runtime in DEAS_AUDIO_RUNTIME_DIR; downloads about 1 GB"]
+    fn stems_install_real() {
+        assert!(std::env::var_os("DEAS_AUDIO_RUNTIME_DIR").is_some());
+        tauri::async_runtime::block_on(install_requested("stems".into(), true, None, None))
+            .unwrap();
+        assert!(available("stems"));
+        eprintln!("stems installed, gpu={}", gpu_ready());
     }
 
     #[test]
