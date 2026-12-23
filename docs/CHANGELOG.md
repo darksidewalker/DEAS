@@ -15,6 +15,7 @@
 - **Fixed: scenes could be added or removed while a Movie Maker plan was in progress**, which shifted the scene each planned one landed on; outline notes with scene numbers now follow such changes.
 - **Fixed: Grid's comparison video names a missing FFmpeg in Logs** instead of an unreadable cell.
 - **Fixed: Mood's light redraw now shows on Krea 2.** At the looks' own strength of 0.4–0.6 the picture hardly changed; Krea 2 now gets at least 0.7 (measured). Other models are unchanged.
+- **Fixed: an old *error 4* stayed under a video that plays.** The preview's error text now goes when the video loads or another result is opened, and Logs name the error code and the kind of source.
 - **Internal: Movie Maker's chain and the Continuity plan runner are their own hooks (PLAN UX-31)**: `useMovieChain.ts` and `useContinuityRunner.ts`.
 
 ## 0.4.30

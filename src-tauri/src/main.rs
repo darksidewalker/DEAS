@@ -328,6 +328,7 @@ fn main() {
             deas::native_logs_beginner_error,
             deas::native_logs_library_error,
             deas::native_logs_movie_notice,
+            deas::native_logs_media_playback_error,
             deas::native_logs_prompt_notes_error,
             deas::native_logs,
             deas::native_logs_file,

@@ -339,6 +339,35 @@ pub fn native_logs_beginner_error(operation: String) {
     push(Source::Deas, message);
 }
 
+/// A Studio preview player could not load its source: the media error code and the kind of address, never the address.
+#[tauri::command]
+pub fn native_logs_media_playback_error(code: u16, source: String) {
+    let reason = match code {
+        1 => "loading was aborted",
+        2 => "reading failed",
+        3 => "decoding failed",
+        4 => "the source could not be loaded or its format is not supported",
+        _ => return,
+    };
+    let (slot, source) = match source.as_str() {
+        "empty" => (0, "no source"),
+        "blob" => (1, "an in-memory copy"),
+        "asset" => (2, "a local file"),
+        "backend" => (3, "the backend"),
+        _ => return,
+    };
+    static LAST: Mutex<[Option<std::time::Instant>; 4]> = Mutex::new([None; 4]);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last[slot].is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
+        return;
+    }
+    last[slot] = Some(std::time::Instant::now());
+    push(
+        Source::Deas,
+        &format!("WARN: Studio preview player: {reason}; code={code} source={source} (repeats limited to once per source per minute)"),
+    );
+}
+
 /// Fixed reference-preview diagnostic; no media paths or frontend text cross this boundary.
 #[tauri::command]
 pub fn native_logs_reference_media_error() {
@@ -646,6 +675,27 @@ mod tests {
             .all(|e| e.source == Source::Deas && !e.text.contains("secret")));
         assert!(include_str!("main.rs").contains("deas::native_logs_movie_notice"));
         assert!(include_str!("../permissions/logs.toml").contains("native_logs_movie_notice"));
+    }
+
+    #[test]
+    fn playback_errors_log_code_and_source_kind_only() {
+        let before = native_logs(0).len();
+        native_logs_media_playback_error(4, "/home/me/private.mp4".into());
+        native_logs_media_playback_error(9, "blob".into());
+        native_logs_media_playback_error(4, "blob".into());
+        native_logs_media_playback_error(4, "blob".into());
+        let lines = native_logs(0);
+        let mine: Vec<_> = lines
+            .iter()
+            .filter(|e| e.text.contains("Studio preview player"))
+            .collect();
+        assert!(lines.len() >= before);
+        assert_eq!(mine.len(), 1);
+        assert!(mine[0].text.contains("code=4 source=an in-memory copy"));
+        assert!(include_str!("main.rs").contains("deas::native_logs_media_playback_error"));
+        assert!(
+            include_str!("../permissions/logs.toml").contains("native_logs_media_playback_error")
+        );
     }
 
     #[test]

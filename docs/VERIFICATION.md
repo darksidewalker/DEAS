@@ -62,6 +62,8 @@ Owner-approved; finished the same day. Two throwaway ComfyUI backends ran at the
 
 **Gates on the integrated code:** typecheck; `test:core` 368; `test:ui` 2996; layout; Rust 2618 passed, 0 failed (one thread); fmt; clippy for Linux and the Windows target. After them only the Mood strength and doc text changed (typecheck, core and wizard tests green).
 
+**Added after the session (user report, face refine, *error 4* under a playing video):** the preview kept an old player error until the source picture changed. `useMediaFault.ts` ties it to the player that failed; Logs get the code and kind of source. The cause of the reporter's first failed load is unknown and was not reproduced. Gates on the final code: typecheck, core 368, Studio suites 1714, Rust 2619 passed and 0 failed (one thread), clippy, fmt. The full `test:ui`, layout and Windows clippy were not repeated after it, and the built files predate it.
+
 **Not run:** Agent API battery (B-11), chat with a local GGUF (UX-06), a movie planned by a real language model, native clicks on Linux, OS dialogs. No model here for MD-08, MD-10, MD-11, RelayVSR x4 and MOSS turbo. Nobody has judged the clips by eye or ear except from still frames.
 
 ## Release 0.4.30 (published 2026-12-22)
