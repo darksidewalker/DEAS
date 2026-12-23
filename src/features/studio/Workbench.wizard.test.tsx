@@ -853,3 +853,32 @@ test.each([false, true])('a Mood redraw hand-over runs at once on the wizard can
     inputResize: { width: 1152, height: 896, crop: 'center' } });
   expect(intent).not.toHaveProperty('inputMask');
 });
+
+test('a running Movie Maker plan is reported to the wizards, also between two shots where its last report reads finished', async () => {
+  const { applied, props, view } = await videoWorkbench();
+  const running = vi.fn(), at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...props} onMoviePlanRunning={running} wizard={wizard}/></I18nProvider>;
+  let n = 0, admitted = false, submit!: () => void;
+  const held = new Promise<void>(resolve => { submit = () => { admitted = true; resolve(); }; });
+  vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => { const i = ++n; if (i === 2) await held; return { ...heldJob(`chain-${i}`, 'queued', base), intent }; });
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.slice(0, admitted ? n : 1).map(async r => ({ ...(await r.value), state: 'succeeded' as const, outputRoot: '/out',
+    outputs: [{ filename: 'shot.mp4', subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] })))));
+  vi.mocked(readH3Session).mockResolvedValue({ latestId: null, clips: [{ clipId: 'take1', parent: null, frames: 124, completed: 1, export: null }, { clipId: 'take2', parent: 'take1', frames: 221, completed: 2, export: null }] } as never);
+  view.rerender(at({ ...chain, n: 60, run: true }));
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(2), { timeout: 8000 });
+  // The gap: shot 1 is delivered, shot 2 is not admitted yet. A hand-over now would release the plan under its own runner.
+  await waitFor(() => expect(applied.mock.calls.filter(c => c[0] === 60).at(-1)![2]).toMatchObject({ state: 'succeeded', step: { index: 0, total: 2 } }));
+  expect(running).toHaveBeenLastCalledWith(true);
+  submit();
+  await waitFor(() => expect(running).toHaveBeenLastCalledWith(false), { timeout: 8000 });
+  expect(runWorkbenchJob).toHaveBeenCalledTimes(2);
+  // A prepared chain that was never asked to run holds its plan but blocks nothing; Run all on it does, until it stops.
+  vi.mocked(runWorkbenchJob).mockRejectedValueOnce(new Error('rejected'));
+  view.rerender(at({ ...chain, n: 61 }));
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(61));
+  expect(running).toHaveBeenLastCalledWith(false);
+  running.mockClear();
+  fireEvent.click(document.querySelector('[data-continuity-open]')!);
+  fireEvent.click(screen.getByRole('button', { name: 'Run all' }));
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(3), { timeout: 8000 });
+  await waitFor(() => expect(running.mock.calls.map(c => c[0]).slice(-2)).toEqual([true, false]));
+}, 30000);

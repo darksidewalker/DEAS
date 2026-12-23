@@ -20,6 +20,8 @@ export interface GridWizardProps {
   onOpenGenerate?: () => void;
   /** Reports the running grid's progress line for the wizard list ('' when idle). */
   onWorking?: (text: string) => void;
+  /** Why no hand-over may be sent right now ('' = free): Generate is running a Movie Maker plan. A running grid keeps going. */
+  busyReason?: string;
 }
 
 type Phase = 'cells' | 'restore' | 'export' | 'done';
@@ -78,7 +80,7 @@ const bytesOf = (blob: Blob): Promise<ArrayBuffer> => typeof blob.arrayBuffer ==
   : new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result as ArrayBuffer); r.onerror = () => fail(r.error); r.readAsArrayBuffer(blob); });
 
 /** Grid wizard: override lines on top of Generate's current draft, rendered cell by cell through Generate's own Run path. */
-export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpenGenerate, onWorking }: GridWizardProps) {
+export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpenGenerate, onWorking, busyReason = '' }: GridWizardProps) {
   const { t } = useI18n();
   const native = isTauri();
   const [name, setName] = useState(stamp);
@@ -123,7 +125,7 @@ export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpen
   const plan = (busy ? run?.plan : undefined) ?? (base ? planGrid(base, lines) : null);
   const overCap = !!plan && plan.runnable > GRID_CONFIRM_CELLS;
   const blocked = !native ? t('wizards.run.native') : !base ? t('grid.waiting') : base.blocked ? t(base.blocked) : !base.media ? t('grid.noMedia') : !base.model ? t('grid.noModel') : '';
-  const runBlocked = blocked || (!plan || plan.error ? t(plan?.error ?? 'grid.noLines') : !plan.runnable ? t('grid.nothing') : overCap && !confirmed ? t('grid.confirmNeeded', { count: String(plan.runnable) }) : '');
+  const runBlocked = busyReason || blocked || (!plan || plan.error ? t(plan?.error ?? 'grid.noLines') : !plan.runnable ? t('grid.nothing') : overCap && !confirmed ? t('grid.confirmNeeded', { count: String(plan.runnable) }) : '');
   // Finished cells reusable for the current plan (same signature); their files are checked again when the run starts.
   const bySignature = new Map(previous.filter(c => c.state === 'done' && c.file && c.signature).map(c => [c.signature!, c]));
   // After a run, its results (failed ones too) are found by signature, so edited lines never show a result in the wrong place.

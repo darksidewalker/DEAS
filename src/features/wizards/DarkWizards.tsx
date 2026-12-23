@@ -44,6 +44,8 @@ export interface DarkWizardsProps {
   handoff?: number;
   /** Generate's reason why SAM 3.1 text→mask cannot run (empty when it can; undefined while unknown). */
   sam?: string;
+  /** Generate is running a Movie Maker plan; a hand-over would release it, so none is offered. */
+  planRunning?: boolean;
   /** Backend address, for the film assembly of Movie Maker. */
   endpoint?: string;
   /** Generate's current draft, the Grid wizard's starting point. */
@@ -51,7 +53,7 @@ export interface DarkWizardsProps {
 }
 
 /** Dark Wizards: preset-driven helpers that pick model, pipeline and prompt, then prepare Generate. They never run anything themselves. */
-export function DarkWizards({ active = false, roots, root, onPrepare, outcome, onOpenGenerate, handoff, sam, endpoint, gridBase }: DarkWizardsProps) {
+export function DarkWizards({ active = false, roots, root, onPrepare, outcome, onOpenGenerate, handoff, sam, planRunning = false, endpoint, gridBase }: DarkWizardsProps) {
   const { t } = useI18n();
   const native = isTauri();
   const [wizardId, setWizardId] = useState(builtinWizards[0]?.id ?? '');
@@ -118,6 +120,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   // The wizard's own run: Generate submits and follows it; the wizard shows its progress and can stop only that job.
   const run = !!handoff && outcome?.n === handoff ? outcome.run : undefined;
   const running = run?.state === 'queued' || run?.state === 'running';
+  // Between two shots the last report reads finished although the movie is not; this is the reason shown meanwhile.
+  const planBusy = planRunning ? t('wizards.movie.run.running') : '';
   // A masked method gets its mask from Generate's SAM 3.1 text path with *Replace what* as the target, so it needs both.
   const maskTarget = strategy?.needsMask ? fields.target?.replace(/\s+/g, ' ').trim() ?? '' : '';
   const runBlocked = !native ? t('wizards.run.native') : !strategy?.needsMask ? '' : !maskTarget ? t('wizards.run.maskTarget') : sam ?? t('studio.sam.checking');
@@ -301,8 +305,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
         {gridWorking && <span className="movie-working" data-grid-working-pick><span className="movie-working-dot" aria-hidden="true"/>{gridWorking}</span>}
       </button>
     </nav>
-    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onWorking={setMovieWorking}/></div>}
-    {gridOpened.current && <div className="wizards-movie-host" hidden={!gridOpen} data-grid-host><GridWizard base={gridBase} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onOpenGenerate={onOpenGenerate} onWorking={setGridWorking}/></div>}
+    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onWorking={setMovieWorking} busyReason={planBusy}/></div>}
+    {gridOpened.current && <div className="wizards-movie-host" hidden={!gridOpen} data-grid-host><GridWizard base={gridBase} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onOpenGenerate={onOpenGenerate} onWorking={setGridWorking} busyReason={planBusy}/></div>}
     {!movie && !gridOpen && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
       <div className="forge-card-head"><h3 className="forge-card-title">{t(`wizards.${wizard.id}.name`)}</h3></div>
       <div className={`wizards-pictures${slots.length > 1 ? ' is-pair' : ''}`}>{slots.map(zone)}</div>
@@ -375,12 +379,12 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
         {editedFrame && <p className="forge-note wizards-name" data-wizard-edited-frame title={editedFrame.path}>{t('wizards.video.frameReady', { name: editedFrame.name })}</p>}
       </div>}
       <div className="wizards-row wizards-actions">
-        <button type="button" className="action-button" data-wizard-prepare disabled={!ready || pending || running} onClick={() => prepare()}>{t('wizards.prepare')}</button>
-        <button type="button" className="action-button" data-wizard-run disabled={!ready || pending || running || !runnable} title={runBlocked || undefined} onClick={() => prepare(true)}>{t(clip ? 'wizards.video.frameRun' : 'wizards.run')}</button>
-        {clip && <button type="button" className="action-button" data-wizard-video-run-both disabled={!ready || pending || running || !runnable || !!videoBlocked || chain !== null} title={videoBlocked || runBlocked || undefined} onClick={runBoth}>{t('wizards.video.runBoth')}</button>}
-        {clip && editedFrame && <button type="button" className="action-button" data-wizard-video-run-step disabled={pending || running || !!videoBlocked || chain !== null} title={videoBlocked || undefined} onClick={() => sendVideo(editedFrame)}>{t('wizards.video.runVideo')}</button>}
+        <button type="button" className="action-button" data-wizard-prepare disabled={!ready || pending || running || !!planBusy} title={planBusy || undefined} onClick={() => prepare()}>{t('wizards.prepare')}</button>
+        <button type="button" className="action-button" data-wizard-run disabled={!ready || pending || running || !!planBusy || !runnable} title={planBusy || runBlocked || undefined} onClick={() => prepare(true)}>{t(clip ? 'wizards.video.frameRun' : 'wizards.run')}</button>
+        {clip && <button type="button" className="action-button" data-wizard-video-run-both disabled={!ready || pending || running || !!planBusy || !runnable || !!videoBlocked || chain !== null} title={planBusy || videoBlocked || runBlocked || undefined} onClick={runBoth}>{t('wizards.video.runBoth')}</button>}
+        {clip && editedFrame && <button type="button" className="action-button" data-wizard-video-run-step disabled={pending || running || !!planBusy || !!videoBlocked || chain !== null} title={planBusy || videoBlocked || undefined} onClick={() => sendVideo(editedFrame)}>{t('wizards.video.runVideo')}</button>}
         {running && run?.job && <button type="button" className="forge-ghost" data-wizard-stop onClick={() => { const job = run?.job; if (job) void stopWorkbenchJob(job).catch(e => setError(e instanceof Error ? e.message : String(e))); }}>{t('wizards.run.stop')}</button>}
-        {!running && <span className="forge-note">{t('wizards.prepareNote')}</span>}
+        {!running && <span className="forge-note">{planBusy || t('wizards.prepareNote')}</span>}
       </div>
       {run && <div className="wizards-run" data-wizard-run-state={run.state} role="status">
         <p className="forge-note" data-wizard-run-status>{run.masking ? t('wizards.run.masking') : !run.job && run.error ? t('wizards.run.notRun') : run.state === 'running' ? (run.max ? t('wizards.run.running', { value: String(run.value ?? 0), max: String(run.max) }) : t('wizards.run.drawing')) : t(run.state === 'succeeded' && run.picture?.video ? 'wizards.run.videoSucceeded' : `wizards.run.${run.state}`)}</p>

@@ -501,3 +501,20 @@ it('Mood refuses a video with its own words', async () => {
   expect(await screen.findByText('This wizard takes PNG, JPEG and WebP pictures.')).toBeTruthy();
   expect(calls('native_analysis_frames_open')).toEqual([]);
 });
+
+it('keeps every hand-over closed while Generate runs a movie plan, with the reason, even though the last report reads finished', async () => {
+  const onPrepare = vi.fn();
+  const between = { n: 3, run: { state: 'succeeded' as const, step: { index: 0, shotId: 'seg-1', total: 2 } } };
+  const at = (planRunning: boolean) => <I18nProvider><DarkWizards active roots={{ models: '/m', input: '/in' }} onPrepare={onPrepare} handoff={3} outcome={between} planRunning={planRunning}/></I18nProvider>;
+  const view = render(at(true));
+  await choosePicture();
+  type('With what', 'a blue bicycle'); type('Replace what', 'the red car');
+  for (const name of ['Prepare in Generate', 'Prepare and run']) {
+    const button = screen.getByRole('button', { name }) as HTMLButtonElement;
+    expect([button.disabled, button.getAttribute('title')]).toEqual([true, 'Making the movie …']);
+  }
+  expect(screen.getByText('Making the movie …')).toBeTruthy();
+  view.rerender(at(false));
+  expect((screen.getByRole('button', { name: 'Prepare and run' }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.queryByText('Making the movie …')).toBeNull();
+});

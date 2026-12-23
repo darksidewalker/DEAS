@@ -502,7 +502,7 @@ const chainUi = async () => {
   llmReply = chainReply; llmBase = 'http://127.0.0.1:11434'; generated = [];
   planMock([{ id: 'q', provider: 'local', name: 'q' }]);
   const onPrepare = vi.fn();
-  const ui = (outcome?: any, handoff?: number) => <I18nProvider><MovieMaker root="/env" models={[h3] as any} onPrepare={onPrepare} outcome={outcome} handoff={handoff}/></I18nProvider>;
+  const ui = (outcome?: any, handoff?: number, busyReason?: string) => <I18nProvider><MovieMaker root="/env" models={[h3] as any} onPrepare={onPrepare} outcome={outcome} handoff={handoff} busyReason={busyReason}/></I18nProvider>;
   const view = render(ui());
   fireEvent.change(q('[data-movie-story]'), { target: { value: 'Anna runs.' } });
   await waitFor(() => expect(q('[data-movie-llm]')).toBeTruthy());
@@ -2316,4 +2316,15 @@ it('the scenes\' real prompts are written by Prompt Forge\'s MiniMax H3 Director
   expect(q('[data-movie-scene-proposal]').textContent).toContain('Prompt Forge suggests');
   expect(forged).toHaveLength(2);
   expect(forged[1].body.brief).toBe('REF2VA director prompt: Character 1 <Picture 1> runs; she shouts "Wait!" and stops at the door.\nAnna says: "Wait!".\nAt the end: Anna stops at the door.');
+});
+
+it('closes its hand-over buttons while Generate runs a movie plan of its own accord, with the reason', async () => {
+  const { ui, view } = await chainUi();
+  const make = () => inScene('seg-1', '[data-movie-shot-make]');
+  const prepare = () => inScene('seg-1', '[data-movie-shot-prepare]');
+  view.rerender(ui(undefined, undefined, 'Making the movie …'));
+  for (const button of [make, prepare]) expect([button().disabled, button().getAttribute('title')]).toEqual([true, 'Making the movie …']);
+  expect((q('[data-movie-run]') as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(ui());
+  expect([make().disabled, prepare().disabled, (q('[data-movie-run]') as HTMLButtonElement).disabled]).toEqual([false, false, false]);
 });

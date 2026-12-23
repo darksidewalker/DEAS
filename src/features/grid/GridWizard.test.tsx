@@ -248,3 +248,14 @@ it('a preset line hands the preset\'s overrides over with each cell', () => {
     expect(h.sent[0].grid?.cell?.preset).toEqual({ name: 'Fast', settings: { 'studio.run.steps': 4 } });
   });
 });
+
+it('does not start while Generate runs a movie plan, and says why', () => {
+  const onPrepare = vi.fn();
+  render(<I18nProvider><GridWizard base={base} onPrepare={onPrepare} busyReason="Making the movie …"/></I18nProvider>);
+  setValues(0, 'h3_turbo, h3_base');
+  const run = document.querySelector('[data-grid-run]') as HTMLButtonElement;
+  expect(run.disabled).toBe(true);
+  expect(document.querySelector('[data-grid-blocked]')?.textContent).toBe('Making the movie …');
+  fireEvent.click(run);
+  expect(onPrepare).not.toHaveBeenCalled();
+});

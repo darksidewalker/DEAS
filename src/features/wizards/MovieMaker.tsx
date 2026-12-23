@@ -83,8 +83,10 @@ export interface MovieMakerProps {
   handoff?: number;
   /** What Movie Maker is working on right now ('' = nothing), so the wizard list can show it while another wizard is open. */
   onWorking?: (text: string) => void;
+  /** Why no hand-over may be sent right now ('' = free): Generate is running a movie plan. Gates the buttons only. */
+  busyReason?: string;
 }
-export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepare, outcome, handoff, onWorking }: MovieMakerProps) {
+export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepare, outcome, handoff, onWorking, busyReason = '' }: MovieMakerProps) {
   const { t, locale } = useI18n();
   const native = isTauri();
   const restored = useRef<MovieDraft | null | undefined>(undefined);
@@ -1099,7 +1101,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       <h4 className="movie-section-title"><span className="movie-step-n">{steps[3].n}</span> {t('wizards.movie.steps.film')}</h4>
       <p className="forge-note">{t('wizards.movie.run.hint')} {t('wizards.movie.run.hintRemake')}</p>
       <div className="wizards-row movie-button-group">
-        <button type="button" className="action-button" data-movie-run disabled={!native || !onPrepare || !videoModel || autoRun || busy || !segments.length} title={!videoModel ? t('wizards.movie.shot.noModel') : undefined} onClick={startRun}>{autoRun ? t('wizards.movie.run.running') : toMake && toMake < segments.length ? t('wizards.movie.run.startCount', { count: String(toMake) }) : t(step.kind === 'done' ? 'wizards.movie.run.again' : 'wizards.movie.run.start')}</button>
+        <button type="button" className="action-button" data-movie-run disabled={!native || !onPrepare || !videoModel || autoRun || busy || !!busyReason || !segments.length} title={busyReason || (!videoModel ? t('wizards.movie.shot.noModel') : undefined)} onClick={startRun}>{autoRun ? t('wizards.movie.run.running') : toMake && toMake < segments.length ? t('wizards.movie.run.startCount', { count: String(toMake) }) : t(step.kind === 'done' ? 'wizards.movie.run.again' : 'wizards.movie.run.start')}</button>
         {autoRun && <button type="button" className="forge-ghost" data-movie-run-stop onClick={stopRun}>{t('wizards.movie.run.stop')}</button>}
       </div>
       {runPreview && <MovieRunPreview preview={runPreview} size={fixedSize} sceneName={sceneName}/>}
@@ -1177,8 +1179,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
           </details>
           <div className="wizards-row movie-button-group" data-movie-shot={g.id}>
             <span className="forge-note" data-movie-shot-state>{t(`wizards.movie.shot.state.${sceneState(g, isSceneRunning(g.id))}`)}</span>
-            <button type="button" className="forge-ghost" data-movie-shot-prepare disabled={!native || !onPrepare || !videoModel || making || continued(g.id)} title={shotBlock(g, n)} onClick={() => chainLen(g.id) > 1 ? makeChain(g.id, false) : makeShot(g.id, false)}>{t(chainLen(g.id) > 1 ? 'wizards.movie.shot.prepareChain' : 'wizards.movie.shot.prepare')}</button>
-            <button type="button" className="action-button" data-movie-shot-make disabled={!native || !onPrepare || !videoModel || making || continued(g.id)} title={shotBlock(g, n) ?? (g.state === 'done' ? t('wizards.movie.shot.againHint') : undefined)} onClick={() => chainLen(g.id) > 1 ? makeChain(g.id, true) : makeShot(g.id, true)}>{chainLen(g.id) > 1 ? t(g.state === 'done' ? 'wizards.movie.shot.chainAgain' : 'wizards.movie.shot.makeChain', { count: String(chainLen(g.id)) }) : t(g.state === 'done' ? 'wizards.movie.shot.again' : 'wizards.movie.shot.make')}</button>
+            <button type="button" className="forge-ghost" data-movie-shot-prepare disabled={!native || !onPrepare || !videoModel || making || !!busyReason || continued(g.id)} title={busyReason || shotBlock(g, n)} onClick={() => chainLen(g.id) > 1 ? makeChain(g.id, false) : makeShot(g.id, false)}>{t(chainLen(g.id) > 1 ? 'wizards.movie.shot.prepareChain' : 'wizards.movie.shot.prepare')}</button>
+            <button type="button" className="action-button" data-movie-shot-make disabled={!native || !onPrepare || !videoModel || making || !!busyReason || continued(g.id)} title={busyReason || (shotBlock(g, n) ?? (g.state === 'done' ? t('wizards.movie.shot.againHint') : undefined))} onClick={() => chainLen(g.id) > 1 ? makeChain(g.id, true) : makeShot(g.id, true)}>{chainLen(g.id) > 1 ? t(g.state === 'done' ? 'wizards.movie.shot.chainAgain' : 'wizards.movie.shot.makeChain', { count: String(chainLen(g.id)) }) : t(g.state === 'done' ? 'wizards.movie.shot.again' : 'wizards.movie.shot.make')}</button>
           </div>
           {g.state === 'done' && !continued(g.id) && <p className="forge-note" data-movie-shot-again-note>{t('wizards.movie.shot.againHint')}</p>}
           {currentShotState?.id === g.id && currentShotState.error && <p className="error-message" role="alert" data-movie-shot-error>{currentShotState.error}</p>}
@@ -1220,8 +1222,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         {!musicLoraModels.length && <p className="forge-note" data-movie-music-nolora>{t('wizards.movie.music.noLora')}</p>}
       </details>}
       <div className="wizards-row movie-button-group">
-        <button type="button" className="forge-ghost" data-movie-music-prepare disabled={!native || !onPrepare || !musicModel || making} onClick={() => makeMusic(false)}>{t('wizards.movie.music.prepare')}</button>
-        <button type="button" className="action-button" data-movie-music-generate disabled={!native || !onPrepare || !musicModel || making} title={musicModel ? undefined : t('wizards.movie.music.noModel')} onClick={() => makeMusic(true)}>{t(generating ? 'wizards.movie.music.generating' : 'wizards.movie.music.generate', { seconds: String(musicSecs) })}</button>
+        <button type="button" className="forge-ghost" data-movie-music-prepare disabled={!native || !onPrepare || !musicModel || making || !!busyReason} title={busyReason || undefined} onClick={() => makeMusic(false)}>{t('wizards.movie.music.prepare')}</button>
+        <button type="button" className="action-button" data-movie-music-generate disabled={!native || !onPrepare || !musicModel || making || !!busyReason} title={busyReason || (musicModel ? undefined : t('wizards.movie.music.noModel'))} onClick={() => makeMusic(true)}>{t(generating ? 'wizards.movie.music.generating' : 'wizards.movie.music.generate', { seconds: String(musicSecs) })}</button>
         {!musicModel && <span className="forge-note" data-movie-music-nomodel>{t('wizards.movie.music.noModel')}</span>}
       </div>
       {currentShotState?.id === 'music' && currentShotState.error && <p className="error-message" role="alert" data-movie-music-error>{currentShotState.error}</p>}
