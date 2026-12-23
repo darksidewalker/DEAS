@@ -39,6 +39,20 @@ pub(crate) struct GuardConfig {
     /// into the process-wide [`crate::jobs::FREE_ON_RENDER`] flag at every write
     /// and [`super::init_free_on_render`] mirrors it at boot.
     pub(crate) free_on_render_complete: bool,
+    /// Unload the chat LLM off this PC's card before every IN-APP (studio/diagnostic/
+    /// workbench) render: `true` frees the LLM before the job runs so the picture gets
+    /// the VRAM; `false` (the shipped posture) leaves the card alone. The word carries
+    /// no validation beyond the bool; `jobs.rs` has no app-data access, so the settings
+    /// bridge mirrors it into the process-wide [`crate::jobs::LLM_CYCLE_UNLOAD`] flag at
+    /// every write and [`super::init_free_on_render`] mirrors it at boot.
+    pub(crate) llm_cycle_unload: bool,
+    /// Reload the chat LLM after an IN-APP render completes: `true` asks the LLM server
+    /// to load the model again once the render is done; `false` (the shipped posture)
+    /// leaves it unloaded so the next chat answer reloads it lazily. The word is
+    /// non-functional while [`Self::llm_cycle_unload`] is off (the UI greys it out), but
+    /// validation stays lenient — the runtime simply ignores reload while unload is off.
+    /// Mirrored into [`crate::jobs::LLM_CYCLE_RELOAD`] at every landed write and at boot.
+    pub(crate) llm_cycle_reload: bool,
     /// The Linux RAM-pressure watchdog word (Backend → Memory): `true` — the shipped
     /// posture — lets `backend.rs` release idle models' RAM copies under memory
     /// pressure; `false` switches that automatic release off. Mirrored into
@@ -71,6 +85,8 @@ impl Default for GuardConfig {
             auto_cycle_vram: false,
             free_on_queue_end: true,
             free_on_render_complete: false,
+            llm_cycle_unload: false,
+            llm_cycle_reload: false,
             ram_watchdog: true,
             watchdog: watchdog::WatchdogConfig::default(),
             caps: caps::Caps::default(),
@@ -164,6 +180,14 @@ struct GuardFile {
     /// completes. Absent is the shipped default (off) — the hand-written
     /// `Default` below carries it, like the two cycle words.
     free_on_render_complete: bool,
+    /// The in-app LLM unload word: free the chat LLM before every in-app render.
+    /// Absent is the shipped default (off) — the hand-written `Default` below
+    /// carries it, like the other cycle words.
+    llm_cycle_unload: bool,
+    /// The in-app LLM reload word: reload the chat LLM after every in-app render.
+    /// Absent is the shipped default (off) — the hand-written `Default` below
+    /// carries it, like the other cycle words.
+    llm_cycle_reload: bool,
     /// The RAM-pressure watchdog word; absent is the shipped default (on).
     ram_watchdog: bool,
     /// The watchdog block, kept raw so a malformed block costs the watchdog its
@@ -188,6 +212,8 @@ impl Default for GuardFile {
             auto_cycle_vram: true,
             free_on_queue_end: true,
             free_on_render_complete: false,
+            llm_cycle_unload: false,
+            llm_cycle_reload: false,
             ram_watchdog: true,
             watchdog: None,
             caps: None,
@@ -211,12 +237,37 @@ pub(crate) fn load(app_data: &Path) -> Result<Option<GuardConfig>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("read {}: {error}", path.display())),
     };
-    let file: GuardFile = serde_json::from_slice(&bytes)
+    let mut raw: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("parse {}: {error}", path.display()))?;
+    migrate_llm_cycle_word(&mut raw);
+    let file: GuardFile = serde_json::from_value(raw)
         .map_err(|error| format!("parse {}: {error}", path.display()))?;
     match finish(file) {
         Ok(config) => Ok(Some(config)),
         Err(problem) => Err(format!("{}: {problem}", path.display())),
     }
+}
+
+/// The one-time migration of the pre-split word: a file written before
+/// `llmCycleUnload`/`llmCycleReload` existed still carries `llmCycleWithRender`,
+/// which the strict vocabulary now refuses. Read it as the unload word (reload
+/// stays off — the shipped posture and the note's recommendation), drop the old
+/// key, and the file validates again. A file that already carries the new words
+/// is untouched. Public so the settings bridge can migrate the panel's snapshot
+/// too: a pre-split file must show the same posture the runtime reads.
+pub(crate) fn migrate_llm_cycle_word(raw: &mut serde_json::Value) {
+    let Some(object) = raw.as_object_mut() else {
+        return;
+    };
+    let Some(serde_json::Value::Bool(old)) = object.remove("llmCycleWithRender") else {
+        return;
+    };
+    object
+        .entry("llmCycleUnload".to_owned())
+        .or_insert(serde_json::Value::Bool(old));
+    object
+        .entry("llmCycleReload".to_owned())
+        .or_insert(serde_json::Value::Bool(false));
 }
 
 /// The guard's two posture words a reader needs without holding the whole config.
@@ -272,7 +323,9 @@ pub(crate) fn posture(app_data: &Path) -> GuardPosture {
 ///
 /// Reports the JSON shape or field-validation problem with the offending field named.
 pub(crate) fn validate_value(raw: &serde_json::Value) -> Result<GuardConfig, String> {
-    let file: GuardFile = serde_json::from_value(raw.clone())
+    let mut raw = raw.clone();
+    migrate_llm_cycle_word(&mut raw);
+    let file: GuardFile = serde_json::from_value(raw)
         .map_err(|error| format!("validate: guard file shape: {error}"))?;
     finish(file)
 }
@@ -291,6 +344,8 @@ fn finish(file: GuardFile) -> Result<GuardConfig, String> {
         auto_cycle_vram: file.auto_cycle_vram,
         free_on_queue_end: file.free_on_queue_end,
         free_on_render_complete: file.free_on_render_complete,
+        llm_cycle_unload: file.llm_cycle_unload,
+        llm_cycle_reload: file.llm_cycle_reload,
         ram_watchdog: file.ram_watchdog,
         watchdog: watchdog_config,
         caps: file.caps.map(caps::Caps::from).unwrap_or_default(),
@@ -494,6 +549,102 @@ mod tests {
             !config.free_on_render_complete,
             "the word round-trips false"
         );
+    }
+
+    #[test]
+    fn llm_cycle_unload_defaults_off_and_round_trips() {
+        // The in-app LLM unload word ships OFF: an existing file that never mentions
+        // it keeps the shipped default, so nothing changes until the operator flips it.
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(
+            dir.path(),
+            r#"{"unloadCommand": "u.bat", "restoreCommand": "r.bat",
+                "readyUrl": "http://127.0.0.1:18502/health"}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(
+            !config.llm_cycle_unload,
+            "absent llmCycleUnload keeps the in-app LLM unload off"
+        );
+        write(
+            dir.path(),
+            r#"{"unloadCommand": "u.bat", "restoreCommand": "r.bat",
+                "readyUrl": "http://127.0.0.1:18502/health",
+                "llmCycleUnload": true}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(config.llm_cycle_unload, "the word round-trips true");
+        write(
+            dir.path(),
+            r#"{"autoCycleVram": false, "llmCycleUnload": false}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(!config.llm_cycle_unload, "the word round-trips false");
+    }
+
+    #[test]
+    fn llm_cycle_reload_defaults_off_round_trips_and_is_lenient_without_unload() {
+        // The reload word ships OFF too. Reload true with unload false is NOT a
+        // refusal (the UI greys it; the runtime ignores it while unload is off) —
+        // validation stays lenient, mirroring the free-word posture.
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(
+            dir.path(),
+            r#"{"unloadCommand": "u.bat", "restoreCommand": "r.bat",
+                "readyUrl": "http://127.0.0.1:18502/health"}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(
+            !config.llm_cycle_reload,
+            "absent llmCycleReload keeps the in-app LLM reload off"
+        );
+        write(
+            dir.path(),
+            r#"{"unloadCommand": "u.bat", "restoreCommand": "r.bat",
+                "readyUrl": "http://127.0.0.1:18502/health",
+                "llmCycleReload": true}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(config.llm_cycle_reload, "the word round-trips true");
+        // Reload true with unload false validates (lenient), it is not refused.
+        write(
+            dir.path(),
+            r#"{"autoCycleVram": false, "llmCycleReload": true, "llmCycleUnload": false}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(config.llm_cycle_reload);
+        assert!(!config.llm_cycle_unload);
+    }
+
+    #[test]
+    fn the_pre_split_word_migrates_to_unload_and_validates() {
+        // A file written before the split still carries llmCycleWithRender; the strict
+        // vocabulary refuses it, so load and validate_value migrate it first: the old
+        // word becomes llmCycleUnload, reload stays off, and the file validates.
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(
+            dir.path(),
+            r#"{"autoCycleVram": false, "llmCycleWithRender": true}"#,
+        );
+        let config = load(dir.path())
+            .expect("the migrated file loads")
+            .expect("present");
+        assert!(config.llm_cycle_unload, "the old word migrates to unload");
+        assert!(
+            !config.llm_cycle_reload,
+            "reload stays off: the shipped posture and the note's recommendation"
+        );
+        // The migration is read-time only: validate_value on the raw old shape agrees.
+        let raw = serde_json::json!({ "autoCycleVram": false, "llmCycleWithRender": true });
+        let config = validate_value(&raw).expect("the raw old shape validates");
+        assert!(config.llm_cycle_unload);
+        // A file that already carries the new words is untouched by the migration.
+        write(
+            dir.path(),
+            r#"{"autoCycleVram": false, "llmCycleUnload": true, "llmCycleReload": true}"#,
+        );
+        let config = load(dir.path()).expect("valid").expect("present");
+        assert!(config.llm_cycle_unload && config.llm_cycle_reload);
     }
 
     #[test]

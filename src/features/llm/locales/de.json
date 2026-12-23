@@ -26,5 +26,10 @@
   "llm.test.model": "Testmodell",
   "llm.test.choose": "Modell auswählen…",
   "llm.models.local": "Lokales llama.cpp",
-  "llm.models.empty": "Keine Modelle gefunden."
+  "llm.models.empty": "Keine Modelle gefunden.",
+  "llm.llmCycleUnload": "LLM vor jedem Render entladen",
+  "llm.llmCycleReload": "LLM nach jedem Render neu laden",
+  "llm.llmCycleReloadNote": "Reload für iterative Arbeit oder mehrere Runs pro Prompt aus — das Modell bleibt dabei sofort zum Chatten verfügbar. Einschalten nur, wenn du Bilder über den Chat rendertest und das Modell ohne Warten auf eine Nachricht zurück willst.",
+  "llm.guardError": "Guard-Schreiben fehlgeschlagen",
+  "llm.llmCycleUnloadHelp": "Benötigt die VRAM-Guard-Dateien: Unload-Befehl, Restore-Befehl und Ready-URL unter Backend → Agent API (Abschnitt VRAM guard). Mit gesetzten Werten wird das LLM vor jedem Render entladen; mit aktiviertem Reload lädt es nach dem Render neu."
 }

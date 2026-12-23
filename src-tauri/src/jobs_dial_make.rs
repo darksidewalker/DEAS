@@ -601,6 +601,7 @@ fn status_from_replies(queue: &Value, history: &Value, id: &str) -> Result<Value
 /// untouched.
 #[tauri::command]
 pub async fn native_dial_make_submit(
+    engine: tauri::State<'_, crate::install::Engine>,
     request: Value,
     models_dir: Option<String>,
 ) -> Result<Value, String> {
@@ -614,6 +615,10 @@ pub async fn native_dial_make_submit(
             "Dial creation needs the models folder: reopen the dialog from the studio".to_string(),
         );
     }
+    // The in-app LLM cycle word's enforcement: dial creation is an in-app generation,
+    // so with the word ON the chat LLM is freed off the card before it lands. After
+    // the refusals above, so a refused submit never unloads for nothing.
+    crate::jobs::gate_llm_cycle(Some(&engine)).await;
     // The plane must be bound: the row rides the spool and the cycle. An unbound
     // plane has no queue and no drain — the honest refusal, never a guessed POST.
     let Some(plane) = crate::agent_api::live_plane() else {

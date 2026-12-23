@@ -26,5 +26,10 @@
   "llm.test.model": "Test model",
   "llm.test.choose": "Choose a model…",
   "llm.models.local": "Local llama.cpp",
-  "llm.models.empty": "No models discovered."
+  "llm.models.empty": "No models discovered.",
+  "llm.llmCycleUnload": "Unload the LLM before each render",
+  "llm.llmCycleReload": "Reload the LLM after each render",
+  "llm.llmCycleReloadNote": "Leave reload off for iterative work or several runs per prompt — the model stays available to chat with at once. Turn it on only when you render images through chat and want the model back without waiting for a message.",
+  "llm.guardError": "Guard write failed",
+  "llm.llmCycleUnloadHelp": "Needs the VRAM guard files set up: the unload command, restore command and ready URL in Backend → Agent API (the VRAM guard section). With them set, the LLM is unloaded before each render; with reload on, it loads back after the render."
 }

@@ -26,5 +26,10 @@
   "llm.test.model": "Modèle de test",
   "llm.test.choose": "Choisir un modèle…",
   "llm.models.local": "llama.cpp local",
-  "llm.models.empty": "Aucun modèle découvert."
+  "llm.models.empty": "Aucun modèle découvert.",
+  "llm.llmCycleUnload": "Décharger le LLM avant chaque rendu",
+  "llm.llmCycleReload": "Recharger le LLM après chaque rendu",
+  "llm.llmCycleReloadNote": "Laisse le rechargement désactivé pour un travail itératif ou plusieurs exécutions par invite — le modèle reste disponible pour le chat en même temps. Ne l'active que si tu rends des images via le chat et veux le modèle de retour sans attendre un message.",
+  "llm.guardError": "Échec de l'écriture du garde",
+  "llm.llmCycleUnloadHelp": "Nécessite les fichiers de garde VRAM : commande de déchargement, commande de restauration et URL de préparation dans Backend → Agent API (section VRAM guard). Avec eux, le LLM est déchargé avant chaque rendu ; avec le rechargement activé, il est rechargé après le rendu."
 }

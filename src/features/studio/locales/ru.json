@@ -572,6 +572,7 @@
   "studio.run.reload": "Перезагрузить",
   "studio.run.loadHelp": "Читает список моделей из вашего работающего бэкенда. Ничего не запускается и не изменяется.",
   "studio.run.checkpoint": "Checkpoint",
+  "studio.run.checkpointFilter": "Фильтровать модели…",
   "studio.run.noModels": "Checkpoint'ов не найдено. Сначала добавьте модели в Библиотеке.",
   "studio.run.loras": "LoRAs",
   "studio.run.loras.limit": "Активно {count} LoRA; запуск поддерживает максимум {max}. Отключите LoRAs, пока активных не станет {max} или меньше. Сохранённые коллекции не изменяются.",

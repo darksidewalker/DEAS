@@ -5641,6 +5641,8 @@ mod tests {
             auto_cycle_vram: auto,
             free_on_queue_end: free_on_end,
             free_on_render_complete: false,
+            llm_cycle_unload: false,
+            llm_cycle_reload: false,
             ram_watchdog: true,
             watchdog: super::super::watchdog::WatchdogConfig::default(),
             caps: super::super::caps::Caps::default(),

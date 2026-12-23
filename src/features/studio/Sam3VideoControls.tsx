@@ -1,5 +1,6 @@
 import {useI18n} from '../../i18n/I18nProvider';
 import type {Sam3VideoMaskIntentV1} from '../../lib/sam3';
+import {ModelFilterInput,modelFilterMatch,useModelFilter} from './ModelFilter';
 
 export type Sam3VideoSettings = Pick<Sam3VideoMaskIntentV1,'checkpoint'|'threshold'|'maxObjects'|'detectInterval'|'startSeconds'|'durationSeconds'> & {cuts:boolean;sceneThreshold:number};
 /** H3 face refinement settings; an empty prompt uses the current positive prompt. `auto` chains it after H3 generation. */
@@ -23,11 +24,12 @@ export function FaceRefineControls({refine,busy=false,still=false}:{refine:FaceR
 /** Analysis and refinement run only on explicit actions; editing settings never starts computation. */
 export function Sam3VideoControls({value,onChange,models,sourceName,unavailable,busy,onAnalyze,refine}:{value:Sam3VideoSettings;onChange:(value:Sam3VideoSettings)=>void;models:readonly string[];sourceName?:string;unavailable:string;busy:boolean;onAnalyze:()=>void;refine?:FaceRefineControls}){
  const {t}=useI18n();
+ const [checkpointFilter,setCheckpointFilter]=useModelFilter();
  const num=(key:Exclude<keyof Sam3VideoSettings,'checkpoint'|'cuts'>,label:string,min:number,step:number,max?:number)=><label className="wb-option" key={key}><span>{t(label)}</span><input data-sam-video={key} type="number" disabled={key==='sceneThreshold'&&!value.cuts} title={key==='sceneThreshold'?t('studio.samVideo.cutsHint'):undefined} min={min} max={max} step={step} value={Number.isNaN(value[key])?'':value[key]} onChange={e=>onChange({...value,[key]:e.target.value===''?NaN:Number(e.target.value)})}/></label>;
  return <fieldset className="wb-group" data-post-group="face-analysis"><legend>{t('studio.samVideo.title')}</legend>
   <p data-sam-video="source">{t('studio.samVideo.source')} <strong>{sourceName||t('studio.samVideo.noSource')}</strong></p>
   <div className="wb-options">
-   <label className="wb-option"><span>{t('studio.sam.model')}</span><select data-sam-video="checkpoint" value={value.checkpoint} onChange={e=>onChange({...value,checkpoint:e.target.value})}><option value="">{t('studio.sam.choose')}</option>{(value.checkpoint&&!models.includes(value.checkpoint)?[value.checkpoint,...models]:models).map(name=><option key={name} value={name}>{name}</option>)}</select></label>
+   <label className="wb-option"><span>{t('studio.sam.model')}</span><ModelFilterInput attr="data-sam-video-filter" value={checkpointFilter} onQuery={setCheckpointFilter}/><select data-sam-video="checkpoint" value={value.checkpoint} onChange={e=>onChange({...value,checkpoint:e.target.value})}><option value="">{t('studio.sam.choose')}</option>{(value.checkpoint&&!models.includes(value.checkpoint)?[value.checkpoint,...models]:models).filter(name=>modelFilterMatch(name,checkpointFilter)||name===value.checkpoint).map(name=><option key={name} value={name}>{name}</option>)}</select></label>
    {num('threshold','studio.sam.threshold',0,0.05,1)}
    {num('startSeconds','studio.samVideo.startSeconds',0,0.1)}
    {num('durationSeconds','studio.samVideo.durationSeconds',0,0.1)}

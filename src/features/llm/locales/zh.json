@@ -26,5 +26,10 @@
   "llm.test.model": "测试模型",
   "llm.test.choose": "选择模型…",
   "llm.models.local": "本地 llama.cpp",
-  "llm.models.empty": "未发现模型。"
+  "llm.models.empty": "未发现模型。",
+  "llm.llmCycleUnload": "每次渲染前卸载 LLM",
+  "llm.llmCycleReload": "每次渲染后重新加载 LLM",
+  "llm.llmCycleReloadNote": "迭代工作或每个提示词多次运行时，请保持重新加载关闭——模型同时仍可用于聊天。仅当你通过聊天渲染图像、并且不想等一条消息就想让模型回来时才打开。",
+  "llm.guardError": "守卫写入失败",
+  "llm.llmCycleUnloadHelp": "需要 VRAM 守卫文件：Backend → Agent API（VRAM guard 部分）的卸载命令、恢复命令和就绪 URL。设置后，LLM 会在每次渲染前卸载；开启重新加载后，渲染后会重新加载。"
 }

@@ -316,27 +316,36 @@ fn sweep_staging_litter(app_data: &Path) -> Vec<String> {
 
 /// The boot mirror of the settings bridge's runtime seam: the guard file's
 /// `freeOnRenderComplete` word seeds the process-wide flag every in-app render
-/// completion reads ([`crate::jobs::FREE_ON_RENDER`]), so the owner's toggle
-/// survives a restart. Deliberately NOT gated on the plane's settings: the guard
-/// file is the operator's, the panel writes it before any plane is enabled, and
-/// in-app renders are not the plane's. Fail-closed like every other guard reader:
-/// an absent file is the shipped default (off), a refused file logs its reason
-/// once and stays off — a corrupt word never arms the free.
+/// completion reads ([`crate::jobs::FREE_ON_RENDER`]), and `llmCycleUnload` /
+/// `llmCycleReload` seed the ones the in-app submit and completion commands read
+/// ([`crate::jobs::LLM_CYCLE_UNLOAD`], [`crate::jobs::LLM_CYCLE_RELOAD`]), so the
+/// owner's toggles survive a restart. Deliberately NOT gated on the plane's
+/// settings: the guard file is the operator's, the panel writes it before any plane
+/// is enabled, and in-app renders are not the plane's. Fail-closed like every other
+/// guard reader: an absent file is the shipped default (off), a refused file logs
+/// its reason once and stays off — a corrupt word never arms the free.
 pub fn init_free_on_render(app_data: &Path) {
     // The RAM watchdog word keeps its shipped default (on) unless a valid file says
     // otherwise: switching an automatic safety net off takes an explicit word.
-    let (free, ram_watchdog) = match guard::load(app_data) {
-        Ok(Some(config)) => (config.free_on_render_complete, config.ram_watchdog),
-        Ok(None) => (false, true),
+    let (free, llm_unload, llm_reload, ram_watchdog) = match guard::load(app_data) {
+        Ok(Some(config)) => (
+            config.free_on_render_complete,
+            config.llm_cycle_unload,
+            config.llm_cycle_reload,
+            config.ram_watchdog,
+        ),
+        Ok(None) => (false, false, false, true),
         Err(problem) => {
             logs::push(
                 Source::Deas,
                 &format!("agent-api: guard refused at boot: {problem}"),
             );
-            (false, true)
+            (false, false, false, true)
         }
     };
     crate::jobs::FREE_ON_RENDER.store(free, std::sync::atomic::Ordering::Relaxed);
+    crate::jobs::LLM_CYCLE_UNLOAD.store(llm_unload, std::sync::atomic::Ordering::Relaxed);
+    crate::jobs::LLM_CYCLE_RELOAD.store(llm_reload, std::sync::atomic::Ordering::Relaxed);
     crate::backend::RAM_WATCHDOG.store(ram_watchdog, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -576,15 +585,25 @@ mod tests {
     fn init_free_on_render_seeds_the_seam_and_fails_closed() {
         let _gate = crate::jobs::free_on_render_test_gate();
         crate::jobs::FREE_ON_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::jobs::LLM_CYCLE_UNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::jobs::LLM_CYCLE_RELOAD.store(true, std::sync::atomic::Ordering::Relaxed);
         let dir = tempfile::tempdir().expect("tempdir");
         init_free_on_render(dir.path());
         assert!(
             !crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
             "an absent guard file is the shipped default (off)"
         );
+        assert!(
+            !crate::jobs::LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "an absent guard file leaves the in-app LLM unload off too"
+        );
+        assert!(
+            !crate::jobs::LLM_CYCLE_RELOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "an absent guard file leaves the in-app LLM reload off too"
+        );
         std::fs::write(
             dir.path().join(guard::FILE),
-            r#"{"autoCycleVram": false, "freeOnRenderComplete": true}"#,
+            r#"{"autoCycleVram": false, "freeOnRenderComplete": true, "llmCycleUnload": true, "llmCycleReload": true}"#,
         )
         .expect("fixture writes guard");
         init_free_on_render(dir.path());
@@ -592,11 +611,27 @@ mod tests {
             crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
             "a valid on word arms the seam at boot"
         );
+        assert!(
+            crate::jobs::LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "a valid on word arms the LLM unload seam at boot"
+        );
+        assert!(
+            crate::jobs::LLM_CYCLE_RELOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "a valid on word arms the LLM reload seam at boot"
+        );
         std::fs::write(dir.path().join(guard::FILE), "{ not json").expect("corrupt fixture");
         init_free_on_render(dir.path());
         assert!(
             !crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
             "a refused file fails closed to the shipped default"
+        );
+        assert!(
+            !crate::jobs::LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "a refused file fails the LLM unload seam closed too"
+        );
+        assert!(
+            !crate::jobs::LLM_CYCLE_RELOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "a refused file fails the LLM reload seam closed too"
         );
     }
 }

@@ -10,6 +10,7 @@ import { h3LatentDefaults } from '../../lib/videoIntent';
 import { faceRefineNodes, sam3VideoNodes } from '../../lib/sam3';
 import { normalizeAceDuration, defaultAceSettings } from '../../lib/musicIntent';
 import { captureStudioSettings } from '../../lib/preferences';
+import { publishModelLibrary } from '../../lib/modelLibrary';
 import { aspects, resolutions } from '../../lib/resolution';
 import type { ForgeCanvasContext } from '../../lib/forgeCanvas';
 import { revealTarget } from '../../lib/search';
@@ -1645,13 +1646,30 @@ test('Chat renders draw its own prompt and size with Generate settings and leave
  expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
 });
 
-test('Chat cannot render while Generate is not on text-to-image, and says what to change',async()=>{
+test('Chat renders switch Generate to text-to-image and draw instead of blocking',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline',JSON.stringify('i2i'));
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
  vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',path:'/m/a',family:'sdxl',size:1,info:null}]);
- const onChatStudio=vi.fn();
- render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}} onChatStudio={onChatStudio}/></I18nProvider>);
- await waitFor(()=>expect(onChatStudio).toHaveBeenLastCalledWith(expect.objectContaining({checkpoint:'a.safetensors',blocked:expect.stringContaining('Switch its pipeline to text-to-image')})));
+ const job:JobStatus={id:'chat-job',baseUrl:evidence.baseUrl,promptId:'prompt',state:'queued',outputs:[],error:null,generationReady:false};
+ vi.mocked(runWorkbenchJob).mockResolvedValue(job);
+ const onChatStudio=vi.fn(),onChatRender=vi.fn();
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'},onChatStudio,onChatRender};
+ const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ view.rerender(<I18nProvider><Workbench {...props} chatRender={{id:'r1',positive:'a fox in the snow',negative:'',aspect:'1:1'}}/></I18nProvider>);
+ // The ask switches the pipeline to text-to-image and draws; it never fails with the blocked message.
+ await waitFor(()=>expect(onChatRender).toHaveBeenCalledWith('r1',expect.objectContaining({job,checkpoint:'a.safetensors'})));
+ expect(onChatRender).toHaveBeenCalledTimes(1);
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.pipeline')!)).toBe('t2i');
+ expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
+ const intent=vi.mocked(runWorkbenchJob).mock.calls[0][1] as {positivePrompt:string};
+ expect(intent.positivePrompt).toBe('a fox in the snow');
+ // With no checkpoint and no usable model there is nothing to switch to: the ask still fails honestly.
+ const onChatRender2=vi.fn();
+ act(()=>publishModelLibrary({root:'/m',models:[]}));
+ view.rerender(<I18nProvider><Workbench {...props} onChatRender={onChatRender2} chatRender={{id:'r2',positive:'x',negative:'',aspect:'1:1'}}/></I18nProvider>);
+ await waitFor(()=>expect(onChatRender2).toHaveBeenCalledWith('r2',{error:expect.stringContaining('No checkpoint is selected')}));
+ expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
 });
 
 test('running jobs show a step-time estimate after two step updates and drop it on completion',async()=>{

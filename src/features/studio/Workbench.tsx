@@ -94,6 +94,7 @@ import { families, type Family } from './workbenchFamilies';
 import { useBlobSrc } from './useBlobSrc';
 import { useReferenceDraft } from './useReferenceDraft';
 import { useSamSettings } from './useSamSettings';
+import { ModelFilterInput, modelFilterMatch, useModelFilter } from './ModelFilter';
 import { useQueueObserver, useRunQueue } from './useRunQueue';
 import { imageIntent, musicIntent, videoIntent } from './workbenchIntents';
 import { AspectPicker } from './AspectPicker';
@@ -407,6 +408,9 @@ const referencesButton=useRef<HTMLButtonElement>(null);
  const [inpaintOnlyMasked,setInpaintOnlyMasked]=usePref('studio.run.inpaintOnlyMasked',false,isBoolean);
  const sam=useSamSettings({native,models,choices});
  const {maskGrow,setMaskGrow,maskBlur,setMaskBlur}=sam;
+ // One filter query per model picker; empty query renders every option (current behaviour).
+ const [modelFilter,setModelFilter]=useModelFilter();
+ const [faceRefineFilter,setFaceRefineFilter]=useModelFilter();
  // Off by default; denoise/crop/feather start from the reference node's defaults (unverified on H3 quality).
  const [faceRefine,setFaceRefine]=usePref<FaceRefineSettings>('studio.run.faceRefine',{auto:false,denoise:0.25,cropFactor:2.5,feather:6,prompt:'',minFace:24},isFaceRefineSettings);
  const [imageFaceRefine,setImageFaceRefine]=usePref('studio.run.imageFaceRefine',false,isBoolean);
@@ -1048,11 +1052,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   :unavailable.length?t('chat.render.missing',{names:unavailable.join(', ')})
   :historyProblems.length?t('chat.render.history'):'';
  useEffect(()=>{onChatStudio?.({checkpoint,...(chatDialect?{dialect:chatDialect}:{}),...(chatBlocked?{blocked:chatBlocked}:{})});},[checkpoint,chatDialect,chatBlocked,onChatStudio]);
- useEffect(()=>{
-  if(!chatRender)return;
-  const ask=chatRender;
+ // Chat draws with Generate's settings; when those settings are not drawable yet, the ask waits while
+ // Generate switches itself (pipeline to text-to-image, checkpoint to the first usable model) instead of making the owner flip them by hand.
+ const pendingChat=useRef<ChatRenderRequest|null>(null);
+ const [pendingChatTick,setPendingChatTick]=useState(0);
+ const drawChat=(ask:ChatRenderRequest)=>{
   const fail=(error:string)=>onChatRender?.(ask.id,{error});
-  if(chatBlocked){fail(chatBlocked);return;}
   const size=chatRenderSize(ask,modelSize,outputSize,grid);
   if(size===null){fail(t('chat.render.badSize',{aspect:ask.aspect??'',resolution:ask.resolution??''}));return;}
   lastError.current='';
@@ -1060,7 +1065,37 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    if(started)onChatRender?.(ask.id,{job:started.job,width:'width' in started.intent?started.intent.width:0,height:'height' in started.intent?started.intent.height:0,seed:started.intent.seed,checkpoint:'checkpoint' in started.intent?started.intent.checkpoint:started.intent.model});
    else fail(lastError.current||t('chat.render.notStarted'));
   },e=>fail(e instanceof Error?e.message:String(e)));
+ };
+ useEffect(()=>{
+  if(!chatRender)return;
+  const ask=chatRender;
+  const fail=(error:string)=>onChatRender?.(ask.id,{error});
+  const held=pendingChat.current;
+  if(held){pendingChat.current=null;onChatRender?.(held.id,{error:t('chat.render.notStarted')});} // A newer ask supersedes any waiting one.
+  const t2iModel=allModels.find(m=>!blocked(m,'t2i'));
+  const fixable=(pipeline!=='t2i'&&!!t2iModel)||(!checkpoint&&usable.length>0);
+  if(chatBlocked&&fixable&&!backendPending&&endpoint.trim()){
+   // Switch Generate to a drawable state: a model that runs text-to-image, and the text-to-image pipeline.
+   const next=(pipeline!=='t2i'?t2iModel:usable[0])!;
+   pickModel(next); // switchDraft re-sets the pipeline, so the text-to-image switch comes last.
+   if(pipeline!=='t2i')setPipeline('t2i');
+   pendingChat.current=ask;setPendingChatTick(n=>n+1);
+   return;
+  }
+  if(chatBlocked){fail(chatBlocked);return;}
+  drawChat(ask);
  },[chatRender?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{
+  const ask=pendingChat.current;
+  if(!ask)return;
+  if(pipeline!=='t2i'||!checkpoint||chatBlocked){ // The fix did not take: fail with whatever blocks now, never loop.
+   pendingChat.current=null;setPendingChatTick(n=>n+1);
+   onChatRender?.(ask.id,{error:chatBlocked||t('chat.render.notStarted')});
+   return;
+  }
+  pendingChat.current=null;
+  drawChat(ask);
+ },[pipeline,checkpoint,chatBlocked,pendingChatTick]); // eslint-disable-line react-hooks/exhaustive-deps
  const ratio=aspect==='auto'?(source?source.width/source.height:1):aspect==='custom'?aspectWidth/aspectHeight:Number(aspect.split(':')[0])/Number(aspect.split(':')[1]);
  const swatchRatio=Number.isFinite(ratio)&&ratio>0?ratio:1;
  const readMediaSize=(width:number,height:number)=>{if(inputPreview&&width>0&&height>0){const size={src:inputPreview.src,width,height};if(media)setMediaSize(size);if(inputPreview.src===videoSource?.src)setSourceVideoSize(size);}};
@@ -1869,6 +1904,10 @@ const promptTools=forgeContext&&<>
   :media?(inputImage||(!editableSource&&pipeline==='ref2v'&&media.path)?tools(media):editableSource?null:<div className="wb-media-tools" data-media-tools><StarMediaButton item={media}/></div>)
   :null;
  const modelValue=(m:LocalModel)=>allModels.filter(other=>other.name===m.name).length>1?identity(m):m.name;
+ // The filter hides non-matching options but never the selected one; the notOffered group stays visible while any of its options match.
+ const selectedModelValue=model?modelValue(model):checkpointPref||checkpoint;
+ const visibleUsable=usable.filter(m=>modelFilterMatch(m.name,modelFilter)||modelValue(m)===selectedModelValue);
+ const visibleNotOffered=notOffered.filter(m=>modelFilterMatch(m.name,modelFilter)||'not-offered:'+modelValue(m)===selectedModelValue);
  const toggleLora=(name:string,on:boolean)=>{
   const key=backendModelNameKey(name);
   const model=loraByName.get(key);
@@ -2719,11 +2758,11 @@ const promptTools=forgeContext&&<>
     <section className="wb-settings" aria-label={t('studio.run.settings')}>
      <label className="wb-field wb-pipeline"><span>{t('studio.run.pipeline')}</span><select data-pipeline value={isImagePipe(pipeline)?'image':isVideo?'video':isMusic?'music':pipeline} onChange={e=>{pickPipeline(e.target.value==='image'?(media?'i2i':'t2i'):e.target.value==='video'?'t2v':e.target.value==='music'?'t2m':e.target.value as Pipeline);}}>{pipelineOptions}</select></label>
      {isVideo&&<p className="wb-active" data-video-mode>{t('studio.run.video.roles.mode',{mode:videoModeName})}</p>}
-     <div className="wb-checkpoint"><label className="wb-field"><span>{t('studio.run.checkpoint')}{family&&<> · {family.name}</>}{variantLabel&&<> · {variantLabel}</>}</span><select data-model-picker aria-label={t('studio.run.checkpoint')} title={unavailableModelReason||checkpointPref||checkpoint} value={model?modelValue(model):checkpointPref||checkpoint} onChange={e=>{const next=allModels.find(m=>modelValue(m)===e.target.value&&!pipeBlocked(m));if(next)pickModel(next);}}>
+     <div className="wb-checkpoint"><label className="wb-field"><span>{t('studio.run.checkpoint')}{family&&<> · {family.name}</>}{variantLabel&&<> · {variantLabel}</>}</span><ModelFilterInput attr="data-model-filter" value={modelFilter} onQuery={setModelFilter}/><select data-model-picker aria-label={t('studio.run.checkpoint')} title={unavailableModelReason||checkpointPref||checkpoint} value={model?modelValue(model):checkpointPref||checkpoint} onChange={e=>{const next=allModels.find(m=>modelValue(m)===e.target.value&&!pipeBlocked(m));if(next)pickModel(next);}}>
       {!checkpointPref&&!checkpoint&&<option value="" disabled>{t('studio.run.noModels')}</option>}
-      {unavailableModelReason&&<option value={checkpointPref} disabled title={unavailableModelReason}>{checkpointPref} — {unavailableModelReason}</option>}
-      {usable.map(m=><option key={identity(m)} value={modelValue(m)} title={m.name}>{m.name}</option>)}
-      {notOffered.length>0&&<optgroup label={t('studio.run.notOffered',{count:String(notOffered.length)})} data-not-offered>{notOffered.map(m=><option key={'x'+identity(m)} value={'not-offered:'+modelValue(m)} disabled>{m.name} — {t(blocked(m,'t2i')||'studio.run.family.unknown')}</option>)}</optgroup>}
+      {unavailableModelReason&&(modelFilterMatch(checkpointPref,modelFilter)||checkpointPref===selectedModelValue)&&<option value={checkpointPref} disabled title={unavailableModelReason}>{checkpointPref} — {unavailableModelReason}</option>}
+      {visibleUsable.map(m=><option key={identity(m)} value={modelValue(m)} title={m.name}>{m.name}</option>)}
+      {visibleNotOffered.length>0&&<optgroup label={t('studio.run.notOffered',{count:String(notOffered.length)})} data-not-offered>{visibleNotOffered.map(m=><option key={'x'+identity(m)} value={'not-offered:'+modelValue(m)} disabled>{m.name} — {t(blocked(m,'t2i')||'studio.run.family.unknown')}</option>)}</optgroup>}
      </select></label><button type="button" className="wb-dock-action wb-lora-button" data-open-lora-sets aria-haspopup="dialog" aria-expanded={loraSetsOpen} onClick={()=>{setLoraSetsOpen(true);if(animaImage&&!animaLoraAvailable&&native&&endpoint.trim())void refreshChoices(false);}}>{t('studio.run.loras')} · {loras.length}</button></div>
      {(model||savedModel)&&<ModelAdvice check={selectedModelCheck}/>}
      {model&&<ModelCompanionAdvice model={model} models={models??[]} onOpen={s=>setCompanionDownload({target:s.target,...(s.download?{download:s.download}:{})})}/>}
@@ -2967,7 +3006,7 @@ const promptTools=forgeContext&&<>
         </fieldset>:<p className="field-help" data-post-unavailable="regenerate">{t(h3MaskedEdit?'studio.run.post.reason.regenerateMasked':'studio.run.post.reason.h3VideoOnly')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="face-analysis" hidden={openPostCategory!=='face-analysis'}>
-        {isVideo&&isH3Video(videoFamily)?<Sam3VideoControls value={sam.video} onChange={sam.setVideo} models={sam.files} sourceName={samVideoSource?.media==='video'?samVideoSource.name:undefined} unavailable={samVideoUnavailable} busy={serialBlocked||admissionBlocked||scanning} onAnalyze={()=>void analyzeFaceMasks()} refine={{value:faceRefine,onChange:setFaceRefine,unavailable:faceRefineUnavailable,autoUnavailable:faceRefineAutoUnavailable,onRefine:()=>void refineFaces()}}/>:h3Image?<fieldset className="wb-group" data-post-group="face-analysis"><legend>{t('studio.samVideo.title')}</legend><div className="wb-options"><label className="wb-option"><span>{t('studio.sam.model')}</span><select data-face-refine="checkpoint" value={sam.checkpoint} onChange={e=>sam.setVideo({checkpoint:e.target.value})}><option value="">{t('studio.sam.choose')}</option>{sam.files.map(name=><option key={name} value={name}>{name}</option>)}</select></label><label className="wb-option"><span>{t('studio.sam.threshold')}</span><input data-face-refine="threshold" type="number" min={0} max={1} step={0.05} value={Number.isNaN(sam.threshold)?'':sam.threshold} onChange={e=>sam.setVideo({threshold:e.target.valueAsNumber})}/></label></div><FaceRefineControls still refine={{value:{...faceRefine,auto:imageFaceRefine},onChange:v=>{setImageFaceRefine(v.auto);setFaceRefine({...v,auto:faceRefine.auto});},unavailable:'',autoUnavailable:faceRefineAutoUnavailable}}/></fieldset>:<p className="field-help" data-post-unavailable="face-analysis">{t('studio.faceRefine.h3Only')}</p>}
+        {isVideo&&isH3Video(videoFamily)?<Sam3VideoControls value={sam.video} onChange={sam.setVideo} models={sam.files} sourceName={samVideoSource?.media==='video'?samVideoSource.name:undefined} unavailable={samVideoUnavailable} busy={serialBlocked||admissionBlocked||scanning} onAnalyze={()=>void analyzeFaceMasks()} refine={{value:faceRefine,onChange:setFaceRefine,unavailable:faceRefineUnavailable,autoUnavailable:faceRefineAutoUnavailable,onRefine:()=>void refineFaces()}}/>:h3Image?<fieldset className="wb-group" data-post-group="face-analysis"><legend>{t('studio.samVideo.title')}</legend><div className="wb-options"><label className="wb-option"><span>{t('studio.sam.model')}</span><ModelFilterInput attr="data-face-refine-filter" value={faceRefineFilter} onQuery={setFaceRefineFilter}/><select data-face-refine="checkpoint" value={sam.checkpoint} onChange={e=>sam.setVideo({checkpoint:e.target.value})}><option value="">{t('studio.sam.choose')}</option>{sam.files.filter(name=>modelFilterMatch(name,faceRefineFilter)||name===sam.checkpoint).map(name=><option key={name} value={name}>{name}</option>)}</select></label><label className="wb-option"><span>{t('studio.sam.threshold')}</span><input data-face-refine="threshold" type="number" min={0} max={1} step={0.05} value={Number.isNaN(sam.threshold)?'':sam.threshold} onChange={e=>sam.setVideo({threshold:e.target.valueAsNumber})}/></label></div><FaceRefineControls still refine={{value:{...faceRefine,auto:imageFaceRefine},onChange:v=>{setImageFaceRefine(v.auto);setFaceRefine({...v,auto:faceRefine.auto});},unavailable:'',autoUnavailable:faceRefineAutoUnavailable}}/></fieldset>:<p className="field-help" data-post-unavailable="face-analysis">{t('studio.faceRefine.h3Only')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="sam" hidden={openPostCategory!=='sam'}>
         {!isVideo&&!isMusic?samControls():<p className="field-help" data-post-unavailable="sam">{t('studio.run.post.reason.imageOnly')}</p>}

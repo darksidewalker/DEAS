@@ -421,6 +421,20 @@ async fn fill_h3_vaes(base: &reqwest::Url, mut request: Value, models: Option<&P
 /// Queue the export; the prompt runs in the backend's normal queue.
 #[tauri::command]
 pub async fn native_h3_refmod_submit(
+    engine: tauri::State<'_, crate::install::Engine>,
+    base_url: String,
+    request: Value,
+    models_dir: Option<String>,
+) -> Result<Value, String> {
+    // The in-app LLM cycle word's enforcement: a RefMod bake is an in-app generation,
+    // so with the word ON the chat LLM is freed off the card before it lands.
+    crate::jobs::gate_llm_cycle(Some(&engine)).await;
+    refmod_submit_inner(base_url, request, models_dir).await
+}
+
+/// The engine-free body, so the agent plane's RefMod bridge and the tests can submit
+/// without a Tauri State; the command above is the thin State-taking wrapper.
+pub async fn refmod_submit_inner(
     base_url: String,
     request: Value,
     models_dir: Option<String>,
