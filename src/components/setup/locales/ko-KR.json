@@ -10,6 +10,8 @@
   "setup.moveEnvironmentBusy": "환경 이동 중…",
   "setup.moveEnvironmentDone": "환경이 {path}로 이동되었습니다.",
   "installer.chain.gguf": "GGUF",
+  "installer.chain.ffmpeg": "FFmpeg",
+  "installer.chain.preview": "KJNodes",
   "setup.tab.comfy": "Comfy",
   "setup.comfy.dropError": "파일을 놓지 못했습니다. 파일, 사용 가능한 RAM, 연결된 ComfyUI 편집기를 확인하세요. 자세한 내용은 로그를 참조하세요.",
   "setup.comfy.title": "ComfyUI 워크플로 편집기",

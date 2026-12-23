@@ -10,6 +10,8 @@
   "setup.moveEnvironmentBusy": "Moving the environment…",
   "setup.moveEnvironmentDone": "Environment moved to {path}.",
   "installer.chain.gguf": "GGUF",
+  "installer.chain.ffmpeg": "FFmpeg",
+  "installer.chain.preview": "KJNodes",
   "setup.tab.comfy": "Comfy",
   "setup.comfy.dropError": "File drop failed. Check the file, available RAM and connected ComfyUI editor. See Logs.",
   "setup.comfy.title": "ComfyUI workflow editor",

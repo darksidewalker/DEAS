@@ -10,6 +10,8 @@
   "setup.moveEnvironmentBusy": "環境を移動中…",
   "setup.moveEnvironmentDone": "環境を {path} に移動しました。",
   "installer.chain.gguf": "GGUF",
+  "installer.chain.ffmpeg": "FFmpeg",
+  "installer.chain.preview": "KJNodes",
   "setup.tab.comfy": "Comfy",
   "setup.comfy.dropError": "ファイルのドロップに失敗しました。ファイル、空きRAM、接続されたComfyUIエディターを確認してください。ログを参照してください。",
   "setup.comfy.title": "ComfyUI ワークフローエディター",

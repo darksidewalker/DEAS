@@ -66,6 +66,15 @@ test('bad dictionaries and duplicate keys are diagnosed without crashing resolut
   assert.throws(() => assertCatalogValid(catalog), /Invalid localization catalog/);
 });
 
+test('every native install step has a label in the setup step list', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const native = readFileSync(join(root, 'src-tauri/src/install.rs'), 'utf8');
+  const labels = JSON.parse(readFileSync(join(root, 'src/components/setup/locales/en.json'), 'utf8'));
+  const ids = new Set([...native.matchAll(/\bstep\(inner, "([a-z]+)"\)/g)].map(match => match[1]));
+  assert.ok(ids.size >= 8, 'install step pattern no longer matches install.rs');
+  assert.deepEqual([...ids].filter(id => !Object.hasOwn(labels, `installer.chain.${id}`)), []);
+});
+
 test('all eight bundled component-owned languages have strict key and placeholder parity', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '../src');
   const bundledManifests: Record<string, unknown> = {};

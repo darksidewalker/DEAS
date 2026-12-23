@@ -10,6 +10,8 @@
   "setup.moveEnvironmentBusy": "Перемещение окружения…",
   "setup.moveEnvironmentDone": "Окружение перемещено в {path}.",
   "installer.chain.gguf": "GGUF",
+  "installer.chain.ffmpeg": "FFmpeg",
+  "installer.chain.preview": "KJNodes",
   "setup.tab.comfy": "Comfy",
   "setup.comfy.dropError": "Не удалось принять файл. Проверьте файл, свободную RAM и подключённый редактор ComfyUI. Подробности — в Логах.",
   "setup.comfy.title": "Редактор workflow ComfyUI",

@@ -21,6 +21,7 @@
 - **Changed: picking another model keeps the seed and its Random/Fixed mode.** They belong to the session; a remembered model draft no longer brings an older seed back.
 - **Changed: RelayVSR's Detail starts at 0.75 instead of 1** (less flicker, slightly softer). A saved 1, the former default, is changed once; set it back to 1 and it stays. Presets and history keep their value.
 - **Fixed: an outdated Stems runtime could not be installed again.** After an update of its packages DEAS showed Stems as not installed, but Install refused because the old folder was there. It is now replaced once the new one works.
+- **Fixed: raw and untranslated texts on first start.** The install steps showed `installer.chain.preview` instead of a name (FFmpeg's step had the same fault), and the welcome question and parts of Beginner's Models page were English in German, French, Japanese, Chinese and Turkish.
 - **Internal: Movie Maker's chain and the Continuity plan runner are their own hooks (PLAN UX-31)**: `useMovieChain.ts` and `useContinuityRunner.ts`.
 
 ## 0.4.30
