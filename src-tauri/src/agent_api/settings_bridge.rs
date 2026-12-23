@@ -52,13 +52,14 @@ const SETTINGS_KEYS: [&str; 5] = [
 /// one honest log line at read time, exactly as at boot — it never refuses the
 /// cycle file — while an out-of-bounds cap number is refused at WRITE time by
 /// the boot laws naming its key, the bat-cap honesty idiom).
-const GUARD_KEYS: [&str; 9] = [
+const GUARD_KEYS: [&str; 10] = [
     "unloadCommand",
     "restoreCommand",
     "readyUrl",
     "autoCycleVram",
     "freeOnQueueEnd",
     "freeOnRenderComplete",
+    "llmCycleWithRender",
     "ramWatchdog",
     "watchdog",
     "caps",
@@ -440,6 +441,7 @@ pub(crate) fn guard_read(app_data: &Path) -> Result<Value, String> {
             "autoCycleVram": true,
             "freeOnQueueEnd": true,
             "freeOnRenderComplete": false,
+            "llmCycleWithRender": false,
             "ramWatchdog": true,
             "watchdog": null,
         })
@@ -478,6 +480,7 @@ pub(crate) fn guard_write(
         "autoCycleVram": true,
         "freeOnQueueEnd": true,
         "freeOnRenderComplete": false,
+        "llmCycleWithRender": false,
         "ramWatchdog": true,
         "watchdog": null,
         "caps": null,
@@ -508,6 +511,11 @@ pub(crate) fn guard_write(
     // moves the seam.
     crate::jobs::FREE_ON_RENDER.store(
         validated.free_on_render_complete,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    // The in-app LLM cycle word's runtime seam: the same mirror, for the same reason.
+    crate::jobs::LLM_CYCLE_WITH_RENDER.store(
+        validated.llm_cycle_with_render,
         std::sync::atomic::Ordering::Relaxed,
     );
     crate::backend::RAM_WATCHDOG
@@ -1197,6 +1205,57 @@ mod tests {
         assert!(
             !crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
             "absent keeps: the seam never drifts from the file"
+        );
+    }
+
+    #[test]
+    fn guard_write_lands_llm_cycle_with_render_and_flips_the_runtime_seam() {
+        // The same mirror law for the LLM cycle word: a landed write flips the
+        // process-wide seam, a preview does not, and switching the word off flips
+        // it back. Serialized on the shared gate and pinned to the shipped default
+        // (off) first, exactly like the free word's seam test.
+        let _gate = crate::jobs::free_on_render_test_gate();
+        crate::jobs::LLM_CYCLE_WITH_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
+        let dir = tempfile::tempdir().expect("tempdir");
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "autoCycleVram": false, "llmCycleWithRender": true }"#),
+            Some(true),
+        )
+        .expect("the write lands");
+        let snapshot = guard_read(dir.path()).expect("read after");
+        assert_eq!(
+            snapshot["llmCycleWithRender"],
+            json!(true),
+            "the file carries the word"
+        );
+        assert!(
+            crate::jobs::LLM_CYCLE_WITH_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "the landed write flips the process-wide seam"
+        );
+        // A confirm-less preview touches nothing: the seam keeps standing.
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "llmCycleWithRender": false }"#),
+            Some(false),
+        )
+        .expect("the preview answers");
+        assert!(
+            crate::jobs::LLM_CYCLE_WITH_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "a preview writes no bytes, so the seam keeps standing"
+        );
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "llmCycleWithRender": false }"#),
+            Some(true),
+        )
+        .expect("the second write lands");
+        assert!(
+            !crate::jobs::LLM_CYCLE_WITH_RENDER.load(std::sync::atomic::Ordering::Relaxed),
+            "switching the word off flips the seam back"
         );
     }
 

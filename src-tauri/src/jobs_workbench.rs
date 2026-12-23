@@ -487,6 +487,14 @@ pub async fn native_workbench_run(
     confirmed: bool,
     admission_epoch: u64,
 ) -> Result<Value, String> {
+    // The in-app LLM cycle word's enforcement: with the word ON the chat LLM is
+    // unloaded off this PC's card BEFORE the render lands, so the picture gets the
+    // VRAM. Awaited, never erroring: `free_llm` answers `Freed{skipped}` for
+    // remote/local/absent, and the word OFF is a silent no-op. Gated on `confirmed`
+    // and the cycle fence so a refused or cycle-owned submit never unloads for nothing.
+    if confirmed && !crate::resources::fence_held() {
+        crate::jobs::free_llm_for_render(Some(&engine)).await;
+    }
     state
         .workbench_run(base_url, intent, confirmed, admission_epoch, Some(&engine))
         .await

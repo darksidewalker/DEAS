@@ -9082,3 +9082,134 @@ async fn an_unacknowledged_free_is_one_attempt_that_never_panics_or_retries() {
     task.abort();
     FREE_ON_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
 }
+
+/* ---------------- in-app LLM cycle (owner toggle: llmCycleWithRender) --------
+The enforcement arm's law in two pins: the word OFF is silent (no read, no server
+contact, no log line), and the word ON with an approved environment rides the chat
+seam's own `free_llm` — a server that cannot report a loaded model answers
+`Freed{skipped}`, so the enforcement never errors and the render proceeds. Both
+serialize on the process-wide seam's gate and restore the shipped posture (off)
+before they return. */
+
+/// An approved environment over `root`: the same captured shape the backend's own
+/// fixture builds — the owned tree `Approved::capture` inspects (manifests, launch
+/// files, folder identities), minus the real venv — so `approved_plan` has a plan
+/// to read and the capture law passes.
+fn approved_fixture(root: &std::path::Path) -> crate::backend::Approved {
+    let plan = crate::install::Plan {
+        id: "llm-cycle-fixture".into(),
+        gguf_ref: None,
+        preview_ref: None,
+        reopen_id: None,
+        repair: None,
+        request: crate::install::Request {
+            storage_path: root.to_str().unwrap().into(),
+            backend: crate::install::Backend::Cpu,
+            features: vec![],
+            options: crate::install::Options::default(),
+            comfy_ref: "master".into(),
+            folders: None,
+            takeover: false,
+        },
+        steps: vec![],
+        warnings: vec![],
+        unsupported_options: vec![],
+        can_execute: true,
+        hardware: None,
+        torch: Some(crate::install::torch_profile::cpu()),
+    };
+    for name in [
+        "ComfyUI",
+        crate::install::VENV_BIN,
+        "runtime/python",
+        "home",
+        "cache",
+        "config",
+        "tmp",
+    ] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+    }
+    std::fs::write(root.join("ComfyUI/main.py"), "fixture\n").unwrap();
+    std::fs::write(root.join(crate::install::VENV_PYTHON), "fixture\n").unwrap();
+    std::fs::write(root.join("venv/pyvenv.cfg"), "fixture\n").unwrap();
+    std::fs::write(
+        root.join("deas-plan.json"),
+        serde_json::to_vec(&plan).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("deas-install.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "planId": plan.id,
+            "backend": "cpu",
+            "hardware": null,
+            "torchProfile": plan.torch,
+            "python": root.join(crate::install::VENV_PYTHON),
+            "generationReady": false,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    crate::backend::Approved::capture(&plan).expect("the fixture environment captures")
+}
+
+#[tokio::test]
+async fn llm_cycle_is_silent_while_the_toggle_is_off() {
+    let _gate = free_on_render_test_gate();
+    LLM_CYCLE_WITH_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
+    // An approved environment over a root that holds LLM settings: with the word off
+    // nothing may read the settings, touch the server or say a word about it. The
+    // count is the word's own log lines — sibling tests in this binary push theirs
+    // concurrently, so the raw length would race.
+    let engine = crate::install::Engine::default();
+    let root = tempfile::tempdir().unwrap();
+    crate::install::lock(&engine.inner).approved = Some(approved_fixture(root.path()));
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        r#"{"provider":"openai","baseUrl":"http://127.0.0.1:9"}"#,
+    )
+    .unwrap();
+    let said = || {
+        crate::logs::native_logs(0)
+            .into_iter()
+            .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+            .count()
+    };
+    let before = said();
+    crate::jobs::free_llm_for_render(Some(&engine)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(said(), before, "off means silent");
+}
+
+#[tokio::test]
+async fn llm_cycle_with_render_frees_the_llm_before_the_render_when_on() {
+    let _gate = free_on_render_test_gate();
+    LLM_CYCLE_WITH_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
+    let engine = crate::install::Engine::default();
+    let root = tempfile::tempdir().unwrap();
+    crate::install::lock(&engine.inner).approved = Some(approved_fixture(root.path()));
+    // The environment's own LLM settings: a server that cannot report a loaded model
+    // answers `Freed{skipped}`, which is the honest line the enforcement says.
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        r#"{"provider":"openai","baseUrl":"http://127.0.0.1:9"}"#,
+    )
+    .unwrap();
+    let before: Vec<_> = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .collect();
+    crate::jobs::free_llm_for_render(Some(&engine)).await;
+    let said: Vec<_> = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .collect();
+    let fresh: Vec<_> = said.iter().skip(before.len()).collect();
+    assert_eq!(
+        fresh.len(),
+        1,
+        "one honest line per enforcement: {:?}",
+        fresh.iter().map(|e| &e.text).collect::<Vec<_>>()
+    );
+    LLM_CYCLE_WITH_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
+}

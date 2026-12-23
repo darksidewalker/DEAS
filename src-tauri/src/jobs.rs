@@ -703,6 +703,12 @@ and `agent_api::init_free_on_render` mirrors it at boot. */
 pub(crate) static FREE_ON_RENDER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// The process-wide runtime word of the `llmCycleWithRender` guard toggle: the chat
+/// LLM cycles with every in-app render. `false` is the shipped posture: nothing is
+/// unloaded until the operator flips it on.
+pub(crate) static LLM_CYCLE_WITH_RENDER: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// The in-app completion hook: called at EVERY `job.state = "succeeded"` site so
 /// every in-app completion path frees, each render's own base (the backend the job
 /// ran on) included. Synchronous and silent while the word is off.
@@ -774,16 +780,76 @@ pub(crate) async fn free_render_backend(base: reqwest::Url) -> Result<(), String
     Ok(())
 }
 
+/* ---------------- in-app LLM cycle (owner toggle: llmCycleWithRender) ----------------
+
+The owner-requested toggle's enforcement arm: when the word is ON, the chat LLM is
+unloaded off THIS PC's card before every in-app (studio/diagnostic/workbench)
+generation, so the picture gets the VRAM, and reloads lazily after — `free_llm` arms
+the `UNLOADED` one-shot the chat seam already reads, so no new success-site call is
+needed. The seam is the chat render's own (`gpu_swap::free_llm`), reused verbatim:
+remote servers, the local runner and an absent model all answer `Freed{skipped}`, so
+the enforcement never errors and never blocks a render. Enforced at the COMMAND layer
+— awaited in the two native submit commands before the job is submitted — because
+`submit`/`submit_inner` carry ~30 test call sites and threading `env_root` through
+them would be churn for one word.
+
+Like the free word above, this module has no app-data access: the settings bridge
+mirrors the file's word into [`LLM_CYCLE_WITH_RENDER`] at every landed guard write,
+and `agent_api::init_free_on_render` mirrors it at boot. */
+
+/// Enforced in-app LLM unload: when the word is ON, free the chat LLM off this PC's
+/// card before a generation so the picture gets the VRAM. Never errors — `free_llm`
+/// answers `Freed{skipped}` for remote/local/absent. Awaits the settle.
+pub(crate) async fn free_llm_for_render(engine: Option<&crate::install::Engine>) {
+    if !LLM_CYCLE_WITH_RENDER.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    // The environment root is the approved plan's storage path: the same fact the
+    // chat door's `env_root` reads. No approved environment means no LLM settings to
+    // read, so nothing is freed and nothing is said.
+    let Some(root) = engine
+        .and_then(|e| e.approved_plan())
+        .map(|p| std::path::PathBuf::from(p.request.storage_path))
+    else {
+        return;
+    };
+    let config = match crate::llm::read(&root) {
+        Ok(config) => config,
+        Err(problem) => {
+            crate::logs::push(
+                crate::logs::Source::Deas,
+                &format!("INFO: llm-cycle: LLM settings unreadable: {problem}"),
+            );
+            return;
+        }
+    };
+    let freed = crate::forge::gpu_swap::free_llm(&config).await;
+    // One honest line either way: what went, or why nothing did.
+    match freed.skipped.as_deref() {
+        Some(why) => crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!("INFO: llm-cycle: LLM not unloaded before the render: {why}"),
+        ),
+        None => crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!(
+                "INFO: llm-cycle: unloaded the LLM before the render ({}); it loads again with the next answer",
+                freed.unloaded.join(", ")
+            ),
+        ),
+    }
+}
+
 /* -------- test gate for the process-wide free seam (the FENCE_TEST_GATE idiom) -------- */
 
-/// `FREE_ON_RENDER` is one static per test binary, so every test that flips it —
-/// the settings-bridge seam test and the free-after-render tests — races every other
-/// such test under cargo's default multi-threaded runner, exactly like
-/// [`crate::resources::FENCE_TEST_GATE`] does for the cycle fence. The serialized
-/// gate is the house answer: take the ticket for the whole flip-test-release span.
-/// The lock payload is a unit and the atomic carries nothing worth halting a binary
-/// over, so a poisoned lock carries nothing worth a stop either: take the inner
-/// value and let the run continue.
+/// `FREE_ON_RENDER` and `LLM_CYCLE_WITH_RENDER` are one static per test binary, so
+/// every test that flips them — the settings-bridge seam tests and the free-after-render
+/// tests — races every other such test under cargo's default multi-threaded runner,
+/// exactly like [`crate::resources::FENCE_TEST_GATE`] does for the cycle fence. The
+/// serialized gate is the house answer: take the ticket for the whole flip-test-release
+/// span. The lock payload is a unit and the atomics carry nothing worth halting a
+/// binary over, so a poisoned lock carries nothing worth a stop either: take the
+/// inner value and let the run continue.
 #[cfg(test)]
 pub(crate) static FREE_ON_RENDER_TEST_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -4564,6 +4630,14 @@ pub async fn native_job_submit(
             plan.media_root =
                 job_outputs::MediaRoot::for_intent(&engine, plan.base.as_str(), &plan.intent);
         }
+    }
+    // The in-app LLM cycle word's enforcement: with the word ON the chat LLM is
+    // unloaded off this PC's card BEFORE the render lands, so the picture gets the
+    // VRAM. Awaited, never erroring: `free_llm` answers `Freed{skipped}` for
+    // remote/local/absent, and the word OFF is a silent no-op. Gated on `confirmed`
+    // and the cycle fence so a refused or cycle-owned submit never unloads for nothing.
+    if confirmed && !crate::resources::fence_held() {
+        free_llm_for_render(Some(&engine)).await;
     }
     state.submit(plan_id, confirmed).await
 }

@@ -2218,6 +2218,7 @@ mod tests {
                 auto_cycle_vram: auto,
                 free_on_queue_end: true,
                 free_on_render_complete: false,
+                llm_cycle_with_render: false,
                 ram_watchdog: true,
                 watchdog: WatchdogConfig::default(),
                 caps: super::super::caps::Caps::default(),

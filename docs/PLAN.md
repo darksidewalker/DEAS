@@ -1554,7 +1554,7 @@ Landed in 0.3.23 through [#53](https://github.com/darksidewalker/DEAS/pull/53): 
 
 - [ ] GPU: repeat the guide's battery on an approved throwaway backend — the four image families, H3 `t2v`/`i2v`/`ref2va`, one RefMod export, one one-cycle continuity film, and the VRAM handoff (`GET /v1/cycle` free/restore legs, watchdog posture). The author reports ~90 live probes; none were reproduced here.
 - [ ] WIN: the operator unload/restore bats through `cmd /C` with `raw_arg` (quoted paths must survive), and the hung-leg tree kill `taskkill /T /F /PID` with its direct-`kill` fallback.
-- [ ] NATIVE: the panel in the shipped Linux app — search hits reveal each control, the diff-then-confirm wall, key reveal/mask, and the refusal shown while a cycle is live.
+- [ ] NATIVE: the panel in the shipped Linux app — search hits reveal each control, the diff-then-confirm wall, key reveal/mask, and the refusal shown while a cycle is live. Narrowed 2026-12-22: the guard file gained a tenth word, `llmCycleWithRender` (in-app LLM cycle, ships off), so the click-through must also reveal its checkbox and toggle it through the confirm wall.
 - OWNER rulings — **answered 2026-12-15** (the owner's "b, c," answer, clarified):
   - Canvas floor 8 at the native walls: **keep as is** — Studio's own controls keep flooring at 64; only direct intents and the API see 8. No work.
   - The **Agent API** tab without an installed environment: **change — a root-independent entry aligned with the DEAS UX doors** (the plane's files live in app-data):

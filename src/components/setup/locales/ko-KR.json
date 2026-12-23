@@ -355,6 +355,7 @@
   "agentApi.autoCycle": "자동 순환 VRAM",
   "agentApi.freeOnQueueEnd": "대기열 끝에서 VRAM 사용 가능",
   "agentApi.freeOnRenderComplete": "각 렌더 완료 후 VRAM 사용 가능",
+  "agentApi.llmCycleWithRender": "각 렌더 전에 LLM을 언로드하고 후에 다시 로드",
   "agentApi.guardHint": "자동 순환이 켜져 있으면 두 명령을 모두 설정해야 하며 그렇지 않으면 쓰기가 거부됩니다.",
   "agentApi.watchdog": "감시견",
   "agentApi.windowSec": "기간(초, 30~1800)",

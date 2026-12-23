@@ -355,6 +355,7 @@
   "agentApi.autoCycle": "Cycle VRAM automatique",
   "agentApi.freeOnQueueEnd": "Libérer la VRAM en fin de file",
   "agentApi.freeOnRenderComplete": "Libérer la VRAM après chaque rendu",
+  "agentApi.llmCycleWithRender": "Décharger le LLM avant chaque rendu, le recharger après",
   "agentApi.guardHint": "Avec le cycle automatique, les deux commandes doivent être définies, sinon l'écriture est refusée.",
   "agentApi.watchdog": "Surveillance",
   "agentApi.windowSec": "Fenêtre (secondes, 30–1800)",

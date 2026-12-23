@@ -783,6 +783,10 @@ REF2VA; sending `mode` refuses BY NAME), while `t2v`/`i2v`/`v2v` REQUIRE it
 tool `tools/deas_call.py` auto-fills the whole `h3` block from its config, so rows it
 queues never hit this wall.
 
+⚠ NO NEGATIVE ON H3: the H3 video arms compile no negative node — `MiniMaxH3ImageToVideo` /
+`MiniMaxH3ReferenceToVideo` encode the prompt only (jobs.rs: "no negative"). A `negativePrompt`
+dial on an H3 row queues fine and is never compiled; do not send one.
+
 THE flagship, tested end-to-end (image identity + trimmed voice → AV1+AAC film):
 
 ```json
@@ -791,8 +795,7 @@ POST /v1/queue
   "positivePrompt": "cinematic film scene, the weathered lighthouse keeper climbs the spiral stairs, storm outside",
   "outputPrefix": "docG2-03-ref2va", "seed": 20261124, "frames": 73, "frameRate": 24,
   "dials": { "width": 512, "height": 512, "steps": 8, "cfg": 1,
-             "sampler": "lcm", "scheduler": "beta",
-             "negativePrompt": "blurry, distorted face, extra limbs, text, watermark" },
+             "sampler": "lcm", "scheduler": "beta" },
   "images": [ "deas-inputs/9d024645-162d-46f2-a027-7563ce089e6d.jpg" ],
   "audio": [ { "file": "deas-inputs/bda84db5-73d3-42bc-824e-5b82abb3c777.mp3",
                "trimStart": 3.43, "trimEnd": 15.14 } ],
@@ -1518,7 +1521,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `width`,`height` | [ALL] | dials | 8..8192 ×8-aligned, product ≤16,777,216 |
 | `steps`,`cfg` | [ALL] | dials | finite; family defaults via `/v1/families` |
 | `sampler`,`scheduler` | [ALL] | dials | must exist on the backend; `euler`/`simple` always safe |
-| `negativePrompt` | [ALL] | dials | text (moss prefill exists in family defaults) |
+| `negativePrompt` | [ALL] | dials | text (moss prefill exists in family defaults); the H3 video arms compile NO negative node — a negative on an H3 row queues and is never compiled |
 | `denoise` | [IMG i2i-family, H3-still] | dials | [0,1]; REQUIRED on i2i/inpaint/h3Edit rows; PINNED to 1 on a `h3Edit.ref2img` row |
 | `imageFormat` | [ALL] | dials | `png` \| `webp` |
 | `seedMode` | [ALL] | dials | `fixed` \| `random` |
@@ -1573,8 +1576,9 @@ mutation stay UI-only by design — the API reports, never repairs.
 and `restoreCommand` run verbatim around every generate cycle (budgets 120 s and 900 s), `readyUrl` is
 polled until it answers 2xx, and `autoCycleVram: false` switches the legs off.
 `freeOnRenderComplete: true` frees VRAM after EACH render instead of at queue end (default
-false). `ramWatchdog: false` switches off the Linux RAM-pressure watchdog (default true). Both,
-with `freeOnQueueEnd`, are also edited in **Backend → Memory** ([BACKEND.md](BACKEND.md#memory-pane-free-now-and-the-standing-memory-settings)). A validated shape for a
+false). `llmCycleWithRender: true` unloads the chat LLM off this PC's card before EVERY
+in-app generation and reloads it lazily after (default false; remote, local-runner and
+absent-LLM environments answer a skip and never block the render). `ramWatchdog: false` switches off the Linux RAM-pressure watchdog (default true). `llmCycleWithRender` is edited only here; the other two, with `freeOnQueueEnd`, are also edited in **Backend → Memory** ([BACKEND.md](BACKEND.md#memory-pane-free-now-and-the-standing-memory-settings)). A validated shape for a
 service that otherwise holds most of the VRAM:
 
 ```json
