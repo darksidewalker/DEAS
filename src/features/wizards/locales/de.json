@@ -415,7 +415,7 @@
   "wizards.movie.media.dropHere": "Noch nichts hinzugefügt: Medien hier ablegen oder „Zum Film hinzufügen“ verwenden.",
   "wizards.movie.scene.moveHint": "Auf eine andere Szenenkarte ziehen, um diese Szene zu verschieben (linke Hälfte = davor, rechte Hälfte = danach); Alt+←/→ verschiebt sie um eine Stelle. Eine nahtlose Kette wird als Ganzes verschoben.",
   "wizards.movie.scene.moveBusy": "Szenen können nicht verschoben werden, während etwas erstellt wird.",
-  "wizards.movie.scene.movePlanning": "Szenen können nicht verschoben werden, solange ein schrittweiser Plan läuft; schließe ihn erst ab oder verwirf ihn.",
+  "wizards.movie.scene.movePlanning": "Szenen können nicht hinzugefügt, entfernt oder verschoben werden, solange ein schrittweiser Plan läuft; schließe ihn erst ab oder verwirf ihn.",
   "wizards.movie.scene.rewrite": "Mit dem Planer neu schreiben",
   "wizards.movie.scene.rewriteHint": "Das Sprachmodell schreibt nur diese Szene neu – aus der Story-Bibel, den Nachbarszenen und ihren Eingaben, bis zur Promptlänge von MiniMax H3. Du siehst das Ergebnis, bevor es etwas ersetzt.",
   "wizards.movie.scene.rewriteRemote": "Diese Szene, ihre Nachbarn und die Story-Bibel werden an {host} gesendet. Deine Eingabedateien werden nicht gesendet. Fortfahren?",

@@ -415,7 +415,7 @@
   "wizards.movie.media.dropHere": "まだ何もありません。ここにメディアをドロップするか「映画に追加」を使ってください。",
   "wizards.movie.scene.moveHint": "別のシーンカードへドラッグしてこのシーンを移動します（左半分 = その前、右半分 = その後）。Alt+←/→ で 1 つ移動します。シームレスなつながりはまとめて移動します。",
   "wizards.movie.scene.moveBusy": "生成中はシーンを移動できません。",
-  "wizards.movie.scene.movePlanning": "段階的なプランの作成中はシーンを移動できません。先に完了するか破棄してください。",
+  "wizards.movie.scene.movePlanning": "段階的なプランの作成中はシーンを追加、削除、移動できません。先に完了するか破棄してください。",
   "wizards.movie.scene.rewrite": "プランナーで書き直す",
   "wizards.movie.scene.rewriteHint": "言語モデルがストーリーバイブル、前後のシーン、入力からこのシーンだけを MiniMax H3 のプロンプト長まで書き直します。置き換える前に結果を確認できます。",
   "wizards.movie.scene.rewriteRemote": "このシーン、前後のシーン、ストーリーバイブルが {host} に送信されます。入力ファイルは送信されません。続けますか？",

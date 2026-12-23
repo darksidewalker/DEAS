@@ -1929,6 +1929,8 @@ it('a stepped plan can stop after a scene, survives leaving the tab, continues w
   ] }); llmBase = 'http://127.0.0.1:11434'; generated = [];
   planMock([{ id: 'q', provider: 'local', name: 'q' }]);
   await prepare();
+  fireEvent.click(q('[data-movie-scene-add]'));
+  wantReply();
   fireEvent.click(q('[data-movie-plan-run]'));
   await waitFor(() => expect(q('[data-movie-outline-write]')).toBeTruthy());
   // Stop as soon as scene 1 is being written: scene 1 finishes, nothing after it starts.
@@ -1941,9 +1943,7 @@ it('a stepped plan can stop after a scene, survives leaving the tab, continues w
   await waitFor(() => expect(q('[data-movie-outline-write]')?.textContent).toBe('Continue writing (2 left)'));
   expect(q('[data-movie-outline-scene="1"]').className).toContain('is-done');
   expect(generated.filter(g => /THIS SCENE \d of/.test(g.request.prompt))).toHaveLength(1);
-  fireEvent.click(q('[data-movie-scene-add]'));
   expect(q('[data-movie-scene-card="seg-1"]').getAttribute('title')).toContain('stepped plan is in progress');
-  fireEvent.click(q('[data-movie-scene-remove="seg-1"]'));
   // Leaving the tab (unmount) and coming back: the outline and the written scene are still there.
   cleanup();
   render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
@@ -1955,6 +1955,41 @@ it('a stepped plan can stop after a scene, survives leaving the tab, continues w
   fireEvent.click(q('[data-movie-plan-apply]'));
   expect(document.querySelectorAll('[data-movie-scene-card]')).toHaveLength(3);
   expect(q('[data-movie-lore]')).toBeTruthy();
+});
+
+it('scenes cannot be added or removed while a stepped plan is in progress, with the reason shown', async () => {
+  llmReply = threeBeats(); llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  await prepare(false);
+  fireEvent.click(q('[data-movie-scene-add]')); fireEvent.click(q('[data-movie-scene-add]'));
+  wantReply();
+  const add = () => q('[data-movie-scene-add]') as unknown as HTMLButtonElement;
+  const remove = (id: string) => q(`[data-movie-scene-remove="${id}"]`) as unknown as HTMLButtonElement;
+  const cards = () => document.querySelectorAll('[data-movie-scene-card]').length;
+  const blocked = () => {
+    expect([add().disabled, remove('seg-1').disabled, remove('seg-2').disabled]).toEqual([true, true, true]);
+    const note = q('[data-movie-scene-blocked]');
+    expect(note.textContent).toContain('stepped plan is in progress');
+    for (const b of [add(), remove('seg-1')]) expect([b.title, b.getAttribute('aria-describedby')]).toEqual([note.textContent, note.id]);
+    fireEvent.click(add()); fireEvent.click(remove('seg-1'));
+    expect(cards()).toBe(2);
+  };
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-write]')).toBeTruthy());
+  blocked(); // the outline is shown
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  let during = false;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_llm_generate' && /THIS SCENE 1 of/.test((args as any).request.prompt)) { const r = await previous(command, args); blocked(); during = true; fireEvent.click(q('[data-movie-outline-stop]')); return r; }
+    return previous(command, args);
+  });
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-outline-write]')?.textContent).toBe('Continue writing (2 left)'));
+  expect(during).toBe(true); // while a scene is being written
+  blocked(); // stopped
+  fireEvent.click(q('[data-movie-outline-discard]'));
+  expect(q('[data-movie-scene-blocked]')).toBeNull();
+  expect([add().disabled, remove('seg-1').disabled, add().title]).toEqual([false, false, 'Add a scene after the selected one']);
 });
 
 it('the outline can be edited until a scene is written, and the scenes are written from the edited version', async () => {

@@ -1077,6 +1077,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       <MovieTimeline isLtx={g => !!familyOf(g)} scenes={segments} music={music} film={final} open={panel} onOpen={setPanel} toSrc={convertFileSrc}
         running={isSceneRunning}
         moveBlocked={busy || autoRun ? t('wizards.movie.scene.moveBusy') : job ? t('wizards.movie.scene.movePlanning') : ''}
+        // Outline scene n lands on movie scene n: adding or removing would shift where each one lands, like moving.
+        structureBlocked={job ? t('wizards.movie.scene.movePlanning') : ''}
         onMove={(id, targetId, side) => change(m => {
           if (side === 'before') return moveScene(m, id, targetId);
           // After the target: before the scene that follows the target's seamless chain (or at the end).

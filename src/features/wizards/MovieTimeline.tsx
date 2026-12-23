@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { transitionOf, type MovieItem, type SceneTransition } from '../../lib/movieManifest';
 import { ReferenceThumbnail } from '../studio/ReferenceThumbnail';
@@ -30,6 +30,8 @@ export interface MovieTimelineProps {
   onMove?: (id: string, targetId: string, side: 'before' | 'after') => void;
   /** Why scenes cannot be moved right now ('' = they can). */
   moveBlocked?: string;
+  /** Why scenes cannot be added or removed right now ('' = they can). */
+  structureBlocked?: string;
   /** The *Keep / Remake* switch under a made scene's card (Remake: *Make the movie* makes it again). */
   onRemake?: (id: string, on: boolean) => void;
   /** Scenes made with an LTX model cannot be joined seamlessly. */
@@ -52,8 +54,9 @@ function SceneCover({ scene, toSrc }: { scene: MovieItem; toSrc: (p: string) => 
  */
 const BLENDS = [0.5, 1, 2];
 const GLYPH: Record<SceneTransition, string> = { seamless: '⟿', cut: '│', blend: '⧖' };
-export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemove, onRename, onTransition, running, onMove, moveBlocked = '', onRemake, isLtx = g => !!g.family, toSrc }: MovieTimelineProps) {
+export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemove, onRename, onTransition, running, onMove, moveBlocked = '', structureBlocked = '', onRemake, isLtx = g => !!g.family, toSrc }: MovieTimelineProps) {
   const { t } = useI18n();
+  const blockedId = useId();
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [ghost, setGhost] = useState<{ name: string; x: number; y: number } | null>(null);
   const [drop, setDrop] = useState<{ id: string; side: 'before' | 'after' } | null>(null);
@@ -97,9 +100,10 @@ export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemo
   const name = (g: MovieItem, n: number) => g.title.trim() || t('wizards.movie.scene.untitled', { n: String(n + 1) });
   const state = (g: MovieItem) => t(`wizards.movie.shot.state.${sceneState(g, running(g.id))}`);
   const commit = () => { if (renaming) onRename(renaming.id, renaming.title.trim()); setRenaming(null); };
-  return <div className="movie-timeline-wrap" data-movie-timeline-wrap>
+  return <>{structureBlocked && <p className="forge-note" id={blockedId} data-movie-scene-blocked>{structureBlocked}</p>}
+  <div className="movie-timeline-wrap" data-movie-timeline-wrap>
     <div className="movie-timeline-tools" role="group" aria-label={t('wizards.movie.scenes')}>
-      <button type="button" className="forge-ghost movie-icon-button" data-movie-scene-add aria-label={t('wizards.movie.scene.add')} title={t('wizards.movie.scene.add')} onClick={onAdd}>+</button>
+      <button type="button" className="forge-ghost movie-icon-button" data-movie-scene-add aria-label={t('wizards.movie.scene.add')} title={structureBlocked || t('wizards.movie.scene.add')} disabled={!!structureBlocked} aria-describedby={structureBlocked ? blockedId : undefined} onClick={onAdd}>+</button>
     </div>
     <div className="movie-lanes">
       <div className="movie-lane is-video" data-movie-lane="scenes">
@@ -138,7 +142,7 @@ export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemo
                     <span className="library-card-bottom"><span>{t('wizards.movie.scene.seconds', { seconds: String(g.seconds ?? 0) })}</span><SceneInputMarks inputs={g.inputs} toSrc={toSrc}/></span>
                   </span>
                 </button>
-                <button type="button" className="movie-x movie-card-remove" data-movie-scene-remove={g.id} disabled={!!g.locked || running(g.id)} aria-label={t('wizards.movie.scene.removeNamed', { name: name(g, n) })} title={t('wizards.movie.scene.remove')} onClick={() => onRemove(g.id)}>✕</button>
+                <button type="button" className="movie-x movie-card-remove" data-movie-scene-remove={g.id} disabled={!!g.locked || running(g.id) || !!structureBlocked} aria-label={t('wizards.movie.scene.removeNamed', { name: name(g, n) })} title={structureBlocked || t('wizards.movie.scene.remove')} aria-describedby={structureBlocked ? blockedId : undefined} onClick={() => onRemove(g.id)}>✕</button>
                 {renaming?.id === g.id
                   ? <input className="movie-card-rename" data-movie-scene-rename-field aria-label={t('wizards.movie.scene.rename')} value={renaming.title} maxLength={40} size={14} autoFocus
                     onChange={e => setRenaming({ id: g.id, title: e.target.value })} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setRenaming(null); }}/>
@@ -171,5 +175,5 @@ export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemo
         </button>
       </div>
     </div>
-  </div>;
+  </div></>;
 }

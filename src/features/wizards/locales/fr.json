@@ -415,7 +415,7 @@
   "wizards.movie.media.dropHere": "Rien d’ajouté : déposez des médias ici ou utilisez « Ajouter au film ».",
   "wizards.movie.scene.moveHint": "Glissez sur une autre carte de scène pour déplacer cette scène (moitié gauche = avant, moitié droite = après) ; Alt+←/→ la déplace d’une place. Une chaîne continue se déplace en entier.",
   "wizards.movie.scene.moveBusy": "Les scènes ne peuvent pas être déplacées pendant une génération.",
-  "wizards.movie.scene.movePlanning": "Les scènes ne peuvent pas être déplacées pendant un plan par étapes ; terminez-le ou abandonnez-le d’abord.",
+  "wizards.movie.scene.movePlanning": "Impossible d’ajouter, de retirer ou de déplacer des scènes pendant un plan par étapes ; terminez-le ou abandonnez-le d’abord.",
   "wizards.movie.scene.rewrite": "Réécrire avec le planificateur",
   "wizards.movie.scene.rewriteHint": "Le modèle de langage réécrit seulement cette scène à partir de la bible, des scènes voisines et de ses entrées, jusqu’à la longueur de prompt de MiniMax H3. Vous voyez le résultat avant qu’il ne remplace quoi que ce soit.",
   "wizards.movie.scene.rewriteRemote": "Cette scène, ses voisines et la bible seront envoyées à {host}. Vos fichiers ne sont pas envoyés. Continuer ?",

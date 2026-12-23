@@ -415,7 +415,7 @@
   "wizards.movie.media.dropHere": "Henüz bir şey eklenmedi: medyayı buraya bırakın veya “Filme ekle”yi kullanın.",
   "wizards.movie.scene.moveHint": "Bu sahneyi taşımak için başka bir sahne kartına sürükleyin (sol yarı = önüne, sağ yarı = arkasına); Alt+←/→ bir sıra taşır. Kesintisiz bir zincir bütün olarak taşınır.",
   "wizards.movie.scene.moveBusy": "Bir şey üretilirken sahneler taşınamaz.",
-  "wizards.movie.scene.movePlanning": "Adım adım plan sürerken sahneler taşınamaz; önce bitirin veya vazgeçin.",
+  "wizards.movie.scene.movePlanning": "Adım adım plan sürerken sahne eklenemez, kaldırılamaz veya taşınamaz; önce bitirin veya vazgeçin.",
   "wizards.movie.scene.rewrite": "Planlayıcıyla yeniden yaz",
   "wizards.movie.scene.rewriteHint": "Dil modeli yalnızca bu sahneyi hikâye kitabından, komşu sahnelerden ve girdilerinden MiniMax H3'ün istem uzunluğuna kadar yeniden yazar. Sonucu bir şeyin yerine geçmeden önce görürsünüz.",
   "wizards.movie.scene.rewriteRemote": "Bu sahne, komşuları ve hikâye kitabı {host} adresine gönderilecek. Girdi dosyalarınız gönderilmez. Devam edilsin mi?",

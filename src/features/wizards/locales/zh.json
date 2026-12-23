@@ -415,7 +415,7 @@
   "wizards.movie.media.dropHere": "尚未添加：把素材拖到这里，或使用“添加到影片”。",
   "wizards.movie.scene.moveHint": "拖到另一张场景卡片上即可移动此场景（左半 = 放在其前，右半 = 放在其后）；Alt+←/→ 移动一位。无缝衔接的场景链整体移动。",
   "wizards.movie.scene.moveBusy": "正在生成时无法移动场景。",
-  "wizards.movie.scene.movePlanning": "分步计划进行中时无法移动场景；请先完成或放弃。",
+  "wizards.movie.scene.movePlanning": "分步计划进行中时无法添加、删除或移动场景；请先完成或放弃。",
   "wizards.movie.scene.rewrite": "用规划器重写",
   "wizards.movie.scene.rewriteHint": "语言模型仅根据故事设定、相邻场景和输入重写此场景，长度可达 MiniMax H3 的提示词上限。替换前你会先看到结果。",
   "wizards.movie.scene.rewriteRemote": "此场景、相邻场景和故事设定将发送到 {host}。你的输入文件不会发送。继续吗？",

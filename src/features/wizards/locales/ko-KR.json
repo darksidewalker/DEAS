@@ -415,7 +415,7 @@
   "wizards.movie.media.dropHere": "아직 추가된 항목이 없습니다. 여기에 미디어를 드롭하거나 영화에 추가를 사용하세요.",
   "wizards.movie.scene.moveHint": "이 장면을 이동하려면 다른 장면 카드로 드래그하세요(왼쪽 절반 = 이전, 오른쪽 절반 = 이후). Alt+←/→ 한 위치로 이동합니다. 이음매 없는 체인이 전체적으로 움직입니다.",
   "wizards.movie.scene.moveBusy": "무언가가 만들어지는 동안에는 장면을 이동할 수 없습니다.",
-  "wizards.movie.scene.movePlanning": "단계별 계획이 진행되는 동안에는 장면을 이동할 수 없습니다. 먼저 끝내거나 버리십시오.",
+  "wizards.movie.scene.movePlanning": "단계별 계획이 진행되는 동안에는 장면을 추가, 삭제, 이동할 수 없습니다. 먼저 끝내거나 버리십시오.",
   "wizards.movie.scene.rewrite": "플래너로 다시 작성",
   "wizards.movie.scene.rewriteHint": "언어 모델은 이야기 성경, 이웃 및 입력에서 MiniMax H3의 프롬프트 길이까지 이 장면만 다시 작성합니다. 아무것도 대체하기 전에 결과를 볼 수 있습니다.",
   "wizards.movie.scene.rewriteRemote": "이 장면, 이웃 및 이야기 성경이 {host}로 전송됩니다. 입력 파일이 전송되지 않습니다. 계속하다?",

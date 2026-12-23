@@ -415,7 +415,7 @@
   "wizards.movie.media.dropHere": "Nothing added yet: drop media here or use Add to the movie.",
   "wizards.movie.scene.moveHint": "Drag onto another scene card to move this scene (left half = before it, right half = after it); Alt+←/→ moves it one place. A seamless chain moves as a whole.",
   "wizards.movie.scene.moveBusy": "Scenes cannot be moved while something is being made.",
-  "wizards.movie.scene.movePlanning": "Scenes cannot be moved while a stepped plan is in progress; finish or discard it first.",
+  "wizards.movie.scene.movePlanning": "Scenes cannot be added, removed or moved while a stepped plan is in progress; finish or discard it first.",
   "wizards.movie.scene.rewrite": "Rewrite with the planner",
   "wizards.movie.scene.rewriteHint": "The language model rewrites only this scene from the story bible, its neighbours and its inputs, up to MiniMax H3's prompt length. You see the result before it replaces anything.",
   "wizards.movie.scene.rewriteRemote": "This scene, its neighbours and the story bible will be sent to {host}. Your input files are not sent. Continue?",
