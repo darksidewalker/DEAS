@@ -857,7 +857,7 @@ test.each([false, true])('a Mood redraw hand-over runs at once on the wizard can
 
 test('a running Movie Maker plan is reported to the wizards, also between two shots where its last report reads finished', async () => {
   const { applied, props, view } = await videoWorkbench();
-  const running = vi.fn(), at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...props} onMoviePlanRunning={running} wizard={wizard}/></I18nProvider>;
+  const running = vi.fn(), at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...props} onWizardBusy={running} wizard={wizard}/></I18nProvider>;
   let n = 0, admitted = false, submit!: () => void;
   const held = new Promise<void>(resolve => { submit = () => { admitted = true; resolve(); }; });
   vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => { const i = ++n; if (i === 2) await held; return { ...heldJob(`chain-${i}`, 'queued', base), intent }; });
@@ -868,20 +868,20 @@ test('a running Movie Maker plan is reported to the wizards, also between two sh
   await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(2), { timeout: 8000 });
   // The gap: shot 1 is delivered, shot 2 is not admitted yet. A hand-over now would release the plan under its own runner.
   await waitFor(() => expect(applied.mock.calls.filter(c => c[0] === 60).at(-1)![2]).toMatchObject({ state: 'succeeded', step: { index: 0, total: 2 } }));
-  expect(running).toHaveBeenLastCalledWith(true);
+  expect(running).toHaveBeenLastCalledWith('movie');
   submit();
-  await waitFor(() => expect(running).toHaveBeenLastCalledWith(false), { timeout: 8000 });
+  await waitFor(() => expect(running).toHaveBeenLastCalledWith(''), { timeout: 8000 });
   expect(runWorkbenchJob).toHaveBeenCalledTimes(2);
   // A prepared chain that was never asked to run holds its plan but blocks nothing; Run all on it does, until it stops.
   vi.mocked(runWorkbenchJob).mockRejectedValueOnce(new Error('rejected'));
   view.rerender(at({ ...chain, n: 61 }));
   await waitFor(() => expect(applied).toHaveBeenCalledWith(61));
-  expect(running).toHaveBeenLastCalledWith(false);
+  expect(running).toHaveBeenLastCalledWith('');
   running.mockClear();
   fireEvent.click(document.querySelector('[data-continuity-open]')!);
   fireEvent.click(screen.getByRole('button', { name: 'Run all' }));
   await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(3), { timeout: 8000 });
-  await waitFor(() => expect(running.mock.calls.map(c => c[0]).slice(-2)).toEqual([true, false]));
+  await waitFor(() => expect(running.mock.calls.map(c => c[0]).slice(-2)).toEqual(['movie', '']));
 }, 30000);
 
 /** The chain's Continuity block of the `i`th submitted job. */
@@ -954,7 +954,7 @@ test('a wildcard error during a movie chain ends it with one notice that carries
     vi.mocked(pollWorkbench).mockImplementation(async () => collection(await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(async r => ({ ...(await r.value),
       ...(finished ? { state: 'succeeded' as const, outputRoot: '/out', outputs: [{ filename: 'shot1.mp4', subfolder: 'video', type: 'output' as const, format: 'video/h264-mp4' }] } : {}) })))));
     vi.mocked(readH3Session).mockResolvedValue(sessionClips);
-    view.rerender(<I18nProvider><Workbench {...props} onMoviePlanRunning={running} wizard={{ ...chain, n: 90, run: true }}/></I18nProvider>);
+    view.rerender(<I18nProvider><Workbench {...props} onWizardBusy={running} wizard={{ ...chain, n: 90, run: true }}/></I18nProvider>);
     await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
     // The prompt gets a wildcard nothing can resolve while the first shot is still being made.
     fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'Anna runs __nope__' } });
@@ -962,7 +962,7 @@ test('a wildcard error during a movie chain ends it with one notice that carries
     const reports = () => applied.mock.calls.filter(c => c[0] === 90).map(c => c[2]).filter(Boolean);
     await waitFor(() => expect(reports().at(-1)).toEqual({ state: 'unknown', error: reason, step: { index: 1, shotId: 'seg-2', total: 2 } }), { timeout: 8000 });
     expect(reports().some(r => r.state === 'succeeded' && r.step?.shotId === 'seg-1' && r.picture?.path === '/out/video/shot1.mp4')).toBe(true);
-    await waitFor(() => expect(running).toHaveBeenLastCalledWith(false));
+    await waitFor(() => expect(running).toHaveBeenLastCalledWith(''));
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(reports().filter(r => r.state === 'unknown')).toHaveLength(1);
     expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
@@ -971,7 +971,7 @@ test('a wildcard error during a movie chain ends it with one notice that carries
 
 test('a single Movie Maker job is reported to the wizards as running from its hand-over to its result, like a chain', async () => {
   const { applied, props, view } = await videoWorkbench();
-  const running = vi.fn(), at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...props} onMoviePlanRunning={running} wizard={wizard}/></I18nProvider>;
+  const running = vi.fn(), at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...props} onWizardBusy={running} wizard={wizard}/></I18nProvider>;
   let n = 0, finished = false, submit!: () => void;
   const held = new Promise<void>(resolve => { submit = resolve; });
   vi.mocked(runWorkbenchJob).mockImplementation(async (url, intent) => { const i = ++n; if (i === 1) await held; return { ...heldJob(`shot-${i}`, 'queued', url), intent }; });
@@ -981,20 +981,81 @@ test('a single Movie Maker job is reported to the wizards as running from its ha
   view.rerender(at(shot));
   // Already before the queue has admitted the job: another wizard's hand-over would take the shot's reports away.
   await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
-  expect(running).toHaveBeenLastCalledWith(true);
+  expect(running).toHaveBeenLastCalledWith('movie');
   submit();
   await waitFor(() => expect(applied).toHaveBeenCalledWith(95, undefined, expect.objectContaining({ state: 'queued' })));
-  expect(running).toHaveBeenLastCalledWith(true);
+  expect(running).toHaveBeenLastCalledWith('movie');
   finished = true;
   await waitFor(() => expect(applied).toHaveBeenCalledWith(95, undefined, expect.objectContaining({ state: 'succeeded' })), { timeout: 8000 });
-  await waitFor(() => expect(running).toHaveBeenLastCalledWith(false));
+  await waitFor(() => expect(running).toHaveBeenLastCalledWith(''));
   // A shot that is only prepared blocks nothing, and one the queue refuses is over with its report.
   running.mockClear();
   view.rerender(at({ ...shot, n: 96, run: false }));
   await waitFor(() => expect(applied).toHaveBeenCalledWith(96));
-  expect(running).not.toHaveBeenCalledWith(true);
+  expect(running).not.toHaveBeenCalledWith('movie');
   vi.mocked(runWorkbenchJob).mockRejectedValueOnce(new Error('rejected'));
   view.rerender(at({ ...shot, n: 97 }));
   await waitFor(() => expect(applied).toHaveBeenCalledWith(97, undefined, expect.objectContaining({ state: 'unknown', error: 'rejected' })), { timeout: 8000 });
-  await waitFor(() => expect(running.mock.calls.map(c => c[0]).slice(-2)).toEqual([true, false]));
+  await waitFor(() => expect(running.mock.calls.map(c => c[0]).slice(-2)).toEqual(['movie', '']));
+}, 30000);
+
+const myPlan = { enabled: true, session: 'my-session', outputMode: 'segment', steps: [{ id: 'u1', seconds: 5, action: 'one' }, { id: 'u2', seconds: 4, action: 'two' }] };
+/** The user's own Continuity plan, started by hand. Jobs are `job-n`, queued until `states` says otherwise. */
+async function ownPlanRunning(button: 'Run all' | 'Run next' = 'Run all', onSubmit?: (n: number) => Promise<void>) {
+  localStorage.setItem('deas.pref.studio.run.continuity', JSON.stringify(myPlan));
+  localStorage.setItem('deas.pref.studio.run.pipeline', '"t2v"');
+  localStorage.setItem('deas.pref.studio.run.checkpoint', '"h3.safetensors"');
+  const ui = await videoWorkbench(), busy = vi.fn(), states: Record<string, 'succeeded' | 'failed' | 'cancelled'> = {};
+  let n = 0;
+  vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => { const i = ++n; await onSubmit?.(i); return { ...heldJob(`job-${i}`, 'queued', base), intent }; });
+  vi.mocked(pollWorkbench).mockImplementation(async () => collection((await Promise.all(vi.mocked(runWorkbenchJob).mock.results.map(r => Promise.race([r.value, new Promise<null>(done => setTimeout(() => done(null), 0))]))))
+    .filter(job => !!job).map(job => ({ ...job!, state: states[job!.id] ?? job!.state }))));
+  vi.mocked(readH3Session).mockResolvedValue(sessionClips);
+  const at = (wizard?: WizardHandoff) => <I18nProvider><Workbench {...ui.props} onWizardBusy={busy} wizard={wizard}/></I18nProvider>;
+  ui.view.rerender(at());
+  await waitFor(() => expect(document.querySelector('[data-continuity-open]')).not.toBeNull());
+  fireEvent.click(document.querySelector('[data-continuity-open]')!);
+  await waitFor(() => expect((screen.getByRole('button', { name: button }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: button }));
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+  return { ...ui, at, busy, states };
+}
+
+test.each([['fails', 'Run all'], ['is stopped', 'Run all'], ['fails', 'Run next'], ['cannot be submitted', 'Run all']] as const)('a chain handed over while the user\'s own step runs still starts when that step %s (%s)', async (end, button) => {
+  let refuse!: (error: Error) => void;
+  const refused = new Promise<void>((_, reject) => { refuse = reject; });
+  const { applied, view, at, states } = await ownPlanRunning(button, end === 'cannot be submitted' ? async i => { if (i === 1) await refused; } : undefined);
+  view.rerender(at({ ...chain, n: 83, run: true }));
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(83, undefined, expect.objectContaining({ state: 'queued' })));
+  if (end === 'fails') states['job-1'] = 'failed';
+  else if (end === 'cannot be submitted') await act(async () => { refuse(new Error('queue rejected my step')); });
+  else {
+    vi.mocked(stopWorkbenchJob).mockImplementation(async job => { states[job.id] = 'cancelled'; return { ...job, state: 'cancelled' }; });
+    await waitFor(() => expect(document.querySelector('[data-run-stop]')).not.toBeNull());
+    fireEvent.click(document.querySelector('[data-run-stop]')!);
+    fireEvent.click(document.querySelector('[data-run-stop-current]')!);
+  }
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(2), { timeout: 8000 });
+  expect(submittedContinuity(1)).toMatchObject({ session: 'mm-movie-x-c1', sourceId: '', capture: true });
+  expect(applied.mock.calls.filter(c => c[0] === 83 && c[2]?.state === 'unknown')).toEqual([]);
+}, 30000);
+
+const refusedDuringMyPlan: [string, WizardHandoff][] = [
+  ['a chain that is only prepared', { ...chain, n: 84 }],
+  ['a single movie shot', { n: 84, wizard: 'movie', strategy: 'seg-1', pipeline: 't2v', source: 'movie', model: { name: 'h3.safetensors', path: '/m/h3' }, seconds: 5, size: { width: 1216, height: 672 }, positive: 'Anna runs', run: true }],
+  ['another wizard\'s draft', { n: 84, wizard: 'replace', strategy: 'reanimate', pipeline: 'i2v', source: 'video', model: { name: 'h3.safetensors', path: '/m/h3' }, picture: editedFrame, positive: 'A red apple.' }],
+];
+test.each(refusedDuringMyPlan)('while the user\'s own plan runs %s is refused with the reason, and the user\'s plan runs on untouched', async (_name, handoff) => {
+  const { applied, view, at, busy, states } = await ownPlanRunning();
+  expect(busy).toHaveBeenLastCalledWith('plan');
+  view.rerender(at(handoff));
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(84, 'Generate is running your Continuity plan …'));
+  states['job-1'] = 'succeeded';
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(2), { timeout: 8000 });
+  expect(submittedContinuity(1)).toMatchObject({ session: 'my-session', sourceId: 'take1', action: 'two' });
+  expect(prompt()).not.toBe(handoff.positive);
+  states['job-2'] = 'succeeded';
+  await waitFor(() => expect(busy).toHaveBeenLastCalledWith(''), { timeout: 8000 });
+  expect(runWorkbenchJob).toHaveBeenCalledTimes(2);
+  expect(applied).toHaveBeenCalledTimes(1);
 }, 30000);

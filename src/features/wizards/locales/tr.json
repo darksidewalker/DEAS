@@ -30,6 +30,7 @@
   "wizards.models.rescanHint": "Model klasörlerini yeniden tarar; örneğin bir modeli kopyaladıktan veya indirdikten sonra.",
   "wizards.prepare": "Oluştur'da hazırla",
   "wizards.prepareNote": "Henüz hiçbir şey çalışmaz: Oluştur taslağı ve Çalışma Planını gösterir.",
+  "wizards.busy.plan": "Oluştur, Süreklilik planınızı çalıştırıyor …",
   "wizards.run": "Hazırla ve çalıştır",
   "wizards.run.native": "Tek tıkla çalıştırma masaüstü uygulamasını gerektirir.",
   "wizards.run.maskHint": "Maskeli yöntem maskesini Oluştur içinde “Neyi değiştir” alanından SAM 3.1 ile bulur; bunun için bir SAM 3.1 checkpoint’i ve SAM3_Detect düğümü gerekir.",

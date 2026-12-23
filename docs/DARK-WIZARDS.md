@@ -4,6 +4,12 @@
 
 The tab is in Advanced's top band; Beginner reaches the same wizards as the **Wizards** page of its band (see [In Beginner](#in-beginner)).
 
+<a id="while-generate-is-busy"></a>
+**While Generate is busy.** A hand-over replaces Generate's draft, so the wizards offer none while Generate is running something it would disturb. **Prepare**, **Make**, **Run** and **Run grid** are then disabled and say why:
+
+- *Making the movie …* — Movie Maker's chain or single scene or music job.
+- *Generate is running your Continuity plan …* — your own **Run all** or **Run next** (Continuity or LTX Storyboard). If *Make the movie* reaches its next step while your plan runs: a chain takes over once your running step has ended (also when that step fails or you stop it) and the rest of your plan is not run; a single scene or the music track is not handed over and the movie run stops with this reason.
+
 ## Replace
 
 Swaps a person, object or detail in a picture for something else — described in words, or taken from a second picture.

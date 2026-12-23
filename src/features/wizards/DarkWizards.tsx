@@ -6,7 +6,7 @@ import { clipFrame, openClip, pickMedia } from '../../lib/analysis';
 import { describeMedia, dropCssPoint, itemFromEntry, pastedPaths, pastedPictures, pasteToInput, saveDerived } from '../../lib/media';
 import { stopWorkbenchJob } from '../../lib/jobs';
 import { scanModels } from '../../lib/models';
-import { builtinWizards, editGrid, findInLibrary, gridCopyName, gridCrop, lookDenoise, lookGroups, lookText, preferredChoice, toggleLook, strategyCfg, wizardTargets, strategyPrompt, usesObject, videoPrompt, videoSeconds, wizardCanvas, wizardChoices, wizardReady, wizardVideoChoices, type WizardField, type WizardHandoff, type WizardModel, type WizardPicture, type WizardRun } from '../../lib/wizards';
+import { builtinWizards, editGrid, findInLibrary, gridCopyName, gridCrop, lookDenoise, lookGroups, lookText, preferredChoice, toggleLook, strategyCfg, wizardTargets, strategyPrompt, usesObject, videoPrompt, videoSeconds, wizardCanvas, wizardChoices, wizardReady, wizardVideoChoices, type WizardBusy, type WizardField, type WizardHandoff, type WizardModel, type WizardPicture, type WizardRun } from '../../lib/wizards';
 import { MovieMaker } from './MovieMaker';
 import { GridWizard } from '../grid/GridWizard';
 import type { GridBase } from '../../lib/grid';
@@ -28,6 +28,7 @@ async function cropPicture(src: string, r: { x: number; y: number; width: number
   const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/png')); if (!blob) throw new Error('canvas');
   return blob;
 }
+const busyReasons = { movie: 'wizards.movie.run.running', plan: 'wizards.busy.plan' } as const;
 /** `target` is the picture to change (reference 1 / picture to edit); `object` the optional picture whose content goes in (reference 2). */
 type Slot = 'target' | 'object';
 export interface DarkWizardsProps {
@@ -44,8 +45,8 @@ export interface DarkWizardsProps {
   handoff?: number;
   /** Generate's reason why SAM 3.1 text→mask cannot run (empty when it can; undefined while unknown). */
   sam?: string;
-  /** Generate is running a Movie Maker chain or single job; a hand-over would take its place, so none is offered. */
-  planRunning?: boolean;
+  /** What Generate is running; a hand-over would take its place or rewrite its draft, so none is offered meanwhile. */
+  busy?: WizardBusy;
   /** Backend address, for the film assembly of Movie Maker. */
   endpoint?: string;
   /** Generate's current draft, the Grid wizard's starting point. */
@@ -53,7 +54,7 @@ export interface DarkWizardsProps {
 }
 
 /** Dark Wizards: preset-driven helpers that pick model, pipeline and prompt, then prepare Generate. They never run anything themselves. */
-export function DarkWizards({ active = false, roots, root, onPrepare, outcome, onOpenGenerate, handoff, sam, planRunning = false, endpoint, gridBase }: DarkWizardsProps) {
+export function DarkWizards({ active = false, roots, root, onPrepare, outcome, onOpenGenerate, handoff, sam, busy = '', endpoint, gridBase }: DarkWizardsProps) {
   const { t } = useI18n();
   const native = isTauri();
   const [wizardId, setWizardId] = useState(builtinWizards[0]?.id ?? '');
@@ -120,8 +121,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   // The wizard's own run: Generate submits and follows it; the wizard shows its progress and can stop only that job.
   const run = !!handoff && outcome?.n === handoff ? outcome.run : undefined;
   const running = run?.state === 'queued' || run?.state === 'running';
-  // Between two shots the last report reads finished although the movie is not; this is the reason shown meanwhile.
-  const planBusy = planRunning ? t('wizards.movie.run.running') : '';
+  // Between two shots the last report reads finished although the run is not; this is the reason shown meanwhile.
+  const planBusy = busy ? t(busyReasons[busy]) : '';
   // A masked method gets its mask from Generate's SAM 3.1 text path with *Replace what* as the target, so it needs both.
   const maskTarget = strategy?.needsMask ? fields.target?.replace(/\s+/g, ' ').trim() ?? '' : '';
   const runBlocked = !native ? t('wizards.run.native') : !strategy?.needsMask ? '' : !maskTarget ? t('wizards.run.maskTarget') : sam ?? t('studio.sam.checking');

@@ -114,7 +114,7 @@ import { ForgeButton, HammerIcon } from '../forge/ForgeButton';
 import { applyRefPrefill, nextShot, promptStructure, refPrefill } from '../../lib/h3Prompt';
 import { dialectOf, labelCharacters, nativeTarget } from '../../lib/forge';
 import { chatRenderSize, type ChatRenderOutcome, type ChatRenderRequest, type ChatStudio } from '../../lib/chat';
-import type { WizardHandoff, WizardRun } from '../../lib/wizards';
+import type { WizardBusy, WizardHandoff, WizardRun } from '../../lib/wizards';
 import type { GridBase } from '../../lib/grid';
 import { merge as mergeSetting } from '../../lib/presetSettings';
 import { jobOutputPath } from '../../lib/wizards';
@@ -134,13 +134,13 @@ import { TemporalPreview } from './TemporalPreview';
 import { type VideoPref,type LatentPref,defaultLatent,isLatentPref,type RegeneratePref,defaultRegenerate,currentRegenerate,isRegeneratePref,latentModels,defaultLayout,defaultVideo,isVideoPref,modelCategories,supportedModelFormat,supportedLoraFormat,type Lora,LORA_STRENGTH_MEMORY,isLoraStrengths,isLoras,isFaceRefineSettings,h3ScalingKey,videoPipelines,outputKind,isImagePipe,draftPipe,randomSeed,isSeed,isWildcardSeed,isSeeds,dockTabs,pipelines,type Pipeline,inBounds,isAbc,isMusicGeneration,isMusicDuration,editModes } from './workbenchPrefs';
 /** Media element failures are invisible in the native webview; the caption shows them. */
 const mediaError=(e:React.SyntheticEvent<HTMLMediaElement>)=>{const m=e.currentTarget.error;return m?`error ${m.code}${m.message?`: ${m.message}`:''}`:'';};
-export interface WorkbenchProps { beginner?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(page:BeginnerPage)=>void; endpoint:string; ownedBackend?:boolean; planVisible?:boolean; forgeHost?:HTMLElement|null; forgeActive?:boolean; onOpenPromptForge?:()=>void; onH3ForgeAvailable?:(available:boolean)=>void; onOpenVideoPost?:()=>void; /** Environment folders: models are listed directly from disk (without it the running backend is asked), output enables direct previews of finished files. `extraModels` are additional model roots on other drives. */ roots?:MediaRoots&{models?:string;extraModels?:string[]}; /** Environment root for Prompt Forge (its saved LLM endpoint). */ root?:string; /** Prompts sent from the Prompt Forge tab; `n` changes per send. */ incoming?:{positive:string;negative:string;n:number;canvas?:ForgeSendCanvas}; onCanvasContext?:(context:ForgeCanvasContext|undefined)=>void; /** A picture Chat asks Generate to draw with its current settings; `id` changes per ask. */ chatRender?:ChatRenderRequest; onChatRender?:(id:string,outcome:ChatRenderOutcome)=>void; /** What Chat can draw with right now. */ onChatStudio?:(studio:ChatStudio)=>void; /** Media's right-click "Open in Media Analysis". */ onAnalyze?:(item:MediaItem)=>void; /** Hands Media Analysis' frame picker the input actions a picture would get here. */ onFrameActions?:(actions:(item:MediaItem)=>MediaAction[])=>void; /** A Dark Wizards draft to prepare here, and with `run` started through Generate's own Run path; `n` changes per hand-over. `run` reports that hand-over's progress and result. */ wizard?:WizardHandoff; onWizardApplied?:(n:number,error?:string,run?:WizardRun)=>void; /** Why SAM 3.1 text→mask cannot run here (empty when it can), so the wizard can disable its masked one-click run. */ onMoviePlanRunning?:(running:boolean)=>void; onSamAvailability?:(reason:string)=>void; /** The Grid wizard's starting point: the current draft, reported while it changes. */ onGridBase?:(base:GridBase)=>void }
+export interface WorkbenchProps { beginner?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(page:BeginnerPage)=>void; endpoint:string; ownedBackend?:boolean; planVisible?:boolean; forgeHost?:HTMLElement|null; forgeActive?:boolean; onOpenPromptForge?:()=>void; onH3ForgeAvailable?:(available:boolean)=>void; onOpenVideoPost?:()=>void; /** Environment folders: models are listed directly from disk (without it the running backend is asked), output enables direct previews of finished files. `extraModels` are additional model roots on other drives. */ roots?:MediaRoots&{models?:string;extraModels?:string[]}; /** Environment root for Prompt Forge (its saved LLM endpoint). */ root?:string; /** Prompts sent from the Prompt Forge tab; `n` changes per send. */ incoming?:{positive:string;negative:string;n:number;canvas?:ForgeSendCanvas}; onCanvasContext?:(context:ForgeCanvasContext|undefined)=>void; /** A picture Chat asks Generate to draw with its current settings; `id` changes per ask. */ chatRender?:ChatRenderRequest; onChatRender?:(id:string,outcome:ChatRenderOutcome)=>void; /** What Chat can draw with right now. */ onChatStudio?:(studio:ChatStudio)=>void; /** Media's right-click "Open in Media Analysis". */ onAnalyze?:(item:MediaItem)=>void; /** Hands Media Analysis' frame picker the input actions a picture would get here. */ onFrameActions?:(actions:(item:MediaItem)=>MediaAction[])=>void; /** A Dark Wizards draft to prepare here, and with `run` started through Generate's own Run path; `n` changes per hand-over. `run` reports that hand-over's progress and result. */ wizard?:WizardHandoff; onWizardApplied?:(n:number,error?:string,run?:WizardRun)=>void; /** Why SAM 3.1 text→mask cannot run here (empty when it can), so the wizard can disable its masked one-click run. */ /** What Generate is running that a wizard hand-over would disturb. */ onWizardBusy?:(busy:WizardBusy)=>void; onSamAvailability?:(reason:string)=>void; /** The Grid wizard's starting point: the current draft, reported while it changes. */ onGridBase?:(base:GridBase)=>void }
 /** Text-to-image workbench: settings left, preview over the prompts, queue right, bottom dock with Media · Models · LoRAs tabs. */
 export function Workbench(props:WorkbenchProps){
  const [project,setProject]=useState<ProjectSnapshot|null>(null);
  return <PreferencePersistenceContext.Provider value={!project&&!props.beginner}><WorkbenchContent {...props} project={project} onProject={setProject}/></PreferencePersistenceContext.Provider>;
 }
-function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage,endpoint,ownedBackend=false,roots={},root,incoming,onCanvasContext,chatRender,onChatRender,onChatStudio,onAnalyze,onFrameActions,onWizardApplied,onSamAvailability,onMoviePlanRunning,onGridBase,wizard,onOpenVideoPost,forgeHost,forgeActive=true,onOpenPromptForge,onH3ForgeAvailable,planVisible=false,project,onProject}:WorkbenchProps&{project:ProjectSnapshot|null;onProject:(project:ProjectSnapshot|null)=>void}){
+function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage,endpoint,ownedBackend=false,roots={},root,incoming,onCanvasContext,chatRender,onChatRender,onChatStudio,onAnalyze,onFrameActions,onWizardApplied,onSamAvailability,onWizardBusy,onGridBase,wizard,onOpenVideoPost,forgeHost,forgeActive=true,onOpenPromptForge,onH3ForgeAvailable,planVisible=false,project,onProject}:WorkbenchProps&{project:ProjectSnapshot|null;onProject:(project:ProjectSnapshot|null)=>void}){
  const {t,locale}=useI18n();const native=isTauri();const linuxVideo=nativeVideo();const modelsDir=roots.models;const outputDir=roots.output;const extraModelsKey=(roots.extraModels??[]).join('\n');
  const [media,setMedia]=useState<MediaItem|null>(null);
  const [browsed,setBrowsed]=useState<MediaItem|null>(null);
@@ -491,13 +491,17 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  };
  const allModels=(models??[]).filter(m=>modelCategories.includes(m.category)).sort(byName);
  useEffect(()=>{onSamAvailability?.(sam.unavailable);},[sam.unavailable,onSamAvailability]);
- // A wizard hand-over releases the held movie plan, so none may arrive while that plan is being run, between its steps too.
+ // A wizard hand-over replaces the draft and the plan in force, so none may arrive while Generate runs a plan, between its steps
+ // too. `preparingStep`: the step Run next or Run all is preparing, before its job exists, and whose plan it is.
+ const preparingStep=useRef<'movie'|'user'|null>(null);
  // A single Movie Maker job (a scene or the music track) has no plan: the next hand-over would take its reports away, so it
  // counts from its own hand-over (held here by number) until its last report.
  const [movieJob,setMovieJob]=useState<number>();
  const movieJobEnded=(n:number)=>setMovieJob(held=>held===n?undefined:held);
- const moviePlanRunning=movieJob!==undefined||!!moviePlan&&(autoPlan||resolving||working||!!planRun.current);
- useEffect(()=>{onMoviePlanRunning?.(moviePlanRunning);},[moviePlanRunning,onMoviePlanRunning]);
+ const planStepsRunning=autoPlan||resolving||!!planRun.current||preparingStep.current!==null;
+ const userPlanRunning=!moviePlan&&planStepsRunning;
+ const wizardBusy:WizardBusy=movieJob!==undefined||!!moviePlan&&planStepsRunning?'movie':userPlanRunning?'plan':'';
+ useEffect(()=>{onWizardBusy?.(wizardBusy);},[wizardBusy,onWizardBusy]);
  // Media sorting also serves the References picker while a model dock is active.
  const sort=sortPref;
  const [folders,setFolders]=useState<Record<string,string>>({});const folder=folders[dockTab]??'';
@@ -1254,15 +1258,16 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   // checkpoint itself is stored under the session on that backend's disk, so an explicit run re-attaches it when this
   // backend still lists it and only blocks when the checkpoint is genuinely gone (issue #87).
   if(step&&plan.source&&plan.source.endpoint!==endpoint){
-   if(!await rebindSource()){setAutoPlan(false);return;}
+   if(!await rebindSource()){movie.stopRunAll(moviePlan?.n);return;}
   }
   // Issue #80: a plain Run with Continuity active and no picked source is a new take. It must capture its checkpoint like planner step 0 does.
-  if(continuityLtx&&plan.source?.kind==='video'){setError(t('studio.run.cont.ltxNoVideoSource'));setAutoPlan(false);return;}
+  if(continuityLtx&&plan.source?.kind==='video'){setError(t('studio.run.cont.ltxNoVideoSource'));movie.stopRunAll(moviePlan?.n);return;}
   const freshTake:ReturnType<typeof nextStep>=!step&&continuityOn&&!plan.source&&!plan.steps.some(s=>s.clipId)?{index:0,continuity:{session:plan.session,sourceId:'',capture:true,action:'',outputMode:plan.outputMode}}:null;
   const next=step?nextStep(plan):freshTake;
   const cont=next?{...next,continuity:{...next.continuity}}:null;
   if(cont&&!continuityReferences)delete cont.continuity.useReferences;
   if(step&&cont?.index!==step.index){setError(t('studio.run.cont.stale'));return;}
+  if(step)preparingStep.current=moviePlan?'movie':'user';
   const ticket=beginRun();
   let admitted=false;
   try{
@@ -1282,11 +1287,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    }
    if(cont&&step&&activeRun(ticket)){
     if(job.state==='succeeded')void runner.pinClip(job);
-    else if(job.state==='failed'||job.state==='cancelled')endPlanRun();
+    else if(job.state==='failed'||job.state==='cancelled')movie.endStep();
    }
    return activeRun(ticket)?{job,intent}:undefined;
-  }catch(e){if(activeRun(ticket)){setError(e instanceof Error?e.message:String(e));setAutoPlan(false);}}
-  finally{finishRun(ticket,admitted);}
+  }catch(e){if(activeRun(ticket)){setError(e instanceof Error?e.message:String(e));movie.stopRunAll(moviePlan?.n);}}
+  finally{if(step)preparingStep.current=null;finishRun(ticket,admitted);}
  }
  // Re-attach the plan's pinned source to the current backend endpoint. The read happens only on an explicit run, keeps
  // the plan's clip id, and says so when the session no longer lists that checkpoint.
@@ -1306,7 +1311,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   // Re-reading admitted mask jobs must not replace an explicitly adopted editor draft.
   onRecovered:next=>{if(!media)setSelectedJob(id=>id||next.jobs.filter(job=>!job.intent||!isSam3Intent(job.intent)).at(-1)?.id||'');},
   onSucceeded:()=>setOutputRevision(r=>r+1),
-  onPlanStepDone:job=>void runner.pinClip(job)});
+  onPlanStepDone:job=>void runner.pinClip(job),onPlanStepEnded:movie.endStep});
  // The planner's runner: pins each step's clip and, under Run all, starts the next one. Its effect belongs here, after the observer's.
  const chainStartError=()=>lastError.current||(!native?t('studio.backendHelp'):backendPending?t('studio.run.backendPending'):historyProblems.length?t('studio.history.blocked',{items:historyProblems.join(' · ')}):unavailable.length?t('studio.quick.unavailable',{names:unavailable.join(', ')}):t('wizards.run.notStarted'));
  const runner=useContinuityRunner(queue,movie,{plan,on:continuityOn,planOf,setPlanOf},{run:step=>run(undefined,step),samBusy,wildcards:wildcardPacks,
@@ -1349,7 +1354,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const generation=preparationGeneration.current;
   itemStopLock.current=true;setError('');setStopStatus('');
   // Only this job owns the H3 sequence; peer preparations and admission keep their tickets.
-  if(planRun.current?.jobId===selected.id)endPlanRun();
+  if(planRun.current?.jobId===selected.id)movie.endStep();
   movie.stopShot(selected.id);
   try{const next=await stopWorkbenchJob(selected);if(!live.current||generation!==preparationGeneration.current)return;reobserve();setJobs(list=>list.map(j=>j.id===next.id?next:j));if(next.error)setError(`${t('studio.run.stop.failed')} ${next.error}`);}
   catch(e){if(live.current&&generation===preparationGeneration.current)setError(`${t('studio.run.stop.failed')} ${e instanceof Error?e.message:String(e)}`);}
@@ -1962,7 +1967,7 @@ const promptTools=forgeContext&&<>
   ...(beginner?{blocked:'grid.run.beginner'}:{})};
  const gridBaseKey=JSON.stringify(gridBase);
  useEffect(()=>{onGridBase?.(JSON.parse(gridBaseKey) as GridBase);},[gridBaseKey]); // eslint-disable-line react-hooks/exhaustive-deps
- const wizardApplied=useRef(0);
+ const wizardApplied=useRef(0),wizardRefused=useRef(0);
  const wizardBeginnerSize=useRef<{model:string;size?:Size;cfg?:number;seconds?:number;sampling?:WizardHandoff['sampling'];resolution?:string}|null>(null);
  const [wizardStart,setWizardStart]=useState<number>();
  // A masked one-click run first waits for the editor to hold the picture, then masks it with SAM 3.1 from *Replace what*.
@@ -1970,7 +1975,11 @@ const promptTools=forgeContext&&<>
  const applySampling=(x:NonNullable<WizardHandoff['sampling']>)=>{if(Number.isInteger(x.steps)&&x.steps>=1&&x.steps<=150)setSteps(x.steps);if(Number.isFinite(x.cfg)&&x.cfg>=0&&x.cfg<=30)setCfg(x.cfg);if(x.sampler)setSampler(x.sampler);if(x.scheduler)setScheduler(x.scheduler);};
  const wizardJob=useRef<{n:number;job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>(undefined);
  useEffect(()=>{
-  if(!wizard||wizardApplied.current===wizard.n||models===null)return;
+  if(!wizard||wizardApplied.current===wizard.n||wizardRefused.current===wizard.n||models===null)return;
+  // While the user's own plan runs, only a chain that asks to run may take over (it brings its own plan). Anything else would
+  // rewrite the draft the user's next step is built from, and a chain that is only prepared would be run by the user's Run all.
+  // A grid's restore still passes. A refused hand-over touches nothing, so an earlier one's pending start stays its own.
+  if(userPlanRunning&&!(wizard.continuity&&wizard.run)&&!wizard.grid?.restore){wizardRefused.current=wizard.n;onWizardApplied?.(wizard.n,t('wizards.busy.plan'));return;}
   wizardApplied.current=wizard.n;wizardJob.current=undefined;movie.reset();setWizardStart(undefined);setWizardMask(undefined);setMovieJob(undefined);
   if(wizard.source==='grid'){applyGridHandoff(wizard);return;}
   const fail=(key:string)=>{setError(t(key));onWizardApplied?.(wizard.n,t(key));};
@@ -2035,7 +2044,7 @@ const promptTools=forgeContext&&<>
  // The wizard's own Run goes through Workbench's Run path — the same capture, upload, admission and queue a Generate press uses.
  useEffect(()=>{
   const n=wizardStart;
-  if(n===undefined||wizard?.n!==n||wizardJob.current)return;
+  if(n===undefined||wizardApplied.current!==n||wizardJob.current)return;
   // After the SAM pass Generate re-reads the native queue before it admits the next job; Run waits for that instead of failing.
   // A grid cell may change the prompt or wildcard seed: wait until the wildcard expansion matches the draft.
   if(admissionBlocked||samBusy||nativeRefining||scanning||(!isMusic&&wildcardPacks.pending))return;
@@ -2050,7 +2059,7 @@ const promptTools=forgeContext&&<>
  // Masking needs the mounted editor with the picture's size; Run starts one commit after the mask layers exist.
  useEffect(()=>{
   const pending=wizardMask;
-  if(!pending||wizard?.n!==pending.n)return;
+  if(!pending||wizardApplied.current!==pending.n)return;
   if(!inpaint||!editableSource||!editorRef.current||samBusy||serialBlocked||admissionBlocked)return;
   setWizardMask(undefined);
   const n=pending.n,report=(error:string)=>onWizardApplied?.(n,undefined,{state:'unknown',error});

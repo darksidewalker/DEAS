@@ -57,15 +57,17 @@ export function useRunQueue({native,scanning,setError}:{native:boolean;scanning:
 export type RunQueue=ReturnType<typeof useRunQueue>;
 
 /** Follows the native queue while anything is in flight. A separate hook, so Workbench decides where in its effect order it runs. */
-export function useQueueObserver(queue:RunQueue,{native,samBusy,media,setError,onRecovered,onSucceeded,onPlanStepDone}:{
+export function useQueueObserver(queue:RunQueue,{native,samBusy,media,setError,onRecovered,onSucceeded,onPlanStepDone,onPlanStepEnded=queue.endPlanRun}:{
  native:boolean; samBusy:boolean; media:MediaItem|null; setError:(message:string)=>void;
  /** First successful read after a start, a settled Run or a failed Stop. */
  onRecovered:(next:WorkbenchSnapshot)=>void;
  /** A job turned succeeded since the last read. */
  onSucceeded:()=>void;
  onPlanStepDone:(job:JobStatus)=>void;
+ /** The planned step's job ended without a clip to pin. */
+ onPlanStepEnded?:()=>void;
 }){
- const {jobs,working,stopping,preparing,frontendAdmitting,recovered,observationRetry,setObservationRetry,nativeRefining,current,stopLock,observation,live,admissionEpoch,planRun,stopped,adoptSnapshot,setStopping,setStopAvailable,endPlanRun}=queue;
+ const {jobs,working,stopping,preparing,frontendAdmitting,recovered,observationRetry,setObservationRetry,nativeRefining,current,stopLock,observation,live,admissionEpoch,planRun,stopped,adoptSnapshot,setStopping,setStopAvailable}=queue;
  // A job admitted from the TVE tab joins the shared session while this queue may be idle: observe it once, then follow it like any active job.
  const [externalAdmissions,setExternalAdmissions]=useState(0);const externalAdmission=useRef(false);
  useEffect(()=>{const admitted=()=>{externalAdmission.current=true;setExternalAdmissions(n=>n+1);};window.addEventListener(WORKBENCH_ADMITTED,admitted);return()=>window.removeEventListener(WORKBENCH_ADMITTED,admitted);},[]);
@@ -85,7 +87,7 @@ export function useQueueObserver(queue:RunQueue,{native,samBusy,media,setError,o
      if(job.state==='succeeded')onPlanStepDone(job);
      // Issue #84: `unknown` is not final (native keeps polling it and it usually turns `succeeded`); dropping the step here lost its clip.
      // Stop, or Stop on this job, clears the step; an unknown left over from a Stop no longer holds it.
-     else if(job.state==='failed'||job.state==='cancelled'||(job.state==='unknown'&&stopped.current.has(job.id)))endPlanRun();
+     else if(job.state==='failed'||job.state==='cancelled'||(job.state==='unknown'&&stopped.current.has(job.id)))onPlanStepEnded();
     }
    }catch(e){
     if(cancelled||!live.current||version!==observation.current)return;

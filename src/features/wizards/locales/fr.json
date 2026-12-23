@@ -30,6 +30,7 @@
   "wizards.models.rescanHint": "Parcourt de nouveau les dossiers de modèles, par exemple après avoir copié ou téléchargé un modèle.",
   "wizards.prepare": "Préparer dans Générer",
   "wizards.prepareNote": "Rien ne s’exécute encore : Générer affiche le brouillon et son plan d’exécution.",
+  "wizards.busy.plan": "Générer exécute votre plan de continuité …",
   "wizards.run": "Préparer et lancer",
   "wizards.run.native": "Le lancement en un clic demande l’application de bureau.",
   "wizards.run.maskHint": "La méthode avec masque trouve son masque dans Générer avec SAM 3.1 à partir de « Remplacer quoi » ; il faut un checkpoint SAM 3.1 et le nœud SAM3_Detect.",

@@ -115,6 +115,8 @@ export interface WizardHandoff {
 export type WizardVideoRef = import('./movieManifest').SceneRef & { name: string; src: string };
 /** The picture a wizard's own run produced, in that job's native-held output folder. */
 export interface WizardRunPicture { path: string; width: number; height: number; seed: number; checkpoint: string; ms?: number; video?: boolean; /** A music job's audio file (width and height are 0). */ audio?: boolean; /** The submitted values (the Grid wizard's per-cell record). */ settings?: import('./gridExport').GridCellSettings }
+/** What Generate is running that a new wizard hand-over would disturb; '' when it is free. */
+export type WizardBusy = '' | 'movie' | 'plan';
 /**
  * Progress and outcome of a wizard run. Generate owns the submission, the queue and the polling; the wizard only shows
  * what its hand-over became and can stop that one job. `job` is the native-held status, kept so Stop targets it.

@@ -30,6 +30,7 @@
   "wizards.models.rescanHint": "Checks the model folders again, for example after copying or downloading a model.",
   "wizards.prepare": "Prepare in Generate",
   "wizards.prepareNote": "Nothing runs yet: Generate shows the draft and its Run Plan.",
+  "wizards.busy.plan": "Generate is running your Continuity plan …",
   "wizards.run": "Prepare and run",
   "wizards.run.native": "One-click running needs the desktop app.",
   "wizards.run.maskHint": "The masked method finds its mask with SAM 3.1 from “Replace what” in Generate; that needs a SAM 3.1 checkpoint and the SAM3_Detect node.",

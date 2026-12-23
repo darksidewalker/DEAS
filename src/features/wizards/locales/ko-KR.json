@@ -30,6 +30,7 @@
   "wizards.models.rescanHint": "모델을 복사하거나 다운로드한 후 등 모델 폴더를 다시 확인합니다.",
   "wizards.prepare": "생성에서 준비",
   "wizards.prepareNote": "아직 실행된 항목이 없습니다. 생성하면 초안과 해당 실행 계획이 표시됩니다.",
+  "wizards.busy.plan": "생성에서 연속성 계획을 실행 중…",
   "wizards.run": "준비하고 실행하세요",
   "wizards.run.native": "원클릭 실행에는 데스크톱 앱이 필요합니다.",
   "wizards.run.maskHint": "마스크된 메서드는 생성의 \"Replace what\"에서 SAM 3.1를 사용하여 마스크를 찾습니다. SAM 3.1 Checkpoint와 SAM3_Detect 노드가 필요합니다.",

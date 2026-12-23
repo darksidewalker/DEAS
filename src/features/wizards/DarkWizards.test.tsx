@@ -505,7 +505,7 @@ it('Mood refuses a video with its own words', async () => {
 it('keeps every hand-over closed while Generate runs a movie plan, with the reason, even though the last report reads finished', async () => {
   const onPrepare = vi.fn();
   const between = { n: 3, run: { state: 'succeeded' as const, step: { index: 0, shotId: 'seg-1', total: 2 } } };
-  const at = (planRunning: boolean) => <I18nProvider><DarkWizards active roots={{ models: '/m', input: '/in' }} onPrepare={onPrepare} handoff={3} outcome={between} planRunning={planRunning}/></I18nProvider>;
+  const at = (running: boolean) => <I18nProvider><DarkWizards active roots={{ models: '/m', input: '/in' }} onPrepare={onPrepare} handoff={3} outcome={between} busy={running ? 'movie' : ''}/></I18nProvider>;
   const view = render(at(true));
   await choosePicture();
   type('With what', 'a blue bicycle'); type('Replace what', 'the red car');
@@ -521,4 +521,22 @@ it('keeps every hand-over closed while Generate runs a movie plan, with the reas
   fireEvent.click(document.querySelector('[data-wizard="grid"]')!);
   const grid = document.querySelector('[data-grid-run]') as HTMLButtonElement;
   expect([grid.disabled, grid.getAttribute('title')]).toEqual([true, 'Making the movie …']);
+});
+
+it('names the user\'s own Continuity run as the reason no hand-over is offered while Generate runs it', async () => {
+  ui({ busy: 'plan' });
+  await choosePicture();
+  type('With what', 'a blue bicycle'); type('Replace what', 'the red car');
+  const reason = 'Generate is running your Continuity plan …';
+  for (const name of ['Prepare in Generate', 'Prepare and run']) {
+    const button = screen.getByRole('button', { name }) as HTMLButtonElement;
+    expect([button.disabled, button.getAttribute('title')]).toEqual([true, reason]);
+  }
+  fireEvent.click(document.querySelector('[data-wizard="grid"]')!);
+  const grid = document.querySelector('[data-grid-run]') as HTMLButtonElement;
+  expect([grid.disabled, grid.getAttribute('title')]).toEqual([true, reason]);
+  fireEvent.click(document.querySelector('[data-wizard="movie"]')!);
+  fireEvent.click(document.querySelector('[data-movie-scene-add]')!);
+  const movie = document.querySelector('[data-movie-run]') as HTMLButtonElement;
+  expect([movie.disabled, movie.getAttribute('title')]).toEqual([true, reason]);
 });

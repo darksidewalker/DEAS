@@ -14,7 +14,7 @@ import { PromptForge } from './features/forge/PromptForge';
 import { Chat } from './features/chat/Chat';
 import { Analysis } from './features/analysis/Analysis';
 import { DarkWizards } from './features/wizards/DarkWizards';
-import type { WizardHandoff, WizardRun } from './lib/wizards';
+import type { WizardBusy, WizardHandoff, WizardRun } from './lib/wizards';
 import type { GridBase } from './lib/grid';
 import { SEND_TO_TVE, type MediaItem } from './lib/media';
 import { SEND_TO_TVE_FINISH } from './lib/tveFinish';
@@ -102,8 +102,8 @@ export default function App(){
  const [wizardOutcome,setWizardOutcome]=useState<{n:number;error?:string;run?:WizardRun}>();
  // Generate's SAM 3.1 readiness, so the wizard can disable a masked one-click run with the same reason.
  const [wizardSam,setWizardSam]=useState<string>();
- // While Generate runs a Movie Maker chain or single job the wizards hand nothing over.
- const [moviePlanRunning,setMoviePlanRunning]=useState(false);
+ // What Generate is running; the wizards hand nothing over meanwhile.
+ const [wizardBusy,setWizardBusy]=useState<WizardBusy>('');
  // Generate's current draft, the Grid wizard's starting point.
  const [gridBase,setGridBase]=useState<GridBase>();
  const prepareWizard=useCallback((handoff:Omit<WizardHandoff,'n'>)=>setWizardHandoff(previous=>({...handoff,n:(previous?.n??0)+1})),[]);
@@ -159,9 +159,9 @@ export default function App(){
    <AiOSetup experience={experience} onExperience={setExperience} beginnerPage={beginnerPage} onBeginnerPage={setBeginnerPage} studioTab={tab} onStudioTab={setTab} onStudioActiveChange={setStudioActive} onConnectExisting={connectExisting} onEnvironment={setEnvironment} studio={<div id="studio-workspace" className="studio-workspace">
     <div className="studio-columns">
     <div className="studio-main">
-    <div className="studio-generate-host" hidden={tab==='forge'||tab==='chat'||tab==='analysis'||wizardsVisible||tab==='tve'||tab==='monitor'}><Workbench beginner={beginner} beginnerPage={beginnerPage} onBeginnerPage={setBeginnerPage} planVisible={tab==='map'} endpoint={endpoint} ownedBackend={endpoint===ownedEndpoint} roots={roots} root={environment?.root} incoming={sent} onCanvasContext={setForgeCanvasContext} onOpenVideoPost={()=>setTab('tve')} forgeHost={forgeHost} forgeActive={studioActive&&tab==='forge'} onOpenPromptForge={()=>setTab('forge')} onH3ForgeAvailable={setH3ForgeAvailable} chatRender={chatRender} onChatRender={chatRendered} onChatStudio={setChatStudio} onAnalyze={analyze} onFrameActions={fn=>{frameActions.current=fn;}} wizard={wizardHandoff} onWizardApplied={wizardApplied} onSamAvailability={setWizardSam} onMoviePlanRunning={setMoviePlanRunning} onGridBase={setGridBase}/></div>
+    <div className="studio-generate-host" hidden={tab==='forge'||tab==='chat'||tab==='analysis'||wizardsVisible||tab==='tve'||tab==='monitor'}><Workbench beginner={beginner} beginnerPage={beginnerPage} onBeginnerPage={setBeginnerPage} planVisible={tab==='map'} endpoint={endpoint} ownedBackend={endpoint===ownedEndpoint} roots={roots} root={environment?.root} incoming={sent} onCanvasContext={setForgeCanvasContext} onOpenVideoPost={()=>setTab('tve')} forgeHost={forgeHost} forgeActive={studioActive&&tab==='forge'} onOpenPromptForge={()=>setTab('forge')} onH3ForgeAvailable={setH3ForgeAvailable} chatRender={chatRender} onChatRender={chatRendered} onChatStudio={setChatStudio} onAnalyze={analyze} onFrameActions={fn=>{frameActions.current=fn;}} wizard={wizardHandoff} onWizardApplied={wizardApplied} onSamAvailability={setWizardSam} onWizardBusy={setWizardBusy} onGridBase={setGridBase}/></div>
     {analysisOpened.current&&<div className="studio-generate-host" hidden={tab!=='analysis'}><Analysis active={studioActive&&tab==='analysis'} endpoint={endpoint} frameActions={item=>frameActions.current?.(item)??[]} roots={roots} root={environment?.root} incoming={toAnalyze} onSend={sendToGenerate}/></div>}
-    {wizardsOpened.current&&<div className="studio-generate-host" hidden={!wizardsVisible}><DarkWizards active={studioActive&&wizardsVisible} roots={roots} root={environment?.root} onPrepare={prepareWizard} outcome={wizardOutcome} onOpenGenerate={openGenerate} handoff={wizardHandoff?.n} sam={wizardSam} planRunning={moviePlanRunning} endpoint={endpoint} gridBase={gridBase}/></div>}
+    {wizardsOpened.current&&<div className="studio-generate-host" hidden={!wizardsVisible}><DarkWizards active={studioActive&&wizardsVisible} roots={roots} root={environment?.root} onPrepare={prepareWizard} outcome={wizardOutcome} onOpenGenerate={openGenerate} handoff={wizardHandoff?.n} sam={wizardSam} busy={wizardBusy} endpoint={endpoint} gridBase={gridBase}/></div>}
     {tveOpened.current&&<div className="studio-generate-host" hidden={tab!=='tve'}><TrueVideoEnhancer endpoint={endpoint} roots={roots} incoming={toTve} incomingFinish={toFinish}/></div>}
     {monitorOpened.current&&<div className="studio-generate-host" hidden={tab!=='monitor'}><Monitoring active={studioActive&&tab==='monitor'} root={environment?.root}/></div>}
     {forgeOpened.current&&<div className="studio-generate-host" hidden={tab!=='forge'}>{canvasSendError&&<p className="error-message" role="alert">{t(canvasSendError)}</p>}<div ref={setForgeHost} hidden={!h3ForgeAvailable}/><div hidden={h3ForgeAvailable}><PromptForge active={studioActive&&tab==='forge'&&!h3ForgeAvailable} endpoint={endpoint} root={environment?.root} inputDir={roots?.input} outputDir={roots?.output} onSend={sendToGenerate} canvasContext={forgeCanvasContext}/></div></div>}

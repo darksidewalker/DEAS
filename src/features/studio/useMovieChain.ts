@@ -76,7 +76,14 @@ export function useMovieChain(queue:RunQueue,{t,onWizardApplied}:MovieChainHost)
   const shot=shots.current.get(jobId);
   if(shot&&chain.current?.n===shot.n){queue.endPlanRun();chain.current.stopped=true;}
  };
- return {moviePlan,hold,updatePlan,planOf,release,reset,start,activeChain,owns,finish,abort,trackShot,stopAll,stopShot,
+ // `of` is the hand-over whose plan the step is, absent for the user's own. A chain of another hand-over is running (it took over
+ // while this step was in flight): the step's failure must not switch off Run all, or that chain would wait for ever.
+ const overtaken=(of:number|undefined)=>{const other=activeChain();return !!other&&other.n!==of;};
+ /** A planned step could not be submitted: Run all stops with it. */
+ const stopRunAll=(of:number|undefined)=>{if(!overtaken(of))queue.setAutoPlan(false);};
+ /** The job of the planned step in flight ended without a clip to pin. */
+ const endStep=()=>{if(overtaken(queue.planRun.current?.movie))queue.planRun.current=null;else queue.endPlanRun();};
+ return {moviePlan,hold,updatePlan,planOf,release,reset,start,activeChain,owns,finish,abort,trackShot,stopAll,stopShot,stopRunAll,endStep,
   /** For `useMovieChainObserver` only. */
   observed:{chain,shots,abortNotice,setAbortNotice}};
 }
