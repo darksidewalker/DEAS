@@ -618,7 +618,7 @@ fn remux_leaves_out_attached_files_and_covers() {
         "copy",
         &song,
     ]));
-    for (source, streams) in [(&clip, "video\naudio"), (&song, "audio")] {
+    for (source, streams) in [(&clip, &["video", "audio"][..]), (&song, &["audio"])] {
         let source = Path::new(source);
         let dest = out.path().join(source.file_name().unwrap());
         export_clean(root.path(), source, Some(&dest)).unwrap();
@@ -634,7 +634,9 @@ fn remux_leaves_out_attached_files_and_covers() {
             .arg(&dest)
             .output()
             .unwrap();
-        assert_eq!(String::from_utf8(probe.stdout).unwrap().trim(), streams);
+        // `lines`: ffprobe ends them with CRLF on Windows.
+        let probed = String::from_utf8(probe.stdout).unwrap();
+        assert_eq!(probed.lines().collect::<Vec<_>>(), streams);
         let bytes = fs::read(&dest).unwrap();
         for gone in [&b"secret workflow"[..], b"prompt", b"tEXt"] {
             assert!(!bytes.windows(gone.len()).any(|w| w == gone), "{gone:?}");

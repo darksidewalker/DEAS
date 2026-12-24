@@ -264,17 +264,15 @@ mod tests {
 
     #[test]
     fn frame_source_accepts_only_absolute_video_paths() {
-        assert_eq!(
-            frame_source(Some("/v/clip.MP4")).as_deref(),
-            Some("/v/clip.MP4")
-        );
-        assert_eq!(
-            frame_source(Some("/v/a.webm")).as_deref(),
-            Some("/v/a.webm")
-        );
+        // `/v` alone is not absolute on Windows: it has no drive.
+        let root = if cfg!(windows) { "C:/v" } else { "/v" };
+        for name in ["clip.MP4", "a.webm"] {
+            let video = format!("{root}/{name}");
+            assert_eq!(frame_source(Some(&video)), Some(video.clone()));
+        }
         assert_eq!(frame_source(None), None);
         assert_eq!(frame_source(Some("")), None);
         assert_eq!(frame_source(Some("clip.mp4")), None);
-        assert_eq!(frame_source(Some("/v/a.png")), None);
+        assert_eq!(frame_source(Some(&format!("{root}/a.png"))), None);
     }
 }

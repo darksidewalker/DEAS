@@ -27,6 +27,7 @@
 - **Fixed: raw and untranslated texts on first start.** The install steps showed `installer.chain.preview` instead of a name (FFmpeg's step had the same fault), and the welcome question and parts of Beginner's Models page were English in German, French, Japanese, Chinese and Turkish.
 - **Changed: Qwen Image 2.1 no longer uses ComfyUI's automatic prefix cache (issue #119).** After an update to ComfyUI 0.49/0.50 some 16 GB cards draw warped, burnt or blotchy pictures above about 1 MP, without an error. ComfyUI has an open report of the same kind for its *auto* cache ([ComfyUI#18469](https://github.com/Comfy-Org/ComfyUI/issues/18469)), where an explicit cache device is clean. DEAS now sets the cache to the graphics card, which recomputes instead when it does not fit. The fault does not appear on our 32 GB test GPU, so the cure is not confirmed on an affected card; pictures there are bit-identical with either setting. Older backends without the node keep their graph.
 - **Internal: Movie Maker's chain and the Continuity plan runner are their own hooks (PLAN UX-31)**: `useMovieChain.ts` and `useContinuityRunner.ts`.
+- **Internal: the Rust tests and strict Clippy pass on Windows.** Three tests assumed Linux paths, line ends or an installed Torch.
 
 ## 0.4.30
 
