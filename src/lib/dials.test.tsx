@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { DIAL_LEVEL, DIAL_ROWS, activeDials, dialCatalog, dialCurveOutline, dialGate, dialLabel, dialName, dialStrength, fromDials, isDialCurve, isDialFile, isDialRow, isDialRows, withDials, type DialRow } from './dials';
+import { DIAL_LEVEL, DIAL_ROWS, activeDials, dialCatalog, dialCurveOutline, dialGate, dialLabel, dialName, dialStrength, fromDials, isDialCurve, isDialFile, isDialRow, isDialRows, withDials, type DialRow, imageDialFamilies, imageDialRows, isImageDials } from './dials';
 import type { H3DialCurve, VideoIntentV1 } from './videoIntent';
 
 // The fixtures of the native suite (`jobs_video_tests.rs`: dial_row, dial_curve, timed_dial).
@@ -63,12 +63,12 @@ test('a restored intent brings its rows back switched on; invalid rows restore a
 
 test('the gate names the first reason rows cannot run', () => {
   const nodes = ['MAIDialRack', 'MAIDialHoldMap'];
-  expect(dialGate({ h3Video: true, nodes })).toBe('');
-  expect(dialGate({ h3Video: true, nodes: ['MAIDialRack'] })).toBe('');
+  expect(dialGate({ supported: true, nodes })).toBe('');
+  expect(dialGate({ supported: true, nodes: ['MAIDialRack'] })).toBe('');
   // An unread backend is not a missing node.
-  expect(dialGate({ h3Video: true, nodes: undefined })).toBe('');
-  expect(dialGate({ h3Video: false, nodes })).toBe('h3VideoOnly');
-  expect(dialGate({ h3Video: true, nodes: ['MAIDialHoldMap'] })).toBe('nodeMissing');
+  expect(dialGate({ supported: true, nodes: undefined })).toBe('');
+  expect(dialGate({ supported: false, nodes })).toBe('unsupported');
+  expect(dialGate({ supported: true, nodes: ['MAIDialHoldMap'] })).toBe('nodeMissing');
 });
 
 test('the catalog lists dial files from LoRA names like the pack does', () => {
@@ -110,4 +110,13 @@ test('the intent type carries dials on both MiniMax H3 families (native validate
   expect(sent(withDials(flash, [dialRow(1.5)]))).toEqual([dialRow(1.5)]);
   expect(withDials(flash, [])).toBe(flash);
   expect(sent(flash)).toBeUndefined();
+});
+
+test('image dial lists are kept per family and take constant rows only', () => {
+  expect(imageDialFamilies).toEqual({ 'moss-image': 'MOSS-Image', 'krea-2': 'Krea 2' });
+  const row = { dial: 'dials/a.safetensors', strength: 4 };
+  expect(isImageDials({})).toBe(true);
+  expect(isImageDials({ 'moss-image': [row], 'krea-2': [] })).toBe(true);
+  for (const bad of [{ sdxl: [row] }, { 'krea-2': [{ ...row, time: { type: 'keys', points: [[0, 0], [1, 1]], unit: 'seconds' } }] }, { 'krea-2': [{ ...row, dial: 'x' }] }, [], null]) expect(isImageDials(bad)).toBe(false);
+  expect(imageDialRows([{ ...row, on: true }, { ...row, on: false }, { ...row, strength: 0 }])).toEqual([row]);
 });

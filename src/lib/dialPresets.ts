@@ -13,7 +13,7 @@ import type { H3DialCurve } from './videoIntent';
 export const isDialPresetName=(name:string)=>/^[A-Za-z0-9_-]{1,80}$/.test(name);
 
 /** Why a preset row is not loaded. */
-export type PresetLeftOut='wired'|'hold'|'envelope'|'blocks'|'audioCurve'|'dial'|'strength'|'curve'|'tooMany';
+export type PresetLeftOut='wired'|'hold'|'envelope'|'blocks'|'audioCurve'|'dial'|'strength'|'curve'|'stillCurve'|'tooMany';
 /** What changed on a row that is loaded. `fractions`: curve times were clip fractions; `solo`/`soloOff`: solo became switching the other rows off. */
 export type PresetChanged='fractions'|'solo'|'soloOff';
 /** The pack's own load warnings: the dial file is not on the backend, or its tensors changed since the preset was saved. */
@@ -39,9 +39,10 @@ function presetCurve(time:Record<string,unknown>,seconds:number):{curve?:H3DialC
  * Pack preset rows to rack rows. `seconds` is the lane length (the clip, or the whole Continuity piece), used for curves stored as
  * clip fractions. A row with a kind this version does not send (hold, step envelope, block strengths, audio-driven curve, wired
  * input) or outside the compiler's limits is left out and reported; a rack holds at most 8 rows. `solo` has no switch in DEAS: when
- * an active preset row is solo, the pack runs only the solo rows, so the other rows are loaded switched off.
+ * an active preset row is solo, the pack runs only the solo rows, so the other rows are loaded switched off. `still` = the rack of an image
+ * family: a row with a time curve is left out, there is no clip to vary it over.
  */
-export function fromPresetRows(rows:readonly unknown[],seconds:number,warnings:readonly {row:number;reason:PresetWarning}[]=[]):PresetConversion {
+export function fromPresetRows(rows:readonly unknown[],seconds:number,warnings:readonly {row:number;reason:PresetWarning}[]=[],still=false):PresetConversion {
  const active=(r:unknown)=>isObject(r)&&r.on!==false&&(r.hold===true||(typeof r.strength==='number'&&r.strength!==0));
  const soloed=rows.some(r=>active(r)&&(r as Record<string,unknown>).solo===true);
  const out:DialRow[]=[];
@@ -57,7 +58,8 @@ export function fromPresetRows(rows:readonly unknown[],seconds:number,warnings:r
   if(!('input' in r)&&!isDialFile(dial))leftOut.push('dial');
   if(strength===null||Math.abs(strength)>DIAL_LEVEL)leftOut.push('strength');
   let curve:H3DialCurve|undefined;
-  if(time?.type==='audio')leftOut.push('audioCurve');
+  if(still&&'time' in r)leftOut.push('stillCurve');
+  else if(time?.type==='audio')leftOut.push('audioCurve');
   else if('time' in r){
    const c=presetCurve(time??{},seconds);
    curve=c.curve;

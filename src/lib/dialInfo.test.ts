@@ -47,7 +47,10 @@ test('the catalog keeps each dial\'s family and mode: another family is not for 
   for (const mode of ['both', 'PRE', 7, null, undefined, '']) expect(parseDialCatalog({ dials: [{ dial: preDial, family: 'MiniMax H3', mode, info: { version: 2 } }] })![preDial].mode, String(mode)).toBeUndefined();
   // The node refuses a dial of another family (`core.check_family`); MiniMax H3 is the pack's name for the video and the image model.
   expect([preDial, kreaDial, mossDial, unlabelled].map(d => dialOtherFamily(families[d]))).toEqual([false, true, true, false]);
-  expect([map[dayNight], map[motionDial], undefined].map(dialOtherFamily)).toEqual([false, false, false]);
+  expect([map[dayNight], map[motionDial], undefined].map(i => dialOtherFamily(i))).toEqual([false, false, false]);
+  // On an image family the same rule runs the other way round.
+  expect([preDial, kreaDial, mossDial, unlabelled].map(d => dialOtherFamily(families[d], 'Krea 2'))).toEqual([true, false, true, false]);
+  expect(dialSliderRange(undefined, 8)).toEqual({ min: -8, max: 8 });
   // The node runs time curves on post-refiner dials only (`timecurve.apply_rack`). Unknown stays allowed.
   expect([preDial, kreaDial, unlabelled].map(d => dialNoCurve(families[d]))).toEqual([true, false, false]);
   expect([map[motionDial], undefined].map(dialNoCurve)).toEqual([false, false]);

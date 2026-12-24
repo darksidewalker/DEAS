@@ -7681,17 +7681,15 @@ fn native_reference_graphs_match_typescript_compiler_end_to_end() {
             // regions arm in both compilers, so the BASE entry's own ["2",0] conditioning
             // input is re-homed to QI and the expected graph (Rust's) must match TS's exactly.
             // (The additive shape: the region encodes carry the row's clip chain and are
-            // never re-homed by the QI walk.) The area/temporal wall (the refine.tiled law's
-            // sibling) refuses an area locator on a temporal-latent family, so the temporal
-            // slice of this parity rides the MASK locator — the form measured working on the
-            // temporal families — while the non-temporal methods keep the area form.
-            i["regions"] = if crate::model_families::image_recipe(clip).temporal_latent {
-                json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
-                    "prompt": "a region", "weight": 0.8}])
-            } else {
-                json!([{"area": {"x": 0.125, "y": 0.25, "width": 0.5, "height": 0.5},
-                    "prompt": "a region", "weight": 0.8}])
-            };
+            // never re-homed by the QI walk.) On the temporal family (krea-2) the rectangle is
+            // drawn as a mask, so both compilers must round it to the same pixels.
+            i["regions"] = json!([{"area": {"x": 0.127, "y": 0.253, "width": 0.501, "height": 0.499},
+                "prompt": "a region", "weight": 0.8}]);
+            // The Dial Rack rides MOSS-Image and Krea 2 in both compilers.
+            if clip != "qwen_image" {
+                i["family"] = json!(method);
+                i["dials"] = json!([{"dial":"dials/a.safetensors","strength":-2.5},{"dial":"dials/off.safetensors","strength":1,"on":false}]);
+            }
             let mut g = compile(&i).unwrap();
             civitai_saver(&mut g, &saver, &i);
             cases.push(i);
@@ -7846,7 +7844,7 @@ fn native_reference_graphs_match_typescript_compiler_end_to_end() {
             diffusionModels: ['sd/model.safetensors', 'flux-2-klein-base-4b-fp8.safetensors'],
             textEncoders: ['qwen.safetensors', 'qwen_3_4b.safetensors'], vaes: ['qwen-vae.safetensors', 'flux2-vae.safetensors'],
             clipTypes: ['qwen_image','krea2','moss_image','flux2'], visionModels: ['clip-vit.safetensors'],
-            upscaleModels: ['2x-Sharp.safetensors'],
+            upscaleModels: ['2x-Sharp.safetensors'], loras: ['dials/a.safetensors'],
             images: ['first.png','second.png','third.png','fourth.png'], samplers: ['euler'], schedulers: ['normal'] };
         process.stdout.write(JSON.stringify(cases.map((i,n) => compileRecipe(i, { ...allow, nodes: [...new Set(Object.values(expected[n]).map(n => n.class_type))] }).graph)));
     "#;
@@ -8488,74 +8486,172 @@ fn regions_invoke_style_refine_walls_refuse_by_name() {
     compile(&i).expect("the aspect wall is invoke-only");
 }
 
-/// PR13 stage 1 — the area/temporal wall, compile-side (the refine.tiled law's sibling;
-/// measured live: an area locator on a temporal-latent family dies at the backend's
-/// sampler — the stock ConditioningSetAreaPercentage stores a 4-value percentage tuple
-/// the 5-D unsqueezed latent's 3-dim area resolution cannot index). Compile refuses by
-/// name — the queue door answers it first (`fill_plane`'s post-pairing wall), this is
-/// the defense-in-depth mirror for rows that bypass the door. MASK-only rows on the
-/// same families are ADMITTED (measured 3/3 renders done); non-temporal families keep
-/// both locators. Keyed off the recipe's temporal flag through the compiler's OWN
-/// chain — never family names — so a future 3-D-latent family inherits the wall.
+/// An area locator on a temporal-latent family. The stock ConditioningSetAreaPercentage stores a
+/// 4-value percentage tuple the 5-D latent's 3-dim area resolution cannot index (measured live:
+/// every anima/krea-2 area row died in the sampler), while mask locators render there. So the
+/// rectangle is drawn as a mask at the canvas size. Keyed off the recipe's temporal flag through
+/// the compiler's OWN chain, never family names; other families keep the stock area node.
 #[test]
-fn area_regions_on_temporal_latent_families_refuse_and_mask_regions_are_admitted() {
-    let area = json!({"x": 0, "y": 0, "width": 0.5, "height": 0.5});
-    let mask_only =
-        json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"}]);
-    for (family, clip_type) in [("anima", "stable_diffusion"), ("krea-2", "krea2")] {
-        // Both temporal selections the chain carries: the explicit family id (over a
-        // conflicting diffusion hint) and the diffusion block itself.
-        for selection in ["family", "diffusion"] {
-            let mut i = intent();
-            i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": clip_type, "vae": "vae.safetensors"});
-            if selection == "family" {
-                i["family"] = json!(family);
-                i["diffusion"]["family"] = json!("sdxl");
+fn area_regions_on_temporal_latent_families_are_drawn_as_masks() {
+    let area = json!({"x": 0.5, "y": 0, "width": 0.5, "height": 0.25});
+    let split = |clip: &str| json!({"textEncoder": "clip.safetensors", "clipType": clip, "vae": "vae.safetensors"});
+    let mut temporal = Vec::new();
+    for (family, clip) in [("anima", "stable_diffusion"), ("krea-2", "krea2")] {
+        // The explicit family id (over a conflicting diffusion hint) and the diffusion block itself.
+        let mut i = intent();
+        i["diffusion"] = split(clip);
+        i["family"] = json!(family);
+        i["diffusion"]["family"] = json!("sdxl");
+        temporal.push(i);
+        let mut i = intent();
+        i["diffusion"] = split(clip);
+        i["diffusion"]["family"] = json!(family);
+        temporal.push(i);
+    }
+    let mut i = intent();
+    i["diffusion"] = split("krea2");
+    temporal.push(i);
+    for mut i in temporal {
+        // Beside a painted mask, which keeps its loader.
+        i["regions"] = json!([
+            {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"},
+            {"area": area, "prompt": "y", "weight": 2}]);
+        let g = compile(&i).unwrap();
+        let (w, h) = (i["width"].as_u64().unwrap(), i["height"].as_u64().unwrap());
+        assert_eq!(g["RM0"]["class_type"], "LoadImageMask");
+        assert_eq!(
+            g["RB1"],
+            json!({"class_type":"SolidMask","inputs":{"value":0,"width":w,"height":h}})
+        );
+        assert_eq!(
+            g["RW1"],
+            json!({"class_type":"SolidMask","inputs":{"value":1,"width":w/2,"height":h/4}})
+        );
+        assert_eq!(
+            g["RM1"],
+            json!({"class_type":"MaskComposite","inputs":{"destination":["RB1",0],"source":["RW1",0],"x":w/2,"y":0,"operation":"add"}})
+        );
+        assert_eq!(
+            g["RG1"],
+            json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":["RX1",0],"mask":["RM1",0],"strength":2,"set_cond_area":"default"}})
+        );
+        assert_eq!(g["5"]["inputs"]["positive"], json!(["RY1", 0]));
+    }
+    // A named non-temporal family over a temporal diffusion hint, and a non-temporal clipType.
+    let mut named = intent();
+    named["family"] = json!("sdxl");
+    named["diffusion"] = split("stable_diffusion");
+    named["diffusion"]["family"] = json!("anima");
+    let mut clip = intent();
+    clip["diffusion"] = split("qwen_image");
+    for mut i in [named, clip] {
+        i["regions"] = json!([{"area": area, "prompt": "x"}]);
+        let g = compile(&i).unwrap();
+        assert_eq!(g["RG0"]["class_type"], "ConditioningSetAreaPercentage");
+        assert!(g.get("RB0").is_none());
+    }
+}
+
+/// The Dial Rack on MOSS-Image and Krea 2: one node after the last LoRA and before every other
+/// patch, in every image mode; nothing without an active row; the dial file is a prepare
+/// requirement like a LoRA; no time curves; no other image family.
+#[test]
+fn image_dials_ride_the_moss_and_krea_model_chain() {
+    for (family, clip) in [("moss-image", "moss_image"), ("krea-2", "krea2")] {
+        for mode in ["t2i", "i2i", "inpaint", "reference", "refine"] {
+            let mut i = qwen_intent();
+            i["diffusion"]["clipType"] = json!(clip);
+            i["diffusion"]["family"] = json!(family);
+            i["family"] = json!(family);
+            i["loras"] = json!([{"name": "a.safetensors", "strength": 1}]);
+            if mode == "reference" {
+                i["nativeImageReference"]["method"] = json!(family);
             } else {
-                i["diffusion"]["family"] = json!(family);
+                i.as_object_mut().unwrap().remove("nativeImageReference");
             }
-            // One area entry refuses…
-            i["regions"] = json!([{"area": area, "prompt": "x"}]);
-            let err = compile(&i).unwrap_err();
-            assert!(
-                err.contains("regions") && err.contains("temporal latent"),
-                "{family}/{selection}: {err}"
+            if mode == "i2i" || mode == "inpaint" {
+                i["inputImage"] = json!("first.png");
+                i["denoise"] = json!(0.4);
+            }
+            if mode == "inpaint" {
+                i["inputMask"] = json!("deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png");
+            }
+            if mode == "refine" {
+                i["refine"] = json!({"width":1024,"height":1536,"denoise":0.4});
+            }
+            let plain = compile(&i).unwrap();
+            i["dials"] = json!([{"dial":"dials/off.safetensors","strength":4,"on":false},{"dial":"dials/zero.safetensors","strength":0}]);
+            assert_eq!(compile(&i).unwrap(), plain, "{family} {mode}");
+            i["dials"] = json!([{"dial":"dials/b.safetensors","strength":4},{"dial":"dials/off.safetensors","strength":4,"on":false},{"dial":"dials/a.safetensors","strength":-1.5}]);
+            let mut g = compile(&i).unwrap();
+            assert_eq!(
+                g["DR"],
+                json!({"class_type":"MAIDialRack","inputs":{"model":["L1",0],"rack":r#"[{"dial":"dials/b.safetensors","strength":4},{"dial":"dials/a.safetensors","strength":-1.5}]"#}})
             );
-            // …and a second area entry behind a legal mask refuses too (ANY entry).
-            i["regions"] = json!([
-                {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"},
-                {"area": area, "prompt": "y"}]);
-            assert!(
-                compile(&i).is_err(),
-                "{family}/{selection}: a mixed row still carries the area entry"
+            // The rack is the only difference: every link to the last LoRA's model now takes it.
+            g.as_object_mut().unwrap().remove("DR");
+            let mut unracked = g.clone();
+            for node in unracked.as_object_mut().unwrap().values_mut() {
+                if node["inputs"].get("model") == Some(&json!(["DR", 0])) {
+                    node["inputs"]["model"] = json!(["L1", 0]);
+                }
+            }
+            assert_ne!(g, plain);
+            assert_eq!(unracked, plain, "{family} {mode}");
+            assert_eq!(
+                crate::jobs_video::dial_files(&i),
+                ["dials/b.safetensors", "dials/a.safetensors"]
             );
-            // Mask-only rows on a temporal family are admitted (measured working).
-            i["regions"] = mask_only.clone();
-            compile(&i).unwrap_or_else(|e| {
-                panic!("{family}/{selection}: mask-only regions must ride: {e}")
-            });
+            i["dials"] = json!([{"dial":"dials/b.safetensors","strength":4,"time":{"type":"keys","points":[[0,0],[1,1]],"unit":"seconds"}}]);
+            assert!(compile(&i).unwrap_err().contains("clip clock"));
         }
     }
-    // The explicit family id wins over a conflicting diffusion hint: an SDXL selection
-    // over a temporal diffusion family keeps the area locator (the same chain precedence
-    // the refine.tiled law's precedence pin carries).
     let mut i = intent();
     i["family"] = json!("sdxl");
-    i["diffusion"] = json!({"family": "anima", "textEncoder": "clip.safetensors", "clipType": "stable_diffusion", "vae": "vae.safetensors"});
-    i["regions"] = json!([{"area": area, "prompt": "x"}]);
-    compile(&i).expect("the explicit non-temporal family keeps the area locator");
-    // The clipType selection resolves the same temporal fact (krea2 -> krea-2).
-    let mut i = intent();
-    i["diffusion"] =
-        json!({"textEncoder": "clip.safetensors", "clipType": "krea2", "vae": "vae.safetensors"});
-    i["regions"] = json!([{"area": area, "prompt": "x"}]);
-    assert!(compile(&i).unwrap_err().contains("temporal latent"));
-    // …while a non-temporal clipType keeps the area locator unchanged (the wall is the
-    // temporal flag, not the diffusion block's presence).
-    let mut i = intent();
-    i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": "qwen_image", "vae": "vae.safetensors"});
-    i["regions"] = json!([{"area": area, "prompt": "x"}]);
-    compile(&i).expect("qwen_image is not temporal-latent: the area locator rides");
+    i["dials"] = json!([{"dial":"dials/b.safetensors","strength":4}]);
+    assert!(compile(&i)
+        .unwrap_err()
+        .contains("MOSS-Image and Krea 2 image families"));
+}
+
+#[tokio::test]
+async fn image_dials_need_the_rack_node_and_the_dial_file_on_the_backend() {
+    for missing in ["", "MAIDialRack", "file"] {
+        let mut info = nodes();
+        info["UNETLoader"] = json!({"input":{"required":{"unet_name":[["sd/model.safetensors"]]}}});
+        info["CLIPLoader"] =
+            json!({"input":{"required":{"clip_name":[["qwen.safetensors"]],"type":[["krea2"]]}}});
+        info["VAELoader"] = json!({"input":{"required":{"vae_name":[["qwen-vae.safetensors"]]}}});
+        info["MAIDialRack"] = json!({"input":{},"output":["MODEL"]});
+        info["LoraLoader"] = json!({"input":{"required":{"lora_name":[["dials/a.safetensors"]]}}});
+        match missing {
+            "file" => info["LoraLoader"]["input"]["required"]["lora_name"][0] = json!([]),
+            "" => {}
+            node => {
+                info.as_object_mut().unwrap().remove(node);
+            }
+        }
+        let (base, task) = server(move |_, _| (200, info.to_string())).await;
+        let mut i = qwen_intent();
+        i.as_object_mut().unwrap().remove("nativeImageReference");
+        i["diffusion"]["clipType"] = json!("krea2");
+        i["diffusion"]["family"] = json!("krea-2");
+        i["family"] = json!("krea-2");
+        i["dials"] = json!([{"dial":"dials/a.safetensors","strength":-2}]);
+        let result = Jobs::default().prepare(base, i).await;
+        assert_eq!(result.is_ok(), missing.is_empty(), "{missing}: {result:?}");
+        if let Err(error) = result {
+            assert!(
+                error.contains(if missing == "file" {
+                    "dials/a.safetensors"
+                } else {
+                    missing
+                }),
+                "{error}"
+            );
+        }
+        task.abort();
+    }
 }
 
 /// The H3 law: an H3 row carrying regions refuses by name BEFORE any graph is built — the

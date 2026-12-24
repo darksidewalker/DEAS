@@ -1,7 +1,8 @@
-import { useCallback, useId, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type Ref } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
-import { DIAL_LEVEL, DIAL_ROWS, DIAL_SLIDER, DIAL_STEP, dialCurveOutline, dialLabel, dialName, dialStrength, type DialCurveConflict, type DialGate, type DialRow } from '../../lib/dials';
+import { DIAL_FAMILY_H3, DIAL_IMAGE_SLIDER, DIAL_LEVEL, DIAL_ROWS, DIAL_SLIDER, DIAL_STEP, dialCurveOutline, dialLabel, dialName, dialStrength, type DialCurveConflict, type DialGate, type DialRow } from '../../lib/dials';
 import type { H3DialCurve } from '../../lib/videoIntent';
+import { usePointerReorder } from '../../components/usePointerReorder';
 import { dialMarks, dialOtherFamily, dialOvercooked, dialSliderRange, dialStartStrength, type DialInfo, type DialInfoMap, type DialInfoState } from '../../lib/dialInfo';
 
 /** Read-only picture of a row's time curve (authored corners over the clip); editing lives in the rack dialog. */
@@ -39,9 +40,11 @@ function DialFacts({info,over,id}:{info:DialInfo;over:number|null;id:string}){
  * such files are not offered for adding) says so: the node refuses it on a MiniMax H3 model, and the Workbench blocks Run while it is on.
  * A row without an entry keeps the fallbacks (file name, ±3). `infoStatus` `unavailable` adds a small note; it never disables anything.
  * `onCommit` is called when a strength gesture ends (the slider's or the number field's own `change` commit, pointer up, key up, blur), so a caller with an
- * undo history (the rack dialog) can keep one drag as one step and the next edit as another.
+ * undo history (the rack dialog) can keep one drag as one step and the next edit as another. The grip in front of a row reorders it (drag, or
+ * the up and down keys); the order is for reading, the rack adds the rows up.
+ * `model` is the pack's name for the family in use and `still` says it is an image family: no time curves, a wider slider, its own hint (`hint`).
  */
-export function DialStrip({value,onChange,files,listed,gate,seconds,onRead,onOpenRack,rackRef,onOpenPresets,conflicts,info,infoStatus,onRefreshInfo,onCommit,onOpenCreate}:{value:readonly DialRow[];onChange:(next:DialRow[])=>void;files:readonly string[];listed?:readonly string[];gate:DialGate;seconds:number;onRead?:()=>void;onOpenRack?:()=>void;rackRef?:Ref<HTMLButtonElement>;onOpenPresets?:()=>void;conflicts?:readonly DialCurveConflict[];info?:DialInfoMap;infoStatus?:DialInfoState['status'];onRefreshInfo?:()=>void;onCommit?:()=>void;onOpenCreate?:()=>void}){
+export function DialStrip({value,onChange,files,listed,gate,seconds,onRead,onOpenRack,rackRef,onOpenPresets,conflicts,info,infoStatus,onRefreshInfo,onCommit,onOpenCreate,model=DIAL_FAMILY_H3,still=false,hint='studio.dials.hint'}:{value:readonly DialRow[];onChange:(next:DialRow[])=>void;files:readonly string[];listed?:readonly string[];gate:DialGate;seconds:number;onRead?:()=>void;onOpenRack?:()=>void;rackRef?:Ref<HTMLButtonElement>;onOpenPresets?:()=>void;conflicts?:readonly DialCurveConflict[];info?:DialInfoMap;infoStatus?:DialInfoState['status'];onRefreshInfo?:()=>void;onCommit?:()=>void;onOpenCreate?:()=>void;model?:string;still?:boolean;hint?:string}){
  const {t}=useI18n(),uid=useId();
  // React's onChange is the input event; the browser's own `change` is the commit (slider released, number field left or Enter).
  // A slider key that is held down repeats and commits each time: those stay one gesture until the key is released.
@@ -58,6 +61,13 @@ export function DialStrip({value,onChange,files,listed,gate,seconds,onRead,onOpe
  // A half-typed number ("-", "1.") stays in the field without rewriting the row.
  const [draft,setDraft]=useState<{index:number;text:string}|null>(null);
  const patch=(index:number,next:Partial<DialRow>)=>onChange(value.map((r,i)=>i===index?{...r,...next}:r));
+ // The same dial may sit in the rack twice (a preset): its name and which one it is identify a row through a reorder.
+ const keys=value.map((r,i)=>`${dialName(r.dial)}#${value.slice(0,i).filter(o=>dialName(o.dial)===dialName(r.dial)).length}`);
+ const [moved,setMoved]=useState('');
+ const reorder=usePointerReorder(keys,next=>onChange(next.flatMap(k=>{const r=value[keys.indexOf(k)];return r?[r]:[];})),{rowSelector:'[data-dial-key]',keyAttribute:'data-dial-key',
+  onMoved:(key,position)=>setMoved(t('loraSets.moved',{name:dialLabel(key.replace(/#\d+$/,'')),position:String(position),total:String(value.length)}))});
+ useEffect(()=>setDraft(null),[keys.join('\n')]);
+ const least=still?DIAL_IMAGE_SLIDER:DIAL_SLIDER;
  const strength=(index:number,text:string)=>{const n=dialStrength(text);if(n!==undefined)patch(index,{strength:n});};
  const offered=files.filter(f=>!value.some(r=>dialName(r.dial)===f));
  const full=value.length>=DIAL_ROWS;
@@ -77,23 +87,24 @@ export function DialStrip({value,onChange,files,listed,gate,seconds,onRead,onOpe
    {!gate&&full&&<small role="status">{addReason}</small>}
    {!gate&&listed&&!files.length&&<small data-dials-empty>{t('studio.dials.none')}</small>}
   </div>
-  {value.length>0&&<ul className="wb-dial-rows" aria-label={t('studio.dials.rows')}>{value.map((row,index)=>{
+  {value.length>0&&<div ref={reorder.panel} {...reorder.events} onPointerUp={e=>{reorder.events.onPointerUp(e);onCommit?.();}}><ul className="wb-dial-rows" aria-label={t('studio.dials.rows')}>{value.map((row,index)=>{
    const name=dialLabel(row.dial),on=row.on!==false,missing=!!listed&&!listed.includes(dialName(row.dial));
-   const about=info?.[dialName(row.dial)],range=about?dialSliderRange(about):{min:-DIAL_SLIDER,max:DIAL_SLIDER},over=dialOvercooked(about,row.strength);
+   const about=info?.[dialName(row.dial)],range=dialSliderRange(about,least),over=dialOvercooked(about,row.strength);
    const noteText=about?[about.description,about.pipeline,about.notes].some(Boolean):false,open=noteText&&noted.includes(row.dial);
-   const foreign=dialOtherFamily(about);
+   const foreign=dialOtherFamily(about,model);
    const factsId=`${uid}facts${index}`,noteId=`${uid}note${index}`;
-   return <li key={`${index}:${row.dial}`} className="wb-dial-row" data-dial-row={row.dial} data-dial-state={!on?'off':missing?'missing':'on'} data-dial-info={about?'known':undefined} data-dial-family={foreign?'other':undefined}>
+   return <li key={keys[index]} className={`wb-dial-row${reorder.dragging===keys[index]?' is-dragging':''}`} data-dial-key={keys[index]} data-dial-row={row.dial} data-dial-state={!on?'off':missing?'missing':'on'} data-dial-info={about?'known':undefined} data-dial-family={foreign?'other':undefined}>
+    {value.length>1&&<button type="button" className="wb-dial-grip" data-dial="move" aria-label={t('loraSets.reorder',{name})} title={t('loraSets.reorderHelp')} {...reorder.handle(keys[index])} onKeyUp={onCommit}><span aria-hidden="true">⠿</span></button>}
     <input type="checkbox" data-dial="on" aria-label={t('studio.dials.on',{name})} checked={on} onChange={e=>patch(index,{on:e.target.checked})}/>
     <span className="wb-dial-name" title={row.dial}>{name}</span>
     {noteText&&<button type="button" className="wb-dock-action wb-dial-about" data-dial="about" aria-expanded={open} aria-controls={noteId} aria-label={t('studio.dials.info.about',{name})} title={about!.description||t('studio.dials.info.about',{name})}
      onClick={()=>setNoted(old=>old.includes(row.dial)?old.filter(d=>d!==row.dial):[...old,row.dial])}><span aria-hidden="true">ⓘ</span></button>}
     {missing&&<small role="alert" data-dial-missing>{t('studio.dials.missing')}</small>}
-    {foreign&&<small role="alert" data-dial-other-family={about!.family}>{t('studio.dials.otherFamily',{family:about!.family!})}</small>}
+    {foreign&&<small role="alert" data-dial-other-family={about!.family}>{t('studio.dials.otherFamily',{family:about!.family!,model})}</small>}
     <span className="wb-dial-slide">
      <span className="wb-dial-track">
       <input type="range" data-dial="slider" ref={committed} onPointerUp={onCommit} onKeyDown={()=>{held.current=true;}} onKeyUp={release} onBlur={release} aria-label={t('studio.dials.strength',{name})} aria-describedby={about?factsId:undefined} disabled={!!gate} min={range.min} max={range.max} step={DIAL_STEP} value={Math.min(range.max,Math.max(range.min,row.strength))} onChange={e=>{setDraft(null);strength(index,e.target.value);}}/>
-      {dialMarks(about).map(m=><i key={`${m.side}${m.kind}`} className="wb-dial-mark" data-dial-mark={`${m.side}-${m.kind}`} data-dial-mark-at={fmt(m.strength)} style={{'--at':m.at} as CSSProperties} title={`${t(`studio.dials.info.${m.kind}`,{value:fmt(m.value)})} (${fmt(m.strength)})`}/>)}
+      {dialMarks(about,least).map(m=><i key={`${m.side}${m.kind}`} className="wb-dial-mark" data-dial-mark={`${m.side}-${m.kind}`} data-dial-mark-at={fmt(m.strength)} style={{'--at':m.at} as CSSProperties} title={`${t(`studio.dials.info.${m.kind}`,{value:fmt(m.value)})} (${fmt(m.strength)})`}/>)}
      </span>
      {about&&(about.negative||about.positive)&&<span className="wb-dial-sides" data-dial-sides>
       <span data-dial-side="neg" title={t('studio.dials.info.negative',{label:about.negative||'—'})}>{about.negative}</span>
@@ -110,7 +121,8 @@ export function DialStrip({value,onChange,files,listed,gate,seconds,onRead,onOpe
      {about!.pipeline&&<p data-dial-note-part="pipeline">{t('studio.dials.info.pipeline',{text:about!.pipeline})}</p>}
      {about!.notes&&<p data-dial-note-part="notes">{t('studio.dials.info.notes',{text:about!.notes})}</p>}
     </div>}
-   </li>;})}</ul>}
-  <p className="wb-dials-hint">{t('studio.dials.hint')}</p>
+   </li>;})}</ul></div>}
+  <p className="wb-dials-moved" aria-live="polite" data-dials-moved>{moved}</p>
+  <p className="wb-dials-hint">{t(hint)}</p>
  </fieldset>;
 }

@@ -8,6 +8,7 @@ import { defaultVideoOutput, isVideoEnhanceIntent, isVideoIntent, videoFrames } 
 import { aceDurationStep, aceMusicProfile, isAceMusicFlashIntent, isAceMusicIntent, isAceSettings, isMusicIntent, type AceStepMusicIntent } from '../../lib/musicIntent';
 import { defaultOptions, type OptionsPref } from './OptionsPanel';
 import { relativeMediaPath } from '../../lib/media';
+import { fromRegions } from '../../lib/regions';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
 
 /** Historical data only: these identities never grant live job or filesystem authority. */
@@ -167,6 +168,8 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
   // These fields require editor pixels/geometry or independent second-pass controls.
   // They are never approximated from a different current editor source.
   for(const key of ['inputMask','inpaintCrop','inputLayers','inputResize','upscaleModel'] as const)if(intent[key]!==undefined)unsupported.push(key);
+  // Studio draws boxes; a region painted as a mask file (Agent API) has none to restore.
+  if(fromRegions(intent.regions).dropped)unsupported.push('regions');
   if(intent.inputImage&&intent.sigmas&&intent.denoise!==1)unsupported.push('sigmas');
   const effectiveGrid=intent.nativeImageReference?.method==='qwen-image-2.1'?32:family?.multiple??16;
   if((intent.inputImage||intent.nativeImageReference?.method==='qwen-image-2.1')&&(intent.width%effectiveGrid!==0||intent.height%effectiveGrid!==0))unsupported.push('effective dimensions');

@@ -280,6 +280,19 @@ test('the rack reducer edits the selected lane and undoes every step made in the
   expect([s.future.length, s.row]).toEqual([0, -1]);
 });
 
+test('a reorder keeps the selected lane on its dial and is one undo step per gesture', () => {
+  const [a, b, c] = [...rows(), { dial: 'dials/c.safetensors', strength: 1 }] as DialRow[];
+  let s = rackReduce(rackState([a, b, c]), { type: 'select', row: 1, point: 1 });
+  s = rackReduce(s, { type: 'rows', rows: [a, c, b] });
+  expect([s.row, s.point, s.past.length]).toEqual([2, 1, 1]);
+  s = rackReduce(s, { type: 'rows', rows: [b, a, c] });
+  expect([s.row, s.point, s.past.length]).toEqual([0, 1, 1]);
+  s = rackReduce(rackReduce(s, { type: 'gesture' }), { type: 'rows', rows: [a, b, c] });
+  expect([s.row, s.past.length]).toEqual([1, 2]);
+  // A row removed before the selected one moves the selection with it.
+  expect(rackReduce(s, { type: 'rows', rows: [b, c] })).toMatchObject({ row: 0, point: 1 });
+});
+
 test('separate strip gestures are separate undo steps; one drag stays one', () => {
   const strength = (s: RackState, v: number): RackAction => ({ type: 'rows', rows: s.rows.map((r, i) => i ? r : { ...r, strength: v }) });
   const on = (s: RackState, v: boolean): RackAction => ({ type: 'rows', rows: s.rows.map((r, i) => i ? r : { ...r, on: v }) });

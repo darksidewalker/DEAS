@@ -62,6 +62,10 @@ struct Family {
     multiple: Option<u64>,
     #[serde(default, rename = "temporalLatent")]
     temporal_latent: bool,
+    /// Image families the Dial Rack steers (docs/DIALS.md): the pack's own family name, which a dial
+    /// file records as `model_family`. MiniMax H3 is not declared here; its rack has its own arms.
+    #[serde(default)]
+    dials: Option<String>,
     architectures: Vec<String>,
     bases: Vec<String>,
     model: Vec<Vec<String>>,
@@ -222,6 +226,14 @@ pub(crate) fn image_recipe(clip_type: &str) -> ImageRecipe {
 /// Recipe by explicit family id: families that share a CLIP type (Chroma / Chroma Radiance) differ in latent.
 pub(crate) fn image_recipe_by_id(id: &str) -> Option<ImageRecipe> {
     families().iter().find(|f| f.id == id).map(recipe_of)
+}
+
+/// True for an image family whose text path the pinned Dial Rack knows (MOSS-Image, Krea 2).
+/// Explicit family id only, like `canvas_grid`: a CLIP type does not name a model.
+pub(crate) fn image_dials(family_id: Option<&str>) -> bool {
+    family_id
+        .and_then(|id| families().iter().find(|f| f.id == id))
+        .is_some_and(|f| f.dials.is_some())
 }
 
 /// The canvas grid a family's pictures sit on: its `multiple` in the bundled family

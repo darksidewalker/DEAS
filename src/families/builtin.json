@@ -24,7 +24,7 @@
     "defaults": { "width": 1024, "height": 1024, "steps": 30, "cfg": 4, "sampler": "er_sde", "scheduler": "simple" }
   },
   {
-    "id": "moss-image", "imagePrompting": "moss-image", "multiple": 16, "name": "MOSS-Image", "forge": "MOSS", "loader": "diffusion", "pipelines": ["t2i", "i2i"],
+    "id": "moss-image", "dials": "MOSS-Image", "imagePrompting": "moss-image", "multiple": 16, "name": "MOSS-Image", "forge": "MOSS", "loader": "diffusion", "pipelines": ["t2i", "i2i"],
     "components": {"textEncoders": ["qwen3.5-9b"], "vaes": ["flux2-vae"]},
     "clipType": "moss_image", "skipLayerCount": 42, "textEncoders": ["qwen3.5_9b", "qwen3.5-9b", "qwen35_9b"], "vaes": ["flux2-vae", "flux2_vae"],
     "latent": "EmptyFlux2LatentImage",
@@ -249,7 +249,7 @@
     "defaultsNote": "Comfy-Org Text to Image (Z-Image-Turbo) blueprint: 8 steps, cfg 1, res_multistep/simple, ModelSamplingAuraFlow shift 3, zeroed negative. Z-Image Base uses 25-30 steps at cfg 3-5 with an encoded negative prompt, so it is not covered by this entry. The header rule matches Lumina2 key sets too; add a shape rule before adding a Lumina2 family."
   },
   {
-    "id": "krea-2", "temporalLatent": true, "imagePrompting": "krea-2", "multiple": 16, "name": "Krea 2", "forge": "Krea2", "loader": "diffusion", "pipelines": ["t2i", "i2i"],
+    "id": "krea-2", "dials": "Krea 2", "temporalLatent": true, "imagePrompting": "krea-2", "multiple": 16, "name": "Krea 2", "forge": "Krea2", "loader": "diffusion", "pipelines": ["t2i", "i2i"],
     "components": {"textEncoders": ["qwen3-vl-4b"], "vaes": ["wan-2.1-vae"]},
     "clipType": "krea2", "textEncoders": ["qwen3vl_4b", "qwen3-vl-4b", "qwen_3_vl_4b"], "vaes": ["qwen_image_vae", "wan_2.1_vae"],
     "architectures": ["krea-2", "krea2"], "bases": ["Krea 2"],

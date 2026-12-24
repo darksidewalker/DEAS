@@ -1698,31 +1698,6 @@ pub(crate) fn fill_at(
     };
     check_image_canvas(&plan)?;
     check_pairing_laws(&plan, input_root)?;
-    // PR13 stage 1 — the area/temporal wall, the refine.tiled law's sibling at the queue
-    // door (the compile mirror is `jobs::compile`'s own check before any graph is built).
-    // It answers AFTER the H3 pairing law on purpose: regions never ride the H3 arms at
-    // all, so an H3 row with an area region is the pairing law's refusal, not this one.
-    // The law itself: an `area` locator compiles to the stock ConditioningSetArea-
-    // Percentage, which stores a 4-value percentage tuple; a temporal-latent family's
-    // empty latent is unsqueezed to 5-D and the area resolves against 3 dims, so the row
-    // buys the card and dies at the backend's sampler with `tuple index out of range`
-    // (measured live: every anima/krea-2 area row fails identically). MASK-only rows on
-    // a temporal family are ADMITTED — they measure 3/3 renders done. The recipe is what
-    // the row's own `family` / `diffusion` resolve to, so the door asks the compiler's
-    // OWN chain (`jobs::image_recipe_of`), the same chain the refine.tiled check above
-    // rides, and it is keyed off the temporal flag, NEVER family names: a future 3-D-latent
-    // family inherits the wall.
-    if plan.extras.contains_key("regions")
-        && crate::jobs::image_recipe_of(Some(plan.family.as_str()), plan.slots.diffusion.as_ref())
-            .temporal_latent
-        && plan.extras["regions"]
-            .as_array()
-            .is_some_and(|entries| entries.iter().any(|entry| entry.get("area").is_some()))
-    {
-        return Err(ApiError::new(ErrorKind::ModeUnsupported).with_hint(
-            "Invalid regions: area locators do not support temporal latent families - this row resolves to a temporal-latent image recipe; replace each area locator with a mask locator or pick a family whose image recipe is not temporal".to_owned(),
-        ));
-    }
     // PR13 stage 2 leg B — the invoke-style wall at the door, widened (the compile mirror is
     // `jobs::compile`'s own check): style:"invoke" regions compile to the DaSiWa pack's
     // per-family invoke node (anima -> DaSiWaRegionalAnimaPrompting, krea-2 ->
@@ -2558,13 +2533,14 @@ fn check_video_ranges(family: &str, fields: &[ResolvedField]) -> Result<(), ApiE
 /// curve is sampled against a clip's clock, and a still has no clip, so a row
 /// carrying it refuses here by name (the compile mirror is
 /// `jobs_video::validate_still_dials`). The arm-engagement pairing
-/// (`h3Edit.ref2img: true`) rides `check_pairing_laws`, which sees the whole row.
+/// (`h3Edit.ref2img: true`) rides `check_pairing_laws`, which sees the whole row. MOSS-Image and
+/// Krea 2 take the rack without an arm (`model_families::image_dials`).
 fn check_still_dial_rack(family: &str, value: &Value) -> Result<(), ApiError> {
     let invalid = |hint: String| ApiError::new(ErrorKind::BodyInvalid).with_hint(hint);
     let mode_unsupported = |hint: String| ApiError::new(ErrorKind::ModeUnsupported).with_hint(hint);
-    if !crate::jobs_video::is_h3(family) {
+    if !crate::jobs_video::is_h3(family) && !crate::model_families::image_dials(Some(family)) {
         return Err(mode_unsupported(format!(
-            "'dials' is the experimental Dial Rack; it rides MiniMax H3 video rows or the MiniMax H3 still-image Director arm (h3Edit.ref2img); family '{family}' has no rack"
+            "'dials' is the experimental Dial Rack; it rides MiniMax H3 video rows or the MiniMax H3 still-image Director arm (h3Edit.ref2img), and MOSS-Image and Krea 2 image rows; family '{family}' has no rack"
         )));
     }
     let rows = value.as_array().ok_or_else(|| {
@@ -5749,7 +5725,11 @@ fn check_pairing_laws(
     // (`jobs::compile`) refuses the rack off the arm with the same story; the
     // family wall, the cap and the row grammar already answered at the request
     // tier (`check_still_dial_rack`).
-    if has("dials") && !crate::jobs::h3_ref2img_engaged(extras.get("h3Edit")) {
+    // MOSS-Image and Krea 2 carry it on their own model chain and engage no arm.
+    if has("dials")
+        && !crate::jobs::h3_ref2img_engaged(extras.get("h3Edit"))
+        && !crate::model_families::image_dials(Some(plan.family.as_str()))
+    {
         return Err(refusal(
             "dials",
             "the rack rides the h3Edit.ref2img Director still arm on image rows (or a MiniMax H3 video row); this row engages neither",
@@ -6273,49 +6253,42 @@ mod tests {
         .expect("untiled refine on a temporal family stays legal");
     }
 
-    /// The queue-time half of the area/temporal wall (the refine.tiled trap's sibling,
-    /// measured live: every anima/krea-2 area-region row died at the backend's sampler
-    /// AFTER the cycle had bought the card - the stock area node's percentage tuple cannot
-    /// be resolved against the family's 3-D latents). The door answers `modeUnsupported`
-    /// naming the law and the fix; MASK-only regions on the same families are ADMITTED
-    /// (measured working); a non-temporal family admits both locators unchanged.
+    /// Area locators ride every image family: on a temporal-latent one the compiler draws the
+    /// rectangle as a mask (`jobs::compile`), so the door has no wall of its own.
     #[test]
-    fn area_regions_on_a_temporal_latent_family_refuse_at_the_queue() {
-        let area = r#"{"regions":[{"area":{"x":0,"y":0,"width":0.5,"height":0.5},"prompt":"x"}]}"#;
-        for family in ["anima", "krea-2"] {
-            let refused = body(
-                fill(family, "t2i", None, &sheet("{}"), Some(&extras(area)))
-                    .expect_err("the temporal family refuses the area locator at the queue"),
-            );
-            assert_eq!(refused["reason"], "modeUnsupported");
-            assert!(
-                hint_names(
-                    &refused,
-                    "area locators do not support temporal latent families"
-                ),
-                "names the law: {refused}"
-            );
-            assert!(
-                hint_names(&refused, "replace each area locator with a mask locator"),
-                "names the fix: {refused}"
-            );
-        }
-        // A MIXED row refuses too: one area entry behind a legal mask still carries it.
+    fn area_regions_ride_temporal_latent_families_too() {
         let mixed = r#"{"regions":[{"mask":"deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png","prompt":"x"},{"area":{"x":0,"y":0,"width":0.5,"height":0.5},"prompt":"y"}]}"#;
-        let refused = body(
-            fill("krea-2", "t2i", None, &sheet("{}"), Some(&extras(mixed)))
-                .expect_err("one area entry refuses the row"),
-        );
-        assert_eq!(refused["reason"], "modeUnsupported");
-        // MASK-only regions on a temporal family are admitted (measured working).
-        let masks = r#"{"regions":[{"mask":"deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png","prompt":"x"}]}"#;
-        let admitted = fill("anima", "t2i", None, &sheet("{}"), Some(&extras(masks)))
-            .expect("mask regions on a temporal family ride")
-            .plan();
-        assert!(admitted.extras.contains_key("regions"));
-        // A non-temporal family admits both locators unchanged.
-        fill("sdxl", "t2i", None, &sheet("{}"), Some(&extras(area)))
-            .expect("sdxl's recipe is not temporal-latent, so the area locator rides");
+        for family in ["anima", "krea-2", "sdxl"] {
+            let admitted = fill(family, "t2i", None, &sheet("{}"), Some(&extras(mixed)))
+                .expect("area and mask regions ride")
+                .plan();
+            assert!(admitted.extras.contains_key("regions"));
+        }
+    }
+
+    /// MOSS-Image and Krea 2 take the rack without an arm (no `h3Edit`), and no time curve.
+    #[test]
+    fn the_rack_rides_moss_and_krea_image_rows() {
+        let row = |family: &str, dials: &str| {
+            fill(
+                family,
+                "t2i",
+                None,
+                &sheet("{}"),
+                Some(&extras(&format!(r#"{{"dials":{dials}}}"#))),
+            )
+        };
+        for family in ["moss-image", "krea-2"] {
+            let plan = row(family, r#"[{"dial":"dials/a.safetensors","strength":4}]"#)
+                .expect("the image rack rides")
+                .plan();
+            assert!(plan.extras.contains_key("dials"));
+            let refused = body(
+                row(family, r#"[{"dial":"dials/a.safetensors","strength":4,"time":{"type":"keys","points":[[0,0],[1,1]],"unit":"seconds"}}]"#)
+                    .expect_err("a still has no clip clock"),
+            );
+            assert!(hint_names(&refused, "clip clock"), "{refused}");
+        }
     }
 
     /// PR13 stage 2 leg B — the invoke-style walls at the queue (the compile-side mirrors are
@@ -7385,8 +7358,7 @@ mod tests {
     /// the inpaint leg preserves the unmasked source while the regions chain pushes
     /// regional prompts into the edited sections in ONE render. The row fills (no
     /// modeUnsupported); the compiler composes the two legs (pinned in jobs_tests). A
-    /// mask locator is used because anima is a temporal-latent family whose area locators
-    /// refuse at the compile's temporal wall — the owner's fine-detail lanes are mask-shaped.
+    /// mask locator is used because the owner's fine-detail lanes are mask-shaped.
     #[test]
     fn inpaint_admits_regions_by_the_mode_wall() {
         let sheet = sheet(r#"{"families":{"anima":{"denoise":0.8}}}"#);
