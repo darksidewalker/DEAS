@@ -79,6 +79,8 @@ Describe has its own model pick (it does not change the model Prompt Forge write
 
 **Temperature** (0–1.5, default 0.2) and **Repeat penalty** (0–2, default 0; sent as the server's presence penalty) are PromptForge's sliders and are remembered. At 0.2 with no penalty small vision models can repeat whole sentences; Qwen's own advice for its vision models is 0.7 with 1.5. On one picture whose tags said `horse_girl`, the 27B described a centaur in 2 of 3 runs at 0.2 and in none of 4 at 0.7/1.5 — a small sample, but a reason the sliders are there. A model that cannot see pictures is refused with a plain message: Ollama is asked up front (`/api/show` capabilities); an OpenAI-compatible server's refusal of the picture is translated; local GGUF models cannot read pictures. **Stop** ends it and keeps what was written.
 
+*"The answer was cut off partway"*: the LLM server closed the answer before the model finished. The half description is not used; run Describe again.
+
 ## Frame picker
 
 A video opens as a strip of every frame (every *k*-th past 2,000 frames; the arrows still step one at a time).

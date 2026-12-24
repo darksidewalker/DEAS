@@ -132,6 +132,10 @@ Local unsigned build of `fa31b2fa` in a separate worktree (no hosted CI); tag `v
 
 **Binaries.** glibc floor 2.39, `ldd` clean, both embed the current frontend bundle. **Not tested:** `deas.exe` was cross-built and never started on Windows; no GPU run of the new LTX scenes, clip refinement or streamed post output; no deb, AppImage or NSIS bundle.
 
+## An answer the LLM server cut off (2026-12-24, 0.4.31 working tree)
+
+A local proxy closed a real streamed answer after 40 chunks. Main saved the half sentence as the finished answer; now it is the cut-off error and only the question stays in the history. In a release build on Windows 10 Chat showed the error, **Retry** then answered, and Stop kept the part written. Unit tests cover the OpenAI and Ollama shapes, a clean end without a finish reason, Stop, and the retry without a rejected field. Not run live: Ollama, Describe. Answers received whole (the Prompt Forge writer) and local GGUF models do not use this path.
+
 ## Release 0.4.28 (published)
 
 Published as GitHub release `v0.4.28` (Latest, not a draft, not a prerelease), from source commit `e3c3faf7f9da8cda2342d33a8f7cddfe974344b2` (tree `26ee16b7216de5ab2319075a9cc6153cf0a66a5e`); the tag pins the built commit on both remotes. Rolls up the untagged 0.4.25–0.4.27. No hosted release CI: the four-asset set was built and published locally on the owner workstation — unsigned — via `bash build-linux.sh --release`, which staged `artifacts/releases/v0.4.28/` (Linux + cargo-xwin Windows, `SHA256SUMS`, `BUILD-MANIFEST.json`) and rebuilt the loose `artifacts/deas-linux-amd64` with a hash identical to the staged asset. Both binaries embed the current frontend bundle (`index-BgVV7hOK.js`).
