@@ -64,7 +64,7 @@ pub struct Freed {
     pub skipped: Option<String>,
 }
 
-fn base(config: &LlmConfig) -> String {
+pub(super) fn base(config: &LlmConfig) -> String {
     let b = config.base_url.trim().trim_end_matches('/');
     b.strip_suffix("/v1").unwrap_or(b).to_string()
 }
@@ -77,7 +77,7 @@ fn remote(base: &str) -> bool {
         .is_some_and(|s| s.contains(base))
 }
 
-fn client() -> Result<Client, String> {
+pub(super) fn client() -> Result<Client, String> {
     Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(10))
@@ -85,7 +85,15 @@ fn client() -> Result<Client, String> {
         .map_err(|e| e.to_string())
 }
 
-fn with_key(r: reqwest::RequestBuilder, config: &LlmConfig) -> reqwest::RequestBuilder {
+/// A model name as one path of llama-swap's (its slashes stay).
+pub(super) fn in_path(model: &str) -> String {
+    model
+        .replace('%', "%25")
+        .replace('?', "%3F")
+        .replace('#', "%23")
+}
+
+pub(super) fn with_key(r: reqwest::RequestBuilder, config: &LlmConfig) -> reqwest::RequestBuilder {
     if config.api_key.trim().is_empty() {
         r
     } else {
@@ -189,13 +197,7 @@ async fn unload(client: &Client, config: &LlmConfig, kind: Kind, model: &str) ->
         Kind::Ollama => client
             .post(format!("{base}/api/generate"))
             .json(&json!({ "model": model, "keep_alive": 0 })),
-        Kind::LlamaSwap => client.post(format!(
-            "{base}/api/models/unload/{}",
-            model
-                .replace('%', "%25")
-                .replace('?', "%3F")
-                .replace('#', "%23")
-        )),
+        Kind::LlamaSwap => client.post(format!("{base}/api/models/unload/{}", in_path(model))),
         // Basalt unloads the engine as a whole: no model name in the path. It wants a
         // JSON content type even for an empty body (Basalt 415s without it).
         Kind::Basalt => client

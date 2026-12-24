@@ -28,6 +28,7 @@ const sends = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_c
 
 beforeEach(() => {
   localStorage.clear(); localStorage.setItem('deas.locale.v1', 'en');
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.open = true; } });
   settings = { search: 'off', searxngUrl: '' };
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const a = args as Record<string, any>;
@@ -351,4 +352,177 @@ it('Retry is hidden until a question exists and while an answer is written', asy
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   await act(async () => { reply.resolve({ role: 'assistant', content: 'hello', pictures: 0, prompts: [], citations: [], tools: [], at: 4 }); });
   await screen.findByRole('button', { name: 'Retry' });
+});
+
+const report = (used: number, more = {}) => ({ limit: 10_000, used, askAt: 0.7, fullAt: 0.95, parts: { conversation: used - 3000, pictures: 0, summary: 0, instructions: 3000, work: 0, search: 0 }, canCompact: true, canContinue: true, ...more });
+const NEW = 'a0000000-0000-4000-8000-000000000002';
+const compacted = { upto: 0, summary: 'They want a fox.', fromTitle: old.title };
+/** Rust's side of a long chat: held back until a choice is sent, then answered. */
+function longChat(share: ReturnType<typeof report>, answer?: (request: any) => Promise<unknown>) {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const a = args as Record<string, any>;
+    if (command === 'native_chat_context') return share;
+    if (command === 'native_chat_send') {
+      if (!a.request.longChat) { a.onEvent.onmessage({ event: 'long', report: share }); throw 'The chat is long'; }
+      if (answer) return answer(a.request);
+      a.onEvent.onmessage({ event: 'chat', id: a.request.longChat === 'new' ? NEW : ID, title: 't', compacted: a.request.longChat === 'new' ? compacted : a.request.longChat === 'compact' ? { upto: 1, summary: 'Asked about LTX.' } : null });
+      return { role: 'assistant', content: 'A fox.', pictures: 0, prompts: [], citations: [], tools: [], at: 3 };
+    }
+    return base(command, args);
+  });
+}
+async function sendIntoOldChat(picture = false) {
+  render(<I18nProvider><Chat endpoint="http://127.0.0.1:8188" root="/env" onSend={vi.fn()}/></I18nProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: old.title }));
+  await screen.findByText('flowing paragraph');
+  if (picture) {
+    fireEvent.change(document.querySelector('[data-chat-picture]')!, { target: { files: [new File([new Uint8Array([137, 80, 78, 71])], 'fox.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(document.querySelectorAll('.chat-pic')).toHaveLength(1));
+  }
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'draw a fox' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+}
+const choices = () => [...document.querySelectorAll('[data-chat-long-choice]')].map(b => b.getAttribute('data-chat-long-choice'));
+const box = () => screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+
+it.each([[6_999, 'ok', '69'], [7_000, 'high', '70'], [9_499, 'high', '94'], [9_500, 'full', '95']])('the ring at %i of 10000 tokens is %s', async (used, level, percent) => {
+  longChat(report(used));
+  render(<I18nProvider><Chat endpoint="http://127.0.0.1:8188" root="/env" onSend={vi.fn()}/></I18nProvider>);
+  const ring = await waitFor(() => { const r = document.querySelector('[data-chat-ring]'); expect(r).not.toBeNull(); return r!; });
+  expect(ring.getAttribute('data-chat-ring')).toBe(level);
+  expect(ring.getAttribute('aria-label')).toContain(percent);
+  expect(ring.getAttribute('tabindex')).toBe('0');
+  expect(ring.querySelector('[role="tooltip"]')!.textContent).toMatch(/estimate/i);
+});
+
+it('the ring says so when the server has not told the context size', async () => {
+  longChat(report(9_900, { limit: null, canCompact: false, canContinue: false }));
+  render(<I18nProvider><Chat endpoint="http://127.0.0.1:8188" root="/env" onSend={vi.fn()}/></I18nProvider>);
+  await waitFor(() => expect(document.querySelector('[data-chat-ring]')?.getAttribute('data-chat-ring')).toBe('unknown'));
+  expect(document.querySelector('.chat-ring-fill')).toBeNull();
+  expect(document.querySelector('[data-chat-ring]')!.textContent).not.toContain('%');
+});
+
+it('Cancel on the long-chat question gives the message and picture back', async () => {
+  longChat(report(7_200));
+  await sendIntoOldChat(true);
+  await waitFor(() => expect(choices()).toEqual(['keep', 'compact', 'new']));
+  fireEvent.click(document.querySelector('[data-chat-long-cancel]')!);
+  await waitFor(() => expect(document.querySelector('[data-chat-long]')).toBeNull());
+  expect(box().value).toBe('draw a fox');
+  expect(document.querySelectorAll('.chat-pic')).toHaveLength(1);
+  expect(document.querySelectorAll('[data-chat-msg="user"]')).toHaveLength(1);
+  expect(sends()).toHaveLength(1);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('Keep going sends the same message and is not asked again below the full mark', async () => {
+  longChat(report(7_200));
+  await sendIntoOldChat(true);
+  await waitFor(() => expect(choices()).toHaveLength(3));
+  fireEvent.click(document.querySelector('[data-chat-long-choice="keep"]')!);
+  await screen.findByText('A fox.');
+  expect(sends()[1]).toMatchObject({ id: ID, message: 'draw a fox', longChat: 'keep' });
+  expect(sends()[1].pictures).toEqual(sends()[0].pictures);
+  expect(box().value).toBe('');
+  fireEvent.change(box(), { target: { value: 'and a hat' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(sends()).toHaveLength(3));
+  expect(sends()[2]).toMatchObject({ message: 'and a hat', longChat: 'keep' });
+});
+
+it('Stop before anything was saved gives the message and picture back', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => { if (command === 'native_chat_send') throw 'Stopped. Nothing was changed.'; return base(command, args); });
+  await sendIntoOldChat(true);
+  expect((await screen.findByRole('alert')).textContent).toContain('Stopped');
+  expect(box().value).toBe('draw a fox');
+  expect(document.querySelectorAll('.chat-pic')).toHaveLength(1);
+  expect(document.querySelectorAll('[data-chat-msg="user"]')).toHaveLength(1);
+});
+
+it('after compacting, a chat that was kept going is asked about again', async () => {
+  let share = report(7_200);
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const a = args as Record<string, any>;
+    if (command === 'native_chat_context') return share;
+    if (command === 'native_chat_send') {
+      const choice = a.request.longChat;
+      if (!choice || (choice === 'keep' && share.used >= 9_500)) { a.onEvent.onmessage({ event: 'long', report: share }); throw 'The chat is long'; }
+      a.onEvent.onmessage({ event: 'chat', id: ID, title: 't' });
+      return { role: 'assistant', content: 'A fox.', pictures: 0, prompts: [], citations: [], tools: [], at: 3 };
+    }
+    return base(command, args);
+  });
+  const say = (text: string) => { fireEvent.change(box(), { target: { value: text } }); fireEvent.click(screen.getByRole('button', { name: 'Send' })); };
+  await sendIntoOldChat();
+  await waitFor(() => expect(choices()).toHaveLength(3));
+  fireEvent.click(document.querySelector('[data-chat-long-choice="keep"]')!);
+  await screen.findByText('A fox.');
+  share = report(9_600);
+  say('more');
+  await waitFor(() => expect(choices()).toEqual(['compact', 'new']));
+  fireEvent.click(document.querySelector('[data-chat-long-choice="compact"]')!);
+  await waitFor(() => expect(sends()).toHaveLength(4));
+  await screen.findByRole('button', { name: 'Send' });
+  share = report(7_200);
+  say('later');
+  await waitFor(() => expect(choices()).toHaveLength(3));
+  expect(sends()[4].longChat).toBeUndefined();
+});
+
+it('a full chat does not offer Keep going; compacting marks where the summary starts', async () => {
+  longChat(report(9_600));
+  await sendIntoOldChat();
+  await waitFor(() => expect(choices()).toEqual(['compact', 'new']));
+  fireEvent.click(document.querySelector('[data-chat-long-choice="compact"]')!);
+  await screen.findByText('A fox.');
+  expect(document.querySelector('[data-chat-compacted]')!.textContent).toContain('Asked about LTX.');
+  expect(document.querySelectorAll('[data-chat-msg]')).toHaveLength(4);
+});
+
+it('continuing in a new chat shows only the new message under the summary', async () => {
+  longChat(report(9_600));
+  await sendIntoOldChat();
+  await waitFor(() => expect(choices()).toHaveLength(2));
+  fireEvent.click(document.querySelector('[data-chat-long-choice="new"]')!);
+  await screen.findByText('A fox.');
+  expect(screen.queryByText('flowing paragraph')).toBeNull();
+  expect(document.querySelectorAll('[data-chat-msg]')).toHaveLength(2);
+  expect(document.querySelector('[data-chat-compacted]')!.textContent).toContain('They want a fox.');
+  fireEvent.change(box(), { target: { value: 'more' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(sends()).toHaveLength(3));
+  expect(sends()[2].id).toBe(NEW);
+});
+
+it('a summary that fails gives the message back and says why', async () => {
+  longChat(report(9_600), async () => { throw 'The summary could not be written'; });
+  await sendIntoOldChat(true);
+  await waitFor(() => expect(choices()).toHaveLength(2));
+  fireEvent.click(document.querySelector('[data-chat-long-choice="compact"]')!);
+  expect((await screen.findByRole('alert')).textContent).toContain('The summary could not be written');
+  expect(box().value).toBe('draw a fox');
+  expect(document.querySelectorAll('.chat-pic')).toHaveLength(1);
+});
+
+it('Retry in a long chat is asked too, and Cancel leaves the box alone', async () => {
+  longChat(report(7_200));
+  render(<I18nProvider><Chat endpoint="http://127.0.0.1:8188" root="/env" onSend={vi.fn()}/></I18nProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: old.title }));
+  fireEvent.change(box(), { target: { value: 'half a thought' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(choices()).toHaveLength(3));
+  fireEvent.click(document.querySelector('[data-chat-long-cancel]')!);
+  await waitFor(() => expect(document.querySelector('[data-chat-long]')).toBeNull());
+  expect(box().value).toBe('half a thought');
+  await screen.findByText('flowing paragraph');
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(choices()).toHaveLength(3));
+  fireEvent.click(document.querySelector('[data-chat-long-choice="compact"]')!);
+  await screen.findByText('A fox.');
+  expect(sends()[2]).toMatchObject({ retry: true, longChat: 'compact' });
+  expect(box().value).toBe('half a thought');
 });

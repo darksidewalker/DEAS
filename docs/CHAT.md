@@ -17,6 +17,21 @@
 - **Include what I'm working on:** sends Studio's current prompt, negative prompt, model, size and sampler settings, and your Prompt Forge draft with each message, so you can ask about them directly ("why does this prompt keep giving two people?").
 - **New chat**, and the list of conversations on the left: open, rename (✎) or delete (×, then **Delete?** to confirm). Right-click a conversation for **Rename**, **Pin to top** / **Unpin** and **Delete**. Pinned conversations (📌) stay at the top. Conversations are kept until you delete them; nothing is removed on its own.
 
+## Long chats
+
+A model can only hold so much text at once. The ring beside **Send** shows how full that is, including the message you are writing: blue, amber from 70 %, red from 95 %. Hover it, or reach it with **Tab**, to see what takes the room.
+
+- **From 70 %** your next message opens a question before anything is sent or saved:
+  - **Keep going** sends it as it is. In this chat you are asked again only at 95 %.
+  - **Compact this chat** has the model summarise the older messages. The latest ones, and the last prompt written for each model, still go to it word for word. You keep seeing the whole chat, with a line where the summary ends; click it to read the summary.
+  - **Continue in a new chat** starts a new chat from a summary of this one. The old chat stays exactly as it is.
+- **From 95 %** *Keep going* is no longer offered.
+- **Cancel** puts your text and pictures back in the box. If the summary fails or you press **Stop**, nothing has changed either.
+- **Retry** can compact, but it does not offer a new chat.
+- The numbers are estimates and deliberately high, so the question comes early rather than too late. In our measurements the real count was between two thirds and four fifths of the estimate.
+- A summary is written by the model you chat with and can lose details. It can take from one to several minutes for a very long chat.
+- **Where the limit comes from:** Ollama runs with at most 32,768 tokens, or less if the model holds less. llama.cpp, llama-swap, vLLM, LM Studio and OpenRouter are asked. A local GGUF reports it once it has been loaded. If the server does not say, the ring stays grey, the card says the limit is unknown, and Chat cannot ask you in time.
+
 ## What it can do on its own
 
 The model decides when to use these; what it used is listed under its answer.
@@ -61,6 +76,7 @@ With a search mode chosen, the **Search** button appears beside the message box.
 
 - Chat makes pictures with text-to-image only. Picture editing (change this picture) and video are not in Chat yet; use Generate’s image-to-image and the Prompt Forge tab’s video modes.
 - One picture per answer.
+- A guide or tag result that no longer fits in a nearly full chat is not read; the model is told so and should say it.
 - The family plugin currently provides Prompt Forge modes for **Illustrious/SDXL/Pony, Anima, Krea2, MOSS, Qwen Image 2.1, MiniMax H3, Wan and LTX**. Chat writes the image models’ prompts itself and points video requests to their Forge mode; it never asks you to choose one of the four image writers instead of the requested video model.
 - A guide alone does not establish a compatible simple writer. Explanation-only guides and DEAS user guides never become prompt writers. Unsupported models are refused rather than written from the chat model’s memory or mapped to an unrelated model. The bundled writers currently all have Forge modes; the simple fallback is exercised with a registered-writer fixture, not advertised as extra bundled model support.
 - The LLM must call `write_prompt` for native routing to enforce this policy. A model that ignores tool instructions can still answer in prose; the system prompt explicitly forbids inventing a writer or substituting another model.
@@ -75,4 +91,5 @@ With a search mode chosen, the **Search** button appears beside the message box.
 - Search says *"refused the JSON request (403)"*: enable JSON in SearXNG's `settings.yml`.
 - *"Not drawn: The backend is not running…"* (or no checkpoint, or not text-to-image): fix what it names in Studio → Generate, then **Draw again** or ask again.
 - *"Generate could not start this picture"*: Generate’s own message says why (shown in Studio → Generate and in **Logs**).
+- *"This chat is longer than the model can hold"*: the server refused it. Start a new chat, or pick a model with a larger context.
 - Errors are also written to **Logs**.

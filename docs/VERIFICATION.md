@@ -210,6 +210,32 @@ Fresh gates on the release tree (one chain, private `TMPDIR`): `npm run typechec
 
 Not runtime-accepted (honest gaps): the cross-built `deas.exe` (its first real Windows launch is the acceptance test); a real KJNodes upgrade from the stale `d3cfe21` pin on a throwaway backend (owner acceptance via Backend → Upgrade on the existing environment); deb/AppImage/NSIS installers were skipped (no `patchelf`/`makensis` on the build host).
 
+## Long chats: the ring, the question, compact and new chat (2026-12-24, Windows, 0.4.31 working tree)
+
+**Before.** Nothing handled a chat longer than the context. Ollama (a 4B with `num_ctx` 1,024 and a 1,915-token chat) silently kept 1,003 tokens and answered wrongly; with `truncate: false` it refuses with HTTP 400, which Chat now sends and explains. llama.cpp behind llama-swap refused a 90,670-token chat with a raw HTTP 400 JSON error in the thread; the same chat now opens the question before anything is sent. A local GGUF already refused with its own "too long for the context" message (read from the code, not run).
+
+**The estimate** (UTF-8 bytes / 3, 2,400 per picture) against the server's own `prompt_tokens`, 27B on llama.cpp: always high.
+
+| Chat | Estimate | Real | Ratio |
+| --- | --- | --- | --- |
+| Tags | 8,966 | 6,930 | 1.29 |
+| English | 8,975 | 6,230 | 1.44 |
+| German | 5,596 | 4,305 | 1.30 |
+| Russian | 6,369 | 4,339 | 1.47 |
+| Chinese | 6,672 | 5,038 | 1.32 |
+| Japanese | 7,912 | 5,372 | 1.47 |
+| Korean | 7,582 | 5,563 | 1.36 |
+| One picture | 6,335 | 4,389 | 1.44 |
+| 40 long English messages | 44,512 | 29,174 | 1.53 |
+
+**Real summaries.** Qwen3.8 27B Q4, context 65,536. The chat opens with a character's name, a dislike and a hand-edited prompt, followed by long pasted notes. At 71 % compact, at 93 % new chat, three runs each: 6 of 6 made the requested change to the early prompt with the rest word for word, 6 of 6 remembered the facts, and the old file was byte-identical after every new chat. Compacting took 93-145 s and took the chat from 71 % to 42-43 %; a new chat took 147-312 s and started at 11-12 %. An earlier build failed one summary because the model ran past its length; it is now told the length and asked once more for a shorter one.
+
+**Release build of the app** (own profile and environment, driven through its own window): ring amber at 71 % and its card on keyboard focus inside the window; all three choices; Cancel gave text and picture back with the chat file unchanged by hash; *Keep going* answered; the chat was then grown with real messages (80 %, 89 %) until only the two shortening choices were offered; **Stop** during the summary left the file unchanged and returned the text; Compact kept every stored message and took the ring to 40 %; the new chat started at 9 % and the old file was unchanged by hash. No page errors. That build came before three small fixes that have unit and page tests only: Stop while the context size is still being asked gives the text back, contexts under 8,192 are asked about at 70 % too, and *Keep going* is forgotten after compacting.
+
+**Automated.** `forge::context` 11 tests (asked before anything is saved, 70 % and 95 %, compact, new chat with the old file unchanged, failed and stopped summary, unknown size, each server's way of telling its context, the ring never loading a llama-swap model); 13 new Chat page tests. Page tests before those fixes: 3,011: 3,003 passed in one run beside a release build; the other 8 (none in Chat) passed when repeated on a quieter PC, where one H3 IPC test needs 10-13 s of its 20 s limit. Core tests 368 passed. Rust 2,490 passed, 90 ignored, 5 failed: the known Windows path and Torch tests. Clippy reports only the known `wildcard_packs.rs:451`. Layout check passed, run in Edge because the Playwright browser is not installed here.
+
+**Not tested live:** a local GGUF, vLLM, LM Studio, OpenRouter (fixtures only), Ollama through the new question, compacting with an 8B or smaller, Linux.
+
 ## Release 0.4.23 (published)
 
 Published as GitHub release `v0.4.23` (Latest, not a draft, not a prerelease), from source commit `7c6faee518e6b3ba375d04ff946e80aa63d332c2` (tree `bf015b3e5de1fcfbdacb67998d88ae2343199b71`); the tag pins the built commit on both remotes. Rolls up the untagged 0.4.21 and 0.4.22. No hosted release CI: the four-asset set was built and published locally on the owner workstation — unsigned — via `bash build-linux.sh --release`, which staged `artifacts/releases/v0.4.23/` (Linux + cargo-xwin Windows, `SHA256SUMS`, `BUILD-MANIFEST.json`) and rebuilt the loose `artifacts/deas-linux-amd64` with a hash identical to the staged asset. Both binaries embed the current frontend bundle (`index-KX8u9itp.js`).

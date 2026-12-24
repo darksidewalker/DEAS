@@ -2,12 +2,13 @@ import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type ReactN
 import { useI18n } from '../../i18n/I18nProvider';
 import { PromptTextarea } from '../studio/PromptTextarea';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { cancelChat, chatSettings, deleteChat, freeChatLlm, getChat, listChats, pinChat, recordRender, renameChat, saveChatSettings, sendChat, workingContext, type ChatEvent, type ChatHit, type ChatMessage, type ChatRenderOutcome, type ChatRenderRequest, type ChatSettings, type ChatStudio, type ChatSummary, type RenderResult, type WrittenPrompt } from '../../lib/chat';
+import { cancelChat, chatContext, chatSettings, deleteChat, freeChatLlm, getChat, listChats, pinChat, recordRender, renameChat, saveChatSettings, sendChat, workingContext, type ChatCompacted, type ChatContext, type ChatEvent, type ChatHit, type ChatMessage, type ChatRenderOutcome, type ChatRenderRequest, type ChatSend, type ChatSettings, type ChatStudio, type ChatSummary, type LongChat, type RenderResult, type WrittenPrompt } from '../../lib/chat';
 import { pollWorkbench, stopWorkbenchJob, type JobStatus } from '../../lib/jobs';
 import { forgeError, nativeWriteModel } from '../../lib/forge';
 import { isBoolean, isString, usePref } from '../../lib/preferences';
 import { ModelSelect, useForgeModels } from '../forge/ForgeButton';
 import { prepare } from '../forge/ReferenceImages';
+import { CompactedNote, ContextRing, LongChatDialog } from './LongChat';
 import './chat.css';
 
 const MAX_PICTURES = 4;
@@ -137,6 +138,12 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const thread = useRef<HTMLDivElement>(null);
   const current = useRef<string | undefined>(undefined);
+  const [compacted, setCompacted] = useState<ChatCompacted | null>(null);
+  const [context, setContext] = useState<ChatContext | null>(null);
+  /** A message held back because the chat is long, until the person chooses. */
+  const [asking, setAsking] = useState<{ report: ChatContext; text: string; pictures: string[]; again: boolean } | null>(null);
+  /** Chats the person chose to keep going in: asked again only once they are full. */
+  const keepGoing = useRef(new Set<string>());
   const [draws, setDraws] = useState<Record<string, Draw>>({});
   /** The Generate job a chat render is waiting on, so Stop stops it. */
   const drawing = useRef<JobStatus | null>(null);
@@ -198,7 +205,7 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
   useEffect(() => {
     ++revision.current;
     current.current = undefined; pending.current = false; sending.current = false; lastPictures.current = { pictures: [] };
-    setId(undefined); setMessages([]); setLive(null); setPictures([]); setError('');
+    setId(undefined); setMessages([]); setCompacted(null); setContext(null); setAsking(null); setLive(null); setPictures([]); setError('');
     setBusy(false); setOpening(false); setChats([]); setSettings(null);
     setRenaming(null); setConfirmDelete(null); setShowSettings(false);
     return () => { ++revision.current; ++rootRevision.current; };
@@ -222,15 +229,27 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
     if (sending.current) return;
     const request = ++revision.current;
     const valid = () => revision.current === request && latestRoot.current === root;
-    setError(''); setLive(null); setPictures([]); setConfirmDelete(null); setMessages([]);
+    setError(''); setLive(null); setPictures([]); setConfirmDelete(null); setMessages([]); setCompacted(null);
     current.current = next; setId(next); lastPictures.current = { pictures: [] };
     pending.current = !!next && !!root; setOpening(pending.current);
     if (!next || !root) return;
-    try { const chat = await getChat(root, next); if (valid()) setMessages(chat.messages); }
+    try { const chat = await getChat(root, next); if (valid()) { setMessages(chat.messages); setCompacted(chat.compacted ?? null); } }
     catch (e) { if (valid()) { current.current = undefined; setId(undefined); setError(forgeError(e)); } }
     finally { if (valid()) { pending.current = false; setOpening(false); } }
   };
   const searchOn = !!settings && settings.search !== 'off';
+
+  const request = (text: string, sentPictures: string[]): ChatSend => ({ id: current.current, message: text, model: nativeWriteModel(forge.model), pictures: sentPictures, context: includeWork ? workingContext() || undefined : undefined, search: searchOn && search,
+    ...(studio && onRender ? { studio: { ...studio, endpoint, writerModel: forge.model } } : {}) });
+  // The ring counts the message being written too, a few hundred characters at a time: the question goes by the same count.
+  const bulk = Math.round(draft.length / 400);
+  useEffect(() => {
+    if (!active || !root || !forge.model) { setContext(null); return; }
+    if (busy || opening) return;
+    let alive = true;
+    const timer = setTimeout(() => void chatContext(root, request(draft.trim(), pictures)).then(c => { if (alive) setContext(c); }, () => { if (alive) setContext(null); }), 400);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [active, root, forge.model, busy, opening, id, messages.length, pictures.length, bulk, includeWork, searchOn && search, studio?.checkpoint, studio?.blocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const canAsk = () => !!root && !!forge.model && !sending.current && !pending.current;
   const send = () => {
@@ -249,10 +268,15 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
     if (!current.current) { setMessages(m => m.slice(0, at)); void ask(question.content, held, false); }
     else void ask(question.content, held, true);
   };
-  const ask = async (text: string, sentPictures: string[], again: boolean) => {
+  const ask = async (text: string, sentPictures: string[], again: boolean, longChat?: LongChat) => {
     if (!root || !forge.model || !canAsk()) return;
-    const request = revision.current;
-    const valid = () => revision.current === request && latestRoot.current === root;
+    const turn = revision.current;
+    const valid = () => revision.current === turn && latestRoot.current === root;
+    const from = current.current;
+    const choice = longChat ?? (from && keepGoing.current.has(from) ? 'keep' : undefined);
+    const heldBefore = lastPictures.current;
+    let long: ChatContext | null = null;
+    let saved = false;
     sending.current = true; stopDrawing.current = false;
     lastPictures.current = { chat: current.current, pictures: sentPictures };
     const mine: ChatMessage = { role: 'user', content: text, pictures: sentPictures.length, prompts: [], citations: [], tools: [], at: Date.now() };
@@ -260,15 +284,19 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
     setLive({ text: '', status: 'thinking', detail: null, prompts: [], searched: null, searchDetail: null });
     const onEvent = (e: ChatEvent) => {
       if (!valid()) return;
-      if (e.event === 'chat') { current.current = e.id; setId(e.id); lastPictures.current.chat = e.id; }
+      if (e.event === 'chat') {
+        saved = true; current.current = e.id; setId(e.id); lastPictures.current.chat = e.id; setCompacted(e.compacted ?? null);
+        // Continued in a new chat: only this message is in it.
+        if (from && from !== e.id) setMessages([mine]);
+      }
+      else if (e.event === 'long') long = e.report;
       else if (e.event === 'text') setLive(l => l && { ...l, text: l.text + e.text });
       else if (e.event === 'status') setLive(l => l && { ...l, status: e.state, detail: e.detail });
       else if (e.event === 'prompt') setLive(l => l && { ...l, prompts: [...l.prompts, e.prompt] });
       else if (e.event === 'searched') setLive(l => l && { ...l, searched: e.results, searchDetail: e.detail });
     };
     try {
-      const done = await sendChat(root, { id: current.current, message: text, model: nativeWriteModel(forge.model), pictures: sentPictures, context: includeWork ? workingContext() || undefined : undefined, search: searchOn && search, ...(again ? { retry: true } : {}),
-        ...(studio && onRender ? { studio: { ...studio, endpoint, writerModel: forge.model } } : {}) }, onEvent);
+      const done = await sendChat(root, { ...request(text, sentPictures), ...(again ? { retry: true } : {}), ...(choice ? { longChat: choice } : {}) }, onEvent);
       if (valid()) setMessages(m => [...m, done]);
       // A render_picture answer is drawn now, by Generate; the turn stays busy (and Stop stops it) until it is done.
       const chatId = current.current;
@@ -278,13 +306,27 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
       }
     } catch (e) {
       if (!valid()) return;
-      setError(forgeError(e));
+      if (long) setAsking({ report: long, text, pictures: sentPictures, again });
+      else setError(forgeError(e));
+      // Held back, stopped early, or the summary failed: nothing was saved, so the message goes back to the box.
+      if (!saved && from) {
+        lastPictures.current = heldBefore;
+        if (!again) { setDraft(text); setPictures(sentPictures); }
+      }
       // The question is saved before the answer; reload so the thread matches the file.
       if (current.current) {
-        try { const chat = await getChat(root, current.current); if (valid()) setMessages(chat.messages); }
+        try { const chat = await getChat(root, current.current); if (valid()) { setMessages(chat.messages); setCompacted(chat.compacted ?? null); } }
         catch { /* Keep the original send error visible. */ }
       }
     } finally { if (valid()) { sending.current = false; setBusy(false); setLive(null); refresh(); } }
+  };
+  const answerLong = (choice: LongChat | null) => {
+    const held = asking;
+    setAsking(null);
+    if (!held || !choice || !canAsk()) return;
+    if (current.current) keepGoing.current[choice === 'keep' ? 'add' : 'delete'](current.current);
+    if (!held.again) { setDraft(''); setPictures([]); }
+    void ask(held.text, held.pictures, held.again, choice);
   };
   const stop = () => {
     stopDrawing.current = true;
@@ -356,7 +398,8 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
       {showSettings && settings && <SearchSettings root={root} settings={settings} onSaved={s => { setSettings(s); setShowSettings(false); }}/>}
       <div className="chat-thread" ref={thread} data-chat-thread>
         {!messages.length && !live && <div className="forge-empty"><strong>{t('chat.emptyTitle')}</strong><span>{t('chat.emptyBody')}</span></div>}
-        {messages.map((m, i) => <Bubble key={i} m={m} onSend={onSend} draws={draws} onRedraw={onRender && !busy && !studio?.blocked ? k => redraw(m, k) : undefined}/>)}
+        {compacted?.fromTitle && !compacted.upto && <CompactedNote compacted={compacted}/>}
+        {messages.map((m, i) => <Fragment key={i}>{compacted && i > 0 && i === compacted.upto && <CompactedNote compacted={compacted}/>}<Bubble m={m} onSend={onSend} draws={draws} onRedraw={onRender && !busy && !studio?.blocked ? k => redraw(m, k) : undefined}/></Fragment>)}
         {live && <div className="chat-msg assistant live" aria-live="polite" data-chat-live>
           {live.searched && <p className="forge-note">{live.searched.length ? t('chat.searchedCount', { count: String(live.searched.length) }) : live.searchDetail}</p>}
           {live.text ? <Rich text={live.text} citations={live.searched ?? []}/> : null}
@@ -367,6 +410,7 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
           <button type="button" className="forge-ghost" data-chat-retry title={t('chat.retryHelp')} aria-label={t('chat.retry')} onClick={retry}>{t('chat.retry')}</button>
         </div>}
       </div>
+      {asking && <LongChatDialog report={asking.report} onDone={answerLong}/>}
       {error && <p className="error-message" role="alert">{t(error)}</p>}
       {pictures.length > 0 && <div className="chat-pictures">{pictures.map((p, i) => <span key={i} className="chat-pic"><img src={p} alt=""/><button type="button" aria-label={t('chat.removePicture')} onClick={() => setPictures(pictures.filter((_, k) => k !== i))}>×</button></span>)}</div>}
       <div className="chat-compose">
@@ -380,6 +424,7 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
           </label>
           {searchOn && <button type="button" className="forge-chip" data-chat-search aria-pressed={search} title={t(settings!.search === 'duckduckgo' ? 'chat.searchDdgNote' : 'chat.searchSearxNote')} onClick={() => setSearch(!search)}>{t('chat.search')}</button>}
           <label className="forge-switch chat-include" title={t('chat.includeHelp')}><input type="checkbox" data-chat-include checked={includeWork} onChange={e => setIncludeWork(e.target.checked)}/><span>{t('chat.include')}</span></label>
+          {context && <ContextRing report={context}/>}
           {busy
             ? <button type="button" className="action-button" data-chat-stop onClick={stop}>{t('chat.stop')}</button>
             : <button type="button" className="action-button" data-chat-send disabled={opening || !forge.model || (!draft.trim() && !pictures.length)} onClick={send}>{t('chat.send')}</button>}

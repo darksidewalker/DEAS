@@ -464,6 +464,7 @@ class Fixture:
         if kwargs['messages'][0]['content'] == 'bad': raise RuntimeError('SECRET prompt')
         return {{'choices':[{{'message':{{'content':'<tool_call>x</tool_call>'}},'finish_reason':'stop'}}]}}
     def close(self): calls.append('closed')
+    def n_ctx(self): return calls[0]['n_ctx']
 sys.modules['llama_cpp'] = types.SimpleNamespace(Llama=Fixture, llama_supports_gpu_offload=lambda: False)
 with tempfile.TemporaryDirectory() as folder:
     path = os.path.join(folder, 'fixture.gguf')
@@ -480,7 +481,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert code == 0 and 'SECRET' not in out
     replies = [json.loads(l) for l in out.splitlines()]
     tool = {{'text':'<tool_call>x</tool_call>','finish':'stop'}}
-    assert replies == [{{'ready':True}}, tool, {{'error':'context','kind':'ValueError'}}, {{'error':'failed','kind':'RuntimeError'}}, tool], replies
+    assert replies == [{{'ready':True,'context':32768}}, tool, {{'error':'context','kind':'ValueError'}}, {{'error':'failed','kind':'RuntimeError'}}, tool], replies
     assert calls[0]['n_ctx'] == 32768 and sum(isinstance(c, dict) and 'model_path' in c for c in calls) == 1
     assert calls[1]['tool_choice'] == 'auto' and calls[1]['max_tokens'] == 9 and 'temperature' not in calls[1]
     assert calls[1]['messages'][0]['tool_calls'][0]['function']['arguments'] == {{'query':'x'}}
