@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newMovie, setBrief, type MovieManifest, type SegmentLimits } from '../src/lib/movieManifest.ts';
 import { outlineSceneContext, sceneRequest, type Outline, type WrittenScene } from '../src/lib/moviePlanSteps.ts';
-import { editOutlineCast, editOutlineScene, finishOutline, setOutlineTransition } from '../src/lib/movieOutlineEdit.ts';
-import { sceneBasis, staleScenes, type SceneBasis } from '../src/lib/movieOutlineRewrite.ts';
+import { editOutlineCast, addOutlineScene, editOutlineScene, finishOutline, moveOutlineScene, removeOutlineScene, setOutlineTransition, type OutlineChange } from '../src/lib/movieOutlineEdit.ts';
+import { placedBasis, sceneBasis, staleScenes, type SceneBasis } from '../src/lib/movieOutlineRewrite.ts';
 
 const limits: SegmentLimits = { min: 2, max: 15, step: 0.5 };
 const movie = (): MovieManifest => setBrief(newMovie('m1', 'Chase', 30, '16:9'), { story: 'Anna chases Ben.' });
@@ -84,4 +84,31 @@ test('changed media, inputs or video model of a scene are named as such', () => 
   const found = staleScenes(before.all, before.basis, n => outlineSceneContext(movie(), o, n, before.all, k => k === 2 ? 'first frame: a picture' : undefined), false);
   assert.deepEqual([...found], [[2, 'media']]);
   assert.deepEqual(stale(before, o, false, { ...movie(), render: { source: 'movie', model: 'ltx.safetensors', family: 'ltx-2' } }), { 1: 'media', 2: 'media', 3: 'media' });
+});
+
+/** What is stale (new numbers) after scenes were added, removed or moved: texts and what they were written from follow their scene. */
+const moved = (before: { all: (WrittenScene | null)[]; basis: (SceneBasis | null)[] }, c: OutlineChange, follow = false) => {
+  const along = <T,>(list: readonly (T | null)[]) => c.from.map(i => i === null ? null : list[i]);
+  return stale({ all: along(before.all), basis: along(before.basis) }, c.outline, follow);
+};
+
+test('moving, adding and removing after Stop reach the scenes whose request changed, not all of them', () => {
+  const o = outline(10), before = written(o, 5);
+  // Behind everything the written scenes are told about: nothing is written again, although every request says how many scenes there are.
+  assert.deepEqual(moved(before, addOutlineScene(o, movie(), 'suggest', 9, 5)!), {});
+  assert.deepEqual(moved(before, removeOutlineScene(o, movie(), 'suggest', 9)!), {});
+  assert.deepEqual(moved(before, moveOutlineScene(o, movie(), 'suggest', 8, 9)!), {});
+  // Scene 5 goes: the two before it are told so, and so is the one before those.
+  assert.deepEqual(moved(before, removeOutlineScene(o, movie(), 'suggest', 4)!), { 2: 'neighbour', 3: 'neighbour', 4: 'neighbour' });
+  // Scenes 4 and 5 swap: both have another number.
+  assert.deepEqual(moved(before, moveOutlineScene(o, movie(), 'suggest', 4, 3)!), { 1: 'neighbour', 2: 'neighbour', 3: 'neighbour', 4: 'place', 5: 'place' });
+  // Moved and moved back: nothing is lost.
+  const there = moveOutlineScene(o, movie(), 'suggest', 1, 2)!, back = moveOutlineScene(there.outline, movie(), 'suggest', 2, 1)!;
+  assert.deepEqual(moved(before, { ...back, from: back.from.map(i => there.from[i!]) }, true), {});
+});
+
+test('a plan from before scene numbers were kept follows its scenes too', () => {
+  const o = outline(9), before = written(o, 5);
+  const old = before.basis.map((b, n) => { if (!b) return null; const { index: _i, total: _t, ...rest } = b; return placedBasis(rest, n, 9); });
+  assert.deepEqual(old, before.basis);
 });

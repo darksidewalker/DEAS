@@ -543,7 +543,13 @@ export function moveScene(m: MovieManifest, id: string, beforeId: string | null)
   const moved = group.map(g => scenes.find(i => i.id === g)!);
   const order = [...rest.slice(0, at), ...moved, ...rest.slice(at)];
   if (order.every((s, n) => s.id === scenes[n].id)) return m;
-  const starts = (list: MovieItem[]) => { const out = new Map<string, number>(); let t = 0; for (const s of list) { out.set(s.id, t); t += s.seconds ?? 0; } return out; };
+  // The first scene of a group never continues what now stands before it.
+  return scenesInOrder(m, order, new Set([group[0]]));
+}
+/** The movie with its scenes in `order`; those in `cut` no longer continue the scene before them, and what the new order outdates is marked. */
+function scenesInOrder(m: MovieManifest, order: readonly MovieItem[], cut: ReadonlySet<string>, was = m): MovieManifest {
+  const scenes = was.items.filter(i => i.kind === 'segment');
+  const starts = (list: readonly MovieItem[]) => { const out = new Map<string, number>(); let t = 0; for (const s of list) { out.set(s.id, t); t += s.seconds ?? 0; } return out; };
   const before = starts(scenes), after = starts(order);
   const music = m.items.find(i => i.kind === 'music'), score = m.items.find(i => i.kind === 'score');
   const referenceMode = score?.mix?.mode === 'h3-reference' && !!music?.file;
@@ -551,15 +557,38 @@ export function moveScene(m: MovieManifest, id: string, beforeId: string | null)
   let k = 0;
   const items = m.items.map(i => i.kind === 'segment' ? order[k++] : i);
   let next: MovieManifest = { ...m, items };
-  // The first scene of a group never continues what now stands before it.
-  const head = next.items.find(i => i.id === group[0])!;
-  if (head.continuous) next = reviseItem(next, head.id, { continuous: false }, true);
+  for (const s of order) if (s.continuous && cut.has(s.id)) next = reviseItem(next, s.id, { continuous: false }, true);
   if (referenceMode) next = { ...next, items: next.items.map(i => i.kind === 'segment' && i.state === 'done' && Math.abs((before.get(i.id) ?? 0) - (after.get(i.id) ?? 0)) > 1e-6 ? { ...i, state: 'stale' as const } : i) };
   const all = order.map(i => i.id);
   if (next.items.some(i => i.id === 'final')) next = reviseItem(next, 'final', { deps: all }, true);
   // The film is joined in scene order: a made film (and what was built from it) is outdated even when its dependency list already matched.
   const stale = new Set(['final', ...downstream(next, 'final')]);
   return { ...next, items: next.items.map(i => stale.has(i.id) && i.state === 'done' ? { ...i, state: 'stale' as const } : i) };
+}
+/** Where the scenes of a changed plan outline land: for each one the movie scene's id, or null for a new scene; `dropped` are movie scenes whose outline scene was removed. */
+export interface SceneOrder { lands: (string | null)[]; dropped: string[] }
+/**
+ * The movie with its scenes as a changed outline has them: scenes move with everything they hold (made clips too), new empty ones are
+ * put in, dropped ones leave (never a locked one), and scenes the outline does not reach stay behind them. A scene that continued the
+ * clip of another scene than the one now before it becomes a cut.
+ */
+export function arrangeScenes(m: MovieManifest, o: SceneOrder): MovieManifest {
+  const scenes = m.items.filter(i => i.kind === 'segment'), own = new Map(scenes.map(i => [i.id, i])), taken = new Set<string>();
+  let next = m;
+  const lands = o.lands.map(id => {
+    if (id !== null && own.has(id) && !taken.has(id)) { taken.add(id); return id; }
+    const added = addSceneOnly(next, 5);
+    next = added.movie;
+    return added.id;
+  });
+  // New scenes come first, so none of them takes the id of a dropped one.
+  for (const id of new Set(o.dropped)) if (own.has(id) && !taken.has(id) && !own.get(id)!.locked) next = removeScene(next, id);
+  const now = next.items.filter(i => i.kind === 'segment'), landed = new Set(lands);
+  const order = [...lands.map(id => now.find(i => i.id === id)!), ...now.filter(i => !landed.has(i.id))];
+  const before = new Map(scenes.map((s, n) => [s.id, scenes[n - 1]?.id]));
+  const cut = new Set(order.filter((s, n) => before.get(s.id) !== order[n - 1]?.id).map(s => s.id));
+  if (order.every((s, n) => s.id === now[n].id) && !order.some(s => s.continuous && cut.has(s.id))) return next;
+  return cutForeignSeams(scenesInOrder(next, order, cut, m));
 }
 /** Replaces a scene's inputs (empty parts dropped); a change is a new revision and stales what was built from the scene. */
 export function setSceneInputs(m: MovieManifest, id: string, inputs: SceneInputs): MovieManifest {

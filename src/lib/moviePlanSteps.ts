@@ -137,6 +137,18 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
   return { system, user, chars: system.length + user.length };
 }
 
+/** The usable entries of an answer's cast list, one per name. */
+export function readCast(given: unknown, warnings: string[]): CastEntry[] {
+  const cast: CastEntry[] = [];
+  if (given === undefined) return cast;
+  if (!Array.isArray(given)) { warnings.push('"cast" is not a list; the outline has no cast sheet.'); return cast; }
+  for (const c of given.slice(0, 40) as Record<string, unknown>[]) {
+    if (typeof c?.name !== 'string' || !clean(c.name) || c.name.length > 80 || typeof c.look !== 'string' || c.look.length > 600) { warnings.push('A cast entry without a usable name and look was left out.'); continue; }
+    if (!cast.some(x => x.name.toLowerCase() === clean(c.name as string).toLowerCase())) cast.push({ name: clean(c.name), look: clean(c.look) });
+  }
+  return cast;
+}
+export const readStyle = (given: unknown): string | undefined => typeof given === 'string' && clean(given) ? clip(clean(given).replace(/\s+/g, ' '), STYLE_CHARS) : undefined;
 /** Validates an outline answer through the same plan checks (lengths, transitions, media placement) with the beats as prompts. */
 export function checkOutline(raw: unknown, m: MovieManifest, limits: SegmentLimits, mode: PlanMode): OutlineCheck {
   const o = raw as { lore?: unknown; style?: unknown; cast?: unknown; segments?: unknown } | null;
@@ -145,15 +157,7 @@ export function checkOutline(raw: unknown, m: MovieManifest, limits: SegmentLimi
   const asPlan = { lore: o.lore, segments: Array.isArray(o.segments) ? o.segments.map((s: Record<string, unknown>) => s && typeof s === 'object' ? { ...s, prompt: s.beat ?? s.prompt } : s) : o.segments };
   const check: PlanCheck = checkPlan(asPlan, m, limits, mode);
   if (!check.plan) return { errors: check.errors, warnings: check.warnings };
-  const cast: CastEntry[] = [];
-  if (o.cast !== undefined) {
-    if (!Array.isArray(o.cast)) warnings.push('"cast" is not a list; the outline has no cast sheet.');
-    else for (const c of o.cast.slice(0, 40) as Record<string, unknown>[]) {
-      if (typeof c?.name !== 'string' || !clean(c.name) || c.name.length > 80 || typeof c.look !== 'string' || c.look.length > 600) { warnings.push('A cast entry without a usable name and look was left out.'); continue; }
-      if (!cast.some(x => x.name.toLowerCase() === clean(c.name as string).toLowerCase())) cast.push({ name: clean(c.name), look: clean(c.look) });
-    }
-  }
-  const style = typeof o.style === 'string' && clean(o.style) ? clip(clean(o.style).replace(/\s+/g, ' '), STYLE_CHARS) : undefined;
+  const cast = readCast(o.cast, warnings), style = readStyle(o.style);
   let plan = check.plan;
   if (mode === 'suggest') {
     // The wanted scene count is a requirement (a wrong one is asked again); the wanted length is reached as closely as the grid allows.

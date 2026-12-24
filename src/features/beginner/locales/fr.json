@@ -1,5 +1,5 @@
 {
-  "beginner.locked": "De nouveau disponible une fois la scène du film en cours terminée.",
+  "beginner.locked": "De nouveau disponible quand « Faire le film » est terminé ou arrêté et qu'aucune scène du film n'est en cours.",
   "beginner.experience": "Niveau de l’interface",
   "beginner.beginner": "Débutant",
   "beginner.advanced": "Avancé",

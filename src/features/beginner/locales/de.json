@@ -1,5 +1,5 @@
 {
-  "beginner.locked": "Wieder verfügbar, wenn die laufende Filmszene fertig ist.",
+  "beginner.locked": "Wieder verfügbar, sobald „Film machen“ fertig oder gestoppt ist und keine Filmszene mehr läuft.",
   "beginner.experience": "Oberfläche",
   "beginner.beginner": "Anfänger",
   "beginner.advanced": "Fortgeschritten",

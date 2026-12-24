@@ -1,10 +1,11 @@
 /**
- * Editing a planned outline before its scenes are written: which fields may change, which scenes may be added, removed or moved, and the
+ * Editing a planned outline while nothing is being written: which fields may change, which scenes may be added, removed or moved, and the
  * outline as the scene steps get it. Every scene request reads the outline, so a corrected beat or look reaches all scenes after it.
- * Outline scene `n` lands on the movie's scene `n` when the plan is applied, so a scene with something of its own keeps its number.
+ * Outline scene `n` lands on the movie's scene `n` when the plan is applied; after a change of the order it takes its movie scene along
+ * (`SceneOrder`), with its made clip and its own inputs. The movie itself only changes when the plan is applied.
  * Pure; `MovieOutlineEditor` is the UI.
  */
-import { WANTED_LIMITS, familyAt, placedByUser, sceneFiles, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
+import { WANTED_LIMITS, arrangeScenes, familyAt, placedByUser, sceneFiles, type MovieItem, type MovieManifest, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
 import type { PlanMode, PlannedSegment } from './movieStory.ts';
 import { transitionOf, type CastEntry, type Outline, type Transition } from './moviePlanSteps.ts';
 
@@ -38,46 +39,76 @@ export function setOutlineTransition(o: Outline, n: number, kind: Exclude<Transi
     return { ...rest, continuous: kind === 'seamless', ...(kind === 'blend' ? { blend: blend ?? 1 } : {}) };
   }) } };
 }
-/** Why a scene cannot be added, removed or moved there; `n` is the movie scene (1-based) that stands in the way. */
-export type OutlineBlock = { why: 'write' | 'only' | 'max' | 'edge' } | { why: 'bound' | 'kept'; n: number };
+/** Why a scene cannot be added, removed or moved there; `n` is the scene (1-based) that stands in the way. */
+export type OutlineBlock = { why: 'write' | 'only' | 'max' | 'edge' } | { why: 'chain' | 'locked'; n: number };
 const movieScenes = (m: MovieManifest): MovieItem[] => m.items.filter(i => i.kind === 'segment');
-/**
- * The movie scenes (0-based) that hold something of their own: made, locked, their own inputs, model, LoRAs or Steps/CFG. Another
- * outline scene must not land on them. Media kept *in every scene* do not count: every scene gets them. `m` is the movie as the plan
- * sees it (`withoutPlanPlacements`), so the previous plan's own placements do not count either.
- */
-export function outlineBound(m: MovieManifest): number[] {
-  const every = new Set((m.media ?? []).filter(x => x.everywhere).map(x => x.path));
-  return movieScenes(m).flatMap((i, n) => i.locked || i.state === 'done' || i.model || i.loras?.length || i.sampling || sceneFiles(i).some(p => !every.has(p)) ? [n] : []);
+/** Whether movie scene `n` is made or locked and continues the clip before it: the two stay together. `m` is the movie in the outline's order. */
+export function outlineChained(m: MovieManifest, n: number): boolean {
+  const s = movieScenes(m)[n];
+  return n > 0 && !!s?.continuous && (!!s.locked || s.state === 'done');
 }
-/** The first bound movie scene in `from`..`to` (0-based, both included). */
-const boundIn = (m: MovieManifest, from: number, to: number): OutlineBlock | undefined => {
-  const n = outlineBound(m).find(k => k >= from && k <= to);
-  return n === undefined ? undefined : { why: 'bound', n: n + 1 };
-};
-/** Adding a scene that becomes scene `at` (0-based): it and every later outline scene land one movie scene further on. */
+/** The first and last scene (0-based) that move together with scene `n`. */
+function unit(m: MovieManifest, n: number): [number, number] {
+  let a = n, b = n;
+  while (outlineChained(m, a)) a--;
+  while (outlineChained(m, b + 1)) b++;
+  return [a, b];
+}
+/** What would leave the movie with outline scene `n` besides its beat: a clip made of it, your own inputs, its own model, LoRAs or Steps/CFG. */
+export type SceneLoss = 'text' | 'clip' | 'inputs' | 'settings';
+/** `m` is the movie as the plan sees it (in its order, without the previous plan's media placements). Media kept *in every scene* do not count. */
+export function sceneLosses(m: MovieManifest, n: number, written = false): SceneLoss[] {
+  const every = new Set((m.media ?? []).filter(x => x.everywhere).map(x => x.path)), i = movieScenes(m)[n];
+  return [
+    ...(written ? ['text' as const] : []),
+    ...(i?.revisions.some(r => r.result) ? ['clip' as const] : []),
+    ...(i && sceneFiles(i).some(p => !every.has(p)) ? ['inputs' as const] : []),
+    ...(i && (i.model || i.loras?.length || i.sampling) ? ['settings' as const] : []),
+  ];
+}
+/** Adding a scene that becomes scene `at` (0-based). */
 export function outlineAddBlock(o: Outline, m: MovieManifest, mode: PlanMode, at: number): OutlineBlock | undefined {
-  const total = o.plan.segments.length;
   if (mode === 'write') return { why: 'write' };
-  if (total >= WANTED_LIMITS.scenes) return { why: 'max' };
-  return boundIn(m, at, total);
+  if (o.plan.segments.length >= WANTED_LIMITS.scenes) return { why: 'max' };
+  return outlineChained(m, at) ? { why: 'chain', n: at + 1 } : undefined;
 }
-/**
- * Removing scene `n`: the later ones land one movie scene earlier and the movie scene at the old end gets none. Applying a plan keeps
- * such a scene when it holds any media (`applyPlan`), so it would stay in the film: that is refused too.
- */
+/** Removing scene `n`: its movie scene leaves with it. */
 export function outlineRemoveBlock(o: Outline, m: MovieManifest, mode: PlanMode, n: number): OutlineBlock | undefined {
+  if (mode === 'write') return { why: 'write' };
+  if (o.plan.segments.length <= 1) return { why: 'only' };
+  if (movieScenes(m)[n]?.locked) return { why: 'locked', n: n + 1 };
+  return outlineChained(m, n + 1) ? { why: 'chain', n: n + 2 } : undefined;
+}
+/** Moving scene `n` one place towards `to`, past the scene there (and with it, or past, a whole made seamless chain). */
+export function outlineMoveBlock(o: Outline, m: MovieManifest, mode: PlanMode, n: number, to: number): OutlineBlock | undefined {
   const total = o.plan.segments.length;
   if (mode === 'write') return { why: 'write' };
-  if (total <= 1) return { why: 'only' };
-  return boundIn(m, n, total - 1) ?? (movieScenes(m)[total - 1]?.inputs ? { why: 'kept', n: total } : undefined);
+  const [a, b] = unit(m, n);
+  if (b >= total) return { why: 'chain', n: total + 1 };
+  if (to < n ? a === 0 : b + 1 >= total) return { why: 'edge' };
+  return to > n && unit(m, b + 1)[1] >= total ? { why: 'chain', n: total + 1 } : undefined;
 }
-/** Swapping scene `n` with its neighbour `to`. */
-export function outlineMoveBlock(o: Outline, m: MovieManifest, mode: PlanMode, n: number, to: number): OutlineBlock | undefined {
-  if (mode === 'write') return { why: 'write' };
-  if (to < 0 || to >= o.plan.segments.length) return { why: 'edge' };
-  return boundIn(m, Math.min(n, to), Math.max(n, to));
+/** The first scene an order (`OutlineChange.from`) must not remove (locked) or separate from the clip it continues. */
+export function orderProblem(m: MovieManifest, total: number, from: readonly (number | null)[]): OutlineBlock | undefined {
+  const scenes = movieScenes(m);
+  for (let n = 0; n < Math.max(total, scenes.length); n++) {
+    const at = from.indexOf(n);
+    if (n < total && at < 0 && scenes[n]?.locked) return { why: 'locked', n: n + 1 };
+    // A scene behind the outline's stays right behind it.
+    if (outlineChained(m, n) && (n < total ? at >= 0 && from[at - 1] !== n - 1 : n === total && from[from.length - 1] !== n - 1)) return { why: 'chain', n: n + 1 };
+  }
+  return undefined;
 }
+/** Where the outline's scenes land after a change (`from`); `order`: where they landed before (by position when there is none). */
+export function followOrder(order: SceneOrder | undefined, m: MovieManifest, total: number, from: readonly (number | null)[]): SceneOrder {
+  const was = order?.lands ?? Array.from({ length: total }, (_, n) => movieScenes(m)[n]?.id ?? null);
+  return {
+    lands: from.map(i => i === null ? null : was[i] ?? null),
+    dropped: [...order?.dropped ?? [], ...was.filter((id, n): id is string => !!id && !from.includes(n))],
+  };
+}
+/** Whether an order adds, removes or moves nothing. */
+export const sameOrder = (from: readonly (number | null)[], total: number): boolean => from.length === total && from.every((i, n) => i === n);
 
 export interface OutlineChange {
   outline: Outline;
@@ -92,7 +123,7 @@ export interface OutlineChange {
 }
 /** The outline with its scenes in the order of `from`, transitions fixed where the new order cannot have them. */
 function rearranged(o: Outline, m: MovieManifest, from: (number | null)[], added?: PlannedSegment): OutlineChange {
-  const old = o.plan.segments, cut: number[] = [];
+  const old = o.plan.segments, cut: number[] = [], then = arrangeScenes(m, followOrder(undefined, m, old.length, from));
   let opened = false;
   const segments = from.map((i, n) => {
     const s = i === null ? added! : old[i];
@@ -101,7 +132,7 @@ function rearranged(o: Outline, m: MovieManifest, from: (number | null)[], added
       const { blend: _b, ...rest } = s;
       return { ...rest, continuous: false };
     }
-    if (n > 0 && s.continuous && !canBeSeamless(m, n)) { cut.push(n + 1); return { ...s, continuous: false }; }
+    if (n > 0 && s.continuous && !canBeSeamless(then, n)) { cut.push(n + 1); return { ...s, continuous: false }; }
     return s;
   });
   const placed = new Set(segments.flatMap(s => s.inputs ?? []).map(i => i.media));
@@ -121,8 +152,10 @@ export function removeOutlineScene(o: Outline, m: MovieManifest, mode: PlanMode,
 }
 export function moveOutlineScene(o: Outline, m: MovieManifest, mode: PlanMode, n: number, to: number): OutlineChange | undefined {
   if (outlineMoveBlock(o, m, mode, n, to)) return undefined;
-  const from = order(o); [from[n], from[to]] = [from[to], from[n]];
-  return rearranged(o, m, from);
+  const [a, b] = unit(m, n), all = order(o);
+  if (to < n) { const [c] = unit(m, a - 1); return rearranged(o, m, [...all.slice(0, c), ...all.slice(a, b + 1), ...all.slice(c, a), ...all.slice(b + 1)]); }
+  const [, d] = unit(m, b + 1);
+  return rearranged(o, m, [...all.slice(0, a), ...all.slice(b + 1, d + 1), ...all.slice(a, b + 1), ...all.slice(d + 1)]);
 }
 const outlineSeconds = (o: Outline) => Math.round(o.plan.segments.reduce((a, s) => a + s.seconds, 0) * 1000) / 1000;
 /**
@@ -138,6 +171,7 @@ export function followOutlineWarnings(warnings: readonly string[], before: Outli
   const added = !!from?.includes(null);
   return warnings.flatMap(w => {
     if (resized && /^(Scene lengths adjusted to |The scenes make )/.test(w)) return [];
+    if (from && w.startsWith('Continuity review of scenes ')) return [];
     if (counted && /^The plan has \d+ scenes but /.test(w)) return [];
     if (added && /^(The plan did not say where |Not placed in any scene: )/.test(w)) return [];
     const scene = from && /^Segment (\d+): /.exec(w);
@@ -145,6 +179,25 @@ export function followOutlineWarnings(warnings: readonly string[], before: Outli
     const n = from.indexOf(Number(scene[1]) - 1);
     return n < 0 ? [] : [`Segment ${n + 1}: ${w.slice(scene[0].length)}`];
   });
+}
+/**
+ * The outline of *Plan from my scenes* with the lengths and transitions the movie's scenes have now: they are the user's, also when they
+ * change on the timeline while the plan is stopped. A suggested outline has its own and is returned as it is.
+ */
+export function withMovieTimes(o: Outline, m: MovieManifest, mode: PlanMode): Outline {
+  if (mode !== 'write') return o;
+  const scenes = movieScenes(m);
+  let changed = false;
+  const segments = o.plan.segments.map((s, n) => {
+    const cur = scenes[n];
+    if (!cur) return s;
+    const seconds = cur.seconds ?? s.seconds, continuous = n > 0 && !!cur.continuous, blend = n > 0 && !continuous ? cur.blend : undefined;
+    if (seconds === s.seconds && continuous === s.continuous && blend === s.blend) return s;
+    changed = true;
+    const { blend: _b, ...rest } = s;
+    return { ...rest, seconds, continuous, ...(blend ? { blend } : {}) };
+  });
+  return changed ? { ...o, plan: { ...o.plan, segments } } : o;
 }
 /** The scenes (1-based) that lack a title or a text; the outline cannot be written out before they have one. */
 export const outlineGaps = (o: Outline): number[] => o.plan.segments.flatMap((s, n) => clean(s.title) && clean(s.prompt) ? [] : [n + 1]);
