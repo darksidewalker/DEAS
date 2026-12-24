@@ -4890,7 +4890,7 @@ async fn h3_session_is_read_only_bounded_and_input_upload_checks_magic_bytes() {
     let (base, server) = server(|path, _| {
         assert_eq!(path, "GET /comfy/df_h3_continuity/session/deas-ab12 HTTP/1.1");
         (200, json!({"latest_id":"c2","ready_count":2,"clips":[
-            {"clip_id":"c2","parent_id":"c1","frames":243,"completed_ns":20,"export":{"filename":"take_00002.webm","subfolder":"video","type":"output","kind":"full"},"status":"ready"},
+            {"clip_id":"c2","parent_id":"c1","frames":243,"completed_ns":20,"export":{"filename":"take_00002.webm","subfolder":"video","type":"output","kind":"segment","start_frame":124,"frames":119},"status":"ready"},
             {"clip_id":"c1","parent_id":"","frames":124,"completed_ns":10,"export":{"filename":"../x.webm","subfolder":"","type":"output"}},
             {"clip_id":"../evil","frames":1,"completed_ns":1}]}).to_string())
     })
@@ -4899,7 +4899,7 @@ async fn h3_session_is_read_only_bounded_and_input_upload_checks_magic_bytes() {
     assert_eq!(
         value,
         json!({"latestId":"c2","clips":[
-        {"clipId":"c2","parent":"c1","frames":243,"completed":20,"export":{"filename":"take_00002.webm","subfolder":"video","type":"output"}},
+        {"clipId":"c2","parent":"c1","frames":243,"completed":20,"export":{"filename":"take_00002.webm","subfolder":"video","type":"output","startFrame":124,"frames":119}},
         {"clipId":"c1","parent":null,"frames":124,"completed":10,"export":null}]})
     );
     server.abort();

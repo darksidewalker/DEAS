@@ -112,6 +112,13 @@
 .story-ref-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr)); gap: .3rem; }
 .story-panel .wb-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin: 0; }
 .story-panel .wb-option { min-width: 0; }
+.story-panel .wb-cont-join { display: grid; gap: .5rem; min-width: 0; font-size: .8rem; }
+.story-panel .wb-cont-join-title { font-weight: 600; }
+.story-panel .wb-cont-join .media-help { margin: 0; }
+.story-panel .wb-cont-join ul { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
+.story-panel .wb-cont-join li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; min-width: 0; }
+.story-panel .wb-cont-join code { overflow-wrap: anywhere; }
+.story-panel .wb-cont-join > button { justify-self: start; }
 .story-panel details > summary { cursor: pointer; font-size: .8rem; font-weight: 600; }
 
 @media (max-width: 960px) {

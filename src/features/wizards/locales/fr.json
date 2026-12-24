@@ -345,7 +345,7 @@
   "wizards.movie.shot.ltxAudio": "Une scène LTX ne peut pas suivre la musique comme référence audio H3 ; mélangez plutôt la musique après coup.",
   "wizards.movie.shot.ltxSeamless": "Seules deux scènes MiniMax H3 peuvent être reliées sans couture ; utilisez une coupe ou un fondu à côté d'une scène LTX.",
   "wizards.movie.shot.ltxDropInputs": "Les références H3 et les images clés LTX n'ont pas la même signification, donc ce changement retire les références et le clip source de la scène. Ses première et dernière images clés restent. Continuer ?",
-  "wizards.movie.shot.ltxSourceHint": "1 suit le clip de près, des valeurs plus faibles changent davantage. Seules ses images sont utilisées, image par image à 24 fps ; un clip à un autre taux d'images joue plus vite ou plus lentement.",
+  "wizards.movie.shot.ltxSourceHint": "1 suit le clip de près, des valeurs plus faibles changent davantage. Seule son image est utilisée, pas son son ; un clip à un autre taux d'images garde sa vitesse.",
   "wizards.movie.shot.modelGone": "Le type de modèle vidéo utilisé pour ce film n'est pas installé ; choisissez-en un autre.",
   "wizards.movie.shot.modelDropInputs": "{count} scène(s) perdent leurs références et leur clip source, car les références H3 et les images clés LTX n'ont pas la même signification. Les première et dernière images clés restent ; les scènes créées et verrouillées conservent leur modèle. Continuer ?",
   "wizards.movie.shot.modelMissing": "Le modèle choisi pour ce plan n'est pas installé :",

@@ -7,7 +7,7 @@ import type { VideoRef } from './ReferencesPanel';
 import './storyboard.css';
 
 export interface LtxStoryboardProps {
-  plan: ContinuityPlan; onChange: (plan: ContinuityPlan) => void; locked: boolean; running: boolean; nextIndex?: number; passes: number;
+  plan: ContinuityPlan; onChange: (plan: ContinuityPlan) => void; locked: boolean; running: boolean; nextIndex?: number;
   /** The dock prompt: the scene/style every generation starts from (an empty segment uses it alone). */
   mainPrompt: string; onMainPrompt?: (value: string) => void;
   /** The References overlay's media; images can be pinned to a segment's first/last frame. */
@@ -15,7 +15,7 @@ export interface LtxStoryboardProps {
   /** First/last frame file names from References (first frame: generation 1 only). */
   frames?: { first?: string; last?: string };
   /** Enable switch, run buttons and the chunk/session settings, owned by the planner. */
-  toggle: ReactNode; actions: ReactNode; settings: ReactNode;
+  toggle: ReactNode; actions: ReactNode; settings: ReactNode; /** Join clips for this session's exports. */ join?: ReactNode;
 }
 
 const hue = (k: number) => String(k % 6);
@@ -23,7 +23,7 @@ const fmt = (n: number) => n.toFixed(n % 1 ? (Math.round(n * 10) === n * 10 ? 1 
 const dot = ' · ';
 
 /** LTX storyboard: a whole-story timeline, one card per generation (a Continuity step) with resizable prompt segments, and the References media beside it. */
-export function LtxStoryboard({ plan, onChange, locked, running, nextIndex, passes, mainPrompt, onMainPrompt, refs, onRefs, onOpenReferences, frames, toggle, actions, settings }: LtxStoryboardProps) {
+export function LtxStoryboard({ plan, onChange, locked, running, nextIndex, mainPrompt, onMainPrompt, refs, onRefs, onOpenReferences, frames, toggle, actions, settings, join }: LtxStoryboardProps) {
   const { t } = useI18n();
   const cards = useRef<Record<string, HTMLLIElement | null>>({});
   const drag = useRef<{ step: string; k: number; x: number; width: number; total: number; base: StorySegment[] } | null>(null);
@@ -142,7 +142,6 @@ export function LtxStoryboard({ plan, onChange, locked, running, nextIndex, pass
               <button type="button" className="wb-dock-action" data-story-add-segment disabled={frozen || list.length >= 32} onClick={() => segs(step, l => [...l, newSegment()])}>{t('studio.run.ltxTimeline.add')}</button>
               <small data-story-total>{t('studio.run.story.total', { seconds: fmt(sec) })}</small>
             </footer>
-            {relay && passes !== 1 && <p role="alert" className="story-warn">{t('studio.run.ltxTimeline.needsOnePass')}</p>}
           </li>;
         })}</ol>
         <button type="button" className="wb-dock-action story-add" data-story-add disabled={locked || plan.steps.length >= 50} onClick={() => onChange({ ...plan, steps: [...plan.steps, newGeneration()] })}>{t('studio.run.story.addGeneration')}</button>
@@ -184,6 +183,7 @@ export function LtxStoryboard({ plan, onChange, locked, running, nextIndex, pass
             <small>{t('studio.run.ltxTimeline.epsilonHint')}</small></label>
           {settings}
         </section>
+        {join && <section className="story-panel" data-story-join>{join}</section>}
         <p className="story-muted" data-cont-ltx-note>{t('studio.run.story.hint')}</p>
       </aside>
     </div>

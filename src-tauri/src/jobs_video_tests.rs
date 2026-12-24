@@ -1515,10 +1515,116 @@ fn ltx_timeline_routes_the_model_and_positive_through_the_director_node() {
         b["ltx"]["timeline"] = bad;
         assert!(compile(&b).is_err());
     }
-    let mut multi = i.clone();
-    multi["ltx"]["passes"] = json!(2);
-    multi["ltx"]["spatialUpscaler"] = json!("u.safetensors");
-    assert!(compile(&multi).is_err());
+}
+
+#[test]
+fn ltx_timeline_runs_in_every_pass_and_keeps_guide_frames_out_of_its_time() {
+    let mut i = ltx();
+    i["ltx"]["timeline"] =
+        json!({"segments":[{"seconds":2.0,"prompt":"a"},{"seconds":3.0,"prompt":"b"}]});
+    i["ltx"]["passes"] = json!(3);
+    i["ltx"]["spatialUpscaler"] = json!("u.safetensors");
+    // No guide: the relay reads each pass's own token grid, nothing to align.
+    let g = compile(&i).unwrap();
+    for (guider, schedule) in [("GU", "Z"), ("GUb", "Zb"), ("GUc", "Zc")] {
+        assert_eq!(g[guider]["inputs"]["model"], json!(["TD", 0]));
+        assert_eq!(g[schedule]["inputs"]["model"], json!(["TD", 0]));
+        assert_eq!(g[guider]["inputs"]["positive"], json!(["CN", 0]));
+    }
+    assert!(g.get("RW").is_none());
+    // A guide in every pass: each pass aligns the relay to its own window, before the guides are appended.
+    let mut guided = i.clone();
+    guided["ltx"]["keyframes"] = json!([{"image":"b.png","frame":48,"strength":1}]);
+    let g = compile(&guided).unwrap();
+    for (id, latent, guider) in [
+        ("RW", json!(["EL", 0]), "GU"),
+        ("RWb", json!(["UP", 0]), "GUb"),
+        ("RWc", json!(["CRb", 2]), "GUc"),
+    ] {
+        assert_eq!(
+            g[id],
+            json!({"class_type":"DEAS_LTXRelayWindow","inputs":{"model":["TD",0],"video_latent":latent}})
+        );
+        assert_eq!(g[guider]["inputs"]["model"], json!([id, 0]));
+    }
+    // A continuation: only the first pass carries the tail as guide frames; refine passes write it in place.
+    let mut next = i.clone();
+    next["ltx"]["continuity"] =
+        json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true,"overlapFrames":25});
+    let g = compile(&next).unwrap();
+    assert_eq!(g["GU"]["inputs"]["model"], json!(["RW", 0]));
+    assert_eq!(g["GUb"]["inputs"]["model"], json!(["TD", 0]));
+    // Plain prompts never get the node.
+    let mut plain = guided.clone();
+    plain["ltx"].as_object_mut().unwrap().remove("timeline");
+    assert!(!compile(&plain).unwrap().to_string().contains("RelayWindow"));
+}
+
+#[test]
+fn ltx_keeps_the_source_sound_frozen_in_the_run_and_untouched_in_the_file() {
+    let mut i = ltx();
+    i["sourceVideo"] = json!("deas-input-1.mp4");
+    i["ltx"]["sourceStrength"] = json!(0.8);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["SVR"]["inputs"]["need_sound"], json!(false));
+    assert_eq!(g["CAT"]["inputs"]["audio_latent"], json!(["EA", 0]));
+    assert_eq!(g["7"]["inputs"]["audio"], json!(["AD", 0]));
+    i["ltx"]["keepSourceAudio"] = json!(true);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["SVR"]["inputs"]["need_sound"], json!(true));
+    assert_eq!(g["SAE"]["inputs"]["audio"], json!(["SVR", 1]));
+    assert_eq!(g["SAM"]["inputs"]["value"], json!(0.0));
+    assert_eq!(
+        g["SAC"]["inputs"],
+        json!({"video_latent":["SAW",0],"audio_latent":["SAF",0]})
+    );
+    assert_eq!(g["CAT"]["inputs"]["audio_latent"], json!(["SAL", 1]));
+    assert_eq!(
+        g["SAO"]["inputs"],
+        json!({"source":["SVR",1],"generated":["AD",0]})
+    );
+    assert_eq!(g["7"]["inputs"]["audio"], json!(["SAO", 0]));
+    // Both products of a latent upscale carry it, and so does the streamed saver, which decodes the sound itself.
+    i["latentUpscale"] = json!({"model":"ltx-2.3-spatial-upscaler-x2-1.1.safetensors","scale":2});
+    let g = compile(&i).unwrap();
+    assert_eq!(g["B7"]["inputs"]["audio"], json!(["SAO", 0]));
+    i["streamDecode"] = json!(true);
+    let g = compile(&i).unwrap();
+    for id in ["7", "B7"] {
+        assert_eq!(g[id]["inputs"]["source_audio"], json!(["SVR", 1]));
+    }
+    assert!(g.get("SAO").is_none() && g.get("AD").is_none());
+    let mut lone = ltx();
+    lone["ltx"]["keepSourceAudio"] = json!(true);
+    assert!(compile(&lone).is_err(), "no source clip to keep it from");
+    i["ltx"]["keepSourceAudio"] = json!(false);
+    assert!(compile(&i).is_err(), "true or omitted");
+}
+
+#[test]
+fn ltx_runs_without_its_helper_nodes_on_a_backend_that_has_none() {
+    let mut i = ltx();
+    i["sourceVideo"] = json!("deas-input-1.mp4");
+    i["ltx"]["sourceStrength"] = json!(0.8);
+    i["ltx"]["timeline"] =
+        json!({"segments":[{"seconds":2.0,"prompt":"a"},{"seconds":3.0,"prompt":"b"}]});
+    let full = compile(&i).unwrap();
+    let mut g = full.clone();
+    assert!(without_ltx_helpers(&mut g, |_| true).unwrap().is_empty());
+    assert_eq!(g, full);
+    assert_eq!(without_ltx_helpers(&mut g, |_| false).unwrap().len(), 2);
+    assert!(!g.to_string().contains("DEAS_LTX") && !g.to_string().contains("SVR"));
+    assert_eq!(
+        g["SVT"]["inputs"],
+        json!({"image":["SVC",0],"batch_index":0,"length":121})
+    );
+    assert_eq!(g["SVS"]["inputs"]["image"], json!(["SVT", 0]));
+    assert_eq!(g["GU"]["inputs"]["model"], json!(["TD", 0]));
+    assert_eq!(g["Z"]["inputs"]["model"], json!(["TD", 0]));
+    i["ltx"]["keepSourceAudio"] = json!(true);
+    assert!(without_ltx_helpers(&mut compile(&i).unwrap(), |_| false)
+        .unwrap_err()
+        .contains("Restart the backend"));
 }
 
 #[test]
@@ -2789,9 +2895,10 @@ fn ltx_video_to_video_guides_the_trimmed_source_and_keyframes_at_their_frames() 
         json!({"class_type":"LoadVideo","inputs":{"file":"deas-input-1.mp4"}})
     );
     assert_eq!(
-        g["SVT"]["inputs"],
-        json!({"image":["SVC",0],"batch_index":0,"length":121})
+        g["SVR"]["inputs"],
+        json!({"video":["SV",0],"frame_rate":i["frameRate"],"frames":121,"need_sound":false})
     );
+    assert_eq!(g["SVS"]["inputs"]["image"], json!(["SVR", 0]));
     assert_eq!(g["SVS"]["inputs"]["crop"], "center");
     assert_eq!(
         g["SVP"]["inputs"],
@@ -3036,6 +3143,13 @@ fn dump_video_graphs() {
     v2v["sourceVideo"] = json!("source.mp4");
     v2v["ltx"]["sourceStrength"] = json!(0.8);
     v2v["ltx"]["keyframes"] = json!([{"image":"ref.png","frame":48,"strength":0.6}]);
+    // Every helper of an LTX source run at once: kept sound, prompt timeline, guides in both passes.
+    let mut v2v_sound = v2v.clone();
+    v2v_sound["ltx"]["keepSourceAudio"] = json!(true);
+    v2v_sound["ltx"]["passes"] = json!(2);
+    v2v_sound["ltx"]["spatialUpscaler"] = l["ltx"]["spatialUpscaler"].clone();
+    v2v_sound["ltx"]["timeline"] =
+        json!({"segments":[{"seconds":2.5,"prompt":"a"},{"seconds":2.5,"prompt":"b"}]});
     let mut r = h3();
     r["h3"]["mode"] = json!("REF2VA");
     r["h3"]["references"] = json!([]);
@@ -3065,7 +3179,7 @@ fn dump_video_graphs() {
     let (regen_full, regen_segment) = (continued("full"), continued("segment"));
     println!(
         "{}",
-        json!({"ltx":compile(&l).unwrap(),"wan":compile(&w).unwrap(),"h3":compile(&h3()).unwrap(),"ltx_v2v":compile(&v2v).unwrap(),"h3_ref2va":compile(&r).unwrap(),"hyperflow":compile(&hf).unwrap(),
+        json!({"ltx":compile(&l).unwrap(),"wan":compile(&w).unwrap(),"h3":compile(&h3()).unwrap(),"ltx_v2v":compile(&v2v).unwrap(),"ltx_v2v_sound_timeline":compile(&v2v_sound).unwrap(),"h3_ref2va":compile(&r).unwrap(),"hyperflow":compile(&hf).unwrap(),
             "h3_regenerate":compile(&regen).unwrap(),"h3_regenerate_own_model_fixes":compile(&regen_fixes).unwrap(),
             "h3_regenerate_continuity_full":compile(&regen_full).unwrap(),"h3_regenerate_continuity_segment":compile(&regen_segment).unwrap()})
     );

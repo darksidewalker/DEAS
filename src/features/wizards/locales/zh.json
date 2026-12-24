@@ -345,7 +345,7 @@
   "wizards.movie.shot.ltxAudio": "LTX 场景无法把音乐作为 H3 音频参考；请事后混入音乐。",
   "wizards.movie.shot.ltxSeamless": "只有两个 MiniMax H3 场景可以无缝连接；LTX 场景旁边请用硬切或叠化。",
   "wizards.movie.shot.ltxDropInputs": "H3 参考和 LTX 关键帧含义不同，因此此更改会从场景中移除参考和源片段。它的首帧和末帧保留。继续？",
-  "wizards.movie.shot.ltxSourceHint": "1 紧随片段，数值越低变化越大。只使用它的图片，按 24 fps 一帧一帧使用；帧率不同的片段会播放得更快或更慢。",
+  "wizards.movie.shot.ltxSourceHint": "1 紧随片段，数值越低变化越大。只使用它的画面，不使用声音；帧率不同的片段保持原有速度。",
   "wizards.movie.shot.modelGone": "制作此影片所用的视频模型类型未安装；请选择另一个。",
   "wizards.movie.shot.modelDropInputs": "{count} 个场景会因 H3 参考和 LTX 关键帧含义不同而失去参考和源片段。首帧和末帧保留；已制作和已锁定场景保留其模型。继续？",
   "wizards.movie.shot.modelMissing": "为此镜头选择的模型未安装：",

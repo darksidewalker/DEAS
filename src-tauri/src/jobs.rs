@@ -3652,6 +3652,17 @@ impl Jobs {
                     crate::jobs_video_post::drop_relay_memory_saver(&mut graph);
                 }
             }
+            if video {
+                let dropped = crate::jobs_video::without_ltx_helpers(&mut graph, |n| {
+                    allow["nodes"].as_array().is_some_and(|l| l.contains(&json!(n)))
+                })?;
+                if !dropped.is_empty() {
+                    crate::logs::push(
+                        crate::logs::Source::Deas,
+                        &format!("WARN: this backend has no DEAS LTX helper nodes yet; running without: {} (a backend restart installs them)", dropped.join(", ")),
+                    );
+                }
+            }
             // Pre-stage RAM reserve before whole-video allocations, only on backends with the adapter.
             if video
                 && allow["nodes"]
@@ -5605,7 +5616,15 @@ async fn read_continuity_session(
         .map(|c| {
             let mut clip = json!({"clipId":c["clip_id"],"parent":c["parent_id"].as_str().filter(|p| crate::jobs_video::continuity_id(p)),
                 "frames":c["frames"].as_u64(),"completed":c["completed_ns"].as_u64().unwrap_or(0),
-                "export":c["export"].as_object().filter(|e| e["filename"].as_str().is_some_and(|f| safe_path(f, false))).map(|e| json!({"filename":e["filename"],"subfolder":e["subfolder"].as_str().unwrap_or(""),"type":e["type"]}))});
+                "export":c["export"].as_object().filter(|e| e["filename"].as_str().is_some_and(|f| safe_path(f, false))).map(|e| {
+                    let mut file = json!({"filename":e["filename"],"subfolder":e["subfolder"].as_str().unwrap_or(""),"type":e["type"]});
+                    // Which frames of the timeline the file holds, for joining the exports of a chain.
+                    if let (Some("full" | "segment"), Some(start), Some(count)) = (e.get("kind").and_then(Value::as_str), e.get("start_frame").and_then(Value::as_u64), e.get("frames").and_then(Value::as_u64)) {
+                        file["startFrame"] = json!(start);
+                        file["frames"] = json!(count);
+                    }
+                    file
+                })});
             // The checkpoint's own continuity family: a chain continues inside it and cannot switch (issue #87). Kept
             // out of the row when the pack did not report one, so older listings keep the shape the UI already knows.
             if let Some(family) = c["mode_family"].as_str().filter(|m| ["fl2va", "ref2va"].contains(m)) {

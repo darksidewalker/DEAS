@@ -270,6 +270,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         "DaSiWa_SeamlessLoop" => "seamless-loop",
         "VAEDecode" | "VAEDecodeTiled" | "DaSiWaH3ContinuitySegmentDecode" => "decode",
         "VAEDecodeAudio" | "LTXVAudioVAEDecode" => "audio-decode",
+        "LTXVAudioVAEEncode" => "audio-encode",
         "VAEEncode" | "VAEEncodeTiled" => "encode",
         "DaSiWa_MetadataImageSaver"
         | "SaveImage"

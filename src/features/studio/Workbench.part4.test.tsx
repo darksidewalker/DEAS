@@ -259,11 +259,13 @@ test('IPC fixture: LTX Video → Video uploads the source video; Multi-reference
  expect(markOf('clip.mp4')).toBe('Source video');
  expect(document.querySelector('.wb-stage-mark')?.textContent).toBe('Source video');
  fireEvent.change(screen.getByLabelText('Source strength'),{target:{value:'0.7'}});
+ const keep=screen.getByRole('checkbox',{name:'Keep the source sound'}) as HTMLInputElement;
+ expect(keep.checked).toBe(false);fireEvent.click(keep);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(false));
  fireEvent.click(screen.getByRole('button',{name:'Run'}));
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
  expect(uploadInput).toHaveBeenCalledWith('http://127.0.0.1:7801','/env/ComfyUI/input/clip.mp4');
- expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({family:'ltx-2',sourceVideo:'deas-input-u.mp4',width:1280,height:704,ltx:{sourceStrength:0.7}});
+ expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({family:'ltx-2',sourceVideo:'deas-input-u.mp4',width:1280,height:704,ltx:{sourceStrength:0.7,keepSourceAudio:true}});
  expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).not.toHaveProperty('firstFrame');
  await waitFor(()=>expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(false),{timeout:5000});
  // Multi-reference: images only for LTX (no reference button on a video), placed at a second with a strength.

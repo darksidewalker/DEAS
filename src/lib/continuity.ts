@@ -53,6 +53,19 @@ export function nextLtxStep(plan:ContinuityPlan):{index:number;continuity:LtxCon
  const {sourceId}=next.continuity;
  return {index:next.index,continuity:{session:plan.session,sourceId,capture:true,...(sourceId?{overlapFrames:plan.ltxOverlapFrames??25}:{})}};
 }
+/**
+ * The export files that together hold the timeline of a clip: the last file with the whole timeline up to its clip, then each later segment
+ * file. Undefined when a part of the timeline is in no usable file.
+ */
+export function chainExports(chain:readonly H3Clip[]):NonNullable<H3Clip['export']>[]|undefined{
+ let files:NonNullable<H3Clip['export']>[]=[],covered=0;
+ for(const clip of chain){
+  const file=clip.export,start=file?.startFrame??0,frames=file?.frames??clip.frames;
+  if(!file||file.type!=='output'||!frames||(start!==0&&start!==covered)){files=[];covered=-1;continue;}
+  files=start===0?[file]:[...files,file];covered=start+frames;
+ }
+ return files.length&&covered===chain[chain.length-1]?.frames?files:undefined;
+}
 /** After a step's job succeeded: the newest clip whose parent is the previous step's clip (roots for step 0). */
 export function resolveClip(clips:readonly H3Clip[],previous:string|undefined,imported?:H3ImportedVideo):string|undefined{
  if(imported){

@@ -135,7 +135,7 @@ export interface WizardRun {
   masking?: boolean;
 }
 /** The job output file of a succeeded job as a local path, or undefined when its identity is not held. */
-export function jobOutputPath(job: JobStatus, output: JobStatus['outputs'][number]): string | undefined {
+export function jobOutputPath(job: Pick<JobStatus, 'outputRoot'>, output: { filename: string; subfolder: string }): string | undefined {
   const root = job.outputRoot;
   if (!root) return undefined;
   const separator = root.includes('\\') ? '\\' : '/';

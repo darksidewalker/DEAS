@@ -345,7 +345,7 @@
   "wizards.movie.shot.ltxAudio": "Bir LTX sahnesi müziği H3 ses referansı olarak takip edemez; müziği sonra karıştırın.",
   "wizards.movie.shot.ltxSeamless": "Yalnızca iki MiniMax H3 sahnesi kesintisiz bağlanabilir; LTX sahnesinin yanında kesme veya geçiş kullanın.",
   "wizards.movie.shot.ltxDropInputs": "H3 referansları ile LTX anahtar kareleri aynı anlama gelmediğinden, bu değişiklik referansları ve kaynak klibi sahneden çıkarır. İlk ve son karesi kalır. Devam edilsin mi?",
-  "wizards.movie.shot.ltxSourceHint": "1 kliple yakından uyar, daha düşük değerler daha fazla değiştirir. Yalnızca resimleri, 24 fps ile kare kare kullanılır; başka kare hızına sahip bir klip daha hızlı ya da yavaş oynar.",
+  "wizards.movie.shot.ltxSourceHint": "1 kliple yakından uyar, daha düşük değerler daha fazla değiştirir. Yalnızca görüntüsü kullanılır, sesi kullanılmaz; başka kare hızına sahip bir klip hızını korur.",
   "wizards.movie.shot.modelGone": "Bu filmin yapıldığı türde video modeli yüklü değil; başka birini seç.",
   "wizards.movie.shot.modelDropInputs": "{count} sahne, H3 referansları ile LTX anahtar kareleri aynı anlama gelmediği için referanslarını ve kaynak klibini kaybeder. İlk ve son kare korunur; oluşturulmuş ve kilitli sahneler modelini korur. Devam edilsin mi?",
   "wizards.movie.shot.modelMissing": "Bu çekim için seçilen model yüklü değil:",

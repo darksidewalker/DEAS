@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { readCurrentWorkbench, readH3Session, runWorkbenchJob, waitForWorkbenchJob, stopWorkbenchJob, type JobStatus, type H3Clip } from '../../lib/jobs';
-import { inspectVideoPost, uploadVideoPostSource } from '../../lib/videoPost';
+import { readCurrentWorkbench, readH3Session, readLtxSession, runWorkbenchJob, waitForWorkbenchJob, stopWorkbenchJob, type JobStatus, type H3Clip } from '../../lib/jobs';
+import { inspectVideoPost, inspectVideoPostPath, joinBlockersOf, uploadVideoPostSource } from '../../lib/videoPost';
+import { chainExports } from '../../lib/continuity';
+import { jobOutputPath } from '../../lib/wizards';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isH3Video, type VideoIntentV1, type H3JoinIntentV1 } from '../../lib/videoIntent';
 
-export interface ContinuityJoinProps { onBusyChange?:(busy:boolean)=>void; captureTransition?:()=>{intent:VideoIntentV1;admissionEpoch:number;prepare?:()=>Promise<VideoIntentV1>}; endpoint?: string; session: string; running: boolean; disabled: boolean }
+export interface ContinuityJoinProps { /** `ltx`: the chain's export files are joined, read from `outputRoot`; the H3 join reads its own checkpoints. */ family?:'h3'|'ltx'; outputRoot?:string; onBusyChange?:(busy:boolean)=>void; captureTransition?:()=>{intent:VideoIntentV1;admissionEpoch:number;prepare?:()=>Promise<VideoIntentV1>}; endpoint?: string; session: string; running: boolean; disabled: boolean }
 interface Preflight { ok: boolean; issues: string[]; seconds: number; mode: string }
 interface JoinFile { filename: string; label: string; duration: number | null; trimStart: string; trimEnd: string }
 type JoinNotice = 'load-failed' | 'file-blocked' | 'add-failed' | 'preflight-blocked' | 'preflight-failed' | 'preparation-failed' | 'admission-failed' | 'execution-failed' | 'correlation-failed' | 'missing-bridge' | 'cancelled' | 'cancel-failed';
@@ -16,13 +18,17 @@ const logNotice = (reason: JoinNotice, job?: JobStatus) => {
 const secondsOrNull = (value: string) => (value.trim() === '' ? null : Number(value));
 
 /** Director-parity Join clips: assemble one session's saved segments, or chosen video files, into one video without loading a model. */
-export function ContinuityJoin({ endpoint, session, running, disabled, captureTransition, onBusyChange }: ContinuityJoinProps) {
+export function ContinuityJoin({ family = 'h3', outputRoot, endpoint, session, running, disabled, captureTransition, onBusyChange }: ContinuityJoinProps) {
   const { t } = useI18n();
+  const ltx = family === 'ltx', readSession = ltx ? readLtxSession : readH3Session;
   const [mode, setMode] = useState<'segments' | 'files'>('segments');
   const [clips, setClips] = useState<H3Clip[]>([]);
   const [files, setFiles] = useState<JoinFile[]>([]);
   const [failed, setFailed] = useState(false);
   const [chain, setChain] = useState<string[] | null>(null);
+  /** LTX: the chain's exports as files in the backend's Input folder. */
+  const [exports, setExports] = useState<string[] | null>(null);
+  const [whole, setWhole] = useState('');
   const [copy, setCopy] = useState(false);
   const [smoothAudioSeams, setSmoothAudioSeams] = useState(false);
   const preflightRequest = useRef(0);
@@ -64,12 +70,21 @@ export function ContinuityJoin({ endpoint, session, running, disabled, captureTr
   useLayoutEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy,onBusyChange]);
   useLayoutEffect(() => {
     const id = ++request.current;
-    setClips([]); setChain(null); setPreflight(null); setResult(null); setError(null); setFailed(false);
+    setClips([]); setChain(null); setExports(null); setWhole(''); setPreflight(null); setResult(null); setError(null); setFailed(false);
     if (!isTauri() || !endpoint) return;
-    readH3Session(endpoint, session)
+    readSession(endpoint, session)
       .then(value => { if (request.current === id) setClips(Array.isArray(value?.clips) ? value.clips : []); })
       .catch(() => { if (request.current === id) { setFailed(true); logNotice('load-failed'); } });
-  }, [endpoint, session]);
+  }, [endpoint, session, readSession]);
+  // A step that ended while this is open made a new clip: list it, and leave the rest as it is.
+  const wasRunning = useRef(running);
+  useLayoutEffect(() => {
+    const ended = wasRunning.current && !running;
+    wasRunning.current = running;
+    if (!ended || !isTauri() || !endpoint) return;
+    const id = request.current;
+    readSession(endpoint, session).then(value => { if (request.current === id && Array.isArray(value?.clips)) { setClips(value.clips); setFailed(false); } }).catch(() => undefined);
+  }, [running, endpoint, session, readSession]);
   // Select chain to here: the ordered parent chain ending at this clip; ordering and
   // export coverage stay authoritative in the pack's preflight, not guessed here.
   const selectChain = (clipId: string) => {
@@ -79,6 +94,27 @@ export function ContinuityJoin({ endpoint, session, running, disabled, captureTr
     const seen = new Set<string>();
     while (current && !seen.has(current)) { seen.add(current); ids.unshift(current); current = byId.get(current)?.parent ?? null; }
     setChain(ids); setPreflight(null); setResult(null);
+    if (ltx) void copyExports(ids.map(id => byId.get(id)).filter((c): c is H3Clip => !!c));
+  };
+  const copyExports = async (picked: H3Clip[]) => {
+    setExports(null); setWhole(''); setError(null);
+    const parts = chainExports(picked);
+    if (!parts || !outputRoot || !endpoint) { logNotice('file-blocked'); setError(t('studio.run.cont.join.noExports')); return; }
+    if (parts.length === 1) { setWhole(parts[0].filename); return; }
+    const id = request.current;
+    setBusy(true);
+    try {
+      const names: string[] = [];
+      for (const part of parts) {
+        const inspected = await inspectVideoPostPath(jobOutputPath({ outputRoot }, part)!);
+        if (request.current !== id) return;
+        if (!inspected?.sourceId || joinBlockersOf(inspected).length) { logNotice('file-blocked'); setError(t('studio.run.cont.join.fileBlocked')); return; }
+        names.push(await uploadVideoPostSource(endpoint, inspected.sourceId));
+        if (request.current !== id) return;
+      }
+      setExports(names);
+    } catch { if (request.current === id) { logNotice('add-failed'); setError(t('studio.run.cont.join.addFailed')); } }
+    finally { setBusy(false); }
   };
   // Files are copied into the backend Input folder on pick, so preflight sees the real rows.
   const addVideo = async () => {
@@ -103,10 +139,12 @@ export function ContinuityJoin({ endpoint, session, running, disabled, captureTr
     [next[index], next[to]] = [next[to], next[index]];
     setFiles(next); setPreflight(null);
   };
-  const rows = () => mode === 'segments'
+  const rows = () => mode === 'segments' && ltx
+    ? (exports ?? []).map(filename => ({ kind: 'media' as const, filename, trim_start: 0, trim_end: null }))
+    : mode === 'segments'
     ? (chain ?? []).map(clip_id => ({ kind: 'checkpoint' as const, session, clip_id }))
     : files.map(f => ({ kind: 'media' as const, filename: f.filename, trim_start: secondsOrNull(f.trimStart) ?? 0, trim_end: secondsOrNull(f.trimEnd) }));
-  const ready = mode === 'segments' ? !!chain : files.length > 0;
+  const ready = mode === 'segments' ? (ltx ? !!exports : !!chain) : files.length > 0;
   const runPreflight = async () => {
     const id = request.current;
     const preflightId = ++preflightRequest.current;
@@ -181,9 +219,12 @@ export function ContinuityJoin({ endpoint, session, running, disabled, captureTr
         }
         assembled.push(selected[selected.length-1]);
       }
-      const join = mode === 'segments'
+      const prefix = ltx ? { filenamePrefix: 'LTX_Joined' } : {};
+      const join = mode === 'segments' && ltx
+        ? { kind:'files' as const, files:exports!.map(filename => ({ filename })), ...prefix, ...(copy?{copyVideo:true}:{}) }
+        : mode === 'segments'
         ? { kind:'segments' as const, session, chain:chain!, ...(copy?{copyVideo:true}:{}) }
-        : { kind:'files' as const, files:draft?assembled:selected, ...(copy?{copyVideo:true}:{}) };
+        : { kind:'files' as const, files:draft?assembled:selected, ...prefix, ...(copy?{copyVideo:true}:{}) };
       setProgress(t('studio.run.cont.join.run'));
       const done = await submit({recipeId:'h3-join',version:1,h3:{join:{...join,...(smoothAudioSeams?{smoothAudioSeams:true}:{})}}});
       setResult(done.outputs[0]?.filename ?? done.id);
@@ -205,6 +246,7 @@ export function ContinuityJoin({ endpoint, session, running, disabled, captureTr
         <button type="button" className="wb-dock-action" data-cont-join-chain={c.clipId} disabled={locked} onClick={() => selectChain(c.clipId)}>{t('studio.run.cont.join.chainToHere')}</button>
       </li>)}</ul>
       {chain && <p data-cont-join-chain-count>{t('studio.run.cont.join.chain')}: {chain.length}</p>}
+      {whole && <p role="status" data-cont-join-whole>{t('studio.run.cont.join.whole')} <code>{whole}</code></p>}
     </>}
     {mode === 'files' && <>
       <ul className="wb-cont-join-files">{files.map((f, i) => <li key={f.filename} data-cont-join-file={f.filename}>
