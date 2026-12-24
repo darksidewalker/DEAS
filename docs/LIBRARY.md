@@ -33,7 +33,9 @@ filters with counts, and **Rate & tag…** applies a rating or tags to picked fi
 rate and undo, and **Privacy blur** blurs thumbnails (see
 [Media → Review and player](MEDIA.md#review-and-player)), and **Send to TVE Finish** puts picked
 videos on TVE's Finish clip list for a trimmed, watermarked release export (see
-[Media → Send to TVE](MEDIA.md#send-to-tve)).
+[Media → Send to TVE](MEDIA.md#send-to-tve)). **Compare the two** and **Assemble** play two picked
+videos on one clock or put up to 16 beside each other in one new file (see
+[Media → Compare two videos](MEDIA.md#compare-two-videos)).
 
 ## Download from a card
 

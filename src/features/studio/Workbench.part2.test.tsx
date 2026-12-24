@@ -406,6 +406,24 @@ test('Linux Slider compare plays both videos from blob copies, never asset:// (W
  expect(original.getAttribute('src')).not.toBe(edited.getAttribute('src'));
 });
 
+test('Compare videos on a result opens Original as A and Processed as B, whichever is shown',async()=>{
+ const job:JobStatus={...heldJob('video-pair','succeeded'),outputRoot:'/old/output',outputs:[{filename:'processed.mp4',subfolder:'raw',type:'output',format:'video/mp4',role:'processed'},{filename:'original.mp4',subfolder:'raw',type:'output',format:'video/mp4',role:'original'}]};
+ vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([job]));
+ const asked:{tool:string;items:{path?:string}[]}[]=[];const hear=(e:Event)=>{asked.push((e as CustomEvent).detail);};
+ window.addEventListener('deas:open-video-tool',hear);
+ try{
+  render(<I18nProvider><Workbench endpoint={evidence.baseUrl}/></I18nProvider>);
+  await waitFor(()=>expect(document.querySelector('[data-output-role="original"]')).toBeTruthy());
+  for(const role of ['original','processed']){
+   fireEvent.click(document.querySelector(`[data-output-role="${role}"]`)!);
+   fireEvent.click(document.querySelector('[data-more]')!);
+   fireEvent.click(screen.getByRole('button',{name:'Compare videos…'}));
+   expect(asked.at(-1)?.items.map(i=>i.path)).toEqual(['/old/output/raw/original.mp4','/old/output/raw/processed.mp4']);
+  }
+  expect(asked.map(a=>a.tool)).toEqual(['compare','compare']);
+ }finally{window.removeEventListener('deas:open-video-tool',hear);}
+});
+
 test.each([true,false])('paired video role selection renders one player even without output root (%s)',async owned=>{
  const job:JobStatus={...heldJob('video-pair','succeeded'),...(owned?{outputRoot:'/old/output'}:{}),outputs:[{filename:'processed.mp4',subfolder:'',type:'output',format:'video/mp4',role:'processed'},{filename:'original.mp4',subfolder:'',type:'output',format:'video/mp4',role:'original'},{filename:'processed-first.png',subfolder:'frames',type:'output',role:'processed'},{filename:'original-last.png',subfolder:'frames',type:'output',role:'original'}]};
  vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([job]));

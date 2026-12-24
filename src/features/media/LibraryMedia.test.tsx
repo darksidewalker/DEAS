@@ -6,6 +6,7 @@ import { DownloadWorkspace } from '../downloads/DownloadWorkspace';
 import { IndexBar, IndexDetails } from './MediaIndex';
 import type { IndexResult } from '../../lib/mediaIndex';
 import { clearInstalledListing } from '../downloads/installedListing';
+import { OPEN_VIDEO_TOOL, type VideoToolRequest } from '../../lib/videoTools';
 import { openRelease, SEND_TO_TVE, takePendingRelease, type MediaEntry } from '../../lib/media';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true),convertFileSrc:(p:string)=>`asset://localhost/${p}`}));
 vi.mock('@tauri-apps/api/webview',()=>({getCurrentWebview:()=>({onDragDropEvent:async()=>()=>{}})}));
@@ -548,4 +549,30 @@ it('a release request while Library → Media is open selects the file',async()=
  const details=within(screen.getByRole('complementary',{name:'Media details'}));
  expect(details.getByRole('heading',{name:'shot.png'})).toBeTruthy();
  expect(takePendingRelease()).toBeNull();
+});
+
+it('Compare and Assemble take the picked videos: exactly two to compare, two or more to assemble',async()=>{
+ const base=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_media_list'?{...listing((args as {path:string}).path),entries:[file('/env/out/raw/shot.png'),...['a','b','c'].map(n=>({...file(`/env/out/raw/${n}.mp4`),media:'video' as const}))]}:base(command,args));
+ const asked:VideoToolRequest[]=[];const hear=(e:Event)=>{asked.push((e as CustomEvent<VideoToolRequest>).detail);};
+ window.addEventListener(OPEN_VIDEO_TOOL,hear);
+ try{
+  await openMedia();
+  const pick=(name:string)=>fireEvent.click(screen.getByRole('checkbox',{name:`Select ${name}`}));
+  const button=(name:string)=>screen.getByRole('button',{name}) as HTMLButtonElement;
+  pick('shot.png');pick('a.mp4');
+  expect(button('Compare the two').disabled).toBe(true);expect(button('Assemble (1)').disabled).toBe(true);
+  pick('b.mp4');
+  fireEvent.click(button('Compare the two'));
+  expect(asked.at(-1)).toMatchObject({tool:'compare',items:[{path:'/env/out/raw/a.mp4'},{path:'/env/out/raw/b.mp4'}]});
+  pick('c.mp4');
+  expect(button('Compare the two').disabled).toBe(true);
+  fireEvent.click(button('Assemble (3)'));
+  expect(asked.at(-1)?.tool).toBe('assemble');expect(asked.at(-1)?.items).toHaveLength(3);
+  // One video from its menu opens as A; the other one is chosen in the window.
+  fireEvent.contextMenu(screen.getByRole('button',{name:'c.mp4'}));
+  fireEvent.click(screen.getByRole('menuitem',{name:'Compare videos…'}));
+  expect(asked.at(-1)).toMatchObject({tool:'compare',items:[{path:'/env/out/raw/c.mp4'}]});
+  expect(mutations()).toEqual([]);
+ }finally{window.removeEventListener(OPEN_VIDEO_TOOL,hear);}
 });
