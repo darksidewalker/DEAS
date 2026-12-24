@@ -116,19 +116,24 @@ pub struct Positive {
     pub text: String,
     pub duplicates: Vec<String>,
     pub invented: Vec<String>,
+    pub leaked: Vec<String>,
 }
 
-/// Duplicate tags, and invented `name_(series)` tags the database does not
-/// hold. Only parenthesised unknowns go: most of a good prompt is not danbooru
-/// vocabulary, and that shape is the one nobody writes outside booru tags.
+/// Duplicate tags, invented `name_(series)` tags the database does not hold,
+/// and a setting's own name written back as a tag (`leaked`, from
+/// [`detail_label_tags`]). Only parenthesised unknowns go: most of a good
+/// prompt is not danbooru vocabulary, and that shape is the one nobody writes
+/// outside booru tags. Anything the person typed (`protected`) is spared; a
+/// setting's name also when it stands inside a sentence of theirs.
 pub fn clean_positive(
     positive: &str,
     known: Option<&dyn Fn(&str) -> bool>,
     protected: &[&str],
+    leaked_tags: &HashSet<String>,
 ) -> Positive {
     let spared = tag_set(protected.iter().copied());
     let mut seen = HashSet::new();
-    let (mut kept, mut duplicates, mut invented) = (vec![], vec![], vec![]);
+    let (mut kept, mut duplicates, mut invented, mut leaked) = (vec![], vec![], vec![], vec![]);
     let mut in_prose = false;
     for raw in split(positive) {
         if in_prose || looks_like_prose(raw) {
@@ -142,6 +147,12 @@ pub fn clean_positive(
         }
         if seen.contains(&key) {
             duplicates.push(raw.to_string());
+            continue;
+        }
+        // Told "Detail level 5 of 10 - Standard.", Illustrious sometimes ends
+        // its list with `standard detail`. Exact items only; prose is above.
+        if leaked_tags.contains(&key) && !protected.iter().any(|p| says(p, &key)) {
+            leaked.push(raw.to_string());
             continue;
         }
         // Tested on the raw form (normalise strips brackets) and looked up
@@ -162,7 +173,54 @@ pub fn clean_positive(
         text: kept.join(", "),
         duplicates,
         invented,
+        leaked,
     }
+}
+
+/// `phrase` (normalised) as whole words anywhere in `text`.
+fn says(text: &str, phrase: &str) -> bool {
+    let words = text
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(" {words} ").contains(&format!(" {phrase} "))
+}
+
+/// The phrases a detail level's name turns into when a model writes it back
+/// as a tag: "<label> detail", "<label> details" and "<label> detail level",
+/// for every label on the model's `detail_levels` ladder, normalised the way
+/// [`clean_positive`] compares. A label that already says "detail" (Very
+/// detailed) is left out: `very detailed` is a quality phrase people write on
+/// purpose.
+pub fn detail_label_tags(levels: Option<&serde_json::Value>) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Some(table) = levels.and_then(serde_json::Value::as_object) else {
+        return out;
+    };
+    for entry in table.values() {
+        let label = entry
+            .get("label")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        if label.is_empty() || label.contains("detail") {
+            continue;
+        }
+        for form in [
+            format!("{label} detail"),
+            format!("{label} details"),
+            format!("{label} detail level"),
+        ] {
+            let key = normalise_tag(&form);
+            if !key.is_empty() {
+                out.insert(key);
+            }
+        }
+    }
+    out
 }
 
 fn ends_with_paren_group(raw: &str) -> bool {
@@ -666,6 +724,7 @@ mod tests {
             "masterpiece, frieren, frieren_(frieren), frieren, solo, fern (sousou no frieren)",
             Some(&known),
             &[],
+            &HashSet::new(),
         );
         assert_eq!(
             out.text,
@@ -682,6 +741,7 @@ mod tests {
             "1girl, shiroko terror \\(blue archive\\), She walks home through the rain, slowly, slowly, under a grey sky",
             Some(&known),
             &[],
+            &HashSet::new(),
         );
         assert!(out.invented.is_empty());
         assert!(out.text.ends_with("slowly, slowly, under a grey sky"));
@@ -693,8 +753,77 @@ mod tests {
             "1girl, warm highlights and cool shadows, solo, solo",
             None,
             &[],
+            &HashSet::new(),
         );
         assert_eq!(out.text, "1girl, warm highlights and cool shadows, solo");
+    }
+
+    #[test]
+    fn positive_drops_detail_level_names_written_as_tags() {
+        let ladder = serde_json::json!({
+            "1": { "label": "Bare" }, "5": { "label": "Standard" }, "7": { "label": "Rich" },
+            "9": { "label": "Very detailed" }, "10": { "label": "Exhaustive" },
+        });
+        let leaked = detail_label_tags(Some(&ladder));
+        assert!(leaked.contains("standard detail"), "{leaked:?}");
+        // A label that already says detailed is left out.
+        assert!(!leaked.iter().any(|k| k.contains("very")));
+
+        let out = clean_positive(
+            "masterpiece, best quality, 1girl, solo, silver hair, library, standard detail",
+            None,
+            &[],
+            &leaked,
+        );
+        assert_eq!(
+            out.text,
+            "masterpiece, best quality, 1girl, solo, silver hair, library"
+        );
+        assert_eq!(out.leaked, ["standard detail"]);
+        // Underscore and plural spellings go too.
+        assert_eq!(
+            clean_positive("1girl, rich_details, standard_detail", None, &[], &leaked).text,
+            "1girl"
+        );
+        // very detailed stays.
+        assert_eq!(
+            clean_positive("1girl, very detailed", None, &[], &leaked).text,
+            "1girl, very detailed"
+        );
+        // A leak the person typed themselves is spared.
+        assert_eq!(
+            clean_positive(
+                "1girl, standard detail",
+                None,
+                &["standard detail"],
+                &leaked
+            )
+            .text,
+            "1girl, standard detail"
+        );
+        // Also when it stood inside a sentence of theirs.
+        let castle = |brief| clean_positive("castle, rich detail", None, &[brief], &leaked).text;
+        assert_eq!(castle("a castle in rich detail"), "castle, rich detail");
+        assert_eq!(castle("a castle, rich in details"), "castle");
+        // A refine passes the brief and the change request.
+        let asked = ["a castle", "Add rich detail to the walls"];
+        let kept = clean_positive("castle, rich detail", None, &asked, &leaked);
+        assert_eq!(kept.text, "castle, rich detail");
+        // The prose tail is never touched.
+        assert!(clean_positive(
+            "1girl, A girl drawn with standard detail in the shading.",
+            None,
+            &[],
+            &leaked
+        )
+        .text
+        .contains("standard detail"));
+        // No ladder, nothing removed.
+        assert!(detail_label_tags(None).is_empty());
+        assert_eq!(
+            clean_positive("1girl, standard detail", None, &[], &HashSet::new()).text,
+            "1girl, standard detail"
+        );
     }
 
     #[test]
