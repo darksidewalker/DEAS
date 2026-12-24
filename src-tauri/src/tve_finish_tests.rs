@@ -1,4 +1,5 @@
 use super::*;
+use crate::media_job::progress_seconds;
 
 fn ffmpeg() -> bool {
     Command::new("ffmpeg").arg("-version").output().is_ok()
@@ -73,6 +74,7 @@ fn info(path: &str, seconds: f64) -> ClipInfo {
         audio_codec: Some("aac".into()),
         sample_rate: Some(48000),
         channels: Some(1),
+        color_space: None,
     }
 }
 
