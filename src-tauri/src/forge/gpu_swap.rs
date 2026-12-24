@@ -397,13 +397,7 @@ async fn load(client: &Client, config: &LlmConfig, kind: Kind, model: &str) -> b
             .post(format!("{base}/api/generate"))
             .json(&json!({ "model": model })),
         // llama-swap starts a model for any request passed through to it.
-        Kind::LlamaSwap => client.get(format!(
-            "{base}/upstream/{}/health",
-            model
-                .replace('%', "%25")
-                .replace('?', "%3F")
-                .replace('#', "%23")
-        )),
+        Kind::LlamaSwap => client.get(format!("{base}/upstream/{}/health", in_path(model))),
         Kind::Basalt => client
             .post(format!("{base}/load"))
             .header("content-type", "application/json")
