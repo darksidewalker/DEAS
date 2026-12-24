@@ -597,7 +597,7 @@ test('checkpoint dropdown and Models tiles share selection/defaults and missing 
 test('known models in the wrong loader folder are hidden from the picker but remain disabled in Models, including duplicate names',async()=>{
  const m=(category:string,name:string,family?:string)=>({category,name,family,path:`/m/${category}/${name}`,size:1,info:null});
  const anima='dasiwaAnima_obsidianArchivesV2+Int8.safetensors';
- vi.mocked(scanModels).mockResolvedValue([m('checkpoints',anima,'anima'),m('diffusion_models',anima,'anima'),m('diffusion_models','misplaced-sdxl.safetensors','sdxl'),m('unet','legacy-anima.safetensors','anima'),m('checkpoints','unknown.safetensors')]);
+ vi.mocked(scanModels).mockResolvedValue([m('checkpoints',anima,'anima'),m('diffusion_models',anima,'anima'),/* the whole checkpoint, not a separate SDXL UNet */{...m('diffusion_models','misplaced-sdxl.safetensors','sdxl'),misplacedAllInOne:true},m('unet','legacy-anima.safetensors','anima'),m('checkpoints','unknown.safetensors')]);
  render(<I18nProvider><Workbench endpoint="" roots={{models:'/m'}}/></I18nProvider>);
  const select=await screen.findByRole('combobox',{name:'Checkpoint'});
  await waitFor(()=>expect(within(select).getAllByRole('option',{name:anima})).toHaveLength(1));

@@ -122,6 +122,37 @@ source-bound sidecars, never the weights, and do not bypass structural validatio
 roots clears the editing selection. Library retains its normal browsing actions;
 bulk controls live in Studio.
 
+## Recipe profiles
+
+A recipe profile lets you run a model file DEAS does not recognise with the recipe of a family it already knows.
+Open it with **Recipe profiles** at the end of Generate's settings (Advanced), or right-click a model under
+**Models → Recipe profile…**.
+
+1. Pick the **Model file** and the **Recipe**. Only recipes that can load a file from that folder are offered. When
+   the file header names its architecture, only that family is offered.
+2. Pick the exact text encoder(s), VAE and other files the recipe needs. Files that match by header or name come first;
+   under **Other files** the fit is not proven.
+3. Set steps, CFG, sampler and scheduler. They start at the recipe's own values and are starting values only.
+4. **Save profile**, then **Use**: DEAS saves the recipe on the model file as its family (the same as
+   *Edit meta…*, which also resets it) and fills Generate. Nothing starts by itself, and all Run checks stay in force.
+
+Each profile shows what is known about it:
+
+| State | Meaning |
+|---|---|
+| Configured | Saved. Nothing is proven yet. |
+| Requirements checked | With this profile in Generate, every Run check was green on this backend: nodes, loaders and listed files. |
+| Ran successfully | A run made with exactly these files finished. It says nothing about how good the result is. |
+| Missing files | A file of the profile is not on this PC. |
+
+The last two proofs belong to the exact files. When the model, an encoder or the VAE is replaced, the profile goes back
+to *Configured* and says that files changed. The check also belongs to the backend address.
+
+**Export…** writes a small JSON file with the names, recipe and starting values: no weights, paths, keys or run records.
+**Import profile…** accepts only that format; it never replaces a profile and saves nothing on a model until you press *Use*.
+Deleting a profile leaves the family on the model file. A profile adds no new architecture: a model whose structure no
+recipe knows still fails to load. In Beginner the profile's choices stay in effect, but profiles are managed in Advanced.
+
 ## Preview only
 
 **Options → Output → Preview only** (off by default) writes image results to the backend's temporary

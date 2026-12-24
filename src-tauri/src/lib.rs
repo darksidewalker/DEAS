@@ -49,6 +49,9 @@ pub use downloads::{
     native_download_resume, native_download_start, native_download_start_queue,
     native_download_status,
 };
+pub use recipe_profiles::{
+    native_model_stamps, native_recipe_profile_export, native_recipe_profile_import,
+};
 pub mod api;
 pub use api::native_negotiate_api;
 pub(crate) mod host_memory;
@@ -88,6 +91,7 @@ pub mod movie_store;
 pub mod music_source;
 pub(crate) mod ram_reserve;
 pub mod recipe_prerequisites;
+mod recipe_profiles;
 pub mod wildcard;
 mod wildcard_packs;
 mod wildcard_store;

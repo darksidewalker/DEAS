@@ -1844,6 +1844,20 @@ async fn complete(
     .map_err(|_| "Cache publication task failed")?
 }
 
+/// Size and modification time of a model file, for callers that only need to notice a replacement.
+pub(crate) fn model_stamp(path: &Path) -> Option<String> {
+    if !path.is_absolute() || !is_model(path) {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{}-{}", meta.len(), modified.as_nanos()))
+}
+
 fn model_category(path: &Path) -> Result<(&str, &Path), String> {
     let base = path
         .ancestors()
