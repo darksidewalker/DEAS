@@ -1,3 +1,4 @@
+import { activeDials, isDialRows, type DialRow } from './dials.ts';
 import { applyLyingSigma, isLyingSigma, lyingSigmaScheduleIssue, type LyingSigmaSettings } from './lyingSigma.ts';
 import families from '../families/builtin.json' with { type: 'json' };
 import {checkModel} from './modelCheck.ts';
@@ -41,6 +42,8 @@ export interface DiagnosticImageIntentV1 {
   readonly outputPrefix: string;
   /** Optional LoRA chain applied after the checkpoint; strength feeds both model and CLIP. */
   readonly loras?: readonly { readonly name: string; readonly strength: number }[];
+  /** Dial Rack rows (docs/DIALS.md) for the image families that declare `dials` (MOSS-Image, Krea 2): constant strengths only, a still has no clip clock for a time curve. */
+  readonly dials?: readonly DialRow[];
   /** Image-to-image: a file name from the backend's input folder plus denoise strength (given together). */
   readonly inputImage?: string;
   readonly denoise?: number;
@@ -245,7 +248,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       .find(f => f.id === id)?.multiple ?? 8;
   })();
   for (const key of Object.keys(input)) {
-    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
+    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions', 'dials'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
   }
   if (Object.hasOwn(input,'animaLoraRemap')&&typeof input.animaLoraRemap!=='boolean') invalid('animaLoraRemap','Expected a boolean.','Turn Anima LoRA compatibility on or off.');
   if (Object.hasOwn(input,'lyingSigma')&&!isLyingSigma(input.lyingSigma)) invalid('lyingSigma','Invalid Lying Sigma settings.','Use factor -0.999..1 and 0 <= startPercent < endPercent <= 1.');
@@ -339,6 +342,12 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
     }
   }
   // Skip Layer Guidance belongs to MOSS-Image only; empty string means the unchanged graph.
+  // Mirror of jobs_video::validate_still_dials for the image families (the H3 Director still is native only).
+  if (Object.hasOwn(input, 'dials')) {
+    const id = typeof input.family === 'string' ? input.family : isRecord(input.diffusion) ? input.diffusion.family : undefined;
+    if (!(families as { id?: string; dials?: string }[]).some(f => f.id === id && f.dials)) invalid('dials', 'The Dial Rack steers MOSS-Image and Krea 2 images only.', 'Remove the dial rows or select one of these families.');
+    if (!isDialRows(input.dials) || input.dials.some(row => row.time)) invalid('dials', 'Invalid dial rows.', 'Use at most 8 rows {dial, strength, on?}; a time curve needs a video.');
+  }
   if (input.skipLayers !== undefined) {
     const layerCount = families.find(f => f.clipType === 'moss_image')?.skipLayerCount ?? 0;
     if (typeof input.skipLayers !== 'string' || (input.skipLayers !== '' && (!/^\s*[0-9]{1,3}(?:\s*,\s*[0-9]{1,3})*\s*$/u.test(input.skipLayers) || !input.skipLayers.split(',').every(p => Number(p.trim()) < layerCount)))) invalid('skipLayers', 'Invalid skip layers.', `Use comma-separated layer indices below ${layerCount}, or an empty string to disable Skip Layer Guidance.`);
@@ -510,6 +519,16 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   return input as unknown as DiagnosticImageIntentV1;
 }
 
+/** A region rectangle (fractions 0..1) in whole pixels of the canvas: at least one pixel, always inside. Mirror of `jobs::area_pixels`. */
+export function areaPixels(area: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, width: number, height: number) {
+  const span = (from: number, size: number, edge: number) => {
+    const start = Math.min(Math.round(from * edge), edge - 1);
+    return [start, Math.min(edge, Math.max(start + 1, Math.round((from + size) * edge))) - start] as const;
+  };
+  const [x, w] = span(area.x, area.width, width), [y, h] = span(area.y, area.height, height);
+  return { x, y, width: w, height: h };
+}
+
 /** Pure compilation only: allowlists must be verified by the caller, not user declarations. */
 export function compileRecipe(input: unknown, verified: unknown, models:readonly LocalModel[]=[]): CompiledRecipe {
   const intent = validateIntent(input);
@@ -525,8 +544,6 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   const recipeList = families as unknown as { id?: string; clipType?: string; temporalLatent?: boolean; latent?: string; negative?: string; patch?: { node: string; shift?: number }; sigmaNode?: string; encodeNode?: string; condNode?: { node: string; latent: number } }[];
   const recipe = recipeList.find(f => f.id === intent.family) ?? recipeList.find(f => f.id === d?.family) ?? recipeList.find(f => d !== undefined && f.clipType === d.clipType);
   if (recipe?.temporalLatent && intent.refine?.tiled) throw new RecipeCompileError('INVALID_INTENT', 'refine.tiled', 'Tiled diffusion does not support temporal latent families.', 'Disable tiled refine for the selected family.');
-  // PR13 stage 1 — the area/temporal wall, the refine.tiled law's sibling (mirror of jobs.rs compile + fill_plane's queue door): an `area` locator compiles to the stock ConditioningSetAreaPercentage, whose 4-value percentage tuple dies against a temporal-latent family's 3-D latents at the sampler (measured live: every anima/krea-2 area row fails with `tuple index out of range`); mask locators are the temporal families' admitted form (measured 3/3 renders done). Keyed off the resolved recipe's temporal flag, never family names: a future 3-D-latent family inherits the wall.
-  if (recipe?.temporalLatent && intent.regions?.some(region => region.area !== undefined)) throw new RecipeCompileError('INVALID_INTENT', 'regions', 'Area locators do not support temporal latent families.', 'Replace each area locator with a mask locator or pick a family whose image recipe is not temporal.');
   const loras = intent.loras ?? [];
   if (intent.animaLoraRemap&&(d?.clipType!=='stable_diffusion'||(intent.family??d.family)!=='anima'||(d.family!==undefined&&d.family!=='anima'))) throw new RecipeCompileError('INVALID_INTENT','animaLoraRemap','Anima LoRA compatibility requires an Anima image model.','Select Anima or turn the compatibility option off.');
   const loraLoader = intent.animaLoraRemap ? animaLoraNode : 'LoraLoader';
@@ -564,6 +581,13 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
     chain[id] = { class_type: loraLoader, inputs: { model, clip, lora_name: lora.name, strength_model: lora.strength, strength_clip: lora.strength } };
     model = [id, 0]; clip = [id, 1];
   });
+  // The Dial Rack takes the model after the last LoRA (jobs.rs::compile).
+  const dials = activeDials(intent.dials ?? []);
+  if (dials.length) {
+    const rack = JSON.stringify(dials.map(row => ({ dial: row.dial, strength: row.strength })));
+    chain.DR = { class_type: 'MAIDialRack', inputs: { model, rack } };
+    model = ['DR', 0];
+  }
   // Patches chain after the LoRAs; compile last so it sees every other patch.
   for (const [id, node, inputs] of patches) {
     chain[id] = { class_type: node, inputs: { ...inputs, model } };
@@ -822,6 +846,14 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
           // The region mask rides the inpaint mask law: red channel, deas-masks/ placement.
           graph[`RM${position}`] = { class_type: 'LoadImageMask', inputs: { image: region.mask, channel: 'red' } };
           graph[id] = { class_type: 'ConditioningSetMask', inputs: { conditioning: [encode, 0], mask: [`RM${position}`, 0], strength: weight, set_cond_area: 'default' } };
+        } else if (recipe?.temporalLatent) {
+          // The stock area node's four fractions cannot index a temporal family's 3-D latent, so the
+          // same rectangle is drawn as a mask at the canvas size (mirror of jobs.rs::compile).
+          const box = areaPixels(region.area!, intent.width, intent.height);
+          graph[`RB${position}`] = { class_type: 'SolidMask', inputs: { value: 0, width: intent.width, height: intent.height } };
+          graph[`RW${position}`] = { class_type: 'SolidMask', inputs: { value: 1, width: box.width, height: box.height } };
+          graph[`RM${position}`] = { class_type: 'MaskComposite', inputs: { destination: [`RB${position}`, 0], source: [`RW${position}`, 0], x: box.x, y: box.y, operation: 'add' } };
+          graph[id] = { class_type: 'ConditioningSetMask', inputs: { conditioning: [encode, 0], mask: [`RM${position}`, 0], strength: weight, set_cond_area: 'default' } };
         } else {
           const area = region.area as { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
           graph[id] = { class_type: 'ConditioningSetAreaPercentage', inputs: { conditioning: [encode, 0], width: area.width, height: area.height, x: area.x, y: area.y, strength: weight } };
@@ -960,6 +992,9 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   for (const name of [intent.upscaleModel, intent.refine?.upscaleModel]) if (name !== undefined && !allowlist.upscaleModels?.includes(name)) throw new RecipeCompileError('MISSING_MODEL', 'upscaleModel', 'Upscale model is not in the verified model list.', 'Pick an upscale model the backend lists.');
   for (const lora of loras) {
     if (!allowlist.loras?.includes(lora.name)) throw new RecipeCompileError('MISSING_MODEL', 'loras', 'LoRA is not in the verified model list.', 'Select exact LoRA identifiers from the verified backend model list.');
+  }
+  for (const row of dials) {
+    if (!allowlist.loras?.includes(row.dial)) throw new RecipeCompileError('MISSING_MODEL', 'dials', 'Dial file is not in the verified LoRA list.', 'Put the dial file into the backend models/loras/dials/ folder or switch the row off.');
   }
   for (const [field, available] of [['sampler', allowlist.samplers], ['scheduler', allowlist.schedulers]] as const) {
     if (!available.includes(intent[field])) throw new RecipeCompileError('MISSING_CAPABILITY', field, 'Choice is not verified on this backend.', 'Select a choice available in the verified backend capability list.');

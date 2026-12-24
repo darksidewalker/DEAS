@@ -273,6 +273,10 @@
 .wb-dial-row[data-dial-state="off"] .wb-dial-name { color: var(--muted, #9fb0b4); }
 .wb-dial-row[data-dial-state="off"] input[type="range"], .wb-dial-row[data-dial-state="off"] .wb-dial-curve { opacity: .45; }
 .wb-dial-row input[type="checkbox"] { appearance: auto; width: 1.1rem; height: 1.1rem; flex: none; border: 0; background: transparent; padding: 0; }
+.wb-dial-row > .wb-dial-grip { flex: none; min-width: 0; padding: .1rem .3rem; border: 1px solid transparent; border-radius: .3rem; background: transparent; color: var(--muted); font-size: .9rem; line-height: 1; cursor: grab; touch-action: none; }
+.wb-dial-row.is-dragging { background: var(--field); outline: 1px solid var(--ok); outline-offset: -1px; }
+.wb-dial-row.is-dragging > .wb-dial-grip { cursor: grabbing; }
+.wb-dials-moved { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .wb-dial-name { flex: 0 1 14rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 /* The slider with its marks, and the dial's two side labels under its ends. */
 .wb-dial-slide { flex: 1 1 8rem; min-width: 0; display: flex; flex-direction: column; gap: 1px; }

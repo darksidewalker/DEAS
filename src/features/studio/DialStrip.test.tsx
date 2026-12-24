@@ -88,7 +88,7 @@ test('a row with a time curve keeps it through edits and shows a read-only thumb
 });
 
 test.each([
-  ['h3VideoOnly', 'studio.dials.reason.h3VideoOnly'],
+  ['unsupported', 'studio.dials.reason.unsupported'],
   ['nodeMissing', 'studio.dials.reason.nodeMissing'],
 ] as const)('gate %s shows its reason, blocks adding and strength edits, and leaves switch and remove usable', (gate, key) => {
   render(<Host gate={gate} rows={[{ dial: files[1], strength: 1.5, on: true }]}/>);
@@ -137,13 +137,34 @@ test('the rack button appears only when a rack dialog is wired', () => {
   expect(opened).toBe(1);
 });
 
+test('the grip reorders rows with the keyboard, also when the same dial is in the rack twice', () => {
+  const twice = [{ dial: files[0], strength: 1, on: true }, { dial: files[1], strength: 2, on: true }, { dial: files[0], strength: 3, on: false }];
+  render(<Host rows={twice}/>);
+  const grips = () => screen.getAllByRole('button', { name: /^Reorder / });
+  expect(grips()).toHaveLength(3);
+  grips()[1].focus();
+  fireEvent.keyDown(grips()[1], { key: 'ArrowUp' });
+  expect(last).toEqual([twice[1], twice[0], twice[2]]);
+  // The focus stays on the row that moved.
+  expect(document.activeElement).toBe(grips()[0]);
+  expect(document.querySelector('[data-dials-moved]')!.textContent).toBe('Moved h3_motion to position 1 of 3.');
+  fireEvent.keyDown(grips()[0], { key: 'ArrowUp' });
+  expect(last).toEqual([twice[1], twice[0], twice[2]]);
+  fireEvent.keyDown(grips()[1], { key: 'ArrowDown' });
+  expect(last).toEqual([twice[1], twice[2], twice[0]]);
+  cleanup();
+  render(<Host rows={twice.slice(0, 1)}/>);
+  expect(screen.queryAllByRole('button', { name: /^Reorder / })).toHaveLength(0);
+});
+
 test('every dial string exists in all seven locales with its placeholders, and global search finds the tab', () => {
   const keys = Object.keys(bundledCatalog.dictionaries.en).filter(k => k.startsWith('studio.dials.') || k === 'studio.run.dock.dials');
+  // 201 with the image families' hints, the still-curve preset note and the restored-piece note; before them
   // 197: the dial-creation set's final count (the stale 194/195 pins predated the subjects-gate and
   // pair-drift keys added with the d1f2cfd door law; the loop below re-verifies every key against all
   // locales, and a scripted check confirmed the same 197-key set with identical placeholders in all
   // eight files, ko-KR included).
-  expect(keys.length).toBe(197);
+  expect(keys.length).toBe(201);
   const holes = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join();
   for (const locale of ['de', 'fr', 'ja', 'ru', 'tr', 'zh']) for (const key of keys) {
     const value = bundledCatalog.dictionaries[locale][key];

@@ -19,7 +19,7 @@ const detailed=['DIAL_PRESET_REFUSED','DIAL_PRESET_EXISTS','DIAL_PRESET_NOT_FOUN
  * the preset holds is listed with what was left out, what changed and the pack's own warnings. Saving creates a new file and never
  * overwrites: an existing name shows the pack's answer. Without the pack or its route the dialog says so and offers nothing.
  */
-export function DialPresetsDialog({endpoint,rows,seconds,onLoad,onClose,store=nativeDialPresets}:{endpoint:string;rows:readonly DialRow[];seconds:number;onLoad:(rows:DialRow[])=>void;onClose:()=>void;store?:DialPresetStore}){
+export function DialPresetsDialog({endpoint,rows,seconds,onLoad,onClose,store=nativeDialPresets,still=false}:{endpoint:string;rows:readonly DialRow[];seconds:number;onLoad:(rows:DialRow[])=>void;onClose:()=>void;store?:DialPresetStore;/** The rack of an image family: rows with a time curve are not loaded. */still?:boolean}){
  const {t}=useI18n();
  const dialog=useRef<HTMLDialogElement>(null),epoch=useRef(0),live=useRef(true);
  const [names,setNames]=useState<string[]|null>(null);
@@ -45,7 +45,7 @@ export function DialPresetsDialog({endpoint,rows,seconds,onLoad,onClose,store=na
   setChosen(next);setPreset(null);setFailure(null);setStatus('');
   if(!next)return;
   setBusy(true);
-  try{const p=await store.load(endpoint,next);if(live.current&&turn===epoch.current)setPreset({name:next,conversion:fromPresetRows(p.rows,seconds,p.warnings)});}
+  try{const p=await store.load(endpoint,next);if(live.current&&turn===epoch.current)setPreset({name:next,conversion:fromPresetRows(p.rows,seconds,p.warnings,still)});}
   catch(e){if(live.current&&turn===epoch.current)fail(e);}
   finally{if(live.current)setBusy(false);}
  };

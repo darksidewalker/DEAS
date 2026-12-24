@@ -5504,6 +5504,17 @@ fn dial_time_curves_shift_onto_a_continued_window() {
             "a window starting at piece frame 0 keeps the authored points"
         );
         same["DR"]["inputs"]["rack"] = g["DR"]["inputs"]["rack"].clone();
+        // The window start the curves were moved by is kept for restoring them from the file.
+        let start = |g: &Value| {
+            let timeline: Value =
+                serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap()).unwrap();
+            timeline["continuity"][DIAL_WINDOW_START].clone()
+        };
+        assert_eq!((start(&g), start(&same)), (json!(51), json!(0)));
+        let mut constant = i.clone();
+        constant["dials"] = json!([dial_row(1.5)]);
+        assert_eq!(start(&compile(&constant).unwrap()), Value::Null);
+        same["D"]["inputs"]["timeline_data"] = g["D"]["inputs"]["timeline_data"].clone();
         assert_eq!(same, g, "{mode}");
 
         // 243 source frames: 221 / 24 s, the same subtraction the node's seconds then see.

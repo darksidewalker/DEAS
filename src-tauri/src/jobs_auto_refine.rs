@@ -232,6 +232,8 @@ fn pass_intent(
         "autoRefine",
         "lyingSigma",
         "faceRefine",
+        // Regions lay out the whole picture; a pass renders one object's crop.
+        "regions",
     ] {
         object.remove(key);
     }
@@ -464,6 +466,7 @@ impl Jobs {
             "autoRefine",
             "lyingSigma",
             "faceRefine",
+            "regions",
         ] {
             check_object.remove(key);
         }
@@ -829,6 +832,8 @@ mod tests {
     fn auto_refine_keeps_lying_sigma_on_the_initial_pass_only() {
         let mut base = super::super::tests::intent();
         base["lyingSigma"] = json!({"factor":-0.05,"startPercent":0.25,"endPercent":0.9});
+        base["regions"] =
+            json!([{"area":{"x":0,"y":0,"width":0.5,"height":1},"prompt":"left","weight":2}]);
         assert!(compile(&base).unwrap().get("LS").is_some());
         let pass = pass_intent(
             &base,
@@ -841,6 +846,7 @@ mod tests {
         )
         .unwrap();
         assert!(pass.get("lyingSigma").is_none());
+        assert!(pass.get("regions").is_none());
         let graph = compile(&pass).unwrap();
         assert!(graph.get("LS").is_none());
         assert_eq!(graph["5"]["class_type"], "KSampler");

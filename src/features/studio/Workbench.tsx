@@ -66,13 +66,15 @@ import { useAudioEnhance } from './useAudioEnhance';
 import { TvePostControls, defaultTve, type TveSection, fromVideoPost, isTvePref, relayIssue, toVideoPost } from './TvePostControls';
 import { DeropeControls, defaultDerope, deropeNodes, fromDerope, isDeropePref, withDerope } from './DeropeControls';
 import { DialStrip } from './DialStrip';
+import { RegionEditorDialog } from './RegionEditorDialog';
+import { activeRegions, fromRegions, isRegionRows, noRegions, regionGate, regionSpecs, regionsWithoutPrompt, type RegionRow } from '../../lib/regions';
 import { DialRackDialog } from './DialRackDialog';
 import { DialPresetsDialog } from './DialPresetsDialog';
 import { DialCreateDialog } from './DialCreateDialog';
 import { dialTimeline } from '../../lib/dialCurve';
 import { dialNoCurveNames, dialOtherFamily, dialPipelineOf, isPickerDial } from '../../lib/dialInfo';
 import { useDialInfo } from './useDialInfo';
-import { activeDials, dialCatalog, dialCurveConflicts, dialGate, dialName, dialRackNode, fromDials, isDialRows, noDials, type DialRow } from '../../lib/dials';
+import { activeDials, DIAL_FAMILY_H3, dialCatalog, dialCurveConflicts, dialGate, dialName, dialRackNode, fromDials, imageDialFamilies, isDialRows, isImageDials, noDials, type DialRow, type ImageDials } from '../../lib/dials';
 import { ReferencePeople, ReferencesPanel, referenceKey, directorTags, firstVisualRef, forgeLabels, h3ForgeContext, prefillItems, h3Full, over, refCounts, refsProblem, type RefAdd, type RefMod, type VideoRef } from './ReferencesPanel';
 import { mediaTypes, mediaViews, VideoStill, type MediaAction, type MediaRoots, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
 import { MediaPanel, MediaControls } from '../media/MediaPanel';
@@ -322,7 +324,10 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [tve,setTve]=usePref('studio.run.tve',defaultTve,isTvePref);
  const [deropePref,setDerope]=usePref('studio.run.derope',defaultDerope,isDeropePref);
  const [dialRows,setDialRows]=usePref<DialRow[]>('studio.run.dials',[],isDialRows);
+ const [imageDials,setImageDials]=usePref<ImageDials>('studio.run.imageDials',{},isImageDials);
+ const [regions,setRegions]=usePref<RegionRow[]>('studio.run.regions',[],isRegionRows);
  const [dialCreateOpen,setDialCreateOpen]=useState(false);
+ const [regionsOpen,setRegionsOpen]=useState(false);const regionsButton=useRef<HTMLButtonElement>(null);
  const audioEnhance=useAudioEnhance('post');
  const [streamDecode,setStreamDecode]=usePref('studio.run.streamDecode',false,isBoolean);
  const [h3Latent,setH3Latent]=usePref('studio.run.latent.h3',defaultLatent,isLatentPref);
@@ -728,9 +733,14 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const loraMatchesFamily=(m:LocalModel)=>!family||!m.family||m.family===(family.loraFamily??family.id);
  const loraModels=allLoraModels.filter(loraMatchesFamily);
  const {isFavorite,toggleFavorite,setFavorites,error:favoriteError}=useModelOrganization();
- // Experimental Dial Rack rows steer a plain MiniMax H3 generation only; elsewhere the saved rows stay inert, like De-rope.
- const dialsHere=!beginner&&isVideo&&isH3Video(videoFamily);
- const dials=dialsHere?dialRows:noDials;
+ // Experimental Dial Rack rows steer a MiniMax H3 video generation, or an image of a family that declares dials (MOSS-Image, Krea 2; a list
+ // each, constant strengths only); elsewhere the saved rows stay inert, like De-rope.
+ const imageDialModel=isVideo||isMusic?undefined:imageDialFamilies[family?.id??''];
+ const dialModel=imageDialModel??DIAL_FAMILY_H3;
+ const dialsHere=!beginner&&(!!imageDialModel||isVideo&&isH3Video(videoFamily));
+ const dialList=imageDialModel?imageDials[family!.id]??noDials:dialRows;
+ const setDialList=(next:DialRow[])=>{if(imageDialModel)setImageDials(old=>({...old,[family!.id]:next}));else setDialRows(next);};
+ const dials=dialsHere?dialList:noDials;
  const showDials=dialsHere&&dialsOpen&&!planVisible;
  useEffect(()=>{
   if(!showDials){setDialsOpen(false);setRackOpen(false);setDialPresetsOpen(false);return;}
@@ -740,7 +750,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  },[showDials]);
  // The backend's LoRA list is what the native prerequisite check compares against; the library scan stands in while it is unread.
  const dialListed=choices?.loras?choices.loras.map(dialName):models?allLoraModels.map(m=>dialName(m.name)):undefined;
- const dialBlock=dialGate({h3Video:dialsHere,nodes:choices?.nodes});
+ const dialBlock=dialGate({supported:dialsHere,nodes:choices?.nodes});
  // The dial files' own info (side labels, useful and overcook strengths, notes): read from the pack's catalog when Dials opens
  // on a backend that has the Dial Rack nodes. A failed read leaves the strip on its fallbacks.
  const dialInfo=useDialInfo(endpoint,native&&!!endpoint.trim()&&showDials&&!!choices?.nodes.includes(dialRackNode));
@@ -774,10 +784,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const rtxStill=(!isVideo&&!isMusic)&&(!choices||choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner'))&&(tve.denoise||tve.deblur||tve.rtxUpscale)
   ?{...(tve.denoise?{denoise:tve.denoiseQuality}:{}),...(tve.deblur?{deblur:tve.deblurQuality}:{}),...(tve.rtxUpscale?{upscale:{mode:tve.rtxMode,quality:tve.rtxQuality,scale:tve.rtxScale}}:{})}
   :undefined;
- // Offered for adding: the dial files of the list, less those the pack's catalog says were made for another model family (the node refuses them on
- // MiniMax H3). Without a catalog every dial file is offered, as before.
- const dialFiles=dialCatalog(dialListed??[]).filter(f=>!dialOtherFamily(dialInfo.map?.[f]));
- const dialPipeline=dialPipelineOf(videoModeName);
+ // Offered for adding: the dial files of the list, less those the pack's catalog says were made for another model family (the node refuses
+ // them). Without a catalog every dial file is offered, as before.
+ const dialFiles=dialCatalog(dialListed??[]).filter(f=>!dialOtherFamily(dialInfo.map?.[f],dialModel));
+ const dialPipeline=imageDialModel?undefined:dialPipelineOf(videoModeName);
  // The lanes of the rack dialog: the clip the next job renders, or the whole Continuity piece when the plan starts it or continues a clip whose
  // frame count the plan holds (`plan.source.frames`, kept when the source is picked). Continued steps of a
  // reference pipeline carry `durationSeconds` (REF2VA, `buildVideoIntent`); the others are snapped from their frame count.
@@ -786,6 +796,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const dialNext=dialsHere&&continuityOn?nextStep(plan)?.continuity:undefined;
  const dialConflicts=dialCurveConflicts({rows:dials,steps,faceRefine:faceRefine.auto,tiledUpscale:latentEnabled,derope:!!videoPost?.derope,continued:!!dialNext?.sourceId,importedVideo:dialNext?.sourceKind==='video',pieceStartUnknown:dialSpan.basis==='planSource',...(dialSpan.basis==='planContinued'&&dialNext?.sourceId?{windowStart:dialSpan.window?dialSpan.window.start:null}:{}),noCurve:dialNoCurveNames(dialInfo.map),nodes:choices?.nodes});
  // A join's generated transitions sample their own window: not offered while a row with a time curve is on.
+ // Regional prompt boxes: text to image on the families whose compiler path takes them. Elsewhere the rows are kept and not sent.
+ const regionsHere=!beginner&&!isVideo&&!isMusic;
+ const regionBlock=regionGate({family,editing:pipeline==='i2i',nodes:choices?.nodes});
+ const regionRows=regionsHere&&(!regionBlock||regionBlock==='nodeMissing')?regions:noRegions;
+ const regionsHeld=regionsHere&&(regionBlock==='family'||regionBlock==='mode')&&activeRegions(regions).length>0;
+ useEffect(()=>{if(!regionsHere||planVisible)setRegionsOpen(false);},[regionsHere,planVisible]);
  const dialTransitionBlock=dialCurveConflicts({rows:dials,steps,transition:true}).includes('transition');
  const streamRequested=streamVideoFamily&&streamDecode;
  // P-02d: with a streamable TVE chain the control streams the processed output (one saver for every family).
@@ -873,9 +889,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   // Active dial rows that cannot run block Run with the reason instead of being dropped.
   ...(activeDials(dials).length?[...(dialBlock==='nodeMissing'?[t('studio.dials.nodeMissingRun')]:[]),
    ...(dialListed?activeDials(dials).filter(r=>!dialListed.includes(r.dial)).map(r=>t('studio.dials.unavailable',{name:r.dial})):[]),
-   // A row of another model family (from a preset, history or an older session): the node refuses it on MiniMax H3. Known only with the catalog.
-   ...activeDials(dials).filter(r=>dialOtherFamily(dialInfo.map?.[dialName(r.dial)])).map(r=>t('studio.dials.otherFamilyRun',{name:r.dial,family:dialInfo.map![dialName(r.dial)].family!})),
+   // A row of another model family (from a preset, history or an older session): the node refuses it. Known only with the catalog.
+   ...activeDials(dials).filter(r=>dialOtherFamily(dialInfo.map?.[dialName(r.dial)],dialModel)).map(r=>t('studio.dials.otherFamilyRun',{name:r.dial,family:dialInfo.map![dialName(r.dial)].family!,model:dialModel})),
    ...dialConflicts.map(c=>t(`studio.dials.conflict.${c}`))]:[]),
+  // A region that cannot run blocks Run with the reason instead of being left out of the picture.
+  ...(activeRegions(regionRows).length?[...(regionBlock==='nodeMissing'?[t('studio.regions.reason.nodeMissing')]:[]),...regionsWithoutPrompt(regionRows).map(n=>t('studio.regions.needsPrompt',{index:String(n)}))]:[]),
   ...(isVideo&&videoPost&&choices?[...(videoPost.upscaleModel&&!choices.upscaleModels?.includes(videoPost.upscaleModel)?[videoPost.upscaleModel]:[]),
    ...(videoPost.rtx&&!choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner')?['DaSiWa_RTX_UpscalerRefiner']:[]),
    ...(videoPost.frameGeneration?.engine==='rtx'&&!choices.nodes.includes('DaSiWa_RTX_FrameGeneration')?['DaSiWa_RTX_FrameGeneration']:[]),
@@ -1074,7 +1092,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  function buildImageIntent(naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
   return imageIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,positive,negative,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,wildcard,wildcardEnabled,variables:wildcardVars.lib,
    split:!!split,dualClip,textEncoder2,audioVae,outputSize,up,upscaleModel,sigmas,refineTail:tail(refineDenoise),refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,
-   h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
+   h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
  }
  /** `only` = Post-process: the refine/upscale pass alone on that image (an image-to-image job), without a first generation. */
  /** `step` = a continuity planner step (H3): its seconds and action replace the controls, and the finished job's clip is pinned to it. */
@@ -1102,7 +1120,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const refSnap=imageRefs.map(r=>({path:r.item.path!,strength:r.strength}));
   const methodSnapshot=referenceMethod,visionSnapshot=refVision;
   const base=structuredClone(buildImageIntent(naming,out,only));
-  // Chat draws its own prompt (and size) with Generate's settings; Generate's own fields stay as they are.
+  // Chat draws its own prompt (and size) with Generate's settings; Generate's own fields stay as they are. Regions are part of Generate's prompt.
+  if(chat)delete (base as {regions?:unknown}).regions;
   const scale=(n:number,to:number,from:number)=>Math.max(8,Math.round(n*to/from/8)*8);
   const built:DiagnosticImageIntentV1=chat?{...base,positivePrompt:chat.positive,...(chat.negative.trim()?{negativePrompt:chat.negative}:{}),...(chat.size?{width:chat.size.width,height:chat.size.height,...(base.refine?{refine:{...base.refine,width:scale(base.refine.width,chat.size.width,base.width),height:scale(base.refine.height,chat.size.height,base.height)}}:{})}:{})}:base;
   const intent={...built,seed:capturedSeed};
@@ -1212,7 +1231,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const png=sourcePng??await flattenImages([{id:'source',name:picked!.name,src:picked!.src,x:0,y:0,...sourceSize,visible:true}],sourceSize.width,sourceSize.height);
    const sourceImage=await uploadMask(endpoint,png);
    Object.assign(intent,{width:sourceSize.width,height:sourceSize.height,inputImage:sourceImage,denoise:settings.denoise});
-   for(const key of ['inputResize','inputLayers','inputMask','maskBlur','inpaintCrop','upscaleModel','refine','lyingSigma','faceRefine','rtxPost'] as const)delete intent[key];
+   for(const key of ['inputResize','inputLayers','inputMask','maskBlur','inpaintCrop','upscaleModel','refine','lyingSigma','faceRefine','rtxPost','regions'] as const)delete intent[key];
    if(refs.length&&method){const uploaded=await Promise.all(refs.map(r=>uploadInput(endpoint,r.item.path!)));if(method==='revision')intent.imageReference={visionModel:vision,images:uploaded.map((image,i)=>({image,strength:refs[i].strength}))};else intent.nativeImageReference={method,images:uploaded};}
    if(!activeRun(ticket))return;
    admitted=true;const result=await autoRefine(endpoint,intent,settings,ticket.admissionEpoch,null,selectedMasks.map(m=>({name:m.name,png:Array.from(m.png)})));
@@ -2004,7 +2023,7 @@ const promptTools=forgeContext&&<>
    wizardBeginnerSize.current=model&&identity(model)===identity(m)?null:{model:identity(m),size:wizard.size,cfg:wizard.cfg,seconds:wizard.seconds,sampling:wizard.sampling,resolution:wizard.size?undefined:wizard.resolution};
   }
   switchDraft(wizard.pipeline,m,true);
-  setHistoryDraft(null);setLoras([]);
+  setHistoryDraft(null);setLoras([]);setRegions([]);
   sourceEpoch.current++;setEditorSnapshot(undefined);setLayers([]);setMasked(false);setMediaSize(null);setBrowsed(null);setSelectedJob('');
   const draft=wizardDraft(wizard,comfyName);
   if(!draft){fail('wizards.handoff.model');return;}
@@ -2142,7 +2161,7 @@ const promptTools=forgeContext&&<>
    advancedSettings.current=saved;beginnerSamplingEdited.current=false;beginnerMusicEdited.current.clear();
    advancedReferences.current={imageRefs,refs,refmods,lastFrame,lastOnlySrc,sourceVideo,framePeople,plan:userPlan,ltxPlan,movie:moviePlan?{n:moviePlan.n,enabled:moviePlan.plan.enabled}:undefined};
    clearVideoInputs();setImageRefs([]);setFramePeople({});setUserPlan(p=>({...p,enabled:false}));setLtxPlan(p=>({...p,enabled:false}));if(moviePlan)setPlan(p=>({...p,enabled:false}));
-   setLoras(model&&beginnerLoraDraft.current?.model===identity(model)?beginnerLoraDraft.current.loras:[]);setNegative('');setPost(false);setTve(defaultTve);setDerope(defaultDerope);setDialRows([]);setH3Latent(defaultLatent);setLtxLatent(defaultLatent);setWildcardEnabled(false);setOptions(defaultOptions);setLyingSigma({...defaultLyingSigma});setSeedMode('random');setEdit('resample');setTextEncoder('');setVae('');setComponentOverrides(defaultComponentOverrides);
+   setLoras(model&&beginnerLoraDraft.current?.model===identity(model)?beginnerLoraDraft.current.loras:[]);setNegative('');setPost(false);setTve(defaultTve);setDerope(defaultDerope);setDialRows([]);setImageDials({});setRegions([]);setH3Latent(defaultLatent);setLtxLatent(defaultLatent);setWildcardEnabled(false);setOptions(defaultOptions);setLyingSigma({...defaultLyingSigma});setSeedMode('random');setEdit('resample');setTextEncoder('');setVae('');setComponentOverrides(defaultComponentOverrides);
    // Entering Beginner keeps the user's Steps/CFG; only a model change resets them to family starting values.
    if(model&&!isMusic){startingSettings(model);setSteps(steps);setCfg(cfg);}beginnerModelKey.current=model?identity(model):'';
   }else if(advancedSettings.current){
@@ -2278,7 +2297,12 @@ const promptTools=forgeContext&&<>
   if(s.wildcard&&isWildcardRules(s.wildcard)){setWildcardEnabled(true);setWildcard(structuredClone(s.wildcard));}
   if(s.sigmas)setOptions(v=>({...v,sigmas:s.sigmas!.join(', ')}));else if(s.scheduler&&(!choices?.schedulers||choices.schedulers.includes(s.scheduler)))setOptions(v=>({...v,sigmas:''}));
   // Rows the graph's MAIDialRack ran come back switched on; an H3 graph without a rack clears stale rows.
-  if(s.dials)setDialRows(fromDials(s.dials));
+  // An image graph of a dial family sets that family's own list the same way.
+  const filePicture=s.media!=='video',fileFamily=s.checkpoint?restoredFamily:family;
+  if(filePicture&&fileFamily&&fileFamily.id in imageDialFamilies)setImageDials(old=>({...old,[fileFamily.id]:fromDials(s.dials).filter(r=>!r.time)}));
+  else if(s.dials)setDialRows(fromDials(s.dials));
+  // Regions are part of a picture's prompt: a picture without them clears the boxes.
+  if(filePicture)setRegions(s.regions??[]);
   if(s.media==='video'){
    if(!isVideo)setPipeline('t2v');
    if(s.frames!==undefined&&s.frameRate!==undefined&&s.frameRate>0)setVideo(v=>({...v,seconds:s.frames!/s.frameRate!,fps:s.frameRate!}));
@@ -2345,7 +2369,7 @@ const promptTools=forgeContext&&<>
   if(await postFromSource(settings))return;
   if(!current())return;
   const skipped=applySettings(settings);
-  setMoreResult(<>{t('studio.run.metadata.partial')}{skipped.length>0&&<> {t('studio.run.metadata.skipped',{items:skipped.join(' · ')})}</>}</>);
+  setMoreResult(<>{t('studio.run.metadata.partial')}{settings.dialStart!==undefined&&<> {t('studio.dials.restoredPiece',{seconds:String(+settings.dialStart.toFixed(3))})}</>}{skipped.length>0&&<> {t('studio.run.metadata.skipped',{items:skipped.join(' · ')})}</>}</>);
  };
  const restoreHistory=(value:HistoryRestore,confirmed=false)=>{
   if(!confirmed&&(masked||layers.length||editorRef.current?.imageEdited())){setAsk({message:t('studio.run.metadata.replaceEditor'),run:()=>restoreHistory(value,true)});return false;}
@@ -2395,6 +2419,10 @@ const promptTools=forgeContext&&<>
   else restoreCanvas(intent.width,intent.height,historyFamily);
   setLoras((intent.loras??[]).map(l=>({...l,enabled:true})));setOptions({...value.options,outputNaming:outputNamingTemplate(optionsPref.outputNaming)});
   setDialRows(fromDials(isVideoIntent(intent)&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?intent.dials:undefined));
+  if(isImageIntent(intent)){
+   const id=intent.family??intent.diffusion?.family;if(id&&id in imageDialFamilies)setImageDials(old=>({...old,[id]:fromDials(intent.dials)}));
+   setRegions(fromRegions(intent.regions).rows);
+  }
   setPipeline(value.pipeline);const open:Partial<Record<ComponentSlot,boolean>>={};
   setImageRefs(value.references.map(ref=>({item:{name:ref.name,media:'image',src:''},strength:ref.strength})));
   setPost(false);setInputScaling('off');setEdit('resample');
@@ -2521,7 +2549,7 @@ const promptTools=forgeContext&&<>
  const schedulerField=sigmas?<label className="wb-field"><span>{t('studio.recipe.scheduler')}</span><select value="custom" disabled title={t('studio.run.customSchedule.hint')}><option value="custom">{t('studio.run.customSchedule')}</option></select></label>
        :pick('studio.recipe.scheduler',scheduler,choices?.schedulers??[],setScheduler,loadChoices);
  const pair=(left:ReactNode,right:ReactNode)=><div className="wb-controls wb-wide">{left}{right}</div>;
- const playingPreview=temporalPreview&&!viewer&&!continuityOpen&&!showDials&&!referencesOpen&&!visionDownload&&!latentDownload&&!stopChoice?temporalPreview:undefined;
+ const playingPreview=temporalPreview&&!viewer&&!continuityOpen&&!showDials&&!regionsOpen&&!referencesOpen&&!visionDownload&&!latentDownload&&!stopChoice?temporalPreview:undefined;
  // Only more queued work (jobs, preparations, a Run all sequence) needs the choice; a single run just stops.
  const stopQueue=jobs.filter(j=>j.state==='queued'||j.state==='running'||(j.state==='unknown'&&!stopped.current.has(j.id))).length+preparing+(busy?1:0)+(autoPlan?1:0);
  const stopCurrent=jobs.find(j=>j.id===stopChoice?.jobId);
@@ -2618,6 +2646,7 @@ const promptTools=forgeContext&&<>
  const changedText=(count:number,names:string[])=>t('studio.run.dock.changed',{count:String(count),names:names.join(', ')});
  // aria-hidden keeps each tab's accessible name stable; the count stays visible and in the tooltip.
  const dockBadge=(n:number,names:string[])=>n>0&&<small className="wb-dock-badge" aria-hidden="true" title={changedText(n,names)}>{n}</small>;
+ const dialsAction=dialsHere&&<button ref={dialsButton} type="button" className="wb-dock-action wb-wide" data-open-dials aria-haspopup="dialog" aria-expanded={showDials} onClick={()=>{setDialsOpen(true);if(native&&endpoint.trim())void refreshChoices(false);}}>{t('studio.run.dock.dials')}{dockBadge(activeDials(dials).length,activeDials(dials).map(r=>r.dial))}</button>;
  const openItems=dockItems[dockTab];
  useEffect(()=>{
   const apply=()=>{if(!models||!modelsDir||scanning)return;const adds=takeStudioLoras(modelsDir);if(!adds.length)return;
@@ -2732,7 +2761,7 @@ const promptTools=forgeContext&&<>
        {refsTab&&<button ref={referencesButton} type="button" className="wb-dock-action wb-wide" data-open-references aria-haspopup="dialog" aria-expanded={referencesOpen} onClick={()=>setReferencesOpen(true)} onDragOver={e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG))e.preventDefault();}} onDrop={e=>{const item=draggedItem(e.dataTransfer);if(item){e.preventDefault();setRolePick(item);setReferencesOpen(true);}}}>{t('studio.run.dock.references')} · {refs.length+refmods.length+(firstFrame?1:0)+(lastFrame?1:0)+(videoSource?1:0)}</button>}
        {isH3Video(videoFamily)&&(pipeline==='v2v'||pipeline==='ref2v')&&!/ref2va/i.test(checkpoint)&&<p className="wb-resolution-hint wb-wide">{t('studio.run.video.ref2vaHint')}</p>}
        {forgeContext&&onOpenPromptForge&&<button type="button" className="wb-dock-action wb-wide" data-open-prompt-forge onClick={onOpenPromptForge}>{t('studio.tab.forge')}</button>}
-       {dialsHere&&<button ref={dialsButton} type="button" className="wb-dock-action wb-wide" data-open-dials aria-haspopup="dialog" aria-expanded={showDials} onClick={()=>{setDialsOpen(true);if(native&&endpoint.trim())void refreshChoices(false);}}>{t('studio.run.dock.dials')}{dockBadge(activeDials(dials).length,activeDials(dials).map(r=>r.dial))}</button>}
+       {dialsAction}
        {continuityAvailable&&<button ref={continuityButton} type="button" className="wb-dock-action wb-wide" data-continuity-open aria-haspopup="dialog" aria-expanded={continuityOpen} data-continuity-enabled={continuityOn} onClick={()=>setContinuityOpen(true)}>{t(continuityLtx?(continuityOn?'studio.run.dock.story':'studio.run.dock.storyOff'):continuityOn?'studio.run.dock.continuity':'studio.run.dock.continuityOff')}</button>}
        {continuityAvailable&&moviePlan&&<p className="wb-resolution-hint wb-wide" data-movie-plan-notice>{t('studio.run.cont.movie',{count:String(moviePlan.plan.steps.length)})} <button type="button" className="wb-dock-action" data-movie-plan-release disabled={autoPlan||resolving||!!planRun.current||!!current} onClick={movie.release}>{t('studio.run.cont.movieRelease')}</button></p>}
        {frameVideo&&<p className="wb-resolution-hint wb-wide">{lastFrame?<>{t('studio.run.video.lastFrame')}: <strong>{lastFrame.name}</strong> <button type="button" aria-label={t('studio.run.cont.remove')} title={t('studio.run.cont.remove')} onClick={()=>removeVideoRole('last')}>✕</button></>:t('studio.run.video.lastFrameHint')}</p>}
@@ -2750,6 +2779,9 @@ const promptTools=forgeContext&&<>
         {samStatus&&<p className="wb-wide" role="status">{samStatus}</p>}
        </>}
       </>:<>{samplingFields}{samplerField}{schedulerField}</>}
+      {!isVideo&&!isMusic&&<>{dialsAction}
+       {regionsHere&&<button ref={regionsButton} type="button" className="wb-dock-action wb-wide" data-open-regions aria-haspopup="dialog" aria-expanded={regionsOpen} onClick={()=>setRegionsOpen(true)}>{t('studio.regions.open')}{dockBadge(activeRegions(regionRows).length,activeRegions(regionRows).map(r=>r.prompt))}</button>}
+       {regionsHeld&&<p className="wb-resolution-hint wb-wide" data-regions-held>{t(`studio.regions.reason.${regionBlock}`)}</p>}</>}
       {!isVideo&&!isMusic&&<LyingSigmaControls value={lyingSigma} onChange={setLyingSigma} unavailable={lyingSigmaUnavailable}/>}
       <div className="wb-field wb-seed">
        <div className="wb-seed-heading"><span>{t('studio.run.seed')}</span><div className="wb-seed-row" data-seed-actions><button type="button" aria-label={t('studio.run.seedDecrease')} title={t('studio.run.seedDecrease')} onClick={()=>fixedSeed(seed===0?Number.MAX_SAFE_INTEGER:seed-1)}>−</button><button type="button" aria-label={t('studio.run.seedIncrease')} title={t('studio.run.seedIncrease')} onClick={()=>fixedSeed(seed===Number.MAX_SAFE_INTEGER?0:seed+1)}>+</button>{(['random','fixed'] as const).map(mode=><button key={mode} type="button" aria-pressed={seedMode===mode} onClick={()=>setSeedMode(mode)}>{t(`studio.run.seedMode.${mode}`)}</button>)}<button type="button" aria-label={t('studio.run.newSeed')} title={t('studio.run.newSeed')} onClick={()=>setSeed(randomSeed())}>⟳</button></div></div>
@@ -3002,11 +3034,12 @@ const promptTools=forgeContext&&<>
  </section>,forgeHost)}
  {showDials&&<dialog ref={dialsDialog} className="continuity-overlay" data-dials-settings aria-label={t('studio.run.dock.dials')} onCancel={e=>{e.preventDefault();closeDials();}}>
   <header className="continuity-overlay-header"><h2>{t('studio.run.dock.dials')}</h2><button ref={dialsClose} type="button" onClick={closeDials}>{t('studio.close')}</button></header>
-  <div className="continuity-overlay-body"><DialStrip value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} seconds={dialSpan.seconds} onRead={loadChoices} conflicts={dialConflicts} rackRef={rackButton} onOpenRack={()=>setRackOpen(true)} onOpenPresets={()=>setDialPresetsOpen(true)} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} onOpenCreate={()=>setDialCreateOpen(true)}/></div>
+  <div className="continuity-overlay-body"><DialStrip model={dialModel} still={!!imageDialModel} hint={imageDialModel?`studio.dials.hint.${family!.id}`:undefined} value={dialList} onChange={setDialList} files={dialFiles} listed={dialListed} gate={dialBlock} seconds={dialSpan.seconds} onRead={loadChoices} conflicts={dialConflicts} rackRef={rackButton} onOpenRack={imageDialModel?undefined:()=>setRackOpen(true)} onOpenPresets={()=>setDialPresetsOpen(true)} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} onOpenCreate={imageDialModel?undefined:()=>setDialCreateOpen(true)}/></div>
  </dialog>}
- {showDials&&rackOpen&&<DialRackDialog value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} onRead={loadChoices} timeline={dialSpan} steps={steps} conflicts={dialConflicts} endpoint={endpoint} modelsDir={modelsDir} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} pipeline={dialPipeline} onClose={()=>{setRackOpen(false);rackButton.current?.focus();}}/>}
- {showDials&&dialPresetsOpen&&!rackOpen&&<DialPresetsDialog endpoint={endpoint} rows={dialRows} seconds={dialSpan.seconds} onLoad={setDialRows} onClose={()=>setDialPresetsOpen(false)}/>}
+ {showDials&&rackOpen&&!imageDialModel&&<DialRackDialog value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} onRead={loadChoices} timeline={dialSpan} steps={steps} conflicts={dialConflicts} endpoint={endpoint} modelsDir={modelsDir} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} pipeline={dialPipeline} onClose={()=>{setRackOpen(false);rackButton.current?.focus();}}/>}
+ {showDials&&dialPresetsOpen&&!rackOpen&&<DialPresetsDialog endpoint={endpoint} rows={dialList} seconds={dialSpan.seconds} still={!!imageDialModel} onLoad={setDialList} onClose={()=>setDialPresetsOpen(false)}/>}
  {showDials&&dialCreateOpen&&<DialCreateDialog endpoint={endpoint} modelsDir={modelsDir} onClose={()=>setDialCreateOpen(false)} onSaved={()=>loadChoices()}/>}
+ {regionsHere&&regionsOpen&&!planVisible&&<RegionEditorDialog value={regions} onChange={setRegions} size={outputSize} gate={regionBlock} untested={family?.id!=='sdxl'} root={root} target={nativeTarget(dialectOf(model?.family))??'generic'} onClose={()=>{setRegionsOpen(false);regionsButton.current?.focus();}}/>}
  {continuityOpen&&continuityAvailable&&!planVisible&&<ContinuityOverlay blocker={dialTransitionBlock?t('studio.dials.conflict.transition'):undefined} captureTransition={continuityAvailable&&videoFamily&&model&&split&&naming!==null&&!dialTransitionBlock?()=>{
     const epoch=admissionEpoch.current,capturedEndpoint=endpoint,uploads=new Set<string>();
     const identify=(item:MediaItem,force=false)=>{const name=!force&&comfyName(item);if(name)return name;uploads.add(item.path!);return item.path!;};

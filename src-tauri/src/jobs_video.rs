@@ -697,6 +697,9 @@ fn segment_crop_plan(i: &Value) -> Option<(u64, u64)> {
     Some((source - source.saturating_sub(102) / 51 * 51, extension))
 }
 
+/// Continuity key of a continued segment with a dial time curve: the piece frame its window starts at.
+const DIAL_WINDOW_START: &str = "deas_dial_window_start";
+
 /// Continuation timing: newly visible seconds snapped to 17-frame steps. Without authored
 /// duration the Director receives frames/24 seconds, so the snap runs on frames/17 directly.
 fn continuation_extension(i: &Value) -> Option<u64> {
@@ -752,6 +755,17 @@ fn active_dials(i: &Value) -> impl Iterator<Item = &Value> {
 /// An active row carries a time curve (strength over clip time).
 fn dial_curves(i: &Value) -> bool {
     active_dials(i).any(|r| r.get("time").is_some())
+}
+
+/// The active rows' dial files, for the prepare check. Dial files live in models/loras/dials,
+/// so the backend lists them with the LoRAs. Only SEAT-FORM names: a bare name is proven by the
+/// queue's dial-file stat wall (check_dial_rack_files), and the backend's loras list spells the
+/// seat, so a bare name here would be a false refusal.
+pub(crate) fn dial_files(i: &Value) -> Vec<&str> {
+    active_dials(i)
+        .filter_map(|r| r["dial"].as_str())
+        .filter(|name| name.starts_with("dials/"))
+        .collect()
 }
 
 pub(crate) fn dial_file(s: &str) -> bool {
@@ -933,9 +947,17 @@ fn validate_dials(i: &Value, family: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The family a still intent names for the rack: its explicit `family`, else the
+/// `diffusion.family` seat (a CLIP type alone names no model).
+pub(crate) fn still_dial_family(i: &Value) -> Option<&str> {
+    i["family"].as_str().or(i["diffusion"]["family"].as_str())
+}
+
 /// The STILL arm's rack law — `validate_dials` with the arm corrections. The family
 /// wall, the row-count cap and the per-row grammar keep their ONE homes in this file
-/// (the `is_h3` wall, `DIAL_ROWS`, `validate_dial_row`); the still correction is the
+/// (the `is_h3` wall, `DIAL_ROWS`, `validate_dial_row`); besides the H3 Director still the
+/// rack steers the image families that declare it (`model_families::image_dials`: MOSS-Image
+/// and Krea 2), constant rows only. The still correction is the
 /// clip clock: a `time` curve is sampled against a clip's clock, and a still has no
 /// clip, so ANY row carrying `time` refuses by name — active or not, because the
 /// still arm has no curve machinery at all (owner ruling: time curves need a video
@@ -944,9 +966,10 @@ pub(crate) fn validate_still_dials(i: &Value) -> Result<(), String> {
     let Some(dials) = i.get("dials") else {
         return Ok(());
     };
-    if !is_h3(i["family"].as_str().unwrap_or_default()) {
+    let family = still_dial_family(i);
+    if !family.is_some_and(is_h3) && !crate::model_families::image_dials(family) {
         return Err(
-            "Invalid dials: dials are experimental and run on MiniMax H3 video or the h3Edit.ref2img still-image arm only"
+            "Invalid dials: dials are experimental and run on MiniMax H3 video, the h3Edit.ref2img still-image arm, MOSS-Image or Krea 2 only"
                 .into(),
         );
     }
@@ -3052,6 +3075,14 @@ fn h3(i: &Value) -> Value {
         if let Some(frames) = c.get("overlapFrames") {
             continuity["overlap_frames"] = frames.clone();
         }
+        // The rack's curves run in this window's own seconds. Its start in the piece is kept beside
+        // the source, so a saved file can give the curves back as authored (`imageMetadata.ts`);
+        // the pack ignores the key. Only with a curve: every other graph is unchanged.
+        if dial_curves(i) {
+            if let Some(start) = continuation_window_start(i) {
+                continuity[DIAL_WINDOW_START] = json!(start);
+            }
+        }
         continuity
     } else {
         json!({"version":3,"session":c.get("session").cloned().unwrap_or(json!("deas")),"capture":c.get("capture").cloned().unwrap_or(json!(false)),"output_mode":c.get("outputMode").cloned().unwrap_or(json!("full"))})
@@ -3425,14 +3456,7 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
         }
     }
     required.extend(crate::jobs_video_post::requirements(&i["videoPost"]));
-    // Dial files live in models/loras/dials, so the backend lists them with the LoRAs.
-    // Only SEAT-FORM names ride the prepare prerequisite: a bare name is proven by the
-    // queue's dial-file stat wall (check_dial_rack_files), and the backend's loras list
-    // spells the seat, so a bare name here would be a false refusal.
-    let dials: Vec<&str> = active_dials(i)
-        .filter_map(|r| r["dial"].as_str())
-        .filter(|name| name.starts_with("dials/"))
-        .collect();
+    let dials = dial_files(i);
     if !dials.is_empty() {
         required.push(("loras", dials));
     }

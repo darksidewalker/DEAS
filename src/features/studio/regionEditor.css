@@ -1,0 +1,40 @@
+/* Region editor (docs/MASKS-AND-REGIONS.md). A modal <dialog> on the shared overlay pattern: it sizes itself against the viewport and never
+   takes part in the shell's layout. */
+.region-editor { width: min(76rem, calc(100vw - 2rem)); }
+.region-editor-body { display: flex; flex-direction: column; gap: .75rem; }
+.region-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1rem; align-items: start; min-width: 0; }
+.region-stage, .region-list { display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
+.region-note { margin: 0; color: var(--muted); font-size: .72rem; line-height: 1.4; overflow-wrap: anywhere; }
+.region-warning { color: var(--copper-hi); }
+small.region-warning { font-size: .7rem; }
+.region-canvas { position: relative; box-sizing: border-box; width: 100%; margin-inline: auto; border: 1px solid var(--line-strong); border-radius: .3rem; background-color: var(--deep); background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 25% 25%; background-position: -1px -1px; cursor: crosshair; touch-action: none; user-select: none; }
+.region-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 1rem; color: var(--muted); font-size: .8rem; text-align: center; pointer-events: none; }
+[data-region-hue] { --region: var(--copper-hi-rgb); }
+[data-region-hue="1"] { --region: var(--blue-hi-rgb); }
+[data-region-hue="2"] { --region: var(--ok-rgb); }
+[data-region-hue="3"] { --region: var(--gold-rgb); }
+[data-region-hue="4"] { --region: var(--danger-hi-rgb); }
+[data-region-hue="5"] { --region: var(--blue-rgb); }
+[data-region-hue="6"] { --region: var(--ok-hi-rgb); }
+[data-region-hue="7"] { --region: var(--copper-rgb); }
+.region-box { position: absolute; box-sizing: border-box; overflow: hidden; padding: 4px 6px; border: 2px solid rgb(var(--region)); border-radius: 3px; background: rgb(var(--region) / .16); color: var(--chalk); font-size: .72rem; line-height: 1.3; cursor: move; touch-action: none; }
+.region-box b { margin-right: 4px; color: rgb(var(--region)); }
+.region-box span { overflow-wrap: anywhere; }
+.region-box[aria-pressed="true"] { z-index: 1; background: rgb(var(--region) / .3); }
+.region-box[data-region-on="false"] { border-style: dashed; opacity: .5; }
+.region-box:focus-visible { outline: 2px solid var(--chalk); outline-offset: 1px; }
+.region-box i { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; background: linear-gradient(135deg, transparent 50%, rgb(var(--region)) 50%); cursor: nwse-resize; }
+.region-box.is-draft { --region: var(--ink-rgb); border-style: dashed; pointer-events: none; }
+.region-list ul { display: flex; flex-direction: column; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.region-row { display: flex; flex-direction: column; gap: .4rem; min-width: 0; padding: .5rem .6rem; border: 1px solid var(--line); border-left: 4px solid rgb(var(--region)); border-radius: .5rem; }
+.region-row[data-selected="true"] { border-color: rgb(var(--region)); }
+.region-row[data-region-on="false"] { opacity: .65; }
+.region-row textarea { box-sizing: border-box; width: 100%; min-width: 0; resize: vertical; }
+.region-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; font-size: .78rem; }
+.region-switch { display: inline-flex; align-items: center; gap: 6px; }
+.region-switch input { appearance: auto; flex: none; width: 1.1rem; height: 1.1rem; padding: 0; border: 0; background: transparent; }
+.region-remove { margin-left: auto; }
+.region-strength input[type="range"] { flex: 1 1 6rem; min-width: 0; padding: 0; accent-color: var(--accent); }
+.region-tools input[type="number"] { box-sizing: border-box; width: 4.8rem; padding: 3px 6px; font-size: .78rem; }
+.region-place label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: .7rem; }
+@media (max-width: 760px) { .region-layout { grid-template-columns: minmax(0, 1fr); } }

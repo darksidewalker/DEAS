@@ -63,6 +63,8 @@ const image = (over: Partial<ImageSettings> = {}): ImageSettings => ({
   lyingSigmaActive: false,
   animaLoraRequested: false,
   mossSkip: '',
+  dials: [],
+  regions: [],
   ...over,
 });
 

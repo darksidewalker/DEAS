@@ -1,3 +1,4 @@
+import families from '../families/builtin.json' with { type: 'json' };
 import type { H3DialCurve, H3DialRow, VideoIntentV1 } from './videoIntent';
 
 /**
@@ -6,6 +7,10 @@ import type { H3DialCurve, H3DialRow, VideoIntentV1 } from './videoIntent';
  * accepts is one the compiler accepts, and nothing here compiles a graph.
  */
 export const dialRackNode='MAIDialRack';
+/** The pack's name for the family of the MiniMax H3 video and image models (`core.TEXT_PATHS`, `DEFAULT_FAMILY`; ComfyUI-MAINodes 382f640). */
+export const DIAL_FAMILY_H3='MiniMax H3';
+/** Image families the pack steers, by DEAS family id: the pack's own family name, which a dial file records (`dials` in `builtin.json`). */
+export const imageDialFamilies:Readonly<Record<string,string>>=Object.fromEntries((families as {id:string;dials?:string}[]).flatMap(f=>f.dials?[[f.id,f.dials]]:[]));
 /** Needed only when De-rope runs with a time curve. */
 export const dialHoldMapNode='MAIDialHoldMap';
 export const DIAL_ROWS=8;
@@ -24,6 +29,8 @@ export const DIAL_BLEND_ALL=8;
 export const dialBlendSteps=(steps:number)=>steps<=DIAL_BLEND_ALL?Math.max(1,steps):Math.max(2,Math.floor((2*steps+3)/6));
 /** Slider reach of the dock strip; the number field beside it accepts the full ±DIAL_LEVEL. */
 export const DIAL_SLIDER=3;
+/** The same on the image families: the pack's README names about ±4 for a clear effect on MOSS-Image and about ±8 where it overcooks. */
+export const DIAL_IMAGE_SLIDER=8;
 export const DIAL_STEP=0.05;
 /** A rack row as edited in Studio: the intent row itself, so the strip, the rack dialog and the compiler share one shape. Absent `on` means on. */
 export type DialRow=H3DialRow;
@@ -63,6 +70,12 @@ export function isDialRow(v:unknown):v is DialRow {
   &&(r.on===undefined||typeof r.on==='boolean')&&(r.time===undefined||isDialCurve(r.time));
 }
 export const isDialRows=(v:unknown):v is DialRow[]=>Array.isArray(v)&&v.length<=DIAL_ROWS&&v.every(isDialRow);
+/**
+ * Rows of the image families, one list per family id: a dial file fits one family only, so a list never follows a model change into a family
+ * that would refuse it. No time curves: a still has no clip clock (native `validate_still_dials`).
+ */
+export type ImageDials=Partial<Record<string,DialRow[]>>;
+export const isImageDials=(v:unknown):v is ImageDials=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.entries(v).every(([id,rows])=>id in imageDialFamilies&&isDialRows(rows)&&rows.every(r=>!r.time));
 /** Rows that do something: on, with a non-zero strength (native `active_dials`). */
 export const activeDials=(rows:readonly DialRow[])=>rows.filter(r=>r.on!==false&&r.strength!==0);
 /** A typed or dragged strength, clamped to the compiler's range; undefined for an unfinished number. */
@@ -72,6 +85,8 @@ export function dialStrength(text:string):number|undefined {
  return Number.isFinite(n)?Math.min(DIAL_LEVEL,Math.max(-DIAL_LEVEL,n)):undefined;
 }
 
+/** The active rows as an image intent carries them. */
+export const imageDialRows=(rows:readonly DialRow[]):DialRow[]=>activeDials(rows).map(r=>({dial:r.dial,strength:r.strength}));
 /** Adds the active rows to a plain MiniMax H3 intent. Without one the intent is returned unchanged, so it stays byte-identical; inactive rows are not sent. */
 export function withDials<T extends VideoIntentV1>(intent:T,rows:readonly DialRow[]):T {
  const active=activeDials(rows);
@@ -94,10 +109,10 @@ export function fromDials(rows:unknown):DialRow[] {
  return isDialRows(rows)?rows.map(r=>({...r,on:r.on!==false})):[];
 }
 
-export type DialGate=''|'h3VideoOnly'|'nodeMissing';
+export type DialGate=''|'unsupported'|'nodeMissing';
 /** Why rows cannot run here (first match), mirroring the compiler's refusals for rows without a time curve; '' = usable. */
-export function dialGate(p:{h3Video:boolean;nodes?:readonly string[]}):DialGate {
- return !p.h3Video?'h3VideoOnly':p.nodes&&!p.nodes.includes(dialRackNode)?'nodeMissing':'';
+export function dialGate(p:{supported:boolean;nodes?:readonly string[]}):DialGate {
+ return !p.supported?'unsupported':p.nodes&&!p.nodes.includes(dialRackNode)?'nodeMissing':'';
 }
 
 /**

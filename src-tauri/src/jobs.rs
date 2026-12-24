@@ -1563,11 +1563,15 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     // (`validate_still_dials`); the still correction is the clip clock — a still
     // has no clip for a `time` curve to sample against. The rack rides the
     // Director arm only: a still that does not engage it refuses by name rather
-    // than dropping the rows silently.
+    // than dropping the rows silently. MOSS-Image and Krea 2 have no arm to engage:
+    // the rack sits on their own model chain, after the LoRAs, in every image mode.
     let dials = object.get("dials");
-    if dials.is_some() && !h3_ref2img {
+    if dials.is_some()
+        && !h3_ref2img
+        && !crate::model_families::image_dials(crate::jobs_video::still_dial_family(i))
+    {
         return Err(
-            "Invalid dials: the Dial Rack rides MiniMax H3 video rows or the h3Edit.ref2img Director still arm; this still intent engages neither"
+            "Invalid dials: the Dial Rack rides MiniMax H3 video rows or the h3Edit.ref2img Director still arm, and the MOSS-Image and Krea 2 image families; this still intent engages none of them"
                 .into(),
         );
     }
@@ -1954,27 +1958,6 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                 .into(),
         );
     }
-    // PR13 stage 1 — the area/temporal wall, the refine.tiled law's sibling (the queue
-    // door answers it first in `check_pairing_laws`; this is the compile-side mirror, so a
-    // row that bypasses the door still refuses before any graph is built): an `area`
-    // locator compiles to the stock ConditioningSetAreaPercentage, which stores a 4-value
-    // percentage tuple; a temporal-latent family's empty latent is unsqueezed to 5-D and
-    // `process_conds` resolves the percentage areas against 3 dims, so the position loop
-    // reads a[4] of a 4-element tuple and the backend's sampler dies with `tuple index out
-    // of range` (measured live: EVERY anima/krea-2 area row fails identically — 1 entry,
-    // 2 entries, any weight; mask locators measure 3/3 renders done on the same families).
-    // Keyed off the resolved recipe's temporal flag, NEVER family names: a future 3-D-latent
-    // family inherits the wall. Mask-only rows on a temporal family are ADMITTED.
-    if recipe.temporal_latent
-        && regions.is_some_and(|rows| {
-            rows.as_array()
-                .is_some_and(|entries| entries.iter().any(|entry| entry.get("area").is_some()))
-        })
-    {
-        return Err(
-            "Invalid regions: area locators do not support temporal latent families".into(),
-        );
-    }
     // The family half of the canvas law (PLAN D-15): the generic numeric table already
     // aligned every edge to one latent cell, but the family plugin names the grid THAT
     // model's latents sit on. Without this arm an anima (16-grid) 24x24 row compiles and
@@ -2107,6 +2090,14 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         let id = format!("L{}", n + 1);
         graph[&id] = json!({"class_type":lora_loader,"inputs":{"model":model,"clip":clip,"lora_name":lora["name"],"strength_model":lora["strength"],"strength_clip":lora["strength"]}});
         (model, clip) = (json!([id, 0]), json!([id, 1]));
+    }
+    // MOSS-Image and Krea 2: the Dial Rack takes the model after the last LoRA, as on H3 video. The
+    // H3 Director still places its own rack (`h3_refmod_still`).
+    if h3.is_none() {
+        if let Some(rack) = crate::jobs_video::still_dial_rack(i) {
+            graph["DR"] = json!({"class_type":"MAIDialRack","inputs":{"model":model,"rack":rack}});
+            model = json!(["DR", 0]);
+        }
     }
     let o = options.cloned().unwrap_or_default();
     // Patches chain after the LoRAs; compile last so it sees every other patch.
@@ -2352,7 +2343,8 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     // an H3 row is refused by name in the validation section, before any graph is
     // built. Node ids live in an unused namespace — `RG` alone is the refine
     // clone's; `RX0..RX7` (region encodes), `RY0..RY7` (combines), `RG0..RG7`
-    // (set nodes) and `RM0..RM7` (mask loaders) collide with nothing the graph
+    // (set nodes), `RM0..RM7` (mask loaders) and `RB0..RB7`/`RW0..RW7` (a rectangle drawn
+    // as a mask on a temporal family) collide with nothing the graph
     // emits (numbers 1-9; A/B/C/E/G/I/K/M/N/P/Q/S/T/U/V/W/X/Y/Z; L1..L1024;
     // I0-3/R0-3/B0-3; CE/UC/RI{n}; UL/UM/IC/IS/MC/CI/MS/NM/ZD/B7/R5/R6/RE/RT/
     // RG/RZ/QI/QR/WP; the video-post SV/PM/PU/LP/RVS/PF family; the video arm's
@@ -2473,6 +2465,25 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                     // placement (the slot form resolved at the queue door, e16).
                     let load = format!("RM{position}");
                     graph[&load] = json!({"class_type":"LoadImageMask","inputs":{"image":mask,"channel":"red"}});
+                    graph[&id] = json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":[&encode,0],"mask":[&load,0],"strength":weight,"set_cond_area":"default"}});
+                } else if recipe.temporal_latent {
+                    // The stock area node keeps four fractions, which a temporal family's 3-D latent
+                    // cannot index (the sampler died with `tuple index out of range`). Mask locators
+                    // render there, so the same rectangle is drawn as a mask at the canvas size.
+                    let (cw, ch) = (
+                        i["width"].as_f64().unwrap_or_default(),
+                        i["height"].as_f64().unwrap_or_default(),
+                    );
+                    let (x, y, w, h) = area_pixels(&entry["area"], cw, ch);
+                    let (black, white, load) = (
+                        format!("RB{position}"),
+                        format!("RW{position}"),
+                        format!("RM{position}"),
+                    );
+                    graph[&black] = json!({"class_type":"SolidMask","inputs":{"value":0,"width":i["width"],"height":i["height"]}});
+                    graph[&white] =
+                        json!({"class_type":"SolidMask","inputs":{"value":1,"width":w,"height":h}});
+                    graph[&load] = json!({"class_type":"MaskComposite","inputs":{"destination":[&black,0],"source":[&white,0],"x":x,"y":y,"operation":"add"}});
                     graph[&id] = json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":[&encode,0],"mask":[&load,0],"strength":weight,"set_cond_area":"default"}});
                 } else {
                     let area = &entry["area"];
@@ -2994,6 +3005,22 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// A region rectangle (fractions 0..1) in whole pixels of a `width` x `height` canvas: at least one
+/// pixel, always inside. Mirror of `areaPixels` in `src/lib/execution.ts`.
+fn area_pixels(area: &Value, width: f64, height: f64) -> (u64, u64, u64, u64) {
+    let span = |from: &str, size: &str, edge: f64| {
+        let (from, size) = (
+            area[from].as_f64().unwrap_or_default(),
+            area[size].as_f64().unwrap_or_default(),
+        );
+        let start = (from * edge).round().min(edge - 1.0);
+        let end = ((from + size) * edge).round().clamp(start + 1.0, edge);
+        (start as u64, (end - start) as u64)
+    };
+    let ((x, w), (y, h)) = (span("x", "width", width), span("y", "height", height));
+    (x, y, w, h)
 }
 
 /// The image recipe an intent resolves to: the chain (intent `family` → `diffusion.family` →
@@ -3800,6 +3827,10 @@ impl Jobs {
                     if let Some(name) = regenerate[key].as_str() {
                         required.push((field, vec![name]));
                     }
+                }
+                let dials = crate::jobs_video::dial_files(&intent);
+                if !dials.is_empty() {
+                    required.push(("loras", dials));
                 }
             }
             required.extend([

@@ -3,7 +3,14 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { isImageIntent, type JobIntent } from '../../lib/jobs';
 import { isAceMusicFlashIntent, isAceMusicIntent, isMusicIntent } from '../../lib/musicIntent';
 import { isVideoIntent, latentOutputSize, regenerateBlockSteps, regenerateStartOf, videoPostFrameRate } from '../../lib/videoIntent';
+import type { RegionSpec } from '../../lib/execution';
 import { describeVideoPost } from './TvePostControls';
+
+/** One region in words: its place in percent of the canvas (a painted mask by its file), strength and prompt. */
+export const regionText=(r:RegionSpec,t:(key:string,values?:Record<string,string>)=>string)=>{
+ const p=(v:number)=>String(+(v*100).toFixed(1));
+ return t('studio.regions.plan',{place:r.area?`${p(r.area.x)}, ${p(r.area.y)} · ${p(r.area.width)} × ${p(r.area.height)} %`:r.mask??'',strength:String(r.weight??1),prompt:r.prompt});
+};
 
 /** Authoring preview only: native preparation remains the validation/compilation authority. */
 export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{intent:JobIntent|null;pipeline:string;notices:string[];outputRoot?:string;inputNotes?:string[]}){
@@ -42,6 +49,7 @@ export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{inte
  }
  const video=intent&&isVideoIntent(intent)?intent:null;
  const image=intent&&isImageIntent(intent)?intent:null;
+ const dials=image?image.dials:video&&'dials' in video?video.dials:undefined;
  // H3 picture edits carry the same latent upscale block as H3 video.
  const latentUp=video?.latentUpscale?{family:video.family,base:video,u:video.latentUpscale}:image?.latentUpscale?{family:'minimax-h3' as const,base:image,u:image.latentUpscale}:null;
  const latentOut=latentUp&&latentOutputSize(latentUp.family,latentUp.base,latentUp.u);
@@ -70,10 +78,11 @@ export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{inte
     {image?.diffusion&&<>{row('studio.run.textEncoder',image.diffusion.textEncoder)}{row('studio.run.vae',image.diffusion.vae)}</>}
     {video&&<>{row('studio.run.textEncoder',video.textEncoder)}{row('studio.run.vae',video.vae)}</>}
     {!!intent.loras?.length&&row('studio.run.loras',<ul>{intent.loras.map((l,i)=><li key={i}>{l.name} · {l.strength}{'target' in l&&l.target?` · ${t(`studio.run.video.loraTarget.${l.target}`)}`:''}</li>)}</ul>)}
-    {video?.family==='minimax-h3'&&!!video.dials?.length&&row('studio.run.dock.dials',<ul data-plan-dials>{video.dials.map((d,i)=><li key={i}>{d.dial} · {d.strength}{d.time?` · ${t('studio.dials.planCurve',{count:String(d.time.points.length)})}`:''}</li>)}</ul>)}
+    {!!dials?.length&&row('studio.run.dock.dials',<ul data-plan-dials>{dials.map((d,i)=><li key={i}>{d.dial} · {d.strength}{d.time?` · ${t('studio.dials.planCurve',{count:String(d.time.points.length)})}`:''}</li>)}</ul>)}
     {intent.options&&optionRows(intent.options)}
    </>)}
    {stage('prompt',<>{row('studio.run.positive',intent.positivePrompt||'∅')}{row('studio.run.negative',intent.negativePrompt||'∅')}
+    {!!image?.regions?.length&&row('studio.regions.title',<ul data-plan-regions>{image.regions.map((r,i)=><li key={i}>{regionText(r,t)}</li>)}</ul>)}
     {image?.wildcard&&<>{row('wildcards.title',data(image.wildcard))}<dd>{t('studio.plan.wildcardPending')}</dd></>}
    </>)}
    {stage('generate',<>
