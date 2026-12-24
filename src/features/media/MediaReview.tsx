@@ -5,7 +5,7 @@ import { ImageViewer } from '../studio/ImageViewer';
 import { GenerationMetadata } from '../studio/GenerationMetadata';
 import { IndexDetails } from './MediaIndex';
 import type { MediaRoots } from './MediaLibrary';
-import { listTrash, normalizedMediaPath, relocatedMediaItem, restoreTrash, starMedia, trashMedia, type MediaItem, type MediaRelocation } from '../../lib/media';
+import { listTrash, normalizedMediaPath, relocatedMediaItem, restoreTrash, sameMediaPath, starMedia, trashMedia, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { getIndexItems, INDEX_CHANGED, setIndexItems, type IndexItem } from '../../lib/mediaIndex';
 import { isBoolean, usePref } from '../../lib/preferences';
 
@@ -60,7 +60,7 @@ export function MediaReview({items,start=0,roots,onClose}:{items:MediaItem[];sta
  },[native,current?.path,revision]);
  // Stars and moves made anywhere (the viewer's own star button too) keep the list pointing at the files.
  useEffect(()=>{
-  const moved=(event:Event)=>{const move=(event as CustomEvent<MediaRelocation>).detail;setList(old=>old.map(i=>relocatedMediaItem(i,move)));setPath(p=>p===move.oldPath?move.path:p);};
+  const moved=(event:Event)=>{const move=(event as CustomEvent<MediaRelocation>).detail;setList(old=>old.map(i=>relocatedMediaItem(i,move)));setPath(p=>sameMediaPath(p,move.oldPath)?move.path:p);};
   window.addEventListener('deas-media-relocated',moved);return()=>window.removeEventListener('deas-media-relocated',moved);
  },[]);
  const owned=(item:MediaItem)=>native&&!!item.path&&under(item.path,roots.output)&&!under(item.path,roots.input);

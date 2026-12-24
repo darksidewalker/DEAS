@@ -119,10 +119,15 @@ export async function exportManyWithoutMetadata(paths:string[],title:string):Pro
  return batch;
 }
 export function relocatedMediaItem(item:MediaItem,move:MediaRelocation):MediaItem {
- return item.path===move.oldPath?{...item,path:move.path,name:move.path.split(/[\\/]/).at(-1)??item.name,src:isTauri()?convertFileSrc(move.path):move.path}:item;
+ return sameMediaPath(item.path,move.oldPath)?{...item,path:move.path,name:move.path.split(/[\\/]/).at(-1)??item.name,src:isTauri()?convertFileSrc(move.path):move.path}:item;
 }
 /** Lexical display/matching only; native code owns canonical identity and containment. */
 export const normalizedMediaPath=(path:string)=>(/^(?:[A-Za-z]:[\\/]|\\\\|\/\/)/.test(path)?path.replace(/\\/g,'/'):path).replace(/\/+$/,'');
+/** Windows: one file can reach the page as `C:\out/raw/a.png` and `C:\out\raw\a.png`; both name it. */
+export const sameMediaPath=(a:string|null|undefined,b:string|null|undefined)=>!!a&&!!b&&normalizedMediaPath(a)===normalizedMediaPath(b);
+const normalizedMediaSrc=(src:string)=>/\/(?:[A-Za-z](?::|%3A)|%5C)(?:%5C|%2F|[\\/])/i.test(src)?src.replace(/%5C|%2F|\\/gi,'/'):src;
+/** The same rule for the display URLs made from those paths. */
+export const sameMediaSrc=(a:string|null|undefined,b:string|null|undefined)=>!!a&&!!b&&(a===b||normalizedMediaSrc(a)===normalizedMediaSrc(b));
 /** Convert a native location to a ComfyUI-relative name, never a sibling or traversal. */
 export function relativeMediaPath(path:string,root:string):string {
  const prefix=normalizedMediaPath(root)+'/';const value=normalizedMediaPath(path);

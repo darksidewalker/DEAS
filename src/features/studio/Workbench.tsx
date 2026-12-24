@@ -76,7 +76,7 @@ import { activeDials, dialCatalog, dialCurveConflicts, dialGate, dialName, dialR
 import { ReferencePeople, ReferencesPanel, referenceKey, directorTags, firstVisualRef, forgeLabels, h3ForgeContext, prefillItems, h3Full, over, refCounts, refsProblem, type RefAdd, type RefMod, type VideoRef } from './ReferencesPanel';
 import { mediaTypes, mediaViews, VideoStill, type MediaAction, type MediaRoots, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
 import { MediaPanel, MediaControls } from '../media/MediaPanel';
-import { describeMedia, dropCssPoint, exportWithoutMetadata, itemFromEntry, dragItem, draggedItem, MEDIA_DRAG, MEDIA_IMAGE_DRAG, normalizedMediaPath, relativeMediaPath, relocatedJob, relocatedMediaItem, sendToTve, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
+import { describeMedia, dropCssPoint, exportWithoutMetadata, itemFromEntry, dragItem, draggedItem, MEDIA_DRAG, MEDIA_IMAGE_DRAG, normalizedMediaPath, relativeMediaPath, relocatedJob, relocatedMediaItem, sameMediaSrc, sendToTve, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { isBoolean, isString, oneOf, readPref, writePref, usePref, PreferencePersistenceContext, resetStudioPreferences, captureStudioSettings, applyStudioSettings } from '../../lib/preferences';
 import { ProjectBar } from '../projects/ProjectBar';
 import type { ImageDraft, ProjectSnapshot } from '../../lib/projects';
@@ -1503,18 +1503,18 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const oldSrc=native?convertFileSrc(move.oldPath):move.oldPath,newSrc=native?convertFileSrc(move.path):move.path;
    const repair=(item:MediaItem|null)=>item?relocatedMediaItem(item,move):null;
    setMedia(repair);setBrowsed(repair);relocateReferences(move,oldSrc,newSrc);setMusicSource(repair);setRolePick(repair);setImageReferencePick(repair);
-   setMediaSize(value=>value?.src===oldSrc?{...value,src:newSrc}:value);
-   setRefSize(value=>value?.src===oldSrc?{...value,src:newSrc}:value);
-   const repairSize=(size:(Size&{src:string})|null)=>size?.src===oldSrc?{...size,src:newSrc}:size;
-   for(const [key,draft] of drafts.current)drafts.current.set(key,{...draft,musicSource:repair(draft.musicSource),sourceVideo:repair(draft.sourceVideo),sourceVideoSize:repairSize(draft.sourceVideoSize),media:repair(draft.media),mediaSize:repairSize(draft.mediaSize),lastFrame:repair(draft.lastFrame),lastOnlySrc:draft.lastOnlySrc===oldSrc?newSrc:draft.lastOnlySrc,refs:draft.refs.map(r=>({...r,item:relocatedMediaItem(r.item,move)})),imageRefs:draft.imageRefs.map(r=>({...r,item:relocatedMediaItem(r.item,move)}))});
-   const advanced=advancedReferences.current;if(advanced){advanced.sourceVideo=repair(advanced.sourceVideo);advanced.lastFrame=repair(advanced.lastFrame);advanced.lastOnlySrc=advanced.lastOnlySrc===oldSrc?newSrc:advanced.lastOnlySrc;advanced.refs=advanced.refs.map(r=>({...r,item:relocatedMediaItem(r.item,move)}));advanced.imageRefs=advanced.imageRefs.map(r=>({...r,item:relocatedMediaItem(r.item,move)}));}
+   setMediaSize(value=>value&&sameMediaSrc(value.src,oldSrc)?{...value,src:newSrc}:value);
+   setRefSize(value=>value&&sameMediaSrc(value.src,oldSrc)?{...value,src:newSrc}:value);
+   const repairSize=(size:(Size&{src:string})|null)=>size&&sameMediaSrc(size.src,oldSrc)?{...size,src:newSrc}:size;
+   for(const [key,draft] of drafts.current)drafts.current.set(key,{...draft,musicSource:repair(draft.musicSource),sourceVideo:repair(draft.sourceVideo),sourceVideoSize:repairSize(draft.sourceVideoSize),media:repair(draft.media),mediaSize:repairSize(draft.mediaSize),lastFrame:repair(draft.lastFrame),lastOnlySrc:sameMediaSrc(draft.lastOnlySrc,oldSrc)?newSrc:draft.lastOnlySrc,refs:draft.refs.map(r=>({...r,item:relocatedMediaItem(r.item,move)})),imageRefs:draft.imageRefs.map(r=>({...r,item:relocatedMediaItem(r.item,move)}))});
+   const advanced=advancedReferences.current;if(advanced){advanced.sourceVideo=repair(advanced.sourceVideo);advanced.lastFrame=repair(advanced.lastFrame);advanced.lastOnlySrc=sameMediaSrc(advanced.lastOnlySrc,oldSrc)?newSrc:advanced.lastOnlySrc;advanced.refs=advanced.refs.map(r=>({...r,item:relocatedMediaItem(r.item,move)}));advanced.imageRefs=advanced.imageRefs.map(r=>({...r,item:relocatedMediaItem(r.item,move)}));}
    setSources(values=>Object.fromEntries(Object.entries(values).map(([key,item])=>[key,relocatedMediaItem(item,move)])));
    setJobs(values=>values.map(job=>job.outputRoot?relocatedJob(job,job.outputRoot,move):job));
    if(outputDir){
     const relative=move.path.replace(/\\/g,'/').slice(outputDir.replace(/\\/g,'/').replace(/\/+$/,'').length+1);
-    setLayers(values=>values.map(layer=>layer.src===oldSrc?{...layer,src:newSrc,name:`${relative} [output]`}:layer));
+    setLayers(values=>values.map(layer=>sameMediaSrc(layer.src,oldSrc)?{...layer,src:newSrc,name:`${relative} [output]`}:layer));
    }
-   setViewer(value=>value?.src===oldSrc?{src:newSrc,alt:move.path.split(/[\\/]/).at(-1)!,item:value.item?relocatedMediaItem(value.item,move):undefined}:value);
+   setViewer(value=>value&&sameMediaSrc(value.src,oldSrc)?{src:newSrc,alt:move.path.split(/[\\/]/).at(-1)!,item:value.item?relocatedMediaItem(value.item,move):undefined}:value);
   };
   window.addEventListener('deas-media-relocated',moved);return()=>window.removeEventListener('deas-media-relocated',moved);
  },[native,outputDir]);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { relocatedMediaItem, starMedia, type MediaItem, type MediaRelocation } from '../../lib/media';
+import { relocatedMediaItem, sameMediaPath, starMedia, type MediaItem, type MediaRelocation } from '../../lib/media';
 
 /** Per-file action; pass no path for remote/blob previews so they explicitly remain unavailable. */
 export function StarMediaButton({item,onMoved}:{item:MediaItem;onMoved?:(item:MediaItem)=>void}) {
@@ -26,7 +26,7 @@ export function StarMediaButton({item,onMoved}:{item:MediaItem;onMoved?:(item:Me
   return()=>{alive=false;clearTimeout(retry);};
  },[item.path,t]);
  useEffect(()=>{
-  const moved=(event:Event)=>{const move=(event as CustomEvent<MediaRelocation>).detail;if(move.oldPath===item.path){setStatus({starred:move.starred??true,unavailable:null});onMoved?.(relocatedMediaItem(item,move));}};
+  const moved=(event:Event)=>{const move=(event as CustomEvent<MediaRelocation>).detail;if(sameMediaPath(move.oldPath,item.path)){setStatus({starred:move.starred??true,unavailable:null});onMoved?.(relocatedMediaItem(item,move));}};
   window.addEventListener('deas-media-relocated',moved);return()=>window.removeEventListener('deas-media-relocated',moved);
  },[item,onMoved]);
  const star=async()=>{
