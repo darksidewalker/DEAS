@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { relocatedMediaItem, type MediaItem, type MediaRelocation } from '../../lib/media';
+import { relocatedMediaItem, sameMediaSrc, type MediaItem, type MediaRelocation } from '../../lib/media';
 import type { Size } from '../../lib/resolution';
 import type { FramePeople, RefMod, VideoRef } from './ReferencesPanel';
 
@@ -30,11 +30,11 @@ export function useReferenceDraft(media:MediaItem|null){
  const relocateReferences=useCallback((move:MediaRelocation,oldSrc:string,newSrc:string)=>{
   const repair=(item:MediaItem|null)=>item?relocatedMediaItem(item,move):null;
   setLastFrame(repair);setSourceVideo(repair);
-  setSourceVideoSize(value=>value?.src===oldSrc?{...value,src:newSrc}:value);
-  setLastOnlySrc(value=>value===oldSrc?newSrc:value);
+  setSourceVideoSize(value=>value&&sameMediaSrc(value.src,oldSrc)?{...value,src:newSrc}:value);
+  setLastOnlySrc(value=>sameMediaSrc(value,oldSrc)?newSrc:value);
   setRefs(values=>values.map(ref=>({...ref,item:relocatedMediaItem(ref.item,move)})));
   setImageRefs(values=>values.map(ref=>({...ref,item:relocatedMediaItem(ref.item,move)})));
-  setFramePeople(values=>{if(!values[oldSrc])return values;const next={...values,[newSrc]:values[oldSrc]};delete next[oldSrc];return next;});
+  setFramePeople(values=>{const old=Object.keys(values).find(src=>sameMediaSrc(src,oldSrc));if(!old||!values[old])return values;const next={...values,[newSrc]:values[old]};delete next[old];return next;});
  },[setRefs]);
  /** Files were deleted; `srcs` holds their display URLs. */
  const dropReferences=useCallback((missing:(item:MediaItem|null|undefined)=>boolean,srcs:ReadonlySet<string>)=>{

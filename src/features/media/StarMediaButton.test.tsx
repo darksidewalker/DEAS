@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { StarMediaButton } from './StarMediaButton';
-import { relocatedJob } from '../../lib/media';
+import { relocatedJob, relocatedMediaItem, sameMediaSrc } from '../../lib/media';
 import type { JobStatus } from '../../lib/jobs';
 const invoke=vi.hoisted(()=>vi.fn());
 vi.mock('@tauri-apps/api/core',()=>({isTauri:()=>true,convertFileSrc:(p:string)=>`asset:${p}`,invoke}));
@@ -46,6 +46,16 @@ it('discards late invalid availability after unmount without logging through a r
  view.unmount();invoke.mockReset();
  await act(async()=>resolve({path:'/out',entries:[]}));
  expect(invoke).not.toHaveBeenCalled();
+});
+it('follows a move whichever way Windows separators are spelled',()=>{
+ const item={name:'a.png',path:'C:\\out/raw/Neu\\a.png',src:'x',media:'image' as const};
+ const move={oldPath:'C:\\out\\raw\\Neu\\a.png',path:'C:\\out\\raw\\Alt\\a.png'};
+ expect(relocatedMediaItem(item,move).path).toBe(move.path);
+ expect(relocatedMediaItem({...item,path:'C:\\out/raw/neu/a.png'},move).path).toBe('C:\\out/raw/neu/a.png');
+ const posix={...item,path:'/out/raw\\a.png'};expect(relocatedMediaItem(posix,{oldPath:'/out/raw/a.png',path:'/out/b.png'})).toBe(posix);
+ const src=(path:string)=>'http://asset.localhost/'+encodeURIComponent(path);
+ expect(sameMediaSrc(src(item.path),src(move.oldPath))).toBe(true);expect(sameMediaSrc(src(item.path),src(move.path))).toBe(false);
+ expect(sameMediaSrc(src('/out/raw\\a.png'),src('/out/raw/a.png'))).toBe(false);expect(sameMediaSrc(null,null)).toBe(false);
 });
 it('repairs retained queue output locations without rewriting executed settings',()=>{
  const job:JobStatus={id:'done',baseUrl:'http://localhost',promptId:null,state:'succeeded',outputs:[{filename:'a.png',subfolder:'run',type:'output'},{filename:'b.png',subfolder:'run',type:'output'}],error:null,generationReady:false};

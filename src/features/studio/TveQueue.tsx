@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { normalizedMediaPath, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
+import { normalizedMediaPath, sameMediaPath, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { readPref } from '../../lib/preferences';
 import { inspectFinishClips, type FinishClip, type FinishClipInfo } from '../../lib/tveFinish';
 import { rateOf } from '../../lib/frameStep';
@@ -129,7 +129,7 @@ export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaIte
   useEffect(() => {
     // Compare normalized on both sides (separators/case on Windows), then drop the stored paths that matched.
     const removed = (event: Event) => { const gone = new Set((event as CustomEvent<MediaDeletion>).detail.deleted.map(normalizedMediaPath)); const paths = current.current.items.filter(i => gone.has(normalizedMediaPath(i.path))).map(i => i.path); if (paths.length) dispatch({ type: 'removePaths', paths }); };
-    const moved = (event: Event) => { const m = (event as CustomEvent<MediaRelocation>).detail; dispatch({ type: 'relocate', from: m.oldPath, to: m.path }); };
+    const moved = (event: Event) => { const m = (event as CustomEvent<MediaRelocation>).detail; current.current.items.filter(i => sameMediaPath(i.path, m.oldPath)).forEach(i => dispatch({ type: 'relocate', from: i.path, to: m.path })); };
     window.addEventListener('deas-media-deleted', removed);
     window.addEventListener('deas-media-relocated', moved);
     return () => { window.removeEventListener('deas-media-deleted', removed); window.removeEventListener('deas-media-relocated', moved); };
