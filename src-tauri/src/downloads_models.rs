@@ -2157,6 +2157,19 @@ pub async fn native_models_scan(
     }
     result
 }
+/// Catalog cards mark CivitAI models already on this PC from the saved Library snapshot.
+#[tauri::command]
+pub async fn native_models_civitai_ids(
+    app: tauri::AppHandle,
+    root: String,
+) -> Result<Vec<u64>, String> {
+    let directory = index::directory(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        index::saved_civitai_ids(&directory, PathBuf::from(root))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 #[tauri::command]
 pub async fn native_model_info(
     app: tauri::AppHandle,

@@ -321,5 +321,17 @@
   "library.stopBatch": "停止",
   "library.favoriteAction": "添加到收藏",
   "library.unfavoriteAction": "取消收藏",
-  "library.noFavorites": "暂无收藏。可在模型库点击星标，或右键单击 Studio 卡片添加。"
+  "library.noFavorites": "暂无收藏。可在模型库点击星标，或右键单击 Studio 卡片添加。",
+  "downloads.onThisPc": "本机已有",
+  "downloads.get": "下载",
+  "downloads.getName": "下载 {name}",
+  "downloads.getHelp": "立即只下载此文件。它会保存到下方显示的目标位置，并加入队列。",
+  "downloads.prepare": "准备下载",
+  "downloads.prepareHelp": "在上方勾选文件，下载前先查看准确大小和可用空间。",
+  "downloads.plan.size": "{count} 个文件，需下载 {size}",
+  "downloads.plan.unknown": "{n} 个大小未知",
+  "downloads.plan.free": "目标磁盘可用空间：{free}",
+  "downloads.plan.noSpace": "空间不足：目标磁盘仅剩 {free} 可用。",
+  "downloads.plan.start": "开始下载",
+  "downloads.plan.discard": "放弃计划"
 }

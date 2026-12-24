@@ -105,6 +105,7 @@ fn file(
         published_at: None,
         version: None,
         variant: None,
+        model: None,
     })
 }
 async fn json(
@@ -275,6 +276,98 @@ fn civitai_variant(file: &Value) -> Option<String> {
     {
         parts.push(format!("≈{:.1} GB", kb / 1_048_576.0));
     }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+/// A provider title bounded for display; empty names stay unset.
+fn title(name: &str) -> Option<String> {
+    let mut title = String::new();
+    for c in name.chars().filter(|c| !c.is_control()) {
+        if title.len() + c.len_utf8() > 240 {
+            break;
+        }
+        title.push(c);
+    }
+    (!title.is_empty()).then_some(title)
+}
+/// Variant label of a Hugging Face, GitHub or HTTPS file: the quantization or precision suffix of
+/// its name and the listed size, e.g. "Q4_K_M · 4.1 GB". CivitAI labels come from its metadata.
+pub(super) fn file_variant(name: &str, size: Option<u64>) -> Option<String> {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let precision = |t: &str| {
+        matches!(
+            t,
+            "fp4"
+                | "fp8"
+                | "fp16"
+                | "fp32"
+                | "bf16"
+                | "f16"
+                | "f32"
+                | "int4"
+                | "int8"
+                | "nf4"
+                | "nvfp4"
+                | "mxfp4"
+                | "mxfp8"
+                | "w4a8"
+                | "w6a8"
+        ) || ["q", "iq"].iter().any(|prefix| {
+            t.strip_prefix(prefix)
+                .is_some_and(|n| matches!(n, "2" | "3" | "4" | "5" | "6" | "8"))
+        })
+    };
+    let modifier = |t: &str| {
+        matches!(
+            t,
+            "0" | "1"
+                | "k"
+                | "s"
+                | "m"
+                | "l"
+                | "xs"
+                | "xl"
+                | "scaled"
+                | "convrot"
+                | "e4m3fn"
+                | "e5m2"
+                | "mixed"
+        )
+    };
+    // Byte ranges of the name's parts; the last run that starts with a precision wins.
+    let mut run: Option<(usize, usize)> = None;
+    let (mut start, mut open) = (0, false);
+    for part in stem.split_inclusive(['-', '_', '.', ' ']) {
+        let token = part.trim_end_matches(['-', '_', '.', ' ']);
+        let lower = token.to_ascii_lowercase();
+        if open && (modifier(&lower) || precision(&lower)) {
+            run = run.map(|(from, _)| (from, start + token.len()));
+        } else {
+            open = precision(&lower);
+            if open {
+                run = Some((start, start + token.len()));
+            }
+        }
+        start += part.len();
+    }
+    let size = size.filter(|size| *size > 0).map(|bytes| {
+        let units = ["B", "KB", "MB", "GB", "TB"];
+        let (mut value, mut unit) = (bytes as f64, 0);
+        while value >= 1024.0 && unit < units.len() - 1 {
+            value /= 1024.0;
+            unit += 1;
+        }
+        let number = format!("{value:.1}");
+        format!(
+            "{} {}",
+            number.strip_suffix(".0").unwrap_or(&number),
+            units[unit]
+        )
+    });
+    let parts: Vec<String> = run
+        .map(|(from, to)| stem[from..to].to_owned())
+        .into_iter()
+        .chain(size)
+        .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 /// Short base-model family label from a CivitAI version; unknown names pass through bounded.
@@ -468,6 +561,7 @@ pub(super) async fn list(
                         published_at: None,
                         version: None,
                         variant: None,
+                        model: None,
                     });
                 } else if item.get("type").and_then(Value::as_str) == Some("file") {
                     let name = text(item, "path")?;
@@ -528,6 +622,7 @@ pub(super) async fn list(
                         published_at: None,
                         version: None,
                         variant: None,
+                        model: None,
                     });
                 }
             } else {
@@ -557,6 +652,7 @@ pub(super) async fn list(
                             published_at: None,
                             version: None,
                             variant: None,
+                            model: None,
                         });
                     } else if item.get("type").and_then(Value::as_str) == Some("file")
                         && item.get("submodule_git_url").is_none()
@@ -655,6 +751,7 @@ pub(super) async fn list(
                         published_at: version.and_then(civitai_published),
                         version: None,
                         variant: None,
+                        model: None,
                     });
                     continue;
                 }
@@ -698,6 +795,7 @@ pub(super) async fn list(
                             .and_then(Value::as_str)
                             .map(str::to_owned);
                         resource.variant = civitai_variant(f);
+                        resource.model = model.get("name").and_then(Value::as_str).and_then(title);
                         resources.push(resource);
                     }
                 }
@@ -743,6 +841,7 @@ pub(super) async fn list(
                     published_at: None,
                     version: None,
                     variant: None,
+                    model: None,
                 });
             }
             warnings.push("Backend tags bounded to first 50; local installed digest is not a downloadable-file checksum".into());

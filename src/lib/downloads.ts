@@ -4,11 +4,11 @@ export type DownloadScope = 'user' | 'repo' | 'model' | 'search' | 'index' | 'ba
 export interface DownloadProvider { id:string; kind:string; label:string; origin:string; scopes:DownloadScope[]; anonymousNotice:string }
 export interface CatalogEntry { id:string; label:string; providerId:string; scope:DownloadScope; locator:string; kind:string; target:string; license?:string; sha256?:string; preview?:string; media?:'image'|'video'; auth?:boolean; nsfw?:boolean; base?:string; publishedAt?:string }
 export interface DownloadCatalog { version:1; providers:DownloadProvider[]; entries:CatalogEntry[] }
-export interface DownloadResource { id:string; label:string; kind:string; url?:string; size?:number; sha256?:string; downloadable:boolean; locator?:string; license?:string; preview?:string; category?:string; auth?:boolean; nsfw?:boolean; base?:string; publishedAt?:string; version?:string; variant?:string }
+export interface DownloadResource { id:string; label:string; kind:string; url?:string; size?:number; sha256?:string; downloadable:boolean; locator?:string; license?:string; preview?:string; category?:string; auth?:boolean; nsfw?:boolean; base?:string; publishedAt?:string; version?:string; variant?:string; model?:string }
 export interface BrowseRequest { providerId:string; scope:DownloadScope; locator:string; cursor?:string; authenticated:boolean; nsfw?:boolean }
 export interface DownloadListing { resources:DownloadResource[]; nextCursor:string|null; warnings:string[] }
 export interface PlanRequest { providerId:string; resources:DownloadResource[]; parentPath:string; folderName:string; authenticated:boolean }
-export interface DownloadPlan { id:string; target:string; resources:DownloadResource[]; totalKnownBytes:number; unknownSizeCount:number; warnings:string[]; canExecute:boolean }
+export interface DownloadPlan { id:string; target:string; resources:DownloadResource[]; totalKnownBytes:number; unknownSizeCount:number; warnings:string[]; canExecute:boolean; freeBytes?:number|null }
 /** One background queue entry; persisted by the native engine and resumable after interruption. */
 export interface DownloadJob { id:string; label:string; provider:{id:string;kind:string;label:string;origin:string}; target:string; resources:DownloadResource[]; state:'queued'|'running'|'succeeded'|'failed'|'cancelled'|'interrupted'; completed:number; bytesPlaced:number; totalBytes:number; currentFile:string|null; error:string|null; fileBytes?:number[] }
 export interface DownloadStatus { state:'idle'|'running'|'succeeded'|'failed'|'cancelled'; completed:number; total:number; bytesDownloaded:number; error:string|null; bytesPlaced?:number; totalBytes?:number; jobs?:DownloadJob[] }
@@ -24,6 +24,8 @@ export const importDownloadCatalog=(text:string)=>native<DownloadCatalog>('nativ
 export const browseDownloads=(request:BrowseRequest)=>native<DownloadListing>('native_download_browse',{request});
 export const pickDownloadParent=(title:string)=>native<string|null>('native_pick_directory',{title});
 export const planDownloads=(request:PlanRequest)=>native<DownloadPlan>('native_download_plan',{request});
+/** CivitAI model IDs with files on this PC, from the saved Library snapshot (no folder scan). */
+export const localCivitaiModels=(root:string)=>native<number[]>('native_models_civitai_ids',{root});
 export const startDownloads=(planId:string)=>native<DownloadStatus>('native_download_start',{planId,confirmed:true});
 /** Enqueue every planned folder group at once; the native worker runs the queue in the background. */
 export const startDownloadsQueue=(planIds:string[])=>native<DownloadStatus>('native_download_start_queue',{planIds,confirmed:true});

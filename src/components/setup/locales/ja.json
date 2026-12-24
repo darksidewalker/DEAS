@@ -430,6 +430,7 @@
   "search.reason.plan": "実行プランはこのドラフトが使うステージのみ表示します",
   "search.reason.installed": "インストール済み環境が必要",
   "search.reason.agentApi": "環境は不要 — エージェントプレーンのファイルはアプリデータにあります",  "search.reason.queue": "ダウンロードキューに項目がある場合のみ表示されます",
+  "search.reason.downloadCard": "カタログでカードを開くと表示されます",
 
   "search.reason.loraDetails": "先にライブラリでLoRAのモデル詳細を開いてください",
   "search.section.prompts": "プロンプト",

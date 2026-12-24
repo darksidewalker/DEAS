@@ -429,11 +429,11 @@ it('shows loading and a browse failure inside the clicked card picker',async()=>
 });
 it('opens the file picker under the clicked card with one version selected at a time',async()=>{
  vi.mocked(invoke).mockImplementation(async c=>c==='native_auth_status'?[]:c==='native_download_catalog'?catalog:{resources:[{...resource,id:'a',label:'model-fp8.safetensors',variant:'fp8 · pruned · ≈13.5 GB',version:'v2',publishedAt:'2026-02-01T00:00:00Z'},{...resource,id:'b',label:'model-fp16.safetensors',version:'v2',publishedAt:'2026-02-01T00:00:00Z'},{...resource,id:'c',label:'model-old.safetensors',version:'v1',publishedAt:'2025-01-01T00:00:00Z'}],nextCursor:null,warnings:[]});
- mount();click('Library');fireEvent.click(await screen.findByRole('button',{name:'Curated index'}));await screen.findByLabelText(/model-fp8\.safetensors/);expect(screen.getByText('fp8 · pruned · ≈13.5 GB')).toBeTruthy();
+ mount();click('Library');fireEvent.click(await screen.findByRole('button',{name:'Curated index'}));await screen.findByRole('checkbox',{name:/model-fp8\.safetensors/});expect(screen.getByText('fp8 · pruned · ≈13.5 GB')).toBeTruthy();
  expect(document.querySelector('.library-card-grid .download-picker')).toBeTruthy();
  const group=screen.getByRole('group',{name:'Version'});expect([...group.querySelectorAll('button')].map(b=>b.textContent)).toEqual(['v2','v1']);
  expect(screen.getByRole('button',{name:'v2'}).getAttribute('aria-pressed')).toBe('true');expect(screen.queryByLabelText('model-old.safetensors')).toBeNull();
- fireEvent.click(screen.getByLabelText(/model-fp8\.safetensors/));fireEvent.click(screen.getByRole('button',{name:'v1'}));
+ fireEvent.click(screen.getByRole('checkbox',{name:/model-fp8\.safetensors/}));fireEvent.click(screen.getByRole('button',{name:'v1'}));
  expect(screen.getByLabelText('model-old.safetensors')).toBeTruthy();expect(screen.queryByRole('checkbox',{name:/model-fp8\.safetensors/})).toBeNull();expect(within(screen.getByRole('region',{name:'Selected for download'})).getByText('model-fp8.safetensors')).toBeTruthy();
 });
 it('marks files that already exist in the destination as local and keeps them unselectable',async()=>{
@@ -917,4 +917,109 @@ it('marks only the file where a job stopped as failed, with the error and Resume
  expect(rows[1].textContent).toContain('4 B of 10 B'); // legacy queue without fileBytes: active bytes derived from the job total
  expect(within(rows[1]).getByRole('button',{name:'b.bin: resume download'})).toBeTruthy();
  expect(document.querySelectorAll('[data-download-queue] [data-download-resume]')).toHaveLength(1);
+});
+
+// One flow per card (PLAN L-04). `calls` records every command with its arguments.
+const flow=(plan:(request:{resources:typeof resource[]})=>object,extra:(command:string,args:unknown)=>unknown=()=>undefined)=>{
+ vi.mocked(invoke).mockImplementation(async(c,a)=>{const own=extra(c as string,a);if(own!==undefined)return own;
+  if(c==='native_download_catalog')return catalog;if(c==='native_auth_status')return [];
+  if(c==='native_download_browse')return {resources:[{...resource,locator:'weights/one.safetensors'},{...resource,id:'two',label:'Second file',locator:'two.safetensors'}],nextCursor:null,warnings:[]};
+  if(c==='native_files_present')return (a as {paths:string[]}).paths.map(()=>false);
+  if(c==='native_models_civitai_ids')return [];
+  if(c==='native_download_plan')return plan((a as {request:{resources:typeof resource[]}}).request);
+  if(c==='native_download_start_queue')return {state:'succeeded',completed:1,total:1,bytesDownloaded:1,error:null,jobs:[]};
+  return {state:'idle',completed:0,total:0,bytesDownloaded:0,error:null};
+ });
+};
+const calls=(command:string)=>vi.mocked(invoke).mock.calls.filter(([c])=>c===command).map(([,a])=>a);
+const openCard=async()=>{render(<I18nProvider><DownloadPanel embedded modelsDir="/models" installTarget="/env"/></I18nProvider>);fireEvent.click(await screen.findByRole('button',{name:'Curated index'}));await screen.findByRole('checkbox',{name:'Remote file'});return document.querySelector<HTMLElement>('.download-picker')!;};
+const planned=(request:{resources:typeof resource[]},more:object={})=>({id:'plan-1',target:'/models/models',resources:request.resources,totalKnownBytes:2048,unknownSizeCount:0,warnings:['license not supplied'],canExecute:true,freeBytes:4096,...more});
+
+it('downloads one variant with one click from its own row',async()=>{
+ flow(request=>planned(request));const picker=await openCard();
+ expect(within(picker).getByText('/models/models')).toBeTruthy();
+ fireEvent.click(within(picker).getByRole('button',{name:'Download Second file'}));
+ await waitFor(()=>expect(calls('native_download_start_queue')).toEqual([{planIds:['plan-1'],confirmed:true}]));
+ expect(calls('native_download_plan')).toEqual([{request:{providerId:'fixture',resources:[expect.objectContaining({id:'two'})],parentPath:'/models/models',folderName:'',authenticated:false}}]);
+});
+
+it('prepares the ticked files of a card, shows exact size and free space, and starts only on Start',async()=>{
+ flow(request=>planned(request,{unknownSizeCount:1}));const picker=await openCard();
+ const prepare=within(picker).getByRole('button',{name:'Prepare download'});expect(prepare).toHaveProperty('disabled',true);
+ fireEvent.click(within(picker).getByRole('checkbox',{name:'Remote file'}));
+ fireEvent.click(within(picker).getByRole('button',{name:'Prepare download (1)'}));
+ await within(picker).findByText(/1 file\(s\), 2 KB to download/);
+ expect(within(picker).getByText(/1 of unknown size/)).toBeTruthy();expect(within(picker).getByText('Free on the destination drive: 4 KB')).toBeTruthy();expect(within(picker).getByText('license not supplied')).toBeTruthy();
+ expect(calls('native_download_start_queue')).toEqual([]);
+ // Changing the selection discards the reviewed plan.
+ fireEvent.click(within(picker).getByRole('checkbox',{name:'Second file'}));
+ expect(within(picker).queryByRole('button',{name:'Start download'})).toBeNull();
+ fireEvent.click(within(picker).getByRole('button',{name:'Prepare download (2)'}));
+ fireEvent.click(await within(picker).findByRole('button',{name:'Start download'}));
+ await waitFor(()=>expect(calls('native_download_start_queue')).toEqual([{planIds:['plan-1'],confirmed:true}]));
+ expect(calls('native_download_plan')).toHaveLength(2);
+});
+
+it('refuses to start without enough free space and says how much is left',async()=>{
+ flow(request=>planned(request,{canExecute:false,freeBytes:1024}));const picker=await openCard();
+ fireEvent.click(within(picker).getByRole('checkbox',{name:'Remote file'}));
+ fireEvent.click(within(picker).getByRole('button',{name:'Prepare download (1)'}));
+ await within(picker).findByText('Not enough free space: only 1 KB free on the destination drive.');
+ expect(within(picker).getByRole('button',{name:'Start download'})).toHaveProperty('disabled',true);
+ fireEvent.click(within(picker).getByRole('button',{name:'Discard plan'}));
+ fireEvent.click(within(picker).getByRole('button',{name:'Download Remote file'}));
+ await within(picker).findByText('Not enough free space: only 1 KB free on the destination drive.');
+ expect(calls('native_download_start_queue')).toEqual([]);
+});
+
+it('marks a card whose downloaded file is on this PC, and only while it is there',async()=>{
+ let present=true;
+ flow(request=>planned(request),(c,a)=>c==='native_files_present'?(a as {paths:string[]}).paths.map(p=>present&&p==='/models/models/one.safetensors'):undefined);
+ const picker=await openCard();
+ expect(screen.queryByText(/On this PC/)).toBeNull();
+ fireEvent.click(within(picker).getByRole('button',{name:'Download Remote file'}));
+ await waitFor(()=>expect(calls('native_download_start_queue')).toHaveLength(1));
+ tab('Catalog');
+ const card=await screen.findByRole('button',{name:'Curated index'});
+ await waitFor(()=>expect(card.getAttribute('aria-describedby')).toBeTruthy());
+ expect(document.getElementById(card.getAttribute('aria-describedby')!)!.textContent).toBe(' · ✓ On this PC');
+ expect(calls('native_files_present')).toContainEqual({paths:['/models/models/one.safetensors']});
+ // Deleted or moved away: the mark goes on the next visit.
+ present=false;cleanup();
+ render(<I18nProvider><DownloadPanel embedded modelsDir="/models" installTarget="/env"/></I18nProvider>);
+ await screen.findByRole('button',{name:'Curated index'});await act(async()=>{});
+ expect(screen.queryByText(/On this PC/)).toBeNull();
+});
+
+it('marks CivitAI cards the Library snapshot already knows without scanning folders',async()=>{
+ const civitai={id:'civitai',kind:'civitai',label:'CivitAI',origin:'https://civitai.com',scopes:['model'],anonymousNotice:''};
+ const entry=(id:string,label:string,locator:string)=>({id,label,providerId:'civitai',scope:'model',locator,kind:'model',target:'loras'});
+ flow(request=>planned(request),c=>c==='native_download_catalog'?{...catalog,providers:[civitai],entries:[entry('a','Have it','42'),entry('b','Missing','43')]}:c==='native_models_civitai_ids'?[42]:undefined);
+ render(<I18nProvider><DownloadPanel embedded installTarget="/env"/></I18nProvider>);
+ const have=await screen.findByRole('button',{name:'Have it'});
+ await waitFor(()=>expect(have.getAttribute('aria-describedby')).toBeTruthy());
+ expect(screen.getByRole('button',{name:'Missing'}).getAttribute('aria-describedby')).toBeNull();
+ expect(calls('native_models_civitai_ids')).toContainEqual({root:'/env/ComfyUI/models'});
+ expect(calls('native_models_scan')).toEqual([]);
+});
+
+it('groups the files and versions of one CivitAI model into one creator card',async()=>{
+ const civitai={id:'civitai',kind:'civitai',label:'CivitAI',origin:'https://civitai.com',scopes:['user','model'],anonymousNotice:''};
+ const creator={id:'civitai-creator-owner',label:'Owner',providerId:'civitai',scope:'user',locator:'Owner',kind:'model',target:'other'};
+ const file=(model:number,version:string,n:number,name:string,title:string)=>({...resource,id:`civitai:${model}:${n}:${n}`,label:name,locator:name,version,model:title,category:'loras',publishedAt:`202${n}-01-01T00:00:00Z`});
+ const files=[file(7,'v2',3,'alpha-v2.safetensors','Alpha'),file(7,'v1',2,'alpha-v1.safetensors','Alpha'),file(8,'v1',1,'beta.safetensors','Beta')];
+ flow(request=>planned(request),c=>c==='native_download_catalog'?{...catalog,providers:[civitai],entries:[creator]}:c==='native_download_browse'?{resources:files,nextCursor:null,warnings:[]}:undefined);
+ render(<I18nProvider><DownloadPanel embedded installTarget="/env"/></I18nProvider>);
+ fireEvent.change(await screen.findByLabelText('Catalog source'),{target:{value:creator.id}});
+ await screen.findByRole('button',{name:'Alpha'});
+ expect([...document.querySelectorAll('.library-card-main')].map(e=>e.getAttribute('aria-label')).sort()).toEqual(['Alpha','Beta']);
+ expect(screen.getByRole('tab',{name:'LoRAs'}).textContent).toBe('LoRAs2');
+ fireEvent.click(screen.getByRole('button',{name:'Alpha'}));
+ await screen.findByRole('checkbox',{name:'alpha-v2.safetensors'});
+ expect([...screen.getByRole('group',{name:'Version'}).querySelectorAll('button')].map(b=>b.textContent)).toEqual(['v2','v1']);
+ expect(screen.queryByRole('checkbox',{name:'alpha-v1.safetensors'})).toBeNull();expect(screen.queryByRole('checkbox',{name:'beta.safetensors'})).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'v1'}));
+ expect(screen.getByRole('checkbox',{name:'alpha-v1.safetensors'})).toBeTruthy();
+ // The listing already holds the files: opening a card asks the provider nothing.
+ expect(calls('native_download_browse')).toHaveLength(1);
 });

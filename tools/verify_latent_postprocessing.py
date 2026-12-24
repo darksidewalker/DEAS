@@ -95,6 +95,8 @@ window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebvie
   const e=catalog.entries.find(e=>e.locator===r.locator);
   if(!e||r.providerId!=='fixture'||r.scope!=='repo'||r.authenticated!==false||r.nsfw!==true)return fail('invalid catalog browse');
   return {resources:[{id:e.id,label:e.label,kind:'model',url:'https://example.invalid/'+e.label,locator:e.label,downloadable:true,category:e.target,size:1}],nextCursor:null,warnings:[]};}
+ case 'native_models_civitai_ids':
+  keys(args,'root');return [];
  case 'native_files_present':
   keys(args,'paths');if(!args.paths.every(p=>p.startsWith('/env/ComfyUI/models/latent_upscale_models/')))return fail('wrong download destination');return args.paths.map(()=>false);
  case 'native_workbench_run':{

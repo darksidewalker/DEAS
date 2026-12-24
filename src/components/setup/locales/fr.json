@@ -430,6 +430,7 @@
   "search.reason.plan": "Le plan d'exécution montre seulement les étapes de ce brouillon",
   "search.reason.installed": "Nécessite une installation",
   "search.reason.agentApi": "Disponible sans environnement — les fichiers du plan d'agent se trouvent dans les données de l'application",  "search.reason.queue": "Affiché uniquement quand la file de téléchargements contient des éléments",
+  "search.reason.downloadCard": "Affiché après l’ouverture d’une carte dans le catalogue",
 
   "search.reason.loraDetails": "Ouvrez d'abord les détails du modèle d'une LoRA dans la bibliothèque",
   "search.section.prompts": "Prompts",

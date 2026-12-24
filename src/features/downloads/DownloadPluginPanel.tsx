@@ -5,9 +5,9 @@ import { isTauri } from '@tauri-apps/api/core';
 import { NeuralBlob } from '../../components/neural/NeuralBlob';
 import { useI18n } from '../../i18n/I18nProvider';
 import { filesPresent } from '../../lib/settings';
-import { verifyAuthToken, importDownloadCatalog, restoreAuthToken, browseDownloads, cancelDownloads, clearDownloadQueue, formatBytes, percentOf, pickDownloadParent, planDownloads, readAuthStatus, readDownloadCatalog, readDownloadStatus, removeAuthToken, resumeDownloads, setAuthToken, startDownloadsQueue, comfyFolder, openTokenPage } from '../../lib/downloads';
+import { verifyAuthToken, importDownloadCatalog, restoreAuthToken, browseDownloads, cancelDownloads, clearDownloadQueue, formatBytes, percentOf, pickDownloadParent, planDownloads, localCivitaiModels, readAuthStatus, readDownloadCatalog, readDownloadStatus, removeAuthToken, resumeDownloads, setAuthToken, startDownloadsQueue, comfyFolder, openTokenPage } from '../../lib/downloads';
 import type { AuthVerification, AuthMetadata, CatalogEntry, DownloadCatalog, DownloadJob, DownloadListing, DownloadPlan, DownloadResource, DownloadScope, DownloadStatus, PlanRequest } from '../../lib/downloads';
-import { isString, oneOf, usePref } from '../../lib/preferences';
+import { isString, oneOf, readPref, usePref, writePref } from '../../lib/preferences';
 import { changeModelFiles, editLibraryLora, fetchModelInfo, linkModelInfo, readModelScanStatus, startModelScan } from '../../lib/models';
 import { claimDownloadRefresh, loadInstalledListing, refreshAfterDownloads, reloadAfterFetch, rememberInstalledListing } from './installedListing';
 import { InstalledGallery } from './InstalledGallery';
@@ -203,6 +203,20 @@ export interface DownloadPanelProps { /** Library workspace only: shows the Medi
 // Undated sources stay last; never infer publication dates from filenames or IDs.
 const published=(r:{publishedAt?:string})=>Date.parse(r.publishedAt??'')||0;
 const key=(r:DownloadResource)=>JSON.stringify([r.id,r.url,r.locator]);
+// CivitAI lists one resource per file; the files and versions of one model share one card.
+const civitaiModel=(r:DownloadResource)=>r.downloadable?/^civitai:(\d+):\d+:\d+$/.exec(r.id)?.[1]:undefined;
+function modelGroups(resources:DownloadResource[]):{id:string;model?:string;files:DownloadResource[]}[] {
+ const groups=new Map<string,{id:string;model?:string;files:DownloadResource[]}>();
+ for(const r of resources){const model=civitaiModel(r);const id=model?`civitai-model:${model}`:key(r);const group=groups.get(id);if(group)group.files.push(r);else groups.set(id,{id,model,files:[r]});}
+ return [...groups.values()];
+}
+/** The file name a download is placed under; the native side takes the same last segment. */
+const fileName=(r:DownloadResource)=>(r.locator??r.url??'').split('/').pop()??'';
+/** Cards whose files DEAS has queued, as the paths they were placed at; presence is checked live. */
+const validDownloaded=(v:unknown):v is Record<string,string[]>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(paths=>Array.isArray(paths)&&paths.every(isString));
+const DOWNLOADED_CARDS=300;
+// Read at use: several panels stay mounted (Library, Studio offers) and each records into the same list.
+const readDownloaded=()=>readPref<Record<string,string[]>>('library.downloaded',{},validDownloaded);
 // A CivitAI creator page carries 25 models; walking the native cursor chain lists the whole
 // creator instead of stopping after one page and waiting for another click. Bounded, so a
 // huge creator still shows the "next page" button rather than hanging the panel.
@@ -227,8 +241,10 @@ export function queueFile(job:DownloadJob,index:number):{state:DownloadJob['stat
 const BUNDLED_SOURCE='DaSiWa';
 const isCreatorSource=(e:CatalogEntry)=>e.id.startsWith('civitai-creator-')&&e.scope==='user';
 /** A ticked file keeps the browse context it was picked in, so selections from many cards download together. */
-interface Picked {resource:DownloadResource;providerId:string;authenticated:boolean;folder:string}
-interface Group {request:PlanRequest;keys:string[]}
+interface Picked {resource:DownloadResource;providerId:string;authenticated:boolean;folder:string;card:string}
+interface Group {request:PlanRequest;keys:string[];cards:string[]}
+/** Planned but not started: what the card's Start button will queue. */
+interface Prepared {groups:Group[];plans:DownloadPlan[]}
 export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onStatus,embedded=false,hidden=false,initialEntryId,initialEntryIds,initialCategory,filenameFilter,searchRequest,assign}:DownloadPanelProps={}) {
  const {t}=useI18n();const io=useNativeRequest();const [opened,setOpened]=useState(false);const open=embedded||opened;
  const suggested=useMemo(()=>initialEntryIds??(initialEntryId?[initialEntryId]:undefined),[initialEntryIds,initialEntryId]);
@@ -240,7 +256,9 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const [category,setCategory]=usePref('library.category','',isString);const [folder,setFolder]=useState('');const [savedBase,setBase]=usePref('library.base','',isString);
  const [mediaFilter,setMediaFilter]=usePref('library.media','all',oneOf('all','image','video'));const [search,setSearch]=useState('');
  const [listing,setListing]=useState<DownloadListing|null>(null);const [basket,setBasket]=useState<Picked[]>([]);const [version,setVersion]=useState('');
- const [parentPath,setParentPath]=useState('');const [folderName,setFolderName]=useState('');const [blocked,setBlocked]=useState<DownloadPlan|null>(null);const [queue,setQueue]=useState<Group[]>([]);const [status,setStatus]=useState<DownloadStatus|null>(null);
+ const [parentPath,setParentPath]=useState('');const [folderName,setFolderName]=useState('');const [blocked,setBlocked]=useState<DownloadPlan|null>(null);const [prepared,setPrepared]=useState<Prepared|null>(null);
+ // Identity of the card whose files are open; downloads are remembered against it.
+ const [openCard,setOpenCard]=useState('');const [queue,setQueue]=useState<Group[]>([]);const [status,setStatus]=useState<DownloadStatus|null>(null);
  const [view,setView]=useState<LibraryView>(()=>assign&&installTarget?'installed':'catalog');
  // An assign hand-off opens on the companion's installed folder, not on the last browsed one.
  const assignOpen=useRef(!!assign&&!!initialCategory);useEffect(()=>{if(assignOpen.current&&initialCategory){assignOpen.current=false;setCategory(initialCategory);}},[initialCategory,setCategory]);const modelsRoot=installTarget?modelsDir??`${installTarget}/ComfyUI/models`:'';
@@ -249,9 +267,9 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const selectViewLive=useRef(selectView);selectViewLive.current=selectView;
  useEffect(()=>{const on=(e:Event)=>{const next=(e as CustomEvent).detail;if((views as readonly string[]).includes(next))selectViewLive.current(next);};window.addEventListener('deas:library-view',on);return()=>window.removeEventListener('deas:library-view',on);},[]);
  const running=status?.state==='running';const executionLock=useRef(false);const locked=running||executionLock.current||!!suggested&&!status;
- const edit=()=>{io.invalidate();setBlocked(null);};
- const sourceEdit=()=>{edit();setListing(null);setVersion('');};
- useEffect(()=>{if(!executionLock.current)io.invalidate();setBlocked(null);setListing(null);},[authRevision,io.invalidate]);
+ const edit=()=>{io.invalidate();setBlocked(null);setPrepared(null);};
+ const sourceEdit=()=>{edit();setListing(null);setVersion('');setOpenCard('');};
+ useEffect(()=>{if(!executionLock.current)io.invalidate();setBlocked(null);setPrepared(null);setListing(null);},[authRevision,io.invalidate]);
  // Embedded panels load the catalog on mount; a direct call (not io.request) survives StrictMode's effect replay.
  useEffect(()=>{if(!embedded||catalog||!io.native)return;let alive=true;readDownloadCatalog().then(value=>{if(alive)applyCatalog(value);},()=>{});return()=>{alive=false;};},[embedded,io.native]); // eslint-disable-line react-hooks/exhaustive-deps
  const authChoices=useRef(new Map<string,boolean>());
@@ -294,7 +312,8 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
   return {authenticated,listing:{...listing,resources:request.scope==='user'?[...new Map(walked.map(r=>[key(r),r])).values()]:listing.resources}};
  },value=>{setAuthenticated(value.authenticated);const discovered=request.scope==='user'||request.scope==='search';if(discovered)setDiscovery(previous=>({providerId:request.providerId,scope:request.scope as 'user'|'search',locator:request.locator,authenticated:value.authenticated,listing:{...value.listing,resources:cursor&&previous?.providerId===request.providerId&&previous.scope===request.scope&&previous.locator===request.locator?[...new Map([...previous.listing.resources,...value.listing.resources].map(r=>[key(r),r])).values()]:value.listing.resources}}));setListing(previous=>({...value.listing,resources:cursor&&!discovered?[...new Map([...(previous?.resources??[]),...value.listing.resources].map(r=>[key(r),r])).values()]:value.listing.resources}));});};
  const current={providerId,scope,locator};
- const openEntry=(entry:CatalogEntry)=>{sourceEdit();setProviderId(entry.providerId);setScope(entry.scope);setLocator(entry.locator);setEntryId(entry.id);setFolder(entry.target);browse({providerId:entry.providerId,scope:entry.scope,locator:entry.locator});};
+ const identityOf=(entry:CatalogEntry)=>JSON.stringify([entry.providerId,entry.scope,entry.locator]);
+ const openEntry=(entry:CatalogEntry)=>{sourceEdit();setOpenCard(identityOf(entry));setProviderId(entry.providerId);setScope(entry.scope);setLocator(entry.locator);setEntryId(entry.id);setFolder(entry.target);browse({providerId:entry.providerId,scope:entry.scope,locator:entry.locator});};
  const initialOpened=useRef(false);
  useEffect(()=>{if(!catalog||!suggested||initialOpened.current)return;const entry=catalog.entries.find(e=>e.id===suggested[0]);if(entry){initialOpened.current=true;setCategory(tabOf(entry.target));setBase(entry.base??'');openEntry(entry);}},[catalog,suggested]);
  const openResource=(r:DownloadResource,nextScope:DownloadScope,sourceProvider=providerId)=>{sourceEdit();setEntryId('');setProviderId(sourceProvider);setScope(nextScope);setLocator(r.locator!);if(r.category)setFolder(r.category);browse({providerId:sourceProvider,scope:nextScope,locator:r.locator!});};
@@ -311,9 +330,10 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const creatorSources=catalog?.entries.filter(isCreatorSource)??[];
  const visibleEntries=source?[]:(catalog?.entries.filter(e=>tabOf(e.target)===category&&!isCreatorSource(e))??[]).filter(e=>!suggested||suggested.includes(e.id));
  const sourceResources=discovery?.listing.resources??[];
+ const sourceGroups=modelGroups(sourceResources);
  const sourceCategories=sortCategories([...new Set(sourceResources.map(r=>tabOf(r.category??'other')))]);
  const activeSourceCategory=sourceCategories.includes(sourceCategory)?sourceCategory:'';
- const bases=[...new Set((remoteMode?sourceResources.filter(r=>!activeSourceCategory||tabOf(r.category??'other')===activeSourceCategory):visibleEntries).map(e=>e.base).filter((b):b is string=>!!b))].sort();
+ const bases=[...new Set((remoteMode?sourceGroups.map(g=>g.files[0]).filter(r=>!activeSourceCategory||tabOf(r.category??'other')===activeSourceCategory):visibleEntries).map(e=>e.base).filter((b):b is string=>!!b))].sort();
  // A remembered family that this tab no longer offers falls back to All.
  const base=bases.includes(savedBase)?savedBase:'';
  // Typing narrows the catalog cards live; Enter additionally searches CivitAI.
@@ -327,44 +347,94 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const placeOf=(f:string)=>parentPath?{parentPath,folderName:folderName.trim()}:(installTarget||modelsDir)&&f?{parentPath:comfyFolder(installTarget??'',f,modelsDir),folderName:''}:null;
  const destination=placeOf(folder);
  const picked=(r:DownloadResource)=>basket.some(b=>key(b.resource)===key(r));
- const toggle=(r:DownloadResource)=>{edit();setBasket(old=>picked(r)?old.filter(b=>key(b.resource)!==key(r)):[...old,{resource:r,providerId,authenticated,folder}]);};
+ const pickOf=(r:DownloadResource):Picked=>({resource:r,providerId,authenticated,folder,card:openCard});
+ const toggle=(r:DownloadResource)=>{edit();setBasket(old=>picked(r)?old.filter(b=>key(b.resource)!==key(r)):[...old,pickOf(r)]);};
  // Native batches hold at most 16 files; only the first batch creates a new destination, later ones stage into it.
- const groups=():Group[]=>{const out:Group[]=[];const latest=new Map<string,Group>();const made=new Set<string>();
-  for(const b of basket){const place=placeOf(b.folder)!;const dir=place.folderName?`${place.parentPath}/${place.folderName}`:place.parentPath;const id=JSON.stringify([b.providerId,b.authenticated,dir]);let g=latest.get(id);
-   if(!g||g.keys.length>=16){g={request:{providerId:b.providerId,resources:[],...(made.has(dir)?{parentPath:dir,folderName:''}:place),authenticated:b.authenticated},keys:[]};made.add(dir);latest.set(id,g);out.push(g);}
-   g.request.resources.push(b.resource);g.keys.push(key(b.resource));}
+ const groups=(items:Picked[]):Group[]=>{const out:Group[]=[];const latest=new Map<string,Group>();const made=new Set<string>();
+  for(const b of items){const place=placeOf(b.folder)!;const dir=place.folderName?`${place.parentPath}/${place.folderName}`:place.parentPath;const id=JSON.stringify([b.providerId,b.authenticated,dir]);let g=latest.get(id);
+   if(!g||g.keys.length>=16){g={request:{providerId:b.providerId,resources:[],...(made.has(dir)?{parentPath:dir,folderName:''}:place),authenticated:b.authenticated},keys:[],cards:[]};made.add(dir);latest.set(id,g);out.push(g);}
+   g.request.resources.push(b.resource);g.keys.push(key(b.resource));g.cards.push(b.card);}
   return out;};
- // The Download-all click is the explicit authorization; a plan the native side marks non-executable stops the run.
+ const remember=(next:Group[],plans:DownloadPlan[])=>{const out=readDownloaded();
+  next.forEach((group,i)=>group.request.resources.forEach((r,j)=>{const card=group.cards[j],target=plans[i]?.target;if(!card||!target||!fileName(r))return;const path=`${target}/${fileName(r)}`;const paths=out[card]??[];delete out[card];out[card]=[...paths.filter(p=>p!==path),path].slice(-32);}));
+  writePref('library.downloaded',Object.fromEntries(Object.entries(out).slice(-DOWNLOADED_CARDS)));};
+ const planAll=async(next:Group[])=>{const plans:DownloadPlan[]=[];for(const group of next){const plan=await planDownloads(group.request);plans.push(plan);if(!plan.canExecute)break;}return plans;};
+ // The click that starts a download is the explicit authorization; a plan the native side marks non-executable stops the run.
  // Every folder group is planned up front and handed to the native background queue as one run;
  // the queue survives tab switches and restarts and resumes kept partials.
- const startGroups=(next:Group[])=>{if(executionLock.current||!next.length)return;executionLock.current=true;setQueue(next);let published=false;
-  void io.request(async()=>{const plans:DownloadPlan[]=[];for(const group of next){const plan=await planDownloads(group.request);if(!plan.canExecute)return{plan,status:null as DownloadStatus|null};plans.push(plan);}return {plan:null as DownloadPlan|null,status:await startDownloadsQueue(plans.map(p=>p.id))};},({plan,status})=>{if(status){published=true;publishStatus(status);setView('queue');}else setBlocked(plan);}).finally(()=>{if(!published){executionLock.current=false;setQueue([]);}});};
+ const startGroups=(next:Group[],ready?:DownloadPlan[])=>{if(executionLock.current||!next.length)return;executionLock.current=true;setQueue(next);let published=false;
+  void io.request(async()=>{const plans=ready??await planAll(next);const plan=plans.find(p=>!p.canExecute);if(plan)return{plan,plans,status:null as DownloadStatus|null};return {plan:null as DownloadPlan|null,plans,status:await startDownloadsQueue(plans.map(p=>p.id))};},({plan,plans,status})=>{if(status){published=true;remember(next,plans);publishStatus(status);setPrepared(null);setView('queue');}else setBlocked(plan);}).finally(()=>{if(!published){executionLock.current=false;setQueue([]);
+   // A native plan is consumed by a start attempt: prepare again.
+   if(ready)setPrepared(null);}});};
+ // Prepare shows exact sizes and free space before anything is queued.
+ const prepare=(next:Group[])=>{edit();void io.request(async()=>({groups:next,plans:await planAll(next)}),setPrepared);};
  // Transfer speed per queue job from consecutive status samples.
  const speedSamples=useRef(new Map<string,{time:number;bytes:number}>());
  const speedOf=(job:DownloadJob,index:number,bytes:number)=>{const key=`${job.id}:${index}`;const now=Date.now();const previous=speedSamples.current.get(key);speedSamples.current.set(key,{time:now,bytes});if(job.state!=='running'||!previous||now<=previous.time||bytes<previous.bytes)return '';return ` · ${formatBytes(((bytes-previous.bytes)*1000)/(now-previous.time))}/s`;};
  const where=(b:Picked)=>{const d=placeOf(b.folder);return d?d.folderName||d.parentPath.split(/[\\/]/).pop():'';};
- const canStart=io.native&&!io.busy&&!running&&!queue.length&&basket.length>0&&basket.every(b=>placeOf(b.folder));
+ const idle=io.native&&!io.busy&&!running&&!queue.length;
+ const canStart=idle&&basket.length>0&&basket.every(b=>placeOf(b.folder));
  const [present,setPresent]=useState<Set<string>>(new Set());
  const destinationDir=destination?(destination.folderName?`${destination.parentPath}/${destination.folderName}`:destination.parentPath):'';
  // Mark files that already exist in the destination as local; a failed check simply shows nothing.
- useEffect(()=>{setPresent(new Set());if(!io.native||!destinationDir||!listing)return;const names=listing.resources.filter(r=>r.downloadable&&r.locator).map(r=>r.locator!);if(!names.length)return;let alive=true;filesPresent(names.map(n=>`${destinationDir}/${n}`)).then(flags=>{if(alive)setPresent(new Set(names.filter((_,i)=>flags[i])));},()=>{});return()=>{alive=false;};},[io.native,destinationDir,listing]);
+ useEffect(()=>{setPresent(new Set());if(!io.native||!destinationDir||!listing)return;const names=listing.resources.filter(r=>r.downloadable&&r.locator).map(r=>r.locator!);if(!names.length)return;let alive=true;filesPresent(names.map(n=>`${destinationDir}/${n}`)).then(flags=>{if(alive)setPresent(new Set(names.filter((_,i)=>flags[i])));},()=>{});return()=>{alive=false;};},[io.native,destinationDir,listing,status?.completed]);
  const providerLabel=(id:string)=>catalog?.providers.find(p=>p.id===id)?.label??id;
+ // Cards mark what is already on this PC: files DEAS placed for them, and CivitAI models the Library knows.
+ const [placedCards,setPlacedCards]=useState<Set<string>>(new Set());const [civitaiLocal,setCivitaiLocal]=useState<Set<number>>(new Set());
+ useEffect(()=>{if(!io.native||hidden||view!=='catalog')return;const all=Object.entries(readDownloaded()).flatMap(([card,paths])=>paths.map(path=>({card,path})));if(!all.length){setPlacedCards(new Set());return;}let alive=true;
+  void (async()=>{const found=new Set<string>();for(let i=0;i<all.length;i+=500){const part=all.slice(i,i+500);const flags=await filesPresent(part.map(p=>p.path));part.forEach((p,j)=>{if(flags?.[j])found.add(p.card);});}if(alive)setPlacedCards(found);})().catch(()=>{});
+  return()=>{alive=false;};},[io.native,hidden,view,status?.state,status?.completed]);
+ useEffect(()=>{if(!io.native||hidden||view!=='catalog'||!modelsRoot)return;let alive=true;localCivitaiModels(modelsRoot).then(ids=>{if(alive&&Array.isArray(ids))setCivitaiLocal(new Set(ids));},()=>{});return()=>{alive=false;};},[io.native,hidden,view,modelsRoot,status?.state,status?.completed]);
+ const isCivitai=(id:string)=>catalog?.providers.find(p=>p.id===id)?.kind==='civitai';
+ const onThisPc=(identity:string,providerId:string,model?:string)=>placedCards.has(identity)||!!model&&isCivitai(providerId)&&civitaiLocal.has(Number(model));
  const resourceScope=(r:DownloadResource):DownloadScope=>catalog?.providers.find(p=>p.id===discovery?.providerId)?.kind==='civitai'?'model':'repo';
- const catalogItems:CatalogCard[]=remoteMode?sourceResources.filter(r=>!activeSourceCategory||tabOf(r.category??'other')===activeSourceCategory).map(r=>({id:key(r),identity:JSON.stringify([discovery?.providerId,r.kind==='repo'?resourceScope(r):r.kind,r.locator??r.id]),label:r.label,provider:providerLabel(discovery?.providerId??providerId),category:tabOf(r.category??'other'),base:r.base,preview:r.preview,nsfw:r.nsfw,publishedAt:r.publishedAt,size:r.size,authRequired:needsLogin(r.auth,discovery?.providerId??providerId)})):entries.map(e=>({id:e.id,identity:JSON.stringify([e.providerId,e.scope,e.locator]),label:e.label,provider:providerLabel(e.providerId),category:tabOf(e.target),base:e.base,media:e.media,preview:e.preview,nsfw:e.nsfw,publishedAt:e.publishedAt,authRequired:needsLogin(e.auth,e.providerId)}));
- const openCatalogCard=(item:CatalogCard)=>{if(remoteMode){const resource=sourceResources.find(r=>key(r)===item.id);if(!resource||!discovery)return;setRemoteId(item.id);if(resource.kind==='repo'&&resource.locator)openResource(resource,resourceScope(resource),discovery.providerId);else{edit();setProviderId(discovery.providerId);setAuthenticated(authChoices.current.get(discovery.providerId)??discovery.authenticated);setListing({resources:[resource],warnings:[],nextCursor:null});if(resource.category)setFolder(resource.category);}}else{const entry=entries.find(e=>e.id===item.id);if(entry){setDiscovery(null);setRemoteId('');openEntry(entry);}}};
+ const sourceProvider=discovery?.providerId??providerId;
+ const remoteCards:CatalogCard[]=sourceGroups.filter(g=>!activeSourceCategory||tabOf(g.files[0].category??'other')===activeSourceCategory).map(g=>{const r=g.files[0];
+  const identity=JSON.stringify(g.model?[discovery?.providerId,'model',g.model]:[discovery?.providerId,r.kind==='repo'?resourceScope(r):r.kind,r.locator??r.id]);
+  return {id:g.id,identity,label:g.model?r.model??r.label:r.label,provider:providerLabel(sourceProvider),category:tabOf(r.category??'other'),base:r.base,preview:g.files.find(f=>f.preview)?.preview,nsfw:g.files.some(f=>f.nsfw),publishedAt:g.files.map(f=>f.publishedAt).filter(Boolean).sort().pop(),size:g.files.length===1?r.size:undefined,authRequired:needsLogin(g.files.some(f=>f.auth),sourceProvider),local:onThisPc(identity,sourceProvider,g.model??(r.kind==='repo'?r.locator:undefined))};});
+ const catalogItems:CatalogCard[]=remoteMode?remoteCards:entries.map(e=>{const identity=identityOf(e);return {id:e.id,identity,label:e.label,provider:providerLabel(e.providerId),category:tabOf(e.target),base:e.base,media:e.media,preview:e.preview,nsfw:e.nsfw,publishedAt:e.publishedAt,authRequired:needsLogin(e.auth,e.providerId),local:onThisPc(identity,e.providerId,e.scope==='model'?e.locator:undefined)};});
+ const openCatalogCard=(item:CatalogCard)=>{if(remoteMode){const group=sourceGroups.find(g=>g.id===item.id);if(!group||!discovery)return;const resource=group.files[0];setRemoteId(item.id);if(resource.kind==='repo'&&resource.locator)openResource(resource,resourceScope(resource),discovery.providerId);else{edit();setVersion('');setProviderId(discovery.providerId);setAuthenticated(authChoices.current.get(discovery.providerId)??discovery.authenticated);setListing({resources:group.files,warnings:[],nextCursor:null});if(resource.category)setFolder(resource.category);}setOpenCard(item.identity);}else{const entry=entries.find(e=>e.id===item.id);if(entry){setDiscovery(null);setRemoteId('');openEntry(entry);}}};
  const categoryTabs=remoteMode?sourceCategories:sortCategories([...new Set([...(catalog?categories(catalog):[]),category].filter(Boolean))]);
- const categoryNavigation=<nav className="library-browse" aria-label={t('library.browse')}><span className="library-section-label">{t('library.browse')}</span><div className="library-types" role="tablist" aria-label={t('downloads.category')} data-source-categories={remoteMode||undefined}>{remoteMode&&<button role="tab" type="button" aria-label={t('downloads.media.all')} aria-selected={!activeSourceCategory} disabled={locked} onClick={()=>setSourceCategory('')}><LibraryGlyph name="folder"/><span>{t('downloads.media.all')}</span><small aria-hidden="true">{sourceResources.length}</small></button>}{categoryTabs.map(c=><button key={c} role="tab" type="button" data-catalog-category={c} aria-label={t(`downloads.folder.${c}`)} aria-selected={(remoteMode?activeSourceCategory:category)===c} disabled={locked} onClick={()=>{if(remoteMode)setSourceCategory(c);else{sourceEdit();setEntryId('');setCategory(c);}}}><LibraryGlyph name={c==='loras'?'model':'folder'}/><span>{t(`downloads.folder.${c}`)}</span><small aria-hidden="true">{remoteMode?sourceResources.filter(r=>tabOf(r.category??'other')===c).length:catalog?.entries.filter(e=>!isCreatorSource(e)&&tabOf(e.target)===c).length}</small></button>)}</div></nav>;
+ const categoryNavigation=<nav className="library-browse" aria-label={t('library.browse')}><span className="library-section-label">{t('library.browse')}</span><div className="library-types" role="tablist" aria-label={t('downloads.category')} data-source-categories={remoteMode||undefined}>{remoteMode&&<button role="tab" type="button" aria-label={t('downloads.media.all')} aria-selected={!activeSourceCategory} disabled={locked} onClick={()=>setSourceCategory('')}><LibraryGlyph name="folder"/><span>{t('downloads.media.all')}</span><small aria-hidden="true">{sourceGroups.length}</small></button>}{categoryTabs.map(c=><button key={c} role="tab" type="button" data-catalog-category={c} aria-label={t(`downloads.folder.${c}`)} aria-selected={(remoteMode?activeSourceCategory:category)===c} disabled={locked} onClick={()=>{if(remoteMode)setSourceCategory(c);else{sourceEdit();setEntryId('');setCategory(c);}}}><LibraryGlyph name={c==='loras'?'model':'folder'}/><span>{t(`downloads.folder.${c}`)}</span><small aria-hidden="true">{remoteMode?sourceGroups.filter(g=>tabOf(g.files[0].category??'other')===c).length:catalog?.entries.filter(e=>!isCreatorSource(e)&&tabOf(e.target)===c).length}</small></button>)}</div></nav>;
  // The file picker opens right under the clicked card; search/advanced listings keep their place below.
  const pickerInline=entries.some(e=>e.id===entryId);
+ // One flow per card: its picker holds the destination, the ticked files, Prepare and Start.
+ // A creator source holds every file while no card is open; no picker is on screen then.
+ const flowInPicker=!!listing&&listing.resources.some(r=>r.downloadable)&&(!remoteMode||!!remoteId);
+ const cardPicks=basket.filter(b=>listing?.resources.some(r=>key(r)===key(b.resource)));
+ const blockedNotice=blocked&&<div className="download-plan"><p role="alert">{t('downloads.blocked')}</p>{typeof blocked.freeBytes==='number'&&blocked.totalKnownBytes>blocked.freeBytes&&<p role="alert">{t('downloads.plan.noSpace',{free:formatBytes(blocked.freeBytes)})}</p>}<p className="download-identity">{blocked.target}</p>{blocked.warnings.map((w,i)=><p key={i}>{w}</p>)}</div>;
+ const destinationControls=<>
+  {destination&&<p>{t('downloads.destination')}: <span className="download-identity">{destinationDir}</span></p>}
+  {/* Managed environments route files to the Settings models folder; the picker is only needed without one (external ComfyUI). */}
+  {!installTarget&&<button type="button" className="action-button" disabled={io.busy||running} onClick={()=>void io.request(()=>pickDownloadParent(t('downloads.pick')),path=>{if(path){edit();setParentPath(path);}})}>{t('downloads.pick')}</button>}
+  {parentPath&&<label>{t('downloads.subfolder')}<input aria-label={t('downloads.subfolder')} value={folderName} disabled={locked} onChange={e=>{edit();setFolderName(e.target.value);}}/></label>}
+ </>;
+ const planReview=prepared&&<div className="download-plan" data-download-plan role="status">
+  {prepared.plans.map(plan=><div key={plan.id||plan.target}><p className="download-identity">{plan.target}</p>
+   <p>{t('downloads.plan.size',{count:plan.resources.length,size:formatBytes(plan.totalKnownBytes)})}{plan.unknownSizeCount>0&&<> · {t('downloads.plan.unknown',{n:plan.unknownSizeCount})}</>}</p>
+   {typeof plan.freeBytes==='number'&&(plan.totalKnownBytes>plan.freeBytes?<p role="alert">{t('downloads.plan.noSpace',{free:formatBytes(plan.freeBytes)})}</p>:<p>{t('downloads.plan.free',{free:formatBytes(plan.freeBytes)})}</p>)}</div>)}
+  <ul>{[...new Set(prepared.plans.flatMap(plan=>plan.warnings))].map(w=><li key={w}>{w}</li>)}</ul>
+ </div>;
+ const cardFlow=flowInPicker&&<div className="download-flow" data-download-flow>
+  {destinationControls}
+  {planReview}
+  <div className="aio-actions">{prepared?<>
+    <button type="button" className="action-button" data-download-start disabled={!idle||prepared.plans.length<prepared.groups.length||!prepared.plans.every(plan=>plan.canExecute)} onClick={()=>startGroups(prepared.groups,prepared.plans)}>{t('downloads.plan.start')}</button>
+    <button type="button" className="action-button" disabled={io.busy||running} onClick={edit}>{t('downloads.plan.discard')}</button>
+   </>:<button type="button" className="action-button" data-download-prepare title={t('downloads.prepareHelp')} disabled={!idle||!cardPicks.length||!cardPicks.every(b=>placeOf(b.folder))} onClick={()=>prepare(groups(cardPicks))}>{t('downloads.prepare')}{cardPicks.length>0&&` (${cardPicks.length})`}</button>}</div>
+  {blockedNotice}
+  {io.error&&<p role="alert">{t('downloads.error')}: {io.error}</p>}
+ </div>;
  // Loading and failure of the clicked card's listing show in its picker, not at the far end of the panel.
  const browsingInline=(pickerInline||!!remoteId)&&!listing&&(io.busy||io.error);
  const picker=(listing||browsingInline)&&<div className="download-picker">
     {browsingInline&&(io.busy?<p role="status"><span className="aio-spinner" aria-hidden="true"/> {t('downloads.pending')}</p>:<p role="alert">{t('downloads.browseError')} {io.error}</p>)}
     {versions.length>0&&<div className="download-categories download-media-filter download-sort" role="group" aria-label={t('downloads.version')}><span aria-hidden="true">{t('downloads.version')}</span>{versions.map(v=><button key={v} type="button" aria-pressed={activeVersion===v} disabled={locked} onClick={()=>setVersion(v)}>{v}</button>)}</div>}
     {listing&&!resources.length&&<p>{t('downloads.empty')}</p>}
-    {resources.map(r=><div className={`download-resource${picked(r)?' is-selected':''}${r.locator&&present.has(r.locator)?' is-local':''}`} key={key(r)}><Preview src={r.preview} alt=""/><div>{needsLogin(r.auth,providerId)&&<em className="download-auth">{t('downloads.authNeeded')}</em>}{r.nsfw&&<em className="download-auth download-nsfw-tag" title={t('downloads.nsfwHelp')}>{t('downloads.nsfwTag')}</em>}{r.downloadable&&r.locator&&present.has(r.locator)?<p className="download-local"><span aria-hidden="true">✓</span> {r.label} · {t('downloads.local')}</p>:r.downloadable?<label className="download-check"><input type="checkbox" disabled={locked} checked={picked(r)} onChange={()=>toggle(r)}/><span>{r.label}{r.variant&&<small className="download-variant">{r.variant}</small>}</span></label>:r.kind==='repo'&&r.locator&&provider?<button className="action-button" disabled={io.busy||locked} onClick={()=>openResource(r,provider.kind==='civitai'?'model':'repo')}>{t('downloads.openRepo',{name:r.label})}</button>:<p><strong>{r.label}</strong> · {t('downloads.backendResource')}</p>}<details><summary>{t('downloads.resourceDetails')}</summary>{resourceDetails(r)}</details>{r.downloadable&&<ModelAdvice check={checkModel(undefined,{remote:true,name:r.label})}/>}</div></div>)}
+    {resources.map(r=><div className={`download-resource${picked(r)?' is-selected':''}${r.locator&&present.has(r.locator)?' is-local':''}`} key={key(r)}><Preview src={r.preview} alt=""/><div>{needsLogin(r.auth,providerId)&&<em className="download-auth">{t('downloads.authNeeded')}</em>}{r.nsfw&&<em className="download-auth download-nsfw-tag" title={t('downloads.nsfwHelp')}>{t('downloads.nsfwTag')}</em>}{r.downloadable&&r.locator&&present.has(r.locator)?<p className="download-local"><span aria-hidden="true">✓</span> {r.label} · {t('downloads.local')}</p>:r.downloadable?<label className="download-check"><input type="checkbox" disabled={locked} checked={picked(r)} onChange={()=>toggle(r)}/><span>{r.label}{r.variant&&<small className="download-variant">{r.variant}</small>}</span></label>:r.kind==='repo'&&r.locator&&provider?<button className="action-button" disabled={io.busy||locked} onClick={()=>openResource(r,provider.kind==='civitai'?'model':'repo')}>{t('downloads.openRepo',{name:r.label})}</button>:<p><strong>{r.label}</strong> · {t('downloads.backendResource')}</p>}{r.downloadable&&!(r.locator&&present.has(r.locator))&&<button type="button" className="action-button download-one" data-download-one title={t('downloads.getHelp')} aria-label={t('downloads.getName',{name:r.label})} disabled={!idle||!destination} onClick={()=>{edit();startGroups(groups([pickOf(r)]));}}>{t('downloads.get')}</button>}<details><summary>{t('downloads.resourceDetails')}</summary>{resourceDetails(r)}</details>{r.downloadable&&<ModelAdvice check={checkModel(undefined,{remote:true,name:r.label})}/>}</div></div>)}
     {listing?.nextCursor&&<button className="action-button" disabled={io.busy||running} onClick={()=>browse(current,listing.nextCursor!)}>{t('downloads.next')}</button>}
     {listing&&<p className="field-help">{t('downloads.more')}</p>}{listing?.warnings.map((w,i)=><p key={i}>{w}</p>)}
+    {cardFlow}
  </div>;
  return <section className={`feature-panel download-module${view==='installed'?' is-installed':view==='media'?' is-media':' is-catalog'}`} aria-label={t('downloads.title')} {...(hidden?{hidden:true}:{})}>
   {!embedded&&<NeuralBlob id="optional-downloads" label={t('downloads.title')} description={t('downloads.bubble')} selected={open} onSelect={()=>{if(locked)return;setOpened(v=>!v);if(!open&&!catalog)load();}}/>}
@@ -377,7 +447,7 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
    {catalog&&view!=='media'&&<>
     {view==='installed'&&<InstalledModels root={modelsRoot} locked={locked} category={category} setCategory={setCategory} assign={assign} onCompanion={s=>{sourceEdit();setView('catalog');setSource('');setDiscovery(null);setRemoteId('');setSourceCategory('');setMediaFilter('all');setSearch(s.patterns[0]??'');setBase('');setEntryId('');setCategory(s.target);setFolder(s.target);}}/>}
     {view==='catalog'&&<>
-    <header className="library-heading library-native-actions catalog-actions" data-catalog-actions><label className="download-source">{t('downloads.catalogSource')}<select aria-label={t('downloads.catalogSource')} value={remoteMode&&!source?'search://':source} disabled={locked||io.busy} data-download-source onChange={e=>{const entry=creatorSources.find(c=>c.id===e.target.value);setSource(entry?.id??'');setDiscovery(null);setRemoteId('');setSourceCategory('');setBase('');setMediaFilter('all');setSearch('');if(entry)openEntry(entry);else{sourceEdit();setEntryId('');}}}><option value="">{BUNDLED_SOURCE}</option>{remoteMode&&!source&&<option value="search://" disabled>{t(`downloads.scope.${discovery?.scope??'search'}`)}</option>}{creatorSources.map(c=><option key={c.id} value={c.id}>{c.locator}</option>)}</select></label><form className="download-search" onSubmit={e=>{e.preventDefault();runSearch();}}><label>{t('downloads.search')}<input data-download-search aria-label={t('downloads.search')} value={search} maxLength={120} disabled={locked} onChange={e=>setSearch(e.target.value)}/></label><button className="download-search-go" type="submit" aria-label={t('downloads.searchRun')} title={t('downloads.searchRun')} disabled={io.busy||locked||!search.trim()||!catalog.providers.some(p=>p.kind==='civitai')}><span aria-hidden="true">↵</span></button></form><button type="button" className="action-button download-start-all" disabled={!canStart} onClick={()=>{edit();startGroups(groups());}}>{t('downloads.startAll',{count:basket.length})}</button></header>
+    <header className="library-heading library-native-actions catalog-actions" data-catalog-actions><label className="download-source">{t('downloads.catalogSource')}<select aria-label={t('downloads.catalogSource')} value={remoteMode&&!source?'search://':source} disabled={locked||io.busy} data-download-source onChange={e=>{const entry=creatorSources.find(c=>c.id===e.target.value);setSource(entry?.id??'');setDiscovery(null);setRemoteId('');setSourceCategory('');setBase('');setMediaFilter('all');setSearch('');if(entry)openEntry(entry);else{sourceEdit();setEntryId('');}}}><option value="">{BUNDLED_SOURCE}</option>{remoteMode&&!source&&<option value="search://" disabled>{t(`downloads.scope.${discovery?.scope??'search'}`)}</option>}{creatorSources.map(c=><option key={c.id} value={c.id}>{c.locator}</option>)}</select></label><form className="download-search" onSubmit={e=>{e.preventDefault();runSearch();}}><label>{t('downloads.search')}<input data-download-search aria-label={t('downloads.search')} value={search} maxLength={120} disabled={locked} onChange={e=>setSearch(e.target.value)}/></label><button className="download-search-go" type="submit" aria-label={t('downloads.searchRun')} title={t('downloads.searchRun')} disabled={io.busy||locked||!search.trim()||!catalog.providers.some(p=>p.kind==='civitai')}><span aria-hidden="true">↵</span></button></form><button type="button" className="action-button download-start-all" disabled={!canStart} onClick={()=>{edit();startGroups(groups(basket));}}>{t('downloads.startAll',{count:basket.length})}</button></header>
     <section className="download-basket catalog-basket" hidden={!basket.length} aria-label={t('downloads.basket')}><h3>{t('downloads.basket')} · {basket.length}</h3><ul>{basket.map(b=><li key={key(b.resource)}><span>{b.resource.label}</span><small>{where(b)}</small><button type="button" className="download-link" aria-label={t('downloads.remove',{name:b.resource.label})} disabled={locked||queue.length>0} onClick={()=>{edit();setBasket(old=>old.filter(x=>x!==b));}}>×</button></li>)}</ul></section>
     <CatalogGallery key={source||(discovery?.scope==='search'?JSON.stringify([discovery.providerId,discovery.locator]):'bundled')} items={catalogItems} selectedId={remoteMode?remoteId:entryId} onOpen={openCatalogCard} query={discovery?.scope==='search'&&search.trim()===discovery.locator?'':search} onQuery={setSearch} base={base} onBase={setBase} media={mediaFilter} onMedia={setMediaFilter} onSortChange={value=>{if(['name','nameDesc','newest','oldest'].includes(value))setSort({by:value==='name'||value==='nameDesc'?'name':'newest',dir:value==='name'||value==='oldest'?1:-1});}} locked={locked||io.busy} picker={picker}>{categoryNavigation}</CatalogGallery>
     {remoteMode&&discovery?.listing.nextCursor&&<button type="button" className="action-button" disabled={io.busy||locked} onClick={()=>{setRemoteId('');sourceEdit();browse({providerId:discovery.providerId,scope:discovery.scope,locator:discovery.locator},discovery.listing.nextCursor!);}}>{t('downloads.next')}</button>}
@@ -395,13 +465,10 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
      <button className="action-button" disabled={io.busy||running||!locator.trim()||!provider} onClick={()=>browse(current)}>{t('downloads.list')}</button>
     </div></details>
     {!pickerInline&&!remoteMode&&picker}
-    {destination&&<p>{t('downloads.destination')}: <span className="download-identity">{destination.folderName?`${destination.parentPath}/${destination.folderName}`:destination.parentPath}</span></p>}
-    {/* Managed environments route files to the Settings models folder; the picker is only needed without one (external ComfyUI). */}
-    {!installTarget&&<button className="action-button" disabled={io.busy||running} onClick={()=>void io.request(()=>pickDownloadParent(t('downloads.pick')),path=>{if(path){edit();setParentPath(path);}})}>{t('downloads.pick')}</button>}
-    {parentPath&&<label>{t('downloads.subfolder')}<input aria-label={t('downloads.subfolder')} value={folderName} disabled={locked} onChange={e=>{edit();setFolderName(e.target.value);}}/></label>}
+    {!flowInPicker&&destinationControls}
     </>}
    </>}
-   {blocked&&<div className="download-plan"><p role="alert">{t('downloads.blocked')}</p><p className="download-identity">{blocked.target}</p>{blocked.warnings.map((w,i)=><p key={i}>{w}</p>)}</div>}
+   {!(view==='catalog'&&flowInPicker)&&blockedNotice}
    {view==='queue'&&<section className="download-queue" data-download-queue aria-label={t('downloads.view.queue')}>
     <p className="field-help">{t('downloads.queue.help')}</p>
     {!queueJobs.length&&!status&&<p role="status">{t('downloads.queue.empty')}</p>}
@@ -422,7 +489,7 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
     </div>
     {io.error&&<p role="alert">{t('downloads.error')}: {io.error}</p>}
    </section>}
-   {view==='catalog'&&<>{io.busy&&!browsingInline&&<p role="status">{t('downloads.pending')}</p>}{io.error&&!browsingInline&&<p role="alert">{t('downloads.error')}: {io.error}</p>}</>}
+   {view==='catalog'&&<>{io.busy&&!browsingInline&&<p role="status">{t('downloads.pending')}</p>}{io.error&&!browsingInline&&!flowInPicker&&<p role="alert">{t('downloads.error')}: {io.error}</p>}</>}
   </div>}
  </section>;
 }

@@ -23,12 +23,16 @@ use std::{
 };
 const MAX_RESOURCES: usize = 50;
 const MAX_FILES: usize = 16;
+/// Unstarted plans kept in memory.
+const MAX_PLANS: usize = 32;
 /// One resource: a single 22–26 GB checkpoint must fit; the aggregate stays separate.
 const MAX_FILE_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 const MAX_JOB_BYTES: u64 = 256 * 1024 * 1024 * 1024;
 const MAX_JSON: usize = 2 * 1024 * 1024;
 /// Catalog/metadata requests; downloads themselves are bounded by an idle read timeout.
 const MAX_HTTP_SECONDS: u64 = 3600;
+/// Per file, for the size request of a plan; a silent server leaves the size unknown.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -69,6 +73,9 @@ pub struct Resource {
     /// Display-only file variant, e.g. "fp8 · pruned · SafeTensor · ≈13.5 GB"; never used for verification.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant: Option<String>,
+    /// Display-only model name; groups the files and versions of one CivitAI model into one card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -459,6 +466,9 @@ pub struct DownloadPlan {
     pub unknown_size_count: usize,
     pub warnings: Vec<String>,
     pub can_execute: bool,
+    /// Space left for this plan on the destination filesystem; `None` when it cannot be read.
+    #[serde(default)]
+    pub free_bytes: Option<u64>,
 }
 struct StoredPlan {
     view: DownloadPlan,
@@ -559,6 +569,8 @@ struct Inner {
     persist_path: Option<PathBuf>,
     worker: bool,
     last_persist: Instant,
+    /// Free bytes of a destination folder; replaced by fixtures.
+    free_space: fn(&Path) -> Option<u64>,
 }
 
 /// Shared per-job transport context for one file transfer.
@@ -590,6 +602,7 @@ impl Default for DownloadEngine {
                 persist_path: None,
                 worker: false,
                 last_persist: Instant::now(),
+                free_space: crate::monitoring::free_bytes,
             })),
         }
     }
@@ -699,7 +712,10 @@ impl DownloadEngine {
         if i.known.len() + page.resources.len() > 1000 {
             i.known.clear();
         }
-        for r in &page.resources {
+        for r in &mut page.resources {
+            if r.variant.is_none() && r.downloadable && p.kind != "civitai" {
+                r.variant = providers::file_variant(&providers::filename(r)?, r.size);
+            }
             validate_resource(p, r)?;
             if r.downloadable {
                 let filename = providers::filename(r)?;
@@ -733,7 +749,107 @@ impl DownloadEngine {
             warnings: page.warnings,
         })
     }
-    pub fn plan(&self, mut request: PlanRequest) -> Result<DownloadPlan, String> {
+    /// The plan the UI shows: immutable resources, exact sizes where the server tells them, and
+    /// enough free space or no execution.
+    pub async fn plan_measured(
+        &self,
+        request: PlanRequest,
+        auth: &AuthState,
+    ) -> Result<DownloadPlan, String> {
+        let id = self.draft(request)?.id;
+        self.measure(&id, auth).await?;
+        self.check_space(&id)
+    }
+    /// A plan from the listed sizes alone, without asking the server.
+    pub fn plan(&self, request: PlanRequest) -> Result<DownloadPlan, String> {
+        let id = self.draft(request)?.id;
+        self.check_space(&id)
+    }
+    /// Ask the server for every size the listing left out. A server that does not say keeps the
+    /// size unknown; only a size beyond the limits fails the plan.
+    async fn measure(&self, plan_id: &str, auth: &AuthState) -> Result<(), String> {
+        let (provider, authenticated, unknown) = {
+            let i = self
+                .inner
+                .lock()
+                .map_err(|_| "Download state unavailable")?;
+            let p = i.plans.get(plan_id).ok_or("Unknown or consumed plan")?;
+            let unknown: Vec<(usize, String)> = p
+                .view
+                .resources
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.size.is_none())
+                .filter_map(|(index, r)| Some((index, r.url.clone()?)))
+                .collect();
+            (p.provider.clone(), p.authenticated, unknown)
+        };
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let client = client_for(false, None)?;
+        // Without a token the size request stays anonymous; the start reports the missing token.
+        let header = credential(auth, &provider, authenticated).unwrap_or_default();
+        let mut probes = tokio::task::JoinSet::new();
+        for (index, url) in unknown {
+            let (client, provider, header) = (client.clone(), provider.clone(), header.clone());
+            probes.spawn(async move {
+                let size = tokio::time::timeout(
+                    PROBE_TIMEOUT,
+                    probe_size(&client, &provider, &url, header),
+                )
+                .await;
+                (index, size.ok().flatten())
+            });
+        }
+        let mut sizes = Vec::new();
+        while let Some(probe) = probes.join_next().await {
+            if let Ok((index, Some(size))) = probe {
+                if size > MAX_FILE_BYTES {
+                    return Err("Resource exceeds the 128 GiB limit".into());
+                }
+                sizes.push((index, size));
+            }
+        }
+        let mut i = self
+            .inner
+            .lock()
+            .map_err(|_| "Download state unavailable")?;
+        let p = i.plans.get_mut(plan_id).ok_or("Unknown or consumed plan")?;
+        for (index, size) in sizes {
+            p.view.resources[index].size = Some(size);
+        }
+        p.view.total_known_bytes = p.view.resources.iter().filter_map(|r| r.size).sum();
+        p.view.unknown_size_count = p.view.resources.iter().filter(|r| r.size.is_none()).count();
+        if p.view.total_known_bytes > MAX_JOB_BYTES {
+            return Err("Combined known size exceeds the 256 GiB limit".into());
+        }
+        Ok(())
+    }
+    /// Compare the plan's known bytes with what the destination filesystem still has, less what
+    /// the running queue will still write there. Unknown sizes and unreadable disks do not block.
+    fn check_space(&self, plan_id: &str) -> Result<DownloadPlan, String> {
+        let mut i = self
+            .inner
+            .lock()
+            .map_err(|_| "Download state unavailable")?;
+        let (parent, device) = {
+            let p = i.plans.get(plan_id).ok_or("Unknown or consumed plan")?;
+            (p.parent.clone(), p.identity.0)
+        };
+        let free =
+            (i.free_space)(&parent).map(|free| free.saturating_sub(pending_bytes(&i.jobs, device)));
+        let p = i.plans.get_mut(plan_id).ok_or("Unknown or consumed plan")?;
+        p.view.free_bytes = free;
+        if let Some(free) = free.filter(|free| p.view.total_known_bytes > *free) {
+            p.view.can_execute = false;
+            p.view
+                .warnings
+                .push(no_space(p.view.total_known_bytes, free));
+        }
+        Ok(p.view.clone())
+    }
+    fn draft(&self, mut request: PlanRequest) -> Result<DownloadPlan, String> {
         if request.resources.is_empty() || request.resources.len() > MAX_FILES {
             return Err("Select 1–16 files".into());
         }
@@ -831,11 +947,22 @@ impl DownloadEngine {
             resources: request.resources,
             warnings,
             can_execute: cfg!(any(target_os = "linux", windows)),
+            free_bytes: None,
         };
         i.plans
             .retain(|_, p| p.created.elapsed() < Duration::from_secs(600));
-        if i.plans.len() >= 8 {
-            i.plans.clear();
+        // One Download-all plans up to 16 folder groups; reviewed-then-dropped plans must not
+        // push out the batch being built, so only the oldest leaves.
+        while i.plans.len() >= MAX_PLANS {
+            let Some(oldest) = i
+                .plans
+                .iter()
+                .min_by_key(|(_, p)| p.created)
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            i.plans.remove(&oldest);
         }
         i.plans.insert(
             view.id.clone(),
@@ -965,6 +1092,25 @@ impl DownloadEngine {
                 parent.writable()?;
             } else {
                 parent.absent(&p.subfolder)?;
+            }
+        }
+        // Several folder groups can share one filesystem, so each plan fitting alone is not enough.
+        let mut wanted: HashMap<u64, (u64, &Path)> = HashMap::new();
+        for p in &prepared {
+            let entry = wanted.entry(p.identity.0).or_insert((0, &p.parent));
+            entry.0 = entry.0.saturating_add(p.view.total_known_bytes);
+        }
+        for (device, (bytes, parent)) in wanted {
+            let pending = pending_bytes(&i.jobs, device);
+            if let Some(free) = (i.free_space)(parent).map(|free| free.saturating_sub(pending)) {
+                if bytes > free {
+                    let message = no_space(bytes, free);
+                    crate::logs::push(
+                        crate::logs::Source::Deas,
+                        &format!("Downloads: not queued: {message}"),
+                    );
+                    return Err(message);
+                }
             }
         }
         if i.jobs.len() + prepared.len() > MAX_JOBS {
@@ -1408,6 +1554,7 @@ impl DownloadEngine {
                 let mut response = fetch(
                     client,
                     provider,
+                    reqwest::Method::GET,
                     r.url.as_deref().ok_or("Missing download URL")?,
                     run.header.clone(),
                     cancel,
@@ -1510,6 +1657,26 @@ impl DownloadEngine {
         Ok(())
     }
 }
+/// Bytes queued and running jobs still have to write on `device`.
+fn pending_bytes(jobs: &[DownloadJob], device: u64) -> u64 {
+    jobs.iter()
+        .filter(|j| matches!(j.state.as_str(), "queued" | "running"))
+        .filter(|j| {
+            fs::Anchor::open(Path::new(&j.parent_path))
+                .and_then(|parent| parent.identity())
+                .is_ok_and(|identity| identity.0 == device)
+        })
+        .map(|j| j.total_bytes.saturating_sub(j.bytes_placed))
+        .sum()
+}
+fn no_space(needed: u64, free: u64) -> String {
+    let gib = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    format!(
+        "Not enough free space: {:.1} GB needed, {:.1} GB free on the destination drive",
+        gib(needed),
+        gib(free)
+    )
+}
 fn source_url(p: &Provider, s: &str) -> Result<Url, String> {
     let u = validate_url(s, false, p.kind == "civitai")?;
     if p.kind == "civitai"
@@ -1537,6 +1704,9 @@ fn validate_resource(p: &Provider, r: &Resource) -> Result<(), String> {
     }
     if let Some(variant) = &r.variant {
         bounded_text(variant, 240)?;
+    }
+    if let Some(model) = &r.model {
+        bounded_text(model, 240)?;
     }
     validate_kind(&r.kind)?;
     validate_metadata(
@@ -1585,9 +1755,44 @@ async fn cancellable<F: std::future::Future>(
         tokio::select! {v=&mut future=>return Ok(v),_=tokio::time::sleep_until(deadline)=>return Err("Network operation timed out".into()),_=tokio::time::sleep(Duration::from_millis(100))=>{}}
     }
 }
+/// The exact size the server declares: a HEAD, else the headers of a ranged GET for hosts whose
+/// signed download links refuse HEAD. No body is read; a web page is not a file size.
+async fn probe_size(
+    client: &reqwest::Client,
+    p: &Provider,
+    url: &str,
+    header: Option<HeaderValue>,
+) -> Option<u64> {
+    let cancel = AtomicBool::new(false);
+    let size = |response: reqwest::Response| {
+        let value = |name| response.headers().get(name)?.to_str().ok();
+        if value(reqwest::header::CONTENT_TYPE).is_some_and(|t| t.starts_with("text/html")) {
+            return None;
+        }
+        let total = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            value(reqwest::header::CONTENT_RANGE)?.rsplit('/').next()
+        } else {
+            value(reqwest::header::CONTENT_LENGTH)
+        };
+        total?.parse::<u64>().ok().filter(|size| *size > 0)
+    };
+    let head = reqwest::Method::HEAD;
+    if let Ok(response) = fetch(client, p, head, url, header.clone(), &cancel, None).await {
+        if let Some(size) = size(response) {
+            return Some(size);
+        }
+    }
+    let get = reqwest::Method::GET;
+    size(
+        fetch(client, p, get, url, header, &cancel, Some(0))
+            .await
+            .ok()?,
+    )
+}
 async fn fetch(
     client: &reqwest::Client,
     p: &Provider,
+    method: reqwest::Method,
     input: &str,
     header: Option<HeaderValue>,
     cancel: &AtomicBool,
@@ -1596,7 +1801,7 @@ async fn fetch(
     let mut url = source_url(p, input)?;
     let mut authorized = url.origin().ascii_serialization() == p.origin;
     for hop in 0..=5 {
-        let mut request = client.get(url.clone());
+        let mut request = client.request(method.clone(), url.clone());
         if let Some(from) = range {
             request = request.header(reqwest::header::RANGE, format!("bytes={from}-"));
         }
@@ -1667,11 +1872,12 @@ pub async fn native_download_browse(
     engine.browse(request, &auth).await
 }
 #[tauri::command]
-pub fn native_download_plan(
+pub async fn native_download_plan(
     engine: tauri::State<'_, DownloadEngine>,
+    auth: tauri::State<'_, AuthState>,
     request: PlanRequest,
 ) -> Result<DownloadPlan, String> {
-    engine.plan(request)
+    engine.plan_measured(request, &auth).await
 }
 #[tauri::command]
 pub fn native_download_start(

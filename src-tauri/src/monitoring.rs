@@ -267,6 +267,11 @@ fn disk(path: &std::path::Path) -> Option<Disk> {
     })
 }
 
+/// Bytes this user can still write to the filesystem holding `path`.
+pub(crate) fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    disk(path).map(|d| d.total.saturating_sub(d.used))
+}
+
 #[cfg(windows)]
 fn cpu() -> Option<Cpu> {
     use windows_sys::Win32::Foundation::FILETIME;

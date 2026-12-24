@@ -321,5 +321,17 @@
   "library.stopBatch": "Stop",
   "library.favoriteAction": "Add to favorites",
   "library.unfavoriteAction": "Remove from favorites",
-  "library.noFavorites": "No favorites here yet. Add a star in Library or right-click a Studio card."
+  "library.noFavorites": "No favorites here yet. Add a star in Library or right-click a Studio card.",
+  "downloads.onThisPc": "On this PC",
+  "downloads.get": "Download",
+  "downloads.getName": "Download {name}",
+  "downloads.getHelp": "Download only this file now. It goes to the destination shown below and joins the Queue.",
+  "downloads.prepare": "Prepare download",
+  "downloads.prepareHelp": "Tick files above, then check their exact size and the free space before downloading.",
+  "downloads.plan.size": "{count} file(s), {size} to download",
+  "downloads.plan.unknown": "{n} of unknown size",
+  "downloads.plan.free": "Free on the destination drive: {free}",
+  "downloads.plan.noSpace": "Not enough free space: only {free} free on the destination drive.",
+  "downloads.plan.start": "Start download",
+  "downloads.plan.discard": "Discard plan"
 }
