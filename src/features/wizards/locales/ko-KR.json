@@ -345,7 +345,7 @@
   "wizards.movie.shot.ltxAudio": "LTX 장면은 H3 오디오 참조로 음악을 따를 수 없습니다. 대신 나중에 음악을 믹스하세요.",
   "wizards.movie.shot.ltxSeamless": "MiniMax H3 장면 두 개만 원활하게 연결할 수 있습니다. LTX 장면 옆에서는 컷이나 블렌드를 사용하세요.",
   "wizards.movie.shot.ltxDropInputs": "H3 참조와 LTX 키프레임은 의미가 다르므로, 이 변경으로 참조와 소스 클립이 장면에서 제거됩니다. 첫 번째와 마지막 프레임은 유지됩니다. 계속할까요?",
-  "wizards.movie.shot.ltxSourceHint": "1은 클립을 충실히 따르고, 값이 낮을수록 더 많이 바뀝니다. 그림만 24fps로 프레임 단위로 사용되며, 다른 프레임 속도의 클립은 더 빠르거나 느리게 재생됩니다.",
+  "wizards.movie.shot.ltxSourceHint": "1은 클립을 충실히 따르고, 값이 낮을수록 더 많이 바뀝니다. 화면만 사용되고 사운드는 사용되지 않습니다. 프레임 속도가 다른 클립도 원래 속도를 유지합니다.",
   "wizards.movie.shot.modelGone": "이 영화에 사용된 종류의 비디오 모델이 설치되어 있지 않습니다. 다른 모델을 선택하세요.",
   "wizards.movie.shot.modelDropInputs": "{count}개의 장면은 H3 참조와 LTX 키프레임이 의미가 달라 참조와 소스 클립을 잃습니다. 첫 번째와 마지막 프레임은 유지되며, 이미 만들고 잠근 장면은 모델을 유지합니다. 계속할까요?",
   "wizards.movie.shot.modelMissing": "이 장면에서 선택한 모델은 설치되어 있지 않습니다.",

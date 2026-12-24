@@ -743,6 +743,127 @@ class DEAS_H3ClipLoad:
         return f"{session}/{clip_id}/{data.get('completed_ns')}"
 
 
+def source_frame_indices(count, source_rate, rate, wanted):
+    """The source frame nearest in time to each output frame, up to the end of either."""
+    from fractions import Fraction
+    source, target = Fraction(source_rate).limit_denominator(100_000), Fraction(rate).limit_denominator(100_000)
+    if count < 1 or source <= 0 or target <= 0:
+        raise ValueError('The source clip has no usable frames or frame rate')
+    step, indices = source / target, []
+    for n in range(wanted):
+        if n * step >= count:
+            break
+        indices.append(min(count - 1, math.floor(n * step + Fraction(1, 2))))
+    return indices
+
+
+def keep_source_sound(source, generated):
+    """The source clip's own sound for as long as it runs, then the generated track (which continues it)."""
+    from comfy_extras.nodes_audio import match_audio_sample_rates
+    if source is None:
+        raise ValueError(NO_SOURCE_SOUND)
+    own, track, rate = match_audio_sample_rates(source['waveform'], source['sample_rate'],
+                                                generated['waveform'], generated['sample_rate'])
+    channels = max(own.shape[1], track.shape[1])
+    own, track = (x.repeat(1, channels, 1) if x.shape[1] == 1 else x for x in (own.to(track), track))
+    if own.shape[1] != track.shape[1]:
+        # Surround sources: the generated track is stereo and the export expects its layout.
+        own = own.mean(dim=1, keepdim=True).repeat(1, track.shape[1], 1)
+    out, n = track.clone(), min(own.shape[-1], track.shape[-1])
+    out[..., :n] = own[..., :n]
+    fade = min(n, round(rate * 0.01))
+    if n < track.shape[-1] and fade:
+        import torch
+        ramp = torch.linspace(0, 1, fade, dtype=out.dtype, device=out.device)
+        out[..., n - fade:n] = own[..., n - fade:n] * (1 - ramp) + track[..., n - fade:n] * ramp
+    return {'waveform': out, 'sample_rate': rate}
+
+
+NO_SOURCE_SOUND = 'This source clip has no sound. Turn "Keep the source sound" off, or choose a clip with sound'
+
+
+class DEAS_LTXSourceVideo:
+    """The part of a source clip a video-to-video window covers, at the window's own frame rate, with its sound."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {
+            'video': ('VIDEO',), 'frame_rate': ('FLOAT', {'default': 24., 'min': 1., 'max': 120., 'step': .001}),
+            'frames': ('INT', {'default': 121, 'min': 1, 'max': 3600}),
+            'need_sound': ('BOOLEAN', {'default': False})}}
+
+    RETURN_TYPES = ('IMAGE', 'AUDIO')
+    RETURN_NAMES = ('images', 'audio')
+    FUNCTION = 'load'
+    CATEGORY = 'DEAS/Video'
+
+    def load(self, video, frame_rate, frames, need_sound=False):
+        # Decode only what the window needs (plus two source frames of slack), never the whole file.
+        seconds = frames / frame_rate
+        rate = float(video.get_frame_rate())
+        part = video.as_trimmed(0, seconds + (2 / rate if rate > 0 else 1), strict_duration=False) or video
+        components = part.get_components()
+        images, audio = components.images, components.audio
+        if need_sound and (audio is None or audio['waveform'].shape[-1] == 0):
+            raise ValueError(NO_SOURCE_SOUND)
+        indices = source_frame_indices(images.shape[0], components.frame_rate, frame_rate, frames)
+        images = images[:len(indices)] if indices == list(range(len(indices))) else images[indices]
+        if audio is not None:
+            samples = round(seconds * audio['sample_rate'])
+            audio = {'waveform': audio['waveform'][..., :samples], 'sample_rate': audio['sample_rate']}
+        return (images, audio)
+
+
+class DEAS_LTXSourceSound:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'source': ('AUDIO',), 'generated': ('AUDIO',)}}
+
+    RETURN_TYPES = ('AUDIO',)
+    FUNCTION = 'keep'
+    CATEGORY = 'DEAS/Video'
+
+    def keep(self, source, generated):
+        return (keep_source_sound(source, generated),)
+
+
+class DEAS_LTXRelayWindow:
+    """Keeps Prompt Relay's segments at their time in a sampling pass that carries guide frames.
+
+    Guides are appended behind the window as extra latent frames. The relay reads time from the token count, so with
+    them its timeline is stretched and every segment starts late. Here the penalty is built for the window's own
+    tokens only; the guide tokens behind them get none.
+    """
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'model': ('MODEL',), 'video_latent': ('LATENT',)}}
+
+    RETURN_TYPES = ('MODEL',)
+    FUNCTION = 'align'
+    CATEGORY = 'DEAS/Video'
+
+    def align(self, model, video_latent):
+        import torch
+        shape = video_latent['samples'].shape
+        if len(shape) != 5:
+            raise ValueError('Expected the pass\'s 5-D LTX video latent')
+        relay = model.model_options.get('transformer_options', {}).get('promptrelay_mask_fn')
+        if relay is None:
+            return (model,)
+        window = shape[2] * shape[3] * shape[4]
+
+        def mask(queries, keys, dtype, device, options):
+            if options.get('promptrelay_attn_type') != 'attn2' or queries <= window:
+                return relay(queries, keys, dtype, device, options)
+            own = relay(window, keys, dtype, device, options)
+            return None if own is None else torch.nn.functional.pad(own, (0, 0, 0, queries - window))
+
+        patched = model.clone()
+        patched.model_options.setdefault('transformer_options', {})['promptrelay_mask_fn'] = mask
+        return (patched,)
+
+
 class DEAS_LTXStreamVideoSave:
     @classmethod
     def INPUT_TYPES(cls):
@@ -754,6 +875,7 @@ class DEAS_LTXStreamVideoSave:
         schema['required'] = {'samples': ('LATENT', {'lazy': True}), 'vae': ('VAE',), 'audio_vae': ('VAE',), **required}
         schema['optional'].pop('audio')
         schema['optional']['baseline'] = ('STRING', {'default': '', 'forceInput': True})
+        schema['optional']['source_audio'] = ('AUDIO',)
         return schema
 
     RETURN_TYPES = ('IMAGE', 'STRING')
@@ -773,7 +895,7 @@ class DEAS_LTXStreamVideoSave:
                 quality, save_metadata, filename_prefix, save_output, crop_to_audio=False,
                 audio_codec='Auto', audio_bitrate='192k', log_level='Standard',
                 save_first_frame=False, save_last_frame=False, seed=None, prompt=None,
-                extra_pnginfo=None, free_memory_if_needed=False, baseline=''):
+                extra_pnginfo=None, free_memory_if_needed=False, baseline='', source_audio=None):
         import torch
         import folder_paths
         import comfy.model_management as mm
@@ -806,6 +928,8 @@ class DEAS_LTXStreamVideoSave:
         interrupt()
         # Audio remains the exact Core full-timeline decode, not a second eager input.
         audio_value = LTXVAudioVAEDecode.execute(samples, audio_vae).result[0]  # V3 node: a NodeOutput, not the value
+        if source_audio is not None:
+            audio_value = keep_source_sound(source_audio, audio_value)
         audio, _ = house._audio_file(audio_value)
         check_export()
         def decode(sink):
@@ -956,8 +1080,8 @@ class DEAS_WanStreamVideoSave:
         return float('nan')
 
 
-NODE_CLASS_MAPPINGS = {'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
-NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
+NODE_CLASS_MAPPINGS = {'DEAS_LTXSourceVideo': DEAS_LTXSourceVideo, 'DEAS_LTXSourceSound': DEAS_LTXSourceSound, 'DEAS_LTXRelayWindow': DEAS_LTXRelayWindow, 'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
+NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_LTXSourceVideo': 'DEAS LTX Source Clip', 'DEAS_LTXSourceSound': 'DEAS LTX Keep Source Sound', 'DEAS_LTXRelayWindow': 'DEAS LTX Relay Window', 'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
 
 
 class FrameSink:

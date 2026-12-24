@@ -128,6 +128,8 @@ class TemporalCarryTests(unittest.TestCase):
         for windows in ([total], [1, total - 1], [3, 5, total - 8], [2, 2, 2, 2, 2, 3], [total // 2, total - total // 2]):
             with self.subTest(windows=windows):
                 conv = CausalConv3d(3, 3, kernel_size=3)
+                for weights in conv.parameters():  # Core's layers skip their initialisation: the memory is arbitrary
+                    torch.nn.init.normal_(weights, std=.1)
                 conv.temporal_cache_state = {}
                 full = conv(x, causal=True)
                 self.assertEqual(full.shape[2], total)
@@ -284,6 +286,171 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(module.NODE_DISPLAY_NAME_MAPPINGS['DEAS_LTXStreamVideoSave'], 'DEAS LTX Streaming Video Save')
         # The H3 node keeps its own registrations untouched.
         self.assertEqual(module.NODE_CLASS_MAPPINGS.get('DEAS_H3StreamVideoSave').__name__, 'DEAS_H3StreamVideoSave')
+
+
+class SourceFrameTests(unittest.TestCase):
+    """Which source frame each output frame shows: motion keeps its speed at any source rate."""
+
+    def test_the_nearest_source_frame_in_time(self):
+        pick = owned().source_frame_indices
+        self.assertEqual(pick(121, 24, 24, 121), list(range(121)))
+        # NTSC against 24 fps: every frame once, not a doubled first one.
+        self.assertEqual(pick(200, 24000 / 1001, 24, 121), list(range(121)))
+        self.assertEqual(pick(300, 60, 24, 5), [0, 3, 5, 8, 10])
+        thirty = pick(300, 30, 24, 121)
+        self.assertEqual(thirty[-1], 150)  # five seconds in, not four
+        self.assertEqual(len(set(thirty)), 121)
+        self.assertEqual(pick(50, 12, 24, 7), [0, 1, 1, 2, 2, 3, 3])
+
+    def test_a_short_clip_ends_with_its_last_frame(self):
+        pick = owned().source_frame_indices
+        self.assertEqual(len(pick(60, 30, 24, 121)), 48)
+        self.assertEqual(pick(60, 30, 24, 121)[-1], 59)
+        for bad in ((0, 24, 24, 9), (10, 0, 24, 9)):
+            with self.assertRaises(ValueError):
+                pick(*bad)
+
+    @unittest.skipUnless(HAS_TORCH, 'optional torch absent')
+    def test_the_node_reads_the_window_only_and_names_a_silent_clip(self):
+        import torch
+        module, asked = owned(), []
+        def video(sound):
+            audio = {'waveform': torch.ones(1, 2, 48000 * 3), 'sample_rate': 48000} if sound else None
+            parts = types.SimpleNamespace(images=torch.arange(90.).reshape(90, 1, 1, 1), audio=audio, frame_rate=30)
+            clip = types.SimpleNamespace(get_frame_rate=lambda: 30, get_components=lambda: parts)
+            clip.as_trimmed = lambda start, seconds, strict_duration: (asked.append((start, seconds)), clip)[1]
+            return clip
+        images, audio = module.DEAS_LTXSourceVideo().load(video(True), 24., 49, True)
+        self.assertEqual(asked[0][0], 0)
+        self.assertAlmostEqual(asked[0][1], 49 / 24 + 2 / 30)
+        self.assertEqual((images.shape[0], float(images[48, 0, 0, 0])), (49, 60.))
+        self.assertEqual(audio['waveform'].shape[-1], 98000)
+        self.assertIsNone(module.DEAS_LTXSourceVideo().load(video(False), 24., 49)[1])
+        with self.assertRaisesRegex(ValueError, 'no sound'):
+            module.DEAS_LTXSourceVideo().load(video(False), 24., 49, True)
+
+
+@unittest.skipUnless(HAS_CORE, 'optional torch/Core absent')
+class SourceSoundTests(unittest.TestCase):
+    """Keep the source sound, with the real Core nodes the graph uses."""
+
+    def test_the_file_carries_the_clips_own_track_then_the_generated_one(self):
+        torch = core_classes()[0]
+        keep = owned().keep_source_sound
+        generated = {'waveform': torch.full((1, 2, 48000), .25), 'sample_rate': 48000}
+        mono = {'waveform': torch.full((1, 1, 24000), .5), 'sample_rate': 48000}
+        out = keep(mono, generated)
+        self.assertEqual((tuple(out['waveform'].shape), out['sample_rate']), ((1, 2, 48000), 48000))
+        self.assertTrue(torch.all(out['waveform'][..., :23520] == .5))
+        self.assertTrue(torch.all(out['waveform'][..., 24000:] == .25))
+        longer = {'waveform': torch.full((1, 2, 90000), .5), 'sample_rate': 48000}
+        self.assertTrue(torch.all(keep(longer, generated)['waveform'] == .5))
+        self.assertEqual(keep(longer, generated)['waveform'].shape[-1], 48000)
+        slow = {'waveform': torch.full((1, 2, 44100), .5), 'sample_rate': 44100}
+        self.assertEqual(keep(slow, generated)['waveform'].shape[-1], 48000)
+        surround = {'waveform': torch.full((1, 6, 48000), .5), 'sample_rate': 48000}
+        self.assertEqual(tuple(keep(surround, generated)['waveform'].shape), (1, 2, 48000))
+        with self.assertRaisesRegex(ValueError, 'no sound'):
+            keep(None, generated)
+
+    def test_the_streamed_saver_keeps_it_too(self):
+        from unittest.mock import patch
+        torch = core_classes()[0]
+        from comfy.nested_tensor import NestedTensor
+        module = owned()
+        house = types.SimpleNamespace(_audio_file=lambda value: (value, None))
+        audio_vae = types.SimpleNamespace(decode=lambda latent: torch.zeros(1, 480, 2),
+                                          first_stage_model=types.SimpleNamespace(output_sample_rate=48000))
+        joint = NestedTensor((torch.zeros(1, 128, 2, 4, 4), torch.zeros(1, 8, 5, 16)))
+        own = {'waveform': torch.ones(1, 2, 480), 'sample_rate': 48000}
+        with patch.object(module, '_pack', return_value=house), patch.object(module, 'validate_ltx', return_value=(1, 3, 9, 32, 32)), \
+                patch.object(module, 'publish', side_effect=lambda decode, shape, audio, *a, **k: audio):
+            saved = module.DEAS_LTXStreamVideoSave().combine(
+                {'samples': joint}, None, audio_vae, 24, 'Auto', 'Auto', '8-bit', 20, True, 'x', True, source_audio=own)
+        self.assertTrue(torch.all(saved['waveform'] == 1))
+
+    def test_core_fits_the_frozen_sound_to_the_window_and_leaves_the_rest_open(self):
+        torch = core_classes()[0]
+        import comfy.utils
+        from comfy_extras.nodes_lt import LTXVConcatAVLatent, LTXVSeparateAVLatent
+        from comfy_extras.nodes_mask import SolidMask
+        mask = SolidMask.execute(0., 16, 16).result[0]
+        empty = LTXVConcatAVLatent.execute({'samples': torch.zeros(1, 128, 4, 4, 4)}, {'samples': torch.zeros(1, 8, 26, 16)}).result[0]
+        for length in (13, 26, 40):
+            # The shape Core's SetLatentNoiseMask stores.
+            sound = {'samples': torch.ones(1, 8, length, 16), 'noise_mask': mask.reshape((-1, 1, 16, 16))}
+            joint = LTXVConcatAVLatent.execute(empty, sound).result[0]
+            _, audio = LTXVSeparateAVLatent.execute(joint).result
+            kept = min(length, 26)
+            self.assertEqual(tuple(audio['samples'].shape), (1, 8, 26, 16))
+            frozen = comfy.utils.reshape_mask(audio['noise_mask'], audio['samples'].shape)
+            self.assertTrue(torch.all(audio['samples'][:, :, :kept] == 1) and torch.all(frozen[:, :, :kept] == 0))
+            self.assertTrue(torch.all(frozen[:, :, kept:] == 1))
+
+
+RELAY = CORE / 'custom_nodes/ComfyUI-DaSiWa-Nodes/nodes/ltx_director/prompt_relay.py'
+
+
+@unittest.skipUnless(HAS_TORCH and RELAY.exists(), 'optional torch/node pack absent')
+class RelayWindowTests(unittest.TestCase):
+    """The node pack's own relay mask, in passes at two canvases, with and without guide frames."""
+
+    FRAMES, KEYS = 19, 64
+
+    def relay(self):
+        import torch
+        spec = importlib.util.spec_from_file_location('prompt_relay', RELAY)
+        pack = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pack)
+        segments = pack.build_segments([(4, 10), (10, 20)], [9, 10])
+        # Tokens per frame of the first pass (2x3); the second pass has four times as many.
+        return torch, pack.create_mask_fn(segments, 6, self.FRAMES)
+
+    def boundary(self, mask, tokens):
+        """The first window frame in which the second segment costs less than the first."""
+        rows = [mask[n * tokens] for n in range(self.FRAMES)]
+        return next(n for n, row in enumerate(rows) if row[10] > row[4])
+
+    def align(self, torch, inner, height, width):
+        class Model:
+            def __init__(self, options): self.model_options = options
+            def clone(self): return Model({'transformer_options': dict(self.model_options.get('transformer_options', {}))})
+        source = Model({'transformer_options': {'promptrelay_mask_fn': inner}})
+        latent = {'samples': torch.zeros(1, 128, self.FRAMES, height, width)}
+        patched, = owned().DEAS_LTXRelayWindow().align(source, latent)
+        self.assertIs(source.model_options['transformer_options']['promptrelay_mask_fn'], inner)
+        return patched.model_options['transformer_options']['promptrelay_mask_fn']
+
+    def test_segments_change_at_the_same_frame_in_every_pass_with_guides(self):
+        torch, inner = self.relay()
+        options = {'promptrelay_attn_type': 'attn2'}
+        for height, width in ((2, 3), (4, 6)):
+            tokens = height * width
+            plain = inner(self.FRAMES * tokens, self.KEYS, torch.float32, 'cpu', options)
+            want = self.boundary(plain, tokens)
+            self.assertEqual(want, 9)
+            aligned = self.align(torch, inner, height, width)
+            self.assertTrue(torch.equal(aligned(self.FRAMES * tokens, self.KEYS, torch.float32, 'cpu', options), plain))
+            for guides in (1, 4, self.FRAMES):  # a keyframe, a pinned 25-frame tail, a whole source clip
+                queries = (self.FRAMES + guides) * tokens
+                mask = aligned(queries, self.KEYS, torch.float32, 'cpu', options)
+                self.assertEqual(tuple(mask.shape), (queries, self.KEYS))
+                self.assertTrue(torch.equal(mask[:self.FRAMES * tokens], plain))
+                self.assertTrue(torch.all(mask[self.FRAMES * tokens:] == 0))
+            # What it repairs: a source clip as guide doubles the tokens and halves the relay's clock.
+            late = inner(2 * self.FRAMES * tokens, self.KEYS, torch.float32, 'cpu', options)
+            self.assertGreater(self.boundary(late, tokens), 15)
+
+    def test_sound_and_models_without_a_relay_pass_through(self):
+        torch, inner = self.relay()
+        aligned = self.align(torch, inner, 2, 3)
+        options = {'promptrelay_attn_type': 'audio_attn2'}
+        self.assertTrue(torch.equal(aligned(200, self.KEYS, torch.float32, 'cpu', options),
+                                    inner(200, self.KEYS, torch.float32, 'cpu', options)))
+        self.assertIsNone(aligned(300, self.KEYS, torch.float32, 'cpu',
+                                  {'promptrelay_attn_type': 'attn2', 'cond_or_uncond': [1]}))
+        bare = types.SimpleNamespace(model_options={})
+        self.assertIs(owned().DEAS_LTXRelayWindow().align(bare, {'samples': torch.zeros(1, 128, 2, 2, 2)})[0], bare)
 
 
 if __name__ == '__main__':

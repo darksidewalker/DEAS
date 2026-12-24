@@ -365,6 +365,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
   <button type="button" className="wb-prompt-expand wb-prompt-copy" data-prompt-copy={kind} aria-label={t('studio.run.prompt.copy',{name})} title={t('studio.run.prompt.copy',{name})} disabled={!value} onClick={()=>void navigator.clipboard.writeText(value).then(()=>{setCopiedPrompt(kind);setTimeout(()=>setCopiedPrompt(c=>c===kind?null:c),1500);},()=>setError(t('studio.run.prompt.copyFailed')))}>{copiedPrompt===kind?'✓':'⧉'}</button>
   <button type="button" className="wb-prompt-expand wb-prompt-clear" data-prompt-clear={kind} aria-label={t('studio.run.prompt.clear',{name})} title={t('studio.run.prompt.clear',{name})} disabled={!value} onClick={()=>set('')}>✕</button>{kind==='positive'&&<PromptTagOptions root={root} modelsDir={roots.models}/>}</>;};
  const [sourceStrength,setSourceStrength]=usePref('studio.run.video.sourceStrength',1,isUnit);
+ const [keepSourceAudio,setKeepSourceAudio]=usePref('studio.run.video.keepSourceAudio',false,isBoolean);
  const [sourceAudio,setSourceAudio]=usePref('studio.run.video.sourceAudio',false,isBoolean);
  const [h3Scaling,setH3Scaling]=usePref<H3Scaling>('studio.run.video.h3Scaling','Fill and crop',oneOf(...h3Scalings));
  // MiniMax H3 continuity plan (overlay): steps run one by one, each pinning the clip the previous one produced.
@@ -1248,7 +1249,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  }
  function buildVideoIntent(vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
   return videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,fps,video,plan,
-   options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,refs,refmods,
+   options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs,refmods,
    latentUpscale:latentEnabled?learnedUpscale():regenerateEnabled?regenerateUpscale():undefined,ltxLatentModel:latentEnabled?latentModel:undefined,faceRefine:faceRefine.auto?faceRefineBlock:undefined,streamDecode,dials,dialSpan},vf,naming,out,nameOf,cont);
  }
  async function runVideo(naming:string,out:VideoOutput,capturedSeed:number,step?:{index:number;all:boolean}):Promise<{job:JobStatus;intent:VideoIntentV1}|undefined>{
@@ -2013,6 +2014,7 @@ const promptTools=forgeContext&&<>
    setRefs(draft.video.refs);setLastFrame(draft.video.lastFrame??null);setLastOnlySrc(draft.video.lastFrame&&draft.media?.src===draft.video.lastFrame.src&&!wizard.frames?.first?draft.video.lastFrame.src:null);setWizardPicture(null);setSourceVideo(draft.video.sourceVideo);setSourceVideoSize(null);
    if(wizard.source==='movie')setRefmods([]);
    if(draft.video.sourceStrength!==undefined)setSourceStrength(draft.video.sourceStrength);
+   if(draft.video.sourceVideo)setKeepSourceAudio(false);
   }
   else setWizardPicture(draft.wizardPicture);
   // A Movie Maker chain brings its own continuity plan; any other hand-over releases a movie plan and leaves the user's own alone.
@@ -2411,7 +2413,7 @@ const promptTools=forgeContext&&<>
    setTextEncoder(keepAuto(historyFamily,'textEncoders',intent.textEncoder,open));setTextEncoder2('');setVae(keepAuto(historyFamily,'vaes',intent.vae,open));
    // Every field the family reads comes from the intent; other families' video fields keep their values.
    const shared={seconds:intent.frames/intent.frameRate,fps:intent.frameRate};
-   if(intent.family==='ltx-2'){const ltx=intent.ltx;setVideo(v=>({...v,...shared,passes:ltx.passes,upscaler:ltx.spatialUpscaler??'',audioVae:keepAuto(historyFamily,'audioVaes',ltx.audioVae,open),textProjection:keepAuto(historyFamily,'textProjections',ltx.textProjection,open)}));setSourceStrength(ltx.sourceStrength??1);}
+   if(intent.family==='ltx-2'){const ltx=intent.ltx;setVideo(v=>({...v,...shared,passes:ltx.passes,upscaler:ltx.spatialUpscaler??'',audioVae:keepAuto(historyFamily,'audioVaes',ltx.audioVae,open),textProjection:keepAuto(historyFamily,'textProjections',ltx.textProjection,open)}));setSourceStrength(ltx.sourceStrength??1);setKeepSourceAudio(ltx.keepSourceAudio===true);}
    else if(intent.family==='wan'){const wan=intent.wan;setVideo(v=>({...v,...shared,shiftHigh:wan.shiftHigh,shiftLow:wan.shiftLow,refinerStep:wan.refinerStep}));setSlotModels({low:wan.lowModel});}
    else {const h3=intent.h3;setVideo(v=>({...v,...shared,audioVae:keepAuto(historyFamily,'audioVaes',h3.audioVae,open),shiftVideo:h3.shiftVideo,shiftAudio:h3.shiftAudio}));setH3Scaling(h3.inputScaling??'Fill and crop');}
   }else{
@@ -2723,8 +2725,10 @@ const promptTools=forgeContext&&<>
        {videoFamily==='minimax-h3'&&<>{num('video.shiftVideo',video.shiftVideo,n=>setVideo({...video,shiftVideo:clamp(n,0.01,100)}),0.01,100,0.5)}{num('video.shiftAudio',video.shiftAudio,n=>setVideo({...video,shiftAudio:clamp(n,0.01,100)}),0.01,100,0.5)}
         {/* The Director scales every reference picture/video (incl. first/last frame) to the canvas with this mode. */}
         {(pipeline!=='t2v'||!!lastFrame)&&<><label className="wb-field wb-wide"><span>{t('studio.run.resolution.scaling')}</span><select data-h3-scaling value={h3Scaling} title={t(`studio.run.resolution.hint.${h3ScalingKey[h3Scaling]}`)} onChange={e=>setH3Scaling(e.target.value as H3Scaling)}>{h3Scalings.map(s=><option key={s} value={s}>{t(`studio.run.resolution.scale.${h3ScalingKey[s]}`)}</option>)}</select></label><p className="wb-resolution-hint wb-wide">{t(`studio.run.resolution.hint.${h3ScalingKey[h3Scaling]}`)}</p></>}</>}
-       {pipeline==='v2v'&&(videoFamily==='ltx-2'?num('video.sourceStrength',sourceStrength,n=>setSourceStrength(clamp(n,0,1)),0,1,0.05,undefined,true)
-        :<label className="wb-field wb-wide"><span><input type="checkbox" style={{width:'auto'}} checked={sourceAudio} onChange={e=>setSourceAudio(e.target.checked)}/>{t('studio.run.video.sourceAudio')}</span></label>)}
+       {/* An LTX source clip also guides a run of the other video modes, so its controls follow the clip. */}
+       {videoFamily==='ltx-2'?(pipeline==='v2v'||!!videoSource)&&<>{num('video.sourceStrength',sourceStrength,n=>setSourceStrength(clamp(n,0,1)),0,1,0.05,undefined,true)}
+         <label className="wb-field wb-wide"><span><input type="checkbox" style={{width:'auto'}} data-keep-source-audio aria-describedby="keep-source-audio-hint" checked={keepSourceAudio} onChange={e=>setKeepSourceAudio(e.target.checked)}/>{t('studio.run.video.keepSourceAudio')}</span></label><p id="keep-source-audio-hint" className="wb-resolution-hint wb-wide">{t('studio.run.video.keepSourceAudioHint')}</p></>
+        :pipeline==='v2v'&&<label className="wb-field wb-wide"><span><input type="checkbox" style={{width:'auto'}} checked={sourceAudio} onChange={e=>setSourceAudio(e.target.checked)}/>{t('studio.run.video.sourceAudio')}</span></label>}
        {refsTab&&<button ref={referencesButton} type="button" className="wb-dock-action wb-wide" data-open-references aria-haspopup="dialog" aria-expanded={referencesOpen} onClick={()=>setReferencesOpen(true)} onDragOver={e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG))e.preventDefault();}} onDrop={e=>{const item=draggedItem(e.dataTransfer);if(item){e.preventDefault();setRolePick(item);setReferencesOpen(true);}}}>{t('studio.run.dock.references')} · {refs.length+refmods.length+(firstFrame?1:0)+(lastFrame?1:0)+(videoSource?1:0)}</button>}
        {isH3Video(videoFamily)&&(pipeline==='v2v'||pipeline==='ref2v')&&!/ref2va/i.test(checkpoint)&&<p className="wb-resolution-hint wb-wide">{t('studio.run.video.ref2vaHint')}</p>}
        {forgeContext&&onOpenPromptForge&&<button type="button" className="wb-dock-action wb-wide" data-open-prompt-forge onClick={onOpenPromptForge}>{t('studio.tab.forge')}</button>}
@@ -3011,6 +3015,6 @@ const promptTools=forgeContext&&<>
       const names=new Map(await Promise.all([...uploads].map(async path=>[path,await uploadInput(capturedEndpoint,path)] as const)));
       return JSON.parse(JSON.stringify(intent),(key,value:unknown)=>['image','file','sourceVideo','firstFrame','lastFrame'].includes(key)&&typeof value==='string'&&names.has(value)?names.get(value):value) as VideoIntentV1;
     }};
-  }:undefined} clipRefine={clipRefine} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} passes={video.passes} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runner.runPlan} sourceRebound={sourceRebound} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
+  }:undefined} clipRefine={clipRefine} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} outputRoot={outputDir} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runner.runPlan} sourceRebound={sourceRebound} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
  </div></>;
 }

@@ -103,7 +103,13 @@ const H3_INPUT_SCALING: [&str; 7] = [
     "Long side with divisible crop",
 ];
 /// Every class the three graphs can emit; prepare() checks each against object_info.
-pub(crate) const VIDEO_NODES: [&str; 45] = [
+pub(crate) const VIDEO_NODES: [&str; 51] = [
+    "DEAS_LTXSourceVideo",
+    "DEAS_LTXSourceSound",
+    "DEAS_LTXRelayWindow",
+    "LTXVAudioVAEEncode",
+    "SolidMask",
+    "SetLatentNoiseMask",
     "DEAS_H3ClipLoad",
     "DEAS_H3StreamVideoSave",
     "DEAS_LTXStreamVideoSave",
@@ -1118,8 +1124,8 @@ fn validate_ltx_continuity(i: &Value, frames: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// `ltx.timeline`: Prompt Relay segments (2-32, each with its seconds and prompt) over the sampled window; one sampling pass,
-/// because the relay mask is built for the first pass's token grid.
+/// `ltx.timeline`: Prompt Relay segments (2-32, each with its seconds and prompt) over the sampled window. Every sampling
+/// pass runs the same relay: it reads the pass's own token grid, and `DEAS_LTXRelayWindow` keeps guide frames out of its timeline.
 fn validate_ltx_timeline(i: &Value) -> Result<(), String> {
     let Some(t) = i["ltx"].get("timeline") else {
         return Ok(());
@@ -1140,9 +1146,6 @@ fn validate_ltx_timeline(i: &Value) -> Result<(), String> {
         });
     if !ok {
         return Err("Invalid ltx.timeline: {globalPrompt?, epsilon 0.0001-0.99?, segments: 2-32 x {seconds 0.1-60, prompt without '|'}}".into());
-    }
-    if i["ltx"]["passes"] != 1 {
-        return Err("ltx.timeline needs one sampling pass".into());
     }
     Ok(())
 }
@@ -1175,6 +1178,11 @@ fn validate_ltx(l: &Value, frames: u64, source: bool) -> Result<(), String> {
     {
         return Err("ltx.sourceStrength (0-1) belongs exactly to a sourceVideo".into());
     }
+    if l.get("keepSourceAudio")
+        .is_some_and(|k| k != &json!(true) || !source)
+    {
+        return Err("ltx.keepSourceAudio must be true or omitted and needs a sourceVideo".into());
+    }
     if keys_in(
         l,
         &[
@@ -1184,6 +1192,7 @@ fn validate_ltx(l: &Value, frames: u64, source: bool) -> Result<(), String> {
             "spatialUpscaler",
             "keyframes",
             "sourceStrength",
+            "keepSourceAudio",
             "continuity",
             "timeline",
         ],
@@ -2412,6 +2421,7 @@ fn ltx_pass(
 ) -> (Value, Value) {
     let (mut pos, mut neg) = (json!(["CN", 0]), json!(["CN", 1]));
     let (mut latent, mut audio) = (video, audio);
+    let window = latent.clone();
     // Every sampling pass pins the tail at its own canvas: the first pass of a multi-pass run the checkpoint's half-size tail.
     let continuity = i["ltx"].get("continuity");
     if let Some(c) = continuity {
@@ -2446,7 +2456,17 @@ fn ltx_pass(
         neg = json!([id.clone(), 1]);
         latent = json!([id, 2]);
     }
-    let guided = !guides.is_empty() || continuity.is_some_and(|c| c["sourceId"] != "");
+    let continues = continuity.is_some_and(|c| c["sourceId"] != "");
+    let guided = !guides.is_empty() || continues;
+    // Guide frames sit behind the window as extra tokens (a refine pass writes its pinned tail in place instead).
+    let mut model = model.clone();
+    if i["ltx"].get("timeline").is_some()
+        && (!guides.is_empty() || (continues && suffix.is_empty()))
+    {
+        let id = format!("RW{suffix}");
+        g[&id] = json!({"class_type":"DEAS_LTXRelayWindow","inputs":{"model":model,"video_latent":window}});
+        model = json!([id, 0]);
+    }
     let (cat, z, gu, s, sep, cr) = (
         format!("CAT{suffix}"),
         format!("Z{suffix}"),
@@ -2467,6 +2487,47 @@ fn ltx_pass(
         video_out = json!([cr, 2]);
     }
     (video_out, audio_out)
+}
+
+/// A backend started before this DEAS installed its LTX helper nodes: take the source clip frame by frame and leave the relay
+/// timeline as it was, instead of failing the run. Keeping the source sound has no such older form. Returns what was dropped.
+pub(crate) fn without_ltx_helpers(
+    graph: &mut Value,
+    listed: impl Fn(&str) -> bool,
+) -> Result<Vec<&'static str>, String> {
+    let nodes = graph.as_object_mut().ok_or("Invalid video graph")?;
+    let has = |nodes: &serde_json::Map<String, Value>, class: &str| {
+        !listed(class) && nodes.values().any(|n| n["class_type"] == class)
+    };
+    let mut dropped = vec![];
+    if has(nodes, "DEAS_LTXSourceVideo") {
+        if nodes["SVR"]["inputs"]["need_sound"] == true {
+            return Err("Keep the source sound needs the DEAS LTX helper nodes (DEAS_LTXSourceVideo). Restart the backend once to install them, or turn it off".into());
+        }
+        let length = nodes["SVR"]["inputs"]["frames"].clone();
+        nodes.remove("SVR");
+        nodes.insert(
+            "SVC".into(),
+            json!({"class_type":"GetVideoComponents","inputs":{"video":["SV",0]}}),
+        );
+        nodes.insert("SVT".into(), json!({"class_type":"ImageFromBatch","inputs":{"image":["SVC",0],"batch_index":0,"length":length}}));
+        nodes["SVS"]["inputs"]["image"] = json!(["SVT", 0]);
+        dropped.push("source clip frame rate");
+    }
+    if has(nodes, "DEAS_LTXRelayWindow") {
+        for id in ["RW", "RWb", "RWc"] {
+            let Some(node) = nodes.remove(id) else {
+                continue;
+            };
+            for n in nodes.values_mut() {
+                if n["inputs"]["model"] == json!([id, 0]) {
+                    n["inputs"]["model"] = node["inputs"]["model"].clone();
+                }
+            }
+        }
+        dropped.push("prompt timeline alignment");
+    }
+    Ok(dropped)
 }
 
 fn ltx(i: &Value) -> Value {
@@ -2543,10 +2604,9 @@ fn ltx(i: &Value) -> Value {
     let mut sources: Vec<(String, Value, i64, f64)> = vec![];
     if let Some(video) = i.get("sourceVideo") {
         g["SV"] = json!({"class_type":"LoadVideo","inputs":{"file":video}});
-        g["SVC"] = json!({"class_type":"GetVideoComponents","inputs":{"video":["SV",0]}});
-        // shortcut: source frames are taken at the file's own rate (as the WhatDreamsCost Director does); resample when fps differ noticeably.
-        g["SVT"] = json!({"class_type":"ImageFromBatch","inputs":{"image":["SVC",0],"batch_index":0,"length":i["frames"]}});
-        g["SVS"] = json!({"class_type":"ImageScale","inputs":{"image":["SVT",0],"upscale_method":"lanczos","width":i["width"],"height":i["height"],"crop":"center"}});
+        // The window's part of the clip at the window's own frame rate, so motion keeps its speed at any source rate.
+        g["SVR"] = json!({"class_type":"DEAS_LTXSourceVideo","inputs":{"video":["SV",0],"frame_rate":i["frameRate"],"frames":i["frames"],"need_sound":l["keepSourceAudio"] == true}});
+        g["SVS"] = json!({"class_type":"ImageScale","inputs":{"image":["SVR",0],"upscale_method":"lanczos","width":i["width"],"height":i["height"],"crop":"center"}});
         sources.push((
             "SV".into(),
             json!(["SVS", 0]),
@@ -2581,12 +2641,25 @@ fn ltx(i: &Value) -> Value {
             half.push((json!([format!("{src}H"), 0]), idx, strength));
         }
     }
+    let keep_sound = l["keepSourceAudio"] == true;
+    let mut sound = json!(["EA", 0]);
+    if keep_sound {
+        // The source sound, frozen in every pass (mask 0), so the picture is made to it. Concat onto an AV latent fits it to
+        // the window: a longer clip is cut, past a shorter one's end the mask stays open and the model makes the sound.
+        g["SAE"] = json!({"class_type":"LTXVAudioVAEEncode","inputs":{"audio":["SVR",1],"audio_vae":["AV",0]}});
+        g["SAM"] = json!({"class_type":"SolidMask","inputs":{"value":0.0,"width":16,"height":16}});
+        g["SAF"] = json!({"class_type":"SetLatentNoiseMask","inputs":{"samples":["SAE",0],"mask":["SAM",0]}});
+        g["SAW"] = json!({"class_type":"LTXVConcatAVLatent","inputs":{"video_latent":["EL",0],"audio_latent":["EA",0]}});
+        g["SAC"] = json!({"class_type":"LTXVConcatAVLatent","inputs":{"video_latent":["SAW",0],"audio_latent":["SAF",0]}});
+        g["SAL"] = json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":["SAC",0]}});
+        sound = json!(["SAL", 1]);
+    }
     let guides = if passes > 1 { &half } else { &full };
     let (mut video, mut audio) = ltx_pass(
         &mut g,
         "",
         json!(["EL", 0]),
-        json!(["EA", 0]),
+        sound,
         &model,
         guides,
         i["steps"].clone(),
@@ -2660,12 +2733,18 @@ fn ltx(i: &Value) -> Value {
     decode(&mut g, "6", video.clone(), json!(["V", 0]), i);
     g["AD"] =
         json!({"class_type":"LTXVAudioVAEDecode","inputs":{"samples":audio,"audio_vae":["AV",0]}});
+    // Export the clip's own track instead of its audio-VAE copy.
+    let mut decoded = json!(["AD", 0]);
+    if keep_sound {
+        g["SAO"] = json!({"class_type":"DEAS_LTXSourceSound","inputs":{"source":["SVR",1],"generated":decoded}});
+        decoded = json!(["SAO", 0]);
+    }
     let trimmed = trim(&mut g, "TR", "6");
     let (images, fps, audio) = post(
         &mut g,
         trimmed,
         i["frameRate"].clone(),
-        Some(json!(["AD", 0])),
+        Some(decoded.clone()),
         i,
     );
     combine(&mut g, images, audio, fps, i);
@@ -2677,7 +2756,7 @@ fn ltx(i: &Value) -> Value {
         baseline_combine(
             &mut g,
             baseline,
-            Some(json!(["AD", 0])),
+            Some(decoded.clone()),
             i["frameRate"].clone(),
             i,
         );
@@ -2685,7 +2764,7 @@ fn ltx(i: &Value) -> Value {
         baseline_combine(
             &mut g,
             json!(["6", 0]),
-            Some(json!(["AD", 0])),
+            Some(decoded.clone()),
             i["frameRate"].clone(),
             i,
         );
@@ -2716,11 +2795,14 @@ fn ltx(i: &Value) -> Value {
             inputs.insert("samples".into(), json!([joint, 0]));
             inputs.insert("vae".into(), json!(["V", 0]));
             inputs.insert("audio_vae".into(), json!(["AV", 0]));
+            if keep_sound {
+                inputs.insert("source_audio".into(), json!(["SVR", 1]));
+            }
         }
         if g.get("B7").is_some() {
             g["7"]["inputs"]["baseline"] = json!(["B7", 1]);
         }
-        for id in ["6", "TR", "AD", "B6", "TRB"] {
+        for id in ["6", "TR", "AD", "SAO", "B6", "TRB"] {
             g.as_object_mut().unwrap().remove(id);
         }
     }

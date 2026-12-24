@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { defaultPlan, isContinuityPlan, isLtxClipFrames, newStep, nextLtxStep, pinStep } from './continuity';
+import { chainExports, defaultPlan, isContinuityPlan, isLtxClipFrames, newStep, nextLtxStep, pinStep } from './continuity';
 import { isLtxOverlapFrames, ltxOverlapFrames } from './videoIntent';
 
 describe('LTX continuity plan', () => {
@@ -25,5 +25,18 @@ describe('LTX continuity plan', () => {
     expect(nextLtxStep(plan)?.continuity.overlapFrames).toBe(41);
     expect(nextLtxStep(pinStep(plan, 1, 'clip_2', 'job2'))).toBeNull();
     expect(nextLtxStep({ ...plan, source: { clipId: 'a'.repeat(64), endpoint: 'http://x', kind: 'video' } })).toBeNull();
+  });
+  test('the files of a chain: the last whole timeline, then every later segment, or nothing when a part is missing', () => {
+    const clip = (clipId: string, frames: number, file: { startFrame?: number; frames?: number; type?: string } | null) =>
+      ({ clipId, parent: null, frames, completed: 1, export: file && { filename: `${clipId}.mp4`, subfolder: '', type: 'output', ...file } });
+    const names = (...chain: Parameters<typeof chainExports>[0]) => chainExports(chain)?.map(f => f.filename);
+    const take = clip('a', 73, { startFrame: 0, frames: 73 }), b = clip('b', 145, { startFrame: 73, frames: 72 }), c = clip('c', 193, { startFrame: 145, frames: 48 });
+    expect(names(take, b, c)).toEqual(['a.mp4', 'b.mp4', 'c.mp4']);
+    expect(names(take, clip('b', 145, { startFrame: 0, frames: 145 }), c)).toEqual(['b.mp4', 'c.mp4']);
+    expect(names(take, b, clip('c', 193, {}))).toEqual(['c.mp4']); // an older listing without the frame range: the whole timeline
+    expect(names(take, clip('b', 145, null), c)).toBeUndefined();
+    expect(names(take, clip('b', 145, { startFrame: 73, frames: 72, type: 'temp' }))).toBeUndefined();
+    expect(names(take, clip('b', 145, null), clip('c', 193, { startFrame: 0, frames: 193 }))).toEqual(['c.mp4']);
+    expect(names(b, c)).toBeUndefined();
   });
 });

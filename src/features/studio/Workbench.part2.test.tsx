@@ -136,7 +136,8 @@ test('LTX Continuity: a plain Run captures a new take, a planner step pins the c
  const dialog=screen.getByRole('dialog',{name:'Storyboard'});
  expect(dialog.querySelector('[data-cont-ltx-note]')).toBeTruthy();
  expect([...dialog.querySelector('[data-cont-overlap]')!.querySelectorAll('option')].map(o=>o.value)).toEqual(['9','17','25','33','41','49','57','65','73']);
- expect(dialog.querySelector('[data-cont-join-mode]')).toBeNull();
+ expect(dialog.querySelector('[data-cont-join-mode]')).toBeTruthy();
+ expect(dialog.querySelector('[data-cont-join-transitions]')).toBeNull();
  fireEvent.click(dialog.querySelector('[data-cont-run]')!);
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
  const next=vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {frames:number;positivePrompt:string;firstFrame?:string;ltx:{continuity:object}};
@@ -240,6 +241,24 @@ test('LTX storyboard: a segment pins a Reference image at its start/end frame an
  expect(run).toMatchObject({frames:121,ltx:{continuity:{sourceId:'clip_1',overlapFrames:25,outputMode:'segment'}}});
  expect(run.ltx.keyframes).toBeUndefined();
  expect(run.ltx.timeline.segments.length).toBe(2);
+});
+
+test('LTX storyboard: segments run with several passes, and Join clips sits in the overlay',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ localStorage.setItem('deas.pref.studio.run.video',JSON.stringify({seconds:2,fps:24,passes:2,upscaler:'',shiftHigh:5,shiftLow:5,refinerStep:2,shiftVideo:11,shiftAudio:4,audioVae:'',textProjection:''}));
+ localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'story-passes',outputMode:'full',steps:[{id:'one',seconds:4,action:'',segments:[{id:'a',seconds:2,prompt:'walks'},{id:'b',seconds:2,prompt:'stops'}]}]}));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,latentUpscaleModels:['ltx-2.3-spatial-upscaler-x2-1.1.safetensors']}});
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('story-passes','failed'),error:'fixture'});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
+ const dialog=screen.getByRole('dialog',{name:'Storyboard'});
+ expect(dialog.querySelector('.story-warn')).toBeNull();
+ expect(dialog.querySelector('[data-story-join] [data-cont-join]')).toBeTruthy();
+ fireEvent.click(dialog.querySelector('[data-cont-run]')!);
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toMatchObject({ltx:{passes:2,timeline:{segments:[{seconds:2,prompt:'walks'},{seconds:2,prompt:'stops'}]}}});
 });
 
 test('LTX storyboard editing keeps seconds and the single-segment action in step',async()=>{

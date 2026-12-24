@@ -345,7 +345,7 @@
   "wizards.movie.shot.ltxAudio": "LTX シーンは H3 の音声参照として音楽に追従できません。代わりに後から音楽をミックスしてください。",
   "wizards.movie.shot.ltxSeamless": "シームレスにつながるのは MiniMax H3 のシーン同士 2 つまでです。LTX シーンの隣ではカットかブレンドを使ってください。",
   "wizards.movie.shot.ltxDropInputs": "H3 の参照と LTX のキーフレームは意味が異なるため、この変更で参照とソースクリップがシーンから取り除かれます。最初のフレームと最後のフレームは残ります。続けますか？",
-  "wizards.movie.shot.ltxSourceHint": "1 はクリップに忠実で、値が低いほど変化が大きくなります。絵だけが 1 フレームずつ 24 fps で使われ、別のフレームレートのクリップは速くまたは遅く再生されます。",
+  "wizards.movie.shot.ltxSourceHint": "1 はクリップに忠実で、値が低いほど変化が大きくなります。使われるのは映像だけで、音声は使われません。別のフレームレートのクリップも元の速さのままです。",
   "wizards.movie.shot.modelGone": "この映画に使われている種類の動画モデルがインストールされていません。別のものを選んでください。",
   "wizards.movie.shot.modelDropInputs": "{count} 件のシーンは、H3 の参照と LTX のキーフレームは意味が異なるため、参照とソースクリップを失います。最初のフレームと最後のフレームは残ります。作成済みとロックされたシーンはモデルを保持します。続けますか？",
   "wizards.movie.shot.modelMissing": "このショットに選んだモデルがインストールされていません：",

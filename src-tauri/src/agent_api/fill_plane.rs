@@ -2280,7 +2280,7 @@ fn fill_video(
 /// hint so the request can fix it without a compile round-trip.
 fn block_shape_hint(family: &str) -> &'static str {
     match family {
-        "ltx-2" => "ltx: {textProjection, audioVae, passes 1-3, spatialUpscaler exactly when passes > 1, keyframes?, sourceStrength?}",
+        "ltx-2" => "ltx: {textProjection, audioVae, passes 1-3, spatialUpscaler exactly when passes > 1, keyframes?, sourceStrength?, keepSourceAudio?}",
         "wan" => "wan: {lowModel, shiftHigh, shiftLow, refinerStep below steps}",
         _ => "h3: {mode, audioVae, shiftVideo, shiftAudio, inputScaling?, continuity?, transition?}",
     }

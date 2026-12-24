@@ -56,7 +56,7 @@ export interface VideoSettings extends SharedSettings {
  submittedPrompts:Prompts; /** Set only when a wildcard pack filled the prompts. */ wildcardSeed?:number;
  audioVae:string; textProjection:string; spatialUpscaler:string; lowModel:string; outputSize:Size; fps:number; video:VideoPref; plan:ContinuityPlan;
  options?:RunOptions; chunkHeadroom?:number; /** The family's preview decoder, when Enhanced preview is on and available. */ enhancedPreview?:NonNullable<VideoIntentV1['enhancedPreview']>; videoPost?:VideoPost; audioEnhance?:AudioEnhanceIntent;
- h3Scaling:H3Scaling; frameVideo:boolean; firstFrame:MediaItem|null; lastFrame:MediaItem|null; media:MediaItem|null; videoSource:MediaItem|null; sourceAudio:boolean; sourceStrength:number;
+ h3Scaling:H3Scaling; frameVideo:boolean; firstFrame:MediaItem|null; lastFrame:MediaItem|null; media:MediaItem|null; videoSource:MediaItem|null; sourceAudio:boolean; sourceStrength:number; /** LTX: the source clip keeps its own sound. */ keepSourceAudio:boolean;
  refs:VideoRef[]; refmods:RefMod[];
  /** MiniMax H3: Hi-Res Regenerate or the learned latent upscale, when one is on. */
  latentUpscale?:H3LatentUpscale|H3RegenerateUpscale;
@@ -98,7 +98,7 @@ export function musicIntent(s:MusicSettingsSnapshot,naming:string,capturedSeed:n
 }
 /** `cont` = the continuity planner step to build; `nameOf` turns a dock file into the name the backend will read. */
 export function videoIntent(s:VideoSettings,vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
- const {activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,submittedPrompts,wildcardSeed,family,textEncoder,vae,audioVae,textProjection,spatialUpscaler,lowModel,pipeline,outputSize,fps,video,plan,options,chunkHeadroom,enhancedPreview,videoPost,audioEnhance,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,refs,refmods,latentUpscale,ltxLatentModel,faceRefine,streamDecode,dials,dialSpan}=s;
+ const {activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,submittedPrompts,wildcardSeed,family,textEncoder,vae,audioVae,textProjection,spatialUpscaler,lowModel,pipeline,outputSize,fps,video,plan,options,chunkHeadroom,enhancedPreview,videoPost,audioEnhance,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio,refs,refmods,latentUpscale,ltxLatentModel,faceRefine,streamDecode,dials,dialSpan}=s;
  const seconds=cont&&plan.steps[cont.index]?plan.steps[cont.index].seconds:video.seconds;
  const count=videoFrames(vf,seconds,fps);
  // An LTX continuation samples its pinned tail plus the new frames (both 8k+1 grids, so the sum is 8k+1 again).
@@ -124,7 +124,7 @@ export function videoIntent(s:VideoSettings,vf:VideoFamily,naming:string,out:Vid
    const relay=storyTimelineBlock(cont?plan.steps[cont.index]:undefined,plan.ltxEpsilon);
    // A one-segment generation adds its prompt after the main (dock) prompt; an empty one uses the main prompt alone.
    intent={...base,...(action?{positivePrompt:joinedPrompt(submittedPrompts.positive,action)}:{}),...(firstFrame?.path&&!ltxContinues?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(ltxLatentModel!==undefined?{latentUpscale:{model:ltxLatentModel,scale:2 as const}}:{}),ltx:{...(family?.textProjections?{textProjection}:{}),audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler}:{}),
-    ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{}),...(ltxContinues&&plan.outputMode==='segment'?{outputMode:'segment' as const}:{})}}:{}),...(relay?{timeline:relay}:{})}};
+    ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength,...(keepSourceAudio?{keepSourceAudio:true as const}:{})}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{}),...(ltxContinues&&plan.outputMode==='segment'?{outputMode:'segment' as const}:{})}}:{}),...(relay?{timeline:relay}:{})}};
   }
   else if(vf==='wan')intent={...base,firstFrame:firstFrame?.path?nameOf(firstFrame):'',...last,family:'wan',wan:{lowModel,shiftHigh:video.shiftHigh,shiftLow:video.shiftLow,refinerStep:video.refinerStep}};
   else if(pipeline==='v2v'||pipeline==='ref2v'){

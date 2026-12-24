@@ -42,7 +42,7 @@ window.__TAURI_INTERNALS__={metadata:{currentWindow:{label:'main'},currentWebvie
     {name:'portrait.png',path:'/in/portrait.png',kind:'file',media:'image',size:1,modified:1},
     {name:'window.png',path:'/in/window.png',kind:'file',media:'image',size:1,modified:2}],truncated:false};
   if(command==='native_recipe_prerequisites')return {baseUrl:args.baseUrl,recipeId:'checkpoint-text-to-image-diagnostic',version:1,missingNodes:[],generationReady:false,allowlist:{nodes:[],checkpoints:[],loras:[],samplers:['euler'],schedulers:['simple']}};
-  if(command==='native_ltx_session')return {latestId:'ltxroot0001',clips:[{clipId:'ltxroot0001',parent:null,frames:121,completed:1,export:null}]};
+  if(command==='native_ltx_session')return {latestId:'ltxroot0001',clips:[{clipId:'ltxroot0001',parent:null,frames:121,completed:1,export:null},{clipId:'ltxstep0002',parent:'ltxroot0001',frames:265,completed:2,export:{filename:'b.mp4',subfolder:'raw/video',type:'output',startFrame:121,frames:144}}]};
   if(command==='native_models_scan')return [
    {category:'diffusion_models',name:'LTX2/ltx-2.3-dev.safetensors',path:'/m/ltx.safetensors',size:1,info:null,family:'ltx-2'},
    {category:'text_encoders',name:'gemma_3_12B_it_fp8_e4m3fn.safetensors',path:'/m/g.safetensors',size:1,info:null},
@@ -76,7 +76,7 @@ def main():
                 page.wait_for_timeout(300)
                 dialog.screenshot(path=str(OUT / f'{locale}-{width}.png'))
                 # Overlap check: no two visible interactive controls inside the dialog intersect.
-                overlaps = dialog.evaluate('''d=>{const els=[...d.querySelectorAll('button,input,select,textarea')].filter(e=>e.offsetParent!==null&&!(e.type==='hidden'));
+                overlaps = dialog.evaluate('''d=>{const els=[...d.querySelectorAll('button,input,select,textarea')].filter(e=>e.offsetParent!==null&&e.checkVisibility({contentVisibilityAuto:true})&&!(e.type==='hidden'));
                   const r=els.map(e=>[e,e.getBoundingClientRect()]);const out=[];
                   for(let i=0;i<r.length;i++)for(let j=i+1;j<r.length;j++){const a=r[i][1],b=r[j][1];
                     if(a.width&&b.width&&a.left<b.right-1&&b.left<a.right-1&&a.top<b.bottom-1&&b.top<a.bottom-1)out.push((r[i][0].outerHTML.slice(0,60))+' X '+(r[j][0].outerHTML.slice(0,60)));}

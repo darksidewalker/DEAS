@@ -6,16 +6,17 @@ import { invoke } from '@tauri-apps/api/core';
 import type { VideoIntentV1 } from '../../lib/videoIntent';
 import { revealTarget } from '../../lib/search';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }));
-vi.mock('../../lib/videoPost', () => ({ inspectVideoPost: vi.fn(), uploadVideoPostSource: vi.fn() }));
+vi.mock('../../lib/videoPost', () => ({ inspectVideoPost: vi.fn(), inspectVideoPostPath: vi.fn(), joinBlockersOf: (v: { blockers: string[] }) => v.blockers, uploadVideoPostSource: vi.fn() }));
 vi.mock('../../lib/jobs', () => ({
   stopWorkbenchJob: vi.fn(async job => ({...job,state:"cancelled"})),
   readH3Session: vi.fn(),
+  readLtxSession: vi.fn(),
   readCurrentWorkbench: vi.fn(async () => ({ admissionEpoch: 4 })),
   runWorkbenchJob: vi.fn(async () => ({ id: 'j1', baseUrl: 'http://127.0.0.1:7801', promptId: 'p', state: 'queued', outputs: [], error: null, generationReady: false })),
   waitForWorkbenchJob: vi.fn(async (job: unknown) => ({ ...(job as object), state: 'succeeded', outputs: [{ filename: 'H3_Joined_ab.mp4', subfolder: '', type: 'output' }] })),
 }));
-import { readH3Session, readCurrentWorkbench, stopWorkbenchJob, runWorkbenchJob, waitForWorkbenchJob, type JobStatus } from '../../lib/jobs';
-import { inspectVideoPost, uploadVideoPostSource } from '../../lib/videoPost';
+import { readH3Session, readLtxSession, readCurrentWorkbench, stopWorkbenchJob, runWorkbenchJob, waitForWorkbenchJob, type JobStatus } from '../../lib/jobs';
+import { inspectVideoPost, inspectVideoPostPath, uploadVideoPostSource } from '../../lib/videoPost';
 
 const clips = [
   { clipId: 'root', parent: null, frames: 120, completed: 1, export: null },
@@ -389,4 +390,53 @@ test.each(['cancelled','failed','unknown'] as const)('real waiter terminal %s me
  view.run();await settled();await settled();
  expect(invoke).toHaveBeenCalledWith('native_logs_continuity_join_notice',expect.objectContaining({reason:state==='cancelled'?'cancelled':'execution-failed'}));
  expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
+});
+
+const ltxFile = (filename: string, startFrame: number, frames: number) => ({ filename, subfolder: 'raw/video', type: 'output', startFrame, frames });
+const ltxClips = [
+  { clipId: 'n2', parent: 'n1', frames: 193, completed: 3, export: ltxFile('c.mp4', 145, 48) },
+  { clipId: 'n1', parent: 'take', frames: 145, completed: 2, export: ltxFile('b.mp4', 73, 72) },
+  { clipId: 'take', parent: null, frames: 73, completed: 1, export: ltxFile('a.mp4', 0, 73) },
+];
+const mountLtx = (running = false) => <I18nProvider><ContinuityJoin family="ltx" outputRoot="/env/output" endpoint="http://127.0.0.1:7801" session="story" running={running} disabled={false} /></I18nProvider>;
+
+test('LTX: the chain is joined from its export files, copied to Input in timeline order', async () => {
+  localStorage.setItem('deas.locale.v1', 'en');
+  vi.mocked(readLtxSession).mockReset().mockResolvedValue({ latestId: 'n2', clips: ltxClips } as never);
+  vi.mocked(inspectVideoPostPath).mockReset().mockImplementation(async path => ({ sourceId: path, blockers: [] }) as never);
+  vi.mocked(uploadVideoPostSource).mockReset().mockImplementation(async (_url, id) => `in-${id.split('/').pop()}`);
+  const { container } = render(mountLtx());
+  await settled();
+  expect(readH3Session).not.toHaveBeenCalled();
+  expect(container.querySelector('[data-cont-join-transitions]')).toBeNull();
+  fireEvent.click(container.querySelector('[data-cont-join-chain="n2"]')!);
+  for (let i = 0; i < 8; i++) await settled();
+  expect(vi.mocked(inspectVideoPostPath).mock.calls.map(c => c[0])).toEqual(['/env/output/raw/video/a.mp4', '/env/output/raw/video/b.mp4', '/env/output/raw/video/c.mp4']);
+  fireEvent.click(screen.getByRole('button', { name: 'Check preflight' }));
+  await settled();
+  const body = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+  expect(body.rows).toEqual(['in-a.mp4', 'in-b.mp4', 'in-c.mp4'].map(filename => ({ kind: 'media', filename, trim_start: 0, trim_end: null })));
+  fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
+  await settled(); await settled();
+  expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toEqual({ recipeId: 'h3-join', version: 1, h3: { join: { kind: 'files', files: [{ filename: 'in-a.mp4' }, { filename: 'in-b.mp4' }, { filename: 'in-c.mp4' }], filenamePrefix: 'LTX_Joined' } } });
+});
+
+test('LTX: a file with the whole timeline needs no join, a missing part is named, and a finished step lists its clip', async () => {
+  localStorage.setItem('deas.locale.v1', 'en');
+  const full = { ...ltxClips[1], export: ltxFile('whole.mp4', 0, 145) };
+  vi.mocked(readLtxSession).mockReset().mockResolvedValue({ latestId: 'n1', clips: [full, ltxClips[2]] } as never);
+  vi.mocked(inspectVideoPostPath).mockReset();
+  const { container, rerender } = render(mountLtx());
+  await settled();
+  fireEvent.click(container.querySelector('[data-cont-join-chain="n1"]')!);
+  await settled();
+  expect(container.querySelector('[data-cont-join-whole]')!.textContent).toContain('whole.mp4');
+  expect((screen.getByRole('button', { name: 'Check preflight' }) as HTMLButtonElement).disabled).toBe(true);
+  vi.mocked(readLtxSession).mockResolvedValue({ latestId: 'n2', clips: [ltxClips[0], { ...ltxClips[1], export: null }, ltxClips[2]] } as never);
+  rerender(mountLtx(true)); rerender(mountLtx(false));
+  await settled();
+  fireEvent.click(container.querySelector('[data-cont-join-chain="n2"]')!);
+  await settled();
+  expect(screen.getByRole('alert').textContent).toContain('is in no video file');
+  expect(inspectVideoPostPath).not.toHaveBeenCalled();
 });

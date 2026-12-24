@@ -118,6 +118,7 @@ const video = (over: Partial<VideoSettings> = {}): VideoSettings => ({
   videoSource: null,
   sourceAudio: false,
   sourceStrength: 1,
+  keepSourceAudio: false,
   refs: [],
   refmods: [],
   streamDecode: false,
@@ -277,6 +278,21 @@ describe('videoIntent', () => {
     expect(ltx.latentUpscale).toEqual({ model: 'ltx-up.safetensors', scale: 2 });
     const plain = videoIntent(video(), 'ltx-2', 'test', defaultVideoOutput, nameOf([]));
     expect('latentUpscale' in plain).toBe(false);
+  });
+
+  it('LTX keeps the source sound only with a source clip, and a continuation has none', () => {
+    const over = { keepSourceAudio: true, sourceStrength: 0.7 };
+    const run = (extra: object, cont?: Parameters<typeof videoIntent>[5]) => {
+      const result = videoIntent(video({ ...over, ...extra }), 'ltx-2', 'test', defaultVideoOutput, nameOf([]), cont);
+      if (result.family !== 'ltx-2') throw new Error('expected ltx-2');
+      return result.ltx;
+    };
+    const videoSource = item('clip.mp4', 'video');
+    expect(run({ videoSource })).toMatchObject({ sourceStrength: 0.7, keepSourceAudio: true });
+    expect(run({ videoSource, keepSourceAudio: false })).not.toHaveProperty('keepSourceAudio');
+    expect(run({})).not.toHaveProperty('keepSourceAudio');
+    const step = { index: 0, continuity: { session: 's', sourceId: 'clip_1', capture: true, action: '', outputMode: 'full' as const } };
+    expect(run({ videoSource }, step)).not.toHaveProperty('keepSourceAudio');
   });
 
   it('faceRefine and streamDecode only when set', () => {
