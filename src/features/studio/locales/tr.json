@@ -1230,6 +1230,8 @@
   "studio.tve.post.off": "Kapalı",
   "studio.tve.post.rtx": "RTX iyileştirme (NVIDIA)",
   "studio.tve.post.rtxMissing": "Arka uç DaSiWa RTX düğümünü listelemiyor.",
+  "studio.tve.post.rtxHardware": "RTX Video için NVIDIA ekran kartı gerekir. Bu arka uç başka bir kart için kurulu; büyütme modeli, RelayVSR ve RIFE burada çalışır.",
+  "studio.tve.post.rtxHardwareOff": "Bir RTX aşaması hâlâ açık, ancak bu arka uçta NVIDIA ekran kartı yok. Kapatın veya RIFE kullanın.",
   "studio.tve.post.denoise": "Gürültü giderme",
   "studio.tve.post.deblur": "Bulanıklık giderme",
   "studio.tve.post.rtxUpscale": "RTX büyütme (VSR)",

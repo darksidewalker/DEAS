@@ -41,7 +41,7 @@ fn gguf_legacy_upgrade_adds_only_the_explicit_dependency_and_persists_after_succ
 async fn gguf_checkout_refuses_git_worktree_redirection_before_writes() {
     let tmp = scratch();
     prepare_dirs(tmp.path()).unwrap();
-    let git = git_path().expect("test requires existing Git prerequisite");
+    let git = git_path(None).expect("test requires existing Git prerequisite");
     let source = tmp.path().join("source");
     let target = tmp.path().join("target");
     let outside = tmp.path().join("outside");

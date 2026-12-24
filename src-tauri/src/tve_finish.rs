@@ -148,7 +148,7 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
     if info.width == 0 || info.height == 0 || info.fps_numerator == 0 || info.fps_denominator == 0 {
         return Err(fail("TVE_FINISH_CLIP"));
     }
-    let mut probe = Command::new("ffprobe");
+    let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
     probe
         .args([
             "-v",
@@ -505,7 +505,7 @@ pub fn run(
         std::process::id(),
         uuid::Uuid::new_v4().simple()
     ));
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     if p.verdict.mode == "copy" {
         let list = work.path().join("clips.txt");
         std::fs::write(&list, concat_list(p)).map_err(|_| fail("TVE_FINISH_WRITE"))?;
@@ -585,7 +585,7 @@ pub fn preview(p: &Plan, index: usize, at: f64, output: &Path) -> Result<(), Str
         "-y",
     ]));
     a.push(output.into());
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args(a);
     run_tool(
         command,

@@ -88,7 +88,7 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
   native_audio_enhance_capabilities:{clean:true,deep:false,stems:false},
   native_monitoring_sample:{at:0,source:'layout-fixture',cpu:null,ram:null,swap:null,disks:[],diskIo:null,gpus:[]},
   // Start-window preference (0.3.22) and multi-GPU enumeration (0.3.21): single-GPU fixture, default start mode.
-  native_window_read:'maximized',native_backend_gpus:null,
+  native_window_read:'maximized',native_backend_gpus:null,native_environment_info:{nodepack:{reference:'main',revision:'1e2a4a472b1593c0fa9be37ea80da498cff15ac4'},tools:[{id:'git',source:'system',missing:[],installable:false,hint:null},{id:'ffmpeg',source:'missing',missing:['ffmpeg','ffprobe'],installable:false,hint:'sudo apt install ffmpeg'}],interrupted:null,space:null},
   // TVE Finish (L-06 M7): TVE's mount asks whether an export is running; none here.
   native_tve_finish_status:null
  };

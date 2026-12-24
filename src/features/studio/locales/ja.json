@@ -1230,6 +1230,8 @@
   "studio.tve.post.off": "オフ",
   "studio.tve.post.rtx": "RTX リファイン (NVIDIA)",
   "studio.tve.post.rtxMissing": "バックエンドに DaSiWa RTX ノードがありません。",
+  "studio.tve.post.rtxHardware": "RTX Video には NVIDIA のグラフィックボードが必要です。このバックエンドは別のカード用にインストールされています。アップスケールモデル、RelayVSR、RIFE は使えます。",
+  "studio.tve.post.rtxHardwareOff": "RTX の処理がオンのままですが、このバックエンドには NVIDIA のグラフィックボードがありません。オフにするか RIFE を使ってください。",
   "studio.tve.post.denoise": "ノイズ除去",
   "studio.tve.post.deblur": "ブレ除去",
   "studio.tve.post.rtxUpscale": "RTX アップスケール (VSR)",

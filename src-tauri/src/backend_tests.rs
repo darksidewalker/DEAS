@@ -38,6 +38,9 @@ pub(crate) fn fixture(script: &str) -> (tempfile::TempDir, Approved) {
     assert!(result.success());
     fs::write(root.join("ComfyUI/main.py"), script).unwrap();
     let plan = Plan {
+        interrupted: None,
+        unfinished: None,
+        space: None,
         gguf_ref: None,
         preview_ref: None,
         reopen_id: None,
@@ -49,6 +52,7 @@ pub(crate) fn fixture(script: &str) -> (tempfile::TempDir, Approved) {
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),
+            nodepack_ref: None,
             folders: None,
             takeover: false,
         },

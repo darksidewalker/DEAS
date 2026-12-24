@@ -313,7 +313,7 @@ fn run_until(command: &mut Command, limit: Duration) -> std::io::Result<Option<(
 /// Stream-copy remux: no re-encode; only picture, sound and subtitle streams, without container, stream or chapter metadata.
 /// Attached files, cover pictures (which bring their own metadata along) and data tracks (timecode, position) are left out.
 pub(crate) fn remux(source: &Path, target: &Path) -> Result<(), String> {
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command
         .args(["-hide_banner", "-v", "error", "-nostdin", "-i"])
         .arg(dunce::simplified(source))

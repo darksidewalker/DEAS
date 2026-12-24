@@ -9143,6 +9143,9 @@ before they return. */
 /// to read and the capture law passes.
 fn approved_fixture(root: &std::path::Path) -> crate::backend::Approved {
     let plan = crate::install::Plan {
+        interrupted: None,
+        unfinished: None,
+        space: None,
         id: "llm-cycle-fixture".into(),
         gguf_ref: None,
         preview_ref: None,
@@ -9154,6 +9157,7 @@ fn approved_fixture(root: &std::path::Path) -> crate::backend::Approved {
             features: vec![],
             options: crate::install::Options::default(),
             comfy_ref: "master".into(),
+            nodepack_ref: None,
             folders: None,
             takeover: false,
         },

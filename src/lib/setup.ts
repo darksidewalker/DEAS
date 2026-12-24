@@ -4,7 +4,7 @@ export type StepId = 'route' | 'storage' | 'pack' | 'acceleration' | 'backend' |
 export type FeatureId = 'director' | 'forge' | 'refmods' | 'continuity';
 export type Backend = 'cpu' | 'nvidia' | 'amd' | 'intel';
 export interface InstallOptions { sage: boolean; radial: boolean; flash: boolean; ffmpeg: boolean }
-export interface SetupState { mode?: 'automatic'; version: 2; opened: boolean; motion: Motion; values: Partial<Record<StepId,string>>; confirmed: Partial<Record<StepId,boolean>>; features: FeatureId[]; options: InstallOptions; comfyRef: string }
+export interface SetupState { mode?: 'automatic'; version: 2; opened: boolean; motion: Motion; values: Partial<Record<StepId,string>>; confirmed: Partial<Record<StepId,boolean>>; features: FeatureId[]; options: InstallOptions; comfyRef: string; /** DaSiWa node pack branch, tag or commit; absent or `main` = the default. */ nodepackRef?: string }
 export interface SetupChoice { included?: {id:string;label:string}[]; suggested?: boolean; detected?: boolean; id: string; label: string; description?: string; status?: string; selected?: boolean; disabled?: boolean; suggests?: string[] }
 export interface SetupNode { included?: {id:string;label:string}[]; suggested?: boolean; detected?: boolean; id: string; label: string; description?: string; status?: string; parentId: string|null; column: number; order: number; selected?: boolean; choices?: SetupChoice[]; selectionMode?: 'single'|'multi' }
 /** Join an existing native-selected parent with a new, single safe child name. */
@@ -32,7 +32,7 @@ export function visibleSetupSteps(state: SetupState): StepId[] {
  return state.opened&&state.mode==='automatic'?['route','storage','pack','acceleration','review']:[];
 }
 export function activeSetupStep(state: SetupState): StepId|null { return visibleSetupSteps(state).at(-1)??null; }
-export type SetupEvent = {type:'automatic'}|{type:'select';step:'storage'|'acceleration';value:string}|{type:'feature';id:FeatureId}|{type:'option';id:keyof InstallOptions;enabled:boolean}|{type:'ref';value:string};
+export type SetupEvent = {type:'automatic'}|{type:'select';step:'storage'|'acceleration';value:string}|{type:'feature';id:FeatureId}|{type:'option';id:keyof InstallOptions;enabled:boolean}|{type:'ref';value:string}|{type:'nodepack';value:string};
 export function transitionSetup(state: SetupState,event: SetupEvent): SetupState {
  if(event.type==='automatic') return {...state,mode:'automatic',opened:true,values:{...state.values,route:'managed',pack:'complete'},features:state.features.length?state.features:['director']}; // Director is the recommended package; untick to install core only
  if(state.mode!=='automatic') return state;
@@ -41,14 +41,26 @@ export function transitionSetup(state: SetupState,event: SetupEvent): SetupState
  if(event.type==='feature'&&optionalFeatures.includes(event.id)) return {...state,features:state.features.includes(event.id)?state.features.filter(id=>id!==event.id):[...state.features,event.id]};
  if(event.type==='option'&&event.id in state.options) return {...state,options:{...state.options,[event.id]:event.enabled}};
  if(event.type==='ref') return {...state,comfyRef:event.value};
+ if(event.type==='nodepack') return {...state,nodepackRef:event.value};
  return state;
 }
 export interface NativeInstallDefaults {storagePath:string;backend:'cpu'|'nvidia'|'amd';hardware:NativeHardware|null;warnings:string[]}
 export interface NativeHardwareDetection {backend: 'nvidia'|'amd'|null; hardware?:Record<string,unknown>|null; warnings?:string[]}
 export interface NativeHardware {vendor:string;name:string;uuid:string;driverVersion:string;computeCapability:string;memoryTotalMib?:number}
 export interface NativeBackendGpus {planned:NativeHardware|null;gpus:NativeHardware[]}
-export interface NativeInstallRequest {storagePath:string;backend:Backend;features:FeatureId[];options:InstallOptions;comfyRef:string;folders?:import('./settings').Folders;takeover?:boolean}
-export interface NativeInstallPlan {id:string;ggufRef?:string;reopenId?:string;repair?:{id:string;reason:string};request:NativeInstallRequest;steps:{id:string;labelKey:string;detail:string}[];warnings:string[];unsupportedOptions:string[];canExecute:boolean;hardware?:NativeHardware|null;torch?:{packages:string[];indexUrl:string;cuda:string|null}|null}
+export interface NativeInstallRequest {storagePath:string;backend:Backend;features:FeatureId[];options:InstallOptions;comfyRef:string;nodepackRef?:string;folders?:import('./settings').Folders;takeover?:boolean}
+/** A run in an environment that did not finish; an empty `step` = left by an older DEAS version. */
+export interface NativeInterrupted {run:'install'|'update'|'reinstall'|'torch'|'previous';state:'running'|'failed'|'cancelled'|'';step:string;error:string|null;at:number}
+/** `native_install_unfinished`: what stopped, and the choices it was started with. */
+export interface NativeUnfinishedInstall extends NativeInterrupted {request:NativeInstallRequest}
+/** Bytes; `low` still fits, `short` is refused natively. */
+export interface NativeSpace {free:number;needed:number;level:'ok'|'low'|'short'}
+export interface NativeTool {id:'git'|'ffmpeg';source:'system'|'managed'|'missing';missing:string[];installable:boolean;hint:string|null}
+export interface NativeEnvironmentInfo {nodepack:{reference:string;revision:string}|null;tools:NativeTool[];interrupted:NativeInterrupted|null;space:{comfy:NativeSpace;torch:NativeSpace;reinstall:NativeSpace}|null}
+export const defaultNodepackRef='main';
+/** Same letters as the native check; empty = the default. */
+export const validNodepackRef=(value:string)=>/^[\w./-]{0,120}$/.test(value.trim())&&!value.trim().startsWith('-')&&!value.includes('..');
+export interface NativeInstallPlan {id:string;ggufRef?:string;reopenId?:string;repair?:{id:string;reason:string};interrupted?:NativeInterrupted;unfinished?:'resume'|'clean';space?:NativeSpace;request:NativeInstallRequest;steps:{id:string;labelKey:string;detail:string}[];warnings:string[];unsupportedOptions:string[];canExecute:boolean;hardware?:NativeHardware|null;torch?:{packages:string[];indexUrl:string;cuda:string|null}|null}
 export interface NativeInstallStatus {state:'idle'|'running'|'succeeded'|'failed'|'cancelled';stepId:string|null;logs:string[];error:string|null}
 export interface NativeBackendStatus {state:'starting'|'running'|'failed'|'stopped';endpoint:string|null;error:string|null;generationReady:false}
 export interface DependencyCheck {id:string;ok:boolean}
@@ -58,8 +70,9 @@ export interface NativeAppVersion {running:string;installed:string}
 export interface NativeDocsUpdate {files:number;commit:string;path:string}
 export type SetupPlan = {version:2;provisioningAvailable:false;status:'NOT INSTALLED';route:'managed'} & NativeInstallRequest;
 export function setupPlan(state: SetupState): SetupPlan|null {
- if(activeSetupStep(state)!=='review'||! /^[\w./-]{1,120}$/.test(state.comfyRef)) return null;
+ if(activeSetupStep(state)!=='review'||! /^[\w./-]{1,120}$/.test(state.comfyRef)||!validNodepackRef(state.nodepackRef??'')) return null;
+ const nodepackRef=(state.nodepackRef??'').trim();
  const v=state.values;
- if(v.route==='managed'&&v.storage&&validateStorage(v.storage)&&v.pack==='complete'&&['cpu','nvidia','amd','intel'].includes(v.acceleration??'')) return {version:2,status:'NOT INSTALLED',route:'managed',storagePath:v.storage,backend:v.acceleration as Backend,features:effectiveSetupFeatures(state.features),options:{...state.options},comfyRef:state.comfyRef,provisioningAvailable:false};
+ if(v.route==='managed'&&v.storage&&validateStorage(v.storage)&&v.pack==='complete'&&['cpu','nvidia','amd','intel'].includes(v.acceleration??'')) return {version:2,status:'NOT INSTALLED',route:'managed',storagePath:v.storage,backend:v.acceleration as Backend,features:effectiveSetupFeatures(state.features),options:{...state.options},comfyRef:state.comfyRef,...(nodepackRef&&nodepackRef!==defaultNodepackRef?{nodepackRef}:{}),provisioningAvailable:false};
  return null;
 }

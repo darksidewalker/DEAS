@@ -1,10 +1,6 @@
-use super::platform::relocate;
 use super::*;
-use std::{
-    fs,
-    os::unix::fs::{symlink, PermissionsExt},
-    path::PathBuf,
-};
+#[cfg(unix)]
+use std::os::unix::fs::{symlink, PermissionsExt};
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -14,8 +10,10 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("env");
-        let dest = temp.path().join("dest");
+        // Windows may name the temporary folder in its short 8.3 form.
+        let base = dunce::canonicalize(temp.path()).unwrap();
+        let root = base.join("env");
+        let dest = base.join("dest");
         fs::create_dir(&root).unwrap();
         fs::create_dir(&dest).unwrap();
         for c in ["models", "input", "output"] {
@@ -85,6 +83,7 @@ fn collisions_across_categories_abort_everything_even_identical_bytes() {
     assert!(!f.root.join(super::super::FILE).exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn directory_file_collision_and_special_files_rejected() {
     let f = Fixture::new();
@@ -98,6 +97,7 @@ fn directory_file_collision_and_special_files_rejected() {
     assert!(!f.dest.join("nested").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn root_symlinks_normalized_but_internal_symlinks_rejected() {
     let f = Fixture::new();
@@ -116,6 +116,7 @@ fn root_symlinks_normalized_but_internal_symlinks_rejected() {
     assert!(f.dest.join("a").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn source_and_destination_tree_symlinks_rejected() {
     for source in [true, false] {
@@ -151,6 +152,7 @@ fn overlapping_paths_rejected() {
         .contains("overlap"));
 }
 
+#[cfg(unix)]
 #[test]
 fn unsafe_dirs_and_files_rejected() {
     let f = Fixture::new();
@@ -245,7 +247,11 @@ fn exclusive_create_failure_after_one_copy_preserves_every_source() {
         Ok(())
     })
     .unwrap_err();
-    assert!(error.contains("exists"));
+    // Windows words it in the language of the system.
+    assert!(
+        error.contains("exists") || error.contains("os error 80"),
+        "{error}"
+    );
     assert_eq!(fs::read(f.source().join("a")).unwrap(), b"a");
     assert_eq!(fs::read(f.source().join("b")).unwrap(), b"b");
     assert!(!f.root.join(super::super::FILE).exists());
@@ -257,6 +263,7 @@ fn exclusive_create_failure_after_one_copy_preserves_every_source() {
     assert_eq!(fs::read(left[0].path()).unwrap(), b"external collision");
 }
 
+#[cfg(unix)]
 #[test]
 fn settings_symlink_rejected_and_yaml_path_quoted() {
     let f = Fixture::new();
@@ -283,4 +290,81 @@ fn settings_symlink_rejected_and_yaml_path_quoted() {
     symlink(f.dest.join("untouched"), f.root.join(super::super::FILE)).unwrap();
     assert!(super::super::write(&f.root, Folders::default()).is_err());
     assert!(!f.dest.join("untouched").exists());
+}
+
+#[test]
+fn a_file_where_a_folder_is_needed_is_refused_before_copying() {
+    let f = Fixture::new();
+    f.file("nested/file", b"data");
+    f.file("a", b"data");
+    fs::write(f.dest.join("nested"), b"collision").unwrap();
+    assert!(move_folders(&f.root, f.folders()).is_err());
+    assert_eq!(fs::read_dir(&f.dest).unwrap().count(), 1);
+    assert!(f.source().join("a").exists());
+}
+
+#[test]
+fn settings_are_replaced_and_every_category_moves_at_once() {
+    let f = Fixture::new();
+    super::super::write(&f.root, Folders::default()).unwrap();
+    f.file("checkpoints/a.safetensors", b"weights");
+    let output = f.dest.with_file_name("clips");
+    fs::create_dir(&output).unwrap();
+    fs::write(f.root.join("ComfyUI/output/clip.mp4"), b"clip").unwrap();
+    let folders = Folders {
+        output: Some(output.to_str().unwrap().into()),
+        ..f.folders()
+    };
+    let report = move_folders(&f.root, folders.clone()).unwrap();
+    assert_eq!((report.moved_files, report.warnings.len()), (2, 0));
+    assert_eq!(fs::read(output.join("clip.mp4")).unwrap(), b"clip");
+    assert_eq!(super::super::read(&f.root).unwrap(), folders);
+    // No temporary settings file stays.
+    assert!(fs::read_dir(&f.root).unwrap().all(|e| !e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with('.')));
+}
+
+#[test]
+fn a_move_larger_than_the_drive_is_refused() {
+    let f = Fixture::new();
+    f.file("a", b"data");
+    let entry = |size| Entry {
+        source: f.source().join("a"),
+        target: f.dest.join("deeper/a"),
+        size,
+        original: stamp_at(&f.source().join("a")).unwrap(),
+    };
+    assert!(enough_space(&[entry(4)]).is_ok());
+    let error = enough_space(&[entry(u64::MAX / 4), entry(u64::MAX / 4)]).unwrap_err();
+    assert!(error.contains("Not enough free space"), "{error}");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_paths_compare_without_case_and_junctions_are_refused() {
+    let f = Fixture::new();
+    assert_eq!(
+        comparable(Path::new(r"\\?\C:\Users\A")),
+        comparable(Path::new("c:/users/a"))
+    );
+    let mut folders = f.folders();
+    folders.models = Some(f.source().to_str().unwrap().to_uppercase());
+    folders.input = folders.models.clone();
+    assert!(move_folders(&f.root, folders)
+        .unwrap_err()
+        .contains("overlap"));
+    f.file("a", b"data");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(f.dest.join("linked"))
+        .arg(&f.root)
+        .status()
+        .is_ok_and(|s| s.success());
+    if made {
+        assert!(move_folders(&f.root, f.folders()).is_err());
+        assert!(f.source().join("a").exists());
+    }
 }

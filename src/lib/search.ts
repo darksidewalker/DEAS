@@ -550,6 +550,10 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'app.language', target: '#language-select', aliases: ['locale', 'translation'] },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.window.title', target: '[data-window-start-mode]', aliases: ['windowed', 'maximized', 'fullscreen', 'maximize', 'F11', 'start window'] },
   { view: 'backend', tab: 'settings.button', section: 'settings.button', label: 'setup.upgrade', target: '[data-upgrade]', aliases: ['update', 'release', 'download'] },
+  { view: 'backend', tab: 'settings.button', section: 'setup.parts.title', label: 'setup.nodepackRef', target: '[data-nodepack-change], #auto-nodepack', aliases: ['node pack version', 'dasiwa nodes', 'pin', 'branch', 'tag', 'commit', 'git ref'] },
+  { view: 'backend', tab: 'settings.button', section: 'setup.parts.title', label: 'setup.parts.git', target: '[data-part="git"]', aliases: ['git', 'mingit', 'checkout'], reason: 'search.reason.installed' },
+  { view: 'backend', tab: 'settings.button', section: 'setup.parts.title', label: 'setup.parts.ffmpeg', target: '[data-part="ffmpeg"]', aliases: ['ffmpeg', 'ffprobe', 'video tools', 'install ffmpeg'], reason: 'search.reason.installed' },
+  { view: 'backend', tab: 'settings.button', section: 'setup.autoReview', label: 'setup.unfinished.clean', target: '[data-unfinished-clean]', aliases: ['resume install', 'continue installation', 'unfinished', 'interrupted', 'start over', 'clean install'], reason: 'search.reason.unfinished' },
   { view: 'backend', tab: 'settings.button', section: 'settings.button', label: 'setup.repair.action', target: '[data-env-repair-start]', aliases: ['repair', 're-provision', 'node pack'] },
   // Logs
   { view: 'logs', tab: 'logs.title', section: 'search.section.filters', label: 'logs.search', target: '.logs-search', aliases: ['find', 'filter'] },

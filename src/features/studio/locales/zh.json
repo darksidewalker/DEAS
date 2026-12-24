@@ -1230,6 +1230,8 @@
   "studio.tve.post.off": "关闭",
   "studio.tve.post.rtx": "RTX 精修 (NVIDIA)",
   "studio.tve.post.rtxMissing": "后端未列出 DaSiWa RTX 节点。",
+  "studio.tve.post.rtxHardware": "RTX Video 需要 NVIDIA 显卡。此后端是为其他显卡安装的；放大模型、RelayVSR 和 RIFE 可以在这里使用。",
+  "studio.tve.post.rtxHardwareOff": "仍有 RTX 阶段处于开启状态，但此后端没有 NVIDIA 显卡。请将其关闭或改用 RIFE。",
   "studio.tve.post.denoise": "降噪",
   "studio.tve.post.deblur": "去模糊",
   "studio.tve.post.rtxUpscale": "RTX 放大 (VSR)",

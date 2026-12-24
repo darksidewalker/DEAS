@@ -752,7 +752,7 @@ async fn install(mode: &str, preferred_uv: Option<PathBuf>) -> Result<(), String
             status("stems", "inference-check", 0, 0);
             let input = dir.join("smoke-input.wav");
             let output = dir.join("smoke-output.wav");
-            let mut cmd = Command::new("ffmpeg");
+            let mut cmd = Command::new(crate::managed_tools::program("ffmpeg"));
             cmd.args([
                 "-v",
                 "error",
@@ -909,7 +909,7 @@ fn provision_gpu_inner(dir: &Path, preferred_uv: Option<PathBuf>) -> Result<bool
     // Publish the binding only after one real CUDA inference window succeeds.
     let input = dir.join("gpu-smoke-input.wav");
     let output = dir.join("gpu-smoke-output.wav");
-    let mut synth = Command::new("ffmpeg");
+    let mut synth = Command::new(crate::managed_tools::program("ffmpeg"));
     synth
         .args([
             "-v",
@@ -1089,7 +1089,7 @@ pub(crate) fn enhance(
         verify(&runtime.join("deep-filter.exe"), deep_asset()?.1)?;
         let out = dir.join("deep");
         fs::create_dir(&out).map_err(|_| "AUDIO_RUNTIME: Cannot create work directory")?;
-        let mut probe = Command::new("ffprobe");
+        let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
         probe
             .args([
                 "-v",
@@ -1109,7 +1109,7 @@ pub(crate) fn enhance(
             .filter(|v| v.is_finite() && *v > 0.0)
             .ok_or("AUDIO_RUNTIME: Missing PCM duration")?;
         let padded = dir.join("padded.wav");
-        let mut pad = Command::new("ffmpeg");
+        let mut pad = Command::new(crate::managed_tools::program("ffmpeg"));
         pad.args(["-v", "error", "-nostdin", "-i"])
             .arg(input)
             .args(["-af", "apad=pad_dur=1", "-ar", "48000", "-c:a", "pcm_s16le"])
@@ -1119,7 +1119,7 @@ pub(crate) fn enhance(
         cmd.args(["-D", "-o"]).arg(&out).arg(&padded);
         run(cmd, cancel)?;
         let target = dir.join("deep-enhanced.wav");
-        let mut trim = Command::new("ffmpeg");
+        let mut trim = Command::new(crate::managed_tools::program("ffmpeg"));
         trim.args(["-v", "error", "-nostdin", "-i"])
             .arg(out.join("padded.wav"))
             .args([
@@ -1174,7 +1174,7 @@ pub(crate) fn enhance(
         progress,
     )?;
     let instrumental = dir.join("instrumental.wav");
-    let mut subtract = Command::new("ffmpeg");
+    let mut subtract = Command::new(crate::managed_tools::program("ffmpeg"));
     subtract.args(["-v", "error", "-nostdin", "-i"]).arg(input)
         .arg("-i").arg(&vocal)
         .args(["-filter_complex", "[0:a]aformat=sample_fmts=flt:channel_layouts=stereo[m];[1:a]volume=-1[v];[m][v]amix=inputs=2:normalize=0:duration=first[out]", "-map", "[out]", "-c:a", "pcm_f32le"])
@@ -1182,7 +1182,7 @@ pub(crate) fn enhance(
     run(subtract, cancel)?;
     if profile == "speech" {
         let voice = dir.join("voice.wav");
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(crate::managed_tools::program("ffmpeg"));
         cmd.args(["-v", "error", "-nostdin", "-i"])
             .arg(&vocal)
             .args(["-ar", "48000", "-c:a", "pcm_s16le"])
@@ -1191,7 +1191,7 @@ pub(crate) fn enhance(
         vocal = enhance(&voice, dir, "deep", "speech", None, cancel, None)?;
     }
     let target = dir.join("remix.wav");
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(crate::managed_tools::program("ffmpeg"));
     cmd.args(["-v", "error", "-nostdin", "-i"]).arg(instrumental)
         .arg("-i").arg(vocal)
         // No speech isolation on singing or independent normalization: retain relative stem gains.
@@ -1431,7 +1431,7 @@ fn separate(
     cancel: &AtomicBool,
     progress: crate::audio_enhance::Progress<'_>,
 ) -> Result<(PathBuf, u64), String> {
-    let mut probe = Command::new("ffprobe");
+    let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
     probe
         .args([
             "-v",
@@ -1474,7 +1474,7 @@ fn separate(
         let chunk = work.path().join("input.wav");
         let vocal = work.path().join("vocals.wav");
         let pcm = work.path().join("vocals.f32");
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(crate::managed_tools::program("ffmpeg"));
         cmd.args(["-v", "error", "-nostdin", "-i"]).arg(input)
             .args(["-af", &format!("atrim=start_sample={start}:end_sample={},apad=whole_len={WINDOW},atrim=end_sample={WINDOW}", start + WINDOW as u64), "-ac", "2", "-c:a", "pcm_f32le"]).arg(&chunk);
         run(cmd, cancel)?;
@@ -1498,7 +1498,7 @@ fn separate(
             };
             report(done * 1_000 / RATE as u64, samples * 1_000 / RATE as u64);
         }
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(crate::managed_tools::program("ffmpeg"));
         cmd.args(["-v", "error", "-nostdin", "-i"])
             .arg(&vocal)
             .args(["-f", "f32le", "-c:a", "pcm_f32le"])
@@ -1543,7 +1543,7 @@ fn separate(
     }
     drop(output);
     let vocal = dir.join("vocals.wav");
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(crate::managed_tools::program("ffmpeg"));
     cmd.args([
         "-v", "error", "-nostdin", "-f", "f32le", "-ar", "44100", "-ac", "2", "-i",
     ])

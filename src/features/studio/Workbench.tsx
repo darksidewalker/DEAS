@@ -63,7 +63,7 @@ import {ModelCompanionAdvice} from '../downloads/ModelCompanionAdvice';
 import { AudioEnhance, AudioEnhanceInstallFeedback } from './AudioEnhance';
 import { activeWildcards, changedOptions, isTveCategory, optionLabelKey, postCategoryFunctions, postCategoryOrder, wildcardLabelKeys, type PostCategoryId, type TveCategoryId } from './dockBadges';
 import { useAudioEnhance } from './useAudioEnhance';
-import { TvePostControls, defaultTve, type TveSection, fromVideoPost, isTvePref, relayIssue, toVideoPost } from './TvePostControls';
+import { TvePostControls, defaultTve, type TveSection, fromVideoPost, isTvePref, relayIssue, rtxHardware, toVideoPost, usesRtx } from './TvePostControls';
 import { DeropeControls, defaultDerope, deropeNodes, fromDerope, isDeropePref, withDerope } from './DeropeControls';
 import { DialStrip } from './DialStrip';
 import { DialRackDialog } from './DialRackDialog';
@@ -771,7 +771,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // Image runs carry the SAME remembered TVE controls as `rtxPost` (owner ruling 2026-12-13: any image family,
  // any image mode); the still law has no chunkFrames and no video-only stages, and the build follows
  // the video arm's own node truth (absent choices = unknown, allowed).
- const rtxStill=(!isVideo&&!isMusic)&&(!choices||choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner'))&&(tve.denoise||tve.deblur||tve.rtxUpscale)
+ const rtxStill=(!isVideo&&!isMusic)&&rtxHardware(choices)&&(!choices||choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner'))&&(tve.denoise||tve.deblur||tve.rtxUpscale)
   ?{...(tve.denoise?{denoise:tve.denoiseQuality}:{}),...(tve.deblur?{deblur:tve.deblurQuality}:{}),...(tve.rtxUpscale?{upscale:{mode:tve.rtxMode,quality:tve.rtxQuality,scale:tve.rtxScale}}:{})}
   :undefined;
  // Offered for adding: the dial files of the list, less those the pack's catalog says were made for another model family (the node refuses them on
@@ -868,6 +868,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   ...(split&&isVideo&&family?.textProjections&&!split.projections.includes(textProjection)?[textProjection||t('studio.run.video.textProjection')]:[]),
   ...(isVideo&&((tve.frameGen&&tve.engine==='rife'&&!tve.rifeModel)||(tve.loop&&tve.loopBackend==='rife'&&!tve.loopModel))?[t('studio.tve.post.needsRifeModel')]:[]),
   ...(isVideo&&derope.enabled&&derope.mode==='turbo'&&!derope.lora?[t('studio.run.derope.needsLora')]:[]),
+  ...(isVideo&&!rtxHardware(choices)&&usesRtx({...defaultTve,...tve})?[t('studio.tve.post.rtxHardwareOff')]:[]),
   // An enabled RelayVSR stage that cannot run blocks Run with its reason (missing node, files or an upscaler conflict).
   ...(isVideo&&relayIssue({...defaultTve,...tve},choices)?[t(`studio.tve.post.relayIssue.${relayIssue({...defaultTve,...tve},choices)}`)]:[]),
   // Active dial rows that cannot run block Run with the reason instead of being dropped.
@@ -2539,7 +2540,7 @@ const promptTools=forgeContext&&<>
   latent:latentEnabled,
   streamDecode:streamRequested,
   tve,
-  rtxNode:!choices||choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner'),
+  rtxNode:rtxHardware(choices)&&(!choices||choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner')),
   refine:post,
   imageUpscaleModel:upscaleModelPref,
   sam:sam.enabled,
@@ -2565,7 +2566,7 @@ const promptTools=forgeContext&&<>
  const postCategories=postCategoryOrder.map(id=>{
   const count=postByCategory[id].length;
   const active=count>0;
-  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='stream'?streamVideoFamily:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?isVideo||(!isVideo&&!isMusic):isVideo;
+  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='stream'?streamVideoFamily:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?!isMusic&&(rtxHardware(choices)||active):isVideo;
   const reason=id==='audio'?(!isMusic&&!isVideo?t('studio.run.post.reason.audioVideoOnly'):isVideo&&videoFamily==='wan'&&audioEnhance.mode!=='off'?t('studio.run.post.reason.audioManualOnly'):'')
    :id==='latent'?(h3MaskedEdit?t('studio.run.post.reason.latentMasked'):!latent?t('studio.run.post.reason.latentOnly'):latentProblems[0]??'')
    :id==='stream'?(!isVideo?t('studio.run.post.reason.videoOnly'):'')
@@ -2575,6 +2576,7 @@ const promptTools=forgeContext&&<>
    :id==='derope'?(!(isVideo&&videoFamily==='minimax-h3')?t('studio.run.post.reason.h3VideoOnly'):'')
    :id==='regenerate'?(!regenerateAvailable?t(h3MaskedEdit?'studio.run.post.reason.regenerateMasked':'studio.run.post.reason.h3VideoOnly'):regenerateProblems[0]??'')
    :id==='tve-rtx'&&isMusic?t('studio.run.post.reason.videoOnly') /* D15: the panel's own fallback for a TVE stage on music already says this; the card must not stay silent */
+   :id==='tve-rtx'&&!rtxHardware(choices)?t('studio.tve.post.rtxHardware')
    :!isVideo&&id!=='tve-rtx'?t('studio.run.post.reason.videoOnly'):'';
   const title=t(id==='audio'?'studio.audioEnhance.title':id==='latent'?'studio.run.post.group.latent':id==='stream'?'studio.run.post.group.stream':id==='face-analysis'?'studio.samVideo.title':id==='sam'?'studio.sam.title':id==='refine'?'studio.run.post.group.refine':id==='model'?'studio.run.post.model':id==='derope'?'studio.run.derope.title':id==='regenerate'?'studio.run.regenerate.title':tveTitles[id as TveCategoryId]);
   return {id,title,count,active,available,reason};

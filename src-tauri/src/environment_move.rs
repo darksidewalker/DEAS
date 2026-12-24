@@ -146,6 +146,7 @@ fn move_stopped_environment(engine: &Engine, target: &str) -> Result<Environment
             });
         }
     };
+    crate::managed_tools::use_environment(&new);
     let mut g = lock(&engine.inner);
     g.approved = Some(moved);
     if let Some(plan) = g.repair.as_mut() {

@@ -140,7 +140,7 @@ fn torch_update_is_gated_on_a_newer_profile_and_known_node_packs() {
     std::fs::create_dir(nodes.join("ComfyUI-Foreign")).unwrap();
     let blocked = engine.torch_check().unwrap().blocked.unwrap();
     assert!(blocked.contains("ComfyUI-Foreign"));
-    if git_path().is_some() {
+    if git_path(None).is_some() {
         assert!(engine
             .update(false, true, UpdateScope::Torch)
             .unwrap_err()
@@ -149,7 +149,7 @@ fn torch_update_is_gated_on_a_newer_profile_and_known_node_packs() {
     plan.torch = Some(torch_profile::cpu());
     lock(&engine.inner).repair = Some(plan);
     assert_eq!(engine.torch_check().unwrap().to, None);
-    if git_path().is_some() {
+    if git_path(None).is_some() {
         assert!(engine.update(false, true, UpdateScope::Torch).is_err());
     }
     // Nothing was launched by any refused update.
@@ -265,6 +265,9 @@ fn a_cycle_fence_refuses_an_environment_update_at_entry() {
 /// outdated-pin preview leaves behind), for the order law below.
 fn parked_plan(root: &Path) -> Plan {
     Plan {
+        interrupted: None,
+        unfinished: None,
+        space: None,
         id: "pin-plan".into(),
         gguf_ref: None,
         preview_ref: None,

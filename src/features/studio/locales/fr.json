@@ -1230,6 +1230,8 @@
   "studio.tve.post.off": "Désactivé",
   "studio.tve.post.rtx": "Affinage RTX (NVIDIA)",
   "studio.tve.post.rtxMissing": "Le backend ne liste pas le nœud RTX DaSiWa.",
+  "studio.tve.post.rtxHardware": "RTX Video nécessite une carte graphique NVIDIA. Ce backend est installé pour une autre carte ; le modèle d’upscale, RelayVSR et RIFE fonctionnent ici.",
+  "studio.tve.post.rtxHardwareOff": "Une étape RTX est encore activée, mais ce backend n’a pas de carte NVIDIA. Désactivez-la ou utilisez RIFE.",
   "studio.tve.post.denoise": "Débruitage",
   "studio.tve.post.deblur": "Défloutage",
   "studio.tve.post.rtxUpscale": "Agrandissement RTX (VSR)",
