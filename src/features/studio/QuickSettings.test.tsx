@@ -179,3 +179,14 @@ test('the Free RAM/VRAM now button frees through the native bridge and is greyed
  expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_free_memory')).toHaveLength(1);
  offline.unmount();
 });
+
+test('holds the Beginner/Advanced switch while a movie is being made, and says why',()=>{
+ localStorage.setItem('deas.locale.v1','en');const onExperience=vi.fn();
+ const at=(locked:boolean)=><I18nProvider><QuickSettings experience="advanced" onExperience={onExperience} experienceLocked={locked}/></I18nProvider>;
+ const view=render(at(true));fireEvent.click(screen.getByRole('button',{name:'Quick Settings'}));
+ const control=screen.getByRole('switch',{name:'Advanced'}) as HTMLButtonElement;
+ expect(control.disabled).toBe(true);
+ expect(document.getElementById(control.getAttribute('aria-describedby')!)!.textContent).toBe('Available again when the running movie scene is finished.');
+ view.rerender(at(false));fireEvent.click(screen.getByRole('switch',{name:'Advanced'}));
+ expect(onExperience).toHaveBeenCalledWith('beginner');
+});

@@ -1191,6 +1191,22 @@ const planShown = () => {
     actions: [...document.querySelectorAll('[data-step]')].length, enabled: document.querySelector('[data-continuity-open]')!.getAttribute('data-continuity-enabled') };
 };
 
+test('a Grid cell releases a movie chain that was only prepared, so the cell is no step of it', async () => {
+  localStorage.setItem('deas.pref.studio.run.pipeline', '"t2v"');
+  localStorage.setItem('deas.pref.studio.run.checkpoint', '"h3.safetensors"');
+  const { applied, props, view } = await videoWorkbench();
+  vi.mocked(runWorkbenchJob).mockImplementation(async (url, intent) => ({ ...heldJob('cell', 'queued', url), intent }));
+  view.rerender(<I18nProvider><Workbench {...props} wizard={chain}/></I18nProvider>);
+  await waitFor(() => expect(document.querySelector('[data-movie-plan-notice]')).not.toBeNull());
+  view.rerender(<I18nProvider><Workbench {...props} wizard={gridCell}/></I18nProvider>);
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  expect(document.querySelector('[data-movie-plan-notice]')).toBeNull();
+  const intent = vi.mocked(runWorkbenchJob).mock.calls[0][1] as { positivePrompt: string; h3?: { continuity?: unknown } };
+  expect(intent.positivePrompt).toBe('a red apple');
+  expect(intent.h3?.continuity).toBeUndefined();
+  expect(applied).toHaveBeenCalledWith(98, undefined, expect.objectContaining({ state: 'queued' }));
+}, 30000);
+
 test('switching Beginner back to Advanced keeps a chain that was handed over in Beginner', async () => {
   const { applied, props, view } = await videoWorkbench();
   const at = (wizard: WizardHandoff, beginner: boolean) => <I18nProvider><Workbench {...props} beginner={beginner} wizard={wizard}/></I18nProvider>;

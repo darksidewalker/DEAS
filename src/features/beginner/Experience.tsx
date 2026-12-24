@@ -6,12 +6,13 @@ import './beginner-v2.css';
 export type Experience = 'unset' | 'beginner' | 'advanced';
 export type BeginnerPage = 'generate' | 'models' | 'collection' | 'wizards';
 
-export function ExperienceSwitch({value,onChange}:{value:Experience;onChange:(value:Experience)=>void}) {
+export function ExperienceSwitch({value,onChange,locked=false}:{value:Experience;onChange:(value:Experience)=>void;locked?:boolean}) {
  const {t}=useI18n();
  return <div className="experience-switch" role="group" aria-label={t('beginner.experience')}>
-  <button type="button" role="switch" aria-label={t('beginner.advanced')} aria-checked={value==='advanced'} onClick={()=>onChange(value==='advanced'?'beginner':'advanced')}>
+  <button type="button" role="switch" aria-label={t('beginner.advanced')} aria-checked={value==='advanced'} disabled={locked} aria-describedby={locked?'experience-locked':undefined} onClick={()=>onChange(value==='advanced'?'beginner':'advanced')}>
    <span>{t('beginner.beginner')}</span><span className="experience-track" aria-hidden="true"><span/></span><span>{t('beginner.advanced')}</span>
   </button>
+  {locked&&<p className="field-help" id="experience-locked">{t('beginner.locked')}</p>}
  </div>;
 }
 
