@@ -343,10 +343,17 @@ pub fn character_block(
     let mut unresolved: Vec<String> = ambiguous.iter().map(|a| a.name.clone()).collect();
     let mut entries: Vec<(String, Vec<String>)> = vec![];
     for hit in resolved {
-        let traits = table
-            .and_then(|t| t.lookup(&hit.tag, store))
-            .unwrap_or_default();
-        let (kept, _withheld) = canon_traits(&traits);
+        let look = |tag: &str| {
+            let traits = table.and_then(|t| t.lookup(tag, store)).unwrap_or_default();
+            canon_traits(&traits).0
+        };
+        let mut kept = look(&hit.tag);
+        // The table does not hold every form; the usual look is still theirs.
+        if kept.is_empty() {
+            kept = hit.usual.as_deref().map(look).unwrap_or_default();
+            // Except the figure, which is what a younger or older form changes.
+            kept.retain(|t| !t.ends_with("breasts") && t != "flat_chest");
+        }
         if kept.is_empty() {
             unresolved.push(hit.name.clone());
         } else {
@@ -409,6 +416,59 @@ mod tests {
                 sources: vec!["x".into(); *n],
             })
             .collect()
+    }
+
+    fn table_of(rows: &[(&str, &[&str])]) -> CanonTable {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE characters (tag TEXT, traits TEXT, posts INTEGER);")
+            .unwrap();
+        for (tag, traits) in rows {
+            let traits: Vec<_> = traits
+                .iter()
+                .map(|t| serde_json::json!({ "tag": t, "sources": ["deepghs", "noob"] }))
+                .collect();
+            db.execute(
+                "INSERT INTO characters VALUES (?1, ?2, 500)",
+                (tag, serde_json::to_string(&traits).unwrap()),
+            )
+            .unwrap();
+        }
+        CanonTable {
+            db: Mutex::new(db),
+            corrections: Corrections::default(),
+        }
+    }
+
+    #[test]
+    fn a_form_without_a_look_borrows_the_usual_one() {
+        let table = table_of(&[
+            (
+                "midna",
+                &["orange_hair", "red_eyes", "pointy_ears", "large_breasts"],
+            ),
+            ("kurumi", &["black_hair", "red_eyes", "very_long_hair"]),
+            (
+                "kurumi_(spirit)",
+                &["black_hair", "yellow_eyes", "twintails"],
+            ),
+        ]);
+        let hit = |tag: &str, usual: &str| Resolved {
+            tag: tag.into(),
+            usual: Some(usual.into()),
+            name: usual.into(),
+            via: "unique name",
+            post_count: 500,
+        };
+        let block = |r| character_block(Some(&table), None, &[r], &[], true);
+        let text = block(hit("midna_(imp)", "midna"));
+        assert!(text.contains("midna_(imp) — orange_hair"), "{text}");
+        assert!(!text.contains("breasts") && !text.contains("could not be confirmed"));
+        // A form with a look of its own keeps it.
+        let text = block(hit("kurumi_(spirit)", "kurumi"));
+        assert!(
+            text.contains("yellow_eyes") && !text.contains("red_eyes"),
+            "{text}"
+        );
     }
 
     #[test]

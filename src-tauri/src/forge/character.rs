@@ -99,6 +99,8 @@ const DOMINANCE: i64 = 10;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resolved {
     pub tag: String,
+    /// The character's usual tag, when `tag` is a form the brief asked for.
+    pub usual: Option<String>,
     pub name: String,
     pub via: &'static str,
     pub post_count: i64,
@@ -447,6 +449,178 @@ pub fn collapse_variants(candidates: Vec<Candidate>) -> Vec<Candidate> {
         })
         .collect()
 }
+/// Words that make the word before them a form: "spirit form", "casual clothes".
+const FORM_WORDS: &[&str] = &[
+    "form", "version", "ver", "variant", "mode", "look", "outfit", "costume", "clothes",
+    "clothing", "attire",
+];
+/// Last words of qualifiers that are themselves something worn, so "in her
+/// swimsuit" and "in her 1st costume" name them without a form word.
+const WORN_WORDS: &[&str] = &[
+    "costume",
+    "outfit",
+    "uniform",
+    "swimsuit",
+    "swimwear",
+    "bikini",
+    "dress",
+    "pajamas",
+    "loungewear",
+    "streetwear",
+    "wear",
+    "yukata",
+    "kimono",
+    "qipao",
+    "hoodie",
+    "suit",
+];
+/// Qualifiers that describe the person: "young Joseph Joestar" asks for one
+/// with no form word, "Joseph Joestar and an old man" does not.
+const PERSON_WORDS: &[&str] = &[
+    "young", "old", "adult", "child", "teenage", "teenager", "female", "male",
+];
+
+/// Whether the brief asks for this variant of a character. The qualifier
+/// appearing somewhere is not enough: hundreds of variants are called `cat`,
+/// `dog`, `winter` or `street`, and "Komeiji Koishi petting a cat" would turn
+/// her into one. It counts when it is
+/// - followed by a form word ("in her spirit form"),
+/// - something worn, after "in" or "wearing" ("in a swimsuit", "in a sailor
+///   uniform") or alone in its field ("Hina, swimsuit"),
+/// - two words or more straight after the name or after "as" ("Raiden Mei as
+///   Herrscher of Thunder"),
+/// - an age or gender directly before the name, or alone in the field after it
+///   ("young Joseph Joestar", "Joseph Joestar, young"), or
+/// - typed as the tag itself (`tokisaki_kurumi_(spirit)`).
+///
+/// The first three must follow the character's name, or stand directly before
+/// it, so a form asked of one character does not reach one named later. The
+/// series is on every member and names no form; under a bare tag
+/// (`by_bare`) the last group is a form like any other.
+fn names_form(brief: &str, tag: &str, by_bare: bool) -> bool {
+    let mut quals = qualifiers(tag);
+    if !by_bare {
+        quals.pop();
+    }
+    if quals.is_empty() {
+        return false;
+    }
+    let plain = |s: &str| s.to_lowercase().replace('\\', "").replace('_', " ");
+    let typed = plain(brief);
+    // Fields kept apart, so a cue never spans a comma.
+    let fields: Vec<String> = brief
+        .split([',', ';', '.', '\n'])
+        .map(normalise)
+        .filter(|f| !f.is_empty())
+        .collect();
+    let text = fields.join(" | ");
+    let words: Vec<&str> = text.split(' ').collect();
+    let own = normalise(name_part(tag));
+    // The name's longest word stands for it: aliases may turn the order round.
+    let anchor = own.split(' ').max_by_key(|w| w.len()).unwrap_or("");
+    let bound = |start: usize, end: usize| {
+        let next = words[end..].iter().position(|w| *w != "|");
+        words[..start].contains(&anchor)
+            || next.is_some_and(|n| {
+                words[end + n..]
+                    .iter()
+                    .take(own.split(' ').count())
+                    .any(|w| *w == anchor)
+            })
+    };
+    quals.iter().any(|q| {
+        let upto = tag.find(&format!("_({q})")).unwrap_or(0) + q.len() + 3;
+        if typed.contains(&plain(&tag[..upto])) {
+            return true;
+        }
+        let q = normalise(q);
+        let q: Vec<&str> = q.split(' ').filter(|w| !w.is_empty()).collect();
+        let Some(last) = q.last() else { return false };
+        let worn = WORN_WORDS.contains(last);
+        (0..words.len()).any(|at| {
+            let mut end = at + q.len();
+            if words.get(at..end) != Some(q.as_slice()) {
+                return false;
+            }
+            if q.len() == 1 && PERSON_WORDS.contains(last) {
+                let own_len = own.split(' ').count();
+                let named = words[end..].iter().take(own_len).copied();
+                if named.eq(own.split(' ')) {
+                    return true;
+                }
+                let alone =
+                    at > 0 && words[at - 1] == "|" && matches!(words.get(end), None | Some(&"|"));
+                let mut fields = words[..at.saturating_sub(1)].rsplit(|w| *w == "|");
+                if alone && fields.next().is_some_and(|f| f.contains(&anchor)) {
+                    return true;
+                }
+            }
+            let form = words.get(end).is_some_and(|w| FORM_WORDS.contains(w));
+            let before = match words[..at] {
+                [.., prep, "a" | "an" | "the" | "her" | "his" | "their" | "its"] => prep,
+                [.., prep] => prep,
+                [] => "",
+            };
+            let next = words.get(end).copied().unwrap_or("|");
+            // "Dan Heng Imbibitor Lunae", "Raiden Mei as Herrscher of Thunder".
+            if q.len() > 1
+                && (before == "as" || own.split(' ').next_back() == Some(before))
+                && words[..at].contains(&anchor)
+            {
+                return true;
+            }
+            let worded = ["in", "wearing", "wears"].contains(&before);
+            // "in a sailor uniform": the form, then what kind of garment it is.
+            let garment = worded && WORN_WORDS.contains(&next);
+            let field = worn && at > 0 && words[at - 1] == "|" && next == "|";
+            if form || garment {
+                end += 1;
+            }
+            (form || garment || field || (worn && worded)) && bound(at, end)
+        })
+    })
+}
+
+/// Every `_(...)` group in a tag, outermost-last: `zhongli_(archon)_(genshin_impact)`
+/// gives `archon`, `genshin_impact`.
+fn qualifiers(tag: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = tag;
+    while let Some(open) = rest.find("_(") {
+        let inner = &rest[open + 2..];
+        let Some(close) = inner.find(')') else { break };
+        let q = &inner[..close];
+        if !q.is_empty() && !q.contains('(') {
+            out.push(q);
+        }
+        rest = &inner[close + 1..];
+    }
+    out
+}
+
+/// The form of `tag` the brief asks for, if any: "Kurumi in her spirit form"
+/// is `tokisaki_kurumi_(spirit)`. Looked up only once it is settled who is
+/// meant, so asking for a form never changes or loses the character.
+fn form_asked_for(tag: &str, store: &TagStore, min_posts: i64, brief: &str) -> Option<String> {
+    let own = name_part(tag);
+    let named: Vec<Candidate> = store
+        .characters_named(own)
+        .into_iter()
+        .filter(|(_, posts)| *posts >= min_posts)
+        .collect();
+    // As in collapse_variants: a bare tag owns every variant of its name,
+    // otherwise only those of the same series are the same person.
+    let by_bare = named.iter().any(|(t, _)| t == own);
+    named
+        .into_iter()
+        .filter(|(t, _)| {
+            name_part(t) == own
+                && (by_bare || franchise_part(t) == franchise_part(tag))
+                && names_form(brief, t, by_bare)
+        })
+        .max_by_key(|(_, posts)| *posts)
+        .map(|(t, _)| t)
+}
 
 pub fn disambiguate_by_franchise(candidates: &[Candidate], norm: &str) -> Option<Candidate> {
     let whole: Vec<&Candidate> = candidates
@@ -543,6 +717,20 @@ pub fn resolve(brief: &str, store: &TagStore, opts: &Options) -> (Vec<Resolved>,
             .clone()
     };
 
+    let settle = |(tag, post_count): Candidate, name: &str, via| {
+        let form = form_asked_for(&tag, store, opts.min_post_count, &brief).filter(|f| *f != tag);
+        let (tag, usual) = match form {
+            Some(form) => (form, Some(tag)),
+            None => (tag, None),
+        };
+        Resolved {
+            tag,
+            usual,
+            name: name.to_string(),
+            via,
+            post_count,
+        }
+    };
     for gram in &grams {
         if resolved.len() >= opts.max_characters {
             break;
@@ -562,12 +750,7 @@ pub fn resolve(brief: &str, store: &TagStore, opts: &Options) -> (Vec<Resolved>,
             {
                 continue;
             }
-            resolved.push(Resolved {
-                tag: full.0,
-                name: gram.clone(),
-                via: "full name",
-                post_count: full.1,
-            });
+            resolved.push(settle(full, gram, "full name"));
             claimed.push(gram.clone());
             continue;
         }
@@ -623,12 +806,7 @@ pub fn resolve(brief: &str, store: &TagStore, opts: &Options) -> (Vec<Resolved>,
             dominant_candidate(&candidates).map(|c| (c, "far the best known of that name"))
         };
         match picked {
-            Some(((tag, posts), via)) => resolved.push(Resolved {
-                tag,
-                name: gram.clone(),
-                via,
-                post_count: posts,
-            }),
+            Some((who, via)) => resolved.push(settle(who, gram, via)),
             None => ambiguous.push(Ambiguous {
                 name: gram.clone(),
                 candidates: candidates.iter().take(5).map(|(t, _)| t.clone()).collect(),
@@ -708,6 +886,134 @@ mod tests {
             });
             println!("PARITY {line}");
         }
+    }
+
+    #[test]
+    fn a_form_the_brief_asks_for_is_kept() {
+        assert_eq!(
+            tags_of("Tokisaki Kurumi in her spirit form, smiling"),
+            ["tokisaki_kurumi_(spirit)"]
+        );
+        assert_eq!(tags_of("Tokisaki Kurumi on a rooftop"), ["tokisaki_kurumi"]);
+        // Whole words only: "spirited" is not "spirit".
+        assert_eq!(tags_of("a spirited tokisaki kurumi"), ["tokisaki_kurumi"]);
+        // An inner qualifier picks the outfit, not the series.
+        assert_eq!(
+            tags_of("Zhongli in his archon form"),
+            ["zhongli_(archon)_(genshin_impact)"]
+        );
+        assert_eq!(
+            tags_of("Zhongli from Genshin Impact"),
+            ["zhongli_(genshin_impact)"]
+        );
+        let store = fixture();
+        let hit = &resolve("Zhongli in his archon form", &store, &Options::default()).0[0];
+        assert_eq!(hit.usual.as_deref(), Some("zhongli_(genshin_impact)"));
+    }
+
+    #[test]
+    fn asking_for_a_form_never_loses_the_character() {
+        // Hina is known by her usual tag's posts; the swimsuit's own 2,423
+        // against another Hina's 596 left nobody.
+        assert_eq!(tags_of("Hina on the beach"), ["hina_(blue_archive)"]);
+        assert_eq!(
+            tags_of("Hina in a swimsuit on the beach"),
+            ["hina_(swimsuit)_(blue_archive)"]
+        );
+        // An alias that already means a form keeps it.
+        assert_eq!(
+            tags_of("Future Trunks on a rooftop"),
+            ["trunks_(future)_(dragon_ball)"]
+        );
+    }
+
+    #[test]
+    fn a_word_in_the_scene_is_not_a_form() {
+        let has = |tag: &str, by_bare: bool, brief: &str| names_form(brief, tag, by_bare);
+        let koishi = "komeiji_koishi_(cat)";
+        for brief in [
+            "Komeiji Koishi petting a cat",
+            "Komeiji Koishi, cat, garden",
+            "a cat, outfit of Komeiji Koishi",
+        ] {
+            assert!(!has(koishi, true, brief), "{brief}");
+        }
+        for brief in [
+            "Komeiji Koishi in her cat form",
+            "cat form Komeiji Koishi",
+            "komeiji_koishi_(cat), garden",
+            r"komeiji koishi \(cat\)",
+        ] {
+            assert!(has(koishi, true, brief), "{brief}");
+        }
+        let street = "shirakami_fubuki_(street)";
+        assert!(!has(street, true, "Shirakami Fubuki in a street, raining"));
+        assert!(!has(
+            "shigure_(hot_spring)_(blue_archive)",
+            false,
+            "Shigure relaxing in a hot spring"
+        ));
+        // Something worn needs no form word, but does need to be worn.
+        let hina = "hina_(swimsuit)_(blue_archive)";
+        assert!(has(hina, false, "Hina in a swimsuit, blue archive"));
+        assert!(has(hina, false, "Hina wearing her swimsuit"));
+        assert!(!has(hina, false, "Hina buying a swimsuit"));
+        assert!(has(hina, false, "Hina (blue archive), swimsuit, beach"));
+        let toki = "toki_(bunny)_(blue_archive)";
+        assert!(has(toki, false, "Toki in bunny suit, blue archive"));
+        assert!(!has(toki, false, "Toki holding a bunny, blue archive"));
+        // Two words or more straight after the name, or after "as".
+        for (tag, brief) in [
+            ("dan_heng_(imbibitor_lunae)", "Dan Heng Imbibitor Lunae"),
+            (
+                "raiden_mei_(herrscher_of_thunder)",
+                "Raiden Mei as Herrscher of Thunder",
+            ),
+            (
+                "usada_pekora_(1st_costume)",
+                "usada pekora, 1st costume, smile",
+            ),
+        ] {
+            assert!(has(tag, true, brief), "{brief}");
+        }
+        assert!(!has(
+            "hatsune_miku_(blue_archive)",
+            true,
+            "Hina, Hatsune Miku, blue archive"
+        ));
+        assert!(has(
+            "houshou_marine_(1st_costume)",
+            true,
+            "Houshou Marine in her 1st costume"
+        ));
+        // An age or gender counts beside the name, not elsewhere in the scene.
+        let young = "joseph_joestar_(young)";
+        let old = "joseph_joestar_(old)";
+        assert!(has(young, true, "a young Joseph Joestar posing"));
+        assert!(has(young, true, "Joseph Joestar, young, 1boy"));
+        assert!(has(old, true, "Joseph Joestar, old, castle"));
+        assert!(!has(old, true, "Joseph Joestar, old castle"));
+        assert!(!has(old, true, "Joseph Joestar talking to an old man"));
+        assert!(!has(
+            young,
+            true,
+            "Joseph Joestar and a young Caesar Zeppeli"
+        ));
+        // Another character's series is no form of this one.
+        assert!(!has(
+            "hatsune_miku_(blue_archive)",
+            true,
+            "Hatsune Miku with Hina from Blue Archive"
+        ));
+        // A form belongs to the name before it, not to one that comes later.
+        let brief = "Tokisaki Kurumi in her spirit form with Mari from Omori";
+        assert!(has("tokisaki_kurumi_(spirit)", true, brief));
+        assert!(!has("mari_(spirit)_(omori)", false, brief));
+        // End to end.
+        assert_eq!(
+            tags_of("Tokisaki Kurumi summoning a spirit"),
+            ["tokisaki_kurumi"]
+        );
     }
 
     #[test]
