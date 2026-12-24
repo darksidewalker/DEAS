@@ -499,6 +499,8 @@ pub struct StreamParser {
     content: String,
     calls: Vec<(Option<String>, String, String, Option<Value>)>,
     finish: Option<String>,
+    /// `[DONE]` (OpenAI) or `"done": true` (Ollama) arrived: a clean end.
+    ended: bool,
     pub stopped: bool,
     saw_any: bool,
     error: Option<String>,
@@ -512,6 +514,7 @@ impl StreamParser {
             content: String::new(),
             calls: vec![],
             finish: None,
+            ended: false,
             stopped: false,
             saw_any: false,
             error: None,
@@ -544,20 +547,22 @@ impl StreamParser {
         } else {
             let data = line.strip_prefix("data:")?.trim();
             if data == "[DONE]" {
+                self.ended = true;
                 return None;
             }
             data
         };
         let v: Value = serde_json::from_str(json).ok()?;
         self.saw_any = true;
+        // Ollama sends a text, OpenAI-shaped servers an object with a message.
+        if let Some(error) = v["error"].as_str().or(v["error"]["message"].as_str()) {
+            self.error = Some(format!(
+                "LLM server error: {}",
+                error.chars().take(300).collect::<String>()
+            ));
+            return None;
+        }
         if self.ollama {
-            if let Some(error) = v["error"].as_str() {
-                self.error = Some(format!(
-                    "LLM server error: {}",
-                    error.chars().take(300).collect::<String>()
-                ));
-                return None;
-            }
             if let Some(calls) = v["message"]["tool_calls"].as_array() {
                 for c in calls {
                     let f = &c["function"];
@@ -577,6 +582,9 @@ impl StreamParser {
             }
             if let Some(reason) = v["done_reason"].as_str() {
                 self.finish = Some(reason.to_string());
+            }
+            if v["done"].as_bool() == Some(true) {
+                self.ended = true;
             }
             let text = v["message"]["content"].as_str().unwrap_or("");
             if text.is_empty() {
@@ -640,6 +648,17 @@ impl StreamParser {
         }
         if !self.saw_any && !self.stopped {
             return Err("LLM server returned no message".into());
+        }
+        // A stream that just stops, with neither an explicit end nor a finish
+        // reason, was cut off: the model was unloaded mid-answer and the
+        // server closed the connection, and half a prompt would otherwise
+        // arrive as a finished one. An explicit end is clean even without a
+        // reason; not every OpenAI-shaped server names one.
+        if !self.stopped && !self.ended && self.finish.is_none() {
+            return Err(
+                "The answer was cut off partway: the model stopped before finishing. Try again."
+                    .into(),
+            );
         }
         let calls = self
             .calls
@@ -1233,7 +1252,7 @@ pub(super) mod tests {
             assert!(p.finish().is_err());
         }
         let mut p = StreamParser::new(false);
-        p.feed(b"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":127,\"function\":{\"name\":\"read_guide\"}}]}}]}\n");
+        p.feed(b"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":127,\"function\":{\"name\":\"read_guide\"}}]}}]}\ndata: [DONE]\n");
         assert_eq!(p.calls.len(), 128);
         assert_eq!(p.finish().unwrap().calls[0].name, "read_guide");
 
@@ -1243,6 +1262,42 @@ pub(super) mod tests {
         }
         assert!(p.calls.len() <= 128, "untrusted count allocated slots");
         assert!(p.finish().is_err());
+    }
+
+    #[test]
+    fn a_stream_that_just_stops_is_cut_off() {
+        let cut = "The answer was cut off partway: the model stopped before finishing. Try again.";
+        // OpenAI shape: text, then the connection closes.
+        let mut p = StreamParser::new(false);
+        p.feed(b"data: {\"choices\":[{\"delta\":{\"content\":\"1girl, solo, sil\"}}]}\n\n");
+        assert_eq!(p.finish().err().as_deref(), Some(cut));
+        // An error in the middle keeps the server's own reason.
+        let mut p = StreamParser::new(false);
+        p.feed(b"data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\ndata: {\"error\":{\"message\":\"out of memory\"}}\n\ndata: [DONE]\n\n");
+        assert_eq!(
+            p.finish().err().as_deref(),
+            Some("LLM server error: out of memory")
+        );
+        // [DONE] with no finish reason is a clean end.
+        let mut p = StreamParser::new(false);
+        p.feed(b"data: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\ndata: [DONE]\n\n");
+        assert_eq!(p.finish().unwrap().content, "done");
+        // A finish reason with no [DONE] is a clean end too.
+        let mut p = StreamParser::new(false);
+        p.feed(b"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n");
+        assert_eq!(p.finish().unwrap().content, "ok");
+        // Ollama: chunks with done false, then nothing.
+        let mut p = StreamParser::new(true);
+        p.feed(b"{\"message\":{\"content\":\"half a \"},\"done\":false}\n");
+        assert_eq!(p.finish().err().as_deref(), Some(cut));
+        let mut p = StreamParser::new(true);
+        p.feed(b"{\"message\":{\"content\":\"whole\"},\"done\":true}\n");
+        assert_eq!(p.finish().unwrap().content, "whole");
+        // The person pressing Stop is not a cut-off.
+        let mut p = StreamParser::new(false);
+        p.feed(b"data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n");
+        p.stopped = true;
+        assert!(p.finish().is_ok());
     }
 
     #[test]
@@ -1357,6 +1412,44 @@ pub(super) mod tests {
         };
         let reply = round(r).await.unwrap();
         assert_eq!(reply.content, "ok");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_retried_stream_that_just_stops_is_cut_off() {
+        let error_body = r#"{"error":{"code":"unsupported_parameter","message":"presencePenalty is not supported"}}"#;
+        let error = format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{error_body}",
+            error_body.len()
+        );
+        let half = "data: {\"choices\":[{\"delta\":{\"content\":\"half a \"}}]}\n\n";
+        let (url, _received, server) = fixture(vec![error, complete(half)]).await;
+        let config = LlmConfig {
+            provider: Provider::Openai,
+            base_url: url,
+            api_key: String::new(),
+        };
+        let messages: Vec<Value> = vec![];
+        let mut seen = String::new();
+        let err = stream_round(
+            Round {
+                config: &config,
+                model: "qwen3",
+                messages: &messages,
+                tools: None,
+                temperature: None,
+                top_p: None,
+                presence_penalty: Some(1.5),
+                max_tokens: None,
+                timeout: Duration::from_secs(2),
+            },
+            &mut |t: &str| seen.push_str(t),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(seen, "half a ");
+        assert!(err.contains("cut off partway"), "{err}");
         server.await.unwrap();
     }
 

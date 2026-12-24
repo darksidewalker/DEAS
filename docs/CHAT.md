@@ -69,6 +69,7 @@ With a search mode chosen, the **Search** button appears beside the message box.
 
 - *"Chat needs a model…"*: pick a local GGUF in the model menu, or set an Ollama or OpenAI-compatible server under **Backend → LLM backend**.
 - *"The LLM took too long to answer"*: the server may be loading the model or busy with another job; press **Retry**.
+- *"The answer was cut off partway"*: the LLM server closed the answer before the model finished, for example because another app made it unload the model. The half answer is not kept; press **Retry**.
 - Search says *"refused the JSON request (403)"*: enable JSON in SearXNG's `settings.yml`.
 - *"Not drawn: The backend is not running…"* (or no checkpoint, or not text-to-image): fix what it names in Studio → Generate, then **Draw again** or ask again.
 - *"Generate could not start this picture"*: Generate’s own message says why (shown in Studio → Generate and in **Logs**).
