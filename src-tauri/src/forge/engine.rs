@@ -451,6 +451,7 @@ pub async fn write(
             mode.as_deref(),
             controls,
             &req.brief,
+            "",
             &mut segs,
             &mut warnings,
             &mut fixes,
@@ -602,6 +603,7 @@ pub async fn revise(
         p.mode.as_deref(),
         &p.controls,
         &req.write.brief,
+        refine.unwrap_or(""),
         &mut out,
         &mut warnings,
         &mut fixes,
@@ -1066,6 +1068,8 @@ fn post_process(
     mode: Option<&str>,
     controls: &Controls,
     brief: &str,
+    // The change request of a refine: what it asks for is the person's too.
+    refine: &str,
     segs: &mut [Segment],
     warnings: &mut Vec<String>,
     fixes: &mut Vec<String>,
@@ -1154,14 +1158,21 @@ fn post_process(
     if let Some(s) = segs.iter_mut().find(|s| s.label == "Positive prompt") {
         let mut protected = spared_refs.clone();
         protected.push(brief);
-        let out = clean::clean_positive(&s.body, known, &protected);
-        if !out.duplicates.is_empty() || !out.invented.is_empty() {
+        protected.push(refine);
+        // The detail level's own name written back as a tag ("standard
+        // detail"). Only exact items; a sentence is never touched.
+        let leaked_tags = clean::detail_label_tags(model.entry.get("detail_levels"));
+        let out = clean::clean_positive(&s.body, known, &protected, &leaked_tags);
+        if !out.duplicates.is_empty() || !out.invented.is_empty() || !out.leaked.is_empty() {
             s.body = out.text;
             if !out.duplicates.is_empty() {
                 fixes.push(format!("removed {} duplicate tag(s)", out.duplicates.len()));
             }
             if !out.invented.is_empty() {
                 fixes.push(format!("removed invented {}", out.invented.join(", ")));
+            }
+            if !out.leaked.is_empty() {
+                fixes.push(format!("removed setting names {}", out.leaked.join(", ")));
             }
         }
     }
@@ -1782,6 +1793,7 @@ mod tests {
             None,
             &Controls::default(),
             "a walker in a hall",
+            "",
             &mut segs,
             &mut warnings,
             &mut fixes,

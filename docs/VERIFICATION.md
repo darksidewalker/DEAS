@@ -151,6 +151,10 @@ e8d13a193ce3efe51538d92f956e5364daa76ee297a96110ccc029276a428926  BUILD-MANIFEST
 03987eb4e4146b76856f60e1ed5d6e1c4b25cf79139b369d7fb73faeec4657c5  deas-linux-amd64
 ```
 
+## A detail level's name is not a tag (2026-12-24, 0.4.31 working tree)
+
+Checked with a real model (Qwen3.8 27B): it is rare. On main 1 of 12 Illustrious prompts at levels 5 and 7 kept `rich detail` (level 7 is "Rich"). With the change 1 of 12 at level 7 had it, and it was removed with the note `removed setting names rich detail`.
+
 ## Release 0.4.29 (published 2026-12-22)
 
 Local unsigned build of `fa31b2fa` in a separate worktree (no hosted CI); tag `v0.4.29` on both remotes; draft first, all four asset digests compared server-side, then downloaded again and checked with `SHA256SUMS`.
