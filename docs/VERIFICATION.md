@@ -1,5 +1,18 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.31 (published)
+
+GitHub release `v0.4.31` (Latest), source commit `49c6f20cef7d339fb3675b94b527a2dff091731f`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39.
+
+- `deas-linux-amd64` `04f52d49e6bf820119e8cc2f30474bf0a187616f3dc6875f225a31ff0c01898b`
+- `deas.exe` `2ca9e65e395e9e5c5a87110622074585e402c60b85650dcc891101b013e9a191`
+- `BUILD-MANIFEST.json` `749222d095abe481160387fdaed815f43cd5864e9b08e614f5d923514d729936`
+- `SHA256SUMS` `3d146bf6c7ce1d7399e8d42847687a18dc06b7ca37e2d09ce555fb43f1c9d553`
+
+**Launched before publishing**, empty profile: Linux main window with content; Windows 11 through WebView2 (18,796 characters of interface, version 0.4.31, screenshot looked at). An existing profile was not tried.
+
+**Gates:** typecheck, core, layout, fmt, clippy (Linux debug and release, Windows target), Rust serial. The full UI suite had one failure that passed alone; its too-early check is fixed in the release commit and that file was run again. The Python tool tests failed only on an untracked local file.
+
 ## Qwen Image 2.1 after ComfyUI 0.50, issue #119 (2026-12-24)
 
 Throwaway backend on Linux (32 GB test GPU, Torch 2.14.1+cu130, no custom nodes), one prompt, euler/simple, 25 steps, CFG 1, text-to-image and one-reference edits at 1024, 1440 and 2048 px square.
