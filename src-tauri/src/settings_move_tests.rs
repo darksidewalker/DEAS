@@ -347,8 +347,8 @@ fn a_move_larger_than_the_drive_is_refused() {
 fn windows_paths_compare_without_case_and_junctions_are_refused() {
     let f = Fixture::new();
     assert_eq!(
-        comparable(Path::new(r"\\?\C:\Users\A")),
-        comparable(Path::new("c:/users/a"))
+        comparable(Path::new(r"\\?\C:\Users\testacct")),
+        comparable(Path::new("c:/users/testacct"))
     );
     let mut folders = f.folders();
     folders.models = Some(f.source().to_str().unwrap().to_uppercase());
