@@ -71,6 +71,7 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
   native_download_status:{state:'idle',completed:0,total:0,bytesDownloaded:0,error:null,jobs:[]},
   native_settings_read:{},
   native_model_scan_status:{state:'idle',id:'',total:0,completed:0,failed:0},
+  native_models_civitai_ids:[],
   native_models_scan:[{name:'video-cover.safetensors',category:'loras',path:'/fixture/models/loras/video-cover.safetensors',
     size:100,info:{civitai:{name:'Video cover fixture',version:'1',modelId:1,versionId:1,nsfw:false,trainedWords:[],
       preview:'https://image.civitai.com/library-preview-fixture.mp4',previewKind:'video'}}}],

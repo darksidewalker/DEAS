@@ -21,6 +21,7 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
  if(c==='native_model_scan_status'){f.calls.push({command:c,args:clone(a??{})});return {state:'idle',completed:0,total:0,remaining:0,failed:0};}
  if(c==='native_settings_read'){f.calls.push({command:c,args:clone(a??{})});return {models:'/fixture/models'};}
  if(c==='native_models_scan'){f.calls.push({command:c,args:clone(a??{})});return clone(f.models);}
+ if(c==='native_models_civitai_ids')return [];
  if(c==='native_model_family_write'){
   f.calls.push({command:c,args:clone(a??{})});
   if(Object.keys(a).sort().join(',')!=='family,path')return fail('unexpected metadata payload');
