@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {useI18n} from '../../i18n/I18nProvider';
 import {cancelForge,findPeople,forgeError,forgePicture,labelCharacters,readPeopleBoxes,type H3Reference,type PeopleBox} from '../../lib/forge';
-import {ModelSelect,useForgeModels} from '../forge/ForgeButton';
+import {ModelSelect,PictureHost,useForgeModels} from '../forge/ForgeButton';
 
 /** Explicit vision operation; candidates never overwrite manual boxes until Apply. */
 export function PeopleDetector({endpoint,root,reference,onApply}:{endpoint:string;root?:string;reference:H3Reference;onApply:(boxes:PeopleBox[])=>void}){
@@ -36,7 +36,7 @@ export function PeopleDetector({endpoint,root,reference,onApply}:{endpoint:strin
  const candidates=found?.fit===fit?found:null;
  return <div className="people-detector" data-people-detector>
   <p className="media-help">{t(ready?'forge.detectHelp':'forge.detectInput')}</p>
-  {ready&&<ModelSelect forge={forge}/>}
+  {ready&&<><ModelSelect forge={forge}/><PictureHost root={root} model={forge.model}/></>}
   {busy?<button type="button" onClick={cancel}>{t('forge.cancel')}</button>:<button type="button" disabled={!ready||!forge.model} onClick={()=>void run()}>{t('forge.detect')}</button>}
   {busy&&<span role="status">{t('forge.detecting')}</span>}
   {cancelled&&<span role="status">{t('forge.detectCancelled')}</span>}
