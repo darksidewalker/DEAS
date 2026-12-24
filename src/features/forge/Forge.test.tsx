@@ -1174,3 +1174,78 @@ it('standalone Forge samples a video frame and copies only that frame on write',
  expect(vi.mocked(invoke).mock.calls.some(([c, a]) => c === 'native_media_copy_in' && (a as {path:string}).path === '/tmp/forge-frame.png')).toBe(true);
  expect(forgeCalls().find(c => c.route === 'write')!.body).toMatchObject({ images: ['forge-frame.png'] });
 });
+
+it.each([[2, /^Pictures the model looked at: 2$/], [0, 'This model cannot see pictures; it wrote from the text only.'], [undefined, null]] as const)('H3 Forge reports what the model really saw (saw_images %s), in the run and standalone', async (saw_images, text) => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((c, a) => c === 'native_forge' && (a as { route: string }).route === 'h3' ? Promise.resolve({ simple_prompt: 'draft', warnings: [], ...(saw_images === undefined ? {} : { saw_images }) }) : base(c, a));
+  const run: H3Context = { mode: 'I2VA', duration: 5, canvas: { width: 1024, height: 576 }, references: [{ kind: 'image', role: 'keyframe', path: 'a.png' }], easy: false };
+  const note = () => document.querySelector('[data-forge-saw]')?.textContent ?? null;
+  const same = () => text === null ? expect(note()).toBeNull() : expect(note()).toMatch(text);
+  const view = render(<I18nProvider><ForgeButton inline endpoint="" root="/env" dialect="MiniMax H3" value="a walk" onApply={vi.fn()} h3={run}/></I18nProvider>);
+  await screen.findByRole('option', { name: 'qwen' });
+  expect(note()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+  await screen.findByDisplayValue('draft');
+  same();
+  view.unmount();
+  localStorage.setItem('deas.pref.forge.target', JSON.stringify('MiniMax H3')); localStorage.setItem('deas.pref.forge.h3.mode', JSON.stringify('I2VA')); localStorage.setItem('deas.pref.forge.brief', JSON.stringify('a walk'));
+  render(<I18nProvider><PromptForge endpoint="" root="/env" inputDir="/env/input" onSend={vi.fn()}/></I18nProvider>);
+  await screen.findByRole('option', { name: 'qwen' });
+  fireEvent.click(await waitFor(() => { const el = document.querySelector<HTMLElement>('.forge-media button[data-media="image"]'); expect(el).toBeTruthy(); return el!; }));
+  fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+  await screen.findByDisplayValue('draft');
+  same();
+});
+
+it('H3 Forge claims no vision for labelled pictures that were not shown, and says videos stay unseen', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((c, a) => c === 'native_forge' && (a as { route: string }).route === 'h3' ? Promise.resolve({ simple_prompt: 'draft', warnings: [], saw_images: 0 }) : base(c, a));
+  const picture = { kind: 'image' as const, path: 'a.png', role: 'subject', subject_group: 'A', easy_role: 'character-1' };
+  const view = (h3: H3Context) => <I18nProvider><ForgeButton inline endpoint="" root="/env" dialect="MiniMax H3" value="a walk" onApply={vi.fn()} h3={h3}/></I18nProvider>;
+  const run: H3Context = { mode: 'REF2VA', duration: 5, canvas: { width: 1024, height: 576 }, references: [picture], easy: true };
+  const { rerender } = render(view(run));
+  await screen.findByRole('option', { name: 'qwen' });
+  expect(document.querySelector('[data-forge-unseen]')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+  await screen.findByDisplayValue('draft');
+  expect(document.querySelector('[data-forge-saw]')).toBeNull(); // the switch is off, so blind is what was asked for
+  rerender(view({ ...run, easy: false, references: [picture, { kind: 'video', role: 'motion', stream: 'both' }] }));
+  expect(document.querySelector('[data-forge-unseen]')!.textContent).toContain('Videos and sound are not shown to the writer.');
+});
+
+it.each([['http://192.0.2.7:11434', '192.0.2.7'], ['http://127.0.0.1:11434', ''], ['http://localhost:8080/v1', ''], ['http://[::1]:11434', '']])('pictures bound for %s name the server only when it is another machine', async (baseUrl, host) => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((c, a) => c === 'native_llm_read' ? Promise.resolve({ provider: 'ollama', baseUrl }) : base(c, a));
+  const run: H3Context = { mode: 'I2VA', duration: 5, canvas: { width: 1024, height: 576 }, references: [{ kind: 'image', role: 'keyframe', path: 'a.png' }], easy: false };
+  render(<I18nProvider><ForgeButton inline endpoint="" root="/env" dialect="MiniMax H3" value="a walk" onApply={vi.fn()} h3={run}/></I18nProvider>);
+  await screen.findByRole('option', { name: 'qwen' });
+  if (host) expect((await screen.findByText(/^The pictures are sent to/)).textContent).toContain(host);
+  else { await act(async () => {}); expect(document.querySelector('[data-forge-picture-host]')).toBeNull(); }
+  expect(forgeCalls().every(c => c.route === 'models')).toBe(true);
+});
+
+it('standalone Forge keeps the newest frame of the right video and names a frame it cannot read', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  const frames = new Map<number, (path: string) => void>();
+  vi.mocked(invoke).mockImplementation((async (command: string, args?: Record<string, any>) => {
+    if (command === 'native_media_list') return { ...(await base(command, args) as object), entries: ['clip.mp4', 'bad.mp4'].map(name => ({ name, path: `/env/input/${name}`, kind: 'file', symlink: false, media: 'video', size: 1, modified: 1 })) };
+    if (command === 'native_analysis_frames_open') { if (args!.path.includes('bad')) throw new Error('ANALYSIS: no readable video stream'); return { name: 'clip.mp4', width: 704, height: 1024, fps: 24, count: 240, duration: 10, stride: 1, thumbs: [] }; }
+    if (command === 'native_analysis_frame') return args!.index === 0 ? '/tmp/0.png' : new Promise(resolve => frames.set(args!.index, resolve));
+    return base(command, args);
+  }) as never);
+  localStorage.setItem('deas.pref.forge.target', JSON.stringify('Wan 2.2'));
+  render(<I18nProvider><PromptForge endpoint="" root="/env" inputDir="/env/input" onSend={vi.fn()}/></I18nProvider>);
+  await screen.findByRole('option', { name: 'qwen' });
+  const tile = (name: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(`.forge-media button[title="${name}"]`); expect(el).toBeTruthy(); return el!; });
+  fireEvent.click(await tile('clip.mp4'));
+  const seconds = await waitFor(() => { const el = document.querySelector<HTMLInputElement>('[data-forge-frame-seconds]'); expect(el).toBeTruthy(); return el!; });
+  fireEvent.change(seconds, { target: { value: '1' } }); fireEvent.change(seconds, { target: { value: '2' } });
+  await waitFor(() => expect(frames.size).toBe(2));
+  await act(async () => { frames.get(48)!('/tmp/48.png'); });
+  await act(async () => { frames.get(24)!('/tmp/24.png'); }); // the older request answers last
+  expect(document.querySelector('.forge-pictures img')!.getAttribute('src')).toBe('/tmp/48.png');
+  expect(seconds.value).toBe('2');
+  fireEvent.click(await tile('bad.mp4'));
+  expect((await screen.findByText(/This video frame could not be read/)).textContent).toContain('no readable video stream');
+  expect(document.querySelectorAll('.forge-pictures li')).toHaveLength(1);
+});
