@@ -45,17 +45,25 @@ export function chatRenderSize(ask: RenderAsk, model: Size, current: Size, grid:
   return validCanvas(size) ? size : null;
 }
 export interface ChatMessage { role: 'user' | 'assistant'; content: string; pictures: number; prompts: WrittenPrompt[]; citations: ChatHit[]; tools: string[]; at: number }
-export interface ChatThread { id: string; title: string; model: string; created: number; updated: number; messages: ChatMessage[] }
+export interface ChatThread { id: string; title: string; model: string; created: number; updated: number; messages: ChatMessage[]; compacted?: ChatCompacted | null }
+/** The older part the model now gets as a summary: messages before `upto`, or a whole earlier chat. */
+export interface ChatCompacted { upto: number; summary: string; fromTitle?: string | null }
+/** How full the model's context would be with a message; tokens are estimates on the high side. `limit` null = the server has not said. */
+export interface ChatContext { limit: number | null; used: number; askAt: number; fullAt: number; parts: { conversation: number; pictures: number; summary: number; instructions: number; work: number; search: number }; canCompact: boolean; canContinue: boolean }
+/** What the person chose for a long chat. */
+export type LongChat = 'keep' | 'compact' | 'new';
 export interface ChatSummary { id: string; title: string; updated: number; count: number; pinned?: boolean }
 export interface ChatSettings { search: 'off' | 'duckduckgo' | 'searxng'; searxngUrl: string }
 export type ChatEvent =
-  | { event: 'chat'; id: string; title: string }
+  | { event: 'chat'; id: string; title: string; compacted?: ChatCompacted | null }
+  /** Nothing was sent or saved: ask what to do with this long chat. */
+  | { event: 'long'; report: ChatContext }
   | { event: 'searched'; query: string; results: ChatHit[]; detail: string | null }
   | { event: 'status'; state: string; detail: string | null }
   | { event: 'text'; text: string }
   | { event: 'prompt'; prompt: WrittenPrompt }
   | { event: 'done'; message: ChatMessage };
-export interface ChatSend { id?: string; message: string; model: string; pictures: string[]; context?: string; search: boolean; studio?: ChatStudio & { endpoint?: string; writerModel?: string }; /** Answer the last question again (its answer is dropped; `message` is ignored). */ retry?: boolean }
+export interface ChatSend { id?: string; message: string; model: string; pictures: string[]; context?: string; search: boolean; studio?: ChatStudio & { endpoint?: string; writerModel?: string }; /** Answer the last question again (its answer is dropped; `message` is ignored). */ retry?: boolean; longChat?: LongChat }
 
 /** One turn, streamed: `onEvent` sees the text as it is written. Resolves with the finished answer. */
 export function sendChat(root: string, request: ChatSend, onEvent: (e: ChatEvent) => void) {
@@ -63,6 +71,8 @@ export function sendChat(root: string, request: ChatSend, onEvent: (e: ChatEvent
   channel.onmessage = onEvent;
   return invoke<ChatMessage>('native_chat_send', { root, request, onEvent: channel });
 }
+/** The count behind the ring: exactly what sending `request` would be asked by. Sends and saves nothing. */
+export const chatContext = (root: string, request: ChatSend) => invoke<ChatContext>('native_chat_context', { root, request });
 export const cancelChat = (id: string) => invoke<boolean>('native_chat_cancel', { id });
 export const listChats = (root: string) => invoke<ChatSummary[]>('native_chat_list', { root });
 export const getChat = (root: string, id: string) => invoke<ChatThread>('native_chat_get', { root, id });

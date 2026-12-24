@@ -45,6 +45,7 @@
 .chat-compose textarea { resize: none; font-size: 13px; line-height: 1.45; padding: 10px 12px; }
 .chat-compose-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .chat-compose-bar .action-button { margin-left: auto; min-width: 6rem; }
+.chat-compose-bar .chat-ring + .action-button { margin-left: 0; }
 .chat-compose-bar .action-button:disabled { opacity: .45; cursor: default; }
 .chat-attach { cursor: pointer; }
 .chat-attach input { display: none; }
@@ -70,3 +71,23 @@
 .chat-menu button:disabled { opacity: 0.5; cursor: default; }
 .chat-row-pin { font-size: 0.85em; }
 .chat-retry { display: flex; justify-content: flex-start; }
+/* The ring beside Send: blue while there is room, amber from 70 %, red when full, plain when the size is not known. */
+.chat-ring { --ring: var(--blue); position: relative; flex: none; margin-left: auto; width: 22px; height: 22px; border-radius: 50%; }
+.chat-ring[data-chat-ring="high"] { --ring: var(--warn); }
+.chat-ring[data-chat-ring="full"] { --ring: var(--danger-2); }
+.chat-ring svg { display: block; transform: rotate(-90deg); fill: none; stroke: var(--line); stroke-width: 3; }
+.chat-ring .chat-ring-fill { stroke: var(--ring); }
+.chat-ring-card { position: absolute; right: -8px; bottom: calc(100% + 10px); z-index: 30; display: grid; gap: 6px; width: min(260px, 70vw); padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--text-2); box-shadow: 0 8px 24px rgb(var(--shadow-rgb) / 0.35); font-size: 12px; line-height: 1.4; visibility: hidden; pointer-events: none; }
+.chat-ring:is(:hover, :focus-visible) .chat-ring-card { visibility: visible; }
+.chat-ring-card strong { color: var(--chalk); font-size: 14px; }
+.chat-ring-card dl { display: grid; gap: 2px; margin: 0; }
+.chat-ring-card dl div { display: flex; justify-content: space-between; gap: 12px; }
+.chat-ring-card dd { margin: 0; font-variant-numeric: tabular-nums; }
+.chat-long[open] { display: grid; gap: .7rem; }
+.chat-long h4 { margin: 0; font-size: 1rem; }
+.chat-long .chat-long-choice { display: grid; gap: 2px; padding: 10px 12px; text-align: left; font-size: 12px; }
+.chat-long .chat-long-choice span { color: var(--text-2); font-weight: 400; }
+.chat-long .confirm-actions { margin-top: 0; }
+.chat-compacted { flex: none; padding: 6px 10px; border-block: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.chat-compacted summary { cursor: pointer; }
+.chat-compacted p { margin: 8px 0 4px; white-space: pre-wrap; color: var(--text-2); }

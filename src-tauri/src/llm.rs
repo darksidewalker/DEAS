@@ -970,6 +970,14 @@ pub struct LocalRunner {
     root: std::path::PathBuf,
     worker: tokio::sync::Mutex<Option<LocalWorker>>,
 }
+/// The context each local model was loaded with last: it follows the free memory.
+static LOCAL_CONTEXT: std::sync::Mutex<std::collections::BTreeMap<String, u32>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub(crate) fn local_context(model: &str) -> Option<u32> {
+    let known = LOCAL_CONTEXT.lock().unwrap_or_else(|e| e.into_inner());
+    known.get(model).copied()
+}
+
 impl LocalRunner {
     pub fn new(root: &Path) -> Self {
         Self {
@@ -1019,10 +1027,25 @@ impl LocalRunner {
             stdout: tokio::io::BufReader::new(stdout),
         };
         let projector = vision_projector(&path);
-        worker
+        let ready = worker
             .exchange(&json!({ "modelPath": path, "mmproj": projector }))
             .await?;
+        if let Some(n) = ready["context"].as_u64() {
+            let mut known = LOCAL_CONTEXT.lock().unwrap_or_else(|e| e.into_inner());
+            known.insert(model.to_string(), n as u32);
+        }
         Ok(worker)
+    }
+
+    /// Loads the model for the rounds to come, if it is not loaded yet.
+    pub async fn load(&self, model: &str) -> Result<(), String> {
+        let mut slot = self.worker.lock().await;
+        if slot.as_ref().is_none_or(|w| w.model != model) {
+            // Free the old model before the new one needs its memory.
+            *slot = None;
+            *slot = Some(self.open(model).await?);
+        }
+        Ok(())
     }
 
     /// One chat round; the answer's text and finish reason.

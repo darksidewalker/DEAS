@@ -10,6 +10,7 @@ pub mod canon;
 pub mod character;
 pub mod chat;
 pub mod clean;
+pub mod context;
 pub mod data;
 pub mod engine;
 pub mod gpu_swap;

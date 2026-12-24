@@ -287,6 +287,7 @@ fn main() {
             deas::forge::engine::native_forge_layout_rewrite,
             deas::forge::assistant::native_chat_send,
             deas::forge::assistant::native_chat_cancel,
+            deas::forge::assistant::native_chat_context,
             deas::forge::assistant::native_chat_list,
             deas::forge::assistant::native_chat_get,
             deas::forge::assistant::native_chat_rename,

@@ -15,7 +15,7 @@
 //! the turn they arrive in only and never written to disk.
 
 use super::engine::{self, data_dir, Data, WriteRequest, ROUND_TIMEOUT};
-use super::{chat, search, tools};
+use super::{chat, context, search, tools};
 use crate::llm::{LlmConfig, Provider};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -200,6 +200,9 @@ pub struct Chat {
     /// Pinned to the top of the list (PromptForge's Pin to top).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// Set once the person had the older part summarised; `messages` keeps all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compacted: Option<context::Compacted>,
     pub messages: Vec<Message>,
 }
 
@@ -223,6 +226,11 @@ pub enum ChatEvent {
     Chat {
         id: String,
         title: String,
+        compacted: Option<context::Compacted>,
+    },
+    /// Nothing was sent or saved: the page asks what to do with a long chat.
+    Long {
+        report: context::Report,
     },
     Searched {
         query: String,
@@ -244,7 +252,7 @@ pub enum ChatEvent {
     },
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SendRequest {
     #[serde(default)]
@@ -266,6 +274,9 @@ pub struct SendRequest {
     /// `message` is ignored. `pictures` are the ones the page still holds for that question.
     #[serde(default)]
     pub retry: bool,
+    /// The answer to `ChatEvent::Long`: "keep", "compact" or "new".
+    #[serde(default)]
+    pub long_chat: Option<String>,
 }
 
 fn now() -> u64 {
@@ -360,6 +371,20 @@ fn title_from(text: &str, pictures: usize) -> String {
         t = format!("{}…", t.trim_end());
     }
     t
+}
+
+pub(super) fn new_chat(text: &str, pictures: usize, model: &str) -> Chat {
+    let t = now();
+    Chat {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: title_from(text, pictures),
+        model: model.to_string(),
+        created: t,
+        updated: t,
+        pinned: false,
+        compacted: None,
+        messages: vec![],
+    }
 }
 
 // ── tools ───────────────────────────────────────────────────────────────────
@@ -823,7 +848,7 @@ fn renderer(req: &SendRequest) -> Option<(&str, &str)> {
     Some((s.checkpoint.as_str(), dialect))
 }
 
-fn tool_definitions(data: &Data, req: &SendRequest) -> Vec<Value> {
+pub(super) fn tool_definitions(data: &Data, req: &SendRequest) -> Vec<Value> {
     let names: Vec<String> = guides(data).into_iter().map(|(k, _)| k).collect();
     let mut out = vec![];
     if let Some((checkpoint, dialect)) = renderer(req) {
@@ -892,7 +917,12 @@ fn swap_sentence(text: &str, from: &str, to: &str) -> String {
     text.to_string()
 }
 
-fn system_prompt(data: &Data, req: &SendRequest, searched: bool, search_on: bool) -> String {
+pub(super) fn system_prompt(
+    data: &Data,
+    req: &SendRequest,
+    searched: bool,
+    search_on: bool,
+) -> String {
     // Upstream writes prompts for models without a writer itself; DEAS never does.
     let base = swap_sentence(
         data.pack.shared.chat.as_deref().unwrap_or("You are the assistant inside DEAS, a local desktop studio for AI images and video. Answer directly and accurately."),
@@ -941,11 +971,17 @@ fn system_prompt(data: &Data, req: &SendRequest, searched: bool, search_on: bool
 }
 
 /// The stored conversation as the model sees it. Only this turn's pictures go up.
-fn history(chat: &Chat, pictures: &[String], lead: Option<&str>, ollama: bool) -> Vec<Value> {
+pub(super) fn history(
+    chat: &Chat,
+    pictures: &[String],
+    lead: Option<&str>,
+    ollama: bool,
+) -> Vec<Value> {
     let last = chat.messages.len().saturating_sub(1);
     chat.messages
         .iter()
         .enumerate()
+        .skip(context::start(chat))
         .flat_map(|(i, m)| {
             if i == last && m.role == "user" {
                 let text = match lead {
@@ -1072,18 +1108,7 @@ pub async fn send(
     let mut chat = match (retried, req.id.as_deref()) {
         (Some(chat), _) => chat,
         (None, Some(id)) => load(root, id)?,
-        (None, None) => {
-            let t = now();
-            Chat {
-                id: uuid::Uuid::new_v4().to_string(),
-                title: title_from(&text, req.pictures.len()),
-                model: req.model.clone(),
-                created: t,
-                updated: t,
-                pinned: false,
-                messages: vec![],
-            }
-        }
+        (None, None) => new_chat(&text, req.pictures.len(), &req.model),
     };
     if !req.retry {
         chat.messages.push(Message {
@@ -1096,26 +1121,38 @@ pub async fn send(
             at: now(),
         });
     }
+    let stop = Arc::new(AtomicBool::new(false));
+    // A long chat is asked about, or shortened as the person chose, before anything is saved.
+    // Stop works from here on, under the id the page knows.
+    let asked = chat.id.clone();
+    hold(&asked, Some(&stop));
+    let search_on = search::read(root).enabled();
+    let room = context::make_room(data, config, &req, &mut chat, search_on, &stop, emit).await;
+    hold(&asked, None);
+    room?;
     chat.model = req.model.clone();
     chat.updated = now();
     // Saved before anything is generated: the question survives a failed answer.
     save(root, &chat)?;
+    hold(&chat.id, Some(&stop));
     emit(ChatEvent::Chat {
         id: chat.id.clone(),
         title: chat.title.clone(),
+        compacted: chat.compacted.clone(),
     });
 
-    let stop = Arc::new(AtomicBool::new(false));
-    stop_flags()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(chat.id.clone(), stop.clone());
     let result = answer(root, data, config, &req, &mut chat, &stop, ollama, emit).await;
-    stop_flags()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&chat.id);
-    result
+    hold(&chat.id, None);
+    result.map_err(context::explain)
+}
+
+/// Makes `native_chat_cancel` reach this turn, or lets go of it again.
+fn hold(id: &str, stop: Option<&Arc<AtomicBool>>) {
+    let mut flags = stop_flags().lock().unwrap_or_else(|e| e.into_inner());
+    match stop {
+        Some(stop) => flags.insert(id.to_string(), stop.clone()),
+        None => flags.remove(id),
+    };
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1163,11 +1200,14 @@ async fn answer(
         }
     }
 
-    let mut messages = vec![
-        json!({ "role": "system", "content": system_prompt(data, req, searched, settings.enabled()) }),
-    ];
+    let mut system = system_prompt(data, req, searched, settings.enabled());
+    if chat.compacted.is_some() {
+        system = [system, context::block(chat)].join(super::pack::SEPARATOR);
+    }
+    let mut messages = vec![json!({ "role": "system", "content": system })];
     messages.extend(history(chat, &req.pictures, lead.as_deref(), ollama));
     let defs = tool_definitions(data, req);
+    let size = context::known(config, &req.model);
     let mut reply = String::new();
     let mut prompts = vec![];
     let mut used = vec![];
@@ -1231,10 +1271,7 @@ async fn answer(
                 // "Now make it teal" says nothing about size and means the same picture: an ask
                 // without a size keeps the last one asked for in this chat (the LLM does not repeat it).
                 let ask = if ask.aspect.is_none() && ask.resolution.is_none() {
-                    chat.messages
-                        .iter()
-                        .rev()
-                        .flat_map(|m| m.prompts.iter().rev())
+                    context::written(chat)
                         .find_map(|p| {
                             p.render
                                 .clone()
@@ -1267,7 +1304,7 @@ async fn answer(
                         } else {
                             let previous = same
                                 .then(|| {
-                                    chat.messages.iter().rev().flat_map(|m| m.prompts.iter().rev()).find(|p| {
+                                    context::written(chat).find(|p| {
                                         p.target.eq_ignore_ascii_case(dialect)
                                             || native_key(dialect).is_some_and(|k| p.target == k)
                                     })
@@ -1402,6 +1439,11 @@ async fn answer(
                 }
                 other => format!("There is no tool called {other}."),
             };
+            let content = if context::fits(&messages, &defs, &content, size) {
+                content
+            } else {
+                "This was not read: this chat has no room left for it. Answer from what you have, say what was not read, and suggest a new chat for the rest.".into()
+            };
             messages.push(chat::tool_result(call, &content));
         }
     }
@@ -1455,8 +1497,26 @@ pub async fn native_chat_send(
     chat::with_local_runner(&root, send(&root, &data, &config, request, &mut emit))
         .await
         .inspect_err(|e| {
-            crate::logs::push(crate::logs::Source::Deas, &format!("ERROR: Chat: {e}"));
+            // The question about a long chat and Stop are not failures.
+            if e != context::ASKED && e != context::STOPPED {
+                crate::logs::push(crate::logs::Source::Deas, &format!("ERROR: Chat: {e}"));
+            }
         })
+}
+
+/// How full the model's context would be with this message; sends and saves nothing.
+#[tauri::command]
+pub async fn native_chat_context(
+    root: String,
+    request: SendRequest,
+) -> Result<context::Report, String> {
+    let root = env_root(&root)?;
+    let config = crate::llm::read(&root)?;
+    let dir = data_dir(&root);
+    let data = tokio::task::spawn_blocking(move || Data::load(&dir))
+        .await
+        .map_err(|_| "Prompt Forge data failed to load")??;
+    context::report(&root, &data, &config, &request).await
 }
 
 #[tauri::command]
@@ -1621,6 +1681,7 @@ mod tests {
             search: false,
             studio: None,
             retry: false,
+            long_chat: None,
         }
     }
 
@@ -1815,6 +1876,7 @@ mod tests {
                 search: false,
                 studio: None,
                 retry: false,
+                long_chat: None,
             },
             &mut |_| {},
         )
@@ -1894,6 +1956,7 @@ mod tests {
             search: false,
             studio: None,
             retry: false,
+            long_chat: None,
         };
         let system = system_prompt(&data, &request, false, false);
         assert!(!system.contains("A prompt for anything else, write yourself."));
@@ -2114,6 +2177,7 @@ mod tests {
                         search: false,
                         studio: studio.clone(),
                         retry: false,
+                        long_chat: None,
                     },
                     &mut |e| events.push(e),
                 ),
@@ -2223,6 +2287,7 @@ mod tests {
                 search: true,
                 studio: None,
                 retry: false,
+                long_chat: None,
             },
             &mut emit,
         );
@@ -2292,6 +2357,7 @@ mod tests {
                     search: false,
                     studio: None,
                     retry: false,
+                    long_chat: None,
                 },
                 &mut emit,
             );
@@ -2343,6 +2409,7 @@ mod tests {
             search: false,
             studio: None,
             retry: true,
+            long_chat: None,
         };
         let config = |base_url: String| LlmConfig {
             provider: Provider::Openai,
@@ -2365,6 +2432,7 @@ mod tests {
             created: 0,
             updated: 0,
             pinned: false,
+            compacted: None,
             messages: vec![msg("assistant", "orphan", 0)],
         };
         save(&root, &chat).unwrap();
@@ -2449,6 +2517,7 @@ mod tests {
             created: 0,
             updated: 0,
             pinned: false,
+            compacted: None,
             messages: vec![user(pictures)],
         };
         let held = history(
@@ -2714,6 +2783,7 @@ mod tests {
             created: 1,
             updated,
             pinned: false,
+            compacted: None,
             messages: vec![],
         };
         let a = "00000000-0000-4000-8000-000000000001";
@@ -2789,6 +2859,7 @@ mod tests {
             created: 0,
             updated: 0,
             pinned: false,
+            compacted: None,
             messages: vec![
                 msg("user", "draw a cat girl", vec![]),
                 msg(
@@ -2833,6 +2904,7 @@ mod tests {
             created: 0,
             updated: 0,
             pinned: false,
+            compacted: None,
             messages: vec![
                 Message {
                     role: "user".into(),
@@ -2912,6 +2984,7 @@ mod tests {
             search: false,
             studio: None,
             retry: false,
+            long_chat: None,
         };
         assert!(!system_prompt(&data, &req, false, false).contains("write yourself"));
     }
@@ -2949,6 +3022,7 @@ mod tests {
                     search: false,
                     studio: None,
                     retry: false,
+                    long_chat: None,
                 },
                 &mut emit,
             )

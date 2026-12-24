@@ -33,10 +33,20 @@ pub fn local_has_vision(model: &str) -> bool {
             .unwrap_or(false)
 }
 
+/// The context a `local:` model is loaded with; `load` opens it for this command to find out.
+pub async fn local_context(model: &str, load: bool) -> Option<u32> {
+    let name = model.strip_prefix(LOCAL_PREFIX)?;
+    if load {
+        let runner = RUNNER.try_with(Arc::clone).ok()?;
+        runner.load(name).await.ok()?;
+    }
+    crate::llm::local_context(name)
+}
+
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
 const MAX_TOOL_CALLS: usize = 128;
 /// Ollama loads context at request time; PromptForge runs prompts at 32k.
-const OLLAMA_NUM_CTX: u32 = 32_768;
+pub(super) const OLLAMA_NUM_CTX: u32 = 32_768;
 
 #[derive(Debug, Clone)]
 pub struct ToolCall {
@@ -109,7 +119,12 @@ fn request(r: &Round<'_>, stream: bool) -> Result<(reqwest::Url, Value, bool), S
         if let Some(n) = r.max_tokens {
             options["num_predict"] = json!(n);
         }
-        json!({ "model": r.model, "messages": r.messages, "stream": stream, "think": false, "options": options })
+        let mut b = json!({ "model": r.model, "messages": r.messages, "stream": stream, "think": false, "options": options });
+        if stream {
+            // Chat: too long is an error, not the oldest messages quietly left out.
+            b["truncate"] = json!(false);
+        }
+        b
     } else {
         // xAI Grok rejects the thinking switch and the presence penalty it does not know.
         let grok = versioned_grok(r.model);

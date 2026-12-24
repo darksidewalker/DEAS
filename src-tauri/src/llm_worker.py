@@ -128,7 +128,7 @@ def serve():
                     stage = "load"
                     model = open_model(llama_cpp, path, mmproj)
                     vision = mmproj is not None
-                    reply = {"ready": True}
+                    reply = {"ready": True, "context": model.n_ctx()}
                 else:
                     stage = "failed"
                     if wants_pictures(request.get("messages")) and not vision:
