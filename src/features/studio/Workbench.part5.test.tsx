@@ -1856,12 +1856,12 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  await waitFor(()=>expect(document.querySelector('[data-model-picker]')?.textContent).toContain('a.safetensors'));
  dock('Post-Processing');
  const cards=()=>Array.from(document.querySelectorAll<HTMLButtonElement>('[data-post-card]'));
- expect(cards().map(c=>c.dataset.postCard)).toEqual(['audio','latent','stream','regenerate','face-analysis','sam','refine','model','derope','tve-rtx','tve-loop','tve-relay','tve-frame']);
+ expect(cards().map(c=>c.dataset.postCard)).toEqual(['audio','latent','stream','regenerate','face-analysis','sam','refine','model','derope','drafts','tve-rtx','tve-loop','tve-relay','tve-frame']);
  // Every TVE stage card carries the mini TVE tag; no other card does.
  expect(cards().filter(c=>c.querySelector('[data-post-card-tve]')).map(c=>c.dataset.postCard)).toEqual(['tve-rtx','tve-loop','tve-relay','tve-frame']);
  expect(document.querySelector('[data-post-card="tve-relay"] [data-post-card-tve]')?.textContent).toBe('TVE');
  // Audio/video categories stay unavailable on image pipelines, with 0 active functions.
- for(const id of ['audio','latent','stream','regenerate','face-analysis','derope','tve-loop','tve-relay','tve-frame']){
+ for(const id of ['audio','latent','stream','regenerate','face-analysis','derope','drafts','tve-loop','tve-relay','tve-frame']){
   const card=document.querySelector<HTMLButtonElement>(`[data-post-card="${id}"]`)!;
   expect(card.dataset.postState).toBe('unavailable');
   expect(card.dataset.postCount).toBe('0');

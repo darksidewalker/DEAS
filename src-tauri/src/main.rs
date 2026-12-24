@@ -194,6 +194,7 @@ fn main() {
             deas::native_mask_upload,
             deas::native_input_upload,
             deas::native_h3_session,
+            deas::jobs_clip_refine::native_h3_draft_delete,
             deas::native_ltx_session,
             deas::native_h3_video_prepare,
             deas::native_h3_video_upload,

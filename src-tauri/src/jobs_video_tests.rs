@@ -1926,7 +1926,7 @@ fn the_last_face_pass_is_saved_without_a_second_frame_batch() {
     i["faceRefine"] = face_block();
     let before = compile(&i).unwrap();
     let mut g = before.clone();
-    save_without_copy(&mut g, &i);
+    save_without_copy(&mut g);
     assert!(g.get("FR").is_none() && g.get("PG").is_none());
     assert_eq!(g["7"]["class_type"], REFINE_SAVER);
     let inputs = &g["7"]["inputs"];
@@ -1941,11 +1941,11 @@ fn the_last_face_pass_is_saved_without_a_second_frame_batch() {
     assert_eq!(inputs["baseline"], json!(["B7", 1]));
     assert_eq!(g["B7"], before["B7"]);
     assert_eq!(g["P"], before["P"]);
-    // Anything after the faces needs them as frames; a capture keeps the wiring the pack checks.
+    // Anything after the faces needs them as frames.
     let unchanged = |i: &Value| {
         let before = compile(i).unwrap();
         let mut g = before.clone();
-        save_without_copy(&mut g, i);
+        save_without_copy(&mut g);
         assert_eq!(g, before);
     };
     let mut upscaled = i.clone();
@@ -1955,10 +1955,6 @@ fn the_last_face_pass_is_saved_without_a_second_frame_batch() {
     let mut post = i.clone();
     post["videoPost"] = json!({"upscaleModel":"x2.safetensors"});
     unchanged(&post);
-    let mut capture = i.clone();
-    capture["h3"]["continuity"] =
-        json!({"session":"s","sourceId":"","capture":true,"action":"","outputMode":"full"});
-    unchanged(&capture);
     let mut animated = i.clone();
     animated["output"] = json!({"codec":"Auto","container":"Animated WebP","bitDepth":"Auto","quality":20,"audioCodec":"Auto","audioBitrate":"192k","saveFirstFrame":false,"saveLastFrame":false});
     unchanged(&animated);

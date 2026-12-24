@@ -59,8 +59,9 @@ export interface VideoPost {
  rtx?:{ denoise?:RtxQuality; deblur?:RtxQuality; upscale?:{ mode:typeof rtxUpscaleModes[number]; quality:RtxQuality; scale:number }; chunkFrames?:number };
  frameGeneration?:{ engine:'rtx'; multiplier:number; mode:typeof frameGenModes[number] }|{ engine:'rife'; multiplier:number; model:string };
  /** MiniMax H3 de-rope second pass (generation only, never TVE); `lora` = turbo pass, absent = base model. */
- derope?:{ preset:DeropePreset; inject:typeof deropeInjects[number]; lora?:string; keepBackground?:boolean; distilled?:true };
+ derope?:DeropeBlock;
 }
+export interface DeropeBlock { preset:DeropePreset; inject:typeof deropeInjects[number]; lora?:string; keepBackground?:boolean; distilled?:true }
 /** Whether the Stream control can run this chain window by window from the decoded frames (PLAN P-02d):
  * model upscale or RelayVSR with optional RIFE. One mirror of `jobs_video_post.rs::post_streamable`
  * (RTX refine/frame generation, Seamless loop and De-rope need the whole clip). */

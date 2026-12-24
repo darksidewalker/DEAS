@@ -1,9 +1,10 @@
-import type { H3LatentUpscale, H3RegenerateUpscale, VideoIntentV1 } from './videoIntent';
+import type { DeropeBlock, H3LatentUpscale, H3RegenerateUpscale, VideoIntentV1, VideoPost } from './videoIntent';
+import type { H3FaceRefineBlock } from './sam3';
 import type { H3Clip } from './jobs';
 
 /**
- * Refine a saved clip (native `jobs_clip_refine.rs`, issue #96): a finished H3 Continuity checkpoint runs through Hi-Res Regenerate or the
- * learned latent upscale without being sampled again. The checkpoint is only read, so each pass starts from the same draft.
+ * Refine a saved clip (native `jobs_clip_refine.rs`, issue #96): a finished H3 checkpoint runs through the finishes of Post-Processing
+ * without being sampled again. The checkpoint is only read, so each pass starts from the same draft.
  */
 export interface H3ClipRefineIntentV1 {
   recipeId: 'h3-clip-refine';
@@ -15,12 +16,35 @@ export interface H3ClipRefineIntentV1 {
   width: number; height: number; frames: number;
   prompt: string;
   seed: number; steps: number; sampler: string; scheduler: string; shiftVideo: number; shiftAudio: number;
-  latentUpscale: H3LatentUpscale | H3RegenerateUpscale;
+  /** At least one of these three. */
+  latentUpscale?: H3LatentUpscale | H3RegenerateUpscale;
+  faceRefine?: H3FaceRefineBlock;
+  videoPost?: VideoPost;
+  /** Reference pictures for a clip made with references, in `<Picture N>` order (uploaded names). */
+  references?: string[];
   loras?: VideoIntentV1['loras'];
   options?: VideoIntentV1['options'];
   outputPrefix: string;
   output?: VideoIntentV1['output'];
 }
+/** De-rope of an existing H3 video (native `jobs_derope.rs`): 24 fps, edges in steps of 32 px, at most 15 s. */
+export interface H3DeropeIntentV1 {
+  recipeId: 'h3-derope';
+  version: 1;
+  family: 'minimax-h3';
+  model: string; textEncoder: string; vae: string; audioVae: string;
+  sourceVideo: string;
+  prompt: string;
+  seed: number; sampler: string; scheduler: string; shiftVideo: number; shiftAudio: number;
+  derope: DeropeBlock;
+  loras?: VideoIntentV1['loras'];
+  options?: VideoIntentV1['options'];
+  outputPrefix: string;
+  output?: VideoIntentV1['output'];
+}
+export const deropeSourceNode = 'DEAS_H3SourceClip';
+/** The session *Keep a draft* saves ordinary clips under, apart from every Continuity session. */
+export const DRAFT_SESSION = 'deas-drafts';
 /** DEAS's reader for a saved clip (`deas_h3_stream_video.py`) and the streaming saver every pass uses. */
 export const clipRefineNodes = ['DEAS_H3ClipLoad', 'DEAS_H3StreamVideoSave'] as const;
 export type RefinableClip = H3Clip & { frames: number; width: number; height: number };

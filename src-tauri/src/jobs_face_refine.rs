@@ -418,9 +418,8 @@ pub(crate) fn compile_tracks(i: &Value) -> Result<Value, String> {
 
 /// At prepare, on a backend that has the node: the processed product of a generation whose last stage
 /// is the face refinement is refined and encoded in one node (`REFINE_SAVER`), so the refined clip
-/// never exists as a second full-length frame batch. Compiled graphs stay as they are. A Continuity
-/// capture keeps the plain saver, whose wiring the node pack checks.
-pub(crate) fn save_without_copy(g: &mut Value, intent: &Value) {
+/// never exists as a second full-length frame batch. Compiled graphs stay as they are.
+pub(crate) fn save_without_copy(g: &mut Value) {
     let animated = |saver: &Value| {
         matches!(
             saver["inputs"]["container"].as_str(),
@@ -435,7 +434,6 @@ pub(crate) fn save_without_copy(g: &mut Value, intent: &Value) {
         || g["PG"]["inputs"].get("audio").is_some()
         || g["7"]["inputs"]["audio"] != g["FR"]["inputs"]["audio"]
         || animated(&g["7"])
-        || intent["h3"]["continuity"]["capture"] == true
     {
         return;
     }
@@ -615,7 +613,7 @@ pub(crate) mod tests {
         };
         let i: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let mut g = crate::jobs::compile(&i).unwrap();
-        save_without_copy(&mut g, &i);
+        save_without_copy(&mut g);
         println!("GRAPH:{g}");
     }
 
@@ -751,7 +749,7 @@ pub(crate) mod tests {
         let mut i = crate::jobs_video::tests::h3();
         i["faceRefine"] = block();
         let mut g = crate::jobs::compile(&i).unwrap();
-        save_without_copy(&mut g, &i);
+        save_without_copy(&mut g);
         let schema = &info[REFINE_SAVER]["input"];
         let sent = g["7"]["inputs"].as_object().unwrap();
         for key in sent.keys() {

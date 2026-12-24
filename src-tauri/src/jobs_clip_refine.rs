@@ -216,6 +216,80 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     Ok(g)
 }
 
+/// The Continuity session *Keep a draft* writes ordinary clips to (`DRAFT_SESSION` in `clipRefine.ts`).
+const DRAFT_SESSION: &str = "deas-drafts";
+
+/// Deletes one kept draft of the owned backend. Only this session: a clip of a Continuity chain may be
+/// the start of others. The folder must hold exactly what the clip store writes.
+fn delete_draft(output: &std::path::Path, clip: &str) -> Result<(), String> {
+    if !crate::jobs_video::continuity_id(clip) {
+        return Err("Invalid draft id".into());
+    }
+    let folder = output
+        .join("df_h3_continuity")
+        .join(DRAFT_SESSION)
+        .join(clip);
+    let plain =
+        |path: &std::path::Path, directory: bool| {
+            std::fs::symlink_metadata(path).is_ok_and(|m| {
+                if directory {
+                    m.is_dir()
+                } else {
+                    m.is_file()
+                }
+            })
+        };
+    if !plain(&folder, true) {
+        return Err("This draft is no longer there; read the list again".into());
+    }
+    let record: Value = std::fs::read(folder.join("clip.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    if record["session"] != DRAFT_SESSION || record["clip_id"] != clip {
+        return Err("This folder is not the chosen draft".into());
+    }
+    let files = std::fs::read_dir(&folder)
+        .and_then(|entries| {
+            entries
+                .map(|e| e.map(|e| e.path()))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(|e| format!("The draft could not be read: {e}"))?;
+    if let Some(other) = files.iter().find(|f| !plain(f, false)) {
+        return Err(format!(
+            "The draft holds something DEAS did not write: {}",
+            other.file_name().unwrap_or_default().to_string_lossy()
+        ));
+    }
+    // The record goes last: a deletion that stops half-way leaves a draft the list still names.
+    let last = folder.join("clip.json");
+    for file in files.iter().filter(|f| **f != last).chain([&last]) {
+        std::fs::remove_file(file).map_err(|e| format!("The draft could not be deleted: {e}"))?;
+    }
+    std::fs::remove_dir(&folder).map_err(|e| format!("The draft could not be deleted: {e}"))
+}
+
+#[tauri::command]
+pub async fn native_h3_draft_delete(
+    clip_id: String,
+    engine: tauri::State<'_, crate::install::Engine>,
+) -> Result<(), String> {
+    let output = crate::media::star::output_root(&engine)?;
+    let id = clip_id.clone();
+    let result = tokio::task::spawn_blocking(move || delete_draft(&output, &clip_id))
+        .await
+        .map_err(|_| "The draft could not be deleted")?;
+    crate::logs::push(
+        crate::logs::Source::Deas,
+        &match &result {
+            Ok(()) => format!("H3 draft deleted: clip={id}"),
+            Err(error) => format!("ERROR: H3 draft delete: {error}"),
+        },
+    );
+    result
+}
+
 /// The finishes that work on frames, in a generation's order: De-rope and face refinement on the decoded draft, the
 /// latent upscale on their re-encoded result, the TVE chain on its decode. The sound is the draft's own throughout.
 fn finish_frames(mut g: Value, i: &Value, references: &[Value]) -> Value {
@@ -501,7 +575,7 @@ mod tests {
         let mut g = compile(&faces).unwrap();
         assert_eq!(g["PG"]["inputs"]["image"], json!(["FR", 0]));
         // The prepare step's saver works here too: only the crops are held beside the frames.
-        crate::jobs_face_refine::save_without_copy(&mut g, &faces);
+        crate::jobs_face_refine::save_without_copy(&mut g);
         assert_eq!(g["7"]["class_type"], "DEAS_H3FaceRefineSave");
         // An upscale alone, regenerate on its own model included, keeps the decoded frames out.
         let mut plain = intent();
@@ -562,6 +636,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn only_a_kept_draft_is_deleted_and_nothing_beside_it() {
+        let output = tempfile::tempdir().unwrap();
+        let store = output.path().join("df_h3_continuity");
+        let clip = |session: &str, id: &str| {
+            let folder = store.join(session).join(id);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("latent.safetensors"), b"latent").unwrap();
+            std::fs::write(
+                folder.join("clip.json"),
+                json!({"session":session,"clip_id":id}).to_string(),
+            )
+            .unwrap();
+            folder
+        };
+        let (draft, other) = (clip(DRAFT_SESSION, "a1"), clip(DRAFT_SESSION, "b2"));
+        let film = clip("my-film", "a1");
+        delete_draft(output.path(), "a1").unwrap();
+        assert!(!draft.exists() && other.exists() && film.exists());
+        assert!(delete_draft(output.path(), "a1").is_err());
+        for bad in ["", "..", "../my-film/a1", "b2/x"] {
+            assert!(delete_draft(output.path(), bad).is_err(), "{bad}");
+        }
+        // Something unknown in the folder, or a record of another clip: nothing is removed.
+        std::fs::create_dir(other.join("mine")).unwrap();
+        assert!(delete_draft(output.path(), "b2").is_err());
+        std::fs::remove_dir(other.join("mine")).unwrap();
+        std::fs::write(other.join("clip.json"), b"{}").unwrap();
+        assert!(delete_draft(output.path(), "b2").is_err());
+        assert!(other.join("latent.safetensors").exists());
     }
 
     #[test]

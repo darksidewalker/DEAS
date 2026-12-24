@@ -857,25 +857,23 @@ mod tests {
         );
     }
 
-    /// The canvas bound for the node's own `Scale` path: source edges × `scale`, aligned up to
-    /// the node's 8-px grid — never more permissive than what the node produces.
-    const RTX_SIZES: [((u64, u64, f64), (u64, u64)); 7] = [
-        ((960, 544, 2.0), (1920, 1088)),
-        ((1152, 672, 1.5), (1728, 1008)),
-        ((1920, 1088, 1.35), (2584, 1464)),
-        ((768, 1376, 1.05), (808, 1448)),
-        ((1024, 576, 2.25), (2304, 1296)),
-        ((832, 480, 3.95), (3288, 1896)),
-        ((1376, 768, 1.15), (1576, 880)),
+    const RTX_SIZES: [(u64, u64, f64, u64, u64); 7] = [
+        (960, 544, 2.0, 1920, 1088),
+        (1152, 672, 1.5, 1728, 1008),
+        (1920, 1088, 1.35, 2584, 1464),
+        (768, 1376, 1.05, 808, 1448),
+        (1024, 576, 2.25, 2304, 1296),
+        (832, 480, 3.95, 3288, 1896),
+        (1376, 768, 1.15, 1576, 880),
     ];
 
     /// Expected sizes computed with the node pack's own `_aligned_aspect_size` (alignment 8).
     #[test]
     fn processed_size_follows_the_chain_and_the_nodes_alignment() {
-        for ((w, h, scale), expected) in RTX_SIZES {
+        for (w, h, scale, out_w, out_h) in RTX_SIZES {
             assert_eq!(
                 rtx_scaled_sizes(w, h, scale),
-                [expected],
+                [(out_w, out_h)],
                 "{w}x{h} x{scale}"
             );
         }
@@ -900,6 +898,8 @@ mod tests {
         .is_empty());
     }
 
+    /// The canvas bound for the node's own `Scale` path: source edges × `scale`, aligned up to
+    /// the node's 8-px grid — never more permissive than what the node produces.
     #[test]
     fn the_rtx_scale_bound_tracks_the_nodes_scale_path() {
         assert_eq!(rtx_result_canvas(1024, 768, 2.0), (2048, 1536));

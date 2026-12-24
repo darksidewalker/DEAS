@@ -3686,7 +3686,7 @@ impl Jobs {
                     return Err("Leaving out faces needs the updated DEAS face adapter. Restart the backend once to install it".into());
                 }
                 if listed(crate::jobs_face_refine::REFINE_SAVER) {
-                    crate::jobs_face_refine::save_without_copy(&mut graph, &intent);
+                    crate::jobs_face_refine::save_without_copy(&mut graph);
                 }
             }
             if video {
@@ -5700,6 +5700,9 @@ async fn read_continuity_session(
             }
             if let Some(prompt) = c["prompt"].as_str().filter(|p| p.encode_utf16().count() <= 16384) {
                 clip["prompt"] = json!(prompt);
+            }
+            if let Some(bytes) = c["latent_bytes"].as_u64() {
+                clip["bytes"] = json!(bytes);
             }
             // ClipStore lists provenance at the clip root; its clip_id is the backend's VAE cache identity.
             let provenance = &c["provenance"];

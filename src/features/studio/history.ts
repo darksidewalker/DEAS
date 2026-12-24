@@ -3,6 +3,7 @@ import { isImageIntent, type JobIntent, type JobStatus } from '../../lib/jobs';
 import { lyingSigmaNode } from '../../lib/lyingSigma';
 import { safeOutputPrefix } from '../../lib/outputNaming';
 import type { RecipeAllowlist } from '../../lib/execution';
+import { DRAFT_SESSION } from '../../lib/clipRefine';
 import { faceRefineStillNodes, isFaceRefineBlock } from '../../lib/sam3';
 import { defaultVideoOutput, isVideoEnhanceIntent, isVideoIntent, videoFrames } from '../../lib/videoIntent';
 import { aceDurationStep, aceMusicProfile, isAceMusicFlashIntent, isAceMusicIntent, isAceSettings, isMusicIntent, type AceStepMusicIntent } from '../../lib/musicIntent';
@@ -242,7 +243,9 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
    component(intent.h3.audioVae,'vae');
    if(intent.firstFrame||intent.lastFrame)unsupported.push('h3.frame fields');
    if(intent.h3.mode==='REF2VA')pipeline='ref2v';
-   for(const key of ['continuity','refmods'] as const)if(intent.h3[key])unsupported.push(`h3.${key}`);
+   // A kept draft (Post-Processing) is a storage switch, not a chain to continue: such a clip restores like any other.
+   const draft=intent.h3.continuity?.session===DRAFT_SESSION&&!intent.h3.continuity.sourceId;
+   for(const key of ['continuity','refmods'] as const)if(intent.h3[key]&&!(key==='continuity'&&draft))unsupported.push(`h3.${key}`);
    if(intent.h3.mode!=='REF2VA'){
     const first=intent.h3.references.find(r=>r.slot===0),last=intent.h3.references.find(r=>r.slot===1);
     if(first){source=resolve(first.image);pipeline='i2v';}if(last)lastFrame=resolve(last.image);
