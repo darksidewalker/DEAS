@@ -4,7 +4,7 @@
  * manual content is never overwritten, every change is a revision, and stale/rerun bookkeeping reuses the manifest core. Nothing here
  * sends anything: `plannerRequest` only builds the text and states what it contains so the caller can disclose the transfer first.
  */
-import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SegmentLimits } from './movieManifest.ts';
+import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, arrangeScenes, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
 
 /** Where the planner puts a pool file: index into `MovieManifest.media`, as a reference or a frame. */
 export interface PlannedInput { media: number; role: 'reference' | 'first' | 'last' }
@@ -329,8 +329,9 @@ const segmentPatch = (s: PlannedSegment, storyId: string) => ({
 /**
  * `replan`: a suggested plan — media the previous plan placed (`placedBy: 'plan'`) leave the scenes it may change and are placed anew.
  * `rePlaceMine`: with `replan`, the user's own placements in those scenes are given back to the planner too (made/locked scenes keep theirs).
+ * `order`: the outline's scenes were added, removed or moved, so its scenes do not land by position; the movie's scenes are arranged first.
  */
-export interface ApplyOptions { rewriteMade?: boolean; replan?: boolean; rePlaceMine?: boolean }
+export interface ApplyOptions { rewriteMade?: boolean; replan?: boolean; rePlaceMine?: boolean; order?: SceneOrder }
 /** The movie without the previous plan's media placements in the scenes a new suggested plan may change (made/locked scenes keep theirs). */
 function strippedInputs(m: MovieManifest, i: MovieItem, o: ApplyOptions): SceneInputs | undefined {
   if (!o.replan || !i.inputs || untouched(i, o)) return i.inputs;
@@ -341,8 +342,9 @@ function strippedInputs(m: MovieManifest, i: MovieItem, o: ApplyOptions): SceneI
   const inputs: SceneInputs = { ...(keep(v.first) ? { first: v.first } : {}), ...(keep(v.last) ? { last: v.last } : {}), ...(keep(v.source) ? { source: v.source, ...(v.sourceStrength !== undefined ? { sourceStrength: v.sourceStrength } : {}) } : {}), ...(refs.length ? { refs } : {}) };
   return Object.keys(inputs).length ? inputs : undefined;
 }
-/** The movie as a suggested plan sees it: the placements it may redo are taken out (what the planner reads and is checked against). */
-export function withoutPlanPlacements(m: MovieManifest, o: ApplyOptions): MovieManifest {
+/** The movie as a suggested plan sees it: its scenes in the plan's order, the placements it may redo taken out (what the planner reads and is checked against). */
+export function withoutPlanPlacements(given: MovieManifest, o: ApplyOptions): MovieManifest {
+  const m = o.order ? arrangeScenes(given, o.order) : given;
   if (!o.replan) return m;
   return { ...m, items: m.items.map(i => i.kind !== 'segment' ? i : (({ inputs: _x, ...rest }) => { const inputs = strippedInputs(m, i, o); return inputs ? { ...rest, inputs } : rest; })(i)) };
 }
@@ -360,41 +362,45 @@ export interface PlanDiff { story: 'new' | 'changed' | 'same' | 'locked'; music:
 export function planDiff(given: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): PlanDiff {
   const m = withoutPlanPlacements(given, o), plan = fitPlan(m, raw);
   const story = m.items.find(i => i.kind === 'story');
-  const old = segs(m);
+  const old = segs(m), had = new Map(given.items.map(i => [i.id, i]));
   const musicItem = m.items.find(i => i.kind === 'music');
   const out: PlanDiff = { story: !story ? 'new' : story.locked ? 'locked' : story.text === plan.lore ? 'same' : 'changed', music: !plan.music ? 'none' : musicItem?.file || musicItem?.text.trim() ? 'kept' : 'set', added: 0, changed: [], unchanged: [], lockedKept: [], removed: [], staleAfter: [] };
   plan.segments.forEach((s, n) => {
     const cur = old[n];
-    if (!cur) { out.added++; return; }
+    if (!cur || !had.has(cur.id)) { out.added++; return; }
     if (untouched(cur, o)) { out.lockedKept.push(cur.id); return; }
     const p = segmentPatch(s, story?.id ?? 'story');
     const same = (Object.keys(p) as (keyof typeof p)[]).every(k => JSON.stringify(p[k]) === JSON.stringify(cur[k] ?? (k === 'entry' || k === 'exit' ? '' : undefined)));
     (same ? out.unchanged : out.changed).push(cur.id);
   });
   for (const cur of old.slice(plan.segments.length)) (keeps(cur, o) ? out.lockedKept : out.removed).push(cur.id);
+  // Scenes that left with their outline scene.
+  out.removed.push(...segs(given).filter(i => !m.items.some(x => x.id === i.id)).map(i => i.id));
   const touched = new Set([...out.changed, ...out.removed]);
   const stale = new Set<string>();
   for (const id of touched) for (const d of downstream(m, id)) if (!touched.has(d)) stale.add(d);
-  out.staleAfter = [...stale].filter(id => m.items.find(i => i.id === id)?.state === 'done');
+  // A new order can outdate made items on its own (the joined film, music slices).
+  if (o.order) for (const i of m.items) if (i.state !== 'done' && !touched.has(i.id)) stale.add(i.id);
+  out.staleAfter = [...stale].filter(id => had.get(id)?.state === 'done');
   return out;
 }
 
 /** One scene of the proposal as it would end up: `new`, `changed` (with what it was), `same`, or `kept` (a made scene the plan leaves alone — the scene as it is, plus the plan's suggestion). */
 export interface PlanRow { n: number; status: 'new' | 'changed' | 'same' | 'kept'; id?: string; /** The scene's own model family when it is not MiniMax H3. */ family?: MovieItem['family']; planned: PlannedSegment; current?: { title: string; text: string; seconds?: number; continuous?: boolean; entry?: string; exit?: string; dialogue?: MovieDialogue[] } }
 /** The proposal scene by scene, in the order the film would have them, plus the scenes that would be removed and the ones kept after the plan's scenes. */
-export function planRows(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): { rows: PlanRow[]; removed: { id: string; title: string }[]; keptAfter: { id: string; title: string }[] } {
-  const plan = fitPlan(m, raw), d = planDiff(m, plan, o), old = segs(withoutPlanPlacements(m, o));
+export function planRows(given: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): { rows: PlanRow[]; removed: { id: string; title: string }[]; keptAfter: { id: string; title: string }[] } {
+  const m = withoutPlanPlacements(given, o), plan = fitPlan(m, raw), d = planDiff(given, plan, o), old = segs(m);
   const snap = (i: MovieItem) => ({ title: i.title, text: i.text, seconds: i.seconds, continuous: i.continuous, entry: i.entry, exit: i.exit, dialogue: i.dialogue });
   const rows: PlanRow[] = plan.segments.map((planned, n) => {
     const cur = old[n], family = familyAt(m, n) ? { family: familyAt(m, n) } : {};
-    if (!cur) return { n: n + 1, status: 'new', planned, ...family };
+    if (!cur || !given.items.some(i => i.id === cur.id)) return { n: n + 1, status: 'new', planned, ...family };
     const status = d.lockedKept.includes(cur.id) ? 'kept' : d.changed.includes(cur.id) ? 'changed' : 'same';
     return { n: n + 1, status, id: cur.id, planned, current: snap(cur), ...family };
   });
   const after = old.slice(plan.segments.length);
   return {
     rows,
-    removed: after.filter(i => d.removed.includes(i.id)).map(i => ({ id: i.id, title: i.title })),
+    removed: segs(given).filter(i => d.removed.includes(i.id)).map(i => ({ id: i.id, title: i.title })),
     keptAfter: after.filter(i => d.lockedKept.includes(i.id)).map(i => ({ id: i.id, title: i.title })),
   };
 }
@@ -404,6 +410,7 @@ export function planRows(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {})
  * Changed items get a new revision; everything built from them is marked stale.
  */
 export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): MovieManifest {
+  if (o.order) return applyPlan(arrangeScenes(m, o.order), raw, { ...o, order: undefined });
   const plan = fitPlan(m, raw);
   let next = m;
   let story = next.items.find(i => i.kind === 'story');

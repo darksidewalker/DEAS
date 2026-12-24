@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addMedia, addScene, newMovie, setBrief, type MovieItem, type MovieManifest, type SegmentLimits } from '../src/lib/movieManifest.ts';
-import { applyPlan } from '../src/lib/movieStory.ts';
+import { addMedia, addScene, completeItem, manifestProblem, newMovie, setBrief, type MovieItem, type MovieManifest, type SegmentLimits } from '../src/lib/movieManifest.ts';
+import { applyPlan, planDiff, planRows } from '../src/lib/movieStory.ts';
 import { bibleText, checkOutline, composePlan, outlineSceneContext, parseBible, type Outline } from '../src/lib/moviePlanSteps.ts';
-import { addOutlineScene, canBeSeamless, editOutlineCast, editOutlineScene, finishOutline, followOutlineWarnings, moveOutlineScene, outlineAddBlock, outlineBound, outlineFixed, outlineGaps, outlineMoveBlock, outlineRemoveBlock, removeOutlineScene, setOutlineTransition, snapSeconds } from '../src/lib/movieOutlineEdit.ts';
+import { addOutlineScene, canBeSeamless, editOutlineCast, editOutlineScene, finishOutline, followOrder, followOutlineWarnings, moveOutlineScene, orderProblem, outlineAddBlock, outlineFixed, outlineGaps, outlineMoveBlock, outlineRemoveBlock, removeOutlineScene, sceneLosses, setOutlineTransition, snapSeconds, withMovieTimes } from '../src/lib/movieOutlineEdit.ts';
 
 const limits: SegmentLimits = { min: 2, max: 15, step: 0.5 };
 const movie = (): MovieManifest => setBrief(newMovie('m1', 'Chase', 30, '16:9'), { story: 'Anna chases Ben.' });
@@ -76,12 +76,13 @@ test('moving a scene takes everything it carries and fixes the transition of the
   assert.equal(moveOutlineScene(planned(), movie(), 'suggest', 3, 4), undefined);
 });
 
-test('a seamless scene moved next to an LTX scene becomes a cut and is named', () => {
-  // Movie scene 1 has its own LTX model: it keeps its number, and no scene beside it can be seamless.
+test('a seamless scene moved next to an LTX scene becomes a cut and is named; the LTX scene moves with its outline scene', () => {
   const m = patchScene(withScenes(1), 0, { family: 'ltx-2', model: 'ltx.safetensors' });
-  assert.deepEqual(outlineMoveBlock(planned(), m, 'suggest', 0, 1), { why: 'bound', n: 1 });
   const change = moveOutlineScene(planned(), m, 'suggest', 3, 2)!;
   assert.deepEqual([change.cut, change.outline.plan.segments.map(s => s.continuous)], [[2], [false, false, true, false]]);
+  // Scene 1 moves behind scene 2: what follows it is next to an LTX scene now, the new first scene is not.
+  const down = moveOutlineScene(change.outline, m, 'suggest', 0, 1)!;
+  assert.deepEqual([titles(down.outline), down.cut, down.outline.plan.segments[2].continuous], ['BADC', [3], false]);
 });
 
 test('added and removed scenes: an empty cut, never none, at most 60, media that lose their scene are named', () => {
@@ -112,40 +113,75 @@ test('writing your own scenes allows no change of their number or order', () => 
   assert.equal(moveOutlineScene(planned(), withScenes(4), 'write', 0, 1), undefined);
 });
 
-test('a movie scene with something of its own keeps its number', () => {
-  const four = withScenes(4);
-  assert.deepEqual(outlineBound(four), []);
-  for (const patch of [{ locked: true }, { state: 'done' as const }, { inputs: { first: { path: '/in/a.png', media: 'image' as const } } }, { loras: [{ name: 'x', strength: 1 }] }, { sampling: { steps: 20 } }, { model: 'h3.safetensors' }]) {
-    const m = patchScene(four, 2, patch);
-    assert.deepEqual(outlineBound(m), [2], JSON.stringify(patch));
-    // Before it: nothing may shift it; after it: free.
-    assert.deepEqual([outlineRemoveBlock(planned(), m, 'suggest', 0), outlineRemoveBlock(planned(), m, 'suggest', 2)], [{ why: 'bound', n: 3 }, { why: 'bound', n: 3 }]);
-    assert.equal(outlineRemoveBlock(planned(), m, 'suggest', 3), undefined);
-    assert.deepEqual(outlineAddBlock(planned(), m, 'suggest', 2), { why: 'bound', n: 3 });
-    assert.equal(outlineAddBlock(planned(), m, 'suggest', 3), undefined);
-    assert.deepEqual(outlineMoveBlock(planned(), m, 'suggest', 1, 2), { why: 'bound', n: 3 });
-    assert.deepEqual(outlineMoveBlock(planned(), m, 'suggest', 2, 3), { why: 'bound', n: 3 });
-    assert.equal(outlineMoveBlock(planned(), m, 'suggest', 0, 1), undefined);
-  }
-  // A bound scene right after the outline's scenes would get the outline's last one: no adding at all.
-  const after = patchScene(withScenes(5), 4, { locked: true });
-  assert.deepEqual(outlineAddBlock(planned(), after, 'suggest', 4), { why: 'bound', n: 5 });
-  assert.equal(outlineRemoveBlock(planned(), after, 'suggest', 1), undefined);
+test('scenes with something of their own move and go with their outline scene; what a removal takes is known', () => {
+  const four = withScenes(4), at = (patch: Partial<MovieItem>) => patchScene(four, 2, patch);
+  assert.deepEqual(sceneLosses(four, 2), []);
+  assert.deepEqual(sceneLosses(four, 2, true), ['text']);
+  assert.deepEqual(sceneLosses(four, 9), []);
+  assert.deepEqual(sceneLosses(at({ inputs: { first: { path: '/in/a.png', media: 'image' } }, sampling: { steps: 20 } }), 2), ['inputs', 'settings']);
+  const made = completeItem(four, 'seg-3', { outputId: '/out/3.mp4' });
+  assert.deepEqual(sceneLosses(made, 2, true), ['text', 'clip']);
+  for (const n of [0, 1, 2, 3]) assert.equal(outlineRemoveBlock(planned(), made, 'suggest', n), undefined);
+  assert.equal(outlineAddBlock(planned(), made, 'suggest', 2), undefined);
+  assert.equal(outlineMoveBlock(planned(), made, 'suggest', 1, 2), undefined);
+  // A locked scene moves, but stays in the movie.
+  assert.deepEqual(outlineRemoveBlock(planned(), at({ locked: true }), 'suggest', 2), { why: 'locked', n: 3 });
+  assert.equal(outlineMoveBlock(planned(), at({ locked: true }), 'suggest', 2, 3), undefined);
 });
 
-test('media kept in every scene bind no scene, but the scene that would be left over is not dropped by removing', () => {
+test('a made seamless chain moves as a whole, and nothing comes between its scenes', () => {
+  let m = withScenes(4);
+  m = patchScene(completeItem(completeItem(m, 'seg-2', { outputId: '/out/2.mp4' }), 'seg-3', { outputId: '/out/3.mp4' }), 2, { continuous: true });
+  assert.deepEqual(outlineAddBlock(planned(), m, 'suggest', 2), { why: 'chain', n: 3 });
+  assert.deepEqual(outlineRemoveBlock(planned(), m, 'suggest', 1), { why: 'chain', n: 3 });
+  assert.equal(outlineRemoveBlock(planned(), m, 'suggest', 2), undefined); // its last scene can go
+  assert.deepEqual(moveOutlineScene(planned(), m, 'suggest', 2, 1)!.from, [1, 2, 0, 3]);
+  assert.deepEqual(moveOutlineScene(planned(), m, 'suggest', 0, 1)!.from, [1, 2, 0, 3]);
+  assert.deepEqual(moveOutlineScene(planned(), m, 'suggest', 1, 2)!.from, [0, 3, 1, 2]);
+  assert.deepEqual([orderProblem(m, 4, [1, 2, 0, 3]), orderProblem(m, 4, [1, 0, 2, 3]), orderProblem(m, 4, [0, 1, null, 2]), orderProblem(m, 4, [0, 1, 3])], [undefined, { why: 'chain', n: 3 }, { why: 'chain', n: 3 }, undefined]);
+  // The made scene behind the outline's last one continues it: that one stays last.
+  const three: Outline = { ...planned(), plan: { lore: '', segments: planned().plan.segments.slice(0, 2) } };
+  assert.deepEqual([outlineAddBlock(three, m, 'suggest', 2), outlineRemoveBlock(three, m, 'suggest', 1), outlineMoveBlock(three, m, 'suggest', 0, 1), outlineMoveBlock(three, m, 'suggest', 1, 0)], Array(4).fill({ why: 'chain', n: 3 }));
+  assert.deepEqual(orderProblem(m, 2, [1, 0]), { why: 'chain', n: 3 });
+});
+
+test('applying the plan arranges the movie: clips follow their scene, a removed one leaves, a new one comes in between', () => {
+  let m = withScenes(4);
+  m = completeItem(completeItem(m, 'seg-1', { outputId: '/out/1.mp4' }), 'seg-4', { outputId: '/out/4.mp4' });
+  let o = outline(); o.plan.segments.push(seg('End', 'They meet.', 5));
+  const steps = [moveOutlineScene(o, m, 'suggest', 3, 2)!];
+  let order = followOrder(undefined, m, 4, steps[0].from);
+  steps.push(removeOutlineScene(steps[0].outline, m, 'suggest', 1)!); order = followOrder(order, m, 4, steps[1].from);
+  steps.push(addOutlineScene(steps[1].outline, m, 'suggest', 1, 5)!); order = followOrder(order, m, 3, steps[2].from);
+  assert.deepEqual(order, { lands: ['seg-1', null, 'seg-4', 'seg-3'], dropped: ['seg-2'] });
+  o = editOutlineScene(steps[2].outline, 1, { title: 'Tram', prompt: 'Ben takes a tram.' });
+  const opts = { replan: true, order }, next = applyPlan(m, o.plan, opts), scenes = next.items.filter(i => i.kind === 'segment');
+  assert.deepEqual(scenes.map(i => [i.id, i.title, i.state]), [['seg-1', '', 'done'], ['seg-5', 'Tram', 'planned'], ['seg-4', '', 'done'], ['seg-3', 'Roof', 'planned']]);
+  assert.equal(scenes[2].revisions.find(r => r.n === scenes[2].revision)?.result?.outputId, '/out/4.mp4');
+  assert.deepEqual(next.items.find(i => i.id === 'final')!.deps, scenes.map(i => i.id));
+  assert.equal(manifestProblem(next), undefined);
+  const { rows, removed } = planRows(m, o.plan, opts), d = planDiff(m, o.plan, opts);
+  assert.deepEqual([rows.map(r => r.status), removed.map(x => x.id)], [['kept', 'new', 'kept', 'changed'], ['seg-2']]);
+  assert.deepEqual([d.added, d.lockedKept, d.removed], [1, ['seg-1', 'seg-4'], ['seg-2']]);
+});
+
+test('Plan from my scenes takes the lengths and transitions the scenes have now; a suggested outline keeps its own', () => {
+  const m = patchScene(patchScene(withScenes(4), 1, { seconds: 8 }), 2, { blend: 0.5 });
+  const mine = withMovieTimes(planned(), m, 'write');
+  assert.deepEqual(mine.plan.segments.map(s => [s.seconds, s.continuous, s.blend]), [[5, false, undefined], [8, false, undefined], [5, false, 0.5], [5, false, undefined]]);
+  assert.equal(withMovieTimes(mine, m, 'write'), mine);
+  const own = planned();
+  assert.equal(withMovieTimes(own, m, 'suggest'), own);
+});
+
+test('media kept in every scene are nothing of its own, and the movie scene of a removed one does not stay behind', () => {
   const ref = { path: '/in/anna.png', media: 'image' as const, mediaMode: 'video' as const, second: 0, strength: 1 };
   let m: MovieManifest = { ...withScenes(4), media: [{ path: ref.path, media: 'image', everywhere: true }] };
   for (let n = 0; n < 4; n++) m = patchScene(m, n, { inputs: { refs: [ref] } });
-  assert.deepEqual(outlineBound(m), []);
-  assert.equal(outlineMoveBlock(planned(), m, 'suggest', 0, 1), undefined);
-  assert.equal(outlineAddBlock(planned(), m, 'suggest', 1), undefined);
-  assert.deepEqual(outlineRemoveBlock(planned(), m, 'suggest', 1), { why: 'kept', n: 4 });
-  // As applying a plan of three scenes would: the fourth stays in the film.
-  const short = { lore: '', segments: planned().plan.segments.slice(0, 3).map(s => ({ ...s, inputs: undefined })) };
-  assert.equal(applyPlan(m, short, { replan: true }).items.filter(i => i.kind === 'segment').length, 4);
-  // Without the leftover movie scene the removal is fine.
-  assert.equal(outlineRemoveBlock(planned(), { ...m, items: m.items.filter(i => i.id !== 'seg-4') }, 'suggest', 1), undefined);
+  assert.deepEqual(sceneLosses(m, 1), []);
+  const change = removeOutlineScene(planned(), m, 'suggest', 1)!;
+  const left = applyPlan(m, change.outline.plan, { replan: true, order: followOrder(undefined, m, 4, change.from) }).items.filter(i => i.kind === 'segment');
+  assert.deepEqual(left.map(i => i.id), ['seg-1', 'seg-3', 'seg-4']);
 });
 
 test('an added and moved outline is what the scene requests and the finished plan are built from', () => {

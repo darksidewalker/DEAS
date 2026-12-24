@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { discoverLlmModels, generateLlm, type LlmConfig, type LlmModel, type LlmModelRef } from './llm';
 import type { MovieManifest, SegmentLimits } from './movieManifest';
+import { parseRevision, reviseRequest, type RevisionCheck } from './movieOutlineRevise';
 import { musicRequest, parseMusicAnswer, plannerRequest, type MusicCheck, type PlanMode } from './movieStory';
 import { answerTokens, inputChars, outlineMusicRequest, outlineRequest, parseOutline, parseReview, parseScene, reviewRequest, sceneRequest, type ContinuityIssue, type Outline, type OutlineCheck, type SceneCheck, type SceneContext, type WrittenScene } from './moviePlanSteps';
 
@@ -41,6 +42,21 @@ export async function requestOutline(root: string, model: LlmModelRef, m: MovieM
     catch (e) { note('plan-failed'); throw e; }
     check = parseOutline(text, m, limits, mode);
     if (check.outline) return check;
+  }
+  note('plan-invalid');
+  return check;
+}
+/** The outline changed by an instruction, checked but not taken: a proposal for the person. An unusable answer is asked once more, like the outline. */
+export async function requestRevision(root: string, model: LlmModelRef, m: MovieManifest, o: Outline, limits: SegmentLimits, mode: PlanMode, instruction: string, context: number): Promise<RevisionCheck> {
+  const r = reviseRequest(m, o, limits, mode, instruction);
+  let check: RevisionCheck = { errors: [] };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const prompt = attempt === 0 ? r.user : `${r.user}\n\nYour previous answer could not be used: ${check.errors.slice(0, 6).join(' ')} Answer again with the JSON object only.`;
+    let text: string;
+    try { text = (await generateLlm(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt, maxTokens: answerTokens(context, OUTLINE_TOKENS), temperature: 0.4, contextTokens: context, json: true })).text; }
+    catch (e) { note('plan-failed'); throw e; }
+    check = parseRevision(text, o, m, limits, mode);
+    if (check.revision) return check;
   }
   note('plan-invalid');
   return check;

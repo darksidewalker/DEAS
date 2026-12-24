@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { LORA_STRENGTH, SCENE_FAMILIES, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest } from '../../lib/movieManifest';
+import { LORA_STRENGTH, SCENE_FAMILIES, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
 import type { LlmModel } from '../../lib/llm';
 import { applyMusic, applyPlan, inputsLine, actualSeconds, withoutPlanPlacements, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
-import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestScene } from '../../lib/movieStoryRun';
-import { REWRITE_REASONS, fingerprint, sceneBasis, staleScenes, type SceneBasis } from '../../lib/movieOutlineRewrite';
+import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestRevision, requestScene } from '../../lib/movieStoryRun';
+import { REWRITE_REASONS, fingerprint, placedBasis, sceneBasis, staleScenes, type SceneBasis } from '../../lib/movieOutlineRewrite';
 import { CONTEXT_CHOICES, DEFAULT_CONTEXT, WANTED_FIT_KEYS, wantedFit, wantedFor, composePlan, existingSceneContext, outlineMusicRequest, outlineRequest, outlineSceneContext, reviewWindows, type ContinuityIssue, type Outline, type WrittenScene } from '../../lib/moviePlanSteps';
-import { finishOutline, followOutlineWarnings, outlineGaps } from '../../lib/movieOutlineEdit';
+import { finishOutline, followOrder, followOutlineWarnings, orderProblem, outlineGaps, sameOrder, withMovieTimes } from '../../lib/movieOutlineEdit';
+import { INSTRUCTION_MAX, outlineDiff, reviseRequest, type OutlineRevision } from '../../lib/movieOutlineRevise';
 import { recordShotRun, shotHandoff, type ShotEnv } from '../../lib/movieSegments';
 import { chainHandoff, chainOf } from '../../lib/movieChainRun';
 import { MUSIC_FAMILIES, isRestrictedMusicFamily, lyricsFit, mixMusic, musicInfo, mixPlan, musicHandoff, musicSeconds, pickMusic, recordGeneratedMusic, recordScore, setMusicFields, setMusicLoras, setMusicOn, setMusicPrompt, styleText } from '../../lib/movieMusic';
@@ -33,6 +34,7 @@ import { MovieMediaPool, MovieMediaSettings, describeMediaPicture } from './Movi
 import { MovieRunPreview } from './MovieRunPreview';
 import { previewMovieRun } from '../../lib/movieRunPreview';
 import { MovieOutlineEditor } from './MovieOutlineEditor';
+import { MovieOutlineProposal } from './MovieOutlineProposal';
 import { MoviePlanPreview } from './MoviePlanPreview';
 import '../downloads/installedGallery.css';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
@@ -55,10 +57,14 @@ type MusicPart = Pick<StoryPlan, 'music' | 'musicLyrics' | 'musicBpm'>;
 /**
  * `reviewed`: the continuity review ran (and the scenes it flagged were rewritten once). `basis`: what each written scene was written
  * from, so that after an edit only the scenes it reaches are written again (`movieOutlineRewrite.ts`); `musicBasis` the same for the music.
+ * `order`: which movie scene each outline scene lands on, once scenes were added, removed or moved (by position before). `revision`: an
+ * outline changed by an instruction that waits to be accepted or rejected.
  */
-interface PlanJob { basis?: (SceneBasis | null)[]; musicBasis?: string; musicErrors?: string[]; movieId: string; mode: PlanMode; rePlaceMine?: boolean; outline: Outline; warnings: string[]; approved: boolean; written: (WrittenScene | null)[]; failed: { n: number; error: string }[]; reviewed?: boolean; fixes?: { scene: number; problem: string; fixed: boolean }[]; music?: MusicPart; musicDone: boolean }
+interface PlanJob { order?: SceneOrder; revision?: OutlineRevision & { instruction: string }; basis?: (SceneBasis | null)[]; musicBasis?: string; musicErrors?: string[]; movieId: string; mode: PlanMode; rePlaceMine?: boolean; outline: Outline; warnings: string[]; approved: boolean; written: (WrittenScene | null)[]; failed: { n: number; error: string }[]; reviewed?: boolean; fixes?: { scene: number; problem: string; fixed: boolean }[]; music?: MusicPart; musicDone: boolean }
 const JOB_KEY = 'wizards.movie.planJob';
-const isJob = (v: unknown): v is PlanJob => { const j = v as PlanJob; return !!j && typeof j === 'object' && typeof j.movieId === 'string' && (j.mode === 'suggest' || j.mode === 'write') && !!j.outline?.plan && Array.isArray(j.outline.plan.segments) && Array.isArray(j.outline.cast) && Array.isArray(j.written) && j.written.length === j.outline.plan.segments.length && (j.basis === undefined || Array.isArray(j.basis) && j.basis.length === j.written.length) && Array.isArray(j.failed) && typeof j.approved === 'boolean'; };
+const isJob = (v: unknown): v is PlanJob => { const j = v as PlanJob; return !!j && typeof j === 'object' && typeof j.movieId === 'string' && (j.mode === 'suggest' || j.mode === 'write') && !!j.outline?.plan && Array.isArray(j.outline.plan.segments) && Array.isArray(j.outline.cast) && Array.isArray(j.written) && j.written.length === j.outline.plan.segments.length && (j.basis === undefined || Array.isArray(j.basis) && j.basis.length === j.written.length) && Array.isArray(j.failed) && typeof j.approved === 'boolean'
+  && (j.order === undefined || Array.isArray(j.order?.lands) && j.order.lands.length === j.written.length && Array.isArray(j.order.dropped))
+  && (j.revision === undefined || Array.isArray(j.revision?.outline?.plan?.segments) && Array.isArray(j.revision.outline.cast) && Array.isArray(j.revision.from) && j.revision.from.length === j.revision.outline.plan.segments.length && Array.isArray(j.revision.warnings)); };
 const readDraft = (): MovieDraft | null => readPref<MovieDraft | null>(DRAFT_KEY, null, (v): v is MovieDraft => !!v && typeof v === 'object' && typeof (v as MovieDraft).dirty === 'boolean' && manifestProblem((v as MovieDraft).movie) === undefined);
 const languageLabel = (code: string, locale: string) => { try { return `${new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? code} (${code})`; } catch { return code; } };
 
@@ -143,6 +149,10 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const setJob = (next: PlanJob | null) => { jobRef.current = next; setJobState(next); if (next) writePref(JOB_KEY, next); else forgetPref(JOB_KEY); };
   const [writing, setWriting] = useState<{ kind: 'scene' | 'review' | 'fix' | 'music' | 'forge'; n: number; total: number; title: string } | null>(null);
   const stopWriting = useRef(false);
+  // *Change the outline by an instruction*: the text, and the request under way (its number: a cancelled one's answer is not taken).
+  const [instruction, setInstruction] = useState('');
+  const [revising, setRevising] = useState(false);
+  const revisionRun = useRef(0);
   const [sceneProposal, setSceneProposal] = useState<{ id: string; scene: WrittenScene; forged?: boolean } | null>(null);
   const [rewriting, setRewriting] = useState('');
   // *Place my media again*: a suggested plan may also move media you put into scenes yourself (off: your placements are binding).
@@ -150,6 +160,9 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   /** How a plan of this mode treats existing media placements, and the movie as that plan sees it. */
   const planOpts = (mode: PlanMode, mine = rePlaceMine): ApplyOptions => mode === 'suggest' ? { replan: true, ...(mine ? { rePlaceMine: true } : {}) } : {};
   const planView = (m: MovieManifest, mode: PlanMode, mine = rePlaceMine) => withoutPlanPlacements(m, planOpts(mode, mine));
+  /** The same for a stepped plan: also with the scenes in the order its outline was given. */
+  const jobOpts = (j: PlanJob): ApplyOptions => ({ ...planOpts(j.mode, !!j.rePlaceMine), ...(j.order ? { order: j.order } : {}) });
+  const jobView = (m: MovieManifest, j: PlanJob) => withoutPlanPlacements(m, jobOpts(j));
   const [checkOpts, setCheckOpts] = useState<ApplyOptions>({});
   // What the continuity review of the shown proposal found (null = no review ran).
   const [continuity, setContinuity] = useState<{ scene: number; problem: string; fixed: boolean }[] | null>(null);
@@ -349,7 +362,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     : fit ? t(WANTED_FIT_KEYS[fit.why], { min: String(fit.min), max: String(fit.max) })
     : outlineChars > outlineBudget(context) ? t('wizards.movie.plan.tooLong', { max: String(outlineBudget(context)) }) : '';
   // The scene's own inputs, as the planner is told about them (a kept scene in the same place keeps them).
-  const ownInputs = (j: PlanJob) => (n: number) => { const g = planView(movieRef.current, j.mode, !!j.rePlaceMine).items.filter(i => i.kind === 'segment')[n]; return g?.inputs ? inputsLine(g, !!sceneFamily(movieRef.current, g)) : undefined; };
+  const ownInputs = (j: PlanJob) => (n: number) => { const g = jobView(movieRef.current, j).items.filter(i => i.kind === 'segment')[n]; return g?.inputs ? inputsLine(g, !!sceneFamily(movieRef.current, g)) : undefined; };
   // ACE-Step 1.5 music is written by its Prompt Forge writer from what the planner decided (a seed style, tempo, lyrics draft); any
   // other music model keeps the planner's text. A Forge failure leaves the planner's text with a warning, never an error.
   const forgeMusicPass = async (check: MusicCheck, m: MovieManifest): Promise<MusicCheck> => {
@@ -385,16 +398,18 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   };
   /** Scene `n` of a stepped plan as it would be asked for now, with `written` as the texts around it. */
   const jobScene = (j: PlanJob, o: Outline, n: number, written: PlanJob['written'], fix?: string) =>
-    outlineSceneContext(planView(movieRef.current, j.mode, !!j.rePlaceMine), o, n, written, ownInputs(j), fix);
+    outlineSceneContext(jobView(movieRef.current, j), o, n, written, ownInputs(j), fix);
   const musicPrint = (o: Outline) => { const r = outlineMusicRequest(movieRef.current, o); return fingerprint(`${r.system}\n${r.user}`); };
   /** The outline as the scene steps take it: cleaned up, on the model's grid (no change to one already taken). */
-  const taken = (j: PlanJob) => finishOutline(j.outline, movieRef.current, limits!, j.mode);
+  const taken = (j: PlanJob) => { const m = jobView(movieRef.current, j); return finishOutline(withMovieTimes(j.outline, m, j.mode), m, limits!, j.mode); };
   const staleIn = (j: PlanJob, o: Outline, follow: boolean) => staleScenes(j.written, j.basis ?? [], n => jobScene(j, o, n, j.written), follow);
   /**
    * A plan stopped by a version without edit information: its outline could not be edited, so it is what the scenes were written from.
    * The largest window is assumed, so that nothing a smaller one might have left out is missed.
    */
   const withBasis = (j: PlanJob): PlanJob => {
+    // Up to 0.4.31 the number of scenes could not change once one was written.
+    if (j.basis?.some(b => b && b.total === undefined)) return { ...j, basis: j.basis.map((b, n) => b && placedBasis(b, n, j.written.length)) };
     if (j.basis || !limits || !j.written.some(Boolean)) return j;
     const o = taken(j), widest = CONTEXT_CHOICES[CONTEXT_CHOICES.length - 1];
     return { ...j, basis: j.written.map((w, n) => w ? sceneBasis(jobScene(j, o, n, j.written), widest) : null), ...(j.music ? { musicBasis: musicPrint(o) } : {}) };
@@ -406,23 +421,60 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     const o = taken(job);
     return { scenes: staleIn(job, o, true), music: !!job.musicBasis && musicOn(movie) && job.musicBasis !== musicPrint(o) };
   }, [job, movie]); // eslint-disable-line react-hooks/exhaustive-deps
-  // An edit of the outline. While nothing is written, what is kept per scene starts over; written scenes stay and are compared again.
-  const editJob = (outline: Outline, from?: (number | null)[]) => {
-    const cur = jobRef.current;
-    if (!cur) return;
-    const warnings = followOutlineWarnings(cur.warnings, cur.outline, outline, from);
-    if (!cur.written.some(Boolean)) { setJob({ ...cur, outline, warnings, written: outline.plan.segments.map(() => null), basis: undefined, failed: [] }); return; }
-    const same = (n: number) => JSON.stringify(cur.outline.plan.segments[n]) === JSON.stringify(outline.plan.segments[n]);
-    setJob({ ...withBasis(cur), outline, warnings, failed: cur.failed.filter(f => same(f.n)) });
+  /**
+   * The stepped plan with a changed outline. `from` says where each scene stood when scenes were added, removed or moved: its written text,
+   * what it was written from and its movie scene follow it. What an edit reaches among the written scenes is compared again.
+   */
+  const withOutline = (given: PlanJob, outline: Outline, from?: readonly (number | null)[]): PlanJob => {
+    const cur = withBasis(given), total = cur.written.length, moved = !!from && !sameOrder(from, total);
+    const kept = from ?? cur.written.map((_, n) => n);
+    const follow = <T,>(list: readonly (T | null)[]) => kept.map(i => i === null ? null : list[i]);
+    const now = (n: number) => kept.indexOf(n), same = (n: number) => now(n) >= 0 && JSON.stringify(cur.outline.plan.segments[n]) === JSON.stringify(outline.plan.segments[now(n)]);
+    return {
+      ...cur, outline, revision: undefined, warnings: followOutlineWarnings(cur.warnings, cur.outline, outline, moved ? from : undefined),
+      written: follow(cur.written), ...(cur.basis ? { basis: follow(cur.basis) } : {}), failed: cur.failed.filter(f => same(f.n)).map(f => ({ ...f, n: now(f.n) })),
+      // Scenes with new neighbours are reviewed again; what the last review had rewritten stays listed under the scene's number now.
+      ...(moved ? { order: followOrder(cur.order, movieRef.current, total, from), reviewed: false, fixes: cur.fixes?.flatMap(x => x.fixed && now(x.scene - 1) >= 0 ? [{ ...x, scene: now(x.scene - 1) + 1 }] : []) } : {}),
+    };
   };
+  const editJob = (outline: Outline, from?: readonly (number | null)[]) => { const cur = jobRef.current; if (cur) setJob(withOutline(cur, outline, from)); };
+  // *Change the outline by an instruction*: one request; its answer is kept with the plan and shown as a proposal, nothing is taken yet.
+  const reviseOutline = async () => {
+    const cur = jobRef.current, wish = instruction.trim();
+    if (!cur || !wish || !llmModel || !limits || !root || writing || revising || planning || reviseTooLong) return;
+    const startDraft = draftRef.current, mine = ++revisionRun.current, current = () => draftRef.current === startDraft && revisionRun.current === mine;
+    setError(''); setNote(''); setRevising(true);
+    try {
+      const where = await plannerDestination(root, llmModel);
+      if (!current()) return;
+      if (where.remote) { if (!window.confirm(t('wizards.movie.plan.revise.remote', { host: where.host }))) return; logMovieNotice('plan-remote'); }
+      const view = jobView(movieRef.current, cur), base = withMovieTimes(cur.outline, view, cur.mode);
+      const res = await requestRevision(root, llmModel, view, base, limits, cur.mode, wish, context);
+      if (!current() || !jobRef.current) return;
+      if (!res.revision) setError(`${t('wizards.movie.plan.invalid')} ${res.errors.slice(0, 6).join(' ')}`);
+      else if (outlineDiff(base, res.revision).same) setNote(t('wizards.movie.plan.revise.nothing'));
+      else setJob({ ...jobRef.current, outline: base, revision: { ...res.revision, instruction: wish } });
+    } catch (e) { if (current()) setError(e instanceof Error ? e.message : String(e)); }
+    finally { if (current()) setRevising(false); }
+  };
+  const cancelRevision = () => { revisionRun.current += 1; setRevising(false); };
+  const acceptRevision = () => {
+    const cur = jobRef.current, r = cur?.revision;
+    if (!cur || !r || orderProblem(jobView(movieRef.current, cur), cur.written.length, r.from)) return;
+    const next = withOutline(cur, r.outline, r.from);
+    setJob({ ...next, warnings: [...next.warnings, ...r.warnings] });
+    setInstruction('');
+  };
+  const reviseTooLong = !!job && !!limits && !!instruction.trim() && reviseRequest(jobView(movie, job), job.outline, limits, job.mode, instruction).chars > outlineBudget(context);
   // Step 2 and 3: every scene that is not written yet, or was written from something that has changed since, one request each, then the
   // continuity review and the music; Stop ends after the scene being written.
   const writeScenes = async () => {
     const start = jobRef.current;
-    if (!start || !llmModel || !limits || !root || writing || outlineGaps(start.outline).length) return;
+    if (!start || !llmModel || !limits || !root || writing || start.revision || outlineGaps(start.outline).length) return;
     const startDraft = draftRef.current;
     stopWriting.current = false; setError(''); setNote('');
-    const based = withBasis(start), outline = taken(based);
+    const based = withBasis(start);
+    let outline = taken(based);
     let cur: PlanJob = { ...based, outline, approved: true, failed: [] };
     if (cur.musicBasis && cur.musicBasis !== musicPrint(outline)) cur = { ...cur, musicDone: false, music: undefined, musicBasis: undefined, musicErrors: undefined };
     setJob(cur);
@@ -430,6 +482,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     const put = <T,>(list: readonly (T | null)[], n: number, value: T) => list.map((x, k) => k === n ? value : x);
     try {
       for (let n = 0; n < total; n++) {
+        // A length changed on the timeline meanwhile (*Plan from my scenes*) counts from the next scene on.
+        outline = taken(cur); cur = { ...cur, outline };
         const again = !!cur.written[n];
         // The scenes before this one are settled, so it is compared with their texts as they are now.
         const behind = staleIn(cur, outline, false);
@@ -454,7 +508,9 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         }
         setJob(cur);
       }
-      if (draftRef.current !== startDraft || stopWriting.current || cur.written.some(w => !w) || staleIn(cur, outline, false).size) return;
+      // Scenes a change on the timeline reached after they were written are shown as such instead of being passed over.
+      const settled = () => !staleIn(cur, taken(cur), false).size;
+      if (draftRef.current !== startDraft || stopWriting.current || cur.written.some(w => !w) || !settled()) return;
       // Continuity review: windows of neighbouring scenes are read together; a scene with a real break is rewritten once with the problem.
       if (!cur.reviewed) {
         cur = { ...cur, warnings: cur.warnings.filter(w => !w.startsWith('Continuity review of scenes ')) };
@@ -500,14 +556,15 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         catch (e) { if (draftRef.current !== startDraft) return; cur = { ...cur, musicDone: true, musicBasis, musicErrors: [e instanceof Error ? e.message : String(e)] }; }
         setJob(cur);
       }
-      const res = composePlan(planView(movieRef.current, cur.mode, !!cur.rePlaceMine), cur.outline, cur.written, limits, cur.mode, cur.music);
+      if (!settled()) return;
+      const res = composePlan(jobView(movieRef.current, cur), cur.outline, cur.written, limits, cur.mode, cur.music);
       // The scenes' real prompts: Prompt Forge writes each changed scene from its text, its media as they will be placed and its length.
       if (res.plan) {
         const forged = await forgePlan(res.plan, cur, startDraft);
-        if (forged === null) return;
+        if (forged === null || !settled()) return;
         res.warnings.push(...forged);
       }
-      if (res.plan) { setContinuity(cur.fixes ?? null); setCheckOpts(planOpts(cur.mode, !!cur.rePlaceMine)); setCheck({ ...res, warnings: [...cur.warnings, ...cur.musicErrors ?? [], ...res.warnings] }); setPlanMode(cur.mode); setJob(null); }
+      if (res.plan) { setContinuity(cur.fixes ?? null); setCheckOpts(jobOpts(cur)); setCheck({ ...res, warnings: [...cur.warnings, ...cur.musicErrors ?? [], ...res.warnings] }); setPlanMode(cur.mode); setJob(null); }
       else setCheck(res);
     } finally { if (draftRef.current === startDraft) setWriting(null); }
   };
@@ -519,7 +576,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const forgePlan = async (plan: StoryPlan, j: PlanJob, startDraft: number): Promise<string[] | null> => {
     if (forgeBlocked) return [`Prompt Forge did not write the scene prompts: ${forgeBlocked} The scene prompts are the planner's text.`];
     const settings = forgeSettings(), warnings: string[] = [];
-    const preview = applyPlan(planView(movieRef.current, j.mode, !!j.rePlaceMine), plan, planOpts(j.mode, !!j.rePlaceMine));
+    const preview = applyPlan(jobView(movieRef.current, j), plan, planOpts(j.mode, !!j.rePlaceMine));
     const scenes = preview.items.filter(i => i.kind === 'segment');
     for (const [k, seg] of plan.segments.entries()) {
       if (stopWriting.current) return null;
@@ -762,7 +819,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     autoRunRef.current = false; setAutoRun(false); setRestitch(false); lastStep.current = '';
     if (!isGenBusy()) setShotState(null);
     if (!owned.current) setMismatch(null);
-    setPlanning(false); setWritingMusic(false); setDescribing(false);
+    setPlanning(false); setWritingMusic(false); setDescribing(false); revisionRun.current += 1; setRevising(false); setInstruction('');
     stopWriting.current = true; stopForge(); setWriting(null); setJob(null); setSceneProposal(null); setRewriting('');
     setAsk(null); setCheck(null); setMusicCheck(null); setMusicReplace(false); setRewriteMade(false);
     setRefused([]); setInputsOpen(''); setPanel(null); setMediaSel([]); setBulkNote('');
@@ -853,12 +910,14 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     : joining ? joining : mixing ? t('wizards.movie.music.mixing')
     : making && activePending?.kind === 'music' ? t('wizards.movie.music.generating')
     : making ? t('wizards.movie.run.step.scene', { name: currentShotState?.id ? sceneName(currentShotState.id) : '' })
-    : planning || writing || writingMusic || rewriting ? t('wizards.movie.plan.busy')
+    : planning || revising || writing || writingMusic || rewriting ? t('wizards.movie.plan.busy')
     : describing ? t('wizards.movie.media.describing') : '';
   const onWorkingRef = useRef(onWorking); onWorkingRef.current = onWorking;
   useEffect(() => { onWorkingRef.current?.(working); }, [working]);
   // Scenes *Make the movie* will make: not made, outdated, or switched to Remake under their card.
   const toMake = segments.filter(g => g.state !== 'done' || g.remake).length;
+  // An outline is planned for the scenes as they are, and its scene n lands on movie scene n: no adding, removing or moving on the timeline meanwhile.
+  const orderBlocked = planning ? t('wizards.movie.scene.moveOutline') : job ? t('wizards.movie.scene.movePlanning') : '';
   // Every step the run will take, with the refusals its hand-overs would give (the same checks makeShot/makeChain/makeMusic run).
   const runPreview = segments.length && videoModel && !autoRun && !busy ? previewMovieRun(movie, {
     caps, musicSeconds,
@@ -1019,7 +1078,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
           {llm.map(m => <option key={`${m.provider}:${m.id}`} value={`${m.provider}:${m.id}`}>{m.provider === 'local' ? m.name : `${m.name} (${m.provider})`}</option>)}
         </select></label>}
       {!!llm?.length && <label className="forge-field"><span>{t('wizards.movie.plan.context')}</span>
-        <select data-movie-llm-context value={context} title={t('wizards.movie.plan.contextHint')} aria-describedby="movie-llm-context-hint" disabled={planning || !!writing} onChange={e => setContext(Number(e.target.value))}>
+        <select data-movie-llm-context value={context} title={t('wizards.movie.plan.contextHint')} aria-describedby="movie-llm-context-hint" disabled={planning || revising || !!writing} onChange={e => setContext(Number(e.target.value))}>
           {CONTEXT_CHOICES.map(n => <option key={n} value={n}>{t('wizards.movie.plan.contextTokens', { tokens: n.toLocaleString(locale) })}</option>)}
         </select></label>}
       {!!llm?.length && <p className="forge-note" id="movie-llm-context-hint" data-movie-llm-context-hint>{t('wizards.movie.plan.contextHint')}</p>}
@@ -1044,8 +1103,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         <p className="forge-note">{t('wizards.movie.plan.wantedHint')}</p>
       </div>
       <div className="wizards-row movie-button-group">
-        <button type="button" className="action-button" data-movie-plan-run disabled={!!planBlocked || planning || !!writing} title={planBlocked || undefined} onClick={() => void begin('suggest')}>{t(planning && planMode === 'suggest' ? 'wizards.movie.plan.busy' : 'wizards.movie.plan.run')}</button>
-        <button type="button" className="forge-ghost" data-movie-plan-write disabled={!!planBlocked || planning || !!writing || !segments.length} title={planBlocked || (!segments.length ? t('wizards.movie.plan.writeNeedsScenes') : undefined)} onClick={() => void begin('write')}>{t(planning && planMode === 'write' ? 'wizards.movie.plan.busy' : 'wizards.movie.plan.write')}</button>
+        <button type="button" className="action-button" data-movie-plan-run disabled={!!planBlocked || planning || revising || !!writing} title={planBlocked || undefined} onClick={() => void begin('suggest')}>{t(planning && planMode === 'suggest' ? 'wizards.movie.plan.busy' : 'wizards.movie.plan.run')}</button>
+        <button type="button" className="forge-ghost" data-movie-plan-write disabled={!!planBlocked || planning || revising || !!writing || !segments.length} title={planBlocked || (!segments.length ? t('wizards.movie.plan.writeNeedsScenes') : undefined)} onClick={() => void begin('write')}>{t(planning && planMode === 'write' ? 'wizards.movie.plan.busy' : 'wizards.movie.plan.write')}</button>
         {planBlocked && <span className="forge-note" data-movie-plan-blocked>{planBlocked}</span>}
       </div>
       <div className="wizards-row">
@@ -1060,23 +1119,29 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         </div>
       </div>}
       {job && (() => {
-        const list = job.outline.plan.segments, stale = rewrite.scenes;
+        const view = jobView(movie, job), outline = withMovieTimes(job.outline, view, job.mode), revision = job.revision;
+        const list = outline.plan.segments, stale = rewrite.scenes;
         // Written and still what its scene would be written from.
         const fresh = list.map((_, n) => !!job.written[n] && !stale.has(n)), done = fresh.filter(Boolean).length;
-        const editing = !writing && !!limits, gaps = editing ? outlineGaps(job.outline) : [];
+        const editing = !writing && !revising && !revision && !!limits, gaps = editing ? outlineGaps(outline) : [];
+        // What accepting a proposed outline would have written again.
+        const proposed = revision && limits ? withOutline(job, revision.outline, revision.from) : undefined;
+        const next = proposed && taken(proposed);
         const mark = (n: number) => !job.written[n] ? undefined : stale.has(n) ? 'again' as const : 'written' as const;
         const reasons = REWRITE_REASONS.map(why => ({ why, scenes: [...stale].filter(([, w]) => w === why).map(([n]) => n + 1).join(', ') })).filter(x => x.scenes);
         const seconds = Math.round(list.reduce((a, x) => a + x.seconds, 0) * 10) / 10;
         return <div className="wizards-step movie-outline" data-movie-outline>
           <strong>{t('wizards.movie.plan.outlineTitle', { scenes: String(list.length), seconds: String(seconds) })}</strong>
           <p className="forge-note">{t(job.approved ? 'wizards.movie.plan.outlineProgress' : 'wizards.movie.plan.outlineIntro', { done: String(done), total: String(list.length) })}</p>
-          {editing ? <MovieOutlineEditor outline={job.outline} movie={planView(movie, job.mode, !!job.rePlaceMine)} mode={job.mode} limits={limits}
-            written={job.written.some(Boolean) ? list.map((_, n) => mark(n)) : undefined} failed={job.failed} onChange={editJob}/> : <>
+          {editing ? <MovieOutlineEditor outline={outline} movie={view} mode={job.mode} limits={limits}
+            written={job.written.some(Boolean) ? list.map((_, n) => mark(n)) : undefined} failed={job.failed} onChange={editJob}/> : revision && proposed && next ? <MovieOutlineProposal outline={outline} movie={view} revision={{ ...revision, outline: withMovieTimes(revision.outline, view, job.mode) }} instruction={revision.instruction}
+            written={job.written.map(Boolean)} again={[...staleIn(proposed, next, true).keys()].map(n => n + 1)} musicAgain={!!proposed.musicBasis && musicOn(movie) && proposed.musicBasis !== musicPrint(next)}
+            onAccept={acceptRevision} onReject={() => setJob({ ...job, revision: undefined })}/> : <>
           <details className="movie-outline-bible" data-movie-outline-bible open={!job.approved}>
             <summary className="forge-note">{t('wizards.movie.plan.lore')}</summary>
-            <p className="forge-note">{job.outline.plan.lore}</p>
-            {job.outline.style && <p className="forge-note" data-movie-outline-style>{t('wizards.movie.plan.style', { style: job.outline.style })}</p>}
-            {!!job.outline.cast.length && <ul className="movie-outline-cast" data-movie-outline-cast>{job.outline.cast.map(c => <li key={c.name} className="forge-note"><strong>{c.name}</strong>: {c.look}</li>)}</ul>}
+            <p className="forge-note">{outline.plan.lore}</p>
+            {outline.style && <p className="forge-note" data-movie-outline-style>{t('wizards.movie.plan.style', { style: outline.style })}</p>}
+            {!!outline.cast.length && <ul className="movie-outline-cast" data-movie-outline-cast>{outline.cast.map(c => <li key={c.name} className="forge-note"><strong>{c.name}</strong>: {c.look}</li>)}</ul>}
           </details>
           <ol className="movie-outline-scenes" data-movie-outline-scenes>{list.map((x, n) => { const failed = job.failed.find(f => f.n === n);
             return <li key={n} className={`forge-note${fresh[n] ? ' is-done' : failed ? ' is-failed' : ''}`} data-movie-outline-scene={n + 1}>
@@ -1085,21 +1150,30 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
               {failed && <span className="error-message" data-movie-outline-failed> {failed.error}</span>}
             </li>; })}</ol>
           </>}
+          {editing && <div className="movie-outline-revise" data-movie-outline-revise>
+            <label className="forge-field"><span>{t('wizards.movie.plan.revise.title')}</span>
+              <textarea data-movie-revise-instruction rows={2} maxLength={INSTRUCTION_MAX} value={instruction} placeholder={t('wizards.movie.plan.revise.placeholder')} aria-describedby="movie-revise-hint" onChange={e => setInstruction(e.target.value)}/></label>
+            <p className="forge-note" id="movie-revise-hint">{t('wizards.movie.plan.revise.hint')}</p>
+            {reviseTooLong && <p className="forge-note" role="status" data-movie-revise-blocked>{t('wizards.movie.plan.tooLong', { max: String(outlineBudget(context)) })}</p>}
+            <button type="button" className="forge-ghost" data-movie-revise-run disabled={!llmModel || planning || !instruction.trim() || reviseTooLong} title={llmModel ? undefined : t('wizards.movie.plan.noModel')} onClick={() => void reviseOutline()}>{t('wizards.movie.plan.revise.run')}</button>
+          </div>}
+          {revising && <div className="wizards-row"><p className="forge-note" role="status" data-movie-revising>{t('wizards.movie.plan.revise.busy')}</p>
+            <button type="button" className="forge-ghost" data-movie-revise-cancel onClick={cancelRevision}>{t('wizards.movie.plan.cancel')}</button></div>}
           {[...job.warnings, ...job.musicErrors ?? []].map((w, n) => <p key={n} className="forge-note" data-movie-plan-warning>{w}</p>)}
           {writing && <p className="forge-note" role="status" data-movie-writing>{writing.kind === 'forge' ? t('wizards.movie.forge.writing', { n: String(writing.n), total: String(writing.total), title: writing.title })
             : writing.kind === 'review' ? t('wizards.movie.plan.checkingContinuity', { n: String(writing.n), total: String(writing.total) })
             : writing.kind === 'fix' ? t('wizards.movie.plan.fixingScene', { n: String(writing.n), title: writing.title })
             : t('wizards.movie.plan.writingScene', { n: String(writing.n), total: String(writing.total), title: writing.title })}</p>}
-          {!writing && (!!stale.size || rewrite.music) && <div className="movie-outline-rewrite" role="status" data-movie-outline-rewrite>
+          {!writing && !revision && (!!stale.size || rewrite.music) && <div className="movie-outline-rewrite" role="status" data-movie-outline-rewrite>
             {!!stale.size && <p className="forge-note"><strong>{t('wizards.movie.plan.rewriteCount', { count: String(stale.size) })}</strong></p>}
             {reasons.map(x => <p key={x.why} className="forge-note">{t(`wizards.movie.plan.rewrite.${x.why}`, { scenes: x.scenes })}</p>)}
             {rewrite.music && <p className="forge-note">{t('wizards.movie.plan.rewrite.music')}</p>}
           </div>}
           {!!gaps.length && <p className="forge-note" role="status" data-movie-outline-gaps>{t('wizards.movie.plan.outlineGaps', { scenes: gaps.join(', ') })}</p>}
           <div className="wizards-row movie-button-group">
-            {!writing && <button type="button" className="action-button" data-movie-outline-write disabled={!llmModel || planning || !!gaps.length} onClick={() => void writeScenes()}>{t(job.written.some(Boolean) ? 'wizards.movie.plan.continueWriting' : 'wizards.movie.plan.writeScenes', { count: String(list.length - done) })}</button>}
+            {!writing && !revising && !revision && <button type="button" className="action-button" data-movie-outline-write disabled={!llmModel || planning || !!gaps.length} onClick={() => void writeScenes()}>{t(job.written.some(Boolean) ? 'wizards.movie.plan.continueWriting' : 'wizards.movie.plan.writeScenes', { count: String(list.length - done) })}</button>}
             {writing && <button type="button" className="forge-ghost" data-movie-outline-stop onClick={() => { stopWriting.current = true; stopForge(); }}>{t('wizards.movie.plan.stopWriting')}</button>}
-            {!writing && <button type="button" className="forge-ghost" data-movie-outline-discard onClick={() => setJob(null)}>{t('wizards.movie.plan.discard')}</button>}
+            {!writing && !revising && !revision && <button type="button" className="forge-ghost" data-movie-outline-discard onClick={() => setJob(null)}>{t('wizards.movie.plan.discard')}</button>}
           </div>
         </div>;
       })()}
@@ -1120,7 +1194,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         </details> : <p className="forge-note" data-movie-plan-continuity>{t('wizards.movie.plan.continuityClean')}</p>)}
         {check.warnings.map((w, n) => <p key={n} className="forge-note" data-movie-plan-warning>{w}</p>)}
         <div className="wizards-row movie-button-group">
-          <button type="button" className="action-button" data-movie-plan-apply onClick={() => { const plan = check.plan!; change(m => applyPlan(m, plan, { rewriteMade, ...checkOpts })); logMovieNotice('plan-applied'); setCheck(null); setRewriteMade(false); setNote(t('wizards.movie.plan.applied')); }}>{t('wizards.movie.plan.apply')}</button>
+          <button type="button" className="action-button" data-movie-plan-apply disabled={!!checkOpts.order && (busy || autoRun)} title={checkOpts.order && (busy || autoRun) ? t('wizards.movie.scene.moveBusy') : undefined} onClick={() => { const plan = check.plan!; change(m => applyPlan(m, plan, { rewriteMade, ...checkOpts })); logMovieNotice('plan-applied'); setCheck(null); setRewriteMade(false); setNote(t('wizards.movie.plan.applied')); }}>{t('wizards.movie.plan.apply')}</button>
           <button type="button" className="forge-ghost" data-movie-plan-discard onClick={() => setCheck(null)}>{t('wizards.movie.plan.discard')}</button>
         </div>
       </div>}
@@ -1144,9 +1218,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         </select></label>}
       <MovieTimeline isLtx={g => !!familyOf(g)} scenes={segments} music={music} film={final} open={panel} onOpen={setPanel} toSrc={convertFileSrc}
         running={isSceneRunning}
-        moveBlocked={busy || autoRun ? t('wizards.movie.scene.moveBusy') : job ? t('wizards.movie.scene.movePlanning') : ''}
-        // Outline scene n lands on movie scene n: adding or removing would shift where each one lands, like moving.
-        structureBlocked={job ? t('wizards.movie.scene.movePlanning') : ''}
+        moveBlocked={busy || autoRun ? t('wizards.movie.scene.moveBusy') : orderBlocked}
+        structureBlocked={orderBlocked}
         onMove={(id, targetId, side) => change(m => {
           if (side === 'before') return moveScene(m, id, targetId);
           // After the target: before the scene that follows the target's seamless chain (or at the end).

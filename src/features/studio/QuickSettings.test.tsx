@@ -186,7 +186,7 @@ test('holds the Beginner/Advanced switch while a movie is being made, and says w
  const view=render(at(true));fireEvent.click(screen.getByRole('button',{name:'Quick Settings'}));
  const control=screen.getByRole('switch',{name:'Advanced'}) as HTMLButtonElement;
  expect(control.disabled).toBe(true);
- expect(document.getElementById(control.getAttribute('aria-describedby')!)!.textContent).toBe('Available again when the running movie scene is finished.');
+ expect(document.getElementById(control.getAttribute('aria-describedby')!)!.textContent).toBe('Available again when “Make the movie” is finished or stopped and no movie scene is running.');
  view.rerender(at(false));fireEvent.click(screen.getByRole('switch',{name:'Advanced'}));
  expect(onExperience).toHaveBeenCalledWith('beginner');
 });

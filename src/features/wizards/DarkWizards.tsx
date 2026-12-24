@@ -47,6 +47,8 @@ export interface DarkWizardsProps {
   sam?: string;
   /** What Generate is running; a hand-over would take its place or rewrite its draft, so none is offered meanwhile. */
   busy?: WizardBusy;
+  /** Reports whether *Make the movie* is under way, between its Generate jobs too. */
+  onMovieRunning?: (running: boolean) => void;
   /** Backend address, for the film assembly of Movie Maker. */
   endpoint?: string;
   /** Generate's current draft, the Grid wizard's starting point. */
@@ -54,7 +56,7 @@ export interface DarkWizardsProps {
 }
 
 /** Dark Wizards: preset-driven helpers that pick model, pipeline and prompt, then prepare Generate. They never run anything themselves. */
-export function DarkWizards({ active = false, roots, root, onPrepare, outcome, onOpenGenerate, handoff, sam, busy = '', endpoint, gridBase }: DarkWizardsProps) {
+export function DarkWizards({ active = false, roots, root, onPrepare, outcome, onOpenGenerate, handoff, sam, busy = '', onMovieRunning, endpoint, gridBase }: DarkWizardsProps) {
   const { t } = useI18n();
   const native = isTauri();
   const [wizardId, setWizardId] = useState(builtinWizards[0]?.id ?? '');
@@ -63,6 +65,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const [movieWorking, setMovieWorking] = useState('');
   // *Make the movie* is under way, between its Generate jobs too.
   const [movieRunning, setMovieRunning] = useState(false);
+  useEffect(() => { onMovieRunning?.(movieRunning); }, [movieRunning, onMovieRunning]);
   // Movie Maker stays mounted once opened, so switching to another wizard (or tab) never throws its unsaved work away.
   const movieOpened = useRef(false); if (movie) movieOpened.current = true;
   // The Grid wizard stays mounted once opened, like Movie Maker, so a running grid keeps following its cells.
