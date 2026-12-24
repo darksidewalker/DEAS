@@ -829,10 +829,10 @@ fn tool_definitions(data: &Data, req: &SendRequest) -> Vec<Value> {
     if let Some((checkpoint, dialect)) = renderer(req) {
         out.push(json!({ "type": "function", "function": {
             "name": "render_picture",
-            "description": format!("Make a picture: writes the prompt with the {dialect} prompt writer and draws it with {checkpoint}, the checkpoint selected in Studio's Generate, with Generate's own settings. Call it when the person asks you to make, draw, render or generate an image (not just a prompt). If they want the prompt you just wrote drawn as it is, set same_prompt to true. The picture is shown to them in this chat."),
+            "description": format!("Make a picture: writes the prompt with the {dialect} prompt writer and draws it with {checkpoint}, the checkpoint selected in Studio's Generate, with Generate's own settings. It is for requests to make, draw, render or generate an image, and for changes to a picture already drawn here; it is not for a prompt alone. The picture is shown to them in this chat."),
             "parameters": { "type": "object", "properties": {
                 "brief": { "type": "string", "description": "What the picture should show, in the person's own words, with everything they asked for. When they change the last picture (\"make the highlights teal\"), the whole picture again with that change in it. Do not write the prompt here." },
-                "same_prompt": { "type": "boolean", "description": "True only to draw the last prompt again exactly as it is (\"render that again\", \"another one\"). Any change to the picture, however small, needs a new brief instead." },
+                "same_prompt": { "type": "boolean", "description": "True only to draw the prompt writer's last prompt in this chat again exactly as it is (\"render that again\", \"another one\"). A prompt the person pasted, or one edited in a reply, is not that prompt: it goes in brief, whole. Any change to the picture, however small, needs a new brief instead." },
                 "model": { "type": "string", "description": "Only if the person named a model to draw with: that model, unchanged." },
                 "aspect": { "type": "string", "description": "The aspect ratio they asked for, as width:height, e.g. \"1:1\", \"16:9\", \"2:3\". Leave out if they did not say." },
                 "resolution": { "type": "string", "description": "The resolution they asked for, e.g. \"1080p\", \"720p\" or \"1920x1080\". Leave out if they did not say." }
@@ -841,14 +841,11 @@ fn tool_definitions(data: &Data, req: &SendRequest) -> Vec<Value> {
     }
     out.push(json!({ "type": "function", "function": {
             "name": "write_prompt",
-            "description": "Write or revise a prompt for a generation model with that model's own Prompt Forge writer; the prompt is shown to the person as written. Keep the requested model exactly and never choose a different one. If no model was specified, ask which model first. Use render_picture instead when they want the picture made.",
+            "description": "Writes a new prompt for a generation model with that model's own Prompt Forge writer, which knows its exact format; the prompt is shown to the person as written. The writer writes the whole prompt from the brief and keeps none of the wording it is given, so it cannot change one part of an existing prompt and leave the rest; a reply can. Called with model left out, DEAS asks the person which model. It makes no picture; render_picture does.",
             "parameters": { "type": "object", "properties": {
-                "model": { "type": "string", "description": match renderer(req) {
-                    Some((_, dialect)) => format!("The requested generation model or family, unchanged, e.g. \"{dialect}\"; not the LLM and not a checkpoint file name. A checkpoint file name is accepted too and writes with its own family's writer. Unknown models are allowed here so the tool can refuse them accurately."),
-                    None => "The requested generation model or family, unchanged; not the LLM. Unknown models are allowed here so the tool can refuse them accurately.".into(),
-                }},
-                "brief": { "type": "string", "description": "What the picture should show, in the person's own words, with everything they asked for (subject, style, mood, characters, setting). Do not write the prompt here." }
-            }, "required": ["model", "brief"] }
+                "model": { "type": "string", "description": "The generation model or family the person named, unchanged; not the LLM. Left out when they have not named one: a checkpoint selected in Generate is not a name they gave. A checkpoint file name works too and writes with its family's writer. A model without a writer is refused by name." },
+                "brief": { "type": "string", "description": "What the picture should show, in the person's own words, with everything they asked for (subject, style, mood, characters, setting). Do not write the prompt here. For a whole new version of an existing prompt, that prompt followed by what they asked for." }
+            }, "required": ["brief"] }
         }}));
     out.push(json!({ "type": "function", "function": {
         "name": "read_guide",
@@ -879,10 +876,29 @@ fn arguments(raw: &Value) -> Value {
 
 // ── the conversation ────────────────────────────────────────────────────────
 
+/// Replaces one sentence of the bundled chat prompt, wherever its lines wrap.
+fn swap_sentence(text: &str, from: &str, to: &str) -> String {
+    let mut words = from.split_whitespace();
+    let first = words.next().unwrap_or_default();
+    for (start, _) in text.match_indices(first) {
+        let after = &text[start + first.len()..];
+        let rest = words
+            .clone()
+            .try_fold(after, |rest, word| rest.trim_start().strip_prefix(word));
+        if let Some(rest) = rest {
+            return format!("{}{to}{rest}", &text[..start]);
+        }
+    }
+    text.to_string()
+}
+
 fn system_prompt(data: &Data, req: &SendRequest, searched: bool, search_on: bool) -> String {
-    // The upstream fallback invents writers for unsupported models; DEAS routes all writes.
-    let base = data.pack.shared.chat.clone().unwrap_or_else(|| "You are the assistant inside DEAS, a local desktop studio for AI images and video. Answer directly and accurately.".into())
-        .replace("A prompt for\nanything else, write yourself.", "For any other model, use write_prompt too.");
+    // Upstream writes prompts for models without a writer itself; DEAS never does.
+    let base = swap_sentence(
+        data.pack.shared.chat.as_deref().unwrap_or("You are the assistant inside DEAS, a local desktop studio for AI images and video. Answer directly and accurately."),
+        "A prompt for anything else, write yourself.",
+        "For any other model, use write_prompt too: it says so when a model has no writer.",
+    );
     let mut lines = vec![
         format!("Today is {} (UTC).", today()),
         "You are running inside DEAS (Dark Engine AI Studio), a local desktop app that installs and runs ComfyUI, with Studio for generating, Prompt Forge for writing prompts, a Library of models and LoRAs, and this Chat. Where your base instructions mention PromptForge's own tabs, the same tools exist here: Prompt Forge is the tab for prompts, Studio's Generate is where pictures are made.".to_string(),
@@ -891,10 +907,12 @@ fn system_prompt(data: &Data, req: &SendRequest, searched: bool, search_on: bool
             guides(data).iter().map(|(k, what)| format!("{k} ({what})")).collect::<Vec<_>>().join("; ")
         ),
         "When the person asks how a model is prompted or how part of DEAS works, read the guide first and answer from it. Guides are paginated: use read_guide's page argument to read relevant later pages; follow the returned page count/next page rather than claiming the first page is the whole guide. If the tool budget is exhausted, state what remains unread and offer to continue, never invent the missing material.".into(),
-        "For EVERY request to write or revise a generation prompt, call write_prompt with the requested model, including models not in the guide list. Never substitute another model, offer other models as replacements, or write a prompt yourself from memory. If the model is unspecified, ask which model. These DEAS routing rules override the base prompt's generic prompt-writing fallback.".into(),
+        "write_prompt covers every generation model, also ones not in the guide list. A new prompt never comes from memory, and never for another model than the one asked for. Video prompts are written in Studio → Prompt Forge; write_prompt says where. Changing one part of a prompt that is already here, pasted or written earlier, is not a new prompt, also when they name its model: that edit is your own reply, without a tool. When no model was named, call write_prompt without model and DEAS asks.".into(),
+        // PromptForge says these about itself; they are not true here.
+        "DEAS has no LoRA training and no training queue, and no note names the graphics card: when an answer depends on the card, ask which one it is.".into(),
     ];
     lines.push(match (renderer(req), req.studio.as_ref()) {
-        (Some((checkpoint, dialect)), _) => format!("You can make pictures with render_picture. Studio's Generate has {checkpoint} selected (a {dialect} model), and that is what draws them, with Generate's sampler, steps and seed settings. When the person asks for a picture, call render_picture; do not just describe one. When they name that checkpoint (\"{checkpoint}\") instead of a model, it means {dialect}: pass \"{dialect}\" as write_prompt's model. Chat cannot make videos."),
+        (Some((checkpoint, dialect)), _) => format!("You can make pictures with render_picture. Studio's Generate has {checkpoint} selected (a {dialect} model), and that is what draws them, with Generate's sampler, steps and seed settings. When the person asks for a picture, call render_picture; do not just describe one. The selected checkpoint is not a model they named for a prompt. When they name that checkpoint (\"{checkpoint}\") instead of a model, it means {dialect}: pass \"{dialect}\" as write_prompt's model. Chat cannot make videos."),
         (None, Some(s)) if s.blocked.is_some() => format!("You cannot make pictures right now: {} If the person asks for one, tell them that and what to do; you can still write the prompt with write_prompt.", s.blocked.as_deref().unwrap_or_default()),
         (None, Some(s)) if s.dialect.as_deref().is_some_and(is_video) => format!("You cannot make pictures right now: Studio's Generate has a video model selected ({}), and chat only draws pictures. If asked, tell the person to select an image checkpoint in Studio → Generate.", s.checkpoint),
         (None, Some(s)) if !s.checkpoint.is_empty() => format!("You cannot make pictures right now: the checkpoint selected in Studio's Generate ({}) has no Prompt Forge writer. If asked, tell the person to select a checkpoint of a supported image model in Studio → Generate.", s.checkpoint),
@@ -1879,7 +1897,54 @@ mod tests {
         };
         let system = system_prompt(&data, &request, false, false);
         assert!(!system.contains("A prompt for anything else, write yourself."));
-        assert!(system.contains("Never substitute another model"));
+        assert!(system.contains("never for another model than the one asked for"));
+    }
+
+    /// The bundled chat prompt and DEAS's own lines and tools must not give opposite orders:
+    /// a small edit is the chat model's own job, and DEAS asks when no model was named.
+    #[test]
+    fn the_bundled_chat_prompt_and_the_tools_agree() {
+        let data = Data::load(Path::new("no-overrides-here")).unwrap();
+        let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let req = SendRequest {
+            studio: studio("waiIllustrious.safetensors", "Illustrious", None),
+            ..no_studio()
+        };
+        let system = flat(&system_prompt(&data, &req, false, false));
+        assert!(system.contains("that edit is yours"));
+        assert!(system.contains("leave the model out and the app asks them"));
+        // DEAS has a writer or a refusal for every model; the upstream fallback is gone.
+        assert!(!system.contains("write yourself"));
+        assert!(system.contains("For any other model, use write_prompt too"));
+        for order in ["revise", "ask which model"] {
+            assert!(!system.contains(order), "{order}");
+        }
+        let defs = tool_definitions(&data, &req);
+        let write = &defs[1]["function"];
+        assert_eq!(write["name"], "write_prompt");
+        assert_eq!(write["parameters"]["required"], json!(["brief"]));
+        assert!(write["description"]
+            .as_str()
+            .unwrap()
+            .contains("keeps none of the wording"));
+        assert!(!write["parameters"].to_string().contains("Illustrious"));
+        let render = &defs[0]["function"];
+        assert_eq!(render["name"], "render_picture");
+        assert!(render.to_string().contains("make the highlights teal"));
+    }
+
+    #[test]
+    fn a_sentence_is_swapped_wherever_it_wraps() {
+        for text in ["A b. Write it\nyourself. C", "A b. Write it yourself. C"] {
+            assert_eq!(
+                swap_sentence(text, "Write it yourself.", "Ask."),
+                "A b. Ask. C"
+            );
+        }
+        assert_eq!(
+            swap_sentence("Write it.", "Write it yourself.", "Ask."),
+            "Write it."
+        );
     }
 
     /// The owner's MOSS checkpoint named by its file name (1 Dec 2026): Chat refused the
@@ -1939,7 +2004,7 @@ mod tests {
             def["function"]["name"] == "write_prompt"
                 && def["function"]["parameters"]["properties"]["model"]["description"]
                     .as_str()
-                    .is_some_and(|help| help.contains("\"MOSS\""))
+                    .is_some_and(|help| help.contains("checkpoint file name works too"))
         }));
     }
 
@@ -2848,8 +2913,7 @@ mod tests {
             studio: None,
             retry: false,
         };
-        assert!(!system_prompt(&data, &req, false, false)
-            .contains("A prompt for\nanything else, write yourself."));
+        assert!(!system_prompt(&data, &req, false, false).contains("write yourself"));
     }
 
     /// A real conversation against a live server, printed in full:

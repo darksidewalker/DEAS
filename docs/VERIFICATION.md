@@ -184,6 +184,22 @@ Fresh gates on the release tree: `npm run typecheck` clean; `test:core` pass; Vi
 Not runtime-accepted (honest gaps): the cross-built `deas.exe` (its first real Windows launch is the acceptance test); a real native LTX 2.5 run through the app; a real LTX generation through the streaming saver on GPU; deb/AppImage/NSIS installers were skipped (no `patchelf`/`makensis` on the build host).
 
 
+## Chat instructions that clashed with the tools (2026-12-24, Windows, 0.4.31 working tree)
+
+The bundled chat prompt says a small edit to an existing prompt is made in the reply, without a tool. DEAS's `write_prompt` description and routing note said to call the tool for every prompt request. The tool texts in `forge/assistant.rs` now state facts; the bundled pack is unchanged. `the_bundled_chat_prompt_and_the_tools_agree` keeps the two in step.
+
+Measured through `assistant::send` with the bundled pack against two models on an OpenAI-compatible server (llama-swap). The writer's own model call was answered by a stand-in, so this measures routing, not prompt quality. Each number is runs that did the right thing.
+
+| Request | 8B before | 8B after | 27B before | 27B after |
+| --- | --- | --- | --- | --- |
+| Small edit to a prompt (five kinds) | 3/15 | 14/15 | 29/30 | 24/25 |
+| New prompt, no model named: Chat asks which | 1/6 | 2/6 | 7/15 | 9/10 |
+| New prompt, model named or answered (four kinds) | 12/12 | 12/12 | 20/20 | 20/20 |
+| New picture, changed picture, same picture again | 9/9 | 9/9 | 20/20 | 15/15 |
+| Draw after an edit (two kinds) | 6/6 | 6/6 | 7/10 | 10/10 |
+
+Models: Qwen3-VL 8B Instruct F16 and a Qwen3.8 27B Q4. The edit clash is real on the 8B and did not show on the 27B. With a checkpoint selected in Generate the 8B still takes it as the model for a new prompt (0/3). Asked for a prompt for an unsupported model, the 8B refuses in its own words instead of through the tool, before and after (0/3); the 27B uses the tool (5/5).
+
 ## Release 0.4.24 (published)
 
 Published as GitHub release `v0.4.24` (Latest, not a draft, not a prerelease), from source commit `dac703b3462d38c5383f2b8a179323e58821287d` (tree `d48afe420166b924117012c0e045b4c3836bcbde`); the tag pins the built commit on both remotes. No hosted release CI: the four-asset set was built and published locally on the owner workstation — unsigned — via `bash build-linux.sh --release`, which staged `artifacts/releases/v0.4.24/` (Linux + cargo-xwin Windows, `SHA256SUMS`, `BUILD-MANIFEST.json`) and rebuilt the loose `artifacts/deas-linux-amd64` with a hash identical to the staged asset. Both binaries embed the current frontend bundle (`index-C_LqHCAL.js`).
