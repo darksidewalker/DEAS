@@ -54,6 +54,8 @@ export interface ImageSettings extends SharedSettings {
 export interface MusicSettingsSnapshot extends SharedSettings {
  textEncoder2:string; style:string; lyrics:string; planning:MusicPlanning; duration:{t2m:number;cover:number};
  generation:Extract<MusicIntentV1,{family:'yue2'}>['generation']; abc:AbcSettings; audioEncoder:string;
+ /** YuE2 from a separate diffusion model, text encoder and VAE instead of an all-in-one checkpoint. */
+ split?:boolean;
  /** ACE Music V1 Flash / ACE-Step, set for the selected family only; neither = YuE2. */
  flash?:{duration:number;abc:boolean}; ace?:{settings:Extract<MusicIntentV1,{family:AceStepFamily}>['ace'];duration:number;split:boolean};
  audioEnhance?:AudioEnhanceIntent;
@@ -97,10 +99,10 @@ export function imageIntent(s:ImageSettings,naming:string,out:VideoOutput,only?:
 }
 /** Music intent from the independent music state only (no image `common` spread); `sourceAudio` is the uploaded name for covers. */
 export function musicIntent(s:MusicSettingsSnapshot,naming:string,capturedSeed:number,sourceAudio?:string):MusicIntentV1{
- const {activeLoras,componentOverrides,checkpoint,steps,cfg,sampler,scheduler,pipeline,family,textEncoder,textEncoder2,vae,style,lyrics,planning,duration,generation,abc,audioEncoder,flash,ace,audioEnhance}=s;
+ const {activeLoras,componentOverrides,checkpoint,steps,cfg,sampler,scheduler,pipeline,family,textEncoder,textEncoder2,vae,style,lyrics,planning,duration,generation,abc,audioEncoder,split,flash,ace,audioEnhance}=s;
  if(flash)return {recipeId:'music-generation',version:1,family:'ace-music-flash',mode:'t2m',style,lyrics,seed:capturedSeed,maxDuration:flash.duration,abc:flash.abc,checkpoint,outputPrefix:naming,...(audioEnhance?{audioEnhance}:{})};
  if(ace)return {recipeId:'music-generation',version:1,family:family!.id as AceStepFamily,checkpoint,...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),mode:'t2m',planning:'off',style,lyrics,seed:capturedSeed,maxDuration:ace.duration,steps,cfg,sampler,scheduler,outputPrefix:naming,ace:structuredClone(ace.settings),...(ace.split?{diffusion:{textEncoder,textEncoder2,vae}}:{}),...(activeLoras.length?{loras:activeLoras}:{}),...(audioEnhance?{audioEnhance}:{})};
- const base={recipeId:'music-generation',version:1,family:'yue2',checkpoint,style,lyrics,seed:capturedSeed,steps,cfg,sampler,scheduler,generation:structuredClone(generation),outputPrefix:naming,...(audioEnhance?{audioEnhance}:{})} as const;
+ const base={recipeId:'music-generation',version:1,family:'yue2',checkpoint,style,lyrics,seed:capturedSeed,steps,cfg,sampler,scheduler,generation:structuredClone(generation),outputPrefix:naming,...(split?{diffusion:{textEncoder,vae},...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{})}:{}),...(audioEnhance?{audioEnhance}:{})} as const;
  if(pipeline==='cover')return {...base,mode:'cover',planning:'melody',maxDuration:duration.cover,sourceAudio:sourceAudio??'',audioEncoder};
  return planning==='off'?{...base,mode:'t2m',planning:'off',maxDuration:duration.t2m}:{...base,mode:'t2m',planning,maxDuration:duration.t2m,abc:structuredClone(abc)};
 }

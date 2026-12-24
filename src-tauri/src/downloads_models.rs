@@ -930,7 +930,7 @@ pub(crate) fn validate_selected_context(
                 });
                 let checkpoint_parts = !expected.starts_with("ace-step")
                     || field != "checkpoints"
-                    || crate::model_families::ace_checkpoint_has_companions(
+                    || crate::model_families::checkpoint_has_companions(
                         &source.dir.path.join(&source.name),
                     );
                 source.verify()?;
@@ -1032,6 +1032,30 @@ pub(crate) fn text_encoder_width_selected(roots: &[PathBuf], name: &str) -> Opti
     })
 }
 
+/// Block count and key prefix of a selected YuE2 file found in DEAS's model roots (header only).
+pub(crate) fn yue2_layers_selected(
+    roots: &[PathBuf],
+    field: &str,
+    name: &str,
+) -> Option<(u64, bool)> {
+    let parts: Vec<_> = name.split(['/', '\\']).collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(':'))
+    {
+        return None;
+    }
+    let categories = crate::model_check::categories(field);
+    roots.iter().find_map(|root| {
+        crate::settings::model_locations(root)
+            .into_iter()
+            .filter(|(category, _)| categories.contains(category))
+            .map(|(_, base)| parts.iter().fold(base, |p, part| p.join(part)))
+            .find(|path| path.is_file())
+            .and_then(|path| crate::model_families::yue2_layers(&path))
+    })
+}
+
 fn describe(category: &str, base: &Path, path: &Path) -> Result<LocalModel, String> {
     let shown = path
         .to_str()
@@ -1075,8 +1099,10 @@ fn describe(category: &str, base: &Path, path: &Path) -> Result<LocalModel, Stri
     let structural_integrity = defect.map(|d| d.is_none());
     let integrity = defect.flatten().map(str::to_owned);
     let misplaced_all_in_one = category != "checkpoints"
-        && family.as_deref().is_some_and(|f| f.starts_with("ace-step"))
-        && crate::model_families::ace_checkpoint_has_companions(&header_path);
+        && family
+            .as_deref()
+            .is_some_and(crate::model_families::runs_whole_or_split)
+        && crate::model_families::checkpoint_has_companions(&header_path);
     source.verify()?;
     if let Some(cache) = &cache {
         let current = Source::open(path)?;
@@ -1816,6 +1842,20 @@ async fn complete(
     })
     .await
     .map_err(|_| "Cache publication task failed")?
+}
+
+/// Size and modification time of a model file, for callers that only need to notice a replacement.
+pub(crate) fn model_stamp(path: &Path) -> Option<String> {
+    if !path.is_absolute() || !is_model(path) {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{}-{}", meta.len(), modified.as_nanos()))
 }
 
 fn model_category(path: &Path) -> Result<(&str, &Path), String> {

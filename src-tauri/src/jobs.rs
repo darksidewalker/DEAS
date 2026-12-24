@@ -383,8 +383,33 @@ impl LocalModels {
             self.validate_relay_vsr()?;
             self.validate_ltx_text_projection()?;
             self.validate_text_encoder_width()?;
+            self.validate_yue2_pair()?;
         }
         Ok(())
+    }
+
+    /// Split YuE2: ComfyUI's UNETLoader cannot recognize a diffusion file without its
+    /// `model.diffusion_model.` prefix, and the text encoder hands every one of its layers to the
+    /// diffusion model, so a pair of different depths loads and fails at the first sampling step.
+    fn validate_yue2_pair(&self) -> Result<(), String> {
+        let (Some("yue2"), Some(model), Some(encoder)) = (
+            self.context["family"].as_str(),
+            self.context["checkpoint"].as_str(),
+            self.context["diffusion"]["textEncoder"].as_str(),
+        ) else {
+            return Ok(());
+        };
+        let layers =
+            |field, name| crate::downloads::models::yue2_layers_selected(&self.roots, field, name);
+        match (layers("diffusionModels", model), layers("textEncoders", encoder)) {
+            (Some((_, false)), _) => Err(format!(
+                "MODEL_FAMILY_MISMATCH: {model}: ComfyUI only loads a separate YuE2 diffusion model whose tensors keep the model.diffusion_model. prefix (header check); use the all-in-one checkpoint in checkpoints instead"
+            )),
+            (Some((m, _)), Some((e, _))) if m != e => Err(format!(
+                "MODEL_COMPONENT_MISMATCH: {encoder}: this YuE2 text encoder has {e} layers, {model} has {m} (header check); use the encoder and diffusion model of the same YuE2 checkpoint"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The selected text encoder must produce the feature width the family's DiT projects

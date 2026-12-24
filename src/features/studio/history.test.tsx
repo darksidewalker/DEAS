@@ -212,6 +212,11 @@ test('music history restores to its own pipeline, names the unresolved source an
  expect(ok.options.sigmas).toBe('');expect(ok.options.output?.imageFormat).toBe('png');expect(ok.references).toEqual([]);
  const t2m=historyRestore(record({...music,mode:'t2m',planning:'off',sourceAudio:undefined,audioEncoder:undefined} as unknown as JobIntent),musicContext);
  expect(t2m.pipeline).toBe('t2m');expect(t2m.source).toBeUndefined();expect(t2m.unavailable).toEqual([]);
+ // Separate files: the saved encoder and VAE count like the model itself.
+ const separate={...music,diffusion:{textEncoder:'te.safetensors',vae:'v.safetensors'}};
+ const splitAllow={...musicContext.allow!,nodes:[...musicContext.allow!.nodes,'UNETLoader','CLIPLoader','VAELoader'],clipTypes:['yue2'],textEncoders:['te.safetensors'],vaes:['v.safetensors']};
+ expect(historyRestore(record(separate),{...musicContext,allow:splitAllow}).unavailable).toEqual(['input: deas-input-old.wav']);
+ expect(historyRestore(record(separate),musicContext).unavailable).toEqual(expect.arrayContaining(['CLIPLoader','CLIPLoader: yue2','textEncoder: te.safetensors','vae: v.safetensors']));
  const missing=historyRestore(record(music),{...musicContext,models:[{name:'yue2.safetensors',family:'sdxl'}],allow:{...musicContext.allow!,nodes:['YuE2GenerateMusic'],audioEncoders:[]}});
  expect(missing.unavailable).toEqual(expect.arrayContaining(['EmptyYuE2LatentAudio','SheetSage2AudioToABC','audioEncoder: sheetsage2_bf16.safetensors','family: yue2','input: deas-input-old.wav']));
  expect(missing.unavailable).not.toContain('YuE2GenerateMusic');expect(missing.unavailable).not.toContain('YuE2GenerateABC');

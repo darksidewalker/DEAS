@@ -124,6 +124,37 @@ source-bound sidecars, never the weights, and do not bypass structural validatio
 roots clears the editing selection. Library retains its normal browsing actions;
 bulk controls live in Studio.
 
+## Recipe profiles
+
+A recipe profile lets you run a model file DEAS does not recognise with the recipe of a family it already knows.
+Open it with **Recipe profiles** at the end of Generate's settings (Advanced), or right-click a model under
+**Models → Recipe profile…**.
+
+1. Pick the **Model file** and the **Recipe**. Only recipes that can load a file from that folder are offered. When
+   the file header names its architecture, only that family is offered.
+2. Pick the exact text encoder(s), VAE and other files the recipe needs. Files that match by header or name come first;
+   under **Other files** the fit is not proven.
+3. Set steps, CFG, sampler and scheduler. They start at the recipe's own values and are starting values only.
+4. **Save profile**, then **Use**: DEAS saves the recipe on the model file as its family (the same as
+   *Edit meta…*, which also resets it) and fills Generate. Nothing starts by itself, and all Run checks stay in force.
+
+Each profile shows what is known about it:
+
+| State | Meaning |
+|---|---|
+| Configured | Saved. Nothing is proven yet. |
+| Requirements checked | With this profile in Generate, every Run check was green on this backend: nodes, loaders and listed files. |
+| Ran successfully | A run made with exactly these files finished. It says nothing about how good the result is. |
+| Missing files | A file of the profile is not on this PC. |
+
+The last two proofs belong to the exact files. When the model, an encoder or the VAE is replaced, the profile goes back
+to *Configured* and says that files changed. The check also belongs to the backend address.
+
+**Export…** writes a small JSON file with the names, recipe and starting values: no weights, paths, keys or run records.
+**Import profile…** accepts only that format; it never replaces a profile and saves nothing on a model until you press *Use*.
+Deleting a profile leaves the family on the model file. A profile adds no new architecture: a model whose structure no
+recipe knows still fails to load. In Beginner the profile's choices stay in effect, but profiles are managed in Advanced.
+
 ## Preview only
 
 **Options → Output → Preview only** (off by default) writes image results to the backend's temporary
@@ -569,6 +600,18 @@ Header detection identifies the MOSS diffusion model and supported full-width Qw
 **Lumina2** (NetaYume v3.5, Lumina-Image 2.0) is an all-in-one checkpoint: pick the file in Checkpoint, no separate encoder or VAE. The recipe uses `EmptySD3LatentImage` and chains `ModelSamplingAuraFlow` with shift 4, starting on the Comfy-Org *Text to Image (NetaYume Lumina)* values: 30 steps, CFG 4, `res_multistep`, `simple`. Z-Image shares the same header key set, so detection compares the `cap_embedder` dimension (Lumina2 2304, Z-Image 3840); a GGUF Lumina2 file has no shapes and stays unknown. The NetaYume prompt prefix is not added automatically.
 
 **SD1.5 / SD2** are plain checkpoint families (`conditioner.embedders.0` only, so SDXL's two-embedder signature still wins): `EmptyLatentImage`, no sampling patch, grid 8, starting on 512×512 at 20 steps CFG 7 `dpmpp_2m`/`karras`. SD2.1 uses the same graph with its 768-token encoder. Inpainting and refiner checkpoints keep the plain graph too.
+
+**Checkpoint or separate files.** Two checkpoint families also run from separate files. DEAS lists the diffusion model from `diffusion_models`/`unet` and shows the encoder and VAE pickers under **Model files**; the all-in-one checkpoint keeps its unchanged graph.
+
+| Family | Separate form | Status |
+|---|---|---|
+| YuE2 | `UNETLoader` + `CLIPLoader` type `yue2` + `VAELoader` | offered; companions matched by header ([Music](MUSIC.md#selecting-a-music-pipeline)) |
+| SDXL, Illustrious, Pony | `UNETLoader` + `DualCLIPLoader` type `sdxl` (CLIP-L, CLIP-G) + `VAELoader` | offered; encoders and VAE by file name (`clip_l`, `clip_g`, `sdxl_vae`). ReVision picture prompts need the checkpoint. The refiner and the inpaint UNet are not offered |
+| SD1.5 / SD2, Lumina2, ACE-Step 1.0 | core has the loaders | not offered: no local file to prove a run |
+| ACE Music Flash | none | core's `CLIPLoader` has no type for its text encoder |
+| SAM 3 | none | one file by design |
+
+GGUF files stay unavailable for all of these families.
 
 **Kandinsky 5 Image** (Lite/Pro) uses the single Qwen2.5-VL-7B encoder with type `kandinsky5_image`, the Flux latent (`EmptySD3LatentImage`, grid 16) and no sampling patch (the shift is internal). Starting values are 20 steps at CFG 4; not verified against a blueprint.
 

@@ -83,6 +83,89 @@ fn music_cover_transcribes_source_audio_instead_of_generating_abc() {
     );
 }
 
+fn separate(mut i: Value) -> Value {
+    i["checkpoint"] = json!("yue2_diffusion.safetensors");
+    i["diffusion"] =
+        json!({"textEncoder":"yue2_text_encoder.safetensors","vae":"yue2_vae.safetensors"});
+    i
+}
+
+#[test]
+fn music_separate_files_change_only_the_loaders() {
+    for whole in [full(), fixture("t2m-off.intent"), cover()] {
+        let mut expected = compile(&whole).unwrap();
+        let split = separate(whole.clone());
+        let g = compile(&split).unwrap();
+        assert_eq!(
+            g["1"],
+            json!({"class_type":"UNETLoader","inputs":{"unet_name":"yue2_diffusion.safetensors","weight_dtype":"default"}})
+        );
+        assert_eq!(
+            g["T"],
+            json!({"class_type":"CLIPLoader","inputs":{"clip_name":"yue2_text_encoder.safetensors","type":"yue2","device":"default"}})
+        );
+        assert_eq!(
+            g["V"],
+            json!({"class_type":"VAELoader","inputs":{"vae_name":"yue2_vae.safetensors"}})
+        );
+        for id in ["1", "T", "V"] {
+            expected[id] = g[id].clone();
+        }
+        for id in ["M", "A"] {
+            if expected.get(id).is_some() {
+                expected[id]["inputs"]["clip"] = json!(["T", 0]);
+            }
+        }
+        expected["D"]["inputs"]["vae"] = json!(["V", 0]);
+        assert_eq!(g, expected);
+        let mut needs = vec![
+            ("diffusionModels", vec!["yue2_diffusion.safetensors"]),
+            ("textEncoders", vec!["yue2_text_encoder.safetensors"]),
+            ("clipTypes", vec!["yue2"]),
+            ("vaes", vec!["yue2_vae.safetensors"]),
+        ];
+        if whole["mode"] == "cover" {
+            needs.push(("audioEncoders", vec!["sheetsage2_bf16.safetensors"]));
+        }
+        assert_eq!(requirements(&split), needs);
+    }
+    for bad in [
+        json!(null),
+        json!({}),
+        json!({"textEncoder":"a.safetensors"}),
+        json!({"textEncoder":"a.safetensors","vae":"../b.safetensors"}),
+        json!({"textEncoder":"a.gguf","vae":"b.safetensors"}),
+        json!({"textEncoder":"a.safetensors","vae":"b.safetensors","clipType":"yue2"}),
+    ] {
+        let mut i = separate(full());
+        i["diffusion"] = bad;
+        assert!(compile(&i).is_err(), "{i}");
+    }
+    let mut gguf = separate(full());
+    gguf["checkpoint"] = json!("yue2.gguf");
+    assert!(compile(&gguf).is_err());
+}
+
+/// Graphs of both loading forms: `aio`/`split` are short enough for `tools/verify_split_yue2.py`,
+/// the rest cover every mode for `tools/validate_ace_graphs.py`:
+/// `DEAS_YUE2_GRAPH_DUMP=/tmp/g.json cargo test --lib -- --ignored dump_yue2_graphs`.
+#[test]
+#[ignore = "Writes graphs for the offline loader check"]
+fn dump_yue2_graphs() {
+    let path = std::env::var_os("DEAS_YUE2_GRAPH_DUMP").expect("DEAS_YUE2_GRAPH_DUMP");
+    let mut whole = fixture("t2m-off.intent");
+    whole["maxDuration"] = json!(0.4);
+    whole["steps"] = json!(2);
+    let split = compile(&separate(whole.clone())).unwrap();
+    let mut graphs = json!({"aio": compile(&whole).unwrap(), "split": split});
+    for name in ["t2m-full", "t2m-off", "cover"] {
+        let whole = fixture(&format!("{name}.intent"));
+        graphs[name] = compile(&whole).unwrap();
+        graphs[format!("{name}-split")] = compile(&separate(whole)).unwrap();
+    }
+    std::fs::write(path, graphs.to_string()).unwrap();
+}
+
 #[test]
 fn music_rejects_malformed_and_cross_recipe_fields() {
     let cases = [
