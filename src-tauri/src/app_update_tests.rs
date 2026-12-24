@@ -195,6 +195,131 @@ fn release_selection_rejects_archives_urls_missing_integrity_and_duplicates() {
     assert!(select(&r, "1.0.0").is_err());
 }
 
+fn named(name: &str, bytes: &[u8]) -> Asset {
+    let mut a = asset(bytes);
+    a.name = name.into();
+    a.browser_download_url =
+        format!("https://github.com/darksidewalker/DEAS/releases/download/v999.0.0/{name}");
+    a
+}
+fn gzipped_binary() -> Vec<u8> {
+    let bytes = binary();
+    tarball(&[("deas-linux-amd64", &bytes)])
+}
+
+#[test]
+fn selection_prefers_the_packed_asset_and_accepts_raw_only_and_mixed_releases() {
+    let packed = gzipped_binary();
+    let mut both = release();
+    both.assets.push(named("deas-linux-amd64.tar.gz", &packed));
+    // Old updaters keep finding the raw file in the same release: it is still listed beside.
+    assert!(both.assets.iter().any(|a| a.name == "deas-linux-amd64"));
+    assert_eq!(
+        select(&both, "1.0.0").unwrap().unwrap().name,
+        "deas-linux-amd64.tar.gz"
+    );
+    // Mixed: Linux packed only for Linux, Windows still raw.
+    both.assets.push(named("deas.exe", &pe()));
+    assert_eq!(
+        select_for(&both, "1.0.0", WINDOWS).unwrap().unwrap().name,
+        "deas.exe"
+    );
+    both.assets.push(named("deas-windows-amd64.7z", &pe()));
+    assert_eq!(
+        select_for(&both, "1.0.0", WINDOWS).unwrap().unwrap().name,
+        "deas-windows-amd64.7z"
+    );
+    // ARM64 has no packed asset and never takes the x86-64 archive.
+    assert!(select_for(&both, "1.0.0", WINDOWS_ARM64).is_err());
+    // Releases from before packing hold only the raw file.
+    assert_eq!(
+        select(&release(), "1.0.0").unwrap().unwrap().name,
+        "deas-linux-amd64"
+    );
+    // A packed asset gets the same URL, digest and ambiguity checks; no silent raw fallback.
+    for breakage in ["digest", "url", "duplicate"] {
+        let mut r = release();
+        let mut a = named("deas-linux-amd64.tar.gz", &packed);
+        match breakage {
+            "digest" => a.digest = None,
+            "url" => {
+                a.browser_download_url =
+                    "https://github.com/darksidewalker/DEAS/releases/download/v999.0.0/deas-linux-amd64"
+                        .into()
+            }
+            _ => r.assets.push(named("deas-linux-amd64.tar.gz", &packed)),
+        }
+        r.assets.push(a);
+        assert!(select(&r, "1.0.0").is_err(), "{breakage}");
+    }
+}
+
+#[test]
+fn a_packed_asset_is_verified_before_unpacking_and_checked_after() {
+    let install = |bytes: &[u8], published: &Asset| {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(bytes).unwrap();
+        let result = install_as(
+            &mut file,
+            bytes.len() as u64,
+            published,
+            Format::Elf,
+            "deas-linux-amd64",
+        );
+        use std::io::{Read, Seek};
+        let mut left = Vec::new();
+        file.rewind().unwrap();
+        file.read_to_end(&mut left).unwrap();
+        (result, left)
+    };
+    let packed = gzipped_binary();
+    let published = named("deas-linux-amd64.tar.gz", &packed);
+    let (result, installed) = install(&packed, &published);
+    assert_eq!(installed, binary());
+    // The reported digest is the executable's: the Windows swap re-hashes the installed file.
+    assert_eq!(
+        result.unwrap(),
+        format!("sha256:{:x}", Sha256::digest(binary()))
+    );
+    // Digest mismatch: nothing is unpacked.
+    let other = named(
+        "deas-linux-amd64.tar.gz",
+        &[packed.clone(), vec![0]].concat(),
+    );
+    let mut mismatched = named("deas-linux-amd64.tar.gz", &packed);
+    mismatched.digest = other.digest;
+    let (result, left) = install(&packed, &mismatched);
+    assert!(result.unwrap_err().contains("SHA-256"));
+    assert_eq!(left, packed);
+    // A correctly published archive of the wrong thing still fails the executable checks.
+    let wrong = tarball(&[("deas-linux-amd64", &pe())]);
+    let (result, _) = install(&wrong, &named("deas-linux-amd64.tar.gz", &wrong));
+    assert!(result.unwrap_err().contains("ELF"));
+    let extra = tarball(&[("deas-linux-amd64", &binary()), ("extra", b"x")]);
+    let (result, _) = install(&extra, &named("deas-linux-amd64.tar.gz", &extra));
+    assert!(result.unwrap_err().contains("exactly one"));
+    // Packing comes from the bytes: a raw-named asset that is packed still unpacks.
+    let (result, installed) = install(&packed, &asset(&packed));
+    assert!(result.is_ok());
+    assert_eq!(installed, binary());
+}
+
+#[test]
+fn a_packed_windows_asset_passes_the_pe_check_after_unpacking() {
+    let bytes = include_bytes!("app_update_fixtures/deas-windows-amd64.7z");
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(bytes).unwrap();
+    install_as(
+        &mut file,
+        bytes.len() as u64,
+        &named("deas-windows-amd64.7z", bytes),
+        Format::Pe,
+        "deas.exe",
+    )
+    .unwrap();
+    assert_eq!(file.metadata().unwrap().len(), 512);
+}
+
 #[test]
 fn asset_redirects_are_https_fixed_hosts_without_credentials() {
     for good in [
@@ -455,6 +580,10 @@ async fn streamed_transfer_checks_size_digest_status_and_redirects() {
     }
     let bytes = binary();
     assert!(attempt("200 OK", bytes.clone(), bytes.clone(), "")
+        .await
+        .is_ok());
+    let packed = gzipped_binary();
+    assert!(attempt("200 OK", packed.clone(), packed.clone(), "")
         .await
         .is_ok());
     let mut corrupt = bytes.clone();

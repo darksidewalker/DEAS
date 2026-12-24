@@ -98,7 +98,17 @@ pub(crate) fn version(tag: &str) -> Option<(u64, u64, u64)> {
     ))
 }
 
-/// The one raw release executable a platform may replace itself with.
+/// Unpacks `.tar.gz`/`.7z` release assets.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+#[path = "app_update_packed.rs"]
+mod packed;
+
+/// The one release executable a platform may replace itself with: published raw as `asset`, and
+/// optionally packed as `packed`, an archive whose single file is named `asset`.
 #[cfg(any(
     test,
     all(target_os = "linux", target_arch = "x86_64"),
@@ -107,6 +117,7 @@ pub(crate) fn version(tag: &str) -> Option<(u64, u64, u64)> {
 #[derive(Clone, Copy)]
 struct Platform {
     asset: &'static str,
+    packed: Option<&'static str>,
     label: &'static str,
 }
 #[cfg(any(
@@ -129,16 +140,19 @@ enum Format {
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
 const LINUX: Platform = Platform {
     asset: "deas-linux-amd64",
+    packed: Some("deas-linux-amd64.tar.gz"),
     label: "Linux x86_64",
 };
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 const WINDOWS: Platform = Platform {
     asset: "deas.exe",
+    packed: Some("deas-windows-amd64.7z"),
     label: "Windows x86_64",
 };
 #[cfg(any(test, all(windows, target_arch = "aarch64")))]
 const WINDOWS_ARM64: Platform = Platform {
     asset: "deas-windows-arm64.exe",
+    packed: None,
     label: "Windows ARM64",
 };
 
@@ -190,11 +204,16 @@ fn select_for<'a>(
     if latest <= version(current).ok_or("Invalid application version")? {
         return Ok(None);
     }
-    // Only the published raw executable is supported: never unpack release archives/installers.
-    let mut matching = release.assets.iter().filter(|a| a.name == platform.asset);
+    // The smaller packed asset when the release has one, else the raw executable. Installers and
+    // other archives are never selected.
+    let name = platform
+        .packed
+        .filter(|packed| release.assets.iter().any(|a| a.name == *packed))
+        .unwrap_or(platform.asset);
+    let mut matching = release.assets.iter().filter(|a| a.name == name);
     let asset = matching.next().ok_or_else(|| {
         format!(
-            "Latest release has no {} raw executable; install manually",
+            "Latest release has no {} executable; install manually",
             platform.label
         )
     })?;
@@ -203,7 +222,7 @@ fn select_for<'a>(
     }
     let expected = format!(
         "https://github.com/darksidewalker/DEAS/releases/download/{}/{}",
-        release.tag_name, platform.asset
+        release.tag_name, name
     );
     if asset.browser_download_url != expected
         || asset.id == 0
@@ -374,21 +393,25 @@ fn validate_binary(file: &mut std::fs::File, size: u64, asset: &Asset) -> Result
     validate_as(file, size, asset, Format::Elf)
 }
 
-#[cfg(any(
-    test,
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
+/// Verify a raw asset in place: published size and digest, then the executable image.
+#[cfg(test)]
 fn validate_as(
     file: &mut std::fs::File,
     size: u64,
     asset: &Asset,
     format: Format,
 ) -> Result<(), String> {
+    install_as(file, size, asset, format, &asset.name).map(drop)
+}
+
+/// SHA-256 of the whole file as `sha256:<hex>`, with its first 64 bytes.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn digest_of(file: &mut std::fs::File) -> Result<(String, [u8; 64]), String> {
     use std::io::{Read, Seek, SeekFrom};
-    if size != asset.size {
-        return Err("Update binary size mismatch".into());
-    }
     file.seek(SeekFrom::Start(0))
         .map_err(|_| "Cannot read staged update")?;
     let mut digest = Sha256::new();
@@ -406,37 +429,70 @@ fn validate_as(
         }
         digest.update(&buffer[..n]);
     }
+    Ok((format!("sha256:{:x}", digest.finalize()), header))
+}
+
+/// Turn the downloaded asset in `file` into the verified executable: check the published size and
+/// digest, unpack a packed asset in place, then check the image. Returns the executable's digest.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn install_as(
+    file: &mut std::fs::File,
+    size: u64,
+    asset: &Asset,
+    format: Format,
+    entry: &str,
+) -> Result<String, String> {
+    use std::io::{Seek, SeekFrom};
+    if size != asset.size {
+        return Err("Update binary size mismatch".into());
+    }
+    let (mut digest, mut header) = digest_of(file)?;
     if !asset
         .digest
         .as_deref()
-        .is_some_and(|d| d.eq_ignore_ascii_case(&format!("sha256:{:x}", digest.finalize())))
+        .is_some_and(|d| d.eq_ignore_ascii_case(&digest))
     {
         return Err("Update binary SHA-256 mismatch".into());
     }
-    if format == Format::Pe {
-        return pe_image(
+    if let Some(kind) = packed::packing(&header) {
+        // The verified archive moves aside; only its one executable is left in the staged file.
+        let mut archive = tempfile::tempfile().map_err(|_| "Cannot unpack the update archive")?;
+        file.seek(SeekFrom::Start(0))
+            .and_then(|_| std::io::copy(file, &mut archive))
+            .and_then(|_| file.set_len(0))
+            .and_then(|_| file.seek(SeekFrom::Start(0)))
+            .map_err(|_| "Cannot unpack the update archive")?;
+        packed::unpack(kind, &mut archive, entry, file, MAX_BINARY)?;
+        (digest, header) = digest_of(file)?;
+    }
+    match format {
+        Format::Pe => pe_image(
             file,
             &header,
             0x8664,
             "Release asset is not a Windows x86-64 executable",
-        );
-    }
-    if format == Format::PeArm64 {
-        return pe_image(
+        )?,
+        Format::PeArm64 => pe_image(
             file,
             &header,
             0xAA64,
             "Release asset is not a Windows ARM64 executable",
-        );
+        )?,
+        // ELF64 little-endian x86_64 executable/shared PIE; other files and machines fail closed.
+        Format::Elf => {
+            if &header[..7] != b"\x7fELF\x02\x01\x01"
+                || !matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
+                || u16::from_le_bytes([header[18], header[19]]) != 62
+            {
+                return Err("Release asset is not a Linux x86_64 ELF executable".into());
+            }
+        }
     }
-    // ELF64 little-endian x86_64 executable/shared PIE; archives and other architectures fail closed.
-    if &header[..7] != b"\x7fELF\x02\x01\x01"
-        || !matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
-        || u16::from_le_bytes([header[18], header[19]]) != 62
-    {
-        return Err("Release asset is not a Linux x86_64 ELF executable".into());
-    }
-    Ok(())
+    Ok(digest)
 }
 
 /// PE32+ executable image (not a DLL) for `expected_machine`; installers/archives and other
@@ -484,7 +540,9 @@ async fn download(
     staged: &mut std::fs::File,
     auth: &crate::auth::AuthState,
 ) -> Result<(), String> {
-    download_as(client, asset, staged, auth, Format::Elf).await
+    download_as(client, asset, staged, auth, Format::Elf, LINUX.asset)
+        .await
+        .map(drop)
 }
 
 #[cfg(any(
@@ -498,7 +556,8 @@ async fn download_as(
     staged: &mut std::fs::File,
     auth: &crate::auth::AuthState,
     format: Format,
-) -> Result<(), String> {
+    entry: &str,
+) -> Result<String, String> {
     use std::io::Write;
     let mut response = response(
         client,
@@ -527,7 +586,7 @@ async fn download_as(
             .write_all(&chunk)
             .map_err(|_| "Cannot write staged update")?;
     }
-    validate_as(staged, size, asset, format)
+    install_as(staged, size, asset, format, entry)
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -659,10 +718,7 @@ mod linux {
             .map_err(|_| "Cannot stage update beside executable")?;
         log(
             "INFO",
-            &format!(
-                "Downloading verified raw executable for {}",
-                release.tag_name
-            ),
+            &format!("Downloading {} for {}", asset.name, release.tag_name),
         );
         download(&client, asset, staged.as_file_mut(), auth).await?;
         staged

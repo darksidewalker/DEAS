@@ -291,19 +291,13 @@ pub(super) async fn update(auth: &crate::auth::AuthState) -> Result<bool, String
     log("INFO", "Checking latest stable GitHub release");
     let client = client()?;
     let release = latest(&client, auth).await?;
-    let Some(asset) = select_for(&release, env!("CARGO_PKG_VERSION"), windows_platform())? else {
+    let platform = windows_platform();
+    let Some(asset) = select_for(&release, env!("CARGO_PKG_VERSION"), platform)? else {
         return Ok(false);
     };
-    let digest = asset
-        .digest
-        .clone()
-        .ok_or("Release asset has no SHA-256 digest")?;
     log(
         "INFO",
-        &format!(
-            "Downloading verified Windows executable for {}",
-            release.tag_name
-        ),
+        &format!("Downloading {} for {}", asset.name, release.tag_name),
     );
     let mut staged = std::fs::OpenOptions::new()
         .read(true)
@@ -314,17 +308,30 @@ pub(super) async fn update(auth: &crate::auth::AuthState) -> Result<bool, String
             Some(ACCESS_DENIED) => blocked_folder(&p.dir, controlled_folder_access()),
             _ => explain(e, "Cannot stage update beside executable"),
         })?;
-    let downloaded = match download_as(&client, asset, &mut staged, auth, windows_format()).await {
-        Ok(()) => staged
+    let downloaded = download_as(
+        &client,
+        asset,
+        &mut staged,
+        auth,
+        windows_format(),
+        platform.asset,
+    )
+    .await
+    .and_then(|digest| {
+        staged
             .sync_all()
-            .map_err(|e| explain(e, "Cannot sync staged update")),
-        Err(e) => Err(e),
-    };
+            .map_err(|e| explain(e, "Cannot sync staged update"))?;
+        Ok(digest)
+    });
     drop(staged);
-    if let Err(e) = downloaded {
-        let _ = std::fs::remove_file(&p.new);
-        return Err(e);
-    }
+    // The digest of the executable itself (a packed asset publishes the archive's).
+    let digest = match downloaded {
+        Ok(digest) => digest,
+        Err(e) => {
+            let _ = std::fs::remove_file(&p.new);
+            return Err(e);
+        }
+    };
     log(
         "INFO",
         "Download verified; waiting for security scanners, then replacing the executable",

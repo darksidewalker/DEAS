@@ -14,6 +14,8 @@ test('release staging rejects dirty/existing destinations and excludes stale bun
   for(const [name,body] of Object.entries({
    npm:'exit 0',rustc:'echo rustc-mock',
    patchelf:'exit 0',
+   // Records its arguments and writes the archive named after `--` when its input exists.
+   '7z':`printf '%s\\n' "$*" > ../7z-args\nwhile [ "$1" != -- ]; do shift; done\n[ -f "$3" ]\nprintf sevenz > "$2"`,
    objdump:'printf "GLIBC_2.34\\n"',
    cargo:`if [ "$1" = xwin ]; then\n [ -f enable-xwin ] || exit 1\n [ "$2" != build ] || { mkdir -p "$CARGO_TARGET_DIR"/x86_64-pc-windows-msvc/release; printf windows > "$CARGO_TARGET_DIR"/x86_64-pc-windows-msvc/release/deas.exe; }\n exit 0\nfi\nprofile=release; prev=; for arg in "$@"; do [ "$prev" != --profile ] || profile=$arg; prev=$arg; done\nmkdir -p "$CARGO_TARGET_DIR"/$profile\nprintf %s "$profile" > "$CARGO_TARGET_DIR"/last-profile\nprintf binary > "$CARGO_TARGET_DIR"/$profile/deas`,
    npx:`[ ! -f fail-bundle ] || exit 1\nif [ "$2" = bundle ]; then\n [ "$*" = 'tauri bundle --target x86_64-pc-windows-msvc --bundles nsis --ci --no-sign' ]\n mkdir -p "$CARGO_TARGET_DIR"/x86_64-pc-windows-msvc/release/bundle/nsis\n printf installer > "$CARGO_TARGET_DIR"/x86_64-pc-windows-msvc/release/bundle/nsis/fresh_x64-setup.exe\nelse\n mkdir -p "$CARGO_TARGET_DIR"/release/bundle/{deb,appimage}\n printf deb > "$CARGO_TARGET_DIR"/release/bundle/deb/fresh.deb\n printf image > "$CARGO_TARGET_DIR"/release/bundle/appimage/fresh.AppImage\nfi`,
@@ -45,7 +47,10 @@ test('release staging rejects dirty/existing destinations and excludes stale bun
   const result=run('--release');assert.equal(result.status,0,result.stderr);
   assert.equal(readFileSync(join(root,'custom target 猫','last-profile'),'utf8'),'release','published builds keep the fully optimised release profile');
   const dest=join(releases,'v1.2.3');
-  assert.deepEqual(readdirSync(dest).sort(),['BUILD-MANIFEST.json','SHA256SUMS','deas-linux-amd64','fresh.AppImage','fresh.deb']);
+  assert.deepEqual(readdirSync(dest).sort(),['BUILD-MANIFEST.json','SHA256SUMS','deas-linux-amd64','deas-linux-amd64.tar.gz','fresh.AppImage','fresh.deb']);
+  // The packed copy holds exactly the raw file, without local user or group names.
+  assert.match(execFileSync('tar',['-tvzf',join(dest,'deas-linux-amd64.tar.gz')],{encoding:'utf8'}),/^-rwxr-xr-x 0\/0 +6 [^\n]* deas-linux-amd64\n$/);
+  assert.equal(execFileSync('tar',['-xzOf',join(dest,'deas-linux-amd64.tar.gz')],{encoding:'utf8'}),readFileSync(join(dest,'deas-linux-amd64'),'utf8'));
   const manifest=JSON.parse(readFileSync(join(dest,'BUILD-MANIFEST.json'),'utf8'));
   assert.deepEqual(manifest.targets,['x86_64-unknown-linux-gnu']);
   assert.equal(manifest.linuxDirectGlibcMinimum,'2.34','glibc floor derived from the binary');
@@ -58,7 +63,8 @@ test('release staging rejects dirty/existing destinations and excludes stale bun
   writeFileSync(join(root,'.git','info','exclude'),readFileSync(join(root,'.git','info','exclude'),'utf8')+'enable-xwin\n');
   const cross=run('--release');assert.equal(cross.status,0,cross.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(dest,'BUILD-MANIFEST.json'),'utf8')).targets,['x86_64-unknown-linux-gnu','x86_64-pc-windows-msvc']);
-  assert.deepEqual(readdirSync(dest).sort(),['BUILD-MANIFEST.json','SHA256SUMS','deas-linux-amd64','deas.exe','fresh.AppImage','fresh.deb'],'versioned release folder holds the binaries');
+  assert.deepEqual(readdirSync(dest).sort(),['BUILD-MANIFEST.json','SHA256SUMS','deas-linux-amd64','deas-linux-amd64.tar.gz','deas-windows-amd64.7z','deas.exe','fresh.AppImage','fresh.deb'],'versioned release folder holds the raw and packed binaries');
+  assert.equal(readFileSync(join(releases,'7z-args'),'utf8'),'a -t7z -mx=9 -m0=BCJ -m1=LZMA2 -bso0 -bsp0 -- deas-windows-amd64.7z deas.exe\n');
   assert.equal(existsSync(join(root,'artifacts','deas-linux-amd64-video-upscale')),false,'no loose unversioned binaries outside the versioned folder');
   execFileSync('sha256sum',['-c','SHA256SUMS'],{cwd:dest});
  }finally{rmSync(root,{recursive:true,force:true});}

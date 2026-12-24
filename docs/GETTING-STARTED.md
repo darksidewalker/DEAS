@@ -19,7 +19,7 @@
 
 Check the official [Releases page](https://github.com/darksidewalker/DEAS/releases) first. Use available release artifacts only when their platform requirements match your system. The instructions below build the app from source; unfortunately, that still requires some one-time developer tools. **GitHub's “Code → Download ZIP” downloads source code, not a ready-to-run app.**
 
-When release downloads are available, the release workflow produces `deas-linux-amd64` for Linux, `deas.exe` plus a Windows x64 setup `.exe` for Windows x86_64, and `deas-windows-arm64.exe` plus a `DEAS_<version>_arm64-setup.exe` installer for Windows 11 ARM64. Follow that release's instructions; you do not need Node.js, Rust or C++ build tools just to run a prebuilt app. Linux still needs compatible system/webview libraries, and Windows needs WebView2. Download only from this project's official GitHub pages.
+When release downloads are available, the release workflow produces `deas-linux-amd64` for Linux, `deas.exe` plus a Windows x64 setup `.exe` for Windows x86_64, and `deas-windows-arm64.exe` plus a `DEAS_<version>_arm64-setup.exe` installer for Windows 11 ARM64. A release may also offer the Linux and Windows x86_64 programs packed as `deas-linux-amd64.tar.gz` and `deas-windows-amd64.7z`; each holds only the program. Follow that release's instructions; you do not need Node.js, Rust or C++ build tools just to run a prebuilt app. Linux still needs compatible system/webview libraries, and Windows needs WebView2. Download only from this project's official GitHub pages.
 
 ### Windows step by step
 
