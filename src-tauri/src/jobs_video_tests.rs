@@ -1840,6 +1840,27 @@ fn h3_derope_second_pass_sits_behind_the_baseline_gate() {
     let g = compile(&chained).unwrap();
     assert!(g.get("DRL").is_none());
     assert_eq!(g["DRZ"]["inputs"]["steps"], 6);
+    assert_eq!(g["DRZ"]["inputs"]["model"], json!(["SS", 0]));
+    assert_eq!(g["DRG"]["inputs"]["model"], json!(["SS", 0]));
+    // At another strength the pass gets the rest to its own 1.0, whatever separator the name has.
+    for (strength, missing) in [(0.6, 0.4), (1.25, -0.25)] {
+        chained["loras"] = json!([{"name":"sub/h3_turbo.safetensors","strength":strength}]);
+        chained["videoPost"]["derope"]["lora"] = json!("sub\\h3_turbo.safetensors");
+        let g = compile(&chained).unwrap();
+        assert_eq!(g["DRL"]["inputs"]["strength_model"], json!(missing));
+        assert_eq!(g["DRL"]["inputs"]["model"], json!(["SS", 0]));
+        assert_eq!(g["DRG"]["inputs"]["model"], json!(["DRL", 0]));
+    }
+    // A copy under another name counts once the caller knows it is the same file.
+    chained["loras"] = json!([{"name":"copy.safetensors","strength":1.0},{"name":"style.safetensors","strength":0.5}]);
+    let mut g = compile(&chained).unwrap();
+    assert_eq!(g["DRL"]["inputs"]["strength_model"], json!(1.0));
+    settle_derope_lora(&mut g, &chained["loras"], |_, other| {
+        other == "copy.safetensors"
+    })
+    .unwrap();
+    assert!(g.get("DRL").is_none());
+    assert_eq!(g["DRG"]["inputs"]["model"], json!(["SS", 0]));
 
     // Generation model: 25 steps on the generation scheduler unless the owner marks the chain
     // distilled. The step count alone decides nothing (the fixture runs 4 steps).

@@ -984,6 +984,52 @@ pub(crate) fn relay_vsr_selected_scale(
     })
 }
 
+/// Whether two listed names of one allowlist field are the same model file: one path, a link to it,
+/// or a copy with the same content (only files of equal size are read).
+pub(crate) fn same_selected_file(roots: &[PathBuf], field: &str, a: &str, b: &str) -> bool {
+    let find = |name: &str| {
+        let parts: Vec<_> = name.split(['/', '\\']).collect();
+        if parts
+            .iter()
+            .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(':'))
+        {
+            return None;
+        }
+        let categories = crate::model_check::categories(field);
+        roots.iter().find_map(|root| {
+            crate::settings::model_locations(root)
+                .into_iter()
+                .filter(|(category, _)| categories.contains(category))
+                .map(|(_, base)| parts.iter().fold(base, |p, part| p.join(part)))
+                .find(|path| path.is_file())
+        })
+    };
+    let (Some(a), Some(b)) = (find(a), find(b)) else {
+        return false;
+    };
+    let same_path = matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    same_path || same_content(&a, &b).unwrap_or(false)
+}
+
+fn same_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let mut left = a.metadata()?.len();
+    if left != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    while left > 0 {
+        let n = left.min(x.len() as u64) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        left -= n as u64;
+    }
+    Ok(true)
+}
+
 /// `Some(false)` when the named text-projection file is a readable safetensors without the LTX
 /// projection weights; `None` when it is not found or its header cannot tell.
 pub(crate) fn ltx_text_projection_selected(roots: &[PathBuf], name: &str) -> Option<bool> {
@@ -2542,6 +2588,27 @@ mod tests {
         drop(source);
         // Cleanup is allowed only through the still-verified target, not the retargeted alias.
         assert_no_owned_temps(&first.path().join("checkpoints"));
+    }
+
+    #[test]
+    fn one_lora_under_two_names_is_the_same_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("loras");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for (name, bytes) in [
+            ("turbo.safetensors", b"turbo weights"),
+            ("sub/copy.safetensors", b"turbo weights"),
+            ("other.safetensors", b"other weights"),
+        ] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let roots = [root.path().to_path_buf()];
+        let same = |a: &str, b: &str| same_selected_file(&roots, "loras", a, b);
+        assert!(same("turbo.safetensors", "turbo.safetensors"));
+        assert!(same("turbo.safetensors", "sub\\copy.safetensors"));
+        assert!(!same("turbo.safetensors", "other.safetensors"));
+        assert!(!same("turbo.safetensors", "missing.safetensors"));
+        assert!(!same("turbo.safetensors", "../loras/turbo.safetensors"));
     }
 
     #[test]

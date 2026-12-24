@@ -2934,8 +2934,46 @@ fn wan(i: &Value) -> Result<Value, String> {
     Ok(g)
 }
 
-/// H3 sigma schedule as `Z` (shifted `BasicScheduler`, or the distilled family's own sigma node
-/// reading the stored schedule); returns the model link the guiders sample.
+/// Settles the De-rope pass LoRA `DRL` against the generation LoRAs, whose patches the pass inherits:
+/// `same` says whether two names are one file. LoRA patches add up, so the loader keeps only the
+/// strength missing to 1.0 (negative after a stronger generation) and goes when nothing is missing.
+pub(crate) fn settle_derope_lora(
+    g: &mut Value,
+    loras: &Value,
+    same: impl Fn(&str, &str) -> bool,
+) -> Result<(), String> {
+    let Some(name) = g["DRL"]["inputs"]["lora_name"].as_str() else {
+        return Ok(());
+    };
+    let carried: f64 = loras
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| l["name"].as_str().is_some_and(|other| same(name, other)))
+        .filter_map(|l| l["strength"].as_f64())
+        .sum();
+    let missing = ((1.0 - carried) * 1e6).round() / 1e6;
+    if missing != 0.0 {
+        g["DRL"]["inputs"]["strength_model"] = json!(missing);
+        return Ok(());
+    }
+    let nodes = g.as_object_mut().ok_or("Malformed De-rope graph")?;
+    let source = nodes.remove("DRL").unwrap()["inputs"]["model"].clone();
+    for node in nodes.values_mut() {
+        for input in node["inputs"].as_object_mut().into_iter().flatten() {
+            if *input.1 == json!(["DRL", 0]) {
+                *input.1 = source.clone();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// ComfyUI lists one file as `a/b` or `a\b`, depending on the system.
+pub(crate) fn same_lora_name(a: &str, b: &str) -> bool {
+    a.replace('\\', "/") == b.replace('\\', "/")
+}
+
 /// De-rope second pass (MAINodes Motion Lab via DaSiWa De-rope Prepare/Recover): hold the hot motion
 /// spans of the baseline, re-render them at partial denoise, drop the holds; Prepare also moves the
 /// Director's frame-indexed keyframes onto the slowed clock. Feeds the post gate, so
@@ -2945,19 +2983,13 @@ fn derope(g: &mut Value, images: Value, audio: Value, model: Value, d: &Value, i
     // generation LoRAs): it then gets Motion Lab's turbo schedule on that same chain. The step count
     // is no evidence of distillation.
     let distilled = d["distilled"] == true;
-    let in_chain = |name: &Value| {
-        i["loras"]
-            .as_array()
-            .is_some_and(|l| l.iter().any(|x| &x["name"] == name))
-    };
     let (model, steps, scheduler) = match d.get("lora") {
-        // Motion Lab's turbo pass: 6 total steps on beta, of which inject × 6 run. A LoRA the
-        // generation chain already carries is not stacked a second time.
-        Some(lora) if !in_chain(lora) => {
+        // Motion Lab's turbo pass: 6 total steps on beta, of which inject × 6 run. The pass runs the
+        // LoRA at 1.0 in all: what the generation chain already carries of it is not added again.
+        Some(lora) => {
             g["DRL"] = json!({"class_type":"LoraLoaderModelOnly","inputs":{"model":model,"lora_name":lora,"strength_model":1.0}});
             (json!(["DRL", 0]), 6, json!("beta"))
         }
-        Some(_) => (model, 6, json!("beta")),
         None if distilled => (model, 6, json!("beta")),
         None => (model, 25, i["scheduler"].clone()),
     };
@@ -2986,9 +3018,12 @@ fn derope(g: &mut Value, images: Value, audio: Value, model: Value, d: &Value, i
         g["DRR"]["inputs"]["baseline"] = images;
         g["DRR"]["inputs"]["keep_background"] = json!(true);
     }
+    settle_derope_lora(g, &i["loras"], same_lora_name).expect("the graph is an object");
     json!(["DRR", 0])
 }
 
+/// H3 sigma schedule as `Z` (shifted `BasicScheduler`, or the distilled family's own sigma node
+/// reading the stored schedule); returns the model link the guiders sample.
 pub(crate) fn h3_schedule(
     g: &mut Value,
     model: Value,

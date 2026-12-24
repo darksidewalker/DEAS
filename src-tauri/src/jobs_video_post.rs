@@ -365,6 +365,68 @@ pub(crate) fn rtx_post_leg_refusal(row: &serde_json::Map<String, Value>) -> Opti
     None
 }
 
+/// Picture size the node's `Scale` path produces for a scaled edge pair: of the /8 neighbours of the
+/// target it takes the one closest in aspect, then area, then distance (`_aligned_aspect_size`).
+/// More than one entry is an exact tie, which the node breaks by set order.
+fn rtx_scaled_sizes(width: u64, height: u64, scale: f64) -> Vec<(u64, u64)> {
+    const STEP: f64 = 8.0;
+    let (tw, th) = (width as f64 * scale, height as f64 * scale);
+    let (bw, bh) = (tw.max(STEP), th.max(STEP));
+    let aspect = width as f64 / height as f64;
+    let rounders: [fn(f64) -> f64; 3] = [
+        |v| (v / STEP).floor().max(1.0) * STEP,
+        |v| (v / STEP + 0.5).floor().max(1.0) * STEP,
+        |v| (v / STEP).ceil().max(1.0) * STEP,
+    ];
+    let mut best = [f64::INFINITY; 3];
+    let mut sizes = Vec::new();
+    let mut offer = |w: f64, h: f64| {
+        let area = (tw * th).max(1.0);
+        let score = [
+            (w / h - aspect).abs() / aspect,
+            (w * h - area).abs() / area,
+            (w - bw).abs() / bw + (h - bh).abs() / bh,
+        ];
+        if score < best {
+            best = score;
+            sizes.clear();
+        }
+        let size = (w as u64, h as u64);
+        if score == best && !sizes.contains(&size) {
+            sizes.push(size);
+        }
+    };
+    for first in rounders {
+        let (w, h) = (first(bw), first(bh));
+        for second in rounders {
+            offer(w, second(w / aspect));
+            offer(second(h * aspect), h);
+        }
+    }
+    sizes
+}
+
+/// Picture size of a generation's processed video, where the chain fixes it: RelayVSR multiplies
+/// exactly and RTX follows its own alignment. Empty (open) for a model upscale (its factor lives in the
+/// file) and for an existing source (its size is not in the intent).
+pub(crate) fn processed_sizes(i: &Value) -> Vec<(u64, u64)> {
+    let p = &i["videoPost"];
+    if p.get("upscaleModel").is_some() {
+        return Vec::new();
+    }
+    let (mut w, mut h) = crate::jobs_video::latent_upscale_size(i);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    if let Some(scale) = p["relayVsr"]["scale"].as_u64() {
+        (w, h) = (w * scale, h * scale);
+    }
+    match p["rtx"]["upscale"]["scale"].as_f64() {
+        Some(scale) => rtx_scaled_sizes(w, h, scale),
+        None => vec![(w, h)],
+    }
+}
+
 /// Output frame-rate multiplier of the chain (1 without frame generation).
 pub(crate) fn multiplier(p: &Value) -> u64 {
     p["frameGeneration"]["multiplier"].as_u64().unwrap_or(1)
@@ -797,6 +859,47 @@ mod tests {
 
     /// The canvas bound for the node's own `Scale` path: source edges × `scale`, aligned up to
     /// the node's 8-px grid — never more permissive than what the node produces.
+    const RTX_SIZES: [((u64, u64, f64), (u64, u64)); 7] = [
+        ((960, 544, 2.0), (1920, 1088)),
+        ((1152, 672, 1.5), (1728, 1008)),
+        ((1920, 1088, 1.35), (2584, 1464)),
+        ((768, 1376, 1.05), (808, 1448)),
+        ((1024, 576, 2.25), (2304, 1296)),
+        ((832, 480, 3.95), (3288, 1896)),
+        ((1376, 768, 1.15), (1576, 880)),
+    ];
+
+    /// Expected sizes computed with the node pack's own `_aligned_aspect_size` (alignment 8).
+    #[test]
+    fn processed_size_follows_the_chain_and_the_nodes_alignment() {
+        for ((w, h, scale), expected) in RTX_SIZES {
+            assert_eq!(
+                rtx_scaled_sizes(w, h, scale),
+                [expected],
+                "{w}x{h} x{scale}"
+            );
+        }
+        let i = |p: Value| json!({"family":"ltx-2","width":960,"height":544,"videoPost":p});
+        let rife = json!({"engine":"rife","model":"rife.pth","multiplier":2});
+        assert_eq!(
+            processed_sizes(&i(json!({"frameGeneration":rife}))),
+            [(960, 544)]
+        );
+        assert_eq!(
+            processed_sizes(&i(
+                json!({"relayVsr":{"scale":4,"model":"m","vae":"v"},"rtx":{"deblur":"High"}})
+            )),
+            [(3840, 2176)]
+        );
+        // An exact tie: the node's pick depends on its set order, both are its results.
+        assert_eq!(rtx_scaled_sizes(584, 448, 1.5).len(), 2);
+        assert!(processed_sizes(&i(json!({"upscaleModel":"x4.pth"}))).is_empty());
+        assert!(processed_sizes(
+            &json!({"recipeId":"video-enhance","videoPost":{"rtx":{"deblur":"High"}}})
+        )
+        .is_empty());
+    }
+
     #[test]
     fn the_rtx_scale_bound_tracks_the_nodes_scale_path() {
         assert_eq!(rtx_result_canvas(1024, 768, 2.0), (2048, 1536));

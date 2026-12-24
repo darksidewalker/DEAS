@@ -3960,6 +3960,19 @@ impl Jobs {
                 }
             }
             local_models.validate()?;
+            if graph.get("DRL").is_some() && !local_models.roots.is_empty() {
+                // The compiler compared names; the files say whether a renamed copy is the same LoRA.
+                let (roots, loras) = (local_models.roots.clone(), intent["loras"].clone());
+                graph = tokio::task::spawn_blocking(move || {
+                    crate::jobs_video::settle_derope_lora(&mut graph, &loras, |a, b| {
+                        crate::jobs_video::same_lora_name(a, b)
+                            || crate::downloads::models::same_selected_file(&roots, "loras", a, b)
+                    })
+                    .map(|()| graph)
+                })
+                .await
+                .map_err(|_| "De-rope LoRA comparison stopped")??;
+            }
             preview::bind_nodes(&mut graph, &id);
             let plan = Plan {
                 id: id.clone(),
