@@ -646,6 +646,10 @@ pub async fn native_auto_refine(
     }
     settings.validate(&masks)?;
     crate::validate_base_url(&base_url)?;
+    // The in-app LLM cycle word's enforcement: the manual Auto Refine path renders
+    // without a preceding runWorkbenchJob, so it must free the LLM itself when the
+    // word is ON (the automatic chain is covered by its first runWorkbenchJob).
+    crate::jobs::gate_llm_cycle_for_submit(confirmed, Some(&engine)).await;
     let source = source_job_id
         .as_deref()
         .map(|id| -> Result<Arc<Jobs>, String> {
@@ -1587,6 +1591,7 @@ mod tests {
             polling: false,
             metadata: None,
             transition: None,
+            llm_root: None,
             live: Arc::new(Mutex::new(Live::default())),
         }
     }
@@ -1646,6 +1651,7 @@ mod tests {
             polling: false,
             metadata: None,
             transition: None,
+            llm_root: None,
             live: Arc::new(Mutex::new(Live::default())),
         });
         held

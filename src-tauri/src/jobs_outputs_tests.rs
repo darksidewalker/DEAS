@@ -25,6 +25,7 @@ fn root_row_no_media(id: &str, state: &'static str) -> Job {
         polling: false,
         metadata: None,
         transition: None,
+        llm_root: None,
         live: Arc::new(Mutex::new(Live::default())),
     }
 }
@@ -203,6 +204,7 @@ fn completed(base: &str) -> Jobs {
         outputs: vec![json!({"filename":"image.png","subfolder":"DEAS/run-1","type":"output"})],
         history_outputs: vec![],
         transition: None,
+        llm_root: None,
         error: None,
         submitting: false,
         polling: false,

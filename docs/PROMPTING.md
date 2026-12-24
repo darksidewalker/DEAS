@@ -14,6 +14,13 @@ When a local model fails, **Logs** gets one line naming the model file, the step
 
 If an LLM entry point (including Prompt Forge, inline writers and Director/Continuity helpers) is clicked without a configured endpoint or discoverable local language model, DEAS opens **Backend → LLM backend** with setup guidance instead of an empty writer. The source draft stays mounted. This navigation does not download, start a model or submit text/media. A configured service's connection failure remains an error, not evidence that configuration is missing. Before an environment has been installed/opened, Backend explains that prerequisite; runtime LLM settings cannot be used without one.
 
+**Room on the graphics card.** Two switches, both off by default, are for an LLM server on the same PC (Ollama, llama-swap or Basalt; a server on another machine is left alone):
+
+- **Unload the LLM before each render** frees the card before every picture, video or music run, RefMod and Dial. The run waits up to 12 seconds for the memory and never fails because of it. The next chat message loads the model again.
+- **Reload the LLM after each render** loads the model back when no more runs are waiting in the backend, and only if DEAS had unloaded it. It needs the first switch. After a failed or stopped run the model stays unloaded until the next chat message.
+
+Logs show each step as `llm-cycle`. While an Agent API VRAM cycle owns the card, both do nothing.
+
 ## Prompt Forge
 
 Ordinary native image-prompt modes offer every fixed aspect preset from the main Settings, including portrait and ultrawide. **Any** (`N/A`) adds no aspect hint. Known older labelled choices are read without rewriting saved per-target preferences. The selected fixed ratio is sent as prompt-writing context through Write and Refine; Send-to-Generate still transfers prompt text only, not image dimensions. Auto/Custom and full MOSS Layout JSON ratio parity are deferred; Layout JSON keeps its existing pack choices/canvas sizes.

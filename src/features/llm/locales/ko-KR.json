@@ -26,5 +26,10 @@
   "llm.test.model": "테스트 모델",
   "llm.test.choose": "모델을 선택하세요…",
   "llm.models.local": "로컬 llama.cpp",
-  "llm.models.empty": "검색된 모델이 없습니다."
+  "llm.models.empty": "검색된 모델이 없습니다.",
+  "llm.llmCycleUnload": "각 렌더링 전에 LLM 언로드",
+  "llm.llmCycleReload": "각 렌더링 후에 LLM 다시 로드",
+  "llm.llmCycleReloadNote": "대기 중인 실행이 없으면 언로드한 모델을 다시 로드해 채팅이 바로 응답하게 합니다. 직접 연달아 실행할 때는 꺼 두세요.",
+  "llm.guardError": "설정을 저장하지 못했습니다",
+  "llm.llmCycleUnloadHelp": "LLM 서버(Ollama, llama-swap 또는 Basalt)가 이 PC에서 실행 중이면 이미지, 비디오, 음악 실행 전에 그래픽 카드 공간을 비웁니다. 다음 채팅 메시지에서 모델이 다시 로드됩니다."
 }

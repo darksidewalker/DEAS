@@ -26,5 +26,10 @@
   "llm.test.model": "テストモデル",
   "llm.test.choose": "モデルを選択…",
   "llm.models.local": "ローカル llama.cpp",
-  "llm.models.empty": "モデルが見つかりません。"
+  "llm.models.empty": "モデルが見つかりません。",
+  "llm.llmCycleUnload": "各レンダリング前に LLM をアンロード",
+  "llm.llmCycleReload": "各レンダリング後に LLM を再読み込み",
+  "llm.llmCycleReloadNote": "待機中の実行がなくなると、アンロードしたモデルを読み込み直し、チャットがすぐ応答できるようにします。手動で続けて実行する場合はオフのままにしてください。",
+  "llm.guardError": "設定を保存できませんでした",
+  "llm.llmCycleUnloadHelp": "LLM サーバー（Ollama、llama-swap、Basalt）がこの PC で動いている場合、画像・動画・音楽の実行前にグラフィックカードの空きを作ります。次のチャットメッセージでモデルは再び読み込まれます。"
 }

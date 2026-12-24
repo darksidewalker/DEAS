@@ -34,6 +34,7 @@ beforeEach(() => {
     if (command === 'native_llm_models') return listing;
     if (command === 'native_llm_write') return (args as { config: LlmConfig }).config;
     if (command === 'native_llm_generate') return completion;
+    if (command === 'native_agent_guard_read') return { configured: true, exists: true, sourcePath: '/env/deas-agent-guard.json' };
     throw new Error(`Unexpected command: ${command}`);
   });
 });
@@ -53,11 +54,42 @@ it('indexes every LLM option so global search finds each backend option', async 
   expect(hit('ollama')).toContain('[data-llm-field="provider"]');
 });
 
+it('saves the two render switches without cycle commands, and unload takes reload with it', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let stored: Record<string, boolean> = {};
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_agent_guard_read') return stored;
+    if (command === 'native_memory_write') return { guard: stored = { ...stored, ...(args as { patch: Record<string, boolean> }).patch } };
+    return base(command, args);
+  });
+  const { container } = render(ui()); await ready();
+  const box = (name: string) => container.querySelector(`[data-llm-check="${name}"] input`) as HTMLInputElement;
+  fireEvent.click(box('llmCycleUnload'));
+  await waitFor(() => expect(box('llmCycleReload').disabled).toBe(false));
+  fireEvent.click(box('llmCycleReload'));
+  await waitFor(() => expect(box('llmCycleReload').checked).toBe(true));
+  // A switch never disowns the panel's own requests.
+  expect(button('Refresh models').disabled).toBe(false);
+  await waitFor(() => expect(box('llmCycleUnload').disabled).toBe(false));
+  fireEvent.click(box('llmCycleUnload'));
+  await waitFor(() => expect(box('llmCycleUnload').checked).toBe(false));
+  expect(box('llmCycleReload').checked).toBe(false);
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'native_memory_write').map(([, args]) => (args as { patch: unknown }).patch)).toEqual([
+    { llmCycleUnload: true }, { llmCycleReload: true }, { llmCycleUnload: false, llmCycleReload: false },
+  ]);
+});
+
 it('only reads config and all models on mount, with no global model/path/tuning controls or implicit selection', async () => {
   render(ui()); await ready();
-  expect(commands()).toEqual(['native_llm_read', 'native_llm_models']);
+  expect(commands().sort()).toEqual(['native_agent_guard_read', 'native_llm_models', 'native_llm_read']);
   expect(screen.getAllByRole('textbox').map(input => input.getAttribute('type'))).toEqual(['url', null]);
-  expect(screen.queryByRole('checkbox')).toBeNull();
+  // The two guard words are the panel's checkboxes now — and they ride the guard file,
+  // not a global model/path/tuning control. Reload is greyed out until unload is checked.
+  const checkboxes = screen.getAllByRole('checkbox');
+  expect(checkboxes).toHaveLength(2);
+  expect((checkboxes[0] as HTMLInputElement).closest('label')!.getAttribute('data-llm-check')).toBe('llmCycleUnload');
+  expect((checkboxes[1] as HTMLInputElement).closest('label')!.getAttribute('data-llm-check')).toBe('llmCycleReload');
+  expect((checkboxes[1] as HTMLInputElement).disabled).toBe(true);
   expect(screen.queryByRole('spinbutton')).toBeNull();
   expect(button('Test request').disabled).toBe(true);
   expect((screen.getByRole('combobox', { name: 'Test model' }) as HTMLSelectElement).value).toBe('');

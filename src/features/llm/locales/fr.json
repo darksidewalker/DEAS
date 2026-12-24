@@ -26,5 +26,10 @@
   "llm.test.model": "Modèle de test",
   "llm.test.choose": "Choisir un modèle…",
   "llm.models.local": "llama.cpp local",
-  "llm.models.empty": "Aucun modèle découvert."
+  "llm.models.empty": "Aucun modèle découvert.",
+  "llm.llmCycleUnload": "Décharger le LLM avant chaque rendu",
+  "llm.llmCycleReload": "Recharger le LLM après chaque rendu",
+  "llm.llmCycleReloadNote": "Recharge le modèle déchargé dès qu’aucun rendu n’attend plus, pour que le chat réponde sans délai. À laisser désactivé si vous lancez les rendus à la main l’un après l’autre.",
+  "llm.guardError": "Impossible d’enregistrer le réglage",
+  "llm.llmCycleUnloadHelp": "Libère la carte graphique avant chaque image, vidéo ou musique si le serveur LLM (Ollama, llama-swap ou Basalt) tourne sur ce PC. Le prochain message du chat recharge le modèle."
 }

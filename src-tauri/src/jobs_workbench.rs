@@ -351,6 +351,10 @@ impl Jobs {
             session.workbench.push(held.clone());
         }
         let jobs = self.clone();
+        // The reload leg's root: stamp the approved environment's root on the held
+        // session so the Job built at submit carries it (the reload-after-render
+        // seam reads it). Stamped before the spawn, so the submit cannot race it.
+        crate::jobs::note_llm_root(&held, engine);
         let media_root = engine.and_then(|engine| {
             crate::validate_base_url(&base_url)
                 .ok()
@@ -487,6 +491,12 @@ pub async fn native_workbench_run(
     confirmed: bool,
     admission_epoch: u64,
 ) -> Result<Value, String> {
+    // The in-app LLM cycle word's enforcement: with the word ON the chat LLM is
+    // unloaded off this PC's card BEFORE the render lands, so the picture gets the
+    // VRAM. Awaited, never erroring: `free_llm` answers `Freed{skipped}` for
+    // remote/local/absent, and the word OFF is a silent no-op. Gated on `confirmed`
+    // and the cycle fence so a refused or cycle-owned submit never unloads for nothing.
+    crate::jobs::gate_llm_cycle_for_submit(confirmed, Some(&engine)).await;
     state
         .workbench_run(base_url, intent, confirmed, admission_epoch, Some(&engine))
         .await

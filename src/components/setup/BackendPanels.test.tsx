@@ -37,7 +37,7 @@ test('one common pane at a time, lazy reads and retained drafts without executio
  choose('Provider authorization');expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe('draft-only-not-a-credential');
  expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
  for(const command of ['native_startup_read','native_llm_read','native_auth_status'])expect(vi.mocked(invoke).mock.calls.filter(([c])=>c===command)).toHaveLength(1);
- expect(vi.mocked(invoke).mock.calls.every(([c])=>['native_startup_read','native_llm_read','native_llm_models','native_auth_status'].includes(c))).toBe(true);
+ expect(vi.mocked(invoke).mock.calls.every(([c])=>['native_startup_read','native_llm_read','native_llm_models','native_auth_status','native_agent_guard_read'].includes(c))).toBe(true);
 });
 test('the agent API panel mounts from its own tab and reads the three operator files',async()=>{
  mount();choose('Agent API');await screen.findByRole('checkbox',{name:'Enable the agent API'});

@@ -1776,6 +1776,11 @@ async fn workbench_runs_keep_three_immutable_correlated_jobs() {
 
 #[tokio::test]
 async fn explicit_prepare_submit_and_correlated_completion() {
+    // This test reaches a succeeded site, so its completion fires maybe_free_after_render,
+    // which reads the process-wide FREE_ON_RENDER word a sibling flipper test arms under
+    // free_on_render_test_gate. Hold the gate for the whole span so the two serialize and
+    // the completion never sees a word a concurrent flipper has not yet reset.
+    let _gate = free_on_render_test_gate();
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     let posts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -7359,7 +7364,10 @@ fn qwen21_leaves_cores_automatic_prefix_cache_when_the_backend_has_the_node() {
     qwen21_cache(&mut g, &json!([]), &i);
     assert_eq!(g, compiled);
     let mut other = plain.clone();
-    other.as_object_mut().unwrap().remove("nativeImageReference");
+    other
+        .as_object_mut()
+        .unwrap()
+        .remove("nativeImageReference");
     other["diffusion"]["clipType"] = json!("krea2");
     let krea = compile(&other).unwrap();
     let mut g = krea.clone();
@@ -9119,4 +9127,491 @@ async fn an_unacknowledged_free_is_one_attempt_that_never_panics_or_retries() {
     );
     task.abort();
     FREE_ON_RENDER.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/* ---------------- in-app LLM cycle (owner toggles: llmCycleUnload + llmCycleReload) --------
+The enforcement arm's law in two pins: the word OFF is silent (no read, no server
+contact, no log line), and the word ON with an approved environment rides the chat
+seam's own `free_llm` — a server that cannot report a loaded model answers
+`Freed{skipped}`, so the enforcement never errors and the render proceeds. Both
+serialize on the process-wide seam's gate and restore the shipped posture (off)
+before they return. */
+
+/// An approved environment over `root`: the same captured shape the backend's own
+/// fixture builds — the owned tree `Approved::capture` inspects (manifests, launch
+/// files, folder identities), minus the real venv — so `approved_plan` has a plan
+/// to read and the capture law passes.
+fn approved_fixture(root: &std::path::Path) -> crate::backend::Approved {
+    let plan = crate::install::Plan {
+        id: "llm-cycle-fixture".into(),
+        gguf_ref: None,
+        preview_ref: None,
+        reopen_id: None,
+        repair: None,
+        request: crate::install::Request {
+            storage_path: root.to_str().unwrap().into(),
+            backend: crate::install::Backend::Cpu,
+            features: vec![],
+            options: crate::install::Options::default(),
+            comfy_ref: "master".into(),
+            folders: None,
+            takeover: false,
+        },
+        steps: vec![],
+        warnings: vec![],
+        unsupported_options: vec![],
+        can_execute: true,
+        hardware: None,
+        torch: Some(crate::install::torch_profile::cpu()),
+    };
+    for name in [
+        "ComfyUI",
+        crate::install::VENV_BIN,
+        "runtime/python",
+        "home",
+        "cache",
+        "config",
+        "tmp",
+    ] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+    }
+    std::fs::write(root.join("ComfyUI/main.py"), "fixture\n").unwrap();
+    std::fs::write(root.join(crate::install::VENV_PYTHON), "fixture\n").unwrap();
+    std::fs::write(root.join("venv/pyvenv.cfg"), "fixture\n").unwrap();
+    std::fs::write(
+        root.join("deas-plan.json"),
+        serde_json::to_vec(&plan).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("deas-install.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "planId": plan.id,
+            "backend": "cpu",
+            "hardware": null,
+            "torchProfile": plan.torch,
+            "python": root.join(crate::install::VENV_PYTHON),
+            "generationReady": false,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    crate::backend::Approved::capture(&plan).expect("the fixture environment captures")
+}
+
+/// A Job carrying the LLM root under test; nothing listens on its backend base, so the
+/// reload leg sees no waiting render.
+fn cycle_job(llm_root: Option<&str>) -> Job {
+    Job {
+        id: uuid::Uuid::new_v4().to_string(),
+        plan: Plan {
+            id: uuid::Uuid::new_v4().to_string(),
+            base: reqwest::Url::parse("http://127.0.0.1:9/").unwrap(),
+            intent: json!({}),
+            graph: json!({}),
+            consumed: true,
+            media_root: None,
+            local_models: LocalModels::default(),
+        },
+        client_id: uuid::Uuid::new_v4().to_string(),
+        prompt_id: None,
+        state: "running",
+        outputs: vec![],
+        history_outputs: vec![],
+        transition: None,
+        llm_root: llm_root.map(str::to_owned),
+        error: None,
+        submitting: false,
+        polling: false,
+        metadata: None,
+        live: Arc::default(),
+    }
+}
+
+#[tokio::test]
+async fn llm_cycle_is_silent_while_the_toggle_is_off() {
+    let _gate = free_on_render_test_gate();
+    LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    // An approved environment over a root that holds LLM settings: with the word off
+    // nothing may read the settings, touch the server or say a word about it. The
+    // count is the word's own log lines — sibling tests in this binary push theirs
+    // concurrently, so the raw length would race.
+    let engine = crate::install::Engine::default();
+    let root = tempfile::tempdir().unwrap();
+    crate::install::lock(&engine.inner).approved = Some(approved_fixture(root.path()));
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        r#"{"provider":"openai","baseUrl":"http://127.0.0.1:9"}"#,
+    )
+    .unwrap();
+    let said = || {
+        crate::logs::native_logs(0)
+            .into_iter()
+            .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+            .count()
+    };
+    let before = said();
+    crate::jobs::free_llm_for_render(Some(&engine)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(said(), before, "off means silent");
+}
+
+#[tokio::test]
+async fn llm_cycle_unload_frees_the_llm_before_the_render_when_on() {
+    let _gate = free_on_render_test_gate();
+    let _unloaded = crate::forge::gpu_swap::UNLOADED_TEST_LOCK.lock().await;
+    LLM_CYCLE_UNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    let engine = crate::install::Engine::default();
+    let root = tempfile::tempdir().unwrap();
+    crate::install::lock(&engine.inner).approved = Some(approved_fixture(root.path()));
+    // The environment's own LLM settings: a Basalt-style server that reports the model
+    // loaded, so the enforcement actually unloads and says the freed line — the owner's
+    // studio Run path, which must free even when nothing unloaded it first. The card
+    // measurement is pinned (9 GB held, then 3 GB free) so the leg's before/after
+    // settle sees a release instead of the real card moving on its own.
+    crate::monitoring::set_test_gpus(Some(vec![crate::monitoring::Gpu {
+        index: 0,
+        name: "test".into(),
+        utilization: None,
+        memory_used: Some(9 << 30),
+        memory_total: Some(32 << 30),
+        temperature: None,
+        power_w: None,
+        power_limit_w: None,
+    }]));
+    let (url, mut rx) =
+        held_server(json!({"data":[{"id":"m1","status":{"value":"loaded"}}]})).await;
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        format!(r#"{{"provider":"openai","baseUrl":"{url}"}}"#),
+    )
+    .unwrap();
+    let before: Vec<_> = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .collect();
+    // The leg measures the card before AND after the unload and remembers the server as
+    // remote when nothing came free. The static fake never moves on its own, so a watcher
+    // drops the reading to 3 GB the moment the unload lands — the release the leg waits for.
+    let (heads_tx, mut heads_rx) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(async move {
+        while let Some(head) = rx.recv().await {
+            if head.starts_with("POST /unload") {
+                crate::monitoring::set_test_gpus(Some(vec![crate::monitoring::Gpu {
+                    index: 0,
+                    name: "test".into(),
+                    utilization: None,
+                    memory_used: Some(3 << 30),
+                    memory_total: Some(32 << 30),
+                    temperature: None,
+                    power_w: None,
+                    power_limit_w: None,
+                }]));
+            }
+            let _ = heads_tx.send(head).await;
+        }
+    });
+    crate::jobs::free_llm_for_render(Some(&engine)).await;
+    let said: Vec<_> = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .collect();
+    let fresh: Vec<_> = said.iter().skip(before.len()).collect();
+    assert_eq!(
+        fresh.len(),
+        1,
+        "one honest line per enforcement: {:?}",
+        fresh.iter().map(|e| &e.text).collect::<Vec<_>>()
+    );
+    assert!(
+        fresh[0].text.contains("unloaded the LLM before the render"),
+        "the enforcement frees: {:?}",
+        fresh[0].text
+    );
+    let mut heads = vec![];
+    while let Ok(h) = heads_rx.try_recv() {
+        heads.push(h);
+    }
+    assert!(
+        heads.iter().any(|h| h.starts_with("POST /unload")),
+        "the enforcement posts /unload: {heads:?}"
+    );
+    crate::monitoring::set_test_gpus(None);
+    LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A Basalt-style LLM server for the reload leg: `POST /load` answers 200 and
+/// `GET /v1/models` reports the model loaded from then on. The heads
+/// ride a channel so the test can assert the wire the leg actually sent.
+async fn reload_server(models: Value) -> (String, tokio::sync::mpsc::Receiver<String>) {
+    served(models, false).await
+}
+
+/// The same server, but `POST /unload` answers and the card measurement falls: the
+/// unload leg's before/after settle sees a release, so it never remembers the server
+/// as remote. Used by the unload enforcement test.
+async fn held_server(models: Value) -> (String, tokio::sync::mpsc::Receiver<String>) {
+    served(models, true).await
+}
+
+async fn served(models: Value, held: bool) -> (String, tokio::sync::mpsc::Receiver<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    let mut loaded = held;
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = vec![0; 8192];
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n])
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            let _ = tx.send(head.clone()).await;
+            loaded |= head.starts_with("POST /load");
+            let (status, body) = if head.starts_with("GET /v1/models") {
+                let mut models = models.clone();
+                if !loaded {
+                    models["data"][0]["status"]["value"] = json!("unloaded");
+                }
+                ("200 OK", models.to_string())
+            } else if head.starts_with("POST /load") || head.starts_with("POST /unload") {
+                // The unload leg waits for GPU memory to come free (SETTLE, 12 s); the
+                // held fake answers 9 GB held so the leg sees the release and does not
+                // remember the server as remote.
+                ("200 OK", "{}".into())
+            } else {
+                ("404 Not Found", "{}".into())
+            };
+            let _ = s
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    });
+    (url, rx)
+}
+
+#[tokio::test]
+async fn llm_cycle_reload_loads_the_llm_back_after_the_render_when_on() {
+    let _gate = free_on_render_test_gate();
+    let _unloaded = crate::forge::gpu_swap::UNLOADED_TEST_LOCK.lock().await;
+    crate::forge::gpu_swap::remember_unloaded(Some("m1"));
+    LLM_CYCLE_UNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    // The reload leg waits out its 3 s grace, posts /load, reads /v1/models and says
+    // the one honest line when the model is back.
+    let (url, mut rx) =
+        reload_server(json!({"data":[{"id":"m1","status":{"value":"loaded"}}]})).await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        format!(r#"{{"provider":"openai","baseUrl":"{url}"}}"#),
+    )
+    .unwrap();
+    let said = || {
+        crate::logs::native_logs(0)
+            .into_iter()
+            .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+            .count()
+    };
+    let before = said();
+    let job = cycle_job(Some(root.path().to_str().unwrap()));
+    crate::jobs::maybe_reload_llm_after_render(&job);
+    // Past the leg's 3 s grace.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let fresh: Vec<_> = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .collect();
+    let fresh: Vec<_> = fresh.iter().skip(before).collect();
+    assert!(
+        fresh
+            .iter()
+            .any(|e| e.text == "INFO: llm-cycle: reloaded the LLM after the render"),
+        "the reload line rides the log: {:?}",
+        fresh.iter().map(|e| &e.text).collect::<Vec<_>>()
+    );
+    let mut heads = vec![];
+    while let Ok(h) = rx.try_recv() {
+        heads.push(h);
+    }
+    assert!(
+        heads.iter().any(|h| h.starts_with("POST /load")),
+        "the leg posts /load: {heads:?}"
+    );
+    LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn llm_cycle_reload_is_silent_while_the_toggle_is_off() {
+    let _gate = free_on_render_test_gate();
+    LLM_CYCLE_UNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    let (url, mut rx) =
+        reload_server(json!({"data":[{"id":"m1","status":{"value":"loaded"}}]})).await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        format!(r#"{{"provider":"openai","baseUrl":"{url}"}}"#),
+    )
+    .unwrap();
+    let before = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .count();
+    let job = cycle_job(Some(root.path().to_str().unwrap()));
+    crate::jobs::maybe_reload_llm_after_render(&job);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let after = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .count();
+    assert_eq!(after, before, "off means silent");
+    while rx.try_recv().is_ok() {}
+    LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn llm_cycle_reload_fires_exactly_once_per_job() {
+    let _gate = free_on_render_test_gate();
+    let _unloaded = crate::forge::gpu_swap::UNLOADED_TEST_LOCK.lock().await;
+    crate::forge::gpu_swap::remember_unloaded(Some("m1"));
+    LLM_CYCLE_UNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    // The audio stage resets `state` to "running" and the observer re-enters the
+    // success branch: the second entry must not fire the leg again. One Job, two
+    // calls, exactly one POST /load and one reload line.
+    let (url, mut rx) =
+        reload_server(json!({"data":[{"id":"m1","status":{"value":"loaded"}}]})).await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        format!(r#"{{"provider":"openai","baseUrl":"{url}"}}"#),
+    )
+    .unwrap();
+    let said = || {
+        crate::logs::native_logs(0)
+            .into_iter()
+            .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+            .count()
+    };
+    let before = said();
+    let job = cycle_job(Some(root.path().to_str().unwrap()));
+    crate::jobs::maybe_reload_llm_after_render(&job);
+    crate::jobs::maybe_reload_llm_after_render(&job);
+    // Past the leg's 3 s grace.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let fresh: Vec<_> = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .collect();
+    let fresh: Vec<_> = fresh.iter().skip(before).collect();
+    assert_eq!(
+        fresh
+            .iter()
+            .filter(|e| e.text == "INFO: llm-cycle: reloaded the LLM after the render")
+            .count(),
+        1,
+        "exactly one reload line per job: {:?}",
+        fresh.iter().map(|e| &e.text).collect::<Vec<_>>()
+    );
+    let mut heads = vec![];
+    while let Ok(h) = rx.try_recv() {
+        heads.push(h);
+    }
+    assert_eq!(
+        heads.iter().filter(|h| h.starts_with("POST /load")).count(),
+        1,
+        "exactly one /load per job: {heads:?}"
+    );
+    LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn llm_cycle_reload_says_one_honest_line_when_the_root_is_missing() {
+    let _gate = free_on_render_test_gate();
+    LLM_CYCLE_UNLOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    // A missed stamp is invisible unless it says so: one honest miss line, and the
+    // server is never touched.
+    let (url, mut rx) =
+        reload_server(json!({"data":[{"id":"m1","status":{"value":"loaded"}}]})).await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        format!(r#"{{"provider":"openai","baseUrl":"{url}"}}"#),
+    )
+    .unwrap();
+    let before = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .count();
+    let job = cycle_job(None);
+    crate::jobs::maybe_reload_llm_after_render(&job);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let fresh: Vec<_> = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .collect();
+    let fresh: Vec<_> = fresh.iter().skip(before).collect();
+    assert_eq!(
+        fresh.len(),
+        1,
+        "one honest miss line per job: {:?}",
+        fresh.iter().map(|e| &e.text).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        fresh[0].text,
+        "INFO: llm-cycle: reload-after-render skipped: no LLM root stamped on the job"
+    );
+    while rx.try_recv().is_ok() {}
+    LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[tokio::test]
+async fn llm_cycle_reload_is_ignored_while_unload_is_off() {
+    // The owner ruling: reload is non-functional unless unload is checked first —
+    // the runtime ignores the reload word while the unload word is off.
+    let _gate = free_on_render_test_gate();
+    LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (url, mut rx) =
+        reload_server(json!({"data":[{"id":"m1","status":{"value":"loaded"}}]})).await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("deas-llm.json"),
+        format!(r#"{{"provider":"openai","baseUrl":"{url}"}}"#),
+    )
+    .unwrap();
+    let before = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .count();
+    let job = cycle_job(Some(root.path().to_str().unwrap()));
+    crate::jobs::maybe_reload_llm_after_render(&job);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let after = crate::logs::native_logs(0)
+        .into_iter()
+        .filter(|e| e.text.starts_with("INFO: llm-cycle:"))
+        .count();
+    assert_eq!(after, before, "reload without unload does nothing");
+    while rx.try_recv().is_ok() {}
+    LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+    LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
 }

@@ -255,6 +255,12 @@ async fn whole_stop_unknowns_only_reconcile_and_missing_ids_never_request() {
 
 #[tokio::test]
 async fn whole_stop_partial_ownership_failure_does_not_skip_eligible_peers_or_diagnostic() {
+    // This test drives jobs to a succeeded site, so its completion fires
+    // maybe_free_after_render, which reads the process-wide FREE_ON_RENDER word a sibling
+    // flipper test arms under free_on_render_test_gate. Hold the gate for the whole span so
+    // the two serialize and the completion never sees a word a concurrent flipper has not
+    // yet reset.
+    let _gate = free_on_render_test_gate();
     let (running, _, rf, rt) = cancel_fixture("interrupt-still-running", 200).await;
     let (pending, _, pf, pt) = cancel_fixture("ok", 200).await;
     let (done, id, df, dt) = cancel_fixture("completed", 200).await;

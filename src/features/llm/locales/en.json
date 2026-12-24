@@ -26,5 +26,10 @@
   "llm.test.model": "Test model",
   "llm.test.choose": "Choose a model…",
   "llm.models.local": "Local llama.cpp",
-  "llm.models.empty": "No models discovered."
+  "llm.models.empty": "No models discovered.",
+  "llm.llmCycleUnload": "Unload the LLM before each render",
+  "llm.llmCycleReload": "Reload the LLM after each render",
+  "llm.llmCycleReloadNote": "Loads the unloaded model back once no more runs are waiting, so chat answers without a wait. Leave it off if you start run after run by hand.",
+  "llm.guardError": "Could not save the setting",
+  "llm.llmCycleUnloadHelp": "Makes room on the graphics card before every picture, video or music run if the LLM server (Ollama, llama-swap or Basalt) runs on this PC. The next chat message loads the model again."
 }

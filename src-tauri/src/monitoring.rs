@@ -43,7 +43,7 @@ pub struct Disk {
     pub used: u64,
     pub total: u64,
 }
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Gpu {
     pub index: u32,
@@ -71,6 +71,16 @@ pub(crate) fn set_backend_endpoint(base: Option<String>) {
 /// A missing `nvidia-smi` is reported once and not retried every second.
 static NVIDIA_SMI_MISSING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Test-only: when set, `sample` reports these GPU readings instead of querying the
+/// machine, so the LLM cycle's before/after card measurement is deterministic under
+/// `cargo test` (the real card moves on its own and cannot be relied on in a test).
+#[cfg(test)]
+static TEST_GPUS: Mutex<Option<Vec<Gpu>>> = Mutex::new(None);
+/// Sets the test GPU readings; `None` restores real telemetry.
+#[cfg(test)]
+pub(crate) fn set_test_gpus(gpus: Option<Vec<Gpu>>) {
+    *TEST_GPUS.lock().unwrap_or_else(|e| e.into_inner()) = gpus;
+}
 
 fn cpu_percent(idle: u64, total: u64) -> f64 {
     let mut guard = CPU_TIMES.lock().unwrap_or_else(|e| e.into_inner());
@@ -485,6 +495,10 @@ pub async fn sample(root: Option<&std::path::Path>) -> Sample {
     match gpus().await {
         Ok(gpus) => sample.gpus = gpus,
         Err(warning) => sample.warnings.push(warning),
+    }
+    #[cfg(test)]
+    if let Some(gpus) = TEST_GPUS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        sample.gpus = gpus;
     }
     sample
 }

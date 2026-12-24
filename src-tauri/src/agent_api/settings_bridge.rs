@@ -52,13 +52,15 @@ const SETTINGS_KEYS: [&str; 5] = [
 /// one honest log line at read time, exactly as at boot — it never refuses the
 /// cycle file — while an out-of-bounds cap number is refused at WRITE time by
 /// the boot laws naming its key, the bat-cap honesty idiom).
-const GUARD_KEYS: [&str; 9] = [
+const GUARD_KEYS: [&str; 11] = [
     "unloadCommand",
     "restoreCommand",
     "readyUrl",
     "autoCycleVram",
     "freeOnQueueEnd",
     "freeOnRenderComplete",
+    "llmCycleUnload",
+    "llmCycleReload",
     "ramWatchdog",
     "watchdog",
     "caps",
@@ -440,10 +442,15 @@ pub(crate) fn guard_read(app_data: &Path) -> Result<Value, String> {
             "autoCycleVram": true,
             "freeOnQueueEnd": true,
             "freeOnRenderComplete": false,
+            "llmCycleUnload": false,
+            "llmCycleReload": false,
             "ramWatchdog": true,
             "watchdog": null,
         })
     });
+    // A pre-split file's snapshot must show the posture the runtime reads: migrate the
+    // old word before the panel renders, or both checkboxes show OFF while the seam is ON.
+    guard::migrate_llm_cycle_word(&mut snapshot);
     let object = snapshot
         .as_object_mut()
         .ok_or_else(|| "guard snapshot is not an object".to_owned())?;
@@ -478,6 +485,8 @@ pub(crate) fn guard_write(
         "autoCycleVram": true,
         "freeOnQueueEnd": true,
         "freeOnRenderComplete": false,
+        "llmCycleUnload": false,
+        "llmCycleReload": false,
         "ramWatchdog": true,
         "watchdog": null,
         "caps": null,
@@ -491,6 +500,9 @@ pub(crate) fn guard_write(
             .as_object()
             .ok_or_else(|| "guard defaults literal is an object".to_owned())?,
     )?;
+    // The pre-split word never rides a landed write: the file the panel writes carries
+    // only the new vocabulary, so the migration is a read-time kindness, not a permanent guest.
+    candidate.remove("llmCycleWithRender");
     let candidate_value = Value::Object(candidate);
     let validated = guard::validate_value(&candidate_value)
         .map_err(|problem| format!("refuse write: {problem}"))?;
@@ -510,6 +522,15 @@ pub(crate) fn guard_write(
         validated.free_on_render_complete,
         std::sync::atomic::Ordering::Relaxed,
     );
+    // The in-app LLM cycle words' runtime seams: the same mirror, for the same reason.
+    crate::jobs::LLM_CYCLE_UNLOAD.store(
+        validated.llm_cycle_unload,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    crate::jobs::LLM_CYCLE_RELOAD.store(
+        validated.llm_cycle_reload,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     crate::backend::RAM_WATCHDOG
         .store(validated.ram_watchdog, std::sync::atomic::Ordering::Relaxed);
     Ok(json!({
@@ -522,8 +543,15 @@ pub(crate) fn guard_write(
 
 /* ------------------------------ memory words ------------------------------ */
 
-/// The Backend → Memory vocabulary: the in-app memory words of the guard file.
-const MEMORY_KEYS: [&str; 3] = ["freeOnRenderComplete", "freeOnQueueEnd", "ramWatchdog"];
+/// The Backend → Memory vocabulary plus Backend → LLM's two cycle words: the in-app
+/// memory words of the guard file.
+const MEMORY_KEYS: [&str; 5] = [
+    "freeOnRenderComplete",
+    "freeOnQueueEnd",
+    "ramWatchdog",
+    "llmCycleUnload",
+    "llmCycleReload",
+];
 
 /// Backend → Memory: lands only the memory words, through the guard write (same
 /// mid-cycle wall, boot laws and runtime mirrors). A user who never set up the
@@ -1068,12 +1096,18 @@ mod tests {
         memory_write(
             dir.path(),
             None,
-            &patch(r#"{ "freeOnRenderComplete": true, "ramWatchdog": false }"#),
+            &patch(
+                r#"{ "freeOnRenderComplete": true, "ramWatchdog": false, "llmCycleUnload": true }"#,
+            ),
         )
         .expect("the memory write lands");
         let snapshot = guard_read(dir.path()).expect("read after");
         assert_eq!(snapshot["freeOnRenderComplete"], json!(true));
         assert_eq!(snapshot["ramWatchdog"], json!(false));
+        assert!(
+            crate::jobs::LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "Backend → LLM needs no cycle commands either"
+        );
         assert_eq!(
             snapshot["autoCycleVram"],
             json!(false),
@@ -1089,7 +1123,7 @@ mod tests {
         memory_write(
             dir.path(),
             None,
-            &patch(r#"{ "freeOnRenderComplete": false, "ramWatchdog": true }"#),
+            &patch(r#"{ "freeOnRenderComplete": false, "ramWatchdog": true, "llmCycleUnload": false }"#),
         )
         .expect("the second memory write lands");
         assert!(!crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed));
@@ -1197,6 +1231,75 @@ mod tests {
         assert!(
             !crate::jobs::FREE_ON_RENDER.load(std::sync::atomic::Ordering::Relaxed),
             "absent keeps: the seam never drifts from the file"
+        );
+    }
+
+    #[test]
+    fn guard_write_lands_the_llm_cycle_words_and_flips_the_runtime_seams() {
+        // The same mirror law for the two LLM cycle words: a landed write flips the
+        // process-wide seams, a preview does not, and switching a word off flips it
+        // back. Serialized on the shared gate and pinned to the shipped defaults
+        // (off) first, exactly like the free word's seam test.
+        let _gate = crate::jobs::free_on_render_test_gate();
+        crate::jobs::LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+        crate::jobs::LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+        let dir = tempfile::tempdir().expect("tempdir");
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "autoCycleVram": false, "llmCycleUnload": true, "llmCycleReload": true }"#),
+            Some(true),
+        )
+        .expect("the write lands");
+        let snapshot = guard_read(dir.path()).expect("read after");
+        assert_eq!(
+            snapshot["llmCycleUnload"],
+            json!(true),
+            "the file carries the unload word"
+        );
+        assert_eq!(
+            snapshot["llmCycleReload"],
+            json!(true),
+            "the file carries the reload word"
+        );
+        assert!(
+            crate::jobs::LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "the landed write flips the unload seam"
+        );
+        assert!(
+            crate::jobs::LLM_CYCLE_RELOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "the landed write flips the reload seam"
+        );
+        // A confirm-less preview touches nothing: the seams keep standing.
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "llmCycleUnload": false, "llmCycleReload": false }"#),
+            Some(false),
+        )
+        .expect("the preview answers");
+        assert!(
+            crate::jobs::LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "a preview writes no bytes, so the seams keep standing"
+        );
+        assert!(
+            crate::jobs::LLM_CYCLE_RELOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "a preview writes no bytes, so the seams keep standing"
+        );
+        guard_write(
+            dir.path(),
+            None,
+            &patch(r#"{ "llmCycleUnload": false, "llmCycleReload": false }"#),
+            Some(true),
+        )
+        .expect("the second write lands");
+        assert!(
+            !crate::jobs::LLM_CYCLE_UNLOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "switching the word off flips the seam back"
+        );
+        assert!(
+            !crate::jobs::LLM_CYCLE_RELOAD.load(std::sync::atomic::Ordering::Relaxed),
+            "switching the word off flips the seam back"
         );
     }
 

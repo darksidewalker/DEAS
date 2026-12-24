@@ -26,5 +26,10 @@
   "llm.test.model": "测试模型",
   "llm.test.choose": "选择模型…",
   "llm.models.local": "本地 llama.cpp",
-  "llm.models.empty": "未发现模型。"
+  "llm.models.empty": "未发现模型。",
+  "llm.llmCycleUnload": "每次渲染前卸载 LLM",
+  "llm.llmCycleReload": "每次渲染后重新加载 LLM",
+  "llm.llmCycleReloadNote": "没有等待中的任务后重新加载已卸载的模型，让聊天无需等待即可回复。如果您手动连续启动任务，请保持关闭。",
+  "llm.guardError": "无法保存设置",
+  "llm.llmCycleUnloadHelp": "如果 LLM 服务器（Ollama、llama-swap 或 Basalt）在这台电脑上运行，则在每次生成图片、视频或音乐前腾出显存。下一条聊天消息会重新加载模型。"
 }

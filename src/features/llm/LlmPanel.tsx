@@ -4,6 +4,9 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { discoverLlmModels, generateLlm, type LlmConfig, type LlmModel, type LlmProvider, type LlmResult } from '../../lib/llm';
 import './llm.css';
 
+// The two LLM words of the guard file, saved like Backend → Memory's.
+type LlmCycleGuard = { llmCycleUnload?: boolean; llmCycleReload?: boolean };
+
 const modelKey = (model: LlmModel) => JSON.stringify([model.provider, model.id]);
 
 // A different environment gets fresh drafts, locks and result ownership immediately.
@@ -24,6 +27,11 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
   const [message, setMessage] = useState(false);
   const [result, setResult] = useState<LlmResult | null>(null);
   const [prompt, setPrompt] = useState('');
+  const [guard, setGuard] = useState<LlmCycleGuard | null>(null);
+  const [guardBusy, setGuardBusy] = useState(false);
+  const [guardError, setGuardError] = useState('');
+  // Apart from `epoch`: a switch must not disown a model request that is still running.
+  const live = useRef(true);
   const epoch = useRef(0);
   const lock = useRef(false);
 
@@ -40,6 +48,11 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
     }
   };
 
+  useEffect(() => {
+    live.current = true;
+    if (native && root) invoke<LlmCycleGuard>('native_agent_guard_read').then(words => { if (live.current) setGuard(words ?? {}); }, e => { if (live.current) setGuardError(String(e)); });
+    return () => { live.current = false; };
+  }, [native, root]);
   useEffect(() => {
     const token = ++epoch.current;
     if (native && root) {
@@ -88,6 +101,17 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
     } catch (e) { if (epoch.current === token) setError(String(e)); }
     finally { if (epoch.current === token) { lock.current = false; setBusy(false); } }
   };
+  // Switching unload off takes reload with it: reload does nothing without it.
+  const toggleGuard = async (key: 'llmCycleUnload' | 'llmCycleReload', checked: boolean) => {
+    if (guardBusy || !native) return;
+    setGuardBusy(true); setGuardError('');
+    const patch: LlmCycleGuard = key === 'llmCycleUnload' && !checked ? { llmCycleUnload: false, llmCycleReload: false } : { [key]: checked };
+    try {
+      const answer = await invoke<{ guard?: LlmCycleGuard }>('native_memory_write', { patch });
+      if (live.current) setGuard(current => ({ ...current, ...patch, ...answer?.guard }));
+    } catch (e) { if (live.current) setGuardError(String(e)); }
+    finally { if (live.current) setGuardBusy(false); }
+  };
   return <section className="aio-detail startup-panel llm-panel" aria-label={t('llm.title')}>
     <h3>{t('llm.title')}</h3>
     <p className="aio-help">{t('llm.help')}</p>
@@ -100,6 +124,11 @@ function EnvironmentLlmPanel({ root }: { root: string }) {
         {config.provider === 'openai' && <label className="startup-field" data-llm-field="apiKey"><span>{t('llm.apiKey')}</span><input type="password" autoComplete="off" value={config.apiKey ?? ''} onChange={e => { const apiKey = e.target.value.trim(); const { apiKey: _, ...rest } = config; edit(apiKey ? { ...rest, apiKey } : rest); }} /></label>}
       </fieldset>
       <div className="aio-actions"><button type="button" className="aio-confirm-button" data-llm-action="save" disabled={busy || !dirty || !valid} onClick={() => void request('save')}>{t('llm.save')}</button><button type="button" data-llm-action="refresh" disabled={busy || dirty} onClick={() => void request('refresh')}>{t('llm.refresh')}</button></div>
+      {guard && <label className="download-check" data-llm-check="llmCycleUnload"><input type="checkbox" checked={guard.llmCycleUnload ?? false} disabled={guardBusy} onChange={e => void toggleGuard('llmCycleUnload', e.target.checked)} /><span>{t('llm.llmCycleUnload')}</span></label>}
+      {guard && <p className="aio-help">{t('llm.llmCycleUnloadHelp')}</p>}
+      {guard && <label className="download-check" data-llm-check="llmCycleReload"><input type="checkbox" checked={guard.llmCycleReload ?? false} disabled={guardBusy || !(guard.llmCycleUnload ?? false)} onChange={e => void toggleGuard('llmCycleReload', e.target.checked)} /><span>{t('llm.llmCycleReload')}</span></label>}
+      {guard && <p className="aio-help">{t('llm.llmCycleReloadNote')}</p>}
+      {guardError && <p className="aio-help llm-warning" data-llm-guard-error>{t('llm.guardError')}: {guardError}</p>}
       {dirty && <p className="aio-help">{t('llm.dirty')}</p>}
       {dirty && !valid && <p className="aio-help">{t('llm.invalid')}</p>}
       <label className="startup-field" data-llm-field="testModel"><span>{t('llm.test.model')}</span><select value={selected} disabled={busy || dirty} onChange={e => { setSelected(e.target.value); setResult(null); }}>
