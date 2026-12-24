@@ -1,6 +1,6 @@
 //! Explicit copy-in of pasted pictures and dropped media into the owned input root.
 use crate::downloads::fs::Anchor;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const IMAGE_LIMIT: u64 = 64 << 20;
@@ -19,7 +19,7 @@ pub(crate) fn input_root(engine: &crate::install::Engine) -> Result<PathBuf, Str
 }
 
 /// Readable stem: letters, digits, `-`, `_` and spaces only, at most 80 chars.
-fn clean_stem(stem: &str) -> String {
+pub(crate) fn clean_stem(stem: &str) -> String {
     let cleaned: String = stem
         .chars()
         .map(|c| {
@@ -41,12 +41,21 @@ fn clean_stem(stem: &str) -> String {
 
 /// Writes `bytes` (already sniffed) as `<stem>.<ext>` into `root`, adding `-2`, `-3`… instead of overwriting.
 pub(crate) fn publish(root: &Path, stem: &str, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    publish_from(root, stem, ext, &mut &bytes[..])
+}
+
+/// `publish` for a source that need not fit in memory.
+pub(crate) fn publish_from(
+    root: &Path,
+    stem: &str,
+    ext: &str,
+    source: &mut impl Read,
+) -> Result<PathBuf, String> {
     let anchor = Anchor::open(root)?;
     anchor.writable()?;
     let partial = format!(".deas-intake-{}.partial", uuid::Uuid::new_v4());
     let mut file = anchor.partial(&partial)?;
-    let written = file
-        .write_all(bytes)
+    let written = std::io::copy(source, &mut file)
         .and_then(|_| file.sync_all())
         .map_err(|_| "Cannot write the copied media");
     if let Err(e) = written {

@@ -968,6 +968,14 @@ impl Lifecycle {
             log(&format!("WARN backend.ram-reserve install: {error}"));
         }
         install_lying_sigma(root);
+        // Optional: RefMod contents and preview decode; without it only that dialog is unavailable.
+        if let Err(error) = install_adapter(
+            root,
+            "deas_refmod_decode.py",
+            include_bytes!("refmod_decode.py"),
+        ) {
+            log(&format!("WARN backend.refmod-decode install: {error}"));
+        }
         if let Err(error) =
             install_adapter(root, "deas_anima_lora.py", include_bytes!("anima_lora.py"))
         {

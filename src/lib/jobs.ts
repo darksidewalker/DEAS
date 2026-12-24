@@ -164,6 +164,16 @@ export interface RefModCreated { name: string; members: number; counts: { image:
 export type RefModExportState = { state: 'queued' | 'running' | 'cancelled' | 'missing' } | { state: 'done'; result: RefModCreated } | { state: 'failed'; error: string };
 export const submitRefMod = (baseUrl: string, request: RefModCreateRequest, modelsDir?: string): Promise<{ promptId: string }> => native('native_h3_refmod_submit', { baseUrl, request, modelsDir });
 export const refModStatus = (baseUrl: string, promptId: string): Promise<RefModExportState> => native('native_h3_refmod_status', { baseUrl, promptId });
+/** One member of a saved RefMod, read from its header. `output` is what it decodes to: a `stack` video member holds separate pictures. `sound` is the audio member stored with this clip. */
+export interface RefModMember { index: number; kind: RefModFile['media']; output: RefModFile['media']; description: string; width?: number; height?: number; frames?: number; pictures?: number; seconds?: number; sound?: number; problem?: 'layout' | 'too-large' }
+export interface RefModContents { name: string; /** File identity: a decode refuses a RefMod that changed since. */ identity: string; description: string; members: RefModMember[] }
+export interface RefModFile { path: string; name: string; media: 'image' | 'video' | 'audio' }
+export type RefModDecodeState = { state: 'queued' | 'running' | 'cancelled' | 'missing' } | { state: 'done'; files: RefModFile[] } | { state: 'failed'; error: string };
+export const readRefModContents = (baseUrl: string, name: string): Promise<RefModContents> => native('native_h3_refmod_contents', { baseUrl, name });
+export const decodeRefMod = (baseUrl: string, request: { name: string; identity: string; member: number; vae?: string; audioVae?: string }, modelsDir?: string): Promise<{ promptId: string }> => native('native_h3_refmod_decode', { baseUrl, request, modelsDir });
+export const refModDecodeStatus = (baseUrl: string, promptId: string): Promise<RefModDecodeState> => native('native_h3_refmod_decode_status', { baseUrl, promptId });
+/** Copies one decoded file into the output folder (never overwriting); returns its path. */
+export const keepRefModFile = (promptId: string, index: number): Promise<string> => native('native_h3_refmod_keep', { promptId, index });
 export const cancelRefMod = (baseUrl: string, promptId: string): Promise<{ cancelled: 'queued' | 'running' | 'none' }> => native('native_h3_refmod_cancel', { baseUrl, promptId });
 
 /** One dial-creation request (owner minimal set: the maker node's user-facing inputs). */

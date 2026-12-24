@@ -29,7 +29,7 @@ import nodes, execution
 loop.run_until_complete(nodes.init_extra_nodes(init_custom_nodes=True))
 # The DEAS adapter as this checkout ships it (the backend's deployed copy may predate it).
 import importlib.util
-for adapter_name in ('image_postprocess', 'sam3_video_window', 'h3_stream_video'):
+for adapter_name in ('image_postprocess', 'sam3_video_window', 'h3_stream_video', 'refmod_decode'):
     adapter_spec = importlib.util.spec_from_file_location('deas_' + adapter_name, Path(__file__).resolve().parents[1] / f'src-tauri/src/{adapter_name}.py')
     adapter = importlib.util.module_from_spec(adapter_spec); adapter_spec.loader.exec_module(adapter)
     nodes.NODE_CLASS_MAPPINGS.update(adapter.NODE_CLASS_MAPPINGS)
@@ -74,7 +74,7 @@ for family, g in graphs.items():
     result = loop.run_until_complete(execution.validate_prompt('deas-probe', g, None))
     valid, error, outputs, node_errors = result[0], result[1], result[2], result[3]
     # Core can report valid=True while dropping a failed output branch (e.g. only B7 survives).
-    expected = {node_id for node_id in ('7', 'B7', 'P') if node_id in g}
+    expected = {node_id for node_id in ('7', 'B7', 'P', 'refmod') if node_id in g}
     valid = valid and expected.issubset(outputs)
     print(f"{family}: valid={valid} outputs={outputs}")
     if not valid:

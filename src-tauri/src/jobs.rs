@@ -41,7 +41,9 @@ mod stages;
 #[path = "jobs_stop.rs"]
 mod stop;
 pub use refmod::{
-    native_h3_refmod_cancel, native_h3_refmod_status, native_h3_refmod_submit, refmod_submit_inner,
+    native_h3_refmod_cancel, native_h3_refmod_contents, native_h3_refmod_decode,
+    native_h3_refmod_decode_status, native_h3_refmod_keep, native_h3_refmod_status,
+    native_h3_refmod_submit, refmod_submit_inner,
 };
 #[path = "jobs_workbench.rs"]
 mod workbench;

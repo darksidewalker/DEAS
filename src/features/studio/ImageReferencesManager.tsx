@@ -4,16 +4,17 @@ import { isTauri, invoke } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { usePointerReorder } from '../../components/usePointerReorder';
-import { describeMedia, draggedItem, dropCssPoint, itemFromEntry, MEDIA_DRAG, type MediaItem } from '../../lib/media';
+import { describeMedia, draggedItem, dropCssPoint, itemFromEntry, MEDIA_DRAG, sameMediaPath, type MediaItem } from '../../lib/media';
 import { ReferenceHeaderTools } from './ReferenceManagerWorkspace';
 import { ReferenceActionButton } from './ReferenceActionButton';
 import { ReferenceEditorDialog } from './ReferenceEditorDialog';
 import type { RefModEntry } from '../../lib/jobs';
 import { directorTags, type RefMod, type VideoRef } from './ReferencesPanel';
-import { RefModCreate } from './RefModCreate';
+import { RefModCreate, type RefModBackend } from './RefModCreate';
+import { RefModContent } from './RefModContent';
 
 type ImageRef={item:MediaItem;strength:number};
-type Props={managedDrops?:boolean;source:MediaItem|null;refs:ImageRef[];selected:MediaItem|null;max:number;valid:(item:MediaItem|null)=>boolean;onAdd:(items:MediaItem[])=>void;onSource:(item:MediaItem,index?:number)=>void;onClearSource:()=>void;onChange:(refs:ImageRef[])=>void;onInsert:(tag:string)=>void;onReplace?:(index:number,item:MediaItem)=>void;replaceAllowed?:boolean;/** RefMod rows (the Director's own reference lanes, slots 1–8 in row order); absent for a family that has no Director. */refmods?:RefMod[];onRefmods?:(rows:RefMod[])=>void;/** Reads the backend's RefMod library on demand. */library?:()=>Promise<RefModEntry[]>;/** The backend door *Create RefMod* encodes through. */endpoint?:string;/** Enables *Create RefMod*: the H3 VAEs, the files a missing one is filled from and the upload into the backend input folder - the same recipe the film's panel uses. */refmodCreate?:{vae:string;audioVae:string;vaes?:string[];audioVaes?:string[];modelsDir?:string;upload:(path:string)=>Promise<string>};/** The named Director opt-in (`h3Edit.ref2img`): the switch that opens the RefMod lane. Absent on an arm that has no Director to engage (a masked edit). */ref2img?:boolean;onRef2Img?:(on:boolean)=>void};
+type Props={managedDrops?:boolean;source:MediaItem|null;refs:ImageRef[];selected:MediaItem|null;max:number;valid:(item:MediaItem|null)=>boolean;onAdd:(items:MediaItem[])=>void;onSource:(item:MediaItem,index?:number)=>void;onClearSource:()=>void;onChange:(refs:ImageRef[])=>void;onInsert:(tag:string)=>void;onReplace?:(index:number,item:MediaItem)=>void;replaceAllowed?:boolean;/** RefMod rows (the Director's own reference lanes, slots 1–8 in row order); absent for a family that has no Director. */refmods?:RefMod[];onRefmods?:(rows:RefMod[])=>void;/** Reads the backend's RefMod library on demand. */library?:()=>Promise<RefModEntry[]>;/** The backend door *Create RefMod* encodes through. */endpoint?:string;/** Enables *Create RefMod*: the H3 VAEs, the files a missing one is filled from and the upload into the backend input folder - the same recipe the film's panel uses. */refmodCreate?:RefModBackend;/** The named Director opt-in (`h3Edit.ref2img`): the switch that opens the RefMod lane. Absent on an arm that has no Director to engage (a masked edit). */ref2img?:boolean;onRef2Img?:(on:boolean)=>void};
 /** Image edit keeps Picture 1 pinned; only the following reference pictures reorder. */
 export function ImageReferencesManager({source,refs,selected,max,valid,onAdd,onSource,onClearSource,onChange,onInsert,onReplace,replaceAllowed=false,managedDrops=false,refmods=[],onRefmods,library,endpoint,refmodCreate,ref2img=false,onRef2Img}:Props) {
  const {t}=useI18n(),header=useContext(ReferenceHeaderTools),root=useRef<HTMLDivElement>(null),ids=useRef(new WeakMap<ImageRef,string>());
@@ -26,7 +27,7 @@ export function ImageReferencesManager({source,refs,selected,max,valid,onAdd,onS
  // *Create RefMod* on a picture edit encodes the reference pictures themselves through the Director: the
  // same dialog, the same lanes and the same library read as the film's panel. The picture being edited stays
  // the run's `<Picture 1>` and is never a bundle member, so the members are the following pictures.
- const [creating,setCreating]=useState(false);
+ const [creating,setCreating]=useState(false),[showing,setShowing]=useState('');
  const members:VideoRef[]=refs.filter(r=>r.item.path).map(r=>({item:r.item,second:0,strength:r.strength,mediaMode:'video'}));
  const current=useRef({onAdd,valid});current.current={onAdd,valid};
  const logged=useRef(false);const report=(error:unknown)=>{setError(String(error));if(!logged.current){logged.current=true;void invoke('native_logs_reference_media_error').catch(()=>{});}};
@@ -74,10 +75,11 @@ export function ImageReferencesManager({source,refs,selected,max,valid,onAdd,onS
   {onRefmods&&ref2img===true&&<section className="reference-manager-pane reference-manager-mods" data-refmods aria-label={t('studio.run.video.refmods')}>
    <header className="reference-pane-heading"><h3>{t('studio.run.video.refmods')}</h3><span className="reference-count">{`${refmods.length} / 8`}</span></header>
    {refmods.length>0&&<p className="media-help" data-refmod-denoise-note>{t('studio.run.h3.refmodDenoise')}</p>}
-   <div className="reference-mod-tools"><div>{entries===null?<button type="button" className="wb-dock-action" data-image-refmods-read disabled={!library} onClick={()=>readLibrary()}>{t('studio.run.video.refmodsRead')}</button>:entries.length===0?<span>{t('studio.run.video.refmodsNone')}</span>:<><select aria-label={t('studio.run.video.refmods')} value={pick} onChange={e=>setPick(e.target.value)}>{entries.map(e=><option key={e.name} value={e.name}>{e.name} ({e.kinds.join(' + ')})</option>)}</select><button type="button" className="wb-dock-action" data-image-refmod-add disabled={!pick||refmods.length>=8} onClick={()=>onRefmods([...refmods,{name:pick,strength:1,description:entries.find(e=>e.name===pick)?.description??'',kinds:entries.find(e=>e.name===pick)?.kinds}])}>{t('studio.run.video.refmodAdd')}</button></>}</div>{refmodCreate&&endpoint&&<button type="button" className="wb-dock-action" data-refmod-create disabled={!members.length&&!refmods.length} onClick={()=>setCreating(true)}>{t('studio.run.video.refmodCreate')}</button>}</div>
+   <div className="reference-mod-tools"><div>{entries===null?<button type="button" className="wb-dock-action" data-image-refmods-read disabled={!library} onClick={()=>readLibrary()}>{t('studio.run.video.refmodsRead')}</button>:entries.length===0?<span>{t('studio.run.video.refmodsNone')}</span>:<><select aria-label={t('studio.run.video.refmods')} value={pick} onChange={e=>setPick(e.target.value)}>{entries.map(e=><option key={e.name} value={e.name}>{e.name} ({e.kinds.join(' + ')})</option>)}</select><button type="button" className="wb-dock-action" data-image-refmod-add disabled={!pick||refmods.length>=8} onClick={()=>onRefmods([...refmods,{name:pick,strength:1,description:entries.find(e=>e.name===pick)?.description??'',kinds:entries.find(e=>e.name===pick)?.kinds}])}>{t('studio.run.video.refmodAdd')}</button><ReferenceActionButton kind="preview" data-refmod-contents disabled={!pick||!refmodCreate||!endpoint} label={t('studio.run.video.refmodContentOf',{name:pick})} onClick={()=>setShowing(pick)}/></>}</div>{refmodCreate&&endpoint&&<button type="button" className="wb-dock-action" data-refmod-create disabled={!members.length&&!refmods.length} onClick={()=>setCreating(true)}>{t('studio.run.video.refmodCreate')}</button>}</div>
    <ul className="reference-pane-list">{!refmods.length&&<li className="reference-empty">{t('studio.run.video.referencesEmpty')}</li>}{refmods.map((r,n)=><li key={n} className="wb-ref reference-manager-mod" data-refmod={r.name}>
     <strong title={r.name}><span className="media-mark">{`<RefMod ${n+1}>`}</span><span className="reference-card-name">{r.name}</span></strong>
     <div className="reference-mod-actions">
+     {refmodCreate&&endpoint&&<ReferenceActionButton kind="preview" data-refmod-contents-of={r.name} label={t('studio.run.video.refmodContentOf',{name:r.name})} onClick={()=>setShowing(r.name)}/>}
      <ReferenceActionButton kind="insert" label={t('studio.run.video.insertLabel',{label:`<RefMod ${n+1}>`})} onClick={()=>onInsert(`<RefMod ${n+1}>`)}/>
      <ReferenceActionButton kind="remove" label={`${t('studio.run.video.removeRef',{name:r.name})} · ${n+1}`} onClick={()=>onRefmods(refmods.filter((_,m)=>m!==n))}/>
     </div>
@@ -87,6 +89,9 @@ export function ImageReferencesManager({source,refs,selected,max,valid,onAdd,onS
   </section>}
   </div>
   {creating&&refmodCreate&&endpoint&&<ReferenceEditorDialog name="" heading={t('studio.run.video.refmodCreateTitle')} restoreFocus={()=>root.current?.querySelector<HTMLButtonElement>('[data-refmod-create]')??null} onClose={()=>setCreating(false)}><RefModCreate endpoint={endpoint} refs={members} tags={directorTags(members)} saved={refmods.map(r=>r.name)} {...refmodCreate} onSaved={()=>readLibrary()}/></ReferenceEditorDialog>}
+  {showing&&refmodCreate&&endpoint&&<ReferenceEditorDialog name={showing} heading={t('studio.run.video.refmodContentOf',{name:showing})} restoreFocus={()=>null} onClose={()=>setShowing('')}>
+   <RefModContent endpoint={endpoint} name={showing} backend={refmodCreate} accepts={media=>media==='image'} used={path=>[source,...refs.map(r=>r.item)].some(item=>sameMediaPath(item?.path,path))} onUse={item=>{if(valid(item))onAdd([item]);}}/>
+  </ReferenceEditorDialog>}
   {preview&&<ReferenceEditorDialog name={preview.item.name} heading={t('studio.run.reference.preview',{name:preview.item.name})} onClose={()=>setPreview(null)} restoreFocus={()=>preview.opener.isConnected?preview.opener:null}><img className="image-reference-preview" src={preview.item.src} alt={preview.item.name}/><p>{preview.item.name}</p></ReferenceEditorDialog>}
  </div>;
 }
