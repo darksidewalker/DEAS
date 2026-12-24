@@ -37,7 +37,7 @@ export function GlobalSearch({ onNavigate }: { onNavigate: (entry: SearchEntry) 
   };
   const choose = async (entry: SearchEntry) => {
     close();
-    onNavigate(entry);
+    if (!entry.inPlace) onNavigate(entry);
     // Studio and backend panes mount lazily after the tab switch; retry a few frames instead of guessing a delay.
     // A dock card exists only on its dock tab: select that tab first (the tab button is the user's own switch).
     const dock = () => {

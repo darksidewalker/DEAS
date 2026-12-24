@@ -1,0 +1,12 @@
+{
+  "find.title": "Rechercher dans cette vue",
+  "find.query": "Rechercher dans cette vue",
+  "find.placeholder": "Rechercher du texte…",
+  "find.count": "{current} sur {total}",
+  "find.none": "Aucun résultat",
+  "find.previous": "Résultat précédent",
+  "find.next": "Résultat suivant",
+  "find.close": "Fermer la recherche",
+  "find.frames": "Les pages intégrées, comme l’éditeur Comfy, ne sont pas parcourues.",
+  "find.everywhere": "Toutes les vues"
+}

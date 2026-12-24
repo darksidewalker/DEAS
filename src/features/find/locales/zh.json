@@ -1,0 +1,12 @@
+{
+  "find.title": "在当前视图中查找",
+  "find.query": "在当前视图中查找",
+  "find.placeholder": "查找文本…",
+  "find.count": "第 {current} 个，共 {total} 个",
+  "find.none": "无匹配项",
+  "find.previous": "上一个匹配项",
+  "find.next": "下一个匹配项",
+  "find.close": "关闭查找",
+  "find.frames": "不搜索 Comfy 编辑器等嵌入页面。",
+  "find.everywhere": "所有视图"
+}

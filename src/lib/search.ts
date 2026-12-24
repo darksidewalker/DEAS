@@ -26,6 +26,8 @@ export interface SearchEntry {
   aliases?: readonly string[];
   /** Locale key explaining why the control does not apply right now. */
   reason?: string;
+  /** Works on whatever is on screen: choosing it must not switch the view. */
+  inPlace?: boolean;
 }
 
 const studio: SearchView = 'studio';
@@ -456,6 +458,8 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'library.notes', target: '[data-catalog-detail-notes]', aliases: ['catalog personal notes'] },
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'library.editTags', target: '[data-catalog-detail-tags]', aliases: ['catalog edit tags'] },
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'downloads.basket', target: '.download-start-all', aliases: ['catalog download selected files'] },
+  // Find in the current view (Ctrl+F)
+  { view: studio, inPlace: true, tab: 'find.everywhere', section: 'search.title', label: 'find.title', target: '[data-find-input]', aliases: ['ctrl+f', 'find in page', 'find text', 'highlight', 'find in view'] },
   // Comfy
   { view: 'comfy', tab: 'setup.tab.comfy', section: 'setup.comfy.title', label: 'setup.comfy.title', target: 'iframe', aliases: ['workflow', 'editor'], reason: 'search.reason.backend' },
   // Backend
@@ -579,6 +583,7 @@ export interface RevealOutcome {
 
 /** Opens collapsed ancestors, scrolls to the control and flashes it; reports a currently disabled control. */
 export function revealTarget(target: string): RevealOutcome {
+  if(target==='[data-find-input]'&&!document.querySelector(target))flushSync(()=>window.dispatchEvent(new Event('deas:find-open')));
   if(target==='[data-anima-lora-remap]'&&!document.querySelector(target))flushSync(()=>document.querySelector<HTMLButtonElement>('[data-open-lora-sets]')?.click());
   if(target==='[data-note-use-prompts]'||target==='[data-note-copy-main-prompts]')flushSync(()=>document.querySelector<HTMLButtonElement>('[data-dock-tab="notes"]:not([aria-selected="true"])')?.click());
   if(target==='[data-prompt-tag-options]'||target.startsWith('[data-tag-option='))flushSync(()=>document.querySelector<HTMLButtonElement>('[data-pane-toggle="prompt"][aria-expanded="false"]')?.click());

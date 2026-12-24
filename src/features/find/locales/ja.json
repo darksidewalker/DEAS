@@ -1,0 +1,12 @@
+{
+  "find.title": "この画面内を検索",
+  "find.query": "この画面内を検索",
+  "find.placeholder": "テキストを検索…",
+  "find.count": "{current} / {total} 件",
+  "find.none": "一致なし",
+  "find.previous": "前の一致",
+  "find.next": "次の一致",
+  "find.close": "検索を閉じる",
+  "find.frames": "Comfy エディターなどの埋め込みページは検索されません。",
+  "find.everywhere": "すべての画面"
+}
