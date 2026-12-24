@@ -158,7 +158,9 @@ deleting permanently removes it.
 (Linux `~/.local/share/com.dasiwa.deas/`, Windows `%APPDATA%\com.dasiwa.deas\`), plus one
 dated copy per day (the last seven are kept). **Restore backup…** in the filter bar
 replaces all ratings, tags and notes with a backup you pick; the current state is saved
-as `before-restore-<time>.json` first, so a restore can be undone the same way. Entries
+as `before-restore-<time>.json` first, so a restore can be undone the same way. On
+Windows, `before-path-repair-<time>.json` is the state before DEAS merged entries that
+older versions had saved twice for one file. Entries
 whose files are missing are kept and come back when the file reappears.
 
 The index lives in `media-index.sqlite3` in the DEAS data folder. The metadata summary is
