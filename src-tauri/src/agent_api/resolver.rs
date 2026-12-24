@@ -297,6 +297,11 @@ pub(crate) fn resolve_with(
 
     let diffusion = if defaults::builtin_loader(&family) == Some("diffusion") {
         Some(build_diffusion(entries, &family, overrides)?)
+    } else if entry.category != "checkpoints"
+        && builtin_components(&family, "textEncoders").len() == 1
+        && builtin_field(&family, "loader").as_deref() == Some("checkpoint")
+    {
+        Some(build_split_pair(entries, &family, overrides)?)
     } else {
         None
     };
@@ -486,6 +491,24 @@ fn build_diffusion(
     }))
 }
 
+/// The separate-files form of a checkpoint family whose companions a header proves (`builtin.json`
+/// `split.components`, YuE2): the encoder and VAE beside a model in `diffusion_models`. The compiler
+/// owns the CLIP type, so none rides here. Split SDXL names no component: its request states `diffusion`.
+fn build_split_pair(
+    entries: &[LibraryEntry],
+    family: &str,
+    overrides: &BTreeMap<String, BTreeMap<String, String>>,
+) -> Result<Value, ApiError> {
+    let find = |slot: &str, categories: &[&str]| {
+        find_component(entries, family, slot, categories, overrides)
+            .ok_or_else(|| component_missing(family, slot))
+    };
+    Ok(json!({
+        "textEncoder": find("textEncoders", &TEXT_ENCODER_CATEGORIES)?,
+        "vae": find("vaes", &VAE_CATEGORIES)?,
+    }))
+}
+
 /// The honest refusal for an absent component: the word §3 reserves for "the library
 /// does not know enough", the hint naming the slot and the accepted architectures.
 fn component_missing(family: &str, slot: &str) -> ApiError {
@@ -557,8 +580,10 @@ fn builtin_field(family: &str, key: &str) -> Option<String> {
 
 /// The architecture ids a family accepts for one component slot (`components.<slot>`).
 fn builtin_components(family: &str, slot: &str) -> Vec<String> {
-    builtin_entry(family)
+    let entry = builtin_entry(family);
+    entry
         .and_then(|entry| entry.get("components"))
+        .or_else(|| entry?.get("split")?.get("components"))
         .and_then(|components| components.get(slot))
         .and_then(Value::as_array)
         .map(|list| {
@@ -855,6 +880,28 @@ mod tests {
         let resolved = resolve(&[model], "9e8d7c6b5a49", None).expect("checkpoint loader");
         assert_eq!(resolved.family, "sd15");
         assert!(resolved.diffusion.is_none());
+    }
+
+    #[test]
+    fn a_separate_yue2_model_resolves_its_encoder_and_vae() {
+        let mut model = entry("diffusion_models", "yue2_dit.safetensors", None);
+        model.detected_family = Some("yue2".to_owned());
+        let refused = resolve(&[model.clone()], "yue2_dit.safetensors", None).unwrap_err();
+        assert_eq!(reason(&refused), "libraryScanRequired");
+        let mut encoder = entry("text_encoders", "te.safetensors", None);
+        encoder.component = Some("yue2-text-encoder".to_owned());
+        let mut vae = entry("vae", "v.safetensors", None);
+        vae.component = Some("yue2-vae".to_owned());
+        let mut whole = entry("checkpoints", "yue2.safetensors", None);
+        whole.detected_family = Some("yue2".to_owned());
+        let library = [model, encoder, vae, whole];
+        let resolved = resolve(&library, "yue2_dit.safetensors", None).expect("separate files");
+        assert_eq!(
+            resolved.diffusion,
+            Some(json!({"textEncoder":"te.safetensors","vae":"v.safetensors"}))
+        );
+        let whole = resolve(&library, "yue2.safetensors", None).expect("all in one");
+        assert!(whole.diffusion.is_none());
     }
 
     #[test]

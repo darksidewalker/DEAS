@@ -54,6 +54,13 @@ struct Generation {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Diffusion {
+    text_encoder: String,
+    vae: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Intent {
     recipe_id: String,
     version: u64,
@@ -74,6 +81,8 @@ struct Intent {
     abc: Option<Abc>,
     source_audio: Option<String>,
     audio_encoder: Option<String>,
+    /// Separate files instead of an all-in-one checkpoint: `checkpoint` then names the diffusion model.
+    diffusion: Option<Diffusion>,
 }
 
 fn range(name: &str, v: f64, min: f64, max: f64) -> Result<(), String> {
@@ -126,6 +135,18 @@ fn validate(i: &Value) -> Result<Intent, String> {
     text("lyrics", &m.lyrics)?;
     if !comfy_model_name(&m.checkpoint) {
         return Err("Unsafe checkpoint".into());
+    }
+    if i.get("diffusion").is_some_and(Value::is_null) {
+        return Err("Invalid diffusion".into());
+    }
+    if let Some(d) = &m.diffusion {
+        // ComfyUI-GGUF knows no YuE2 architecture, so none of the three files can be a GGUF.
+        if [&m.checkpoint, &d.text_encoder, &d.vae]
+            .iter()
+            .any(|s| !comfy_model_name(s) || s.to_ascii_lowercase().ends_with(".gguf"))
+        {
+            return Err("Invalid YuE2 split components".into());
+        }
     }
     if m.audio_encoder
         .as_deref()
@@ -203,6 +224,16 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             json!({"class_type":"AudioEncoderLoader","inputs":{"audio_encoder_name":encoder}});
         graph["C"] = json!({"class_type":"SheetSage2AudioToABC","inputs":{"audio_encoder":["E",0],"audio":["I",0],"mode":"melody"}});
     }
+    if let Some(d) = &m.diffusion {
+        graph["1"] = json!({"class_type":"UNETLoader","inputs":{"unet_name":m.checkpoint,"weight_dtype":"default"}});
+        graph["T"] = json!({"class_type":"CLIPLoader","inputs":{"clip_name":d.text_encoder,"type":"yue2","device":"default"}});
+        graph["V"] = json!({"class_type":"VAELoader","inputs":{"vae_name":d.vae}});
+        graph["M"]["inputs"]["clip"] = json!(["T", 0]);
+        if m.abc.is_some() {
+            graph["A"]["inputs"]["clip"] = json!(["T", 0]);
+        }
+        graph["D"]["inputs"]["vae"] = json!(["V", 0]);
+    }
     Ok(graph)
 }
 
@@ -222,6 +253,27 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
 }
 
 fn models(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
+    if i["family"] == "yue2" && i["diffusion"].is_object() {
+        let mut r = vec![
+            (
+                "diffusionModels",
+                vec![i["checkpoint"].as_str().unwrap_or_default()],
+            ),
+            (
+                "textEncoders",
+                vec![i["diffusion"]["textEncoder"].as_str().unwrap_or_default()],
+            ),
+            ("clipTypes", vec!["yue2"]),
+            (
+                "vaes",
+                vec![i["diffusion"]["vae"].as_str().unwrap_or_default()],
+            ),
+        ];
+        if let Some(encoder) = i["audioEncoder"].as_str() {
+            r.push(("audioEncoders", vec![encoder]));
+        }
+        return r;
+    }
     if i["diffusion"].is_object() {
         return vec![
             (

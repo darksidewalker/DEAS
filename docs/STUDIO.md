@@ -568,6 +568,18 @@ Header detection identifies the MOSS diffusion model and supported full-width Qw
 
 **SD1.5 / SD2** are plain checkpoint families (`conditioner.embedders.0` only, so SDXL's two-embedder signature still wins): `EmptyLatentImage`, no sampling patch, grid 8, starting on 512×512 at 20 steps CFG 7 `dpmpp_2m`/`karras`. SD2.1 uses the same graph with its 768-token encoder. Inpainting and refiner checkpoints keep the plain graph too.
 
+**Checkpoint or separate files.** Two checkpoint families also run from separate files. DEAS lists the diffusion model from `diffusion_models`/`unet` and shows the encoder and VAE pickers under **Model files**; the all-in-one checkpoint keeps its unchanged graph.
+
+| Family | Separate form | Status |
+|---|---|---|
+| YuE2 | `UNETLoader` + `CLIPLoader` type `yue2` + `VAELoader` | offered; companions matched by header ([Music](MUSIC.md#selecting-a-music-pipeline)) |
+| SDXL, Illustrious, Pony | `UNETLoader` + `DualCLIPLoader` type `sdxl` (CLIP-L, CLIP-G) + `VAELoader` | offered; encoders and VAE by file name (`clip_l`, `clip_g`, `sdxl_vae`). ReVision picture prompts need the checkpoint. The refiner and the inpaint UNet are not offered |
+| SD1.5 / SD2, Lumina2, ACE-Step 1.0 | core has the loaders | not offered: no local file to prove a run |
+| ACE Music Flash | none | core's `CLIPLoader` has no type for its text encoder |
+| SAM 3 | none | one file by design |
+
+GGUF files stay unavailable for all of these families.
+
 **Kandinsky 5 Image** (Lite/Pro) uses the single Qwen2.5-VL-7B encoder with type `kandinsky5_image`, the Flux latent (`EmptySD3LatentImage`, grid 16) and no sampling patch (the shift is internal). Starting values are 20 steps at CFG 4; not verified against a blueprint.
 
 **Ideogram 4** uses the Qwen3-8B encoder with type `ideogram4`, the Flux2 latent (`EmptyFlux2LatentImage`) and no sampling patch (shift 1.0 internal). **Boogu Image** (OmniGen2 derivative) uses the full Qwen3-VL-8B encoder with type `boogu`, the Flux latent and no sampling patch (shift 3.16 internal). **OmniGen2** uses the Qwen2.5-VL-3B encoder with type `omnigen2`, the Flux latent and no patch (shift 2.6 internal). **Fibo 2.0** uses the Qwen3-VL-4B encoder with type `fibo2` and the Flux2 latent; **Ernie Image** the Ministral-3-3B encoder with the Flux2 latent. All keep their internal shift. Steps/CFG are starting values.

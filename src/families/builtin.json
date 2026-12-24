@@ -4,7 +4,14 @@
     "architectures": ["stable-diffusion-xl"], "bases": ["SDXL 1.0", "SDXL Turbo", "SDXL Lightning", "Illustrious", "Pony", "NoobAI"],
     "model": [["conditioner.embedders.1"]],
     "lora": [["lora.te2."], ["output.blocks.5.1.transformer.blocks.1"], ["down.blocks.2.attentions.1.transformer.blocks.9"]],
-    "defaults": { "width": 1024, "height": 1024, "steps": 28, "cfg": 3.5, "sampler": "euler", "scheduler": "normal" }
+    "defaults": { "width": 1024, "height": 1024, "steps": 28, "cfg": 3.5, "sampler": "euler", "scheduler": "normal" },
+    "split": {
+      "clipType": "sdxl", "clip": { "loader": "dual", "encoders": ["clip_l", "clip_g"] },
+      "textEncoders": ["clip_l", "clip_g"], "vaes": ["sdxl_vae", "sdxl-vae", "sdxl.vae"], "imagePrompting": null,
+      "model": [["input.blocks.0.0.weight", "label.emb.0.0.weight", "output.blocks.0.0.in.layers.0.weight"]],
+      "modelShapes": [{ "key": "label_emb.0.0.weight", "shape": [1280, 2816] }, { "key": "input_blocks.0.0.weight", "shape": [320, 4] }],
+      "note": "UNETLoader + DualCLIPLoader type sdxl + VAELoader; checked on CPU against the all-in-one form of the same checkpoint (identical picture, 2026-12-24). The two shapes keep the refiner (label_emb 2560) and the 9-channel inpaint UNet out. ReVision picture prompts stay with checkpoints (the compilers refuse them beside a diffusion block)."
+    }
   },
   {
     "id": "sd15", "multiple": 8, "name": "SD1.5 · SD2", "forge": "SD15", "loader": "checkpoint", "pipelines": ["t2i", "i2i"],
@@ -431,7 +438,13 @@
     "architectures": [], "bases": [],
     "model": [["model.diffusion.model.llm2vae.weight", "text.encoders.model.embed.tokens.weight"]],
     "lora": [],
-    "defaults": {"width": 1024, "height": 1024, "steps": 32, "cfg": 1, "sampler": "dpm_2", "scheduler": "sgm_uniform"}
+    "defaults": {"width": 1024, "height": 1024, "steps": 32, "cfg": 1, "sampler": "dpm_2", "scheduler": "sgm_uniform"},
+    "split": {
+      "clipType": "yue2", "textEncoders": [], "vaes": [],
+      "components": {"textEncoders": ["yue2-text-encoder"], "vaes": ["yue2-vae"]},
+      "model": [["model.diffusion.model.vae2llm.weight", "model.diffusion.model.llm2vae.weight", "model.diffusion.model.latent.pos.embed.pe", "model.diffusion.model.model.layers.0.self.attn.qkv.proj.weight", "model.diffusion.model.time.embedder.mlp.0.weight"]],
+      "note": "The same recipe from three files: UNETLoader, CLIPLoader type yue2 and VAELoader (ComfyUI core). Only a diffusion file that keeps the model.diffusion_model. prefix is listed: core (4bfeebcfa) guesses the prefix by counting keys and cannot recognize a prefix-free YuE2 file (tools/verify_split_yue2.py). Components are matched by header only: the text encoder must carry its tokenizer (yue2_tokenizer_json), which a file name cannot prove. The encoder and the diffusion model must come from the same checkpoint depth (native check)."
+    }
   },
   {
     "id": "ace-music-flash", "forge": "ACE Music V1 Flash", "name": "ACE Music V1 Flash", "loader": "checkpoint", "pipelines": ["t2m"],

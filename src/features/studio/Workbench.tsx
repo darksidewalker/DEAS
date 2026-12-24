@@ -90,7 +90,7 @@ import { formatEta, observeStep, stepRemaining, type StepEta } from './stepEta';
 import { generationSettings, readImageMetadata, type GenerationSettings } from '../../lib/imageMetadata';
 import { outputNamingTemplate, outputPrefix } from '../../lib/outputNaming';
 import { OptionsPanel, defaultOptions, isOptionsPref, parseSigmas, runOptions } from './OptionsPanel';
-import { families, type Family } from './workbenchFamilies';
+import { familyOfModel, type Family } from './workbenchFamilies';
 import { useBlobSrc } from './useBlobSrc';
 import { useMediaFault } from './useMediaFault';
 import { useReferenceDraft } from './useReferenceDraft';
@@ -463,7 +463,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const byName=(a:LocalModel,b:LocalModel)=>a.name.localeCompare(b.name);
  // Tiles show the file name without folder (the tree shows it) and model extension; the full name stays the accessible name.
  const shortName=(n:string)=>(n.split(/[\\/]/).pop()??n).replace(/\.(safetensors|sft|ckpt|pt|pth|gguf)$/i,'');
- const familyOf=(m?:LocalModel)=>m?.family?families.get(m.family):undefined;
+ const familyOf=familyOfModel;
  // Content-detected components take precedence; unknown formats retain the family filename hints.
  const parts=(f?:Family)=>f?.loader==='diffusion'?{encoders:componentFiles(models??[],f,'textEncoders',componentOverrides.textEncoders),vaes:componentFiles(models??[],f,'vaes',componentOverrides.vaes),audioVaes:componentFiles(models??[],f,'audioVaes',componentOverrides.audioVaes),projections:componentFiles(models??[],f,'textProjections',componentOverrides.textProjections)}:null;
  // Wan 2.2 and other multi-file checkpoints: the family declares model slots. The primary slot is
@@ -839,13 +839,17 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // Music omits every image/video dependency; only the YuE2 graph's own nodes, choices and the cover encoder matter.
  const musicEncoders=choices?.audioEncoders??[];
  const musicEncoder=musicEncoderPref||musicEncoders[0]||'';
- const musicNodes=flashFamily?['TextEncodeAceMusicFlash','EmptyAceMusicFlashLatentAudio','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(flash.abc?['AceMusicFlashGenerateABC']:[])]:aceProfile?['KSampler','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(aceProfile.version==='1.0'?['TextEncodeAceStepAudio','EmptyAceStepLatentAudio','ModelSamplingSD3','LatentOperationTonemapReinhard','LatentApplyOperationCFG']:['TextEncodeAceStepAudio1.5','EmptyAceStep1.5LatentAudio','ModelSamplingAuraFlow']),...(aceSplit?['UNETLoader','DualCLIPLoader','VAELoader']:['CheckpointLoaderSimple']),...(activeLoras.length?['LoraLoaderModelOnly']:[])]:['YuE2GenerateMusic','EmptyYuE2LatentAudio','VAEDecodeAudio','SaveAudioAdvanced','ConditioningZeroOut',...(pipeline==='cover'?['LoadAudio','AudioEncoderLoader','SheetSage2AudioToABC']:musicPlanning==='off'?[]:['YuE2GenerateABC'])];
+ const musicNodes=flashFamily?['TextEncodeAceMusicFlash','EmptyAceMusicFlashLatentAudio','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(flash.abc?['AceMusicFlashGenerateABC']:[])]:aceProfile?['KSampler','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(aceProfile.version==='1.0'?['TextEncodeAceStepAudio','EmptyAceStepLatentAudio','ModelSamplingSD3','LatentOperationTonemapReinhard','LatentApplyOperationCFG']:['TextEncodeAceStepAudio1.5','EmptyAceStep1.5LatentAudio','ModelSamplingAuraFlow']),...(aceSplit?['UNETLoader','DualCLIPLoader','VAELoader']:['CheckpointLoaderSimple']),...(activeLoras.length?['LoraLoaderModelOnly']:[])]:['YuE2GenerateMusic','EmptyYuE2LatentAudio','VAEDecodeAudio','SaveAudioAdvanced','ConditioningZeroOut',...(split?['UNETLoader','CLIPLoader','VAELoader']:[]),...(pipeline==='cover'?['LoadAudio','AudioEncoderLoader','SheetSage2AudioToABC']:musicPlanning==='off'?[]:['YuE2GenerateABC'])];
+ // YuE2 from separate files: the picked model is the diffusion model, encoder and VAE are their own picks.
+ const yueSplit=isMusic&&!aceProfile&&!flashFamily?split:null;
  // An empty Style is an unfinished draft, not an incompatible dependency: it blocks Run without the dependency warning.
  const musicNeedsStyle=isMusic&&!musicStyle.trim();
  // No backend capabilities yet (starting, stopped, unreachable): one calm notice and a disabled Run, never dependency warnings.
  const backendPending=native&&!choices;
  const unavailable=isMusic?[
   ...(aceSplit&&split?[...(!split.encoders.includes(textEncoder)?[textEncoder||t('studio.run.textEncoder')]:[]),...(!textEncoder2||textEncoder===textEncoder2||!split.encoders.includes(textEncoder2)?[textEncoder2||t('studio.run.textEncoder2')]:[]),...(!split.vaes.includes(vae)?[vae||t('studio.run.vae')]:[])]:[]),
+  ...(yueSplit?[...(!yueSplit.encoders.includes(textEncoder)?[textEncoder||t('studio.run.textEncoder')]:[]),...(!yueSplit.vaes.includes(vae)?[vae||t('studio.run.vae')]:[]),
+   ...(!choices?[]:[...(!choices.diffusionModels?.includes(checkpoint)?[checkpoint]:[]),...(textEncoder&&!choices.textEncoders?.includes(textEncoder)?[textEncoder]:[]),...(vae&&!choices.vaes?.includes(vae)?[vae]:[]),...(!choices.clipTypes?.includes('yue2')?['CLIPLoader: yue2']:[])])]:[]),
   ...(!choices?[]:[...(aceProfile?(aceSplit?[...(!choices.diffusionModels?.includes(checkpoint)?[checkpoint]:[]),...(!choices.dualTextEncoders?.includes(textEncoder)||!choices.dualTextEncoders?.includes(textEncoder2)?[t('studio.components.title')]:[]),...(!choices.dualClipTypes?.includes('ace')?['DualCLIPLoader: ace']:[]),...(!choices.vaes?.includes(vae)?[vae||t('studio.run.vae')]:[])]:!choices.checkpoints.includes(checkpoint)?[checkpoint]:[]):[]),...musicNodes.filter(n=>!choices.nodes.includes(n)),...(!choices.samplers.includes(sampler)?[sampler]:[]),...(!choices.schedulers.includes(scheduler)?[scheduler]:[]),
    ...(pipeline==='cover'&&!musicEncoders.includes(musicEncoder)?[musicEncoder||t('studio.music.needsEncoder')]:[])]),
  ]:[
@@ -1224,7 +1228,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  function buildMusicIntent(naming:string,capturedSeed:number,sourceAudio?:string):MusicIntentV1{
   if((aceProfile||flashFamily)&&(pipeline!=='t2m'||musicSource))throw new Error(t(blocked(model!,'cover')||'studio.music.needsSource'));
   return musicIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,textEncoder2,style:musicStyle,lyrics:musicLyrics,planning:musicPlanning,duration:musicDuration,generation:musicGeneration,abc:musicAbc,audioEncoder:musicEncoder,
-   flash:flashFamily?flash:undefined,ace:aceProfile?{settings:musicAce,duration:aceDuration,split:aceSplit}:undefined,audioEnhance:audioEnhance.intent},naming,capturedSeed,sourceAudio);
+   split:!!yueSplit,flash:flashFamily?flash:undefined,ace:aceProfile?{settings:musicAce,duration:aceDuration,split:aceSplit}:undefined,audioEnhance:audioEnhance.intent},naming,capturedSeed,sourceAudio);
  }
  async function runMusic(naming:string,capturedSeed:number):Promise<{job:JobStatus;intent:MusicIntentV1}|undefined>{
   if(needsInput){setError(t(needsInput));return;}
@@ -2372,7 +2376,10 @@ const promptTools=forgeContext&&<>
    // Music restores only music state; image/video controls keep their current values.
    setMusicStyle(intent.style);setMusicLyrics(intent.lyrics);setMusicPlanning(intent.planning);
    if(isAceMusicIntent(intent)){setAceProfilePref(JSON.stringify([matching.length===1?matching[0].path:undefined,intent.family]));setMusicAce({...intent.ace});setAceDuration(intent.maxDuration);const aceFamily=matching.length===1?familyOf(matching[0]):family,open:Partial<Record<ComponentSlot,boolean>>={};setTextEncoder(keepAuto(aceFamily,'textEncoders',intent.diffusion?.textEncoder,open));setTextEncoder2(keepAuto(aceFamily,'textEncoders',intent.diffusion?.textEncoder2,open,true));setVae(keepAuto(aceFamily,'vaes',intent.diffusion?.vae,open));openAll(open);}
-   else setMusicGeneration({...intent.generation});
+   else {
+    setMusicGeneration({...intent.generation});
+    if(intent.diffusion){const yueFamily=matching.length===1?familyOf(matching[0]):family,open:Partial<Record<ComponentSlot,boolean>>={};setTextEncoder(keepAuto(yueFamily,'textEncoders',intent.diffusion.textEncoder,open));setVae(keepAuto(yueFamily,'vaes',intent.diffusion.vae,open));openAll(open);}
+   }
    if(intent.mode==='t2m'){setMusicDuration({...musicDuration,t2m:intent.maxDuration});if(!isAceMusicIntent(intent)&&intent.abc)setMusicAbc({...intent.abc});}
    else {setMusicDuration({...musicDuration,cover:intent.maxDuration});setMusicEncoder(intent.audioEncoder);}
    fixedSeed(intent.seed);setCheckpoint(intent.checkpoint);setSteps(intent.steps);setCfg(intent.cfg);setSampler(intent.sampler);setScheduler(intent.scheduler);setOptions({...value.options,outputNaming:outputNamingTemplate(optionsPref.outputNaming)});

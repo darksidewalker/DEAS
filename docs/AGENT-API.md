@@ -836,6 +836,11 @@ cfgScale}) and `topK`/`maxTokens`/`penaltyWindow` must be integers. The family's
 dial-free rows as ever. (Measured on the plane: yue2 `music` and `t2m` rows both rendered files,
 and every refusal above was provoked and quoted in `tools/deas_call.examples.md`.)
 
+A `yue2` row also admits `diffusion` for separate files: exactly `{textEncoder, vae}` (no `clipType`;
+the compiler sets it), with `checkpoint` naming the diffusion model. A `model` reference to a YuE2 file
+in `diffusion_models`/`unet` fills both from the library index by header, or refuses naming the missing
+component. Separate SDXL files are not filled this way: send the image recipe's own `diffusion` block.
+
 ACE-Step music rows also admit `loras`: the video arm's
 shape law — `{name, strength}` pairs, name = the FULL index name, the 12-hex handle or the
 64-hex sha256, strength required, at most the run cap — plus the ACE struct's own facts,

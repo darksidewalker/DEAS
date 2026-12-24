@@ -1059,6 +1059,58 @@ test('text-to-music lists only YuE2 checkpoints, two music editors, no canvas/ne
  for(const key of ['positivePrompt','negativePrompt','width','height','loras','options','sourceAudio','audioEncoder','imageFormat','refine'])expect(intent).not.toHaveProperty(key);
 });
 
+test('YuE2 from separate files is offered for both music modes, matches companions by header and names what is missing',async()=>{
+ const dit:LocalModel={category:'diffusion_models',name:'dit.safetensors',path:'/m/diffusion_models/dit.safetensors',size:1,info:null,family:'yue2'};
+ const encoder:LocalModel={category:'text_encoders',name:'te.safetensors',path:'/m/text_encoders/te.safetensors',size:1,info:null,component:'yue2-text-encoder'};
+ const other:LocalModel={category:'text_encoders',name:'yue2_unread.safetensors',path:'/m/text_encoders/yue2_unread.safetensors',size:1,info:null};
+ const vaeFile:LocalModel={category:'vae',name:'v.safetensors',path:'/m/vae/v.safetensors',size:1,info:null,component:'yue2-vae'};
+ const aio:LocalModel={...dit,name:'whole.safetensors',path:'/m/diffusion_models/whole.safetensors',misplacedAllInOne:true};
+ const gguf:LocalModel={...dit,name:'dit.gguf',path:'/m/diffusion_models/dit.gguf'};
+ const allow=musicEvidence({diffusionModels:[dit.name],textEncoders:[encoder.name,other.name],vaes:[vaeFile.name],clipTypes:['yue2'],nodes:[...evidence.allowlist.nodes,...musicNodes,'UNETLoader','CLIPLoader','VAELoader']} as Parameters<typeof musicEvidence>[0]);
+ await mountMusic('Music (Text to Music)',false,allow,[...yue2Models,dit,aio,gguf,other]);
+ const picker=screen.getByRole('combobox',{name:'Checkpoint'}) as HTMLSelectElement;
+ expect([...picker.options].filter(o=>!o.disabled).map(o=>o.value).sort()).toEqual(['dit.safetensors','yue2_3b.safetensors']);
+ fireEvent.change(music().style,{target:{value:'indie pop'}});
+ const run=screen.getByRole('button',{name:'Run'}) as HTMLButtonElement;
+ // The all-in-one checkpoint keeps its picker-free form.
+ expect(document.querySelector('[data-run-components]')).toBeNull();
+ sessionModel(dit.name);
+ // The name alone proves no companion: the unread file is not taken, and Run says what is missing.
+ await waitFor(()=>expect(document.querySelector('[data-run-components]')).not.toBeNull());
+ expect(run.disabled).toBe(true);expect(document.body.textContent).toMatch(/Unavailable or incompatible selections[^.]*Text encoder[^.]*VAE/);
+ cleanup();vi.mocked(runWorkbenchJob).mockClear();
+ await mountMusic('Music (Text to Music)',false,allow,[...yue2Models,dit,encoder,other,vaeFile]);
+ sessionModel(dit.name);fireEvent.change(music().style,{target:{value:'indie pop'}});
+ await waitFor(()=>expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toMatchObject({family:'yue2',mode:'t2m',checkpoint:'dit.safetensors',diffusion:{textEncoder:'te.safetensors',vae:'v.safetensors'}});
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).not.toHaveProperty('componentOverrides');
+ fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));await screen.findByRole('button',{name:'voice.wav'});
+ fireEvent.click(menuOf('voice.wav').getByRole('menuitem',{name:'Use for music cover'}));
+ vi.mocked(uploadInput).mockResolvedValue('voice.wav');
+ await waitFor(()=>expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(2));
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toMatchObject({mode:'cover',planning:'melody',audioEncoder:'sheetsage2_bf16.safetensors',diffusion:{textEncoder:'te.safetensors',vae:'v.safetensors'}});
+});
+
+test('SDXL from separate files submits the dual-encoder recipe and a checkpoint keeps its own',async()=>{
+ const unet:LocalModel={category:'diffusion_models',name:'unet.safetensors',path:'/m/diffusion_models/unet.safetensors',size:1,info:null,family:'sdxl'};
+ const file=(category:string,name:string):LocalModel=>({category,name,path:`/m/${category}/${name}`,size:1,info:null});
+ const encoders=['clip_l.safetensors','clip_g.safetensors'];
+ vi.mocked(scanModels).mockResolvedValue([{...yue2Models[1],family:'sdxl'},unet,...encoders.map(n=>file('text_encoders',n)),file('vae','sdxl_vae.safetensors')]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,nodes:[...evidence.allowlist.nodes,'UNETLoader','DualCLIPLoader','VAELoader'],diffusionModels:[unet.name],textEncoders:encoders,dualTextEncoders:encoders,dualClipTypes:['sdxl'],vaes:['sdxl_vae.safetensors']}});
+ vi.mocked(runWorkbenchJob).mockImplementation(async()=>musicJob('job-x'));
+ render(beginnerView(false));
+ await waitFor(()=>expect([...(screen.getByRole('combobox',{name:'Checkpoint'}) as HTMLSelectElement).options].map(o=>o.value)).toContain(unet.name));
+ sessionModel(unet.name);fireEvent.change(screen.getByRole('textbox',{name:'Prompt'}),{target:{value:'a cat'}});
+ const run=screen.getByRole('button',{name:'Run'}) as HTMLButtonElement;await waitFor(()=>expect(run.disabled,document.body.textContent??'').toBe(false));
+ fireEvent.click(run);await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toMatchObject({checkpoint:unet.name,family:'sdxl',diffusion:{textEncoder:'clip_l.safetensors',textEncoder2:'clip_g.safetensors',clipType:'sdxl',vae:'sdxl_vae.safetensors',family:'sdxl'},steps:28,cfg:3.5});
+ sessionModel('a.safetensors');await waitFor(()=>expect(run.disabled).toBe(false));
+ fireEvent.click(run);await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(2));
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).not.toHaveProperty('diffusion');
+});
+
 test('Music role selection shares text/settings, never adopts a preview, and submits text after explicit removal',async()=>{
  await mountMusic('Music (Text to Music)');
  expect([...document.querySelector<HTMLSelectElement>('[data-pipeline]')!.options].map(o=>o.value)).toEqual(['image','video','music']);

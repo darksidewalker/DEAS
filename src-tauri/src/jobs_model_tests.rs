@@ -951,3 +951,49 @@ fn text_encoder_width_reads_the_local_h3_and_qwen_files_when_present() {
         }
     }
 }
+
+#[test]
+fn separate_yue2_files_must_be_loadable_and_of_one_checkpoint() {
+    use crate::model_families::tests::{write_sparse, yue2_parts};
+    let root = tempfile::tempdir().unwrap();
+    let at = |name: &str| root.path().join(name);
+    let (diffusion, encoder, vae) = yue2_parts(2);
+    let (_, deeper, _) = yue2_parts(3);
+    let bare: serde_json::Map<String, Value> = diffusion
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.replace("model.diffusion_model.", ""), v.clone()))
+        .collect();
+    write_sparse(&at("diffusion_models/dit.safetensors"), diffusion);
+    write_sparse(
+        &at("diffusion_models/bare.safetensors"),
+        Value::Object(bare),
+    );
+    write_sparse(&at("text_encoders/te.safetensors"), encoder);
+    write_sparse(&at("text_encoders/deep.safetensors"), deeper);
+    write_sparse(&at("vae/vae.safetensors"), vae);
+    let models = |model: &str, encoder: &str, vae: &str| LocalModels {
+        roots: vec![root.path().into()],
+        selected: vec![
+            ("diffusionModels".into(), model.into()),
+            ("textEncoders".into(), encoder.into()),
+            ("vaes".into(), vae.into()),
+        ],
+        context: json!({"family":"yue2","checkpoint":model,"diffusion":{"textEncoder":encoder,"vae":vae}}),
+    };
+    models("dit.safetensors", "te.safetensors", "vae.safetensors")
+        .validate()
+        .unwrap();
+    let depth = models("dit.safetensors", "deep.safetensors", "vae.safetensors")
+        .validate()
+        .unwrap_err();
+    assert!(
+        depth.contains("has 3 layers") && depth.contains("has 2"),
+        "{depth}"
+    );
+    let prefix = models("bare.safetensors", "te.safetensors", "vae.safetensors")
+        .validate()
+        .unwrap_err();
+    assert!(prefix.contains("model.diffusion_model. prefix"), "{prefix}");
+}

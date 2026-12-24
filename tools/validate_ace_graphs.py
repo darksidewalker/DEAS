@@ -1,4 +1,4 @@
-"""Validate production-compiled ACE graphs against a real ComfyUI CPU node registry.
+"""Validate production-compiled music graphs (ACE-Step and YuE2) against a real ComfyUI CPU node registry.
 
 No server, weights, model execution, native services or real model folders are used.
 Empty scratch files provide explicit filename combo fixtures: this proves graph schemas,
@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -35,11 +36,16 @@ def main():
         import comfy.options
         comfy.options.enable_args_parsing()
         import folder_paths
+        folder_paths.set_input_directory(str(root/'input'))
         choices = {'CheckpointLoaderSimple': [('ckpt_name', 'checkpoints')],
                    'UNETLoader': [('unet_name', 'diffusion_models')],
                    'DualCLIPLoader': [('clip_name1', 'text_encoders'), ('clip_name2', 'text_encoders')],
-                   'VAELoader': [('vae_name', 'vae')]}
-        for category in ('checkpoints', 'diffusion_models', 'text_encoders', 'vae'):
+                   'CLIPLoader': [('clip_name', 'text_encoders')],
+                   'VAELoader': [('vae_name', 'vae')],
+                   'LoraLoaderModelOnly': [('lora_name', 'loras')],
+                   'AudioEncoderLoader': [('audio_encoder_name', 'audio_encoders')],
+                   'LoadAudio': [('audio', 'input')]}
+        for category in ('checkpoints', 'diffusion_models', 'text_encoders', 'vae', 'loras', 'audio_encoders'):
             target = root/category
             target.mkdir()
             folder_paths.folder_names_and_paths[category] = ([str(target)], {'.safetensors'})
@@ -51,7 +57,10 @@ def main():
                         raise ValueError('unsafe filename in graph fixture')
                     target = root/category/name
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.touch()
+                    if category == 'input':  # the core node opens it during validation
+                        shutil.copy(Path(__file__).resolve().parents[1]/'tests/fixtures/music/tone.flac', target)
+                    else:
+                        target.touch()
         import server
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
