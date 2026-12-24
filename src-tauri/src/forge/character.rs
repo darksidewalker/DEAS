@@ -92,6 +92,35 @@ const APPEARANCE_NOUNS: &[&str] = &[
     "hair", "eye", "eyes", "skin", "fur", "wings", "wing", "tail", "ears", "ear", "horns", "horn",
     "pupils", "irises", "nails", "lips", "scales", "feathers",
 ];
+/// "A silver-haired girl" normalises to "silver haired girl"; without these
+/// `silver` resolved silver_(pokemon) and the girl came back with his red hair
+/// and grey eyes.
+const JOINED_NOUNS: &[&str] = &[
+    "haired",
+    "eyed",
+    "skinned",
+    "furred",
+    "winged",
+    "tailed",
+    "eared",
+    "horned",
+    "scaled",
+    "feathered",
+    "lipped",
+];
+/// Words that shade the colour after them: "silver blonde-haired". Any other
+/// word there may be a name: "Ganyu blue-haired archer".
+const SHADES: &[&str] = &[
+    "silver",
+    "platinum",
+    "gold",
+    "golden",
+    "ash",
+    "strawberry",
+    "dark",
+    "light",
+    "pale",
+];
 const JOINING_WORDS: &[&str] = &["a", "an", "the", "of", "no", "and", "de", "in", "on", "to"];
 const ORDINARY_TOKEN_POSTS: i64 = 1000;
 const DOMINANCE: i64 = 10;
@@ -250,6 +279,10 @@ pub fn is_appearance_modifier(name: &str, brief: &str) -> bool {
     if word.contains(['_', ' ']) {
         return false;
     }
+    // "a silver-haired boy, Silver from Pokemon" is a look and a name.
+    if has_phrase(&normalise(brief), &format!("{word} from")) {
+        return false;
+    }
     for field in brief.split([',', ';', '\n']) {
         let norm = normalise(field);
         let words: Vec<&str> = norm.split(' ').filter(|w| !w.is_empty()).collect();
@@ -263,6 +296,9 @@ pub fn is_appearance_modifier(name: &str, brief: &str) -> bool {
             || words
                 .get(at + 2)
                 .is_some_and(|w| APPEARANCE_NOUNS.contains(w))
+            || JOINED_NOUNS.contains(&words[at + 1])
+            || (SHADES.contains(&word.as_str())
+                && words.get(at + 2).is_some_and(|w| JOINED_NOUNS.contains(w)))
         {
             return true;
         }
@@ -675,6 +711,50 @@ mod tests {
         assert!(tags_of("a long dusty road").is_empty());
         assert!(tags_of("fern growing in a workshop").is_empty());
         assert!(tags_of("a fairy with platinum blonde hair and red eyes").is_empty());
+    }
+
+    #[test]
+    fn joined_features_are_modifiers() {
+        assert!(is_appearance_modifier(
+            "silver",
+            "a silver-haired girl reading in a library"
+        ));
+        assert!(is_appearance_modifier(
+            "silver",
+            "silver-haired knight resting by a campfire"
+        ));
+        for p in ["grey-eyed", "scarlet-winged", "ivory-skinned"] {
+            let word = p.split('-').next().unwrap();
+            assert!(
+                is_appearance_modifier(word, &format!("a {p} woman, night")),
+                "{p}"
+            );
+        }
+        assert!(is_appearance_modifier(
+            "silver",
+            "a silver blonde-haired girl"
+        ));
+        // The Pokemon character named as one still is not a modifier.
+        assert!(!is_appearance_modifier(
+            "silver",
+            "silver from pokemon, red hair"
+        ));
+        // A name beside somebody's look is still a name.
+        for brief in ["Ganyu blue-haired archer", "ganyu (blue-haired) at dusk"] {
+            assert!(!is_appearance_modifier("ganyu", brief), "{brief}");
+        }
+        assert_eq!(tags_of("Frieren white-haired elf reading"), ["frieren"]);
+        assert_eq!(
+            tags_of("a silver-haired boy, Silver from Pokemon"),
+            ["silver_(pokemon)"]
+        );
+        // End to end: the girl keeps her own hair, and naming the series
+        // still brings him.
+        assert!(tags_of("a silver-haired girl reading in a library").is_empty());
+        assert_eq!(
+            tags_of("Silver from Pokemon, red hair"),
+            ["silver_(pokemon)"]
+        );
     }
 
     #[test]

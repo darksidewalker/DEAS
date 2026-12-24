@@ -103,6 +103,10 @@ Owner-approved; finished the same day. Two throwaway ComfyUI backends ran at the
 
 **Not run:** Agent API battery (B-11), chat with a local GGUF (UX-06), a movie planned by a real language model, native clicks on Linux, OS dialogs. No model here for MD-08, MD-10, MD-11, RelayVSR x4 and MOSS turbo. Nobody has judged the clips by eye or ear except from still frames.
 
+## "Silver-haired" is a look, not a character (2026-12-24, 0.4.31 working tree)
+
+Checked on Windows 10 with Qwen3.8 27B (Q4_K_P) on a llama.cpp server, the same briefs through the real Prompt Forge writer, Illustrious and Anima, detail 2, 5 and 8. "A silver-haired girl reading in a library" got `silver (pokemon)` in 6 of 6 prompts on main and in 0 of 7 now. "Silver from Pokemon, red hair" still gets him: 5 of 5 on main, 6 of 6 now. "A grey-eyed girl" was right on both.
+
 ## Release 0.4.30 (published 2026-12-22)
 
 Fix release for the empty window of 0.4.29. Source commit `982cd6fd5e46f6a59668b40e8bb604c03cb89f79`, built with `build-linux.sh --release` in a clean worktree seeded with `npm ci`.

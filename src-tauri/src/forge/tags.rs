@@ -319,6 +319,8 @@ pub(crate) mod tests {
             ("platinum_(arknights)", 4, 1_188, "", 0),
             ("red_eyes", 0, 1_267_681, "", 0),
             ("blonde_hair", 0, 2_000_000, "", 0),
+            ("silver_(pokemon)", 4, 6_000, "", 0),
+            ("pokemon", 3, 500_000, "", 0),
         ];
         for (tag, cat, posts, aliases, dep) in rows {
             db.execute(
