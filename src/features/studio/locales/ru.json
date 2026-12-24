@@ -1284,6 +1284,7 @@
   "studio.tve.pick": "Или выберите видео из Media (папки input/output):",
   "spellcheck.suggestions": "Предложения для «{word}»",
   "spellcheck.noSuggestions": "Нет предложений",
+  "spellcheck.addWord": "Добавить «{word}» в словарь",
   "studio.run.eta": "Осталось ~{time}",
   "studio.run.viewer.prev": "Предыдущая картинка",
   "studio.run.viewer.next": "Следующая картинка",

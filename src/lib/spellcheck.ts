@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
-import { DICTIONARY_EVENT, spellcheckWords } from './promptTools';
+import { DICTIONARY_EVENT, isPersonalWord, spellcheckWords, usePersonalWords } from './promptTools';
 
 export interface SpellMark { start: number; end: number; word: string }
 
@@ -54,5 +54,9 @@ export function useSpellcheck(text: string, language: string, enabled: boolean):
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [text, language, enabled, generation]);
-  return marks;
+  const { words } = usePersonalWords();
+  return useMemo(() => {
+    const own = new Set(words);
+    return own.size ? marks.filter(m => !isPersonalWord(own, m.word)) : marks;
+  }, [marks, words]);
 }

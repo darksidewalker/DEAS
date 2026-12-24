@@ -1279,6 +1279,7 @@
   "studio.tve.pick": "Ou choisissez une vidéo dans Médias (dossiers d’entrée/sortie) :",
   "spellcheck.suggestions": "Suggestions pour « {word} »",
   "spellcheck.noSuggestions": "Aucune suggestion",
+  "spellcheck.addWord": "Ajouter « {word} » au dictionnaire",
   "studio.run.eta": "encore ~{time}",
   "studio.run.viewer.prev": "Image précédente",
   "studio.run.viewer.next": "Image suivante",

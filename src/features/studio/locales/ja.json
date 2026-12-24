@@ -1279,6 +1279,7 @@
   "studio.tve.pick": "またはメディア（入力/出力フォルダー）から動画を選択:",
   "spellcheck.suggestions": "「{word}」の候補",
   "spellcheck.noSuggestions": "候補なし",
+  "spellcheck.addWord": "「{word}」を辞書に追加",
   "studio.run.eta": "残り約{time}",
   "studio.run.viewer.prev": "前の画像",
   "studio.run.viewer.next": "次の画像",

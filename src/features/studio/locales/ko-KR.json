@@ -1279,6 +1279,7 @@
   "studio.tve.pick": "또는 미디어(입력/출력 폴더)에서 영상을 선택합니다.",
   "spellcheck.suggestions": "\"{word}\"에 대한 제안",
   "spellcheck.noSuggestions": "제안 없음",
+  "spellcheck.addWord": "“{word}”을(를) 사전에 추가",
   "studio.run.eta": "~ {time} 남음",
   "studio.run.viewer.prev": "이전 사진",
   "studio.run.viewer.next": "다음 사진",

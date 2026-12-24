@@ -1279,6 +1279,7 @@
   "studio.tve.pick": "Ya da Medya’dan bir video seçin (giriş/çıkış klasörleri):",
   "spellcheck.suggestions": "“{word}” için öneriler",
   "spellcheck.noSuggestions": "Öneri yok",
+  "spellcheck.addWord": "“{word}” sözcüğünü sözlüğe ekle",
   "studio.run.eta": "~{time} kaldı",
   "studio.run.viewer.prev": "Önceki resim",
   "studio.run.viewer.next": "Sonraki resim",

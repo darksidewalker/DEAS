@@ -1279,6 +1279,7 @@
   "studio.tve.pick": "或从媒体（输入/输出文件夹）中选择视频：",
   "spellcheck.suggestions": "“{word}”的建议",
   "spellcheck.noSuggestions": "无建议",
+  "spellcheck.addWord": "将“{word}”添加到词典",
   "studio.run.eta": "剩余约 {time}",
   "studio.run.viewer.prev": "上一张图片",
   "studio.run.viewer.next": "下一张图片",

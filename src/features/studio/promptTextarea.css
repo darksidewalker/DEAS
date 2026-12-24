@@ -67,6 +67,10 @@
   text-underline-offset: .15em;
 }
 .prompt-textarea > .prompt-fixes > li.prompt-fix-none { cursor: default; opacity: .7; }
+.prompt-textarea > .prompt-fixes { padding-bottom: 0; scroll-padding-bottom: 2.2rem; text-transform: none; letter-spacing: normal; }
+/* Stays in sight under a long suggestion list; the word keeps its case, which the dictionary cares about. */
+.prompt-textarea > .prompt-fixes > li.prompt-fix-add { position: sticky; bottom: 0; border-top: 1px solid var(--line); background-color: var(--panel); }
+.prompt-textarea > .prompt-fixes > li.prompt-fix-add[aria-selected="true"] { background-color: var(--surface); }
 
 .prompt-suggestions.prompt-suggestions-floating { position:fixed; z-index:1000; box-sizing:border-box; margin:0; padding:.35rem; list-style:none; min-width:0; overflow:auto; background:var(--panel); color:var(--chalk); border:1px solid var(--line); border-radius:.5rem; box-shadow:0 .5rem 1.5rem #0008; font-size:.82rem; text-transform:none; letter-spacing:normal; }
 .prompt-suggestions-floating li { padding:.55rem .65rem; }

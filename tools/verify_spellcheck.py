@@ -80,7 +80,7 @@ const exercise=async(name,el,bad,text,fixed)=>{
  check(Math.abs(kr.left-expectedX)<2,name+' mark x '+kr.left+' expected '+expectedX);
  el.dispatchEvent(new KeyboardEvent('keydown',{key:'.',ctrlKey:true,bubbles:true}));await tick(200);
  const options=[...host.querySelectorAll('.prompt-fixes [role=option]')];
- check(options.map(o=>o.textContent).join()==='wunderschön,wunderschon',name+' suggestions: '+options.map(o=>o.textContent));
+ check(options.map(o=>o.textContent).slice(0,-1).join()==='wunderschön,wunderschon'&&options.at(-1).hasAttribute('data-spell-add'),name+' suggestions: '+options.map(o=>o.textContent));
  el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await tick(450);
  check(el.value===fixed,name+' replaced: '+el.value);
  check(!host.querySelector('.prompt-fixes'),name+' suggestion list stayed open');
