@@ -71,7 +71,9 @@ last strength per LoRA (Advanced tiles, Beginner LoRAs and Library → Add to St
 The memory is not a run setting, so presets, drafts and Reset do not change it.
 
 In Advanced Studio, the **Dials** settings button beside References and Continuity
-opens the steering controls for supported MiniMax H3 video pipelines. Files inside
+opens the steering controls for supported MiniMax H3 video pipelines, and for
+MOSS-Image and Krea 2 pictures
+([constant strengths only](DIALS.md#moss-image-and-krea-2-pictures)). Files inside
 `loras/dials/` are offered there instead of in the LoRA dock. Its
 **Open rack** button opens a dialog with one timeline lane per row for drawing time
 curves, and **Presets…** loads and saves whole racks as the node pack's own preset files
@@ -657,6 +659,10 @@ The main **TVE** tab is the **True Video Enhancer** workspace for existing video
 ### Shared full-window layout
 
 The window, not individual tabs, owns the available height. Studio, TVE, Forge, Chat, Library, Comfy, Backend and Logs use the same bounded workspace. Switching views retains their state; hidden views take no space. Narrow or long content scrolls inside its pane so controls remain reachable, while the small version overlay stays at the bottom-right without creating an empty footer area. New-tab/layout changes are checked by the shared browser gate described in [project rules](PROJECT-RULES.md#shared-window-layout-contract).
+
+### Regional prompting
+
+In Advanced text to image, **Regions…** in the settings column opens a canvas with the shape of the output. Draw up to eight boxes, each with its own prompt and strength; the main prompt keeps covering the whole picture. How the strength works, which models take regions and what is saved is in [Regions in Studio](MASKS-AND-REGIONS.md#regions-in-studio). Regions are not the inpaint mask below.
 
 ### Image editing
 

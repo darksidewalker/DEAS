@@ -700,13 +700,14 @@ mode `FL2VA` renders directly — an FL2VA row's two reference images are the FI
 arm's (no family gate at the door); on an H3 family the first/last frame rides the
 `images[]` reference array under mode `FL2VA`.
 
-### 3.6b The H3 Dial Rack — `dials` as rows [VID, H3]
+### 3.6b The Dial Rack — `dials` as rows [VID, H3] and on MOSS-Image and Krea 2 [IMG]
 
 The wire word `dials` has two shapes and the queue door tells them apart by JSON shape: an
 OBJECT is the ladder / defaults-sheet knob block (§2); an ARRAY is the H3 **Dial Rack** —
 training-free steering dials on the MiniMax H3 video model (the ComfyUI-Dials / MAINodes pack,
-node `MAIDialRack`). Racks run on MiniMax H3 video rows only (HyperFlow Flash included; the
-family wall answers `MODE_UNSUPPORTED`).
+node `MAIDialRack`). Racks run on MiniMax H3 video rows (HyperFlow Flash included), on the H3
+still-image Director arm and on MOSS-Image and Krea 2 image rows (both below); any other family
+answers `MODE_UNSUPPORTED`.
 
 **Intent-parity law:** the API carries exactly what the studio's intent carries — a rack row
 is `{dial, strength, on?, time?}`, nothing else. Rack features that live outside the intent
@@ -744,7 +745,10 @@ The rack also rides the **H3 still-image Director arm**: a row whose `h3Edit.ref
 may carry an ARRAY `dials`, validated at the door by the same laws (family wall, row cap, per-row
 shape); `MAIDialRack` splices between the model load and the Director on the still chain, and a
 rack-free row compiles byte-identical to stock. TIME CURVES are refused by name on stills — the
-still arm has no clip clock to sample them against. The ladder OBJECT shape on image rows is
+still arm has no clip clock to sample them against. **MOSS-Image and Krea 2** image rows take the
+same ARRAY in every image mode without an arm to engage: the node sits after the last LoRA and before
+every other model patch, the refine pass inherits it, and time curves are refused the same way. A
+dial file fits one family; the node refuses a file made for another. The ladder OBJECT shape on image rows is
 unaffected and is lifted as a tier before the rack wall.
 **RACK-VS-LADDER LAW:** the ARRAY shape FORBIDS the ladder OBJECT per row —
 width/height/steps/cfg/sampler/scheduler (and `denoise` where the mode requires one: a rack row
@@ -1319,7 +1323,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `h3` | [H3 VID] | top-level | `{mode (T2VA\|I2VA\|L2VA\|FL2VA — REQUIRED on t2v/i2v/v2v, never on `ref2va`; v2v=L2VA+one `images` entry),audioVae verbatim + shiftVideo + shiftAudio REQUIRED on EVERY H3 video mode incl. ref2va,inputScaling?,continuity?,transition?}` |
 | `imageReference` | [IMG] | top-level | `{visionModel, images}` — the CLIP reference lane (refused BY NAME on the Director still arm) |
 | `nativeImageReference` | [IMG] | top-level | `{method, images}` — the native reference lane (the clipType pairing law applies); qwen-image-2.1 rows may add `resolution` (integer 0..4096 — the core node's reference-resize knob; unset keeps the row's own-size law) |
-| `regions` | [IMG] | top-level | 1..8 `{mask\|area (exactly one), prompt, weight?, order?, style?}` — regional prompting (MASKS-AND-REGIONS.md §5); the global positive owns the BACKGROUND, the negative stays image-wide; refused BY NAME on `upscale` mode and on H3 rows, and — for the `area` locator — on temporal-latent families (mask locators only there); `inpaint` ADMITS it (the inpaint leg and the regions chain are orthogonal; one inpaint row preserves the unmasked source and pushes every region); `style:"invoke"` is anima/krea-2/sdxl-only, mask-shaped, per-row, and caps EVERY entry's weight at 2.0 row-level (MASKS-AND-REGIONS.md §5) |
+| `regions` | [IMG] | top-level | 1..8 `{mask\|area (exactly one), prompt, weight?, order?, style?}` — regional prompting (MASKS-AND-REGIONS.md §5); the global positive owns the BACKGROUND, the negative stays image-wide; refused BY NAME on `upscale` mode and on H3 rows; an `area` on a temporal-latent family (anima, krea-2) is drawn as a mask by the compiler; `inpaint` ADMITS it (the inpaint leg and the regions chain are orthogonal; one inpaint row preserves the unmasked source and pushes every region); `style:"invoke"` is anima/krea-2/sdxl-only, mask-shaped, per-row, and caps EVERY entry's weight at 2.0 row-level (MASKS-AND-REGIONS.md §5) |
 | `turbo` | [ALL] | top-level | the row-level turbo switch; a family with no turbo leg answers `TURBO_UNSUPPORTED` |
 | `checkpoint`, `diffusion` | [ALL] | slots | the model-file slot and the split-loader component recipe `{textEncoder, clipType, vae}` (+ optional `textEncoder2`/`family`; 3..=5 keys, unknown BY NAME, safe ComfyUI ids; H3 clipType `minimax`) — the row MAY state them and a STATED SLOT WINS over library resolution (the resolver fills only what the request did not state); the video arm's required `textEncoder`/`vae` fields come from `diffusion` — top-level `vae`/`textEncoder` keys are refused BY NAME on video rows (Model identity & the component slots) |
 | `sourceVideo` | [LTX-2 VID] | top-level | the LTX-2 source-video key ONLY — refused BY NAME on every other family |

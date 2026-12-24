@@ -1433,13 +1433,10 @@ def regions_problems(regions) -> list[str]:
     existence: a malformed mask:<lane>/<slot> refuses HERE (rc 3); a placement
     name rides untouched — this wall does NOT restate the placement law (the door's
     mask law owns it: jobs.rs mask_name, the uuid OR 64-lowercase-hex sha256 form),
-    and the mode-level refusals (inpaint/upscale modes), the H3 pairing and the
-    area-on-temporal wall are other walls' laws (mode_forbid_problems / the
-    door's check_pairing_laws). The area-on-temporal wall is DOOR-SIDE ONLY by
-    ruling: a family's temporal latency is not a fact a row or a hex handle
-    carries, so the script adds no local check it cannot compute — the door
-    refuses an area locator on a temporal-latent family and names the fix
-    (replace each area locator with a mask locator) before any card is bought.
+    and the mode-level refusals (inpaint/upscale modes), the H3 pairing are
+    other walls' laws (mode_forbid_problems / the door's check_pairing_laws).
+    An area locator rides every image family (the compiler draws it as a mask
+    on a temporal-latent one).
     PR13 stage 2 leg A — the per-entry `style`: the closed vocabulary ("stock"/
     "invoke"), the mask-shaped law (an area locator beside "invoke" refuses) and
     the per-row mechanism law (an explicit "stock" beside an "invoke" refuses) are

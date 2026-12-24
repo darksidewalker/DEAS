@@ -499,8 +499,8 @@ optional `weight`, `order` and `style`.
 
 Row-level laws: the global `positivePrompt` owns the BACKGROUND; the negative stays
 image-wide; `style:"invoke"` is per-row (an explicit `stock` entry beside an `invoke`
-entry refuses); `area` refuses on temporal-latent families (anima, krea-2 — use MASK
-locators there) and beside `style:"invoke"`; mode walls refuse `regions` on `upscale` and
+entry refuses); `area` refuses beside `style:"invoke"` (on anima and krea-2 the compiler
+draws it as a mask); mode walls refuse `regions` on `upscale` and
 on H3 rows, and ADMIT it on `t2i`, `i2i` AND `inpaint`.
 
 ### The colour painter op grammar
@@ -1127,8 +1127,7 @@ the queue, so the cycle is never bought.
 ## img x regions — regional prompting (one row, many masks)
 
 One row carries N masks and M prompts: each region re-homes the positive conditioning on
-its own mask; the base prompt owns the background. `regions` laws are in §Regions. On a
-temporal-latent family (anima, krea-2) use MASK locators — `area` refuses there.
+its own mask; the base prompt owns the background. `regions` laws are in §Regions.
 
 **Minimal** - two mask locators, one invoke row. Place the masks first (the buffer
 section's painter or `mask set`), then write `rows/img-regions-anima.json`:
@@ -1170,8 +1169,7 @@ python tools/deas_call.py gen
 
 **Walls:** `regions` refuses on mode `upscale` (`mode 'upscale' does not run key
 'regions'`) and on H3 rows; `style:"invoke"` refuses on any family outside
-anima/krea-2/sdxl; an `area` locator refuses beside `style:"invoke"` and on temporal
-families; an explicit `"stock"` entry refuses beside an `"invoke"` entry; a `weight` over
+anima/krea-2/sdxl; an `area` locator refuses beside `style:"invoke"`; an explicit `"stock"` entry refuses beside an `"invoke"` entry; a `weight` over
 2.0 refuses on any entry of an invoke row; an empty `regions` array and more than 8
 entries refuse.
 
