@@ -15,6 +15,9 @@ window = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(window)
 
 
+needs_torch = unittest.skipIf(importlib.util.find_spec("torch") is None, "requires installed torch")
+
+
 def plan(**kwargs):
     values = dict(width=64, height=48, fps=Fraction(24), frames=24, seconds=1,
                   start=0, duration=0.5, max_objects=4, available=10**10)
@@ -276,6 +279,7 @@ class PostStreamContractTests(unittest.TestCase):
                              ["images", "audio", "relay_model", "relay_vae"])
             self.assertEqual(node.check_lazy_status(baseline=done, images=object(), upscale_model=object()), [])
 
+    @needs_torch
     def test_invalid_frames_rate_and_unknown_inputs_are_refused(self):
         import torch
         node = window.VideoPostStreamSave()
@@ -294,6 +298,7 @@ class PostStreamContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "choose an upscale model"):
                 node.save(torch.zeros(2, 4, 4, 3), 24.0, done, **saver)
 
+    @needs_torch
     def test_tensor_windows_are_views_in_order_and_check_for_stop(self):
         import torch
         images = torch.arange(7 * 2 * 2 * 3, dtype=torch.float32).reshape(7, 2, 2, 3)
