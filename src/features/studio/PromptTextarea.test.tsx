@@ -11,7 +11,7 @@ import { resetSpellcheckCache, tokenize } from '../../lib/spellcheck';
 const tools = vi.hoisted(() => ({ spellcheck: true, language: 'de-DE', autocomplete: false }));
 const native = vi.hoisted(() => ({ on: false }));
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => native.on, invoke: vi.fn() }));
-vi.mock('../../lib/promptTools', () => ({ usePromptTools: () => tools, DICTIONARY_EVENT: 'deas:spellcheck-dictionary', spellcheckWords: vi.fn(), spellcheckSuggest: vi.fn() }));
+vi.mock('../../lib/promptTools', async original => ({ ...await original<typeof import('../../lib/promptTools')>(), usePromptTools: () => tools, spellcheckWords: vi.fn(), spellcheckSuggest: vi.fn() }));
 vi.mock('../../i18n/I18nProvider', () => ({ useI18n: () => ({ t: (s: string) => `translated:${s}` }) }));
 vi.mock('../../lib/forge', () => ({ tagSearch: vi.fn(), forgeError: (e: unknown) => String(e).includes('404') ? 'forge.outdated' : String(e) }));
 const hits = [{ tag: 'blue_eyes', category: 'general', count: 12 }, { tag: 'blue_hair', category: 'general', count: 8 }];
@@ -238,7 +238,7 @@ it('right-click or Ctrl+. on an underlined word offers suggestions and replaces 
   await act(async () => {});
   expect(spellcheckSuggest).toHaveBeenCalledWith('de-DE', 'wunderschoen');
   const options = screen.getAllByRole('option');
-  expect(options.map(o => o.textContent)).toEqual(['wunderschön', 'wunderschon']);
+  expect(options.map(o => o.textContent)).toEqual(['wunderschön', 'wunderschon', 'translated:spellcheck.addWord']);
   fireEvent.keyDown(textarea(), { key: 'ArrowDown' });
   fireEvent.keyDown(textarea(), { key: 'ArrowUp' });
   fireEvent.keyDown(textarea(), { key: 'Enter' });
@@ -248,6 +248,41 @@ it('right-click or Ctrl+. on an underlined word offers suggestions and replaces 
   select('ein wunderschön Haus', 1);
   const event = fireEvent.contextMenu(textarea());
   expect(event).toBe(true);
+});
+
+it('adds the flagged word to the personal dictionary and drops its mark at once', async () => {
+  native.on = true;
+  vi.mocked(spellcheckWords).mockResolvedValue(['photorealistic', 'Photorealistic', 'Kreaa', 'kreaa']);
+  render(<><Editor aria-label="first" /><Editor aria-label="second" /></>);
+  const [first, second] = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
+  const write = async (field: HTMLTextAreaElement, value: string, caret: number) => {
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value, selectionStart: caret, selectionEnd: caret } });
+    fireEvent.select(field);
+    await act(async () => { vi.advanceTimersByTime(300); });
+  };
+  const marked = () => [...document.querySelectorAll('.prompt-mirror > mark')].map(m => m.textContent);
+  await write(second, 'Photorealistic Kreaa kreaa', 0);
+  await write(first, 'a photorealistic fox', 4);
+  expect(marked()).toEqual(['photorealistic', 'Photorealistic', 'Kreaa', 'kreaa']);
+  // Keyboard: the entry follows the suggestions (none here), Enter takes it.
+  act(() => first.focus()); first.setSelectionRange(4, 4);
+  fireEvent.keyDown(first, { key: '.', ctrlKey: true });
+  await act(async () => {});
+  const asked = vi.mocked(spellcheckWords).mock.calls.length;
+  fireEvent.keyDown(first, { key: 'Enter' });
+  expect(JSON.parse(localStorage.getItem('deas.pref.prompt.dictionary')!)).toEqual(['photorealistic']);
+  // The other field's capitalized form is accepted too, without asking the engine again.
+  expect(marked()).toEqual(['Kreaa', 'kreaa']);
+  expect(spellcheckWords).toHaveBeenCalledTimes(asked);
+  expect(first.value).toBe('a photorealistic fox');
+  expect(screen.queryByRole('option')).toBeNull();
+  // A capitalized name covers only itself (mouse).
+  act(() => second.focus()); second.setSelectionRange(17, 17);
+  fireEvent.contextMenu(second);
+  await act(async () => {});
+  fireEvent.mouseDown(document.querySelector('[data-spell-add]')!);
+  expect(marked()).toEqual(['kreaa']);
 });
 
 it('sends a picked tag through the editing command so Ctrl+Z can take it back', async () => {

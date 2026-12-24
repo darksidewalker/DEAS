@@ -1,0 +1,12 @@
+{
+  "find.title": "In dieser Ansicht suchen",
+  "find.query": "In dieser Ansicht suchen",
+  "find.placeholder": "Text suchen…",
+  "find.count": "{current} von {total}",
+  "find.none": "Keine Treffer",
+  "find.previous": "Vorheriger Treffer",
+  "find.next": "Nächster Treffer",
+  "find.close": "Suche schließen",
+  "find.frames": "Eingebettete Seiten wie der Comfy-Editor werden nicht durchsucht.",
+  "find.everywhere": "Jede Ansicht"
+}

@@ -61,7 +61,7 @@ import {checkLoraForExecution,checkModel,modelCheckText} from '../../lib/modelCh
 import {ModelAdvice} from '../../components/ModelAdvice';
 import {ModelCompanionAdvice} from '../downloads/ModelCompanionAdvice';
 import { AudioEnhance, AudioEnhanceInstallFeedback } from './AudioEnhance';
-import { activeWildcards, changedOptions, isTveCategory, postCategoryFunctions, postCategoryOrder, type PostCategoryId, type TveCategoryId } from './dockBadges';
+import { activeWildcards, changedOptions, isTveCategory, optionLabelKey, postCategoryFunctions, postCategoryOrder, wildcardLabelKeys, type PostCategoryId, type TveCategoryId } from './dockBadges';
 import { useAudioEnhance } from './useAudioEnhance';
 import { TvePostControls, defaultTve, type TveSection, fromVideoPost, isTvePref, relayIssue, toVideoPost } from './TvePostControls';
 import { DeropeControls, defaultDerope, deropeNodes, fromDerope, isDeropePref, withDerope } from './DeropeControls';
@@ -2593,8 +2593,30 @@ const promptTools=forgeContext&&<>
   document.addEventListener('keydown',onKey);
   return()=>document.removeEventListener('keydown',onKey);
  },[openPostCategory,dockTab,planVisible,beginner,dockHidden,closePostCategory]);
+ // What each badge counts, by name: the badge's tooltip and the open panel's summary line.
+ const dockItems:Partial<Record<typeof dockTab,{count:number;names:string[];reset:()=>void}>>={
+  loras:{count:loras.length,names:loras.map(l=>l.name.replace(/^.*[\\/]/,'').replace(/\.(safetensors|gguf|ckpt|pt)$/i,'')),reset:()=>{rememberLoraStrengths(loras);setLoras([]);}},
+  wildcards:{count:wildcardChanges.length,names:wildcardChanges.map(k=>t(wildcardLabelKeys[k])),reset:()=>{const {style,token_budget,auto_reroll,variables_json}=defaultWildcard;setWildcardEnabled(false);setWildcard({...wildcard,style,token_budget,auto_reroll,variables_json});}},
+  post:{count:postChanges.length,names:postCategories.filter(c=>c.active).map(c=>c.count>1?`${c.title} (${c.count})`:c.title),reset:()=>{
+   // Switches the counted stages off and keeps what was tuned inside them.
+   const on=postByCategory,counted=(id:PostCategoryId)=>on[id].length>0;
+   if(counted('audio'))audioEnhance.setMode('off');
+   if(counted('latent'))setLatentPref({...latentPref,enabled:false});
+   // A remembered regenerate switch would take over the moment latent upscale is off.
+   if(counted('latent')||counted('regenerate'))setRegenerate({...regeneratePref,enabled:false});
+   if(counted('stream'))setStreamDecode(false);
+   if(counted('face-analysis')){if(h3Image)setImageFaceRefine(false);else setFaceRefine({...faceRefine,auto:false});}
+   if(counted('sam'))sam.setValue({...sam.value,enabled:false});
+   if(counted('refine'))setPost(false);
+   if(counted('derope'))setDerope({...deropePref,enabled:false});
+   if(counted('model')||postCategoryOrder.some(id=>isTveCategory(id)&&counted(id)))setTve({...tve,...(counted('model')&&isVideo?{upscaleModel:''}:{}),...(counted('tve-rtx')?{denoise:false,deblur:false,rtxUpscale:false}:{}),...(counted('tve-loop')?{loop:false}:{}),...(counted('tve-relay')?{relayVsr:false}:{}),...(counted('tve-frame')?{frameGen:false}:{})});
+  }},
+  options:{count:optionChanges.length,names:optionChanges.map(k=>t(optionLabelKey(k))),reset:()=>setOptions(structuredClone(defaultOptions))},
+ };
+ const changedText=(count:number,names:string[])=>t('studio.run.dock.changed',{count:String(count),names:names.join(', ')});
  // aria-hidden keeps each tab's accessible name stable; the count stays visible and in the tooltip.
- const dockBadge=(n:number)=>n>0&&<small className="wb-dock-badge" aria-hidden="true" title={t('studio.run.dock.changed',{count:String(n)})}>{n}</small>;
+ const dockBadge=(n:number,names:string[])=>n>0&&<small className="wb-dock-badge" aria-hidden="true" title={changedText(n,names)}>{n}</small>;
+ const openItems=dockItems[dockTab];
  useEffect(()=>{
   const apply=()=>{if(!models||!modelsDir||scanning)return;const adds=takeStudioLoras(modelsDir);if(!adds.length)return;
    setModels(old=>{if(!old)return old;const missing=adds.filter(m=>!old.some(existing=>existing.path===m.path||existing.name===m.name));return missing.length?[...old,...missing]:old;});
@@ -2602,7 +2624,7 @@ const promptTools=forgeContext&&<>
   };
   apply();window.addEventListener(STUDIO_LORA_ADD,apply);return()=>window.removeEventListener(STUDIO_LORA_ADD,apply);
  },[models,modelsDir,scanning,setLoras]);
- const dockNavigation=<div className="wb-dock-tabs" role="tablist" aria-label={t('studio.run.dock')}>{dockTabs.filter(id=>!beginner||id==='media').map(id=><button key={id} role="tab" type="button" data-dock-tab={id} aria-selected={dockTab===id} onClick={e=>{if(!e.currentTarget.dataset.revealOpen)focusDockTab.current=true;setDockTab(id);if(id==='options'||id==='post')loadChoices();}}>{t(id==='wildcards'?'wildcards.title':id==='presets'?'presets.title':`studio.run.dock.${id}`)}{dockBadge(id==='loras'?loras.length:id==='wildcards'?wildcardChanges.length:id==='post'?postChanges.length:id==='options'?optionChanges.length:0)}</button>)}</div>;
+ const dockNavigation=<div className="wb-dock-tabs" role="tablist" aria-label={t('studio.run.dock')}>{dockTabs.filter(id=>!beginner||id==='media').map(id=><button key={id} role="tab" type="button" data-dock-tab={id} aria-selected={dockTab===id} onClick={e=>{if(!e.currentTarget.dataset.revealOpen)focusDockTab.current=true;setDockTab(id);if(id==='options'||id==='post')loadChoices();}}>{t(id==='wildcards'?'wildcards.title':id==='presets'?'presets.title':`studio.run.dock.${id}`)}{dockBadge(dockItems[id]?.count??0,dockItems[id]?.names??[])}</button>)}</div>;
  /** Image prompt references: count/limit chip and numbered thumbnails; shown under the prompt and in the References overlay. */
  const insertTag=(tag:string)=>setPositive(positive.trim()?`${positive.trimEnd()} ${tag}`:tag);
  const pipelineOptions=(['image','video','music'] as const).map(id=>{const reason=id==='image'?(why('t2i')&&why('i2i')):id==='video'?(videoPipelines.every(p=>why(p as Pipeline))?'studio.run.pipe.noRecipe':''):(why('t2m')&&why('cover'));return <option key={id} value={id} disabled={!!reason} title={reason?t(reason):undefined}>{t(`studio.run.pipe.${id}`)}</option>;});
@@ -2706,7 +2728,7 @@ const promptTools=forgeContext&&<>
        {refsTab&&<button ref={referencesButton} type="button" className="wb-dock-action wb-wide" data-open-references aria-haspopup="dialog" aria-expanded={referencesOpen} onClick={()=>setReferencesOpen(true)} onDragOver={e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG))e.preventDefault();}} onDrop={e=>{const item=draggedItem(e.dataTransfer);if(item){e.preventDefault();setRolePick(item);setReferencesOpen(true);}}}>{t('studio.run.dock.references')} · {refs.length+refmods.length+(firstFrame?1:0)+(lastFrame?1:0)+(videoSource?1:0)}</button>}
        {isH3Video(videoFamily)&&(pipeline==='v2v'||pipeline==='ref2v')&&!/ref2va/i.test(checkpoint)&&<p className="wb-resolution-hint wb-wide">{t('studio.run.video.ref2vaHint')}</p>}
        {forgeContext&&onOpenPromptForge&&<button type="button" className="wb-dock-action wb-wide" data-open-prompt-forge onClick={onOpenPromptForge}>{t('studio.tab.forge')}</button>}
-       {dialsHere&&<button ref={dialsButton} type="button" className="wb-dock-action wb-wide" data-open-dials aria-haspopup="dialog" aria-expanded={showDials} onClick={()=>{setDialsOpen(true);if(native&&endpoint.trim())void refreshChoices(false);}}>{t('studio.run.dock.dials')}{dockBadge(activeDials(dials).length)}</button>}
+       {dialsHere&&<button ref={dialsButton} type="button" className="wb-dock-action wb-wide" data-open-dials aria-haspopup="dialog" aria-expanded={showDials} onClick={()=>{setDialsOpen(true);if(native&&endpoint.trim())void refreshChoices(false);}}>{t('studio.run.dock.dials')}{dockBadge(activeDials(dials).length,activeDials(dials).map(r=>r.dial))}</button>}
        {continuityAvailable&&<button ref={continuityButton} type="button" className="wb-dock-action wb-wide" data-continuity-open aria-haspopup="dialog" aria-expanded={continuityOpen} data-continuity-enabled={continuityOn} onClick={()=>setContinuityOpen(true)}>{t(continuityLtx?(continuityOn?'studio.run.dock.story':'studio.run.dock.storyOff'):continuityOn?'studio.run.dock.continuity':'studio.run.dock.continuityOff')}</button>}
        {continuityAvailable&&moviePlan&&<p className="wb-resolution-hint wb-wide" data-movie-plan-notice>{t('studio.run.cont.movie',{count:String(moviePlan.plan.steps.length)})} <button type="button" className="wb-dock-action" data-movie-plan-release disabled={autoPlan||resolving||!!planRun.current||!!current} onClick={movie.release}>{t('studio.run.cont.movieRelease')}</button></p>}
        {frameVideo&&<p className="wb-resolution-hint wb-wide">{lastFrame?<>{t('studio.run.video.lastFrame')}: <strong>{lastFrame.name}</strong> <button type="button" aria-label={t('studio.run.cont.remove')} title={t('studio.run.cont.remove')} onClick={()=>removeVideoRole('last')}>✕</button></>:t('studio.run.video.lastFrameHint')}</p>}
@@ -2812,6 +2834,7 @@ const promptTools=forgeContext&&<>
      {native&&modelsDir&&<label className="model-view-all" title={t('studio.run.backendOnlyLorasHelp')}><input type="checkbox" data-backend-only-loras checked={backendOnlyView} onChange={e=>{setBackendOnlyView(e.target.checked);setFolders(old=>({...old,loras:''}));}}/>{t('studio.run.backendOnlyLoras')}</label>}
     </>}</>}/><button type="button" className="wb-dock-action" data-run-load aria-describedby={indexGapCount?'studio-index-gap':undefined} data-attention={indexGapCount?'':undefined} disabled={!native||busy||(!modelsDir&&!endpoint.trim())} onClick={()=>void load()}>{t(models||(dockTab==='loras'&&backendOnlyCount>0)?'studio.run.reload':'studio.run.load')}</button></>}
    </div>}
+   {!!openItems?.count&&<p className="wb-dock-summary" data-dock-summary><span>{changedText(openItems.count,openItems.names)}</span><button type="button" className="wb-dock-action" data-dock-reset onClick={()=>setAsk({message:t('studio.run.dock.resetConfirm',{names:openItems.names.join(', ')}),run:openItems.reset})}>{t('studio.run.dock.reset')}</button></p>}
    {indexGapCount>0&&<p id="studio-index-gap" className="field-help wb-index-gap" role="status" data-index-gap={indexGapCount}>{t('studio.run.indexGap',{count:indexGapCount})}</p>}
     {bulkFamilyOpen&&<BulkFamilyDialog models={bulkTargets} root={modelsDir!} onClose={()=>setBulkFamilyOpen(false)} onUpdated={paths=>setBulkPaths(old=>new Set([...old].filter(path=>!paths.includes(path))))}/>}
    {notesVisited.current&&<div className="wb-dock-panel wb-notes-panel" hidden={dockTab!=='notes'}><PromptNotesPanel

@@ -4,7 +4,7 @@ import { I18nProvider } from '../../i18n/I18nProvider';
 import { LanguageSetting } from './LanguageSetting';
 import { PromptTagOptions } from '../studio/PromptTagOptions';
 import { QuickSettings } from '../studio/QuickSettings';
-import { usePromptTools, reportPromptSpellcheckError } from '../../lib/promptTools';
+import { usePersonalWords, usePromptTools, reportPromptSpellcheckError } from '../../lib/promptTools';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>false)}));
 function Probe(){const tools=usePromptTools();return <output data-testid="tools">{JSON.stringify({language:tools.language,spellcheck:tools.spellcheck,autocomplete:tools.autocomplete})}</output>;}
@@ -109,4 +109,17 @@ test.each([false,true])('tag options preserve the setup autocomplete choice %s t
  fireEvent.click(screen.getByRole('button',{name:'Tag autocomplete options'}));
  dialog=screen.getByRole('dialog');
  expect((dialog.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(enabled);
+});
+test('the personal dictionary lists words under Language and removing one takes effect in an open view',()=>{
+ localStorage.setItem('deas.pref.prompt.dictionary',JSON.stringify(['Krea','photorealistic']));
+ function Words(){return <output data-testid="words">{usePersonalWords().words.join(',')}</output>;}
+ render(<I18nProvider><LanguageSetting/><Words/></I18nProvider>);
+ const list=screen.getByRole('group',{name:'My dictionary'});
+ expect([...list.querySelectorAll('li > span')].map(e=>e.textContent)).toEqual(['Krea','photorealistic']);
+ fireEvent.click(screen.getByRole('button',{name:'Remove “Krea” from the dictionary'}));
+ expect(screen.getByTestId('words').textContent).toBe('photorealistic');
+ expect(localStorage.getItem('deas.pref.prompt.dictionary')).toBe('["photorealistic"]');
+ fireEvent.click(screen.getByRole('button',{name:'Remove “photorealistic” from the dictionary'}));
+ expect(list.textContent).toContain('No words yet.');
+ expect(list.querySelector('ul')).toBeNull();
 });

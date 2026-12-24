@@ -4,7 +4,7 @@ import { forwardRef, useEffect, useId, useLayoutEffect, useRef, useState, type T
 import { isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
 import { forgeError, tagSearch, type TagSuggestion } from '../../lib/forge';
-import { spellcheckSuggest, usePromptTools } from '../../lib/promptTools';
+import { spellcheckSuggest, usePersonalWords, usePromptTools } from '../../lib/promptTools';
 import { useSpellcheck, type SpellMark } from '../../lib/spellcheck';
 import './promptTextarea.css';
 
@@ -20,6 +20,8 @@ function replacement(el: HTMLTextAreaElement, tag: string) {
   return { value: el.value.slice(0, start) + leading + tag + trailing + el.value.slice(end), caret: start + leading.length + tag.length };
 }
 
+/** Keyboard selection in the suggestion list stays in sight; a stable ref runs once per newly selected entry. */
+const keepInView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: 'nearest' });
 const commonPrefix = (a: string, b: string) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n; };
 const commonSuffix = (a: string, b: string, floor: number) => { let n = 0; while (n < a.length - floor && n < b.length - floor && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; };
 /** Typed through the editing command so Ctrl+Z can take it back: assigning `value` wipes the undo stack. `whole` is the fallback where that command is missing. */
@@ -54,6 +56,7 @@ export const PromptTextarea = forwardRef<HTMLTextAreaElement, PromptTextareaProp
   const mirror = useRef<HTMLDivElement>(null);
   const [fix, setFix] = useState<{ mark: SpellMark; items: string[] | null } | null>(null);
   const [fixCursor, setFixCursor] = useState(0);
+  const personal = usePersonalWords();
   // Render-time scope also rejects promises resolved before effect cleanup runs.
   const scope = JSON.stringify([root, target, tools.autocomplete, tools.spellcheck, tools.language, tagOptions, props.disabled, props.readOnly, props.value, props.maxLength]);
   const latest = useRef(scope);
@@ -96,6 +99,7 @@ export const PromptTextarea = forwardRef<HTMLTextAreaElement, PromptTextareaProp
     el.setSelectionRange(mark.start + word.length, mark.start + word.length);
     sync();
   };
+  const addWord = () => { personal.add(fix!.mark.word); setFix(null); local.current?.focus(); };
 
   useEffect(() => {
     const request = ++generation.current;
@@ -167,8 +171,10 @@ export const PromptTextarea = forwardRef<HTMLTextAreaElement, PromptTextareaProp
         if (fix) {
           const items = fix.items ?? [];
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setFix(null); return; }
-          if (items.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setFixCursor(i => (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length); return; }
-          if (items.length && e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); applyFix(items[fixCursor]); return; }
+          // The entry after the suggestions adds the word; keys reach it only once the suggestions are in.
+          const count = fix.items ? items.length + 1 : 0;
+          if (count && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setFixCursor(i => (i + (e.key === 'ArrowDown' ? 1 : count - 1)) % count); return; }
+          if (count && e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (fixCursor < items.length) applyFix(items[fixCursor]); else addWord(); return; }
         }
         // Ctrl+. opens suggestions for the misspelled word under the caret (keyboard twin of right-click).
         if ((e.ctrlKey || e.metaKey) && e.key === '.' && marks.length) { const mark = markAt(e.currentTarget.selectionStart); if (mark) { e.preventDefault(); openFix(mark); return; } }
@@ -183,7 +189,8 @@ export const PromptTextarea = forwardRef<HTMLTextAreaElement, PromptTextareaProp
     {fix && <ul className="prompt-suggestions prompt-fixes" role="listbox" aria-label={t('spellcheck.suggestions', { word: fix.mark.word })}>
       {fix.items === null ? <li className="prompt-fix-none">…</li>
         : fix.items.length === 0 ? <li className="prompt-fix-none">{t('spellcheck.noSuggestions')}</li>
-        : fix.items.map((item, i) => <li key={item} role="option" aria-selected={fixCursor === i} onMouseDown={e => { e.preventDefault(); applyFix(item); }}><span>{item}</span></li>)}
+        : fix.items.map((item, i) => <li key={item} ref={fixCursor === i ? keepInView : undefined} role="option" aria-selected={fixCursor === i} onMouseDown={e => { e.preventDefault(); applyFix(item); }}><span>{item}</span></li>)}
+      <li role="option" className="prompt-fix-add" data-spell-add="" aria-selected={fixCursor === fix.items?.length} onMouseDown={e => { e.preventDefault(); addWord(); }}><span>{t('spellcheck.addWord', { word: fix.mark.word })}</span></li>
     </ul>}
     {hits.length > 0 && (tagOptions.floating?createPortal(suggestions,local.current?.closest('dialog[open]')??document.body):suggestions)}
     {error && <p className="error-message prompt-error" role="alert">{t(error)}</p>}

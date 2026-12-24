@@ -26,6 +26,8 @@ export interface SearchEntry {
   aliases?: readonly string[];
   /** Locale key explaining why the control does not apply right now. */
   reason?: string;
+  /** Works on whatever is on screen: choosing it must not switch the view. */
+  inPlace?: boolean;
 }
 
 const studio: SearchView = 'studio';
@@ -457,6 +459,9 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'library.notes', target: '[data-catalog-detail-notes]', aliases: ['catalog personal notes'] },
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'library.editTags', target: '[data-catalog-detail-tags]', aliases: ['catalog edit tags'] },
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'downloads.basket', target: '.download-start-all', aliases: ['catalog download selected files'] },
+  { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.dock', label: 'studio.run.dock.reset', target: '[data-dock-reset]', aliases: ['reset panel', 'changed settings', 'clear loras', 'reset options', 'turn off post-processing', 'badge'], reason: 'studio.run.dock.resetNone' },
+  // Find in the current view (Ctrl+F)
+  { view: studio, inPlace: true, tab: 'find.everywhere', section: 'search.title', label: 'find.title', target: '[data-find-input]', aliases: ['ctrl+f', 'find in page', 'find text', 'highlight', 'find in view'] },
   // Comfy
   { view: 'comfy', tab: 'setup.tab.comfy', section: 'setup.comfy.title', label: 'setup.comfy.title', target: 'iframe', aliases: ['workflow', 'editor'], reason: 'search.reason.backend' },
   // Backend
@@ -535,6 +540,7 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'backend', tab: 'settings.button', section: 'setup.backendLifecycle.title', label: 'setup.updateDocs', target: '[data-setup-action="update-docs"]', aliases: ['documentation', 'docs', 'refresh docs', 'version'], reason: 'search.reason.installed' },
   { view: 'backend', tab: 'settings.button', section: 'setup.backendLifecycle.title', label: 'setup.previous', target: '[data-setup-action="comfy-previous"]', aliases: ['rollback', 'roll back', 'downgrade', 'undo update', 'previous version'], reason: 'search.reason.installed' },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.prompt.spellcheck', target: '[data-prompt-tool="spellcheck"]', aliases: ['spelling', 'dictionary'] },
+  { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.spellcheck.words', target: '[data-personal-dictionary]', aliases: ['personal dictionary', 'add to dictionary', 'custom words', 'word list', 'spelling'] },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.prompt.autocomplete', target: '[data-prompt-tool="autocomplete"]', aliases: ['tags', 'suggest', 'danbooru'] },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.models', target: '[data-folder="models"]', aliases: ['folder', 'directory'], reason: 'search.reason.installed' },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.input', target: '[data-folder="input"]', aliases: ['folder', 'directory'], reason: 'search.reason.installed' },
@@ -580,6 +586,7 @@ export interface RevealOutcome {
 
 /** Opens collapsed ancestors, scrolls to the control and flashes it; reports a currently disabled control. */
 export function revealTarget(target: string): RevealOutcome {
+  if(target==='[data-find-input]'&&!document.querySelector(target))flushSync(()=>window.dispatchEvent(new Event('deas:find-open')));
   if(target==='[data-anima-lora-remap]'&&!document.querySelector(target))flushSync(()=>document.querySelector<HTMLButtonElement>('[data-open-lora-sets]')?.click());
   if(target==='[data-note-use-prompts]'||target==='[data-note-copy-main-prompts]')flushSync(()=>document.querySelector<HTMLButtonElement>('[data-dock-tab="notes"]:not([aria-selected="true"])')?.click());
   if(target==='[data-prompt-tag-options]'||target.startsWith('[data-tag-option='))flushSync(()=>document.querySelector<HTMLButtonElement>('[data-pane-toggle="prompt"][aria-expanded="false"]')?.click());

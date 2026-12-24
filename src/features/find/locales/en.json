@@ -1,0 +1,12 @@
+{
+  "find.title": "Find in this view",
+  "find.query": "Find in this view",
+  "find.placeholder": "Find text…",
+  "find.count": "{current} of {total}",
+  "find.none": "No matches",
+  "find.previous": "Previous match",
+  "find.next": "Next match",
+  "find.close": "Close find",
+  "find.frames": "Embedded pages such as the Comfy editor are not searched.",
+  "find.everywhere": "Every view"
+}

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { installSpellcheckDictionary, readSpellcheckStatus, usePromptTools, type SpellcheckStatus } from '../../lib/promptTools';
+import { installSpellcheckDictionary, readSpellcheckStatus, usePersonalWords, usePromptTools, type SpellcheckStatus } from '../../lib/promptTools';
+import './settings.css';
 
 /** Language follows the system until the user picks one; a custom pick is labelled and can be undone. */
 export function LanguageSetting() {
  const {t,locale,setLocale,custom,systemLocale,followSystemLocale,languages}=useI18n();
  const tools=usePromptTools();
+ const personal=usePersonalWords();
  const name=(id:string)=>languages.find(l=>l.id===id)?.name??id;
  // A missing dictionary offers its pinned Hunspell pair; nothing is fetched before the explicit click.
  const missing=tools.error==='settings.prompt.dictionaryMissing';
@@ -42,6 +44,11 @@ export function LanguageSetting() {
    {installed&&!tools.error&&<p role="status" className="field-help">{t('settings.spellcheck.installed')}</p>}
    {failed&&<p className="error-message" role="alert">{t('settings.spellcheck.failed')}</p>}
    {tools.error&&!missing&&<p className="error-message" role="alert">{t(tools.error)}</p>}
+   <div className="spellcheck-words" role="group" aria-label={t('settings.spellcheck.words')} data-personal-dictionary>
+    <strong>{t('settings.spellcheck.words')}</strong>
+    <p className="field-help">{t(personal.words.length?'settings.spellcheck.wordsHelp':'settings.spellcheck.wordsEmpty')}</p>
+    {personal.words.length>0&&<ul>{personal.words.map(word=><li key={word}><span>{word}</span><button type="button" className="action-button" aria-label={t('settings.spellcheck.removeWord',{word})} title={t('settings.spellcheck.removeWord',{word})} onClick={()=>personal.remove(word)}>✕</button></li>)}</ul>}
+   </div>
    <label className="download-check"><input type="checkbox" data-prompt-tool="autocomplete" checked={tools.autocomplete} onChange={e=>tools.update({autocomplete:e.target.checked})}/>{t('settings.prompt.autocomplete')}</label>
    <p className="field-help">{t('settings.prompt.autocompleteHelp')}</p>
   </div>

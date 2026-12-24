@@ -1,0 +1,12 @@
+{
+  "find.title": "Найти на этом экране",
+  "find.query": "Найти на этом экране",
+  "find.placeholder": "Найти текст…",
+  "find.count": "{current} из {total}",
+  "find.none": "Совпадений нет",
+  "find.previous": "Предыдущее совпадение",
+  "find.next": "Следующее совпадение",
+  "find.close": "Закрыть поиск",
+  "find.frames": "Встроенные страницы, например редактор Comfy, не просматриваются.",
+  "find.everywhere": "Любой экран"
+}

@@ -1,0 +1,12 @@
+{
+  "find.title": "Bu görünümde bul",
+  "find.query": "Bu görünümde bul",
+  "find.placeholder": "Metin bul…",
+  "find.count": "{current} / {total}",
+  "find.none": "Eşleşme yok",
+  "find.previous": "Önceki eşleşme",
+  "find.next": "Sonraki eşleşme",
+  "find.close": "Aramayı kapat",
+  "find.frames": "Comfy düzenleyicisi gibi gömülü sayfalarda arama yapılmaz.",
+  "find.everywhere": "Her görünüm"
+}

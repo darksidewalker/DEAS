@@ -1,0 +1,14 @@
+/* Ctrl+F. Fixed overlays only: opening the bar never moves the view it searches. */
+/* The bar can sit inside a dialog; it must not become a flex or grid item of it. */
+.find-root { display: contents; }
+.find-bar { position: fixed; top: 44px; right: 16px; z-index: 1100; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--chalk); box-shadow: 0 8px 24px rgb(var(--shadow-rgb) / 0.35); font-size: 12px; }
+.find-bar input { flex: 1 1 10rem; width: 16rem; min-width: 6rem; }
+.find-count { min-width: 5.5rem; text-align: center; color: var(--muted); }
+.find-bar button { padding: 3px 9px; }
+.find-note { flex-basis: 100%; max-width: 24rem; color: var(--muted); }
+.find-layer { position: fixed; left: 0; top: 0; z-index: 1099; pointer-events: none; }
+.find-box { position: fixed; border-radius: 2px; background: rgb(255 213 74 / 0.38); pointer-events: none; }
+.find-box.is-current { background: rgb(255 140 26 / 0.5); outline: 2px solid #ff8c1a; }
+/* Marker colors stay literal, like a browser's: they must read on every colour scheme. */
+::highlight(deas-find) { background-color: #ffd54a; color: #111; }
+::highlight(deas-find-current) { background-color: #ff8c1a; color: #111; }
