@@ -104,6 +104,10 @@ export default function App(){
  const [wizardSam,setWizardSam]=useState<string>();
  // What Generate is running; the wizards hand nothing over meanwhile.
  const [wizardBusy,setWizardBusy]=useState<WizardBusy>('');
+ // Beginner and Advanced swap Generate's inputs, LoRAs and plan. Doing that under a running movie would end its chain after the
+ // current scene, or build the next scene from the other view's references.
+ const chainRunning=wizardBusy==='movie';
+ const changeExperience=useCallback((next:Experience)=>{if(!chainRunning||experience==='unset')setExperience(next);},[chainRunning,experience,setExperience]);
  // Generate's current draft, the Grid wizard's starting point.
  const [gridBase,setGridBase]=useState<GridBase>();
  const prepareWizard=useCallback((handoff:Omit<WizardHandoff,'n'>)=>setWizardHandoff(previous=>({...handoff,n:(previous?.n??0)+1})),[]);
@@ -156,7 +160,7 @@ export default function App(){
  const selected=builtinPlugins.find(p=>p.id===active);
  return <div className="studio-shell" ref={shellRef}>
   <main id="workspace">
-   <AiOSetup experience={experience} onExperience={setExperience} beginnerPage={beginnerPage} onBeginnerPage={setBeginnerPage} studioTab={tab} onStudioTab={setTab} onStudioActiveChange={setStudioActive} onConnectExisting={connectExisting} onEnvironment={setEnvironment} studio={<div id="studio-workspace" className="studio-workspace">
+   <AiOSetup experience={experience} onExperience={changeExperience} experienceLocked={chainRunning} beginnerPage={beginnerPage} onBeginnerPage={setBeginnerPage} studioTab={tab} onStudioTab={setTab} onStudioActiveChange={setStudioActive} onConnectExisting={connectExisting} onEnvironment={setEnvironment} studio={<div id="studio-workspace" className="studio-workspace">
     <div className="studio-columns">
     <div className="studio-main">
     <div className="studio-generate-host" hidden={tab==='forge'||tab==='chat'||tab==='analysis'||wizardsVisible||tab==='tve'||tab==='monitor'}><Workbench beginner={beginner} beginnerPage={beginnerPage} onBeginnerPage={setBeginnerPage} planVisible={tab==='map'} endpoint={endpoint} ownedBackend={endpoint===ownedEndpoint} roots={roots} root={environment?.root} incoming={sent} onCanvasContext={setForgeCanvasContext} onOpenVideoPost={()=>setTab('tve')} forgeHost={forgeHost} forgeActive={studioActive&&tab==='forge'} onOpenPromptForge={()=>setTab('forge')} onH3ForgeAvailable={setH3ForgeAvailable} chatRender={chatRender} onChatRender={chatRendered} onChatStudio={setChatStudio} onAnalyze={analyze} onFrameActions={fn=>{frameActions.current=fn;}} wizard={wizardHandoff} onWizardApplied={wizardApplied} onSamAvailability={setWizardSam} onWizardBusy={setWizardBusy} onGridBase={setGridBase}/></div>

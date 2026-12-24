@@ -440,6 +440,25 @@ it('lists Movie Maker next to Replace and swaps the form without touching Replac
 });
 
 const openMood = () => fireEvent.click(screen.getByRole('button', { name: /^Mood/ }));
+it('a run started in one form is not shown as the progress or result of another', async () => {
+  const onPrepare = vi.fn();
+  const at = (more: object = {}) => <I18nProvider><DarkWizards active roots={{ models: '/m', input: '/in' }} onPrepare={onPrepare} sam="" {...more}/></I18nProvider>;
+  const view = render(at());
+  await choosePicture();
+  type('Replace what', 'the red car'); type('With what', 'a blue bicycle');
+  fireEvent.click(document.querySelector('[data-wizard-run]')!);
+  expect(onPrepare).toHaveBeenCalledTimes(1);
+  view.rerender(at({ handoff: 1, busy: 'wizard', outcome: { n: 1, run: { state: 'running', value: 4, max: 20 } } }));
+  expect(document.querySelector('[data-wizard-run-state="running"]')).not.toBeNull();
+  openMood();
+  expect(document.querySelector('[data-wizard-run-state]')).toBeNull();
+  // It cannot start its own run meanwhile, and says why.
+  expect((document.querySelector('[data-wizard-run]') as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText('A wizard run is in progress …')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /^Replace/ }));
+  expect(document.querySelector('[data-wizard-run-state="running"]')).not.toBeNull();
+});
+
 it('Mood restyles with Qwen from the picked looks and needs only a picture and a look', async () => {
   const { onPrepare } = ui();
   openMood();

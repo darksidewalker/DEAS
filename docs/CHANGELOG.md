@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.32 (unreleased)
+
+- **Fixed: switching between Beginner and Advanced while a movie was being made** ended its seamless chain after the current scene, or put old references into the next one. The switch now waits until the running movie scene is finished and says so.
+- **Fixed: Grid cells could run as steps of a movie chain** that had only been prepared in Generate. A grid now releases such a chain, as every other wizard does.
+- **Fixed: Replace and Mood showed each other's progress and results**, and those of Movie Maker and Grid. With a video open in Replace, a foreign picture could even become its edited first frame.
+
 ## 0.4.31
 
 - **Added: Chat shows how full it is and asks before it gets too long.** A ring beside **Send** fills up as the model's context does: blue, amber from 70 %, red from 95 %, with the details on hover or keyboard focus. From 70 % your next message asks what to do before anything is sent: keep going, compact this chat (older messages become a summary for the model, you still see all of them) or continue in a new chat that starts from a summary. From 95 % *keep going* is no longer offered. Cancel gives your text and pictures back. Until now Ollama silently dropped the start of a long chat and answered from what was left; it now says the chat is too long. The numbers are estimates and deliberately high. Ported from PromptForge; eight languages.

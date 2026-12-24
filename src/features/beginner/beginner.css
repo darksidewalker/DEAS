@@ -1,5 +1,5 @@
 .aio-topbar .beginner-backend-tabs{flex:none}
-.experience-switch{display:flex;align-self:stretch;min-width:0;width:100%;margin:0;flex:none}
+.experience-switch{display:flex;flex-wrap:wrap;gap:4px;align-self:stretch;min-width:0;width:100%;margin:0;flex:none}
 .experience-switch button{display:grid;grid-template-columns:minmax(0,1fr) 36px minmax(0,1fr);align-items:center;gap:8px;width:100%;min-width:0;font-size:.72rem;padding:8px}
 .experience-switch button>span:last-child{text-align:right}
 .experience-track{display:block;position:relative;width:36px;height:20px;border:1px solid var(--line-strong);border-radius:20px;background:var(--field)}

@@ -94,6 +94,9 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const [videoModelPath, setVideoModelPath] = useState('');
   const [chain, setChain] = useState<number | 'next' | null>(null);
   const tab = useRef<HTMLElement>(null), scan = useRef(0);
+  /** Who sent the last hand-over: a wizard's id, 'movie' or 'grid'. */
+  const sender = useRef<{ n: number; who: string } | undefined>(undefined);
+  const send = (who: string, draft: Parameters<DarkWizardsProps['onPrepare']>[0]) => { sender.current = { n: (handoff ?? 0) + 1, who }; onPrepare(draft); };
   const zones = useRef<Record<Slot, HTMLDivElement | null>>({ target: null, object: null });
 
   const modelsRoot = roots?.models, extraKey = (roots?.extraModels ?? []).join('\n');
@@ -121,7 +124,9 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const ready = !!picture && !!chosen && !!model && wizardReady(strategy!, fields, withObject) && ((strategy!.source !== 'reference' && strategy!.edit !== 'resample') || !!pictureSize);
   const pending = !!handoff && outcome?.n !== handoff;
   // The wizard's own run: Generate submits and follows it; the wizard shows its progress and can stop only that job.
-  const run = !!handoff && outcome?.n === handoff ? outcome.run : undefined;
+  // Movie Maker, the Grid and the other forms use the same hand-over numbers; their progress and results are not this form's.
+  const foreign = sender.current?.n === handoff && sender.current?.who !== wizard?.id;
+  const run = !!handoff && outcome?.n === handoff && !foreign ? outcome.run : undefined;
   const running = run?.state === 'queued' || run?.state === 'running';
   // Between two shots the last report reads finished although the run is not; this is the reason shown meanwhile.
   const generateBusy = busy ? t(busyReasons[busy]) : '';
@@ -238,7 +243,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     const cfg = strategyCfg(s, family);
     if (sized && !canvas) { setError(t('wizards.picture.size')); return false; }
     setError(''); setSent({ n: (handoff ?? 0) + 1, picture });
-    onPrepare({ wizard: wizard.id, strategy: s.id, pipeline: s.pipeline, source: s.source, ...(s.edit ? { edit: s.edit } : {}),
+    send(wizard.id, { wizard: wizard.id, strategy: s.id, pipeline: s.pipeline, source: s.source, ...(s.edit ? { edit: s.edit } : {}),
       model: { name: model.name, path: model.path }, picture,
       // Reference edits make the picture reference 1 themselves; a masked edit lists it explicitly so the prompt's `image 1` exists there too.
       ...(withObject && object ? { references: s.source === 'reference' ? [object] : [picture, object] } : {}),
@@ -253,14 +258,14 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     const m = videoChoice.method;
     const size = videoModel.family ? wizardCanvas(videoModel.family, { width: clip.width, height: clip.height }) : undefined;
     setError('');
-    onPrepare({ wizard: wizard.id, strategy: m.id, pipeline: m.pipeline, source: 'video', model: { name: videoModel.name, path: videoModel.path }, picture: frame,
+    send(wizard.id, { wizard: wizard.id, strategy: m.id, pipeline: m.pipeline, source: 'video', model: { name: videoModel.name, path: videoModel.path }, picture: frame,
       ...(m.pipeline === 'v2v' ? { sourceVideo: { name: clip.name, path: clip.path, src: clip.src }, sourceStrength: m.sourceStrength } : {}),
       positive: videoPrompt(m, fields), ...(size ? { size } : {}), ...(clipSeconds ? { seconds: clipSeconds } : {}), run: true });
   };
   // A finished frame run in video mode is the edited first frame; when it was started by *Run both steps*, the video step follows.
   useEffect(() => {
     const r = outcome?.run;
-    if (!clip || !outcome || !r) return;
+    if (!clip || !outcome || !r || (sender.current?.n === outcome.n && sender.current.who !== wizard?.id)) return;
     if (r.state === 'succeeded' && r.picture && !r.picture.video) {
       const frame = { name: r.picture.path.split(/[\\/]/).pop() ?? 'frame.png', path: r.picture.path, src: convertFileSrc(r.picture.path) };
       setEditedFrame(frame);
@@ -311,8 +316,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
         {gridWorking && <span className="movie-working" data-grid-working-pick><span className="movie-working-dot" aria-hidden="true"/>{gridWorking}</span>}
       </button>
     </nav>
-    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onWorking={setMovieWorking} onRunning={setMovieRunning} busyReason={generateBusy}/></div>}
-    {gridOpened.current && <div className="wizards-movie-host" hidden={!gridOpen} data-grid-host><GridWizard base={gridBase} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onOpenGenerate={onOpenGenerate} onWorking={setGridWorking} busyReason={planBusy}/></div>}
+    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={draft => send('movie', draft)} outcome={outcome} handoff={handoff} onWorking={setMovieWorking} onRunning={setMovieRunning} busyReason={generateBusy}/></div>}
+    {gridOpened.current && <div className="wizards-movie-host" hidden={!gridOpen} data-grid-host><GridWizard base={gridBase} onPrepare={draft => send('grid', draft)} outcome={outcome} handoff={handoff} onOpenGenerate={onOpenGenerate} onWorking={setGridWorking} busyReason={planBusy}/></div>}
     {!movie && !gridOpen && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
       <div className="forge-card-head"><h3 className="forge-card-title">{t(`wizards.${wizard.id}.name`)}</h3></div>
       <div className={`wizards-pictures${slots.length > 1 ? ' is-pair' : ''}`}>{slots.map(zone)}</div>
@@ -406,7 +411,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
         {run.error && <p className="error-message" role="alert" data-wizard-run-error>{run.error}</p>}
       </div>}
       {error && <p className="error-message" role="alert">{error}</p>}
-      {outcome?.error && outcome.n === handoff && <p className="error-message" role="alert" data-wizard-outcome>{outcome.error}</p>}
+      {outcome?.error && outcome.n === handoff && !foreign && <p className="error-message" role="alert" data-wizard-outcome>{outcome.error}</p>}
     </div>}
   </section>;
 }

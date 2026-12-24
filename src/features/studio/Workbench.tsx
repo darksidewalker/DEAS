@@ -1948,6 +1948,8 @@ const promptTools=forgeContext&&<>
   const start=cell.preset?Object.fromEntries(Object.entries(held.settings).map(([key,value])=>[key,Object.hasOwn(cell.preset!.settings,key)&&!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)?mergeSetting(value,cell.preset!.settings[key]):value])):held.settings;
   if(cell.preset&&Object.keys(cell.preset.settings).some(key=>!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)&&!Object.hasOwn(held.settings,key))){fail('grid.run.preset');return;}
   if(!applyStudioSettings(start)){fail(cell.preset?'grid.run.preset':'grid.run.restore');return;}
+  // A chain that was only prepared would turn the cells into its steps; like any other hand-over, a cell releases it.
+  if(moviePlan){setAutoPlan(false);movie.release();}
   setHistoryDraft(null);setBrowsed(null);setSelectedJob('');
   setCheckpoint(m.name);setModelIdentity(identity(m));
   if(familyOf(m)!==familyOf(held.model))startingSettings(m);
