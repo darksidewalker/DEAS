@@ -2995,6 +2995,46 @@ fn as_listed_outputs<'a>(entry: &'a Value, graph: &Value) -> std::borrow::Cow<'a
 
 /// Civitai links resources only by hash from an A1111 `parameters` chunk, which core
 /// `SaveImage` cannot write; the DaSiWa saver (Output package) adds it beside `prompt`/`workflow`.
+/// Core node that picks where Qwen Image 2.1 keeps its text/reference prefix cache.
+pub(crate) const QWEN21_CACHE_NODE: &str = "QwenImage21Cache";
+
+/// Keep Qwen Image 2.1 off Core's automatic prefix cache (issue #119).
+///
+/// Since ComfyUI 0.48.x the default (`auto`) cache goes through dynamic-VRAM writable weights and
+/// silently corrupts pictures above about 1 MP on some 16 GB cards (Comfy-Org/ComfyUI#18469, open);
+/// an explicit device takes the older path, which the reports there call clean. `gpu` recomputes the
+/// prefix when it does not fit, so it needs no extra RAM and cannot run out of VRAM. The result is
+/// bit-identical where `auto` works (measured, docs/VERIFICATION.md). Remove once upstream is fixed.
+fn qwen21_cache(graph: &mut Value, nodes: &Value, intent: &Value) {
+    // `qwen_image` is the encoder type of the two Qwen Image 2.1 families only.
+    if intent["diffusion"]["clipType"] != "qwen_image"
+        || !nodes
+            .as_array()
+            .is_some_and(|n| n.contains(&json!(QWEN21_CACHE_NODE)))
+        || !matches!(
+            graph["1"]["class_type"].as_str(),
+            Some("UNETLoader" | "UnetLoaderGGUF")
+        )
+    {
+        return;
+    }
+    let Some(graph) = graph.as_object_mut() else {
+        return;
+    };
+    let loader = json!(["1", 0]);
+    for node in graph.values_mut() {
+        if let Some(inputs) = node["inputs"].as_object_mut() {
+            for value in inputs.values_mut().filter(|value| **value == loader) {
+                *value = json!(["QC", 0]);
+            }
+        }
+    }
+    graph.insert(
+        "QC".into(),
+        json!({"class_type":QWEN21_CACHE_NODE,"inputs":{"model":loader,"device":"gpu","dtype":"default"}}),
+    );
+}
+
 fn civitai_saver(graph: &mut Value, nodes: &Value, intent: &Value) {
     let has = |n: &str| nodes.as_array().is_some_and(|a| a.iter().any(|v| v == n));
     if !(has("DaSiWa_MetadataImageSaver") && has("DaSiWa_MetadataConfig")) {
@@ -3436,6 +3476,8 @@ impl Jobs {
             let sam3_video = crate::jobs_sam3_video::is_video_mask(&intent);
             let sam3 = crate::jobs_sam3::is_sam3(&intent) || sam3_video;
             if !video && !music && !sam3 {
+                // Before the saver: its metadata node must keep pointing at the loader itself.
+                qwen21_cache(&mut graph, &allow["nodes"], &intent);
                 civitai_saver(&mut graph, &allow["nodes"], &intent);
                 preview_saver(&mut graph, &intent)?;
                 if intent.get("faceRefine").is_some() && allow["faceRefineStill"] != true {

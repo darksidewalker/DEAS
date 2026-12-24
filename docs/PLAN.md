@@ -916,6 +916,7 @@ Landed 0.4.2: the DEAS-side gap was the reference cap — native image reference
 Acceptance (remaining):
 - [x] Expose the core `resolution` knob (reference resize, default 1024) as an intent field — **owner decision 2026-12-15: expose** — landed 2026-12-15, evidence: [VERIFICATION](VERIFICATION.md#md-12--the-qwen-image-21-resolution-knob-as-an-intent-field-slice--gates-2026-12-15). Gloss correction: the recorded "the node default stays the fallback" predates the 0.1.48 code fact — DEAS has passed `resolution: 0` since then (with the QR scale pinning the first reference to the canvas); a 1024 fallback would silently resize every existing reference row and break that geometry law, so **unset keeps the 0.1.48 law** and the knob only takes effect when set. Studio has no control (owner decision 2026-12-15, option b): with the knob unset the QR pin already scales the first reference to the resolution selection's canvas, so the qwen references and output follow the selected resolution; the `resolution` knob stays Agent-API/Chat-only and a Studio override input was declined as redundant for the common case.
 - [ ] Owner-run GPU acceptance (a 16-reference edit, one alpha reference, 2K canvas) recorded in VERIFICATION.md.
+- [ ] Issue #119: DEAS sets `QwenImage21Cache` to `gpu` because Core's `auto` prefix cache corrupts pictures on some 16 GB cards (Comfy-Org/ComfyUI#18469, open). Confirm on an affected card (the reporter has a 16 GB card on Windows); remove `qwen21_cache` in `jobs.rs` once upstream is fixed.
 
 #### MD-13 · SANA-Video 2.5
 
@@ -1506,6 +1507,7 @@ Acceptance:
 
 - Git bootstrap, or removal of the external Git prerequisite; full FFmpeg/attention-extension provisioning.
 - Interrupted-install repair/resume; staged environment upgrade with rollback (reinstall replaces the venv, which is not rollback).
+- Go back to an earlier ComfyUI after an update made things worse (asked in issue #119). Today the ComfyUI ref can be chosen only for a new environment; every update fetches the recorded ref (`master`). Needs the owner's decision on the form: one step back to the previous revision, or a free choice of release. Either has to reinstall that revision's own requirements (`comfy-kitchen`, `comfy-aimdo`), because the checkout alone does not undo an update.
 - Pin the DaSiWa node-pack ref. It is cloned from `main` with the revision recorded but not user-selected, which falls short of the explicit-updates decision.
 - Settings relocation on Windows (`settings_move.rs` rejects non-Linux).
 

@@ -1,5 +1,19 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Qwen Image 2.1 after ComfyUI 0.50, issue #119 (2026-12-24)
+
+Throwaway backend on Linux (32 GB test GPU, Torch 2.14.1+cu130, no custom nodes), one prompt, euler/simple, 25 steps, CFG 1, text-to-image and one-reference edits at 1024, 1440 and 2048 px square.
+
+| Compared | Result |
+| --- | --- |
+| ComfyUI 0.50.0 with cache unset, `gpu`, `off` (INT8 base, 2048 px) | bit-identical, also with 16 GB of the card held by another process |
+| 0.50.0 / kitchen 0.2.45 against 0.48.0 / kitchen 0.2.43 (INT8 and an FP16 copy of Turbo) | 45 dB or better at the same settings; no visible fault |
+| 0.50.0 with `--use-ck-attention --fast fp16_accumulation` | other details, no visible fault |
+
+**The reported corruption was not reproduced.** The choice of `gpu` rests on the open upstream report (16 GB card, Windows, *auto* corrupt, *gpu*/*cpu*/*off* clean), not on a before/after here. The graph change itself is covered by a Rust test.
+
+Seen on the way, in every version: editing a picture this model made **with the same seed at the same size** gives burnt colours and hard, shard-like edges, because the edit starts from the noise the picture came from. Another seed is clean.
+
 ## LTX multi-pass continuity seam (2026-12-23)
 
 LTX 2.3 INT8, 768x512, euler, 8 steps, 73-frame take continued to 145 frames (overlap 25), throwaway backend on Linux. Five street clips (seeds 7-11), a running dog, a talking man. Value: largest frame change at frames 71-82 divided by the take's median.

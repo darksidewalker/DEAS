@@ -231,7 +231,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         "LoraLoader" | "LoraLoaderModelOnly" => "lora-patch",
         "MAIDialRack" | "MAIDialHoldMap" => "dial-patch",
         "ModelAttentionBackend" | "PathchSageAttentionKJ" => "attention-setup",
-        "EasyCache" | "LazyCache" => "cache-setup",
+        "EasyCache" | "LazyCache" | "QwenImage21Cache" => "cache-setup",
         "TorchCompileModel" => "compile-setup",
         "MiniMaxChunkFeedForward" | "LTXVChunkFeedForward" | "WanChunkFeedForward" => {
             "feed-forward-chunking"

@@ -7332,6 +7332,42 @@ fn qwen_native_references_encode_both_prompts_and_exact_first_reference_latent()
 }
 
 #[test]
+fn qwen21_leaves_cores_automatic_prefix_cache_when_the_backend_has_the_node() {
+    let listed = json!([QWEN21_CACHE_NODE]);
+    let mut i = qwen_intent();
+    i["loras"] = json!([{"name":"a.safetensors","strength":1.0}]);
+    let compiled = compile(&i).unwrap();
+    let mut g = compiled.clone();
+    qwen21_cache(&mut g, &listed, &i);
+    assert_eq!(
+        g["QC"],
+        json!({"class_type":"QwenImage21Cache","inputs":{"model":["1",0],"device":"gpu","dtype":"default"}})
+    );
+    // Everything that read the loader reads the patched model; nothing else changes.
+    assert_eq!(g["L1"]["inputs"]["model"], json!(["QC", 0]));
+    assert_eq!(g["5"], compiled["5"]);
+    g["L1"]["inputs"]["model"] = json!(["1", 0]);
+    g.as_object_mut().unwrap().remove("QC");
+    assert_eq!(g, compiled);
+    // Without a LoRA the sampler itself reads it.
+    let plain = qwen_intent();
+    let mut g = compile(&plain).unwrap();
+    qwen21_cache(&mut g, &listed, &plain);
+    assert_eq!(g["5"]["inputs"]["model"], json!(["QC", 0]));
+    // An older backend and every other family keep their graph.
+    let mut g = compiled.clone();
+    qwen21_cache(&mut g, &json!([]), &i);
+    assert_eq!(g, compiled);
+    let mut other = plain.clone();
+    other.as_object_mut().unwrap().remove("nativeImageReference");
+    other["diffusion"]["clipType"] = json!("krea2");
+    let krea = compile(&other).unwrap();
+    let mut g = krea.clone();
+    qwen21_cache(&mut g, &listed, &other);
+    assert_eq!(g, krea);
+}
+
+#[test]
 fn qwen_native_references_validate_schema_and_family_fail_closed() {
     let i = qwen_intent();
     for r in [
