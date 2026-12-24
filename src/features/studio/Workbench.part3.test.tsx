@@ -915,7 +915,8 @@ test('native resolution is one model-driven choice and migrates the removed 768p
  expect(Array.from(picker.options,o=>o.value)).not.toContain('auto');
  expect(Array.from(picker.options).filter(o=>o.textContent==='Native')).toHaveLength(1);
  expect(picker.value).toBe('model');
- expect((screen.getByLabelText('Width') as HTMLInputElement).value).toBe('1024');
+ // The model's size lands an effect after the picker names the model.
+ await waitFor(()=>expect((screen.getByLabelText('Width') as HTMLInputElement).value).toBe('1024'));
  fireEvent.click(screen.getByRole('button',{name:/qwen.safetensors/}));
  expect((screen.getByLabelText('Width') as HTMLInputElement).value).toBe('2048');
  expect((screen.getByLabelText('Height') as HTMLInputElement).value).toBe('2048');

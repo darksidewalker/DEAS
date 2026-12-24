@@ -1,5 +1,19 @@
 # News
 
+## 0.4.31
+
+- **Movie Maker's outline is yours to edit.** Change the story, style, cast, titles, lengths and beats before the scenes are written; add, remove and move scenes. After *Stop* only the scenes you changed are written again.
+- **Mood, a new Dark Wizard.** Gives a picture another light, world or art style from 38 looks, and shows it against the original.
+- **Back to previous ComfyUI.** If a ComfyUI update makes something worse, one button in Backend undoes it, with the matching packages.
+- **Qwen Image 2.1 on 16 GB cards.** DEAS no longer uses the ComfyUI cache that is suspected of drawing warped or burnt pictures since ComfyUI 0.49. Not confirmed on an affected card yet: please report.
+- **Long chats.** A ring shows how full a chat is; from 70 % Chat offers to shorten it or continue in a new one, instead of silently forgetting the start. Small prompt edits stay small, and an answer the server cut off is shown as an error.
+- **The chat LLM can leave the graphics card while DEAS renders** and come back afterwards: two switches in Backend → LLM, both off.
+- **Prompt Forge knows its characters better.** It keeps the form you ask for ("in her spirit form", "in a swimsuit"), and a silver-haired girl is no longer Silver from Pokémon.
+- **LTX:** streamed videos have sound again, and continuations made with 2 or 3 passes jump much less at the join.
+- **Windows:** search, ratings, tags and notes in Library → Media survive starring and moving files, and open files follow a renamed folder.
+- **Also new:** a filter field above the model lists; picking another model keeps your seed; RelayVSR starts a little softer with less flicker.
+- **Restart the backend once** after the update.
+
 ## 0.4.30
 
 - **Fixes the empty window of 0.4.29.** The 0.4.29 files for Linux and Windows opened without any interface. If you have 0.4.29, download 0.4.30 by hand once: the updater inside DEAS cannot open there. Settings, projects and media are untouched.

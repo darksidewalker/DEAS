@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.31 (unreleased)
+## 0.4.31
 
 - **Added: Chat shows how full it is and asks before it gets too long.** A ring beside **Send** fills up as the model's context does: blue, amber from 70 %, red from 95 %, with the details on hover or keyboard focus. From 70 % your next message asks what to do before anything is sent: keep going, compact this chat (older messages become a summary for the model, you still see all of them) or continue in a new chat that starts from a summary. From 95 % *keep going* is no longer offered. Cancel gives your text and pictures back. Until now Ollama silently dropped the start of a long chat and answered from what was left; it now says the chat is too long. The numbers are estimates and deliberately high. Ported from PromptForge; eight languages.
 - **Fixed: Chat no longer rewrites a prompt you only wanted to change a little.** With smaller models, "make the hair red in this prompt" went to the prompt writer, which wrote a whole new prompt. The chat instructions say to make such an edit directly, but DEAS's own tool notes ordered the model to use the writer for every request. Those notes now only describe what each tool does. The checkpoint selected in Generate is no longer meant as the answer to "which model is this prompt for?", so a larger model now nearly always asks when you name none; an 8B still often picks one itself. Asking for a change to the last picture works as before.

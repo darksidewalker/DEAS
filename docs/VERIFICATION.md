@@ -16,7 +16,7 @@ Seen on the way, in every version: editing a picture this model made **with the 
 
 **Back to previous ComfyUI, real run on Linux (CPU environment, 144 s):** installed through the real installer, updated from 0.48.0 to 0.50.0, then went back. ComfyUI returned to the exact 0.48.0 commit, `comfy-kitchen` from 0.2.45 to 0.2.43, the import check passed and the backend started. Afterwards no further step is offered. Not run: Windows, and a click through the packaged app.
 
-## Media index paths on Windows (2026-12-23, 0.4.31 working tree)
+## Media index paths on Windows (2026-12-23, 0.4.31)
 
 Windows test PC, temporary folders only, no real media database.
 
@@ -52,7 +52,7 @@ Also run with the shipped graph: a three-step chain (1.3 and 1.4 at its seams), 
 
 **Gates on this code:** typecheck, `test:core`, `test:ui` 3000, layout, fmt, clippy for Linux and the Windows target, Rust 2620 passed and 0 failed (one thread). `artifacts/` was not rebuilt.
 
-## Prompt Forge keeps the character form a brief asks for (2026-12-24, 0.4.31 working tree)
+## Prompt Forge keeps the character form a brief asks for (2026-12-24, 0.4.31)
 
 Checked on Windows 10 with Qwen3.8 27B (Q4_K_P) on a llama.cpp server, the same briefs through the real Prompt Forge writer, Illustrious and Anima, detail 2, 5 and 8. Count of prompts that contain the tag:
 
@@ -66,7 +66,7 @@ Checked on Windows 10 with Qwen3.8 27B (Q4_K_P) on a llama.cpp server, the same 
 
 On main the writer found Kurumi's form by itself through `search_tags`, but the look it was given was still her everyday one. Added after these runs, checked with unit tests and the bundled tag database but not with a model: ages and genders beside the name ("young Joseph Joestar"); who is meant is settled before the form, so "Hina in a swimsuit" without the series finds her too; a form without a look of its own in the character table borrows the usual one, except the figure. Known limit: with two characters named before the form, both can get it if both have a variant of that name.
 
-## Real-model GPU session on Linux and Windows (2026-12-23, 0.4.31 working tree)
+## Real-model GPU session on Linux and Windows (2026-12-23, 0.4.31)
 
 Owner-approved; finished the same day. Two throwaway ComfyUI backends ran at the same time: Linux (32 GB test GPU, 61 GB RAM, backend capped at 52 GB) and Windows 11 (16 GB test GPU, 32 GB RAM). Graphs came from the current Rust compiler, not from hand-made JSON. Direct backend runs: they prove generation, not clicks in the app. Evidence (graphs, intents, results, media, scripts): `artifacts/verification/gpu-session-20261223/` (ignored).
 
@@ -132,7 +132,7 @@ Owner-approved; finished the same day. Two throwaway ComfyUI backends ran at the
 
 **Not run:** Agent API battery (B-11), chat with a local GGUF (UX-06), a movie planned by a real language model, native clicks on Linux, OS dialogs. No model here for MD-08, MD-10, MD-11, RelayVSR x4 and MOSS turbo. Nobody has judged the clips by eye or ear except from still frames.
 
-## "Silver-haired" is a look, not a character (2026-12-24, 0.4.31 working tree)
+## "Silver-haired" is a look, not a character (2026-12-24, 0.4.31)
 
 Checked on Windows 10 with Qwen3.8 27B (Q4_K_P) on a llama.cpp server, the same briefs through the real Prompt Forge writer, Illustrious and Anima, detail 2, 5 and 8. "A silver-haired girl reading in a library" got `silver (pokemon)` in 6 of 6 prompts on main and in 0 of 7 now. "Silver from Pokemon, red hair" still gets him: 5 of 5 on main, 6 of 6 now. "A grey-eyed girl" was right on both.
 
@@ -151,7 +151,7 @@ e8d13a193ce3efe51538d92f956e5364daa76ee297a96110ccc029276a428926  BUILD-MANIFEST
 03987eb4e4146b76856f60e1ed5d6e1c4b25cf79139b369d7fb73faeec4657c5  deas-linux-amd64
 ```
 
-## A detail level's name is not a tag (2026-12-24, 0.4.31 working tree)
+## A detail level's name is not a tag (2026-12-24, 0.4.31)
 
 Checked with a real model (Qwen3.8 27B): it is rare. On main 1 of 12 Illustrious prompts at levels 5 and 7 kept `rich detail` (level 7 is "Rich"). With the change 1 of 12 at level 7 had it, and it was removed with the note `removed setting names rich detail`.
 
@@ -169,7 +169,7 @@ Local unsigned build of `fa31b2fa` in a separate worktree (no hosted CI); tag `v
 
 **Binaries.** glibc floor 2.39, `ldd` clean, both embed the current frontend bundle. **Not tested:** `deas.exe` was cross-built and never started on Windows; no GPU run of the new LTX scenes, clip refinement or streamed post output; no deb, AppImage or NSIS bundle.
 
-## An answer the LLM server cut off (2026-12-24, 0.4.31 working tree)
+## An answer the LLM server cut off (2026-12-24, 0.4.31)
 
 A local proxy closed a real streamed answer after 40 chunks. Main saved the half sentence as the finished answer; now it is the cut-off error and only the question stays in the history. In a release build on Windows 10 Chat showed the error, **Retry** then answered, and Stop kept the part written. Unit tests cover the OpenAI and Ollama shapes, a clean end without a finish reason, Stop, and the retry without a rejected field. Not run live: Ollama, Describe. Answers received whole (the Prompt Forge writer) and local GGUF models do not use this path.
 
@@ -184,7 +184,7 @@ Fresh gates on the release tree: `npm run typecheck` clean; `test:core` pass; Vi
 Not runtime-accepted (honest gaps): the cross-built `deas.exe` (its first real Windows launch is the acceptance test); a real native LTX 2.5 run through the app; a real LTX generation through the streaming saver on GPU; deb/AppImage/NSIS installers were skipped (no `patchelf`/`makensis` on the build host).
 
 
-## Chat instructions that clashed with the tools (2026-12-24, Windows, 0.4.31 working tree)
+## Chat instructions that clashed with the tools (2026-12-24, Windows, 0.4.31)
 
 The bundled chat prompt says a small edit to an existing prompt is made in the reply, without a tool. DEAS's `write_prompt` description and routing note said to call the tool for every prompt request. The tool texts in `forge/assistant.rs` now state facts; the bundled pack is unchanged. `the_bundled_chat_prompt_and_the_tools_agree` keeps the two in step.
 
@@ -210,7 +210,7 @@ Fresh gates on the release tree (one chain, private `TMPDIR`): `npm run typechec
 
 Not runtime-accepted (honest gaps): the cross-built `deas.exe` (its first real Windows launch is the acceptance test); a real KJNodes upgrade from the stale `d3cfe21` pin on a throwaway backend (owner acceptance via Backend → Upgrade on the existing environment); deb/AppImage/NSIS installers were skipped (no `patchelf`/`makensis` on the build host).
 
-## Long chats: the ring, the question, compact and new chat (2026-12-24, Windows, 0.4.31 working tree)
+## Long chats: the ring, the question, compact and new chat (2026-12-24, Windows, 0.4.31)
 
 **Before.** Nothing handled a chat longer than the context. Ollama (a 4B with `num_ctx` 1,024 and a 1,915-token chat) silently kept 1,003 tokens and answered wrongly; with `truncate: false` it refuses with HTTP 400, which Chat now sends and explains. llama.cpp behind llama-swap refused a 90,670-token chat with a raw HTTP 400 JSON error in the thread; the same chat now opens the question before anything is sent. A local GGUF already refused with its own "too long for the context" message (read from the code, not run).
 
