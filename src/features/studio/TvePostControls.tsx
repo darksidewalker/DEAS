@@ -54,6 +54,10 @@ export function describeVideoPost(v:VideoPost):string{
   v.frameGeneration&&(v.frameGeneration.engine==='rife'?`RIFE ${v.frameGeneration.model} ×${v.frameGeneration.multiplier}`:`RTX FrameGen ${v.frameGeneration.mode} ×${v.frameGeneration.multiplier}`)].filter(Boolean).join(' → ');
 }
 
+/** False only when the owned backend was installed for another card than NVIDIA: RTX Video cannot run there, whatever nodes are listed. */
+export const rtxHardware=(allow:RecipeAllowlist|null)=>allow?.rtxHardware!==false;
+/** Enabled stages that run on RTX Video. */
+export const usesRtx=(p:TvePref)=>p.denoise||p.deblur||p.rtxUpscale||(p.frameGen&&p.engine==='rtx')||(p.loop&&p.loopBackend==='rtx');
 /** RelayVSR files of one scale from the owned backend's header inventory. */
 export const relayFiles=(allow:RecipeAllowlist|null,kind:'models'|'vaes',scale:number)=>(allow?.relayVsr?.[kind]??[]).filter(f=>f.scale===scale).map(f=>f.name);
 /** Comfy-Org/RelayVSR release files and their Library catalog entries, per kind and scale. */
@@ -83,8 +87,9 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
  const {t}=useI18n();
  // Defaults first: a preference saved before a stage existed lacks its fields.
  const set=(patch:Partial<TvePref>)=>onChange({...defaultTve,...value,...patch});
- const rtxNode=!allow||allow.nodes.includes('DaSiWa_RTX_UpscalerRefiner');
- const frameGenNode=!allow||allow.nodes.includes('DaSiWa_RTX_FrameGeneration');
+ const rtxCard=rtxHardware(allow);
+ const rtxNode=rtxCard&&(!allow||allow.nodes.includes('DaSiWa_RTX_UpscalerRefiner'));
+ const frameGenNode=rtxCard&&(!allow||allow.nodes.includes('DaSiWa_RTX_FrameGeneration'));
  const rifeNode=!allow||allow.nodes.includes('FrameInterpolate');
  const loopNode=!allow||allow.nodes.includes('DaSiWa_SeamlessLoop');
  const relayNode=!allow||(allow.nodes.includes('RelayVSRConditioning')&&allow.nodes.includes('VSRDecode'));
@@ -110,7 +115,7 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
    {!loopNode&&<small>{t('studio.tve.post.loopMissing')}</small>}
    {value.loop&&<>
     <div className="wb-option-row">
-     <select data-tve-post="loopBackend" aria-label={t('studio.tve.post.loopBackend')} disabled={disabled} value={value.loopBackend} onChange={e=>set({loopBackend:e.target.value as TvePref['loopBackend']})}><option value="rife">{t('studio.tve.post.engineRife')}</option><option value="rtx" disabled={!frameGenNode}>{t('studio.tve.post.engineRtx')}</option></select>
+     <select data-tve-post="loopBackend" aria-label={t('studio.tve.post.loopBackend')} disabled={disabled} value={value.loopBackend} onChange={e=>set({loopBackend:e.target.value as TvePref['loopBackend']})}><option value="rife">{t('studio.tve.post.engineRife')}</option>{(rtxCard||value.loopBackend==='rtx')&&<option value="rtx" disabled={!frameGenNode}>{t('studio.tve.post.engineRtx')}</option>}</select>
      {value.loopBackend==='rife'&&rifeSelect('loopModel')}
     </div>
     <label className="wb-option-row">{t('studio.tve.post.loopAudio')}<select data-tve-post="loopAudio" disabled={disabled} value={value.loopAudio} onChange={e=>set({loopAudio:e.target.value as LoopAudio})}><option value="crossfade">{t('studio.tve.post.loopCrossfade')}</option><option value="beat">{t('studio.tve.post.loopBeat')}</option></select></label>
@@ -140,10 +145,11 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
   </div>}
   {modelCard&&!section&&<label className="wb-option"><span>{t('studio.tve.post.model')}{badge}</span><select data-tve-post="upscaleModel" disabled={disabled} value={value.upscaleModel} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({upscaleModel:e.target.value})}><option value="">{t('studio.tve.post.off')}</option>{(allow?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{value.upscaleModel&&!allow?.upscaleModels?.includes(value.upscaleModel)&&<option value={value.upscaleModel}>{value.upscaleModel}</option>}</select></label>}
   {show('rtx')&&<div className="wb-option" data-tve-post="rtx"><span>{t('studio.tve.post.rtx')}{badge}</span>
-   {!rtxNode&&<small>{t('studio.tve.post.rtxMissing')}</small>}
-   <label className="wb-option-row"><input type="checkbox" data-tve-post="denoise" disabled={disabled||!rtxNode} checked={value.denoise} onChange={e=>set({denoise:e.target.checked})}/>{t('studio.tve.post.denoise')}{value.denoise&&quality('denoiseQuality')}</label>
-   <label className="wb-option-row"><input type="checkbox" data-tve-post="deblur" disabled={disabled||!rtxNode} checked={value.deblur} onChange={e=>set({deblur:e.target.checked})}/>{t('studio.tve.post.deblur')}{value.deblur&&quality('deblurQuality')}</label>
-   <label className="wb-option-row"><input type="checkbox" data-tve-post="rtxUpscale" disabled={disabled||!rtxNode} checked={value.rtxUpscale} onChange={e=>set({rtxUpscale:e.target.checked})}/>{t('studio.tve.post.rtxUpscale')}</label>
+   {!rtxNode&&<small data-tve-post="rtxUnavailable">{t(rtxCard?'studio.tve.post.rtxMissing':'studio.tve.post.rtxHardware')}</small>}
+   {/* Not offered without an NVIDIA card; a remembered stage stays visible so it can be switched off. */}
+   {(rtxCard||rtxRefine)&&<><label className="wb-option-row"><input type="checkbox" data-tve-post="denoise" disabled={disabled||!rtxNode&&(rtxCard||!value.denoise)} checked={value.denoise} onChange={e=>set({denoise:e.target.checked})}/>{t('studio.tve.post.denoise')}{value.denoise&&quality('denoiseQuality')}</label>
+   <label className="wb-option-row"><input type="checkbox" data-tve-post="deblur" disabled={disabled||!rtxNode&&(rtxCard||!value.deblur)} checked={value.deblur} onChange={e=>set({deblur:e.target.checked})}/>{t('studio.tve.post.deblur')}{value.deblur&&quality('deblurQuality')}</label>
+   <label className="wb-option-row"><input type="checkbox" data-tve-post="rtxUpscale" disabled={disabled||!rtxNode&&(rtxCard||!value.rtxUpscale)} checked={value.rtxUpscale} onChange={e=>set({rtxUpscale:e.target.checked})}/>{t('studio.tve.post.rtxUpscale')}</label></>}
    {value.rtxUpscale&&<div className="wb-option-row">
     <select data-tve-post="rtxMode" disabled={disabled} value={value.rtxMode} onChange={e=>set({rtxMode:e.target.value as TvePref['rtxMode']})}>{(modes.includes(value.rtxMode)?modes:[value.rtxMode,...modes]).map(m=><option key={m} value={m}>{m}</option>)}</select>
     {!value.rtxMode.startsWith('Streaming')&&quality('rtxQuality')}
@@ -157,10 +163,11 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
    {(value.denoise||value.deblur||value.rtxUpscale)&&<label className="wb-option-row">{t('studio.tve.post.chunkFrames')}<input type="number" data-tve-post="chunkFrames" disabled={disabled} min={1} max={1024} step={1} value={value.chunkFrames??16} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n))set({chunkFrames:Math.min(1024,Math.max(1,n))});}}/></label>}
    <small>{t('studio.tve.post.rtxMemoryHint')}</small>
   </div>}
-  {show('frameGen')&&<div className="wb-option" data-tve-post="frameGen"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="frameGenEnabled" disabled={disabled||(!frameGenNode&&!rifeNode)} checked={value.frameGen} onChange={e=>set({frameGen:e.target.checked})}/>{t('studio.tve.post.frameGen')}</label>{badge}</span>
+  {show('frameGen')&&<div className="wb-option" data-tve-post="frameGen"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="frameGenEnabled" disabled={disabled||(!frameGenNode&&!rifeNode&&(rtxCard||!value.frameGen))} checked={value.frameGen} onChange={e=>set({frameGen:e.target.checked,...(e.target.checked&&!rtxCard?{engine:'rife' as const}:{})})}/>{t('studio.tve.post.frameGen')}</label>{badge}</span>
+   {!rtxCard&&value.frameGen&&value.engine==='rtx'&&<small>{t('studio.tve.post.rtxHardware')}</small>}
    {value.frameGen&&<>
     <div className="wb-option-row">
-     <select data-tve-post="engine" disabled={disabled} value={value.engine} onChange={e=>set({engine:e.target.value as TvePref['engine']})}><option value="rtx" disabled={!frameGenNode}>{t('studio.tve.post.engineRtx')}</option><option value="rife" disabled={!rifeNode}>{t('studio.tve.post.engineRife')}</option></select>
+     <select data-tve-post="engine" disabled={disabled} value={value.engine} onChange={e=>set({engine:e.target.value as TvePref['engine']})}>{(rtxCard||value.engine==='rtx')&&<option value="rtx" disabled={!frameGenNode}>{t('studio.tve.post.engineRtx')}</option>}<option value="rife" disabled={!rifeNode}>{t('studio.tve.post.engineRife')}</option></select>
      <input type="number" data-tve-post="multiplier" aria-label={t('studio.tve.post.multiplier')} disabled={disabled} min={2} max={16} step={1} value={value.multiplier} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n))set({multiplier:Math.min(16,Math.max(2,n))});}}/>
      {value.engine==='rtx'?<select data-tve-post="mode" disabled={disabled} value={value.mode} onChange={e=>set({mode:e.target.value as TvePref['mode']})}>{frameGenModes.map(m=><option key={m} value={m}>{m}</option>)}</select>
      :rifeSelect('rifeModel')}

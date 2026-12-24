@@ -93,6 +93,36 @@ fn show(git: &Path, root: &Path, repo: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// When the current node-pack ref was chosen, for the install manifest: carried over while the ref
+/// stays the same, `None` for a ref nobody changed.
+pub(super) fn nodepack_since(root: &Path, reference: &str) -> Option<i64> {
+    let manifest: serde_json::Value = std::fs::read(root.join("deas-install.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    // Manifests of older DEAS versions have no ref: they always followed the default.
+    if manifest["nodepackRef"]
+        .as_str()
+        .unwrap_or(super::NODEPACK_REF)
+        == reference
+    {
+        return manifest["nodepackRefSince"].as_i64();
+    }
+    Some(super::progress::now() as i64)
+}
+
+/// The node-pack commit in use before `updated`. A version the user chose since then is kept: going
+/// back concerns ComfyUI, not that choice.
+fn choose_nodepack(log: &[(String, i64)], updated: i64, since: Option<i64>) -> Option<String> {
+    let current = log.last()?;
+    log.iter()
+        .rev()
+        .find(|(_, time)| *time < updated)
+        .filter(|(_, time)| since.is_none_or(|since| *time >= since))
+        .or(Some(current))
+        .map(|(revision, _)| revision.clone())
+}
+
 pub(super) fn find(git: &Path, root: &Path) -> Option<Previous> {
     let comfy = root.join("ComfyUI");
     let manifest: serde_json::Value = std::fs::read(root.join("deas-install.json"))
@@ -122,12 +152,7 @@ pub(super) fn find(git: &Path, root: &Path) -> Option<Previous> {
         from: core(from)?,
         to: core(to)?,
         // An update fetches ComfyUI first, so the pack's own change is later.
-        nodepack: pack
-            .iter()
-            .rev()
-            .find(|(_, time)| *time < updated)
-            .or(pack.last())
-            .map(|(revision, _)| revision.clone()),
+        nodepack: choose_nodepack(&pack, updated, manifest["nodepackRefSince"].as_i64()),
     })
 }
 
@@ -173,8 +198,33 @@ mod tests {
     }
 
     #[test]
+    fn going_back_keeps_a_node_pack_version_chosen_since_then() {
+        let log = [("a", 10), ("b", 21), ("c", 31)].map(|(r, t)| (r.to_owned(), t));
+        let pick = |updated, since| choose_nodepack(&log, updated, since).unwrap();
+        assert_eq!(pick(30, None), "b");
+        assert_eq!(pick(30, Some(15)), "b", "chosen before that update");
+        assert_eq!(pick(30, Some(30)), "c", "chosen with that update");
+        assert_eq!(pick(5, None), "c", "nothing older is known");
+        assert_eq!(choose_nodepack(&[], 5, None), None);
+    }
+
+    #[test]
+    fn the_time_of_a_choice_is_kept_while_the_ref_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(nodepack_since(tmp.path(), "main"), None);
+        assert!(nodepack_since(tmp.path(), "v1").is_some());
+        std::fs::write(
+            tmp.path().join("deas-install.json"),
+            r#"{"nodepackRef":"v1","nodepackRefSince":7}"#,
+        )
+        .unwrap();
+        assert_eq!(nodepack_since(tmp.path(), "v1"), Some(7));
+        assert!(nodepack_since(tmp.path(), "main").is_some_and(|t| t > 7));
+    }
+
+    #[test]
     fn reads_commits_version_and_the_matching_node_pack_from_real_checkouts() {
-        let Some(git) = super::super::git_path() else {
+        let Some(git) = super::super::git_path(None) else {
             return;
         };
         let tmp = tempfile::tempdir().unwrap();

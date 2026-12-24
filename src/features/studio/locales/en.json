@@ -1230,6 +1230,8 @@
   "studio.tve.post.off": "Off",
   "studio.tve.post.rtx": "RTX refine (NVIDIA)",
   "studio.tve.post.rtxMissing": "The backend does not list the DaSiWa RTX node.",
+  "studio.tve.post.rtxHardware": "RTX Video needs an NVIDIA graphics card. This backend is installed for another one; the upscale model, RelayVSR and RIFE work here.",
+  "studio.tve.post.rtxHardwareOff": "An RTX stage is still switched on, but this backend has no NVIDIA graphics card. Switch it off or use RIFE.",
   "studio.tve.post.denoise": "Denoise",
   "studio.tve.post.deblur": "Deblur",
   "studio.tve.post.rtxUpscale": "RTX upscale (VSR)",

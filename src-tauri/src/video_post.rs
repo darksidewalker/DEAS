@@ -309,7 +309,7 @@ fn inspect_retained(path: &Path) -> Result<RetainedSource, String> {
     } else {
         return Err(TYPE.into());
     };
-    let mut command = Command::new("ffprobe");
+    let mut command = Command::new(crate::managed_tools::program("ffprobe"));
     command.args([
         "-v",
         "error",

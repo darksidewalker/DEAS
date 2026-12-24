@@ -1235,6 +1235,8 @@
   "studio.tve.post.off": "Выкл.",
   "studio.tve.post.rtx": "RTX-доработка (NVIDIA)",
   "studio.tve.post.rtxMissing": "Бэкенд не перечисляет узел DaSiWa RTX.",
+  "studio.tve.post.rtxHardware": "Для RTX Video нужна видеокарта NVIDIA. Этот бэкенд установлен для другой карты; модель апскейла, RelayVSR и RIFE здесь работают.",
+  "studio.tve.post.rtxHardwareOff": "Этап RTX всё ещё включён, но у этого бэкенда нет видеокарты NVIDIA. Выключите его или используйте RIFE.",
   "studio.tve.post.denoise": "Denoise",
   "studio.tve.post.deblur": "Deblur",
   "studio.tve.post.rtxUpscale": "RTX-апскейл (VSR)",

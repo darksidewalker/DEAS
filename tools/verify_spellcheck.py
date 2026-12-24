@@ -32,6 +32,7 @@ def fixture():
     extra = r"""
 if(command==='native_update_check')return {app:null,comfy:false,nodepack:false};
 if(command==='native_installed_app_version')return {running:'0.4.29',installed:'0.4.29'};
+if(command==='native_environment_info')return {nodepack:{reference:'main',revision:'1e2a4a472b1593c0fa9be37ea80da498cff15ac4'},tools:[{id:'git',source:'system',missing:[],installable:false,hint:null},{id:'ffmpeg',source:'missing',missing:['ffmpeg','ffprobe'],installable:false,hint:'sudo apt install ffmpeg'}],interrupted:null,space:null};
 if(command==='native_models_scan')return [];
 if(command==='native_files_present')return [true];
 if(command==='native_install_open')return {state:'succeeded',stepId:null,logs:[],error:null};

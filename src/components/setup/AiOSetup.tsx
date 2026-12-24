@@ -6,11 +6,12 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { comfyDropPoint, readComfyDropFiles, sendComfyDrop } from '../../lib/comfyDrop';
 import { useI18n } from '../../i18n/I18nProvider';
-import { initialSetupState, storageTarget, setupPlan, transitionSetup, validateBackend, type FeatureId, type InstallOptions, type NativeAppVersion, type NativeDocsUpdate, type NativeInstallPlan, type NativeInstallStatus, type NativeInstallDefaults, type NativeBackendStatus } from '../../lib/setup';
+import { initialSetupState, storageTarget, setupPlan, transitionSetup, validateBackend, validNodepackRef, defaultNodepackRef, type NativeEnvironmentInfo, type NativeSpace, type NativeUnfinishedInstall, type FeatureId, type InstallOptions, type NativeAppVersion, type NativeDocsUpdate, type NativeInstallPlan, type NativeInstallStatus, type NativeInstallDefaults, type NativeBackendStatus } from '../../lib/setup';
 import './setup.css';
 import { OpenComfyWorkflow, sendComfyWorkflow, type ComfyWorkflow } from '../../lib/comfyWorkflow';
 import { OwnedBackendPanel } from './OwnedBackendPanel';
 import { BackendPanels } from './BackendPanels';
+import { EnvironmentParts, gigabytes, InterruptedText, isEnvironmentInfo, SpaceNote } from './EnvironmentParts';
 import { llmSetupEvent } from '../../lib/llm';
 import { librarySearchEvent } from '../../lib/wizards';
 import { RepoLinks } from './RepoLinks';
@@ -31,6 +32,8 @@ import {ExperienceWelcome,type Experience,type BeginnerPage} from '../../feature
 // Root of the last successful install; restored on start only while its deas-install.json still exists.
 const installedKey='install.root';
 const unfinishedInstall='unfinished DEAS installation';
+// Folder of an install that has started; asked about on the next start until it succeeds.
+const unfinishedKey='install.unfinished';
 /** The next numbered sibling: DEAS never reuses a folder an install left behind. */
 export const nextFolder=(path:string)=>{const trimmed=path.replace(/[\\/]+$/,'');const numbered=/^(.*-)(\d+)$/.exec(trimmed);return numbered?`${numbered[1]}${Number(numbered[2])+1}`:`${trimmed}-2`;};
 const updateScopes=['all','app','comfy','torch'] as const;
@@ -84,9 +87,11 @@ export function AiOSetup({ experience='advanced',onExperience,experienceLocked,b
  const edit=(event:Parameters<typeof transitionSetup>[1],field:string)=>{if(operationLock.current||running||pickerLock.current)return;touched.current.add(field);setState(s=>transitionSetup(s,event));};
  const [folders,setFolders]=useState<Folders>({});const [folderDraft,setFolderDraft]=useState<Folders>({});
  const [takeoverOn,setTakeoverOn]=useState(false);const [takeoverPath,setTakeoverPath]=useState('');const [confirmTakeover,setConfirmTakeover]=useState(false);
+ // An install that stopped in the chosen folder: continue it, or start over in place.
+ const [unfinished,setUnfinished]=useState<NativeUnfinishedInstall|null>(null);const [startOver,setStartOver]=useState(false);
  const plan=setupPlan(state);
- const signature=JSON.stringify([plan,folderDraft,takeoverOn,takeoverPath]);
- const planMatches=(['models','input','output'] as const).every(key=>nativePlan?.request.folders?.[key]===folderDraft[key])&&!!nativePlan&&plan?.route==='managed'&&nativePlan.request.storagePath===(takeoverOn&&takeoverPath?takeoverPath:plan.storagePath)&&(nativePlan.request.takeover??false)===takeoverOn&&nativePlan.request.backend===plan.backend&&nativePlan.request.comfyRef===plan.comfyRef&&JSON.stringify(nativePlan.request.features)===JSON.stringify(plan.features)&& (Object.keys(plan.options) as (keyof InstallOptions)[]).every(id=>nativePlan.request.options?.[id]===plan.options[id]);
+ const signature=JSON.stringify([plan,folderDraft,takeoverOn,takeoverPath,unfinished?.request.storagePath,startOver]);
+ const planMatches=(['models','input','output'] as const).every(key=>nativePlan?.request.folders?.[key]===folderDraft[key])&&!!nativePlan&&plan?.route==='managed'&&nativePlan.request.storagePath===(takeoverOn&&takeoverPath?takeoverPath:plan.storagePath)&&(nativePlan.request.takeover??false)===takeoverOn&&nativePlan.request.backend===plan.backend&&nativePlan.request.comfyRef===plan.comfyRef&&nativePlan.request.nodepackRef===plan.nodepackRef&&JSON.stringify(nativePlan.request.features)===JSON.stringify(plan.features)&& (Object.keys(plan.options) as (keyof InstallOptions)[]).every(id=>nativePlan.request.options?.[id]===plan.options[id]);
  const [view,setView]=useState<'studio'|'downloads'|'comfy'|'backend'|'logs'>(beginner?'studio':'backend');
  // A "Send to TVE" from Library → Media lands in Studio; the shell switches its own studio tab (Advanced only).
  useEffect(()=>{const send=(event:Event)=>{const item=(event as CustomEvent<{media?:string;path?:string}>).detail;if(!beginner&&item?.media==='video'&&item.path)setView('studio');};window.addEventListener(SEND_TO_TVE,send);return()=>window.removeEventListener(SEND_TO_TVE,send);},[beginner]);
@@ -164,6 +169,7 @@ export function AiOSetup({ experience='advanced',onExperience,experienceLocked,b
  const [confirmUpgrade,setConfirmUpgrade]=useState(false);
  // What the confirmed Update changes; the PyTorch choice is checked natively each time the dialog opens.
  const [confirmPrevious,setConfirmPrevious]=useState(false);const [previousCore,setPreviousCore]=useState<ComfyPrevious|'checking'|null>(null);const [previousError,setPreviousError]=useState('');
+ const [preferComfy,setPreferComfy]=useState(false);
  const [upgradeScope,setUpgradeScope]=useState<UpdateScope>('all');const [torchUpdate,setTorchUpdate]=useState<TorchUpdate|'checking'|null>(null);
  const [appReplaced,setAppReplaced]=useState(false);
  // Windows swaps the binary while DEAS runs: restart only after the user's OK; Later = next launch.
@@ -184,6 +190,8 @@ const [updateNotice,setUpdateNotice]=useState('');
  // A finished update re-checks; a replaced binary still reports its old version until the restart.
  useEffect(()=>{if(!native)return;let alive=true;invoke<NonNullable<typeof available>>('native_update_check').then(value=>{if(alive)setAvailable(appReplaced?{...value,app:null}:value);},()=>{});return()=>{alive=false;};},[native,updates]);
  const pending=available?[available.app&&`DEAS ${available.app}`,available.comfy&&'ComfyUI',available.nodepack&&t('app.updateNodes')].filter(Boolean):[];
+ // Component versions, tools and free space of the open environment; read again after every run.
+ const [info,setInfo]=useState<NativeEnvironmentInfo|null>(null);const [nodepackDraft,setNodepackDraft]=useState<string|null>(null);
  const updateHint=pending.length?t('app.update',{list:pending.join(' · ')}):'';
  const inBackend=view==='backend';
  useEffect(()=>{if(!native)return;let alive=true;
@@ -195,6 +203,18 @@ const [updateNotice,setUpdateNotice]=useState('');
   return()=>{alive=false;};},[native,inBackend,authRevision]);
  const [restartSignal,setRestartSignal]=useState(0);
  const [installedRoot,setInstalledRoot]=useState('');const installed=succeeded||!!installedRoot;
+ const infoWanted=native&&!!installedRoot&&!running&&(view==='backend'||confirmUpgrade||confirmReinstall);
+ useEffect(()=>{if(!infoWanted)return;let alive=true;invoke<unknown>('native_environment_info').then(v=>{if(alive)setInfo(isEnvironmentInfo(v)?v:null);},()=>{if(alive)setInfo(null);});return()=>{alive=false;};},[infoWanted,installedRoot,updates,status?.state]);
+ useEffect(()=>{if(!confirmUpgrade)setNodepackDraft(null);},[confirmUpgrade]);
+ const nodepackChange=info?.nodepack&&nodepackDraft!==null&&(nodepackDraft.trim()||defaultNodepackRef)!==info.nodepack.reference?nodepackDraft.trim()||defaultNodepackRef:null;
+ const updateSpace=(scope:UpdateScope):NativeSpace|undefined=>scope==='app'?undefined:info?.space?.[scope==='torch'?'torch':'comfy'];
+ const installTool=async(tool:string)=>{
+  if(!native||operationLock.current||busy||running)return;
+  operationLock.current=true;setBusy(true);setTechnicalError('');
+  try{setStatus(await invoke<NativeInstallStatus>('native_tool_install',{tool,confirmed:true}));}
+  catch(e){setTechnicalError(String(e));}
+  finally{operationLock.current=false;setBusy(false);}
+ };
  const [moveTarget,setMoveTarget]=useState('');const [moving,setMoving]=useState(false);const [moveNotice,setMoveNotice]=useState('');
  // A moved environment keeps its backend panel mounted: a remount would autostart a backend the user stopped to move it.
  const panelRoots=useRef<Record<string,string>>({});
@@ -228,14 +248,30 @@ const [updateNotice,setUpdateNotice]=useState('');
  },[native,state.opened,t]);
  useEffect(()=>{generation.current++;setNativePlan(null);setTechnicalError('');},[signature]);
  // A started plan is consumed natively: after a failed/cancelled run, plan again instead of retrying a dead ID.
- useEffect(()=>{if((status?.state==='failed'||status?.state==='cancelled')&&nativePlan&&startedPlan.current===nativePlan){startedPlan.current=null;setNativePlan(null);}},[status?.state,nativePlan]);
+ useEffect(()=>{if((status?.state==='failed'||status?.state==='cancelled')&&nativePlan&&startedPlan.current===nativePlan){startedPlan.current=null;setNativePlan(null);setUnfinished(null);setStartOver(false);}},[status?.state,nativePlan]);
  useEffect(()=>{
   if(!native||status?.state!=='succeeded'||(!planMatches&&!reopening)||!nativePlan||startedPlan.current!==nativePlan||notifiedPlans.current.has(nativePlan.id))return;
   notifiedPlans.current.add(nativePlan.id);
-  setView('studio');setInstalledRoot(nativePlan.request.storagePath);writePref(installedKey,nativePlan.request.storagePath);
+  setView('studio');setInstalledRoot(nativePlan.request.storagePath);writePref(installedKey,nativePlan.request.storagePath);forgetPref(unfinishedKey);setUnfinished(null);setStartOver(false);
   onInstalled?.(nativePlan.request.features);
  },[native,onInstalled,status,planMatches,nativePlan]);
  useEffect(()=>()=>{generation.current++;},[]);
+ /** Load the choices of an unfinished install into the review; false when the folder holds none. */
+ const adoptUnfinished=async(path:string)=>{
+  const found=await invoke<NativeUnfinishedInstall|null>('native_install_unfinished',{storagePath:path}).catch(()=>null);
+  if(!found||typeof found.request?.storagePath!=='string')return false;
+  const {request}=found;
+  touched.current.add('storage');touched.current.add('acceleration');
+  setUnfinished(found);setStartOver(false);setStorageParent('');setStorageRenamed(false);setError('');setTechnicalError('');setNativePlan(null);
+  setTakeoverOn(!!request.takeover);setTakeoverPath(request.takeover?request.storagePath:'');setFolderDraft(request.folders??{});
+  setState(s=>({...transitionSetup(s,{type:'automatic'}),values:{...s.values,route:'managed',pack:'complete',storage:request.storagePath,acceleration:request.backend},features:request.features.includes('director')?['director']:[],options:request.options,comfyRef:request.comfyRef,nodepackRef:request.nodepackRef}));
+  return true;
+ };
+ const leaveUnfinished=()=>{
+  const path=unfinished?.request.storagePath??'';
+  setUnfinished(null);setStartOver(false);forgetPref(unfinishedKey);setTakeoverOn(false);setTakeoverPath('');setNativePlan(null);
+  setState(s=>transitionSetup(s,{type:'select',step:'storage',value:nextFolder(path)}));setStorageRenamed(true);
+ };
  // Reuse one native validation/open operation across StrictMode effect replay; never reinstall on restore.
  const restoreRequest=useRef<Promise<SavedEnvironment|null>|null>(null);
  // Read-only preview, then the checked open; outdated pack pins come back as a repair offer instead of an error.
@@ -276,7 +312,7 @@ const [updateNotice,setUpdateNotice]=useState('');
  },[native,status]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
   // The splash hands off once this restore settles (or right away when nothing is remembered).
-  const root=readPref(installedKey,'',isString);if(!native)return;if(!root){startupReady();return;}let alive=true;operationLock.current=true;setBusy(true);startupPhase('restore');
+  const root=readPref(installedKey,'',isString);if(!native)return;if(!root){startupReady();const stopped=readPref(unfinishedKey,'',isString);if(stopped)void adoptUnfinished(stopped).then(found=>{if(!found)forgetPref(unfinishedKey);});return;}let alive=true;operationLock.current=true;setBusy(true);startupPhase('restore');
   restoreRequest.current??=(async()=>{
    const [found]=await filesPresent([`${root}/deas-install.json`]);if(!found){forgetPref(installedKey);return null;}
    return openSaved(root);
@@ -308,7 +344,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   pickerLock.current=true;setPickerBusy(true);setTechnicalError('');
   try {
    const parent=await invoke<string|null>('native_pick_directory',{title:t('setup.pickTitle')});
-   if(parent!==null){setSavedRepair(null);touched.current.add('storage');const flags=await filesPresent([`${parent}/deas-plan.json`,`${parent}/deas-install.json`]);const target=Array.isArray(flags)&&flags.some(Boolean)?parent:storageTarget(parent,'deas-environment');setStorageParent(parent);if(target){setState(s=>transitionSetup(s,{type:'select',step:'storage',value:target}));setError('');}else setError('setup.error.child');}
+   if(parent!==null){setSavedRepair(null);setUnfinished(null);setStartOver(false);touched.current.add('storage');const flags=await filesPresent([`${parent}/deas-plan.json`,`${parent}/deas-install.json`]);const target=Array.isArray(flags)&&flags.some(Boolean)?parent:storageTarget(parent,'deas-environment');setStorageParent(parent);if(target){setState(s=>transitionSetup(s,{type:'select',step:'storage',value:target}));setError('');}else setError('setup.error.child');}
   }catch(e){setTechnicalError(String(e));}
   finally{pickerLock.current=false;setPickerBusy(false);}
  };
@@ -338,7 +374,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   pickerLock.current=true;setPickerBusy(true);setTechnicalError('');
   try {
    const dir=await invoke<string|null>('native_pick_directory',{title:t('setup.takeover.pickTitle')});
-   if(dir!==null){const flags=await filesPresent([`${dir}/ComfyUI/main.py`,`${dir}/deas-plan.json`]);if(Array.isArray(flags)&&flags[0]&&!flags[1]){setTakeoverPath(dir);setNativePlan(null);}else setTechnicalError(flags[1]?t('setup.takeover.managedError'):t('setup.takeover.mainpyError'));}
+   if(dir!==null){const flags=await filesPresent([`${dir}/ComfyUI/main.py`,`${dir}/deas-plan.json`]);if(Array.isArray(flags)&&flags[0]&&!flags[1]){setUnfinished(null);setStartOver(false);setTakeoverPath(dir);setNativePlan(null);}else setTechnicalError(flags[1]?t('setup.takeover.managedError'):t('setup.takeover.mainpyError'));}
   }catch(e){setTechnicalError(String(e));}
   finally{pickerLock.current=false;setPickerBusy(false);}
  };
@@ -349,8 +385,8 @@ const [updateNotice,setUpdateNotice]=useState('');
   // Keep a failed/cancelled run's logs and error visible while planning the retry.
   setBusy(true);setNativePlan(null);setTechnicalError('');setStatus(s=>s?.state==='failed'||s?.state==='cancelled'?s:null);
   const {storagePath,backend,features,options,comfyRef}=plan;
-  try{const result=await invoke<NativeInstallPlan>('native_install_plan',{request:{storagePath:takeoverOn&&takeoverPath?takeoverPath:storagePath,backend,features,options,comfyRef,...(takeoverOn?{takeover:true}:{}),...(Object.keys(folderDraft).length?{folders:folderDraft}:{})}});if(version===generation.current)setNativePlan(result);}
-  catch(e){if(version!==generation.current)return;if(!takeoverOn&&String(e).includes(unfinishedInstall)){operationLock.current=false;setStorageParent('');edit({type:'select',step:'storage',value:nextFolder(storagePath)},'storage');setStorageRenamed(true);}else setTechnicalError(String(e));}
+  try{const result=await invoke<NativeInstallPlan>('native_install_plan',{request:{storagePath:takeoverOn&&takeoverPath?takeoverPath:storagePath,backend,features,options,comfyRef,...(takeoverOn?{takeover:true}:{}),...(plan.nodepackRef?{nodepackRef:plan.nodepackRef}:{}),...(Object.keys(folderDraft).length?{folders:folderDraft}:{})},...(unfinished?{unfinished:startOver?'clean':'resume'}:{})});if(version===generation.current)setNativePlan(result);}
+  catch(e){if(version!==generation.current)return;if(!unfinished&&String(e).includes(unfinishedInstall)&&await adoptUnfinished(takeoverOn&&takeoverPath?takeoverPath:storagePath))return;if(version!==generation.current)return;if(!takeoverOn&&!unfinished&&String(e).includes(unfinishedInstall)){operationLock.current=false;setStorageParent('');edit({type:'select',step:'storage',value:nextFolder(storagePath)},'storage');setStorageRenamed(true);}else setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);}
  };
  // Plans without a separate click; Start stays the only authorization.
@@ -364,16 +400,17 @@ const [updateNotice,setUpdateNotice]=useState('');
   operationLock.current=true;
   setBusy(true);setTechnicalError('');
   startedPlan.current=nativePlan;
+  if(!reopening)writePref(unfinishedKey,nativePlan.request.storagePath);
   try{const savedFolders=reopening?await readFolders(nativePlan.request.storagePath):folderDraft;const next=await invoke<NativeInstallStatus>(reopening?'native_install_open':'native_install_start',{planId:nativePlan.id,confirmed:true});setFolders(savedFolders);setStatus(next);}
   catch(e){startedPlan.current=null;setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);}
  };
  useEffect(()=>{
   if(!confirmUpgrade||!native||!installed)return;
-  let alive=true;setUpgradeScope('all');setTorchUpdate('checking');
+  let alive=true;setUpgradeScope(preferComfy?'comfy':'all');setPreferComfy(false);setTorchUpdate('checking');
   invoke<TorchUpdate>('native_torch_update_check').then(v=>{if(alive)setTorchUpdate(v);},e=>{if(alive)setTorchUpdate({from:[],to:null,blocked:String(e)});});
   return()=>{alive=false;};
- },[confirmUpgrade,native,installed]);
+ },[confirmUpgrade,native,installed]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(!confirmUpgrade)setUpdateNotice('');},[confirmUpgrade]);
  useEffect(()=>{
   if(!confirmPrevious||!native)return;
@@ -396,7 +433,7 @@ const [updateNotice,setUpdateNotice]=useState('');
    setManualAppTag('');
    if(!reinstall&&(scope==='all'||scope==='app')&&manualApp)setManualAppTag(available?.app??'');
    else if(!reinstall&&(scope==='all'||scope==='app')){const replaced=await invoke<boolean>('native_app_update',{confirmed:true}).catch(e=>{if(available?.app)setManualAppTag(available.app);throw e;});if(replaced){setAppReplaced(true);setAvailable(old=>old?{...old,app:null}:old);}}
-   if(reinstall||(installed&&scope!=='app')){const next=await invoke<NativeInstallStatus>('native_install_update',{reinstall,confirmed:true,...(scope==='torch'||scope==='previous'?{scope}:{})});updating.current=true;setStatus(next);if(scope==='all'&&!reinstall){void invoke<NativeDocsUpdate>('native_update_docs').then(r=>setDocsNotice(t('setup.updateDocsDone',{files:r.files,commit:r.commit})),()=>{});}}
+   if(reinstall||(installed&&scope!=='app')){const next=await invoke<NativeInstallStatus>('native_install_update',{reinstall,confirmed:true,...(scope==='torch'||scope==='previous'?{scope}:!reinstall&&nodepackChange?{nodepackRef:nodepackChange}:{})});updating.current=true;setStatus(next);if(scope==='all'&&!reinstall){void invoke<NativeDocsUpdate>('native_update_docs').then(r=>setDocsNotice(t('setup.updateDocsDone',{files:r.files,commit:r.commit})),()=>{});}}
   }
   catch(e){setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);}
@@ -465,11 +502,12 @@ const [updateNotice,setUpdateNotice]=useState('');
   {/* Once opened, the Studio stays mounted (hidden) so its panels keep their state across tab switches. */}
   {studioVisited.current&&<div className="aio-studio-host" hidden={view!=='studio'}><OpenComfyWorkflow.Provider value={comfyEndpoint?openWorkflow:null}>{studio}</OpenComfyWorkflow.Provider></div>}
   {inBackend&&installedRoot&&<section className="aio-detail" aria-label={t('setup.environmentFolder')}><h3>{t('setup.environmentFolder')}</h3><p style={{overflowWrap:'anywhere'}}><code>{installedRoot}</code></p><button type="button" disabled={!native||running||busy} onClick={()=>{setTechnicalError('');void invoke('native_media_reveal',{path:installedRoot}).catch(e=>setTechnicalError(String(e)));}}>{t('setup.openEnvironmentFolder')}</button> <button type="button" disabled={!native||running||busy||pickerBusy} title={t('setup.moveEnvironmentHelp')} onClick={()=>void pickMoveTarget()}>{t('setup.moveEnvironment')}</button>{moving&&<p role="status"><span className="aio-spinner" aria-hidden="true"/>{t('setup.moveEnvironmentBusy')}</p>}{moveNotice&&<p role="status">{moveNotice}</p>}</section>}
+  {inBackend&&installedRoot&&info&&<EnvironmentParts info={info} disabled={!native||running||busy} onNodepack={()=>{setConfirmUpgrade(true);setPreferComfy(true);}} onInstall={tool=>void installTool(tool)} onUpdate={()=>{setConfirmUpgrade(true);setPreferComfy(true);}}/>}
   {inBackend&&review&&defaults&&!status&&<div className="aio-help aio-detection" role="status"><p>{t(defaults.backend==='nvidia'?'setup.detectedNvidia':defaults.backend==='amd'?'setup.detectedAmd':'setup.cpuRecommendation')}</p><p>{t('setup.autoFindings')}</p>{typeof defaults.hardware?.name==='string'&&<p>{String(defaults.hardware.name)}</p>}{defaults.warnings.length>0&&<ul>{defaults.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}</div>}
   {view==='logs'&&<LogsPanel/>}
   {inBackend&&<LanguageSetting/>}
   {inBackend&&<WindowSetting/>}
-  {inBackend&&!installed&&repairTarget?.repair&&<section className="aio-detail aio-repair" aria-labelledby="env-repair-title" data-env-repair><h3 id="env-repair-title">{t('setup.repair.title')}</h3><p>{t('setup.repair.help')}</p><p className="aio-help" style={{overflowWrap:'anywhere'}}><code>{repairTarget.request.storagePath}</code></p><details><summary>{t('setup.repair.details')}</summary><p className="aio-help">{repairTarget.repair.reason}</p></details><button type="button" className="aio-confirm-button" data-env-repair-start title={t('setup.repair.actionHint')} disabled={!native||running||busy} onClick={()=>setConfirmRepair(true)}>{t('setup.repair.action')}</button></section>}
+  {inBackend&&!installed&&repairTarget?.repair&&<section className="aio-detail aio-repair" aria-labelledby="env-repair-title" data-env-repair><h3 id="env-repair-title">{t('setup.repair.title')}</h3>{repairTarget.interrupted?<InterruptedText value={repairTarget.interrupted}/>:<p>{t('setup.repair.help')}</p>}<p className="aio-help" style={{overflowWrap:'anywhere'}}><code>{repairTarget.request.storagePath}</code></p><details><summary>{t('setup.repair.details')}</summary><p className="aio-help">{repairTarget.repair.reason}</p></details><button type="button" className="aio-confirm-button" data-env-repair-start title={t('setup.repair.actionHint')} disabled={!native||running||busy} onClick={()=>setConfirmRepair(true)}>{t('setup.repair.action')}</button></section>}
   {inBackend&&!installed&&<button type="button" data-upgrade disabled={!native||running||busy} onClick={()=>setConfirmUpgrade(true)}>{t('setup.upgrade')}</button>}
   {appReplaced&&<p role="status">{t(restartPrompt&&restartChoice!=='now'?(restartChoice==='later'?'setup.updateInstalledLater':'setup.updateInstalledPending'):'setup.updateRestart')}</p>}
   {appReplaced&&restartPrompt&&!restartChoice&&!busy&&!running&&!updateBlocked&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" onKeyDown={e=>{if(e.key==='Escape')setRestartChoice('later');}}><div className="download-dialog-card"><h3 id="restart-title">{t('setup.restartTitle')}</h3><p>{t('setup.restartText')}</p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setRestartChoice('later')}>{t('setup.restartLater')}</button><button type="button" data-restart-now onClick={()=>setRestartChoice('now')}>{t('setup.restartNow')}</button></div></div></div>}
@@ -482,14 +520,20 @@ const [updateNotice,setUpdateNotice]=useState('');
   {/* Kept mounted (hidden) after success so backend polling and the Studio handoff continue on other tabs. */}
   {(side||installed)&&<aside className="aio-right" hidden={!side}>
   {inBackend&&review&&<section className="aio-detail aio-auto-review" aria-label={t('setup.autoReview')}><h3>{t('setup.autoReview')}</h3><p className="aio-help">{t(reopening?'setup.reuseHelp':native?'setup.autoHelp':'setup.autoBrowser')}</p>
+   {unfinished&&!running&&<div className="aio-unfinished" role="group" aria-labelledby="unfinished-title" data-unfinished-install><h4 id="unfinished-title">{t('setup.unfinished.title')}</h4>
+    <InterruptedText value={unfinished}/>
+    <p className="aio-help">{t(startOver?'setup.unfinished.cleanHelp':'setup.unfinished.resumeHelp')}</p>
+    <label><input type="checkbox" data-unfinished-clean disabled={busy} checked={startOver} onChange={e=>setStartOver(e.target.checked)}/>{t('setup.unfinished.clean')}</label>
+    <button type="button" className="action-button" data-unfinished-other disabled={busy} onClick={leaveUnfinished}>{t('setup.unfinished.other')}</button>
+   </div>}
    <fieldset className="aio-auto-fields" disabled={running||busy||pickerBusy||folderPickerBusy}>
-    {!takeoverOn&&<><label htmlFor="auto-storage">{t('setup.storageDirectory')}</label><input id="auto-storage" value={state.values.storage??''} onChange={e=>{setSavedRepair(null);setStorageParent('');setError('');setStorageRenamed(false);edit({type:'select',step:'storage',value:e.target.value},'storage');}}/>{storageRenamed&&<p className="aio-help" role="status">{t('setup.storageRenamed')}</p>}</>}
+    {!takeoverOn&&<><label htmlFor="auto-storage">{t('setup.storageDirectory')}</label><input id="auto-storage" value={state.values.storage??''} onChange={e=>{setSavedRepair(null);setUnfinished(null);setStartOver(false);setStorageParent('');setError('');setStorageRenamed(false);edit({type:'select',step:'storage',value:e.target.value},'storage');}}/>{storageRenamed&&<p className="aio-help" role="status">{t('setup.storageRenamed')}</p>}</>}
     <div className="aio-row">
      <button type="button" data-setup-action="pick" disabled={!native||takeoverOn} onClick={()=>void pickDirectory()}>{t('setup.pickParent')}</button>
-     {!reopening&&<button type="button" className="action-button" aria-pressed={takeoverOn} title={t('setup.takeover.help')} onClick={()=>{setTakeoverOn(v=>!v);setNativePlan(null);setTechnicalError('');setTakeoverPath('');}}>{t('setup.takeover.label')}</button>}
+     {!reopening&&<button type="button" className="action-button" aria-pressed={takeoverOn} title={t('setup.takeover.help')} onClick={()=>{setTakeoverOn(v=>!v);setUnfinished(null);setStartOver(false);setNativePlan(null);setTechnicalError('');setTakeoverPath('');}}>{t('setup.takeover.label')}</button>}
     </div>
     {storageParent&&!takeoverOn&&<p className="aio-help">{t('setup.selectedParent')}: <code>{storageParent}</code></p>}
-    {takeoverOn&&<><p className="aio-help">{t('setup.takeover.warning')}</p><label htmlFor="auto-takeover">{t('setup.takeover.directory')}</label><div className="aio-row"><input id="auto-takeover" value={takeoverPath} spellCheck={false} onChange={e=>{setTakeoverPath(e.target.value);setNativePlan(null);setTechnicalError('');}}/><button type="button" disabled={!native} onClick={()=>void pickTakeover()}>{t('setup.takeover.pick')}</button></div><p className="aio-help">{t('setup.takeover.help')}</p></>}
+    {takeoverOn&&<><p className="aio-help">{t('setup.takeover.warning')}</p><label htmlFor="auto-takeover">{t('setup.takeover.directory')}</label><div className="aio-row"><input id="auto-takeover" value={takeoverPath} spellCheck={false} onChange={e=>{setTakeoverPath(e.target.value);setUnfinished(null);setStartOver(false);setNativePlan(null);setTechnicalError('');}}/><button type="button" disabled={!native} onClick={()=>void pickTakeover()}>{t('setup.takeover.pick')}</button></div><p className="aio-help">{t('setup.takeover.help')}</p></>}
     {!reopening&&<><details><summary>{t('settings.optional')}</summary><p className="field-help">{t('settings.draftHelp')}</p><FolderFields folders={folderDraft} onChange={setFolderDraft} disabled={running||busy||pickerBusy||folderPickerBusy} onBusyChange={setFolderPickerBusy}/></details>
     <label title={t('setup.capabilityHelp')}><input type="checkbox" checked={state.features.includes('director')} onChange={()=>edit({type:'feature',id:'director'},'features')}/>{t('setup.feature.director.label')}</label><span className="aio-fact-sub">{t('setup.feature.director.short')}</span></>}
    </fieldset>
@@ -498,12 +542,16 @@ const [updateNotice,setUpdateNotice]=useState('');
      <div><dt>{t('setup.request.backend')}</dt><dd>{t(`setup.backend.${nativePlan.request.backend}.label`)}{typeof nativePlan.hardware?.name==='string'&&<span className="aio-fact-sub">{nativePlan.hardware.name}</span>}</dd></div>
      <div><dt>{t('setup.summary.selected')}</dt><dd>{nativePlan.request.features.includes('director')?t('setup.summary.director'):t('setup.summary.core')}</dd></div>
      {Array.isArray(nativePlan.torch?.packages)&&<div><dt>{t('setup.profile.packages')}</dt><dd>{String(nativePlan.torch.packages[0]).replace('==',' ')}{typeof nativePlan.torch.cuda==='string'&&<span className="aio-fact-sub">{t('setup.profile.cuda')} {nativePlan.torch.cuda}</span>}</dd></div>}
+     {!reopening&&nativePlan.space&&<div data-install-space><dt>{t('setup.space.title')}</dt><dd>{t('setup.space.needed',{needed:gigabytes(nativePlan.space.needed)})}<span className="aio-fact-sub">{t('setup.space.free',{free:gigabytes(nativePlan.space.free)})}</span></dd></div>}
     </dl>
+    {!reopening&&<SpaceNote space={nativePlan.space}/>}
     <ol className="aio-chain" aria-label={t('setup.nativeSteps')}>{nativePlan.steps.map(s=><li key={s.id}><span title={s.detail}>{t(`installer.chain.${s.id}`)}</span></li>)}</ol>
     {nativePlan.warnings.length>0&&<details className="aio-notes"><summary>{t('setup.notes',{count:nativePlan.warnings.length})}</summary><ul className="aio-help">{nativePlan.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
     {nativePlan.unsupportedOptions.length>0&&<><h4>{t('setup.unsupported')}</h4><ul>{nativePlan.unsupportedOptions.map(o=><li key={o}>{o}</li>)}</ul></>}
-    {!nativePlan.canExecute&&<p role="alert">{t('setup.blocked')}</p>}
-    <button className="aio-confirm-button" title={t(reopening?'setup.reuseHelp':'setup.autoConsent')} disabled={(!planMatches&&!reopening)||running||busy||folderPickerBusy||!nativePlan.canExecute||nativePlan.unsupportedOptions.length>0} onClick={()=>{if(takeoverOn&&takeoverPath&&planMatches&&nativePlan.canExecute)setConfirmTakeover(true);else void start();}}>{t(reopening?'setup.useExisting':takeoverOn&&takeoverPath?'setup.takeover.start':'setup.autoStart')}</button>
+    {nativePlan.unsupportedOptions.some(o=>o.startsWith('git:'))&&<p className="aio-help" data-git-missing>{t('setup.gitMissing',{command:/`([^`]+)`/.exec(nativePlan.unsupportedOptions.find(o=>o.startsWith('git:'))!)?.[1]??'git'})}</p>}
+    {!nativePlan.canExecute&&(nativePlan.unsupportedOptions.length>0||!nativePlan.space)&&<p role="alert">{t('setup.blocked')}</p>}
+    {!nativePlan.canExecute&&<button type="button" className="action-button" data-setup-action="check-again" disabled={running||busy} onClick={()=>setNativePlan(null)}>{t('setup.checkAgain')}</button>}
+    <button className="aio-confirm-button" title={t(reopening?'setup.reuseHelp':'setup.autoConsent')} disabled={(!planMatches&&!reopening)||running||busy||folderPickerBusy||!nativePlan.canExecute||nativePlan.unsupportedOptions.length>0} onClick={()=>{if(takeoverOn&&takeoverPath&&!unfinished&&planMatches&&nativePlan.canExecute)setConfirmTakeover(true);else void start();}}>{t(reopening?'setup.useExisting':unfinished?(startOver?'setup.unfinished.startClean':'setup.unfinished.start'):takeoverOn&&takeoverPath?'setup.takeover.start':'setup.autoStart')}</button>
    </div>}
    {planError&&<p className="aio-error" role="alert">{t('setup.technicalError')}: {technicalError}</p>}
    <fieldset className="aio-auto-fields" disabled={running||busy||pickerBusy||folderPickerBusy}>
@@ -512,6 +560,7 @@ const [updateNotice,setUpdateNotice]=useState('');
      {(Object.keys(state.options) as (keyof InstallOptions)[]).map(id=><label key={id}><input type="checkbox" checked={state.options[id]} onChange={e=>edit({type:'option',id,enabled:e.target.checked},'options')}/>{t(`setup.option.${id}`)}</label>)}
      <p className="aio-help">{t('setup.optionsHelp')}</p>
      <label htmlFor="auto-ref">{t('setup.comfyRef')}</label><input id="auto-ref" value={state.comfyRef} maxLength={120} onChange={e=>edit({type:'ref',value:e.target.value},'ref')}/>
+     <label htmlFor="auto-nodepack">{t('setup.nodepackRef')}</label><input id="auto-nodepack" value={state.nodepackRef??defaultNodepackRef} maxLength={120} spellCheck={false} disabled={!state.features.includes('director')} onChange={e=>edit({type:'nodepack',value:e.target.value},'ref')}/><p className="aio-help">{t('setup.nodepackRefHelp')}</p>
      <label htmlFor="existing-url">{t('setup.step.backend.label')}</label><input id="existing-url" type="url" value={existingUrl} spellCheck={false} onChange={e=>{setExistingUrl(e.target.value);setError('');}}/><p className="aio-help">{t('setup.backendHelp')}</p>
      <button type="button" disabled={!existingUrl.trim()} onClick={()=>{if(validateBackend(existingUrl.trim()))connect(existingUrl.trim());else setError('setup.error.backend');}}>{t('setup.inspect')}</button>
     </details>}
@@ -528,7 +577,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   {confirmPrevious&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="previous-title" onKeyDown={e=>{if(e.key==='Escape')setConfirmPrevious(false);}}><div className="download-dialog-card"><h3 id="previous-title">{t('setup.previousTitle')}</h3>
    {previousCore==='checking'?<p role="status">{t('setup.previousChecking')}</p>:previousCore?<><dl className="aio-previous" data-comfy-previous><dt>{t('setup.previousNow')}</dt><dd>{coreName(previousCore.from)}</dd><dt>{t('setup.previousThen')}</dt><dd>{coreName(previousCore.to)}</dd></dl><p>{t('setup.previousText')}</p></>:<p role="status">{previousError||t('setup.previousNone')}</p>}
    <div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmPrevious(false)}>{t('setup.reinstallCancel')}</button><button type="button" disabled={!native||running||busy||!previousCore||previousCore==='checking'} onClick={()=>void update(false,'previous')}>{t('setup.previousConfirm')}</button></div></div></div>}
-  {confirmReinstall&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="reinstall-title"><div className="download-dialog-card"><h3 id="reinstall-title">{t('setup.reinstallTitle')}</h3><p>{t('setup.reinstallWarning')}</p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmReinstall(false)}>{t('setup.reinstallCancel')}</button><button type="button" className="aio-danger" onClick={()=>void update(true)}>{t('setup.reinstallConfirm')}</button></div></div></div>}
+  {confirmReinstall&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="reinstall-title"><div className="download-dialog-card"><h3 id="reinstall-title">{t('setup.reinstallTitle')}</h3><p>{t('setup.reinstallWarning')}</p><SpaceNote space={info?.space?.reinstall} always/><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmReinstall(false)}>{t('setup.reinstallCancel')}</button><button type="button" className="aio-danger" disabled={info?.space?.reinstall.level==='short'} onClick={()=>void update(true)}>{t('setup.reinstallConfirm')}</button></div></div></div>}
   {moveTarget&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="move-env-title"><div className="download-dialog-card"><h3 id="move-env-title">{t('setup.moveEnvironmentTitle')}</h3><p>{t('setup.moveEnvironmentWarning')}</p><p><code>{moveTarget}</code></p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setMoveTarget('')}>{t('setup.takeover.cancel')}</button><button type="button" onClick={()=>void moveEnvironment()}>{t('setup.moveEnvironmentConfirm')}</button></div></div></div>}
   {confirmTakeover&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="takeover-title"><div className="download-dialog-card"><h3 id="takeover-title">{t('setup.takeover.title')}</h3><p>{t('setup.takeover.warning')}</p><p><code>{takeoverPath}</code></p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmTakeover(false)}>{t('setup.takeover.cancel')}</button><button type="button" className="aio-danger" onClick={()=>{setConfirmTakeover(false);void start();}}>{t('setup.takeover.confirm')}</button></div></div></div>}
   </aside>}
@@ -542,7 +591,9 @@ const [updateNotice,setUpdateNotice]=useState('');
      const hint=scope!=='torch'?t(`setup.update.${scope}${manualApp&&scope!=='comfy'?'Manual':''}Hint`):torch==='checking'||!torch?t('setup.update.torchChecking'):torch.blocked?torch.blocked:torch.to?`${torch.from.join(', ')} → ${torch.to.join(', ')}. ${t('setup.update.torchHint')}`:t('setup.update.torchCurrent',{from:torch.from.join(', ')});
      return <label key={scope} className="aio-update-scope"><input type="radio" name="update-scope" value={scope} checked={upgradeScope===scope} disabled={blocked} onChange={()=>setUpgradeScope(scope)}/><span><strong>{t(`setup.update.${scope}`)}</strong><small>{hint}</small></span></label>;})}
    </fieldset>}
-   <div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmUpgrade(false)}>{t('setup.reinstallCancel')}</button><button type="button" disabled={!native||running||busy||(upgradeScope==='torch'&&(torchUpdate==='checking'||!torchUpdate?.to||!!torchUpdate.blocked))} onClick={()=>void update(false,installed?upgradeScope:'all')}>{t('setup.updateConfirm')}</button></div></div></div>}
+   {installed&&info?.nodepack&&(upgradeScope==='all'||upgradeScope==='comfy')&&<div className="aio-auto-fields"><label htmlFor="update-nodepack">{t('setup.nodepackRef')}</label><input id="update-nodepack" value={nodepackDraft??info.nodepack.reference} maxLength={120} spellCheck={false} onChange={e=>setNodepackDraft(e.target.value)}/><p className="aio-help">{t('setup.nodepackRefHelp')}</p></div>}
+   {installed&&<SpaceNote space={updateSpace(upgradeScope)} always/>}
+   <div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmUpgrade(false)}>{t('setup.reinstallCancel')}</button><button type="button" disabled={!native||running||busy||(installed&&updateSpace(upgradeScope)?.level==='short')||!validNodepackRef(nodepackDraft??'')||(upgradeScope==='torch'&&(torchUpdate==='checking'||!torchUpdate?.to||!!torchUpdate.blocked))} onClick={()=>void update(false,installed?upgradeScope:'all')}>{t('setup.updateConfirm')}</button></div></div></div>}
   <footer className="footer">
    {(backendStatus?.state==='starting'||(backendStartedNotice&&backendStatus?.state==='running'))&&<span data-backend-notice role="status" className={`footer-backend${backendStatus.state==='running'?' is-ready':''}`}>
     {backendStatus.state==='starting'?t('setup.footer.starting'):<><span aria-hidden="true">✓ </span><span>{t('setup.footer.started')}</span></>}

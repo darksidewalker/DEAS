@@ -340,7 +340,7 @@ fn advice(code: &str) -> &'static str {
 }
 
 fn tool(args: &[&str]) -> Command {
-    let mut c = Command::new("ffmpeg");
+    let mut c = Command::new(crate::managed_tools::program("ffmpeg"));
     c.args(args);
     c
 }
@@ -386,7 +386,7 @@ pub fn stitch(
         let mut last = "GRID_VIDEO_FFMPEG".to_string();
         for encoder in available {
             let _ = std::fs::remove_file(&partial);
-            let mut command = Command::new("ffmpeg");
+            let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
             command
                 .current_dir(&work)
                 .args(args(&p, encoder, &filter, &partial));

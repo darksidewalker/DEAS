@@ -86,6 +86,7 @@ window.__TAURI_INTERNALS__={convertFileSrc:()=>png,invoke:async(command,input)=>
  if(command==='native_auth_status')return [];
  if(command==='native_update_check')return {app:null,comfy:false,nodepack:false};
  if(command==='native_installed_app_version')return {running:'0.4.29',installed:'0.4.29'};
+if(command==='native_environment_info')return {nodepack:{reference:'main',revision:'1e2a4a472b1593c0fa9be37ea80da498cff15ac4'},tools:[{id:'git',source:'system',missing:[],installable:false,hint:null},{id:'ffmpeg',source:'missing',missing:['ffmpeg','ffprobe'],installable:false,hint:'sudo apt install ffmpeg'}],interrupted:null,space:null};
  if(command==='native_repo_stars')return {count:0,starred:null};
  if(command==='native_install_defaults')return {storagePath:'/fixture-unused',backend:'cpu',warnings:[]};
  // Read-only startup/side-panel probes added after this fixture: inert answers, no mutation.

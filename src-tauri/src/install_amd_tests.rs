@@ -72,6 +72,9 @@ fn installed_amd_environments_can_be_reopened_and_launched() {
 #[test]
 fn windows_amd_keeps_every_non_nvidia_gate_closed() {
     let plan = Plan {
+        interrupted: None,
+        unfinished: None,
+        space: None,
         id: "test".into(),
         gguf_ref: None,
         preview_ref: None,
@@ -83,6 +86,7 @@ fn windows_amd_keeps_every_non_nvidia_gate_closed() {
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),
+            nodepack_ref: None,
             folders: None,
             takeover: false,
         },
@@ -124,6 +128,9 @@ fn amd_torch_target_never_swaps_the_rocm_profile_for_cpu() {
     // torch_target() probes only when current.cuda is set; an AMD plan has
     // cuda: None, which the older code path could have "upgraded" to CPU torch.
     let plan = Plan {
+        interrupted: None,
+        unfinished: None,
+        space: None,
         id: "test".into(),
         gguf_ref: None,
         preview_ref: None,
@@ -135,6 +142,7 @@ fn amd_torch_target_never_swaps_the_rocm_profile_for_cpu() {
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),
+            nodepack_ref: None,
             folders: None,
             takeover: false,
         },
@@ -160,6 +168,9 @@ fn starting_an_amd_environment_checks_the_radeon_never_nvidia_smi() {
     };
     let planned = gpu("AMD-1002:0001", "gfx1201", "1.0");
     let mut plan = Plan {
+        interrupted: None,
+        unfinished: None,
+        space: None,
         id: "test".into(),
         gguf_ref: None,
         preview_ref: None,
@@ -171,6 +182,7 @@ fn starting_an_amd_environment_checks_the_radeon_never_nvidia_smi() {
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),
+            nodepack_ref: None,
             folders: None,
             takeover: false,
         },

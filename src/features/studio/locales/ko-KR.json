@@ -1230,6 +1230,8 @@
   "studio.tve.post.off": "끄기",
   "studio.tve.post.rtx": "RTX 개선 (NVIDIA)",
   "studio.tve.post.rtxMissing": "백엔드에는 DaSiWa RTX 노드가 나열되지 않습니다.",
+  "studio.tve.post.rtxHardware": "RTX Video에는 NVIDIA 그래픽 카드가 필요합니다. 이 백엔드는 다른 카드용으로 설치되어 있습니다. 업스케일 모델, RelayVSR, RIFE는 사용할 수 있습니다.",
+  "studio.tve.post.rtxHardwareOff": "RTX 단계가 아직 켜져 있지만 이 백엔드에는 NVIDIA 그래픽 카드가 없습니다. 끄거나 RIFE를 사용하세요.",
   "studio.tve.post.denoise": "노이즈 제거",
   "studio.tve.post.deblur": "디블러",
   "studio.tve.post.rtxUpscale": "RTX 업스케일(VSR)",

@@ -739,9 +739,13 @@ pub async fn native_recipe_prerequisites(
 ) -> Result<Value, String> {
     let triton = engine.owned_triton(&base_url);
     let unsafe_attention = engine.owned_compile_unsafe_attention(&base_url);
+    let rtx = engine.owned_rtx(&base_url);
     let roots = owned_model_roots(&engine, &base_url);
     let mut evidence = recipe_prerequisites(base_url, triton).await?;
     apply_owned_compile_claims(&mut evidence, triton, unsafe_attention);
+    if let Some(rtx) = rtx {
+        evidence["allowlist"]["rtxHardware"] = Value::Bool(rtx);
+    }
     if !roots.is_empty() {
         let allow = evidence["allowlist"].clone();
         let inventory =

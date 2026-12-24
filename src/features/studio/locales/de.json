@@ -1230,6 +1230,8 @@
   "studio.tve.post.off": "Aus",
   "studio.tve.post.rtx": "RTX-Veredelung (NVIDIA)",
   "studio.tve.post.rtxMissing": "Das Backend listet den DaSiWa-RTX-Knoten nicht.",
+  "studio.tve.post.rtxHardware": "RTX Video braucht eine NVIDIA-Grafikkarte. Dieses Backend ist für eine andere installiert; Upscale-Modell, RelayVSR und RIFE funktionieren hier.",
+  "studio.tve.post.rtxHardwareOff": "Eine RTX-Stufe ist noch eingeschaltet, aber dieses Backend hat keine NVIDIA-Grafikkarte. Schalte sie aus oder nimm RIFE.",
   "studio.tve.post.denoise": "Entrauschen",
   "studio.tve.post.deblur": "Entschärfen",
   "studio.tve.post.rtxUpscale": "RTX-Upscale (VSR)",

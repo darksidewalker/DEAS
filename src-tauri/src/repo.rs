@@ -71,6 +71,10 @@ async fn behind(exe: &Path, dir: &Path, reference: &str) -> bool {
     ) else {
         return false;
     };
+    // A chosen commit has no remote name: it is current as soon as it is checked out.
+    if remote.trim().is_empty() && reference.len() == 40 {
+        return head.trim() != reference;
+    }
     // An annotated tag lists the tag object and its peeled `^{}` commit; the commit decides.
     let lines: Vec<&str> = remote.lines().collect();
     let line = lines.iter().find(|l| l.ends_with("^{}")).or(lines.first());
@@ -117,13 +121,15 @@ pub async fn native_update_check(
         app_restart_prompt: crate::app_update::restart_prompt(),
         ..Updates::default()
     };
-    if let (Some(plan), Some(exe)) = (engine.approved_plan(), crate::install::git_path()) {
+    let plan = engine.approved_plan();
+    let root = plan.as_ref().map(|p| Path::new(&p.request.storage_path));
+    if let (Some(plan), Some(exe)) = (&plan, crate::install::git_path(root)) {
         let comfy = Path::new(&plan.request.storage_path).join("ComfyUI");
         updates.comfy = behind(&exe, &comfy, &plan.request.comfy_ref).await;
         updates.nodepack = behind(
             &exe,
             &comfy.join("custom_nodes/ComfyUI-DaSiWa-Nodes"),
-            "main",
+            plan.request.nodepack_ref(),
         )
         .await;
     }

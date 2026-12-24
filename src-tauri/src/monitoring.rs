@@ -250,6 +250,10 @@ fn disk_io() -> Option<DiskIo> {
 fn disk_io() -> Option<DiskIo> {
     None
 }
+/// Bytes this user can still write on the drive of `path`.
+pub(crate) fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    disk(path).map(|disk| disk.total.saturating_sub(disk.used))
+}
 #[cfg(unix)]
 fn disk(path: &std::path::Path) -> Option<Disk> {
     use std::os::unix::ffi::OsStrExt;

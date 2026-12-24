@@ -13,7 +13,7 @@ import { audioBitrates, audioCodecs, bitDepths, defaultVideoOutput, isVideoOutpu
 import { uploadVideoPostSource, type VideoPostInspection } from '../../lib/videoPost';
 import { AudioEnhance } from './AudioEnhance';
 import { useAudioEnhance } from './useAudioEnhance';
-import { TvePostControls, defaultTve, isTvePref, relayIssue, toVideoPost, tveStreamed } from './TvePostControls';
+import { TvePostControls, defaultTve, isTvePref, relayIssue, rtxHardware, toVideoPost, tveStreamed, usesRtx } from './TvePostControls';
 
 const terminal = (s: JobStatus['state']) => ['succeeded', 'failed', 'cancelled', 'unknown'].includes(s);
 /** Enhance an inspected source on the owned backend with the same TVE chain the video pipelines use; the job lands in the Studio queue. */
@@ -60,7 +60,8 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
     ...(tve.loop && tve.loopBackend === 'rife' ? [{ name: tve.loopModel, available: choices?.frameInterpolationModels, loader: 'DaSiWa_SeamlessLoop' }] : []),
   ].filter(slot => slot.name).map(slot => checkModel(undefined, { name: slot.name, available: slot.available, loaders: choices?.nodes, requiredLoaders: [slot.loader] }));
   const relayBlocked = relayIssue({ ...defaultTve, ...tve }, choices, tveStreamed({ ...defaultTve, ...tve }));
-  const ready = !!source?.sourceId && !!videoPost && !!endpoint.trim() && isTauri() && !busy && !disabled && audioEnhance.ready && !relayBlocked && !modelChecks.some(check => check.availability !== 'available' || check.compatibility === 'blocked') && !(tve.frameGen && tve.engine === 'rife' && !tve.rifeModel) && !(tve.loop && tve.loopBackend === 'rife' && !tve.loopModel);
+  const rtxBlocked = !rtxHardware(choices) && usesRtx(tve);
+  const ready = !rtxBlocked && !!source?.sourceId && !!videoPost && !!endpoint.trim() && isTauri() && !busy && !disabled && audioEnhance.ready && !relayBlocked && !modelChecks.some(check => check.availability !== 'available' || check.compatibility === 'blocked') && !(tve.frameGen && tve.engine === 'rife' && !tve.rifeModel) && !(tve.loop && tve.loopBackend === 'rife' && !tve.loopModel);
   async function run() {
     if (!ready || !source?.sourceId || !videoPost) return;
     const audio = audioEnhance.intent ? { ...audioEnhance.intent } : undefined;
@@ -95,6 +96,7 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
     </div>
     {!source?.sourceId && <p className="field-help">{t('studio.tve.needsSource')}</p>}
     {source && !videoPost && <p className="field-help">{t('studio.tve.post.needsStage')}</p>}
+    {rtxBlocked && <p className="field-help" data-tve-rtx-blocked>{t('studio.tve.post.rtxHardwareOff')}</p>}
     {(relayBlocked === 'node' || relayBlocked === 'stream') && <p className="field-help" data-tve-relay-blocked>{t(`studio.tve.post.relayIssue.${relayBlocked}`)}</p>}
     {error && <p role="alert" data-tve-enhance-error>{t('studio.tve.failed')}: {error}</p>}
     {job && <div className="tve-draft" data-tve-enhance-job data-state={job.state} aria-live="polite">

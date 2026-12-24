@@ -88,7 +88,7 @@ pub fn plan(req: &MixRequest) -> Result<Plan, String> {
     if info.width == 0 || info.height == 0 {
         return Err(fail("MOVIE_MIX_FILM"));
     }
-    let mut probe = Command::new("ffprobe");
+    let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
     probe
         .args([
             "-v",
@@ -219,7 +219,7 @@ pub fn mix(req: &MixRequest, cancel: &AtomicBool) -> Result<MixResult, String> {
             .unwrap_or("film"),
         std::process::id()
     ));
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args(args(&p, &partial));
     let _ = std::fs::remove_file(&partial);
     let result = run_tool(
@@ -268,7 +268,7 @@ pub fn audio_seconds(path: &str) -> Result<f64, String> {
     if !regular(&p) || !MUSIC_EXT.contains(&extension(&p).as_str()) {
         return Err(fail("MOVIE_MIX_MUSIC"));
     }
-    let mut probe = Command::new("ffprobe");
+    let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
     probe
         .args([
             "-v",

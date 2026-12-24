@@ -223,7 +223,7 @@ pub fn stitch(req: &StitchRequest, cancel: &AtomicBool) -> Result<StitchResult, 
     let first = p.clips[0].path.clone();
     let partial = first.with_file_name(format!(".film-{}.partial.mp4", std::process::id()));
     let _ = std::fs::remove_file(&partial);
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args(args(&p, &partial));
     let result = run_tool(
         command,

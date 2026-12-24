@@ -1093,6 +1093,7 @@ impl Lifecycle {
             if approved.plan.request.options.ffmpeg {
                 path.push(root.join("venv").join("Scripts"));
             }
+            path.extend(crate::managed_tools::backend_path(root));
             command.env(
                 "PATH",
                 std::env::join_paths(path).map_err(|_| "FFmpeg path invalid".to_string())?,

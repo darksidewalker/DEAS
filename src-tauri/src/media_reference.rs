@@ -51,7 +51,7 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
         return Ok(target);
     }
     // The shared runner caps stdout at 1 MiB, stderr at 16 KiB and owns process-tree cleanup.
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args([
         "-v",
         "error",
@@ -166,7 +166,7 @@ fn filmstrip(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     }
     let vf = format!("fps={FILMSTRIP_FRAMES}/{duration},scale={FILMSTRIP_W}:{FILMSTRIP_H}:force_original_aspect_ratio=decrease,pad={FILMSTRIP_W}:{FILMSTRIP_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,tile={FILMSTRIP_FRAMES}x1");
     // The shared runner caps stdout at 1 MiB, stderr at 16 KiB and owns process-tree cleanup.
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args([
         "-v",
         "error",
@@ -246,7 +246,7 @@ fn filmstrip(path: &Path, cache: &Path) -> Result<PathBuf, String> {
 }
 
 fn probe_duration(source: &Path) -> Option<f64> {
-    let mut command = Command::new("ffprobe");
+    let mut command = Command::new(crate::managed_tools::program("ffprobe"));
     command.args([
         "-v",
         "error",
@@ -278,7 +278,7 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     let buckets = buckets.clamp(16, 512);
     let _file = open_source(path)?;
     let source = dunce::canonicalize(path).map_err(|_| "Cannot resolve reference audio")?;
-    let mut probe = Command::new("ffprobe");
+    let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
     probe.args([
         "-v",
         "error",
@@ -299,7 +299,7 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     if !String::from_utf8_lossy(&probed).contains("audio") {
         return Ok(vec![]);
     }
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args([
         "-v",
         "error",

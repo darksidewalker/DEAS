@@ -17,7 +17,7 @@ import { jobOutputPath } from '../../lib/wizards';
 import { buildPlan, emptyPlan, enhanceChips, itemChips, planReducer, type FinishStep, type PlanChip } from '../../lib/tvePlan';
 import type { RecipeAllowlist } from '../../lib/execution';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
-import { TvePostControls, defaultTve, isTvePref, toVideoPost } from './TvePostControls';
+import { TvePostControls, defaultTve, isTvePref, rtxHardware, toVideoPost, usesRtx } from './TvePostControls';
 
 type Inspection = FinishClipInfo | 'error';
 
@@ -61,6 +61,7 @@ export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaIte
     if (!keys.length) return t('studio.tve.queue.processNothing');
     if (!known(keys)) return t('studio.tve.queue.processReading');
     if (p.enhance.length && !endpoint.trim()) return t('studio.tve.queue.processBackend');
+    if (!rtxHardware(choices) && p.enhance.some(s => usesRtx(s.item.enhance!))) return t('studio.tve.post.rtxHardwareOff');
     return '';
   };
   const process = async (only?: string) => {
