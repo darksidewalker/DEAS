@@ -2,6 +2,7 @@
 
 ## 0.4.32 (unreleased)
 
+- **Faster: Qwen Image 2.1 picture edits at 2K on cards with less than 24 GB (issue #119).** 0.4.31 kept the picture cache on the graphics card, where it does not fit, so every step was computed anew. It now goes to system memory on such cards: 120 s instead of 183 s on a 16 GB card, with the same picture.
 - **Added: Movie Maker scenes can be added, removed and moved after *Stop* too (PLAN UX-22d7o).** Until now this was only possible before the first scene was written. Written texts stay with their scene, and only scenes whose request changed are written again; you see how many and why. A made clip, your own inputs and a scene's own model or settings now move with their scene instead of blocking the move. Removing a scene that holds any of these asks first and names what goes with it. The timeline itself changes only when you apply the finished plan. See [Dark Wizards → Movie Maker](DARK-WIZARDS.md#movie-maker).
 - **Added: change Movie Maker's outline by an instruction.** Say "make the ending happier" and press **Suggest changes**: the planner returns a changed outline as a proposal with every difference, every scene that would go and every written scene that would be written again. Nothing changes until you accept it.
 - **Fixed: scenes could be added, removed or moved on the timeline while Movie Maker's outline was still being planned**, so the finished outline could land on the wrong scenes. The timeline now waits and says why.

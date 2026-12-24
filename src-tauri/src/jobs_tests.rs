@@ -7343,7 +7343,7 @@ fn qwen21_leaves_cores_automatic_prefix_cache_when_the_backend_has_the_node() {
     i["loras"] = json!([{"name":"a.safetensors","strength":1.0}]);
     let compiled = compile(&i).unwrap();
     let mut g = compiled.clone();
-    qwen21_cache(&mut g, &listed, &i);
+    qwen21_cache(&mut g, &listed, &i, false);
     assert_eq!(
         g["QC"],
         json!({"class_type":"QwenImage21Cache","inputs":{"model":["1",0],"device":"gpu","dtype":"default"}})
@@ -7357,11 +7357,12 @@ fn qwen21_leaves_cores_automatic_prefix_cache_when_the_backend_has_the_node() {
     // Without a LoRA the sampler itself reads it.
     let plain = qwen_intent();
     let mut g = compile(&plain).unwrap();
-    qwen21_cache(&mut g, &listed, &plain);
+    qwen21_cache(&mut g, &listed, &plain, true);
     assert_eq!(g["5"]["inputs"]["model"], json!(["QC", 0]));
+    assert_eq!(g["QC"]["inputs"]["device"], json!("cpu"), "a small card");
     // An older backend and every other family keep their graph.
     let mut g = compiled.clone();
-    qwen21_cache(&mut g, &json!([]), &i);
+    qwen21_cache(&mut g, &json!([]), &i, false);
     assert_eq!(g, compiled);
     let mut other = plain.clone();
     other
@@ -7371,7 +7372,7 @@ fn qwen21_leaves_cores_automatic_prefix_cache_when_the_backend_has_the_node() {
     other["diffusion"]["clipType"] = json!("krea2");
     let krea = compile(&other).unwrap();
     let mut g = krea.clone();
-    qwen21_cache(&mut g, &listed, &other);
+    qwen21_cache(&mut g, &listed, &other, false);
     assert_eq!(g, krea);
 }
 

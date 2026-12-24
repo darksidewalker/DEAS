@@ -3190,10 +3190,11 @@ pub(crate) const QWEN21_CACHE_NODE: &str = "QwenImage21Cache";
 ///
 /// Since ComfyUI 0.48.x the default (`auto`) cache goes through dynamic-VRAM writable weights and
 /// silently corrupts pictures above about 1 MP on some 16 GB cards (Comfy-Org/ComfyUI#18469, open);
-/// an explicit device takes the older path, which the reports there call clean. `gpu` recomputes the
-/// prefix when it does not fit, so it needs no extra RAM and cannot run out of VRAM. The result is
-/// bit-identical where `auto` works (measured, docs/VERIFICATION.md). Remove once upstream is fixed.
-fn qwen21_cache(graph: &mut Value, nodes: &Value, intent: &Value) {
+/// an explicit device takes the older path, which the reports there call clean. Either device recomputes
+/// the prefix when it does not fit. A 2K reference needs about 16 GB, so a smaller card (`small_card`)
+/// keeps it in RAM: 120 s instead of 183 s on 16 GB. The result is bit-identical where `auto` works
+/// (measured, docs/VERIFICATION.md). Remove once upstream is fixed.
+fn qwen21_cache(graph: &mut Value, nodes: &Value, intent: &Value, small_card: bool) {
     // `qwen_image` is the encoder type of the two Qwen Image 2.1 families only.
     if intent["diffusion"]["clipType"] != "qwen_image"
         || !nodes
@@ -3219,7 +3220,7 @@ fn qwen21_cache(graph: &mut Value, nodes: &Value, intent: &Value) {
     }
     graph.insert(
         "QC".into(),
-        json!({"class_type":QWEN21_CACHE_NODE,"inputs":{"model":loader,"device":"gpu","dtype":"default"}}),
+        json!({"class_type":QWEN21_CACHE_NODE,"inputs":{"model":loader,"device":if small_card {"cpu"} else {"gpu"},"dtype":"default"}}),
     );
 }
 
@@ -3676,7 +3677,14 @@ impl Jobs {
             let sam3 = crate::jobs_sam3::is_sam3(&intent) || sam3_video;
             if !video && !music && !sam3 {
                 // Before the saver: its metadata node must keep pointing at the loader itself.
-                qwen21_cache(&mut graph, &allow["nodes"], &intent);
+                if intent["diffusion"]["clipType"] == "qwen_image" {
+                    let gpus = crate::monitoring::sample(None).await.gpus;
+                    let small = gpus
+                        .first()
+                        .and_then(|gpu| gpu.memory_total)
+                        .is_some_and(|total| total < 24 << 30);
+                    qwen21_cache(&mut graph, &allow["nodes"], &intent, small);
+                }
                 civitai_saver(&mut graph, &allow["nodes"], &intent);
                 preview_saver(&mut graph, &intent)?;
                 if intent.get("faceRefine").is_some() && allow["faceRefineStill"] != true {
