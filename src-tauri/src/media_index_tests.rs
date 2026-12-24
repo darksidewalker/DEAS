@@ -59,8 +59,13 @@ fn query(scope: &Path) -> Query {
     }
 }
 
+/// Names below the scope; they carry the platform's separator, like a folder listing's.
 fn paths(result: &QueryResult) -> Vec<String> {
-    let mut names: Vec<String> = result.entries.iter().map(|e| e.name.clone()).collect();
+    let mut names: Vec<String> = result
+        .entries
+        .iter()
+        .map(|e| e.name.replace(std::path::MAIN_SEPARATOR, "/"))
+        .collect();
     names.sort();
     names
 }
@@ -1316,4 +1321,337 @@ fn live_media_index() {
         })
         .unwrap();
     println!("'dragon' total={} in {:?}", hits.total, started.elapsed());
+}
+
+fn change(value: serde_json::Value) -> Change {
+    serde_json::from_value(value).unwrap()
+}
+
+/// The interface builds folders as `{environment}/ComfyUI/output/raw`, native code joins the same
+/// environment itself; on Windows the two spell one file differently. Uses the app's own producers.
+#[test]
+fn library_folders_and_native_moves_name_the_same_file() {
+    let data = tempfile::tempdir().unwrap();
+    let environment = tempfile::tempdir().unwrap();
+    let environment = dunce::canonicalize(environment.path()).unwrap();
+    let shown = format!("{}/ComfyUI/output", environment.to_str().unwrap());
+    let native = environment.join("ComfyUI/output");
+    std::fs::create_dir_all(native.join("raw")).unwrap();
+    png(&native.join("raw").join("a.png"), 2, 2, &[]);
+    png(&native.join("raw").join("b.png"), 4, 4, &[]);
+    let listed = |folder: &str| -> Vec<String> {
+        crate::media::list_directory(Path::new(&format!("{shown}/{folder}")), 1)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|e| e.path)
+            .collect()
+    };
+    let raw = listed("raw");
+    let mut store = Store::open(data.path()).unwrap();
+    let set = store
+        .set(
+            &change(serde_json::json!({"paths": raw, "rating": 4, "addTags": ["kept"]})),
+            &mut no_family,
+        )
+        .unwrap();
+    assert_eq!(
+        set.iter().map(|i| &i.path).collect::<Vec<_>>(),
+        raw.iter().collect::<Vec<_>>(),
+        "answers use the caller's spelling"
+    );
+
+    // Search in the Library's own folder finds both files, spelled as the listing spells them.
+    let folder = PathBuf::from(format!("{shown}/raw"));
+    assert_eq!(scan(&mut store, &folder).unchanged, 2);
+    let found = store.query(&query(&folder)).unwrap();
+    let mut entries: Vec<_> = found.entries.into_iter().map(|e| e.path).collect();
+    entries.sort();
+    assert_eq!(entries, raw);
+
+    // Starring moves the file natively; the rating is there when the Library lists it again.
+    let source = Path::new(&raw[0]);
+    let target = crate::media::star::move_media(&native, source).unwrap();
+    store
+        .relocate(source.to_str().unwrap(), target.to_str().unwrap())
+        .unwrap();
+    let starred = listed("starred");
+    assert_eq!(store.get(&starred).unwrap()[0].rating, Some(4));
+    // A move that only respells the path is no move and must not drop the data.
+    store
+        .relocate(target.to_str().unwrap(), &starred[0])
+        .unwrap();
+    assert_eq!(store.get(&starred).unwrap()[0].rating, Some(4));
+    store
+        .derive(&starred[0], &[raw[1].clone()], "frame")
+        .unwrap();
+    assert_eq!(
+        store.status().unwrap().items,
+        2,
+        "no second row for one file"
+    );
+
+    // Vanished files leave the cache; permanent deletion drops the row whatever the spelling.
+    std::fs::remove_file(&raw[1]).unwrap();
+    assert_eq!(scan(&mut store, &folder).removed, 1);
+    store.forget(&starred[0], false).unwrap();
+    assert_eq!(store.get(&starred).unwrap()[0].rating, None);
+    assert_eq!(store.status().unwrap().items, 1);
+}
+
+/// Explorer can rename a file or folder in upper/lower case only; the old name keeps resolving there.
+#[cfg(windows)]
+#[test]
+fn user_data_follows_a_rename_in_letter_case_only() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    std::fs::create_dir(media.path().join("ordner")).unwrap();
+    let (file, copy) = (
+        media.path().join("ordner/кошка.png"),
+        media.path().join("copy.png"),
+    );
+    png(&file, 2, 2, &[]);
+    std::fs::copy(&file, &copy).unwrap();
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, media.path());
+    let rated = change(serde_json::json!({"paths": [text(&file)], "rating": 4}));
+    store.set(&rated, &mut no_family).unwrap();
+    std::fs::rename(&file, media.path().join("ordner/КОШКА.png")).unwrap();
+    std::fs::rename(media.path().join("ordner"), media.path().join("Ordner")).unwrap();
+    assert_eq!(scan(&mut store, media.path()).reassociated, 1);
+    let now = text(&media.path().join(r"Ordner\КОШКА.png"));
+    assert_eq!(store.get(&[now]).unwrap()[0].rating, Some(4));
+    assert_eq!(store.get(&[text(&copy)]).unwrap()[0].rating, None);
+    assert_eq!(scan(&mut store, media.path()).reassociated, 0);
+    // The scanned folder itself, chosen again in another spelling.
+    let shouted = PathBuf::from(text(media.path()).to_uppercase());
+    assert_eq!(scan(&mut store, &shouted).reassociated, 1);
+    let now = text(&shouted.join(r"Ordner\КОШКА.png"));
+    assert_eq!(store.get(&[now]).unwrap()[0].rating, Some(4));
+    assert_eq!(store.status().unwrap().files, 2);
+}
+
+/// Databases and backups written by DEAS up to 0.4.30 on Windows hold one file under two spellings.
+#[cfg(windows)]
+#[test]
+fn rows_saved_under_two_spellings_become_one() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let root = media.path().to_str().unwrap();
+    let (file, clip) = (media.path().join("a.png"), media.path().join("clip.png"));
+    png(&file, 2, 2, &[]);
+    png(&clip, 4, 4, &[]);
+    let (older, newer) = (format!("{root}/a.png"), format!(r"{root}\a.png"));
+    let fp = fingerprint(&file).unwrap();
+    let legacy = serde_json::json!({
+        "format": FORMAT, "version": SCHEMA, "exported": 0,
+        "items": [
+            {"path": older, "fingerprint": fp, "rating": 2, "tags": ["old", "both"], "notes": "first note",
+             "review": "keep", "updated": 10, "overrides": {"seed": "1", "model": "old"},
+             "releases": [{"platform": "Civitai", "note": "old"}, {"platform": "Other"}],
+             "sources": [{"path": format!("{root}/clip.png"), "kind": "frame"}]},
+            {"path": newer, "fingerprint": fp, "rating": 5, "tags": ["new", "both"], "notes": "second note",
+             "updated": 20, "overrides": {"model": "new"},
+             "releases": [{"platform": "Civitai", "note": "new"}]},
+            {"path": format!("{root}/clip.png"), "fingerprint": fingerprint(&clip).unwrap()}
+        ]
+    });
+    let check = |store: &Store| {
+        assert_eq!(store.status().unwrap().items, 2);
+        let item = store.get(std::slice::from_ref(&older)).unwrap().remove(0);
+        assert_eq!(item.rating, Some(5), "the newest rating wins");
+        assert_eq!(item.review.as_deref(), Some("keep"));
+        assert_eq!(item.tags, vec!["both", "new", "old"]);
+        assert_eq!(item.notes, "second note\n\nfirst note", "no note is lost");
+        assert_eq!(item.overrides["model"], "new");
+        assert_eq!(item.overrides["seed"], "1");
+        let releases: Vec<_> = item
+            .releases
+            .iter()
+            .map(|r| (&*r.platform, &*r.note))
+            .collect();
+        assert_eq!(releases, vec![("Civitai", "new"), ("Other", "")]);
+        assert_eq!(item.sources[0].path, clip.to_str().unwrap());
+    };
+    // An old backup.
+    let mut store = Store::open(data.path()).unwrap();
+    store.restore(&legacy.to_string()).unwrap();
+    check(&store);
+    drop(store);
+
+    // An old database: the same rows written directly, as an older DEAS left them.
+    let data = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path()).unwrap();
+    let backup: Backup = serde_json::from_value(legacy).unwrap();
+    for (id, item) in backup.items.iter().enumerate() {
+        store
+            .db
+            .execute(
+                "INSERT INTO items (id, path, fingerprint, rating, notes, updated, review) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id as i64, item.path, item.fingerprint, item.rating, item.notes, item.updated, item.review],
+            )
+            .unwrap();
+        for tag in &item.tags {
+            store
+                .db
+                .execute(
+                    "INSERT INTO item_tags VALUES (?1, ?2)",
+                    params![id as i64, tag],
+                )
+                .unwrap();
+        }
+        for r in &item.releases {
+            store
+                .db
+                .execute(
+                    "INSERT INTO item_releases VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![id as i64, r.platform, r.url, r.posted, r.note],
+                )
+                .unwrap();
+        }
+        for (key, value) in &item.overrides {
+            store
+                .db
+                .execute(
+                    "INSERT INTO item_overrides VALUES (?1, ?2, ?3)",
+                    params![id as i64, key, value],
+                )
+                .unwrap();
+        }
+    }
+    store
+        .db
+        .execute_batch("INSERT INTO item_sources VALUES (0, 2, 'frame')")
+        .unwrap();
+    drop(store);
+    check(&Store::open(data.path()).unwrap());
+    let copies = || -> Vec<PathBuf> {
+        std::fs::read_dir(data.path().join(BACKUPS))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_str().unwrap().contains(BEFORE_REPAIR))
+            .collect()
+    };
+    let [kept] = copies().try_into().unwrap();
+    let kept: Backup = serde_json::from_str(&std::fs::read_to_string(kept).unwrap()).unwrap();
+    assert_eq!(kept.items.len(), 3, "the rows as they were are saved first");
+    // Opening again changes nothing and saves nothing.
+    check(&Store::open(data.path()).unwrap());
+    assert_eq!(copies().len(), 1);
+}
+
+/// The file was moved away unnoticed, then back by DEAS: the data waiting at its path is its own.
+#[test]
+fn moving_a_file_back_to_its_data_keeps_the_data() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let text = |name: &str| media.path().join(name).to_str().unwrap().to_owned();
+    let (home, away) = (text("a.png"), text("b.png"));
+    png(Path::new(&home), 2, 2, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    let rate = |path: &str, rating: u8, tag: &str| {
+        change(serde_json::json!({"paths": [path], "rating": rating, "addTags": [tag]}))
+    };
+    store.set(&rate(&home, 4, "home"), &mut no_family).unwrap();
+    std::fs::rename(&home, &away).unwrap();
+    std::fs::rename(&away, &home).unwrap();
+    store.relocate(&away, &home).unwrap();
+    assert_eq!(
+        store.get(std::slice::from_ref(&home)).unwrap()[0].rating,
+        Some(4)
+    );
+    // With data of its own the moved file keeps that, not what an identical file left there.
+    std::fs::rename(&home, &away).unwrap();
+    store.set(&rate(&away, 5, "away"), &mut no_family).unwrap();
+    store.set(&rate(&away, 2, "away"), &mut no_family).unwrap();
+    std::fs::rename(&away, &home).unwrap();
+    store.relocate(&away, &home).unwrap();
+    let item = store.get(std::slice::from_ref(&home)).unwrap().remove(0);
+    assert_eq!(item.rating, Some(2));
+    assert_eq!(item.tags, vec!["away"]);
+    assert_eq!(store.status().unwrap().items, 1);
+    // Another file arriving there does not inherit it.
+    std::fs::remove_file(&home).unwrap();
+    png(Path::new(&home), 6, 6, &[]);
+    store.relocate(&away, &home).unwrap();
+    assert_eq!(store.get(&[home]).unwrap()[0].rating, None);
+}
+
+/// Two files that had one path one after the other, saved by an older DEAS in two spellings.
+#[cfg(windows)]
+#[test]
+fn rows_of_two_different_files_are_never_merged() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let root = media.path().to_str().unwrap();
+    std::fs::create_dir(media.path().join("starred")).unwrap();
+    let (first, second) = (format!(r"{root}\starred\a.png"), format!(r"{root}\a.png"));
+    png(Path::new(&first), 2, 2, &[]);
+    png(Path::new(&second), 4, 4, &[]);
+    // Either file's row can be the one that is spelled right.
+    for swapped in [false, true] {
+        let dir = data.path().join(swapped.to_string());
+        let mut store = Store::open(&dir).unwrap();
+        let print = |path: &str| fingerprint(Path::new(path)).unwrap();
+        let (right, wrong) = (second.clone(), format!("{root}/a.png"));
+        let (moved, here) = if swapped {
+            (&right, &wrong)
+        } else {
+            (&wrong, &right)
+        };
+        for (path, of, rating) in [(moved, &first, 2), (here, &second, 5)] {
+            store
+                .db
+                .execute(
+                    "INSERT INTO items (path, fingerprint, rating, notes, updated) VALUES (?1, ?2, ?3, '', 1)",
+                    params![path, print(of), rating],
+                )
+                .unwrap();
+        }
+        drop(store);
+        store = Store::open(&dir).unwrap();
+        let rating = |store: &Store, path: &str| store.get(&[path.to_owned()]).unwrap()[0].rating;
+        assert_eq!(rating(&store, &second), Some(5));
+        assert_eq!(store.status().unwrap().items, 2);
+        assert_eq!(scan(&mut store, media.path()).reassociated, 1);
+        assert_eq!(rating(&store, &first), Some(2));
+        assert_eq!(rating(&store, &second), Some(5));
+    }
+}
+
+/// An old row alone at a path that another file has taken since waits for its own file.
+#[cfg(windows)]
+#[test]
+fn an_old_row_does_not_go_to_a_new_file_at_its_path() {
+    for lost in [false, true] {
+        let data = tempfile::tempdir().unwrap();
+        let media = tempfile::tempdir().unwrap();
+        let root = media.path().to_str().unwrap();
+        let (moved, here) = (format!(r"{root}\b.png"), format!(r"{root}\a.png"));
+        png(Path::new(&moved), 2, 2, &[]);
+        png(Path::new(&here), 4, 4, &[]);
+        let store = Store::open(data.path()).unwrap();
+        store
+            .db
+            .execute(
+                "INSERT INTO items (path, fingerprint, rating, notes, updated) VALUES (?1, ?2, 3, '', 1)",
+                params![format!("{root}/a.png"), fingerprint(Path::new(&moved)).unwrap()],
+            )
+            .unwrap();
+        drop(store);
+        if lost {
+            std::fs::remove_file(&moved).unwrap();
+        }
+        let mut store = Store::open(data.path()).unwrap();
+        let rating = |store: &Store, path: &str| store.get(&[path.to_owned()]).unwrap()[0].rating;
+        assert_eq!(rating(&store, &here), None);
+        scan(&mut store, media.path());
+        let (at_moved, at_here) = (rating(&store, &moved), rating(&store, &here));
+        assert_eq!(
+            (at_moved, at_here),
+            (if lost { None } else { Some(3) }, None)
+        );
+        assert_eq!(store.status().unwrap().items, 1, "never dropped");
+    }
 }

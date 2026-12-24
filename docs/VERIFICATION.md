@@ -16,6 +16,21 @@ Seen on the way, in every version: editing a picture this model made **with the 
 
 **Back to previous ComfyUI, real run on Linux (CPU environment, 144 s):** installed through the real installer, updated from 0.48.0 to 0.50.0, then went back. ComfyUI returned to the exact 0.48.0 commit, `comfy-kitchen` from 0.2.45 to 0.2.43, the import check passed and the backend started. Afterwards no further step is offered. Not run: Windows, and a click through the packaged app.
 
+## Media index paths on Windows (2026-12-23, 0.4.31 working tree)
+
+Windows test PC, temporary folders only, no real media database.
+
+- **Before:** with the folder text the interface sends (`<environment>/ComfyUI/output/raw`), a search in the media index returned no files, and one file listed under two spellings kept two rows. Two new tests reproduce both with the app's own folder listing and star move.
+- **After:** both pass, also for a database and a backup with doubled rows.
+- **Changed after the app runs below, covered by unit tests only:** entries of two different files that had the same path one after the other are never merged; a safety copy is made before every merge, not only the first; a file moved back to a place where its data was still waiting keeps it.
+- **Real app:** release builds of clean main (8e07be10) and of the fix, each with its own app data, throwaway environments without a backend and 17 real files (PNG, MP4, MKV, FLAC, MP3) in the default Output folder on C: and a custom one on D:. Driven by real mouse and key events inside the WebView2 window; 14 files rated, tagged and noted, each compared on screen and in the database after every step.
+  - Clean main, default folder: the Output button showed rated files as unrated, search stayed empty even after Rescan, and starring hid the rating; restart and Rescan did not bring it back, and rating a starred file again and unstarring it destroyed its first entry. With a custom Output folder, star and move kept the data, but search, the Output button and Rescan after a move by hand failed.
+  - Fix, both folders: rate, tag, note, search, star, unstar, bulk star, move to a new folder, folder rename, move and case-only rename on disk outside DEAS (by script) with Rescan, restart, Recycle Bin (entry kept), permanent delete (entry gone) and Rebuild all kept the right data. Names had spaces, umlauts, Cyrillic, Japanese, brackets and `%`.
+  - Clean main's own database opened by the fix: undamaged, 14 of 14 at once, and Restore from its backup file worked. After the damage above, 10 of 14 at once and 13 of 14 after Rescan; the last one had been overwritten by clean main itself.
+  - Doubled entries made on clean main (a file rated in the root view and again from the Output button) became one in the fix: newest rating, both tags, both notes, gaps filled; the data then followed a star. Search and rating also work from the Starred and Input buttons.
+  - Found on the way and fixed: a case-only rename outside DEAS, or the Output folder chosen again in another upper/lower case spelling, hid the entries.
+- **Open:** no user's own media database was opened. Not tried in the app: the bulk rating/tag dialog, the Review window, dragging onto a folder, post records and edited metadata.
+
 ## LTX multi-pass continuity seam (2026-12-23)
 
 LTX 2.3 INT8, 768x512, euler, 8 steps, 73-frame take continued to 145 frames (overlap 25), throwaway backend on Linux. Five street clips (seeds 7-11), a running dog, a talking man. Value: largest frame change at frames 71-82 divided by the take's median.

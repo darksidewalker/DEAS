@@ -27,6 +27,8 @@ mod meta;
 const FILE: &str = "media-index.sqlite3";
 const BACKUPS: &str = "media-index-backups";
 const LATEST: &str = "latest.json";
+/// The user data as it was before `repair_paths` merged rows; the time and `.json` follow.
+const BEFORE_REPAIR: &str = "before-path-repair-";
 const FORMAT: &str = "deas-media-index";
 /// 2 adds `items.review` (L-06 M6), 4 `item_overrides` (L-07 F9); older databases and backups are
 /// migrated/accepted.
@@ -531,6 +533,18 @@ fn like(text: &str) -> String {
         .replace('_', "\\_")
 }
 
+/// The one spelling the index stores a path in. Windows takes both separators and DEAS produces both
+/// (the interface builds `C:\env/ComfyUI/output/raw`, native code joins `C:\env\ComfyUI/output`), but
+/// rows are matched as text. Elsewhere a backslash is part of a file name and nothing changes.
+fn key(path: &str) -> String {
+    if cfg!(windows) {
+        let path: PathBuf = Path::new(&path.replace('/', "\\")).components().collect();
+        path.to_string_lossy().into_owned()
+    } else {
+        path.to_owned()
+    }
+}
+
 /// Half-open byte range of every path below `scope` (`>= prefix`, `< upper`), index friendly.
 fn scope_range(scope: &str) -> (String, String) {
     let separator = if scope.contains('\\') && !scope.contains('/') {
@@ -641,10 +655,207 @@ impl Store {
         }
         conn.pragma_update(None, "user_version", SCHEMA)
             .map_err(db)?;
-        Ok(Self {
+        let mut store = Self {
             db: conn,
             dir: dir.to_path_buf(),
-        })
+        };
+        if cfg!(windows) {
+            store.repair()?;
+        }
+        Ok(store)
+    }
+
+    /// DEAS up to 0.4.30 stored Windows paths as given, so one file could own two rows. Runs on
+    /// every open: an older DEAS may have written such rows again.
+    fn repair(&mut self) -> Result<(), String> {
+        let mixed = |table: &str| -> Result<bool, String> {
+            self.db
+                .query_row(
+                    &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE instr(path, '/') > 0)"),
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(db)
+        };
+        let items = mixed("items")?;
+        if !items && !mixed("files")? {
+            return Ok(());
+        }
+        let mut merge = items && Self::doubled(&self.db)?;
+        if merge {
+            // Never over an earlier copy: that one may hold what this one no longer does.
+            let before = (now()..)
+                .map(|at| self.backups().join(format!("{BEFORE_REPAIR}{at}.json")))
+                .find(|path| !path.exists())
+                .unwrap_or_default();
+            let saved = std::fs::create_dir_all(self.backups())
+                .map_err(|e| e.to_string())
+                .and_then(|_| Self::write_json(&before, &self.export()?));
+            if let Err(error) = saved {
+                // Never merge user data without a way back; the next open tries again.
+                log(
+                    "WARN",
+                    &format!("operation=repair-paths not merged: {error}"),
+                );
+                merge = false;
+            }
+        }
+        // Immediate: a scan opens its own connection and may repair at the same time.
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db)?;
+        let repaired = Self::repair_paths(&tx, merge)?;
+        tx.commit().map_err(db)?;
+        if repaired > 0 {
+            log("INFO", &format!("operation=repair-paths items={repaired}"));
+            if let Err(error) = self.write_backup() {
+                log("WARN", &format!("backup: {error}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Rows of `table` whose path is not in its `key` spelling.
+    fn mixed_rows(conn: &Connection, table: &str) -> Result<Vec<(i64, String)>, String> {
+        let mut query = conn
+            .prepare(&format!(
+                "SELECT id, path FROM {table} WHERE instr(path, '/') > 0"
+            ))
+            .map_err(db)?;
+        let rows = query
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db)?;
+        rows.collect::<Result<_, _>>().map_err(db)
+    }
+
+    fn item_at(conn: &Connection, path: &str) -> Result<Option<(i64, String)>, String> {
+        conn.query_row(
+            "SELECT id, fingerprint FROM items WHERE path = ?1",
+            [path],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(db)
+    }
+
+    /// Whether `repair_paths` would merge anything.
+    fn doubled(conn: &Connection) -> Result<bool, String> {
+        let mut seen = HashSet::new();
+        for (_, path) in Self::mixed_rows(conn, "items")? {
+            let own = Self::item_at(conn, &path)?.map(|(_, print)| print);
+            let path = key(&path);
+            let twin = Self::item_at(conn, &path)?.map(|(_, print)| print);
+            if (twin.is_some() && twin == own) || !seen.insert((path, own)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Gives every row its `key` spelling and merges rows of the same file: the row changed last
+    /// wins, the older one fills what is missing, and tags, notes, releases and links of both are
+    /// kept. Rows with other content belong to two files that had the path one after the other:
+    /// the one that matches the file on disk gets the path, the other keeps its old spelling until
+    /// a scan finds its file. So does a row alone at the path of a file with other content. Cached files are dropped; the next scan reads them again.
+    fn repair_paths(conn: &Connection, merge: bool) -> Result<usize, String> {
+        for (id, _) in Self::mixed_rows(conn, "files")? {
+            Self::drop_file(conn, id)?;
+        }
+        let mut repaired = 0;
+        for (id, old) in Self::mixed_rows(conn, "items")? {
+            let path = key(&old);
+            let set = |id: i64, path: &str| {
+                conn.execute(
+                    "UPDATE items SET path = ?1 WHERE id = ?2",
+                    params![path, id],
+                )
+                .map_err(db)
+            };
+            let own = Self::item_at(conn, &old)?.map(|(_, own)| own);
+            match Self::item_at(conn, &path)? {
+                None => {
+                    let there = fingerprint(Path::new(&path)).ok();
+                    if there.is_some() && there != own {
+                        continue;
+                    }
+                    set(id, &path)?
+                }
+                Some((twin, print)) => {
+                    if own.as_ref() == Some(&print) {
+                        if !merge {
+                            continue;
+                        }
+                        let keep = Self::merge_items(conn, id, twin)?;
+                        set(keep, &path)?
+                    } else if own.is_some() && fingerprint(Path::new(&path)).ok() == own {
+                        // Paths are unique: step aside first.
+                        set(twin, &format!("{old}/"))?;
+                        set(id, &path)?;
+                        set(twin, &old)?
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            repaired += 1;
+            Self::refresh_search_path(conn, &path)?;
+        }
+        Ok(repaired)
+    }
+
+    /// Folds the older of two items into the newer one and returns the id that is left.
+    fn merge_items(conn: &Connection, a: i64, b: i64) -> Result<i64, String> {
+        let read = |id: i64| -> Result<(i64, String), String> {
+            conn.query_row(
+                "SELECT updated, notes FROM items WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(db)
+        };
+        let (one, two) = (read(a)?, read(b)?);
+        let ((keep, notes), (old, old_notes)) = if one.0 >= two.0 {
+            ((a, one.1), (b, two.1))
+        } else {
+            ((b, two.1), (a, one.1))
+        };
+        let both = if notes.is_empty() {
+            old_notes
+        } else if old_notes.is_empty() || notes.contains(&old_notes) {
+            notes
+        } else {
+            let both = format!("{notes}\n\n{old_notes}");
+            // Too long together: the older note stays in the backup made before the repair.
+            if both.len() > MAX_NOTES {
+                notes
+            } else {
+                both
+            }
+        };
+        conn.execute(
+            "UPDATE items SET notes = ?3,
+               rating = coalesce(rating, (SELECT rating FROM items WHERE id = ?2)),
+               review = coalesce(review, (SELECT review FROM items WHERE id = ?2)) WHERE id = ?1",
+            params![keep, old, both],
+        )
+        .map_err(db)?;
+        for sql in [
+            "INSERT OR IGNORE INTO item_tags (item, tag) SELECT ?1, tag FROM item_tags WHERE item = ?2",
+            "INSERT OR IGNORE INTO item_releases (item, platform, url, posted, note)
+             SELECT ?1, platform, url, posted, note FROM item_releases WHERE item = ?2",
+            "INSERT OR IGNORE INTO item_overrides (item, key, value)
+             SELECT ?1, key, value FROM item_overrides WHERE item = ?2",
+            "INSERT OR IGNORE INTO item_sources (item, source, kind)
+             SELECT ?1, source, kind FROM item_sources WHERE item = ?2 AND source <> ?1",
+            "INSERT OR IGNORE INTO item_sources (item, source, kind)
+             SELECT item, ?1, kind FROM item_sources WHERE source = ?2 AND item <> ?1",
+        ] {
+            conn.execute(sql, [keep, old]).map_err(db)?;
+        }
+        conn.execute("DELETE FROM items WHERE id = ?1", [old])
+            .map_err(db)?;
+        Ok(keep)
     }
 
     fn backups(&self) -> PathBuf {
@@ -755,6 +966,10 @@ impl Store {
     // ── DEAS file operations ────────────────────────────────────────────────
 
     fn relocate(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let (old, new) = (&*key(old), &*key(new));
+        if old == new {
+            return Ok(());
+        }
         let tx = self.db.transaction().map_err(db)?;
         // No-clobber moves never land on an indexed file; a stale cache row there is dropped.
         let stale: Option<i64> = tx
@@ -764,8 +979,15 @@ impl Store {
         if let Some(id) = stale {
             Self::drop_file(&tx, id)?;
         }
-        tx.execute("DELETE FROM items WHERE path = ?1", [new])
-            .map_err(db)?;
+        // A row already at the new path belongs to a file that is gone, unless the moved file has
+        // no row and the content matches: then it was moved away without the index noticing.
+        if let Some((there, print)) = Self::item_at(&tx, new)? {
+            if Self::item_at(&tx, old)?.is_some() || fingerprint(Path::new(new)).ok() != Some(print)
+            {
+                tx.execute("DELETE FROM items WHERE id = ?1", [there])
+                    .map_err(db)?;
+            }
+        }
         let target = Path::new(new);
         let name = target
             .file_name()
@@ -790,6 +1012,7 @@ impl Store {
     }
 
     fn forget(&mut self, path: &str, keep_user_data: bool) -> Result<(), String> {
+        let path = &*key(path);
         let tx = self.db.transaction().map_err(db)?;
         let id: Option<i64> = tx
             .query_row("SELECT id FROM files WHERE path = ?1", [path], |r| r.get(0))
@@ -812,6 +1035,7 @@ impl Store {
 
     // ── user data ───────────────────────────────────────────────────────────
 
+    /// One answer per given path, in the caller's spelling.
     pub(crate) fn get(&self, paths: &[String]) -> Result<Vec<ItemData>, String> {
         paths
             .iter()
@@ -820,7 +1044,7 @@ impl Store {
                     .db
                     .query_row(
                         "SELECT id, rating, notes, review FROM items WHERE path = ?1",
-                        [path],
+                        [key(path)],
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                     )
                     .optional()
@@ -916,7 +1140,7 @@ impl Store {
         let mut seen = HashSet::new();
         let mut prepared = Vec::new();
         for path in std::iter::once(output).chain(sources.iter().map(String::as_str)) {
-            if !seen.insert(path.to_owned()) {
+            if !seen.insert(key(path)) {
                 continue;
             }
             let Ok(file) = file_path(path) else {
@@ -925,7 +1149,7 @@ impl Store {
                 }
                 continue;
             };
-            prepared.push((path.to_owned(), file.clone(), fingerprint(&file)?));
+            prepared.push((key(path), file.clone(), fingerprint(&file)?));
         }
         if prepared.len() < 2 {
             return Ok(());
@@ -1049,7 +1273,7 @@ impl Store {
         let mut prepared = Vec::with_capacity(paths.len());
         for path in &paths {
             let file = file_path(path)?;
-            prepared.push((path.clone(), file.clone(), fingerprint(&file)?));
+            prepared.push((key(path), file.clone(), fingerprint(&file)?));
         }
         let missing: Vec<(Found, String, meta::Summary, Option<String>)> = prepared
             .iter()
@@ -1203,9 +1427,13 @@ impl Store {
                 .execute_batch("DELETE FROM search; DELETE FROM file_loras; DELETE FROM files;")
                 .map_err(db)?;
         }
+        let roots: Vec<PathBuf> = roots
+            .iter()
+            .map(|r| r.to_str().map_or_else(|| r.clone(), |r| key(r).into()))
+            .collect();
         // A root inside another root is walked once, as part of the outer one.
         let mut outer: Vec<PathBuf> = Vec::new();
-        for root in roots {
+        for root in &roots {
             if !roots.iter().any(|o| o != root && root.starts_with(o)) && !outer.contains(root) {
                 outer.push(root.clone());
             }
@@ -1262,6 +1490,9 @@ impl Store {
         }
         report.indexed += self.flush(&mut batch)?;
         if !report.cancelled && !report.truncated {
+            if cfg!(windows) {
+                report.removed += self.drop_other_case(seen.values().flatten())?;
+            }
             for root in roots {
                 let Some(scope) = root.to_str() else { continue };
                 let keep = seen.remove(scope).unwrap_or_default();
@@ -1313,6 +1544,41 @@ impl Store {
         Ok(count)
     }
 
+    /// Cached files that differ from a file just found in upper/lower case only are the same file
+    /// on Windows, left from before the folder was renamed or chosen again; user data can then follow.
+    fn drop_other_case<'a>(
+        &mut self,
+        found: impl Iterator<Item = &'a String>,
+    ) -> Result<usize, String> {
+        let mut spellings: HashMap<String, HashSet<&str>> = HashMap::new();
+        for path in found {
+            spellings
+                .entry(path.to_lowercase())
+                .or_default()
+                .insert(path);
+        }
+        let stale: Vec<i64> = {
+            let mut query = self.db.prepare("SELECT id, path FROM files").map_err(db)?;
+            let rows = query
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(db)?;
+            rows.filter_map(Result::ok)
+                .filter(|(_, path): &(i64, String)| {
+                    spellings
+                        .get(&path.to_lowercase())
+                        .is_some_and(|now| !now.contains(path.as_str()))
+                })
+                .map(|(id, _)| id)
+                .collect()
+        };
+        let tx = self.db.transaction().map_err(db)?;
+        for id in &stale {
+            Self::drop_file(&tx, *id)?;
+        }
+        tx.commit().map_err(db)?;
+        Ok(stale.len())
+    }
+
     /// User data whose file is gone follows a cached file with the same fingerprint, when exactly
     /// one such file exists and it carries no user data of its own.
     fn reassociate(&mut self) -> Result<usize, String> {
@@ -1328,17 +1594,27 @@ impl Store {
         };
         let mut moved = 0;
         for (id, path, fp) in orphans {
-            if Path::new(&path).exists() {
+            // A row still in an old spelling waits for its own file; see `repair_paths`.
+            let present = path == key(&path) && Path::new(&path).exists();
+            if present && !cfg!(windows) {
                 continue; // present, just not scanned yet
             }
-            let candidates: Vec<String> = {
+            let mut candidates: Vec<String> = {
                 let mut query = self
                     .db
-                    .prepare_cached("SELECT f.path FROM files f WHERE f.fingerprint = ?1 AND NOT EXISTS (SELECT 1 FROM items j WHERE j.path = f.path) LIMIT 2")
+                    .prepare_cached("SELECT f.path FROM files f WHERE f.fingerprint = ?1 AND NOT EXISTS (SELECT 1 FROM items j WHERE j.path = f.path) LIMIT ?2")
                     .map_err(db)?;
-                let rows = query.query_map([&fp], |r| r.get(0)).map_err(db)?;
+                let limit = if present { -1 } else { 2 };
+                let rows = query
+                    .query_map(params![fp, limit], |r| r.get(0))
+                    .map_err(db)?;
                 rows.filter_map(Result::ok).collect()
             };
+            if present {
+                // Windows still finds a file by its old name when only upper/lower case changed.
+                let folded = path.to_lowercase();
+                candidates.retain(|c| c.to_lowercase() == folded);
+            }
             if let [target] = candidates.as_slice() {
                 let tx = self.db.transaction().map_err(db)?;
                 tx.execute(
@@ -1357,7 +1633,7 @@ impl Store {
     // ── query ───────────────────────────────────────────────────────────────
 
     fn conditions(query: &Query, skip: Option<Facet>) -> (String, Vec<Value>) {
-        let (low, high) = scope_range(&query.scope);
+        let (low, high) = scope_range(&key(&query.scope));
         let mut sql = vec!["f.path >= ? AND f.path < ?".to_owned()];
         let mut values = vec![Value::Text(low), Value::Text(high)];
         if let Some(fts) = fts_query(&query.text) {
@@ -1480,7 +1756,7 @@ impl Store {
                 |r| r.get(0),
             )
             .map_err(db)?;
-        let (prefix, _) = scope_range(scope);
+        let (prefix, _) = scope_range(&key(scope));
         let mut statement = self
             .db
             .prepare(&format!("SELECT f.path, f.media, f.size, f.modified {base} WHERE {filter} ORDER BY f.modified DESC, f.path LIMIT {}", MAX_RESULTS + 1))
@@ -1503,9 +1779,11 @@ impl Store {
                 "video" => "video",
                 _ => "audio",
             };
+            let name = path.strip_prefix(&prefix).unwrap_or(&path).to_owned();
             entries.push(crate::media::MediaEntry {
-                name: path.strip_prefix(&prefix).unwrap_or(&path).to_owned(),
-                path,
+                // Below the scope as given: the same text a folder listing returns for the file.
+                path: Path::new(scope).join(&name).to_string_lossy().into_owned(),
+                name,
                 kind: "file",
                 symlink: false,
                 media: Some(media),
@@ -1792,6 +2070,9 @@ impl Store {
                 .map_err(db)?;
             }
         }
+        if cfg!(windows) {
+            Self::repair_paths(&tx, true)?;
+        }
         let ids: Vec<i64> = {
             let mut query = tx.prepare("SELECT id FROM files").map_err(db)?;
             let rows = query.query_map([], |r| r.get(0)).map_err(db)?;
@@ -1826,8 +2107,8 @@ fn describe(file: &Path) -> Option<Found> {
     let meta = std::fs::symlink_metadata(file).ok()?;
     let name = file.file_name()?.to_str()?.to_owned();
     Some(Found {
-        path: file.to_str()?.to_owned(),
-        folder: file.parent()?.to_str()?.to_owned(),
+        path: key(file.to_str()?),
+        folder: key(file.parent()?.to_str()?),
         media: crate::media::media_kind(&name)?,
         size: meta.len(),
         modified: modified_secs(&meta),
