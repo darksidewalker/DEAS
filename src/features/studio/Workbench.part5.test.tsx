@@ -1454,13 +1454,63 @@ test('dock tabs badge how many settings are active or changed from default',asyn
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  const badge=(id:string)=>document.querySelector(`[data-dock-tab="${id}"] .wb-dock-badge`);
  await waitFor(()=>expect(badge('options')?.textContent).toBe('2'));
- expect(badge('options')!.getAttribute('title')).toBe('2 active or changed from default');expect(screen.getByRole('tab',{name:'Options'})).toBeTruthy();
+ expect(badge('options')!.getAttribute('title')).toBe('2 active or changed from default: VAE processing, Step cache');expect(screen.getByRole('tab',{name:'Options'})).toBeTruthy();
  expect(badge('wildcards')?.textContent).toBe('1');
  expect(badge('post')).toBeNull();
  fireEvent.click(screen.getByRole('tab',{name:'Post-Processing'}));
  fireEvent.click(document.querySelector('[data-post-card="refine"]')!);
  fireEvent.click(screen.getByRole('checkbox',{name:'Refine / Upscale after every run'}));
  expect(badge('post')?.textContent).toBe('1');
+});
+
+test('each dock panel names its changed items and resets them after a confirmation',async()=>{
+ localStorage.setItem('deas.pref.studio.run.options',JSON.stringify({attention:'',vae:'tiled',tile:512,cache:'',threshold:0.05,compile:''}));
+ localStorage.setItem('deas.pref.studio.run.wildcardEnabled','true');
+ localStorage.setItem('deas.pref.studio.run.wildcard',JSON.stringify({style:'Natural Language',seed:7,reroll:0,token_budget:200,auto_reroll:false,selection_state:{'a/b/wildcards':{enabled:true,weight:1}},variables_json:'{}',variable_selections:'{}'}));
+ localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify([{name:'styles/ink.safetensors',strength:0.6}]));
+ localStorage.setItem('deas.pref.studio.run.post','true');
+ localStorage.setItem('deas.pref.studio.run.samEnabled','true');
+ localStorage.setItem('deas.pref.studio.run.samTargets',JSON.stringify('face'));
+ vi.mocked(scanModels).mockResolvedValue([{name:'a.safetensors',category:'checkpoints',path:'/m/a',size:1,info:null,family:'sdxl'}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ const badge=(id:string)=>document.querySelector(`[data-dock-tab="${id}"] .wb-dock-badge`);
+ const summary=()=>document.querySelector('[data-dock-summary] span')?.textContent;
+ const open=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}));
+ const reset=(accept=true)=>{fireEvent.click(document.querySelector('[data-dock-reset]')!);fireEvent.click(accept?document.querySelector('[data-confirm-dialog]')!:screen.getByRole('button',{name:'Cancel'}));};
+ await waitFor(()=>expect(badge('loras')?.textContent).toBe('1'));
+ expect(badge('loras')!.getAttribute('title')).toBe('1 active or changed from default: ink');
+ expect(document.querySelector('[data-dock-summary]')).toBeNull();
+
+ open('LoRAs');
+ expect(summary()).toBe('1 active or changed from default: ink');
+ reset(false);
+ expect(badge('loras')?.textContent).toBe('1');
+ reset();
+ expect(badge('loras')).toBeNull();expect(document.querySelector('[data-dock-summary]')).toBeNull();
+ // The removed LoRA keeps its strength for the next pick.
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.loraStrengths')!)).toEqual({'styles/ink.safetensors':0.6});
+
+ open('Wildcards');
+ expect(summary()).toBe('2 active or changed from default: Active for generation, Style');
+ reset();
+ expect(badge('wildcards')).toBeNull();
+ expect(captureStudioSettings()['studio.run.wildcardEnabled']).toBe(false);
+ expect(captureStudioSettings()['studio.run.wildcard']).toMatchObject({style:'Booru',seed:7,selection_state:{'a/b/wildcards':{enabled:true}}});
+
+ open('Post-Processing');
+ expect(summary()).toBe('2 active or changed from default: SAM 3.1 masking / Auto Refine, Refine / Upscale');
+ reset();
+ expect(badge('post')).toBeNull();
+ expect(captureStudioSettings()['studio.run.post']).toBe(false);
+ expect(captureStudioSettings()['studio.run.samEnabled']).toBe(false);
+ expect(captureStudioSettings()['studio.run.samTargets']).toBe('face');
+
+ open('Options');
+ expect(summary()).toBe('1 active or changed from default: VAE processing');
+ reset();
+ expect(badge('options')).toBeNull();
+ expect(captureStudioSettings()['studio.run.options']).toEqual(defaultOptions);
 });
 
 test('beginner edits Steps and CFG directly and keeps them across experience switches',async()=>{
@@ -1891,6 +1941,12 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  expect(document.querySelector<HTMLButtonElement>('[data-post-card="audio"]')!.disabled).toBe(false);
  expect(screen.queryByRole('dialog')).toBeNull();
  expect(document.querySelector('[data-dock-tab="post"] .wb-dock-badge')?.textContent).toBe('8');
+ // Panel reset: every counted video stage goes off in one step, its tuning stays (UX-08).
+ const tuned=captureStudioSettings()['studio.run.tve'] as Record<string,unknown>;
+ fireEvent.click(document.querySelector('[data-dock-reset]')!);
+ fireEvent.click(document.querySelector('[data-confirm-dialog]')!);
+ expect(document.querySelector('[data-dock-tab="post"] .wb-dock-badge')).toBeNull();
+ expect(captureStudioSettings()['studio.run.tve']).toEqual({...tuned,upscaleModel:'',denoise:false,deblur:false,rtxUpscale:false,loop:false,relayVsr:false,frameGen:false});
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
 

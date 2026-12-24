@@ -458,6 +458,7 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'library.notes', target: '[data-catalog-detail-notes]', aliases: ['catalog personal notes'] },
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'library.editTags', target: '[data-catalog-detail-tags]', aliases: ['catalog edit tags'] },
   { view: 'downloads', libraryView: 'catalog', tab: 'downloads.title', section: 'downloads.view.catalog', label: 'downloads.basket', target: '.download-start-all', aliases: ['catalog download selected files'] },
+  { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.dock', label: 'studio.run.dock.reset', target: '[data-dock-reset]', aliases: ['reset panel', 'changed settings', 'clear loras', 'reset options', 'turn off post-processing', 'badge'], reason: 'studio.run.dock.resetNone' },
   // Find in the current view (Ctrl+F)
   { view: studio, inPlace: true, tab: 'find.everywhere', section: 'search.title', label: 'find.title', target: '[data-find-input]', aliases: ['ctrl+f', 'find in page', 'find text', 'highlight', 'find in view'] },
   // Comfy

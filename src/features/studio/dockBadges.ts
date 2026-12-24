@@ -9,6 +9,10 @@ export function changedOptions(pref: OptionsPref): string[] {
   return (Object.keys(defaultOptions) as (keyof OptionsPref)[]).filter(k => pref[k] !== undefined && !same(pref[k], defaultOptions[k]));
 }
 
+/** The Options card (or field) a changed preference belongs to, as its label key. */
+export const optionLabelKey = (key: string) => `studio.run.opt.${({ tile: 'vae.tile', threshold: 'cache.threshold', chunkHeadroom: 'chunking' } as Record<string, string>)[key] ?? key}`;
+export const wildcardLabelKeys: Record<string, string> = { enabled: 'wildcards.enabled', style: 'wildcards.style', token_budget: 'wildcards.budget', auto_reroll: 'wildcards.auto', variables_json: 'wildcards.custom' };
+
 /** Wildcards: the switch plus authored rules; seed, rerolls and picked values change on their own and are not "settings". */
 export function activeWildcards(enabled: boolean, rules: WildcardRules): string[] {
   const authored = (['style', 'token_budget', 'auto_reroll', 'variables_json'] as const).filter(k => !same(rules[k], defaultWildcard[k]));

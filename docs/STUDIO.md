@@ -948,6 +948,8 @@ On Linux the native video surface is temporarily hidden during internal drags an
 | Presets | [Save and resume Studio settings](PROMPTING.md#presets) |
 | Wildcards | [Prompting guide](PROMPTING.md#wildcards) |
 
+The number on a tab counts the settings that are on or differ from their default (also on the **Dials** button). Hover the number to see their names. While such a tab is open, a line above it lists the same names with **Reset**, which asks first: **LoRAs** removes the selection (strengths are remembered), **Wildcards** switches them off and restores style, token budget, auto-reroll and variables (the picked entries stay), **Post-Processing** switches off the counted stages and keeps what was tuned inside them, **Options** restores all defaults including the output naming. Dials are cleared in the Dial rack.
+
 Options default to launch-default attention, full VAE (512px tile selection retained), cache/compile off, threshold 0.05 when cache is enabled, no sigma override and video chunking off. Comfy Kitchen INT8 and torch.compile are not combined; on the owned GPU backend the `inductor` choice is disabled with a reason when its environment has no Triton (see [Triton](BACKEND.md#triton)); Spectrum H3 remains disabled. Custom sigmas must be finite, strictly descending and end at zero; model-fixed schedules are used unless overridden.
 
 Output defaults: Auto video codec/container/bit depth, quality 20, Auto audio codec, 192k, first/last PNG off, image PNG/compression 44. [Source defaults](../src/lib/videoIntent.ts) and actual encoder/node capabilities are authoritative; quality/compression values have backend-specific semantics, not a universal lossless scale.
