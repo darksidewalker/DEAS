@@ -3654,7 +3654,7 @@ impl Jobs {
             if video
                 && intent["streamDecode"] != true
                 && !crate::jobs_video_post::is_enhance(&intent)
-                && !crate::jobs_clip_refine::is_clip_refine(&intent)
+                && !crate::jobs_clip_refine::streams(&intent)
                 && (intent.get("videoPost").is_some() || intent.get("faceRefine").is_some() || intent.get("latentUpscale").is_some())
                 && !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!("DEAS_VideoPostprocessGate")))
             {
@@ -3678,6 +3678,15 @@ impl Jobs {
                 // Node pack < 0.5.73: no memory saver node; the graph keeps the native chunking.
                 if !listed("DaSiWa_RelayVSRMemorySaver") {
                     crate::jobs_video_post::drop_relay_memory_saver(&mut graph);
+                }
+            }
+            if video {
+                let listed = |n: &str| allow["nodes"].as_array().is_some_and(|l| l.contains(&json!(n)));
+                if intent.get("skip").is_some() && !listed(crate::jobs_face_refine::PREVIEW_NODE) {
+                    return Err("Leaving out faces needs the updated DEAS face adapter. Restart the backend once to install it".into());
+                }
+                if listed(crate::jobs_face_refine::REFINE_SAVER) {
+                    crate::jobs_face_refine::save_without_copy(&mut graph, &intent);
                 }
             }
             if video {
@@ -4588,6 +4597,7 @@ pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, St
                 | "DEAS_LTXStreamVideoSave"
                 | "DEAS_WanStreamVideoSave"
                 | "DEAS_H3FaceRefineStreamSave"
+                | "DEAS_H3FaceRefineSave"
                 | "DEAS_VideoPostStreamSave"
         )
     ) {
@@ -4808,6 +4818,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                                             | "DEAS_LTXStreamVideoSave"
                                             | "DEAS_WanStreamVideoSave"
                                             | "DEAS_H3FaceRefineStreamSave"
+                                            | "DEAS_H3FaceRefineSave"
                                             | "DEAS_VideoPostStreamSave"
                                     )
                                 ) || o["format"]

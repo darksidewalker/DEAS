@@ -1,12 +1,14 @@
 //! Refine a saved clip (`h3-clip-refine`, PLAN V-20, issue #96): a finished H3 Continuity checkpoint is the draft, and only
-//! the finish runs - Hi-Res Regenerate or the learned latent upscale - without sampling the clip again. The checkpoint is
-//! read, never written, so every pass starts from the same draft. The result streams from the latent into the encoder.
-//! The clip's references and frames are not stored with it: the pass is conditioned on its text alone.
+//! the finish runs without sampling the clip again: De-rope and face refinement at the draft's size, Hi-Res Regenerate or
+//! the learned latent upscale, then the TVE chain - the order of a generation. The checkpoint is read, never written, so
+//! every pass starts from the same draft. An upscale alone streams from the latent into the encoder.
+//! The clip's references and frames are not stored with it: the pass is conditioned on its text, plus the reference
+//! pictures the intent names (`references`, in `<Picture N>` order).
 use crate::jobs::{comfy_model_name, is_gguf, safe_output_prefix};
 use serde_json::{json, Value};
 
 pub(crate) const LOAD_NODE: &str = "DEAS_H3ClipLoad";
-const REQUIRED: [&str; 20] = [
+const REQUIRED: [&str; 19] = [
     "recipeId",
     "version",
     "family",
@@ -26,12 +28,26 @@ const REQUIRED: [&str; 20] = [
     "scheduler",
     "shiftVideo",
     "shiftAudio",
-    "latentUpscale",
 ];
-const OPTIONAL: [&str; 4] = ["loras", "options", "outputPrefix", "output"];
+const OPTIONAL: [&str; 8] = [
+    "latentUpscale",
+    "faceRefine",
+    "videoPost",
+    "references",
+    "loras",
+    "options",
+    "outputPrefix",
+    "output",
+];
 
 pub(crate) fn is_clip_refine(i: &Value) -> bool {
     i["recipeId"] == "h3-clip-refine"
+}
+
+/// An upscale or Hi-Res Regenerate alone goes from the latent straight into the encoder; the other
+/// finishes work on decoded frames.
+pub(crate) fn streams(i: &Value) -> bool {
+    is_clip_refine(i) && i.get("faceRefine").is_none() && i.get("videoPost").is_none()
 }
 
 fn valid(i: &Value) -> bool {
@@ -74,6 +90,17 @@ fn valid(i: &Value) -> bool {
         && i.get("options").is_none_or(crate::jobs::valid_options)
         && i.get("outputPrefix")
             .is_none_or(|p| p.as_str().is_some_and(safe_output_prefix))
+        && i.get("references").is_none_or(|r| {
+            r.as_array().is_some_and(|r| {
+                (1..=9).contains(&r.len())
+                    && r.iter().all(|f| {
+                        f.as_str().is_some_and(|f| {
+                            (f.starts_with("deas-inputs/") || f.starts_with("deas-input-"))
+                                && crate::jobs::model_name(f)
+                        })
+                    })
+            })
+        })
         && i.get("output").is_none_or(|o| {
             // The streaming saver writes videos only.
             crate::jobs_video::valid_output(o)
@@ -84,14 +111,14 @@ fn valid(i: &Value) -> bool {
         })
 }
 
-fn valid_loras(i: &Value) -> Result<(), String> {
+pub(crate) fn valid_loras(i: &Value) -> Result<(), String> {
     let Some(loras) = i.get("loras") else {
         return Ok(());
     };
     let rows = loras
         .as_array()
         .filter(|a| a.len() <= crate::jobs::MAX_RUN_LORAS)
-        .ok_or("Invalid h3-clip-refine LoRAs")?;
+        .ok_or("Invalid LoRAs")?;
     if !rows.is_empty() && is_gguf(i["model"].as_str().unwrap_or_default()) {
         return Err("MODEL_FORMAT_UNSUPPORTED: LoRA on a GGUF base is not proven".into());
     }
@@ -102,7 +129,7 @@ fn valid_loras(i: &Value) -> Result<(), String> {
             (Some(name), Some(s)) if (-10.0..=10.0).contains(&s) => {
                 crate::jobs::validate_lora_format(name)?
             }
-            _ => return Err("Invalid h3-clip-refine LoRAs".into()),
+            _ => return Err("Invalid LoRAs".into()),
         }
     }
     Ok(())
@@ -113,10 +140,28 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         return Err("Invalid h3-clip-refine intent".into());
     }
     valid_loras(i)?;
-    if i.get("latentUpscale").is_none_or(|u| !u.is_object()) {
-        return Err("Refining a saved clip needs a latent upscale or Hi-Res Regenerate".into());
+    let finishes = ["latentUpscale", "faceRefine", "videoPost"];
+    if finishes.iter().all(|k| i.get(*k).is_none()) {
+        return Err("Refining a saved clip needs a finish: latent upscale, Hi-Res Regenerate, De-rope, face refinement or a TVE stage".into());
     }
-    crate::jobs_video::validate_latent_upscale(i, "minimax-h3")?;
+    if i.get("latentUpscale").is_some() {
+        if !i["latentUpscale"].is_object() {
+            return Err("Invalid latentUpscale".into());
+        }
+        crate::jobs_video::validate_latent_upscale(i, "minimax-h3")?;
+    }
+    if let Some(f) = i.get("faceRefine") {
+        crate::jobs_face_refine::validate(f)?;
+    }
+    if let Some(p) = i.get("videoPost") {
+        crate::jobs_video_post::validate(p)?;
+        if let Some(lora) = p["derope"]["lora"].as_str() {
+            crate::jobs::validate_lora_format(lora)?;
+            if is_gguf(i["model"].as_str().unwrap_or_default()) {
+                return Err("MODEL_FORMAT_UNSUPPORTED: LoRA on a GGUF base is not proven".into());
+            }
+        }
+    }
     let regenerate = i["latentUpscale"].get("regenerate").is_some();
     let mut g = json!({
         "1":crate::jobs_video::unet_loader("minimax-h3", &i["model"]),
@@ -125,9 +170,25 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         "AV":{"class_type":"VAELoader","inputs":{"vae_name":i["audioVae"]}},
         "N":{"class_type":"RandomNoise","inputs":{"noise_seed":i["seed"]}},
         "CL":{"class_type":LOAD_NODE,"inputs":{"session":i["session"],"clip_id":i["clipId"],"width":i["width"],"height":i["height"],"frames":i["frames"]}},
-        // Text only, as the face pass does it: no frame is attached, so the encoder reads the prompt alone.
-        "TX":{"class_type":"MiniMaxH3ImageToVideo","inputs":{"clip":["C",0],"vae":["V",0],"prompt":i["prompt"],"width":i["width"],"height":i["height"],"length":5}},
     });
+    let references: Vec<Value> = i["references"].as_array().cloned().unwrap_or_default();
+    // No frame is attached, as the face pass does it: the encoder reads the prompt and the pictures.
+    let mut inputs = json!({"clip":["C",0],"vae":["V",0],"prompt":i["prompt"],"width":i["width"],"height":i["height"],"length":5});
+    let node = if references.is_empty() {
+        "MiniMaxH3ImageToVideo"
+    } else {
+        inputs["ref_image_size"] = json!("match");
+        for (n, image) in references.iter().enumerate() {
+            let id = format!("RI{n}");
+            g[&id] = json!({"class_type":"LoadImage","inputs":{"image":image}});
+            inputs[format!("ref_images.ref_image_{n}")] = json!([id, 0]);
+        }
+        "MiniMaxH3ReferenceToVideo"
+    };
+    g["TX"] = json!({"class_type":node,"inputs":inputs});
+    if !streams(i) {
+        return Ok(finish_frames(g, i, &references));
+    }
     let (conditioning, latent) = (json!(["TX", 0]), json!(["CL", 0]));
     g["U"] = if regenerate {
         // The regenerate recipe brings its own schedule and refuses other LoRAs.
@@ -151,33 +212,113 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         g.as_object_mut().unwrap().remove("1");
     }
     crate::jobs_video::combine(&mut g, Value::Null, None, json!(24), i);
-    let saver = &mut g["7"];
+    stream_saver(&mut g["7"], json!(["U", 0]));
+    Ok(g)
+}
+
+/// The finishes that work on frames, in a generation's order: De-rope and face refinement on the decoded draft, the
+/// latent upscale on their re-encoded result, the TVE chain on its decode. The sound is the draft's own throughout.
+fn finish_frames(mut g: Value, i: &Value, references: &[Value]) -> Value {
+    let mut run = i.clone();
+    run["frameRate"] = json!(24);
+    let i = &run;
+    g["Q"] = json!({"class_type":"KSamplerSelect","inputs":{"sampler_name":i["sampler"]}});
+    let model = crate::jobs_video::model_chain(
+        &mut g,
+        "",
+        json!(["1", 0]),
+        None,
+        i,
+        "MiniMaxChunkFeedForward",
+        "seq_threshold",
+    );
+    let sampling = crate::jobs_video::h3_schedule(
+        &mut g,
+        model,
+        "minimax-h3",
+        i,
+        &i["shiftVideo"],
+        &i["shiftAudio"],
+    );
+    g["DA"] = json!({"class_type":"VAEDecodeAudio","inputs":{"samples":["CL",0],"vae":["AV",0]}});
+    let (audio, upscale) = (json!(["DA", 0]), i.get("latentUpscale").is_some());
+    let derope = i["videoPost"].get("derope");
+    let fixes = derope.is_some() || i.get("faceRefine").is_some();
+    let mut frames = json!(["DV", 0]);
+    if fixes || !upscale {
+        crate::jobs_video::decode(&mut g, "DV", json!(["CL", 0]), json!(["V", 0]), i);
+    }
+    if let Some(d) = derope {
+        let source = (json!(["CL", 0]), json!(["TX", 0]));
+        frames = crate::jobs_video::derope(
+            &mut g,
+            frames,
+            audio.clone(),
+            sampling.clone(),
+            source,
+            d,
+            i,
+        );
+    }
+    if let Some(f) = i.get("faceRefine") {
+        frames = crate::jobs_face_refine::insert(
+            &mut g,
+            frames,
+            Some(audio.clone()),
+            json!(24),
+            sampling,
+            f,
+            (json!(["C", 0]), json!(["V", 0])),
+            references,
+        );
+    }
+    if upscale {
+        let latent = if fixes {
+            g["RS"] = json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":["CL",0]}});
+            g["RE"] = json!({"class_type":"VAEEncode","inputs":{"pixels":frames,"vae":["V",0]}});
+            g["RC"] = json!({"class_type":"LTXVConcatAVLatent","inputs":{"video_latent":["RE",0],"audio_latent":["RS",1]}});
+            json!(["RC", 0])
+        } else {
+            json!(["CL", 0])
+        };
+        g["U"] = if i["latentUpscale"].get("regenerate").is_some() {
+            crate::jobs_video::h3_regenerate_node(&mut g, i, json!(["TX", 0]), latent)
+        } else {
+            crate::jobs_video::h3_upscale_node(i, json!(["TX", 0]), latent)
+        };
+        crate::jobs_video::decode(&mut g, "DU", json!(["U", 0]), json!(["V", 0]), i);
+        frames = json!(["DU", 0]);
+    }
+    let (frames, fps, audio) = crate::jobs_video::post(&mut g, frames, json!(24), Some(audio), i);
+    crate::jobs_video::combine(&mut g, frames, audio, fps, i);
+    // The Original is the draft itself, streamed from its latent before any finish loads a model.
+    crate::jobs_video::baseline_combine(&mut g, Value::Null, None, json!(24), i);
+    stream_saver(&mut g["B7"], json!(["CL", 0]));
+    g
+}
+
+/// Turns a compiled house saver into the one that decodes `samples` itself, window by window.
+fn stream_saver(saver: &mut Value, samples: Value) {
     saver["class_type"] = json!("DEAS_H3StreamVideoSave");
     let inputs = saver["inputs"].as_object_mut().unwrap();
     for key in ["images", "pingpong", "pass_frames"] {
         inputs.remove(key);
     }
-    inputs.insert("samples".into(), json!(["U", 0]));
+    inputs.insert("samples".into(), samples);
     inputs.insert("vae".into(), json!(["V", 0]));
     inputs.insert("audio_vae".into(), json!(["AV", 0]));
-    Ok(g)
 }
 
-pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
-    fn s(v: &Value) -> &str {
-        v.as_str().unwrap_or_default()
-    }
-    let u = &i["latentUpscale"];
-    let r = &u["regenerate"];
-    // Hi-Res Regenerate may name its own model; then the clip's is not loaded.
-    let model = r["model"].as_str().unwrap_or_else(|| s(&i["model"]));
-    let encoder = s(&i["textEncoder"]);
+/// The model files every H3 pass on an existing clip loads.
+pub(crate) fn h3_files<'a>(i: &'a Value, model: &'a str) -> Vec<(&'static str, Vec<&'a str>)> {
+    let s = |k: &str| i[k].as_str().unwrap_or_default();
+    let encoder = s("textEncoder");
     let (encoders, types) = if is_gguf(encoder) {
         ("ggufTextEncoders", "ggufClipTypes")
     } else {
         ("textEncoders", "clipTypes")
     };
-    let mut required = vec![
+    vec![
         (
             if is_gguf(model) {
                 "ggufDiffusionModels"
@@ -188,9 +329,30 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
         ),
         (encoders, vec![encoder]),
         (types, vec!["minimax"]),
-        ("vaes", vec![s(&i["vae"]), s(&i["audioVae"])]),
-    ];
-    if !(r.is_object() && r["target"] == "Original") {
+        ("vaes", vec![s("vae"), s("audioVae")]),
+    ]
+}
+
+pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
+    fn s(v: &Value) -> &str {
+        v.as_str().unwrap_or_default()
+    }
+    let u = &i["latentUpscale"];
+    let r = &u["regenerate"];
+    let own = r["model"].as_str();
+    // Hi-Res Regenerate may name its own model; streamed, the clip's is then not loaded.
+    let mut required = h3_files(i, own.filter(|_| streams(i)).unwrap_or(s(&i["model"])));
+    if let Some(model) = own.filter(|_| !streams(i)) {
+        required.push(("diffusionModels", vec![model]));
+    }
+    if let Some(sam) = i["faceRefine"]["samCheckpoint"].as_str() {
+        required.push(("checkpoints", vec![sam]));
+    }
+    if let Some(references) = i["references"].as_array() {
+        required.push(("images", references.iter().map(s).collect()));
+    }
+    required.extend(crate::jobs_video_post::requirements(&i["videoPost"]));
+    if u.is_object() && !(r.is_object() && r["target"] == "Original") {
         required.push(("h3LatentUpscaleModels", vec![s(&u["model"])]));
     }
     if let Some(lora) = r["lora"].as_str() {
@@ -262,9 +424,111 @@ mod tests {
         assert!(g.get("Z").is_none());
     }
 
+    /// Every finish at once on a REF2VA draft with its pictures.
+    fn all_finishes() -> Value {
+        let mut i = upscale();
+        i["faceRefine"] = crate::jobs_face_refine::tests::block();
+        i["videoPost"] = json!({"derope":{"preset":"balanced","inject":0.48},"frameGeneration":{"engine":"rife","model":"rife.safetensors","multiplier":2}});
+        i["references"] = json!(["deas-inputs/anna.png", "deas-inputs/tom.png"]);
+        i
+    }
+
+    #[test]
+    fn frame_finishes_run_on_the_draft_in_a_generations_order() {
+        let i = all_finishes();
+        assert!(!streams(&i) && !crate::jobs_video::stream_decode(&i));
+        let g = compile(&i).unwrap();
+        // Draft -> De-rope -> faces -> re-encode -> upscale -> TVE chain, behind the Original.
+        assert_eq!(g["DV"]["inputs"]["samples"], json!(["CL", 0]));
+        assert_eq!(g["DRP"]["inputs"]["images"], json!(["DV", 0]));
+        assert_eq!(g["DRP"]["inputs"]["samples"], json!(["CL", 0]));
+        assert_eq!(g["DRP"]["inputs"]["conditioning"], json!(["TX", 0]));
+        assert_eq!(g["FR"]["inputs"]["images"], json!(["DRR", 0]));
+        assert_eq!(g["RE"]["inputs"]["pixels"], json!(["FR", 0]));
+        assert_eq!(g["RC"]["inputs"]["audio_latent"], json!(["RS", 1]));
+        assert_eq!(g["U"]["inputs"]["latent"], json!(["RC", 0]));
+        assert_eq!(g["PF"]["inputs"]["images"], json!(["DU", 0]));
+        assert_eq!(
+            g["PG"]["inputs"],
+            json!({"baseline":["B7",1],"image":["PF",0]})
+        );
+        assert_eq!(g["7"]["inputs"]["frame_rate"].as_f64(), Some(48.0));
+        // The Original is the draft, decoded and encoded without a full frame batch.
+        assert_eq!(g["B7"]["class_type"], "DEAS_H3StreamVideoSave");
+        assert_eq!(g["B7"]["inputs"]["samples"], json!(["CL", 0]));
+        assert_eq!(g["B7"]["inputs"]["frame_rate"], json!(24));
+        assert!(g["B7"]["inputs"]["filename_prefix"]
+            .as_str()
+            .unwrap()
+            .ends_with("_original"));
+        assert!(!g.to_string().contains("ContinuityPublish"));
+        // Both the pass and the face crops see the pictures, in their order.
+        assert_eq!(g["TX"]["class_type"], "MiniMaxH3ReferenceToVideo");
+        assert_eq!(g["RI1"]["inputs"]["image"], json!("deas-inputs/tom.png"));
+        assert_eq!(
+            g["TX"]["inputs"]["ref_images.ref_image_1"],
+            json!(["RI1", 0])
+        );
+        assert_eq!(g["FRC"]["class_type"], "MiniMaxH3ReferenceToVideo");
+        let needed = requirements(&i);
+        for want in [
+            ("diffusionModels", vec!["MiniMaxH3/h3.safetensors"]),
+            (
+                "checkpoints",
+                vec!["SAM3/sam3.1_multiplex_fp16.safetensors"],
+            ),
+            (
+                "images",
+                vec!["deas-inputs/anna.png", "deas-inputs/tom.png"],
+            ),
+        ] {
+            assert!(needed.contains(&want), "{want:?}");
+        }
+    }
+
+    #[test]
+    fn one_finish_is_enough_and_none_is_refused() {
+        let mut i = intent();
+        i.as_object_mut().unwrap().remove("latentUpscale");
+        assert!(compile(&i).unwrap_err().contains("needs a finish"));
+        let mut tve = i.clone();
+        tve["videoPost"] = json!({"upscaleModel":"x2.safetensors"});
+        let g = compile(&tve).unwrap();
+        assert_eq!(g["PM"]["inputs"]["image"], json!(["DV", 0]));
+        assert!(g.get("U").is_none() && g.get("RE").is_none());
+        let mut faces = i.clone();
+        faces["faceRefine"] = crate::jobs_face_refine::tests::block();
+        let mut g = compile(&faces).unwrap();
+        assert_eq!(g["PG"]["inputs"]["image"], json!(["FR", 0]));
+        // The prepare step's saver works here too: only the crops are held beside the frames.
+        crate::jobs_face_refine::save_without_copy(&mut g, &faces);
+        assert_eq!(g["7"]["class_type"], "DEAS_H3FaceRefineSave");
+        // An upscale alone, regenerate on its own model included, keeps the decoded frames out.
+        let mut plain = intent();
+        plain["references"] = json!(["deas-inputs/anna.png"]);
+        let g = compile(&plain).unwrap();
+        assert_eq!(g["7"]["class_type"], "DEAS_H3StreamVideoSave");
+        assert!(g.get("DV").is_none() && g.get("B7").is_none());
+        assert_eq!(g["TX"]["class_type"], "MiniMaxH3ReferenceToVideo");
+        // With frame finishes the draft's own model is loaded beside the regenerate one.
+        let mut both = intent();
+        both["latentUpscale"]["regenerate"]["model"] = json!("h3_base.safetensors");
+        both["faceRefine"] = crate::jobs_face_refine::tests::block();
+        let g = compile(&both).unwrap();
+        assert_eq!(g["SS"]["inputs"]["model"], json!(["L1", 0]));
+        assert_eq!(g["U"]["inputs"]["model"], json!(["RM", 0]));
+        let needed = requirements(&both);
+        for model in ["MiniMaxH3/h3.safetensors", "h3_base.safetensors"] {
+            assert!(
+                needed.contains(&("diffusionModels", vec![model])),
+                "{model}"
+            );
+        }
+    }
+
     #[test]
     fn every_link_points_at_a_node_that_exists() {
-        for i in [intent(), upscale()] {
+        for i in [intent(), upscale(), all_finishes()] {
             let g = compile(&i).unwrap();
             for (id, node) in g.as_object().unwrap() {
                 for (name, v) in node["inputs"].as_object().unwrap() {
@@ -276,8 +540,23 @@ mod tests {
                     crate::jobs_video::VIDEO_NODES.contains(&node["class_type"].as_str().unwrap())
                         || crate::jobs_face_refine::ALLOW_NODES
                             .contains(&node["class_type"].as_str().unwrap())
-                        || ["UNETLoader", "CLIPLoader", "VAELoader"]
-                            .contains(&node["class_type"].as_str().unwrap()),
+                        || crate::jobs::H3_EDIT_NODES
+                            .contains(&node["class_type"].as_str().unwrap())
+                        || crate::jobs_video_post::POST_NODES
+                            .contains(&node["class_type"].as_str().unwrap())
+                        || [
+                            "UNETLoader",
+                            "CLIPLoader",
+                            "VAELoader",
+                            "VAEEncode",
+                            "VAEDecode",
+                            "LoadImage",
+                            "CheckpointLoaderSimple",
+                            "CLIPTextEncode",
+                            "BasicScheduler",
+                            "DEAS_VideoPostprocessGate",
+                        ]
+                        .contains(&node["class_type"].as_str().unwrap()),
                     "{}",
                     node["class_type"]
                 );
@@ -303,6 +582,11 @@ mod tests {
             ("output", json!({"container":"Animated WebP"})),
             ("model", json!("../h3.safetensors")),
             ("latentUpscale", json!(null)),
+            ("faceRefine", json!({})),
+            ("videoPost", json!({})),
+            ("references", json!([])),
+            ("references", json!(["a.png"])),
+            ("references", json!(["deas-inputs/../a.png"])),
             ("loras", json!([{"name":"../x.safetensors","strength":1.0}])),
         ] {
             bad(&|i| i[key] = value.clone());
@@ -352,7 +636,7 @@ mod tests {
     fn dump_clip_refine_graphs() {
         println!(
             "GRAPHS:{}",
-            json!({"h3_clip_regenerate":compile(&intent()).unwrap(),"h3_clip_upscale":compile(&upscale()).unwrap()})
+            json!({"h3_clip_regenerate":compile(&intent()).unwrap(),"h3_clip_upscale":compile(&upscale()).unwrap(),"h3_clip_all":compile(&all_finishes()).unwrap()})
         );
     }
 }
