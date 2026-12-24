@@ -14,6 +14,8 @@ Throwaway backend on Linux (32 GB test GPU, Torch 2.14.1+cu130, no custom nodes)
 
 Seen on the way, in every version: editing a picture this model made **with the same seed at the same size** gives burnt colours and hard, shard-like edges, because the edit starts from the noise the picture came from. Another seed is clean.
 
+**Back to previous ComfyUI, real run on Linux (CPU environment, 144 s):** installed through the real installer, updated from 0.48.0 to 0.50.0, then went back. ComfyUI returned to the exact 0.48.0 commit, `comfy-kitchen` from 0.2.45 to 0.2.43, the import check passed and the backend started. Afterwards no further step is offered. Not run: Windows, and a click through the packaged app.
+
 ## LTX multi-pass continuity seam (2026-12-23)
 
 LTX 2.3 INT8, 768x512, euler, 8 steps, 73-frame take continued to 145 frames (overlap 25), throwaway backend on Linux. Five street clips (seeds 7-11), a running dog, a talking man. Value: largest frame change at frames 71-82 divided by the take's median.

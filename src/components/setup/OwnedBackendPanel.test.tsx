@@ -489,6 +489,22 @@ describe('AiO integration — mock installation/IPC fixtures only',()=>{
   fireEvent.click(await screen.findByRole('radio',{name:/^ComfyUI and node packs/}));fireEvent.click(screen.getByRole('button',{name:'Update now'}));
   expect((await screen.findByRole('alert')).textContent).toContain('fixture owned backend could not restart');
  });
+ it('goes back to the ComfyUI before the last update, and says so when there is none',async()=>{
+  await installFixture('succeeded');const base=vi.mocked(invoke).getMockImplementation()!;
+  let previous:unknown=null;
+  vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_comfy_previous'?previous:base(command,args));
+  fireEvent.click(screen.getByRole('tab',{name:'Backend'}));
+  fireEvent.click(screen.getByRole('button',{name:'Back to previous ComfyUI'}));
+  await screen.findByText(/There is no earlier version/);
+  expect(screen.getByRole('button',{name:'Go back'})).toHaveProperty('disabled',true);
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  previous={from:{revision:'908b255d'.padEnd(40,'0'),version:'0.50.0',date:1797966553},to:{revision:'fdeffc24'.padEnd(40,'0'),version:'0.48.0',date:1796879584}};
+  fireEvent.click(screen.getByRole('button',{name:'Back to previous ComfyUI'}));
+  await waitFor(()=>expect(document.querySelector('[data-comfy-previous]')?.textContent).toMatch(/0\.50\.0 · 908b255d.*0\.48\.0 · fdeffc24/));
+  fireEvent.click(screen.getByRole('button',{name:'Go back'}));
+  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_install_update',{reinstall:false,confirmed:true,scope:'previous'}));
+  expect(vi.mocked(invoke).mock.calls.some(([command])=>command==='native_app_update')).toBe(false);
+ });
  it('does not restart the replaced app over a failed backend update',async()=>{
   await installFixture('succeeded');const base=vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{

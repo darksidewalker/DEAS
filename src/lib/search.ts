@@ -74,6 +74,7 @@ export const searchIndex: readonly SearchEntry[] = [
   // Studio · settings
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.settings', label: 'studio.run.pipeline', target: '[data-pipeline]', aliases: ['mode', 'task'] },
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.settings', label: 'studio.run.checkpoint', target: '[data-model-picker]', aliases: ['model'], reason: 'search.reason.models' },
+  { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.settings', label: 'studio.run.checkpointFilter', target: '[data-model-filter]', aliases: ['filter models', 'model filter'], reason: 'search.reason.models' },
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.settings', label: 'studio.run.resolution.title', target: '[data-resolution]', aliases: ['size'], reason: 'search.reason.models' },
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.settings', label: 'studio.run.width', target: '[data-num="width"]', aliases: ['resolution', 'size'], reason: 'search.reason.models' },
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.settings', label: 'studio.run.height', target: '[data-num="height"]', aliases: ['resolution', 'size'], reason: 'search.reason.models' },
@@ -531,6 +532,7 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'backend', tab: 'settings.button', section: 'setup.backendLifecycle.title', label: 'setup.pickParent', target: '[data-setup-action="pick"]', aliases: ['environment', 'folder', 'install location'] },
   { view: 'backend', tab: 'settings.button', section: 'setup.backendLifecycle.title', label: 'setup.reinstall', target: '[data-setup-action="reinstall"]', aliases: ['reinstall', 'repair', 'venv'], reason: 'search.reason.installed' },
   { view: 'backend', tab: 'settings.button', section: 'setup.backendLifecycle.title', label: 'setup.updateDocs', target: '[data-setup-action="update-docs"]', aliases: ['documentation', 'docs', 'refresh docs', 'version'], reason: 'search.reason.installed' },
+  { view: 'backend', tab: 'settings.button', section: 'setup.backendLifecycle.title', label: 'setup.previous', target: '[data-setup-action="comfy-previous"]', aliases: ['rollback', 'roll back', 'downgrade', 'undo update', 'previous version'], reason: 'search.reason.installed' },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.prompt.spellcheck', target: '[data-prompt-tool="spellcheck"]', aliases: ['spelling', 'dictionary'] },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.prompt.autocomplete', target: '[data-prompt-tool="autocomplete"]', aliases: ['tags', 'suggest', 'danbooru'] },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.models', target: '[data-folder="models"]', aliases: ['folder', 'directory'], reason: 'search.reason.installed' },

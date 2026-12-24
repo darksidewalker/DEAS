@@ -341,6 +341,28 @@ test.each([undefined,1,2])('image model card uses image preferences and captures
  expect(card.dataset.postState).toBe('inactive');
 });
 
+test('checkpoint filter narrows the model list and keeps the selected option visible',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'checkpoints',name:'a.safetensors',path:'/m/a',size:1,info:null},
+  {category:'checkpoints',name:'b.safetensors',path:'/m/b',size:1,info:null}
+ ]);
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ const picker=()=>document.querySelector<HTMLSelectElement>('[data-model-picker]')!;
+ const options=()=>Array.from(picker().options).map(o=>o.value);
+ await waitFor(()=>expect(picker().textContent).toContain('a.safetensors'));
+ await waitFor(()=>expect(picker().textContent).toContain('b.safetensors'));
+ expect(options()).toContain('a.safetensors');expect(options()).toContain('b.safetensors');
+ fireEvent.change(picker(),{target:{value:'b.safetensors'}});
+ await waitFor(()=>expect(picker()).toHaveProperty('value','b.safetensors'));
+ fireEvent.change(document.querySelector('[data-model-filter]')!,{target:{value:'b'}});
+ expect(options()).toEqual(['b.safetensors']);
+ fireEvent.change(document.querySelector('[data-model-filter]')!,{target:{value:'zzz'}});
+ expect(options()).toEqual(['b.safetensors']);
+ fireEvent.change(document.querySelector('[data-model-filter]')!,{target:{value:''}});
+ await waitFor(()=>expect(options()).toContain('a.safetensors'));
+ expect(options()).toContain('b.safetensors');
+});
+
 test('image model card retains a missing saved choice and its enabled-pass blocker',async()=>{
  localStorage.setItem('deas.pref.studio.run.post','true');
  localStorage.setItem('deas.pref.studio.run.upscaleModel',JSON.stringify('missing.pth'));
@@ -488,7 +510,7 @@ test('Ctrl+Enter presses Run once, and never while Run is disabled, hidden or be
  expect(clicked).toHaveBeenCalledTimes(1);
 });
 
-test('checkpoint picker stays a compact native select without a custom filter or list',async()=>{
+test('checkpoint picker stays a compact native select with a filter input and no custom list',async()=>{
  const files=['anima_a','anima_b','illu_c','krea_d','wan_e','ltx_f','sdxl_g','pony_h','moss_i'].map(n=>({category:'checkpoints',name:`${n}.safetensors`,path:`/m/${n}.safetensors`,size:1,info:null,family:'sdxl'}));
  vi.mocked(scanModels).mockResolvedValue(files);
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
@@ -496,7 +518,7 @@ test('checkpoint picker stays a compact native select without a custom filter or
  expect(picker.tagName).toBe('SELECT');expect(picker.multiple).toBe(false);expect(picker.size).toBe(0);
  expect(fireEvent.mouseDown(picker)).toBe(true);
  expect(fireEvent.keyDown(picker,{key:'ArrowDown'})).toBe(true);
- expect(document.querySelector('[data-model-filter]')).toBeNull();
+ expect(document.querySelector('[data-model-filter]')).not.toBeNull();
  expect(document.querySelector('[data-model-list]')).toBeNull();
  expect(picker.options.length).toBe(9);
  fireEvent.change(picker,{target:{value:'krea_d.safetensors'}});

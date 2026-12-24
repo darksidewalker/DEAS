@@ -142,7 +142,9 @@ def verify(browser, url, shots):
         picker = page.locator('[data-model-picker]')
         expect(picker).to_be_visible()
         assert picker.evaluate("e=>e.tagName==='SELECT'&&!e.multiple&&e.size===0")
-        assert page.locator('[data-model-filter], [data-model-list]').count() == 0
+        # Owner decision 2026-12-24: a filter field above the native select, still no custom list.
+        assert page.locator('[data-model-filter]').count() == 1
+        assert page.locator('[data-model-list]').count() == 0
         page.locator('[data-node="optional-downloads"]').click()
         page.locator('[data-library-tab="installed"]').click()
         card = page.get_by_role('button', name='video-cover.safetensors', exact=True)

@@ -87,6 +87,8 @@ const DIALS_REVISION: &str = "5984e0865fa1e989c4791012042fb8a9d0b720b7";
 const WINDOWS_TRITON: &str = "triton-windows==3.9.0.post30";
 const KJNODES: &str = "https://github.com/kijai/ComfyUI-KJNodes.git";
 const KJNODES_REVISION: &str = "01cec8f4519e35fdbd4f3e40c8e72bcf3fe692db";
+#[path = "install_previous.rs"]
+mod previous;
 #[path = "install_torch.rs"]
 pub(crate) mod torch_profile;
 /// Re-exported so backend commands can name the GPU types in their signatures.
@@ -298,6 +300,8 @@ pub enum UpdateScope {
     #[default]
     Comfy,
     Torch,
+    /// ComfyUI and the DaSiWa node pack as they were before the last ComfyUI update.
+    Previous,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1133,6 +1137,12 @@ impl Engine {
             blocked,
         })
     }
+    /// Read-only: what a step back from the last ComfyUI update would restore.
+    fn previous_check(&self) -> Result<Option<previous::Previous>, String> {
+        let plan = self.maintenance_plan(&lock(&self.inner))?;
+        let git = git_path().ok_or("Git is not available; install Git first")?;
+        Ok(previous::find(&git, Path::new(&plan.request.storage_path)))
+    }
     /// Update (`reinstall=false`) or rebuild the venv of (`reinstall=true`) the open environment.
     fn update(
         &self,
@@ -1150,6 +1160,18 @@ impl Engine {
         let mut plan = self.maintenance_plan(&g)?;
         let original = plan.clone();
         let git = git_path().ok_or("Git is not available; install Git first")?;
+        // Decided before the backend stops; the dialog's earlier answer is not trusted.
+        let back = if scope == UpdateScope::Previous {
+            if reinstall {
+                return Err("Going back cannot be combined with reinstallation".into());
+            }
+            Some(
+                previous::find(&git, Path::new(&plan.request.storage_path))
+                    .ok_or("No earlier ComfyUI version of this environment is known")?,
+            )
+        } else {
+            None
+        };
         if scope == UpdateScope::Torch {
             if reinstall {
                 return Err("A PyTorch update cannot be combined with reinstallation".into());
@@ -1220,7 +1242,7 @@ impl Engine {
             g.cancel.clone(),
             plan,
             git,
-            Some((reinstall, scope)),
+            Some((reinstall, scope, back)),
             Some((active, previous)),
         );
         Ok(g.status.clone())
@@ -1232,19 +1254,28 @@ fn launch(
     cancel: Arc<AtomicBool>,
     plan: Plan,
     git: PathBuf,
-    refresh: Option<(bool, UpdateScope)>,
+    refresh: Option<(bool, UpdateScope, Option<previous::Previous>)>,
     resume: Option<(bool, Option<crate::backend::Approved>)>,
 ) {
     tauri::async_runtime::spawn(async move {
         let inner = engine.inner.clone();
+        let torch = matches!(refresh, Some((_, UpdateScope::Torch, _)));
         let result = match refresh {
             None => provision(&plan, &git, &inner, &cancel).await,
-            Some((reinstall, scope)) => {
-                update(&plan, &git, &inner, &cancel, reinstall, scope).await
+            Some((reinstall, scope, back)) => {
+                update(
+                    &plan,
+                    &git,
+                    &inner,
+                    &cancel,
+                    reinstall,
+                    scope,
+                    back.as_ref(),
+                )
+                .await
             }
         };
         let result = result.and_then(|()| crate::backend::Approved::capture(&plan));
-        let torch = matches!(refresh, Some((_, UpdateScope::Torch)));
         let previous = torch.then(|| current_plan(&lock(&inner)).ok()).flatten();
         let result = result.map_err(|e| match previous.as_ref().and_then(|p| p.torch.as_ref()) {
             Some(old) => format!("PyTorch update failed; deas-plan.json still records {}. The venv may be partially changed: Update ComfyUI reinstalls the recorded profile. {e}", old.packages.join(", ")),
@@ -1394,6 +1425,16 @@ pub async fn native_install_update(
     receiver
         .await
         .map_err(|e| format!("Update worker failed: {e}"))?
+}
+/// Read-only: the ComfyUI version before the last update, `None` when there is none to go back to.
+#[tauri::command]
+pub async fn native_comfy_previous(
+    app: tauri::AppHandle,
+) -> Result<Option<previous::Previous>, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().previous_check())
+        .await
+        .map_err(|e| e.to_string())?
 }
 /// Read-only check for the PyTorch-only update: from → to and why it is blocked, if it is.
 #[tauri::command]
@@ -2868,7 +2909,7 @@ async fn provision(
     )
     .await?;
     packages(
-        plan, git, &root, &uv, &comfy, revision, true, true, inner, cancel,
+        plan, git, &root, &uv, &comfy, revision, "main", true, true, inner, cancel,
     )
     .await?;
     log(inner,"Provisioning checks succeeded; backend is not launched and generation readiness is not verified".into());
@@ -2884,6 +2925,7 @@ async fn update(
     cancel: &Arc<AtomicBool>,
     reinstall: bool,
     scope: UpdateScope,
+    back: Option<&previous::Previous>,
 ) -> Result<(), String> {
     let root = dunce::canonicalize(&plan.request.storage_path).map_err(|e| e.to_string())?;
     let uv = root.join(if cfg!(windows) {
@@ -2896,14 +2938,24 @@ async fn update(
     }
     cancelled(cancel)?;
     let comfy = root.join("ComfyUI");
-    let sources = scope == UpdateScope::Comfy;
+    let sources = scope != UpdateScope::Torch;
     // A PyTorch update keeps the current ComfyUI and node-pack checkouts.
+    if let Some(back) = back {
+        let name = |core: &previous::Core| {
+            let short = &core.revision[..8];
+            format!("ComfyUI {} ({short})", core.version)
+        };
+        log(
+            inner,
+            format!("Going back: {} -> {}", name(&back.from), name(&back.to)),
+        );
+    }
     let revision = if sources {
         step(inner, "comfy");
         checkout(
             git,
             COMFY,
-            &plan.request.comfy_ref,
+            back.map_or(plan.request.comfy_ref.as_str(), |b| &b.to.revision),
             &comfy,
             &root,
             inner,
@@ -2914,7 +2966,17 @@ async fn update(
         head(git, &comfy, &root, inner, cancel).await?
     };
     packages(
-        plan, git, &root, &uv, &comfy, revision, reinstall, sources, inner, cancel,
+        plan,
+        git,
+        &root,
+        &uv,
+        &comfy,
+        revision,
+        back.and_then(|b| b.nodepack.as_deref()).unwrap_or("main"),
+        reinstall,
+        sources,
+        inner,
+        cancel,
     )
     .await?;
     persist_updated_plan(plan)?;
@@ -2986,6 +3048,7 @@ async fn packages(
     uv: &Path,
     comfy: &Path,
     revision: String,
+    nodepack_ref: &str,
     fresh_venv: bool,
     // false: install against the existing checkouts without upgrading other packages.
     upgrade: bool,
@@ -3235,7 +3298,7 @@ async fn packages(
         }
         let node = nodes.join("ComfyUI-DaSiWa-Nodes");
         node_revision = Some(if upgrade {
-            checkout(git, NODEPACK, "main", &node, root, inner, cancel).await?
+            checkout(git, NODEPACK, nodepack_ref, &node, root, inner, cancel).await?
         } else {
             head(git, &node, root, inner, cancel).await?
         });
@@ -5002,6 +5065,67 @@ mod tests {
         }
         engine.shutdown_backend();
         assert_eq!(engine.backend.status().state, "stopped");
+    }
+
+    /// Issue #119: install, stand on 0.48.0, update to the newest ComfyUI, then go back.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[tokio::test]
+    #[ignore = "Downloads real CPU Torch and two ComfyUI versions with their packages"]
+    async fn real_comfy_update_goes_one_step_back() {
+        let tmp = scratch();
+        let engine = Engine::default();
+        let mut request = request(tmp.path());
+        request.features.push("director".into());
+        let plan = engine.plan(request).unwrap();
+        let settled = || async {
+            loop {
+                let status = lock(&engine.inner).status.clone();
+                if status.state != "running" {
+                    assert_eq!(status.state, "succeeded", "{status:?}");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        engine.start(&plan.id, true).unwrap();
+        settled().await;
+        assert_eq!(engine.previous_check().unwrap(), None);
+        let root = Path::new(&plan.request.storage_path);
+        let git = git_path().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let comfy = root.join("ComfyUI");
+        let old = checkout(&git, COMFY, "v0.48.0", &comfy, root, &engine.inner, &cancel)
+            .await
+            .unwrap();
+        engine.update(false, true, UpdateScope::Comfy).unwrap();
+        settled().await;
+        let kitchen = || {
+            let python = root.join(VENV_PYTHON);
+            let code = "import importlib.metadata as m;print(m.version('comfy-kitchen'))";
+            let out = std::process::Command::new(python)
+                .args(["-I", "-c", code])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let newest = kitchen();
+        let back = engine.previous_check().unwrap().unwrap();
+        assert_eq!(back.to.revision, old);
+        assert_eq!(back.to.version, "0.48.0");
+        engine.update(false, true, UpdateScope::Previous).unwrap();
+        settled().await;
+        println!("{back:?}; comfy-kitchen {newest} -> {}", kitchen());
+        assert_ne!(newest, "0.2.43");
+        assert_eq!(kitchen(), "0.2.43");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("deas-install.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["comfyRevision"], old);
+        assert_eq!(manifest["nodepackRevision"], back.nodepack.unwrap());
+        assert_eq!(engine.previous_check().unwrap(), None);
+        engine.backend_start().unwrap();
+        crate::backend::tests::await_state(&engine.backend, "running");
+        engine.shutdown_backend();
     }
 
     /// Explicit network smoke only: no Torch, models or user target touched.

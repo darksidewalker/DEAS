@@ -573,6 +573,7 @@
   "studio.run.reload": "再読み込み",
   "studio.run.loadHelp": "実行中のバックエンドからモデル一覧を読み取ります。何も起動・変更しません。",
   "studio.run.checkpoint": "チェックポイント",
+  "studio.run.checkpointFilter": "モデルを絞り込み…",
   "studio.run.noModels": "チェックポイントがありません。先にライブラリでモデルを追加してください。",
   "studio.run.loras": "LoRA",
   "studio.run.loras.limit": "{count} 個の LoRA が有効です。1 回の実行で使用できるのは最大 {max} 個です。有効な LoRA を {max} 個以下にしてください。保存済みコレクションは変更されません。",

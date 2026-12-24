@@ -1507,7 +1507,7 @@ Acceptance:
 
 - Git bootstrap, or removal of the external Git prerequisite; full FFmpeg/attention-extension provisioning.
 - Interrupted-install repair/resume; staged environment upgrade with rollback (reinstall replaces the venv, which is not rollback).
-- Go back to an earlier ComfyUI after an update made things worse (asked in issue #119). Today the ComfyUI ref can be chosen only for a new environment; every update fetches the recorded ref (`master`). Needs the owner's decision on the form: one step back to the previous revision, or a free choice of release. Either has to reinstall that revision's own requirements (`comfy-kitchen`, `comfy-aimdo`), because the checkout alone does not undo an update.
+- One step back from the last ComfyUI update landed in 0.4.31 (issue #119, owner decision 2026-12-24: a back button for now). Open: a real run on Windows; a free choice of release is not planned.
 - Pin the DaSiWa node-pack ref. It is cloned from `main` with the revision recorded but not user-selected, which falls short of the explicit-updates decision.
 - Settings relocation on Windows (`settings_move.rs` rejects non-Linux).
 

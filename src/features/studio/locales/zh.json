@@ -573,6 +573,7 @@
   "studio.run.reload": "重新加载",
   "studio.run.loadHelp": "从正在运行的后端读取模型列表。不会启动或更改任何内容。",
   "studio.run.checkpoint": "Checkpoint",
+  "studio.run.checkpointFilter": "筛选模型…",
   "studio.run.noModels": "未找到 checkpoint。请先在资料库中添加模型。",
   "studio.run.loras": "LoRA",
   "studio.run.loras.limit": "当前启用了 {count} 个 LoRA；每次运行最多支持 {max} 个。请禁用部分 LoRA，使启用数量不超过 {max} 个。已保存的集合不会改变。",

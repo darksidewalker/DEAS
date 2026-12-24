@@ -325,6 +325,7 @@ fn main() {
             deas::native_install_cancel,
             deas::native_install_update,
             deas::native_torch_update_check,
+            deas::native_comfy_previous,
             deas::native_logs_beginner_error,
             deas::native_logs_library_error,
             deas::native_logs_movie_notice,

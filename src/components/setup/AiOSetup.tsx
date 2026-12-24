@@ -34,7 +34,11 @@ const unfinishedInstall='unfinished DEAS installation';
 /** The next numbered sibling: DEAS never reuses a folder an install left behind. */
 export const nextFolder=(path:string)=>{const trimmed=path.replace(/[\\/]+$/,'');const numbered=/^(.*-)(\d+)$/.exec(trimmed);return numbered?`${numbered[1]}${Number(numbered[2])+1}`:`${trimmed}-2`;};
 const updateScopes=['all','app','comfy','torch'] as const;
-type UpdateScope=typeof updateScopes[number];
+type UpdateScope=typeof updateScopes[number]|'previous';
+interface ComfyCore {revision:string;version:string;date:number}
+/** `native_comfy_previous`: one step back from the last ComfyUI update, null when there is none. */
+interface ComfyPrevious {from:ComfyCore;to:ComfyCore}
+const coreName=(core:ComfyCore)=>`${core.version?`${core.version} · `:''}${core.revision.slice(0,8)} · ${new Date(core.date*1000).toLocaleDateString()}`;
 /** `native_torch_update_check`: exact from → to Torch packages, or why the PyTorch-only update is unavailable. */
 type TorchUpdate={from:string[];to:string[]|null;blocked:string|null};
 type SavedEnvironment={plan:NativeInstallPlan;status:NativeInstallStatus;folders:Folders}|{repair:NativeInstallPlan};
@@ -159,6 +163,7 @@ export function AiOSetup({ experience='advanced',onExperience,beginnerPage='gene
  const manualApp=available?.appSelfUpdate===false;const [manualAppTag,setManualAppTag]=useState('');
  const [confirmUpgrade,setConfirmUpgrade]=useState(false);
  // What the confirmed Update changes; the PyTorch choice is checked natively each time the dialog opens.
+ const [confirmPrevious,setConfirmPrevious]=useState(false);const [previousCore,setPreviousCore]=useState<ComfyPrevious|'checking'|null>(null);const [previousError,setPreviousError]=useState('');
  const [upgradeScope,setUpgradeScope]=useState<UpdateScope>('all');const [torchUpdate,setTorchUpdate]=useState<TorchUpdate|'checking'|null>(null);
  const [appReplaced,setAppReplaced]=useState(false);
  // Windows swaps the binary while DEAS runs: restart only after the user's OK; Later = next launch.
@@ -370,6 +375,12 @@ const [updateNotice,setUpdateNotice]=useState('');
   return()=>{alive=false;};
  },[confirmUpgrade,native,installed]);
  useEffect(()=>{if(!confirmUpgrade)setUpdateNotice('');},[confirmUpgrade]);
+ useEffect(()=>{
+  if(!confirmPrevious||!native)return;
+  let alive=true;setPreviousCore('checking');setPreviousError('');
+  invoke<ComfyPrevious|null>('native_comfy_previous').then(v=>{if(alive)setPreviousCore(v??null);},e=>{if(alive){setPreviousCore(null);setPreviousError(String(e));}});
+  return()=>{alive=false;};
+ },[confirmPrevious,native]);
  const manualNotice=(tag:string)=><div className="aio-help" role="status" data-app-manual><p>{t('setup.appManualUpdate',{tag})}</p><button type="button" data-open-releases onClick={()=>void invoke('native_open_releases').catch(e=>setTechnicalError(String(e)))}>{t('setup.openReleases')}</button></div>;
  const update=async(reinstall:boolean,scope:UpdateScope='all')=>{
   // Issue #67: when nothing applies here the confirm used to close the dialog and change nothing at
@@ -378,14 +389,14 @@ const [updateNotice,setUpdateNotice]=useState('');
   const environmentStep=reinstall||(installed&&scope!=='app');
   const applicationStep=!reinstall&&(scope==='all'||scope==='app');
   if(applicationStep&&!environmentStep&&!!available&&'app' in available&&!available.app){setUpdateNotice(t('setup.update.nothingApplies'));return;}
-  setConfirmReinstall(false);setConfirmUpgrade(false);setUpdateNotice('');
+  setConfirmReinstall(false);setConfirmUpgrade(false);setConfirmPrevious(false);setUpdateNotice('');
   if(!native||operationLock.current||busy||running)return;
   operationLock.current=true;setBusy(true);setTechnicalError('');setUpdateBlocked(reinstall||(installed&&scope!=='app'));
   try{
    setManualAppTag('');
    if(!reinstall&&(scope==='all'||scope==='app')&&manualApp)setManualAppTag(available?.app??'');
    else if(!reinstall&&(scope==='all'||scope==='app')){const replaced=await invoke<boolean>('native_app_update',{confirmed:true}).catch(e=>{if(available?.app)setManualAppTag(available.app);throw e;});if(replaced){setAppReplaced(true);setAvailable(old=>old?{...old,app:null}:old);}}
-   if(reinstall||(installed&&scope!=='app')){const next=await invoke<NativeInstallStatus>('native_install_update',{reinstall,confirmed:true,...(scope==='torch'?{scope:'torch'}:{})});updating.current=true;setStatus(next);if(scope==='all'&&!reinstall){void invoke<NativeDocsUpdate>('native_update_docs').then(r=>setDocsNotice(t('setup.updateDocsDone',{files:r.files,commit:r.commit})),()=>{});}}
+   if(reinstall||(installed&&scope!=='app')){const next=await invoke<NativeInstallStatus>('native_install_update',{reinstall,confirmed:true,...(scope==='torch'||scope==='previous'?{scope}:{})});updating.current=true;setStatus(next);if(scope==='all'&&!reinstall){void invoke<NativeDocsUpdate>('native_update_docs').then(r=>setDocsNotice(t('setup.updateDocsDone',{files:r.files,commit:r.commit})),()=>{});}}
   }
   catch(e){setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);}
@@ -510,9 +521,13 @@ const [updateNotice,setUpdateNotice]=useState('');
    <button type="button" data-upgrade title={t('setup.upgradeHint')} disabled={running||busy} onClick={()=>setConfirmUpgrade(true)}>{t('setup.upgrade')}</button>
    <button type="button" className="aio-danger" data-setup-action="reinstall" disabled={running||busy} onClick={()=>setConfirmReinstall(true)}>{t('setup.reinstall')}</button>
    <button type="button" data-setup-action="update-docs" disabled={running||busy} onClick={()=>setConfirmDocs(true)}>{t('setup.updateDocs')}</button>
+   <button type="button" data-setup-action="comfy-previous" disabled={running||busy} onClick={()=>setConfirmPrevious(true)}>{t('setup.previous')}</button>
   </>}><button type="button" className="download-switch backend-autostart" role="switch" aria-label={t('setup.backendAutostart')} aria-checked={autoStart} onClick={()=>{setResumeAfterUpdate('');setAutoStart(v=>!v);}}><span>{t('setup.backendAutostart')}</span><span className="download-switch-knob" aria-hidden="true"/><span>{t(autoStart?'setup.autostartOn':'setup.autostartOff')}</span></button></OwnedBackendPanel>}
   {docsNotice&&<p role="status" data-docs-notice className="aio-help">{docsNotice}</p>}
   {confirmDocs&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="docs-title" onKeyDown={e=>{if(e.key==='Escape')setConfirmDocs(false);}}><div className="download-dialog-card"><h3 id="docs-title">{t('setup.updateDocsTitle')}</h3><p>{t('setup.updateDocsText')}</p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmDocs(false)}>{t('setup.reinstallCancel')}</button><button disabled={docsBusy} onClick={()=>void updateDocs()}>{t('setup.updateDocsConfirm')}</button></div></div></div>}
+  {confirmPrevious&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="previous-title" onKeyDown={e=>{if(e.key==='Escape')setConfirmPrevious(false);}}><div className="download-dialog-card"><h3 id="previous-title">{t('setup.previousTitle')}</h3>
+   {previousCore==='checking'?<p role="status">{t('setup.previousChecking')}</p>:previousCore?<><dl className="aio-previous" data-comfy-previous><dt>{t('setup.previousNow')}</dt><dd>{coreName(previousCore.from)}</dd><dt>{t('setup.previousThen')}</dt><dd>{coreName(previousCore.to)}</dd></dl><p>{t('setup.previousText')}</p></>:<p role="status">{previousError||t('setup.previousNone')}</p>}
+   <div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmPrevious(false)}>{t('setup.reinstallCancel')}</button><button type="button" disabled={!native||running||busy||!previousCore||previousCore==='checking'} onClick={()=>void update(false,'previous')}>{t('setup.previousConfirm')}</button></div></div></div>}
   {confirmReinstall&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="reinstall-title"><div className="download-dialog-card"><h3 id="reinstall-title">{t('setup.reinstallTitle')}</h3><p>{t('setup.reinstallWarning')}</p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmReinstall(false)}>{t('setup.reinstallCancel')}</button><button type="button" className="aio-danger" onClick={()=>void update(true)}>{t('setup.reinstallConfirm')}</button></div></div></div>}
   {moveTarget&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="move-env-title"><div className="download-dialog-card"><h3 id="move-env-title">{t('setup.moveEnvironmentTitle')}</h3><p>{t('setup.moveEnvironmentWarning')}</p><p><code>{moveTarget}</code></p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setMoveTarget('')}>{t('setup.takeover.cancel')}</button><button type="button" onClick={()=>void moveEnvironment()}>{t('setup.moveEnvironmentConfirm')}</button></div></div></div>}
   {confirmTakeover&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="takeover-title"><div className="download-dialog-card"><h3 id="takeover-title">{t('setup.takeover.title')}</h3><p>{t('setup.takeover.warning')}</p><p><code>{takeoverPath}</code></p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmTakeover(false)}>{t('setup.takeover.cancel')}</button><button type="button" className="aio-danger" onClick={()=>{setConfirmTakeover(false);void start();}}>{t('setup.takeover.confirm')}</button></div></div></div>}

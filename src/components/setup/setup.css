@@ -193,3 +193,6 @@
 .aio-update-scope span { display: grid; gap: .15rem; min-width: 0; }
 .aio-update-scope small { color: var(--muted); font-size: .78rem; line-height: 1.4; overflow-wrap: anywhere; }
 .aio-update-scope:has(input:disabled) { cursor: default; opacity: .7; }
+.aio-previous { display: grid; grid-template-columns: auto 1fr; gap: .25rem .8rem; margin: .6rem 0; }
+.aio-previous dt { color: var(--muted); }
+.aio-previous dd { margin: 0; }
