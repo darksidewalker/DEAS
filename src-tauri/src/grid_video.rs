@@ -17,6 +17,7 @@ pub const MAX_CELLS: usize = 16;
 const MAX_EDGE: u32 = 3840;
 const CLIP_EXT: [&str; 4] = ["mp4", "mov", "mkv", "webm"];
 const BACKGROUND: &str = "0x101116";
+const QUALITY: &str = "24";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -180,7 +181,7 @@ pub fn graph(p: &Plan, labels: bool) -> String {
     let size = (h / 18).max(14);
     let text = |i: usize| {
         if labels {
-            format!(",drawtext=fontfile=font.ttf:textfile=l{i}.txt:fontsize={size}:fontcolor=white:box=1:boxcolor=0x000000@0.6:boxborderw=6:x=10:y=10")
+            format!(",drawtext=fontfile=font.ttf:textfile=l{i}.txt:expansion=none:fontsize={size}:fontcolor=white:box=1:boxcolor=0x000000@0.6:boxborderw=6:x=10:y=10")
         } else {
             String::new()
         }
@@ -212,7 +213,8 @@ pub fn graph(p: &Plan, labels: bool) -> String {
     g.join(";\n")
 }
 
-pub fn encoder_args(encoder: &str) -> Vec<&'static str> {
+/// AV1 8-bit at constant quality `crf` (CQ for NVENC).
+pub fn encoder_args<'a>(encoder: &str, crf: &'a str) -> Vec<&'a str> {
     match encoder {
         "av1_nvenc" => vec![
             "-c:v",
@@ -224,16 +226,16 @@ pub fn encoder_args(encoder: &str) -> Vec<&'static str> {
             "-rc",
             "vbr",
             "-cq",
-            "24",
+            crf,
             "-b:v",
             "0",
         ],
-        "libsvtav1" => vec!["-c:v", "libsvtav1", "-crf", "24", "-preset", "8"],
+        "libsvtav1" => vec!["-c:v", "libsvtav1", "-crf", crf, "-preset", "8"],
         _ => vec![
             "-c:v",
             "libaom-av1",
             "-crf",
-            "24",
+            crf,
             "-b:v",
             "0",
             "-cpu-used",
@@ -269,7 +271,7 @@ pub fn args(p: &Plan, encoder: &str, graph: &str, output: &Path) -> Vec<std::ffi
     } else {
         a.push("-an".into());
     }
-    a.extend(encoder_args(encoder).into_iter().map(Into::into));
+    a.extend(encoder_args(encoder, QUALITY).into_iter().map(Into::into));
     a.extend(
         ["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-n"]
             .iter()
@@ -289,6 +291,32 @@ pub fn encoders(listing: &str) -> Vec<&'static str> {
                 .any(|l| l.split_whitespace().nth(1) == Some(*e))
         })
         .collect()
+}
+
+/// A font for the labels `text`: one with Chinese, Japanese and Korean characters when the text has any (the usual Latin fonts
+/// draw empty boxes for them), else the usual one.
+pub fn label_font(text: &str) -> Option<PathBuf> {
+    let east_asian = text
+        .chars()
+        .any(|c| matches!(c as u32, 0x1100..=0x11ff | 0x2e80..=0xd7ff | 0xf900..=0xfaff | 0xff00..=0xffef));
+    let wide: &[&str] = if cfg!(windows) {
+        &[
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            "C:\\Windows\\Fonts\\YuGothM.ttc",
+            "C:\\Windows\\Fonts\\malgun.ttf",
+        ]
+    } else {
+        &[
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+        ]
+    };
+    east_asian
+        .then(|| wide.iter().map(PathBuf::from).find(|p| p.is_file()))
+        .flatten()
+        .or_else(font)
 }
 
 /// A TrueType font for the labels; without one the video is made without labels.
@@ -339,8 +367,15 @@ fn advice(code: &str) -> &'static str {
     }
 }
 
-fn tool(args: &[&str]) -> Command {
+/// FFmpeg for an AV1 export. SVT-AV1 prints a banner on stderr, which the owned-process runner reads as a failure, so its log
+/// is limited to errors.
+pub(crate) fn encoder_command() -> Command {
     let mut c = Command::new(crate::managed_tools::program("ffmpeg"));
+    c.env("SVT_LOG", "1");
+    c
+}
+fn tool(args: &[&str]) -> Command {
+    let mut c = encoder_command();
     c.args(args);
     c
 }
@@ -371,7 +406,7 @@ pub fn stitch(
     ));
     std::fs::create_dir_all(&work).map_err(|_| "GRID_VIDEO_WRITE".to_string())?;
     let result = (|| {
-        let labels = match font() {
+        let labels = match label_font(&p.labels.concat()) {
             Some(f) => std::fs::copy(&f, work.join("font.ttf")).is_ok(),
             None => false,
         };
@@ -386,7 +421,7 @@ pub fn stitch(
         let mut last = "GRID_VIDEO_FFMPEG".to_string();
         for encoder in available {
             let _ = std::fs::remove_file(&partial);
-            let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+            let mut command = encoder_command();
             command
                 .current_dir(&work)
                 .args(args(&p, encoder, &filter, &partial));

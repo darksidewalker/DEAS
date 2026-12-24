@@ -90,8 +90,8 @@ These are sources inspected for architecture/behavior, **not claims that their f
 
 - DaSiWa ComfyUI Installer: behavioral/compatibility reference for native Rust provisioning, not a bundled Go installer.
 - DaSiWa-TrueVideoEnhancer: composable video enhancement, streaming and render contracts.
-- DaSiWa-simple-video-compare: current Rust/Tauri/libmpv comparison/native playback reference; old Go code is not the target architecture.
-- DaSiWa-simple-rtx-video-assambler: ordered layouts, audio and FFmpeg export behavior.
+- DaSiWa-simple-video-compare (GPL-3.0-or-later): reference for **Compare videos**. DEAS took over its idea of one libmpv player that decodes both files into one packed picture; the player, shader and interface are DEAS's own. Its Windows libmpv download is not used: Windows compares in the web view.
+- DaSiWa-simple-rtx-video-assambler (MIT): behavior reference for **Assemble videos** (layouts, fit, labels, sound choice); no code was copied.
 - DaSiWa-TrainFlow: trainer profiles, datasets, runtime and sd-scripts/Musubi orchestration behavior.
 - PromptForge and the DaSiWa node pack: prompting/reference-authoring behavior; standalone deployment is not DEAS architecture. The image-model writer is now ported (see the table above); PromptForge's server, accounts and online lookups are not.
 - Prompt Forge data: bundled from PromptForge-Public commit `3786629c534f490acedebc0d8a3867952aeab778`. The maintainer confirmed redistribution permission for the optional databases. Danbooru tag data and the Apache-2.0/MIT character sources retain their own terms; see [file provenance, licenses and digests](../src-tauri/forge-data/README.md).

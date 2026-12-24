@@ -1,0 +1,41 @@
+/* Compare videos and Assemble videos: layout only; the frame, buttons and player bar use the shared skins. */
+.wb-viewer.video-tool { background: rgb(var(--deep-rgb)); }
+.video-tool :is(.field-help, .error-message, .empty-note) { font-size: 12px; }
+.video-tool .wb-viewer-name { margin-block: 0; font-weight: 600; color: var(--text); }
+.video-tool-choice { display: flex; flex-wrap: wrap; gap: 4px; }
+.video-tool-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; min-width: 0; }
+.video-tool-field { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; }
+.video-tool-field select { max-width: min(100%, 18rem); }
+.video-tool-field input[type="number"] { width: 5rem; }
+.video-tool-check { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; white-space: nowrap; }
+.video-tool-check input[type="checkbox"] { flex: none; width: auto; margin: 0; }
+.video-tool-slider { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.video-tool-slider input[type="range"] { width: 9rem; min-width: 0; padding: 0; }
+.video-compare { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto; min-height: 0; min-width: 0; padding: 0 12px 8px; gap: 6px; }
+.video-compare > .video-compare-sources { grid-row: 1; }
+.video-compare > .error-message { grid-row: 2; margin: 0; }
+.video-compare > .video-compare-stage { grid-row: 3; }
+.video-compare > .video-compare-notes { grid-row: 4; margin: 0; }
+.video-compare > .video-compare-controls { grid-row: 5; }
+.video-compare-sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 6px 16px; }
+.video-compare-source { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
+.video-compare-source select { flex: 1 1 10rem; min-width: 0; }
+.video-compare-stage { display: grid; min-width: 0; min-height: 0; background: #000; }
+.video-compare-stage > .empty-note { margin: auto; padding: 1rem; text-align: center; }
+/* The comparison picture places itself inside the stage (native surface and web layers alike), so every view uses all of it. */
+.video-compare-stage .native-video, .video-compare-stage .wb-compare { width: 100%; height: 100%; max-height: none; }
+.video-compare-stage .native-video-surface { width: 100%; height: 100%; max-height: none; min-height: 0; aspect-ratio: auto !important; }
+.video-compare-controls .video-tool-field { display: inline-flex; align-items: center; gap: 6px; }
+.video-assembly { display: grid; grid-template-columns: minmax(16rem, 5fr) minmax(0, 7fr); gap: 16px; min-height: 0; padding: 4px 12px 12px; overflow: auto; }
+.video-assembly > section { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.video-assembly ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.video-assembly li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.video-assembly-name { display: grid; flex: 1 1 12rem; min-width: 0; font-size: 13px; }
+.video-assembly-name strong { font-weight: 500; overflow-wrap: anywhere; }
+.video-assembly-name > * { margin: 0; }
+.video-assembly li > input { flex: 1 1 10rem; min-width: 0; }
+.video-assembly-order { display: inline-flex; gap: 4px; }
+.video-assembly p { margin: 0; overflow-wrap: anywhere; }
+.video-assembly progress { flex: 1 1 10rem; min-width: 6rem; }
+.video-assembly-still { max-width: 100%; max-height: 50vh; object-fit: contain; justify-self: start; border: 1px solid var(--line); border-radius: 6px; }
+@media (max-width: 760px) { .video-assembly { grid-template-columns: minmax(0, 1fr); align-content: start; } }

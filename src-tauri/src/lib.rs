@@ -79,11 +79,13 @@ pub use jobs::{
 pub mod grid_export;
 pub mod grid_store;
 pub mod grid_video;
+pub mod media_job;
 pub mod model_check;
 pub mod model_families;
 pub mod movie_mix;
 pub mod movie_stitch;
 pub mod tve_finish;
+pub mod video_assembly;
 pub use tve_finish::{
     native_tve_finish_cancel, native_tve_finish_inspect, native_tve_finish_pick_watermark,
     native_tve_finish_plan, native_tve_finish_preview, native_tve_finish_start,

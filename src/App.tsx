@@ -15,6 +15,7 @@ import { Chat } from './features/chat/Chat';
 import { Analysis } from './features/analysis/Analysis';
 import { DarkWizards } from './features/wizards/DarkWizards';
 import { FindBar } from './features/find/FindBar';
+import { VideoTools } from './features/media/VideoTools';
 import type { WizardBusy, WizardHandoff, WizardRun } from './lib/wizards';
 import type { GridBase } from './lib/grid';
 import { SEND_TO_TVE, type MediaItem } from './lib/media';
@@ -195,5 +196,6 @@ export default function App(){
    </div>}/>
   </main>
   <FindBar/>
+  <VideoTools/>
  </div>;
 }

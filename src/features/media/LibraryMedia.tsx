@@ -10,6 +10,7 @@ import { RecentlyDeleted } from './RecentlyDeleted';
 import { IndexBar, IndexBulkDialog, IndexDetails } from './MediaIndex';
 import { MediaReview } from './MediaReview';
 import { sendToTveFinish } from '../../lib/tveFinish';
+import { ASSEMBLY_MAX, ASSEMBLY_MIN, localVideos, openVideoTool } from '../../lib/videoTools';
 import { setPrivacyBlur, usePrivacyBlur } from '../../lib/mediaBlur';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { cancelIndexScan, getIndexItems, INDEX_CHANGED, INDEX_PROGRESS, queryIndex, restoreIndex, scanIndex, type IndexFilters, type IndexResult } from '../../lib/mediaIndex';
@@ -139,17 +140,23 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
   finally{setExporting(false);}
  };
  // One list for the tile's right-click menu and the details pane (same rule as Studio's preview toolbar).
- const actions=(item:MediaItem):MediaAction[]=>item.path&&item.media==='video'?[{label:t('studio.tve.send'),hint:t('studio.tve.sendHint'),onClick:()=>{sendToTve(item);},blocked:isTauri()?undefined:t('studio.tve.sendNative')},{label:t('studio.tve.finish.send'),hint:t('studio.tve.finish.sendHint'),onClick:()=>{sendToTveFinish([item]);},blocked:isTauri()?undefined:t('studio.tve.sendNative')}]:[];
+ const actions=(item:MediaItem):MediaAction[]=>item.path&&item.media==='video'?[{label:t('studio.tve.send'),hint:t('studio.tve.sendHint'),onClick:()=>{sendToTve(item);},blocked:isTauri()?undefined:t('studio.tve.sendNative')},{label:t('studio.tve.finish.send'),hint:t('studio.tve.finish.sendHint'),onClick:()=>{sendToTveFinish([item]);},blocked:isTauri()?undefined:t('studio.tve.sendNative')},{label:t('videoCompare.open'),hint:t('videoCompare.openHint'),onClick:()=>openVideoTool('compare',[item]),blocked:isTauri()?undefined:t('studio.tve.sendNative')}]:[];
+ // Selection bar: the picked videos beside each other, on screen (exactly two) or as one new file.
+ const videoTools=(items:MediaItem[]):MediaAction[]=>{const n=localVideos(items).length;return [
+  {label:t('videoCompare.openTwo'),hint:t('videoCompare.openHint'),onClick:()=>openVideoTool('compare',items),blocked:n===2?undefined:t('videoCompare.pickTwo')},
+  {label:t('videoAssembly.openMany',{count:n}),hint:t('videoAssembly.openHint'),onClick:()=>openVideoTool('assemble',items),blocked:n>=ASSEMBLY_MIN&&n<=ASSEMBLY_MAX?undefined:t('videoAssembly.pickSome')}];};
  const reveal=()=>{if(path)invoke('native_media_reveal',{path}).catch(e=>setStatus({text:String(e),error:true}));};
  return <section className="library-media" data-library-media aria-label={t('downloads.view.media')}>
   <div className="library-media-browser">
    <MediaPanel selected={selected} onSelect={setSelected} roots={roots} ratings={ratings} marks={posted} controls={{query,onQuery:setQuery,sort:sort==='rating'&&!native?'date':sort,onSort:setSort,view,onView:setView,type,onType:setType,sorts:native?['date','name','size','rating']:undefined}} actions={actions}
     filter={indexing?'':query} indexed={indexing?result?.entries??NONE:null} onFolder={setFolder} onVisible={items=>setVisibleItems(old=>sameItems(old,items)?old:items)}
-    selectionActions={items=>native?[{label:t('media.index.bulk',{count:items.length}),hint:t('media.index.bulkHint'),onClick:()=>setBulk(items.map(i=>i.path!)),blocked:items.length?undefined:t('media.index.bulkNone')},{label:t('media.review.selected',{count:items.length}),hint:t('media.review.hint'),onClick:()=>openReview(items),blocked:items.length?undefined:t('media.index.bulkNone')},{label:t('studio.tve.finish.sendMany',{count:items.filter(i=>i.media==='video').length}),hint:t('studio.tve.finish.sendHint'),onClick:()=>{sendToTveFinish(items);},blocked:items.some(i=>i.media==='video')?undefined:t('studio.tve.finish.noVideos')}]:[]}
+    selectionActions={items=>native?[{label:t('media.index.bulk',{count:items.length}),hint:t('media.index.bulkHint'),onClick:()=>setBulk(items.map(i=>i.path!)),blocked:items.length?undefined:t('media.index.bulkNone')},{label:t('media.review.selected',{count:items.length}),hint:t('media.review.hint'),onClick:()=>openReview(items),blocked:items.length?undefined:t('media.index.bulkNone')},{label:t('studio.tve.finish.sendMany',{count:items.filter(i=>i.media==='video').length}),hint:t('studio.tve.finish.sendHint'),onClick:()=>{sendToTveFinish(items);},blocked:items.some(i=>i.media==='video')?undefined:t('studio.tve.finish.noVideos')},...videoTools(items)]:[]}
     bar={indexing&&<IndexBar result={result} filters={filters} onFilters={setFilters} progress={progress} busy={indexBusy} note={indexNote}
      onRescan={()=>void scan()} onRebuild={()=>void scan(true)} onRestore={()=>setAskRestore(true)} onCancel={()=>void cancelIndexScan()}/>}
     toolbar={native&&<><button type="button" className="wb-dock-action" data-media-trash-open onClick={()=>setTrashOpen(true)}>{t('media.trash.recent')}</button>
      <button type="button" className="wb-dock-action" data-media-review disabled={!visibleItems.length} title={t('media.review.hint')} onClick={()=>openReview(visibleItems)}>{t('media.review.open')}</button>
+     <button type="button" className="wb-dock-action" data-media-compare title={t('videoCompare.openHint')} onClick={()=>openVideoTool('compare',selected?[selected]:[])}>{t('videoCompare.open')}</button>
+     <button type="button" className="wb-dock-action" data-media-assemble title={t('videoAssembly.openHint')} onClick={()=>openVideoTool('assemble',selected?[selected]:[])}>{t('videoAssembly.open')}</button>
      <button type="button" className="wb-dock-action" data-media-blur aria-pressed={blur} title={t('media.review.blurHint')} onClick={()=>setPrivacyBlur(!blur)}>{t('media.review.blur')}</button>
      <button type="button" className="wb-dock-action" data-media-filters aria-pressed={filtersOpen} title={t('media.index.filtersHint')} onClick={()=>{if(filtersOpen)setFilters({});setFiltersOpen(!filtersOpen);}}>{t('media.index.filters')}</button></>}/>
    {!indexing&&indexNote&&<p className={indexNote.error?'media-error':'media-help'} role={indexNote.error?'alert':'status'}>{indexNote.text}</p>}
