@@ -12,10 +12,8 @@ export interface ClipRefineSetup {
   size: (width: number, height: number) => { width: number; height: number };
   /** Why it cannot run for this clip ('' = it can). */
   problem: (clip: RefinableClip) => string;
-  /** Reference pictures in Generate right now, which a clip made with references can be refined with. */
-  references?: number;
-  /** Submits the pass, with those pictures when asked; false when it did not start (Generate shows the reason). */
-  run: (clip: RefinableClip, prompt: string, useReferences: boolean) => Promise<boolean>;
+  /** Submits the pass; false when it did not start (Generate shows the reason). */
+  run: (clip: RefinableClip, prompt: string) => Promise<boolean>;
 }
 
 /**
@@ -30,7 +28,6 @@ export function ContinuityRefine({ endpoint, session, running, setup }: { endpoi
   const [failed, setFailed] = useState(false);
   const [id, setId] = useState('');
   const [prompt, setPrompt] = useState('');
-  const [useReferences, setUseReferences] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [started, setStarted] = useState(false);
@@ -50,12 +47,11 @@ export function ContinuityRefine({ endpoint, session, running, setup }: { endpoi
   const clip = clips?.find(c => c.clipId === id);
   const label = (c: RefinableClip) => `${c.clipId.slice(0, 8)} · ${(c.frames / 24).toFixed(2)} s · ${c.width} × ${c.height}${c.completed ? ` · ${new Date(c.completed / 1e6).toLocaleString()}` : ''}`;
   const problem = clip ? setup.problem(clip) : '';
-  const referenced = clip?.modeFamily === 'ref2va' && !!setup.references, withReferences = referenced && useReferences;
   const size = clip && setup.size(clip.width, clip.height);
   const run = async () => {
     if (!clip || problem || busy || running) return;
     setBusy(true); setError(''); setStarted(false);
-    try { if (await setup.run(clip, prompt, withReferences)) setStarted(true); else setError(t('studio.run.cont.refine.notStarted')); }
+    try { if (await setup.run(clip, prompt)) setStarted(true); else setError(t('studio.run.cont.refine.notStarted')); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
@@ -75,9 +71,7 @@ export function ContinuityRefine({ endpoint, session, running, setup }: { endpoi
     {clip && <>
       <label className="wb-option"><span>{t('studio.run.cont.refine.prompt')}</span>
         <textarea data-cont-refine-prompt rows={3} maxLength={16384} value={prompt} disabled={busy} onChange={e => setPrompt(e.target.value)}/>
-        <small>{t(clip.modeFamily === 'ref2va' && !withReferences ? 'studio.run.cont.refine.promptRefs' : 'studio.run.cont.refine.promptHint')}</small></label>
-      {referenced && <label className="wb-option"><span><input type="checkbox" data-cont-refine-references checked={useReferences} disabled={busy} onChange={e => setUseReferences(e.target.checked)}/> {t('studio.run.cont.refine.useRefs', { count: String(setup.references) })}</span>
-        <small>{t('studio.run.cont.refine.useRefsHint')}</small></label>}
+        <small>{t(clip.modeFamily === 'ref2va' ? 'studio.run.cont.refine.promptRefs' : 'studio.run.cont.refine.promptHint')}</small></label>
       <p className="media-help" data-cont-refine-finish>{t('studio.run.cont.refine.finish', { finish: setup.finish, size: `${size!.width} × ${size!.height}` })}</p>
       {problem && <p role="status" className="media-help" data-cont-refine-problem>{problem}</p>}
       <button type="button" className="wb-dock-action" data-cont-refine-run disabled={busy || running || !!problem} onClick={() => void run()}>{t('studio.run.cont.refine.run')}</button>

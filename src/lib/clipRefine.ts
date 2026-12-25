@@ -14,8 +14,6 @@ export interface H3ClipRefineIntentV1 {
   /** The chosen clip's own size and cumulative length: the backend refuses a checkpoint that is not exactly this. */
   width: number; height: number; frames: number;
   prompt: string;
-  /** Reference pictures of a REF2VA clip (backend inputs, in its `<Picture N>` order): they are not saved with the clip. */
-  references?: string[];
   seed: number; steps: number; sampler: string; scheduler: string; shiftVideo: number; shiftAudio: number;
   latentUpscale: H3LatentUpscale | H3RegenerateUpscale;
   loras?: VideoIntentV1['loras'];
@@ -23,8 +21,6 @@ export interface H3ClipRefineIntentV1 {
   outputPrefix: string;
   output?: VideoIntentV1['output'];
 }
-/** Core's reference node takes this many pictures (`jobs_clip_refine::MAX_REFERENCES`). */
-export const maxClipReferences = 9;
 /** DEAS's reader for a saved clip (`deas_h3_stream_video.py`) and the streaming saver every pass uses. */
 export const clipRefineNodes = ['DEAS_H3ClipLoad', 'DEAS_H3StreamVideoSave'] as const;
 export type RefinableClip = H3Clip & { frames: number; width: number; height: number };

@@ -1041,8 +1041,6 @@
   "studio.run.cont.refine.prompt": "補正用プロンプト",
   "studio.run.cont.refine.promptHint": "クリップを作成したときのテキストです。詳細を調整するためだけに変更してください。",
   "studio.run.cont.refine.promptRefs": "このクリップは参照で作成されました。参照は一緒に保存されないため、補正はテキストだけに従います。<Picture 1> などのタグにはここで画像がありません。結果の顔を確認してください。",
-  "studio.run.cont.refine.useRefs": "生成の参照画像を使う（{count}）",
-  "studio.run.cont.refine.useRefsHint": "先に、クリップの作成に使った画像を同じ順番で参照に入れてください。ないと顔や服が変わることがあります。参照動画と音声は使われません。",
   "studio.run.cont.refine.finish": "{finish}: 結果 {size}",
   "studio.run.cont.refine.run": "このクリップを補正",
   "studio.run.cont.refine.started": "開始しました。結果はキューに表示され、保存済みクリップはそのままです。",

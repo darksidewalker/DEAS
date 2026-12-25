@@ -1041,8 +1041,6 @@
   "studio.run.cont.refine.prompt": "다듬기용 프롬프트",
   "studio.run.cont.refine.promptHint": "클립을 만들 때 사용한 텍스트입니다. 세부 사항을 조정하려는 경우에만 변경하세요.",
   "studio.run.cont.refine.promptRefs": "이 클립은 참조로 만들어졌습니다. 참조는 함께 저장되지 않으므로 다듬기는 텍스트만 따릅니다. <Picture 1> 같은 태그에는 여기에 이미지가 없습니다. 결과의 얼굴을 확인하세요.",
-  "studio.run.cont.refine.useRefs": "생성의 참조 이미지 사용 ({count})",
-  "studio.run.cont.refine.useRefsHint": "먼저 클립을 만들 때 쓴 이미지를 같은 순서로 참조에 넣으세요. 없으면 얼굴과 옷이 바뀔 수 있습니다. 참조 동영상과 음성은 사용되지 않습니다.",
   "studio.run.cont.refine.finish": "{finish}: 결과 {size}",
   "studio.run.cont.refine.run": "이 클립 다듬기",
   "studio.run.cont.refine.started": "시작했습니다. 결과는 대기열에 나타나고 저장된 클립은 그대로 유지됩니다.",

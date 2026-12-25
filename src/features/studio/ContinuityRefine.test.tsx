@@ -29,7 +29,7 @@ test('a saved clip runs again with its own or an edited prompt, as often as want
   expect(prompt.value).toBe('prompt of take2');
   expect(document.querySelector('[data-cont-refine-finish]')!.textContent).toBe('Hi-Res 2K: result 2304 × 1344');
   await act(async () => { fireEvent.click(run()); });
-  expect(s.run).toHaveBeenLastCalledWith(expect.objectContaining({ clipId: 'take2', width: 1152, height: 672, frames: 124 }), 'prompt of take2', false);
+  expect(s.run).toHaveBeenLastCalledWith(expect.objectContaining({ clipId: 'take2', width: 1152, height: 672, frames: 124 }), 'prompt of take2');
   expect(document.querySelector('[data-cont-refine-started]')).toBeTruthy();
   fireEvent.change(prompt, { target: { value: 'sharper skin' } });
   await act(async () => { fireEvent.click(run()); });
@@ -64,32 +64,4 @@ test('a finished step brings its new clip into the list', async () => {
   vi.mocked(readH3Session).mockResolvedValue({ latestId: 'take3', clips: [clip('take3')] });
   view.rerender(ui(s, 'film', false));
   await pick('take3');
-});
-
-test('a clip made with references can use the pictures in References, only when asked', async () => {
-  const s = setup({ references: 2 });
-  render(ui(s));
-  // A clip made without references has nothing to ask.
-  await pick('take2');
-  expect(document.querySelector('[data-cont-refine-references]')).toBeNull();
-  await pick('take1');
-  const box = document.querySelector('[data-cont-refine-references]') as HTMLInputElement;
-  expect([box.checked, screen.getByRole('checkbox', { name: /reference pictures from Generate \(2\)/ })]).toEqual([false, box]);
-  await act(async () => { fireEvent.click(run()); });
-  expect(vi.mocked(s.run).mock.calls[0][2]).toBe(false);
-  fireEvent.click(box);
-  expect(screen.queryByText(/follows the text alone/)).toBeNull();
-  await act(async () => { fireEvent.click(run()); });
-  expect(vi.mocked(s.run).mock.calls[1][2]).toBe(true);
-  // The choice does not leak into a clip that has no references.
-  await pick('take2');
-  await act(async () => { fireEvent.click(run()); });
-  expect(vi.mocked(s.run).mock.calls[2][2]).toBe(false);
-});
-
-test('without pictures in References the clip is refined from its text and says so', async () => {
-  render(ui(setup({ references: 0 })));
-  await pick('take1');
-  expect(document.querySelector('[data-cont-refine-references]')).toBeNull();
-  expect(screen.getByText(/follows the text alone/)).toBeTruthy();
 });

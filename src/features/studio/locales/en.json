@@ -1041,8 +1041,6 @@
   "studio.run.cont.refine.prompt": "Prompt for the refinement",
   "studio.run.cont.refine.promptHint": "The text the clip was made with; change it only to steer the details.",
   "studio.run.cont.refine.promptRefs": "This clip was made with references. They are not saved with it, so the refinement follows the text alone; tags such as <Picture 1> have no picture here. Check faces in the result.",
-  "studio.run.cont.refine.useRefs": "Use the reference pictures from Generate ({count})",
-  "studio.run.cont.refine.useRefsHint": "Put the pictures the clip was made with into References first, in the same order. Without them faces and clothes can change. Reference videos and voices are not used.",
   "studio.run.cont.refine.finish": "{finish}: result {size}",
   "studio.run.cont.refine.run": "Refine this clip",
   "studio.run.cont.refine.started": "Started. The result appears in the queue; the saved clip stays as it is.",

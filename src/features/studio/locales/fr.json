@@ -1041,8 +1041,6 @@
   "studio.run.cont.refine.prompt": "Prompt pour l’affinage",
   "studio.run.cont.refine.promptHint": "Le texte avec lequel le clip a été créé ; ne le modifiez que pour orienter les détails.",
   "studio.run.cont.refine.promptRefs": "Ce clip a été créé avec des références. Elles ne sont pas enregistrées avec lui, donc l’affinage suit le texte seul ; des balises comme <Picture 1> n’ont aucune image ici. Vérifiez les visages dans le résultat.",
-  "studio.run.cont.refine.useRefs": "Utiliser les images de référence de Générer ({count})",
-  "studio.run.cont.refine.useRefsHint": "Placez d’abord dans les Références les images avec lesquelles le clip a été créé, dans le même ordre. Sans elles, les visages et les vêtements peuvent changer. Les vidéos et voix de référence ne sont pas utilisées.",
   "studio.run.cont.refine.finish": "{finish} : résultat {size}",
   "studio.run.cont.refine.run": "Affiner ce clip",
   "studio.run.cont.refine.started": "Démarré. Le résultat apparaît dans la File ; le clip enregistré reste tel quel.",
