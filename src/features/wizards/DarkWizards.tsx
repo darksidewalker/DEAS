@@ -78,7 +78,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const [typed, setFields] = useState<Partial<Record<WizardField, string>>>({});
   const [looks, setLooks] = useState<string[]>([]);
   // The picture the last hand-over started from: the result is compared with it even after another picture was chosen.
-  const [sent, setSent] = useState<{ n: number; picture: WizardPicture } | null>(null);
+  const [sent, setSent] = useState<{ n: number; picture: WizardPicture; /** The clip this picture is the first frame of. */ clip?: string } | null>(null);
   const [strategyId, setStrategyId] = useState('');
   const [modelPath, setModelPath] = useState('');
   const [error, setError] = useState('');
@@ -150,6 +150,9 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const clipSeconds = clip && videoChoice ? videoSeconds(clip.seconds, videoChoice.method.maxSeconds) : undefined;
   const videoBlocked = !native ? t('wizards.run.native') : !videoModel ? t('wizards.video.noModel') : '';
 
+  // Reading a file takes a moment, a clip longer: only the last accepted choice of a slot may fill it. Choices are numbered as they are made.
+  const asked = useRef(0);
+  const picked = useRef<Record<Slot, number>>({ target: 0, object: 0 });
   const place = (into: Slot, value: WizardPicture | null) => {
     setPictures(p => ({ ...p, [into]: value }));
     // After the picture to change, the next paste or drop-free Choose goes to the empty object slot.
@@ -158,24 +161,29 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   /** `keepClip`: the picture replaces the clip's first frame (a grid crop of it), not the clip itself. */
   const fromPath = async (path: string, into: Slot, keepClip = false) => {
     setError('');
+    const mine = ++asked.current;
     try {
       const item = (await describeMedia([path])).map(itemFromEntry).find(Boolean);
-      if (item?.media === 'image' && item.path) { if (into === 'target' && !keepClip) { setClip(null); setEditedFrame(null); } place(into, { name: item.name, path: item.path, src: item.src }); }
-      else if (item?.media === 'video' && item.path && into === 'target' && wizard?.video) await fromClip({ name: item.name, path: item.path, src: item.src });
+      if (mine < picked.current[into]) return;
+      // A refused file is no choice: what is still being read goes on.
+      if (item?.path && (item.media === 'image' || item.media === 'video' && into === 'target' && wizard?.video)) picked.current[into] = mine;
+      if (item?.media === 'image' && item.path) { if (into === 'target' && !keepClip) { setClip(null); setEditedFrame(null); setClipBusy(false); } place(into, { name: item.name, path: item.path, src: item.src }); }
+      else if (item?.media === 'video' && item.path && into === 'target' && wizard?.video) await fromClip({ name: item.name, path: item.path, src: item.src }, mine);
       else setError(t(!wizard?.video ? 'wizards.picture.imageOnly' : item?.media === 'video' && into === 'object' ? 'wizards.picture.videoObject' : 'wizards.picture.unsupported'));
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { if (mine >= picked.current[into]) setError(e instanceof Error ? e.message : String(e)); }
   };
   // A clip's first frame comes from Media Analysis' exact FFmpeg frame path and is copied into Input, like a saved frame.
-  const fromClip = async (video: WizardPicture) => {
+  const fromClip = async (video: WizardPicture, mine: number) => {
     setClipBusy(true); setClip(null); setEditedFrame(null); setChain(null); place('target', null);
     try {
       const info = await openClip(video.path);
       const copied = await invoke<string>('native_media_copy_in', { path: await clipFrame(video.path, 0, info.count), from: video.path });
       const frame = (await describeMedia([copied])).map(itemFromEntry).find(Boolean);
+      if (mine !== picked.current.target) return;
       if (frame?.media !== 'image' || !frame.path) throw new Error(t('wizards.picture.unsupported'));
       setClip({ ...video, width: info.width, height: info.height, seconds: info.duration });
       place('target', { name: frame.name, path: frame.path, src: frame.src });
-    } finally { setClipBusy(false); }
+    } finally { if (mine === picked.current.target) setClipBusy(false); }
   };
   const choose = async (into: Slot) => {
     setSlot(into);
@@ -186,7 +194,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const cropToGrid = async () => {
     if (!picture || !crop || cropping) return;
     setError(''); setCropping(true);
-    try { await fromPath(await saveDerived(await cropPicture(picture.src, crop), gridCopyName(picture.name, crop)), 'target', true); }
+    const from = picked.current.target;
+    try { const path = await saveDerived(await cropPicture(picture.src, crop), gridCopyName(picture.name, crop)); if (from === picked.current.target) await fromPath(path, 'target', true); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setCropping(false); }
   };
@@ -242,7 +251,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     const canvas = sized && pictureSize ? wizardCanvas(family, pictureSize) : undefined;
     const cfg = strategyCfg(s, family);
     if (sized && !canvas) { setError(t('wizards.picture.size')); return false; }
-    setError(''); setSent({ n: (handoff ?? 0) + 1, picture });
+    setError(''); setSent({ n: (handoff ?? 0) + 1, picture, ...(clip ? { clip: clip.path } : {}) });
     send(wizard.id, { wizard: wizard.id, strategy: s.id, pipeline: s.pipeline, source: s.source, ...(s.edit ? { edit: s.edit } : {}),
       model: { name: model.name, path: model.path }, picture,
       // Reference edits make the picture reference 1 themselves; a masked edit lists it explicitly so the prompt's `image 1` exists there too.
@@ -262,15 +271,19 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
       ...(m.pipeline === 'v2v' ? { sourceVideo: { name: clip.name, path: clip.path, src: clip.src }, sourceStrength: m.sourceStrength } : {}),
       positive: videoPrompt(m, fields), ...(size ? { size } : {}), ...(clipSeconds ? { seconds: clipSeconds } : {}), run: true });
   };
-  // A finished frame run in video mode is the edited first frame; when it was started by *Run both steps*, the video step follows.
+  // A finished frame run in video mode is the edited first frame of the clip it was sent for; when it was started by *Run both steps*,
+  // the video step follows. While another wizard is open the frame is kept and the video step waits for its button.
   useEffect(() => {
     const r = outcome?.run;
-    if (!clip || !outcome || !r || (sender.current?.n === outcome.n && sender.current.who !== wizard?.id)) return;
-    if (r.state === 'succeeded' && r.picture && !r.picture.video) {
+    if (!outcome || (!outcome.error && (!r || r.state === 'queued' || r.state === 'running'))) return;
+    const chained = chain === outcome.n;
+    if (chained) setChain(null);
+    if (!heldClip || sent?.n !== outcome.n || sent.clip !== heldClip.path) return;
+    if (r?.state === 'succeeded' && r.picture && !r.picture.video) {
       const frame = { name: r.picture.path.split(/[\\/]/).pop() ?? 'frame.png', path: r.picture.path, src: convertFileSrc(r.picture.path) };
       setEditedFrame(frame);
-      if (chain === outcome.n) { setChain(null); sendVideo(frame); }
-    } else if (chain === outcome.n && r.state !== 'queued' && r.state !== 'running') setChain(null);
+      if (chained) sendVideo(frame);
+    }
   }, [outcome]); // eslint-disable-line react-hooks/exhaustive-deps
   // App numbers hand-overs one after the other, so the frame run sent now is `handoff + 1`.
   const runBoth = () => { if (!ready || !runnable || videoBlocked) return; if (prepare(true)) setChain((handoff ?? 0) + 1); };
@@ -286,7 +299,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     return <div className="wizards-step" key={s} data-wizard-slot={s}>
       <div className="wizards-step-head"><span className="forge-note">{t(`wizards.picture.${s}`)}</span>
         <span className="wizards-row">
-          {shown && <button type="button" className="forge-ghost" data-wizard-remove={s} onClick={() => { place(s, null); if (s === 'target') { setClip(null); setEditedFrame(null); setChain(null); } }}>{t('wizards.picture.remove')}</button>}
+          {shown && <button type="button" className="forge-ghost" data-wizard-remove={s} onClick={() => { picked.current[s] = ++asked.current; place(s, null); if (s === 'target') { setClip(null); setClipBusy(false); setEditedFrame(null); setChain(null); } }}>{t('wizards.picture.remove')}</button>}
           <button type="button" className="forge-ghost" data-wizard-choose={s} aria-label={t(`wizards.picture.choose.${s}`)} disabled={!native} onClick={() => void choose(s)}>{t('wizards.picture.choose')}</button>
         </span></div>
       <div ref={el => { zones.current[s] = el; }} className={`wizards-drop${over === s ? ' over' : ''}${shown ? ' filled' : ''}${slots.length > 1 && slot === s ? ' is-active' : ''}`}
