@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, expect, it } from 'vitest';
-import { applyStudioSettings, captureStudioSettings, forgetPref, isString, oneOf, readPref, usePref, writePref, PreferencePersistenceContext } from './preferences';
+import { applyStudioSettings, captureStudioSettings, forgetPref, isString, oneOf, readPref, studioDefaults, usePref, writePref, PreferencePersistenceContext } from './preferences';
 import type { ReactNode } from 'react';
+import { overrides, resolve } from './presetSettings';
 
 it('project values cannot leak back into global Studio defaults when the project closes',()=>{
  writePref('studio.run.wildcard','original');
@@ -54,4 +55,42 @@ it('usePref persists changes for the next mount',()=>{
  const first=renderHook(()=>usePref('page','video',isString));
  act(()=>first.result.current[1]('map'));first.unmount();
  expect(renderHook(()=>usePref('page','video',isString)).result.current[0]).toBe('map');
+});
+it('a preset never replaces the custom variable library, and an old one adds only what is missing',()=>{
+ const key='studio.run.customVariables';
+ writePref(key,JSON.stringify({color:['red','blue']}));
+ const hook=renderHook(()=>({library:usePref(key,'{}',isString),steps:usePref('studio.run.steps',20,(v):v is number=>typeof v==='number')}));
+ const library=()=>JSON.parse(readPref(key,'',isString));
+ // What PresetPanel does: overrides on top of the current defaults.
+ const load=(over:Record<string,unknown>)=>act(()=>{const now=studioDefaults();expect(applyStudioSettings(resolve(overrides(over,now),now))).toBe(true);});
+ load({'studio.run.steps':33});
+ expect(hook.result.current.steps[0]).toBe(33);expect(library()).toEqual({color:['red','blue']});
+ // A new preset does not carry the library; one saved by an older version still applies.
+ expect(overrides(captureStudioSettings(),studioDefaults())).toEqual({'studio.run.steps':33});
+ load({[key]:JSON.stringify({color:['green'],mood:['calm']})});
+ expect(library()).toEqual({color:['red','blue'],mood:['calm']});
+ // Text that is no library, in the preset or in the field, changes nothing.
+ load({[key]:'{oops'});expect(library()).toEqual({color:['red','blue'],mood:['calm']});
+ act(()=>hook.result.current.library[1]('{half typed'));load({[key]:JSON.stringify({mood:['calm']})});
+ expect(readPref(key,'',isString)).toBe('{half typed');
+ // Two parts of the Studio hold this value; the one that has not seen the last edit must not bring back its own copy.
+ hook.unmount();writePref(key,'{}');
+ const both=renderHook(()=>({panel:usePref(key,'{}',isString),studio:usePref(key,'{}',isString)}));
+ act(()=>both.result.current.panel[1](JSON.stringify({color:['red']})));
+ load({[key]:JSON.stringify({color:['green'],mood:['calm']})});
+ expect(library()).toEqual({color:['red'],mood:['calm']});
+ both.unmount();
+});
+it('a variable renamed or deleted in Wildcards does not come back with a preset or a remembered draft',()=>{
+ const key='studio.run.customVariables';
+ writePref(key,JSON.stringify({color:['red']}));
+ // The Wildcards panel and the Studio each hold the value; only the panel sees the edit.
+ const both=renderHook(()=>({panel:usePref(key,'{}',isString),studio:usePref(key,'{}',isString),steps:usePref('studio.run.steps',20,(v):v is number=>typeof v==='number')}));
+ const draft=captureStudioSettings();
+ act(()=>both.result.current.panel[1](JSON.stringify({hue:['red']})));
+ act(()=>{const now=studioDefaults();expect(applyStudioSettings(resolve({'studio.run.steps':33},now))).toBe(true);});
+ expect(JSON.parse(readPref(key,'',isString))).toEqual({hue:['red']});
+ act(()=>{expect(applyStudioSettings(draft)).toBe(true);});
+ expect(JSON.parse(readPref(key,'',isString))).toEqual({hue:['red']});
+ both.unmount();
 });

@@ -22,6 +22,7 @@
 - **Fixed: reference pictures of the session went into a project's runs.** They are put aside when a project is opened and return when it closes. *Import PNG* now changes only the picture; it used to reset LoRAs, post-processing and references.
 - **Fixed: job history was no longer saved after a file was moved to a folder with a space, an umlaut or other non-English letters in its name.** Everything rendered after that was missing from the history at the next start.
 - **Fixed: Library could show one file's stars, tags and notes under the next one**, when you rated a file and picked another before the rating was saved. *Save notes* then wrote them to the wrong file.
+- **Fixed: loading a preset erased your *Custom variables*.** Presets no longer store or replace them; one saved by an older version only adds names you do not have.
 
 ## 0.4.31
 

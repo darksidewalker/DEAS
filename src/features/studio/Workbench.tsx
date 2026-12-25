@@ -18,6 +18,7 @@ import { backendErrorText } from '../../lib/backendErrors';
 import { modelVariant } from '../../lib/movieRender';
 import '../../components/setup/search.css';
 import { type DownloadStatus } from '../../lib/downloads';
+import { isStudioCollection } from '../../lib/preferences';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -1946,7 +1947,7 @@ const promptTools=forgeContext&&<>
   if(!m||pipeBlocked(m)){fail('wizards.handoff.model');return;}
   // A preset line: only the keys that preset stores go onto the held draft (model and pipeline stay the grid's).
   const start=cell.preset?Object.fromEntries(Object.entries(held.settings).map(([key,value])=>[key,Object.hasOwn(cell.preset!.settings,key)&&!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)?mergeSetting(value,cell.preset!.settings[key]):value])):held.settings;
-  if(cell.preset&&Object.keys(cell.preset.settings).some(key=>!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)&&!Object.hasOwn(held.settings,key))){fail('grid.run.preset');return;}
+  if(cell.preset&&Object.keys(cell.preset.settings).some(key=>!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)&&!isStudioCollection(key)&&!Object.hasOwn(held.settings,key))){fail('grid.run.preset');return;}
   if(!applyStudioSettings(start)){fail(cell.preset?'grid.run.preset':'grid.run.restore');return;}
   // A chain that was only prepared would turn the cells into its steps; like any other hand-over, a cell releases it.
   if(moviePlan){setAutoPlan(false);movie.release();}
