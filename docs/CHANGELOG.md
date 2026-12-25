@@ -79,6 +79,7 @@
 - **Fixed (Agent API): the watchdog could cancel your own render** when an earlier API batch had ended without bringing the LLM back, for example after a restart of DEAS. It now waits until your render is finished, and then still brings the LLM back.
 - **Fixed (Agent API): after a watchdog stop the report kept saying that the LLM was not brought back**, although it was. The report now gets the final answer.
 - **Fixed (Agent API): after a crash its settings, and the Memory settings, could stay locked for good** ("another DEAS instance owns the plane") when the Agent API was off at the next start. DEAS now clears the leftover at the start, unless another DEAS really runs the API.
+- **Fixed (Agent API): a mask that was only half written, for example on a full disk, blocked that mask for good** ("hand-edited or corrupted"). It is now stored whole or not at all.
 
 ## 0.4.31
 
