@@ -2,6 +2,14 @@
 
 ## 0.4.33 (unreleased)
 
+- **Fixed: removing or reordering media in Movie Maker while a plan existed could give a scene another picture (PLAN UX-22d7o).** The outline and the finished plan stored media by their place in the media list. They now store the file itself. Each outline scene lists its media by name. If you remove a file that a scene is planned with, Movie Maker names the file and the scenes, makes them without it, and never lets another file take its place. Plans stored by earlier versions still open. See [Dark Wizards → Movie Maker](DARK-WIZARDS.md#movie-maker).
+- **Changed: Movie Maker's plan notes name the file** (*anna.png*) instead of the planner's own numbering (*m1*).
+- **Added: Movie Maker's planner can be stopped at once.** **Cancel** ends an outline or music request. While scenes are written, **Stop after this scene** becomes **Stop now**: pressing it again ends the request under way, and finished scenes stay. **New movie** and opening another movie end a running request too; before, it went on and blocked the next one.
+- **Added: Movie Maker describes clips too.** **Describe pictures and clips** describes a clip from its middle frame; movement and sound are not described.
+- **Added: Movie Maker says what was cut off when DEAS was closed while a scene or the music was being made.** Nothing is started again by itself.
+- **Added: Dark Wizards → Replace remembers the video method, and the model chosen for each method.**
+- **Fixed: Movie Maker's planner underestimated Chinese, Japanese and Korean text** and could send a language model more than its context window holds.
+- **Fixed: Grok models without a dot in their version (grok-4, grok-4-fast, grok-4-1-fast, grok-code-fast-1) are no longer sent the presence penalty and the thinking switch (PLAN D-16).** If any OpenAI-compatible server names more than one unsupported optional field, DEAS now leaves them out one after the other; before, it retried only once.
 - **Changed: Mood says when a light redraw needs a description (PLAN UX-22).** With **Redraw lightly** and an empty *What is in the picture*, the form warns that people or objects can be replaced or lost. Real runs on Krea 2 showed both.
 - **Fixed: Mood's *Stained glass* restyles the whole picture.** On two of three pictures Qwen put a stained glass window into the background instead.
 - **Added: look at the faces before refining them (PLAN P-03).** *H3 Face-Refiner* → **Show the faces first** lists every face of the shown video per shot, with pictures, height and time on screen. Untick a face or a whole shot and **Refine faces** leaves it as it is. The preview loads no H3 model and changes nothing. See [Studio](STUDIO.md#h3-face-refinement).
