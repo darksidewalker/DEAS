@@ -109,7 +109,8 @@ test('issue #84: a Continuity step whose job is briefly unknown keeps waiting an
  fireEvent.click(dialog.querySelector('[data-cont-run]')!);
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
  await waitFor(()=>expect(dialog.querySelector('.wb-cont-state')!.textContent).toContain('take2'),{timeout:8000});
- expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps[0]).toMatchObject({clipId:'take2',jobId:'j84'});
+ // Preferences are stored in an effect after the visible update.
+ await waitFor(()=>expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps[0]).toMatchObject({clipId:'take2',jobId:'j84'}));
  await waitFor(()=>expect(dialog.querySelector<HTMLButtonElement>('[data-cont-run]')!.disabled).toBe(false));
  expect(dialog.querySelectorAll('.wb-cont-state')[1].textContent).not.toContain('Running');
 });

@@ -574,6 +574,7 @@
   "studio.run.loadHelp": "Lit la liste des modèles de votre backend en cours. Rien n'est démarré ni modifié.",
   "studio.run.checkpoint": "Checkpoint",
   "studio.run.checkpointFilter": "Filtrer les modèles…",
+  "studio.run.fileGone": "{name} (fichier introuvable : supprimé, déplacé ou renommé. Choisissez un autre fichier)",
   "studio.run.noModels": "Aucun checkpoint trouvé. Ajoutez d'abord des modèles dans la Bibliothèque.",
   "studio.run.loras": "LoRA",
   "studio.run.loras.limit": "{count} LoRA sont actifs ; une génération en accepte au maximum {max}. Désactivez des LoRA pour en garder {max} ou moins. Les collections enregistrées restent inchangées.",

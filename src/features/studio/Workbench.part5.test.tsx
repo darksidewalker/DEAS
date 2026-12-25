@@ -1458,7 +1458,7 @@ test('beginner LoRAs use known matching families, native strengths and Ctrl+Ente
   {name:'other.safetensors',category:'loras',path:'/m/other',size:1,info:null,family:'anima'},
   {name:'unknown.safetensors',category:'loras',path:'/m/unknown',size:1,info:null}
  ]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('beginner-lora','failed'),error:'fixture'});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,loras:['watercolor.safetensors','other.safetensors','unknown.safetensors']}});vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('beginner-lora','failed'),error:'fixture'});
  const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};const view=render(<I18nProvider><Workbench {...props} beginner/></I18nProvider>);
  fireEvent.click(screen.getByText('LoRAs (optional)'));
  await waitFor(()=>expect(screen.getByRole('option',{name:'watercolor'})).toBeDefined());

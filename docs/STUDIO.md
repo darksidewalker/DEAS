@@ -20,8 +20,9 @@ to marked DEAS submissions and does not modify the DaSiWa node pack.
 
 ## Model browser (proposed)
 
-Models and LoRAs use the saved native browsing index. Reload explicitly refreshes
-it; returning to Studio or refocusing the app uses the current snapshot without a
+Models and LoRAs open with the saved native browsing index. Once per start DEAS
+re-reads the model folders in the background and updates Studio and Library if
+files were added, changed, moved or deleted outside DEAS. Reload refreshes the index at any time; returning to Studio or refocusing the app uses the current snapshot without a
 model request or readiness reset. Native execution still checks selected files. Collapsible folder trees remember their
 expanded state, and a parent folder includes descendants. The eye beside a folder
 hides its files and descendants from the dock and search, without changing the
@@ -54,11 +55,16 @@ another known family remain selectable. Family labels are advisory: selected LoR
 run with their exact weights without a family confirmation or incompatibility popup.
 A quiet hover hint discloses a differing label; metadata can be incorrect.
 Folder/search/visibility filters only affect browsing; active, present LoRAs
-enter the generation intent. All selected entries remain visible in the LoRA count, including mismatches. New external
-files require explicit Reload or Library Refresh models; Library and Studio keep their own display filters.
+enter the generation intent. All selected entries remain visible in the LoRA count, including mismatches. Files added
+while DEAS runs require explicit Reload or Library Refresh models; Library and Studio keep their own display filters.
 When the backend lists checkpoints or diffusion models outside the index, the
 Models dock shows their count next to **Reload**. Reload checks the configured
 model folders and refreshes the backend model lists.
+
+If the selected model or a selected LoRA is in the index but not in the backend's
+list, DEAS re-reads both lists once by itself. A deleted, moved or renamed file is
+then named as **file not found** and blocks Run until you choose another one;
+DEAS never picks a replacement for you.
 
 The LoRAs dock shows indexed files by default. Turn on **Backend-only LoRAs**
 to show only Safetensors LoRAs that ComfyUI lists outside the configured model

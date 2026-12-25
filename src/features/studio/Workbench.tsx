@@ -5,6 +5,7 @@ import { ReferenceAssignmentBar } from './ReferenceAssignmentBar';
 import { StudioSelectionTools } from './StudioSelectionTools';
 import { BulkFamilyDialog,familyEditable } from './BulkFamilyDialog';
 import { useModelOrganization } from '../../lib/modelOrganization';
+import { refreshModelIndex } from '../downloads/installedListing';
 import { MODEL_LIBRARY_UPDATED,applyLibraryUpdate,backendIndexGap,backendModelNameKey,modelPathKey,type ModelLibraryUpdate } from '../../lib/modelLibrary';
 import { ModelPreview } from '../../components/models/ModelPreview';
 import { PromptNotesPanel } from './PromptNotesPanel';
@@ -468,7 +469,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const indexGap=dockTab==='models'&&native&&modelsDir&&choices&&models&&!scanning
   ?backendIndexGap(models,{checkpoints:choices.checkpoints,diffusionModels:choices.diffusionModels}):'';
  const indexGapCount=indexGap?indexGap.split('\n').length:0;
- useEffect(()=>{const receive=(event:Event)=>{const change=(event as CustomEvent<ModelLibraryUpdate>).detail;if(!modelsDir||modelPathKey(change.root)!==modelPathKey(modelsDir))return;if(modelLoading.current)libraryChanges.current.push(change);setModels(old=>old?applyLibraryUpdate(old,change):change.models??old);if(change.models&&endpoint.trim())void refreshChoices(false);};window.addEventListener(MODEL_LIBRARY_UPDATED,receive);return()=>window.removeEventListener(MODEL_LIBRARY_UPDATED,receive);},[modelsDir,endpoint,refreshChoices]);
+ useEffect(()=>{const receive=(event:Event)=>{const change=(event as CustomEvent<ModelLibraryUpdate>).detail;if(!modelsDir||modelPathKey(change.root)!==modelPathKey(modelsDir))return;if(modelLoading.current)libraryChanges.current.push(change);setModels(old=>old?applyLibraryUpdate(old,change):change.complete??change.models??old);if((change.models||change.complete)&&endpoint.trim())void refreshChoices(false);};window.addEventListener(MODEL_LIBRARY_UPDATED,receive);return()=>window.removeEventListener(MODEL_LIBRARY_UPDATED,receive);},[modelsDir,endpoint,refreshChoices]);
  // Remembered picks are only valid while the folder still holds them.
  const byName=(a:LocalModel,b:LocalModel)=>a.name.localeCompare(b.name);
  // Tiles show the file name without folder (the tree shows it) and model extension; the full name stays the accessible name.
@@ -569,7 +570,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const model=checkpointPref?(modelIdentity?usable.find(m=>m.name===checkpointPref&&identity(m)===modelIdentity):usable.find(m=>m.name===checkpointPref)):usable[0];
  const checkpoint=model?.name??'';
  const savedModel=allModels.find(m=>m.name===checkpointPref&&(!modelIdentity||identity(m)===modelIdentity));
- const unavailableModelReason=checkpointPref&&!model?(savedModel?t(pipeBlocked(savedModel)):t('studio.quick.unavailable',{names:checkpointPref})):'';
+ const unavailableModelReason=checkpointPref&&!model?(savedModel?t(pipeBlocked(savedModel)):t(models?'studio.run.fileGone':'studio.quick.unavailable',{name:checkpointPref,names:checkpointPref})):'';
  // Issue #68: a listed file no pipeline can run is named with its reason in the picker instead of vanishing (the saved pick already shows its own reason).
  const notOffered=allModels.filter(m=>!(unavailableModelReason&&m===savedModel)&&pipelines.every(p=>blocked(m,p)));
  const family=familyOf(model);
@@ -867,6 +868,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const musicNeedsStyle=isMusic&&!musicStyle.trim();
  // No backend capabilities yet (starting, stopped, unreachable): one calm notice and a disabled Run, never dependency warnings.
  const backendPending=native&&!choices;
+ // A LoRA in DEAS's index that the backend does not list would only fail after Run.
+ const backendLoraNames=useMemo(()=>choices?.loras?new Set(choices.loras.map(backendModelNameKey)):null,[choices?.loras]);
+ const unlistedLoras=backendLoraNames?selectedLoras.filter(l=>loraByName.has(backendModelNameKey(l.name))&&!backendLoraNames.has(backendModelNameKey(l.name))):[];
  const unavailable=isMusic?[
   ...(aceSplit&&split?[...(!split.encoders.includes(textEncoder)?[textEncoder||t('studio.run.textEncoder')]:[]),...(!textEncoder2||textEncoder===textEncoder2||!split.encoders.includes(textEncoder2)?[textEncoder2||t('studio.run.textEncoder2')]:[]),...(!split.vaes.includes(vae)?[vae||t('studio.run.vae')]:[])]:[]),
   ...(yueSplit?[...(!yueSplit.encoders.includes(textEncoder)?[textEncoder||t('studio.run.textEncoder')]:[]),...(!yueSplit.vaes.includes(vae)?[vae||t('studio.run.vae')]:[]),
@@ -881,7 +885,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   ...mossIssues.map(i=>t('studio.run.moss.plain',{name:i.name})),
   ...(imageRefs.length&&!referenceMethod?[t('studio.run.reference.inactive')]:[]),
   ...(imageRefs.length&&referenceMethod?(!choices?[]:(revisionOk?['CLIPVisionLoader','LoadImage','CLIPVisionEncode','unCLIPConditioning']:[promptEncoder,'LoadImage',...(qwenRefs?['ImageScale']:[])]).filter(n=>!choices.nodes.includes(n))):[]),
-  ...((models||choices)?selectedLoras.filter(l=>!loraByName.has(backendModelNameKey(l.name))).map(l=>`LoRA: ${l.name}`):[]),
+  ...((models||choices)?selectedLoras.filter(l=>!loraByName.has(backendModelNameKey(l.name))).map(l=>models?t('studio.run.fileGone',{name:`LoRA: ${l.name}`}):`LoRA: ${l.name}`):[]),
+  ...unlistedLoras.map(l=>`${t('modelCheck.reason.missingModel')}: LoRA: ${l.name}`),
  ...allLoraModels.filter(m=>(checkLoraForExecution(m).compatibility==='blocked'||!supportedLoraFormat(m))&&selectedLoras.some(l=>backendModelNameKey(l.name)===backendModelNameKey(m.name))).map(m=>`${checkLoraForExecution(m).compatibility==='blocked'?modelCheckText(checkLoraForExecution(m),t):t('modelMeta.format')} LoRA: ${m.name}`),
   ...(split&&!split.encoders.includes(textEncoder)?[textEncoder||t('studio.run.textEncoder')]:[]),
   ...(dualClip&&split&&(!textEncoder2||!split.encoders.includes(textEncoder2))?[textEncoder2||t('studio.run.textEncoder2')]:[]),
@@ -965,6 +970,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  for(const entry of companionChecks)if(entry.check.compatibility==='blocked')unavailable.push(`${entry.name}: ${modelCheckText(entry.check,t)}`);
  // A RefMod still samples the Director's own pinned schedule: a partial denoise would reach a row the
  // engine refuses, so Run names it here instead of queueing a job that cannot compile.
+ // The index and the backend disagree about a selected file: one of the two lists is old. Re-read both once per
+ // disagreement, so a deleted file is reported as gone and a new one becomes usable without a manual Reload.
+ const listMismatch=native&&modelsDir&&models&&choices&&!scanning?[...(model&&selectedModelCheck.reasons.some(r=>r.code==='missingModel')&&![...choices.checkpoints,...choices.diffusionModels??[],...choices.ggufDiffusionModels??[]].some(n=>backendModelNameKey(n)===backendModelNameKey(model.name))?[model.path]:[]),...unlistedLoras.map(l=>l.name)].join('\n'):'';
+ useEffect(()=>{
+  if(!listMismatch||!modelsDir)return;
+  void refreshModelIndex(modelsDir,extraModelsKey?extraModelsKey.split('\n'):[]).catch(()=>{}).then(()=>{if(live.current)void refreshChoices(false);});
+ },[listMismatch,modelsDir,extraModelsKey]); // eslint-disable-line react-hooks/exhaustive-deps
  if(selectedModelCheck.compatibility==='blocked'||selectedModelCheck.availability==='missing')unavailable.push(modelCheckText(selectedModelCheck,t));
  const auxiliaryFiles=[
   ...(imagePost&&upscaleModelPref?[{name:upscaleModelPref,category:'upscale_models'}]:[]),
@@ -2573,7 +2585,7 @@ const promptTools=forgeContext&&<>
  const stageWarnings=[...new Set([
   ...(historyDraft?.source&&!media?[t('studio.history.missingInput',{name:historyDraft.source.name})]:[]),
   ...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),
-  ...(checkpointPref&&models&&!model?[t('studio.quick.unavailable',{names:checkpointPref}),...allModels.filter(m=>m.name===checkpointPref).map(m=>blocked(m,pipeline)).filter(Boolean).map(reason=>t(reason))]:[]),
+  ...(checkpointPref&&models&&!model?[savedModel?t('studio.quick.unavailable',{names:checkpointPref}):t('studio.run.fileGone',{name:checkpointPref}),...allModels.filter(m=>m.name===checkpointPref).map(m=>blocked(m,pipeline)).filter(Boolean).map(reason=>t(reason))]:[]),
   ...(misplacedAio?[misplacedAioNote]:[]),
   ...(unavailable.length&&!aceMissing.length&&!(beginner&&misplacedAio)?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),
   ...(error?[backendErrorText(error,t)]:[]),...(shown?.error?[backendErrorText(shown.error,t)]:[]),

@@ -574,6 +574,7 @@
   "studio.run.loadHelp": "Reads the model list from your running backend. Nothing is started or changed.",
   "studio.run.checkpoint": "Checkpoint",
   "studio.run.checkpointFilter": "Filter models…",
+  "studio.run.fileGone": "{name} (file not found: it was deleted, moved or renamed. Choose another file)",
   "studio.run.noModels": "No checkpoints found. Add models in the Library first.",
   "studio.run.loras": "LoRAs",
   "studio.run.loras.limit": "{count} LoRAs are active; a run supports at most {max}. Disable LoRAs until {max} or fewer are active. Saved collections are unchanged.",

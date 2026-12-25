@@ -574,6 +574,7 @@
   "studio.run.loadHelp": "Çalışan backend'inden model listesini okur. Hiçbir şey başlatılmaz veya değiştirilmez.",
   "studio.run.checkpoint": "Checkpoint",
   "studio.run.checkpointFilter": "Modelleri filtrele…",
+  "studio.run.fileGone": "{name} (dosya bulunamadı: silindi, taşındı veya yeniden adlandırıldı. Başka bir dosya seçin)",
   "studio.run.noModels": "Checkpoint bulunamadı. Önce Kitaplık'tan model ekle.",
   "studio.run.loras": "LoRA'lar",
   "studio.run.loras.limit": "{count} LoRA etkin; bir çalıştırma en fazla {max} tanesini destekler. Etkin sayı {max} veya daha az olana kadar LoRA’ları devre dışı bırakın. Kaydedilmiş koleksiyonlar değişmez.",

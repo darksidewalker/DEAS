@@ -603,6 +603,7 @@ pub fn load_scoped(
     let _guard = REFRESH
         .lock()
         .map_err(|_| "Model index refresh lock failed")?;
+    let started = std::time::Instant::now();
     let mut previous = read(&path, &roots);
     // Coalesce simultaneous cold starts from Library and Studio.
     if !refresh {
@@ -763,7 +764,7 @@ pub fn load_scoped(
     crate::logs::push(
         crate::logs::Source::Deas,
         &format!(
-            "INFO: Library index operation=refresh listed={} reused={} (browsing snapshot only)",
+            "INFO: Library index operation=refresh listed={} reused={} elapsed_ms={} (browsing snapshot only)",
             index.records.len(),
             index
                 .records
@@ -771,7 +772,8 @@ pub fn load_scoped(
                 .filter(|r| old
                     .get(&(r.model.category.clone(), r.model.path.clone()))
                     .is_some_and(|old| old.stamp.is_some() && old.stamp == r.stamp))
-                .count()
+                .count(),
+            started.elapsed().as_millis()
         ),
     );
     Ok(payload(index))

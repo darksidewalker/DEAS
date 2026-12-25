@@ -2180,7 +2180,7 @@ pub async fn native_models_scan(
         let not_offered = headers + unreadable + no_component;
         if not_offered > 0 {
             let line = format!(
-                "INFO: Library index operation=scan indexed={} notOffered={} reasons=noModelHeaders:{},metadataUnreadable:{},noLoaderComponent:{}",
+                "INFO: Library index operation=list indexed={} notOffered={} reasons=noModelHeaders:{},metadataUnreadable:{},noLoaderComponent:{}",
                 models.len(),
                 not_offered,
                 headers,
