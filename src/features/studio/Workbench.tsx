@@ -230,7 +230,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [wildcardLoading,setWildcardLoading]=useState(false);
  const [wildcardLibraryError,setWildcardLibraryError]=useState('');
  const [wildcardRevision,setWildcardRevision]=useState(0);
- const [customVariables]=usePref('studio.run.customVariables','{}',isString);
+ const [customVariables,setCustomVariables]=usePref('studio.run.customVariables','{}',isString);
  useEffect(()=>{setWildcardLibrary(null);setWildcardLibraryError('');
   if(!native||!endpoint.trim()){setWildcardLibraryError(t('wildcards.noBackend'));return;}
   let live=true;setWildcardLoading(true);
@@ -2862,7 +2862,7 @@ const promptTools=forgeContext&&<>
       onSeedMode={mode=>{if(mode==='random'&&mode!==wildcardSeedMode)setWildcardPackSeed(randomSeed());setWildcardSeedMode(mode);}}
       onReroll={()=>setWildcardPackSeed(randomSeed())}
       onInsert={(token,side)=>(side==='positive'?setPositive:setNegative)(prompt=>prompt.trim()?prompt+' '+token:token)}
-      library={<WildcardPanel library={wildcardLibrary} loading={wildcardLoading} error={wildcardLibraryError} onReload={()=>setWildcardRevision(v=>v+1)} value={wildcard} onChange={setWildcard} enabled={wildcardEnabled} onEnabled={setWildcardEnabled} positive={positive} negative={negative} onInsert={name=>setPositive(p=>`${p.trim()?`${p} `:''}$${name}`)}/>}/>
+      library={<WildcardPanel library={wildcardLibrary} loading={wildcardLoading} error={wildcardLibraryError} onReload={()=>setWildcardRevision(v=>v+1)} value={wildcard} onChange={setWildcard} enabled={wildcardEnabled} onEnabled={setWildcardEnabled} customVariables={customVariables} onCustomVariables={setCustomVariables} positive={positive} negative={negative} onInsert={name=>setPositive(p=>`${p.trim()?`${p} `:''}$${name}`)}/>}/>
     </div>}
 {dockTab==='post'&&<section className="wb-dock-panel wb-post" aria-label={t('studio.run.dock.post')}>
     <div className="wb-post-cards" role="group" aria-label={t('studio.run.dock.post')}>

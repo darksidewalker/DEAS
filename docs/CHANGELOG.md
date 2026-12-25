@@ -63,6 +63,7 @@
 - **Fixed: Chat drew a prompt with the wrong model** when the model in Generate was changed while the prompt was being written. It now says which model the prompt is for and does not draw, also when the family of the new model is not known.
 - **Fixed: links to web sources in Chat did nothing.** Clicking [1] or a source now opens the page in your browser.
 - **Fixed: Upscale and Refine distorted a picture chosen in the media dock.** They used the size set in Generate, so a 768×1152 portrait came out square. The size is now read from the picture itself, also for results that an RTX or latent upscale had already enlarged. When the chosen scale would pass the 16 MP limit, the largest scale that fits is used.
+- **Fixed: custom variables typed in the Wildcards tab were ignored until DEAS was restarted.** `$color` was sent with the list from the last start; Run and the tab now share one list.
 
 ## 0.4.31
 
