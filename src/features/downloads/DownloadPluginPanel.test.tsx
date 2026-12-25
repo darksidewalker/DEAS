@@ -65,6 +65,32 @@ it('offers MatlowAI dials without downloading until requested and batches them i
  expect(plans().map(([,args])=>(args as {request:{resources:unknown[]}}).request.resources.length)).toEqual([16,1]);
 });
 
+it('queues the rest of a basket and names the files the folder already has',async()=>{
+ const files=Array.from({length:17},(_,i)=>({...resource,id:`f${i}`,label:`f${i}.bin`,locator:`f${i}.bin`}));
+ const taken=new Set(['f0.bin','f16.bin']);let planned=0;
+ vi.mocked(invoke).mockImplementation(async(c,args)=>{
+  if(c==='native_download_catalog')return catalog;
+  if(c==='native_auth_status')return [];
+  if(c==='native_files_present')return files.map(()=>false);
+  if(c==='native_download_browse')return {resources:files,warnings:[],nextCursor:null};
+  if(c==='native_pick_directory')return '/parent';
+  if(c==='native_download_plan'){const all=(args as {request:{resources:typeof files}}).request.resources;const wanted=all.filter(r=>!taken.has(r.label));return {id:`plan-${++planned}`,target:'/parent',resources:wanted,warnings:['already there'],skipped:all.filter(r=>taken.has(r.label)).map(r=>r.label),totalKnownBytes:1,unknownSizeCount:0,canExecute:wanted.length>0};}
+  return {state:'running',completed:0,total:1,bytesDownloaded:0,error:null};
+ });
+ await open();fireEvent.change(screen.getByLabelText('Curated source'),{target:{value:'curated'}});click('Browse resources');await screen.findByLabelText('f0.bin');
+ for(const f of files)fireEvent.click(screen.getByLabelText(f.label));
+ click('Choose existing parent folder');await screen.findByText('/parent');
+ // The second group holds only a file that is already there.
+ click('Download all (17)');await screen.findByText('f0.bin · already local');
+ expect(screen.getByText('f16.bin · already local')).toBeTruthy();
+ expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_download_start_queue').map(([,args])=>(args as {planIds:string[]}).planIds)).toEqual([['plan-1']]);
+});
+it('starts nothing and says why when the folder already has every picked file',async()=>{
+ await pick();const usual=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(c,args)=>c==='native_download_plan'?{id:'none',target:'/parent',resources:[],warnings:['file.bin is already in the destination folder'],skipped:['file.bin'],totalKnownBytes:0,unknownSizeCount:0,canExecute:false}:usual(c,args));
+ click('Download all (1)');await screen.findByText('file.bin is already in the destination folder');
+ expect(vi.mocked(invoke).mock.calls.some(([c])=>c==='native_download_start_queue')).toBe(false);
+});
 it('catalog uses the installed-style base filter and card grouping without implicit browse',async()=>{
  const a={...catalog.entries[0],id:'a',label:'Alpha',base:'Anima',target:'checkpoints',media:'image'},b={...a,id:'b',label:'Beta',base:'SDXL',media:'video'};
  vi.mocked(invoke).mockImplementation(async c=>c==='native_download_catalog'?{...catalog,entries:[a,b]}:c==='native_auth_status'?[]:null);

@@ -13,7 +13,7 @@ use reqwest::{header::HeaderValue, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -458,6 +458,9 @@ pub struct DownloadPlan {
     pub total_known_bytes: u64,
     pub unknown_size_count: usize,
     pub warnings: Vec<String>,
+    /// Names left out because the destination folder already has them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
     pub can_execute: bool,
 }
 struct StoredPlan {
@@ -511,6 +514,8 @@ struct JobMarker {
 const JOB_MARKER: &str = "deas-download-job.json";
 /// Completed/terminal queue entries kept at most this long; bounded persistence file.
 const MAX_JOBS: usize = 64;
+/// Browsed files that can still be planned. One creator can list thousands in one view.
+const MAX_KNOWN: usize = 20_000;
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadStatus {
@@ -551,6 +556,8 @@ struct Continuation {
 struct Inner {
     catalog: Result<Catalog, String>,
     known: HashMap<(String, String), (Resource, String)>,
+    /// Keys of `known`, oldest first.
+    known_order: VecDeque<(String, String)>,
     cursors: HashMap<String, Continuation>,
     plans: HashMap<String, StoredPlan>,
     status: DownloadStatus,
@@ -582,6 +589,7 @@ impl Default for DownloadEngine {
             inner: Arc::new(Mutex::new(Inner {
                 catalog: Catalog::load(),
                 known: HashMap::new(),
+                known_order: VecDeque::new(),
                 cursors: HashMap::new(),
                 plans: HashMap::new(),
                 status: DownloadStatus::default(),
@@ -626,6 +634,7 @@ impl DownloadEngine {
         c.validate()?;
         i.catalog = Ok(c.clone());
         i.known.clear();
+        i.known_order.clear();
         i.plans.clear();
         i.cursors.clear();
         Ok(c)
@@ -696,16 +705,22 @@ impl DownloadEngine {
             .inner
             .lock()
             .map_err(|_| "Download state unavailable")?;
-        if i.known.len() + page.resources.len() > 1000 {
-            i.known.clear();
-        }
         for r in &page.resources {
             validate_resource(p, r)?;
             if r.downloadable {
                 let filename = providers::filename(r)?;
-                i.known
-                    .insert((p.id.clone(), r.id.clone()), (r.clone(), filename));
+                let key = (p.id.clone(), r.id.clone());
+                if i.known.insert(key.clone(), (r.clone(), filename)).is_none() {
+                    i.known_order.push_back(key);
+                }
             }
+        }
+        // Only the oldest entries go; everything a long listing still shows can be planned.
+        while i.known.len() > MAX_KNOWN {
+            let Some(oldest) = i.known_order.pop_front() else {
+                break;
+            };
+            i.known.remove(&oldest);
         }
         let cursor = if let Some(url) = page.next.take() {
             if i.cursors.len() >= 64 {
@@ -784,6 +799,8 @@ impl DownloadEngine {
         let mut warnings =
             vec!["Staged data only: no execution, extraction or ComfyUI installation".into()];
         let mut total = 0;
+        let mut wanted = vec![];
+        let mut skipped = vec![];
         for r in &request.resources {
             validate_resource(&provider, r)?;
             if !r.downloadable || provider.kind == "ollama" {
@@ -804,6 +821,15 @@ impl DownloadEngine {
                     "Selected target filenames collide or use reserved manifest name".into(),
                 );
             }
+            if request.folder_name.is_empty() {
+                // One file that is already there does not stop the others.
+                if let Err(taken) = free_name(&anchor, name) {
+                    warnings.push(taken);
+                    skipped.push(name.clone());
+                    continue;
+                }
+            }
+            wanted.push(r.clone());
             total += r.size.unwrap_or(0);
             if r.sha256.is_none() {
                 warnings.push(format!(
@@ -823,14 +849,11 @@ impl DownloadEngine {
             id: uuid::Uuid::new_v4().to_string(),
             target: target.to_string_lossy().into_owned(),
             total_known_bytes: total,
-            unknown_size_count: request
-                .resources
-                .iter()
-                .filter(|r| r.size.is_none())
-                .count(),
-            resources: request.resources,
+            unknown_size_count: wanted.iter().filter(|r| r.size.is_none()).count(),
+            can_execute: !wanted.is_empty() && cfg!(any(target_os = "linux", windows)),
+            resources: wanted,
             warnings,
-            can_execute: cfg!(any(target_os = "linux", windows)),
+            skipped,
         };
         i.plans
             .retain(|_, p| p.created.elapsed() < Duration::from_secs(600));
@@ -865,12 +888,13 @@ impl DownloadEngine {
             });
         let mut restored = 0usize;
         for mut job in loaded.map(|q| q.jobs).unwrap_or_default() {
-            if job.state == "running" {
+            // No worker survives a restart, so a waiting job is resumable too.
+            if matches!(job.state.as_str(), "running" | "queued") {
                 job.state = "interrupted".into();
             }
             if !matches!(
                 job.state.as_str(),
-                "queued" | "interrupted" | "cancelled" | "failed" | "succeeded"
+                "interrupted" | "cancelled" | "failed" | "succeeded"
             ) {
                 continue;
             }
@@ -963,7 +987,7 @@ impl DownloadEngine {
             }
             if p.subfolder.is_empty() {
                 parent.writable()?;
-            } else {
+            } else if !made_by_queue(&i.jobs, &p.parent, &p.subfolder) {
                 parent.absent(&p.subfolder)?;
             }
         }
@@ -1133,6 +1157,11 @@ impl DownloadEngine {
             }
             let idx = i.jobs.iter().position(|j| j.state == "queued");
             let Some(idx) = idx.filter(|_| outcome != "cancelled") else {
+                // Cancel ends the whole queue: a waiting job left "queued" could be neither
+                // resumed nor cleared, and would start with the next unrelated download.
+                for j in i.jobs.iter_mut().filter(|j| j.state == "queued") {
+                    j.state = "cancelled".into();
+                }
                 i.worker = false;
                 i.status.state = outcome.into();
                 i.status.error = failure.clone();
@@ -1246,7 +1275,7 @@ impl DownloadEngine {
         }
     }
     /// Anchor the parent, re-check its identity and open or create the destination leaf.
-    /// A leaf that already exists is only reused when it carries this job's marker.
+    /// A leaf that already exists is only reused when a job of this queue made it.
     fn prepare_target(&self, job: &DownloadJob) -> Result<fs::Anchor, String> {
         let parent = PathBuf::from(&job.parent_path);
         let anchor = fs::Anchor::open(&parent)?;
@@ -1257,25 +1286,25 @@ impl DownloadEngine {
         match anchor.absent(&job.folder_name) {
             Ok(()) => {
                 let target = anchor.create(&job.folder_name)?;
-                let marker = serde_json::to_vec(&JobMarker { id: job.id.clone() })
-                    .map_err(|_| "Cannot write folder marker".to_string())?;
-                std::fs::write(parent.join(&job.folder_name).join(JOB_MARKER), marker)
-                    .map_err(|_| "Cannot write folder marker".to_string())?;
+                write_marker(&parent.join(&job.folder_name), &job.id)?;
                 Ok(target)
             }
             Err(e) => {
-                let leaf = parent.join(&job.folder_name);
-                let owned = std::fs::read(leaf.join(JOB_MARKER))
-                    .ok()
-                    .and_then(|b| {
-                        serde_json::from_str::<JobMarker>(&String::from_utf8_lossy(&b)).ok()
-                    })
-                    .is_some_and(|m| m.id == job.id);
+                let owned = {
+                    let i = self
+                        .inner
+                        .lock()
+                        .map_err(|_| "Download state unavailable")?;
+                    made_by_queue(&i.jobs, &parent, &job.folder_name)
+                };
                 if !owned {
                     return Err(e);
                 }
+                let leaf = parent.join(&job.folder_name);
                 let open = fs::Anchor::open(&leaf)?;
                 open.writable()?;
+                // The folder stays usable for this job when the one that made it is cleared.
+                write_marker(&leaf, &job.id)?;
                 Ok(open)
             }
         }
@@ -1320,15 +1349,31 @@ impl DownloadEngine {
             serde_json::to_writer_pretty(&mut file, &manifest)
                 .map_err(|_| "Cannot write staged metadata")?;
             file.sync_all().map_err(|_| "Cannot sync staged metadata")?;
-            target.publish(&name, "deas-download-manifest.json")
+            // A second download into the same new folder adds its own record.
+            match target.absent("deas-download-manifest.json") {
+                Ok(()) => target.publish(&name, "deas-download-manifest.json"),
+                Err(_) => target.publish(&name, &format!("deas-download-manifest-{}.json", job.id)),
+            }
         })();
         target.remove_partial(&name);
         result?;
-        let _ = std::fs::remove_file(
-            PathBuf::from(&job.parent_path)
-                .join(&job.folder_name)
-                .join(JOB_MARKER),
-        );
+        // The marker goes to the next unfinished job for this folder, else it is not needed.
+        let leaf = PathBuf::from(&job.parent_path).join(&job.folder_name);
+        let next = self.inner.lock().ok().and_then(|i| {
+            let mut jobs = i.jobs.iter();
+            jobs.find(|j| {
+                j.id != job.id
+                    && j.state != "succeeded"
+                    && PathBuf::from(&j.parent_path).join(&j.folder_name) == leaf
+            })
+            .map(|j| j.id.clone())
+        });
+        match next {
+            Some(id) => write_marker(&leaf, &id)?,
+            None => {
+                let _ = std::fs::remove_file(leaf.join(JOB_MARKER));
+            }
+        }
         Ok(())
     }
     /// Small locked progress update for one queue job and the aggregate batch counters.
@@ -1349,6 +1394,14 @@ impl DownloadEngine {
         if i.last_persist.elapsed() > Duration::from_secs(2) {
             Self::persist(&mut i);
         }
+    }
+    /// Take back what one file counted, when its partial is dropped.
+    fn forget_file(&self, job_id: &str, index: usize) {
+        let placed = self.inner.lock().ok().and_then(|i| {
+            let job = i.jobs.iter().find(|j| j.id == job_id)?;
+            job.file_bytes.get(index).copied()
+        });
+        self.progress(job_id, index, -(placed.unwrap_or(0) as i64), 0);
     }
     fn touch_job(&self, job_id: &str, current_file: Option<String>) {
         if let Ok(mut i) = self.inner.lock() {
@@ -1371,10 +1424,18 @@ impl DownloadEngine {
         let job_id = run.job_id;
         let file_name = providers::filename(r)?;
         let name = format!("deas-{file_name}.partial");
+        free_name(target, &file_name)?;
         for attempt in 0..2 {
             let resumable = attempt == 0 && r.size.is_some() && r.sha256.is_some();
             let (mut file, mut count) = if resumable {
                 match target.resume_partial(&name)? {
+                    Some((file, kept)) if r.size.is_some_and(|size| kept > size) => {
+                        // More bytes than the file has: a leftover of another file.
+                        drop(file);
+                        target.remove_partial(&name);
+                        self.forget_file(job_id, run.index);
+                        (target.partial(&name)?, 0)
+                    }
                     Some(kept) => kept,
                     None => (target.partial(&name)?, 0),
                 }
@@ -1414,6 +1475,13 @@ impl DownloadEngine {
                     (count > 0).then_some(count),
                 )
                 .await?;
+                if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                    // The file ends before the kept bytes do: they are not from this file.
+                    drop(file);
+                    target.remove_partial(&name);
+                    self.forget_file(job_id, run.index);
+                    continue;
+                }
                 length = response.content_length();
                 if length.is_some_and(|n| n.saturating_add(count) > MAX_FILE_BYTES) {
                     return Err("Content-Length exceeds the 128 GiB limit".into());
@@ -1510,6 +1578,19 @@ impl DownloadEngine {
         Ok(())
     }
 }
+fn write_marker(folder: &Path, id: &str) -> Result<(), String> {
+    let marker = serde_json::to_vec(&JobMarker { id: id.into() })
+        .map_err(|_| "Cannot write folder marker".to_string())?;
+    std::fs::write(folder.join(JOB_MARKER), marker)
+        .map_err(|_| "Cannot write folder marker".to_string())
+}
+/// Whether a job of this queue made the folder; any other existing folder stays refused.
+fn made_by_queue(jobs: &[DownloadJob], parent: &Path, name: &str) -> bool {
+    std::fs::read(parent.join(name).join(JOB_MARKER))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<JobMarker>(&b).ok())
+        .is_some_and(|m| jobs.iter().any(|j| j.id == m.id))
+}
 fn source_url(p: &Provider, s: &str) -> Result<Url, String> {
     let u = validate_url(s, false, p.kind == "civitai")?;
     if p.kind == "civitai"
@@ -1570,6 +1651,12 @@ fn validate_resource(p: &Provider, r: &Resource) -> Result<(), String> {
         safe_name(&providers::filename(r)?)?;
     }
     Ok(())
+}
+/// Nothing is ever overwritten, so a taken name is refused before any byte is fetched.
+fn free_name(folder: &fs::Anchor, name: &str) -> Result<(), String> {
+    folder
+        .absent(name)
+        .map_err(|_| format!("{name} is already in the destination folder; nothing is overwritten"))
 }
 async fn cancellable<F: std::future::Future>(
     future: F,
@@ -1634,7 +1721,12 @@ async fn fetch(
             continue;
         }
         if response.status() != reqwest::StatusCode::OK
-            && !(range.is_some() && response.status() == reqwest::StatusCode::PARTIAL_CONTENT)
+            && !(range.is_some()
+                && matches!(
+                    response.status(),
+                    reqwest::StatusCode::PARTIAL_CONTENT
+                        | reqwest::StatusCode::RANGE_NOT_SATISFIABLE
+                ))
         {
             return Err(format!(
                 "Provider returned HTTP {}; check gating, license and rate limits",

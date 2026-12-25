@@ -35,6 +35,11 @@
 - **Fixed: jobs turned *unknown* and could not be stopped while very large workflows waited in the Comfy tab's queue.** ComfyUI repeats every waiting workflow in its answer, and DEAS refused answers over 1 MB; the queue may now be up to 64 MB.
 - **Fixed on Windows: after an update, an environment whose path had been typed by hand could not be opened again** ("Owned install manifest does not match approved plan"), because the path was compared letter by letter (`x:/ai/deas`, `X:\AI\deas`). Folders are now compared by identity; an environment already affected opens again.
 - **Fixed: Backend kept asking for a restart after DEAS had updated itself** ("Installed build vv0.4.31 · Restart DEAS"). The hint now goes once the new version runs.
+- **Fixed: downloads that were waiting when you pressed Cancel were stuck.** They could be neither resumed nor cleared, and started by themselves with the next download. Cancel now cancels them too, and **Resume** continues them.
+- **Fixed: the second of two downloads into the same new folder always failed** ("Target already exists"), also after Resume. A folder that DEAS made for the same download queue is now used.
+- **Fixed: a download whose name is already in the folder was refused only after all its gigabytes had arrived.** DEAS now checks the name first, tells you which file it is and still downloads the others you picked.
+- **Fixed: a leftover part file could block a model for good** ("Provider returned HTTP 416") after the provider replaced it with a smaller one. DEAS now starts such a download again from zero.
+- **Fixed: with creators who have more than 1,000 files, some files in the list could not be downloaded** ("Refresh native browse before planning"). The list now stays usable from the first page to the last.
 
 ## 0.4.31
 
