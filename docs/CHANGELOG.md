@@ -72,6 +72,7 @@
 - **Fixed: Library search said *No media* after changing the folder while DEAS was still reading the previous one.** The new folder is now read right after it.
 - **Fixed on Windows: Undo in Review was stuck after a delete.** The Recycle Bin message appears once, and the next Undo goes on with the file before it.
 - **Fixed: with more than 5,000 files below a folder, the newest could be missing from the list.** The list is still limited to 5,000, and those are now the newest ones.
+- **Fixed: songs longer than about 65 seconds had no waveform.**
 
 ## 0.4.31
 
