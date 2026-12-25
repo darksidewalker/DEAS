@@ -546,16 +546,18 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     return warnings;
   };
   // One scene written by Prompt Forge from its current text, inputs and length; shown before it replaces anything.
+  /** Scene ids are used again after a scene was removed: a late answer belongs to the scene it was asked for, not to a new one of the same id. */
+  const sceneStill = (id: string) => { const epoch = epochsRef.current.get(id) ?? 0; return () => (epochsRef.current.get(id) ?? 0) === epoch && movieRef.current.items.some(i => i.id === id); };
   const forgeOne = async (id: string) => {
     if (forgeBlocked || rewriting) return;
-    const startDraft = draftRef.current;
+    const startDraft = draftRef.current, still = sceneStill(id);
     const r = sceneForgeJob(movieRef.current, id, forgeSettings());
     if ('blocked' in r) { setError(t(`wizards.movie.forge.blocked.${r.blocked}`)); return; }
     setRewriting(id); setSceneProposal(null); setError('');
     const req = crypto.randomUUID(); forgeRequest.current = req;
     try {
       const out = await r.run(endpoint!, root!, req);
-      if (draftRef.current !== startDraft || forgeRequest.current !== req) return;
+      if (draftRef.current !== startDraft || forgeRequest.current !== req || !still()) return;
       const text = out.simple_prompt?.trim();
       if (text) setSceneProposal({ id, forged: true, scene: { prompt: text.slice(0, promptLimit().maxChars), dialogue: [] } });
       else setError(t('wizards.movie.forge.empty'));
@@ -566,16 +568,16 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   // *Rewrite with the planner* on one scene: its story, neighbours and inputs; the answer is shown before it replaces anything.
   const rewriteScene = async (id: string) => {
     if (!llmModel || !root || rewriting) return;
-    const startDraft = draftRef.current, cur = movieRef.current;
+    const startDraft = draftRef.current, cur = movieRef.current, still = sceneStill(id);
     const g = cur.items.find(i => i.id === id);
     const c = existingSceneContext(cur, id, g?.inputs ? inputsLine(g, !!sceneFamily(cur, g)) : 'none (text only)');
     if (!c) return;
-    try { const where = await plannerDestination(root, llmModel); if (where.remote && !window.confirm(t('wizards.movie.scene.rewriteRemote', { host: where.host }))) return; }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
+    try { const where = await plannerDestination(root, llmModel); if (draftRef.current !== startDraft || !still()) return; if (where.remote && !window.confirm(t('wizards.movie.scene.rewriteRemote', { host: where.host }))) return; }
+    catch (e) { if (draftRef.current === startDraft) setError(e instanceof Error ? e.message : String(e)); return; }
     setRewriting(id); setSceneProposal(null); setError('');
     try {
       const res = await requestScene(root, llmModel, c, context);
-      if (draftRef.current !== startDraft) return;
+      if (draftRef.current !== startDraft || !still()) return;
       if (res.scene) setSceneProposal({ id, scene: res.scene }); else setError(`${t('wizards.movie.plan.invalid')} ${res.errors.join(' ')}`);
     } catch (e) { if (draftRef.current === startDraft) setError(e instanceof Error ? e.message : String(e)); }
     finally { if (draftRef.current === startDraft) setRewriting(''); }
@@ -804,7 +806,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const save = async () => {
     setError(''); setNote('');
     const cur = movieRef.current, startDraft = draftRef.current;
-    try { await saveMovie(cur.title.trim() ? cur : { ...cur, title: t('wizards.movie.untitled') }); if (draftRef.current === startDraft) { latest.current = { movie: movieRef.current, dirty: false }; setDirty(false); setNote(t('wizards.movie.saved')); } await refresh(); }
+    try { await saveMovie(cur.title.trim() ? cur : { ...cur, title: t('wizards.movie.untitled') }); if (draftRef.current === startDraft) { /* An edit or a finished scene that came in meanwhile is not in the file. */ if (movieRef.current === cur) { latest.current = { movie: cur, dirty: false }; setDirty(false); } setNote(t('wizards.movie.saved')); } await refresh(); }
     catch (e) { if (draftRef.current === startDraft) setError(e instanceof Error ? e.message : String(e)); }
   };
   const open = async (id: string) => {
@@ -1164,6 +1166,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
           const at = segments.findIndex(g => g.id === id), g = segments[at];
           if (!g || (g.state === 'done' && !window.confirm(t('wizards.movie.scene.removeMade', { name: g.title.trim() || t('wizards.movie.scene.untitled', { n: String(at + 1) }) })))) return;
           change(m => removeScene(m, id));
+          setSceneProposal(p => p?.id === id ? null : p);
           if (panel?.kind === 'scene' && panel.id === id) { const next = segments[at + 1]?.id ?? segments[at - 1]?.id; setPanel(next ? { kind: 'scene', id: next } : null); }
         }}/>
     </section>

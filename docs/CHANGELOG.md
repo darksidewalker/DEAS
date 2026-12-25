@@ -8,6 +8,8 @@
 - **Fixed: chat messages and settings written while an environment moves to another drive were lost.** They are now taken along before the old folder is removed.
 - **Fixed: a finished video was deleted when it was saved to an exFAT drive, some network shares or other places without hard links.** Finish, the TVE queue, Movie Maker's film and music mix and the Grid's comparison videos rendered to the end, then reported *Cannot write the file* and threw the result away. They now save there, still without replacing a file, and a video that cannot be given its name is kept.
 - **Fixed: a movie with more than 32 scenes could not be saved and was gone after a restart.** Movie Maker allows 60 scenes, but the movie file accepted a film made of 32 at most. A working draft that was refused for this reason opens again if it has not been replaced since.
+- **Fixed: an edit made while Movie Maker was saving counted as saved**, so **New movie** or opening another one dropped it without asking. The same went for a scene that finished in that moment.
+- **Fixed: a scene rewrite that arrived late could be offered for the wrong scene** after its scene was removed and a new one added, and starting a new movie at the wrong moment left the planner buttons grey.
 
 ## 0.4.31
 
