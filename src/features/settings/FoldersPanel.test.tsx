@@ -53,3 +53,14 @@ it('ignores a chooser result after unmount',async()=>{
  let resolve!:(v:string)=>void;vi.mocked(invoke).mockImplementationOnce(()=>new Promise(r=>{resolve=r;}) as never);const changed=vi.fn();const view=render(<I18nProvider><FolderFields folders={{}} onChange={changed}/></I18nProvider>);
  fireEvent.click(screen.getByRole('button',{name:'Choose Models folder'}));view.unmount();await act(async()=>resolve('/late'));expect(changed).not.toHaveBeenCalled();
 });
+it('settings that cannot be read are never overwritten; Retry reads them again',async()=>{
+ const base=vi.mocked(invoke).getMockImplementation()!;let damaged=true;
+ vi.mocked(invoke).mockImplementation(async(c,a)=>{if(c==='native_settings_read'){if(damaged)throw 'Invalid deas-settings.json';return {models:'/kept/models'};}return base(c,a);});
+ mount();expect((await screen.findByRole('alert')).textContent).toContain('Invalid deas-settings.json');
+ expect(screen.getByRole('button',{name:'Choose Models folder'})).toHaveProperty('disabled',true);
+ expect(screen.getByRole('button',{name:'Save folders'})).toHaveProperty('disabled',true);
+ damaged=false;fireEvent.click(screen.getByRole('button',{name:'Retry'}));
+ await screen.findByText('/kept/models');expect(screen.queryByRole('alert')).toBeNull();
+ await choose();fireEvent.click(screen.getByRole('button',{name:'Save folders'}));
+ await waitFor(()=>expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_settings_write')).toHaveLength(1));
+});

@@ -23,6 +23,7 @@
 - **Fixed: job history was no longer saved after a file was moved to a folder with a space, an umlaut or other non-English letters in its name.** Everything rendered after that was missing from the history at the next start.
 - **Fixed: Library could show one file's stars, tags and notes under the next one**, when you rated a file and picked another before the rating was saved. *Save notes* then wrote them to the wrong file.
 - **Fixed: loading a preset erased your *Custom variables*.** Presets no longer store or replace them; one saved by an older version only adds names you do not have.
+- **Fixed: a damaged folder settings file looked like empty folders, and *Save folders* overwrote it.** The fields now stay locked, the reason is shown and *Retry* reads the file again.
 
 ## 0.4.31
 
