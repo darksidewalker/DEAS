@@ -578,6 +578,12 @@ impl CachedMetadata {
         }
     }
 
+    /// Same file by stamp, or same content by hash. Without a hash only the size can tell.
+    fn describes(&self, stamp: &SourceFingerprint, sha256: &str) -> bool {
+        self.source.as_ref() == Some(stamp)
+            || self.size == stamp.size && self.sha256.as_deref().is_none_or(|own| own == sha256)
+    }
+
     fn declaration(stamp: &SourceFingerprint) -> Self {
         Self {
             sha256: None,
@@ -589,6 +595,15 @@ impl CachedMetadata {
             trigger_words: None,
             autov3: None,
         }
+    }
+
+    /// Holds something the person entered by hand.
+    fn typed(&self) -> bool {
+        self.trigger_words.is_some()
+            || self
+                .civitai
+                .as_ref()
+                .is_some_and(|c| c.matched_by == Some(CivitaiMatch::Manual))
     }
 
     fn model_info(&self) -> Option<ModelInfo> {
@@ -1467,13 +1482,18 @@ fn prepare(model_path: &Path) -> Result<Prepared, String> {
         }
     }
     let expected = cache.as_ref().map(|(stamp, _)| stamp.clone());
-    let current = cache
-        .map(|(_, c)| c)
-        .filter(|c| c.source.as_ref() == Some(&source.stamp));
-    let sha256 = match current.as_ref().and_then(|c| c.sha256.clone()) {
+    let current = cache.map(|(_, c)| c);
+    let sha256 = match current
+        .as_ref()
+        .filter(|c| c.source.as_ref() == Some(&source.stamp))
+        .and_then(|c| c.sha256.clone())
+    {
         Some(sha256) => sha256,
         None => source.hash()?,
     };
+    // A copied or moved file has a new stamp but the same content: what is known about it, and
+    // what the person typed for it, stays.
+    let current = current.filter(|c| c.describes(&source.stamp, &sha256));
     source.verify()?;
     let foreign = identify::foreign_sidecars(&source, &sha256);
     Ok(Prepared {
@@ -1847,7 +1867,7 @@ fn write_family(path: &Path, family: Option<&str>) -> Result<LocalModel, String>
     if let Some(family) = family {
         crate::model_families::validate_override(category, family)?;
     }
-    let source = Source::open(path)?;
+    let mut source = Source::open(path)?;
     let old = source.dir.cache(&format!("{}{SIDECAR}", source.name))?;
     if family.is_some() {
         if let Some((_, cache)) = &old {
@@ -1856,11 +1876,25 @@ fn write_family(path: &Path, family: Option<&str>) -> Result<LocalModel, String>
             }
         }
     }
-    let mut cache = old
-        .as_ref()
-        .filter(|(_, c)| c.source.as_ref() == Some(&source.stamp))
-        .map(|(_, c)| c.clone())
-        .unwrap_or_else(|| CachedMetadata::declaration(&source.stamp));
+    let mut cache = match old.as_ref().map(|(_, c)| c) {
+        Some(c) if c.source.as_ref() == Some(&source.stamp) => c.clone(),
+        // Moved or copied since: read the file once rather than drop what the person typed.
+        Some(c) if c.typed() && c.size == source.stamp.size => {
+            let sha256 = match c.sha256 {
+                Some(_) => source.hash()?,
+                None => String::new(),
+            };
+            if c.describes(&source.stamp, &sha256) {
+                CachedMetadata {
+                    source: Some(source.stamp.clone()),
+                    ..c.clone()
+                }
+            } else {
+                CachedMetadata::declaration(&source.stamp)
+            }
+        }
+        _ => CachedMetadata::declaration(&source.stamp),
+    };
     cache.family_override = family.map(str::to_owned);
     publish_cache(&source, &old.map(|(stamp, _)| stamp), &cache, || {})?;
     let model = describe(category, base, path)?;
@@ -3628,6 +3662,63 @@ mod tests {
         );
         assert_eq!(std::fs::read(&victim).unwrap(), json.as_bytes());
         assert_eq!(std::fs::read(&path).unwrap(), b"model");
+    }
+
+    /// What a move to another drive does to a file: same content, new stamp.
+    fn restamp(path: &Path, seconds_ago: u64) {
+        let before = Source::open(path).unwrap().stamp;
+        let bytes = std::fs::read(path).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(seconds_ago))
+            .unwrap();
+        drop(file);
+        assert_ne!(Source::open(path).unwrap().stamp, before);
+    }
+
+    #[tokio::test]
+    async fn typed_trigger_words_and_links_survive_a_moved_file() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("loras");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("a.pt");
+        let words = Some(vec!["my words".to_owned()]);
+        let stored = |path: &Path| {
+            let source = Source::open(path).unwrap();
+            let name = format!("{}{SIDECAR}", source.name);
+            source.dir.cache(&name).unwrap().unwrap().1
+        };
+        for fetched_before in [true, false] {
+            std::fs::write(&path, b"model").unwrap();
+            let _ = std::fs::remove_file(sidecar(&path));
+            let source = Source::open(&path).unwrap();
+            let mut cache = CachedMetadata::declaration(&source.stamp);
+            if fetched_before {
+                let mut info = fixture_info(&path);
+                info.civitai = Some(serde_json::from_value(serde_json::json!({"modelId":1,"versionId":2,"name":"Fixture","version":"v1","modelType":"LORA","category":"loras","nsfw":false,"trainedWords":[],"matchedBy":"manual"})).unwrap());
+                cache = CachedMetadata::from_info(&info);
+            }
+            cache.trigger_words = words.clone();
+            publish_cache(&source, &None, &cache, || {}).unwrap();
+            drop(source);
+
+            restamp(&path, 1_000);
+            write_family(&path, Some("sdxl")).unwrap();
+            assert_eq!(stored(&path).trigger_words, words, "{fetched_before}");
+            write_family(&path, None).unwrap();
+            restamp(&path, 2_000);
+            fetch_fixture(&path, || {}).await.unwrap();
+            let kept = stored(&path);
+            assert_eq!(kept.trigger_words, words, "{fetched_before}");
+            assert_eq!(kept.civitai.is_some(), fetched_before);
+
+            // Another model under the same name, even of the same size, inherits nothing.
+            std::fs::write(&path, b"other").unwrap();
+            fetch_fixture(&path, || {}).await.unwrap();
+            let fresh = stored(&path);
+            assert_eq!(fresh.trigger_words, None);
+            assert!(fresh.civitai.is_none());
+        }
     }
 
     async fn fetch_fixture(

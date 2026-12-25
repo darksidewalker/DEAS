@@ -41,6 +41,8 @@
 - **Fixed: a leftover part file could block a model for good** ("Provider returned HTTP 416") after the provider replaced it with a smaller one. DEAS now starts such a download again from zero.
 - **Fixed: with creators who have more than 1,000 files, some files in the list could not be downloaded** ("Refresh native browse before planning"). The list now stays usable from the first page to the last.
 - **Fixed: files that arrived after Cancel and Resume were not listed.** The Library and Studio now show them without a manual refresh.
+- **Fixed: one model file that was deleted outside DEAS stopped the whole Fetch.** The missing file is counted as failed and the others get their information.
+- **Fixed: Fetch could erase your own trigger words and a CivitAI link you had set by hand** after the models were moved to another drive. Both now stay with the file as long as its content is the same.
 
 ## 0.4.31
 
