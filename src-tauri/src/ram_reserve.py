@@ -153,6 +153,29 @@ class RamReserve:
         return (value,)
 
 
+class RamReserveDecode:
+    """The same reserve on the decoder's VAE edge, for graphs whose latent edge must stay direct.
+
+    A node of its own, so that DEAS never sends its inputs to a backend with an older adapter."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "vae": ("VAE", {"tooltip": "Passed through unchanged; its RAM copy is never released."}),
+            "latent": ("LATENT", {"tooltip": "The latent the next stage decodes; only its size is read."}),
+            "extra_bytes": ("INT", {"default": 0, "min": 0, "max": 2 ** 62}),
+            "copies": ("INT", {"default": 1, "min": 1, "max": 8,
+                               "tooltip": "Full-length copies of the frames the next stage holds at once."}),
+        }}
+
+    RETURN_TYPES = ("VAE",)
+    FUNCTION = "run"
+    CATEGORY = "DEAS/internal"
+
+    def run(self, vae, latent, extra_bytes=0, copies=1):
+        need = max(int(extra_bytes), decode_bytes(latent, vae)) * copies
+        return RamReserve().run(vae, need, keep=vae)
+
+
 @PromptServer.instance.routes.post("/deas/ram/release")
 async def ram_release(request):
     try:
@@ -170,5 +193,6 @@ async def ram_release(request):
     return web.json_response({"freed": max(0, after - before), "available": after})
 
 
-NODE_CLASS_MAPPINGS = {"DEAS_RamReserve": RamReserve}
-NODE_DISPLAY_NAME_MAPPINGS = {"DEAS_RamReserve": "DEAS RAM Reserve (internal)"}
+NODE_CLASS_MAPPINGS = {"DEAS_RamReserve": RamReserve, "DEAS_RamReserveDecode": RamReserveDecode}
+NODE_DISPLAY_NAME_MAPPINGS = {"DEAS_RamReserve": "DEAS RAM Reserve (internal)",
+                              "DEAS_RamReserveDecode": "DEAS RAM Reserve Decode (internal)"}

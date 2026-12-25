@@ -49,6 +49,13 @@ class ReserveTests(unittest.TestCase):
         for samples in (video, nested):
             self.assertEqual(self.need({"samples": samples}, requested, Vae()), 2560 * 1440 * 277 * 12)
 
+    def test_a_separate_latent_sizes_the_decode_and_its_copies(self):
+        vae, latent = Vae(), {"samples": SimpleNamespace(shape=(1, 48, 70, 90, 160))}
+        with patch.object(self.module, "reserve") as reserve:
+            self.assertEqual(self.module.RamReserveDecode().run(vae, latent, 1000, 2), (vae,))
+        self.assertEqual(reserve.call_args.args[0], 2 * 2560 * 1440 * 277 * 12)
+        self.assertEqual(reserve.call_args.kwargs["keep"], (vae,))
+
     def test_unknown_values_keep_the_requested_size(self):
         self.assertEqual(self.need(object(), 1000, Vae()), 1000)
         self.assertEqual(self.need({"samples": SimpleNamespace(shape=(1, 2, 3, 4, 5))}, 1000, None), 1000)

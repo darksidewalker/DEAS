@@ -3820,7 +3820,10 @@ impl Jobs {
                     .as_array()
                     .is_some_and(|n| n.contains(&json!(crate::ram_reserve::NODE)))
             {
-                crate::ram_reserve::apply(&mut graph, &intent);
+                let decode_reserve = allow["nodes"]
+                    .as_array()
+                    .is_some_and(|n| n.contains(&json!(crate::ram_reserve::DECODE_NODE)));
+                crate::ram_reserve::apply(&mut graph, &intent, decode_reserve);
             }
             let music = crate::jobs_music::is_music(&intent);
             let sam3_video = crate::jobs_sam3_video::is_video_mask(&intent);

@@ -13,10 +13,11 @@ const REQUIRED_NODES: [&str; 6] = [
 ];
 /// Image-to-image (`LoadImage`, `VAEEncode`), split diffusion-model loading and the DaSiWa
 /// Civitai-metadata saver; their absence blocks only the recipe variant that needs them.
-const OPTIONAL_NODES: [&str; 52] = [
+const OPTIONAL_NODES: [&str; 53] = [
     "PreviewImage",
     // DEAS adapter (deas_ram_reserve.py): pre-stage RAM reserve; prepare inserts it only when listed.
     crate::ram_reserve::NODE,
+    crate::ram_reserve::DECODE_NODE,
     crate::jobs::ANIMA_LORA_NODE,
     "DEAS_LyingSigmaSampler",
     "DEAS_ImagePostprocessGate",

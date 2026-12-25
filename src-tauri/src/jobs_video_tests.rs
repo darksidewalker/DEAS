@@ -5787,21 +5787,22 @@ fn the_segment_story_row_survives_ram_reserve_with_a_direct_latent_edge() {
     // row keeps its reserve byte-for-byte.
     let i = segment_story_intent();
     let mut g = compile(&i).unwrap();
-    crate::ram_reserve::apply(&mut g, &i);
+    crate::ram_reserve::apply(&mut g, &i, true);
     assert_eq!(
         g["SD"]["inputs"]["latent"],
         json!(["SP", 0]),
         "the segment row's latent edge stays SegmentPrepare-direct"
     );
-    assert!(
-        g.get("RRSD").is_none(),
-        "no reserve pass-through on a segment row"
+    assert_eq!(
+        g["SD"]["inputs"]["vae"],
+        json!(["RRSD", 0]),
+        "the segment row reserves on the edge no validator reads"
     );
 
     let mut full = segment_story_intent();
     full["h3"]["continuity"]["outputMode"] = json!("full");
     let mut fg = compile(&full).unwrap();
-    crate::ram_reserve::apply(&mut fg, &full);
+    crate::ram_reserve::apply(&mut fg, &full, true);
     assert_eq!(
         fg["SD"]["inputs"]["latent"],
         json!(["RRSD", 0]),
@@ -5818,7 +5819,7 @@ fn the_segment_story_row_passes_the_pack_validator_after_ram_reserve() {
     let validator = std::env::var("H3_CAPTURE_VALIDATOR").expect("actual pack validation.py path");
     let i = segment_story_intent();
     let mut g = compile(&i).unwrap();
-    crate::ram_reserve::apply(&mut g, &i);
+    crate::ram_reserve::apply(&mut g, &i, true);
     let mut child = std::process::Command::new("python")
         .args(["-B", "-c",
             "import json,runpy,sys; validate=runpy.run_path(sys.argv[1])['validate_capture_graph']; graph=json.load(sys.stdin); validate(graph,'G','segment'); print('VALIDATOR PASS')",

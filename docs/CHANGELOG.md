@@ -29,7 +29,8 @@
 - **Fixed: post-processing was refused after a large generation ("not enough free RAM for one 5120x2880 frame window", "RelayVSR needs about … GiB").** RelayVSR, upscale models and frame generation now ask ComfyUI to release the generation's idle models first, plan with what the chosen encoder really needs, and no longer keep the previous window in RAM while the next one is made. If an encoder does not fit, a lighter one is tried. When it still cannot run, the message says how much RAM is needed and how much is free.
 - **Fixed: H3 Hi-Res Regenerate and latent upscale reserved RAM for the small picture, not for the large one they decode.** A 2560×1440 clip of 277 frames needs 11.4 GiB; 1.1 GiB was reserved, so the PC could run out of RAM.
 - **Fixed: RelayVSR on graphics cards with 8 to 12 GB.** At 4K and 5K output it could end the whole backend. It now moves a part of its data to RAM when VRAM is short; the picture is the same and it takes a little longer.
-- **Restart the backend once** after the update: DEAS installs three new helper nodes. Until then the new buttons say so, and face refinement works as before.
+- **Fixed: MiniMax H3 with *New segment only* had no RAM reserve before its decode.** DEAS now releases idle models first there too, sized for the picture that is really decoded and for the second copy the cut needs.
+- **Restart the backend once** after the update: DEAS installs new helper nodes. Until then the new buttons say so, and face refinement works as before.
 
 ## 0.4.32
 

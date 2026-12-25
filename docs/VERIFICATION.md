@@ -7957,3 +7957,10 @@ Isolated backend, 32 GB card, `MemoryMax=49G`, no swap. Smaller cards were imita
 - **Encoder peak host RAM**, synthetic frames at 5120×2880 (70 to 200 frames), 8-bit / 10-bit: hevc_nvenc 1.4 / 1.8 GiB, av1_nvenc 2.1 / 2.6, libx264 1.8 / 3.1, libx265 2.7 / 4.1, libvpx-vp9 1.8 / not run, libsvtav1 6.4 / 10.8. QSV, AMF and VAAPI are not measured and keep the former 40-frame estimate.
 - CPU: `test_sam3_video_window.py --comfy-root …`; negative control: with the old loop the window-release test fails (one old window alive per step).
 - Open: a real 8 to 16 GB card, Windows, RelayVSR ×4, and generation plus post-processing on a small card.
+
+### Segment decode reserve and fp16 intermediates (0.4.33, 2026-12-25)
+
+Same isolated backend, limits and job as [above](#streamed-post-processing-memory-0433-2026-12-25).
+
+- **`DEAS_RamReserveDecode`** on the `vae` edge of the 2560×1440, 277-frame decode: need 22.8 GiB (two copies), 8.4 → 28.0 GiB free, job complete in 988 s. The graph was the full-timeline job with the new node put in; a real *New segment only* job was not rendered. Its compiled graph passes the pack's `validate_capture_graph`.
+- **`--fp16-intermediates`**, same seed: 972 s, peak 44.4 GiB (float32: 44.3 GiB). The decode reserve halves (22.8 → 11.4 GiB), the peak does not, because ComfyUI keeps models in the freed RAM. The picture is a slightly different take: Original 29.9 dB PSNR, 5120×2880 result 28.0 dB; one enlarged frame looked at, no banding or damage seen. It stays opt-in.
