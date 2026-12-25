@@ -37,6 +37,17 @@ test('image history retains exact Lying Sigma settings and reports an unavailabl
  expect(historyRestore(record({...image,lyingSigma:{...lyingSigma,factor:0}}),context).unavailable).not.toContain('DEAS_LyingSigmaSampler');
 });
 
+test('history gives Multi-pass back, off when the run had none, and names a tail of its own',()=>{
+ const gate={...context,allow:{...context.allow!,nodes:[...context.allow!.nodes,'DEAS_ImagePostprocessGate']}};
+ expect(historyRestore(record(),gate).options.multiPass).toMatchObject({enabled:false});
+ const saved=record({...image,multiPass:{passes:3,steps:4,denoise:0.35}});
+ expect(historyRestore(saved,gate)).toMatchObject({options:{multiPass:{enabled:true,passes:3,steps:4,denoise:0.35}},unsupported:historyRestore(record(),gate).unsupported});
+ expect(historyRestore(saved,context).unavailable).toContain('DEAS_ImagePostprocessGate');
+ const fixed={...image,steps:4,sigmas:[1,0.9,0.7,0.4,0]};
+ expect(historyRestore(record({...fixed,multiPass:{passes:2,steps:2,denoise:0.4,sigmas:[0.7,0.4,0]}}),gate).unsupported).not.toContain('multiPass');
+ expect(historyRestore(record({...fixed,multiPass:{passes:2,steps:2,denoise:0.4,sigmas:[0.6,0.3,0]}}),gate).unsupported).toContain('multiPass');
+});
+
 test('exact historical output reuse requires unique root/path and native current availability',async()=>{
  const output={filename:'film.mp4',subfolder:'starred/video/date',type:'output' as const};
  const saved={...record(),outputRoot:'/output',outputs:[output]};

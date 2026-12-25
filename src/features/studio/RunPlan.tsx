@@ -3,6 +3,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { isImageIntent, type JobIntent } from '../../lib/jobs';
 import { isAceMusicFlashIntent, isAceMusicIntent, isMusicIntent } from '../../lib/musicIntent';
 import { isVideoIntent, latentOutputSize, regenerateBlockSteps, regenerateStartOf, videoPostFrameRate } from '../../lib/videoIntent';
+import type { MultiPassBlock } from '../../lib/multiPass';
 import type { RegionSpec } from '../../lib/execution';
 import { describeVideoPost } from './TvePostControls';
 
@@ -11,6 +12,9 @@ export const regionText=(r:RegionSpec,t:(key:string,values?:Record<string,string
  const p=(v:number)=>String(+(v*100).toFixed(1));
  return t('studio.regions.plan',{place:r.area?`${p(r.area.x)}, ${p(r.area.y)} · ${p(r.area.width)} × ${p(r.area.height)} %`:r.mask??'',strength:String(r.weight??1),prompt:r.prompt});
 };
+
+/** Follow-up passes in one line. */
+export const multiPassText=(m:MultiPassBlock,t:(key:string,values?:Record<string,string>)=>string)=>t('studio.run.multiPass.summary',{passes:String(m.passes),steps:String(m.steps),denoise:String(m.denoise)});
 
 /** Authoring preview only: native preparation remains the validation/compilation authority. */
 export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{intent:JobIntent|null;pipeline:string;notices:string[];outputRoot?:string;inputNotes?:string[]}){
@@ -99,6 +103,7 @@ export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{inte
      {(video.family==='minimax-h3'||video.family==='minimax-h3-hyperflow')&&<>{row('studio.plan.mode',video.h3.mode)}{video.family==='minimax-h3'&&<>{row('studio.run.video.shiftVideo',video.h3.shiftVideo)}{row('studio.run.video.shiftAudio',video.h3.shiftAudio)}</>}{(video.h3.references.length>0||!!video.h3.media?.length)&&row('studio.run.resolution.scaling',video.h3.inputScaling??'Fill and crop')}{video.h3.continuity&&row('studio.run.dock.continuity',data(video.h3.continuity))}</>}
 </>}
    </>)}
+   {(image?.multiPass??video?.multiPass)&&(m=>stage('multiPass',<>{row('studio.run.multiPass.passes',m.passes)}{row('studio.run.multiPass.steps',m.steps)}{row('studio.run.multiPass.denoise',m.denoise)}{m.sigmas&&row('studio.run.opt.sigmas',m.sigmas.join(', '))}<dd>{t('studio.run.multiPass.plan')}</dd></>))((image?.multiPass??video?.multiPass)!)}
    {image?.refine&&stage('refine',<>{row('studio.run.resolution.title',size(image.refine))}{row('studio.run.post.denoise',image.refine.denoise)}{row('studio.run.steps',image.refine.sigmas?image.refine.sigmas.length-1:intent.steps)}{row('studio.run.post.model',image.refine.upscaleModel||t('studio.run.post.lanczos'))}
     {image.refine.sigmas&&row('studio.run.opt.sigmas',image.refine.sigmas.join(', '))}{image.refine.tiled&&row('studio.run.post.tiled',`${image.refine.tiled.tileWidth} × ${image.refine.tiled.tileHeight} · ${t('studio.plan.overlap')}: ${image.refine.tiled.overlap} px`)}</>)}
    {latentUp&&latentOut&&stage('latentUpscale',<>{latentUp.u.regenerate?.target!=='Original'&&row('studio.run.latent.model',latentUp.u.model)}{latentUp.u.regenerate?<>{row('studio.run.regenerate.lora',latentUp.u.regenerate.lora)}{row('studio.run.regenerate.strength',latentUp.u.regenerate.strength??1)}{row('studio.run.regenerate.denoise',regenerateStartOf(latentUp.u.regenerate))}{(n=>row('studio.run.regenerate.stepsRow',<span data-plan-regenerate-steps={n} role={n===0?'alert':undefined}>{n>0?String(n):t(latentUp.u.regenerate?.target==='Original'?'studio.run.regenerate.stepsNoneOriginal':'studio.run.regenerate.stepsNone')}</span>))(regenerateBlockSteps(latentUp.u.regenerate))}{latentUp.u.regenerate.sharpness!==undefined&&row('studio.run.regenerate.sharpness',latentUp.u.regenerate.sharpness)}{row('studio.run.regenerate.target',latentUp.u.regenerate.target==='Original'?t('studio.run.regenerate.original'):latentUp.u.regenerate.target)}{row('studio.run.latent.spatialTiling',yesNo(latentUp.u.regenerate.spatialTiling??true))}{row('studio.run.regenerate.singleWindow',yesNo(latentUp.u.regenerate.temporalChunking===false))}</>:row('studio.run.upscale',latentUp.u.scale)}{row('studio.run.resolution.title',size(latentOut))}{'steps' in latentUp.u&&<>{row('studio.run.latent.steps',latentUp.u.steps)}{row('studio.run.latent.denoise',latentUp.u.denoise)}{Object.entries(latentUp.u.advanced??{}).map(([k,v])=>row(`studio.run.latent.${k}`,typeof v==='boolean'?yesNo(v):v))}</>}<dd>{t(latentUp.u.regenerate?.target==='Original'?'studio.run.regenerate.originalHint':'studio.run.latent.hint',{width:String(latentOut.width),height:String(latentOut.height)})}</dd></>)}

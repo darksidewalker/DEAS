@@ -47,6 +47,7 @@ import { wizardDraft } from './wizardDraft';
 import { h3PlanKey, ltxPlanKey, splitContinuityPlans } from '../../lib/continuityPlans';
 import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
+import { defaultMultiPass, fromMultiPass, multiPassBlock } from '../../lib/multiPass';
 import { LyingSigmaControls } from './LyingSigmaControls';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels, writeModelFamily, type LocalModel } from '../../lib/models';
@@ -856,6 +857,19 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const lyingSigmaMissing=lyingSigmaActive&&choices?(lyingSigmaCustom?lyingSigmaSamplingNodes.slice(0,1):lyingSigmaSamplingNodes).filter(n=>!choices.nodes.includes(n)):[];
  const lyingSigmaUnavailable=lyingSigmaIssue?t(`studio.run.lyingSigma.${lyingSigmaIssue}`):lyingSigmaMissing.length?t('studio.run.lyingSigma.missing'):undefined;
  const options=runOptions(optionsPref,choices);
+ // Multi-pass (Options): LTX and music have none, which the card and the plan say; on other models a conflict blocks Run.
+ const multiPref=optionsPref.multiPass??defaultMultiPass;
+ const multiPassNone=isMusic?t('studio.run.multiPass.music'):videoFamily==='ltx-2'?t('studio.run.multiPass.ltx'):'';
+ const multiPassSetting=multiPassBlock(multiPref,{steps,schedule:isVideo||h3Image?undefined:schedule,stored:isVideo&&!!family?.videoSigmaNode});
+ const multiPassOn=multiPref.enabled&&!multiPassNone&&!beginner;
+ const wanShare=Math.floor((1-video.refinerStep/steps)*100+1e-6)/100;
+ const multiPassGate=isVideo?'DEAS_VideoPostprocessGate':'DEAS_ImagePostprocessGate';
+ const multiPassProblem=!multiPassOn?''
+  :isVideo&&isH3Video(videoFamily)&&continuityOn?t('studio.run.multiPass.continuity')
+  :videoFamily==='minimax-h3'&&isVideo&&keepDraft&&!(optionsPref.output?.container??'').startsWith('Animated')?t('studio.run.multiPass.draft')
+  :videoFamily==='wan'&&isVideo&&multiPref.denoise>wanShare?t('studio.run.multiPass.wanDenoise',{max:String(wanShare)})
+  :videoFamily==='wan'&&isVideo&&streamRequested&&!videoPost?t('studio.run.multiPass.wanStream')
+  :choices&&!choices.nodes.includes(multiPassGate)?t('studio.run.multiPass.gateMissing'):'';
  const moss=family?.id==='moss-image';
  const mossIssues:{name:string;reset:()=>void}[]=!moss?[]:[
   ...(['attention','cache','compile','vae','sigmas'] as const).filter(k=>k==='vae'?optionsPref.vae==='tiled':!!optionsPref[k]?.trim()).map(k=>({name:t(`studio.run.opt.${k}`),reset:()=>setOptions({...optionsPref,[k]:defaultOptions[k]})})),
@@ -939,6 +953,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    ...(optionsPref.vae==='tiled'&&!options?.vaeTile?['VAEDecodeTiled']:[])]:[])
  ];
  if(lyingSigmaUnavailable)unavailable.push(lyingSigmaUnavailable);
+ if(multiPassProblem)unavailable.push(multiPassProblem);
  if(!isMusic&&wildcardPacks.error)unavailable.push(wildcardPacks.error);
  if(animaLoraRequested&&choices&&!animaLoraAvailable)unavailable.push(t('loraSets.animaRemapUnavailable'));
  if((isMusic||isVideo&&videoFamily!=='wan')&&!audioEnhance.ready)unavailable.push(t('studio.audioEnhance.notReady'));
@@ -1136,7 +1151,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  function buildImageIntent(naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
   return imageIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,positive,negative,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,wildcard,wildcardEnabled,variables:wildcardVars.lib,
    split:!!split,dualClip,textEncoder2,audioVae,outputSize,up,upscaleModel,sigmas,refineTail:tail(refineDenoise),refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,
-   ...(only?{up:upWithin}:{}),h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
+   ...(only?{up:upWithin}:{}),h3Image,h3Director,h3Denoise,denoisePinned,video,multiPass:multiPassOn?multiPassSetting:undefined,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
  }
  /** The pixel size of a picture, read from the file itself. */
  async function pictureSize(src:string):Promise<Size>{
@@ -1159,7 +1174,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   if(step&&!continuityOn)return;
   if(!isMusic&&wildcardPacks.pending)return;
   if(!checkpoint){setError(t('studio.run.noModels'));return;}
-  if(backendPending||(only?unavailable.filter(issue=>issue!==lyingSigmaUnavailable):unavailable).length||musicNeedsStyle||historyProblems.length)return; // The overlay derives dependency warnings from the current selections.
+  if(backendPending||(only?unavailable.filter(issue=>issue!==lyingSigmaUnavailable&&issue!==multiPassProblem):unavailable).length||musicNeedsStyle||historyProblems.length)return; // The overlay derives dependency warnings from the current selections.
   const editing=!only&&inpaint;
   if(!only&&!chat?.size&&(step?continuitySizeError:sizeError)){setError(t(step?continuitySizeError:sizeError,{multiple:String(grid)}));return;}
   if(editing&&!masked){setError(t('studio.run.edit.needsMask'));return;}
@@ -1292,7 +1307,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const png=sourcePng??await flattenImages([{id:'source',name:picked!.name,src:picked!.src,x:0,y:0,...sourceSize,visible:true}],sourceSize.width,sourceSize.height);
    const sourceImage=await uploadMask(endpoint,png);
    Object.assign(intent,{width:sourceSize.width,height:sourceSize.height,inputImage:sourceImage,denoise:settings.denoise});
-   for(const key of ['inputResize','inputLayers','inputMask','maskBlur','inpaintCrop','upscaleModel','refine','lyingSigma','faceRefine','rtxPost','regions'] as const)delete intent[key];
+   for(const key of ['inputResize','inputLayers','inputMask','maskBlur','inpaintCrop','upscaleModel','refine','lyingSigma','faceRefine','rtxPost','regions','multiPass'] as const)delete intent[key];
    if(refs.length&&method){const uploaded=await Promise.all(refs.map(r=>uploadInput(endpoint,r.item.path!)));if(method==='revision')intent.imageReference={visionModel:vision,images:uploaded.map((image,i)=>({image,strength:refs[i].strength}))};else intent.nativeImageReference={method,images:uploaded};}
    if(!activeRun(ticket))return;
    admitted=true;const result=await autoRefine(endpoint,intent,settings,ticket.admissionEpoch,null,selectedMasks.map(m=>({name:m.name,png:Array.from(m.png)})));
@@ -1329,7 +1344,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  }
  function buildVideoIntent(vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
   return videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,fps,video,plan,
-   options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs,refmods,
+   multiPass:multiPassOn?multiPassSetting:undefined,options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs,refmods,
    latentUpscale:latentEnabled?learnedUpscale():regenerateEnabled?regenerateUpscale():undefined,ltxLatentModel:latentEnabled?latentModel:undefined,faceRefine:faceRefine.auto?faceRefineBlock:undefined,streamDecode,dials,dialSpan},vf,naming,out,nameOf,cont);
  }
  const wizardRunning=useRef(false);
@@ -1546,7 +1561,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // apply to it).
  const audioWorkingKey=(job:JobStatus)=>job.postStage?.mode==='stems'?'studio.run.audioWorking.stems':job.postStage?.mode==='deep'?'studio.run.audioWorking.deep':job.postStage?.mode==='clean'?'studio.run.audioWorking.clean':'studio.run.audioWorking';
  const workingLabel=(job:JobStatus)=>job.phase==='audio'?t(audioWorkingKey(job)):t('studio.run.working');
- const progressText=(job:JobStatus)=>job.progress?(job.progressUnit==='milliseconds'?<>{formatEta(job.progress.value,locale)} / {formatEta(job.progress.max,locale)}</>:<>{job.progress.value}/{job.progress.max}</>):null;
+ const progressText=(job:JobStatus)=>job.progress?(job.progressUnit==='milliseconds'?<>{formatEta(job.progress.value,locale)} / {formatEta(job.progress.max,locale)}</>:<>{job.samplingPass&&<>{t('studio.jobs.pass',{pass:String(job.samplingPass.pass),of:String(job.samplingPass.of)})} · </>}{job.progress.value}/{job.progress.max}</>):null;
  // Metadata is an overlay on the preview, opened on demand, so the stage keeps the column's width.
  const [metaOpen,setMetaOpen]=usePref('studio.run.metadataOpen',false,isBoolean);
  // A queue pick of an edit job brings its source back into the editor (with the job's mode) when no other draft is open,
@@ -2480,6 +2495,7 @@ const promptTools=forgeContext&&<>
    }
   }
   setHistoryDraft(null);
+  setOptions(v=>({...v,multiPass:fromMultiPass(s.multiPass)}));
   if(s.wildcard&&isWildcardRules(s.wildcard)){setWildcardEnabled(true);setWildcard(structuredClone(s.wildcard));}
   if(s.sigmas)setOptions(v=>({...v,sigmas:s.sigmas!.join(', ')}));else if(s.scheduler&&(!choices?.schedulers||choices.schedulers.includes(s.scheduler)))setOptions(v=>({...v,sigmas:''}));
   // Rows the graph's MAIDialRack ran come back switched on; an H3 graph without a rack clears stale rows.
@@ -2697,7 +2713,7 @@ const promptTools=forgeContext&&<>
   }))().then(stop=>{if(alive)unlisten=stop;else stop();}).catch(()=>{if(alive)setMoreResult(t('studio.run.metadata.dropFailed'));});
   return()=>{alive=false;unlisten?.();};
  },[native]);
- const planNotices=[t('studio.plan.validation'),...(!isMusic&&wildcardPacks.pending?[t('wildpacks.resolving')]:[]),...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),...(backendPending?[t('studio.run.backendPending')]:[]),...(unavailable.length?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),...(musicNeedsStyle?[t('studio.music.needsStyle')]:[]),...(!checkpoint?[t('studio.run.noModels')]:[]),...(sizeError?[t(sizeError,{multiple:String(grid)})]:[]),...(inpaint&&!masked?[t('studio.run.edit.needsMask')]:[]),...(naming===null?[t('studio.run.opt.outputNaming.invalid')]:[]),...(!choices?[]:[]),...((isVideo&&(post||wildcardEnabled||optionsPref.sigmas?.trim()))||(h3Image&&post)?[t('studio.plan.imageOnly')]:[]),...(h3Image&&imageRefs.length&&outputSize.width*outputSize.height<2_000_000?[t('studio.run.reference.h3Area')]:[]),...(isMusic&&(post||wildcardEnabled||optionsPref.sigmas?.trim()||(!aceProfile&&activeLoras.length))?[t('studio.plan.imageOnly')]:[])];
+ const planNotices=[t('studio.plan.validation'),...(multiPref.enabled&&multiPassNone&&!beginner?[multiPassNone]:[]),...(!isMusic&&wildcardPacks.pending?[t('wildpacks.resolving')]:[]),...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),...(backendPending?[t('studio.run.backendPending')]:[]),...(unavailable.length?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),...(musicNeedsStyle?[t('studio.music.needsStyle')]:[]),...(!checkpoint?[t('studio.run.noModels')]:[]),...(sizeError?[t(sizeError,{multiple:String(grid)})]:[]),...(inpaint&&!masked?[t('studio.run.edit.needsMask')]:[]),...(naming===null?[t('studio.run.opt.outputNaming.invalid')]:[]),...(!choices?[]:[]),...((isVideo&&(post||wildcardEnabled||optionsPref.sigmas?.trim()))||(h3Image&&post)?[t('studio.plan.imageOnly')]:[]),...(h3Image&&imageRefs.length&&outputSize.width*outputSize.height<2_000_000?[t('studio.run.reference.h3Area')]:[]),...(isMusic&&(post||wildcardEnabled||optionsPref.sigmas?.trim()||(!aceProfile&&activeLoras.length))?[t('studio.plan.imageOnly')]:[])];
  const inputNotes=[...(inpaint?[t('studio.plan.mask',{blur:String(maskBlur),grow:String(maskGrow),crop:t(inpaintOnlyMasked?'studio.plan.yes':'studio.plan.no')})]:[]),...(pipeline==='i2i'&&layers.some(l=>l.visible)?[t('studio.plan.layersPending')]:[]),...(isVideo||imageRefs.length||pipeline==='cover'?[t('studio.plan.uploadPending')]:[])];
  const liveProjectDraft:ImageDraft={positivePrompt:positive,negativePrompt:negative,checkpoint:project?checkpointPref:checkpoint,width:project&&!model?width:outputSize.width,height:project&&!model?height:outputSize.height,steps,cfg,sampler,scheduler,seed,denoise,pipeline:pipeline==='i2i'?'i2i':'t2i'};
  // Beginner replaces the technical controls with its own; the open project keeps the Advanced ones and follows only what both modes share.
@@ -3224,7 +3240,7 @@ const promptTools=forgeContext&&<>
    </section>}
 
 
-   {dockTab==='options'&&<section className="wb-dock-panel" aria-label={t('studio.run.dock.options')}><OptionsPanel value={optionsPref} onChange={setOptions} allow={choices} family={family?.id} video={isVideo} imageInput={pipeline==='i2i'} onRead={loadChoices} canRead={native&&!!endpoint.trim()}/></section>}
+   {dockTab==='options'&&<section className="wb-dock-panel" aria-label={t('studio.run.dock.options')}><OptionsPanel value={optionsPref} onChange={setOptions} allow={choices} multiPass={{steps:multiPassSetting.steps,fixed:!!multiPassSetting.sigmas||isVideo&&!!family?.videoSigmaNode,unsupported:multiPassNone,problem:multiPassProblem}} family={family?.id} video={isVideo} imageInput={pipeline==='i2i'} onRead={loadChoices} canRead={native&&!!endpoint.trim()}/></section>}
    {(dockTab==='models'||dockTab==='loras')&&<section className="wb-dock-panel wb-model-browser-panel" aria-label={t(`studio.run.dock.${dockTab}`)}>
     {!models&&!(dockTab==='loras'&&backendOnlyCount>0)&&<p className="media-help">{t(modelsDir?'studio.run.scanHelp':'studio.run.loadHelp')}</p>}
     {models&&dockTab==='models'&&(browsedModels.length===0?<div className="media-browser">{folderTree(allModels)}<p className="media-help">{t(favoriteView?'library.noFavorites':'studio.run.noModels')}</p></div>:<div className="media-browser">{folderTree(favoriteView?allModels:browsedModels)}<div className="studio-model-results" data-model-scroll><ul className="wb-tiles" data-run-checkpoint>{visibleModelTiles(browsedModels).map(m=>tile(m,m===model,()=>pickModel(m),undefined,pipeBlocked(m)))}</ul>{moreModelTiles(browsedModels)}</div></div>)}

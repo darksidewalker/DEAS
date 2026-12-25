@@ -464,3 +464,32 @@ fn shared_graphs_match_typescript() {
         serde_json::from_str(include_str!("../../tests/fixtures/multi-pass.json")).unwrap();
     assert_eq!(json!(cases), fixture);
 }
+
+/// Video graphs whose follow-up passes the Studio reads back from a file (`imageMetadata.ts`).
+#[test]
+fn saved_video_graphs_are_the_ones_studio_reads() {
+    let mut wan = video::wan();
+    wan["multiPass"] = pass(3, 3, 0.35);
+    let mut h3 = video::h3();
+    h3["multiPass"] = pass(2, 2, 0.2);
+    let mut flash = video::h3();
+    flash["family"] = json!("minimax-h3-hyperflow");
+    flash["model"] = json!("MiniMaxH3/hyperflow_flash.gguf");
+    flash["steps"] = json!(6);
+    flash["sampler"] = json!("euler");
+    flash["multiPass"] = pass(2, 1, 0.2);
+    let cases: Vec<Value> = [wan, h3, flash]
+        .iter()
+        .map(|i| json!({"multiPass":i["multiPass"],"family":i["family"],"graph":compile(i).unwrap()}))
+        .collect();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/multi-pass-video.json"
+    );
+    if std::env::var_os("DEAS_WRITE_FIXTURE").is_some() {
+        std::fs::write(path, serde_json::to_string_pretty(&cases).unwrap() + "\n").unwrap();
+        return;
+    }
+    let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(json!(cases), fixture);
+}

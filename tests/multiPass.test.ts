@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import videos from './fixtures/multi-pass-video.json' with {type:'json'};
+import {generationSettings} from '../src/lib/imageMetadata.ts';
 import fixture from './fixtures/multi-pass.json' with {type:'json'};
 import {compileRecipe, type RecipeAllowlist} from '../src/lib/execution.ts';
 import {autoSteps, defaultMultiPass, fromMultiPass, isMultiPassPref, multiPassBlock, tailSteps} from '../src/lib/multiPass.ts';
@@ -32,4 +34,24 @@ test('controls become a block and a block becomes the controls again',()=>{
  assert.deepEqual(fromMultiPass({passes:3,steps:7,denoise:0.35}),{enabled:true,passes:3,steps:7,denoise:0.35});
  assert.equal(fromMultiPass(undefined).enabled,false);
  for(const bad of [undefined,{...on,passes:1},{...on,passes:2.5},{...on,steps:-1},{...on,denoise:1},{...on,enabled:'yes'}])assert.equal(isMultiPassPref(bad),false);
+});
+test('a saved picture or video gives its follow-up passes back',()=>{
+ const read=(graph:unknown)=>generationSettings([['prompt',JSON.stringify(graph)]]);
+ for(const c of fixture){
+  const m=c.intent.multiPass as {passes:number;steps:number;denoise:number;sigmas?:number[]},found=read(c.graph)!.multiPass!;
+  assert.deepEqual([found.passes,found.steps],[m.passes,m.steps],c.name);
+  // A stored tail names no denoise of its own; the one read must lead to the same tail.
+  if(m.sigmas)assert.deepEqual(multiPassBlock(fromMultiPass(found),{steps:4,schedule:c.intent.sigmas as number[]}).sigmas,m.sigmas);
+  else assert.equal(found.denoise,m.denoise,c.name);
+ }
+ for(const c of videos){
+  const found=read(c.graph)!;
+  assert.deepEqual([found.multiPass!.passes,found.multiPass!.steps],[c.multiPass.passes,c.multiPass.steps],c.family);
+  if(c.family==='wan')assert.equal(Math.floor(3/found.multiPass!.denoise),Math.floor(3/0.35));
+  if(c.family==='minimax-h3')assert.equal(found.multiPass!.denoise,0.2);
+  if(c.family==='minimax-h3-hyperflow')assert.equal(tailSteps(6,found.multiPass!.denoise),1);
+ }
+ // One sampler, and Wan's low-noise half, are no follow-up pass.
+ const {MP2,MP3,...single}=videos[0].graph as Record<string,unknown>;void MP2;void MP3;
+ assert.equal(read(single)!.multiPass,undefined);
 });

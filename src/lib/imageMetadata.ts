@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { isMultiPassBlock, type MultiPassBlock } from './multiPass.ts';
 import { isLyingSigma } from './lyingSigma.ts';
 import { isWildcardRules, type WildcardRules } from './wildcard.ts';
 import { DIAL_SECONDS, isDialRows, type DialRow } from './dials.ts';
@@ -89,6 +90,8 @@ export interface GenerationSettings {
  dials?:DialRow[];
  /** Set with `dials` when their time curves came from a continued H3 segment: the piece second its window starts at. The curves are in piece seconds. */
  dialStart?:number;
+ /** Samplers that ran again straight on the first one's latent; without `sigmas`, which follow from the schedule. */
+ multiPass?:MultiPassBlock;
  /** Regional prompt boxes the graph joined to the main prompt. */
  regions?:RegionRow[];
  /** Image-to-image source wiring: the uploaded input name, the sampler denoise and a model upscale before the exact resize. */
@@ -265,6 +268,34 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   const values=z.sigmas.split(',').map(num);
   if(values.length>=2&&values.every((v):v is number=>v!==undefined&&v>=0)&&values.at(-1)===0&&values.every((v,n)=>n===0||values[n-1]!>v))sigmas=values;
  }
+ const multiPass=followUps();
+ /** DEAS's follow-up passes: samplers chained latent to latent. Wan's low-noise half adds no noise and is no pass of its own. */
+ function followUps():MultiPassBlock|undefined {
+  let key=samplerKey,first:Record<string,unknown>|undefined,passes=1;
+  for(const seenKeys=new Set([key]);;){
+   const next=Object.entries(graph).find(([k,n])=>!seenKeys.has(k)&&['KSampler','KSamplerAdvanced','SamplerCustomAdvanced'].includes(String(kind(n)))&&Array.isArray(inputs(n).latent_image)&&(inputs(n).latent_image as unknown[])[0]===key);
+   if(!next)break;key=next[0];seenKeys.add(key);
+   if(inputs(next[1]).add_noise==='disable')continue;
+   passes++;first??=next[1] as Record<string,unknown>;
+  }
+  if(!first)return undefined;
+  // `share` keeps floor(steps / denoise) at the total the graph shows.
+  const p=inputs(first),share=(n:number,of:number)=>Math.floor(n*1000/of)/1000;
+  let steps:number|undefined,denoise:number|undefined;
+  if(kind(first)==='KSampler'){steps=num(p.steps);denoise=num(p.denoise);}
+  else if(kind(first)==='KSamplerAdvanced'){const total=num(p.steps),start=num(p.start_at_step);if(total&&start!==undefined){steps=total-start;denoise=share(steps,total);}}
+  else{
+   const tail=node(p.sigmas),q=inputs(tail);
+   if(kind(tail)==='BasicScheduler'){steps=num(q.steps);denoise=num(q.denoise);}
+   else{
+    const total=kind(tail)==='ManualSigmas'?(sigmas?.length??0)-1:num(inputs(node(q.sigmas)).steps);
+    steps=kind(tail)==='ManualSigmas'?String(q.sigmas).split(',').length-1:kind(tail)==='SplitSigmas'&&total?total-(num(q.step)??total):undefined;
+    if(steps&&total&&total>0)denoise=share(steps,total);
+   }
+  }
+  const block={passes,steps,denoise};
+  return isMultiPassBlock(block,false)?block:undefined;
+ }
  if(slgSeen&&!checkpoint)slgSkipped.push('skipLayers');
  // A continued H3 segment's curves run in the clip's own seconds, moved by its window start. DEAS writes that start (a piece frame) beside
  // the source, so they come back as authored; a file from before has no start and its curves are not restorable.
@@ -307,7 +338,7 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   seed:num(custom?inputs(node(i.noise)).noise_seed:i.seed??i.noise_seed),
   steps:custom?(sigmas?sigmas.length-1:['BasicScheduler','Flux2Scheduler'].includes(String(kind(schedule)))?num(z.steps):undefined):num(i.steps),
   cfg:custom?(kind(guider)==='CFGGuider'?num(g.cfg):undefined):num(i.cfg),
-  sampler:str(custom?inputs(samplerNode).sampler_name:i.sampler_name),scheduler:str(custom?kind(schedule)==='BasicScheduler'?z.scheduler:undefined:i.scheduler),sigmas,lyingSigma,
+  sampler:str(custom?inputs(samplerNode).sampler_name:i.sampler_name),scheduler:str(custom?kind(schedule)==='BasicScheduler'?z.scheduler:undefined:i.scheduler),sigmas,lyingSigma,multiPass,
   width:num(resized?.width??latent.width??director.width),height:num(resized?.height??latent.height??director.height),loras:checkpoint&&completeLoras?loras:undefined,
   textEncoder,textEncoder2,vae,dials,dialStart,regions,wildcard,inputImage,denoise:inputImage?num(i.denoise):undefined,upscaleModel,
   ...(video?{media:'video' as const,frames:num(latent.length)??h3Frames,frameRate,...(stages&&Object.keys(stages).length?{video:stages}:{}),skipped:['video.intent',...skipped]}:skipped.length?{skipped}:{}),
