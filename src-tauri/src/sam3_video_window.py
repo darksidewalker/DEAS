@@ -52,7 +52,7 @@ _log = logging.getLogger(__name__)
 BUDGET_SHARE = 0.75
 
 
-def reclaim_host_memory(target, measure=None):
+def reclaim_host_memory(target, measure=None, tag="SAM3_VIDEO_WINDOW"):
     """Ask ComfyUI to drop what it only keeps for speed until `target` bytes are available.
 
     ComfyUI's RAM-pressure cache holds the previous run's outputs and model pins until free RAM
@@ -88,7 +88,7 @@ def reclaim_host_memory(target, measure=None):
     soft_empty = getattr(model_management, "soft_empty_cache", None)
     if soft_empty is not None:
         soft_empty()
-    _log.info("SAM3_VIDEO_WINDOW reclaimed host memory %.2f -> %.2f GiB (target %.2f GiB)",
+    _log.info("%s reclaimed host memory %.2f -> %.2f GiB (target %.2f GiB)", tag,
               before / 1024 ** 3, available / 1024 ** 3, target / 1024 ** 3)
     return available
 
@@ -1058,7 +1058,7 @@ def _saver_schema():
     return schema
 
 
-def _publish(stream, house, decode, shape, audio, depth, rate, saver, check, tag):
+def _publish(stream, house, decode, shape, audio, depth, rate, saver, check, tag, working_memory=0):
     """The house saver's encoding of a frame-by-frame decode, with this node's own saver inputs."""
     return stream.publish(decode, shape, audio, depth, house=house, codec=saver["codec"],
                           container=saver["container"], frame_rate=float(rate), quality=saver["quality"],
@@ -1068,7 +1068,7 @@ def _publish(stream, house, decode, shape, audio, depth, rate, saver, check, tag
                           save_first_frame=saver.get("save_first_frame", False),
                           save_last_frame=saver.get("save_last_frame", False), seed=saver.get("seed"),
                           prompt=saver.get("prompt"), extra_pnginfo=saver.get("extra_pnginfo"),
-                          interrupt=check, log_tag=tag)
+                          interrupt=check, log_tag=tag, working_memory=working_memory)
 
 
 def refine_windows(width, height, total, max_objects, tag):
@@ -1561,6 +1561,8 @@ ENHANCE_TAG = "DEAS_VIDEO_ENHANCE_STREAM"
 ENHANCE_WINDOW_CAP = 64
 # Frames per model call: bounds VRAM (core ImageUpscaleWithModel moves its whole input to the GPU).
 ENHANCE_GPU_BATCH = 4
+ENHANCE_SHORT_WINDOW = 8  # longer windows only save seams, so they never justify using scarce RAM
+STREAM_MARGIN = 2 * 1024 ** 3
 
 
 def enhance_output_size(width, height, scale):
@@ -1568,16 +1570,33 @@ def enhance_output_size(width, height, scale):
     return round(width * scale), round(height * scale)
 
 
-def enhance_window_frames(width, height, scale, multiplier, available, cap=ENHANCE_WINDOW_CAP):
-    """Source frames per window whose decode, upscale and interpolation fit the stream budget."""
+def spendable_memory(available):
+    """Free RAM a stream may plan for: all but 2 GiB (a quarter on hosts with less than 8 GiB free)."""
+    return available - min(STREAM_MARGIN, available // 4)
+
+
+def enhance_memory(width, height, scale, multiplier, length, encoder=0, in_memory=False):
+    """Peak host bytes of the streamed upscale/interpolation with windows of `length` source frames."""
     out_w, out_h = enhance_output_size(width, height, scale)
     source, out = width * height * 3 * 4, out_w * out_h * 3 * 4
-    # Core decode staging + its float copy, the upscaled window and the interpolated window.
-    per_frame = source * 3 + out * (1 + multiplier)
-    # The frame carried across windows, the interpolation tail and the encoder's staging frames.
-    fixed = out * (2 + multiplier) + out * 40
-    budget = available * BUDGET_SHARE * STREAM_BUDGET_SHARE
-    return max(0, min(cap, int((budget - fixed) // per_frame)))
+    # A file window is decode staging + its float copy; generation frames are views of the job's batch.
+    staging = 0 if in_memory else source * 3
+    # The upscaled window and its joined copy, plus the interpolated window.
+    per_frame = staging + out * (2 + (multiplier if multiplier > 1 else 0))
+    # One model call's own output copies, the frames carried across windows and the sink's frame.
+    fixed = out * (2 * ENHANCE_GPU_BATCH + 4 + multiplier)
+    return fixed + per_frame * length + encoder
+
+
+def enhance_window_frames(memory, available, cap=ENHANCE_WINDOW_CAP):
+    """Source frames per window whose peak `memory(length)` fits: long windows only from the
+    comfortable share of free RAM, short ones from everything above the safety margin."""
+    comfortable = available * BUDGET_SHARE * STREAM_BUDGET_SHARE
+    spendable = spendable_memory(available)
+    for length in range(cap, 0, -1):
+        if memory(length) <= (spendable if length <= ENHANCE_SHORT_WINDOW else comfortable):
+            return length
+    return 0
 
 
 def enhance_total_frames(frames, multiplier):
@@ -1710,18 +1729,114 @@ def relay_memory_saver(enabled=True):
     saved = (vsr.RELAY_WAN_CHUNK_TOKENS, vsr.RELAY_WAN_CACHE_KEYFRAMES)
     vsr.RELAY_WAN_CHUNK_TOKENS = RELAY_SAVER_CHUNK_TOKENS
     vsr.RELAY_WAN_CACHE_KEYFRAMES = RELAY_SAVER_CACHE_KEYFRAMES
+    # Core's memory compiler aborts the whole backend process here once VRAM runs short ("CUDA error:
+    # invalid argument" thrown while unwinding; reproduced with 7 and 11 GiB free VRAM). Without it the
+    # same pass fits, or fails as an ordinary out-of-memory error. Core reads the option on every use.
+    from comfy.cli_args import args
+    compiler = getattr(args, "disable_comfy_compiler", None)
+    if compiler is not None:
+        args.disable_comfy_compiler = True
     try:
         yield
     finally:
+        if compiler is not None:
+            args.disable_comfy_compiler = compiler
         vsr.RELAY_WAN_CHUNK_TOKENS, vsr.RELAY_WAN_CACHE_KEYFRAMES = saved
 
 
-def relay_memory(width, height, scale, frames, length):
-    """Bytes the streamed RelayVSR path holds: the float keyframes (every 15th frame), one decode
-    window, one Flash window (low-quality frames + output) and the encoder's staging frames."""
-    source, out = width * height * 3 * 4, width * scale * height * scale * 3 * 4
-    keyframes = frames // 15 + 2
-    return keyframes * source + source * 3 * length + RELAY_WINDOW_FRAMES * (source + out) + out * 40
+def relay_cache_bytes(diffusion, keyframes_height, keyframes_width):
+    """Size of Core's RelayVSR attention cache: int8 keys and values of three keyframes per layer."""
+    from comfy.ldm.wan.model_vsr import RELAY_WAN_CONTEXT
+    patch = diffusion.latent_stride * 2  # source pixels per token: 16 for the x2 model, 8 for x4
+    tokens = math.ceil(keyframes_height / patch) * math.ceil(keyframes_width / patch)
+    scales = diffusion.num_heads * 4
+    return 2 * (RELAY_WAN_CONTEXT - 1) * tokens * (diffusion.dim + scales) * len(diffusion.blocks)
+
+
+@contextlib.contextmanager
+def relay_cache_on_host():
+    """Keeps Core's per-layer RelayVSR attention cache in RAM and only the running layer's on the GPU.
+
+    Core allocates all layers' caches on the GPU at once (about 4 GiB for 1920x1088 keyframes, 7.5 GiB
+    for 2560x1440), which is what an 8 GB card runs out of. Same values, only stored elsewhere."""
+    import torch
+    from torch.overrides import TorchFunctionMode
+    import comfy.ldm.wan.model_vsr as vsr
+    attention = vsr.RelayVSRSelfAttention
+    original = attention.forward
+
+    class HostCache(TorchFunctionMode):
+        def __torch_function__(self, func, types, args=(), kwargs=None):
+            kwargs = dict(kwargs or {})
+            # The caches are the only 7-dimensional buffers of this forward pass.
+            if func is torch.empty and args and isinstance(args[0], (tuple, list)) and len(args[0]) == 7:
+                kwargs["device"] = "cpu"
+            return func(*args, **kwargs)
+
+    def forward(self, x, freqs, cache, start, store, transformer_options={}):
+        if cache is None:
+            return original(self, x, freqs, cache, start, store, transformer_options=transformer_options)
+        layer = tuple(part.to(x.device) for part in cache)
+        result = original(self, x, freqs, layer, start, store, transformer_options=transformer_options)
+        if store:
+            for host, part in zip(cache, layer):
+                host.copy_(part)
+        return result
+
+    attention.forward = forward
+    try:
+        with HostCache():
+            yield
+    finally:
+        attention.forward = original
+
+
+def relay_keyframes_fitted(model, keyframes, memory_saver, tag):
+    """The keyframe pass; when the GPU is too small it runs again with the attention cache in RAM."""
+    import comfy.model_management as mm
+    try:
+        with relay_memory_saver(memory_saver):
+            return relay_keyframe_latent(model, keyframes)
+    except mm.OOM_EXCEPTION:
+        pass  # retried below: the exception must be gone before its GPU tensors can be freed
+    mm.soft_empty_cache()
+    cache = relay_cache_bytes(model.model.diffusion_model, *keyframes.shape[1:3])
+    available = reclaim_host_memory(cache + STREAM_MARGIN, tag=tag)
+    size = f"{keyframes.shape[2]}x{keyframes.shape[1]}"
+    advice = "choose a smaller source size or an upscale model instead"
+    if cache > spendable_memory(available):
+        raise RuntimeError(f"{tag}: not enough VRAM for RelayVSR on {size} frames, and moving its cache to RAM needs "
+                           f"{(cache + STREAM_MARGIN) / 2**30:.1f} GiB ({available / 2**30:.1f} GiB is free); {advice}")
+    _log.info("%s VRAM is short: RelayVSR attention cache (%.1f GiB) moves to RAM", tag, cache / 2**30)
+    try:
+        with relay_memory_saver(True), relay_cache_on_host():
+            return relay_keyframe_latent(model, keyframes)
+    except mm.OOM_EXCEPTION as error:
+        raise RuntimeError(f"{tag}: not enough VRAM for RelayVSR on {size} frames; {advice}") from error
+
+
+def relay_memory(width, height, scale, frames, length, multiplier=1, encoder=0, in_memory=False):
+    """Peak host bytes of the streamed RelayVSR path: the larger of its keyframe pass (every 15th
+    frame, collected and joined) and its decode pass (one Flash window, then the encoder)."""
+    out_w, out_h = enhance_output_size(width, height, scale)
+    source, out = width * height * 3 * 4, out_w * out_h * 3 * 4
+    staging = 0 if in_memory else source * 3 * length
+    keyframe_pass = 2 * (frames // 15 + 2) * source
+    # Low-quality frames (buffer + joined copy), the upscaled window, the held and sink frames.
+    decode_pass = RELAY_WINDOW_FRAMES * (2 * source + out) + out * 4 + encoder
+    if multiplier > 1:
+        decode_pass += out * (ENHANCE_GPU_BATCH + 2 + ENHANCE_GPU_BATCH * multiplier)
+    return staging + max(keyframe_pass, decode_pass)
+
+
+def split_windows(frames, length):
+    """The same frames in pieces of at most `length` (views), so interpolation never needs its
+    joined and interpolated copies of a whole RelayVSR window."""
+    with contextlib.closing(frames):
+        for images in frames:
+            for start in range(0, images.shape[0], length):
+                yield images[start:start + length]
+            del images
 
 
 def relay_keyframe_batch(path, length, interrupt, trim=(0.0, 0.0), windows=None):
@@ -1789,8 +1904,8 @@ def relay_windows(vae, latent, path, count, length, detail, interrupt, trim=(0.0
                     yield decode(torch.stack(buffer), latent)
                     buffer = []
                 elif index == keys[window + 1]:
-                    out = decode(torch.stack(buffer), latent[:, :, window:window + 2])
-                    yield out if window == 0 else out[1:]
+                    # Not kept in a local: it would stay resident while the next window decodes.
+                    yield decode(torch.stack(buffer), latent[:, :, window:window + 2])[min(window, 1):]
                     buffer, window = [buffer[-1]], window + 1
                 index += 1
             del images
@@ -1845,7 +1960,7 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
 
 
 def _stream_enhance(windows, read_audio, source, depth, saver, upscale_model, interp_model, multiplier,
-                    relay_model, relay_vae, relay_detail, memory_saver, tag=ENHANCE_TAG):
+                    relay_model, relay_vae, relay_detail, memory_saver, tag=ENHANCE_TAG, in_memory=False):
     """The shared windowed upscale/RelayVSR/RIFE → encoder core. `windows(length, interrupt)`
     yields the source as float IMAGE windows (a fresh pass per call: the keyframe pass and every
     encoder candidate read it again); `source` = (width, height, fps, frames)."""
@@ -1868,24 +1983,34 @@ def _stream_enhance(windows, read_audio, source, depth, saver, upscale_model, in
     else:
         scale = float(upscale_model.scale) if upscale_model is not None else 1.0
     out_w, out_h = enhance_output_size(width, height, scale)
-    available = available_memory()
-    length = enhance_window_frames(width, height, scale, multiplier, available)
-    if length < 1:
-        raise MemoryError(f"{tag}: not enough free RAM for one {out_w}x{out_h} frame window; "
-                          "close other programs or choose a smaller upscale")
+    encoder = stream.first_encoder_memory(house, saver["codec"], saver["container"], out_w * out_h)
+
+    def memory(length):
+        if relay:
+            return relay_memory(width, height, scale, total, length, multiplier, encoder, in_memory)
+        return enhance_memory(width, height, scale, multiplier, length, encoder, in_memory)
+
+    cap = RELAY_WINDOW_FRAMES if relay else ENHANCE_WINDOW_CAP
+    # Right after a generation ComfyUI still holds its models in RAM; ask for them before refusing.
+    available = reclaim_host_memory(memory(min(cap, ENHANCE_SHORT_WINDOW)) + STREAM_MARGIN, tag=tag)
+    length = enhance_window_frames(memory, available, cap)
+    if length < 1 or memory(length) > spendable_memory(available):
+        needed = (memory(1) + STREAM_MARGIN) / 2**30
+        what = (f"RelayVSR needs about {needed:.1f} GiB free RAM for {total} frames at {width}x{height} -> {out_w}x{out_h}"
+                if relay else f"about {needed:.1f} GiB free RAM is needed for one {out_w}x{out_h} frame window")
+        raise MemoryError(f"{tag}: {what}, but only {available / 2**30:.1f} GiB is free after releasing idle models; "
+                          "choose a smaller output size or close other programs")
+    _log.info("%s memory plan %.1f GiB (encoder %.1f) of %.1f GiB free", tag, memory(length) / 2**30,
+              encoder / 2**30, available / 2**30)
     relay_latent = None
     if relay:
-        budget = available * BUDGET_SHARE * STREAM_BUDGET_SHARE
-        need = relay_memory(width, height, scale, total, length)
-        if need > budget:
-            raise MemoryError(f"{tag}: RelayVSR needs about {need / 2**30:.1f} GiB free RAM for "
-                              f"{total} frames at {width}x{height} (keyframes + one window); free memory or trim the clip")
         # Pass 1: the exact decoded count and the keyframes; the one-step keyframe model runs once.
         total, keyframes = relay_keyframe_batch(None, length, interrupt, windows=windows)
-        with relay_memory_saver(memory_saver):
-            relay_latent = relay_keyframe_latent(relay_model, keyframes)
+        relay_latent = relay_keyframes_fitted(relay_model, keyframes, memory_saver, tag)
         _log.info("%s RelayVSR x%d keyframes=%d frames=%d", tag, scale, keyframes.shape[0], total)
         del keyframes
+        # The keyframe model is done; its RAM copy would otherwise crowd out the encoder.
+        reclaim_host_memory(memory(length) + STREAM_MARGIN, tag=tag)
     frames_out = enhance_total_frames(total, multiplier)
     _log.info("%s frames=%d->%d window_frames=%d %dx%d->%dx%d x%d", tag, total, frames_out,
               length, width, height, out_w, out_h, multiplier)
@@ -1917,8 +2042,12 @@ def _stream_enhance(windows, read_audio, source, depth, saver, upscale_model, in
         frames = (relay_windows(relay_vae, relay_latent, None, total, length, relay_detail, check_export,
                                 windows=windows)
                   if relay else windows(length, check_export))
+        if relay and multiplier > 1:
+            frames = split_windows(frames, ENHANCE_GPU_BATCH)
+        index = 0
         with contextlib.closing(frames) as decoded:
-            for index, images in enumerate(decoded):
+            # No enumerate(): it keeps the previous window alive while the next one decodes.
+            for images in decoded:
                 if relay:
                     # Already upscaled; the source frame count is exact from the first pass.
                     a, b = read, read + images.shape[0]
@@ -1947,10 +2076,12 @@ def _stream_enhance(windows, read_audio, source, depth, saver, upscale_model, in
                     del joined
                 for frame in images:
                     emit(frame)
+                del frame
                 last = images[-1].clone()
                 progress.update_absolute(position, frames_out)
                 _log.info("%s window %d frames [%d,%d) written=%d/%d", tag, index + 1, a, b, position, frames_out)
                 del images
+                index += 1
                 if read == total:
                     break
         if 0 < position < frames_out and last is not None:
@@ -1962,7 +2093,8 @@ def _stream_enhance(windows, read_audio, source, depth, saver, upscale_model, in
             raise ValueError(f"{tag}: wrote {position} of {frames_out} frames")
         sink.finish()
 
-    return _publish(stream, house, decode, shape, audio, depth, fps * multiplier, saver, check_export, tag)
+    return _publish(stream, house, decode, shape, audio, depth, fps * multiplier, saver, check_export, tag,
+                    working_memory=max(0, memory(length) - encoder))
 
 
 POST_TAG = "DEAS_VIDEO_POST_STREAM"
@@ -2000,7 +2132,7 @@ def stream_post_save(images, frame_rate, audio, saver, upscale_model=None, inter
     return _stream_enhance(tensor_windows(images), lambda: audio,
                            (int(images.shape[2]), int(images.shape[1]), float(frame_rate), int(images.shape[0])),
                            depth, saver, upscale_model, interp_model, multiplier, relay_model, relay_vae,
-                           relay_detail, memory_saver, tag=POST_TAG)
+                           relay_detail, memory_saver, tag=POST_TAG, in_memory=True)
 
 
 class VideoPostStreamSave:

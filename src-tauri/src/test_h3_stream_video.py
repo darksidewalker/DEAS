@@ -650,6 +650,44 @@ class NodeTests(unittest.TestCase):
             with self.assertRaises(MemoryError):
                 module._admit((1, 3, 6, 16, 16), os.environ.get('TMPDIR', str(HERE)), None, 8, 0)
 
+    def test_encoder_memory_follows_the_encoder_and_a_heavy_one_yields_to_a_lighter(self):
+        import sys
+        from unittest.mock import patch
+        module = owned()
+        pixels = 5120 * 2880
+        self.assertLess(module.encoder_memory('hevc_nvenc', pixels), 3 * 1024 ** 3)
+        self.assertGreater(module.encoder_memory('libsvtav1', pixels), 10.8 * 1024 ** 3)
+        self.assertEqual(module.encoder_memory('av1_amf', pixels), pixels * 480)
+        house = types.SimpleNamespace(
+            _animated_image_settings=lambda container: None, _format_filename_prefix=lambda prefix, seed: prefix,
+            _available_encoders=lambda: {'libsvtav1', 'libx264'}, _codec_candidates=lambda codec: ('AV1', 'H.264'),
+            _auto_container_candidates=lambda codec, container: ('MP4',), helper_pyav_video=None,
+            _ENCODER_NAMES={'AV1': ('av1_nvenc', 'libsvtav1'), 'H.264': ('libx264',)},
+            _CONTAINER_EXTENSIONS={'MP4': '.mp4'}, _output_filename=lambda *args: 'x.mp4')
+        self.assertEqual(module.first_encoder_memory(house, 'Auto', 'Auto', pixels), module.encoder_memory('libsvtav1', pixels))
+        tried = []
+        def encode(*args, encoder, working_memory, **kwargs):
+            tried.append((encoder, working_memory))
+            if encoder == 'libsvtav1' or refuse_all:
+                raise module.AdmissionFailure('too big')
+            return ['x.mp4'][:0]
+        folder = types.SimpleNamespace(get_output_directory=lambda: '/out',
+                                       get_save_image_path=lambda *args: ('/out', 'x', 1, '', 'x'))
+        settings = dict(house=house, codec='Auto', container='Auto', frame_rate=24., quality=20, save_metadata=False,
+                        filename_prefix='x', save_output=True, crop_to_audio=False, audio_codec='Auto', audio_bitrate='192k',
+                        save_first_frame=False, save_last_frame=False, seed=None, prompt=None, extra_pnginfo=None,
+                        interrupt=lambda: None, working_memory=7)
+        torch = types.SimpleNamespace(empty=lambda shape: shape)
+        with patch.object(module, 'encode_stream', side_effect=encode), \
+                patch.dict(sys.modules, {'folder_paths': folder, 'torch': torch}):
+            refuse_all = False
+            result = module.publish(None, (1, 3, 2, 16, 16), None, 8, **settings)
+            self.assertEqual(result['ui']['gifs'][0]['codec'], 'H.264')
+            self.assertEqual(tried, [('libsvtav1', 7), ('libx264', 7)])
+            refuse_all = True
+            with self.assertRaisesRegex(MemoryError, 'No encoder fits'):
+                module.publish(None, (1, 3, 2, 16, 16), None, 8, **settings)
+
     @unittest.skipUnless(HAS_TORCH and CORE.is_dir(), 'optional torch/Core absent')
     def test_model_guard(self):
         module = owned()

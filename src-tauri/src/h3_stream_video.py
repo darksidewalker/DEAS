@@ -66,13 +66,49 @@ def available_memory():
     return int(available)
 
 
-def _admit(shape, directory, audio, bit_depth, endpoints):
+class AdmissionFailure(MemoryError):
+    """This encoder does not fit in free RAM; a lighter candidate still may."""
+
+    def __init__(self, message, needed=0):
+        super().__init__(message)
+        self.needed = needed
+
+
+# Peak host bytes per output pixel of one encoder (frame conversion, lookahead, references), measured
+# with this module's settings at 5120x2880 and 1920x1080 (docs/VERIFICATION.md) and rounded up; the
+# constant covers its session. Unmeasured encoders keep the former 40 float RGB frames.
+ENCODER_BYTES_PER_PIXEL = {'h264_nvenc': 130, 'hevc_nvenc': 130, 'av1_nvenc': 180, 'libx264': 230,
+                           'libx265': 290, 'libvpx-vp9': 230, 'libsvtav1': 850}
+ENCODER_BASE_BYTES = 512 * 1024 ** 2
+
+
+def encoder_memory(encoder, pixels):
+    per_pixel = ENCODER_BYTES_PER_PIXEL.get(encoder)
+    return pixels * 3 * 4 * 40 if per_pixel is None else pixels * per_pixel + ENCODER_BASE_BYTES
+
+
+def first_encoder_memory(house, codec, container, pixels):
+    """RAM of the encoder publish() tries first; it re-checks every later candidate itself."""
+    if house._animated_image_settings(container):
+        return encoder_memory(None, pixels)
+    available = house._available_encoders()
+    for selected in (*house._codec_candidates(codec), 'H.264'):
+        for encoder in house._ENCODER_NAMES[selected]:
+            if encoder in available:
+                return encoder_memory(encoder, pixels)
+    return encoder_memory(None, pixels)
+
+
+def _admit(shape, directory, audio, bit_depth, endpoints, encoder=None, working_memory=0):
     frame = shape[3] * shape[4] * 3
     audio_bytes = 0 if audio is None else audio[0].nbytes
-    # Decoder activations are Core-owned; reserve frame conversion and codec queues here.
-    memory = frame * 4 * 40 + audio_bytes * 2 + endpoints * frame * 4
-    if memory > available_memory() * .75:
-        raise MemoryError('Insufficient available RAM for bounded H3 export buffers')
+    # Decoder activations are Core-owned; reserve frame conversion and codec queues here, plus
+    # what the caller's own frame windows will hold (`working_memory`).
+    memory = encoder_memory(encoder, shape[3] * shape[4]) + audio_bytes * 2 + endpoints * frame * 4 + working_memory
+    available = available_memory()
+    if memory > available - min(2 * 1024 ** 3, available // 4):
+        raise AdmissionFailure(f'{encoder or "The encoder"} needs about {memory / 2**30:.1f} GiB free RAM at '
+                               f'{shape[4]}x{shape[3]}; {available / 2**30:.1f} GiB is free', memory)
     required_disk = frame * shape[2] * (2 if bit_depth == 10 else 1) + audio_bytes * 2 + endpoints * frame * 4
     if required_disk > shutil.disk_usage(directory).free * .75:
         raise OSError(errno.ENOSPC, 'Insufficient free disk for private H3 export')
@@ -189,7 +225,7 @@ def encode_stream(decode, shape, output_path, helper, *, container_name, encoder
                   frame_rate, bit_depth, quality, audio=None, audio_encoder=None,
                   audio_bitrate='192k', metadata=None, interrupt=lambda: None,
                   crop_to_audio=False, save_first_frame=False, save_last_frame=False,
-                  metadata_strict=True, on_warning=None):
+                  metadata_strict=True, on_warning=None, working_memory=0):
     """Decode anew for this attempt; publish only validated output, never overwrite.
 
     With metadata_strict False a metadata-tag round-trip problem is reported through
@@ -213,7 +249,8 @@ def encode_stream(decode, shape, output_path, helper, *, container_name, encoder
         count = min(count, math.ceil(Fraction(audio[0].shape[1], audio[1]) * rate))
     if count <= 0:
         raise ValueError('Video has no frames')
-    _admit(shape, target.parent, audio, bit_depth, int(save_first_frame) + int(save_last_frame))
+    _admit(shape, target.parent, audio, bit_depth, int(save_first_frame) + int(save_last_frame),
+           encoder, working_memory)
     published = []
     interrupt()
     with tempfile.TemporaryDirectory(prefix='.deas-h3-', dir=target.parent) as directory:
@@ -505,7 +542,7 @@ def decode_wan_stream(model, latent, sink, interrupt, count_cache):
 def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate, quality,
             save_metadata, filename_prefix, save_output, crop_to_audio, audio_codec, audio_bitrate,
             save_first_frame, save_last_frame, seed, prompt, extra_pnginfo, interrupt,
-            log_tag='DEAS H3 Streaming Video Save'):
+            log_tag='DEAS H3 Streaming Video Save', working_memory=0):
     """Encode `decode(sink)` with the house codec/container candidates and publish the first
     validated file under the house naming; returns the node result (empty IMAGE, filename).
 
@@ -517,7 +554,7 @@ def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate,
     directory, name, counter, subfolder, _ = folder_paths.get_save_image_path(prefix, output_dir, shape[4], shape[3])
     metadata = house._metadata_file(prompt, extra_pnginfo) if save_metadata else None
     available = house._available_encoders()
-    errors = []
+    errors, refused = [], None
     animated = house._animated_image_settings(container)
     candidates = []
     if animated:
@@ -552,6 +589,7 @@ def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate,
                 crop_to_audio=False if animated else crop_to_audio,
                 save_first_frame=save_first_frame, save_last_frame=save_last_frame,
                 metadata_strict=not lenient_metadata or bool(animated),
+                working_memory=working_memory,
                 on_warning=lambda note: print(f'[{log_tag}] WARN published '
                                               f'without full container provenance: {note}',
                                               flush=True))
@@ -562,6 +600,14 @@ def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate,
                       f'trying the next one: {reason} (stage: {error.stage}, diagnosis: '
                       f'{error.diagnosis})', flush=True)
             errors.append(reason)
+            continue
+        except AdmissionFailure as error:
+            # Refused before any frame was decoded: a lighter encoder may still fit.
+            if f'{encoder}: too little RAM' not in errors:
+                errors.append(f'{encoder}: too little RAM')
+                print(f'[{log_tag}] WARN skipping {encoder}: {error}', flush=True)
+            if refused is None or error.needed < refused.needed:
+                refused = error
             continue
         output_type = 'output' if save_output else 'temp'
         mime = animated[2] if animated else {'MP4': 'video/mp4', 'WebM': 'video/webm', 'MKV': 'video/x-matroska'}[target]
@@ -576,6 +622,9 @@ def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate,
         else:
             ui['gifs'] = [asset]
         return {'ui': ui, 'result': (torch.empty((0, shape[3], shape[4], 3)), str(path))}
+    if refused is not None:
+        raise MemoryError(f'No encoder fits in free RAM. The lightest: {refused}. Choose a smaller output '
+                          'size or close other programs. Tried: ' + ' | '.join(errors)) from refused
     raise RuntimeError('No usable H3 streaming encoder: ' + ' | '.join(errors))
 
 

@@ -148,6 +148,20 @@ mod tests {
         );
     }
     #[test]
+    fn ram_reserve_python_sizing_contract() {
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let output = std::process::Command::new(python)
+            .args(["-B", "src/test_ram_reserve.py"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("Python is required for bundled adapter tests");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    #[test]
     #[ignore = "exports the native HF1 graph for an installed-Core validation probe"]
     fn dump_sam3_video_graph() {
         println!("{}", crate::jobs::compile(&intent()).unwrap());

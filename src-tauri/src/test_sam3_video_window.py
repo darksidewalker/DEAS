@@ -134,12 +134,30 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(window.enhance_output_size(65, 49, 1.5), (98, 74))
         self.assertEqual([window.enhance_total_frames(n, m) for n, m in [(3600, 1), (3600, 2), (1, 4), (10, 4)]],
                          [3600, 7199, 1, 37])
-        roomy = window.enhance_window_frames(1280, 720, 2.0, 1, 54_000_000_000)
-        self.assertEqual(roomy, window.ENHANCE_WINDOW_CAP)
-        tight = window.enhance_window_frames(1920, 1080, 4.0, 2, 64_000_000_000)
-        self.assertTrue(0 < tight < roomy, tight)
-        self.assertLess(window.enhance_window_frames(1920, 1080, 4.0, 4, 64_000_000_000), tight)
-        self.assertEqual(window.enhance_window_frames(1920, 1080, 4.0, 2, 10**9), 0)
+        def frames(available, *args, **kwargs):
+            return window.enhance_window_frames(lambda n: window.enhance_memory(*args, n, **kwargs), available)
+        gib = 1024 ** 3
+        self.assertEqual(frames(54 * gib, 1280, 720, 2.0, 1), window.ENHANCE_WINDOW_CAP)
+        tight = frames(64 * gib, 1920, 1080, 4.0, 2)
+        self.assertTrue(0 < tight < window.ENHANCE_WINDOW_CAP, tight)
+        self.assertLess(frames(64 * gib, 1920, 1080, 4.0, 4), tight)
+        self.assertEqual(frames(gib, 1920, 1080, 4.0, 2), 0)
+        self.assertLess(frames(64 * gib, 1920, 1080, 4.0, 2, encoder=10 * gib), tight)
+        # Scarce RAM still allows a short window, and always leaves the margin free.
+        memory = lambda n: window.enhance_memory(2560, 1440, 2.0, 1, n, 3 * gib, True)
+        short = window.enhance_window_frames(memory, 9 * gib)
+        self.assertTrue(1 <= short <= window.ENHANCE_SHORT_WINDOW, short)
+        self.assertLessEqual(memory(short), 7 * gib)
+
+    def test_relay_plan_fits_a_5k_generation_in_a_released_host_and_counts_interpolation(self):
+        gib = 1024 ** 3
+        plain = window.relay_memory(2560, 1440, 2, 277, 16, 1, 3 * gib, True)
+        self.assertLess(plain + window.STREAM_MARGIN, 11 * gib)
+        self.assertGreater(plain, 3 * gib + 16 * 5120 * 2880 * 12)
+        self.assertGreater(window.relay_memory(2560, 1440, 2, 277, 16, 2, 3 * gib, True), plain)
+        self.assertGreater(window.relay_memory(2560, 1440, 2, 277, 16, 1, 3 * gib, False), plain)
+        self.assertEqual(window.spendable_memory(4 * gib), 3 * gib)
+        self.assertEqual(window.spendable_memory(40 * gib), 38 * gib)
 
     def test_stream_window_frames_fit_half_the_admission_budget_and_cap(self):
         one = window.window_estimate(1920, 1088, 1, 4)
@@ -378,7 +396,10 @@ class RelayMemorySaverTests(unittest.TestCase):
     def _stub_modules(vsr):
         comfy, ldm, wan = type(sys)("comfy"), type(sys)("comfy.ldm"), type(sys)("comfy.ldm.wan")
         comfy.ldm, ldm.wan, wan.model_vsr = ldm, wan, vsr
-        return {"comfy": comfy, "comfy.ldm": ldm, "comfy.ldm.wan": wan, "comfy.ldm.wan.model_vsr": vsr}
+        cli = type(sys)("comfy.cli_args")
+        cli.args = type("Args", (), {})()  # an older Core without the memory compiler option
+        return {"comfy": comfy, "comfy.ldm": ldm, "comfy.ldm.wan": wan, "comfy.ldm.wan.model_vsr": vsr,
+                "comfy.cli_args": cli}
 
     def test_the_helper_sets_the_saver_constants_and_restores_afterwards(self):
         vsr = self._stub_vsr()
@@ -395,6 +416,17 @@ class RelayMemorySaverTests(unittest.TestCase):
                 with window.relay_memory_saver(True):
                     raise RuntimeError("oom")
             self.assertEqual((vsr.RELAY_WAN_CHUNK_TOKENS, vsr.RELAY_WAN_CACHE_KEYFRAMES), (32768, 7))
+
+    def test_core_memory_compiler_is_off_only_while_the_saver_runs(self):
+        from types import ModuleType, SimpleNamespace
+        cli = ModuleType("comfy.cli_args")
+        cli.args = SimpleNamespace(disable_comfy_compiler=False)
+        with patch.dict(sys.modules, {**self._stub_modules(self._stub_vsr()), "comfy.cli_args": cli}):
+            with self.assertRaises(RuntimeError):
+                with window.relay_memory_saver(True):
+                    self.assertTrue(cli.args.disable_comfy_compiler)
+                    raise RuntimeError("oom")
+            self.assertFalse(cli.args.disable_comfy_compiler)
 
     def test_disabled_and_missing_core_are_noops(self):
         vsr = self._stub_vsr()
@@ -685,7 +717,8 @@ class CoreWindowTests(unittest.TestCase):
                      filename_prefix="chunked", save_output=True)
         with patch("folder_paths.get_input_directory", return_value=self.root), \
                 patch.object(window, "_stream_module", return_value=SimpleNamespace(
-                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink,
+                    first_encoder_memory=lambda *args: 0)), \
                 patch.object(window, "stream_window_frames", return_value=window_frames):
             window.stream_source_save(InputImpl.VideoFromFile(source), start, duration, 2, saver, refine)
         return recorded, published
@@ -1488,7 +1521,8 @@ class CoreEnhanceTests(unittest.TestCase):
                      filename_prefix="enhanced", save_output=True)
         with patch("folder_paths.get_input_directory", return_value=self.root), \
                 patch.object(window, "_stream_module", return_value=SimpleNamespace(
-                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink,
+                    first_encoder_memory=lambda *args: 0)), \
                 patch.object(window, "enhance_window_frames", return_value=window_frames):
             window.VideoEnhanceStreamSave().save(video or InputImpl.VideoFromFile(source or self.source), upscale_model=upscale,
                                                  interp_model=rife, multiplier=multiplier, **saver)
@@ -1611,6 +1645,36 @@ class CoreEnhanceTests(unittest.TestCase):
             self.assertIn("tve", media.metadata.get("prompt", ""))
         self.assertEqual(frames, 47)
 
+    def test_finished_windows_are_released_before_the_next_one_is_made(self):
+        import torch
+        import weakref
+        made, alive = [], []
+        def upscale(model, images, interrupt, batch=4):
+            alive.append(sum(ref() is not None for ref in made))
+            result = images.repeat_interleave(2, 1).repeat_interleave(2, 2)
+            made.append(weakref.ref(result.untyped_storage()))
+            return result
+        class Model:
+            scale = 2.0
+        with patch.object(window, "upscale_frames", side_effect=upscale):
+            recorded, _ = self.post_streamed(torch.rand(20, 48, 64, 3), None, Model(), None, 1, 5)
+        self.assertEqual((len(recorded), alive), (20, [0, 0, 0, 0]))
+
+    def test_idle_models_are_released_before_the_plan_is_refused(self):
+        import torch
+        class Model:
+            scale = 2.0
+        calls = []
+        def reclaim(target, measure=None, tag=""):
+            calls.append((target, tag))
+            return 10 ** 6
+        with patch.object(window, "reclaim_host_memory", side_effect=reclaim):
+            with self.assertRaisesRegex(MemoryError, "one 128x96 frame window, but only .* after releasing"):
+                self.post_streamed(torch.rand(3, 48, 64, 3), None, Model(), None, 1, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertGreater(calls[0][0], window.STREAM_MARGIN)
+        self.assertEqual(calls[0][1], window.POST_TAG)
+
     def test_a_budget_below_one_frame_is_refused_before_decoding(self):
         upscale, _ = self.models()
         with self.assertRaisesRegex(MemoryError, "one 128x96 frame window"):
@@ -1632,7 +1696,8 @@ class CoreEnhanceTests(unittest.TestCase):
         baseline = os.path.join(self.root, "baseline.mp4")
         Path(baseline).write_bytes(b"x")
         with patch.object(window, "_stream_module", return_value=SimpleNamespace(
-                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink,
+                    first_encoder_memory=lambda *args: 0)), \
                 patch.object(window, "enhance_window_frames", return_value=window_frames):
             window.VideoPostStreamSave().save(images, 24.0, baseline, audio=audio, upscale_model=upscale,
                                               interp_model=rife, multiplier=multiplier, **saver)
@@ -1755,7 +1820,8 @@ class CoreRelayTests(unittest.TestCase):
                      filename_prefix="enhanced", save_output=True)
         with patch("folder_paths.get_input_directory", return_value=self.root), \
                 patch.object(window, "_stream_module", return_value=SimpleNamespace(
-                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink,
+                    first_encoder_memory=lambda *args: 0)), \
                 patch.object(window, "enhance_window_frames", return_value=window_frames), \
                 patch.object(nodes, "common_ksampler", side_effect=self.sampler(calls)):
             window.VideoEnhanceStreamSave().save(InputImpl.VideoFromFile(self.source), relay_model=model or self.model(),
@@ -1821,7 +1887,8 @@ class CoreRelayTests(unittest.TestCase):
                 baseline = os.path.join(self.root, "baseline.mp4")
                 Path(baseline).write_bytes(b"x")
                 with patch.object(window, "_stream_module", return_value=SimpleNamespace(
-                            _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                            _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink,
+                    first_encoder_memory=lambda *args: 0)), \
                         patch.object(window, "enhance_window_frames", return_value=window_frames), \
                         patch.object(nodes, "common_ksampler", side_effect=self.sampler(calls)):
                     window.VideoPostStreamSave().save(images, 24.0, baseline, relay_model=self.model(), relay_vae=vae,
@@ -1841,8 +1908,65 @@ class CoreRelayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "both its model and its Flash decoder"):
             window.stream_enhance_save(None, {}, relay_model=self.model())
 
+    def test_short_vram_retries_the_keyframe_model_with_its_cache_in_ram(self):
+        import comfy.ldm.wan.model_vsr as vsr
+        import comfy.model_management as mm
+        import torch
+        original, attempts = vsr.RelayVSRSelfAttention.forward, []
+        def latent(model, keyframes):
+            attempts.append(vsr.RelayVSRSelfAttention.forward is not original)
+            if len(attempts) <= failures:
+                raise mm.OOM_EXCEPTION("CUDA")
+            return "latent"
+        model, keyframes = self.model(), torch.zeros(4, 48, 64, 3)
+        with patch.object(window, "relay_keyframe_latent", side_effect=latent), \
+                patch.object(window, "relay_cache_bytes", return_value=10 ** 9), \
+                patch.object(window, "reclaim_host_memory", side_effect=lambda *a, **k: free):
+            for failures, free, outcome in [(0, 0, "latent"), (1, 10 ** 10, "latent"),
+                                            (2, 10 ** 10, "not enough VRAM for RelayVSR on 64x48"), (1, 10 ** 9, "cache to RAM needs")]:
+                with self.subTest(failures=failures, free=free):
+                    attempts.clear()
+                    if outcome == "latent":
+                        self.assertEqual(window.relay_keyframes_fitted(model, keyframes, True, "T"), "latent")
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, outcome):
+                            window.relay_keyframes_fitted(model, keyframes, True, "T")
+                    self.assertEqual(attempts, [False, True][:1 if failures == 0 or free == 10 ** 9 else 2])
+                    self.assertIs(vsr.RelayVSRSelfAttention.forward, original)
+
+    def test_the_attention_cache_size_follows_the_factor(self):
+        from types import SimpleNamespace
+        def size(stride):
+            return window.relay_cache_bytes(SimpleNamespace(latent_stride=stride, num_heads=24, dim=3072, blocks=range(30)), 1440, 2560)
+        self.assertAlmostEqual(size(8) / 1024 ** 3, 7.5, delta=0.3)
+        self.assertEqual(size(4), 4 * size(8))
+
+    def test_the_attention_cache_in_ram_gives_identical_results(self):
+        import comfy.ldm.wan.model_vsr as vsr
+        import comfy.ops
+        import torch
+        torch.manual_seed(1)
+        model = vsr.RelayVSRWanModel(upscale_factor=2, patch_size=(1, 2, 2), in_dim=48, out_dim=48, dim=96, ffn_dim=128,
+                                     freq_dim=32, text_dim=16, text_len=8, num_heads=4, num_layers=2,
+                                     operations=comfy.ops.disable_weight_init, device="cpu", dtype=torch.float32)
+        for value in (*model.parameters(), *model.buffers()):
+            torch.nn.init.normal_(value, std=0.05)
+        inputs = (torch.randn(1, 48, 7, 6, 8), torch.tensor([500.0]), torch.randn(1, 8, 16))
+        lq = torch.rand(1, 3, 7, 48, 64)
+        stores, plain = [], vsr.RelayVSRSelfAttention.forward
+        def spy(module, x, freqs, cache, start, store, transformer_options={}):
+            stores.append(cache is not None and store)
+            return plain(module, x, freqs, cache, start, store, transformer_options=transformer_options)
+        with torch.no_grad(), patch.object(vsr, "RELAY_WAN_CHUNK_TOKENS", 1), patch.object(vsr, "RELAY_WAN_CACHE_KEYFRAMES", 0):
+            expected = model(*inputs, lq_pixels=lq, transformer_options={})
+            with patch.object(vsr.RelayVSRSelfAttention, "forward", spy), window.relay_cache_on_host():
+                got = model(*inputs, lq_pixels=lq, transformer_options={})
+        self.assertTrue(any(stores), "the chunked pass must use the cache")
+        self.assertTrue(torch.isfinite(expected).all() and expected.abs().max() > 0)
+        self.assertTrue(torch.equal(got, expected))
+
     def test_a_budget_below_the_keyframes_is_refused_before_decoding(self):
-        with patch.object(window, "available_memory", return_value=10**6):
+        with patch.object(window, "reclaim_host_memory", return_value=10**6):
             with self.assertRaisesRegex(MemoryError, "RelayVSR needs about"):
                 self.streamed(self.flash(), 1.0, 7)
 

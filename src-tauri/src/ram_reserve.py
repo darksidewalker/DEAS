@@ -99,6 +99,27 @@ def reserve(need, keep=()):
                 "" if after >= target else "; still short, the stage may swap")
 
 
+def decode_bytes(latent, vae):
+    """Bytes of the frames `vae` decodes from this latent, 0 when it cannot say.
+
+    The prepared graph only knows the requested canvas; a latent upscale in between (H3 Regenerate
+    800x448 -> 2560x1440) makes the decode ten times larger than that."""
+    samples = latent.get("samples") if isinstance(latent, dict) else None
+    size = getattr(getattr(vae, "first_stage_model", None), "decode_output_shape", None)
+    if samples is None or size is None:
+        return 0
+    try:
+        if getattr(samples, "is_nested", False):  # video + audio
+            samples = samples.unbind()[0]
+        total = model_management.intermediate_dtype().itemsize
+        for edge in size(samples.shape):
+            total *= int(edge)
+        return total
+    except Exception:
+        logging.warning("%s cannot size this decode; using the requested canvas", _LOG, exc_info=True)
+        return 0
+
+
 class RamReserve:
     @classmethod
     def INPUT_TYPES(cls):
@@ -119,7 +140,7 @@ class RamReserve:
     CATEGORY = "DEAS/internal"
 
     def run(self, value, extra_bytes=0, images=None, scale=1, keep=None):
-        need = int(extra_bytes)
+        need = max(int(extra_bytes), decode_bytes(value, keep))
         if images is not None and hasattr(images, "shape") and len(images.shape) == 4:
             frames, height, width, channels = images.shape
             element = model_management.intermediate_dtype().itemsize
