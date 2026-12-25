@@ -1137,7 +1137,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const measuring=useRef(false);
  async function runPost(only:NonNullable<ReturnType<typeof postFor>>,upscaleOnly=false){
   if(measuring.current)return;
-  try{let size=only.size;if(!size){measuring.current=true;try{size=await pictureSize(only.src);}finally{measuring.current=false;}}await run({...only,size,...(upscaleOnly?{upscaleOnly}:{})});}
+  try{let size=only.size;if(!size){measuring.current=true;try{size=await pictureSize(only.src);}finally{measuring.current=false;}}const done=await run({...only,size,...(upscaleOnly?{upscaleOnly}:{})});
+   // The chosen scale did not fit the canvas limit: say which one was used.
+   const fit=upWithin(size);if(done&&fit.width!==up(size).width)setMoreResult(t('studio.run.post.fitted',{scale:String(+(fit.width/size.width).toFixed(2)),chosen:String(upscale),width:String(fit.width),height:String(fit.height)}));}
   catch(e){setError(e instanceof Error?e.message:String(e));}
  }
  /** `only` = Post-process: the refine/upscale pass alone on that image (an image-to-image job), without a first generation. */

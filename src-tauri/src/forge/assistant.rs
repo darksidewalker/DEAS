@@ -1472,8 +1472,11 @@ async fn answer(
     if reply.trim().is_empty() && !stop.load(Ordering::Relaxed) {
         return Err("The model returned an empty answer.".into());
     }
-    // A retry stopped before its first word: the old answer, still on disk, stays.
-    if let Some(old) = replaced.last().filter(|_| reply.trim().is_empty()) {
+    // A stopped retry never replaces a whole answer with a part of one: the old one, still on disk, stays.
+    if let Some(old) = replaced
+        .last()
+        .filter(|_| stop.load(Ordering::Relaxed) || reply.trim().is_empty())
+    {
         emit(ChatEvent::Done {
             message: old.clone(),
         });
@@ -2487,6 +2490,42 @@ mod tests {
         assert_eq!(saved.messages.len(), 2);
         assert_eq!(saved.messages[1].content, "a good answer");
         assert_eq!(stopped.unwrap().content, "a good answer");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_retry_stopped_after_a_few_words_brings_the_old_answer_back() {
+        use chat::tests::{complete, fixture};
+        let root = temp_root();
+        for retry in [true, false] {
+            let (id, request) = answered_chat(&root, retry);
+            let (url, _received, server) = fixture(vec![complete(&format!(
+                "data: {}\n\ndata: {}\n\n",
+                json!({"choices":[{"delta":{"content":"Only a few"}}]}),
+                json!({"choices":[{"delta":{"content":" words"},"finish_reason":"stop"}]})
+            ))])
+            .await;
+            let config = LlmConfig {
+                provider: Provider::Openai,
+                base_url: url,
+                api_key: String::new(),
+            };
+            let mut seen = String::new();
+            let answer = send(&root, &routing_data(), &config, request, &mut |event| {
+                if let ChatEvent::Text { text } = event {
+                    seen.push_str(&text);
+                    native_chat_cancel(id.clone());
+                }
+            })
+            .await
+            .unwrap();
+            server.abort();
+            assert!(seen.starts_with("Only a few"), "{seen}");
+            let last = load(&root, &id).unwrap().messages.pop().unwrap().content;
+            assert_eq!(last, answer.content);
+            // Without a retry there is no old answer to this question: what was written stays.
+            assert_eq!(last == "a good answer", retry, "{last}");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -56,7 +56,7 @@ export interface NativeUnfinishedInstall extends NativeInterrupted {request:Nati
 /** Bytes; `low` still fits, `short` is refused natively. */
 export interface NativeSpace {free:number;needed:number;level:'ok'|'low'|'short'}
 export interface NativeTool {id:'git'|'ffmpeg';source:'system'|'managed'|'missing';missing:string[];installable:boolean;hint:string|null}
-export interface NativeEnvironmentInfo {nodepack:{reference:string;revision:string}|null;tools:NativeTool[];interrupted:NativeInterrupted|null;space:{comfy:NativeSpace;torch:NativeSpace;reinstall:NativeSpace}|null}
+export interface NativeEnvironmentInfo {nodepack:{reference:string;revision:string}|null;/** The fixed tag or commit an update keeps ComfyUI on; absent for a branch. */comfyPin?:string|null;tools:NativeTool[];interrupted:NativeInterrupted|null;space:{comfy:NativeSpace;torch:NativeSpace;reinstall:NativeSpace}|null}
 export const defaultNodepackRef='main';
 /** Same letters as the native check; empty = the default. */
 export const validNodepackRef=(value:string)=>/^[\w./-]{0,120}$/.test(value.trim())&&!value.trim().startsWith('-')&&!value.includes('..');

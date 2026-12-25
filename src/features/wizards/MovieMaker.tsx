@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { LORA_STRENGTH, SCENE_FAMILIES, musicPerScene, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
+import { LORA_STRENGTH, SCENE_FAMILIES, followMusic, type MusicMade, musicPerScene, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
 import type { LlmModel } from '../../lib/llm';
 import { applyMusic, applyPlan, inputsLine, actualSeconds, withoutPlanPlacements, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
 import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestRevision, requestScene } from '../../lib/movieStoryRun';
@@ -16,7 +16,7 @@ import { MUSIC_BPM, MUSIC_PRESETS, musicPreset, presetDialect, presetName, style
 import { MOVIE_RESOLUTIONS, modelVariant, movieRender, movieSize, shotSampling } from '../../lib/movieRender';
 import { SHOT_FAMILY } from '../../lib/movieSegments';
 import { aceLanguages } from '../../lib/musicIntent';
-import { forgetPref, isString, readPref, usePref, writePref } from '../../lib/preferences';
+import { forgetPref, isString, rawPref, readPref, usePref, writePref } from '../../lib/preferences';
 import { cancelForge, forgeError, forgeModels, type ForgeModels } from '../../lib/forge';
 import { forgeMusic, musicWriterApplies } from '../../lib/movieMusicForge';
 import { forgeCanvas, sceneForgeJob, type SceneForgeSettings } from '../../lib/movieForge';
@@ -39,11 +39,13 @@ import { MoviePlanPreview } from './MoviePlanPreview';
 import '../downloads/installedGallery.css';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
 import { modelsForFamilies, type WizardHandoff, type WizardModel, type WizardRun } from '../../lib/wizards';
-import { checkMovie, listMovies, newMovieId, openMovie, saveMovie, type MovieCheck, type MovieList } from '../../lib/movies';
+import { checkMovie, listMovies, newMovieId, openMovie, keepUnreadableDraft, saveMovie, type MovieCheck, type MovieList } from '../../lib/movies';
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** The movie being edited survives leaving the tab, switching wizards and restarting the app (saved movies stay explicit files). */
 const DRAFT_KEY = 'wizards.movie.draft';
+/** A draft this version cannot read waits here until it is a file beside the saved movies. */
+const UNREADABLE_KEY = 'wizards.movie.draftUnreadable';
 const DRAFT_MAX_CHARS = 2_000_000;
 type MovieDraft = { movie: MovieManifest; dirty: boolean };
 /** The planner's context window per language model (`provider:id`), chosen next to the model. */
@@ -106,7 +108,14 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const { t, locale } = useI18n();
   const native = isTauri();
   const restored = useRef<MovieDraft | null | undefined>(undefined);
-  if (restored.current === undefined) restored.current = readDraft();
+  const unreadable = useRef<string | null>(null);
+  if (restored.current === undefined) {
+    restored.current = readDraft();
+    const text = restored.current ? null : rawPref(DRAFT_KEY);
+    unreadable.current = text && text !== 'null' ? text : readPref(UNREADABLE_KEY, null, isString);
+    // The new draft takes the old one's place within moments.
+    if (unreadable.current) { forgetPref(DRAFT_KEY); writePref(UNREADABLE_KEY, unreadable.current); }
+  }
   const [movie, setMovie] = useState<MovieManifest>(() => restored.current?.movie ?? newMovie(newMovieId(), ''));
   const [dirty, setDirty] = useState(() => restored.current?.dirty ?? false);
   const [draft, setDraft] = useState(1);
@@ -114,6 +123,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const openSeq = useRef(0);
   const movieRef = useRef(movie); movieRef.current = movie;
   const epochsRef = useRef<Map<string, number>>(new Map());
+  const musicMade = useRef<Map<string, MusicMade>>(new Map());
   // Every change is kept as the working draft (debounced); a saved movie file is still only written by *Save movie*.
   useEffect(() => {
     const id = window.setTimeout(() => { const text = JSON.stringify({ movie, dirty }); if (text.length <= DRAFT_MAX_CHARS) writePref(DRAFT_KEY, { movie, dirty }); else forgetPref(DRAFT_KEY); }, 300);
@@ -121,6 +131,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   }, [movie, dirty]);
   const latest = useRef({ movie, dirty }); latest.current = { movie, dirty };
   const updateMovie = (next: MovieManifest, nextDirty: boolean, freshDraft = false) => {
+    // Music for the scenes switched back before anything was made again: they are up to date again.
+    if (freshDraft) musicMade.current = new Map(); else next = followMusic(movieRef.current, next, musicMade.current);
     epochsRef.current = freshDraft ? new Map() : advanceItemEpochs(movieRef.current, next, epochsRef.current);
     movieRef.current = next;
     latest.current = { movie: next, dirty: nextDirty };
@@ -128,6 +140,13 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     setDirty(nextDirty);
   };
   useEffect(() => () => { const d = latest.current; if (JSON.stringify(d).length <= DRAFT_MAX_CHARS) writePref(DRAFT_KEY, d); }, []);
+  useEffect(() => {
+    const text = unreadable.current;
+    if (!text) return;
+    unreadable.current = null;
+    if (!native) { setError(t('wizards.movie.draftHeld')); return; }
+    void keepUnreadableDraft(text).then(path => { forgetPref(UNREADABLE_KEY); setError(t('wizards.movie.draftKept', { path })); }, () => setError(t('wizards.movie.draftHeld')));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [saved, setSaved] = useState<MovieList | null>(null);
   const [note, setNote] = useState(() => restored.current?.dirty ? t('wizards.movie.restored') : '');
   const [error, setError] = useState('');
@@ -770,6 +789,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       const r = await mixMusic(musicPlan);
       if (mixRef.current !== mine || !canCompleteMix(draftRef.current, movieRef.current, epochsRef.current, mine.submitted)) {
         if (mixRef.current === mine && autoRunRef.current) { autoRunRef.current = false; setAutoRun(false); }
+        // Never drop a finished mix silently, as for the film.
+        if (mixRef.current === mine && draftRef.current === mine.submitted.draft) setNote(t('wizards.movie.music.changed'));
         return;
       }
       updateMovie(recordScore(movieRef.current, r), true);

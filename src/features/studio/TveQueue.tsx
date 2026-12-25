@@ -8,7 +8,7 @@ import { rateOf } from '../../lib/frameStep';
 import { TrimStrip } from './TrimStrip';
 import { FinishOutput, TrimmedPreview, readFinishSettings } from './TveFinish';
 import { runPlan, type ItemRun, type RunDeps } from '../../lib/tveRun';
-import { pollWorkbench, readCurrentWorkbench, runWorkbenchJob, stopWorkbenchJob, type JobStatus } from '../../lib/jobs';
+import { pollWorkbench, readCurrentWorkbench, runWorkbenchJob, stopWorkbenchJob, withdrawWorkbenchRun, type JobStatus } from '../../lib/jobs';
 import { inspectVideoPostPath, uploadVideoPostSource } from '../../lib/videoPost';
 import { cancelFinish, finishStatus, startFinish } from '../../lib/tveFinish';
 import { defaultVideoOutput, isVideoOutput, type VideoOutput } from '../../lib/videoIntent';
@@ -70,11 +70,13 @@ export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaIte
     const okInfos: Record<string, { seconds: number; hasAudio: boolean }> = {};
     for (const [k, v] of Object.entries(infos)) if (v !== 'error') okInfos[k] = { seconds: v.seconds, hasAudio: v.hasAudio };
     const { imageFormat, imageCompression, ...output } = readPref<VideoOutput>('studio.tve.output', defaultVideoOutput, isVideoOutput); void imageFormat; void imageCompression;
+    let ticket = '';
     const deps: RunDeps = {
       inspect: path => inspectVideoPostPath(path),
       upload: sourceId => uploadVideoPostSource(endpoint, sourceId),
       epoch: async () => (await readCurrentWorkbench()).admissionEpoch,
-      submit: async (intent, epoch) => { const job = await runWorkbenchJob(endpoint, intent, epoch); announceWorkbenchAdmission(); return job; },
+      submit: async (intent, epoch) => { ticket = crypto.randomUUID(); const job = await runWorkbenchJob(endpoint, intent, epoch, ticket); announceWorkbenchAdmission(); return job; },
+      withdraw: () => withdrawWorkbenchRun(ticket),
       poll: async () => (await pollWorkbench()).jobs,
       stopJob: job => stopWorkbenchJob(job),
       outputPath: finalVideo,

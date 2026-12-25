@@ -731,6 +731,31 @@ pub fn native_movie_save(app: tauri::AppHandle, manifest: String) -> Result<Stri
     logged("save", dir(&app).and_then(|d| save(&d, &manifest)))
 }
 
+/// Keeps a working draft this version cannot read, as it is, beside the saved movies (never listed as one). Returns where.
+pub fn keep_draft(dir: &Path, text: &str) -> Result<String, String> {
+    if text.len() > MAX_BYTES {
+        return Err("MOVIE_TOO_LARGE".into());
+    }
+    let folder = dir.join("unreadable-drafts");
+    std::fs::create_dir_all(&folder).map_err(|_| "MOVIE_WRITE".to_owned())?;
+    let mut file = tempfile::Builder::new()
+        .prefix("draft-")
+        .suffix(".json")
+        .tempfile_in(&folder)
+        .map_err(|_| "MOVIE_WRITE".to_owned())?;
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|_| "MOVIE_WRITE".to_owned())?;
+    let (_, path) = file.keep().map_err(|_| "MOVIE_WRITE".to_owned())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+#[tauri::command]
+pub fn native_movie_keep_draft(app: tauri::AppHandle, text: String) -> Result<String, String> {
+    let kept = logged("keep-draft", dir(&app).and_then(|d| keep_draft(&d, &text)))?;
+    crate::logs::push(crate::logs::Source::Deas, "WARN: Movie Maker operation=keep-draft an unreadable working draft was kept in the movies folder");
+    Ok(kept)
+}
+
 #[cfg(test)]
 #[path = "movie_store_tests.rs"]
 mod tests;

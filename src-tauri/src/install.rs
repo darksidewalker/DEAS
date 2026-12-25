@@ -363,6 +363,8 @@ pub enum UpdateScope {
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentInfo {
     pub nodepack: Option<NodepackInfo>,
+    /// The tag or commit this environment was installed with; an update keeps ComfyUI there.
+    pub comfy_pin: Option<String>,
     pub tools: Vec<crate::managed_tools::Tool>,
     pub interrupted: Option<Interrupted>,
     pub space: Option<UpdateSpace>,
@@ -548,6 +550,19 @@ fn validate_ref(reference: &str) -> Result<(), String> {
         return Err("ComfyUI ref must be a branch, tag or commit (for example master); no command options or URLs".into());
     }
     Ok(())
+}
+/// ComfyUI's own branch: what an update follows unless a fixed version was typed.
+const COMFY_REF: &str = "master";
+/// A tag (`v0.48.0`) or commit names one version for ever; a branch moves.
+fn is_fixed_ref(reference: &str) -> bool {
+    let commit =
+        (7..=40).contains(&reference.len()) && reference.bytes().all(|b| b.is_ascii_hexdigit());
+    let version = reference.strip_prefix('v').unwrap_or(reference);
+    let tag = version.contains('.')
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    commit || tag
 }
 /// `main` and an empty text are the default and are stored as absent, so plain plans stay
 /// byte-identical to those of older DEAS versions.
@@ -1354,6 +1369,10 @@ impl Engine {
         });
         EnvironmentInfo {
             nodepack,
+            comfy_pin: plan
+                .as_ref()
+                .map(|plan| plan.request.comfy_ref.clone())
+                .filter(|reference| is_fixed_ref(reference)),
             tools: crate::managed_tools::status(root.as_deref()),
             interrupted: root
                 .as_deref()
@@ -1400,16 +1419,18 @@ impl Engine {
         confirmed: bool,
         scope: UpdateScope,
     ) -> Result<Status, String> {
-        self.update_to(reinstall, confirmed, scope, None)
+        self.update_to(reinstall, confirmed, scope, None, false)
     }
     /// Update (`reinstall=false`) or rebuild the venv of (`reinstall=true`) the open environment.
-    /// `nodepack` changes the recorded DaSiWa node-pack ref; `None` keeps it.
+    /// `nodepack` changes the recorded DaSiWa node-pack ref; `None` keeps it. `comfy_latest` lets go
+    /// of a fixed ComfyUI version; without it the environment stays on the one it was installed with.
     fn update_to(
         &self,
         mut reinstall: bool,
         confirmed: bool,
         scope: UpdateScope,
         nodepack: Option<&str>,
+        comfy_latest: bool,
     ) -> Result<Status, String> {
         if !confirmed {
             return Err("Explicit confirmation is required".into());
@@ -1430,6 +1451,12 @@ impl Engine {
                 return Err("The node pack can only be changed with a ComfyUI update".into());
             }
             set_nodepack_ref(&mut plan, nodepack_choice(Some(nodepack))?);
+        }
+        if comfy_latest {
+            if reinstall || scope != UpdateScope::Comfy {
+                return Err("The ComfyUI version can only be changed with a ComfyUI update".into());
+            }
+            plan.request.comfy_ref = COMFY_REF.into();
         }
         // Decided before the backend stops; the dialog's earlier answer is not trusted.
         let back = if scope == UpdateScope::Previous {
@@ -1731,7 +1758,7 @@ pub async fn native_install_repair(
     // one-time `pin_repair` token (and nulled `approved`) before the refusal could run.
     update_fence_gate()?;
     let rebuild = app.state::<Engine>().arm_pin_repair(&plan_id, confirmed)?;
-    native_install_update(rebuild, confirmed, None, None, app).await
+    native_install_update(rebuild, confirmed, None, None, None, app).await
 }
 /// §14.6/E14: an agent-API cycle owns the card during a handoff; mutating the environment
 /// then takes the engine out from under it. Extracted so the refusal is testable without a
@@ -1746,6 +1773,7 @@ pub async fn native_install_update(
     confirmed: bool,
     scope: Option<UpdateScope>,
     nodepack_ref: Option<String>,
+    comfy_latest: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<Status, String> {
     // §14.6/E14: entry refusal while the cycle fence holds; no worker is spawned.
@@ -1779,6 +1807,7 @@ pub async fn native_install_update(
                 confirmed,
                 scope.unwrap_or_default(),
                 nodepack_ref.as_deref(),
+                comfy_latest.unwrap_or_default(),
             )?;
             Ok((guard, status))
         })();
@@ -3047,8 +3076,11 @@ fn persist_updated_plan(plan: &Plan) -> Result<(), String> {
     if serde_json::to_value(&expected).map_err(|e| e.to_string())? == actual {
         return Ok(());
     }
-    // Allowed differences: explicit companion upgrades, a chosen node-pack ref and a verified
-    // PyTorch update.
+    // Allowed differences: explicit companion upgrades, a chosen node-pack ref, a fixed ComfyUI
+    // version that was let go of and a verified PyTorch update.
+    if plan.request.comfy_ref == COMFY_REF {
+        expected.request.comfy_ref = COMFY_REF.into();
+    }
     if plan.gguf_ref.is_some() {
         enable_gguf_upgrade(&mut expected);
     }

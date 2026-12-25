@@ -31,7 +31,13 @@ test('Make the movie: scenes in order (a seamless run as one chain from its firs
   assert.deepEqual(nextMovieStep(m, { ...caps, musicModel: false }), { kind: 'blocked', why: 'noMusicModel' });
   m = setMusicFile(m, '/out/bed.flac');
   assert.deepEqual(nextMovieStep(m, caps), { kind: 'mix' });
-  assert.deepEqual(nextMovieStep(setMix(m, { mode: 'h3-reference' }), caps), { kind: 'done' });
+  // Music for the scenes themselves: those made without it are made again.
+  const perScene = setMix(m, { mode: 'h3-reference' });
+  assert.deepEqual(nextMovieStep(perScene, caps), { kind: 'scene', id: 'seg-3', chain: false });
+  assert.deepEqual(nextMovieStep(completeItem(perScene, 'seg-3', { outputId: '/out/seg-3-music.mp4', seconds: 6 }), caps), { kind: 'film' });
+  // A track that still has to be made comes before the scenes that need it.
+  const noTrack = setMusicFile(perScene, null);
+  assert.deepEqual(nextMovieStep(noTrack, caps), { kind: 'music' });
   m = completeItem(m, 'score', { outputId: '/out/film-scored.mp4' });
   assert.deepEqual(nextMovieStep(m, caps), { kind: 'done' });
   // A track Movie Maker generated is made again once what it is sent changed; a chosen file is kept.

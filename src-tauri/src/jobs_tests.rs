@@ -1452,6 +1452,42 @@ async fn a_run_waits_for_its_turn_instead_of_being_refused() {
 }
 
 #[tokio::test]
+async fn one_waiting_run_can_be_withdrawn_without_touching_the_others() {
+    let (base, task) = server(move |path, _| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    let stage = jobs.4.reserve().unwrap();
+    let run = |ticket: &str| {
+        let (jobs, base, ticket) = (jobs.clone(), base.clone(), Some(ticket.to_owned()));
+        tokio::spawn(async move {
+            jobs.workbench_run_as(base, intent(), true, 0, None, ticket)
+                .await
+        })
+    };
+    let (queue, other) = (run("queue"), run("other"));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(!jobs.workbench_withdraw("unknown").unwrap());
+    assert!(jobs.workbench_withdraw("queue").unwrap());
+    let error = queue.await.unwrap().unwrap_err();
+    assert!(error.contains("discarded by Stop"), "{error}");
+    drop(stage);
+    assert_eq!(other.await.unwrap().unwrap()["state"], "queued");
+    // A Run that has its job is stopped as a job.
+    assert!(!jobs.workbench_withdraw("other").unwrap());
+    task.abort();
+}
+
+#[tokio::test]
 async fn workbench_poll_coalesces_concurrent_reads_and_survives_cancelled_waiter() {
     let (base, submission) = server(|path, _| match path.as_str() {
         "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
@@ -1776,6 +1812,7 @@ fn workbench_commands_are_registered_exported_and_local_only() {
         "native_workbench_cancel_pending",
         "native_workbench_interrupt_running",
         "native_workbench_stop",
+        "native_workbench_withdraw",
     ] {
         assert!(main.contains(&format!("deas::{command},")));
         assert!(jobs["commands"]["allow"]

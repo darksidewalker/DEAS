@@ -50,7 +50,7 @@ mod workbench;
 pub use cancel::{native_workbench_cancel_pending, native_workbench_interrupt_running};
 pub use history::{native_jobs_history, native_jobs_history_outputs, native_logs_history_error};
 use observer::watch;
-pub use stop::native_workbench_stop;
+pub use stop::{native_workbench_stop, native_workbench_withdraw};
 #[cfg(test)]
 pub(crate) use workbench::validate_compile_triton;
 pub use workbench::{native_workbench_current, native_workbench_poll, native_workbench_run};
@@ -106,6 +106,8 @@ struct Session {
     admission_epoch: u64,
     stop: Option<tokio::sync::watch::Receiver<Option<Result<Value, String>>>>,
     stop_requested: bool,
+    /// Names a Studio Run for its caller until it has a job (`native_workbench_withdraw`).
+    ticket: Option<String>,
     cancel_attempted: bool,
     interrupt_attempted: bool,
     preparing: Option<String>,

@@ -83,6 +83,7 @@ function fakeDeps(opts: {
       events.push(`poll:${next.map(j => `${j.id}:${j.state}`).join(',')}`);
       return next;
     },
+    withdraw: async () => false,
     stopJob: async (j) => { calls.stopJob.push(j); return { ...j, state: 'cancelled' }; },
     outputPath: (j) => (j.state === 'succeeded' ? `/enhanced/${j.id}.mp4` : undefined),
     startFinish: opts.startFinish ?? (async (request) => {
@@ -119,6 +120,21 @@ describe('an unclear status answer', () => {
     const fake = fakeDeps({ pollQueue: Array.from({ length: 200 }, () => [job('job-1', 'unknown')]) });
     expect((await run(plan, ctx, fake)).result.a.state).toBe('failed');
     expect(fake.calls.poll).toBe(UNKNOWN_READS);
+  });
+});
+
+describe('Stop while a job waits for its turn', () => {
+  it('withdraws it, sends nothing and stops the rest', async () => {
+    const plan: TveBuiltPlan = { enhance: [{ item: planItem('a'), skipAudioEnhance: false }, { item: planItem('b'), skipAudioEnhance: false }], finish: [], idle: [] };
+    const signal = { stopped: false };
+    const fake = fakeDeps({ wait: () => { signal.stopped = true; } });
+    let refuse!: (e: Error) => void; let withdrawn = 0;
+    fake.deps.submit = () => new Promise((_, reject) => { refuse = reject; });
+    fake.deps.withdraw = async () => { withdrawn++; refuse(new Error('Workbench preparation discarded by Stop')); return true; };
+    const { result } = await run(plan, makeCtx({ infos: infosFor({ a: { seconds: 5, hasAudio: true }, b: { seconds: 5, hasAudio: true } }) }), fake, signal);
+    expect(withdrawn).toBe(1);
+    expect([result.a.state, result.b.state]).toEqual(['stopped', 'stopped']);
+    expect(fake.calls.stopJob).toEqual([]);
   });
 });
 

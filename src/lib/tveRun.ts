@@ -15,7 +15,8 @@ export interface RunDeps {
   inspect(path: string): Promise<{ sourceId?: string; fpsNumerator: number; fpsDenominator: number } | null>;
   upload(sourceId: string): Promise<string>; // backend input name
   epoch(): Promise<number>; // admission epoch
-  submit(intent: VideoEnhanceIntentV1, epoch: number): Promise<JobStatus>;
+  submit(intent: VideoEnhanceIntentV1, epoch: number): Promise<JobStatus>; // may wait for its turn before there is a job
+  withdraw(): Promise<boolean>; // ends that wait; false when the job is already there
   poll(): Promise<JobStatus[]>; // current Workbench jobs
   stopJob(job: JobStatus): Promise<JobStatus>; // the job as the backend sees it afterwards
   outputPath(job: JobStatus): string | undefined; // local path of the job's final video
@@ -121,7 +122,8 @@ export async function runPlan(
       const name = await deps.upload(info.sourceId);
       const epoch = signal.stopped ? 0 : await deps.epoch();
       if (signal.stopped) { stopFromEnhance(i); return runs; }
-      job = await deps.submit({
+      let sent = false;
+      const submission = deps.submit({
         recipeId: 'video-enhance',
         version: 1,
         sourceVideo: name,
@@ -133,7 +135,15 @@ export async function runPlan(
         // extra encode happens before enhancement (P-09d).
         ...(step.item.cut ? { sourceRange: { start: step.item.cut.start, duration: step.item.cut.end - step.item.cut.start } } : {}),
       }, epoch);
+      const settled = submission.then(() => { sent = true; }, () => { sent = true; });
+      while (!sent) {
+        await Promise.race([settled, deps.wait(250)]);
+        if (!sent && signal.stopped) await deps.withdraw().catch(() => false);
+      }
+      job = await submission;
     } catch (e) {
+      // Withdrawn while it waited for its turn: nothing was sent.
+      if (signal.stopped && String(e).includes('discarded by Stop')) { stopFromEnhance(i); return runs; }
       set(key, { state: 'failed', error: e instanceof Error ? e.message : String(e) });
       continue;
     }

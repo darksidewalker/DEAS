@@ -2,6 +2,16 @@
 
 ## 0.4.32 (unreleased)
 
+- **Changed: Upgrade says when ComfyUI stays on a fixed version.** An environment installed with a typed tag or commit (`v0.48.0`) reported a successful update and stayed there without a word. The update question now names the version, and **Move ComfyUI to the latest version** lets go of it.
+- **Changed: Upscale and Refine say which scale they used** when the chosen one passes the canvas limit and a smaller one was taken.
+- **Fixed: Stop in the TVE queue did not reach a video that was still waiting for its turn**, for example behind a sound enhancement. It is withdrawn at once and never sent; other jobs are not touched.
+- **Changed: Stop during Retry in Chat brings the old answer back**, also after the first words of the new one. Half an answer no longer replaces a whole one.
+- **Changed: *Reset to defaults* keeps your custom variables**, as presets do.
+- **Fixed: a folder settings file that cannot be read is never overwritten**, whichever part of DEAS saves folders. The message says to repair or delete the file.
+- **Fixed: a working movie draft that this version cannot read disappeared without a word.** It is now kept as a file in `movies/unreadable-drafts` and Movie Maker says where.
+- **Fixed: a finished music mix was dropped without a word when the movie had changed meanwhile.** Movie Maker now says so, as it does for the film.
+- **Fixed: switching the music for the scenes on or off left made scenes marked as done.** They are now outdated, also when another track is chosen, and up to date again when you switch back before anything else about them changed. *Make the movie* now generates a missing track before the scenes that need it.
+- **Fixed: removing the first scene of a seamless chain joined the next one to the chain before it.** It is now a cut.
 - **Fixed: models and LoRAs deleted, moved or added outside DEAS stayed wrong in the lists after a restart.** DEAS opened its saved model index and only re-read the folders after **Reload**, **Refresh models** or an update. It still opens the saved list at once, but now re-reads the folders once per start in the background and updates Studio and Library if something changed. Extra model folders are included.
 - **Fixed: a deleted model was reported as "not listed by this backend".** Studio now says that the file was not found and that you should choose another one. If a selected file is missing from the backend's list while DEAS runs, DEAS re-reads both lists once by itself.
 - **Fixed: a deleted LoRA was not noticed before Run.** A selected LoRA the backend does not list now blocks Run and is named, like a checkpoint.

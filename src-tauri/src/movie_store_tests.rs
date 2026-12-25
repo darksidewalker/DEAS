@@ -501,3 +501,19 @@ fn saves_and_reopens_a_film_of_sixty_scenes() {
     assert_eq!(save(d.path(), &text), Ok("long".into()));
     assert_eq!(open(d.path(), "long").unwrap(), text);
 }
+
+#[test]
+fn an_unreadable_draft_is_kept_beside_the_movies_and_never_listed() {
+    let d = private();
+    let (one, two) = (
+        keep_draft(d.path(), "{ broken").unwrap(),
+        keep_draft(d.path(), "{ broken").unwrap(),
+    );
+    assert_ne!(one, two, "an earlier copy is never replaced");
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), "{ broken");
+    assert_eq!(list(d.path()), json!({ "movies": [], "damaged": 0 }));
+    assert_eq!(
+        keep_draft(d.path(), &"x".repeat(MAX_BYTES + 1)),
+        Err("MOVIE_TOO_LARGE".into())
+    );
+}

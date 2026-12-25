@@ -684,6 +684,7 @@ test('Upscale of a large picture uses the largest scale that fits the canvas lim
   await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
   // 4096×6144 would be 25 MP; the limit is 16.7 MP.
   expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({width:3328,height:4992,inputResize:{width:3328,height:4992}});
+  await screen.findByText('Scale ×1.63 used instead of ×2: the largest possible for this picture (3328×4992).');
  }finally{vi.unstubAllGlobals();}
 });
 

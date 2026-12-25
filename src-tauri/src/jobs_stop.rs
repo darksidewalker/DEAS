@@ -3,6 +3,19 @@ use super::*;
 use cancel::{Cancellation, InterruptOwner, Owner};
 
 impl Jobs {
+    /// Ends one Run that has no job yet; `false` when it is unknown, or already has one to stop.
+    pub(super) fn workbench_withdraw(&self, ticket: &str) -> Result<bool, String> {
+        for held in &self.lock()?.workbench {
+            // The submit installs its job under this lock, so a withdrawn Run is never sent.
+            let mut entry = held.lock()?;
+            if entry.job.is_none() && entry.ticket.as_deref() == Some(ticket) {
+                entry.stop_requested = true;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) async fn workbench_stop(
         &self,
         confirmed: bool,
@@ -254,6 +267,15 @@ impl Jobs {
         }
         Ok(())
     }
+}
+
+/// Stop for a queue item whose Run still waits for its turn; other Runs are not touched.
+#[tauri::command]
+pub fn native_workbench_withdraw(
+    state: tauri::State<'_, Jobs>,
+    ticket: String,
+) -> Result<bool, String> {
+    state.workbench_withdraw(&ticket)
 }
 
 #[tauri::command]

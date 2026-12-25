@@ -118,6 +118,19 @@ it('shows the installed node pack version and changes it only through a confirme
  await waitFor(()=>expect(calls('native_install_update')).toEqual([{reinstall:false,confirmed:true,nodepackRef:'v0.5.70'}]));
 });
 
+it('a fixed ComfyUI version is named in the update and kept until the user lets go of it',async()=>{
+ installed(info({comfyPin:'v0.48.0'}),command=>command==='native_install_update'?{state:'succeeded',stepId:null,logs:[],error:null}:undefined);
+ await openBackend();await screen.findByRole('region',{name:'Components'});
+ const open=()=>{fireEvent.click(screen.getByRole('button',{name:'Upgrade'}));const dialog=screen.getByRole('alertdialog');fireEvent.click(within(dialog).getByRole('radio',{name:/ComfyUI and node packs/}));return dialog;};
+ let dialog=open();expect(dialog.textContent).toContain('ComfyUI stays on v0.48.0.');
+ fireEvent.click(within(dialog).getByRole('button',{name:'Update now'}));
+ await waitFor(()=>expect(calls('native_install_update')).toEqual([{reinstall:false,confirmed:true}]));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Upgrade'})).toHaveProperty('disabled',false));
+ dialog=open();fireEvent.click(within(dialog).getByRole('checkbox',{name:'Move ComfyUI to the latest version'}));
+ fireEvent.click(within(dialog).getByRole('button',{name:'Update now'}));
+ await waitFor(()=>expect(calls('native_install_update').at(-1)).toEqual({reinstall:false,confirmed:true,comfyLatest:true}));
+});
+
 it('an unchanged version keeps the plain update request; a full drive blocks it',async()=>{
  installed(info({space:{comfy:space('short',1e9),torch:space('ok'),reinstall:space('short',1e9)}}));
  await openBackend();await screen.findByRole('region',{name:'Components'});

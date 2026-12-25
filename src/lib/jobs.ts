@@ -73,18 +73,20 @@ let pendingWorkbenchStop: Promise<WorkbenchStopResult> | undefined;
 export function runWorkbenchJob(baseUrl: string, intent: Sam3VideoMaskIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: Sam3MaskIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: VideoIntentV1, admissionEpoch: number): Promise<JobStatus>;
-export function runWorkbenchJob(baseUrl: string, intent: VideoEnhanceIntentV1, admissionEpoch: number): Promise<JobStatus>;
+export function runWorkbenchJob(baseUrl: string, intent: VideoEnhanceIntentV1, admissionEpoch: number, ticket?: string): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: H3JoinIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: H3FaceRefineIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: H3ClipRefineIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: JobIntent, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: DiagnosticImageIntentV1, admissionEpoch: number): Promise<JobStatus>;
-export function runWorkbenchJob(baseUrl: string, intent: WorkbenchIntent | H3JoinIntentV1 | H3FaceRefineIntentV1 | H3ClipRefineIntentV1, admissionEpoch: number): Promise<JobStatus> {
+export function runWorkbenchJob(baseUrl: string, intent: WorkbenchIntent | H3JoinIntentV1 | H3FaceRefineIntentV1 | H3ClipRefineIntentV1, admissionEpoch: number, ticket?: string): Promise<JobStatus> {
   if (!baseUrl.trim()) return Promise.reject(new Error('An explicit backend endpoint is required.'));
   if (pendingWorkbenchStop) return Promise.reject(new Error('Workbench Stop is in progress.'));
   pendingWorkbenchRuns.set(admissionEpoch, (pendingWorkbenchRuns.get(admissionEpoch) ?? 0) + 1);
-  return native<JobStatus>('native_workbench_run', { baseUrl, intent, confirmed: true, admissionEpoch }).finally(() => { const left = (pendingWorkbenchRuns.get(admissionEpoch) ?? 1) - 1; if (left) pendingWorkbenchRuns.set(admissionEpoch, left); else pendingWorkbenchRuns.delete(admissionEpoch); });
+  return native<JobStatus>('native_workbench_run', { baseUrl, intent, confirmed: true, admissionEpoch, ...(ticket ? { ticket } : {}) }).finally(() => { const left = (pendingWorkbenchRuns.get(admissionEpoch) ?? 1) - 1; if (left) pendingWorkbenchRuns.set(admissionEpoch, left); else pendingWorkbenchRuns.delete(admissionEpoch); });
 }
+/** Ends a Run that still waits for its turn (`ticket` = the one it was started with); false when it already has a job to stop. */
+export const withdrawWorkbenchRun = (ticket: string) => native<boolean>('native_workbench_withdraw', { ticket });
 export interface AutoRefineSettings {checkpoint:string;targets:string[];denoise:number;margin:number;maskBlur:number;threshold:number}
 export interface RefineMask {name:string;png:number[]}
 export interface AutoRefineResult {job:JobStatus|null;skipped:number}

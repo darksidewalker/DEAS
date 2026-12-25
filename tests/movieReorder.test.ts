@@ -64,6 +64,8 @@ test('in H3 music-reference mode every made scene whose place in the film moved 
   m = setMusicFile(m, '/song.wav');
   if (!m.items.some(i => i.kind === 'score')) m = { ...m, items: [...m.items, newItem('score', 'score', 'Score', ['final'])] };
   m = setMix(m, { mode: 'h3-reference' });
+  // Made with the music.
+  m = { ...m, items: m.items.map(i => i.kind === 'segment' ? { ...i, state: 'done' as const } : i) };
   // seg-1 (5 s) and seg-4 (6 s) swap ends; the chain seg-2/seg-3 shifts by 1 s, but it has no slice and could not be made again.
   const n = moveScene(m, 'seg-4', 'seg-1');
   const state = (id: string) => n.items.find(i => i.id === id)!.state;

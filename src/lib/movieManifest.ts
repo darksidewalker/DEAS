@@ -486,7 +486,39 @@ export function staleMovedScenes(before: MovieManifest, next: MovieManifest): Mo
   const starts = (m: MovieManifest) => { const out = new Map<string, number>(); let t = 0; for (const s of m.items) if (s.kind === 'segment') { out.set(s.id, t); t += s.seconds ?? 0; } return out; };
   const from = starts(before), to = starts(next);
   const moved = (i: MovieItem) => i.kind === 'segment' && i.state === 'done' && from.has(i.id) && Math.abs(from.get(i.id)! - to.get(i.id)!) > 1e-6;
-  return { ...next, items: next.items.map(i => moved(i) && !sceneFamily(next, i) && sceneGroup(next, i.id).length === 1 ? { ...i, state: 'stale' as const } : i) };
+  return { ...next, items: next.items.map(i => moved(i) && takesMusic(next, i) ? { ...i, state: 'stale' as const } : i) };
+}
+/** The track each scene is made with, or null when the scenes get none. */
+const sceneMusic = (m: MovieManifest): string | null => musicPerScene(m) ? hasKind(m, 'music')!.file! : null;
+/** Whether per-scene music reaches this scene: LTX scenes and members of a seamless chain get no slice. */
+const takesMusic = (m: MovieManifest, i: MovieItem) => i.kind === 'segment' && !sceneFamily(m, i) && sceneGroup(m, i.id).length === 1;
+/** After a change of the music settings: scenes made with another track, or with none, are outdated. */
+export function staleMusicScenes(before: MovieManifest, next: MovieManifest): MovieManifest {
+  if (sceneMusic(before) === sceneMusic(next)) return next;
+  return { ...next, items: next.items.map(i => i.state === 'done' && takesMusic(next, i) ? { ...i, state: 'stale' as const } : i) };
+}
+/** What a scene was made from when only a music change outdated it. */
+export interface MusicMade { item: MovieItem; music: string | null; at: number; from: string }
+const sceneStart = (m: MovieManifest, id: string) => { let t = 0; for (const s of m.items) if (s.kind === 'segment') { if (s.id === id) break; t += s.seconds ?? 0; } return t; };
+const madeFrom = (m: MovieManifest, i: MovieItem) => JSON.stringify([m.render ?? null, i.deps.map(d => m.items.find(x => x.id === d)?.revision ?? 0)]);
+/**
+ * Follows a music change: remembers in `made` the scenes it outdated, and marks one done again when the music is back to what it was made
+ * with and nothing else about it changed since (its own content, what it is built on, the render settings, its place in the song).
+ */
+export function followMusic(before: MovieManifest, next: MovieManifest, made: Map<string, MusicMade>): MovieManifest {
+  const music = sceneMusic(next);
+  if (sceneMusic(before) === music) return next;
+  const was = new Map(before.items.map(i => [i.id, i]));
+  const items = next.items.map(i => {
+    if (i.kind !== 'segment' || i.state !== 'stale') return i;
+    const old = was.get(i.id);
+    if (old?.state === 'done') { made.set(i.id, { item: old, music: sceneMusic(before), at: sceneStart(before, i.id), from: madeFrom(before, old) }); return i; }
+    const m = made.get(i.id);
+    if (!m || m.music !== music || music !== null && Math.abs(m.at - sceneStart(next, i.id)) > 1e-6 || m.from !== madeFrom(next, i) || JSON.stringify({ ...i, state: 'done' }) !== JSON.stringify({ ...m.item, state: 'done' })) return i;
+    made.delete(i.id);
+    return m.item;
+  });
+  return { ...next, items };
 }
 /** Adds an empty scene after `afterId` (or at the end) with the given length; the final film then depends on it and goes stale. */
 export function addScene(m: MovieManifest, seconds: number, afterId?: string): MovieManifest {
@@ -514,7 +546,8 @@ function removeSceneOnly(m: MovieManifest, id: string): MovieManifest {
   const scenes = m.items.filter(i => i.kind === 'segment'), at = scenes.findIndex(i => i.id === id), after = scenes[at + 1];
   const stale = new Set(downstream(m, id));
   let next: MovieManifest = { ...m, items: m.items.filter(i => i.id !== id).map(i => ({ ...i, deps: i.deps.filter(d => d !== id), ...(stale.has(i.id) && i.state === 'done' ? { state: 'stale' as const } : {}) })) };
-  if (after?.continuous && (at === 0 || !scenes[at - 1])) next = reviseItem(next, after.id, { continuous: false }, true);
+  // Without its chain's first scene, the next one has nothing left to continue; it never joins the chain before it.
+  if (after?.continuous && !cur.continuous) next = reviseItem(next, after.id, { continuous: false }, true);
   if (!next.items.some(i => i.kind === 'segment')) next = { ...next, items: next.items.filter(i => i.id !== 'final') };
   return withTotal(cutForeignSeams(next));
 }
@@ -792,7 +825,7 @@ export function setMusicFile(m: MovieManifest, path: string | null): MovieManife
   if (!hasKind(next, 'music')) next = { ...next, items: [...next.items, newItem('music', 'music', 'Music', ['brief'])] };
   // Choosing a track is asking for music: the film gets it (switched on); removing it leaves the switch as it is.
   next = reviseItem(next, hasKind(next, 'music')!.id, { file: path ?? undefined, ...(path ? { enabled: true as const } : {}) }, true);
-  return ensureScore(next);
+  return staleMusicScenes(m, ensureScore(next));
 }
 /** Changes mix settings (clamped to the limits); the scored film becomes outdated. Needs the score item. */
 export function setMix(m: MovieManifest, patch: Partial<MovieMix>): MovieManifest {
@@ -806,7 +839,7 @@ export function setMix(m: MovieManifest, patch: Partial<MovieMix>): MovieManifes
     duckDb: patch.duckDb !== undefined && Number.isFinite(patch.duckDb) ? clamp(patch.duckDb, MIX_LIMITS.duckDb) : cur.duckDb,
     fadeSeconds: patch.fadeSeconds !== undefined && Number.isFinite(patch.fadeSeconds) ? clamp(patch.fadeSeconds, MIX_LIMITS.fadeSeconds) : cur.fadeSeconds,
   };
-  return reviseItem(m, score.id, { mix }, true);
+  return staleMusicScenes(m, reviseItem(m, score.id, { mix }, true));
 }
 /** Records a finished result on the current revision and marks the item done (a *Remake* mark is fulfilled by it). */
 export function completeItem(m: MovieManifest, id: string, result: MovieResult): MovieManifest {

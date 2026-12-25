@@ -12,4 +12,6 @@ export interface MissingFile { id: string; kind: 'result' | 'reference' | 'music
 export interface MovieCheck { missing: MissingFile[]; checked: number; truncated: boolean }
 /** Which recorded clips and reference pictures of a saved movie are no longer on disk (metadata only; paths come from the stored file). */
 export const checkMovie = (id: string) => invoke<MovieCheck>('native_movie_check', { id });
+/** Keeps a working draft this version cannot read as a file; resolves with its path. */
+export const keepUnreadableDraft = (text: string) => invoke<string>('native_movie_keep_draft', { text });
 export const saveMovie = (m: MovieManifest) => invoke<string>('native_movie_save', { manifest: serializeManifest(m) });

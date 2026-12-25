@@ -74,7 +74,7 @@ pub use jobs::{
     native_jobs_history, native_jobs_history_outputs, native_logs_history_error,
     native_ltx_session, native_mask_upload, native_workbench_cancel_pending,
     native_workbench_current, native_workbench_interrupt_running, native_workbench_poll,
-    native_workbench_run, native_workbench_stop,
+    native_workbench_run, native_workbench_stop, native_workbench_withdraw,
 };
 pub mod grid_export;
 pub mod grid_store;

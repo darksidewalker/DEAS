@@ -18,13 +18,15 @@ export function readPref<T>(key:string,fallback:T,valid:Valid<T>):T {
  try {const raw=localStorage.getItem(prefix+key);if(raw===null)return fallback;const value:unknown=JSON.parse(raw);return valid(value)?value:fallback;}
  catch {return fallback;}
 }
+/** The stored text as it is, for a value the validated read refuses. */
+export const rawPref=(key:string):string|null=>{try{return localStorage.getItem(prefix+key);}catch{return null;}};
 export function writePref(key:string,value:unknown){try{localStorage.setItem(prefix+key,JSON.stringify(value));}catch{/* Storage may be unavailable; the choice then lasts for this session only. */}}
 export function forgetPref(key:string){try{localStorage.removeItem(prefix+key);}catch{/* Storage may be unavailable. */}}
 
 export const STUDIO_RESET_EVENT='deas:reset-studio-preferences';
 const preservedStudioPreferenceKeys=['studio.run.recentSeeds','studio.run.continuity','studio.run.continuity.ltx','studio.run.metadataOpen'];
 /** The person's own collections (JSON objects) among the Studio keys: presets and remembered drafts neither store nor replace them;
- *  one saved by an older version adds only the entries that are missing. */
+ *  one saved by an older version adds only the entries that are missing. Reset to defaults keeps them. */
 const collectionPreferenceKeys=['studio.run.customVariables'];
 export const isStudioCollection=(key:string)=>collectionPreferenceKeys.includes(key);
 const addMissing=(own:unknown,incoming:unknown)=>{
@@ -84,7 +86,7 @@ export function usePref<T>(key:string,fallback:T,valid:Valid<T>) {
   window.addEventListener(STUDIO_SETTINGS_EVENT,transfer);return()=>window.removeEventListener(STUDIO_SETTINGS_EVENT,transfer);
  },[key,value,valid,persist]);
  useEffect(()=>{
-  if(!key.startsWith('studio.run.')||preservedStudioPreferenceKeys.includes(key))return;
+  if(!key.startsWith('studio.run.')||preservedStudioPreferenceKeys.includes(key)||isStudioCollection(key))return;
   const reset=()=>setValue(structuredClone(canonicalDefault.current));
   window.addEventListener(STUDIO_RESET_EVENT,reset);return()=>window.removeEventListener(STUDIO_RESET_EVENT,reset);
  },[key]);

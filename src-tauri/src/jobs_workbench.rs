@@ -228,6 +228,7 @@ impl Jobs {
         self.status(job_id).await
     }
 
+    #[cfg(test)]
     pub(super) async fn workbench_run(
         &self,
         base_url: String,
@@ -236,8 +237,30 @@ impl Jobs {
         admission_epoch: u64,
         engine: Option<&crate::install::Engine>,
     ) -> Result<Value, String> {
+        self.workbench_run_as(base_url, intent, confirmed, admission_epoch, engine, None)
+            .await
+    }
+
+    /// `ticket` lets the caller withdraw this Run while it still waits for its turn.
+    pub(super) async fn workbench_run_as(
+        &self,
+        base_url: String,
+        intent: Value,
+        confirmed: bool,
+        admission_epoch: u64,
+        engine: Option<&crate::install::Engine>,
+        ticket: Option<String>,
+    ) -> Result<Value, String> {
         let result = self
-            .workbench_run_inner(base_url, intent, confirmed, admission_epoch, engine, false)
+            .workbench_run_inner(
+                base_url,
+                intent,
+                confirmed,
+                admission_epoch,
+                engine,
+                false,
+                ticket,
+            )
             .await;
         match &result {
             Ok(job) => report_job("run", job),
@@ -269,7 +292,15 @@ impl Jobs {
         engine: &crate::install::Engine,
     ) -> Result<Value, String> {
         let result = self
-            .workbench_run_inner(base_url, intent, true, admission_epoch, Some(engine), true)
+            .workbench_run_inner(
+                base_url,
+                intent,
+                true,
+                admission_epoch,
+                Some(engine),
+                true,
+                None,
+            )
             .await;
         if let Ok(job) = &result {
             report_job("auto-refine", job);
@@ -286,6 +317,7 @@ impl Jobs {
         admission_epoch: u64,
         engine: Option<&crate::install::Engine>,
         auto_refine: bool,
+        ticket: Option<String>,
     ) -> Result<Value, String> {
         if !confirmed {
             return Err("Explicit Workbench submission confirmation is required".into());
@@ -315,6 +347,7 @@ impl Jobs {
         let held = Arc::new(Jobs(
             Arc::new(Mutex::new(Session {
                 studio: true,
+                ticket,
                 ..Session::default()
             })),
             Arc::default(),
@@ -490,6 +523,7 @@ pub async fn native_workbench_run(
     intent: Value,
     confirmed: bool,
     admission_epoch: u64,
+    ticket: Option<String>,
 ) -> Result<Value, String> {
     // The in-app LLM cycle word's enforcement: with the word ON the chat LLM is
     // unloaded off this PC's card BEFORE the render lands, so the picture gets the
@@ -498,7 +532,14 @@ pub async fn native_workbench_run(
     // and the cycle fence so a refused or cycle-owned submit never unloads for nothing.
     crate::jobs::gate_llm_cycle_for_submit(confirmed, Some(&engine)).await;
     state
-        .workbench_run(base_url, intent, confirmed, admission_epoch, Some(&engine))
+        .workbench_run_as(
+            base_url,
+            intent,
+            confirmed,
+            admission_epoch,
+            Some(&engine),
+            ticket,
+        )
         .await
 }
 

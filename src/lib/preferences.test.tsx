@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, expect, it } from 'vitest';
-import { applyStudioSettings, captureStudioSettings, forgetPref, isString, oneOf, readPref, studioDefaults, usePref, writePref, PreferencePersistenceContext } from './preferences';
+import { applyStudioSettings, captureStudioSettings, forgetPref, isString, oneOf, readPref, resetStudioPreferences, studioDefaults, usePref, writePref, PreferencePersistenceContext } from './preferences';
 import type { ReactNode } from 'react';
 import { overrides, resolve } from './presetSettings';
 
@@ -55,6 +55,15 @@ it('usePref persists changes for the next mount',()=>{
  const first=renderHook(()=>usePref('page','video',isString));
  act(()=>first.result.current[1]('map'));first.unmount();
  expect(renderHook(()=>usePref('page','video',isString)).result.current[0]).toBe('map');
+});
+it('Reset to defaults keeps the custom variables',()=>{
+ const key='studio.run.customVariables';writePref(key,JSON.stringify({color:['red']}));
+ const hook=renderHook(()=>({library:usePref(key,'{}',isString),steps:usePref('studio.run.steps',20,(v):v is number=>typeof v==='number')}));
+ act(()=>hook.result.current.steps[1](33));
+ act(()=>resetStudioPreferences());
+ expect(hook.result.current.steps[0]).toBe(20);
+ expect(JSON.parse(readPref(key,'',isString))).toEqual({color:['red']});
+ hook.unmount();
 });
 it('a preset never replaces the custom variable library, and an old one adds only what is missing',()=>{
  const key='studio.run.customVariables';
