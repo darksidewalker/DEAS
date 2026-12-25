@@ -613,7 +613,10 @@ pub fn native_media_trash(
         let _guard = operations.enter()?;
         let roots = roots(&engine)?;
         crate::jobs::with_idle_media_edit(|| {
-            jobs.with_idle_media_edit(|| trash(&roots, &paths, &Places::system()))
+            jobs.with_idle_media_edit(|| {
+                crate::media_index::before_trashing(&paths);
+                trash(&roots, &paths, &Places::system())
+            })
         })
     })();
     if let Ok(report) = &result {

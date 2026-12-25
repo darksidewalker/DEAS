@@ -6,6 +6,7 @@ import { DownloadWorkspace } from '../downloads/DownloadWorkspace';
 import { IndexBar, IndexDetails } from './MediaIndex';
 import type { IndexResult } from '../../lib/mediaIndex';
 import { clearInstalledListing } from '../downloads/installedListing';
+import { OPEN_VIDEO_TOOL, type VideoToolRequest } from '../../lib/videoTools';
 import { openRelease, SEND_TO_TVE, takePendingRelease, type MediaEntry } from '../../lib/media';
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true),convertFileSrc:(p:string)=>`asset://localhost/${p}`}));
 vi.mock('@tauri-apps/api/webview',()=>({getCurrentWebview:()=>({onDragDropEvent:async()=>()=>{}})}));
@@ -192,6 +193,19 @@ const indexed=()=>{
  });
 };
 const calls=(command:string)=>vi.mocked(invoke).mock.calls.filter(([c])=>c===command).map(([,a])=>a);
+it('opening another folder while the index scan runs also scans that folder',async()=>{
+ indexed();const base=vi.mocked(invoke).getMockImplementation()!;
+ let go!:()=>void;const slow=new Promise<void>(r=>{go=r;});
+ vi.mocked(invoke).mockImplementation(async(c,a)=>{if(c==='native_media_index_scan')await slow;return base(c,a);});
+ await openMedia();
+ fireEvent.change(screen.getByRole('searchbox',{name:'Search'}),{target:{value:'dragon'}});
+ await waitFor(()=>expect(calls('native_media_index_scan')).toHaveLength(1));
+ fireEvent.click(screen.getAllByRole('button',{name:'Input'})[0]);
+ await waitFor(()=>expect(calls('native_media_list').some(a=>(a as {path:string}).path==='/env/in')).toBe(true));
+ await act(async()=>{await new Promise(r=>setTimeout(r,500));});expect(calls('native_media_index_scan')).toHaveLength(1);
+ await act(async()=>{await new Promise(r=>setTimeout(r,100));go();await new Promise(r=>setTimeout(r,300));});
+ expect(calls('native_media_index_scan').map(a=>(a as {paths:string[]}).paths[0])).toContain('/env/in');
+});
 
 it('rating, tags and notes are explicit writes from the details pane; opening Media never scans',async()=>{
  indexed();
@@ -287,6 +301,40 @@ it('Rate & tag applies one change to every picked file',async()=>{
 });
 
 // ── Review (L-06 M6) ─────────────────────────────────────────────────────
+it('a slow rating reply for one file never shows its notes under the next file',async()=>{
+ indexed();const base=vi.mocked(invoke).getMockImplementation()!;
+ await base('native_media_index_set',{change:{paths:['/env/out/raw/shot.png'],notes:'notes of shot'}} as never);
+ await base('native_media_index_set',{change:{paths:['/env/out/raw/clip.mp4'],notes:'notes of clip'}} as never);
+ let go!:()=>void;const slow=new Promise<void>(r=>{go=r;});
+ vi.mocked(invoke).mockImplementation(async(c,a)=>{if(c==='native_media_index_set'&&!(a as {change:{notes?:string}}).change.notes)await slow;return base(c,a);});
+ await openMedia();fireEvent.click(screen.getByRole('button',{name:'shot.png'}));
+ const region=async()=>within(await screen.findByRole('region',{name:'Rating, tags and notes'}));
+ await waitFor(async()=>expect((await region()).getByRole('textbox',{name:'Notes'})).toHaveProperty('value','notes of shot'));
+ fireEvent.click((await region()).getByRole('button',{name:'Rate 4 of 5 stars'}));
+ fireEvent.click(screen.getByRole('button',{name:'clip.mp4'}));
+ await act(async()=>{await new Promise(r=>setTimeout(r,50));go();await new Promise(r=>setTimeout(r,50));});
+ expect((await region()).getByRole('textbox',{name:'Notes'})).toHaveProperty('value','notes of clip');
+ expect((await region()).queryByText('4 of 5')).toBeNull(); // the rating belongs to shot.png
+});
+it('with the native order (a read waits for the write) the notes shown are the right file\'s',async()=>{
+ indexed();const base=vi.mocked(invoke).getMockImplementation()!;
+ await base('native_media_index_set',{change:{paths:['/env/out/raw/shot.png'],notes:'notes of shot'}} as never);
+ await base('native_media_index_set',{change:{paths:['/env/out/raw/clip.mp4'],notes:'notes of clip'}} as never);
+ // One native mutex: a set in progress makes the next get wait.
+ let lock:Promise<unknown>=Promise.resolve();let go!:()=>void;const slow=new Promise<void>(r=>{go=r;});
+ vi.mocked(invoke).mockImplementation((c,a)=>{
+  if(c!=='native_media_index_set'&&c!=='native_media_index_get')return base(c,a);
+  const before=lock;const mine=(async()=>{await before;if(c==='native_media_index_set')await slow;return base(c,a);})();lock=mine.then(()=>undefined,()=>undefined);return mine;
+ });
+ await openMedia();fireEvent.click(screen.getByRole('button',{name:'shot.png'}));
+ const region=async()=>within(await screen.findByRole('region',{name:'Rating, tags and notes'}));
+ await waitFor(async()=>expect((await region()).getByRole('textbox',{name:'Notes'})).toHaveProperty('value','notes of shot'));
+ fireEvent.click((await region()).getByRole('button',{name:'Rate 4 of 5 stars'}));
+ fireEvent.click(screen.getByRole('button',{name:'clip.mp4'}));
+ await act(async()=>{await new Promise(r=>setTimeout(r,50));go();await new Promise(r=>setTimeout(r,200));});
+ expect(document.querySelector('.library-media-name')?.textContent).toBe('clip.mp4');
+ expect((await region()).getByRole('textbox',{name:'Notes'})).toHaveProperty('value','notes of clip');
+});
 const reviewMocks=()=>{
  indexed();
  const base=vi.mocked(invoke).getMockImplementation()!;
@@ -548,4 +596,55 @@ it('a release request while Library → Media is open selects the file',async()=
  const details=within(screen.getByRole('complementary',{name:'Media details'}));
  expect(details.getByRole('heading',{name:'shot.png'})).toBeTruthy();
  expect(takePendingRelease()).toBeNull();
+});
+
+it('Compare and Assemble take the picked videos: exactly two to compare, two or more to assemble',async()=>{
+ const base=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_media_list'?{...listing((args as {path:string}).path),entries:[file('/env/out/raw/shot.png'),...['a','b','c'].map(n=>({...file(`/env/out/raw/${n}.mp4`),media:'video' as const}))]}:base(command,args));
+ const asked:VideoToolRequest[]=[];const hear=(e:Event)=>{asked.push((e as CustomEvent<VideoToolRequest>).detail);};
+ window.addEventListener(OPEN_VIDEO_TOOL,hear);
+ try{
+  await openMedia();
+  const pick=(name:string)=>fireEvent.click(screen.getByRole('checkbox',{name:`Select ${name}`}));
+  const button=(name:string)=>screen.getByRole('button',{name}) as HTMLButtonElement;
+  pick('shot.png');pick('a.mp4');
+  expect(button('Compare the two').disabled).toBe(true);expect(button('Assemble (1)').disabled).toBe(true);
+  pick('b.mp4');
+  fireEvent.click(button('Compare the two'));
+  expect(asked.at(-1)).toMatchObject({tool:'compare',items:[{path:'/env/out/raw/a.mp4'},{path:'/env/out/raw/b.mp4'}]});
+  pick('c.mp4');
+  expect(button('Compare the two').disabled).toBe(true);
+  fireEvent.click(button('Assemble (3)'));
+  expect(asked.at(-1)?.tool).toBe('assemble');expect(asked.at(-1)?.items).toHaveLength(3);
+  // One video from its menu opens as A; the other one is chosen in the window.
+  fireEvent.contextMenu(screen.getByRole('button',{name:'c.mp4'}));
+  fireEvent.click(screen.getByRole('menuitem',{name:'Compare videos…'}));
+  expect(asked.at(-1)).toMatchObject({tool:'compare',items:[{path:'/env/out/raw/c.mp4'}]});
+  expect(mutations()).toEqual([]);
+ }finally{window.removeEventListener(OPEN_VIDEO_TOOL,hear);}
+});
+it.each([false,true])('on Windows, undo after a delete skips the deleted file and reaches the file before it (starred first: %s)',async starred=>{
+ reviewMocks();const base=vi.mocked(invoke).getMockImplementation()!;const gone=new Set<string>();
+ vi.mocked(invoke).mockImplementation(async(c,a)=>{
+  if(c==='native_media_trash_list')return {supported:false,entries:[]};
+  if(c==='native_media_trash')for(const path of (a as {paths:string[]}).paths)gone.add(path);
+  // Native refuses a file that is not there.
+  if(c==='native_media_index_set'&&(a as {change:{paths:string[]}}).change.paths.some(path=>gone.has(path)||(starred&&path==='/env/out/raw/shot.png')&&gone.size))throw 'Not a readable file';
+  return base(c,a);
+ });
+ await openMedia();fireEvent.click(screen.getByRole('button',{name:'clip.mp4'}));fireEvent.click(screen.getByRole('button',{name:'Review'}));
+ await screen.findByRole('dialog',{name:'Review'});
+ const settle=()=>act(async()=>{await new Promise(r=>setTimeout(r,120));});
+ const written=()=>calls('native_media_index_set').map(a=>(a as {change:{paths:string[];rating?:number}}).change);
+ // Rate one file, go to the other one, rate it, maybe star it, delete it.
+ expect(viewerName()).toContain('clip.mp4');key('3');await settle();
+ key('ArrowLeft');await settle();
+ expect(viewerName()).toContain('shot.png');key('4');await settle();
+ if(starred){key('f');await settle();}
+ key('Delete');await settle();expect(calls('native_media_trash')).toHaveLength(1);expect(written()).toHaveLength(2);
+ key('z');await settle(); // the note: restore it from the Recycle Bin
+ key('z');await settle();
+ expect(written().slice(2)).toEqual([{paths:['/env/out/raw/clip.mp4'],rating:0}]);
+ expect(calls('native_media_unstar')).toHaveLength(0);
+ key('z');await settle();expect(document.body.textContent).toContain('Nothing to undo');
 });

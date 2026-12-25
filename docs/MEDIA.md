@@ -51,11 +51,59 @@ Audio files preview as a music player: a waveform from the native peak decoder w
 
 On Linux, Workbench video (browsed, source, reference and output) plays through the embedded native libmpv player; reference thumbnails come from a bounded cached FFmpeg frame. Audio (including FLAC music results) still uses WebKit `<audio>` with the bundled GStreamer plugins. Windows and browser builds use the media element. The earlier WebKit/GStreamer Matroska crash no longer applies to Linux video; full native playback acceptance (audible A/V sync, resources, Windows) is still open. See [video limitations](STUDIO.md#video-generation) and [verification](VERIFICATION.md). Originals must remain intact.
 
-Dedicated synchronized two-source comparison, collections/tags, persistent asset revisions and general montage remain [planned integrations](PLAN.md#49-reference-project-ports).
+Collections/tags, persistent asset revisions and general montage remain [planned integrations](PLAN.md#49-reference-project-ports).
 
 ## Errors
 
 Retry a failed child listing locally; do not clear unrelated folders or run as root. Check selected folder permissions and Backend status. A file extension/thumbnail does not establish codec support. Use [Logs](LOGS.md) for diagnostics and report OS/GPU/version plus the error without private paths/tokens where possible.
+
+## Compare two videos
+
+**Compare videos…** plays two local videos on one clock, for example a clip before and after an upscale, or two seeds. Files are only read.
+
+Open it from
+
+- **Library → Media**: pick two videos and press **Compare the two**, use **Compare videos…** in the toolbar, or right-click a video.
+- **Studio**: **More → Compare videos…** on a video result or a video in the Media dock. A result with *Original* and *Processed* files opens both; a result made from a video (for example Video to Video) opens beside its source while DEAS still knows it.
+
+In the window, choose A and B from the list of videos in the same folder or with **Browse…** (two files fill both sides).
+
+| View | Shows |
+| --- | --- |
+| **Side by side** | A on the left, B on the right |
+| **Wipe** | One picture, A left of the divider and B right of it. Drag on the picture or use the slider |
+| **Blend** | Both on top of each other; the slider sets the mix |
+| **Difference** | Black where both are the same. **Brighten** (up to ×16) makes small differences visible |
+
+The mouse wheel zooms both videos at the pointer, the middle button moves the zoomed picture and **Fit** shows all of it again. Space plays and pauses; `,` `.` and Shift+←/→ go one frame back or forward. **Sound** plays A, B or nothing; a video without sound cannot be chosen there. **Repeat** starts over at the end (off by default).
+
+Videos that do not match can still be compared, and a line under the picture says what differs:
+
+- *Size:* the smaller picture is fitted whole into the shape of the larger one, never cropped or stretched.
+- *Frame rate:* every frame appears at its own time; single steps follow the faster video.
+- *Length:* the shorter video stays on its last frame while the other one plays on.
+
+On Linux one embedded libmpv player decodes both files, so they cannot drift apart; it needs `libmpv` and FFmpeg's `ffprobe`. On Windows and in the browser two web players are kept together (corrected when they are more than 60 ms apart) and the codec support is the web view's. The picture is compared in 8 bit, and on Linux at most 4096 px per side: this is not a bit-exact or HDR analysis. Each file may be up to one hour long.
+
+## Assemble videos into one file
+
+**Assemble videos…** puts 2 to 16 videos beside each other in one new MP4, for example a comparison to post. Open it like *Compare videos*: pick the videos in **Library → Media** and press **Assemble**, use the toolbar or right-click menu, or **More** in Studio. To join clips one after the other use [TVE's processing queue and Finish](STUDIO.md#tve-workspace) instead.
+
+1. Order the videos with ↑ and ↓. The order is left to right, then the next row; an incomplete last row is centred.
+2. Choose the layout (side by side, on top of each other, or a grid with a number of columns) and what happens to videos of another shape: whole picture with bars, fill and crop, or stretch. **Tile shape** follows the first video unless you choose one.
+3. **Largest side** limits the finished picture. Tiles are as large as the largest video needs, so a small clip beside its upscale does not cost the upscale any detail.
+4. **Length**: the longest video (shorter ones hold their last frame) or the shortest.
+5. **Labels** (off by default) are drawn into the picture at the chosen place and size. They start as the file names and can be edited.
+6. **Sound**: none, one video, or a mix of all videos that have sound. Videos without sound are left out of the mix.
+7. **Preview frame** renders one real frame from the middle of the film. **Export…** asks for a file name and works in the background with progress and **Stop**; you can close the window and open it again meanwhile. An existing file is never replaced (`name-2.mp4` is made instead), and Stop leaves nothing behind.
+
+The file is AV1, 8 bit, BT.709, with AAC sound at the frame rate of the fastest video, without metadata. **Encoder: Automatic** uses an NVIDIA card that can encode AV1 and otherwise SVT-AV1 on the processor; **Processor only** leaves the graphics card free. DEAS needs FFmpeg with one of these encoders ([Backend → Components](BACKEND.md) can install FFmpeg on Windows). Labels need a system font; Chinese, Japanese and Korean labels need Noto Sans CJK on Linux.
+
+| Message | What to do |
+| --- | --- |
+| *This file cannot be read as a video clip* | Remove it, or convert it to MP4, MOV, MKV or WebM |
+| *Labels are not possible here* | Install a font (DejaVu, Noto or Liberation) or switch **Labels** off |
+| *This FFmpeg has no AV1 encoder…* | Install an FFmpeg build with SVT-AV1 |
 
 ## Send to TVE
 
@@ -151,7 +199,7 @@ first within the same rating.
 Files keep their rating, tags and notes when DEAS moves them (star, unstar, **Move to…**,
 folder rename) and when you move or rename them outside DEAS: the next scan of the new
 folder recognises the file by its content (size plus the first and last 64 KiB), as long
-as exactly one file matches. Files moved to the trash keep their data for a restore;
+as exactly one file matches. Files moved to the trash keep their data for a restore, and a new file that gets the same name starts without it;
 deleting permanently removes it.
 
 **Backups:** every change writes `media-index-backups/latest.json` in the DEAS data folder
@@ -179,7 +227,7 @@ videos play through the native player in the Linux app. Keys:
 | **Delete** | Moves the file to the system trash (Input/Output files only). It never deletes permanently: on a drive without a trash nothing happens and a note says so |
 | **F** | Star or unstar (Output files) |
 | **1**–**5**, **0** | Rate, or clear the rating |
-| **Z** (or Ctrl+Z) | Undo the last keep, rating, star or trash of this review, back to 50 steps. Trash is undone by restoring the file from the trash (Linux; on Windows restore from the Recycle Bin) |
+| **Z** (or Ctrl+Z) | Undo the last keep, rating, star or trash of this review, back to 50 steps. Trash is undone by restoring the file from the trash (Linux; on Windows restore from the Recycle Bin; Undo then goes on with the files before it) |
 | **←** / **→** | Previous / next file |
 | **I**, **L**, **M**, **V** | Info, Loop, Sound, Videos only |
 | **,** / **.**, **Shift+←** / **Shift+→** | One frame back / forward in a video (pauses) |

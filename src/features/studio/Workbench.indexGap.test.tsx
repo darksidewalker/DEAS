@@ -1,11 +1,14 @@
 import { dock, evidence } from './Workbench.testHarness';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { expect, test, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { clearInstalledListing } from '../downloads/installedListing';
 import { Workbench } from './Workbench';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels } from '../../lib/models';
 import { backendIndexGap } from '../../lib/modelLibrary';
+
+beforeEach(clearInstalledListing);
 
 test('backend names missing from the index form one stable key across path separators and folders',()=>{
  const models=[{category:'checkpoints',name:'Illustrious/a.safetensors'},{category:'unet',name:'wan/high.safetensors'},{category:'loras',name:'style.safetensors'}];
@@ -88,4 +91,32 @@ test('Reload reads the backend LoRA list even if the local index cannot be refre
  await screen.findByRole('button',{name:'updated.safetensors'});
  expect(screen.queryByRole('button',{name:'old.safetensors'})).toBeNull();
  expect(scanModels).toHaveBeenLastCalledWith('/m',[],true);
+});
+
+test.each(['checkpoint','LoRA'])('a selected %s deleted outside DEAS is reported as gone after one automatic re-read',async(kind)=>{
+ const a={category:'checkpoints',name:'a.safetensors',family:'sdxl',path:'/m/checkpoints/a.safetensors',size:1,info:null};
+ const gone=kind==='LoRA'?{...a,category:'loras',name:'gone.safetensors',path:'/m/loras/gone.safetensors'}:{...a,name:'gone.safetensors',path:'/m/checkpoints/gone.safetensors'};
+ localStorage.setItem('deas.pref.studio.run.checkpoint',JSON.stringify(kind==='LoRA'?a.name:gone.name));
+ if(kind==='LoRA')localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify([{name:gone.name,strength:1}]));
+ vi.mocked(scanModels).mockImplementation(async(_root,_extra,refresh)=>refresh?[a]:[a,gone]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,checkpoints:[a.name],loras:[]}});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(document.body.textContent).toContain('gone.safetensors (file not found: it was deleted, moved or renamed. Choose another file)'));
+ expect(document.body.textContent).not.toContain('not listed by this backend');
+ expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
+ expect(vi.mocked(scanModels).mock.calls.filter(call=>call[2])).toHaveLength(1);
+});
+
+test('a selected LoRA the backend does not list blocks Run without repeated re-reads',async()=>{
+ const a={category:'checkpoints',name:'a.safetensors',family:'sdxl',path:'/m/checkpoints/a.safetensors',size:1,info:null};
+ const lora={...a,category:'loras',name:'only-here.safetensors',path:'/m/loras/only-here.safetensors'};
+ localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify([{name:lora.name,strength:1}]));
+ vi.mocked(scanModels).mockImplementation(async()=>[a,lora]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,checkpoints:[a.name],loras:[]}});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(document.body.textContent).toContain('Selected file is not listed by this backend: LoRA: only-here.safetensors'));
+ await waitFor(()=>expect(vi.mocked(scanModels).mock.calls.filter(call=>call[2])).toHaveLength(1));
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,50));});
+ expect(vi.mocked(scanModels).mock.calls.filter(call=>call[2])).toHaveLength(1);
+ expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
 });

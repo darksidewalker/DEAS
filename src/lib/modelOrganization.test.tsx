@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { cleanup,fireEvent,render,screen } from '@testing-library/react';
 import { afterEach,beforeEach,expect,it,vi } from 'vitest';
-import { useModelOrganization } from './modelOrganization';
+import { moveModelOrganization, useModelOrganization } from './modelOrganization';
 import { invoke } from '@tauri-apps/api/core';
 vi.mock('@tauri-apps/api/core',()=>({isTauri:()=>true,invoke:vi.fn().mockResolvedValue(undefined)}));
 function Panel({name}:{name:string}){const {isFavorite,toggleFavorite,annotate,error}=useModelOrganization();return <div><button aria-label={name} aria-pressed={isFavorite('L:/models/style.safetensors')} onClick={()=>toggleFavorite('L:/models/style.safetensors')}>Favorite</button><button onClick={()=>annotate('L:/models/style.safetensors',{notes:'preserved note',tags:['warm light']})}>Notes {name}</button>{error&&<p role="alert">failed</p>}</div>;}
@@ -58,4 +58,19 @@ it('reloads only the matching storage namespace and follows scope changes',()=>{
  fireEvent(window,new StorageEvent('storage',{key:'deas.pref.library.local.organization'}));expect(screen.getByRole('button',{name:'catalog'}).getAttribute('aria-pressed')).toBe('false');
  fireEvent(window,new StorageEvent('storage',{key:'deas.pref.library.catalog.organization'}));expect(screen.getByRole('button',{name:'catalog'}).getAttribute('aria-pressed')).toBe('true');expect(screen.getByRole('button',{name:'local'}).getAttribute('aria-pressed')).toBe('false');
  view.rerender(<><ScopedPanel scope="catalog" name="local" identity={identity}/><ScopedPanel scope="catalog" name="catalog" identity={identity}/></>);expect(screen.getByRole('button',{name:'local'}).getAttribute('aria-pressed')).toBe('true');
+});
+it('favorites, notes and tags follow a moved environment',()=>{
+ const key='deas.pref.library.local.organization',stored=()=>JSON.parse(localStorage.getItem(key)!);
+ localStorage.setItem(key,JSON.stringify({'l:\\env\\ComfyUI/models/İstanbul.safetensors':{favorite:true,notes:'mine'},'\\\\?\\L:\\Env\\loras\\b.safetensors':{tags:['b']},'L:/Env2/c.safetensors':{favorite:true},'D:/models/d.safetensors':{notes:'d'}}));
+ render(<Panel name="Library"/>);const changed=vi.fn();window.addEventListener('deas:model-organization',changed);
+ moveModelOrganization('L:/Env/','E:\\New');window.removeEventListener('deas:model-organization',changed);
+ expect(changed).toHaveBeenCalledTimes(1);
+ expect(Object.fromEntries(Object.entries(stored()).map(([p,v])=>[p.replace(/\\/g,'/'),v]))).toEqual({'E:/New/ComfyUI/models/İstanbul.safetensors':{favorite:true,notes:'mine'},'E:/New/loras/b.safetensors':{tags:['b']},'L:/Env2/c.safetensors':{favorite:true},'D:/models/d.safetensors':{notes:'d'}});
+ // The new place already has an entry (moved there and back): what only that one holds is kept.
+ localStorage.setItem(key,JSON.stringify({'e:\\new\\a.gguf':{favorite:true,notes:'older'},'L:/Env/a.gguf':{notes:'mine'}}));moveModelOrganization('L:/Env','E:/New');
+ expect(Object.values(stored())).toEqual([{favorite:true,notes:'mine'}]);
+ // Linux paths are case-sensitive; data that cannot be read is left exactly as it is.
+ localStorage.setItem(key,JSON.stringify({'/env/a.gguf':{favorite:true},'/Env/a.gguf':{notes:'other'}}));moveModelOrganization('/env','/new');
+ expect(stored()).toEqual({'/new/a.gguf':{favorite:true},'/Env/a.gguf':{notes:'other'}});
+ for(const raw of ['{broken','{"/new/a.gguf":{"favorite":"yes"}}']){localStorage.setItem(key,raw);moveModelOrganization('/new','/x');expect(localStorage.getItem(key)).toBe(raw);}
 });

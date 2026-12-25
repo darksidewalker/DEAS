@@ -135,3 +135,14 @@ test('the viewer refine-only path is EXCLUDED from the RTX stage even while the 
  expect(intent).not.toHaveProperty('rtxPost');
  expect(intent).toMatchObject({inputImage:'ref.png'});
 });
+
+test('"Use these settings" on a still made with Hi-Res Regenerate restores Regenerate, not the plain latent upscale',async()=>{
+ await rtxStillFixture();
+ const regenerate={lora:'H3/open_h3_regenerate_2k_h3.safetensors',target:'2K' as const,strength:0.8,start:0.6,spatialTiling:false};
+ const saved=recentHistoryRecord({recipeId:'checkpoint-text-to-image-diagnostic' as const,version:1 as const,family:'minimax-h3',positivePrompt:'old portrait',negativePrompt:'',checkpoint:'h3.safetensors',seed:42,width:1024,height:768,steps:8,cfg:1,sampler:'euler',scheduler:'normal',outputPrefix:'raw/image/history',h3Edit:{shiftVideo:10,shiftAudio:3},inputImage:'ref.png',denoise:1,latentUpscale:{model:'minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors',regenerate}});
+ vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_jobs_history'?{schemaVersion:1,records:[saved],readOnly:false,error:null}:{path:(args as {path:string})?.path,parent:'/env',entries:mediaEntries,truncated:false});
+ await openHistoryRecord();fireEvent.click(document.querySelector('[data-history-apply]')!);
+ const settings=captureStudioSettings();
+ expect(settings['studio.run.latent.h3']).toMatchObject({enabled:false});
+ expect(settings['studio.run.regenerate.h3']).toMatchObject({enabled:true,model:'minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors',...regenerate});
+});

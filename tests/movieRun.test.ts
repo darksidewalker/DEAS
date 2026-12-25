@@ -31,7 +31,13 @@ test('Make the movie: scenes in order (a seamless run as one chain from its firs
   assert.deepEqual(nextMovieStep(m, { ...caps, musicModel: false }), { kind: 'blocked', why: 'noMusicModel' });
   m = setMusicFile(m, '/out/bed.flac');
   assert.deepEqual(nextMovieStep(m, caps), { kind: 'mix' });
-  assert.deepEqual(nextMovieStep(setMix(m, { mode: 'h3-reference' }), caps), { kind: 'done' });
+  // Music for the scenes themselves: those made without it are made again.
+  const perScene = setMix(m, { mode: 'h3-reference' });
+  assert.deepEqual(nextMovieStep(perScene, caps), { kind: 'scene', id: 'seg-3', chain: false });
+  assert.deepEqual(nextMovieStep(completeItem(perScene, 'seg-3', { outputId: '/out/seg-3-music.mp4', seconds: 6 }), caps), { kind: 'film' });
+  // A track that still has to be made comes before the scenes that need it.
+  const noTrack = setMusicFile(perScene, null);
+  assert.deepEqual(nextMovieStep(noTrack, caps), { kind: 'music' });
   m = completeItem(m, 'score', { outputId: '/out/film-scored.mp4' });
   assert.deepEqual(nextMovieStep(m, caps), { kind: 'done' });
   // A track Movie Maker generated is made again once what it is sent changed; a chosen file is kept.
@@ -229,4 +235,13 @@ test('the Keep / Remake switch: a made scene marked Remake is made again by Make
   // Only a made scene can be marked; a bad mark is refused.
   assert.equal(setRemake(three(), 'seg-1', true).items.find(i => i.id === 'seg-1')!.remake, undefined);
   assert.match(manifestProblem({ ...m, items: m.items.map(i => i.id === 'final' ? { ...i, remake: true as const } : i) }) ?? '', /remake/);
+});
+
+test('music switched off: a scene can be made although the mix still says music per scene', () => {
+  const ref = { path: '/p/anna.png', media: 'image' as const, mediaMode: 'video' as const, second: 0, strength: 1 };
+  const movie = (on: boolean) => { const m = setMix(setMusicFile(setMusicPrompt(setSceneInputs(three(), 'seg-1', { refs: [ref] }), 'pop'), '/song.wav'), { mode: 'h3-reference' }); return { ...m, items: m.items.map(i => i.kind === 'music' ? { ...i, enabled: on ? true as const : undefined } : i) }; };
+  const ctx: SceneInputContext = { defaultModel: { name: 'h3_turbo.safetensors', path: '/m/h3_turbo' } };
+  assert.ok(captureSceneSubmission(1, 1, movie(true), new Map(), ['seg-1'], [5], true, 'manual', false, { ...ctx, track: { path: '/song.wav', seconds: 40 } }));
+  assert.equal(captureSceneSubmission(1, 1, movie(true), new Map(), ['seg-1'], [5], true, 'manual', false, ctx), null, 'the track is needed while the music is on');
+  assert.ok(captureSceneSubmission(1, 1, movie(false), new Map(), ['seg-1'], [5], true, 'manual', false, ctx));
 });

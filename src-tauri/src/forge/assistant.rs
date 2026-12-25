@@ -1070,12 +1070,14 @@ pub async fn send(
 ) -> Result<Message, String> {
     // Retry: the stored question is asked again, never the page's copy of it.
     let mut retried = None;
+    let mut replaced = vec![];
     if req.retry {
         let id = req.id.as_deref().ok_or("Nothing to retry.")?;
         let mut chat = load(root, id)?;
         while chat.messages.last().is_some_and(|m| m.role == "assistant") {
-            chat.messages.pop();
+            replaced.extend(chat.messages.pop());
         }
+        replaced.reverse();
         let question = chat.messages.last().ok_or("Nothing to retry.")?;
         if req.pictures.len() > question.pictures {
             return Err("Nothing to retry.".into());
@@ -1132,8 +1134,16 @@ pub async fn send(
     room?;
     chat.model = req.model.clone();
     chat.updated = now();
-    // Saved before anything is generated: the question survives a failed answer.
-    save(root, &chat)?;
+    keep_title_and_pin(root, &mut chat);
+    if chat.id != asked {
+        // Continued in a new chat: the old one was not touched and still has its answer.
+        replaced.clear();
+    }
+    // Saved before anything is generated: the question survives a failed answer, and so
+    // does the answer a retry is to replace.
+    let mut before = chat.clone();
+    before.messages.extend(replaced.iter().cloned());
+    save(root, &before)?;
     hold(&chat.id, Some(&stop));
     emit(ChatEvent::Chat {
         id: chat.id.clone(),
@@ -1141,9 +1151,20 @@ pub async fn send(
         compacted: chat.compacted.clone(),
     });
 
-    let result = answer(root, data, config, &req, &mut chat, &stop, ollama, emit).await;
+    let result = answer(
+        root, data, config, &req, &mut chat, &replaced, &stop, ollama, emit,
+    )
+    .await;
     hold(&chat.id, None);
     result.map_err(context::explain)
+}
+
+/// Renamed or pinned while the answer was written: the stored title and pin win.
+fn keep_title_and_pin(root: &Path, chat: &mut Chat) {
+    if let Ok(stored) = load(root, &chat.id) {
+        chat.title = stored.title;
+        chat.pinned = stored.pinned;
+    }
 }
 
 /// Makes `native_chat_cancel` reach this turn, or lets go of it again.
@@ -1162,6 +1183,7 @@ async fn answer(
     config: &LlmConfig,
     req: &SendRequest,
     chat: &mut Chat,
+    replaced: &[Message],
     stop: &AtomicBool,
     ollama: bool,
     emit: &mut (dyn FnMut(ChatEvent) + Send),
@@ -1450,6 +1472,16 @@ async fn answer(
     if reply.trim().is_empty() && !stop.load(Ordering::Relaxed) {
         return Err("The model returned an empty answer.".into());
     }
+    // A stopped retry never replaces a whole answer with a part of one: the old one, still on disk, stays.
+    if let Some(old) = replaced
+        .last()
+        .filter(|_| stop.load(Ordering::Relaxed) || reply.trim().is_empty())
+    {
+        emit(ChatEvent::Done {
+            message: old.clone(),
+        });
+        return Ok(old.clone());
+    }
     let message = Message {
         role: "assistant".into(),
         content: reply.trim().to_string(),
@@ -1461,6 +1493,7 @@ async fn answer(
     };
     chat.messages.push(message.clone());
     chat.updated = now();
+    keep_title_and_pin(root, chat);
     save(root, chat)?;
     emit(ChatEvent::Done {
         message: message.clone(),
@@ -1613,7 +1646,18 @@ pub fn record_render(
         (None, None) => "[The picture was not drawn.]".into(),
     };
     let had = prompt.picture.is_some();
-    prompt.picture = Some(result);
+    // Drawn again without a new picture: the one from before stays, with the reason.
+    let kept = prompt
+        .picture
+        .take()
+        .filter(|old| old.path.is_some() && result.path.is_none());
+    prompt.picture = Some(match kept {
+        Some(old) => RenderResult {
+            error: result.error,
+            ..old
+        },
+        None => result,
+    });
     if !had {
         message.content = format!("{}\n\n{note}", message.content.trim_end());
     }
@@ -2386,6 +2430,138 @@ mod tests {
         }
     }
 
+    /// A saved conversation with one good answer, and the request that asks it something.
+    fn answered_chat(root: &Path, retry: bool) -> (String, SendRequest) {
+        let msg = |role: &str, content: &str| Message {
+            role: role.into(),
+            content: content.into(),
+            pictures: 0,
+            prompts: vec![],
+            citations: vec![],
+            tools: vec![],
+            at: 7,
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        let chat = Chat {
+            id: id.clone(),
+            title: "old title".into(),
+            model: "m".into(),
+            created: 0,
+            updated: 0,
+            pinned: false,
+            compacted: None,
+            messages: vec![msg("user", "question"), msg("assistant", "a good answer")],
+        };
+        save(root, &chat).unwrap();
+        let request = SendRequest {
+            id: Some(id.clone()),
+            message: "next".into(),
+            model: "fixture".into(),
+            retry,
+            ..no_studio()
+        };
+        (id, request)
+    }
+
+    #[tokio::test]
+    async fn a_retry_keeps_the_old_answer_until_there_is_a_new_one() {
+        let root = temp_root();
+        let config = LlmConfig {
+            provider: Provider::Openai,
+            base_url: "http://127.0.0.1:9".into(),
+            api_key: String::new(),
+        };
+        // The server is off.
+        let (id, request) = answered_chat(&root, true);
+        let failed = send(&root, &routing_data(), &config, request, &mut |_| {}).await;
+        assert!(failed.is_err());
+        let saved = load(&root, &id).unwrap();
+        assert_eq!(saved.messages.len(), 2);
+        assert_eq!(saved.messages[1].content, "a good answer");
+        // Stop before the first word: the old answer is the answer again.
+        let (id, request) = answered_chat(&root, true);
+        let stopped = send(&root, &routing_data(), &config, request, &mut |event| {
+            if let ChatEvent::Chat { id, .. } = event {
+                assert!(native_chat_cancel(id));
+            }
+        })
+        .await;
+        let saved = load(&root, &id).unwrap();
+        assert_eq!(saved.messages.len(), 2);
+        assert_eq!(saved.messages[1].content, "a good answer");
+        assert_eq!(stopped.unwrap().content, "a good answer");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_retry_stopped_after_a_few_words_brings_the_old_answer_back() {
+        use chat::tests::{complete, fixture};
+        let root = temp_root();
+        for retry in [true, false] {
+            let (id, request) = answered_chat(&root, retry);
+            let (url, _received, server) = fixture(vec![complete(&format!(
+                "data: {}\n\ndata: {}\n\n",
+                json!({"choices":[{"delta":{"content":"Only a few"}}]}),
+                json!({"choices":[{"delta":{"content":" words"},"finish_reason":"stop"}]})
+            ))])
+            .await;
+            let config = LlmConfig {
+                provider: Provider::Openai,
+                base_url: url,
+                api_key: String::new(),
+            };
+            let mut seen = String::new();
+            let answer = send(&root, &routing_data(), &config, request, &mut |event| {
+                if let ChatEvent::Text { text } = event {
+                    seen.push_str(&text);
+                    native_chat_cancel(id.clone());
+                }
+            })
+            .await
+            .unwrap();
+            server.abort();
+            assert!(seen.starts_with("Only a few"), "{seen}");
+            let last = load(&root, &id).unwrap().messages.pop().unwrap().content;
+            assert_eq!(last, answer.content);
+            // Without a retry there is no old answer to this question: what was written stays.
+            assert_eq!(last == "a good answer", retry, "{last}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn renaming_or_pinning_while_an_answer_is_written_is_kept() {
+        use chat::tests::{complete, fixture};
+        let root = temp_root();
+        let (id, request) = answered_chat(&root, false);
+        let (url, _received, server) = fixture(vec![complete(&format!(
+            "data: {}\n\n",
+            json!({"choices":[{"delta":{"content":"answer"},"finish_reason":"stop"}]})
+        ))])
+        .await;
+        let config = LlmConfig {
+            provider: Provider::Openai,
+            base_url: url,
+            api_key: String::new(),
+        };
+        send(&root, &routing_data(), &config, request, &mut |event| {
+            if matches!(event, ChatEvent::Chat { .. }) {
+                // What native_chat_rename and native_chat_pin do.
+                let mut chat = load(&root, &id).unwrap();
+                chat.title = "my new title".into();
+                chat.pinned = true;
+                save(&root, &chat).unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        server.await.unwrap();
+        let saved = load(&root, &id).unwrap();
+        assert_eq!((saved.title.as_str(), saved.pinned), ("my new title", true));
+        assert_eq!(saved.messages.last().unwrap().content, "answer");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test]
     async fn retry_drops_the_last_answer_and_asks_the_stored_question_again() {
         use chat::tests::{complete, fixture};
@@ -2667,6 +2843,17 @@ mod tests {
             .content
             .ends_with("[The picture was drawn: 1344×768, anima-v1.safetensors, seed 7.]"));
         assert!(record_render(&root, &id, first.at, 3, RenderResult::default()).is_err());
+        // "Draw again" that fails says why and leaves the picture drawn before.
+        let failed = RenderResult {
+            error: Some("stopped".into()),
+            ..RenderResult::default()
+        };
+        let after = record_render(&root, &id, first.at, 0, failed).unwrap();
+        let picture = after.prompts[0].picture.as_ref().unwrap();
+        assert_eq!(picture.path.as_deref(), Some("C:/out/a.png"));
+        assert_eq!((picture.width, picture.height), (1344, 768));
+        assert_eq!(picture.error.as_deref(), Some("stopped"));
+        assert_eq!(after.content, recorded.content);
 
         // same_prompt draws that prompt again without a writer call.
         let (url, _rx, server) =

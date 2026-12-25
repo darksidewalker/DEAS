@@ -63,6 +63,24 @@ const MANAGED_UV: &str = if cfg!(windows) {
 };
 const UV_STALL: Duration = Duration::from_secs(60);
 const UNFINISHED_INSTALL: &str = "This folder holds an unfinished DEAS installation: an earlier install failed or was cancelled. Continue it or start it over in Backend, or choose a new directory (you may delete this one yourself).";
+/// Same state in an adopted folder. It holds the person's own ComfyUI, so this never says that the
+/// folder may go.
+const UNFINISHED_ADOPTION: &str = "This folder holds an unfinished DEAS installation: adopting it was started but not finished. Continue it or start it over in Backend. It still holds your own ComfyUI with its models and pictures: do not delete it.";
+/// An adoption whose record cannot be continued. It avoids the phrase the setup page answers by
+/// offering a new folder and calling the old one deletable.
+const LOST_ADOPTION: &str = "Adopting this folder was started but not finished, and its record cannot be continued, so DEAS cannot open it. It still holds your own ComfyUI with its models and pictures: do not delete it. DEAS never deletes it either; choose a new directory and set your model folder there.";
+fn unfinished_install(root: &Path, plan: &[u8]) -> String {
+    let adopted = serde_json::from_slice::<serde_json::Value>(plan)
+        .is_ok_and(|plan| plan["request"]["takeover"] == true);
+    if !adopted {
+        UNFINISHED_INSTALL
+    } else if progress::unfinished(root).is_some() {
+        UNFINISHED_ADOPTION
+    } else {
+        LOST_ADOPTION
+    }
+    .into()
+}
 pub(crate) const VENV_BIN: &str = if cfg!(windows) {
     "venv/Scripts"
 } else {
@@ -345,6 +363,8 @@ pub enum UpdateScope {
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentInfo {
     pub nodepack: Option<NodepackInfo>,
+    /// The tag or commit this environment was installed with; an update keeps ComfyUI there.
+    pub comfy_pin: Option<String>,
     pub tools: Vec<crate::managed_tools::Tool>,
     pub interrupted: Option<Interrupted>,
     pub space: Option<UpdateSpace>,
@@ -444,7 +464,8 @@ pub(crate) fn validate_target(input: &str) -> Result<PathBuf, String> {
 /// symlink rules as `validate_target`; the target itself must exist as a directory containing
 /// `ComfyUI/main.py`. While `creating`, folders that already carry a DEAS manifest are rejected:
 /// they reopen through the normal owned-environment flow.
-fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
+fn validate_takeover(request: &Request, creating: bool) -> Result<PathBuf, String> {
+    let input = request.storage_path.as_str();
     let path = Path::new(input);
     if !path.is_absolute()
         || path
@@ -473,7 +494,10 @@ fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
             return Err("DEAS manifest must be a regular file".into());
         }
         Ok(_) if creating && !path.join("deas-install.json").exists() => {
-            return Err(UNFINISHED_INSTALL.into());
+            return Err(unfinished_install(
+                path,
+                &std::fs::read(path.join("deas-plan.json")).unwrap_or_default(),
+            ));
         }
         Ok(_) if creating => {
             return Err("This folder is already DEAS-managed; reopen it from Setup instead".into());
@@ -494,6 +518,24 @@ fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
     if !comfy.join("main.py").is_file() {
         return Err("Takeover target must contain ComfyUI/main.py".into());
     }
+    // `checkout` can only move an existing git checkout to the selected version. A copy from a ZIP
+    // or portable package would stop it halfway, after the manifests are written: refuse first.
+    for repo in GIT_SAFE_REPOS {
+        if repo == NODEPACK_FOLDER && !request.wants_nodepack() {
+            continue;
+        }
+        let folder = path.join(repo);
+        if std::fs::symlink_metadata(&folder).is_ok() && !folder.join(".git").is_dir() {
+            return Err(format!(
+                "{repo} in this folder was not installed with git (it has no .git folder), so DEAS cannot update it in place. Nothing was changed. {}",
+                if repo == "ComfyUI" {
+                    "Choose a new directory for DEAS and set your existing models folder there."
+                } else {
+                    "Move that node folder somewhere else, then try again: DEAS installs its own copy."
+                }
+            ));
+        }
+    }
     Ok(path.to_owned())
 }
 fn validate_ref(reference: &str) -> Result<(), String> {
@@ -508,6 +550,19 @@ fn validate_ref(reference: &str) -> Result<(), String> {
         return Err("ComfyUI ref must be a branch, tag or commit (for example master); no command options or URLs".into());
     }
     Ok(())
+}
+/// ComfyUI's own branch: what an update follows unless a fixed version was typed.
+const COMFY_REF: &str = "master";
+/// A tag (`v0.48.0`) or commit names one version for ever; a branch moves.
+fn is_fixed_ref(reference: &str) -> bool {
+    let commit =
+        (7..=40).contains(&reference.len()) && reference.bytes().all(|b| b.is_ascii_hexdigit());
+    let version = reference.strip_prefix('v').unwrap_or(reference);
+    let tag = version.contains('.')
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    commit || tag
 }
 /// `main` and an empty text are the default and are stored as absent, so plain plans stay
 /// byte-identical to those of older DEAS versions.
@@ -870,7 +925,7 @@ impl Engine {
             .map_err(|_| "This folder is not a complete DEAS environment; choose a new directory or a completed DEAS installation".to_string())?;
         // provision() writes the plan first and the install manifest last: plan alone = an interrupted install.
         if !root.join("deas-install.json").exists() {
-            return Err(UNFINISHED_INSTALL.into());
+            return Err(unfinished_install(&root, &bytes));
         }
         let interrupted = progress::read(&root);
         let mut plan: Plan = serde_json::from_slice(&bytes)
@@ -953,7 +1008,7 @@ impl Engine {
         if unfinished.is_some() {
             validate_unfinished(&request)?;
         } else if request.takeover {
-            validate_takeover(&request.storage_path, true)?;
+            validate_takeover(&request, true)?;
         } else if Path::new(&request.storage_path).exists() {
             return self.existing_plan(&request.storage_path);
         } else {
@@ -1224,7 +1279,7 @@ impl Engine {
         if unfinished.is_some() {
             validate_unfinished(&plan.request)?;
         } else if plan.request.takeover {
-            validate_takeover(&plan.request.storage_path, false)?;
+            validate_takeover(&plan.request, false)?;
         } else {
             validate_target(&plan.request.storage_path)?;
         }
@@ -1314,6 +1369,10 @@ impl Engine {
         });
         EnvironmentInfo {
             nodepack,
+            comfy_pin: plan
+                .as_ref()
+                .map(|plan| plan.request.comfy_ref.clone())
+                .filter(|reference| is_fixed_ref(reference)),
             tools: crate::managed_tools::status(root.as_deref()),
             interrupted: root
                 .as_deref()
@@ -1360,16 +1419,18 @@ impl Engine {
         confirmed: bool,
         scope: UpdateScope,
     ) -> Result<Status, String> {
-        self.update_to(reinstall, confirmed, scope, None)
+        self.update_to(reinstall, confirmed, scope, None, false)
     }
     /// Update (`reinstall=false`) or rebuild the venv of (`reinstall=true`) the open environment.
-    /// `nodepack` changes the recorded DaSiWa node-pack ref; `None` keeps it.
+    /// `nodepack` changes the recorded DaSiWa node-pack ref; `None` keeps it. `comfy_latest` lets go
+    /// of a fixed ComfyUI version; without it the environment stays on the one it was installed with.
     fn update_to(
         &self,
         mut reinstall: bool,
         confirmed: bool,
         scope: UpdateScope,
         nodepack: Option<&str>,
+        comfy_latest: bool,
     ) -> Result<Status, String> {
         if !confirmed {
             return Err("Explicit confirmation is required".into());
@@ -1390,6 +1451,12 @@ impl Engine {
                 return Err("The node pack can only be changed with a ComfyUI update".into());
             }
             set_nodepack_ref(&mut plan, nodepack_choice(Some(nodepack))?);
+        }
+        if comfy_latest {
+            if reinstall || scope != UpdateScope::Comfy {
+                return Err("The ComfyUI version can only be changed with a ComfyUI update".into());
+            }
+            plan.request.comfy_ref = COMFY_REF.into();
         }
         // Decided before the backend stops; the dialog's earlier answer is not trusted.
         let back = if scope == UpdateScope::Previous {
@@ -1691,7 +1758,7 @@ pub async fn native_install_repair(
     // one-time `pin_repair` token (and nulled `approved`) before the refusal could run.
     update_fence_gate()?;
     let rebuild = app.state::<Engine>().arm_pin_repair(&plan_id, confirmed)?;
-    native_install_update(rebuild, confirmed, None, None, app).await
+    native_install_update(rebuild, confirmed, None, None, None, app).await
 }
 /// §14.6/E14: an agent-API cycle owns the card during a handoff; mutating the environment
 /// then takes the engine out from under it. Extracted so the refusal is testable without a
@@ -1706,6 +1773,7 @@ pub async fn native_install_update(
     confirmed: bool,
     scope: Option<UpdateScope>,
     nodepack_ref: Option<String>,
+    comfy_latest: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<Status, String> {
     // §14.6/E14: entry refusal while the cycle fence holds; no worker is spawned.
@@ -1739,6 +1807,7 @@ pub async fn native_install_update(
                 confirmed,
                 scope.unwrap_or_default(),
                 nodepack_ref.as_deref(),
+                comfy_latest.unwrap_or_default(),
             )?;
             Ok((guard, status))
         })();
@@ -1818,9 +1887,10 @@ pub(crate) fn certifi_bundle(root: &Path) -> Option<PathBuf> {
 /// maintenance git may trust. A checkout owned by a *different* Windows account otherwise
 /// aborts every fetch/checkout with `dubious ownership` (git's cross-user guard), and the
 /// isolation law in `isolated` forbids reading a user gitconfig that could whitelist it.
+const NODEPACK_FOLDER: &str = "ComfyUI/custom_nodes/ComfyUI-DaSiWa-Nodes";
 const GIT_SAFE_REPOS: [&str; 6] = [
     "ComfyUI",
-    "ComfyUI/custom_nodes/ComfyUI-DaSiWa-Nodes",
+    NODEPACK_FOLDER,
     "ComfyUI/custom_nodes/ComfyUI-GGUF",
     "ComfyUI/custom_nodes/ComfyUI-HyperFlow-Flash",
     "ComfyUI/custom_nodes/ComfyUI-Dials",
@@ -3006,8 +3076,11 @@ fn persist_updated_plan(plan: &Plan) -> Result<(), String> {
     if serde_json::to_value(&expected).map_err(|e| e.to_string())? == actual {
         return Ok(());
     }
-    // Allowed differences: explicit companion upgrades, a chosen node-pack ref and a verified
-    // PyTorch update.
+    // Allowed differences: explicit companion upgrades, a chosen node-pack ref, a fixed ComfyUI
+    // version that was let go of and a verified PyTorch update.
+    if plan.request.comfy_ref == COMFY_REF {
+        expected.request.comfy_ref = COMFY_REF.into();
+    }
     if plan.gguf_ref.is_some() {
         enable_gguf_upgrade(&mut expected);
     }
@@ -3410,7 +3483,7 @@ async fn provision(
     let root = if unfinished.is_some() {
         validate_unfinished(&plan.request)?
     } else if takeover {
-        validate_takeover(&plan.request.storage_path, false)?
+        validate_takeover(&plan.request, false)?
     } else {
         validate_target(&plan.request.storage_path)?
     };
@@ -4345,6 +4418,83 @@ mod tests {
     }
 
     #[test]
+    fn an_unfinished_adoption_never_says_the_folder_may_be_deleted() {
+        let tmp = scratch();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
+        std::fs::write(tmp.path().join("ComfyUI/main.py"), "fixture").unwrap();
+        std::fs::write(
+            tmp.path().join("deas-plan.json"),
+            r#"{"request":{"takeover":true}}"#,
+        )
+        .unwrap();
+        let engine = Engine::default();
+        let mut r = request(tmp.path());
+        r.storage_path = tmp.path().to_str().unwrap().into();
+        for takeover in [false, true] {
+            r.takeover = takeover;
+            let error = engine.plan(r.clone()).unwrap_err();
+            assert_eq!(error, LOST_ADOPTION, "takeover={takeover}");
+        }
+        // The setup page answers this phrase with a new folder and "you can delete the old one".
+        assert!(!LOST_ADOPTION.contains("unfinished DEAS installation"));
+
+        // A record that can be continued says so, and lets the setup page load it.
+        std::fs::remove_file(tmp.path().join("deas-plan.json")).unwrap();
+        let plan = engine.plan(r.clone()).unwrap();
+        std::fs::write(
+            tmp.path().join("deas-plan.json"),
+            serde_json::to_vec(&plan).unwrap(),
+        )
+        .unwrap();
+        for takeover in [false, true] {
+            r.takeover = takeover;
+            let error = engine.plan(r.clone()).unwrap_err();
+            assert_eq!(error, UNFINISHED_ADOPTION, "takeover={takeover}");
+        }
+        assert!(UNFINISHED_ADOPTION.contains("unfinished DEAS installation"));
+        r.takeover = true;
+        assert!(engine.plan_for(r, Some(Unfinished::Resume)).is_ok());
+    }
+
+    #[test]
+    fn adopting_a_folder_without_git_is_refused_before_anything_is_written() {
+        for repo in ["ComfyUI", "ComfyUI/custom_nodes/ComfyUI-KJNodes"] {
+            let tmp = scratch();
+            std::fs::create_dir_all(tmp.path().join("ComfyUI/models")).unwrap();
+            std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
+            if repo != "ComfyUI" {
+                std::fs::create_dir(tmp.path().join("ComfyUI/.git")).unwrap();
+                std::fs::create_dir_all(tmp.path().join(repo)).unwrap();
+            }
+            let engine = Engine::default();
+            let mut r = request(tmp.path());
+            r.storage_path = tmp.path().to_str().unwrap().into();
+            r.takeover = true;
+            let error = engine.plan(r.clone()).unwrap_err();
+            assert!(error.starts_with(repo) && error.contains(".git"), "{error}");
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+            std::fs::create_dir(tmp.path().join(repo).join(".git")).unwrap();
+            assert!(engine.plan(r).is_ok(), "{repo} with git is accepted");
+        }
+        // The DaSiWa nodes are only checked out for a feature that needs them.
+        let tmp = scratch();
+        let nodes = tmp.path().join(NODEPACK_FOLDER);
+        std::fs::create_dir_all(&nodes).unwrap();
+        std::fs::create_dir(tmp.path().join("ComfyUI/.git")).unwrap();
+        std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
+        let mut r = request(tmp.path());
+        r.storage_path = tmp.path().to_str().unwrap().into();
+        r.takeover = true;
+        r.features = vec![];
+        assert!(Engine::default().plan(r.clone()).is_ok());
+        for feature in ["director", "forge", "refmods", "continuity"] {
+            r.features = vec![feature.into()];
+            let error = Engine::default().plan(r.clone()).unwrap_err();
+            assert!(error.starts_with(NODEPACK_FOLDER), "{error}");
+        }
+    }
+
+    #[test]
     fn uv_download_stall_is_reported_as_a_stall() {
         // A loopback server that sends headers and part of the body, then goes silent.
         use std::io::{Read, Write};
@@ -4818,6 +4968,89 @@ mod tests {
         o.storage_path = other.path().to_str().unwrap().into();
         assert!(engine.plan(o).is_err());
         engine.shutdown_backend();
+    }
+    /// The storage path typed by hand; `update()` records the canonical spelling of the interpreter.
+    #[cfg(windows)]
+    fn reopen_typed(
+        typed: impl Fn(&str) -> String,
+        updated: bool,
+        python: &str,
+    ) -> Result<bool, String> {
+        let tmp = scratch();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        for name in [
+            "runtime/python",
+            "ComfyUI",
+            VENV_BIN,
+            "home",
+            "cache",
+            "config",
+            "tmp",
+        ] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        for name in ["ComfyUI/main.py", VENV_PYTHON, "venv/pyvenv.cfg"] {
+            std::fs::write(root.join(name), "owned fixture; never executed").unwrap();
+        }
+        let typed = typed(root.to_str().unwrap());
+        let mut r = request(&root);
+        r.storage_path = typed.clone();
+        let persisted = Plan {
+            interrupted: None,
+            unfinished: None,
+            space: None,
+            gguf_ref: None,
+            preview_ref: None,
+            reopen_id: None,
+            repair: None,
+            id: uuid::Uuid::new_v4().to_string(),
+            request: r.clone(),
+            steps: vec![],
+            warnings: vec![],
+            unsupported_options: vec![],
+            can_execute: true,
+            hardware: None,
+            torch: Some(torch_profile::cpu()),
+        };
+        let recorded = if updated { root.clone() } else { typed.into() };
+        for (name, value) in [
+            ("deas-plan.json", serde_json::to_value(&persisted).unwrap()),
+            (
+                "deas-install.json",
+                serde_json::json!({
+                    "planId": persisted.id, "backend": "cpu", "hardware": null,
+                    "torchProfile": persisted.torch, "python": recorded.join(python),
+                    "generationReady": false
+                }),
+            ),
+        ] {
+            std::fs::write(root.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
+        }
+        Engine::default().plan(r).map(|p| p.reopen_id.is_some())
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_typed_storage_path_reopens_after_an_install_and_after_an_update() {
+        for updated in [false, true] {
+            for typed in [
+                str::to_owned,
+                |p: &str| p.replace('\\', "/"),
+                str::to_lowercase,
+            ] {
+                assert_eq!(
+                    reopen_typed(typed, updated, VENV_PYTHON),
+                    Ok(true),
+                    "updated={updated}"
+                );
+            }
+        }
+        // Another interpreter, inside or outside the environment, is still refused.
+        for python in ["runtime/python.exe", "../venv/Scripts/python.exe"] {
+            assert!(
+                reopen_typed(str::to_owned, true, python).is_err(),
+                "{python}"
+            );
+        }
     }
     #[cfg(windows)]
     #[test]
@@ -5318,7 +5551,7 @@ mod tests {
     #[test]
     fn takeover_plan_warns_about_the_foreign_rebuild() {
         let tmp = scratch();
-        std::fs::create_dir_all(tmp.path().join("ComfyUI")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
         std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
         let engine = Engine::default();
         let mut r = request(tmp.path());
@@ -5352,7 +5585,7 @@ mod tests {
             .plan(r.clone())
             .unwrap_err()
             .contains("ComfyUI folder"));
-        std::fs::create_dir_all(tmp.path().join("ComfyUI")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
         std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
         assert!(engine.plan(r.clone()).is_ok());
         std::fs::write(tmp.path().join("deas-plan.json"), "{}").unwrap();

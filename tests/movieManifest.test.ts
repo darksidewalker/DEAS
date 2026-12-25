@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MOVIE_MANIFEST_VERSION, addScene, newMovie, removeScene, reviseItem, sceneFiles, scenesSeconds, setBrief, setSceneInputs, setSceneSeconds, completeItem, deliveredSeconds, downstream, editItem, manifestProblem, newItem, parseManifest, planSegments, readyItems, rerunPlan, restoreRevision, serializeManifest, setLocked, type MovieManifest } from '../src/lib/movieManifest.ts';
+import { arrangeScenes, followMusic, setTransition, type MusicMade, setMix, setMusicFile, MOVIE_MANIFEST_VERSION, addScene, newMovie, removeScene, reviseItem, sceneFiles, scenesSeconds, setBrief, setSceneInputs, setSceneSeconds, completeItem, deliveredSeconds, downstream, editItem, manifestProblem, newItem, parseManifest, planSegments, readyItems, rerunPlan, restoreRevision, serializeManifest, setLocked, type MovieManifest } from '../src/lib/movieManifest.ts';
 
 const film = (): MovieManifest => ({
   version: MOVIE_MANIFEST_VERSION, id: 'film1', title: 'Two actors', targetSeconds: 30, aspect: '16:9',
@@ -256,4 +256,118 @@ test('one setting for several media at once: each takes it where it can, the res
   assert.deepEqual(r.movie.items.find(i => i.id === 'seg-1')!.inputs!.refs!.map(x => x.path), ['/in/c.wav']);
   r = bulkMedia(r.movie, ['/in/a.png', '/in/c.wav'], { kind: 'remove' });
   assert.deepEqual([r.movie.media!.map(x => x.path), manifestProblem(r.movie)], [['/in/b.png'], undefined]);
+});
+
+test('a film of 33 to 60 scenes stays a valid movie: the film depends on every scene', () => {
+  let m = setBrief(newMovie('mv', 'Long film'), { story: 's' });
+  for (let i = 0; i < 60; i++) m = addScene(m, 5);
+  assert.equal(m.items.find(i => i.id === 'final')!.deps.length, 60);
+  assert.equal(manifestProblem(m), undefined);
+  assert.deepEqual(parseManifest(serializeManifest(m)), JSON.parse(JSON.stringify(m)));
+});
+
+test('music sent to H3 scene by scene: every edit that moves a made scene in the film marks it outdated', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [5, 4, 3]) m = addScene(m, s);
+  m = setMix(setMusicFile(m, '/song.wav'), { mode: 'h3-reference' });
+  for (const id of ['seg-1', 'seg-2', 'seg-3']) m = completeItem(m, id, { outputId: `/out/${id}.mp4`, seconds: 4 });
+  const states = (x: MovieManifest) => Object.fromEntries(x.items.filter(i => i.kind === 'segment').map(i => [i.id, i.state]));
+  assert.deepEqual(states(removeScene(m, 'seg-1')), { 'seg-2': 'stale', 'seg-3': 'stale' });
+  assert.deepEqual(states(addScene(m, 5, 'seg-1')), { 'seg-1': 'done', 'seg-4': 'planned', 'seg-2': 'stale', 'seg-3': 'stale' });
+  assert.deepEqual(states(setSceneSeconds(m, 'seg-1', 8)), { 'seg-1': 'planned', 'seg-2': 'stale', 'seg-3': 'stale' });
+  // What stands before the change keeps its place, and without the per-scene music nothing depends on the place.
+  assert.equal(states(removeScene(m, 'seg-3'))['seg-2'], 'done');
+  const mixed = { ...m, items: m.items.map(i => i.kind === 'score' ? { ...i, mix: { ...i.mix!, mode: 'mix' as const } } : i) };
+  assert.deepEqual(states(removeScene(mixed, 'seg-1')), { 'seg-2': 'done', 'seg-3': 'done' });
+  const off = { ...m, items: m.items.map(i => i.kind === 'music' ? { ...i, enabled: undefined } : i) };
+  assert.deepEqual(states(removeScene(off, 'seg-1')), { 'seg-2': 'done', 'seg-3': 'done' });
+});
+
+test('music per scene: a made scene that cannot be made again in this mode is not marked outdated', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [5, 4, 3, 3, 3]) m = addScene(m, s);
+  m = { ...m, items: m.items.map(i => i.id === 'seg-2' ? { ...i, model: 'ltx.safetensors', family: 'ltx-2.5' as const } : i.id === 'seg-4' ? { ...i, continuous: true } : i) };
+  m = setMix(setMusicFile(m, '/song.wav'), { mode: 'h3-reference' });
+  for (let n = 1; n <= 5; n++) m = completeItem(m, `seg-${n}`, { outputId: `/out/${n}.mp4`, seconds: 4 });
+  const states = (x: MovieManifest) => x.items.filter(i => i.kind === 'segment').map(i => `${i.id} ${i.state}`);
+  // seg-2 is an LTX scene, seg-3 and seg-4 are one seamless take: neither gets the music, so their place in the song does not matter.
+  assert.deepEqual(states(removeScene(m, 'seg-1')), ['seg-2 done', 'seg-3 done', 'seg-4 done', 'seg-5 stale']);
+});
+
+test('music per scene: typing a length through other values leaves the later scenes alone when nothing moved in the end', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [10, 4]) m = addScene(m, s);
+  m = setMix(setMusicFile(m, '/song.wav'), { mode: 'h3-reference' });
+  for (const id of ['seg-1', 'seg-2']) m = completeItem(m, id, { outputId: `/out/${id}.mp4`, seconds: 4 });
+  const second = (x: MovieManifest) => x.items.find(i => i.id === 'seg-2')!.state;
+  const typing = setSceneSeconds(m, 'seg-1', 1, m);
+  assert.equal(second(typing), 'stale');
+  assert.equal(second(setSceneSeconds(typing, 'seg-1', 10, m)), 'done');
+  assert.equal(second(setSceneSeconds(typing, 'seg-1', 12, m)), 'stale');
+  // A scene that was outdated before, or was made anew meanwhile, is not touched.
+  const old = { ...m, items: m.items.map(i => i.id === 'seg-2' ? { ...i, state: 'stale' as const } : i) };
+  assert.equal(second(setSceneSeconds(setSceneSeconds(old, 'seg-1', 1, old), 'seg-1', 10, old)), 'stale');
+});
+
+test('music per scene: a changed outline only outdates made scenes whose place in the film moved in the end', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [5, 4, 3]) m = addScene(m, s);
+  m = setMix(setMusicFile(m, '/song.wav'), { mode: 'h3-reference' });
+  for (const id of ['seg-1', 'seg-2', 'seg-3']) m = completeItem(m, id, { outputId: `/out/${id}.mp4`, seconds: 4 });
+  const states = (x: MovieManifest) => x.items.filter(i => i.kind === 'segment').map(i => `${i.id} ${i.state}`);
+  // The first scene is replaced by a new one of the same length: nothing after it moves.
+  assert.deepEqual(states(arrangeScenes(m, { lands: [null, 'seg-2', 'seg-3'], dropped: ['seg-1'] })), ['seg-4 planned', 'seg-2 done', 'seg-3 done']);
+  // Dropping it without a replacement moves the others.
+  assert.deepEqual(states(arrangeScenes(m, { lands: ['seg-2', 'seg-3'], dropped: ['seg-1'] })), ['seg-2 stale', 'seg-3 stale']);
+});
+
+test('switching the music for the scenes on or off outdates made scenes, and switching back before anything else changed restores them', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [5, 4, 3, 3]) m = addScene(m, s);
+  // seg-3 and seg-4 are one seamless take, which never gets the music.
+  m = { ...m, items: m.items.map(i => i.id === 'seg-4' ? { ...i, continuous: true } : i) };
+  for (let n = 1; n <= 4; n++) m = completeItem(m, `seg-${n}`, { outputId: `/out/${n}.mp4`, seconds: 4 });
+  const states = (x: MovieManifest) => x.items.filter(i => i.kind === 'segment').map(i => i.state).join(' ');
+  const made = new Map<string, MusicMade>();
+  const step = (from: MovieManifest, to: MovieManifest) => followMusic(from, to, made);
+  // Mixed under the film, the scenes do not depend on it.
+  const mixed = step(m, setMusicFile(m, '/song.wav'));
+  assert.equal(states(mixed), 'done done done done');
+  const on = step(mixed, setMix(mixed, { mode: 'h3-reference' }));
+  assert.equal(states(on), 'stale stale done done');
+  const louder = step(on, setMix(on, { levelDb: -20 }));
+  assert.equal(states(step(louder, setMix(louder, { mode: 'mix' }))), 'done done done done');
+  // Another track is not the one they were made with either; a scene made meanwhile belongs to the new setting.
+  const again = step(mixed, setMix(mixed, { mode: 'h3-reference' }));
+  const remade = step(again, completeItem(again, 'seg-1', { outputId: '/out/1b.mp4', seconds: 5 }));
+  const other = step(remade, setMusicFile(remade, '/other.wav'));
+  assert.equal(states(other), 'stale stale done done');
+  assert.equal(states(step(other, setMusicFile(other, '/song.wav'))), 'done stale done done');
+  // A scene whose own content changed stays outdated.
+  const on2 = step(mixed, setMix(mixed, { mode: 'h3-reference' }));
+  const edited = step(on2, reviseItem(on2, 'seg-2', { text: 'new' }));
+  assert.equal(states(step(edited, setMix(edited, { mode: 'mix' }))).split(' ')[1], 'planned');
+});
+
+test('switching the music back does not restore a scene that starts elsewhere in the song by now', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [5, 4, 3]) m = addScene(m, s);
+  m = setMix(setMusicFile(m, '/song.wav'), { mode: 'h3-reference' });
+  for (let n = 1; n <= 3; n++) m = completeItem(m, `seg-${n}`, { outputId: `/out/${n}.mp4`, seconds: 4 });
+  const made = new Map<string, MusicMade>();
+  const step = (from: MovieManifest, to: MovieManifest) => followMusic(from, to, made);
+  const off = step(m, setMix(m, { mode: 'mix' }));
+  const shorter = step(off, setSceneSeconds(off, 'seg-2', 2));
+  const back = step(shorter, setMix(shorter, { mode: 'h3-reference' }));
+  assert.deepEqual(back.items.filter(i => i.kind === 'segment').map(i => i.state), ['done', 'planned', 'stale']);
+});
+
+test('removing the first scene of a seamless chain makes the next one a cut, also behind another chain', () => {
+  let m = setBrief(newMovie('mv', 'Chains'), { story: 's' });
+  for (let n = 0; n < 5; n++) m = addScene(m, 5);
+  for (const id of ['seg-2', 'seg-4', 'seg-5']) m = setTransition(m, id, 'seamless');
+  const seamless = (x: MovieManifest) => x.items.filter(i => i.kind === 'segment' && i.continuous).map(i => i.id);
+  assert.deepEqual(seamless(removeScene(m, 'seg-3')), ['seg-2', 'seg-5']);
+  // Inside a chain the scenes stay one take.
+  assert.deepEqual(seamless(removeScene(m, 'seg-4')), ['seg-2', 'seg-5']);
 });

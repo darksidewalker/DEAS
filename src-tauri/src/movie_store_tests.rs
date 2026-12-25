@@ -482,3 +482,38 @@ fn the_remake_mark_is_a_segment_only_true() {
     m["items"][1]["forged"] = json!(1);
     assert_eq!(problem(&m), Some("bad Prompt Forge mark"));
 }
+
+#[test]
+fn saves_and_reopens_a_film_of_sixty_scenes() {
+    let d = private();
+    let mut m = movie("long");
+    let items = m["items"].as_array_mut().unwrap();
+    for n in 2..=60 {
+        let mut seg = item(&format!("s{n}"), "segment", &["brief"]);
+        seg["seconds"] = json!(10.0);
+        seg["continuous"] = json!(false);
+        items.push(seg);
+    }
+    let ids: Vec<String> = (1..=60).map(|n| format!("s{n}")).collect();
+    let deps: Vec<&str> = ids.iter().map(String::as_str).collect();
+    items.push(item("final", "assemble", &deps));
+    let text = m.to_string();
+    assert_eq!(save(d.path(), &text), Ok("long".into()));
+    assert_eq!(open(d.path(), "long").unwrap(), text);
+}
+
+#[test]
+fn an_unreadable_draft_is_kept_beside_the_movies_and_never_listed() {
+    let d = private();
+    let (one, two) = (
+        keep_draft(d.path(), "{ broken").unwrap(),
+        keep_draft(d.path(), "{ broken").unwrap(),
+    );
+    assert_ne!(one, two, "an earlier copy is never replaced");
+    assert_eq!(std::fs::read_to_string(&one).unwrap(), "{ broken");
+    assert_eq!(list(d.path()), json!({ "movies": [], "damaged": 0 }));
+    assert_eq!(
+        keep_draft(d.path(), &"x".repeat(MAX_BYTES + 1)),
+        Err("MOVIE_TOO_LARGE".into())
+    );
+}

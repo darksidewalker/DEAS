@@ -249,6 +249,45 @@ it('a preset line hands the preset\'s overrides over with each cell', () => {
   });
 });
 
+it('stays locked until its export is written, so no other grid can be opened or overwritten meanwhile', async () => {
+  const h = harness();
+  const pickBox = () => document.querySelector('[data-grid-saved-pick]') as HTMLSelectElement;
+  const buttons = () => ['[data-grid-save]', '[data-grid-delete]', '[data-grid-run]'].map(s => (document.querySelector(s) as HTMLButtonElement).disabled);
+  fireEvent.change(document.querySelector('[data-grid-name]')!, { target: { value: 'Grid A' } }); setValues(0, 'h3_turbo, h3_base');
+  fireEvent.click(document.querySelector('[data-grid-save]')!); await waitFor(() => expect(store.size).toBe(1));
+  let done!: () => void; const slow = new Promise<void>(r => { done = r; });
+  const normal = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (c, x) => { if (c === 'native_grid_finish') await slow; return normal(c, x); });
+  fireEvent.click(document.querySelector('[data-grid-run]')!);
+  await runTwoCells(h, ['/out/j1/a.png', '/out/j2/b.png']);
+  await waitFor(() => expect(calls('native_grid_finish')).toHaveLength(1));
+  expect([pickBox().disabled, ...buttons()]).toEqual([true, true, true, true]);
+  const saves = calls('native_grid_save').length;
+  done();
+  await waitFor(() => expect(pickBox().disabled).toBe(false));
+  // Free again only after the saved grid got its result.
+  expect(calls('native_grid_save')).toHaveLength(saves + 1);
+  expect(buttons()).toEqual([false, false, false]);
+});
+
+it('a double click on Resume starts one run', async () => {
+  const h = harness();
+  setValues(0, 'h3_turbo, h3_base');
+  fireEvent.click(document.querySelector('[data-grid-run]')!);
+  await runTwoCells(h, ['/out/j1/a.png', ''], ['succeeded', 'failed']);
+  await waitFor(() => expect((document.querySelector('[data-grid-resume]') as HTMLButtonElement)?.disabled).toBe(false));
+  const before = h.onPrepare.mock.calls.length;
+  let answer!: () => void; const slow = new Promise<void>(r => { answer = r; });
+  const normal = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (c, x) => { if (c === 'native_grid_check') await slow; return normal(c, x); });
+  const resume = document.querySelector('[data-grid-resume]')!;
+  fireEvent.click(resume); fireEvent.click(resume);
+  answer();
+  await waitFor(() => expect(h.onPrepare.mock.calls.length).toBeGreaterThan(before));
+  await new Promise(r => setTimeout(r, 20));
+  expect(h.onPrepare.mock.calls.length).toBe(before + 1);
+});
+
 it('does not start while Generate runs a movie plan, and says why', () => {
   const onPrepare = vi.fn();
   render(<I18nProvider><GridWizard base={base} onPrepare={onPrepare} busyReason="Making the movie …"/></I18nProvider>);

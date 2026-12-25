@@ -8,7 +8,7 @@ import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { invoke } from '@tauri-apps/api/core';
 import { applyStudioSettings, captureStudioSettings } from '../../lib/preferences';
 import { scanModels } from '../../lib/models';
-import { autoRefine, readCurrentWorkbench, runWorkbenchJob, uploadInput, uploadMask } from '../../lib/jobs';
+import { autoRefine, readCurrentWorkbench, runWorkbenchJob, uploadInput, uploadMask, type JobStatus } from '../../lib/jobs';
 
 test('manual face refinement needs the chunked savers and names them while the backend lacks them',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline',JSON.stringify('t2v'));
@@ -193,4 +193,52 @@ test('H3 still settings reuse the existing transferable prefs and preserve defau
  await waitFor(()=>expect(faceAuto()).toHaveProperty('checked',true));
  expect(captureStudioSettings()['studio.run.faceRefine']).toMatchObject({auto:false,prompt:'exact face',primaryOnly:true,minFace:48});
  expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
+test('manual face refine uses the prompt the shown video was made with, not the word rolled for the next one',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline',JSON.stringify('t2v'));
+ vi.mocked(scanModels).mockResolvedValue([...h3VideoFiles(),{category:'checkpoints',name:videoSam,path:'/m/'+videoSam,size:1,info:null}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,...faceRefineNodes,...faceRefineStreamNodes,...sam3VideoNodes],checkpoints:[videoSam]}});
+ const made=(id:string,intent?:unknown)=>({...heldJob(id,'succeeded',evidence.baseUrl),outputRoot:'/out',...(intent?{intent:intent as JobStatus['intent']}:{}),outputs:[{filename:id+'.mp4',subfolder:'clips',type:'output' as const,format:'video/mp4'}]});
+ vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([
+  made('drawn',{recipeId:'video-generation',version:1,family:'minimax-h3',positivePrompt:'portrait, blue hair',negativePrompt:''}),
+  made('refined',{recipeId:'h3-face-refine',version:1,faceRefine:{prompt:'portrait, green hair'}}),made('bare')]));
+ vi.mocked(uploadInput).mockResolvedValue('uploaded.mp4');
+ vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('face-result','failed',evidence.baseUrl));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',output:'/out',input:'/in'}}/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector('[data-job-id="drawn"]')).not.toBeNull());
+ fireEvent.change(document.querySelector('[data-run-positive]')!,{target:{value:'portrait, red hair'}});
+ dock('Post-Processing');fireEvent.click(document.querySelector('[data-post-card="face-analysis"]')!);
+ for(const [id,prompt] of [['drawn','portrait, blue hair'],['refined','portrait, green hair'],['bare','portrait, red hair']]){
+  vi.mocked(runWorkbenchJob).mockClear();
+  fireEvent.click(document.querySelector(`[data-job-id="${id}"] .wb-queue-select`)!);
+  const run=await screen.findByRole('button',{name:'Refine faces'});
+  await waitFor(()=>expect(run).toHaveProperty('disabled',false));
+  fireEvent.click(run);
+  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({recipeId:'h3-face-refine',faceRefine:{prompt}});
+ }
+});
+
+test('face refine gets the wildcard word the picture was drawn with, not the wildcard text',async()=>{
+ const pref=(key:string,value:unknown)=>localStorage.setItem('deas.pref.studio.run.'+key,JSON.stringify(value));
+ pref('pipeline','i2i');pref('checkpoint','h3.safetensors');
+ pref('faceRefine',{auto:false,prompt:'',denoise:0.35,cropFactor:2,feather:8,primaryOnly:false});pref('imageFaceRefine',true);
+ vi.mocked(scanModels).mockResolvedValue([...h3VideoFiles(),{category:'checkpoints',name:videoSam,path:'/m/'+videoSam,size:1,info:null}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'LoadImage','MiniMaxH3ReferenceToVideo','DaSiWaH3TiledUpscale','SAM3_Detect',...faceRefineStillNodes,...faceRefineNodes],faceRefineStill:true,checkpoints:[videoSam]}});
+ vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_expand_wildcard_packs'?{positive:'portrait, blue hair',negative:''}:command==='native_wildcard_packs'?[]:{path:(args as {path:string})?.path,parent:'/env',entries:mediaEntries,truncated:false});
+ vi.mocked(uploadInput).mockResolvedValue('deas-inputs/ref.png');vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('face-words','failed',evidence.baseUrl));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',input:'/env/ComfyUI/input',output:'/out'}}/></I18nProvider>);
+ await waitFor(()=>expect(pipe('Image → Image').disabled).toBe(false));choosePipe('Image → Image');
+ fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+ fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));adopt();
+ const image=(await screen.findAllByRole('img',{name:'ref.png'})).find(e=>e.classList.contains('wb-zoomable'))!;
+ Object.defineProperties(image,{naturalWidth:{value:1024},naturalHeight:{value:768}});fireEvent.load(image);
+ fireEvent.change(document.querySelector('[data-run-positive]')!,{target:{value:'portrait, {red|blue} hair'}});
+ if(!captureStudioSettings()['studio.run.imageFaceRefine']){dock('Post-Processing');fireEvent.click(document.querySelector('[data-post-card="face-analysis"]')!);fireEvent.click(document.querySelector('[data-face-refine="auto"]')!);}
+ await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_expand_wildcard_packs',expect.anything()));
+ const run=document.querySelector<HTMLButtonElement>('[data-run]')!;
+ await waitFor(()=>expect(run.disabled).toBe(false),{timeout:4000});
+ fireEvent.click(run);await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalled());
+ expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({positivePrompt:'portrait, blue hair',faceRefine:{prompt:'portrait, blue hair'}});
 });
