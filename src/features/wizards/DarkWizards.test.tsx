@@ -470,6 +470,7 @@ it('Mood restyles with Qwen from the picked looks and needs only a picture and a
   fireEvent.click(screen.getByRole('button', { name: 'Horror' }));
   fireEvent.click(screen.getByRole('button', { name: 'Calligraphy' }));
   expect(screen.getByRole('button', { name: 'Horror', pressed: true })).toBeTruthy();
+  expect(document.querySelector('[data-wizard-subject-missing]')).toBeNull();
   fireEvent.click(prepare);
   const handoff = onPrepare.mock.calls[0][0];
   expect(handoff).toMatchObject({ wizard: 'mood', strategy: 'reference', pipeline: 't2i', source: 'reference', model: { path: qwen.path }, picture: { path: '/pics/street.png' } });
@@ -483,7 +484,10 @@ it('Mood without a Qwen model redraws lightly on the model grid at the look\'s o
   openMood();
   await choosePicture(4000, 3000);
   fireEvent.click(screen.getByRole('button', { name: 'Golden hour' }));
+  // The redraw sees only the text: without a description it may lose the person, so the form says so until there is one.
+  expect(document.querySelector('[data-wizard-subject-missing]')?.textContent).toMatch(/may replace the people or objects/);
   type('What is in the picture (optional)', 'an old lighthouse');
+  expect(document.querySelector('[data-wizard-subject-missing]')).toBeNull();
   // The picture is scaled to the model's size, so the inpaint grid notice has no place here.
   expect(document.querySelector('[data-wizard-off-grid]')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Prepare and run' }));

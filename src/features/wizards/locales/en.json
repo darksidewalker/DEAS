@@ -587,6 +587,7 @@
   "wizards.mood.summary": "Give a picture another light, world or art style; its content stays.",
   "wizards.mood.subject": "What is in the picture (optional)",
   "wizards.mood.subjectPlaceholder": "a woman with a red umbrella on a street",
+  "wizards.mood.subjectMissing": "Without a description the redraw may replace the people or objects in the picture, or drop them.",
   "wizards.mood.looks": "Look",
   "wizards.mood.looksHint": "Pick one look, or two to mix them.",
   "wizards.mood.group.light": "Light and colour",

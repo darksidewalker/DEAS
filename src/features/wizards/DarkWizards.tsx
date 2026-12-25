@@ -352,6 +352,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
             </div>
             {routed && <p className="forge-note" data-wizard-object-routed>{t(`wizards.${wizard.id}.objectRouted`)}</p>}
             <p className="forge-note" data-wizard-hint>{t(hint)}</p>
+            {/* Measured on Krea 2 at 0.7: with the picture's content left out of the prompt, two of ten looks redrew the person away. */}
+            {wizard.looks && chosen.strategy.edit === 'resample' && !fields.subject?.trim() && <p className="forge-note" data-wizard-subject-missing>{t(`wizards.${wizard.id}.subjectMissing`)}</p>}
             {targets.length > 1 && replacement && <p className="forge-note" data-wizard-multi-target>{t('wizards.replace.multiTarget', { count: String(targets.length), targets: targets.join(', '), replacement })}</p>}
             {object && !withObject && <p className="forge-note" data-wizard-object-unused>{t('wizards.picture.objectUnused')}</p>}
             {offGrid && pictureSize && <div className="wizards-grid" data-wizard-off-grid>

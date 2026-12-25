@@ -587,6 +587,7 @@
   "wizards.mood.summary": "画像に別の光や世界観、アートスタイルを与えます。内容はそのままです。",
   "wizards.mood.subject": "画像に写っているもの（任意）",
   "wizards.mood.subjectPlaceholder": "通りで赤い傘を持つ女性",
+  "wizards.mood.subjectMissing": "説明がないと、再描画で画像の人物や物が別のものに置き換わったり、消えたりすることがあります。",
   "wizards.mood.looks": "ルック",
   "wizards.mood.looksHint": "1つのルックを選ぶか、2つ選んで混ぜてください。",
   "wizards.mood.group.light": "光と色",
