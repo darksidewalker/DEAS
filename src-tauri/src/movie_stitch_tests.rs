@@ -226,6 +226,107 @@ fn a_film_that_lost_much_of_a_clip_fails_and_one_spoiled_frame_does_not() {
     }
 }
 
+/// A blend holds the last picture of a clip that broke off, so the film has all its frames although the clip stands still.
+#[test]
+fn a_blend_does_not_hide_a_clip_that_lost_its_end() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for silent in [true, false] {
+        let good = clip(dir.path(), &format!("good-{silent}.mp4"), 5.0, silent);
+        // The index first, so a file that was cut off still opens.
+        let whole = dir.path().join(format!("whole-{silent}.mp4"));
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&good)
+            .args(["-c", "copy", "-movflags", "+faststart"])
+            .arg(&whole)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let bytes = std::fs::read(&whole).unwrap();
+        let cut = dir.path().join(format!("cut-{silent}.mp4"));
+        std::fs::write(&cut, &bytes[..bytes.len() * 8 / 10]).unwrap();
+        for clips in [[&cut, &good, &good], [&good, &cut, &good]] {
+            for blend in [1.0, 2.0] {
+                let film = stitch(
+                    &StitchRequest {
+                        clips: clips.map(|p| p.to_string_lossy().into_owned()).to_vec(),
+                        blends: vec![Some(blend); 2],
+                        trims: vec![],
+                    },
+                    &AtomicBool::new(false),
+                );
+                assert_eq!(film, Err("MOVIE_STITCH_FFMPEG".into()), "{silent} {blend}");
+            }
+        }
+    }
+}
+
+/// The check behind it must not refuse clips that are only unusual; it runs when any of them has a spoiled frame.
+#[test]
+fn unusual_clips_with_a_spoiled_frame_are_still_blended() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let make = |name: &str, picture: &str, sound: Option<f64>, vary: bool| {
+        let path = dir.path().join(name);
+        let mut c = Command::new("ffmpeg");
+        c.args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc=size=320x176:{picture}"));
+        if let Some(seconds) = sound {
+            c.args(["-f", "lavfi", "-i"])
+                .arg(format!("sine=sample_rate=48000:duration={seconds}"))
+                .args(["-c:a", "aac"]);
+        }
+        if vary {
+            c.args(["-vf", "select='lt(mod(n,7),5)'"]);
+            c.args(leave_holes());
+        }
+        c.args(["-pix_fmt", "yuv420p", "-c:v", "libx264"]);
+        assert!(c.arg(&path).status().unwrap().success(), "{name}");
+        path
+    };
+    let spoiled = dir.path().join("spoiled.mp4");
+    let good = clip(dir.path(), "good.mp4", 4.0, true);
+    crate::video_post::test_damage(&good, &spoiled, 0.5, 1500);
+    for (odd, blend) in [
+        (
+            make("long.mp4", "rate=24:duration=4", Some(4.6), false),
+            1.5,
+        ),
+        (
+            make("short.mp4", "rate=24:duration=4", Some(3.4), false),
+            1.5,
+        ),
+        (make("vary.mp4", "rate=30:duration=4", None, true), 1.5),
+        (
+            make("ntsc.mp4", "rate=30000/1001:duration=4", None, false),
+            1.5,
+        ),
+        (make("slow.mp4", "rate=8:duration=4", None, false), 1.5),
+        (
+            make("tiny.mp4", "rate=24:duration=0.5", Some(0.5), false),
+            0.25,
+        ),
+    ] {
+        let film = stitch(
+            &StitchRequest {
+                clips: [&spoiled, &odd, &good]
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .to_vec(),
+                blends: vec![Some(blend); 2],
+                trims: vec![],
+            },
+            &AtomicBool::new(false),
+        );
+        assert!(film.is_ok(), "{}: {film:?}", odd.display());
+        assert!(keeps_its_end(&odd, 24), "{}", odd.display());
+    }
+}
+
 /// A film that could not get its name is kept, and the next try leaves it alone.
 #[test]
 fn the_next_try_does_not_delete_a_film_that_was_kept() {

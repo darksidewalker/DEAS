@@ -578,6 +578,31 @@ pub(crate) fn complete(path: &Path, seconds: f64, frames: f64) -> bool {
     })
 }
 
+/// Whether a clip still shows pictures up to the end its file states, at `rate` frames a second. Decodes the clip. A crossfade
+/// holds the last picture of a clip that broke off, so the finished film cannot show that.
+pub(crate) fn keeps_its_end(path: &Path, rate: u32) -> bool {
+    let Some(stated) = stream_facts(path, "v:0") else {
+        return false;
+    };
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+    command
+        .args(["-nostdin", "-nostats", "-v", "error", "-stats_period", "10"])
+        .args(["-progress", "-", "-protocol_whitelist", "file", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-vf", &format!("fps={rate}")])
+        .args(["-f", "null", "-"]);
+    let timeout = Duration::from_secs(900 + (stated.seconds * 20.0) as u64);
+    run_owned(command, timeout, &AtomicBool::new(false), None, false)
+        .ok()
+        .and_then(|(out, _)| {
+            String::from_utf8_lossy(&out)
+                .lines()
+                .rev()
+                .find_map(|l| l.strip_prefix("frame=")?.trim().parse::<f64>().ok())
+        })
+        .is_some_and(|shown| shown >= stated.seconds * f64::from(rate) - MISSING_FRAMES)
+}
+
 /// Test helper: overwrites a clip's stored picture and sound from `from` (0-1 of the data) for `length` bytes.
 #[cfg(test)]
 pub(crate) fn test_damage(good: &Path, to: &Path, from: f64, length: usize) {

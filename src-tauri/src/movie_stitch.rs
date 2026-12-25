@@ -2,7 +2,9 @@
 //! *Blend* — a crossfade of picture (`xfade`) and sound (`acrossfade`) — and hard cuts (`concat`) elsewhere. Without blends the Join
 //! clips recipe on the backend stays the stitcher. Every clip is brought to the first clip's canvas, 24 fps and 48 kHz stereo; a clip
 //! without sound gets silence of its own length. The result is written next to the first clip under a fresh name, never overwriting.
-use crate::video_post::{complete, inspect_source, leave_holes, run_encode, stream_facts};
+use crate::video_post::{
+    complete, inspect_source, keeps_its_end, leave_holes, run_encode, stream_facts,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -274,7 +276,12 @@ pub fn stitch(req: &StitchRequest, cancel: &AtomicBool) -> Result<StitchResult, 
         cancel,
     )
     .and_then(|messages| {
-        if messages && !film_frames(&p).is_some_and(|n| complete(&partial, p.seconds, n)) {
+        let whole = || {
+            film_frames(&p).is_some_and(|n| complete(&partial, p.seconds, n))
+                && (p.blends.iter().all(Option::is_none)
+                    || p.clips.iter().all(|c| keeps_its_end(&c.path, 24)))
+        };
+        if messages && !whole() {
             return Err("MOVIE_STITCH_FFMPEG".into());
         }
         Ok(())
