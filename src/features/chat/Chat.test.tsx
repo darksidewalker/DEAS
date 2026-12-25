@@ -314,6 +314,24 @@ it('says why a picture was not drawn when Generate refuses it', async () => {
   expect(screen.getByRole('button', { name: 'Draw again' })).toBeTruthy();
 });
 
+it('opens a web source in the system browser: the window itself opens no new pages', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  const url = 'https://example.org/a?b=1&c=2';
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_chat_get') return { ...old, messages: [old.messages[0], { ...old.messages[1], content: 'Snow is cold [1].', citations: [{ n: 1, title: 'Snow', url, domain: 'example.org', snippet: '' }] }] };
+    if (command === 'native_open_web_page') return undefined;
+    return base(command, args);
+  });
+  render(<I18nProvider><Chat endpoint="http://127.0.0.1:8188" root="/env" onSend={vi.fn()}/></I18nProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: old.title }));
+  const opened = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_open_web_page').map(([, a]) => a);
+  // Not followed by the page itself: the click is handled.
+  expect(fireEvent.click(await screen.findByRole('link', { name: '[1]' }))).toBe(false);
+  expect(opened()).toEqual([{ url }]);
+  expect(fireEvent.click(screen.getByRole('link', { name: 'Snow' }))).toBe(false);
+  expect(opened()).toHaveLength(2);
+});
+
 it('right-click opens Rename, Pin to top and Delete; pinned chats show a pin', async () => {
   let pinned = false;
   const base = vi.mocked(invoke).getMockImplementation()!;

@@ -148,6 +148,7 @@ pub use media_reference::{
 pub mod token_page;
 pub use token_page::{
     native_open_civitai_creator, native_open_civitai_model, native_open_token_page,
+    native_open_web_page,
 };
 pub mod app_update;
 pub use app_update::{

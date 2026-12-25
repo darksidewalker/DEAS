@@ -61,6 +61,7 @@
 - **Fixed: Chat with a local GGUF model wrote every normal answer twice** and showed only the second, so answers took about twice as long.
 - **Fixed: Chat with automatic SAM refine** showed no progress, ended with the unrefined picture, and *Stop* did nothing. Chat now follows the refine steps, shows the refined picture, and *Stop* works.
 - **Fixed: Chat drew a prompt with the wrong model** when the model in Generate was changed while the prompt was being written. It now says which model the prompt is for and does not draw, also when the family of the new model is not known.
+- **Fixed: links to web sources in Chat did nothing.** Clicking [1] or a source now opens the page in your browser.
 
 ## 0.4.31
 

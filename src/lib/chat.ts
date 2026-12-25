@@ -84,6 +84,8 @@ export const deleteChat = (root: string, id: string) => invoke<void>('native_cha
 /** Writes what came of a render onto the chat message that asked for it; resolves with the updated message. */
 export const recordRender = (root: string, id: string, at: number, index: number, result: RenderResult) => invoke<ChatMessage>('native_chat_render_result', { root, id, at, index, result });
 /** Before a chat render: unloads the chat LLM if it sits on this PC's GPU. Never throws to the caller's render. */
+/** Opens a web page in the system browser; native refuses anything that is not http or https. */
+export const openWebPage = (url: string) => invoke<void>('native_open_web_page', { url });
 export const freeChatLlm = (root: string) => invoke<{ unloaded: string[]; freedBytes: number; skipped: string | null }>('native_chat_free_llm', { root }).catch(() => null);
 export const chatSettings = (root: string) => invoke<ChatSettings>('native_chat_settings', { root });
 export const saveChatSettings = (root: string, settings: ChatSettings) => invoke<ChatSettings>('native_chat_settings_write', { root, settings });

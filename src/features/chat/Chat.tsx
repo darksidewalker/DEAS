@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { PromptTextarea } from '../studio/PromptTextarea';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { cancelChat, chatContext, chatSettings, deleteChat, freeChatLlm, getChat, listChats, pinChat, recordRender, renameChat, saveChatSettings, sendChat, workingContext, type ChatCompacted, type ChatContext, type ChatEvent, type ChatHit, type ChatMessage, type ChatRenderOutcome, type ChatRenderRequest, type ChatSend, type ChatSettings, type ChatStudio, type ChatSummary, type LongChat, type RenderResult, type WrittenPrompt } from '../../lib/chat';
+import { cancelChat, chatContext, chatSettings, deleteChat, freeChatLlm, getChat, listChats, openWebPage, pinChat, recordRender, renameChat, saveChatSettings, sendChat, workingContext, type ChatCompacted, type ChatContext, type ChatEvent, type ChatHit, type ChatMessage, type ChatRenderOutcome, type ChatRenderRequest, type ChatSend, type ChatSettings, type ChatStudio, type ChatSummary, type LongChat, type RenderResult, type WrittenPrompt } from '../../lib/chat';
 import { pollWorkbench, stopWorkbenchJob, type JobStatus } from '../../lib/jobs';
 import { forgeError, nativeWriteModel } from '../../lib/forge';
 import { isBoolean, isString, usePref } from '../../lib/preferences';
@@ -16,6 +16,9 @@ const MAX_PICTURES = 4;
 /** The thread without its trailing answer(s): what a retry asks again. */
 const withoutAnswer = (ms: ChatMessage[]) => { let end = ms.length; while (end && ms[end - 1].role === 'assistant') end--; return ms.slice(0, end); };
 
+/** A web source: opened in the system browser, since the app's own window opens no new pages. */
+const openSource = (url: string) => (e: MouseEvent) => { e.preventDefault(); void openWebPage(url).catch(() => { /* the reason is in Logs */ }); };
+
 /** Light markdown: headings, lists, code blocks, **bold**, `code` and [n] citations. Built as elements, never HTML. */
 function Rich({ text, citations }: { text: string; citations: ChatHit[] }) {
   const inline = (line: string, key: string): ReactNode[] => line.split(/(`[^`]+`|\*\*[^*]+\*\*|\[\d+\])/g).map((part, i) => {
@@ -23,7 +26,7 @@ function Rich({ text, citations }: { text: string; citations: ChatHit[] }) {
     if (/^\*\*[^*]+\*\*$/.test(part)) return <strong key={`${key}-${i}`}>{part.slice(2, -2)}</strong>;
     const cite = /^\[(\d+)\]$/.exec(part);
     const hit = cite && citations.find(c => c.n === Number(cite[1]));
-    if (hit) return <a key={`${key}-${i}`} className="chat-cite" href={hit.url} target="_blank" rel="noreferrer" title={hit.title}>{part}</a>;
+    if (hit) return <a key={`${key}-${i}`} className="chat-cite" href={hit.url} target="_blank" rel="noreferrer" onClick={openSource(hit.url)} title={hit.title}>{part}</a>;
     return <Fragment key={`${key}-${i}`}>{part}</Fragment>;
   });
   const blocks: ReactNode[] = [];
@@ -109,7 +112,7 @@ function Bubble({ m, onSend, draws = {}, onRedraw }: { m: ChatMessage; onSend: (
     {m.pictures > 0 && <span className="forge-note">{t('chat.picturesSent', { count: String(m.pictures) })}</span>}
     {body && (m.role === 'assistant' ? <Rich text={body} citations={m.citations}/> : <p className="chat-user-text">{body}</p>)}
     {m.prompts.map((p, i) => <PromptCard key={i} prompt={p} onSend={onSend} draw={draws[`${m.at}:${i}`]} onRedraw={onRedraw && (() => onRedraw(i))}/>)}
-    {m.citations.length > 0 && <ol className="chat-sources">{m.citations.map(c => <li key={c.n}><a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> <span>{c.domain}</span></li>)}</ol>}
+    {m.citations.length > 0 && <ol className="chat-sources">{m.citations.map(c => <li key={c.n}><a href={c.url} target="_blank" rel="noreferrer" onClick={openSource(c.url)}>{c.title}</a> <span>{c.domain}</span></li>)}</ol>}
     {m.tools.length > 0 && <p className="chat-tools">{m.tools.join(' · ')}</p>}
   </div>;
 }
