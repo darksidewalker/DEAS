@@ -13,6 +13,8 @@ import type { VideoRef, RefMod } from './ReferencesPanel';
 import type { Size } from '../../lib/resolution';
 import type { H3FaceRefineBlock } from '../../lib/sam3';
 import type { AudioEnhanceIntent } from '../../lib/audioEnhance';
+import type { JobIntent } from '../../lib/jobs';
+import { historyRestore, type RestoreContext } from './history';
 
 const item = (name: string, media: MediaItem['media']): MediaItem => ({ name, media, src: `asset://${name}`, path: `/in/${name}` });
 const ref = (name: string, media: MediaItem['media'], over: Partial<VideoRef> = {}): VideoRef => ({ item: item(name, media), second: 0, strength: 1, mediaMode: 'video', ...over });
@@ -331,5 +333,72 @@ describe('videoIntent', () => {
     const before = structuredClone(dropFunctions(snapshot));
     videoIntent(snapshot, 'minimax-h3', 'test', defaultVideoOutput, nameOf([]));
     expect(structuredClone(dropFunctions(snapshot))).toEqual(before);
+  });
+});
+
+/**
+ * UX-02: the Image / Video / Music pipelines and the media roles are presentation only. Every family of the family data is run through
+ * every internal mode it declares: the whole intent is written out here, so nothing else may appear in it, and History reads the same
+ * mode back from it (an intent carries no pipeline id).
+ */
+describe('every internal mode of every family', () => {
+  const first = item('first.png', 'image'), last = item('last.png', 'image'), clip = item('clip.mp4', 'video');
+  const context: RestoreContext = { endpoint: 'http://127.0.0.1:7801/', models: [], allow: { nodes: [], checkpoints: [], samplers: [], schedulers: [], images: [], loras: [], visionModels: [], attention: [], compile: [], textEncoders: [], vaes: [] } } as unknown as RestoreContext;
+  const restored = (intent: JobIntent) => historyRestore({ id: 'h', clientId: 'c', promptId: 'p', origin: 'studio', appVersion: '0', admittedAt: 1, observedAt: 2, revision: 1, state: 'succeeded', intent, outputs: [], outputRoot: null, backendOrigin: 'http://127.0.0.1:7801', error: null }, context).pipeline;
+  const { imageFormat: _format, imageCompression: _compression, ...output } = defaultVideoOutput;
+  const common = { recipeId: 'video-generation', version: 1, positivePrompt: 'a wave', negativePrompt: 'blurry', model: 'video.safetensors', textEncoder: 'enc.safetensors', vae: 'vae.safetensors', seed: 42, width: 640, height: 360, steps: 20, cfg: 7, sampler: 'euler', scheduler: 'simple', outputPrefix: 'test', output };
+  const h3 = { audioVae: 'audio-vae.safetensors', shiftVideo: defaultVideo.shiftVideo, shiftAudio: defaultVideo.shiftAudio }, scaling = { inputScaling: 'Fill and crop' };
+  const ltx = { passes: defaultVideo.passes, audioVae: 'audio-vae.safetensors' };
+  const wan = { lowModel: 'wan-low.safetensors', shiftHigh: defaultVideo.shiftHigh, shiftLow: defaultVideo.shiftLow, refinerStep: defaultVideo.refinerStep };
+  /** What a mode adds: [mode, the media in their roles, the family's part of the intent, the mode History shows when it is another one]. */
+  type Row = [Pipeline: VideoSettings['pipeline'], media: Partial<VideoSettings>, part: Record<string, unknown>, history?: string];
+  const h3Rows: Row[] = [
+    ['t2v', {}, { h3: { mode: 'T2VA', ...h3, references: [] } }],
+    ['i2v', { firstFrame: first }, { h3: { mode: 'I2VA', ...h3, references: [{ slot: 0, image: 'first.png' }], ...scaling } }],
+    ['i2v', { firstFrame: first, lastFrame: last }, { h3: { mode: 'FL2VA', ...h3, references: [{ slot: 0, image: 'first.png' }, { slot: 1, image: 'last.png' }], ...scaling } }],
+    // Only a last frame runs inside text to video.
+    ['t2v', { lastFrame: last }, { h3: { mode: 'L2VA', ...h3, references: [{ slot: 1, image: 'last.png' }], ...scaling } }],
+    ['ref2v', { refs: [ref('a.png', 'image')] }, { h3: { mode: 'REF2VA', ...h3, references: [], media: [{ type: 'image', file: 'a.png', slot: 0 }], ...scaling } }],
+    // H3 has no video to video of its own: the clip is a reference.
+    ['v2v', { media: clip }, { h3: { mode: 'REF2VA', ...h3, references: [], media: [{ type: 'video', file: 'clip.mp4', slot: 0, mediaMode: 'video' }], ...scaling } }, 'ref2v'],
+  ];
+  const ltxRows = (ltx: Record<string, unknown>): Row[] => [
+    ['t2v', {}, { ltx }],
+    ['i2v', { firstFrame: first }, { firstFrame: 'first.png', ltx }],
+    ['i2v', { firstFrame: first, lastFrame: last, frameVideo: true }, { firstFrame: 'first.png', lastFrame: 'last.png', ltx }],
+    ['ref2v', { refs: [ref('a.png', 'image', { second: 1, strength: 0.6 })] }, { ltx: { ...ltx, keyframes: [{ image: 'a.png', frame: 24, strength: 0.6 }] } }],
+    ['v2v', { videoSource: clip, sourceStrength: 0.4 }, { sourceVideo: 'clip.mp4', ltx: { ...ltx, sourceStrength: 0.4 } }],
+  ];
+  const wanRows: Row[] = [
+    ['i2v', { firstFrame: first }, { firstFrame: 'first.png', wan }],
+    ['i2v', { firstFrame: first, lastFrame: last, frameVideo: true }, { firstFrame: 'first.png', lastFrame: 'last.png', wan }],
+  ];
+  const rowsOf: Record<string, Row[]> = { 'minimax-h3': h3Rows, 'minimax-h3-hyperflow': h3Rows, // LTX 2.5's text encoder brings its projection along.
+    'ltx-2': ltxRows({ ...ltx, textProjection: 'projection.safetensors' }), 'ltx-2.5': ltxRows(ltx), wan: wanRows };
+  const all = [...families.values()];
+  const videoFamilies = all.filter((f) => f.pipelines?.some((p) => ['t2v', 'i2v', 'v2v', 'ref2v'].includes(p)));
+  const cases = videoFamilies.flatMap((f) => {
+    const id = (f.video as { intentFamily?: string } | undefined)?.intentFamily ?? f.id;
+    return (rowsOf[f.id] ?? []).filter(([p]) => f.pipelines!.includes(p)).map((row) => ({ family: f, id, row, name: `${f.id} ${row[0]}${Object.keys(row[1]).length ? ` with ${Object.keys(row[1]).join(', ')}` : ''}` }));
+  });
+  it('covers every video family and every mode it declares', () => {
+    for (const f of videoFamilies) for (const p of f.pipelines!.filter((x) => x.endsWith('2v'))) expect(cases.some((c) => c.family.id === f.id && c.row[0] === p), `${f.id} ${p}`).toBe(true);
+  });
+  it.each(cases)('$name', ({ family, id, row: [pipeline, media, part, history] }) => {
+    const build = () => videoIntent(video({ family, pipeline, textProjection: 'projection.safetensors', ...media }), id as never, 'test', defaultVideoOutput, (entry) => entry.name);
+    const intent = build();
+    expect(intent).toEqual({ ...common, family: id, frames: intent.frames, frameRate: 24, ...part });
+    expect(JSON.stringify(build())).toBe(JSON.stringify(intent));
+    expect(restored(intent)).toBe(history ?? pipeline);
+  });
+  it.each(all.filter((f) => f.pipelines?.includes('t2i') && f.pipelines.includes('i2i') && !f.condNode).map((f) => [f.id, f] as const))('%s: a picture to edit is what makes an image run an edit', (_id, family) => {
+    const text = imageIntent(image({ family }), 'test', defaultVideoOutput), edit = imageIntent(image({ family, pipeline: 'i2i', inputImage: 'src.png' }), 'test', defaultVideoOutput);
+    expect([text.inputImage, text.denoise, restored(text)]).toEqual([undefined, undefined, 't2i']);
+    expect([edit.inputImage, edit.denoise, restored(edit)]).toEqual(['src.png', 0.75, 'i2i']);
+    const { inputImage: _i, denoise: _d, ...rest } = edit;
+    expect(rest).toEqual(text);
+  });
+  it.each([['t2m'], ['cover']] as const)('YuE2 %s', (pipeline) => {
+    expect(restored(musicIntent(music({ pipeline }), 'test', 42, pipeline === 'cover' ? 'song.flac' : undefined))).toBe(pipeline);
   });
 });
