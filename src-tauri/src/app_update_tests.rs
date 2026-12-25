@@ -596,12 +596,23 @@ fn tarball(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn docs_refresh_extracts_the_tree_and_prunes_stale() {
+fn docs_refresh_extracts_the_tree_and_prunes_only_what_it_wrote() {
     let dir = tempfile::tempdir().unwrap();
     let docs = dir.path().join("docs");
-    std::fs::create_dir_all(docs.join("old")).unwrap();
-    std::fs::write(docs.join("stale.md"), b"gone").unwrap();
-    std::fs::write(docs.join("old").join("B.md"), b"gone too").unwrap();
+    // An adopted folder (`D:\AI` holding `ComfyUI`) can already have its own `docs`.
+    std::fs::create_dir_all(docs.join("Letters")).unwrap();
+    std::fs::write(docs.join("Letters/tax 2026.docx"), b"mine").unwrap();
+    std::fs::write(dir.path().join("outside.md"), b"mine").unwrap();
+    let first = tarball(&[
+        ("owner-repo-abc1233/docs/stale.md", b"gone".as_slice()),
+        ("owner-repo-abc1233/docs/old/B.md", b"gone too".as_slice()),
+    ]);
+    super::extract_docs(&first, &docs).unwrap();
+    assert!(docs.join("stale.md").exists() && docs.join("old/B.md").exists());
+    // A damaged list never reaches outside the folder.
+    let list = docs.join(super::DOCS_LIST);
+    let text = std::fs::read_to_string(&list).unwrap();
+    std::fs::write(&list, text.replacen('[', "[\"../outside.md\",", 1)).unwrap();
     let bytes = tarball(&[
         ("owner-repo-abc1234/docs/A.md", b"# A".as_slice()),
         ("owner-repo-abc1234/docs/sub/B.md", b"# B".as_slice()),
@@ -619,6 +630,62 @@ fn docs_refresh_extracts_the_tree_and_prunes_stale() {
     assert!(!docs.join("src").exists(), "non-docs paths never land");
     assert!(!docs.join("stale.md").exists(), "stale files are pruned");
     assert!(!docs.join("old").join("B.md").exists());
+    assert_eq!(
+        std::fs::read(docs.join("Letters/tax 2026.docx")).unwrap(),
+        b"mine"
+    );
+    assert!(dir.path().join("outside.md").exists());
+}
+
+#[test]
+fn docs_refresh_sets_a_persons_file_of_the_same_name_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    let aside = docs.join(super::DOCS_ASIDE);
+    std::fs::create_dir_all(docs.join("sub")).unwrap();
+    std::fs::write(docs.join("README.md"), b"mine").unwrap();
+    std::fs::write(docs.join("sub/B.md"), b"mine too").unwrap();
+    std::fs::write(docs.join("SAME.md"), b"# Same").unwrap();
+    let read = |path: std::path::PathBuf| std::fs::read(path).unwrap();
+    // No list yet: also an install from before the list, whose documents must refresh.
+    let first = tarball(&[
+        ("o-r-abc1233/docs/README.md", b"# One".as_slice()),
+        ("o-r-abc1233/docs/sub/B.md", b"# B".as_slice()),
+        ("o-r-abc1233/docs/SAME.md", b"# Same".as_slice()),
+    ]);
+    super::extract_docs(&first, &docs).unwrap();
+    assert_eq!(read(docs.join("README.md")), b"# One");
+    assert_eq!(read(aside.join("README.md")), b"mine");
+    assert_eq!(read(aside.join("sub/B.md")), b"mine too");
+    assert!(!aside.join("SAME.md").exists(), "an equal file is no loss");
+
+    // From now on they are DEAS's own: refreshed in place, then pruned.
+    let second = tarball(&[("o-r-abc1234/docs/README.md", b"# Two".as_slice())]);
+    super::extract_docs(&second, &docs).unwrap();
+    assert_eq!(read(docs.join("README.md")), b"# Two");
+    assert!(!docs.join("sub/B.md").exists());
+    assert_eq!(read(aside.join("README.md")), b"mine");
+    assert_eq!(read(aside.join("sub/B.md")), b"mine too");
+
+    // A second file of the person's never replaces the one already kept.
+    std::fs::write(docs.join("sub/B.md"), b"mine again").unwrap();
+    super::extract_docs(&first, &docs).unwrap();
+    assert_eq!(read(aside.join("sub/B.md")), b"mine too");
+    assert_eq!(read(aside.join("2/sub/B.md")), b"mine again");
+}
+
+#[test]
+fn docs_refresh_keeps_a_file_renamed_only_in_letter_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    let old = tarball(&[("o-r-abc1233/docs/Foo.md", b"old".as_slice())]);
+    super::extract_docs(&old, &docs).unwrap();
+    let new = tarball(&[("o-r-abc1234/docs/foo.md", b"new".as_slice())]);
+    super::extract_docs(&new, &docs).unwrap();
+    assert_eq!(std::fs::read(docs.join("foo.md")).unwrap(), b"new");
+    assert!(!docs.join(super::DOCS_ASIDE).exists());
+    let files = std::fs::read_dir(&docs).unwrap().count();
+    assert_eq!(files, 2, "the document and the list");
 }
 
 #[test]

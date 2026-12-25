@@ -981,10 +981,12 @@ async fn refresh_docs(
 }
 
 /// Extract the `docs/` tree from a repository tarball into `docs`, replacing its
-/// contents; returns the file count and the commit the tarball was cut at. The
-/// tarball root is `<owner>-<repo>-<shortsha>`; only files under `docs/` land,
-/// and anything already under `docs/` that the archive did not carry is pruned,
-/// because the folder is fully owned by this refresh.
+/// own files; returns the file count and the commit the tarball was cut at. The
+/// tarball root is `<owner>-<repo>-<shortsha>`; only files under `docs/` land.
+/// A file an earlier refresh wrote and this archive no longer carries is pruned;
+/// anything else in the folder is the person's own (an adopted folder can already
+/// have a `docs` folder) and stays. A different file under a name DEAS ships moves
+/// to [`DOCS_ASIDE`] unless an earlier refresh wrote it.
 #[cfg(any(
     test,
     all(target_os = "linux", target_arch = "x86_64"),
@@ -993,6 +995,7 @@ async fn refresh_docs(
 fn extract_docs(tarball: &[u8], docs: &std::path::Path) -> Result<(usize, String), String> {
     let decoder = flate2::read::GzDecoder::new(tarball);
     let mut archive = tar::Archive::new(decoder);
+    let earlier: HashSet<String> = docs_list(docs).iter().map(|n| docs_key(n)).collect();
     let mut written: HashSet<String> = HashSet::new();
     let mut commit = String::new();
     for entry in archive
@@ -1023,9 +1026,15 @@ fn extract_docs(tarball: &[u8], docs: &std::path::Path) -> Result<(usize, String
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|_| "Cannot create documentation folder")?;
         }
-        entry
-            .unpack(&target)
-            .map_err(|_| "Documentation file failed to write")?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes)
+            .map_err(|_| "Documentation archive entry failed")?;
+        if !std::fs::read(&target).is_ok_and(|own| own == bytes) {
+            if !earlier.contains(&docs_key(in_docs)) {
+                set_aside(docs, in_docs)?;
+            }
+            std::fs::write(&target, bytes).map_err(|_| "Documentation file failed to write")?;
+        }
         written.insert(in_docs.to_string());
     }
     if written.is_empty() {
@@ -1035,49 +1044,98 @@ fn extract_docs(tarball: &[u8], docs: &std::path::Path) -> Result<(usize, String
     Ok((written.len(), commit))
 }
 
-/// Remove files under `docs/` the refresh did not just write.
+/// Names the refresh wrote, kept beside them. Without this list nothing is pruned.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+const DOCS_LIST: &str = ".deas-docs.json";
+
+/// Folder inside `docs` for files that stood where DEAS puts its own.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+const DOCS_ASIDE: &str = "replaced-by-deas";
+
+/// How two names compare on this system's file systems.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn docs_key(name: &str) -> String {
+    if cfg!(windows) {
+        name.to_lowercase()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The names the last refresh wrote; empty before the first one.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn docs_list(docs: &std::path::Path) -> Vec<String> {
+    std::fs::read(docs.join(DOCS_LIST))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Move `docs/<name>` out of the way, under a name that is still free.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn set_aside(docs: &std::path::Path, name: &str) -> Result<(), String> {
+    let taken = |path: &std::path::Path| std::fs::symlink_metadata(path).is_ok();
+    let own = docs.join(name);
+    if !taken(&own) {
+        return Ok(());
+    }
+    let mut kept = docs.join(DOCS_ASIDE).join(name);
+    let mut number = 2;
+    while taken(&kept) {
+        kept = docs.join(DOCS_ASIDE).join(format!("{number}")).join(name);
+        number += 1;
+    }
+    let failed = |_| format!("Cannot keep your own docs/{name}; nothing in it was changed");
+    std::fs::create_dir_all(kept.parent().unwrap_or(docs)).map_err(failed)?;
+    std::fs::rename(&own, &kept).map_err(failed)
+}
+
+/// Remove files an earlier refresh wrote and this one did not, then record this one.
 #[cfg(any(
     test,
     all(target_os = "linux", target_arch = "x86_64"),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 fn prune_docs(docs: &std::path::Path, written: &HashSet<String>) -> Result<(), String> {
-    let mut existing = Vec::new();
-    collect_files(docs, docs, &mut existing);
-    for (path, rel) in existing {
-        if !written.contains(&rel) {
-            let _ = std::fs::remove_file(path);
+    use std::path::{Component, Path};
+    let current: HashSet<String> = written.iter().map(|name| docs_key(name)).collect();
+    for name in docs_list(docs) {
+        if current.contains(&docs_key(&name)) {
+            continue;
+        }
+        // Only a plain relative name can be one of ours, whatever the list says.
+        if Path::new(&name)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            let _ = std::fs::remove_file(docs.join(name));
         }
     }
-    Ok(())
-}
-
-#[cfg(any(
-    test,
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-fn collect_files(
-    base: &std::path::Path,
-    dir: &std::path::Path,
-    out: &mut Vec<(std::path::PathBuf, String)>,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_files(base, &path, out);
-        } else if path.is_file() {
-            let rel = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            out.push((path, rel));
-        }
-    }
+    let mut names: Vec<&String> = written.iter().collect();
+    names.sort();
+    let bytes = serde_json::to_vec_pretty(&names).map_err(|e| e.to_string())?;
+    std::fs::write(docs.join(DOCS_LIST), bytes)
+        .map_err(|_| "Cannot record the documentation files".into())
 }
 
 /// Only a successful, confirmed replacement authorizes restarting this process.
