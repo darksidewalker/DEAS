@@ -3,7 +3,7 @@
 //! clips recipe on the backend stays the stitcher. Every clip is brought to the first clip's canvas, 24 fps and 48 kHz stereo; a clip
 //! without sound gets silence of its own length. The result is written next to the first clip under a fresh name, never overwriting.
 use crate::video_post::{
-    complete, inspect_source, keeps_its_end, leave_holes, run_encode, stream_facts,
+    complete, holds_sound, inspect_source, keeps_its_end, leave_holes, run_encode, stream_facts,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -125,10 +125,11 @@ pub fn plan(req: &StitchRequest) -> Result<Plan, String> {
             (width, height) = (info.width, info.height);
         }
         clips.push(Clip {
-            path,
             seconds: frames.map_or(seconds, |f| f64::from(f) / 24.0),
-            has_audio: info.audio_streams > 0,
+            // FFmpeg 6.1 never ends a blend with a sound stream that is empty, and a trimmed clip without sound cuts the film short.
+            has_audio: info.audio_streams > 0 && holds_sound(&path),
             frames,
+            path,
         });
     }
     let lengths: Vec<f64> = clips.iter().map(|c| c.seconds).collect();

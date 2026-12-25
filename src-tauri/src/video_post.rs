@@ -510,6 +510,41 @@ pub(crate) struct StreamFacts {
     pub packets: u64,
 }
 
+/// Matroska and WebM keep a stream's length in a tag, as h:m:s.
+pub(crate) fn tagged_seconds(stream: &Value) -> Option<f64> {
+    stream["tags"]["DURATION"]
+        .as_str()?
+        .split(':')
+        .try_fold(0.0, |sum, part| {
+            Some(sum * 60.0 + part.parse::<f64>().ok()?)
+        })
+}
+
+/// Whether the first sound stream holds any sound. A file that broke off can state one that never came. An unanswered question
+/// counts as yes.
+pub(crate) fn holds_sound(path: &Path) -> bool {
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+    command
+        .args([
+            "-nostdin",
+            "-v",
+            "quiet",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(path)
+        .args(["-map", "0:a:0", "-frames:a", "1", "-f", "framecrc", "-"]);
+    run_probe(command, Duration::from_secs(60)).map_or(true, |out| prints_a_frame(&out))
+}
+
+/// Whether FFmpeg's `framecrc` output lists a frame.
+pub(crate) fn prints_a_frame(out: &[u8]) -> bool {
+    String::from_utf8_lossy(out)
+        .lines()
+        .any(|l| !l.starts_with('#') && !l.trim().is_empty())
+}
+
 /// Reads a stream without decoding it (`v:0`, `a:0`). Messages about damage are expected here, and the path may be a network share.
 pub(crate) fn stream_facts(path: &Path, stream: &str) -> Option<StreamFacts> {
     let mut command = Command::new(crate::managed_tools::program("ffprobe"));
@@ -533,12 +568,7 @@ pub(crate) fn stream_facts(path: &Path, stream: &str) -> Option<StreamFacts> {
     let v: Value = serde_json::from_slice(&out).ok()?;
     let s = v["streams"].get(0)?;
     let number = |v: &Value| v.as_str().and_then(|t| t.parse::<f64>().ok());
-    // Matroska keeps a stream's length in a tag, as h:m:s.
-    let tag = s["tags"]["DURATION"].as_str().and_then(|t| {
-        t.split(':').try_fold(0.0, |sum, part| {
-            Some(sum * 60.0 + part.parse::<f64>().ok()?)
-        })
-    });
+    let tag = tagged_seconds(s);
     let rate = s["avg_frame_rate"]
         .as_str()
         .and_then(|r| r.split_once('/'))

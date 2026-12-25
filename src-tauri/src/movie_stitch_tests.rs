@@ -266,6 +266,48 @@ fn a_blend_does_not_hide_a_clip_that_lost_its_end() {
 
 /// The check behind it must not refuse clips that are only unusual; it runs when any of them has a spoiled frame.
 #[test]
+fn a_sound_that_never_came_counts_as_silence() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let good = clip(dir.path(), "good.mp4", 4.0, false);
+    let cut = dir.path().join("cut.mp4");
+    let o = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&good)
+        .args(["-c", "copy", "-movflags"])
+        .arg("frag_keyframe+empty_moov+default_base_moof")
+        .arg(&cut)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let whole = std::fs::read(&cut).unwrap();
+    std::fs::write(&cut, &whole[..whole.len() / 5]).unwrap();
+    let p = plan(&StitchRequest {
+        clips: [&cut, &good].map(|c| c.to_str().unwrap().into()).to_vec(),
+        blends: vec![Some(1.0)],
+        trims: vec![],
+    })
+    .unwrap();
+    assert_eq!(
+        p.clips.iter().map(|c| c.has_audio).collect::<Vec<_>>(),
+        [false, true]
+    );
+    // A music video's scenes keep their length, too.
+    let made = stitch(
+        &StitchRequest {
+            clips: [&cut, &good].map(|c| c.to_str().unwrap().into()).to_vec(),
+            blends: vec![None],
+            trims: vec![0.5, 1.0],
+        },
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert!((duration(Path::new(&made.path)) - 1.5).abs() < 0.1);
+}
+
+#[test]
 fn unusual_clips_with_a_spoiled_frame_are_still_blended() {
     if !ffmpeg() {
         return;
