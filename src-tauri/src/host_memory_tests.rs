@@ -591,3 +591,45 @@ fn auto_bounded_never_fires_when_nothing_resolved() {
     // path is exactly what removes those buffers, so it activates.
     assert!(auto_bounded(&json!({}), &incident_intent(false), &roots, headroom(0.5)).is_some());
 }
+
+/// Owner decision 2026-12-25: LTX 2.5 streams its decode when the clip does not fit on the card.
+#[test]
+fn ltx_25_streams_by_itself_when_the_clip_does_not_fit_on_the_card() {
+    let clip = |frames: u64| {
+        json!({"recipeId":"video-generation","family":"ltx-2","version":1,"frames":frames,"frameRate":24,
+            "width":1280,"height":704,"output":{"container":"MP4"},"ltx":{"audioVae":"a.safetensors"}})
+    };
+    let card = |gb: u64| Some(gb * GIB);
+    // Measured: 97 frames decode whole on a 32 GB card, 241 do not; 97 fail with 7 GB free.
+    assert!(ltx25_vram_bounded(&clip(97), card(32)).is_none());
+    assert!(ltx25_vram_bounded(&clip(241), card(32)).is_some());
+    let line = ltx25_vram_bounded(&clip(97), card(8)).unwrap();
+    assert!(line.contains("97 LTX 2.5 frames at 1280x704"), "{line}");
+    assert!(ltx25_vram_bounded(&clip(97), card(16)).is_some());
+    assert!(
+        ltx25_vram_bounded(&clip(97), None).is_none(),
+        "unknown card"
+    );
+    let with = |key: &str, value: Value| {
+        let mut intent = clip(241);
+        intent[key] = value;
+        intent
+    };
+    for (intent, why) in [
+        (with("streamDecode", json!(true)), "already on"),
+        (
+            with("videoPost", json!({"upscaleModel":"2x.safetensors"})),
+            "decodes whole either way",
+        ),
+        (
+            with("ltx", json!({"textProjection":"p.safetensors"})),
+            "LTX 2.3 decodes in windows anyway",
+        ),
+        (
+            with("ltx", json!({"continuity":{"outputMode":"segment"}})),
+            "segment export",
+        ),
+    ] {
+        assert!(ltx25_vram_bounded(&intent, card(8)).is_none(), "{why}");
+    }
+}

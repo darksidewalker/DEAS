@@ -463,6 +463,47 @@ pub(crate) fn auto_bounded(
     ))
 }
 
+/// GPU bytes Core's LTX 2.5 video decode asks for per latent cell (`comfy/sd.py`, CausalDiffusionVAE:
+/// 1700 x 8x8x8, half precision). Measured peaks are 2 to 10 % above it, the decoder's weights included.
+const LTX25_DECODE_BYTES_PER_CELL: u64 = 1700 * 512 * 2;
+/// Kept free of the card's total for the decoder's weights, the desktop and CUDA itself.
+const LTX25_VRAM_RESERVE: u64 = 5 * GIB / 2;
+
+/// LTX 2.5 only (owner decision 2026-12-25): its video VAE decodes the whole clip in one pass on the
+/// GPU, so on a small card the job can fail after all its sampling. When the clip does not fit into
+/// `vram_total`, the streamed decode, which works in pieces, activates itself for this job.
+///
+/// Returns the central-Logs line when the caller should recompile with `streamDecode: true`. Silent
+/// when the card's size is unknown, the control is already on, or a TVE chain follows: that streams
+/// the processed output only and decodes the clip whole either way.
+pub(crate) fn ltx25_vram_bounded(intent: &Value, vram_total: Option<u64>) -> Option<String> {
+    if !crate::jobs_video::is_ltx_25(intent)
+        || intent.get("streamDecode").is_some()
+        || intent.get("videoPost").is_some()
+        || !crate::jobs_video::stream_candidate(intent)
+    {
+        return None;
+    }
+    let total = vram_total?;
+    let (mut width, mut height) = (intent["width"].as_u64()?, intent["height"].as_u64()?);
+    if intent.get("latentUpscale").is_some() {
+        let (up_width, up_height) = crate::jobs_video::latent_upscale_size(intent);
+        (width, height) = (width.max(up_width), height.max(up_height));
+    }
+    let frames = intent["frames"].as_u64().filter(|frames| *frames > 0)?;
+    let need = ((frames - 1) / 8 + 1)
+        .saturating_mul(width / 32)
+        .saturating_mul(height / 32)
+        .saturating_mul(LTX25_DECODE_BYTES_PER_CELL);
+    (need > total.saturating_sub(LTX25_VRAM_RESERVE)).then(|| {
+        format!(
+            "GPU_MEMORY: decoding {frames} LTX 2.5 frames at {width}x{height} in one pass needs about {} GiB of VRAM and this card has {} GiB; the streamed decode activates for this job instead (owner decision 2026-12-25). The Stream decode/export control stays as it was.",
+            gib(need),
+            gib(total)
+        )
+    })
+}
+
 #[cfg(test)]
 #[path = "host_memory_tests.rs"]
 mod host_memory_tests;

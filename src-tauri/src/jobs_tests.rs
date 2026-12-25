@@ -9945,3 +9945,31 @@ async fn stop_all_settles_a_job_whose_owned_backend_is_gone() {
     assert_eq!(stop["outcome"], "settled", "{stop}");
     assert!(jobs.media_move_idle().is_ok());
 }
+
+/// The switch replaces intent and graph together, and only with a saver the backend really has.
+#[test]
+fn an_ltx_25_clip_too_large_for_the_card_is_recompiled_with_its_stream_saver() {
+    let intent = json!({"recipeId":"video-generation","version":1,"family":"ltx-2","model":"ltx-2.5.safetensors",
+        "textEncoder":"gemma4.safetensors","vae":"LTX25_video_vae.safetensors","positivePrompt":"x","negativePrompt":"",
+        "seed":1,"width":1280,"height":704,"frames":97,"frameRate":24.0,"steps":8,"cfg":1.0,"sampler":"euler",
+        "scheduler":"linear_quadratic","outputPrefix":"video/x","ltx":{"audioVae":"LTX25_audio_vae.safetensors","passes":1}});
+    let normal = compile(&intent).unwrap();
+    let run = |nodes: Value, gb: u64| {
+        let (mut i, mut g) = (intent.clone(), normal.clone());
+        stream_ltx25_on_small_cards(&mut i, &mut g, &nodes, Some(gb << 30));
+        (i, g)
+    };
+    let (i, g) = run(json!(["DEAS_LTX25StreamVideoSave"]), 8);
+    assert_eq!(i["streamDecode"], true);
+    assert_eq!(g["7"]["class_type"], "DEAS_LTX25StreamVideoSave");
+    assert_eq!(
+        run(json!(["DEAS_LTXStreamVideoSave"]), 8),
+        (intent.clone(), normal.clone()),
+        "older backend"
+    );
+    assert_eq!(
+        run(json!(["DEAS_LTX25StreamVideoSave"]), 32),
+        (intent.clone(), normal.clone()),
+        "it fits"
+    );
+}

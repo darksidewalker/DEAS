@@ -2,7 +2,7 @@
 
 ## 0.4.34 (unreleased)
 
-- **Added: Stream decode/export for LTX 2.5 (PLAN P-02).** Long LTX 2.5 videos no longer have to fit into RAM as a whole, and they can be saved on cards with little VRAM: with 7.3 GB free, 1280×704 clips of 4 and 10 seconds were saved that otherwise stop with "out of memory" after sampling. If the clip fits on the graphics card, the picture is exactly the same; longer ones are decoded in overlapping pieces without visible seams and take longer. Turn it on under **Post-Processing → Stream decode/export**. As for the other video models, DEAS also turns it on by itself when the video would not fit into RAM. Restart the backend once.
+- **Added: Stream decode/export for LTX 2.5 (PLAN P-02).** Long LTX 2.5 videos no longer have to fit into RAM as a whole, and they can be saved on cards with little VRAM: with 7.3 GB free, 1280×704 clips of 4 and 10 seconds were saved that otherwise stop with "out of memory" after sampling. If the clip fits on the graphics card, the picture is exactly the same; longer ones are decoded in overlapping pieces without visible seams and take longer. DEAS uses it by itself when the video would not fit on the graphics card or into RAM, and says so in Logs; you can also turn it on under **Post-Processing → Stream decode/export**. Restart the backend once.
 
 ## 0.4.33
 

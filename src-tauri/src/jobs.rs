@@ -3327,6 +3327,35 @@ fn as_listed_outputs<'a>(entry: &'a Value, graph: &Value) -> std::borrow::Cow<'a
 /// Core node that picks where Qwen Image 2.1 keeps its text/reference prefix cache.
 pub(crate) const QWEN21_CACHE_NODE: &str = "QwenImage21Cache";
 
+/// Switches an LTX 2.5 job to the streamed decode when the clip does not fit on the card
+/// (`host_memory::ltx25_vram_bounded`). A backend without the saver keeps the normal decode.
+fn stream_ltx25_on_small_cards(
+    intent: &mut Value,
+    graph: &mut Value,
+    nodes: &Value,
+    vram_total: Option<u64>,
+) {
+    let Some(message) = crate::host_memory::ltx25_vram_bounded(intent, vram_total) else {
+        return;
+    };
+    let mut streamed = intent.clone();
+    streamed["streamDecode"] = json!(true);
+    let line = match compile(&streamed) {
+        Ok(compiled)
+            if nodes
+                .as_array()
+                .is_some_and(|n| n.contains(&compiled["7"]["class_type"])) =>
+        {
+            *intent = streamed;
+            *graph = compiled;
+            message
+        }
+        Ok(_) => "WARN: GPU_MEMORY: this LTX 2.5 clip may not fit on the graphics card when it is decoded, and the backend lacks the streaming saver yet; restart the backend once to install it".into(),
+        Err(error) => format!("GPU_MEMORY: the streamed LTX 2.5 decode was refused by compile ({error}); the normal decode stays"),
+    };
+    crate::logs::push(crate::logs::Source::Deas, &line);
+}
+
 /// Keep Qwen Image 2.1 off Core's automatic prefix cache (issue #119).
 ///
 /// Since ComfyUI 0.48.x the default (`auto`) cache goes through dynamic-VRAM writable weights and
@@ -3714,6 +3743,11 @@ impl Jobs {
                         &format!("HOST_MEMORY: the streaming saver {saver} is not installed on this backend yet (a backend restart installs it); this job keeps the full path"),
                     );
                 }
+            }
+            if crate::jobs_video::is_ltx_25(&intent) && intent.get("streamDecode").is_none() {
+                let gpus = crate::monitoring::sample(None).await.gpus;
+                let total = gpus.first().and_then(|gpu| gpu.memory_total);
+                stream_ltx25_on_small_cards(&mut intent, &mut graph, &allow["nodes"], total);
             }
             if intent["videoPost"]["derope"]["keepBackground"] == true
                 && allow["deropeKeepBackground"] != true

@@ -206,7 +206,7 @@ pub(crate) fn dial_blend_steps(steps: u64) -> u64 {
 
 /// LTX 2.5 runs as an `ltx-2` intent; only 2.3 names a separate text projection. Its video VAE is a
 /// diffusion decoder without the 2.3 decoder's finalized-window output, so it has a stream saver of its own.
-fn is_ltx_25(i: &Value) -> bool {
+pub(crate) fn is_ltx_25(i: &Value) -> bool {
     is_ltx(i["family"].as_str().unwrap_or_default()) && i["ltx"].get("textProjection").is_none()
 }
 
