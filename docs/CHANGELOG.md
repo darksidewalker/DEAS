@@ -11,6 +11,9 @@
 - **Fixed: an edit made while Movie Maker was saving counted as saved**, so **New movie** or opening another one dropped it without asking. The same went for a scene that finished in that moment.
 - **Fixed: a scene rewrite that arrived late could be offered for the wrong scene** after its scene was removed and a new one added, and starting a new movie at the wrong moment left the planner buttons grey.
 - **Fixed: a finished Movie Maker plan was lost when you left the tab before *Apply plan*.** The outline and written scenes were kept while the plan was being written, but not once it was done. The finished plan now waits for you, also after a restart, and **New movie** or opening a saved movie asks before a plan is thrown away.
+- **Fixed: a grid could be saved over another one.** While a finished grid was still being exported you could already open another saved grid, and the next **Save** then overwrote the wrong one. The Grid wizard now stays locked until the export and the saved grid are written.
+- **Fixed: large grids could not be exported.** The overview picture of a grid with many rows became larger than a browser can draw, and the whole export failed. It is now drawn smaller when needed.
+- **Fixed: a double click on Resume or Re-render in the Grid wizard** started two runs at once and could leave the wizard waiting for ever.
 
 ## 0.4.31
 
