@@ -58,6 +58,19 @@ const UV_URL: &str =
 const UV_SHA: &str = "59e6d919bed1f72035e622a7c930058f08a8931c4c78ceaf9f56e7fb74dd2c48";
 const UV_STALL: Duration = Duration::from_secs(60);
 const UNFINISHED_INSTALL: &str = "This folder holds an unfinished DEAS installation: an earlier install failed or was cancelled. DEAS never deletes or reuses it: choose a new directory (you may delete this one yourself).";
+/// Same state in an adopted folder. It holds the person's own ComfyUI, so this never says that the
+/// folder may go, and avoids the phrase the setup page answers by offering a new folder.
+const UNFINISHED_ADOPTION: &str = "Adopting this folder was started but not finished, so DEAS cannot open it. It still holds your own ComfyUI with its models and pictures: do not delete it. DEAS never deletes it either; choose a new directory and set your model folder there.";
+fn unfinished_install(plan: &[u8]) -> String {
+    let adopted = serde_json::from_slice::<serde_json::Value>(plan)
+        .is_ok_and(|plan| plan["request"]["takeover"] == true);
+    if adopted {
+        UNFINISHED_ADOPTION
+    } else {
+        UNFINISHED_INSTALL
+    }
+    .into()
+}
 pub(crate) const VENV_BIN: &str = if cfg!(windows) {
     "venv/Scripts"
 } else {
@@ -381,11 +394,17 @@ pub(crate) fn validate_target(input: &str) -> Result<PathBuf, String> {
     }
     Ok(path.to_owned())
 }
+/// Whether this request installs the DaSiWa node pack; every other pack is always installed.
+fn wants_nodepack(request: &Request) -> bool {
+    let needs = ["director", "forge", "refmods", "continuity"];
+    request.features.iter().any(|f| needs.contains(&f.as_str()))
+}
 /// An existing foreign ComfyUI folder to rebuild in place. Same absolute-path, traversal and
 /// symlink rules as `validate_target`; the target itself must exist as a directory containing
 /// `ComfyUI/main.py`. While `creating`, folders that already carry a DEAS manifest are rejected:
 /// they reopen through the normal owned-environment flow.
-fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
+fn validate_takeover(request: &Request, creating: bool) -> Result<PathBuf, String> {
+    let input = request.storage_path.as_str();
     let path = Path::new(input);
     if !path.is_absolute()
         || path
@@ -414,7 +433,9 @@ fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
             return Err("DEAS manifest must be a regular file".into());
         }
         Ok(_) if creating && !path.join("deas-install.json").exists() => {
-            return Err(UNFINISHED_INSTALL.into());
+            return Err(unfinished_install(
+                &std::fs::read(path.join("deas-plan.json")).unwrap_or_default(),
+            ));
         }
         Ok(_) if creating => {
             return Err("This folder is already DEAS-managed; reopen it from Setup instead".into());
@@ -434,6 +455,24 @@ fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
     }
     if !comfy.join("main.py").is_file() {
         return Err("Takeover target must contain ComfyUI/main.py".into());
+    }
+    // `checkout` can only move an existing git checkout to the selected version. A copy from a ZIP
+    // or portable package would stop it halfway, after the manifests are written: refuse first.
+    for repo in GIT_SAFE_REPOS {
+        if repo == NODEPACK_FOLDER && !wants_nodepack(request) {
+            continue;
+        }
+        let folder = path.join(repo);
+        if std::fs::symlink_metadata(&folder).is_ok() && !folder.join(".git").is_dir() {
+            return Err(format!(
+                "{repo} in this folder was not installed with git (it has no .git folder), so DEAS cannot update it in place. Nothing was changed. {}",
+                if repo == "ComfyUI" {
+                    "Choose a new directory for DEAS and set your existing models folder there."
+                } else {
+                    "Move that node folder somewhere else, then try again: DEAS installs its own copy."
+                }
+            ));
+        }
     }
     Ok(path.to_owned())
 }
@@ -781,7 +820,7 @@ impl Engine {
             .map_err(|_| "This folder is not a complete DEAS environment; choose a new directory or a completed DEAS installation".to_string())?;
         // provision() writes the plan first and the install manifest last: plan alone = an interrupted install.
         if !root.join("deas-install.json").exists() {
-            return Err(UNFINISHED_INSTALL.into());
+            return Err(unfinished_install(&bytes));
         }
         let mut plan: Plan = serde_json::from_slice(&bytes)
             .map_err(|_| "Existing DEAS plan is invalid".to_string())?;
@@ -845,7 +884,7 @@ impl Engine {
     }
     fn plan(&self, mut request: Request) -> Result<Plan, String> {
         if request.takeover {
-            validate_takeover(&request.storage_path, true)?;
+            validate_takeover(&request, true)?;
         } else if Path::new(&request.storage_path).exists() {
             return self.existing_plan(&request.storage_path);
         } else {
@@ -1096,7 +1135,7 @@ impl Engine {
             return Err("Plan contains unsupported selections or prerequisites".into());
         }
         if plan.request.takeover {
-            validate_takeover(&plan.request.storage_path, false)?;
+            validate_takeover(&plan.request, false)?;
         } else {
             validate_target(&plan.request.storage_path)?;
         }
@@ -1480,9 +1519,10 @@ pub(crate) fn certifi_bundle(root: &Path) -> Option<PathBuf> {
 /// maintenance git may trust. A checkout owned by a *different* Windows account otherwise
 /// aborts every fetch/checkout with `dubious ownership` (git's cross-user guard), and the
 /// isolation law in `isolated` forbids reading a user gitconfig that could whitelist it.
+const NODEPACK_FOLDER: &str = "ComfyUI/custom_nodes/ComfyUI-DaSiWa-Nodes";
 const GIT_SAFE_REPOS: [&str; 6] = [
     "ComfyUI",
-    "ComfyUI/custom_nodes/ComfyUI-DaSiWa-Nodes",
+    NODEPACK_FOLDER,
     "ComfyUI/custom_nodes/ComfyUI-GGUF",
     "ComfyUI/custom_nodes/ComfyUI-HyperFlow-Flash",
     "ComfyUI/custom_nodes/ComfyUI-Dials",
@@ -2867,7 +2907,7 @@ async fn provision(
     }
     let takeover = plan.request.takeover;
     let root = if takeover {
-        validate_takeover(&plan.request.storage_path, false)?
+        validate_takeover(&plan.request, false)?
     } else {
         validate_target(&plan.request.storage_path)?
     };
@@ -3285,12 +3325,7 @@ async fn packages(
         preview_revision = Some(fetched);
     }
     let mut node_revision = None;
-    if plan
-        .request
-        .features
-        .iter()
-        .any(|f| ["director", "forge", "refmods", "continuity"].contains(&f.as_str()))
-    {
+    if wants_nodepack(&plan.request) {
         step(inner, "nodes");
         let nodes = comfy.join("custom_nodes");
         if !nodes.exists() {
@@ -3661,6 +3696,66 @@ mod tests {
         r.takeover = true;
         assert_eq!(engine.plan(r).unwrap_err(), UNFINISHED_INSTALL);
         assert!(tmp.path().join("deas-plan.json").exists());
+    }
+
+    #[test]
+    fn an_unfinished_adoption_never_says_the_folder_may_be_deleted() {
+        let tmp = scratch();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
+        std::fs::write(tmp.path().join("ComfyUI/main.py"), "fixture").unwrap();
+        std::fs::write(
+            tmp.path().join("deas-plan.json"),
+            r#"{"request":{"takeover":true}}"#,
+        )
+        .unwrap();
+        let engine = Engine::default();
+        let mut r = request(tmp.path());
+        r.storage_path = tmp.path().to_str().unwrap().into();
+        for takeover in [false, true] {
+            r.takeover = takeover;
+            let error = engine.plan(r.clone()).unwrap_err();
+            assert_eq!(error, UNFINISHED_ADOPTION, "takeover={takeover}");
+        }
+        // The setup page answers this phrase with a new folder and "you can delete the old one".
+        assert!(!UNFINISHED_ADOPTION.contains("unfinished DEAS installation"));
+    }
+
+    #[test]
+    fn adopting_a_folder_without_git_is_refused_before_anything_is_written() {
+        for repo in ["ComfyUI", "ComfyUI/custom_nodes/ComfyUI-KJNodes"] {
+            let tmp = scratch();
+            std::fs::create_dir_all(tmp.path().join("ComfyUI/models")).unwrap();
+            std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
+            if repo != "ComfyUI" {
+                std::fs::create_dir(tmp.path().join("ComfyUI/.git")).unwrap();
+                std::fs::create_dir_all(tmp.path().join(repo)).unwrap();
+            }
+            let engine = Engine::default();
+            let mut r = request(tmp.path());
+            r.storage_path = tmp.path().to_str().unwrap().into();
+            r.takeover = true;
+            let error = engine.plan(r.clone()).unwrap_err();
+            assert!(error.starts_with(repo) && error.contains(".git"), "{error}");
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+            std::fs::create_dir(tmp.path().join(repo).join(".git")).unwrap();
+            assert!(engine.plan(r).is_ok(), "{repo} with git is accepted");
+        }
+        // The DaSiWa nodes are only checked out for a feature that needs them.
+        let tmp = scratch();
+        let nodes = tmp.path().join(NODEPACK_FOLDER);
+        std::fs::create_dir_all(&nodes).unwrap();
+        std::fs::create_dir(tmp.path().join("ComfyUI/.git")).unwrap();
+        std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
+        let mut r = request(tmp.path());
+        r.storage_path = tmp.path().to_str().unwrap().into();
+        r.takeover = true;
+        r.features = vec![];
+        assert!(Engine::default().plan(r.clone()).is_ok());
+        for feature in ["director", "forge", "refmods", "continuity"] {
+            r.features = vec![feature.into()];
+            let error = Engine::default().plan(r.clone()).unwrap_err();
+            assert!(error.starts_with(NODEPACK_FOLDER), "{error}");
+        }
     }
 
     #[test]
@@ -4634,7 +4729,7 @@ mod tests {
     #[test]
     fn takeover_plan_warns_about_the_foreign_rebuild() {
         let tmp = scratch();
-        std::fs::create_dir_all(tmp.path().join("ComfyUI")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
         std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
         let engine = Engine::default();
         let mut r = request(tmp.path());
@@ -4668,7 +4763,7 @@ mod tests {
             .plan(r.clone())
             .unwrap_err()
             .contains("ComfyUI folder"));
-        std::fs::create_dir_all(tmp.path().join("ComfyUI")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
         std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
         assert!(engine.plan(r.clone()).is_ok());
         std::fs::write(tmp.path().join("deas-plan.json"), "{}").unwrap();

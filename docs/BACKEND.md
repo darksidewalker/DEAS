@@ -40,7 +40,7 @@ DEAS pins the revisions of the node packs it installs (ComfyUI-GGUF, ComfyUI-KJN
 
 ## Adopting a foreign installation
 
-Under Advanced options, **Adopt a foreign installation (rebuild its venv)** lets DEAS take over a local ComfyUI folder it does not already manage. The folder must contain `ComfyUI/main.py`; symlinks and traversal are rejected, and a folder DEAS already manages is refused (reopen it from the saved environment instead). The plan warns, and an explicit confirmation dialog gates the start: DEAS deletes and rebuilds the folder's venv and runtime, resets the chosen ComfyUI ref and manages the backend from then on. Models, inputs, outputs and untracked files are kept. Running servers are not adopted; connect them through the backend address instead.
+Under Advanced options, **Adopt a foreign installation (rebuild its venv)** lets DEAS take over a local ComfyUI folder it does not already manage. The folder must contain `ComfyUI/main.py`, and ComfyUI and any node pack this setup installs must have been installed with git (a copy from a ZIP or portable package is refused before anything changes); symlinks and traversal are rejected, and a folder DEAS already manages is refused (reopen it from the saved environment instead). The plan warns, and an explicit confirmation dialog gates the start: DEAS deletes and rebuilds the folder's venv and runtime, resets the chosen ComfyUI ref and manages the backend from then on. Models, inputs, outputs and untracked files are kept. Running servers are not adopted; connect them through the backend address instead.
 
 ## Triton
 
