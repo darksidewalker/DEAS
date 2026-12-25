@@ -3,8 +3,9 @@
  * REF2VA with the shot's cast pictures as references — and records the finished clip on the manifest. Only shots that start a new take
  * (a cut) are handled; continued shots need H3 Continuity and are reported as not supported yet. Nothing here runs anything.
  */
-import { completeItem, failItem, sceneFamily, type MovieItem, type MovieManifest } from './movieManifest.ts';
+import { completeItem, failItem, sceneFamily, songMode, type MovieItem, type MovieManifest } from './movieManifest.ts';
 import { actualSeconds } from './movieStory.ts';
+import { singsIn, sungIn } from './movieSong.ts';
 import type { WizardHandoff, WizardPicture } from './wizards.ts';
 import { renderCanvas, renderSampling } from './movieRender.ts';
 
@@ -81,14 +82,24 @@ export function shotAudio(m: MovieManifest, shot: MovieItem, hasPictures: boolea
  */
 export const movieCanvas = (m: MovieManifest) => renderCanvas(m, m.render?.family ?? SHOT_FAMILY);
 export type ShotHandoff = { handoff: Omit<WizardHandoff, 'n'>; skipped: number } | { blocked: string; detail?: string };
+/** The label MiniMax H3 knows the song by in a scene: sounds are counted, a clip's own before sound files. */
+export const songTag = (shot: MovieItem) => `<Audio ${(shot.inputs?.refs ?? []).filter(r => r.media === 'audio' || (r.media === 'video' && r.mediaMode !== 'video')).length + 1}>`;
+/** What a singing scene of a music video says about the song, in the words that made H3 sing it in sync. */
+export function songLine(m: MovieManifest, shot: MovieItem): string {
+  if (!singsIn(m, shot)) return '';
+  const tag = songTag(shot), words = sungIn(m, shot.id);
+  return `${tag} is the voice source for the singer, lending its vocal timbre, singing style, melody and lyrics. The singer sings on camera with it from beginning to end, the lips in sync with every word${words ? `: <d>${words}</d>` : ''}.`;
+}
 /** Text of the scene as the model reads it: what happens and who is in it, the state it starts from and ends in, and the spoken lines. */
-export function shotPrompt(_m: MovieManifest, shot: MovieItem): string {
+export function shotPrompt(m: MovieManifest, shot: MovieItem): string {
   // A Prompt Forge prompt is finished: its states and lines are already written into it.
   if (shot.forged) return shot.text.trim();
   const parts = [shot.text.trim()];
   if (shot.entry?.trim()) parts.push(`At the start: ${shot.entry.trim()}`);
   for (const d of shot.dialogue ?? []) parts.push(`${d.speaker} says: "${d.line}"${d.delivery ? ` (${d.delivery})` : ''}.`);
   if (shot.exit?.trim()) parts.push(`At the end: ${shot.exit.trim()}`);
+  const song = songLine(m, shot);
+  if (song) parts.push(song);
   return parts.filter(Boolean).join(' ');
 }
 /**
@@ -110,7 +121,7 @@ export function shotHandoff(m: MovieManifest, segmentId: string, defaultModel: {
   const parts: ReturnType<typeof ltxParts> = ltx ? ltxParts(shot, toSrc) : sceneParts([shot], toSrc);
   if ('blocked' in parts) return parts;
   const pictures = !!parts.videoRefs?.some(r => r.media === 'image');
-  const audio = track ? shotAudio(m, shot, pictures, track, toSrc) : undefined;
+  const audio = track && (!songMode(m) || singsIn(m, shot)) ? shotAudio(m, shot, pictures, track, toSrc) : undefined;
   if (audio && 'blocked' in audio) return audio;
   const pipeline = audio && parts.pipeline !== 'ref2v' ? 'ref2v' : parts.pipeline;
   return {

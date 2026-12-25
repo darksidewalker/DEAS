@@ -6,7 +6,8 @@
  * scenes with real breaks rewritten, then the music. Each request only carries what that step needs and is sized for the chosen
  * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
  */
-import { familyAt, sceneFamily, MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
+import { plainLines, singsIn, sungIn } from './movieSong.ts';
+import { familyAt, sceneFamily, songMode, MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
 import { fitPlan, checkPlan, extractJson, fileName, goneMedia, mediumAt, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
 
 /** Context windows the planner can ask for (the native side accepts exactly these). */
@@ -118,6 +119,17 @@ export function fitLengths(seconds: readonly number[], total: number, limits: Se
   return units.map(u => Math.round(u * step * 1000) / 1000);
 }
 
+// --- music video --------------------------------------------------------------------------------------------------------------------------
+
+/** What every planner step is told when the film is a music video. */
+const SONG_RULES = 'This film is a MUSIC VIDEO of an existing song: the scenes are cut to the song and their lengths are fixed. What is seen in a scene fits the words sung in it: show what they say, feel or stand for, in one visual idea that runs through the whole film and comes back stronger in every chorus. The singer sings on camera, except in scenes marked "nobody sings". The sound is the song alone: never write spoken dialogue, other music or sound effects, and never change, add or translate sung words.';
+/** The song's part in a scene, for the planner; `''` when the film is no music video. */
+function songNote(m: MovieManifest, scene: MovieItem | undefined): string {
+  if (!scene || !songMode(m)) return '';
+  const words = sungIn(m, scene.id);
+  return `${words ? `sung here: "${words}"` : words === '' ? 'no words are sung here (instrumental part)' : 'sung words not known'}${singsIn(m, scene) ? '' : ' — nobody sings on camera'}`;
+}
+
 // --- step 1: the outline ----------------------------------------------------------------------------------------------------------
 
 /** The outline request: the idea, short media notes and (writing) the user's scenes in short; the answer holds only short beats. */
@@ -132,6 +144,7 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
     `Schema: {"lore": string, "style": string, "cast": [{"name": string, "look": string}], "segments": [${sceneSchema}]}.`,
     '"lore" is the story bible in at most 250 words: setting, era, tone, chronology. "style" is the one visual style of the whole film in at most 30 words (look, lens, colour, light, era); every scene uses it. "cast" names every recurring person, creature or place once; its "look" is the fixed appearance used in every scene (face, hair, clothing, colours; for a place its look and light) in at most 40 words.',
     'The segments are the shots of one ongoing cinematic story with a beginning, a middle and an end: every beat follows from the one before (cause and effect), the same people and places carry through, time moves forward plausibly, and the last scene resolves the story. Each segment is one scene/shot; "beat" says in one or two sentences (at most 40 words) what happens and who is in it, using the cast names.',
+    ...(songMode(m) ? [`${SONG_RULES} A music video needs no plot; the scenes may move between places and images as the song does.`] : []),
     mode === 'write'
       ? `Plan exactly ${scenes.length} segments, one per given scene, in the given order, keeping what each scene is about and fitting each scene to the transition it already has (seamless = the same take continues in the same place and moment; hard cut = a new camera setup; crossfade = a passage of time or a change of place).`
       : `Choose each segment's "transition" deliberately: "seamless" when the camera keeps rolling in the same place and moment (one continuous take split into parts, good for an ongoing action or movement), "cut" for a new camera setup — another angle, framing or a short jump within the action, "blend" for a crossfade that shows a passage of time, a change of place or a memory. The first segment's transition is ignored. Each segment is ${limits.min}-${limits.max} seconds in steps of ${limits.step ?? 0.1}; the segments' seconds must add up to the film's length given below${wantedFor(m).scenes ? `, in exactly ${wantedFor(m).scenes} segments` : ''}. Keep the given scenes that have inputs, in order.${pool.length ? ' Every listed medium must appear in "inputs" of the scene(s) it belongs to (its id like "m1"; "reference" for people, places, objects, style, clips and sound; "first"/"last" only for a picture that is the exact opening/closing frame; a scene takes either references or frames, not both). The media are listed in the order the user wants them in the story: unless the story needs otherwise, earlier media belong to earlier scenes.' : ''}${pool.some(x => x.everywhere) ? ' A medium marked IN EVERY SCENE is in every scene as a reference, so no scene uses "first"/"last" frames.' : ''}`,
@@ -143,7 +156,8 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
       const used = scenes.map((s, k) => (s.inputs && [s.inputs.first?.path, s.inputs.last?.path, s.inputs.source?.path, ...(s.inputs.refs ?? []).map(r => r.path)].includes(x.path) ? k + 1 : 0)).filter(Boolean);
       return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)}${x.note?.trim() ? ` — ${clip(x.note.trim(), NOTE_CHARS)}` : ' (no description)'}${x.everywhere ? ' (IN EVERY SCENE: the user keeps it in every scene as the main reference; do not place it, and write every scene so it is in it)' : used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`;
     })] : []),
-    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''}${sceneFamily(m, i) ? ', LTX video model: never seamless with its neighbours, pictures only as first or last frame' : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
+    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''}${sceneFamily(m, i) ? ', LTX video model: never seamless with its neighbours, pictures only as first or last frame' : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${songMode(m) ? ` — ${songNote(m, i)}` : ''}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
+    ...(songMode(m) && !scenes.some(i => sungIn(m, i.id) !== undefined) ? (() => { const all = plainLines(m.items.find(i => i.kind === 'music')?.timed); return all.length ? ['', 'Lyrics of the song (times not known):', clip(all.join(' / '), 3000)] : []; })() : []),
   ].join('\n');
   return { system, user, chars: system.length + user.length, size: textSize(system) + textSize(user) };
 }
@@ -214,7 +228,7 @@ export function parseBible(text: string): { lore: string; style?: string; cast: 
 export interface SceneContext {
   title: string; aspect: string; lore: string; style?: string; cast: CastEntry[];
   index: number; total: number;
-  scene: { title: string; beat: string; seconds: number; transition: Transition; inputs: string; /** Made with an LTX model instead of MiniMax H3. */ ltx?: true };
+  scene: { title: string; beat: string; seconds: number; transition: Transition; inputs: string; /** Made with an LTX model instead of MiniMax H3. */ ltx?: true; /** Music video: what the song does in this scene. */ song?: string };
   /** Beats of the scenes before the previous one, oldest first (cut from the oldest when they do not fit). */
   storySoFar: { n: number; title: string; beat: string; transition: Transition }[];
   previous?: { title: string; beat: string; transition: Transition; text?: string; exit?: string };
@@ -239,6 +253,7 @@ export function sceneRequest(c: SceneContext, context: number): { system: string
     '"prompt" describes in the present tense what happens in this scene, every visible person by name with their look from the cast sheet, the place, the light, the camera and the sound. Name every speaker in "dialogue.speaker" exactly as the prompt names that person. "entry"/"exit" say what the frame looks like when the scene starts/ends.',
     ...(c.scene.ltx ? ['"prompt" is one flowing paragraph of 60 to 120 words: one continuous action, with the sounds woven in beside what makes them.'] : []),
     CONTINUITY_RULES,
+    ...(c.scene.song ? [SONG_RULES] : []),
     `Prompt, entry, exit and dialogue together stay under ${promptMax} characters. Write only this scene.`,
   ].join('\n');
   const t = c.scene.transition;
@@ -249,7 +264,7 @@ export function sceneRequest(c: SceneContext, context: number): { system: string
       ...(c.previous.text ? [`As it was written: ${clip(c.previous.text, 1500)}`] : []),
       ...(c.previous.exit ? [`It ends with: ${c.previous.exit}`] : [])] : []),
     '', `THIS SCENE ${c.index + 1} of ${c.total}: "${c.scene.title}", ${c.scene.seconds} s.`, TRANSITION_IN[t],
-    `What happens: ${c.scene.beat}`, `Inputs: ${c.scene.inputs}`,
+    `What happens: ${c.scene.beat}`, ...(c.scene.song ? [`The song: ${c.scene.song}. Make the picture fit these words${c.scene.song.includes('nobody sings') ? '' : '; the singer is seen singing them, face to the camera, the mouth clearly visible'}.`] : []), `Inputs: ${c.scene.inputs}`,
     ...(c.next ? ['', `Next scene "${c.next.title}" (${TRANSITION_WORD[c.next.transition]}): ${c.next.beat}`,
       ...(c.next.text ? [`It is written as: ${clip(c.next.text, 800)}`] : []), ...(c.next.entry ? [`It starts with: ${c.next.entry}`] : []),
       TRANSITION_OUT[c.next.transition]] : ['', 'This is the last scene: resolve the story.']),
@@ -330,7 +345,7 @@ export function outlineSceneContext(m: MovieManifest, o: Outline, n: number, wri
   const nextTransition = transitionOf(next, n + 1);
   return {
     title: m.title, aspect: m.aspect, lore: o.plan.lore, ...(o.style ? { style: o.style } : {}), cast: o.cast, index: n, total: list.length,
-    scene: { title: s.title, beat: s.prompt, seconds: s.seconds, transition: transitionOf(s, n), inputs: plannedInputsLine(m, s.inputs, ownInputs(n)), ...(familyAt(m, n) ? { ltx: true as const } : {}) },
+    scene: { title: s.title, beat: s.prompt, seconds: s.seconds, transition: transitionOf(s, n), inputs: plannedInputsLine(m, s.inputs, ownInputs(n)), ...(familyAt(m, n) ? { ltx: true as const } : {}), ...(songMode(m) ? { song: songNote(m, segs(m)[n]) } : {}) },
     storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: x.title, beat: x.prompt, transition: transitionOf(x, k) })),
     ...(prev ? { previous: { title: prev.title, beat: prev.prompt, transition: transitionOf(prev, n - 1), ...(written[n - 1] ? { text: written[n - 1]!.prompt } : {}), ...(written[n - 1]?.exit ? { exit: written[n - 1]!.exit } : {}) } } : {}),
     ...(next && nextTransition !== 'first' ? { next: { title: next.title, beat: next.prompt, transition: nextTransition, ...(written[n + 1] ? { text: written[n + 1]!.prompt } : {}), ...(written[n + 1]?.entry ? { entry: written[n + 1]!.entry } : {}) } } : {}),
@@ -463,7 +478,7 @@ export function existingSceneContext(m: MovieManifest, id: string, inputs: strin
   const nextTransition = itemTransition(next, n + 1);
   return {
     title: m.title, aspect: m.aspect, lore: bible.lore, ...(bible.style ? { style: bible.style } : {}), cast: bible.cast, index: n, total: list.length,
-    scene: { title: name(s, n), beat: s.text.trim() || s.title.trim() || 'Invent a scene that fits between its neighbours.', seconds: s.seconds ?? 5, transition: itemTransition(s, n), inputs, ...(sceneFamily(m, s) ? { ltx: true as const } : {}) },
+    scene: { title: name(s, n), beat: s.text.trim() || s.title.trim() || 'Invent a scene that fits between its neighbours.', seconds: s.seconds ?? 5, transition: itemTransition(s, n), inputs, ...(sceneFamily(m, s) ? { ltx: true as const } : {}), ...(songMode(m) ? { song: songNote(m, s) } : {}) },
     storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: name(x, k), beat: beat(x), transition: itemTransition(x, k) })),
     ...(prev ? { previous: { title: name(prev, n - 1), beat: beat(prev), transition: itemTransition(prev, n - 1), ...(prev.text.trim() ? { text: prev.text.trim() } : {}), ...(prev.exit?.trim() ? { exit: prev.exit.trim() } : {}) } } : {}),
     ...(next && nextTransition !== 'first' ? { next: { title: name(next, n + 1), beat: beat(next), transition: nextTransition, ...(next.text.trim() ? { text: next.text.trim() } : {}), ...(next.entry?.trim() ? { entry: next.entry.trim() } : {}) } } : {}),

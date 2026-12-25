@@ -4,7 +4,7 @@
  * manual content is never overwritten, every change is a revision, and stale/rerun bookkeeping reuses the manifest core. Nothing here
  * sends anything: `plannerRequest` only builds the text and states what it contains so the caller can disclose the transfer first.
  */
-import { staleMovedScenes, BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, arrangeScenes, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
+import { songMode, staleMovedScenes, BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, arrangeScenes, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
 
 /**
  * Where the planner puts a pool file, as a reference or a frame. `media` is the file's path, which is unique in `MovieManifest.media`: a
@@ -508,5 +508,5 @@ export function h3ActualSeconds(seconds: number, continuous: boolean): number {
 /** Seconds a scene's own model produces: MiniMax H3 as above, LTX on its 8k+1 grid (`videoIntent.ts::videoFrames`), both at 24 fps. */
 export const sceneActualSeconds = (scene: Pick<MovieItem, 'seconds' | 'family'>, continued: boolean): number =>
   scene.family ? Math.max(9, Math.round((scene.seconds ?? 0) * 24 / 8) * 8 + 1) / 24 : h3ActualSeconds(scene.seconds ?? 0, continued);
-/** The same for a scene of a movie, whose default model may be LTX. */
-export const actualSeconds = (m: MovieManifest, scene: MovieItem, continued: boolean): number => sceneActualSeconds({ seconds: scene.seconds, family: sceneFamily(m, scene) }, continued);
+/** The same for a scene of a movie, whose default model may be LTX. A music video cuts each clip to its exact place in the song. */
+export const actualSeconds = (m: MovieManifest, scene: MovieItem, continued: boolean): number => songMode(m) && !sceneFamily(m, scene) ? scene.seconds ?? 0 : sceneActualSeconds({ seconds: scene.seconds, family: sceneFamily(m, scene) }, continued);

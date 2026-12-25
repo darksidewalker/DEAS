@@ -22,6 +22,9 @@ pub struct StitchRequest {
     pub clips: Vec<String>,
     /// One entry per boundary (`clips.len() - 1`): crossfade seconds into the next clip, or `None` for a hard cut.
     pub blends: Vec<Option<f64>>,
+    /// Music video: seconds each clip is on screen, counted in whole frames of 24 fps; the rest of the clip is cut off. Empty = whole clips.
+    #[serde(default)]
+    pub trims: Vec<f64>,
 }
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +46,8 @@ pub struct Clip {
     pub path: PathBuf,
     pub seconds: f64,
     pub has_audio: bool,
+    /// Frames kept when the clip is trimmed (`seconds` is then their length).
+    pub frames: Option<u32>,
 }
 #[derive(Debug, PartialEq)]
 pub struct Plan {
@@ -79,9 +84,16 @@ pub fn plan(req: &StitchRequest) -> Result<Plan, String> {
     {
         return Err(fail("MOVIE_STITCH_PLAN"));
     }
+    if !req.trims.is_empty() && req.trims.len() != req.clips.len() {
+        return Err(fail("MOVIE_STITCH_PLAN"));
+    }
+    // A crossfade shortens the film, which would move every later scene away from its place in the song.
+    if !req.trims.is_empty() && req.blends.iter().any(Option::is_some) {
+        return Err(fail("MOVIE_STITCH_BLEND"));
+    }
     let mut clips = Vec::with_capacity(req.clips.len());
     let (mut width, mut height) = (0, 0);
-    for raw in &req.clips {
+    for (n, raw) in req.clips.iter().enumerate() {
         let path = PathBuf::from(raw);
         if !path.is_absolute()
             || !std::fs::metadata(&path).is_ok_and(|m| m.is_file())
@@ -97,13 +109,24 @@ pub fn plan(req: &StitchRequest) -> Result<Plan, String> {
         if info.width == 0 || info.height == 0 {
             return Err(fail("MOVIE_STITCH_CLIP"));
         }
+        let frames = match req.trims.get(n) {
+            None => None,
+            Some(keep) => {
+                // A clip shorter than its place in the song would shift everything after it.
+                if !keep.is_finite() || *keep < 0.2 || *keep > seconds + 0.5 / 24.0 {
+                    return Err(fail("MOVIE_STITCH_TRIM"));
+                }
+                Some((keep * 24.0).round() as u32)
+            }
+        };
         if clips.is_empty() {
             (width, height) = (info.width, info.height);
         }
         clips.push(Clip {
             path,
-            seconds,
+            seconds: frames.map_or(seconds, |f| f64::from(f) / 24.0),
             has_audio: info.audio_streams > 0,
+            frames,
         });
     }
     let lengths: Vec<f64> = clips.iter().map(|c| c.seconds).collect();
@@ -122,17 +145,25 @@ pub fn graph(p: &Plan) -> String {
     let (w, h) = (p.width, p.height);
     let mut g: Vec<String> = Vec::new();
     for (i, c) in p.clips.iter().enumerate() {
+        let (cut, quiet) = c.frames.map_or_else(Default::default, |f| {
+            (
+                format!(",trim=end_frame={f}"),
+                // Sound of exactly the same length: a soundtrack that ends early is filled up.
+                format!(",apad,atrim=end={:.6}", c.seconds),
+            )
+        });
         g.push(format!(
-            "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p,setsar=1,settb=AVTB[v{i}]"
+            "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps=24{cut},format=yuv420p,setsar=1,settb=AVTB[v{i}]"
         ));
         g.push(if c.has_audio {
             format!(
-                "[{i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a{i}]"
+                "[{i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo{quiet}[a{i}]"
             )
         } else {
             format!(
-                "aevalsrc=0|0:c=stereo:s=48000:d={:.3},aformat=sample_fmts=fltp[a{i}]",
-                c.seconds
+                "aevalsrc=0|0:c=stereo:s=48000:d={},aformat=sample_fmts=fltp[a{i}]",
+                c.frames
+                    .map_or(format!("{:.3}", c.seconds), |_| format!("{:.6}", c.seconds))
             )
         });
     }
@@ -212,7 +243,10 @@ pub fn args(p: &Plan, output: &Path) -> Vec<std::ffi::OsString> {
 fn film_frames(p: &Plan) -> Option<f64> {
     let mut seconds = -p.blends.iter().flatten().sum::<f64>();
     for c in &p.clips {
-        seconds += stream_facts(&c.path, "v:0")?.seconds;
+        seconds += match c.frames {
+            Some(_) => c.seconds,
+            None => stream_facts(&c.path, "v:0")?.seconds,
+        };
     }
     Some(seconds * 24.0)
 }

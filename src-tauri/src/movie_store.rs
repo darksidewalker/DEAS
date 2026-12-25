@@ -183,6 +183,8 @@ fn music_settings_ok(i: &Value) -> bool {
         })
     };
     opt_text(i.get("lyrics"), 4000)
+        // The words of the chosen song with their times (`[mm:ss.xx] words` per line).
+        && opt_text(i.get("timed"), 20_000)
         && i.get("bpm")
             .is_none_or(|b| b.as_u64().is_some_and(|b| (10..=300).contains(&b)))
         && i.get("language").is_none_or(|l| lower(l, 2, 8, false))
@@ -375,7 +377,7 @@ pub fn problem(m: &Value) -> Option<&'static str> {
             let mode = x
                 .get("mode")
                 .and_then(Value::as_str)
-                .is_some_and(|m| m == "mix" || m == "h3-reference");
+                .is_some_and(|m| m == "mix" || m == "h3-reference" || m == "song");
             if kind != "score"
                 || !mode
                 || !num("levelDb", -40.0, 6.0)
@@ -392,6 +394,7 @@ pub fn problem(m: &Value) -> Option<&'static str> {
         }
         let music_keys = [
             "lyrics",
+            "timed",
             "bpm",
             "language",
             "preset",
@@ -423,6 +426,7 @@ pub fn problem(m: &Value) -> Option<&'static str> {
             "family",
             "remake",
             "forged",
+            "sings",
         ]
         .iter()
         .any(|k| i.get(*k).is_some());
@@ -472,6 +476,10 @@ pub fn problem(m: &Value) -> Option<&'static str> {
             // The text is a finished Prompt Forge prompt: only `true` is stored.
             if i.get("forged").is_some_and(|r| r.as_bool() != Some(true)) {
                 return Some("bad Prompt Forge mark");
+            }
+            // A music video scene in which nobody sings: only `false` is stored.
+            if i.get("sings").is_some_and(|s| s.as_bool() != Some(false)) {
+                return Some("bad singing mark");
             }
             if i.get("model").is_some_and(|m| {
                 !m.as_str()

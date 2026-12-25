@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { LORA_STRENGTH, SCENE_FAMILIES, followMusic, type MusicMade, musicPerScene, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
+import { LORA_STRENGTH, SCENE_FAMILIES, followMusic, type MixMode, type MusicMade, musicPerScene, songMode, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
 import { cancelLlm, llmCancelled, type LlmModel } from '../../lib/llm';
 import { applyMusic, applyPlan, inputsLine, actualSeconds, withoutPlanPlacements, planWithPaths, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
 import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestRevision, requestScene } from '../../lib/movieStoryRun';
@@ -19,6 +19,9 @@ import { aceLanguages } from '../../lib/musicIntent';
 import { forgetPref, isString, rawPref, readPref, usePref, writePref } from '../../lib/preferences';
 import { cancelForge, forgeError, forgeModels, nativeForgeCancel, type ForgeModels } from '../../lib/forge';
 import { forgeMusic, musicWriterApplies } from '../../lib/movieMusicForge';
+import { plainLines, singsIn, songSpan, sungIn } from '../../lib/movieSong';
+import { modelFolders } from '../../lib/analysis';
+import { MovieSong } from './MovieSong';
 import { forgeCanvas, sceneForgeJob, type SceneForgeSettings } from '../../lib/movieForge';
 import { AssemblyError, assemblyPlan, assembleMovie, recordFilm } from '../../lib/movieAssemble';
 import { realAssembleDeps, stopAssemblyJob } from '../../lib/movieAssembleRun';
@@ -96,6 +99,8 @@ const loraFamilyOf = (id: string) => familyData(id)?.loraFamily ?? id;
 export interface MovieMakerProps {
   /** The environment root Prompt Forge and Chat use for their LLM configuration and models (not the models folder). */
   root?: string;
+  /** Model folders (Generate's own): where Whisper for a song's lyrics is looked for. */
+  folders?: { models?: string; extraModels?: string[] };
   /** Input/output folders for the media panel the scene inputs are picked from (Generate's own). */
   mediaRoots?: MediaRoots;
   /** Backend address for the final Join (Continuity's Join clips recipe). */
@@ -113,7 +118,7 @@ export interface MovieMakerProps {
   /** Why no hand-over may be sent right now ('' = free): what Generate is running. Gates the buttons only, never the run's own steps. */
   busyReason?: string;
 }
-export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepare, outcome, handoff, onWorking, onRunning, busyReason = '' }: MovieMakerProps) {
+export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = null, onPrepare, outcome, handoff, onWorking, onRunning, busyReason = '' }: MovieMakerProps) {
   const { t, locale } = useI18n();
   const native = isTauri();
   const restored = useRef<MovieDraft | null | undefined>(undefined);
@@ -411,7 +416,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const outlineSize = limits ? outlineRequest(planView(movie, 'suggest'), limits, 'suggest').size : 0;
   const wanted = wantedFor(movie), fit = limits ? wantedFit(wanted, limits) : undefined;
   const planBlocked = !native || !root ? t('wizards.movie.plan.native') : !limits ? t('wizards.movie.plan.noLimits') : !llmModel ? t('wizards.movie.plan.noModel')
-    : !movie.items.find(i => i.id === 'brief')?.text.trim() ? t('wizards.movie.plan.needStory')
+    // The words of a song are enough to plan a music video from.
+    : !movie.items.find(i => i.id === 'brief')?.text.trim() && !(songMode(movie) && plainLines(movie.items.find(i => i.kind === 'music')?.timed).length) ? t('wizards.movie.plan.needStory')
     : fit ? t(WANTED_FIT_KEYS[fit.why], { min: String(fit.min), max: String(fit.max) })
     : outlineSize > outlineBudget(context) ? t('wizards.movie.plan.tooLong', { max: String(outlineBudget(context)) }) : '';
   // The scene's own inputs, as the planner is told about them (a kept scene in the same place keeps them).
@@ -759,7 +765,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   useEffect(() => {
     updateTrackInfo(null);
     const path = music?.file;
-    if (!native || !path || !musicOn(movie) || score?.mix?.mode !== 'h3-reference') return;
+    if (!native || !path || !musicOn(movie) || !score?.mix || score.mix.mode === 'mix') return;
     let alive = true;
     musicInfo(path).then(r => { if (alive) updateTrackInfo({ path, seconds: r.seconds }); }, () => undefined);
     return () => { alive = false; };
@@ -1071,10 +1077,12 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         onMove={(path, to) => change(m => moveMedia(m, path, to))}
         onDescribe={native && root && llmModel ? () => describeAll() : null}
         selected={pickedMedia} onSelect={paths => { setMediaSel(paths); setBulkNote(''); }} onBulk={bulk} bulkNote={bulkNote} family={allLtx ? 'ltx-2' : 'minimax-h3'}/>
+      <MovieSong movie={movie} native={native} root={root} folders={modelFolders(folders.models, folders.extraModels, root)} limits={limits} busy={busy || planning || !!writing} onChange={change} onPick={() => void chooseMusic()}
+        languages={aceLanguages.filter(l => l !== 'unknown').map(l => ({ code: l, label: languageLabel(l, locale) }))}/>
       <div className="movie-music-brief" data-movie-music-brief>
         <label className="movie-check movie-music-switch"><input type="checkbox" data-movie-music-on checked={musicOn(movie)} onChange={e => change(m => setMusicOn(m, e.target.checked))}/> <strong>{t('wizards.movie.music.on')}</strong></label>
-        <p className="forge-note" data-movie-music-on-hint>{t(musicOn(movie) ? 'wizards.movie.music.onHint' : 'wizards.movie.music.offHint', { seconds: String(musicSecs) })}</p>
-        {musicOn(movie) && <>
+        <p className="forge-note" data-movie-music-on-hint>{t(songMode(movie) ? 'wizards.movie.song.on' : musicOn(movie) ? 'wizards.movie.music.onHint' : 'wizards.movie.music.offHint', { seconds: String(musicSecs) })}</p>
+        {musicOn(movie) && !songMode(movie) && <>
         <fieldset className="movie-music-kind" data-movie-music-kind>
           <legend className="forge-note">{t('wizards.movie.music.kind')}</legend>
           <label className="movie-check"><input type="radio" name={`movie-music-kind-${movie.id}`} data-movie-music-kind-option="instrumental" checked={!music?.vocals} onChange={() => change(m => setMusicFields(m, { vocals: false }))}/> {t('wizards.movie.music.kindInstrumental')}</label>
@@ -1167,9 +1175,10 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
         <p className="forge-note">{t('wizards.movie.plan.wantedHint')}</p>
       </div>
       <div className="wizards-row movie-button-group">
-        <button type="button" className="action-button" data-movie-plan-run disabled={!!planBlocked || planning || revising || !!writing} title={planBlocked || undefined} onClick={() => void begin('suggest')}>{t(planning && planMode === 'suggest' ? 'wizards.movie.plan.busy' : 'wizards.movie.plan.run')}</button>
+        <button type="button" className="action-button" data-movie-plan-run disabled={songMode(movie) || !!planBlocked || planning || revising || !!writing} title={songMode(movie) ? t('wizards.movie.song.planFixed') : planBlocked || undefined} onClick={() => void begin('suggest')}>{t(planning && planMode === 'suggest' ? 'wizards.movie.plan.busy' : 'wizards.movie.plan.run')}</button>
         <button type="button" className="forge-ghost" data-movie-plan-write disabled={!!planBlocked || planning || revising || !!writing || !segments.length} title={planBlocked || (!segments.length ? t('wizards.movie.plan.writeNeedsScenes') : undefined)} onClick={() => void begin('write')}>{t(planning && planMode === 'write' ? 'wizards.movie.plan.busy' : 'wizards.movie.plan.write')}</button>
         {planBlocked && <span className="forge-note" data-movie-plan-blocked>{planBlocked}</span>}
+        {!planBlocked && songMode(movie) && <span className="forge-note" data-movie-plan-song>{t('wizards.movie.song.planFixed')}</span>}
       </div>
       <div className="wizards-row">
         {planning && <button type="button" className="forge-ghost" data-movie-plan-cancel onClick={cancelPlanner}>{t('wizards.movie.plan.cancel')}</button>}
@@ -1295,6 +1304,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
           const after = order[order.findIndex(i => i.id === group[group.length - 1]) + 1];
           return moveScene(m, id, after?.id ?? null);
         })}
+        cutsOnly={songMode(movie) ? t('wizards.movie.song.cutsOnly') : ''}
         onRename={(id, title) => change(m => setItemTitle(m, id, title))}
         onRemake={(id, on) => change(m => setRemake(m, id, on))}
         onTransition={(id, kind, seconds) => { change(m => setTransition(m, id, kind, seconds)); if (!autoRunRef.current && !(sent.current?.kind === 'scene' && sent.current.origin === 'auto' && sent.current.draft === draftRef.current)) setRestitch(true); }}
@@ -1334,10 +1344,14 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     {panelScene && (() => { const g = panelScene, n = segments.indexOf(g); return <MoviePanel kind="scene" title={g.title.trim() || t('wizards.movie.scene.untitled', { n: String(n + 1) })} onClose={() => setPanel(null)}>
       <div className="wizards-step movie-scene-editor" key={g.id} data-movie-segment={g.id}>
           <div className="wizards-row">
-                        <label className="forge-note">{t('wizards.movie.plan.segSeconds')} <input type="number" data-movie-seg-seconds min={limits?.min ?? 1} max={limits?.max ?? 15} step={limits?.step ?? 0.5} value={g.seconds ?? 0} disabled={!!g.locked}
+                        <label className="forge-note">{t('wizards.movie.plan.segSeconds')} <input type="number" data-movie-seg-seconds min={limits?.min ?? 1} max={limits?.max ?? 15} step={songMode(movie) ? 'any' : limits?.step ?? 0.5} value={Math.round((g.seconds ?? 0) * 1000) / 1000} disabled={!!g.locked}
               onFocus={() => { lengthFrom.current = movieRef.current; }} onBlur={() => { lengthFrom.current = null; }}
               onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) change(m => setSceneSeconds(m, g.id, v, lengthFrom.current ?? m)); }}/></label>
           </div>
+          {songMode(movie) && (() => { const span = songSpan(movie, g.id), words = sungIn(movie, g.id); return <div data-movie-scene-song>
+            <p className="forge-note">{t(words ? 'wizards.movie.song.sceneWords' : words === '' ? 'wizards.movie.song.sceneQuiet' : 'wizards.movie.song.sceneUnknown', { from: (span?.from ?? 0).toFixed(1), to: (span?.to ?? 0).toFixed(1), words: words ?? '' })}</p>
+            <label className="forge-note movie-check"><input type="checkbox" data-movie-scene-sings checked={singsIn(movie, g)} disabled={!!g.locked || words === ''} onChange={e => change(m => reviseItem(m, g.id, { sings: e.target.checked ? undefined : false }))}/> {t('wizards.movie.song.sings')}</label>
+          </div>; })()}
           <textarea aria-label={t('wizards.movie.plan.segPrompt')} data-movie-seg-prompt rows={3} maxLength={promptLimit().maxChars} disabled={!!g.locked} value={g.text} placeholder={t('wizards.movie.scene.promptPlaceholder')} onChange={e => change(m => editItem(m, g.id, e.target.value))}/>
           {g.forged && <p className="forge-note" data-movie-scene-forged>{t('wizards.movie.forge.forged', { model: familyData(familyOf(g) ?? PLAN_FAMILY)?.name ?? '' })}</p>}
           <div className="wizards-row movie-button-group">
@@ -1452,10 +1466,10 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
             onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v)) change(m => setMix(m, { [key]: v })); }}/></label>)}
       </div>}
       {score?.mix && <label className="forge-field"><span>{t('wizards.movie.music.mode')}</span>
-        <select data-movie-mix-mode value={score.mix.mode} onChange={e => change(m => setMix(m, { mode: e.target.value as 'mix' | 'h3-reference' }))}>
-          <option value="mix">{t('wizards.movie.music.modeMix')}</option><option value="h3-reference">{t('wizards.movie.music.modeH3')}</option>
+        <select data-movie-mix-mode value={score.mix.mode} onChange={e => change(m => setMix(m, { mode: e.target.value as MixMode }))}>
+          <option value="mix">{t('wizards.movie.music.modeMix')}</option><option value="h3-reference">{t('wizards.movie.music.modeH3')}</option><option value="song">{t('wizards.movie.music.modeSong')}</option>
         </select></label>}
-      {score?.mix && <p className="forge-note" data-movie-music-hint>{t(score.mix.mode === 'mix' ? 'wizards.movie.music.hint' : 'wizards.movie.music.hintH3')}</p>}
+      {score?.mix && <p className="forge-note" data-movie-music-hint>{t(score.mix.mode === 'song' ? 'wizards.movie.music.hintSong' : score.mix.mode === 'mix' ? 'wizards.movie.music.hint' : 'wizards.movie.music.hintH3')}</p>}
       <div className="wizards-row movie-button-group">
         <button type="button" className="action-button" data-movie-music-run disabled={!!mixBlocked || mixing} title={mixBlocked || undefined} onClick={() => void mixIt()}>{t(mixing ? 'wizards.movie.music.mixing' : score?.state === 'done' ? 'wizards.movie.music.again' : 'wizards.movie.music.run')}</button>
         {mixBlocked && <span className="forge-note" data-movie-music-blocked>{mixBlocked}</span>}

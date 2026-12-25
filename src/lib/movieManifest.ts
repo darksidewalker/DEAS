@@ -64,10 +64,14 @@ export interface MovieItem {
   /** Segments only: the text is a finished prompt written by the scene model's Prompt Forge writer (start/end states and spoken lines
    *  are already in it, so they are not added again when the scene is handed over). */
   forged?: true;
+  /** Segments only: `false` = nobody sings on camera in this scene of a music video (it gets no part of the song). */
+  sings?: false;
   /** Music items only: the track (an absolute path picked or generated; the file itself is never copied or changed). */
   file?: string;
   /** Music items only: sung lyrics, ACE-Step's tempo and lyrics language, the preset the style came from, and `vocals` = a song with sung lyrics (off = instrumental music only; the lyrics are then kept but never sent). */
   lyrics?: string;
+  /** The words of the chosen track with their times, `[mm:ss.xx] words` per line (a music video's scenes follow them). */
+  timed?: string;
   bpm?: number;
   language?: string;
   preset?: string;
@@ -79,8 +83,10 @@ export interface MovieItem {
   /** Score items only: how the music bed is mixed onto the joined film. */
   mix?: MovieMix;
 }
+/** `mix`: laid under the film's own sound; `h3-reference`: H3 makes each scene's sound after its part of the track; `song`: a music video — the scenes are made to the song and the film's sound is the song itself. */
+export type MixMode = 'mix' | 'h3-reference' | 'song';
 /** Music bed mix: level and fade apply to the music, `duckDb` is how far it is pushed down under the film's own sound (H3's speech). */
-export interface MovieMix { mode: 'mix' | 'h3-reference'; levelDb: number; duckDb: number; fadeSeconds: number }
+export interface MovieMix { mode: MixMode; levelDb: number; duckDb: number; fadeSeconds: number }
 export const DEFAULT_MIX: MovieMix = { mode: 'mix', levelDb: -14, duckDb: 12, fadeSeconds: 2 };
 export const MIX_LIMITS = { levelDb: [-40, 6], duckDb: [0, 30], fadeSeconds: [0, 10] } as const;
 export interface MovieLora { name: string; strength: number }
@@ -89,7 +95,7 @@ export interface ShotSampling { steps?: number; cfg?: number }
 export interface MovieRender { source: 'movie' | 'generate'; model?: string; /** The family of the default `model` when it is not MiniMax H3 (always set together with it). */ family?: SceneFamily; resolution?: string; steps?: number; cfg?: number }
 /** Generate's own bounds for Steps and CFG (Workbench `stepsField`/`cfgField`). */
 export const SAMPLING_LIMITS = { steps: [1, 150], cfg: [0, 30] } as const;
-export const MUSIC_TEXT_LIMITS = { lyrics: 4000, language: 16, preset: 60, bpm: [10, 300], seconds: [1, 600] } as const;
+export const MUSIC_TEXT_LIMITS = { lyrics: 4000, timed: 20000, language: 16, preset: 60, bpm: [10, 300], seconds: [1, 600] } as const;
 export interface MovieDialogue { speaker: string; line: string; delivery?: string }
 export type SceneMediaKind = 'image' | 'video' | 'audio';
 /** One file used as a frame or source: the path and what it is. */
@@ -186,14 +192,15 @@ function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
   if (v.revisions.some(r => !r || !Number.isSafeInteger(r.n) || !textOk(r.text) || (r.result !== undefined && (typeof r.result.outputId !== 'string' || r.result.outputId.length < 1 || r.result.outputId.length > 500)))) return `${at}: bad revision entry`;
   if (v.locked !== undefined && typeof v.locked !== 'boolean') return `${at}: bad lock`;
   if (v.remake !== undefined && (v.kind !== 'segment' || v.remake !== true)) return `${at}: bad remake mark`;
+  if (v.sings !== undefined && (v.kind !== 'segment' || v.sings !== false)) return `${at}: bad singing mark`;
   if (v.forged !== undefined && (v.kind !== 'segment' || v.forged !== true)) return `${at}: bad Prompt Forge mark`;
   if (v.file !== undefined && (v.kind !== 'music' || typeof v.file !== 'string' || v.file.length < 1 || v.file.length > 1024 || v.file.includes('\0'))) return `${at}: bad music file`;
   if (v.mix !== undefined) {
     const x = v.mix, ok = (n: unknown, [lo, hi]: readonly [number, number]) => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
-    if (v.kind !== 'score' || !x || (x.mode !== 'mix' && x.mode !== 'h3-reference') || !ok(x.levelDb, MIX_LIMITS.levelDb) || !ok(x.duckDb, MIX_LIMITS.duckDb) || !ok(x.fadeSeconds, MIX_LIMITS.fadeSeconds)) return `${at}: bad mix settings`;
+    if (v.kind !== 'score' || !x || !['mix', 'h3-reference', 'song'].includes(x.mode) || !ok(x.levelDb, MIX_LIMITS.levelDb) || !ok(x.duckDb, MIX_LIMITS.duckDb) || !ok(x.fadeSeconds, MIX_LIMITS.fadeSeconds)) return `${at}: bad mix settings`;
   }
   if (v.sampling !== undefined && (v.kind !== 'segment' || samplingProblem(v.sampling))) return `${at}: bad shot sampling`;
-  if ([v.lyrics, v.bpm, v.language, v.preset, v.vocals, v.trackSeconds, v.enabled].some(x => x !== undefined) && (v.kind !== 'music' || !optText(v.lyrics, MUSIC_TEXT_LIMITS.lyrics)
+  if ([v.lyrics, v.timed, v.bpm, v.language, v.preset, v.vocals, v.trackSeconds, v.enabled].some(x => x !== undefined) && (v.kind !== 'music' || !optText(v.lyrics, MUSIC_TEXT_LIMITS.lyrics) || !optText(v.timed, MUSIC_TEXT_LIMITS.timed)
     || (v.bpm !== undefined && (!Number.isInteger(v.bpm) || !num(v.bpm, MUSIC_TEXT_LIMITS.bpm[0], MUSIC_TEXT_LIMITS.bpm[1])))
     || (v.language !== undefined && (typeof v.language !== 'string' || !/^[a-z]{2,8}$/.test(v.language)))
     || (v.preset !== undefined && (typeof v.preset !== 'string' || !/^[a-z0-9-]{1,60}$/.test(v.preset)))
@@ -476,7 +483,9 @@ export const scenesSeconds = (m: MovieManifest): number => Math.round(m.items.fi
 const withTotal = (m: MovieManifest): MovieManifest => { const t = scenesSeconds(m); return t > 0 && t !== m.targetSeconds ? { ...m, targetSeconds: t } : m; };
 const sceneDeps = (m: MovieManifest) => [m.items.find(i => i.kind === 'story')?.id ?? 'brief'];
 /** The music goes to H3 as each scene's own slice of the track (only while the film gets music at all). */
-export const musicPerScene = (m: MovieManifest): boolean => musicOn(m) && hasKind(m, 'score')?.mix?.mode === 'h3-reference' && !!hasKind(m, 'music')?.file;
+export const musicPerScene = (m: MovieManifest): boolean => musicOn(m) && ['h3-reference', 'song'].includes(hasKind(m, 'score')?.mix?.mode ?? '') && !!hasKind(m, 'music')?.file;
+/** The movie is a music video: its scenes are made to the song and the film's sound is the song itself. */
+export const songMode = (m: MovieManifest): boolean => musicPerScene(m) && hasKind(m, 'score')?.mix?.mode === 'song';
 /**
  * After an edit of the scene list: with music per scene, every made scene that starts at another time than before is outdated (its slice of
  * the track moved). LTX scenes and members of a seamless chain are left alone: they get no slice and cannot be made in this mode.
@@ -489,7 +498,7 @@ export function staleMovedScenes(before: MovieManifest, next: MovieManifest): Mo
   return { ...next, items: next.items.map(i => moved(i) && takesMusic(next, i) ? { ...i, state: 'stale' as const } : i) };
 }
 /** The track each scene is made with, or null when the scenes get none. */
-const sceneMusic = (m: MovieManifest): string | null => musicPerScene(m) ? hasKind(m, 'music')!.file! : null;
+const sceneMusic = (m: MovieManifest): string | null => musicPerScene(m) ? `${songMode(m) ? 'song:' : ''}${hasKind(m, 'music')!.file!}` : null;
 /** Whether per-scene music reaches this scene: LTX scenes and members of a seamless chain get no slice. */
 const takesMusic = (m: MovieManifest, i: MovieItem) => i.kind === 'segment' && !sceneFamily(m, i) && sceneGroup(m, i.id).length === 1;
 /** After a change of the music settings: scenes made with another track, or with none, are outdated. */
@@ -824,7 +833,7 @@ export function setMusicFile(m: MovieManifest, path: string | null): MovieManife
   let next = m;
   if (!hasKind(next, 'music')) next = { ...next, items: [...next.items, newItem('music', 'music', 'Music', ['brief'])] };
   // Choosing a track is asking for music: the film gets it (switched on); removing it leaves the switch as it is.
-  next = reviseItem(next, hasKind(next, 'music')!.id, { file: path ?? undefined, ...(path ? { enabled: true as const } : {}) }, true);
+  next = reviseItem(next, hasKind(next, 'music')!.id, { file: path ?? undefined, ...(path !== hasKind(next, 'music')!.file ? { timed: undefined } : {}), ...(path ? { enabled: true as const } : {}) }, true);
   return staleMusicScenes(m, ensureScore(next));
 }
 /** Changes mix settings (clamped to the limits); the scored film becomes outdated. Needs the score item. */

@@ -143,7 +143,7 @@ pub(crate) fn check_cancel() -> Result<(), String> {
     }
 }
 
-fn sha256_file(path: &Path) -> Result<String, String> {
+pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file =
         fs::File::open(path).map_err(|_| "ANALYSIS_INTEGRITY: Cannot read a downloaded file")?;
     let mut hash = Sha256::new();

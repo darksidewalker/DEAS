@@ -739,7 +739,7 @@ async fn bounded_read(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Ve
     }
     Ok(bytes)
 }
-fn owned_environment(root: &Path) -> Result<(), String> {
+pub(crate) fn owned_environment(root: &Path) -> Result<(), String> {
     root_guard(root)?;
     let bytes = crate::backend::read_owned(&root.join("deas-plan.json"), 1024 * 1024)?;
     let plan: crate::install::Plan =

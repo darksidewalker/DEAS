@@ -7,11 +7,11 @@ import { styleFor } from './musicPresets.ts';
 export interface MixAnswer { path: string; seconds: number; ducked: boolean }
 export type MixPlan = { ok: true; film: string; music: string; mix: MovieMix } | { ok: false; why: 'noMusic' | 'noFilm' | 'filmOutdated' | 'mode' };
 const VIDEO = /\.(mp4|mov|mkv|webm)$/i;
-/** What the mix needs: the joined film (made, up to date, a video file), a music file, and the `mix` mode (the H3-reference mode is a different path and never mixes). */
+/** What the mix needs: the joined film (made, up to date, a video file), a music file, and a mode that ends in a mix (the H3-reference mode is a different path and never mixes). */
 export function mixPlan(m: MovieManifest): MixPlan {
   const final = m.items.find(i => i.id === 'final'), music = m.items.find(i => i.kind === 'music'), score = m.items.find(i => i.kind === 'score');
   if (!musicOn(m) || !music?.file || !score?.mix) return { ok: false, why: 'noMusic' };
-  if (score.mix.mode !== 'mix') return { ok: false, why: 'mode' };
+  if (score.mix.mode === 'h3-reference') return { ok: false, why: 'mode' };
   const film = final?.revisions.find(r => r.n === final.revision)?.result?.outputId;
   if (!final || final.state === 'stale') return { ok: false, why: 'filmOutdated' };
   if (final.state !== 'done' || !film || !VIDEO.test(film)) return { ok: false, why: 'noFilm' };
@@ -19,7 +19,7 @@ export function mixPlan(m: MovieManifest): MixPlan {
 }
 /** Mixes the music onto the film beside it under a fresh name; the original film is never changed. */
 export const mixMusic = (p: Extract<MixPlan, { ok: true }>) =>
-  invoke<MixAnswer>('native_movie_mix', { request: { film: p.film, music: p.music, levelDb: p.mix.levelDb, duckDb: p.mix.duckDb, fadeSeconds: p.mix.fadeSeconds } });
+  invoke<MixAnswer>('native_movie_mix', { request: { film: p.film, music: p.music, levelDb: p.mix.levelDb, duckDb: p.mix.duckDb, fadeSeconds: p.mix.fadeSeconds, ...(p.mix.mode === 'song' ? { song: true } : {}) } });
 /** Length of a music file in seconds (native ffprobe; same file checks as the mix). */
 export const musicInfo = (path: string) => invoke<{ seconds: number }>('native_movie_music_info', { path });
 export const pickMusic = (title: string) => invoke<string | null>('native_movie_pick_music', { title });
@@ -132,13 +132,14 @@ export function recordGeneratedMusic(m: MovieManifest, run: { state: string; job
  * Music-only settings (lyrics, tempo, language, preset, song or instrumental), creating the music item when needed. Anything that changes
  * what the model is sent makes a generated track outdated, so *Make the movie* makes it again (a track you chose yourself is kept).
  */
-export function setMusicFields(m: MovieManifest, patch: Partial<Pick<MovieItem, 'lyrics' | 'bpm' | 'language' | 'preset' | 'vocals'>>): MovieManifest {
+export function setMusicFields(m: MovieManifest, patch: Partial<Pick<MovieItem, 'lyrics' | 'timed' | 'bpm' | 'language' | 'preset' | 'vocals'>>): MovieManifest {
   const next = m.items.some(i => i.kind === 'music') ? m : { ...m, items: [...m.items, newItem('music', 'music', 'Music', ['brief'])] };
   const music = next.items.find(i => i.kind === 'music')!;
   const clean: Partial<MovieItem> = {};
   for (const [k, v] of Object.entries(patch) as [keyof typeof patch, unknown][]) (clean as Record<string, unknown>)[k] = v === '' || v === false ? undefined : v;
   if (clean.bpm !== undefined) clean.bpm = Math.round(Math.min(MUSIC_TEXT_LIMITS.bpm[1], Math.max(MUSIC_TEXT_LIMITS.bpm[0], clean.bpm)));
   if (clean.lyrics !== undefined) clean.lyrics = clean.lyrics.slice(0, MUSIC_TEXT_LIMITS.lyrics);
+  if (clean.timed !== undefined) clean.timed = clean.timed.slice(0, MUSIC_TEXT_LIMITS.timed);
   const changed = (Object.keys(clean) as (keyof MovieItem)[]).some(k => JSON.stringify(clean[k]) !== JSON.stringify(music[k]));
   if (!changed) return next;
   const sent = (['lyrics', 'bpm', 'language', 'vocals'] as const).some(k => k in clean && JSON.stringify(clean[k]) !== JSON.stringify(music[k]));

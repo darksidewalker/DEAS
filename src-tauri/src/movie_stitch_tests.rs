@@ -78,16 +78,19 @@ fn the_graph_crossfades_blends_concats_cuts_and_fills_silence() {
                 path: "/a.mp4".into(),
                 seconds: 5.0,
                 has_audio: true,
+                frames: None,
             },
             Clip {
                 path: "/b.mp4".into(),
                 seconds: 4.0,
                 has_audio: false,
+                frames: None,
             },
             Clip {
                 path: "/c.mp4".into(),
                 seconds: 6.0,
                 has_audio: true,
+                frames: None,
             },
         ],
         blends: vec![Some(1.0), None],
@@ -123,6 +126,7 @@ fn requests_are_checked_before_anything_runs() {
         plan(&StitchRequest {
             clips: clips.into_iter().map(String::from).collect(),
             blends,
+            trims: vec![],
         })
     };
     assert_eq!(bad(vec!["/a.mp4"], vec![]), Err("MOVIE_STITCH_PLAN".into()));
@@ -159,6 +163,7 @@ fn a_real_stitch_crossfades_and_cuts_and_never_overwrites() {
             .map(|p| p.to_string_lossy().into_owned())
             .collect(),
         blends: vec![Some(1.0), None],
+        trims: vec![],
     };
     let r = stitch(&req, &AtomicBool::new(false)).unwrap();
     assert!(r.path.ends_with("film.mp4"));
@@ -207,6 +212,7 @@ fn a_film_that_lost_much_of_a_clip_fails_and_one_spoiled_frame_does_not() {
                         .map(|p| p.to_string_lossy().into_owned())
                         .collect(),
                     blends: vec![blend],
+                    trims: vec![],
                 },
                 &AtomicBool::new(false),
             )
@@ -240,6 +246,7 @@ fn the_next_try_does_not_delete_a_film_that_was_kept() {
             .map(|p| p.to_string_lossy().into_owned())
             .collect(),
         blends: vec![None],
+        trims: vec![],
     };
     for tries in 1..=2 {
         assert_eq!(
@@ -252,5 +259,49 @@ fn the_next_try_does_not_delete_a_film_that_was_kept() {
             .filter(|e| e.file_name().to_string_lossy().contains(".partial."))
             .count();
         assert_eq!(kept, tries);
+    }
+}
+
+/// Three cuts of a music video: every clip is made longer than its place in the song and the film must have exactly the wanted frames.
+#[test]
+fn trimmed_clips_make_a_film_of_exactly_the_wanted_frames() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let clips: Vec<String> = [
+        ("a.mp4", 5.0, false),
+        ("b.mp4", 4.0, true),
+        ("c.mp4", 3.0, false),
+    ]
+    .iter()
+    .map(|(n, s, silent)| {
+        clip(dir.path(), n, *s, *silent)
+            .to_string_lossy()
+            .into_owned()
+    })
+    .collect();
+    let keep = [107.0 / 24.0, 71.0 / 24.0, 49.0 / 24.0];
+    let req = |trims: &[f64], blend| StitchRequest {
+        clips: clips.clone(),
+        blends: vec![blend, None],
+        trims: trims.to_vec(),
+    };
+    let r = stitch(&req(&keep, None), &AtomicBool::new(false)).unwrap();
+    let film = stream_facts(Path::new(&r.path), "v:0").unwrap();
+    assert_eq!(film.packets, 107 + 71 + 49);
+    assert!((r.seconds - 227.0 / 24.0).abs() < 0.001);
+    let sound = stream_facts(Path::new(&r.path), "a:0").unwrap();
+    assert!(
+        (sound.seconds - 227.0 / 24.0).abs() < 0.05,
+        "{}",
+        sound.seconds
+    );
+    for (bad, code) in [
+        (req(&[5.5, 2.0, 2.0], None), "MOVIE_STITCH_TRIM"),
+        (req(&[2.0, 2.0], None), "MOVIE_STITCH_PLAN"),
+        (req(&keep, Some(0.5)), "MOVIE_STITCH_BLEND"),
+    ] {
+        assert_eq!(plan(&bad).unwrap_err(), code);
     }
 }

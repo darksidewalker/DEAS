@@ -85,6 +85,8 @@ pub mod media_job;
 pub mod model_check;
 pub mod model_families;
 pub mod movie_mix;
+pub mod movie_song;
+pub mod movie_song_words;
 pub mod movie_stitch;
 pub mod tve_finish;
 pub mod video_assembly;

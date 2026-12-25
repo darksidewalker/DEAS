@@ -65,6 +65,7 @@ fn request(film: &Path, music: &Path, level: f64, duck: f64, fade: f64) -> MixRe
         level_db: level,
         duck_db: duck,
         fade_seconds: fade,
+        song: false,
     }
 }
 fn mean_volume(file: &str) -> f64 {
@@ -139,6 +140,7 @@ fn the_graph_ducks_only_when_the_film_has_sound() {
         level_db: -14.0,
         duck_db: duck,
         fade: 2.0,
+        song: false,
     };
     assert_eq!(
         graph(&p(false, 12.0)),
@@ -329,4 +331,64 @@ fn the_next_try_does_not_delete_a_mix_that_was_kept() {
             .count();
         assert_eq!(kept, tries);
     }
+}
+
+/// The scenes were made to the song, so its first sample must stay at the start and its level must not change.
+#[test]
+fn a_music_video_gets_the_song_itself_and_nothing_of_the_films_sound() {
+    if !ffmpeg() {
+        return;
+    }
+    let d = private();
+    let (film, _) = fixture(d.path(), true);
+    let song = d.path().join("song.wav");
+    // A tone that starts after exactly half a second, shorter than the film.
+    run(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc='if(gte(t,0.5),0.4*sin(2*PI*440*t),0)':s=48000:d=2",
+        song.to_str().unwrap(),
+    ]);
+    let mut req = request(&film, &song, -30.0, 12.0, 0.0);
+    req.song = true;
+    let r = mix(&req, &AtomicBool::new(false)).unwrap();
+    assert!(!r.ducked);
+    let raw = d.path().join("back.f32");
+    run(&[
+        "-i",
+        &r.path,
+        "-map",
+        "0:a:0",
+        "-ac",
+        "1",
+        "-ar",
+        "48000",
+        "-f",
+        "f32le",
+        raw.to_str().unwrap(),
+    ]);
+    let s: Vec<f32> = std::fs::read(&raw)
+        .unwrap()
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    let peak = |a: f64, b: f64| {
+        s[(a * 48e3) as usize..(b * 48e3) as usize]
+            .iter()
+            .fold(0f32, |m, v| m.max(v.abs()))
+    };
+    assert!(
+        peak(0.05, 0.48) < 0.02,
+        "the film's own sound is gone: {}",
+        peak(0.05, 0.48)
+    );
+    assert!(
+        (peak(0.6, 1.8) - 0.4).abs() < 0.03,
+        "the song's own level: {}",
+        peak(0.6, 1.8)
+    );
+    let first = s.iter().position(|v| v.abs() > 0.1).unwrap() as f64 / 48e3;
+    assert!((first - 0.5).abs() < 0.004, "starts at {first}");
+    assert!(peak(2.2, 2.6) < 0.02, "never repeated");
 }

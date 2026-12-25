@@ -34,6 +34,8 @@ export interface MovieTimelineProps {
   structureBlocked?: string;
   /** The *Keep / Remake* switch under a made scene's card (Remake: *Make the movie* makes it again). */
   onRemake?: (id: string, on: boolean) => void;
+  /** Why every transition stays a hard cut (a music video), or ''. */
+  cutsOnly?: string;
   /** Scenes made with an LTX model cannot be joined seamlessly. */
   isLtx?: (scene: MovieItem) => boolean;
   toSrc: (path: string) => string;
@@ -54,7 +56,7 @@ function SceneCover({ scene, toSrc }: { scene: MovieItem; toSrc: (p: string) => 
  */
 const BLENDS = [0.5, 1, 2];
 const GLYPH: Record<SceneTransition, string> = { seamless: '⟿', cut: '│', blend: '⧖' };
-export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemove, onRename, onTransition, running, onMove, moveBlocked = '', structureBlocked = '', onRemake, isLtx = g => !!g.family, toSrc }: MovieTimelineProps) {
+export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemove, onRename, onTransition, running, onMove, moveBlocked = '', structureBlocked = '', onRemake, cutsOnly = '', isLtx = g => !!g.family, toSrc }: MovieTimelineProps) {
   const { t } = useI18n();
   const blockedId = useId();
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
@@ -118,11 +120,11 @@ export function MovieTimeline({ scenes, music, film, open, onOpen, onAdd, onRemo
             return <Fragment key={g.id}>
             {n > 0 && <li className={`movie-boundary is-${kind}`} data-movie-boundary={g.id}>
               <span className="movie-boundary-glyph" aria-hidden="true">{GLYPH[kind]}</span>
-              <select data-movie-transition={g.id} aria-label={t('wizards.movie.transition.label', { a: name(scenes[n - 1], n - 1), b: name(g, n) })} title={t(`wizards.movie.transition.${kind}Hint`)} value={value}
+              <select data-movie-transition={g.id} aria-label={t('wizards.movie.transition.label', { a: name(scenes[n - 1], n - 1), b: name(g, n) })} title={cutsOnly || t(`wizards.movie.transition.${kind}Hint`)} disabled={!!cutsOnly && kind === 'cut'} value={value}
                 onChange={e => { const [k, sec] = e.target.value.split(':'); onTransition(g.id, k as SceneTransition, sec ? Number(sec) : undefined); }}>
-                <option value="seamless" disabled={foreign} title={foreign ? t('wizards.movie.shot.ltxSeamless') : undefined}>{t('wizards.movie.transition.seamless')}</option>
+                <option value="seamless" disabled={foreign || !!cutsOnly} title={foreign ? t('wizards.movie.shot.ltxSeamless') : undefined}>{t('wizards.movie.transition.seamless')}</option>
                 <option value="cut">{t('wizards.movie.transition.cut')}</option>
-                {blends.map(b => <option key={b} value={`blend:${b}`}>{t('wizards.movie.transition.blend', { seconds: String(b) })}</option>)}
+                {blends.map(b => <option key={b} value={`blend:${b}`} disabled={!!cutsOnly}>{t('wizards.movie.transition.blend', { seconds: String(b) })}</option>)}
               </select>
             </li>}
             <li style={{ flexBasis: sceneWidth(g.seconds ?? 5) }}>

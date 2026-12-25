@@ -28,6 +28,10 @@ pub struct MixRequest {
     pub duck_db: f64,
     /// Fade-out at the end, seconds (0…10, at most half the film).
     pub fade_seconds: f64,
+    /// Music video: the song itself is the film's sound, at its own level from its first sample; the film's own sound is dropped and
+    /// the settings above are not used. The scenes were made to the same song, so it must not be moved, repeated or evened out.
+    #[serde(default)]
+    pub song: bool,
 }
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -59,6 +63,7 @@ pub struct Plan {
     pub level_db: f64,
     pub duck_db: f64,
     pub fade: f64,
+    pub song: bool,
 }
 fn finite(v: f64, lo: f64, hi: f64) -> bool {
     v.is_finite() && (lo..=hi).contains(&v)
@@ -122,11 +127,16 @@ pub fn plan(req: &MixRequest) -> Result<Plan, String> {
         level_db: req.level_db,
         duck_db: req.duck_db,
         fade: req.fade_seconds.min(seconds / 2.0),
+        song: req.song,
     })
 }
 /// The FFmpeg filter graph; output label `[aout]`. Music: level, fade-out. Film sound present: the music is compressed by the film's
 /// own audio (sidechain) and both are summed without normalising, so speech keeps its level.
 pub fn graph(p: &Plan) -> String {
+    if p.song {
+        // Only silence after its end, when the film runs a little longer.
+        return "[1:a:0]aresample=48000,apad[aout]".into();
+    }
     let fade = if p.fade > 0.0 {
         format!(",afade=t=out:st={:.3}:d={:.3}", p.seconds - p.fade, p.fade)
     } else {
@@ -165,17 +175,26 @@ pub fn args(p: &Plan, output: &Path) -> Vec<std::ffi::OsString> {
     .map(Into::into)
     .collect();
     a.push(p.film.clone().into());
-    a.extend(
-        ["-stream_loop", "-1", "-i"]
-            .iter()
-            .map(std::ffi::OsString::from),
-    );
+    if !p.song {
+        a.extend(["-stream_loop", "-1"].iter().map(std::ffi::OsString::from));
+    }
+    a.push("-i".into());
     a.push(p.music.clone().into());
     a.extend(["-filter_complex"].iter().map(std::ffi::OsString::from));
     a.push(graph(p).into());
     a.extend(
         [
-            "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", codec, "-b:a", "192k", "-t",
+            "-map",
+            "0:v:0",
+            "-map",
+            "[aout]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            codec,
+            "-b:a",
+            if p.song { "320k" } else { "192k" },
+            "-t",
         ]
         .iter()
         .map(std::ffi::OsString::from),
@@ -247,7 +266,7 @@ pub fn mix(req: &MixRequest, cancel: &AtomicBool) -> Result<MixResult, String> {
     Ok(MixResult {
         path: target.to_string_lossy().into_owned(),
         seconds: p.seconds,
-        ducked: p.has_audio && p.duck_db > 0.0,
+        ducked: p.has_audio && p.duck_db > 0.0 && !p.song,
     })
 }
 fn report(code: &str) {

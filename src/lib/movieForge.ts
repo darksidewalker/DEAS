@@ -10,6 +10,9 @@ import families from '../families/builtin.json' with { type: 'json' };
 import { dialectOf, forgeH3, forgePicture, H3, labelCharacters, stageReferences, writePrompt, type H3Reference, type H3Request, type H3Result, type WriteRequest } from './forge';
 import type { MediaItem } from './media';
 import { isSceneFamily, sceneFamily, type MovieItem, type MovieManifest, type SceneMedia, type SceneRef } from './movieManifest';
+import { singsIn, songSpan, sungIn } from './movieSong';
+import { songMode } from './movieManifest';
+import { songTag } from './movieSegments';
 import { forgeLabels, forgeReferences, h3ForgeContext, type VideoRef } from '../features/studio/ReferencesPanel';
 
 /** The writer a scene family's prompts come from (`null`: none yet; the planner's text is used). */
@@ -33,6 +36,13 @@ const asRef = (r: SceneRef, toSrc: (p: string) => string): VideoRef => ({
   ...(r.boxes ? { boxes: r.boxes } : {}), ...(r.keep ? { keep: r.keep } : {}), ...(r.drop ? { drop: r.drop } : {}), ...(r.description ? { description: r.description } : {}),
 });
 
+/** What the writer is told about the song in a scene of a music video. */
+function songBrief(m: MovieManifest, scene: MovieItem): string {
+  const words = sungIn(m, scene.id);
+  if (!singsIn(m, scene)) return `This is a scene of a music video in which nobody sings or speaks${words ? `; what is seen follows the words heard over it: "${words}"` : '; what is seen follows the music'}.`;
+  const tag = songTag(scene);
+  return `This is a scene of a music video. ${tag} is the song and the voice source for the singer, lending its vocal timbre, singing style, melody and lyrics; in retention_analysis it is \`reference\`. The singer sings on camera with ${tag} from beginning to end, the mouth clearly visible and the lips in sync with every word.${words ? ` The exact words sung in this scene, to be written inside <d></d> and not changed: "${words}". What is seen fits these words.` : ''} No other voice, no speech; no other music than ${tag}.`;
+}
 /**
  * The brief the Director writes the scene from: what happens (the planner's or your scene text), how it joins the previous scene, the
  * state it starts from and ends in, and the spoken lines. Pictures are not described here — the Director reads them as references.
@@ -44,6 +54,7 @@ export function sceneBrief(m: MovieManifest, scene: MovieItem): string {
   if (scene.entry?.trim()) parts.push(`At the start: ${scene.entry.trim()}`);
   for (const d of scene.dialogue ?? []) parts.push(`${d.speaker} says: "${d.line}"${d.delivery ? ` (${d.delivery})` : ''}.`);
   if (scene.exit?.trim()) parts.push(`At the end: ${scene.exit.trim()}`);
+  if (songMode(m)) parts.push(songBrief(m, scene));
   return parts.filter(Boolean).join('\n');
 }
 
@@ -56,10 +67,13 @@ export function sceneForgeRequest(m: MovieManifest, sceneId: string, s: SceneFor
   if (!scene) return { blocked: 'noScene' };
   const family = sceneFamily(m, scene) ?? 'minimax-h3';
   if (sceneWriter(family) !== 'h3') return { blocked: 'noWriter' };
-  const brief = sceneBrief(m, scene);
+  let brief = sceneBrief(m, scene);
   if (!scene.text.trim()) return { blocked: 'noText' };
   const v = scene.inputs ?? {};
   const refs = (v.refs ?? []).map(r => asRef(r, s.toSrc));
+  // The scene's part of the song goes with the references, as it will when the scene is made.
+  const span = refs.length && singsIn(m, scene) ? songSpan(m, scene.id) : undefined;
+  if (span) refs.push({ item: item({ path: m.items.find(i => i.kind === 'music')!.file!, media: 'audio' }, s.toSrc), second: 0, strength: 1, mediaMode: 'audio', trimStart: span.from, trimEnd: span.to, instructions: 'the song: voice source for the singer (timbre, singing style, melody, lyrics)' });
   const pipeline = v.source ? 'v2v' : refs.length ? 'ref2v' : v.first || v.last ? 'i2v' : 't2v';
   const ctx = h3ForgeContext({
     pipeline, media: v.source ? item(v.source, s.toSrc) : v.first ? item(v.first, s.toSrc) : null, lastFrame: v.last ? item(v.last, s.toSrc) : null,
@@ -75,6 +89,8 @@ export function sceneForgeRequest(m: MovieManifest, sceneId: string, s: SceneFor
     if (who.length === 1 && note) cast[String(who[0])] = note.slice(0, 600);
     else if (labels[i] === 'place' || labels[i] === 'style') { if (note) cast[labels[i]] = note.slice(0, 600); }
   });
+  // With a sound among the references the Director takes no Cast cards: the notes go into the brief.
+  if (span) refs.forEach((r, i) => { const note = notes.get(r.item.path ?? ''); if (note && r.item.media === 'image') brief += `\n${labels[i].replace(/-/g, ' ')}: ${note.slice(0, 600)}`; });
   const pictures = ctx.references.some(r => r.kind === 'image' && forgePicture(r));
   return {
     request: {

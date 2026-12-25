@@ -34,7 +34,7 @@ export function nextMovieStep(m: MovieManifest, caps: MovieRunCaps): MovieStep {
   const music = musicOn(m) ? m.items.find(i => i.kind === 'music') : undefined, score = m.items.find(i => i.kind === 'score');
   const needsTrack = !!music && (!music.file || (generatedTrack(music) && music.state !== 'done')) && !!music.text.trim();
   // Scenes that are made with their part of the track need it first; a new track would outdate them all.
-  if (needsTrack && score?.mix?.mode === 'h3-reference' && music.state !== 'failed' && caps.musicModel) return { kind: 'music' };
+  if (needsTrack && score?.mix && score.mix.mode !== 'mix' && music.state !== 'failed' && caps.musicModel) return { kind: 'music' };
   // Not made, outdated, or a made scene switched to *Remake*.
   const todo = scenes.find(s => s.state !== 'done' || s.remake);
   if (todo) {
@@ -51,7 +51,7 @@ export function nextMovieStep(m: MovieManifest, caps: MovieRunCaps): MovieStep {
     return caps.musicModel ? { kind: 'music' } : { kind: 'blocked', why: 'noMusicModel' };
   }
   const filmClip = film.revisions.find(r => r.n === film.revision)?.result?.outputId;
-  if (music?.file && score?.mix?.mode === 'mix' && score.state !== 'done' && filmClip && VIDEO.test(filmClip)) return { kind: 'mix' };
+  if (music?.file && score?.mix && score.mix.mode !== 'h3-reference' && score.state !== 'done' && filmClip && VIDEO.test(filmClip)) return { kind: 'mix' };
   return { kind: 'done' };
 }
 /** Whether the film should be stitched again on its own: every scene is made and the film is missing or outdated. */
@@ -335,7 +335,7 @@ export interface SubmittedMix {
 export function captureMixSubmission(draft: number, m: MovieManifest, epochs: ItemEpochs): SubmittedMix | null {
   const final = m.items.find(i => i.id === 'final'), music = m.items.find(i => i.kind === 'music'), score = m.items.find(i => i.kind === 'score');
   const film = final?.revisions.find(r => r.n === final.revision)?.result?.outputId;
-  if (!final || final.state !== 'done' || !film || !VIDEO.test(film) || !music?.file || !score?.mix || score.mix.mode !== 'mix') return null;
+  if (!final || final.state !== 'done' || !film || !VIDEO.test(film) || !music?.file || !score?.mix || score.mix.mode === 'h3-reference') return null;
   const segs = m.items.filter(i => i.kind === 'segment');
   return {
     draft, movieId: m.id,

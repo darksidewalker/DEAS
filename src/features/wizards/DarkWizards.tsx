@@ -335,7 +335,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
         {gridWorking && <span className="movie-working" data-grid-working-pick><span className="movie-working-dot" aria-hidden="true"/>{gridWorking}</span>}
       </button>
     </nav>
-    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={draft => send('movie', draft)} outcome={outcome} handoff={handoff} onWorking={setMovieWorking} onRunning={setMovieRunning} busyReason={generateBusy}/></div>}
+    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} folders={roots} endpoint={endpoint} models={models} onPrepare={draft => send('movie', draft)} outcome={outcome} handoff={handoff} onWorking={setMovieWorking} onRunning={setMovieRunning} busyReason={generateBusy}/></div>}
     {gridOpened.current && <div className="wizards-movie-host" hidden={!gridOpen} data-grid-host><GridWizard base={gridBase} onPrepare={draft => send('grid', draft)} outcome={outcome} handoff={handoff} onOpenGenerate={onOpenGenerate} onWorking={setGridWorking} busyReason={planBusy}/></div>}
     {!movie && !gridOpen && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
       <div className="forge-card-head"><h3 className="forge-card-title">{t(`wizards.${wizard.id}.name`)}</h3></div>
