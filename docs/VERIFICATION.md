@@ -8014,3 +8014,13 @@ Same isolated backend, limits and job as [above](#streamed-post-processing-memor
 - H3 sound against the Original at 0.05 / 0.1 / 0.2 / three passes: loudness curve correlation 0.99 / 0.98 / 0.95 / 0.88, level ×1.04 / 1.08 / 1.17 / 1.29. Nobody listened to it.
 - With the model loaded and the first pass cached: pictures 2 to 4 s per run, H3 10 to 13 s, both files included.
 - Refine on Flux.2/Flux.3: graph tests in Rust and TypeScript only; both families are back in the Agent API's refine matrix.
+
+### Face-Refiner and drafts on a GPU (0.4.34, 2026-12-25)
+
+32 GB test GPU, Linux, isolated backend, graphs from the released compiler. Clip: H3 T2VA 1152×672, 124 frames, two women, hard cut at frame 94 (found exactly), seven tracked faces, seed 424242.
+
+- **Kept draft against the same run** (decoded frames and sound compared): the draft equals the run's Original; faces, latent upscale ×1.5, RTX VSR ×2, and De-rope + faces + upscale are all bit-identical. 197 / 150 / 18 / 605 s from the draft, 225 / 140 / 21 / 599 s in one run.
+- **Stray mask pixels.** SAM 3.1's masks hold single pixels far from the face. The box around all pixels was up to 865 px wide for a 29 px face, and the crop is as wide as the widest box. Over nine clips (34 faces, 2,797 masks) 13 faces had a box more than 1.6 times their median width. Dropping pieces below 1 % of the largest one leaves 6, all faces that turn or come closer; at most 0.2 % of a track's area is dropped, in at most 0.2 s per shot. Crops on this clip: 559 → 140 px for a 51 px face, 672 → 475 px for a 163 px face, and no longer moving.
+- **Effect:** in a second clip a skull 99 px high (box 678 → 195 px) lost its teeth and jaw before and keeps them now. Faces whose box was only a little too wide look the same. Refining a face that is already sharp still softens it (Laplacian variance 0.73 to 0.86 of the original on this clip).
+- **Leaving out faces** (standalone refine, which used other window lengths than the preview): each left-out face changes by 0.7 to 1.3 of 255 against 1.0 to 4.2 when refined (2.4 to 4.2 for the five largest changes), the level of the second encoding; the others are refined as before. Leaving out a shot works the same way.
+- **Refine and encode in one node (`DEAS_H3FaceRefineSave`)** against the old graph: bit-identical. Peak anonymous RAM of the job 42.1 against 41.3 GiB: no saving visible, because ComfyUI fills free RAM with models.

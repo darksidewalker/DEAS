@@ -602,6 +602,38 @@ def crop_box(mask, crop_factor, smooth=9):
     return tops, lefts, side, present
 
 
+# Pieces of a tracked mask smaller than this share of its largest piece in the same frame are specks.
+# On 34 faces of nine clips the tracker's stray pixels were at most 0.1 % of the face; dropping
+# everything below 1 % took at most 0.2 % of a track's area and left no box stretched by one.
+SPECK_SHARE = 0.01
+
+
+def drop_specks(track):
+    """The track without stray mask pixels. A single one far from the face stretches its box across the
+    picture: the refinement's crop then covers the whole frame, and the face in it is hardly enlarged."""
+    import numpy as np
+    import torch
+    from scipy import ndimage
+    packed = track.get("packed_masks")
+    if packed is None:
+        return track
+    cleaned = packed.cpu().numpy().copy()
+    for frame in cleaned.reshape(-1, *cleaned.shape[2:]):
+        rows, cols = np.flatnonzero(frame.any(axis=1)), np.flatnonzero(frame.any(axis=0))
+        if not len(rows):
+            continue
+        part = frame[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+        # Touching corners count as connected.
+        labels, count = ndimage.label(np.unpackbits(part, axis=1, bitorder="little"), np.ones((3, 3)))
+        if count < 2:
+            continue
+        sizes = np.bincount(labels.ravel())
+        sizes[0] = 0
+        keep = sizes >= max(1, SPECK_SHARE * sizes.max())
+        part[:] = np.packbits(keep[labels], axis=1, bitorder="little")
+    return {**track, "packed_masks": torch.from_numpy(cleaned).to(packed.device)}
+
+
 def track_boxes(track):
     """Per tracked object its box (left, top, right, bottom) in source pixels per frame, None where
     absent. Read from the tracker's bit-packed low-resolution masks, so finding, skipping or drawing
@@ -807,8 +839,8 @@ def face_patches(images, offset, sam_model, sam_conditioning, detection_threshol
         if skip and skipped_shot(skip, offset + first, offset + end):
             _log.info("DEAS_H3FaceRefine shot=[%d,%d) skipped: left out in the face preview", first, end)
             continue
-        track = track_shot(images, first, end, sam_model, sam_conditioning, detection_threshold,
-                           max_objects, detect_interval, "DEAS_H3_FACE_REFINE")
+        track = drop_specks(track_shot(images, first, end, sam_model, sam_conditioning, detection_threshold,
+                                       max_objects, detect_interval, "DEAS_H3_FACE_REFINE"))
         packed = track.get("packed_masks")
         boxes_of = track_boxes(track)
         objects = []
@@ -1480,9 +1512,9 @@ class H3FacePreview:
             for first, end in zip(edges, edges[1:]):
                 mm.throw_exception_if_processing_interrupted()
                 # Shots below H3's 5-frame minimum are never refined.
-                yield first, end, [] if end - first < 5 else track_boxes(track_shot(
+                yield first, end, [] if end - first < 5 else track_boxes(drop_specks(track_shot(
                     images, first, end, sam_model, sam_conditioning, detection_threshold, max_objects,
-                    detect_interval, PREVIEW_TAG))
+                    detect_interval, PREVIEW_TAG)))
             progress.update(1)
 
         shots, faces = find_faces(windows, read, track)

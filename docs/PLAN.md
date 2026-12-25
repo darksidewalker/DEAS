@@ -424,7 +424,7 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 
 **Type:** SLICE + FEATURE · **Needs:** CPU, GPU, NATIVE
 
-*2026-12-25: references for a saved clip measured on four clips ([GPU session](VERIFICATION.md#real-model-gpu-session-second-part-2026-12-24-shipped-in-0433)): they help the likeness, the numbers are mixed. Landed in 0.4.33 (fixture-verified): drafts of ordinary runs, every switched-on finish from a draft, reference pictures, deletion. Left: GPU `refine-1` to `refine-5` against the same-run finish, native clicks. Not built: audio enhancement as a finish, references restored by themselves, a size limit for the drafts folder, drafts of HyperFlow.*
+*2026-12-25: references for a saved clip measured on four clips ([GPU session](VERIFICATION.md#real-model-gpu-session-second-part-2026-12-24-shipped-in-0433)): they help the likeness, the numbers are mixed. Landed in 0.4.33 (fixture-verified): drafts of ordinary runs, every switched-on finish from a draft, reference pictures, deletion. GPU `refine-1` to `refine-4` are identical to the same-run finish ([evidence](VERIFICATION.md#face-refiner-and-drafts-on-a-gpu-0434-2026-12-25)). Left: `refine-5` (references), native clicks. Not built: audio enhancement as a finish, references restored by themselves, a size limit for the drafts folder, drafts of HyperFlow.*
 
 *2026-12-23 ([GPU session](VERIFICATION.md#real-model-gpu-session-on-linux-and-windows-2026-12-23-0431)): With the same seed the refined clip is frame- and sample-identical to the same-run finish (upscale and Regenerate 2K); a 226-frame continued clip works. Left: a REF2VA clip without its references, native clicks.*
 
@@ -504,7 +504,7 @@ Acceptance:
 
 **Type:** SLICE + ACCEPT · **Needs:** GPU, NATIVE, WIN, OWNER
 
-*2026-12-25: strength 0.25 / 0.5 / 0.8 measured, 0.25 stays ([GPU session](VERIFICATION.md#real-model-gpu-session-second-part-2026-12-24-shipped-in-0433)). Landed in 0.4.33 (fixture-verified): the read-only face preview, leaving out faces and shots, no second full frame batch when nothing follows, the size cutoff on tracker geometry. Left: GPU `face-1` to `face-4` (how reliably a left-out face is recognised, the RAM saving), the owner clip and labelled set, native clicks. Not built: identity reference, manual track corrections, an analysis cache.*
+*2026-12-25: strength 0.25 / 0.5 / 0.8 measured, 0.25 stays ([GPU session](VERIFICATION.md#real-model-gpu-session-second-part-2026-12-24-shipped-in-0433)). Landed in 0.4.33 (fixture-verified): the read-only face preview, leaving out faces and shots, no second full frame batch when nothing follows, the size cutoff on tracker geometry. GPU `face-1` to `face-4` ran in 0.4.34 ([evidence](VERIFICATION.md#face-refiner-and-drafts-on-a-gpu-0434-2026-12-25)): left-out faces stay untouched, stray mask pixels fixed; the direct save is identical but the job's RAM peak is not lower. Left: `face-5`, the owner clip and labelled set, native clicks. Not built: identity reference, manual track corrections, an analysis cache.*
 
 *2026-12-23 ([GPU session](VERIFICATION.md#real-model-gpu-session-on-linux-and-windows-2026-12-23-0431)): 12.25 s at 1920x1088 and 62 s refined with no visible window joins; combined with latent upscale too. Left: the owner's clip (faces at 200 px), the labelled set, native clicks.*
 

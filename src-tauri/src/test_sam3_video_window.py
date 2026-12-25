@@ -1312,6 +1312,35 @@ class CoreRefineTests(unittest.TestCase):
         self.assertEqual(window.track_boxes(track)[0][0], (123, 40, 159, 60))
         self.assertEqual(window.track_boxes({"packed_masks": None}), [])
 
+    @unittest.skipIf(importlib.util.find_spec("scipy") is None, "requires installed scipy")
+    def test_stray_mask_pixels_do_not_stretch_a_face(self):
+        import torch
+        mask = torch.zeros(4, 128, 256)
+        mask[:, 40:80, 100:140] = 1        # the face, 1600 pixels
+        mask[0, 3, 250] = mask[0, 120, 1] = 1  # stray pixels
+        mask[1, 80, 140] = 1               # touches a corner of the face
+        mask[2, 84:90, 100:110] = 1        # a real fragment, 3.75 % of it
+        mask[3] = 0
+        lone = torch.zeros(4, 128, 256)
+        lone[1, 5, 9] = 1                  # nothing larger in this frame: kept
+        track = tracked(mask, lone)
+        before = track["packed_masks"].clone()
+        clean = window.drop_specks(track)
+        self.assertEqual(window.track_boxes(track)[0][0], (1, 3, 251, 121))
+        self.assertEqual(window.track_boxes(clean), [
+            [(100, 40, 140, 80), (100, 40, 141, 81), (100, 40, 140, 90), None], [None, (9, 5, 10, 6), None, None]])
+        self.assertTrue(torch.equal(track["packed_masks"], before), "the tracker's own result is not changed")
+        self.assertTrue(torch.equal(clean["packed_masks"][1:], before[1:]))
+        self.assertEqual(window.drop_specks({"packed_masks": None}), {"packed_masks": None})
+        side = lambda t: window.crop_box(self.unpacked(t, 0), 2.5)[2]
+        self.assertEqual((side(track), side(clean)), (128, 125))
+
+    @staticmethod
+    def unpacked(track, obj):
+        import torch
+        packed = track["packed_masks"][:, obj]
+        return torch.stack([(packed >> bit) & 1 for bit in range(8)], dim=-1).flatten(2).bool()
+
     def test_refine_save_streams_the_same_pixels_as_the_image_node(self):
         import torch
         from types import SimpleNamespace
