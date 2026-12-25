@@ -123,15 +123,19 @@ async function observeWorkbench(command: string): Promise<WorkbenchSnapshot> {
 }
 export const readCurrentWorkbench = (): Promise<WorkbenchSnapshot> => observeWorkbench('native_workbench_current');
 export const pollWorkbench = (): Promise<WorkbenchSnapshot> => observeWorkbench('native_workbench_poll');
+/** One missed answer reads `unknown` while the job goes on (issue #84), so a waiter ends on it only
+ * after this many reads in a row; a backend that is gone for good never answers again. */
+export const UNKNOWN_READS=60;
 /** Observe an explicitly submitted editor selection; never retry an uncertain submission. */
 export async function waitForWorkbenchJob(job:JobStatus,active:()=>boolean):Promise<JobStatus>{
+ let unknown=job.state==='unknown'?UNKNOWN_READS:0;
  while(active()){
   if(job.state==='succeeded')return job;
-  if(['failed','cancelled','unknown'].includes(job.state))throw Object.assign(new Error(job.error||`SAM selection ${job.state}`),{jobState:job.state,jobId:job.id});
+  if(job.state==='failed'||job.state==='cancelled'||unknown>=UNKNOWN_READS)throw Object.assign(new Error(job.error||`SAM selection ${job.state}`),{jobState:job.state,jobId:job.id});
   await new Promise(resolve=>setTimeout(resolve,500));
   if(!active())break;
   const next=await pollWorkbench();const found=next.jobs.find(j=>j.id===job.id);
-  if(!found)throw new Error('SAM selection job is no longer retained.');job=found;
+  if(!found)throw new Error('SAM selection job is no longer retained.');job=found;unknown=job.state==='unknown'?unknown+1:0;
  }
  throw new Error('SAM selection cancelled.');
 }

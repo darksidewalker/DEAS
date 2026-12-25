@@ -15,7 +15,8 @@ import { AudioEnhance } from './AudioEnhance';
 import { useAudioEnhance } from './useAudioEnhance';
 import { TvePostControls, defaultTve, isTvePref, relayIssue, toVideoPost, tveStreamed } from './TvePostControls';
 
-const terminal = (s: JobStatus['state']) => ['succeeded', 'failed', 'cancelled', 'unknown'].includes(s);
+// `unknown` is not final: one missed answer reads so while the job goes on (issue #84).
+const terminal = (s: JobStatus['state']) => ['succeeded', 'failed', 'cancelled'].includes(s);
 /** Enhance an inspected source on the owned backend with the same TVE chain the video pipelines use; the job lands in the Studio queue. */
 export function TveBackendEnhance({ endpoint, source, disabled = false }: { endpoint: string; source: VideoPostInspection | null; disabled?: boolean }) {
   const { t, locale } = useI18n();
@@ -28,6 +29,7 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const live = useRef(true);
+  const gone = useRef<string>(undefined);
   const reading = useRef(false);
   const choicesEpoch = useRef(0);
   useEffect(() => { live.current = true; return () => { live.current = false; choicesEpoch.current++; }; }, []);
@@ -42,12 +44,13 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
   // own poll: `native_workbench_current` only replays the last snapshot, so a queued job never advanced
   // while the Studio queue was closed.
   useEffect(() => {
-    if (!job || terminal(job.state) || !isTauri()) return;
+    if (!job || terminal(job.state) || gone.current === job.id || !isTauri()) return;
     let on = true;
     const timer = setInterval(() => { void pollWorkbench().then(s => {
       if (!on) return;
       const next = s.jobs.find(j => j.id === job.id);
       // A failed preparation drops the held job; polling a vanished id would stay "queued" forever.
+      if (!next) { gone.current = job.id; clearInterval(timer); }
       setJob(next ?? { ...job, state: 'unknown', error: t('studio.tve.jobGone') });
     }, () => undefined); }, 1500);
     return () => { on = false; clearInterval(timer); };

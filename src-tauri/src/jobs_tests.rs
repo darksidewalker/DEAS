@@ -1145,7 +1145,7 @@ async fn workbench_failure_categories_do_not_suppress_each_other_or_expose_input
         .all(|e| !e.text.contains("secret") && !e.text.contains("private.invalid")));
 }
 
-fn nodes() -> Value {
+pub(crate) fn nodes() -> Value {
     json!({"CheckpointLoaderSimple":{"input":{"required":{"ckpt_name":[["sd/model.safetensors"]]}}},
         "CLIPTextEncode":{},"EmptyLatentImage":{},"KSampler":{"input":{"required":{"sampler_name":[["euler"]],"scheduler":[["normal"]]}}},"VAEDecode":{},"SaveImage":{},
         "LoadImage":{"input":{"required":{"image":[["ref.png","my ref ä.png","../bad.png"]]}}},"VAEEncode":{}})

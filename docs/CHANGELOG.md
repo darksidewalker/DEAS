@@ -31,6 +31,7 @@
 - **Fixed: a failed or stopped *Draw again* in Chat removed the picture that was already there.** The picture now stays and the reason is shown below it.
 - **Fixed: DEAS stayed "busy" after the backend was stopped, restarted or crashed during a job.** The job stayed *unknown* and starring, moving and deleting media, updates and moving the environment were refused until DEAS was restarted. Such a job now ends as failed as soon as its backend process is gone, and says that a finished file is in the output folder. Jobs on a backend DEAS did not start are not judged.
 - **Fixed: a second Run pressed quickly was refused** ("Workbench jobs are in flight or unknown") and lost, and so was every Run while Clean, Deep or Stems worked on a sound. Such a Run now waits for its turn; **Stop** ends it.
+- **Fixed: one missed answer from ComfyUI no longer marks a running job as failed.** A TVE enhancement, a Continuity join and Auto Refine keep waiting through a short gap (issue #84), and give up only when no clear answer comes for a longer time.
 
 ## 0.4.31
 

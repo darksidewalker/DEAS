@@ -1,5 +1,5 @@
 import type { TveBuiltPlan } from './tvePlan';
-import type { JobStatus } from './jobs';
+import { UNKNOWN_READS, type JobStatus } from './jobs';
 import type { FinishQuality, FinishRequest, FinishStatus, FinishWatermark } from './tveFinish';
 import type { VideoEnhanceIntentV1, VideoOutput, VideoPost } from './videoIntent';
 import type { TvePref } from '../features/studio/TvePostControls';
@@ -121,7 +121,7 @@ export async function runPlan(
     }
     set(key, { state: 'enhancing', jobId: job.id });
     let current = job;
-    let pollErrors = 0;
+    let pollErrors = 0, unknown = 0;
     while (true) {
       await deps.wait(1000);
       if (signal.stopped) {
@@ -149,7 +149,8 @@ export async function runPlan(
         else set(key, { state: 'failed', error: 'The job finished without a video.' });
         break;
       }
-      if (found.state === 'failed' || found.state === 'cancelled' || found.state === 'unknown') {
+      unknown = found.state === 'unknown' ? unknown + 1 : 0;
+      if (found.state === 'failed' || found.state === 'cancelled' || unknown >= UNKNOWN_READS) {
         set(key, { state: 'failed', error: found.error ?? found.state });
         break;
       }

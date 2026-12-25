@@ -295,6 +295,8 @@ fn log(operation: &str, id: Option<&str>, error: bool) {
     );
 }
 
+const UNKNOWN_PATIENCE: Duration = Duration::from_secs(60);
+
 struct Operation(Jobs);
 impl Drop for Operation {
     fn drop(&mut self) {
@@ -322,9 +324,15 @@ impl Jobs {
         epoch: u64,
         context: &str,
     ) -> Result<Value, String> {
+        // One missed answer reads `unknown` while the job goes on (issue #84). It ends the chain
+        // only when it lasts, or when the submission itself was never confirmed.
+        let mut unknown_since: Option<std::time::Instant> = None;
         loop {
             self.refine_fence(epoch)?;
             let current = held.current()?;
+            if current["state"] != "unknown" {
+                unknown_since = None;
+            }
             match current["state"].as_str() {
                 Some("succeeded") => return Ok(current),
                 Some("cancelled") => {
@@ -334,6 +342,12 @@ impl Jobs {
                     );
                     return Err("Auto Refine cancelled; no further job submitted".into());
                 }
+                Some("unknown")
+                    if !current["promptId"].is_null()
+                        && unknown_since
+                            .get_or_insert_with(std::time::Instant::now)
+                            .elapsed()
+                            < UNKNOWN_PATIENCE => {}
                 Some("failed" | "unknown") | None => {
                     crate::logs::push(
                         crate::logs::Source::Deas,
@@ -746,6 +760,40 @@ mod tests {
             mask_blur,
             threshold: 0.5,
         }
+    }
+
+    #[tokio::test]
+    async fn a_refine_wait_survives_one_unclear_answer() {
+        let intent = super::super::tests::intent();
+        let (base, server) = super::super::tests::server(|path, _| {
+            if path.contains("/object_info ") {
+                return (200, super::super::tests::nodes().to_string());
+            }
+            if path.contains("/prompt ") {
+                let id = uuid::Uuid::new_v4().to_string();
+                return (
+                    200,
+                    json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+                );
+            }
+            (200, "{}".into()) // Neither in history nor in the queue: unknown at every read.
+        })
+        .await;
+        let jobs = Jobs::default();
+        let job = jobs
+            .workbench_run(base, intent, true, 0, None)
+            .await
+            .unwrap();
+        let id = job["id"].as_str().unwrap().to_owned();
+        let held = jobs.workbench_job(&id).unwrap().unwrap();
+        let (waiting, other) = (jobs.clone(), held.clone());
+        let wait = tokio::spawn(async move { waiting.refine_wait(&other, &id, 0, "test").await });
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(held.current().unwrap()["state"], "unknown");
+        assert!(!wait.is_finished());
+        server.abort();
+        held.lock().unwrap().job.as_mut().unwrap().state = "succeeded";
+        assert_eq!(wait.await.unwrap().unwrap()["state"], "succeeded");
     }
 
     #[tokio::test]

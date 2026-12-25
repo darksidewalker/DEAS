@@ -35,6 +35,20 @@ test.each(['cancelled','failed','unknown'] as const)('terminal waiter preserves 
  await expect(waitForWorkbenchJob(job,()=>true)).rejects.toMatchObject({message:'native outcome',jobState:state,jobId:job.id});
  expect(invoke).not.toHaveBeenCalled();
 });
+test('one unclear answer does not end the wait, lasting ones do',async()=>{
+ vi.useFakeTimers();
+ try{
+  vi.mocked(isTauri).mockReturnValue(true);
+  const job={id:'waited',baseUrl:'http://127.0.0.1:9',promptId:'p',state:'running' as const,outputs:[],error:null,generationReady:false as const,intent};
+  const answer=(...states:string[])=>vi.mocked(invoke).mockImplementation(async()=>({admissionEpoch:0,jobs:[{...job,state:states.length>1?states.shift():states[0]}]}));
+  answer('unknown','running','unknown','succeeded');
+  const done=waitForWorkbenchJob(job,()=>true);await vi.advanceTimersByTimeAsync(5000);
+  expect((await done).state).toBe('succeeded');
+  answer('unknown');
+  const lost=expect(waitForWorkbenchJob(job,()=>true)).rejects.toMatchObject({jobState:'unknown'});
+  await vi.advanceTimersByTimeAsync(60_000);await lost;
+ }finally{vi.useRealTimers();}
+});
 // Mage-Flow: one encode node carries prompt, negative and latent (no EmptyLatentImage, no separate negative node).
 test('Mage-Flow compiles the combined encode node', () => {
   const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'KSampler', 'VAEDecode', 'SaveImage', 'TextEncodeMageFlowEdit'];

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runPlan, type ItemRun, type RunContext, type RunDeps, type RunSignal } from './tveRun';
 import type { PlanItem, TveBuiltPlan } from './tvePlan';
-import type { JobStatus } from './jobs';
+import { UNKNOWN_READS, type JobStatus } from './jobs';
 import type { FinishRequest, FinishStatus } from './tveFinish';
 import { defaultVideoOutput, type VideoEnhanceIntentV1, type VideoPost } from './videoIntent';
 import { defaultTve, type TvePref } from '../features/studio/TvePostControls';
@@ -105,6 +105,20 @@ const run = async (
   const result = await runPlan(plan, ctx, fake.deps, (key, r) => updates.push([key, r]), signal);
   return { result, updates };
 };
+
+describe('an unclear status answer', () => {
+  const plan: TveBuiltPlan = { enhance: [{ item: planItem('a'), skipAudioEnhance: false }], finish: [{ group: '', items: [planItem('a')] }], idle: [] };
+  const ctx = makeCtx({ infos: infosFor({ a: { seconds: 10, hasAudio: true } }) });
+  it('does not fail an item whose job goes on', async () => {
+    const fake = fakeDeps({ pollQueue: [[job('job-1', 'unknown')], [job('job-1', 'running')], [job('job-1', 'succeeded')]] });
+    expect((await run(plan, ctx, fake)).result.a.state).toBe('done');
+  });
+  it('fails it when no clear answer comes any more', async () => {
+    const fake = fakeDeps({ pollQueue: Array.from({ length: 200 }, () => [job('job-1', 'unknown')]) });
+    expect((await run(plan, ctx, fake)).result.a.state).toBe('failed');
+    expect(fake.calls.poll).toBe(UNKNOWN_READS);
+  });
+});
 
 describe('runPlan', () => {
   it('two-item full run: sequential enhance then one group export with enhanced paths and trim/audio rules', async () => {
