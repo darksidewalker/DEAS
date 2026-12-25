@@ -214,24 +214,30 @@ fn ltx_stream_decode_needs_no_upscale_and_keeps_one_saver() {
     }
 }
 
-/// GPU session 2026-12-23: the 2.5 decoder failed at the save, after the whole clip was sampled.
+/// LTX 2.5's diffusion decoder has a saver of its own (0.4.34). GPU session 2026-12-23: the 2.3 saver failed on
+/// it at the save, after the whole clip was sampled.
 #[test]
-fn ltx_25_has_no_streamed_decode_but_streams_processed_output() {
+fn ltx_25_streams_through_its_own_saver_and_still_streams_processed_output() {
     let mut i = ltx();
     i["ltx"].as_object_mut().unwrap().remove("textProjection");
-    assert!(
-        !stream_candidate(&i),
-        "memory pressure must not switch it on"
-    );
+    assert!(stream_candidate(&i), "memory pressure may switch it on");
     let mut on = i.clone();
     on["streamDecode"] = json!(true);
-    assert!(compile(&on).unwrap_err().contains("LTX 2.5"));
+    let g = compile(&on).unwrap();
+    assert_eq!(g["7"]["class_type"], "DEAS_LTX25StreamVideoSave");
+    assert_eq!(g["7"]["inputs"]["vae"], json!(["V", 0]));
+    assert!(g.get("6").is_none(), "no whole-clip decode is left");
+    let mut older = ltx();
+    older["streamDecode"] = json!(true);
+    assert_eq!(
+        compile(&older).unwrap()["7"]["class_type"],
+        "DEAS_LTXStreamVideoSave"
+    );
     i["videoPost"] = json!({"upscaleModel":"2x-AnimeSharpV4_RCAN.safetensors"});
     assert!(stream_candidate(&i));
     i["streamDecode"] = json!(true);
     let g = compile(&i).unwrap();
     assert_eq!(g["7"]["class_type"], "DEAS_VideoPostStreamSave");
-    assert!(stream_candidate(&ltx()), "2.3 keeps the streamed decode");
 }
 
 #[test]

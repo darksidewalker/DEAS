@@ -819,13 +819,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const streamRequested=streamVideoFamily&&streamDecode;
  // P-02d: with a streamable TVE chain the control streams the processed output (one saver for every family).
  const streamPost=!!videoPost&&postStreamable(videoPost);
- const streamNode=streamPost?'DEAS_VideoPostStreamSave':videoFamily==='minimax-h3'?'DEAS_H3StreamVideoSave':videoFamily==='ltx-2'?'DEAS_LTXStreamVideoSave':'DEAS_WanStreamVideoSave';
+ const streamNode=streamPost?'DEAS_VideoPostStreamSave':videoFamily==='minimax-h3'?'DEAS_H3StreamVideoSave':family?.id==='ltx-2.5'?'DEAS_LTX25StreamVideoSave':videoFamily==='ltx-2'?'DEAS_LTXStreamVideoSave':'DEAS_WanStreamVideoSave';
  // H3 requires its latent upscale/regenerate unless a streamable chain is on; the segment exclusion is H3/LTX
  // (Wan has no continuity); the full-IMAGE and container exclusions are shared and the node name follows the path.
  const streamReason=!streamVideoFamily?'':
   isH3Video(videoFamily)&&!(latentEnabled||regenerateEnabled)&&!streamPost?t('studio.run.streamDecode.requires')
   :continuityOn&&plan.outputMode==='segment'&&(isH3Video(videoFamily)||videoFamily==='ltx-2')?t('studio.run.streamDecode.fullTimeline')
-  :family?.id==='ltx-2.5'&&!videoPost?t('studio.run.streamDecode.ltx25')
   :(videoPost&&!streamPost)||faceRefine.auto?t('studio.run.streamDecode.fullImage')
   :['Animated WebP','Animated AVIF'].includes(optionsPref.output?.container??'Auto')?t('studio.run.streamDecode.container')
   :choices&&!choices.nodes.includes(streamNode)?t('studio.run.streamDecode.nodeMissing',{node:streamNode}):'';

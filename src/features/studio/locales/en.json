@@ -4,7 +4,6 @@
   "studio.run.streamDecode.requires": "Enable H3 latent upscale or Regenerate first, or a TVE model upscale or RelayVSR.",
   "studio.run.streamDecode.fullTimeline": "Full timeline only: new-segment export needs the pack’s exact decode/crop and audio wiring.",
   "studio.run.streamDecode.fullImage": "Unavailable with RTX refine/frame generation, De-rope, Seamless loop or Face Refine: these require the whole IMAGE batch.",
-  "studio.run.streamDecode.ltx25": "LTX 2.5’s video VAE cannot be streamed; add a TVE model upscale or RelayVSR to stream the processed output instead.",
   "studio.run.streamDecode.container": "Select a video container, not Animated WebP/AVIF.",
   "studio.run.streamDecode.nodeMissing": "Missing compatible {node}; update/restart the owned backend and refresh capabilities.",
   "studio.run.cont.join.smoothAudioSeams": "Smooth audio seams",

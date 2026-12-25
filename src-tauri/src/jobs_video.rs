@@ -104,7 +104,7 @@ const H3_INPUT_SCALING: [&str; 7] = [
     "Long side with divisible crop",
 ];
 /// Every class the three graphs can emit; prepare() checks each against object_info.
-pub(crate) const VIDEO_NODES: [&str; 51] = [
+pub(crate) const VIDEO_NODES: [&str; 52] = [
     "DEAS_LTXSourceVideo",
     "DEAS_LTXSourceSound",
     "DEAS_LTXRelayWindow",
@@ -114,6 +114,7 @@ pub(crate) const VIDEO_NODES: [&str; 51] = [
     "DEAS_H3ClipLoad",
     "DEAS_H3StreamVideoSave",
     "DEAS_LTXStreamVideoSave",
+    "DEAS_LTX25StreamVideoSave",
     "DEAS_WanStreamVideoSave",
     "ModelPreviewOverrideKJ",
     "DaSiWaH3TiledUpscale",
@@ -204,7 +205,7 @@ pub(crate) fn dial_blend_steps(steps: u64) -> u64 {
 }
 
 /// LTX 2.5 runs as an `ltx-2` intent; only 2.3 names a separate text projection. Its video VAE is a
-/// diffusion decoder without the 2.3 decoder's finalized-window output, so it has no streamed decode.
+/// diffusion decoder without the 2.3 decoder's finalized-window output, so it has a stream saver of its own.
 fn is_ltx_25(i: &Value) -> bool {
     is_ltx(i["family"].as_str().unwrap_or_default()) && i["ltx"].get("textProjection").is_none()
 }
@@ -225,8 +226,7 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
     let scoped = if is_h3(family) {
         i.get("latentUpscale").is_some() || post.is_some()
     } else if is_ltx(family) {
-        // The LTX 2.5 decoder cannot be streamed; its processed output can (it is decoded whole first).
-        !is_ltx_25(i) || post.is_some()
+        true
     } else if is_wan(family) {
         // Its stream saver has no baseline input, so it cannot keep a multi-pass Original.
         i.get("multiPass").is_none() || post.is_some()
@@ -1853,9 +1853,6 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         if is_h3(family) && i.get("latentUpscale").is_none() && i.get("videoPost").is_none() {
             return Err("streamDecode requires H3 latent upscale or regenerate, or a streamable TVE post chain".into());
         }
-        if is_ltx_25(i) && i.get("videoPost").is_none() {
-            return Err("streamDecode cannot stream the LTX 2.5 video VAE; turn Stream off, or add a TVE model upscale or RelayVSR to stream the processed output".into());
-        }
         // Wan has no continuity concept; H3 and LTX exclude segment export.
         let stream_continuity = if is_h3(family) {
             Some(&i["h3"])
@@ -2825,7 +2822,11 @@ fn ltx(i: &Value) -> Value {
             let joint = format!("AV{id}");
             g[&joint] = json!({"class_type":"LTXVConcatAVLatent","inputs":{"video_latent":samples,"audio_latent":sound}});
             let saver = &mut g[id];
-            saver["class_type"] = json!("DEAS_LTXStreamVideoSave");
+            saver["class_type"] = json!(if is_ltx_25(i) {
+                "DEAS_LTX25StreamVideoSave"
+            } else {
+                "DEAS_LTXStreamVideoSave"
+            });
             let inputs = saver["inputs"].as_object_mut().unwrap();
             inputs.remove("images");
             inputs.remove("audio");

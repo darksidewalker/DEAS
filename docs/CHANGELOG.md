@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.34 (unreleased)
+
+- **Added: Stream decode/export for LTX 2.5 (PLAN P-02).** Long LTX 2.5 videos no longer have to fit into RAM as a whole, and they can be saved on cards with little VRAM: with 7.3 GB free, 1280×704 clips of 4 and 10 seconds were saved that otherwise stop with "out of memory" after sampling. If the clip fits on the graphics card, the picture is exactly the same; longer ones are decoded in overlapping pieces without visible seams and take longer. Turn it on under **Post-Processing → Stream decode/export**. As for the other video models, DEAS also turns it on by itself when the video would not fit into RAM. Restart the backend once.
+
 ## 0.4.33
 
 - **Multi-pass sampling** (Options, off by default): DEAS can sample the result of a generation again, with few steps and little noise, on the same model, prompts, references and mask. Choose the passes (2 to 6 in all), the steps per follow-up pass (starts at steps × denoise, at least 2) and the denoise (0.2). The first generation is saved as Original before the next pass starts and stays if a pass fails or you press Stop; the last pass is Processed, and Refine, latent upscale, De-rope, Refine faces and TVE work on it. It runs on all image models, MiniMax H3 pictures and video, HyperFlow Flash and Wan 2.2. LTX keeps its own Passes and says so. A combination that cannot run names its reason instead of leaving the passes out. See [Multi-pass](MULTI-PASS.md).

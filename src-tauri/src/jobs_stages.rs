@@ -296,6 +296,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         | "SaveVideo"
         | "DEAS_H3StreamVideoSave"
         | "DEAS_LTXStreamVideoSave"
+        | "DEAS_LTX25StreamVideoSave"
         | "DEAS_WanStreamVideoSave"
         | "DEAS_SourceVideoStreamSave"
         | "DEAS_VideoPostStreamSave"

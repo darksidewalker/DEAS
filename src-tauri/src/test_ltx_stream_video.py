@@ -233,6 +233,121 @@ class ValidateLtxTests(unittest.TestCase):
             module.validate_ltx(wrong_dtype, video)
 
 
+class Ltx25PlanTests(unittest.TestCase):
+    def test_plans_cover_the_clip_fit_the_budget_and_never_grow_with_less_memory(self):
+        module = owned()
+        for frames, height, width in ((1, 14, 24), (13, 22, 40), (46, 34, 60)):
+            previous = None
+            for cells in (10 ** 9, 20000, 9000, 4000, 3000):
+                length, context, rows, columns = module.ltx25_plan(frames, height, width, cells)
+                self.assertTrue(1 <= length <= module.LTX25_WINDOW and context in module.LTX25_TIME_CONTEXT)
+                spans = module.split_range(height, rows)
+                self.assertEqual((spans[0][0], spans[-1][1]), (0, height))
+                self.assertTrue(all(a[1] == b[0] for a, b in zip(spans, spans[1:])))
+                margin = 2 * module.LTX25_SPACE_CONTEXT
+                edge = lambda size, count: size if count == 1 else min(size, -(-size // count) + margin)
+                size = min(frames, length + 2 * context) * edge(height, rows) * edge(width, columns)
+                if previous is not None and previous <= cells:
+                    self.assertLessEqual(size, max(cells, previous))
+                previous = size
+        self.assertEqual(module.ltx25_plan(8, 22, 40, 10 ** 9)[2:], (1, 1))
+        # Nothing fits: the smallest piece, so that the decode is at least tried.
+        self.assertEqual(module.ltx25_plan(46, 34, 60, 1)[:2], (1, min(module.LTX25_TIME_CONTEXT)))
+
+
+@unittest.skipUnless(HAS_CORE, 'optional torch/Core absent')
+class Ltx25DecodeTests(unittest.TestCase):
+    """The stock decoder class with small random weights: which pieces are decoded and put where."""
+
+    def vae(self, free, needed=10 ** 6):
+        torch = core_classes()[0]
+        from comfy.ldm.lightricks.vae import na_diffusion_decoder as core
+        torch.manual_seed(3)
+        model = core.CausalDiffusionVAE.__new__(core.CausalDiffusionVAE)
+        torch.nn.Module.__init__(model)
+        model.decoder = core.NADiffusionDecoder(
+            in_channels=8, head_dim=16, stage_channels=(32, 16, 16, 16, 16), stage_depths=(1, 1, 1, 1, 1),
+            stage_kernels=((3, 3, 3), (3, 3, 3), (3, 3, 3), (3, 3, 3), (3, 3, 3)),
+            upsamples=(((1, 2, 2), 2), ((2, 1, 1), 1), ((2, 2, 2), 1), ((2, 2, 2), 1)), stage5_kernel=(3, 3, 3), t_emb_dim=16)
+        for value in model.decoder.parameters():
+            torch.nn.init.normal_(value, std=.05)
+        model.per_channel_statistics = types.SimpleNamespace(un_normalize=lambda x: x)
+        return torch, types.SimpleNamespace(
+            first_stage_model=model, latent_channels=8, device=torch.device('cpu'), vae_dtype=torch.float32,
+            process_output=lambda t: t.add_(1.).div_(2.).clamp_(0., 1.), throw_exception_if_invalid=lambda: None,
+            prepare_decode=lambda shape: 1, memory_used_decode=lambda shape, dtype: needed,
+            patcher=types.SimpleNamespace(get_free_memory=lambda device: free))
+
+    def stream(self, module, torch, vae, latent, notes=None):
+        frames = []
+        sink = module.FrameSink(module.ltx25_shape(vae, latent), lambda frame: frames.append(frame.clone()), lambda: None)
+        module.decode_ltx25_stream(vae, latent, module._MappedSink(sink, vae.process_output), lambda: None,
+                                   log=(notes if notes is not None else []).append)
+        sink.finish()
+        return torch.stack(frames)
+
+    def test_a_clip_that_fits_is_exactly_the_stock_decode(self):
+        module = owned()
+        torch, vae = self.vae(free=10 ** 9)
+        latent = torch.randn(1, 8, 4, 6, 9)
+        with torch.inference_mode():
+            stock = vae.process_output(vae.first_stage_model.decode(latent))[0].permute(1, 2, 3, 0)
+        self.assertEqual(module.ltx25_shape(vae, latent), (1, 3, 25, 192, 288))
+        self.assertTrue(torch.equal(self.stream(module, torch, vae, latent), stock))
+
+    def test_pieces_reproduce_the_decode_of_the_whole_clip(self):
+        from unittest.mock import patch
+        module = owned()
+        torch, vae = self.vae(free=1)
+        latent = torch.randn(1, 8, 9, 12, 13)
+        with torch.inference_mode():
+            whole = vae.process_output(module.decode_ltx25_piece(vae.first_stage_model, latent, (0, 9), (0, 12), (0, 13)))[0].permute(1, 2, 3, 0)
+        for plan in ((3, 6, 1, 1), (4, 6, 2, 1), (2, 6, 2, 3)):
+            with self.subTest(plan=plan), patch.object(module, 'ltx25_plan', return_value=plan):
+                got = self.stream(module, torch, vae, latent)
+            self.assertEqual(got.shape, whole.shape)
+            self.assertLess((got - whole).abs().max().item(), 2e-3)
+
+    def test_running_out_of_vram_goes_on_with_smaller_pieces_where_it_stopped(self):
+        from unittest.mock import patch
+        module = owned()
+        torch, vae = self.vae(free=1)
+        import comfy.model_management as mm
+        latent, notes, calls = torch.randn(1, 8, 9, 12, 13), [], []
+        real = module.ltx25_window
+        def window(model, latent, start, end, context, rows, columns, interrupt):
+            calls.append((start, end, rows, columns))
+            if start == 3 and rows == 1:
+                raise mm.OOM_EXCEPTION('CUDA')
+            return real(model, latent, start, end, context, rows, columns, interrupt)
+        with patch.object(module, 'ltx25_window', side_effect=window), \
+                patch.object(module, 'ltx25_plan', side_effect=[(3, 6, 1, 1), (4, 6, 2, 1)]):
+            self.assertEqual(self.stream(module, torch, vae, latent, notes).shape[0], 65)
+        self.assertEqual(calls, [(0, 3, 1, 1), (3, 6, 1, 1), (3, 7, 2, 1), (7, 9, 2, 1)])
+        self.assertIn('VRAM ran out', notes[1])
+        with patch.object(module, 'ltx25_window', side_effect=mm.OOM_EXCEPTION('CUDA')), \
+                patch.object(module, 'ltx25_plan', return_value=(1, 4, 3, 3)), \
+                self.assertRaisesRegex(RuntimeError, 'Not enough VRAM to decode this LTX 2.5 clip'):
+            self.stream(module, torch, vae, latent)
+
+    def test_a_changed_core_decoder_falls_back_to_the_stock_decode(self):
+        from unittest.mock import patch
+        module = owned()
+        torch, vae = self.vae(free=1)
+        import comfy.model_management as mm
+        self.assertTrue(module.ltx25_windowed(vae.first_stage_model), 'the installed Core matches the pin')
+        latent, notes = torch.randn(1, 8, 2, 4, 4), []
+        stock = torch.rand(1, 9, 128, 128, 3)
+        vae.decode = lambda samples: stock
+        with patch.object(module, '_LTX25_PIN', 'other'), \
+                patch.object(vae.first_stage_model, 'decode', side_effect=mm.OOM_EXCEPTION('CUDA')):
+            got = self.stream(module, torch, vae, latent, notes)
+        self.assertLess((got - stock[0]).abs().max().item(), 1e-6)
+        self.assertIn('changed the LTX 2.5 decoder', notes[0])
+        with self.assertRaisesRegex(ValueError, 'its own video VAE'):
+            module.ltx25_shape(types.SimpleNamespace(first_stage_model=object()), latent)
+
+
 class NodeTests(unittest.TestCase):
     """The node's public shape: the house schema, the lazy baseline gate and the registry."""
 
@@ -284,6 +399,8 @@ class NodeTests(unittest.TestCase):
         module = owned()
         self.assertEqual(module.NODE_CLASS_MAPPINGS.get('DEAS_LTXStreamVideoSave').__name__, 'DEAS_LTXStreamVideoSave')
         self.assertEqual(module.NODE_DISPLAY_NAME_MAPPINGS['DEAS_LTXStreamVideoSave'], 'DEAS LTX Streaming Video Save')
+        self.assertTrue(issubclass(module.NODE_CLASS_MAPPINGS['DEAS_LTX25StreamVideoSave'], module.DEAS_LTXStreamVideoSave))
+        self.assertIn('DEAS_LTX25StreamVideoSave', module.NODE_DISPLAY_NAME_MAPPINGS)
         # The H3 node keeps its own registrations untouched.
         self.assertEqual(module.NODE_CLASS_MAPPINGS.get('DEAS_H3StreamVideoSave').__name__, 'DEAS_H3StreamVideoSave')
 

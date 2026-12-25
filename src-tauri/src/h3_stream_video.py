@@ -475,6 +475,190 @@ def validate_ltx(vae, video):
 _WAN_PIN = '96070b74021095e83dcb4373540408b0c1c29b1231e874204882a1795df9303b'
 
 
+_LTX25_PIN = '11673120dcf18c875f8e2c81a85b11b8bc5f87948f284782cf15018b0b9dcba8'
+# Context around a decoded piece, in latent cells: the decoder attends to its neighbourhood only.
+# Against the whole-clip decode: 6 in time = 62 dB (worst frame 55), 4 in space = 60 dB at a cut;
+# Core's own fallback for clips that do not fit (256 px tiles) = 35 dB (docs/VERIFICATION.md).
+LTX25_TIME_CONTEXT = (6, 4)
+LTX25_SPACE_CONTEXT = 4
+LTX25_WINDOW = 8  # latent frames written at once; a window made of tiles is collected in RAM
+
+
+def ltx25_shape(vae, video):
+    """(1, 3, frames, height, width) of the stock LTX 2.5 decode of this latent."""
+    import torch
+    from comfy.ldm.lightricks.vae.na_diffusion_decoder import CausalDiffusionVAE
+    if type(vae.first_stage_model) is not CausalDiffusionVAE:
+        raise ValueError('Streaming LTX 2.5 requires its own video VAE; other VAEs are unsupported')
+    if not isinstance(video, torch.Tensor) or video.is_nested or video.ndim != 5 or video.shape[0] != 1 or min(video.shape) <= 0 or not video.is_floating_point():
+        raise ValueError('Expected one LTX video latent [1,C,T,H,W] with positive dimensions')
+    if getattr(vae, 'latent_channels', None) is not None and video.shape[1] != vae.latent_channels:
+        raise ValueError("Expected the loaded VAE's LTX video latent channel count")
+    decoder = vae.first_stage_model.decoder
+    frames, height, width = (int(edge) for edge in video.shape[2:])
+    shape = (1, 3, decoder.temporal_upscale * (frames - 1) + 1, height * decoder.spatial_upscale, width * decoder.spatial_upscale)
+    FrameSink(shape, lambda frame: None, lambda: None)
+    return shape
+
+
+def ltx25_windowed(model):
+    """Whether Core still has the decoder whose pieces `decode_ltx25_piece` puts together."""
+    import ast
+    import hashlib
+    import inspect
+    import textwrap
+    from comfy.ldm.lightricks.vae import na_diffusion_decoder as core
+    decoder = model.decoder
+    if type(decoder) is not core.NADiffusionDecoder or decoder.model_output_type != 'x0' or decoder.default_inference_timesteps.shape[0] != 1:
+        return False
+    stock = (core.CausalDiffusionVAE.decode, core.NADiffusionDecoder.forward, core.NADiffusionDecoder.forward_pre_diffusion,
+             core.NADiffusionDecoder.forward_diff_step, core.LinearPixelShuffleUpsample.forward)
+    dumps = [ast.dump(ast.parse(textwrap.dedent(inspect.getsource(function))).body[0], include_attributes=False) for function in stock]
+    return hashlib.sha256('\n'.join(dumps).encode()).hexdigest() == _LTX25_PIN
+
+
+def split_range(size, count):
+    edges = [round(size * k / count) for k in range(count + 1)]
+    return list(zip(edges, edges[1:]))
+
+
+def ltx25_plan(frames, height, width, cells):
+    """(latent frames per window, time context, rows, columns) with the least decoding whose largest
+    piece has at most `cells` latent cells; the smallest piece when nothing fits."""
+    def piece(size, count, context):
+        return max(min(size, b + context) - max(0, a - context) for a, b in split_range(size, count))
+    smallest = None
+    for context in LTX25_TIME_CONTEXT:
+        best = None
+        for rows in range(1, max(1, height // 4) + 1):
+            for columns in range(1, max(1, width // 4) + 1):
+                area = piece(height, rows, LTX25_SPACE_CONTEXT) * piece(width, columns, LTX25_SPACE_CONTEXT)
+                for length in range(1, min(frames, LTX25_WINDOW) + 1):
+                    size = min(frames, length + 2 * context) * area
+                    if smallest is None or size < smallest[0]:
+                        smallest = (size, (length, context, rows, columns))
+                    work = size * rows * columns * math.ceil(frames / length)
+                    if size <= cells and (best is None or work < best[0]):
+                        best = (work, (length, context, rows, columns))
+        if best is not None:
+            return best[1]
+    return smallest[1]
+
+
+def decode_ltx25_piece(model, latent, time, rows, columns):
+    """Core's single-step decode of one piece of the un-normalized latent, seeing only the piece.
+
+    Each latent frame has its own noise seed, so neighbouring pieces see the same noise where they
+    overlap (Core draws one block for the whole clip, which a piece cannot reproduce cheaply)."""
+    import torch
+    decoder = model.decoder
+    total, height, width = latent.shape[2:]
+    scale, step = decoder.spatial_upscale, decoder.temporal_upscale
+    context = decoder.forward_pre_diffusion(latent[:, :, slice(*time), slice(*rows), slice(*columns)],
+                                            drop_leading_frame=time[0] == 0, pad_trailing=time[1] == total)
+    noise = []
+    for index in range(*time):
+        generator = torch.Generator(device=latent.device).manual_seed(index)
+        block = torch.randn((1, decoder.out_channels, 1 if index == 0 else step, height * scale, width * scale),
+                            dtype=latent.dtype, device=latent.device, generator=generator)
+        noise.append(block[..., rows[0] * scale:rows[1] * scale, columns[0] * scale:columns[1] * scale].clone())
+        del block
+    timestep = decoder.default_inference_timesteps.to(latent.device)[0].expand(1)
+    return decoder.forward_diff_step(context, torch.cat(noise, 2), timestep)
+
+
+def ltx25_window(model, latent, start, end, context, rows, columns, interrupt):
+    """Decoded frames of latent frames [start, end); in RAM when the picture is made of tiles."""
+    import torch
+    total, height, width = latent.shape[2:]
+    scale, step = model.decoder.spatial_upscale, model.decoder.temporal_upscale
+    first = lambda index: 0 if index == 0 else step * (index - 1) + 1
+    time = (max(0, start - context), min(total, end + context))
+    skip, count = first(start) - first(time[0]), first(end) - first(start)
+    out = None
+    for top, bottom in split_range(height, rows):
+        for left, right in split_range(width, columns):
+            interrupt()
+            y = (max(0, top - LTX25_SPACE_CONTEXT), min(height, bottom + LTX25_SPACE_CONTEXT)) if rows > 1 else (0, height)
+            x = (max(0, left - LTX25_SPACE_CONTEXT), min(width, right + LTX25_SPACE_CONTEXT)) if columns > 1 else (0, width)
+            piece = decode_ltx25_piece(model, latent, time, y, x)[:, :, skip:skip + count]
+            if rows == columns == 1:
+                return piece
+            if out is None:
+                out = torch.empty((1, piece.shape[1], count, height * scale, width * scale), dtype=piece.dtype)
+            out[..., top * scale:bottom * scale, left * scale:right * scale] = piece[
+                ..., (top - y[0]) * scale:(bottom - y[0]) * scale, (left - x[0]) * scale:(right - x[0]) * scale].cpu()
+            del piece
+    return out
+
+
+def decode_ltx25_stream(vae, video, sink, interrupt, log=print):
+    """LTX 2.5's decoder denoises the clip in one pass, so nothing in it can be handed out early.
+
+    When the whole clip fits on the GPU this is Core's own decode, whose frames go to the encoder one
+    group at a time instead of as two float copies in RAM (identical picture). A longer or larger clip
+    is decoded in overlapping windows, and tiles if needed, sized from the free VRAM."""
+    import torch
+    import comfy.model_management as mm
+    model, total = vae.first_stage_model, int(video.shape[2])
+    position = 0
+
+    def emit(frames):
+        nonlocal position
+        for start in range(0, frames.shape[2], 8):
+            interrupt()
+            part = frames[:, :, start:start + 8].to(device='cpu', dtype=torch.float32)
+            sink[:, :, position:position + part.shape[2]].copy_(part)
+            position += part.shape[2]
+
+    vae.throw_exception_if_invalid()
+    vae.prepare_decode(tuple(video.shape))
+    needed = vae.memory_used_decode(tuple(video.shape), vae.vae_dtype)
+    free = vae.patcher.get_free_memory(vae.device)
+    windowed = ltx25_windowed(model)
+    with torch.inference_mode(), mm.cuda_device_context(vae.device):
+        whole = None
+        if needed <= free or not windowed:
+            try:
+                whole = model.decode(video.to(device=vae.device, dtype=vae.vae_dtype))
+            except mm.OOM_EXCEPTION:
+                pass  # handled below, once the exception no longer holds the GPU tensors
+        if whole is not None:
+            emit(whole)
+            return
+        mm.soft_empty_cache()
+        if not windowed:
+            log('WARN the clip does not fit on the GPU and this ComfyUI changed the LTX 2.5 decoder; '
+                "using ComfyUI's tiled decode, which needs the whole clip in RAM")
+            emit(vae.decode(video).movedim(-1, 1).mul(2).sub(1))
+            return
+        latent = model.per_channel_statistics.un_normalize(video.to(device=vae.device, dtype=vae.vae_dtype))
+        per_cell = needed / math.prod(video.shape[2:])
+        cells, start, plan = int(min(free, needed) * .9 / per_cell), 0, None
+        while start < total:
+            if plan is None:
+                plan = ltx25_plan(*(int(edge) for edge in video.shape[2:]), cells)
+                log(f'{total} latent frames in windows of {plan[0]} (context {plan[1]}), {plan[2]}x{plan[3]} tiles')
+            length, context, rows, columns = plan
+            end = min(total, start + length)
+            try:
+                frames = ltx25_window(model, latent, start, end, context, rows, columns, interrupt)
+            except mm.OOM_EXCEPTION:
+                frames = None
+            if frames is None:
+                mm.soft_empty_cache()
+                previous, cells = plan, int(cells * .6)
+                plan = ltx25_plan(*(int(edge) for edge in video.shape[2:]), cells)
+                if plan == previous:
+                    raise RuntimeError('Not enough VRAM to decode this LTX 2.5 clip, even in the smallest pieces; '
+                                       'close other GPU programs or choose a smaller size')
+                log(f'VRAM ran out; continuing with windows of {plan[0]} (context {plan[1]}), {plan[2]}x{plan[3]} tiles')
+                continue
+            emit(frames)
+            del frames
+            start = end
+
+
 def validate_wan(vae, video):
     import ast
     import hashlib
@@ -940,6 +1124,25 @@ class DEAS_LTXStreamVideoSave:
             raise ValueError('Baseline must be a completed eager filename before streaming samples')
         return ['samples'] if samples is None else []
 
+    @staticmethod
+    def _shape(vae, video):
+        return validate_ltx(vae, video)
+
+    @staticmethod
+    def _decode(vae, video, sink, interrupt):
+        import torch
+        import comfy.model_management as mm
+        vae.throw_exception_if_invalid()
+        vae.prepare_decode(tuple(video.shape))
+        with torch.inference_mode(), mm.cuda_device_context(vae.device):
+            latent = video.to(device=vae.device, dtype=vae.vae_dtype)
+            if vae.first_stage_model.decode(latent, output_buffer=sink) is not sink:
+                raise ValueError('LTX decode did not honor its output sink')
+
+    @staticmethod
+    def _working_memory(shape):
+        return 0
+
     def combine(self, samples, vae, audio_vae, frame_rate, codec, container, bit_depth,
                 quality, save_metadata, filename_prefix, save_output, crop_to_audio=False,
                 audio_codec='Auto', audio_bitrate='192k', log_level='Standard',
@@ -962,7 +1165,7 @@ class DEAS_LTXStreamVideoSave:
         else:
             # LTX always samples a sound stream: saving without it would lose it silently.
             raise ValueError('Expected the joint LTX video/audio latent; a separated video latent has no sound')
-        shape = validate_ltx(vae, video)
+        shape = self._shape(vae, video)
         interrupt = mm.throw_exception_if_processing_interrupted
         import time
         last_reclaim = 0.
@@ -983,17 +1186,10 @@ class DEAS_LTXStreamVideoSave:
         check_export()
         def decode(sink):
             interrupt()
-            vae.throw_exception_if_invalid()
-            vae.prepare_decode(tuple(video.shape))
-            with torch.inference_mode(), mm.cuda_device_context(vae.device):
-                latent = video.to(device=vae.device, dtype=vae.vae_dtype)
-                # LTXV decodes [-1, 1] pixels; the stock VAEDecode path maps them with the VAE's
-                # own process_output, and the streaming path applies the exact same mapping per
-                # finalized write (H3 decodes finalized [0, 1] natively and never rides this).
-                mapped = _MappedSink(sink, vae.process_output)
-                result = vae.first_stage_model.decode(latent, output_buffer=mapped)
-                if result is not mapped:
-                    raise ValueError('LTX decode did not honor its output sink')
+            # The decoders give [-1, 1] pixels; the stock VAEDecode path maps them with the VAE's
+            # own process_output, and the streaming path applies the exact same mapping per
+            # finalized write (H3 decodes finalized [0, 1] natively and never rides this).
+            self._decode(vae, video, _MappedSink(sink, vae.process_output), interrupt)
             sink.finish()
         depth = {'8-bit': 8, '10-bit': 10}.get(bit_depth)
         if depth is None:
@@ -1024,11 +1220,31 @@ class DEAS_LTXStreamVideoSave:
                        crop_to_audio=crop_to_audio, audio_codec=audio_codec,
                        audio_bitrate=audio_bitrate, save_first_frame=save_first_frame,
                        save_last_frame=save_last_frame, seed=seed, prompt=prompt,
-                       extra_pnginfo=extra_pnginfo, interrupt=check_export)
+                       extra_pnginfo=extra_pnginfo, interrupt=check_export,
+                       working_memory=self._working_memory(shape))
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
         return float('nan')
+
+
+class DEAS_LTX25StreamVideoSave(DEAS_LTXStreamVideoSave):
+    """The LTX saver for LTX 2.5's diffusion video VAE; a node of its own, so that a backend with an
+    older adapter is known to lack it before anything is sampled."""
+
+    @staticmethod
+    def _shape(vae, video):
+        return ltx25_shape(vae, video)
+
+    @staticmethod
+    def _decode(vae, video, sink, interrupt):
+        decode_ltx25_stream(vae, video, sink, interrupt,
+                            log=lambda note: print(f'[DEAS LTX 2.5 Streaming Video Save] {note}', flush=True))
+
+    @staticmethod
+    def _working_memory(shape):
+        # A window collected from tiles (half precision) and the float group on its way to the encoder.
+        return shape[3] * shape[4] * 3 * (LTX25_WINDOW * 8 * 2 + 8 * 4)
 
 
 class DEAS_WanStreamVideoSave:
@@ -1129,8 +1345,8 @@ class DEAS_WanStreamVideoSave:
         return float('nan')
 
 
-NODE_CLASS_MAPPINGS = {'DEAS_LTXSourceVideo': DEAS_LTXSourceVideo, 'DEAS_LTXSourceSound': DEAS_LTXSourceSound, 'DEAS_LTXRelayWindow': DEAS_LTXRelayWindow, 'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
-NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_LTXSourceVideo': 'DEAS LTX Source Clip', 'DEAS_LTXSourceSound': 'DEAS LTX Keep Source Sound', 'DEAS_LTXRelayWindow': 'DEAS LTX Relay Window', 'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
+NODE_CLASS_MAPPINGS = {'DEAS_LTXSourceVideo': DEAS_LTXSourceVideo, 'DEAS_LTXSourceSound': DEAS_LTXSourceSound, 'DEAS_LTXRelayWindow': DEAS_LTXRelayWindow, 'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_LTX25StreamVideoSave': DEAS_LTX25StreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
+NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_LTXSourceVideo': 'DEAS LTX Source Clip', 'DEAS_LTXSourceSound': 'DEAS LTX Keep Source Sound', 'DEAS_LTXRelayWindow': 'DEAS LTX Relay Window', 'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_LTX25StreamVideoSave': 'DEAS LTX 2.5 Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
 
 
 class FrameSink:

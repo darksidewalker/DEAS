@@ -7979,3 +7979,14 @@ Same isolated backend, limits and job as [above](#streamed-post-processing-memor
 
 - **`DEAS_RamReserveDecode`** on the `vae` edge of the 2560×1440, 277-frame decode: need 22.8 GiB (two copies), 8.4 → 28.0 GiB free, job complete in 988 s. The graph was the full-timeline job with the new node put in; a real *New segment only* job was not rendered. Its compiled graph passes the pack's `validate_capture_graph`.
 - **`--fp16-intermediates`**, same seed: 972 s, peak 44.4 GiB (float32: 44.3 GiB). The decode reserve halves (22.8 → 11.4 GiB), the peak does not, because ComfyUI keeps models in the freed RAM. The picture is a slightly different take: Original 29.9 dB PSNR, 5120×2880 result 28.0 dB; one enlarged frame looked at, no banding or damage seen. It stays opt-in.
+
+### LTX 2.5 streamed decode (0.4.34, 2026-12-25)
+
+32 GB test GPU, Linux, ComfyUI `4bfeebcfa`; less VRAM imitated by a second process holding it. No real small card, no Windows.
+
+- **Why a saver of its own:** `CausalDiffusionVAE` is a one-step diffusion decoder with windowed attention over the whole clip; it finalizes nothing early. Clip fits: Core's own decode, frames handed to the encoder from the GPU. Otherwise windows through Core's `drop_leading_frame` / `pad_trailing` arguments, with context around each piece.
+- **Context, against the whole-clip decode with the same noise:** time 2 / 4 / 6 / 9 latent frames = 47 / 55 / 62 / 72 dB (768×448, 97 frames); space 2 / 3 / 4 / 6 cells = 47 / 56 / 60 / 62 dB at the cuts (1280×704, 49 frames). Chosen: 6 (4 if nothing else fits) and 4. Core's fallback for clips that do not fit (256 px tiles) reaches 35 dB, `VAEDecodeTiled` 512/64/64/8 also 35 dB.
+- **Pieces use one noise seed per latent frame**, not Core's single block, so they differ from the normal decode in fine texture: 37.4 dB; another seed in Core's own decode gives 35.9 dB. Step at tile cuts at most 0.23/255 and at window joins 0.03/255 above the reference; no seam seen on an enlarged frame.
+- **Decode of 1280×704, 97 frames:** 7 s and identical with the card free; 16 / 22 / 38 s with 15.3 / 11.3 / 7.3 GiB free. Core's decode fails at 7.3 GiB. 241 frames: 41 s, no measurable RAM growth; Core 25 s and +4.4 GiB.
+- **Whole jobs** (official distilled model, 8 steps, compiled graphs, sound included): 97 frames normal and streamed 69 s, decoded files identical; 241 frames 140 / 157 s. With 7.3 GiB free: normal fails in `VAEDecode` after sampling, streamed 97 frames 99 s, 241 frames 381 s.
+- CPU: stock decoder class with small random weights: a clip that fits equals the stock decode bit for bit, pieces equal the whole, running out of VRAM continues with smaller pieces, a changed Core decoder falls back to ComfyUI's tiled decode with a warning.

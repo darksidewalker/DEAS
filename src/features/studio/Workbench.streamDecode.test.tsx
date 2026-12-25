@@ -78,11 +78,11 @@ test('saved explicit streaming cannot silently fall back when its capability is 
 
 // P-02b2/P-02c2 follow-up: LTX rows expose the same explicit switch (the Stream category is their home);
 // the reason chain names the family's own stream node, and the H3 latent-upscale prerequisite never gates LTX.
-async function mountLtx(saved?:boolean,node=true,models=ltxModels){
+async function mountLtx(saved?:boolean,node:boolean|'2.5'=true,models=ltxModels){
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  if(saved!==undefined)localStorage.setItem('deas.pref.studio.run.streamDecode',JSON.stringify(saved));
  vi.mocked(scanModels).mockResolvedValue([...models]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'UNETLoader','CLIPLoader','DualCLIPLoader','VAELoader',...(node?['DEAS_LTXStreamVideoSave']:[])]}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'UNETLoader','CLIPLoader','DualCLIPLoader','VAELoader',...(node?['DEAS_LTXStreamVideoSave',...(node==='2.5'?['DEAS_LTX25StreamVideoSave']:[])]:[])]}});
  vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('stream-ltx','failed',evidence.baseUrl));
  const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
  const view=render(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
@@ -101,9 +101,14 @@ test('LTX rows expose the stream toggle and emit only explicit true',async()=>{
  expect(captureStudioSettings()['studio.run.streamDecode']).toBe(true);
 });
 
-test('LTX 2.5 cannot stream its decode and says so before Run',async()=>{
- await mountLtx(true,true,ltxModels.map(m=>'family' in m?{...m,family:'ltx-2.5'}:m) as unknown as typeof ltxModels);
- expect(document.querySelector('#wb-stream-help')?.textContent).toContain('LTX 2.5');
+test('LTX 2.5 streams through its own saver and names it when the backend is older',async()=>{
+ const ltx25=ltxModels.map(m=>'family' in m?{...m,family:'ltx-2.5'}:m) as unknown as typeof ltxModels;
+ const {view,intent}=await mountLtx(true,'2.5',ltx25);
+ expect(intent.streamDecode).toBe(true);
+ expect(document.querySelector('#wb-stream-help')?.textContent).not.toContain('DEAS_LTX25StreamVideoSave');
+ view.unmount();
+ await mountLtx(true,true,ltx25);
+ expect(document.querySelector('#wb-stream-help')?.textContent).toContain('DEAS_LTX25StreamVideoSave');
  expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
 });
 

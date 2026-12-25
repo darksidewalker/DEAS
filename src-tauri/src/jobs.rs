@@ -3702,17 +3702,16 @@ impl Jobs {
                 crate::recipe_prerequisites::recipe_prerequisites(base.to_string(), None).await?;
             let allow = &prerequisites["allowlist"];
             if let Some((full_intent, full_graph)) = auto_full.take() {
-                let saver = crate::jobs_video_post::POST_STREAM_SAVER;
-                if graph["7"]["class_type"] == saver
-                    && !allow["nodes"]
-                        .as_array()
-                        .is_some_and(|n| n.contains(&json!(saver)))
+                let saver = graph["7"]["class_type"].clone();
+                if !allow["nodes"]
+                    .as_array()
+                    .is_some_and(|n| n.contains(&saver))
                 {
                     intent = full_intent;
                     graph = full_graph;
                     crate::logs::push(
                         crate::logs::Source::Deas,
-                        "HOST_MEMORY: the streamed post-processing saver is not installed on this backend yet (a backend restart installs it); this job keeps the full path",
+                        &format!("HOST_MEMORY: the streaming saver {saver} is not installed on this backend yet (a backend restart installs it); this job keeps the full path"),
                     );
                 }
             }
@@ -4753,6 +4752,7 @@ pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, St
             "DaSiWa_EnhancedVideoCombine"
                 | "DEAS_H3StreamVideoSave"
                 | "DEAS_LTXStreamVideoSave"
+                | "DEAS_LTX25StreamVideoSave"
                 | "DEAS_WanStreamVideoSave"
                 | "DEAS_H3FaceRefineStreamSave"
                 | "DEAS_H3FaceRefineSave"
@@ -4974,6 +4974,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                                         "DaSiWa_EnhancedVideoCombine"
                                             | "DEAS_H3StreamVideoSave"
                                             | "DEAS_LTXStreamVideoSave"
+                                            | "DEAS_LTX25StreamVideoSave"
                                             | "DEAS_WanStreamVideoSave"
                                             | "DEAS_H3FaceRefineStreamSave"
                                             | "DEAS_H3FaceRefineSave"
