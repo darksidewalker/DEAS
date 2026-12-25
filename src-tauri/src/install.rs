@@ -4233,6 +4233,86 @@ mod tests {
         assert!(engine.plan(o).is_err());
         engine.shutdown_backend();
     }
+    /// The storage path typed by hand; `update()` records the canonical spelling of the interpreter.
+    #[cfg(windows)]
+    fn reopen_typed(
+        typed: impl Fn(&str) -> String,
+        updated: bool,
+        python: &str,
+    ) -> Result<bool, String> {
+        let tmp = scratch();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        for name in [
+            "runtime/python",
+            "ComfyUI",
+            VENV_BIN,
+            "home",
+            "cache",
+            "config",
+            "tmp",
+        ] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        for name in ["ComfyUI/main.py", VENV_PYTHON, "venv/pyvenv.cfg"] {
+            std::fs::write(root.join(name), "owned fixture; never executed").unwrap();
+        }
+        let typed = typed(root.to_str().unwrap());
+        let mut r = request(&root);
+        r.storage_path = typed.clone();
+        let persisted = Plan {
+            gguf_ref: None,
+            preview_ref: None,
+            reopen_id: None,
+            repair: None,
+            id: uuid::Uuid::new_v4().to_string(),
+            request: r.clone(),
+            steps: vec![],
+            warnings: vec![],
+            unsupported_options: vec![],
+            can_execute: true,
+            hardware: None,
+            torch: Some(torch_profile::cpu()),
+        };
+        let recorded = if updated { root.clone() } else { typed.into() };
+        for (name, value) in [
+            ("deas-plan.json", serde_json::to_value(&persisted).unwrap()),
+            (
+                "deas-install.json",
+                serde_json::json!({
+                    "planId": persisted.id, "backend": "cpu", "hardware": null,
+                    "torchProfile": persisted.torch, "python": recorded.join(python),
+                    "generationReady": false
+                }),
+            ),
+        ] {
+            std::fs::write(root.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
+        }
+        Engine::default().plan(r).map(|p| p.reopen_id.is_some())
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_typed_storage_path_reopens_after_an_install_and_after_an_update() {
+        for updated in [false, true] {
+            for typed in [
+                str::to_owned,
+                |p: &str| p.replace('\\', "/"),
+                str::to_lowercase,
+            ] {
+                assert_eq!(
+                    reopen_typed(typed, updated, VENV_PYTHON),
+                    Ok(true),
+                    "updated={updated}"
+                );
+            }
+        }
+        // Another interpreter, inside or outside the environment, is still refused.
+        for python in ["runtime/python.exe", "../venv/Scripts/python.exe"] {
+            assert!(
+                reopen_typed(str::to_owned, true, python).is_err(),
+                "{python}"
+            );
+        }
+    }
     #[cfg(windows)]
     #[test]
     fn existing_environment_reopens_non_verbatim_windows_path_without_changing_manifests() {

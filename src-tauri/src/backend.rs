@@ -280,6 +280,19 @@ pub(crate) fn read_owned(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
+/// The recorded interpreter is this environment's `venv` one. Installing records the storage path as
+/// it was typed, an update its canonical spelling (`x:/ai` / `X:\AI`), so folders are compared by
+/// identity. The interpreter's own link target is never followed: it leads out of the venv on Linux.
+fn is_environment_python(root: &Path, python: &str) -> bool {
+    let python = Path::new(python);
+    let levels = Path::new(VENV_PYTHON).components().count();
+    let Some(recorded) = python.ancestors().nth(levels) else {
+        return false;
+    };
+    python == recorded.join(VENV_PYTHON)
+        && (recorded == root
+            || matches!((dunce::canonicalize(recorded), dunce::canonicalize(root)), (Ok(a), Ok(b)) if a == b))
+}
 impl Approved {
     pub(crate) fn plan(&self) -> &Plan {
         &self.plan
@@ -298,11 +311,9 @@ impl Approved {
         let manifest: serde_json::Value =
             serde_json::from_slice(&install_bytes).map_err(|e| e.to_string())?;
         if manifest["planId"] != plan.id
-            || manifest["python"]
-                != root
-                    .join(VENV_PYTHON)
-                    .to_str()
-                    .ok_or("Invalid Python path")?
+            || !manifest["python"]
+                .as_str()
+                .is_some_and(|python| is_environment_python(root, python))
             || manifest["backend"] != expected["request"]["backend"]
             || manifest["hardware"] != expected["hardware"]
             || manifest["torchProfile"] != expected["torch"]

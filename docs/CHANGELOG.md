@@ -33,6 +33,7 @@
 - **Fixed: a second Run pressed quickly was refused** ("Workbench jobs are in flight or unknown") and lost, and so was every Run while Clean, Deep or Stems worked on a sound. Such a Run now waits for its turn; **Stop** ends it.
 - **Fixed: one missed answer from ComfyUI no longer marks a running job as failed.** A TVE enhancement, a Continuity join and Auto Refine keep waiting through a short gap (issue #84), and give up only when no clear answer comes for a longer time.
 - **Fixed: jobs turned *unknown* and could not be stopped while very large workflows waited in the Comfy tab's queue.** ComfyUI repeats every waiting workflow in its answer, and DEAS refused answers over 1 MB; the queue may now be up to 64 MB.
+- **Fixed on Windows: after an update, an environment whose path had been typed by hand could not be opened again** ("Owned install manifest does not match approved plan"), because the path was compared letter by letter (`x:/ai/deas`, `X:\AI\deas`). Folders are now compared by identity; an environment already affected opens again.
 
 ## 0.4.31
 
