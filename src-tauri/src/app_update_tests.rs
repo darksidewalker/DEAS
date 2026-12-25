@@ -700,7 +700,14 @@ fn version_record_round_trips_and_falls_back_to_running() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("deas-app.json");
     super::write_version(Some(&path), "v0.4.29");
-    assert_eq!(super::read_version(Some(&path), "0.4.0"), "v0.4.29");
+    assert_eq!(super::read_version(Some(&path), "0.4.0"), "0.4.29");
+    // After the restart, and after a newer DEAS was installed another way, nothing is waiting.
+    assert_eq!(super::read_version(Some(&path), "0.4.29"), "0.4.29");
+    assert_eq!(super::read_version(Some(&path), "0.4.30"), "0.4.30");
+    // Records of earlier versions still hold the release tag.
+    std::fs::write(&path, r#"{"version":"v0.4.29"}"#).unwrap();
+    assert_eq!(super::read_version(Some(&path), "0.4.29"), "0.4.29");
+    assert_eq!(super::read_version(Some(&path), "0.4.9"), "0.4.29");
     assert_eq!(
         super::read_version(Some(&dir.path().join("missing.json")), "0.4.0"),
         "0.4.0",

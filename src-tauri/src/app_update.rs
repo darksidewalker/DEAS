@@ -858,20 +858,30 @@ fn write_version(path: Option<&std::path::Path>, tag: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    let version = plain_version(tag);
     let _ = std::fs::write(
         path,
-        serde_json::to_vec(&serde_json::json!({ "version": tag })).unwrap_or_default(),
+        serde_json::to_vec(&serde_json::json!({ "version": version })).unwrap_or_default(),
     );
 }
 
+/// Release tags carry a `v`, the running build does not.
+fn plain_version(tag: &str) -> &str {
+    tag.strip_prefix('v').unwrap_or(tag)
+}
+
+/// The recorded build while it waits for a restart. A record that is not newer than the running
+/// build is spent: that restart happened, or the person installed a newer DEAS another way.
 fn read_version(path: Option<&std::path::Path>, running: &str) -> String {
+    let parts = |version: &str| -> Option<Vec<u64>> {
+        version.split('.').map(|part| part.parse().ok()).collect()
+    };
     path.and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|value| {
-            value
-                .get("version")
-                .and_then(|v| v.as_str())
-                .map(String::from)
+            // Records written before this strip still hold the tag.
+            let recorded = plain_version(value.get("version")?.as_str()?).to_owned();
+            (parts(&recorded)? > parts(running)?).then_some(recorded)
         })
         .unwrap_or_else(|| running.to_string())
 }
