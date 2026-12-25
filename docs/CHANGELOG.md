@@ -73,6 +73,7 @@
 - **Fixed on Windows: Undo in Review was stuck after a delete.** The Recycle Bin message appears once, and the next Undo goes on with the file before it.
 - **Fixed: with more than 5,000 files below a folder, the newest could be missing from the list.** The list is still limited to 5,000, and those are now the newest ones.
 - **Fixed: songs longer than about 65 seconds had no waveform.**
+- **Fixed: video and audio tiles could stay without a picture or waveform until DEAS was restarted**, when many were read at once. They now ask again while they are on screen.
 
 ## 0.4.31
 
