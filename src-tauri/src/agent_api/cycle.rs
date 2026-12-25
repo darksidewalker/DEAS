@@ -3431,6 +3431,7 @@ where
     // stall clock only runs while the job has NEVER been seen running, so a live
     // render keeps its full [`ROW_DEADLINE_MS`] lease.
     let mut queued_since: Option<Instant> = None;
+    let mut seen_started = false;
     // D1 (LEG AF3-D1, review rework): the last observed non-terminal word, and when the
     // poll first saw it. The progress clock RESTARTS on every word change, so only a word
     // whose CLASS carries a bound ([`progress_bound_for_word`]) and never moves can trip
@@ -3472,7 +3473,7 @@ where
         let changed = last_word != Some(observed);
         if changed {
             last_word = Some(observed);
-            word_since = Some(started);
+            word_since = Some(Instant::now());
             same_word_ticks = 0;
             logs::push(
                 Source::Deas,
@@ -3501,12 +3502,19 @@ where
             );
         }
         same_word_ticks += 1;
-        if word == "queued" {
-            // The first queued sighting starts the stall clock; later queued ticks
-            // read it. Any non-queued word leaves the stamp frozen — a job that
-            // started and fell back to `queued` (a posture the stock driver does
-            // not answer) never re-arms the stall; the row deadline carries it.
-            queued_since = Some(queued_since.unwrap_or(started));
+        match observed {
+            // The first queued sighting starts the stall clock; later queued ticks read it.
+            "queued" if !seen_started => {
+                queued_since = Some(queued_since.unwrap_or_else(Instant::now));
+            }
+            // `unknown` is a blind tick: it proves neither a start nor a stall.
+            "queued" | "unknown" => {}
+            // The job started: the queued bound is over for good, also if the word falls
+            // back to `queued`; the row deadline carries it from here.
+            _ => {
+                seen_started = true;
+                queued_since = None;
+            }
         }
         if started.elapsed() >= Duration::from_millis(deadline_ms) {
             logs::push(
@@ -3520,8 +3528,9 @@ where
         // W4-E: the stall bound sits behind the row-decline check on purpose — a
         // row deadline shorter than the stall bound (the injected drill class)
         // still answers the W2 deadline law first, never the stall.
-        if queued_since
-            .is_some_and(|since| since.elapsed() >= Duration::from_millis(queued_stall_ms))
+        if observed == "queued"
+            && queued_since
+                .is_some_and(|since| since.elapsed() >= Duration::from_millis(queued_stall_ms))
         {
             logs::push(
                 Source::Deas,
@@ -3537,14 +3546,16 @@ where
         // film row is never scoped-cancelled by a progress bound. Still behind the same two
         // checks for the same reason (an injected shorter deadline answers W2/W4-E first).
         if let Some(bound) = bound_ms {
-            if word_since.is_some_and(|since| since.elapsed() >= Duration::from_millis(bound)) {
+            let unchanged = word_since.map_or(Duration::ZERO, |since| since.elapsed());
+            if unchanged >= Duration::from_millis(bound) {
+                let unchanged_ms = unchanged.as_millis() as u64;
                 logs::push(
                     Source::Deas,
                     &format!(
-                        "agent-api: row poll {subject} ended on the {bound} ms word-stall bound with the word unchanged at '{observed}' for {elapsed_ms} ms"
+                        "agent-api: row poll {subject} ended on the {bound} ms word-stall bound with the word unchanged at '{observed}' for {unchanged_ms} ms"
                     ),
                 );
-                return RowPoll::WordStalled(observed, elapsed_ms, bound);
+                return RowPoll::WordStalled(observed, unchanged_ms, bound);
             }
         }
         tokio::time::sleep(Duration::from_millis(gap_ms)).await;
@@ -9191,6 +9202,40 @@ mod tests {
             !detail.contains("cancel problem"),
             "the verbs acked, so no problem note: {detail}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_started_or_briefly_unseen_job_keeps_its_full_row_deadline() {
+        let _gate = crate::resources::fence_test_gate();
+        // `first`, then 200 ms of `running`, then `then`, then the job succeeds.
+        let poll = |first: &'static str, then: &'static str, queued_ms: u64, unknown_ms: u64| async move {
+            let mut words = vec![first];
+            words.extend(std::iter::repeat_n("running", 20));
+            words.extend([then, "succeeded"]);
+            let mut ticks = words.into_iter();
+            poll_row(
+                || {
+                    let word = ticks.next().unwrap_or("succeeded");
+                    async move { Ok(json!({ "state": word })) }
+                },
+                10,
+                600_000,
+                queued_ms,
+                unknown_ms,
+                ROW_RUNNING_STALL_MS,
+                "drill-job",
+                &TERMINAL_ROW_WORDS,
+            )
+            .await
+        };
+        // First seen queued: the queued bound ends when the job starts, for good.
+        for then in ["running", "queued"] {
+            let answer = poll("queued", then, 100, 600_000).await;
+            assert!(matches!(answer, RowPoll::Terminal(_)), "{then}: {answer:?}");
+        }
+        // One missed status read after a long render: the bound counts from that read.
+        let answer = poll("running", "unknown", 600_000, 100).await;
+        assert!(matches!(answer, RowPoll::Terminal(_)), "{answer:?}");
     }
 
     #[tokio::test]

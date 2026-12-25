@@ -74,6 +74,7 @@
 - **Fixed: with more than 5,000 files below a folder, the newest could be missing from the list.** The list is still limited to 5,000, and those are now the newest ones.
 - **Fixed: songs longer than about 65 seconds had no waveform.**
 - **Fixed: video and audio tiles could stay without a picture or waveform until DEAS was restarted**, when many were read at once. They now ask again while they are on screen.
+- **Fixed (Agent API): healthy long renders were cancelled.** A job that was still waiting when DEAS first looked was ended after 10 minutes although it was running, and one missed status check after 3 minutes ended a job too. Both limits now count only the time that the job really waits or is out of sight.
 
 ## 0.4.31
 
