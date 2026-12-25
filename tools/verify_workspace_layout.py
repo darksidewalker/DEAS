@@ -82,6 +82,7 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
   native_backend_status:{state:'stopped',endpoint:null,logs:[],error:null,generationReady:false},
   native_analysis_overview:{runtimeReady:false,install:{running:false,stage:'',downloaded:0,total:0,error:null},taggers:[],unusable:[],defaultSize:0,runtimeSize:0,toolsSize:0},
   native_chat_list:[],native_chat_settings:{search:'off',searxngUrl:''},native_logs:[],
+  native_chat_context:{limit:null,used:0,askAt:0.7,fullAt:0.95,parts:{conversation:0,pictures:0,summary:0,instructions:0,work:0,search:0},canCompact:false,canContinue:false},
   native_spellcheck_status:{available:true,installed:true},native_spellcheck_check:[],
   native_jobs_history:{schemaVersion:1,records:[],readOnly:false,error:null},
   native_wildcard_library:JSON.stringify({categories:[]}),

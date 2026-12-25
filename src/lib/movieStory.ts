@@ -4,7 +4,7 @@
  * manual content is never overwritten, every change is a revision, and stale/rerun bookkeeping reuses the manifest core. Nothing here
  * sends anything: `plannerRequest` only builds the text and states what it contains so the caller can disclose the transfer first.
  */
-import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, arrangeScenes, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
+import { staleMovedScenes, BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, arrangeScenes, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
 
 /** Where the planner puts a pool file: index into `MovieManifest.media`, as a reference or a frame. */
 export interface PlannedInput { media: number; role: 'reference' | 'first' | 'last' }
@@ -462,7 +462,7 @@ export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}
   // Media kept in every scene go into every scene the plan made or changed (made scenes stay as they are).
   next = ensureEverywhere(next, i => i.state !== 'done').movie;
   const total = Math.round(segs(next).reduce((a, i) => a + (i.seconds ?? 0), 0) * 1000) / 1000;
-  return total > 0 ? { ...next, targetSeconds: total } : next;
+  return staleMovedScenes(m, total > 0 ? { ...next, targetSeconds: total } : next);
 }
 export type { MovieItem };
 

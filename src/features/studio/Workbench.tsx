@@ -5,6 +5,7 @@ import { ReferenceAssignmentBar } from './ReferenceAssignmentBar';
 import { StudioSelectionTools } from './StudioSelectionTools';
 import { BulkFamilyDialog,familyEditable } from './BulkFamilyDialog';
 import { useModelOrganization } from '../../lib/modelOrganization';
+import { refreshModelIndex } from '../downloads/installedListing';
 import { MODEL_LIBRARY_UPDATED,applyLibraryUpdate,backendIndexGap,backendModelNameKey,modelPathKey,type ModelLibraryUpdate } from '../../lib/modelLibrary';
 import { ModelPreview } from '../../components/models/ModelPreview';
 import { PromptNotesPanel } from './PromptNotesPanel';
@@ -18,6 +19,7 @@ import { backendErrorText } from '../../lib/backendErrors';
 import { modelVariant } from '../../lib/movieRender';
 import '../../components/setup/search.css';
 import { type DownloadStatus } from '../../lib/downloads';
+import { isStudioCollection } from '../../lib/preferences';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -47,12 +49,12 @@ import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, type Continui
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
 import { LyingSigmaControls } from './LyingSigmaControls';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
-import { scanModels, type LocalModel } from '../../lib/models';
+import { scanModels, writeModelFamily, type LocalModel } from '../../lib/models';
 import { ModelFolderTree } from '../../components/ModelFolderTree';
 import { NumberField } from '../../components/NumberField';
 import { ModelSortControl } from '../../components/ModelSortControl';
 import { isModelSort, sortModels, useModelUsage, recordModelUse, modelUsageKey } from '../../lib/modelBrowsing';
-import { ModelMetadataTarget, ModelDeclaredBadge, useModelMetadataUpdates } from '../../components/models/ModelMetadataEditor';
+import { ModelMetadataTarget, ModelDeclaredBadge, publishModelFamily, useModelMetadataUpdates } from '../../components/models/ModelMetadataEditor';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { componentFiles, componentFilesNamed, componentMiss, defaultComponentOverrides, isComponentOverrides, type ComponentSlot } from '../../lib/modelComponents';
 import { liveAssignment } from '../../lib/modelAssignments';
@@ -79,9 +81,9 @@ import { activeDials, DIAL_FAMILY_H3, dialCatalog, dialCurveConflicts, dialGate,
 import { ReferencePeople, ReferencesPanel, referenceKey, directorTags, firstVisualRef, forgeLabels, h3ForgeContext, prefillItems, h3Full, over, refCounts, refsProblem, type RefAdd, type RefMod, type VideoRef } from './ReferencesPanel';
 import { mediaTypes, mediaViews, VideoStill, type MediaAction, type MediaRoots, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
 import { MediaPanel, MediaControls } from '../media/MediaPanel';
-import { describeMedia, dropCssPoint, exportWithoutMetadata, itemFromEntry, dragItem, draggedItem, MEDIA_DRAG, MEDIA_IMAGE_DRAG, normalizedMediaPath, relativeMediaPath, relocatedJob, relocatedMediaItem, sameMediaSrc, sendToTve, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
+import { describeMedia, dropCssPoint, exportWithoutMetadata, itemFromEntry, dragItem, draggedItem, MEDIA_DRAG, MEDIA_IMAGE_DRAG, normalizedMediaPath, relativeMediaPath, relocatedJob, relocatedMediaItem, sameMediaPath, sameMediaSrc, sendToTve, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { isBoolean, isString, oneOf, readPref, writePref, usePref, PreferencePersistenceContext, resetStudioPreferences, captureStudioSettings, applyStudioSettings } from '../../lib/preferences';
-import { ProjectBar } from '../projects/ProjectBar';
+import { ProjectBar, type ProjectChange } from '../projects/ProjectBar';
 import type { ImageDraft, ProjectSnapshot } from '../../lib/projects';
 import { JobOutputPreview } from './JobOutputPreview';
 import { GenerationMetadata } from './GenerationMetadata';
@@ -93,7 +95,10 @@ import { formatEta, observeStep, stepRemaining, type StepEta } from './stepEta';
 import { generationSettings, readImageMetadata, type GenerationSettings } from '../../lib/imageMetadata';
 import { outputNamingTemplate, outputPrefix } from '../../lib/outputNaming';
 import { OptionsPanel, defaultOptions, isOptionsPref, parseSigmas, runOptions } from './OptionsPanel';
-import { families, type Family } from './workbenchFamilies';
+import { familyOfModel, type Family } from './workbenchFamilies';
+import { RecipeProfilesDialog } from './RecipeProfilesDialog';
+import { useRecipeProfiles } from './useRecipeProfiles';
+import { slotFiles, type RecipeProfile } from '../../lib/recipeProfiles';
 import { useBlobSrc } from './useBlobSrc';
 import { useMediaFault } from './useMediaFault';
 import { useReferenceDraft } from './useReferenceDraft';
@@ -112,6 +117,7 @@ import { StudioImageEditor, copyImageLayer, type EditorHandle, type EditorSnapsh
 import { ImageViewer } from './ImageViewer';
 import { StarMediaButton } from '../media/StarMediaButton';
 import { CompareView } from './CompareView';
+import { openVideoTool } from '../../lib/videoTools';
 import { PromptOverlay } from './PromptOverlay';
 import { PromptTextarea } from './PromptTextarea';
 import { createPortal } from 'react-dom';
@@ -232,7 +238,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [wildcardLoading,setWildcardLoading]=useState(false);
  const [wildcardLibraryError,setWildcardLibraryError]=useState('');
  const [wildcardRevision,setWildcardRevision]=useState(0);
- const [customVariables]=usePref('studio.run.customVariables','{}',isString);
+ const [customVariables,setCustomVariables]=usePref('studio.run.customVariables','{}',isString);
  useEffect(()=>{setWildcardLibrary(null);setWildcardLibraryError('');
   if(!native||!endpoint.trim()){setWildcardLibraryError(t('wildcards.noBackend'));return;}
   let live=true;setWildcardLoading(true);
@@ -256,6 +262,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [modelIdentity,setModelIdentity]=useState('');
  const identity=(m:LocalModel)=>JSON.stringify([m.category,m.path,m.name]);
  const [loraSetsOpen,setLoraSetsOpen]=useState(false);
+ const [profilesOpen,setProfilesOpen]=useState<{model?:LocalModel}|null>(null);
  const [loras,setLoras]=usePref<Lora[]>('studio.run.loras',[],isLoras);
  // Outside `studio.run.`: a per-LoRA memory, not a run setting, so presets, drafts and Reset leave it alone.
  const [loraStrengths,setLoraStrengths]=usePref<Record<string,number>>('studio.loraStrengths',{},isLoraStrengths);
@@ -267,7 +274,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  // Manual picks for split-checkpoint companion slots (Wan 2.2 low noise), keyed by slot id.
  const [slotModels,setSlotModels]=usePref<Record<string,string>>('studio.run.video.slotModels',{},(v:unknown):v is Record<string,string>=>!!v&&!Array.isArray(v)&&typeof v==='object'&&Object.values(v).every(x=>typeof x==='string'));
  const [animaLoraRemap,setAnimaLoraRemap]=usePref('studio.run.animaLoraRemap',false,isBoolean);
- const {imageRefs,setImageRefs,imageRefmods,setImageRefmods,lastFrame,setLastFrame,sourceVideo,setSourceVideo,sourceVideoSize,setSourceVideoSize,lastOnlySrc,setLastOnlySrc,framePeople,setFramePeople,refs,setRefs,refmods,setRefmods,clearVideoInputs,relocateReferences,dropReferences}=useReferenceDraft(media);
+ const {imageRefs,setImageRefs,imageRefmods,setImageRefmods,lastFrame,setLastFrame,sourceVideo,setSourceVideo,sourceVideoSize,setSourceVideoSize,lastOnlySrc,setLastOnlySrc,framePeople,setFramePeople,refs,setRefs,refmods,setRefmods,clearVideoInputs,holdReferences,returnReferences,relocateReferences,dropReferences}=useReferenceDraft(media);
  // The Director still is a NAMED opt-in, not a side effect of a filled lane (`h3Edit.ref2img`): off, the
  // picture edit stays the stock arm exactly as upstream; on, it runs through MiniMaxH3Director, which owns
  // the RefMod lane, the free canvas and denoise 1. Default off is the whole point of the switch.
@@ -412,7 +419,7 @@ const referencesButton=useRef<HTMLButtonElement>(null);
  // Off by default; denoise/crop/feather start from the reference node's defaults (unverified on H3 quality).
  const [faceRefine,setFaceRefine]=usePref<FaceRefineSettings>('studio.run.faceRefine',{auto:false,denoise:0.25,cropFactor:2.5,feather:6,prompt:'',minFace:24},isFaceRefineSettings);
  // Off: every kept draft is a latent file on disk.
- const [keepDraft,setKeepDraft]=usePref('studio.run.h3KeepDraft',false,isBoolean);
+ const [keepDraft,setKeepDraft]=usePref('studio.run.h3KeepLatent',false,isBoolean);
  const [imageFaceRefine,setImageFaceRefine]=usePref('studio.run.imageFaceRefine',false,isBoolean);
  const [samBusy,setSamBusy]=useState(false);const [samStatus,setSamStatus]=useState('');
  const [masked,setMasked]=useState(false);
@@ -466,12 +473,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const indexGap=dockTab==='models'&&native&&modelsDir&&choices&&models&&!scanning
   ?backendIndexGap(models,{checkpoints:choices.checkpoints,diffusionModels:choices.diffusionModels}):'';
  const indexGapCount=indexGap?indexGap.split('\n').length:0;
- useEffect(()=>{const receive=(event:Event)=>{const change=(event as CustomEvent<ModelLibraryUpdate>).detail;if(!modelsDir||modelPathKey(change.root)!==modelPathKey(modelsDir))return;if(modelLoading.current)libraryChanges.current.push(change);setModels(old=>old?applyLibraryUpdate(old,change):change.models??old);if(change.models&&endpoint.trim())void refreshChoices(false);};window.addEventListener(MODEL_LIBRARY_UPDATED,receive);return()=>window.removeEventListener(MODEL_LIBRARY_UPDATED,receive);},[modelsDir,endpoint,refreshChoices]);
+ useEffect(()=>{const receive=(event:Event)=>{const change=(event as CustomEvent<ModelLibraryUpdate>).detail;if(!modelsDir||modelPathKey(change.root)!==modelPathKey(modelsDir))return;if(modelLoading.current)libraryChanges.current.push(change);setModels(old=>old?applyLibraryUpdate(old,change):change.complete??change.models??old);if((change.models||change.complete)&&endpoint.trim())void refreshChoices(false);};window.addEventListener(MODEL_LIBRARY_UPDATED,receive);return()=>window.removeEventListener(MODEL_LIBRARY_UPDATED,receive);},[modelsDir,endpoint,refreshChoices]);
  // Remembered picks are only valid while the folder still holds them.
  const byName=(a:LocalModel,b:LocalModel)=>a.name.localeCompare(b.name);
  // Tiles show the file name without folder (the tree shows it) and model extension; the full name stays the accessible name.
  const shortName=(n:string)=>(n.split(/[\\/]/).pop()??n).replace(/\.(safetensors|sft|ckpt|pt|pth|gguf)$/i,'');
- const familyOf=(m?:LocalModel)=>m?.family?families.get(m.family):undefined;
+ const familyOf=familyOfModel;
  // Content-detected components take precedence; unknown formats retain the family filename hints.
  const parts=(f?:Family)=>f?.loader==='diffusion'?{encoders:componentFiles(models??[],f,'textEncoders',componentOverrides.textEncoders),vaes:componentFiles(models??[],f,'vaes',componentOverrides.vaes),audioVaes:componentFiles(models??[],f,'audioVaes',componentOverrides.audioVaes),projections:componentFiles(models??[],f,'textProjections',componentOverrides.textProjections)}:null;
  // Wan 2.2 and other multi-file checkpoints: the family declares model slots. The primary slot is
@@ -567,7 +574,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const model=checkpointPref?(modelIdentity?usable.find(m=>m.name===checkpointPref&&identity(m)===modelIdentity):usable.find(m=>m.name===checkpointPref)):usable[0];
  const checkpoint=model?.name??'';
  const savedModel=allModels.find(m=>m.name===checkpointPref&&(!modelIdentity||identity(m)===modelIdentity));
- const unavailableModelReason=checkpointPref&&!model?(savedModel?t(pipeBlocked(savedModel)):t('studio.quick.unavailable',{names:checkpointPref})):'';
+ const unavailableModelReason=checkpointPref&&!model?(savedModel?t(pipeBlocked(savedModel)):t(models?'studio.run.fileGone':'studio.quick.unavailable',{name:checkpointPref,names:checkpointPref})):'';
  // Issue #68: a listed file no pipeline can run is named with its reason in the picker instead of vanishing (the saved pick already shows its own reason).
  const notOffered=allModels.filter(m=>!(unavailableModelReason&&m===savedModel)&&pipelines.every(p=>blocked(m,p)));
  const family=familyOf(model);
@@ -701,7 +708,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const audioVae=video.audioVae||recommended?.audioVaes[0]||'';
  /** The spatial upscaler the picker shows: a run sends this same file, never an empty value the picker hides. */
  const spatialUpscaler=video.upscaler||choices?.latentUpscaleModels?.[0]||'';
- const faceRefineBlock:H3FaceRefineBlock={samCheckpoint:sam.checkpoint,prompt:faceRefine.prompt.trim()||positive,threshold:sam.threshold,maxObjects:sam.video.maxObjects,detectInterval:sam.video.detectInterval,...(isVideo&&sam.video.cuts?{sceneThreshold:sam.video.sceneThreshold}:{}),denoise:faceRefine.denoise,cropFactor:faceRefine.cropFactor,feather:faceRefine.feather,...(faceRefine.minFace!==undefined?{minFace:faceRefine.minFace}:{}),...(faceRefine.primaryOnly?{subjects:'primary' as const}:{})};
+ const faceRefineBlock:H3FaceRefineBlock={samCheckpoint:sam.checkpoint,prompt:faceRefine.prompt.trim()||submittedPrompts.positive,threshold:sam.threshold,maxObjects:sam.video.maxObjects,detectInterval:sam.video.detectInterval,...(isVideo&&sam.video.cuts?{sceneThreshold:sam.video.sceneThreshold}:{}),denoise:faceRefine.denoise,cropFactor:faceRefine.cropFactor,feather:faceRefine.feather,...(faceRefine.minFace!==undefined?{minFace:faceRefine.minFace}:{}),...(faceRefine.primaryOnly?{subjects:'primary' as const}:{})};
  const faceRefineMissing=choices?(h3Image?faceRefineStillNodes:faceRefineNodes).filter(node=>!choices.nodes.includes(node)):[];
  // Blockers shared by generation chaining and the explicit action (which also needs a source video).
  const faceRefineSetup=!native?t('studio.sam.native'):!endpoint.trim()?t('studio.samVideo.noBackend'):!choices?t('studio.sam.checking')
@@ -858,7 +865,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // Music omits every image/video dependency; only the YuE2 graph's own nodes, choices and the cover encoder matter.
  const musicEncoders=choices?.audioEncoders??[];
  const musicEncoder=musicEncoderPref||musicEncoders[0]||'';
- const musicNodes=flashFamily?['TextEncodeAceMusicFlash','EmptyAceMusicFlashLatentAudio','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(flash.abc?['AceMusicFlashGenerateABC']:[])]:aceProfile?['KSampler','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(aceProfile.version==='1.0'?['TextEncodeAceStepAudio','EmptyAceStepLatentAudio','ModelSamplingSD3','LatentOperationTonemapReinhard','LatentApplyOperationCFG']:['TextEncodeAceStepAudio1.5','EmptyAceStep1.5LatentAudio','ModelSamplingAuraFlow']),...(aceSplit?['UNETLoader','DualCLIPLoader','VAELoader']:['CheckpointLoaderSimple']),...(activeLoras.length?['LoraLoaderModelOnly']:[])]:['YuE2GenerateMusic','EmptyYuE2LatentAudio','VAEDecodeAudio','SaveAudioAdvanced','ConditioningZeroOut',...(pipeline==='cover'?['LoadAudio','AudioEncoderLoader','SheetSage2AudioToABC']:musicPlanning==='off'?[]:['YuE2GenerateABC'])];
+ const musicNodes=flashFamily?['TextEncodeAceMusicFlash','EmptyAceMusicFlashLatentAudio','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(flash.abc?['AceMusicFlashGenerateABC']:[])]:aceProfile?['KSampler','ConditioningZeroOut','VAEDecodeAudio','SaveAudioAdvanced',...(aceProfile.version==='1.0'?['TextEncodeAceStepAudio','EmptyAceStepLatentAudio','ModelSamplingSD3','LatentOperationTonemapReinhard','LatentApplyOperationCFG']:['TextEncodeAceStepAudio1.5','EmptyAceStep1.5LatentAudio','ModelSamplingAuraFlow']),...(aceSplit?['UNETLoader','DualCLIPLoader','VAELoader']:['CheckpointLoaderSimple']),...(activeLoras.length?['LoraLoaderModelOnly']:[])]:['YuE2GenerateMusic','EmptyYuE2LatentAudio','VAEDecodeAudio','SaveAudioAdvanced','ConditioningZeroOut',...(split?['UNETLoader','CLIPLoader','VAELoader']:[]),...(pipeline==='cover'?['LoadAudio','AudioEncoderLoader','SheetSage2AudioToABC']:musicPlanning==='off'?[]:['YuE2GenerateABC'])];
+ // YuE2 from separate files: the picked model is the diffusion model, encoder and VAE are their own picks.
+ const yueSplit=isMusic&&!aceProfile&&!flashFamily?split:null;
  // An empty Style is an unfinished draft, not an incompatible dependency: it blocks Run without the dependency warning.
  const musicNeedsStyle=isMusic&&!musicStyle.trim();
  // No backend capabilities yet (starting, stopped, unreachable): one calm notice and a disabled Run, never dependency warnings.
@@ -882,8 +891,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    ...(videoPost.derope?.lora&&!choices.loras?.includes(videoPost.derope.lora)?[videoPost.derope.lora]:[]),
    ...(videoPost.loop?.backend==='rife'&&videoPost.loop.model&&!choices.frameInterpolationModels?.includes(videoPost.loop.model)?[videoPost.loop.model]:[])]:[]),
  ];
+ // A LoRA in DEAS's index that the backend does not list would only fail after Run.
+ const backendLoraNames=useMemo(()=>choices?.loras?new Set(choices.loras.map(backendModelNameKey)):null,[choices?.loras]);
+ const unlistedLoras=backendLoraNames?selectedLoras.filter(l=>loraByName.has(backendModelNameKey(l.name))&&!backendLoraNames.has(backendModelNameKey(l.name))):[];
  const unavailable=isMusic?[
   ...(aceSplit&&split?[...(!split.encoders.includes(textEncoder)?[textEncoder||t('studio.run.textEncoder')]:[]),...(!textEncoder2||textEncoder===textEncoder2||!split.encoders.includes(textEncoder2)?[textEncoder2||t('studio.run.textEncoder2')]:[]),...(!split.vaes.includes(vae)?[vae||t('studio.run.vae')]:[])]:[]),
+  ...(yueSplit?[...(!yueSplit.encoders.includes(textEncoder)?[textEncoder||t('studio.run.textEncoder')]:[]),...(!yueSplit.vaes.includes(vae)?[vae||t('studio.run.vae')]:[]),
+   ...(!choices?[]:[...(!choices.diffusionModels?.includes(checkpoint)?[checkpoint]:[]),...(textEncoder&&!choices.textEncoders?.includes(textEncoder)?[textEncoder]:[]),...(vae&&!choices.vaes?.includes(vae)?[vae]:[]),...(!choices.clipTypes?.includes('yue2')?['CLIPLoader: yue2']:[])])]:[]),
   ...(!choices?[]:[...(aceProfile?(aceSplit?[...(!choices.diffusionModels?.includes(checkpoint)?[checkpoint]:[]),...(!choices.dualTextEncoders?.includes(textEncoder)||!choices.dualTextEncoders?.includes(textEncoder2)?[t('studio.components.title')]:[]),...(!choices.dualClipTypes?.includes('ace')?['DualCLIPLoader: ace']:[]),...(!choices.vaes?.includes(vae)?[vae||t('studio.run.vae')]:[])]:!choices.checkpoints.includes(checkpoint)?[checkpoint]:[]):[]),...musicNodes.filter(n=>!choices.nodes.includes(n)),...(!choices.samplers.includes(sampler)?[sampler]:[]),...(!choices.schedulers.includes(scheduler)?[scheduler]:[]),
    ...(pipeline==='cover'&&!musicEncoders.includes(musicEncoder)?[musicEncoder||t('studio.music.needsEncoder')]:[])]),
  ]:[
@@ -894,7 +908,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   ...mossIssues.map(i=>t('studio.run.moss.plain',{name:i.name})),
   ...(imageRefs.length&&!referenceMethod?[t('studio.run.reference.inactive')]:[]),
   ...(imageRefs.length&&referenceMethod?(!choices?[]:(revisionOk?['CLIPVisionLoader','LoadImage','CLIPVisionEncode','unCLIPConditioning']:[promptEncoder,'LoadImage',...(qwenRefs?['ImageScale']:[])]).filter(n=>!choices.nodes.includes(n))):[]),
-  ...((models||choices)?selectedLoras.filter(l=>!loraByName.has(backendModelNameKey(l.name))).map(l=>`LoRA: ${l.name}`):[]),
+  ...((models||choices)?selectedLoras.filter(l=>!loraByName.has(backendModelNameKey(l.name))).map(l=>models?t('studio.run.fileGone',{name:`LoRA: ${l.name}`}):`LoRA: ${l.name}`):[]),
+  ...unlistedLoras.map(l=>`${t('modelCheck.reason.missingModel')}: LoRA: ${l.name}`),
  ...allLoraModels.filter(m=>(checkLoraForExecution(m).compatibility==='blocked'||!supportedLoraFormat(m))&&selectedLoras.some(l=>backendModelNameKey(l.name)===backendModelNameKey(m.name))).map(m=>`${checkLoraForExecution(m).compatibility==='blocked'?modelCheckText(checkLoraForExecution(m),t):t('modelMeta.format')} LoRA: ${m.name}`),
   ...(split&&!split.encoders.includes(textEncoder)?[textEncoder||t('studio.run.textEncoder')]:[]),
   ...(dualClip&&split&&(!textEncoder2||!split.encoders.includes(textEncoder2))?[textEncoder2||t('studio.run.textEncoder2')]:[]),
@@ -966,6 +981,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  for(const entry of companionChecks)if(entry.check.compatibility==='blocked')unavailable.push(`${entry.name}: ${modelCheckText(entry.check,t)}`);
  // A RefMod still samples the Director's own pinned schedule: a partial denoise would reach a row the
  // engine refuses, so Run names it here instead of queueing a job that cannot compile.
+ // The index and the backend disagree about a selected file: one of the two lists is old. Re-read both once per
+ // disagreement, so a deleted file is reported as gone and a new one becomes usable without a manual Reload.
+ const listMismatch=native&&modelsDir&&models&&choices&&!scanning?[...(model&&selectedModelCheck.reasons.some(r=>r.code==='missingModel')&&![...choices.checkpoints,...choices.diffusionModels??[],...choices.ggufDiffusionModels??[]].some(n=>backendModelNameKey(n)===backendModelNameKey(model.name))?[model.path]:[]),...unlistedLoras.map(l=>l.name)].join('\n'):'';
+ useEffect(()=>{
+  if(!listMismatch||!modelsDir)return;
+  void refreshModelIndex(modelsDir,extraModelsKey?extraModelsKey.split('\n'):[]).catch(()=>{}).then(()=>{if(live.current)void refreshChoices(false);});
+ },[listMismatch,modelsDir,extraModelsKey]); // eslint-disable-line react-hooks/exhaustive-deps
  if(selectedModelCheck.compatibility==='blocked'||selectedModelCheck.availability==='missing')unavailable.push(modelCheckText(selectedModelCheck,t));
  const auxiliaryFiles=[
   ...(imagePost&&upscaleModelPref?[{name:upscaleModelPref,category:'upscale_models'}]:[]),
@@ -998,6 +1020,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const canvas=qwenRefs?{width:Math.round(selectedCanvas.width/32)*32,height:Math.round(selectedCanvas.height/32)*32}:selectedCanvas;
  // Post-processing scales both edges and snaps each to the model grid.
  const up=(s:Size):Size=>({width:Math.max(grid,Math.round(s.width*upscale/grid)*grid),height:Math.max(grid,Math.round(s.height*upscale/grid)*grid)});
+ /** The same for a finished picture: a scale that would pass the canvas limit becomes the largest one that fits. */
+ const upWithin=(s:Size):Size=>{
+  const full=up(s),fit=Math.min(upscale,8192/s.width,8192/s.height,Math.sqrt(16_777_216/(s.width*s.height)));
+  const edge=(n:number)=>Math.max(grid,Math.floor(n*fit/grid)*grid);
+  return validCanvas(full)||fit<1?full:{width:edge(s.width),height:edge(s.height)};
+ };
  // Tiled refine: tiles at the model's native size, overlap an eighth of the shorter edge (at least 64 px), all on the model grid.
  const snap=(n:number)=>Math.max(grid,Math.round(n/grid)*grid);
  const tiled=postTiled&&!family?.temporalLatent&&choices?.nodes?.includes('DaSiWaTiledDiffusion')?{tileWidth:snap(modelSize.width),tileHeight:snap(modelSize.height),overlap:snap(Math.max(64,Math.min(modelSize.width,modelSize.height)/8))}:null;
@@ -1030,6 +1058,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   ...(!validCanvas(size)?[t('studio.run.resolution.invalid')]:[])];
  const regenerateProblems=!regenerateEnabled?[]:regenerateGaps(regenerateNodes,regenerateCanvas);
  unavailable.push(...regenerateProblems);
+ const recipeProfiles=useRecipeProfiles({native,endpoint,models:models??[],jobs,ready:!!choices&&!!model&&!scanning&&!unavailable.length,
+  selection:{family:family?.id,model,files:{textEncoders:textEncoder,textEncoders2:textEncoder2,vaes:vae,audioVaes:audioVae,textProjections:textProjection,low:lowModel}}});
  const sizeErrorFor=(continuing=false)=>isMusic?needsInput:inpaint&&source&&(!validCanvas(source)||source.width%grid!==0||source.height%grid!==0)?'studio.editor.sourceSize'
   :needsInput&&!continuing?needsInput
   :moss&&pipeline==='i2i'&&source&&!scaled?.resize&&(source.width%grid!==0||source.height%grid!==0)?'studio.run.moss.resize'
@@ -1089,12 +1119,15 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const ask=chatRender;
   const fail=(error:string)=>onChatRender?.(ask.id,{error});
   if(chatBlocked){fail(chatBlocked);return;}
+  // The model can have been changed while the prompt was written.
+  if(![chatDialect,nativeTarget(chatDialect)].some(d=>d?.toLowerCase()===ask.target.toLowerCase())){fail(t('chat.render.otherModel',{label:ask.label,model:chatDialect??checkpoint}));return;}
   const size=chatRenderSize(ask,modelSize,outputSize,grid);
   if(size===null){fail(t('chat.render.badSize',{aspect:ask.aspect??'',resolution:ask.resolution??''}));return;}
   lastError.current='';
-  void run(undefined,undefined,{positive:ask.positive,negative:ask.negative,...(size?{size}:{})}).then(started=>{
-   if(started)onChatRender?.(ask.id,{job:started.job,width:'width' in started.intent?started.intent.width:0,height:'height' in started.intent?started.intent.height:0,seed:started.intent.seed,checkpoint:'checkpoint' in started.intent?started.intent.checkpoint:started.intent.model});
-   else fail(lastError.current||t('chat.render.notStarted'));
+  // Told as soon as the job exists: Chat follows it, and an automatic refine after it, by itself.
+  const started=(job:JobStatus,intent:DiagnosticImageIntentV1,refined?:Promise<JobStatus|null>)=>onChatRender?.(ask.id,{job,width:intent.width,height:intent.height,seed:intent.seed,checkpoint:intent.checkpoint,...(refined?{refined}:{})});
+  void run(undefined,undefined,{positive:ask.positive,negative:ask.negative,...(size?{size}:{}),started}).then(done=>{
+   if(!done)fail(lastError.current||t('chat.render.notStarted'));
   },e=>fail(e instanceof Error?e.message:String(e)));
  },[chatRender?.id]); // eslint-disable-line react-hooks/exhaustive-deps
  const ratio=aspect==='auto'?(source?source.width/source.height:1):aspect==='custom'?aspectWidth/aspectHeight:Number(aspect.split(':')[0])/Number(aspect.split(':')[1]);
@@ -1103,11 +1136,25 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  function buildImageIntent(naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
   return imageIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,positive,negative,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,wildcard,wildcardEnabled,variables:wildcardVars.lib,
    split:!!split,dualClip,textEncoder2,audioVae,outputSize,up,upscaleModel,sigmas,refineTail:tail(refineDenoise),refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,
-   h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
+   ...(only?{up:upWithin}:{}),h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
+ }
+ /** The pixel size of a picture, read from the file itself. */
+ async function pictureSize(src:string):Promise<Size>{
+  const probe=new Image();await new Promise<void>((resolve,reject)=>{probe.onload=()=>resolve();probe.onerror=()=>reject(new Error(t('studio.editor.insertFailed')));probe.src=src;});
+  return {width:probe.naturalWidth,height:probe.naturalHeight};
+ }
+ /** Refine/Upscale on a shown picture; one whose size no setting states is measured first. */
+ const measuring=useRef(false);
+ async function runPost(only:NonNullable<ReturnType<typeof postFor>>,upscaleOnly=false){
+  if(measuring.current)return;
+  try{let size=only.size;if(!size){measuring.current=true;try{size=await pictureSize(only.src);}finally{measuring.current=false;}}const done=await run({...only,size,...(upscaleOnly?{upscaleOnly}:{})});
+   // The chosen scale did not fit the canvas limit: say which one was used.
+   const fit=upWithin(size);if(done&&fit.width!==up(size).width)setMoreResult(t('studio.run.post.fitted',{scale:String(+(fit.width/size.width).toFixed(2)),chosen:String(upscale),width:String(fit.width),height:String(fit.height)}));}
+  catch(e){setError(e instanceof Error?e.message:String(e));}
  }
  /** `only` = Post-process: the refine/upscale pass alone on that image (an image-to-image job), without a first generation. */
  /** `step` = a continuity planner step (H3): its seconds and action replace the controls, and the finished job's clip is pinned to it. */
- async function run(only?:{image:string;size:Size;src:string;item:MediaItem;upscaleOnly?:boolean},step?:{index:number;all:boolean},chat?:{positive:string;negative:string;size?:Size}):Promise<{job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>{
+ async function run(only?:{image:string;size:Size;src:string;item:MediaItem;upscaleOnly?:boolean},step?:{index:number;all:boolean},chat?:{positive:string;negative:string;size?:Size;started?:(job:JobStatus,intent:DiagnosticImageIntentV1,refined?:Promise<JobStatus|null>)=>void}):Promise<{job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>{
   if(!native||stopLock.current||admissionBlocked||samBusy||nativeRefining||scanning||((step||autoPlan||planRun.current||resolving)&&(!step||serialBlocked)))return;
   if(step&&!continuityOn)return;
   if(!isMusic&&wildcardPacks.pending)return;
@@ -1116,7 +1163,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const editing=!only&&inpaint;
   if(!only&&!chat?.size&&(step?continuitySizeError:sizeError)){setError(t(step?continuitySizeError:sizeError,{multiple:String(grid)}));return;}
   if(editing&&!masked){setError(t('studio.run.edit.needsMask'));return;}
-  const target=up(only?only.size:outputSize);
+  const target=only?upWithin(only.size):up(outputSize);
   const refinePass=post&&!h3Image&&!isVideo;
   if((refinePass||only)&&!validCanvas(target)){setError(t('studio.run.resolution.invalid'));return;}
   const capturedSeed=seedMode==='random'?rollSeed():seed;
@@ -1141,6 +1188,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const from=only?.item??(pipeline==='i2i'?media:null);
   const ticket=beginRun();
   let admitted=false;let started:JobStatus|undefined;
+  let refined:JobStatus|null=null;let settleRefined:((job:JobStatus|null)=>void)|undefined;
   try{
    // Canvas paint is mutable and cannot be structured-cloned.
    for(const layer of layerSnapshot){
@@ -1189,9 +1237,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const job=await runWorkbenchJob(endpoint,Object.freeze(sentRow),ticket.admissionEpoch);
    started=job;
    if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSelectedJob(job.id);if(from)setSources(s=>({...s,[job.id]:from}));setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));}
-   if(automaticSam&&activeRun(ticket)){setSamBusy(true);const result=await autoRefine(endpoint,intent,automaticSam,ticket.admissionEpoch,job.id);if(activeRun(ticket)){if(result.job){addJob(result.job);setSelectedJob(result.job.id);setSelectedOutput(0);}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}}
+   const refining=automaticSam&&activeRun(ticket);
+   chat?.started?.(job,intent,refining?new Promise(resolve=>{settleRefined=resolve;}):undefined);
+   if(refining){setSamBusy(true);const result=await autoRefine(endpoint,intent,automaticSam,ticket.admissionEpoch,job.id);refined=result.job;if(activeRun(ticket)){if(result.job){addJob(result.job);setSelectedJob(result.job.id);setSelectedOutput(0);}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}}
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
-  finally{if(activeRun(ticket))setSamBusy(false);finishRun(ticket,admitted);}
+  finally{settleRefined?.(refined);if(activeRun(ticket))setSamBusy(false);finishRun(ticket,admitted);}
   return started&&{job:started,intent};
  }
  /** Adds one SAM mask layer per target (or for the picked selection); `only` replaces the SAM targets field (Dark Wizards' *Replace what*). Resolves to the number of layers added, undefined when it did not complete. */
@@ -1238,7 +1288,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    if(settings.targets.length&&sam.unavailable)throw new Error(sam.unavailable);
    if(!settings.targets.length&&!selectedMasks.length)throw new Error(t('studio.sam.needsTargets'));
    let sourceSize=size;
-   if(!sourceSize){const probe=new Image();await new Promise<void>((resolve,reject)=>{probe.onload=()=>resolve();probe.onerror=()=>reject(new Error(t('studio.editor.insertFailed')));probe.src=picked!.src;});sourceSize={width:probe.naturalWidth,height:probe.naturalHeight};}
+   if(!sourceSize)sourceSize=await pictureSize(picked!.src);
    const png=sourcePng??await flattenImages([{id:'source',name:picked!.name,src:picked!.src,x:0,y:0,...sourceSize,visible:true}],sourceSize.width,sourceSize.height);
    const sourceImage=await uploadMask(endpoint,png);
    Object.assign(intent,{width:sourceSize.width,height:sourceSize.height,inputImage:sourceImage,denoise:settings.denoise});
@@ -1254,7 +1304,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  function buildMusicIntent(naming:string,capturedSeed:number,sourceAudio?:string):MusicIntentV1{
   if((aceProfile||flashFamily)&&(pipeline!=='t2m'||musicSource))throw new Error(t(blocked(model!,'cover')||'studio.music.needsSource'));
   return musicIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,textEncoder2,style:musicStyle,lyrics:musicLyrics,planning:musicPlanning,duration:musicDuration,generation:musicGeneration,abc:musicAbc,audioEncoder:musicEncoder,
-   flash:flashFamily?flash:undefined,ace:aceProfile?{settings:musicAce,duration:aceDuration,split:aceSplit}:undefined,audioEnhance:audioEnhance.intent},naming,capturedSeed,sourceAudio);
+   split:!!yueSplit,flash:flashFamily?flash:undefined,ace:aceProfile?{settings:musicAce,duration:aceDuration,split:aceSplit}:undefined,audioEnhance:audioEnhance.intent},naming,capturedSeed,sourceAudio);
  }
  async function runMusic(naming:string,capturedSeed:number):Promise<{job:JobStatus;intent:MusicIntentV1}|undefined>{
   if(needsInput){setError(t(needsInput));return;}
@@ -1664,12 +1714,15 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   :!checkpoint||!textEncoder||!vae||!audioVae?t('studio.faceRefine.models')
   :choices&&faceRefineStreamNodes.some(node=>!choices.nodes.includes(node))?t('studio.samVideo.core',{names:faceRefineStreamNodes.filter(node=>!choices.nodes.includes(node)).join(', ')})
   :facesHere&&facesHere.preview.faces.length>0&&facesOff.size===facesHere.preview.faces.length?t('studio.faceTracks.allOff'):'');
+ // The shown video's own prompt: a random wildcard has rolled the word for the next run by now.
+ const shownPrompt=()=>{const made=browsed?undefined:shown?.intent as {positivePrompt?:string;prompt?:string;faceRefine?:{prompt?:string}}|undefined;return made?.positivePrompt??made?.prompt??made?.faceRefine?.prompt;};
  async function refineFaces(){
   if(lock.current||faceRefineUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||!isH3Video(videoFamily))return;
   const capturedSeed=seedMode==='random'?rollSeed():seed;
   const sourcePath=samVideoSource.path,capturedEndpoint=endpoint,skip=facesHere?faceSkip(facesHere.preview,facesOff):undefined;
+  const madeWith=shownPrompt();
   const draft:Omit<H3FaceRefineIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-face-refine',version:1,family:videoFamily,model:checkpoint,textEncoder,vae,audioVae,startSeconds:0,durationSeconds:0,
-   seed:capturedSeed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,outputPrefix:'raw/video/DEAS_face_refine',faceRefine:faceRefineBlock,...(skip?{skip}:{})});
+   seed:capturedSeed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,outputPrefix:'raw/video/DEAS_face_refine',faceRefine:{...faceRefineBlock,prompt:faceRefine.prompt.trim()||madeWith||faceRefineBlock.prompt},...(skip?{skip}:{})});
   const ticket=beginRun();let admitted=false;
   try{
    const sourceVideo=await uploadInput(capturedEndpoint,sourcePath);
@@ -1691,7 +1744,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  async function deropeVideo(){
   if(lock.current||deropeVideoUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||videoFamily!=='minimax-h3')return;
   const sourcePath=samVideoSource.path,capturedEndpoint=endpoint;
-  const draft:Omit<H3DeropeIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-derope',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,prompt:positive,
+  const draft:Omit<H3DeropeIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-derope',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,prompt:shownPrompt()??submittedPrompts.positive,
    seed:seedMode==='random'?rollSeed():seed,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,derope:deropeBlock(deropePref),
    ...(activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(optionsPref.output?{output:optionsPref.output}:{}),outputPrefix:'raw/video/DEAS_derope'});
   const ticket=beginRun();let admitted=false;
@@ -1749,9 +1802,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     }finally{finishRun(ticket,admitted);}
    }});
  const shownOutput=shown&&terminalOutput(shown)&&shown.outputRoot&&shown.outputs[outputIndex]&&shown.intent&&isImageIntent(shown.intent)?outputItem(shown,shown.outputs[outputIndex]):null;
- const postFor=(item:MediaItem)=>shownOutput?.src===item.src&&shown?.intent&&isImageIntent(shown.intent)?{image:'',size:shown.outputs[outputIndex]?.role==='original'?shown.intent:shown.intent.refine??shown.intent,src:shownOutput.src,item:shownOutput}
+ // No `size` when only the file knows it: an RTX or latent upscale changes it after the settings, and a dock file has none.
+ const postFor=(item:MediaItem):{image:string;size?:Size;src:string;item:MediaItem}|null=>shownOutput?.src===item.src&&shown?.intent&&isImageIntent(shown.intent)?{image:'',size:shown.outputs[outputIndex]?.role==='original'?shown.intent:shown.intent.rtxPost?.upscale||shown.intent.latentUpscale?undefined:shown.intent.refine??shown.intent,src:shownOutput.src,item:shownOutput}
   :media?.src===item.src&&inputImage&&source?{image:wizardInput?'':inputImage,size:source,src:media.src,item:media}
-  :item.media==='image'&&item.src&&item.path?{image:'',size:outputSize,src:item.src,item}:null; // any other image (browsed dock file): upload by path, canvas-size target
+  :item.media==='image'&&item.src&&item.path?{image:'',src:item.src,item}:null; // any other image (browsed dock file): upload by path
  // Floating edit buttons over an editable image: a mode makes it the image-to-image source and opens that mode's controls on the left.
  const noEditModel=!allModels.some(m=>!blocked(m,'i2i'));
  // Role edits share the existing media/reference drafts; only LTX's independent source needs another handle.
@@ -1890,7 +1944,15 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   :[];
  // Copy prompt (PLAN L-07 F3): the file's own embedded positive prompt, read on click; the status line says what happened.
  const copyPromptOf=async(path:string)=>{try{const prompt=generationSettings(await readImageMetadata(path))?.positive;if(!prompt){setMoreResult(t('studio.run.metadata.none'));return;}await navigator.clipboard.writeText(prompt);setMoreResult(t('studio.run.metadata.copied'));}catch{setMoreResult(t('studio.run.metadata.copyFailed'));}};
- const mediaActions=(item:MediaItem):MediaAction[]=>[...inputActions(item),...(item.media==='image'?[{label:t('studio.sam.refine'),onClick:()=>void refineObjects(item),blocked:(!native||serialBlocked||admissionBlocked||isVideo||isMusic||!model||(!item.path&&item.src!==media?.src))?t('studio.sam.refineHelp'):sam.targets.length?sam.unavailable||undefined:item.src===media?.src&&masked?undefined:t('studio.sam.needsTargets')}]:[]),...(item.path&&item.media!=='audio'?[{label:t('studio.run.metadata.apply'),onClick:()=>void applyFileSettings(item,'all'),blocked:samVideoOutput(item)?t('studio.samVideo.hint'):(!native||scanning||working||autoPlan||resolving||!!planRun.current)?t('studio.run.metadata.native'):undefined}]:[]),...(item.path?[{label:t('studio.run.exportClean.label'),more:true,hint:t('studio.run.exportClean.hint'),onClick:()=>void exportClean(item.path!),blocked:native?undefined:t('studio.run.exportClean.native')}]:[]),...(onAnalyze&&item.path&&(item.media==='image'||item.media==='video')?[{label:t('analysis.open'),more:true,onClick:()=>onAnalyze(item)}]:[]),...(!beginner&&item.path&&item.media==='video'?[{label:t('studio.tve.send'),more:true,hint:t('studio.tve.sendHint'),onClick:()=>{sendToTve(item);},blocked:native?undefined:t('studio.tve.sendNative')}]:[]),...(item.path&&(item.media==='image'||item.media==='video')?[{label:t('studio.run.metadata.copyPrompt'),more:true,hint:t('studio.run.metadata.copyPromptHint'),onClick:()=>void copyPromptOf(item.path!),blocked:native?undefined:t('studio.run.metadata.native')}]:[])];
+ // Compare videos: a result opens beside what it was made from (Original/Processed, or the job's source clip); any other video opens alone as A.
+ const comparePair=(item:MediaItem):MediaItem[]=>{
+  if(!shown||!shown.outputs.some(o=>sameMediaPath(outputItem(shown,o).path,item.path)))return [item];
+  const other=paired?(sameMediaPath(pairedProcessed&&outputItem(shown,pairedProcessed).path,item.path)?pairedOriginal:pairedProcessed):undefined;
+  const partner=other?outputItem(shown,other):paired?undefined:sources[shown.id];
+  if(partner?.media!=='video'||!partner.path||sameMediaPath(partner.path,item.path))return [item];
+  return other&&other===pairedProcessed?[item,partner]:[partner,item];
+ };
+ const mediaActions=(item:MediaItem):MediaAction[]=>[...inputActions(item),...(item.media==='image'?[{label:t('studio.sam.refine'),onClick:()=>void refineObjects(item),blocked:(!native||serialBlocked||admissionBlocked||isVideo||isMusic||!model||(!item.path&&item.src!==media?.src))?t('studio.sam.refineHelp'):sam.targets.length?sam.unavailable||undefined:item.src===media?.src&&masked?undefined:t('studio.sam.needsTargets')}]:[]),...(item.path&&item.media!=='audio'?[{label:t('studio.run.metadata.apply'),onClick:()=>void applyFileSettings(item,'all'),blocked:samVideoOutput(item)?t('studio.samVideo.hint'):(!native||scanning||working||autoPlan||resolving||!!planRun.current)?t('studio.run.metadata.native'):undefined}]:[]),...(item.path?[{label:t('studio.run.exportClean.label'),more:true,hint:t('studio.run.exportClean.hint'),onClick:()=>void exportClean(item.path!),blocked:native?undefined:t('studio.run.exportClean.native')}]:[]),...(onAnalyze&&item.path&&(item.media==='image'||item.media==='video')?[{label:t('analysis.open'),more:true,onClick:()=>onAnalyze(item)}]:[]),...(item.path&&item.media==='video'?[{label:t('videoCompare.open'),more:true,hint:t('videoCompare.openHint'),onClick:()=>openVideoTool('compare',comparePair(item)),blocked:native?undefined:t('studio.tve.sendNative')},{label:t('videoAssembly.open'),more:true,hint:t('videoAssembly.openHint'),onClick:()=>openVideoTool('assemble',comparePair(item)),blocked:native?undefined:t('studio.tve.sendNative')}]:[]),...(!beginner&&item.path&&item.media==='video'?[{label:t('studio.tve.send'),more:true,hint:t('studio.tve.sendHint'),onClick:()=>{sendToTve(item);},blocked:native?undefined:t('studio.tve.sendNative')}]:[]),...(item.path&&(item.media==='image'||item.media==='video')?[{label:t('studio.run.metadata.copyPrompt'),more:true,hint:t('studio.run.metadata.copyPromptHint'),onClick:()=>void copyPromptOf(item.path!),blocked:native?undefined:t('studio.run.metadata.native')}]:[])];
  // Native Save As prepares a clean copy; replacement needs separate confirmation and cancellation stays silent.
  const exportClean=async(path:string)=>{const ticket=++exportFeedbackEpoch.current;setMoreResult(null);setExportResult(null);try{const saved=await exportWithoutMetadata(path,t('studio.run.exportClean.title'),{title:t('studio.run.exportClean.replaceTitle'),message:t('studio.run.exportClean.replaceMessage')});if(saved&&ticket===exportFeedbackEpoch.current)setExportResult(t('studio.run.exportClean.done',{path:saved.path}));}catch(e){if(ticket===exportFeedbackEpoch.current)setExportResult(t('studio.run.exportClean.failed',{error:e instanceof Error?e.message:String(e)}));}};
  // After every render, so the frame picker always asks the current actions (not a render-time side effect).
@@ -1921,8 +1983,8 @@ const promptTools=forgeContext&&<>
  {/* More: Refine = the refine+upscale pass alone, Upscale = the upscale pass alone (no diffusion) — both use the Post-Processing settings on the shown image. Metadata actions mirror the dock's "use these settings" and add a prompt-only refill. */}
   {/* More stays on every image; Refine/Upscale are disabled with a reason outside the image-model pipelines. */}
   {item.media==='image'&&(()=>{const only=postFor(item);const off=!native||scanning||admissionBlocked||autoPlan||resolving||!!planRun.current||historyProblems.length>0;const metaOff=off||!item.path;const postOff=isVideo||h3Image||!only;return <details className="wb-more" open={moreFor===item.src}><summary data-more aria-haspopup="menu" onClick={e=>{e.preventDefault();setMoreResult(null);setMoreFor(moreFor===item.src?null:item.src);}}>{t('studio.run.more')}<span className="wb-more-caret" aria-hidden="true">▾</span></summary><div className="wb-more-menu">
-   <button type="button" data-run-post disabled={off||postOff} title={t(postOff?'studio.run.post.imageOnly':'studio.run.post.refineHint')} onClick={()=>{if(only)selectMoreAction(true,()=>void run(only));}}>{t('studio.run.post.refine')}</button>
-   <button type="button" data-run-upscale disabled={off||postOff} title={t(postOff?'studio.run.post.imageOnly':'studio.run.post.upscaleHint')} onClick={()=>{if(only)selectMoreAction(true,()=>void run({...only,upscaleOnly:true}));}}>{t('studio.run.post.upscale')}</button>
+   <button type="button" data-run-post disabled={off||postOff} title={t(postOff?'studio.run.post.imageOnly':'studio.run.post.refineHint')} onClick={()=>{if(only)selectMoreAction(true,()=>void runPost(only));}}>{t('studio.run.post.refine')}</button>
+   <button type="button" data-run-upscale disabled={off||postOff} title={t(postOff?'studio.run.post.imageOnly':'studio.run.post.upscaleHint')} onClick={()=>{if(only)selectMoreAction(true,()=>void runPost(only,true));}}>{t('studio.run.post.upscale')}</button>
    <button type="button" data-more-apply disabled={metaOff} title={metaOff?t('studio.run.metadata.native'):t('studio.run.metadata.applyHint')} onClick={()=>selectMoreAction(true,()=>void applyFileSettings(item,'all'))}>{t('studio.run.metadata.apply')}</button>
    <button type="button" data-more-reuse disabled={metaOff} title={metaOff?t('studio.run.metadata.native'):t('studio.run.metadata.reuseHint')} onClick={()=>selectMoreAction(true,()=>void applyFileSettings(item,'prompt'))}>{t('studio.run.metadata.reuse')}</button>{moreActions}</div></details>;})()}
   {item.media==='video'&&(()=>{const off=samVideoOutput(item)||!native||!item.path||scanning||admissionBlocked||autoPlan||resolving||!!planRun.current;const hint=samVideoOutput(item)?t('studio.samVideo.hint'):!native?t('studio.run.metadata.native'):'';return <details className="wb-more" open={moreFor===item.src}><summary data-more aria-haspopup="menu" onClick={e=>{e.preventDefault();setMoreResult(null);setMoreFor(moreFor===item.src?null:item.src);}}>{t('studio.run.more')}<span className="wb-more-caret" aria-hidden="true">▾</span></summary><div className="wb-more-menu">
@@ -2041,6 +2103,21 @@ const promptTools=forgeContext&&<>
   setBrowsed(null);setSelectedJob('');
  };
  const pickModel=(m:LocalModel)=>switchDraft(pipeline,m,true,false,true);
+ /** A recipe profile in Generate: the family is declared on the file, then the ordinary controls get the profile's files and starting values. */
+ const applyRecipeProfile=async(profile:RecipeProfile,file:LocalModel)=>{
+  let target=file;
+  if(file.family!==profile.family){target=await writeModelFamily(file.path,profile.family);publishModelFamily(target);}
+  const recipe=familyOf(target),next=recipe&&(!blocked(target,pipeline)?pipeline:(recipe.pipelines as Pipeline[]).find(p=>!blocked(target,p)));
+  if(!recipe||!next)throw new Error('This recipe cannot run the file');
+  const sameKind=isImagePipe(next)===isImagePipe(pipeline)&&videoPipelines.includes(next)===isVideo&&isMusicPipeline(next)===isMusic;
+  switchDraft(next,target,true,false,sameKind);startingSettings(target);
+  const {files,settings}=profile,open:Partial<Record<ComponentSlot,boolean>>={};
+  for(const [slot,owner] of [['textEncoders','textEncoders'],['textEncoders2','textEncoders'],['vaes','vaes'],['audioVaes','audioVaes'],['textProjections','textProjections']] as const)if(files[slot]&&!slotFiles(recipe,slot,models??[]).matching.includes(files[slot]!))open[owner]=true;
+  setTextEncoder(files.textEncoders??'');setTextEncoder2(files.textEncoders2??'');setVae(files.vaes??'');openAll(open);
+  setVideo(v=>({...v,audioVae:files.audioVaes??'',textProjection:files.textProjections??''}));
+  if(files.low)setSlotModels(old=>({...old,low:files.low!}));
+  applySampling(settings);setHistoryDraft(null);
+ };
  // Dark Wizards: prepare an ordinary draft (model, picture, prompt, size); with `run`, Generate starts that draft afterwards.
  // Grid wizard (UX-22): every cell starts from the draft held before the first cell; a model of another family starts from its
  // own starting settings; the cell's overrides go on top. Remembered per-model drafts are not touched; `restore` puts the draft back.
@@ -2062,7 +2139,7 @@ const promptTools=forgeContext&&<>
   if(!m||pipeBlocked(m)){fail('wizards.handoff.model');return;}
   // A preset line: only the keys that preset stores go onto the held draft (model and pipeline stay the grid's).
   const start=cell.preset?Object.fromEntries(Object.entries(held.settings).map(([key,value])=>[key,Object.hasOwn(cell.preset!.settings,key)&&!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)?mergeSetting(value,cell.preset!.settings[key]):value])):held.settings;
-  if(cell.preset&&Object.keys(cell.preset.settings).some(key=>!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)&&!Object.hasOwn(held.settings,key))){fail('grid.run.preset');return;}
+  if(cell.preset&&Object.keys(cell.preset.settings).some(key=>!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)&&!isStudioCollection(key)&&!Object.hasOwn(held.settings,key))){fail('grid.run.preset');return;}
   if(!applyStudioSettings(start)){fail(cell.preset?'grid.run.preset':'grid.run.restore');return;}
   // A chain that was only prepared would turn the cells into its steps; like any other hand-over, a cell releases it.
   if(moviePlan){setAutoPlan(false);movie.release();}
@@ -2243,7 +2320,7 @@ const promptTools=forgeContext&&<>
  const beginnerCollectionOpened=useRef(false);if(beginner&&beginnerPage==='collection')beginnerCollectionOpened.current=true;
  // Keep technical settings in a separate in-session draft. Prompts and the chosen model
  // are shared; entering beginner never runs, downloads or replaces a running job.
- const beginnerModelKey=useRef(''),beginnerSamplingEdited=useRef(false);
+ const beginnerModelKey=useRef(''),beginnerSamplingEdited=useRef(false),beginnerSizeEdited=useRef(false),projectSize=useRef<{id:string;settings:Record<string,unknown>}|null>(null);
  const beginnerMusicEdited=useRef(new Set<string>());
  const musicSettingPreferenceKeys=['studio.run.music.planning','studio.run.music.maxDuration','studio.run.music.audioEncoder','studio.run.music.abc','studio.run.music.generation','studio.run.music.ace','studio.run.music.ace.duration','studio.run.music.aceProfile'];
  const editMusic=<T,>(index:number,set:(value:T)=>void)=>(value:T)=>{if(beginner)beginnerMusicEdited.current.add(musicSettingPreferenceKeys[index]);set(value);};
@@ -2254,22 +2331,26 @@ const promptTools=forgeContext&&<>
   if(beginner){
    const saved=captureStudioSettings();
    const modeSharedPreferenceKeys=['studio.run.positive','studio.run.checkpoint','studio.run.pipeline','studio.run.aspect','studio.run.resolution',...musicPromptPreferenceKeys];// canvas size is authored intent, like prompt and model
+   // An open project owns its size: it comes back too, unless another one is chosen in Beginner.
+   const sizePreferenceKeys=['studio.run.aspect','studio.run.resolution'];
+   projectSize.current=project?{id:project.id,settings:Object.fromEntries(sizePreferenceKeys.map(key=>[key,saved[key]]))}:null;
    for(const key of modeSharedPreferenceKeys)delete saved[key];
-   advancedSettings.current=saved;beginnerSamplingEdited.current=false;beginnerMusicEdited.current.clear();
+   advancedSettings.current=saved;beginnerSamplingEdited.current=false;beginnerSizeEdited.current=false;beginnerMusicEdited.current.clear();
    advancedReferences.current={imageRefs,refs,refmods,lastFrame,lastOnlySrc,sourceVideo,framePeople,plan:userPlan,ltxPlan,movie:moviePlan?{n:moviePlan.n,enabled:moviePlan.plan.enabled}:undefined};
    clearVideoInputs();setImageRefs([]);setFramePeople({});setUserPlan(p=>({...p,enabled:false}));setLtxPlan(p=>({...p,enabled:false}));if(moviePlan)setPlan(p=>({...p,enabled:false}));
-   setLoras(model&&beginnerLoraDraft.current?.model===identity(model)?beginnerLoraDraft.current.loras:[]);setNegative('');setPost(false);setTve(defaultTve);setDerope(defaultDerope);setDialRows([]);setImageDials({});setRegions([]);setH3Latent(defaultLatent);setLtxLatent(defaultLatent);setWildcardEnabled(false);setOptions(defaultOptions);setLyingSigma({...defaultLyingSigma});setSeedMode('random');setEdit('resample');setTextEncoder('');setVae('');setComponentOverrides(defaultComponentOverrides);
+   setLoras(model&&beginnerLoraDraft.current?.model===identity(model)?beginnerLoraDraft.current.loras:[]);setNegative('');setPost(false);setTve(defaultTve);setDerope(defaultDerope);setDialRows([]);setImageDials({});setRegions([]);setH3Latent(defaultLatent);setLtxLatent(defaultLatent);setStreamDecode(false);setRegenerate(r=>({...r,enabled:false}));setFaceRefine(f=>({...f,auto:false}));setImageFaceRefine(false);setWildcardEnabled(false);setOptions(defaultOptions);setLyingSigma({...defaultLyingSigma});setSeedMode('random');setEdit('resample');setTextEncoder('');setVae('');setComponentOverrides(defaultComponentOverrides);
    // Entering Beginner keeps the user's Steps/CFG; only a model change resets them to family starting values.
    if(model&&!isMusic){startingSettings(model);setSteps(steps);setCfg(cfg);}beginnerModelKey.current=model?identity(model):'';
   }else if(advancedSettings.current){
    // Steps/CFG the user typed in Beginner carry over; automatic family values never overwrite Advanced ones.
    if(beginnerSamplingEdited.current)Object.assign(advancedSettings.current,{'studio.run.steps':steps,'studio.run.cfg':cfg});
+   if(projectSize.current&&projectSize.current.id===project?.id&&!beginnerSizeEdited.current)Object.assign(advancedSettings.current,projectSize.current.settings);
    const authored=captureStudioSettings();
    if(beginnerMusicEdited.current.size&&aceProfile)beginnerMusicEdited.current.add(musicSettingPreferenceKeys[7]);
    for(const key of beginnerMusicEdited.current)advancedSettings.current[key]=authored[key];
    applyStudioSettings(advancedSettings.current);advancedSettings.current=null;const saved=advancedReferences.current;if(saved){setImageRefs(saved.imageRefs);setRefs(saved.refs);setRefmods(saved.refmods);setLastFrame(saved.lastFrame);setLastOnlySrc(saved.lastOnlySrc);setFramePeople(saved.framePeople);setSourceVideo(saved.sourceVideo);setUserPlan(saved.plan);setLtxPlan(saved.ltxPlan);/* Only the switch Beginner turned off: the held chain may be another one by now, or have pinned clips since. */if(saved.movie&&moviePlan?.n===saved.movie.n){const{enabled}=saved.movie;setPlan(p=>({...p,enabled}));}advancedReferences.current=null;}}
  },[beginner]);
- useEffect(()=>{if(!beginner||!model)return;const sameModel=beginnerModelKey.current===identity(model);beginnerModelKey.current=identity(model);const draft=beginnerLoraDraft.current;const allowed=new Set(beginnerLoraModels.map(m=>m.name));setLoras(!isGguf(model.name)&&draft?.model===identity(model)?draft.loras.filter(l=>allowed.has(l.name)):[]);if(!isMusic){startingSettings(model);if(sameModel){setSteps(steps);setCfg(cfg);}}const fromWizard=wizardBeginnerSize.current;if(fromWizard?.model===identity(model)){wizardBeginnerSize.current=null;if(fromWizard.size){setWidth(fromWizard.size.width);setHeight(fromWizard.size.height);setResolution('fixed');}if(fromWizard.cfg!==undefined)setCfg(fromWizard.cfg);if(fromWizard.sampling)applySampling(fromWizard.sampling);if(fromWizard.resolution&&(fromWizard.resolution==='model'||Object.hasOwn(resolutions,fromWizard.resolution)))setResolution(fromWizard.resolution);}const wizardSeconds=fromWizard?.model===identity(model)?fromWizard.seconds:undefined;const videoDefaults=familyOf(model)?.video;setVideo({...defaultVideo,...(videoDefaults?{seconds:videoDefaults.seconds,fps:videoDefaults.fps}:{}),...(wizardSeconds?{seconds:wizardSeconds}:{})});},[beginner,model?.path,model?.name,model?.family]);
+ useEffect(()=>{if(!beginner||!model)return;const sameModel=beginnerModelKey.current===identity(model);beginnerModelKey.current=identity(model);const draft=beginnerLoraDraft.current;const allowed=new Set(beginnerLoraModels.map(m=>m.name));setLoras(!isGguf(model.name)&&draft?.model===identity(model)?draft.loras.filter(l=>allowed.has(l.name)):[]);if(!isMusic){startingSettings(model);if(sameModel){setSteps(steps);setCfg(cfg);}}const fromWizard=wizardBeginnerSize.current;if(fromWizard?.model===identity(model)){wizardBeginnerSize.current=null;if(fromWizard.size||fromWizard.resolution)beginnerSizeEdited.current=true;if(fromWizard.size){setWidth(fromWizard.size.width);setHeight(fromWizard.size.height);setResolution('fixed');}if(fromWizard.cfg!==undefined)setCfg(fromWizard.cfg);if(fromWizard.sampling)applySampling(fromWizard.sampling);if(fromWizard.resolution&&(fromWizard.resolution==='model'||Object.hasOwn(resolutions,fromWizard.resolution)))setResolution(fromWizard.resolution);}const wizardSeconds=fromWizard?.model===identity(model)?fromWizard.seconds:undefined;const videoDefaults=familyOf(model)?.video;setVideo({...defaultVideo,...(videoDefaults?{seconds:videoDefaults.seconds,fps:videoDefaults.fps}:{}),...(wizardSeconds?{seconds:wizardSeconds}:{})});},[beginner,model?.path,model?.name,model?.family]);
  // Only authored intent is shared across restarts. Automatic beginner settings must
  // never overwrite the user's persisted advanced technical defaults.
  useEffect(()=>{if(!beginner||project)return;writePref('studio.run.positive',positive);writePref('studio.run.checkpoint',checkpointPref);writePref('studio.run.pipeline',pipeline);writePref('studio.run.aspect',aspectPref);if(resolutionPref!=='fixed')writePref('studio.run.resolution',resolutionPref);writePref(musicPromptPreferenceKeys[0],musicStyle);writePref(musicPromptPreferenceKeys[1],musicLyrics);},[beginner,project,positive,checkpointPref,pipeline,aspectPref,resolutionPref,musicStyle,musicLyrics]);
@@ -2373,7 +2454,7 @@ const promptTools=forgeContext&&<>
   setFaceRefine(face?{auto,denoise:face.denoise,cropFactor:face.cropFactor,feather:face.feather,prompt:face.prompt,minFace:face.minFace??0,primaryOnly:face.subjects==='primary'}:{...faceRefine,auto});
   if(face)sam.setVideo({checkpoint:face.samCheckpoint,threshold:face.threshold,maxObjects:face.maxObjects,detectInterval:face.detectInterval,cuts:face.sceneThreshold!==undefined,sceneThreshold:face.sceneThreshold??0.3});
  };
- const restoreH3Finish=(u:H3LatentUpscale|H3RegenerateUpscale|undefined)=>{
+ const restoreH3Upscale=(u:H3LatentUpscale|H3RegenerateUpscale|undefined)=>{
   setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
   setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,...(u.regenerate.temporalChunking===false?{temporalChunking:false}:{}),strength:u.regenerate.strength,start:regenerateStartOf(u.regenerate),v:3}:{...regeneratePref,enabled:false});
  };
@@ -2429,7 +2510,7 @@ const promptTools=forgeContext&&<>
    if(v.lowModel)setSlotModels({low:v.lowModel});
    const scaling=h3Scalings.find(x=>x===v.inputScaling);if(scaling)setH3Scaling(scaling);
    if(v.options)setOptions(old=>({...old,...patchesOf(v.options)}));
-   if(v.latentUpscale!==undefined)restoreH3Finish(v.latentUpscale??undefined);
+   if(v.latentUpscale!==undefined)restoreH3Upscale(v.latentUpscale??undefined);
    if(v.videoPost!==undefined){setTve(fromVideoPost(v.videoPost??undefined));setDerope(fromDerope(v.videoPost?.derope));}
    openAll(open);
   }
@@ -2513,7 +2594,10 @@ const promptTools=forgeContext&&<>
    // Music restores only music state; image/video controls keep their current values.
    setMusicStyle(intent.style);setMusicLyrics(intent.lyrics);setMusicPlanning(intent.planning);
    if(isAceMusicIntent(intent)){setAceProfilePref(JSON.stringify([matching.length===1?matching[0].path:undefined,intent.family]));setMusicAce({...intent.ace});setAceDuration(intent.maxDuration);const aceFamily=matching.length===1?familyOf(matching[0]):family,open:Partial<Record<ComponentSlot,boolean>>={};setTextEncoder(keepAuto(aceFamily,'textEncoders',intent.diffusion?.textEncoder,open));setTextEncoder2(keepAuto(aceFamily,'textEncoders',intent.diffusion?.textEncoder2,open,true));setVae(keepAuto(aceFamily,'vaes',intent.diffusion?.vae,open));openAll(open);}
-   else setMusicGeneration({...intent.generation});
+   else {
+    setMusicGeneration({...intent.generation});
+    if(intent.diffusion){const yueFamily=matching.length===1?familyOf(matching[0]):family,open:Partial<Record<ComponentSlot,boolean>>={};setTextEncoder(keepAuto(yueFamily,'textEncoders',intent.diffusion.textEncoder,open));setVae(keepAuto(yueFamily,'vaes',intent.diffusion.vae,open));openAll(open);}
+   }
    if(intent.mode==='t2m'){setMusicDuration({...musicDuration,t2m:intent.maxDuration});if(!isAceMusicIntent(intent)&&intent.abc)setMusicAbc({...intent.abc});}
    else {setMusicDuration({...musicDuration,cover:intent.maxDuration});setMusicEncoder(intent.audioEncoder);}
    fixedSeed(intent.seed);setCheckpoint(intent.checkpoint);setSteps(intent.steps);setCfg(intent.cfg);setSampler(intent.sampler);setScheduler(intent.scheduler);setOptions({...value.options,outputNaming:outputNamingTemplate(optionsPref.outputNaming)});
@@ -2542,12 +2626,11 @@ const promptTools=forgeContext&&<>
   setPipeline(value.pipeline);const open:Partial<Record<ComponentSlot,boolean>>={};
   setImageRefs(value.references.map(ref=>({item:{name:ref.name,media:'image',src:''},strength:ref.strength})));
   setPost(false);setInputScaling('off');setEdit('resample');
+  // Videos and stills carry the same block: the learned latent upscale or Hi-Res Regenerate, never both.
   if(isVideoIntent(intent)){
    setTve(fromVideoPost(intent.videoPost));setDerope(fromDerope(intent.videoPost?.derope));audioEnhance.restore(intent.audioEnhance);
    setStreamDecode(intent.streamDecode===true);
-   if(intent.family==='minimax-h3'){
-    restoreH3Finish(intent.latentUpscale);
-   }
+   if(intent.family==='minimax-h3')restoreH3Upscale(intent.latentUpscale);
    if(intent.family==='ltx-2')setLtxLatent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...ltxLatent,enabled:false});
   }
   setWildcardEnabled(false);setSourceAudio(false);
@@ -2564,7 +2647,7 @@ const promptTools=forgeContext&&<>
    if(intent.denoise!==undefined){setDenoise(intent.denoise);setInpaintDenoise(intent.denoise);}setEdit(intent.inputMask?'inpaint':'resample');if(intent.inputMask)setMaskBlur(intent.maskBlur??0);setInpaintOnlyMasked(false);
    setRefVision(intent.imageReference?.visionModel??'');
    if(intent.wildcard){setWildcard(structuredClone(intent.wildcard));setWildcardEnabled(true);}
-   if(intent.h3Edit){const edit=intent.h3Edit;setVideo(v=>({...v,shiftVideo:edit.shiftVideo,shiftAudio:edit.shiftAudio,...(edit.audioVae?{audioVae:keepAuto(historyFamily,'audioVaes',edit.audioVae,open)}:{})}));setH3Ref2Img(intent.h3Edit.ref2img===true||!!intent.h3Edit.refmods?.length);setH3Denoise(intent.denoise??1);setH3Latent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...h3Latent,enabled:false});setImageRefmods(intent.h3Edit.refmods?.map(r=>({name:r.name,strength:r.strength,description:r.description??''}))??[]);}
+   if(intent.h3Edit){const edit=intent.h3Edit;setVideo(v=>({...v,shiftVideo:edit.shiftVideo,shiftAudio:edit.shiftAudio,...(edit.audioVae?{audioVae:keepAuto(historyFamily,'audioVaes',edit.audioVae,open)}:{})}));setH3Ref2Img(intent.h3Edit.ref2img===true||!!intent.h3Edit.refmods?.length);setH3Denoise(intent.denoise??1);restoreH3Upscale(intent.latentUpscale);setImageRefmods(intent.h3Edit.refmods?.map(r=>({name:r.name,strength:r.strength,description:r.description??''}))??[]);}
    if(intent.refine){setPost(true);setPostTiled(!!intent.refine.tiled);setUpscale(intent.refine.width/intent.width);setRefineDenoise(intent.refine.denoise);setUpscaleModel(intent.refine.upscaleModel??'');}
    // A still intent's own RTX stage seeds the shared TVE memory; each field is assigned only when the intent carries it.
    const stillRtx=intent.rtxPost;
@@ -2573,7 +2656,7 @@ const promptTools=forgeContext&&<>
   openAll(open);
   return true;
  };
- const tile=(m:LocalModel,pressed:boolean,onClick:()=>void,extra?:React.ReactNode,reason='',warning='' )=>{const choosing=bulkSelecting&&familyEditable(m);const backendHint=modelsDir&&m.category==='loras'&&!m.path?t('studio.run.backendOnlyLora'):undefined;return <li key={identity(m)} data-family-selected={choosing&&bulkPaths.has(m.path)||undefined}>{choosing&&<input className="studio-family-choice" type="checkbox" aria-label={t('library.selectModel',{name:m.name})} checked={bulkPaths.has(m.path)} onChange={()=>toggleBulkPath(m.path)}/>}<ModelMetadataTarget model={m} actions={m.path&&(m.category==='loras'||modelCategories.includes(m.category))?[{label:t(isFavorite(m.path)?'library.unfavoriteAction':'library.favoriteAction'),onClick:()=>toggleFavorite(m.path)}]:[]}><button type="button" aria-label={m.name} aria-description={backendHint} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-pressed={pressed} aria-disabled={!choosing&&!!reason} data-family-mismatch={!!warning||undefined} data-backend-only={!!backendHint||undefined} title={backendHint?[m.name,backendHint].join('\n'):reason?t(reason):warning?t(warning):m.name} onClick={()=>{if(choosing)toggleBulkPath(m.path);else if(!reason)onClick();}}><ModelPreview model={m} fallback={<span className="wb-thumb" aria-hidden="true">◆</span>}/><span className="wb-tile-name">{shortName(m.name)}</span>{familyOf(m)&&<small className="wb-family">{familyOf(m)!.name}</small>}<ModelDeclaredBadge model={m} compact/>{isFavorite(m.path)&&<span className="wb-lora-favorite" aria-label={t('library.favorites')}>★</span>}</button></ModelMetadataTarget>{!choosing&&extra}</li>;};
+ const tile=(m:LocalModel,pressed:boolean,onClick:()=>void,extra?:React.ReactNode,reason='',warning='' )=>{const choosing=bulkSelecting&&familyEditable(m);const backendHint=modelsDir&&m.category==='loras'&&!m.path?t('studio.run.backendOnlyLora'):undefined;return <li key={identity(m)} data-family-selected={choosing&&bulkPaths.has(m.path)||undefined}>{choosing&&<input className="studio-family-choice" type="checkbox" aria-label={t('library.selectModel',{name:m.name})} checked={bulkPaths.has(m.path)} onChange={()=>toggleBulkPath(m.path)}/>}<ModelMetadataTarget model={m} actions={m.path&&(m.category==='loras'||modelCategories.includes(m.category))?[{label:t(isFavorite(m.path)?'library.unfavoriteAction':'library.favoriteAction'),onClick:()=>toggleFavorite(m.path)},...(modelCategories.includes(m.category)?[{label:t('recipeProfile.menu'),disabled:!native,onClick:()=>setProfilesOpen({model:m})}]:[])]:[]}><button type="button" aria-label={m.name} aria-description={backendHint} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-pressed={pressed} aria-disabled={!choosing&&!!reason} data-family-mismatch={!!warning||undefined} data-backend-only={!!backendHint||undefined} title={backendHint?[m.name,backendHint].join('\n'):reason?t(reason):warning?t(warning):m.name} onClick={()=>{if(choosing)toggleBulkPath(m.path);else if(!reason)onClick();}}><ModelPreview model={m} fallback={<span className="wb-thumb" aria-hidden="true">◆</span>}/><span className="wb-tile-name">{shortName(m.name)}</span>{familyOf(m)&&<small className="wb-family">{familyOf(m)!.name}</small>}<ModelDeclaredBadge model={m} compact/>{isFavorite(m.path)&&<span className="wb-lora-favorite" aria-label={t('library.favorites')}>★</span>}</button></ModelMetadataTarget>{!choosing&&extra}</li>;};
  const pick=(id:string,value:string,list:readonly string[],set:(v:string)=>void,onFocus?:()=>void)=><label key={id} className="wb-field"><span>{t(id)}</span><select data-pick={id} value={value} onFocus={onFocus} onPointerDown={onFocus} onChange={e=>set(e.target.value)}>{(list.includes(value)?list:[value,...list]).map(v=><option key={v} value={v}>{v}</option>)}</select></label>;
  const componentPick=(id:string,slot:ComponentSlot,value:string,list:readonly string[],set:(value:string)=>void)=><span key={slot} style={{display:'contents'}} data-run-component={slot}><ComponentPicker label={t(id)} value={value} automatic={recommended?.[slot][0]??''} files={list} all={componentOverrides[slot]} onAll={all=>setComponentOverrides({...componentOverrides,[slot]:all})} onChange={set} miss={family&&list.length===0&&!componentOverrides[slot]?componentMiss(models??[],family,slot):undefined}/>{companionChecks.find(c=>c.slot===slot&&c.name===(value||recommended?.[slot][0]||''))&&<ModelAdvice check={companionChecks.find(c=>c.slot===slot&&c.name===(value||recommended?.[slot][0]||''))!.check}/>}</span>;
  const naming=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic?'audio':isVideo?'video':'image',seed,model:checkpoint});
@@ -2616,8 +2699,19 @@ const promptTools=forgeContext&&<>
  },[native]);
  const planNotices=[t('studio.plan.validation'),...(!isMusic&&wildcardPacks.pending?[t('wildpacks.resolving')]:[]),...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),...(backendPending?[t('studio.run.backendPending')]:[]),...(unavailable.length?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),...(musicNeedsStyle?[t('studio.music.needsStyle')]:[]),...(!checkpoint?[t('studio.run.noModels')]:[]),...(sizeError?[t(sizeError,{multiple:String(grid)})]:[]),...(inpaint&&!masked?[t('studio.run.edit.needsMask')]:[]),...(naming===null?[t('studio.run.opt.outputNaming.invalid')]:[]),...(!choices?[]:[]),...((isVideo&&(post||wildcardEnabled||optionsPref.sigmas?.trim()))||(h3Image&&post)?[t('studio.plan.imageOnly')]:[]),...(h3Image&&imageRefs.length&&outputSize.width*outputSize.height<2_000_000?[t('studio.run.reference.h3Area')]:[]),...(isMusic&&(post||wildcardEnabled||optionsPref.sigmas?.trim()||(!aceProfile&&activeLoras.length))?[t('studio.plan.imageOnly')]:[])];
  const inputNotes=[...(inpaint?[t('studio.plan.mask',{blur:String(maskBlur),grow:String(maskGrow),crop:t(inpaintOnlyMasked?'studio.plan.yes':'studio.plan.no')})]:[]),...(pipeline==='i2i'&&layers.some(l=>l.visible)?[t('studio.plan.layersPending')]:[]),...(isVideo||imageRefs.length||pipeline==='cover'?[t('studio.plan.uploadPending')]:[])];
- const projectDraft:ImageDraft={positivePrompt:positive,negativePrompt:negative,checkpoint:project?checkpointPref:checkpoint,width:project&&!model?width:outputSize.width,height:project&&!model?height:outputSize.height,steps,cfg,sampler,scheduler,seed,denoise,pipeline:pipeline==='i2i'?'i2i':'t2i'};
- const restoreProject=(next:ProjectSnapshot|null)=>{
+ const liveProjectDraft:ImageDraft={positivePrompt:positive,negativePrompt:negative,checkpoint:project?checkpointPref:checkpoint,width:project&&!model?width:outputSize.width,height:project&&!model?height:outputSize.height,steps,cfg,sampler,scheduler,seed,denoise,pipeline:pipeline==='i2i'?'i2i':'t2i'};
+ // Beginner replaces the technical controls with its own; the open project keeps the Advanced ones and follows only what both modes share.
+ const heldProjectDraft=useRef(liveProjectDraft);if(!beginner)heldProjectDraft.current=liveProjectDraft;
+ const projectDraft:ImageDraft=beginner?{...heldProjectDraft.current,positivePrompt:positive,checkpoint:liveProjectDraft.checkpoint,pipeline:liveProjectDraft.pipeline,...(beginnerSamplingEdited.current?{steps,cfg}:{}),...(beginnerSizeEdited.current?{width:liveProjectDraft.width,height:liveProjectDraft.height}:{})}:liveProjectDraft;
+ const showProjectInput=(input:ProjectSnapshot['input']|undefined)=>{
+  sourceEpoch.current++;setEditorSnapshot(undefined);setLayers([]);setMasked(false);setBrowsed(null);setSelectedJob('');
+  setMedia(input?{name:input.id+'.png',path:input.path,src:convertFileSrc(input.path),media:'image'}:null);
+  setMediaSize(input?{src:convertFileSrc(input.path),width:input.width,height:input.height}:null);
+ };
+ const restoreProject=(next:ProjectSnapshot|null,change:ProjectChange)=>{
+  // An imported picture is only a new source; LoRAs, post-processing and references stay as they are.
+  if(change==='import'){if(historyDraft)setHistorySourceSelected(true);onProject(next);showProjectInput(next?.input);return;}
+  if(change==='open')holdReferences();else if(change==='close')returnReferences();
   rememberDraft();outgoingDraft.current=null;explicitScopeRestore.current=true;draftEpoch.current++;setModelIdentity('');setEditorSnapshot(undefined);
   setHistoryDraft(null);
   const d=next?.draft??{positivePrompt:readPref('studio.run.positive','',isString),negativePrompt:readPref('studio.run.negative','',isString),checkpoint:readPref('studio.run.checkpoint','',isString),width:readPref('studio.run.width',1024,isNumber),height:readPref('studio.run.height',1024,isNumber),steps:readPref('studio.run.steps',20,isNumber),cfg:readPref('studio.run.cfg',5,isNumber),sampler:readPref('studio.run.sampler','euler',isString),scheduler:readPref('studio.run.scheduler','normal',isString),seed:readPref('studio.run.seed',0,isSeed),denoise:readPref('studio.run.denoise',0.6,isNumber),pipeline:readPref('studio.run.pipeline','t2i',oneOf(...pipelines))};
@@ -2633,10 +2727,7 @@ const promptTools=forgeContext&&<>
   setComponentOverrides(next?defaultComponentOverrides:readPref('studio.run.componentOverrides',defaultComponentOverrides,isComponentOverrides));setVideo(next?defaultVideo:readPref('studio.run.video',defaultVideo,isVideoPref));
   setWildcardEnabled(next?false:readPref('studio.run.wildcardEnabled',false,isBoolean));setEdit(next?'resample':readPref('studio.run.edit','resample',oneOf(...editModes)));setInputScaling(next?'off':readPref('studio.run.inputScaling','off',oneOf(...scalingModes)));
   setRecentSeeds(readPref('studio.run.recentSeeds',[],isSeeds));
-  sourceEpoch.current++;setLayers([]);setMasked(false);setBrowsed(null);setSelectedJob('');
-  const input=next?.input;
-  setMedia(input?{name:input.id+'.png',path:input.path,src:convertFileSrc(input.path),media:'image'}:null);
-  setMediaSize(input?{src:convertFileSrc(input.path),width:input.width,height:input.height}:null);
+  showProjectInput(next?.input);
  };
  // Beginner has no component pickers: missing ACE split files become a download card, not a dependency warning.
  // An ACE all-in-one in unet/diffusion_models only needs moving: never offer downloads of what the file already holds.
@@ -2649,7 +2740,7 @@ const promptTools=forgeContext&&<>
  const stageWarnings=[...new Set([
   ...(historyDraft?.source&&!media?[t('studio.history.missingInput',{name:historyDraft.source.name})]:[]),
   ...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),
-  ...(checkpointPref&&models&&!model?[t('studio.quick.unavailable',{names:checkpointPref}),...allModels.filter(m=>m.name===checkpointPref).map(m=>blocked(m,pipeline)).filter(Boolean).map(reason=>t(reason))]:[]),
+  ...(checkpointPref&&models&&!model?[savedModel?t('studio.quick.unavailable',{names:checkpointPref}):t('studio.run.fileGone',{name:checkpointPref}),...allModels.filter(m=>m.name===checkpointPref).map(m=>blocked(m,pipeline)).filter(Boolean).map(reason=>t(reason))]:[]),
   ...(misplacedAio?[misplacedAioNote]:[]),
   ...(unavailable.length&&!aceMissing.length&&!(beginner&&misplacedAio)?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),
   ...(error?[backendErrorText(error,t)]:[]),...(shown?.error?[backendErrorText(shown.error,t)]:[]),
@@ -2797,7 +2888,7 @@ const promptTools=forgeContext&&<>
      </div>}
  </>;
  return <>
- <div className="studio-project-bar-host" hidden={beginner}><ProjectBar draft={projectDraft} busy={busy||!!current||nativeRefining||autoPlan||resolving} onRestore={restoreProject}/></div>
+ <div className="studio-project-bar-host" hidden={beginner}><ProjectBar draft={projectDraft} applied={project} busy={busy||!!current||nativeRefining||autoPlan||resolving} onRestore={restoreProject}/></div>
  {planVisible&&<RunPlan intent={preview} pipeline={pipeline} notices={planNotices} outputRoot={outputDir} inputNotes={inputNotes}/>}
  {beginnerModelsOpened.current&&<div className="beginner-workspace" hidden={!beginner||beginnerPage!=='models'}><BeginnerModels models={allModels} library={models??[]} root={root} modelsDir={modelsDir} loading={scanning} onRefresh={()=>void load()} onUse={beginnerUse} reason={m=>beginnerTarget(m)?'':!familyOf(m)?.defaults&&m.family!=='yue2'&&!aceMusicProfile(m.family)?t('beginner.unknownFamily'):t(modeBlocked(m,pipeline)||'studio.run.pipe.noRecipe')}/></div>}
  {beginnerCollectionOpened.current&&<section className="beginner-collection" hidden={!beginner||beginnerPage!=='collection'} aria-label={t('beginner.collection')}>
@@ -2824,8 +2915,8 @@ const promptTools=forgeContext&&<>
   {beginner&&misplacedAio&&<div className="beginner-input" data-beginner-misplaced-aio><p>{misplacedAioNote}</p><button type="button" disabled={scanning} onClick={()=>void load()}>{t('studio.music.aceRescan')}</button></div>}
   {aceMissing.length>0&&<div className="beginner-input" data-beginner-components><p>{t('beginner.aceComponents')}</p>{(['text_encoders','vae'] as const).map(target=>{const files=aceMissing.filter(m=>m.target===target).map(m=>m.file);return files.length?<BeginnerModelDownload key={target+files.join()} guide={{name:family!.name,repo:'Comfy-Org/ace_step_1.5_ComfyUI_files',files,target}} root={root} modelsDir={modelsDir} onStatus={s=>{if(s.state==='succeeded'){void load();void refreshChoices(false);}}}/>:null;})}</div>}
   {isMusic?<div className="wb-controls">{musicSettings}</div>:<div className="beginner-size-picker">
-   <label className="beginner-control-label" htmlFor="beginner-aspect">{t('studio.run.resolution.aspect')}<select id="beginner-aspect" data-beginner-aspect value={aspect} onChange={e=>{setAspect(e.target.value as typeof aspect);if(resolution==='fixed')setResolution('model');}}>{aspects.filter(a=>a!=='custom'&&(a!=='auto'||mediaPipeline)).map(a=><option key={a} value={a}>{a==='auto'?t('studio.run.resolution.auto'):a}</option>)}</select></label>
-   <label className="beginner-control-label" htmlFor="beginner-resolution">{t('studio.run.resolution.title')}<select id="beginner-resolution" data-beginner-resolution value={resolution} onChange={e=>setResolution(e.target.value)}>{['model',...Object.keys(resolutions),...(resolutionPref==='fixed'?['fixed']:[])].map(r=><option key={r} value={r} disabled={r==='model'&&!family?.defaults}>{r in resolutions?r:r==='fixed'?t('beginner.wizard.size',{size:`${width}×${height}`}):t(`studio.run.resolution.${r}`)}</option>)}</select></label>
+   <label className="beginner-control-label" htmlFor="beginner-aspect">{t('studio.run.resolution.aspect')}<select id="beginner-aspect" data-beginner-aspect value={aspect} onChange={e=>{beginnerSizeEdited.current=true;setAspect(e.target.value as typeof aspect);if(resolution==='fixed')setResolution('model');}}>{aspects.filter(a=>a!=='custom'&&(a!=='auto'||mediaPipeline)).map(a=><option key={a} value={a}>{a==='auto'?t('studio.run.resolution.auto'):a}</option>)}</select></label>
+   <label className="beginner-control-label" htmlFor="beginner-resolution">{t('studio.run.resolution.title')}<select id="beginner-resolution" data-beginner-resolution value={resolution} onChange={e=>{beginnerSizeEdited.current=true;setResolution(e.target.value);}}>{['model',...Object.keys(resolutions),...(resolutionPref==='fixed'?['fixed']:[])].map(r=><option key={r} value={r} disabled={r==='model'&&!family?.defaults}>{r in resolutions?r:r==='fixed'?t('beginner.wizard.size',{size:`${width}×${height}`}):t(`studio.run.resolution.${r}`)}</option>)}</select></label>
   </div>
   }
   {(!isMusic||aceProfile)&&<div className="beginner-size-picker beginner-sampling">{samplingFields}{aceProfile&&samplerField}</div>}
@@ -2916,6 +3007,7 @@ const promptTools=forgeContext&&<>
       {isVideo&&family?.audioVaes&&componentPick('studio.run.video.audioVae','audioVaes',video.audioVae,split.audioVaes,v=>setVideo({...video,audioVae:v}))}
       {isVideo&&family?.textProjections&&componentPick('studio.run.video.textProjection','textProjections',video.textProjection,split.projections,v=>setVideo({...video,textProjection:v}))}
      </div></details>}
+     <button type="button" className="wb-dock-action wb-wide" data-open-recipe-profiles aria-haspopup="dialog" aria-expanded={!!profilesOpen} title={t('recipeProfile.help')} onClick={()=>{setProfilesOpen({});void recipeProfiles.readStamps().catch(()=>{});}}>{t('recipeProfile.title')}{recipeProfiles.inUse&&<> · {recipeProfiles.inUse.name}</>}</button>
      {!native&&<p className="field-help">{t('studio.jobs.browser')}</p>}
      </section></>}
    </aside>
@@ -3001,7 +3093,7 @@ const promptTools=forgeContext&&<>
       onSeedMode={mode=>{if(mode==='random'&&mode!==wildcardSeedMode)setWildcardPackSeed(randomSeed());setWildcardSeedMode(mode);}}
       onReroll={()=>setWildcardPackSeed(randomSeed())}
       onInsert={(token,side)=>(side==='positive'?setPositive:setNegative)(prompt=>prompt.trim()?prompt+' '+token:token)}
-      library={<WildcardPanel library={wildcardLibrary} loading={wildcardLoading} error={wildcardLibraryError} onReload={()=>setWildcardRevision(v=>v+1)} value={wildcard} onChange={setWildcard} enabled={wildcardEnabled} onEnabled={setWildcardEnabled} positive={positive} negative={negative} onInsert={name=>setPositive(p=>`${p.trim()?`${p} `:''}$${name}`)}/>}/>
+      library={<WildcardPanel library={wildcardLibrary} loading={wildcardLoading} error={wildcardLibraryError} onReload={()=>setWildcardRevision(v=>v+1)} value={wildcard} onChange={setWildcard} enabled={wildcardEnabled} onEnabled={setWildcardEnabled} customVariables={customVariables} onCustomVariables={setCustomVariables} positive={positive} negative={negative} onInsert={name=>setPositive(p=>`${p.trim()?`${p} `:''}$${name}`)}/>}/>
     </div>}
 {dockTab==='post'&&<section className="wb-dock-panel wb-post" aria-label={t('studio.run.dock.post')}>
     <div className="wb-post-cards" role="group" aria-label={t('studio.run.dock.post')}>
@@ -3144,9 +3236,10 @@ const promptTools=forgeContext&&<>
  {companionDownload&&<dialog ref={companionDialog} data-companion-download className="continuity-overlay" aria-label={t('downloads.title')} onCancel={e=>{e.preventDefault();setCompanionDownload(null);}}><header className="continuity-overlay-header"><h2>{t('downloads.title')}</h2><button type="button" onClick={()=>setCompanionDownload(null)}>{t('studio.close')}</button></header><div className="wb-dock-panel"><p>{t('studio.run.latent.consent')}</p><DownloadPanel embedded installTarget={root} modelsDir={modelsDir} initialCategory={companionDownload.target} {...(companionDownload.download?{initialEntryIds:[companionDownload.download.entry],filenameFilter:[...companionDownload.download.files]}:{})} onStatus={s=>{if(s.state==='succeeded'){void load();void refreshChoices(false);}}}/></div></dialog>}
   {visionDownload&&<dialog ref={visionDialog} data-vision-download className="continuity-overlay" aria-label={t("studio.run.reference.dlAsk")} onCancel={e=>{e.preventDefault();closeVisionDownload();}}><header className="continuity-overlay-header"><h2>{t("studio.run.reference.dlAsk")}</h2><button type="button" onClick={closeVisionDownload}>{t("studio.close")}</button></header><div className="wb-dock-panel"><p>{t("studio.run.latent.consent")}</p><DownloadPanel embedded installTarget={root} modelsDir={modelsDir} initialEntryIds={visionIds} filenameFilter={["clip_vision_g.safetensors"]} onStatus={visionDownloadStatus}/></div></dialog>}
  {latentDownload&&<dialog ref={latentDialog} data-latent-upscale-download className="continuity-overlay" aria-label={t('studio.run.latent.download')} onCancel={e=>{e.preventDefault();closeLatentDownload();}}><header className="continuity-overlay-header"><h2>{t('studio.run.latent.download')}</h2><button type="button" onClick={closeLatentDownload}>{t('studio.close')}</button></header><div className="wb-dock-panel"><p>{t('studio.run.latent.consent')}</p><DownloadPanel embedded installTarget={root} modelsDir={modelsDir} initialEntryIds={latentIds} filenameFilter={latentDownload==='minimax-h3'?['minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors','minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors','MiniMax H3 Latent Upscaler.safetensors','minimax h3 latent upscaler.safetensors','minimax_h3_latent_upscaler.safetensors']:['ltx-2.3-spatial-upscaler-x2-1.1.safetensors','LTX-2.3-Latent-Upscaler.safetensors']} onStatus={latentDownloadStatus}/></div></dialog>}
+ {profilesOpen&&<RecipeProfilesDialog models={models??[]} profiles={recipeProfiles.profiles} onProfiles={recipeProfiles.setProfiles} stamps={recipeProfiles.stamps} endpoint={endpoint} inUse={recipeProfiles.inUse?.id} initial={profilesOpen.model} samplers={choices?.samplers??[]} schedulers={choices?.schedulers??[]} disabled={!native||scanning} onUse={applyRecipeProfile} onClose={()=>setProfilesOpen(null)}/>}
  {loraSetsOpen&&<LoraSetsDialog animaRemap={animaImage?{checked:animaLoraRemap,available:animaLoraAvailable,onChange:setAnimaLoraRemap}:undefined} root={modelsDir??endpoint} selected={loras} active={activeLoras.map(l=>l.name)} models={allLoraModels} onChange={setLoras} usable={m=>supportedLoraFormat(m)&&checkLoraForExecution(m).compatibility!=='blocked'} onClose={()=>setLoraSetsOpen(false)} onBrowse={()=>{setLoraSetsOpen(false);setDockTab('loras');}} loraSlots={family?.video?.modelSlots&&family.video.modelSlots.length>1?family.video.modelSlots.map(s=>({id:s.id,label:t(`studio.run.video.loraTarget.${s.id}`)})):undefined}/>}
- {referencesOpen&&refsTab&&!planVisible&&<ReferencesOverlay dropPrompt={dropPrompt} onDropItems={isH3Video(videoFamily)?stageReferenceDrops:undefined} manager={isH3Video(videoFamily)} subtitle={family?.name} pickerHint={t('studio.run.video.roles.pick')} onClose={()=>{setReferencesOpen(false);if(storyReferences.current){storyReferences.current=false;document.querySelector<HTMLButtonElement>('[data-story-open-references]')?.focus();}else referencesButton.current?.focus();}} picker={<MediaPanel toolbar={error?<p role="alert" className="error-message">{backendErrorText(error,t)}</p>:undefined} selected={rolePick} onSelect={setRolePick} roots={roots} outputRevision={outputRevision} controls={{query,onQuery:setQuery,sort,onSort:setSort,view:dockView,onView:setDockView,type:dockType,onType:setDockType}} marks={marks} actions={mediaActions}/>}>{!isH3Video(videoFamily)&&videoRoleEditor()}{refmods.length>0&&!isH3Video(videoFamily)&&<div className="wb-ref"><p>{t('studio.run.video.roles.unsupported')}</p><button type="button" className="wb-dock-action" data-video-refmods-clear onClick={()=>updateVideoMode({references:refs.length},()=>setRefmods([]))}>{t('studio.run.video.roles.remove',{role:t('studio.run.video.refmods')})}</button></div>}{(family?.video?.roles.includes('reference')||refs.length>0)&&<ReferencesPanel manager={isH3Video(videoFamily)} frames={{first:firstFrame,last:lastFrame,onRemove:removeVideoRole}} assignment={isH3Video(videoFamily)?videoRoleEditor(true):undefined} endpoint={endpoint} root={root} refs={refs} onChange={changeRefs} family={isH3Video(videoFamily)?videoFamily:'ltx-2'} seconds={video.seconds} label={refLabel} onAdd={addRefs} onPack={(adds,mods,replace)=>addRefs(adds,replace,mods)} inputRoot={roots.input} outputRoot={outputDir} refmods={refmods} onRefmods={next=>{if(next.length&&!family?.video?.mixReferences&&(firstFrame||lastFrame)){setError(t('studio.run.video.roles.mixing'));return;}updateVideoMode({references:roleReferenceCounts.current.refs+next.length},()=>{roleReferenceCounts.current.mods=next.length;setRefmods(next);});}} library={native&&endpoint.trim()?()=>readRefMods(endpoint):undefined} refmodCreate={native&&endpoint.trim()&&isH3Video(videoFamily)?{vae,audioVae,modelsDir:roots.models,vaes:family?componentFiles(models??[],family,'vaes'):[],audioVaes:family?componentFiles(models??[],family,'audioVaes'):[],upload:path=>uploadInput(endpoint,path)}:undefined} onInsert={insertTag}/>}</ReferencesOverlay>}
- {referencesOpen&&imageRefsButton&&<ReferencesOverlay dropPrompt={dropPrompt} onDropItems={h3Refs?stageReferenceDrops:undefined} manager={h3Refs} imageEdit={h3Refs} subtitle={h3Refs?`${family?.name} · ${t('studio.run.pipe.i2i')}`:undefined} onClose={()=>{setReferencesOpen(false);referencesButton.current?.focus();}} picker={<MediaPanel toolbar={error?<p role="alert" className="error-message">{backendErrorText(error,t)}</p>:undefined} selected={h3Refs?imageReferencePick:null} onSelect={item=>{if(h3Refs)setImageReferencePick(item);else if(item.path&&validReference(item))togglePromptRef(item as MediaItem&{path:string});}} roots={roots} outputRevision={outputRevision} controls={{query,onQuery:setQuery,sort,onSort:setSort,view:dockView,onView:setDockView,type:dockType,onType:setDockType}} marks={marks} actions={mediaActions}/>}>{h3Refs?<ImageReferencesManager managedDrops source={media} refs={imageRefs} selected={imageReferencePick} max={refMax} valid={validReference} onAdd={addH3ImageRefs} onSource={useAsSource} onClearSource={clearH3Source} onChange={setImageRefs} onInsert={insertTag} onReplace={replaceHistoryReference} replaceAllowed={historyReferenceCompatible} refmods={h3MaskedEdit?undefined:imageRefmods} onRefmods={h3MaskedEdit?undefined:(next:RefMod[])=>{setImageRefmods(next);if(next.length)setH3Denoise(1);}} ref2img={h3Image&&!h3MaskedEdit?h3Director:undefined} {...(h3Image&&!h3MaskedEdit?{onRef2Img:(on:boolean)=>{setH3Ref2Img(on);if(on)setH3Denoise(1);else setImageRefmods([]);}}:{})} library={native&&endpoint.trim()?()=>readRefMods(endpoint):undefined} endpoint={endpoint} refmodCreate={native&&endpoint.trim()&&h3Image&&!h3MaskedEdit?{vae,audioVae,modelsDir:roots.models,vaes:family?componentFiles(models??[],family,'vaes'):[],audioVaes:family?componentFiles(models??[],family,'audioVaes'):[],upload:path=>uploadInput(endpoint,path)}:undefined}/>:<div className="wb-image-references" data-image-references>{imageRefBar()}{imageRefmods.length>0&&<div className="wb-ref"><p>{t('studio.run.video.roles.unsupported')}</p><button type="button" className="wb-dock-action" data-image-refmods-clear onClick={()=>setImageRefmods([])}>{t('studio.run.video.roles.remove',{role:t('studio.run.video.refmods')})}</button></div>}</div>}</ReferencesOverlay>}
+ {referencesOpen&&refsTab&&!planVisible&&<ReferencesOverlay dropPrompt={dropPrompt} onDropItems={isH3Video(videoFamily)?stageReferenceDrops:undefined} manager={isH3Video(videoFamily)} subtitle={family?.name} pickerHint={t('studio.run.video.roles.pick')} onClose={()=>{setReferencesOpen(false);if(storyReferences.current){storyReferences.current=false;document.querySelector<HTMLButtonElement>('[data-story-open-references]')?.focus();}else referencesButton.current?.focus();}} picker={<MediaPanel toolbar={error?<p role="alert" className="error-message">{backendErrorText(error,t)}</p>:undefined} selected={rolePick} onSelect={setRolePick} roots={roots} outputRevision={outputRevision} controls={{query,onQuery:setQuery,sort,onSort:setSort,view:dockView,onView:setDockView,type:dockType,onType:setDockType}} marks={marks} actions={mediaActions}/>}>{!isH3Video(videoFamily)&&videoRoleEditor()}{refmods.length>0&&!isH3Video(videoFamily)&&<div className="wb-ref"><p>{t('studio.run.video.roles.unsupported')}</p><button type="button" className="wb-dock-action" data-video-refmods-clear onClick={()=>updateVideoMode({references:refs.length},()=>setRefmods([]))}>{t('studio.run.video.roles.remove',{role:t('studio.run.video.refmods')})}</button></div>}{(family?.video?.roles.includes('reference')||refs.length>0)&&<ReferencesPanel manager={isH3Video(videoFamily)} frames={{first:firstFrame,last:lastFrame,onRemove:removeVideoRole}} assignment={isH3Video(videoFamily)?videoRoleEditor(true):undefined} endpoint={endpoint} root={root} refs={refs} onChange={changeRefs} family={isH3Video(videoFamily)?videoFamily:'ltx-2'} seconds={video.seconds} label={refLabel} onAdd={addRefs} onPack={(adds,mods,replace)=>addRefs(adds,replace,mods)} inputRoot={roots.input} outputRoot={outputDir} refmods={refmods} onRefmods={next=>{if(next.length&&!family?.video?.mixReferences&&(firstFrame||lastFrame)){setError(t('studio.run.video.roles.mixing'));return;}updateVideoMode({references:roleReferenceCounts.current.refs+next.length},()=>{roleReferenceCounts.current.mods=next.length;setRefmods(next);});}} library={native&&endpoint.trim()?()=>readRefMods(endpoint):undefined} refmodCreate={native&&endpoint.trim()&&isH3Video(videoFamily)?{vae,audioVae,modelsDir:roots.models,vaes:family?componentFiles(models??[],family,'vaes'):[],audioVaes:family?componentFiles(models??[],family,'audioVaes'):[],upload:path=>uploadInput(endpoint,path),onKept:()=>setOutputRevision(r=>r+1)}:undefined} onInsert={insertTag}/>}</ReferencesOverlay>}
+ {referencesOpen&&imageRefsButton&&<ReferencesOverlay dropPrompt={dropPrompt} onDropItems={h3Refs?stageReferenceDrops:undefined} manager={h3Refs} imageEdit={h3Refs} subtitle={h3Refs?`${family?.name} · ${t('studio.run.pipe.i2i')}`:undefined} onClose={()=>{setReferencesOpen(false);referencesButton.current?.focus();}} picker={<MediaPanel toolbar={error?<p role="alert" className="error-message">{backendErrorText(error,t)}</p>:undefined} selected={h3Refs?imageReferencePick:null} onSelect={item=>{if(h3Refs)setImageReferencePick(item);else if(item.path&&validReference(item))togglePromptRef(item as MediaItem&{path:string});}} roots={roots} outputRevision={outputRevision} controls={{query,onQuery:setQuery,sort,onSort:setSort,view:dockView,onView:setDockView,type:dockType,onType:setDockType}} marks={marks} actions={mediaActions}/>}>{h3Refs?<ImageReferencesManager managedDrops source={media} refs={imageRefs} selected={imageReferencePick} max={refMax} valid={validReference} onAdd={addH3ImageRefs} onSource={useAsSource} onClearSource={clearH3Source} onChange={setImageRefs} onInsert={insertTag} onReplace={replaceHistoryReference} replaceAllowed={historyReferenceCompatible} refmods={h3MaskedEdit?undefined:imageRefmods} onRefmods={h3MaskedEdit?undefined:(next:RefMod[])=>{setImageRefmods(next);if(next.length)setH3Denoise(1);}} ref2img={h3Image&&!h3MaskedEdit?h3Director:undefined} {...(h3Image&&!h3MaskedEdit?{onRef2Img:(on:boolean)=>{setH3Ref2Img(on);if(on)setH3Denoise(1);else setImageRefmods([]);}}:{})} library={native&&endpoint.trim()?()=>readRefMods(endpoint):undefined} endpoint={endpoint} refmodCreate={native&&endpoint.trim()&&h3Image&&!h3MaskedEdit?{vae,audioVae,modelsDir:roots.models,vaes:family?componentFiles(models??[],family,'vaes'):[],audioVaes:family?componentFiles(models??[],family,'audioVaes'):[],upload:path=>uploadInput(endpoint,path),onKept:()=>setOutputRevision(r=>r+1)}:undefined}/>:<div className="wb-image-references" data-image-references>{imageRefBar()}{imageRefmods.length>0&&<div className="wb-ref"><p>{t('studio.run.video.roles.unsupported')}</p><button type="button" className="wb-dock-action" data-image-refmods-clear onClick={()=>setImageRefmods([])}>{t('studio.run.video.roles.remove',{role:t('studio.run.video.refmods')})}</button></div>}</div>}</ReferencesOverlay>}
  {/* Keep H3 editors with their Workbench state; only their DOM lives in the retained Forge tab. */}
  {forgeHost&&forgeContext&&createPortal(<section className="forge-tab" aria-label={t('studio.tab.forge')} data-h3-forge-tab>
   <ForgeButton inline active={forgeActive} endpoint={endpoint} root={root} dialect={dialectOf(model?.family)} value={positive} onApply={setPositive} h3={forgeContext} tools={promptTools}/>

@@ -46,6 +46,17 @@ function Still({src}:{src:string}){
 }
 /** Image tile: asks the native side for its cached small PNG, falls back to the original file (its first frame for formats that may animate).
  *  Video tile: the first frame as a cached FFmpeg still (no <video> per tile); the ▶ glyph stays when extraction fails. Tiles only mount while visible. */
+const isBusy=(e:unknown)=>/is busy; try again$/.test(String(e));
+/** One native extraction. A full queue says nothing about the file: ask again while the tile is `wanted`, and
+ *  never remember that answer (`undefined`). Any other failure is final and gives `failed`. */
+async function extracted<T>(ask:()=>Promise<T>,failed:T,wanted:()=>boolean):Promise<T|undefined>{
+ for(;;){
+  try{return await ask();}catch(e){if(!isBusy(e))return failed;}
+  if(wanted())await new Promise(resolve=>setTimeout(resolve,1000));
+  if(!wanted())return undefined;
+ }
+}
+const videoStill=(path:string,wanted:()=>boolean)=>extracted(()=>invoke<string>('native_media_reference_thumbnail',{path,seconds:0}).then(p=>typeof p==='string'?convertFileSrc(p):''),'',wanted);
 export function Thumb({entry}:{entry:MediaEntry}){
  const video=entry.media==='video';
  const key=thumbKey(entry);
@@ -59,9 +70,9 @@ export function Thumb({entry}:{entry:MediaEntry}){
  useEffect(()=>{
   if(thumbs.has(key)){setSrc(thumbs.get(key)!);return;}
   let alive=true;
-  const still=video?invoke<string>('native_media_reference_thumbnail',{path:entry.path,seconds:0}).then(p=>typeof p==='string'?convertFileSrc(p):'',()=>'')
+  const still:Promise<string|undefined>=video?videoStill(entry.path,()=>alive)
    :invoke<string>('native_media_thumbnail',{path:entry.path}).then(p=>typeof p==='string'?p:entry.path,()=>entry.path).then(p=>convertFileSrc(p)+(p===entry.path?`?v=${entry.size}-${entry.modified}`:''));
-  void still.then(s=>{thumbs.set(key,s);if(alive)setSrc(s);});
+  void still.then(s=>{if(s===undefined)return;thumbs.set(key,s);if(alive)setSrc(s);});
   return()=>{alive=false;};
  },[key]); // eslint-disable-line react-hooks/exhaustive-deps
  const enterStrip=()=>{
@@ -69,7 +80,7 @@ export function Thumb({entry}:{entry:MediaEntry}){
   if(cached!==undefined){setStrip(cached||null);return;}
   if(stripBusy.current)return; // one extraction per tile, however many enters arrive before it resolves
   stripBusy.current=true;
-  void invoke<string>('native_media_filmstrip',{path:entry.path}).then(p=>convertFileSrc(p),()=>'').then(s=>{strips.set(key,s);stripBusy.current=false;if(mounted.current)setStrip(s||null);});
+  void invoke<string>('native_media_filmstrip',{path:entry.path}).then(p=>convertFileSrc(p),e=>isBusy(e)?undefined:'').then(s=>{stripBusy.current=false;if(s===undefined)return;strips.set(key,s);if(mounted.current)setStrip(s||null);});
  };
  if(video)return src?<span className="media-video-still"{...(scrub?{onPointerEnter:enterStrip,onPointerMove:e=>{const r=e.currentTarget.getBoundingClientRect();setFrame(scrubFrame(e.clientX-r.left,r.width));},onPointerLeave:()=>setFrame(null)}:{})}><img src={src} alt="" draggable={false} loading="lazy" decoding="async"/>{scrub&&strip&&frame!==null&&<span className="media-scrub" data-scrub-frame={frame} aria-hidden="true" style={{backgroundImage:`url("${strip}")`,backgroundPosition:`${frame*100/(FILMSTRIP_FRAMES-1)}% 0`}}/>}<span className="media-video-badge" aria-hidden="true">▶</span></span>:<span className="media-glyph" aria-hidden="true">▶</span>;
  if(!src)return <span className="media-glyph" aria-hidden="true"/>;
@@ -85,7 +96,7 @@ export function AudioWave({entry}:{entry:MediaEntry}){
   if(waves.has(key)){setPeaks(waves.get(key)!);return;}
   let alive=true;
   // A rejected or silent file caches [] so scrolling does not retry it every time the tile mounts.
-  void invoke<number[]>('native_media_audio_peaks',{path:entry.path,buckets:WAVE_BUCKETS}).then(p=>Array.isArray(p)?p:[],()=>[] as number[]).then(p=>{waves.set(key,p);if(alive)setPeaks(p);});
+  void extracted(()=>invoke<number[]>('native_media_audio_peaks',{path:entry.path,buckets:WAVE_BUCKETS}).then(p=>Array.isArray(p)?p:[]),[],()=>alive).then(p=>{if(!p)return;waves.set(key,p);if(alive)setPeaks(p);});
   return()=>{alive=false;};
  },[key]); // eslint-disable-line react-hooks/exhaustive-deps
  if(peaks.length)return <svg className="media-wave" data-wave viewBox={`0 0 ${peaks.length} 100`} preserveAspectRatio="none" aria-hidden="true">{peaks.map((p,i)=>{const h=Math.max(4,p*100);return <rect key={i} x={i+0.15} width={0.7} height={h} y={(100-h)/2}/>;})}</svg>;
@@ -97,7 +108,7 @@ export function VideoStill({path,fallback}:{path:string;fallback:React.ReactNode
  useEffect(()=>{
   if(thumbs.has(path)){setSrc(thumbs.get(path)!);return;}
   let alive=true;
-  void invoke<string>('native_media_reference_thumbnail',{path,seconds:0}).then(p=>typeof p==='string'?convertFileSrc(p):'',()=>'').then(s=>{thumbs.set(path,s);if(alive)setSrc(s);});
+  void videoStill(path,()=>alive).then(s=>{if(s===undefined)return;thumbs.set(path,s);if(alive)setSrc(s);});
   return()=>{alive=false;};
  },[path]);
  return src?<img src={src} alt="" decoding="async"/>:<>{fallback}</>;

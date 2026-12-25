@@ -41,19 +41,23 @@ mod stages;
 #[path = "jobs_stop.rs"]
 mod stop;
 pub use refmod::{
-    native_h3_refmod_cancel, native_h3_refmod_status, native_h3_refmod_submit, refmod_submit_inner,
+    native_h3_refmod_cancel, native_h3_refmod_contents, native_h3_refmod_decode,
+    native_h3_refmod_decode_status, native_h3_refmod_keep, native_h3_refmod_status,
+    native_h3_refmod_submit, refmod_submit_inner,
 };
 #[path = "jobs_workbench.rs"]
 mod workbench;
 pub use cancel::{native_workbench_cancel_pending, native_workbench_interrupt_running};
 pub use history::{native_jobs_history, native_jobs_history_outputs, native_logs_history_error};
 use observer::watch;
-pub use stop::native_workbench_stop;
+pub use stop::{native_workbench_stop, native_workbench_withdraw};
 #[cfg(test)]
 pub(crate) use workbench::validate_compile_triton;
 pub use workbench::{native_workbench_current, native_workbench_poll, native_workbench_run};
 
 const RESPONSE_LIMIT: usize = 1024 * 1024;
+/// ComfyUI's queue answer repeats the whole graph of every waiting run, also those from the Comfy tab.
+const QUEUE_RESPONSE_LIMIT: usize = 64 * 1024 * 1024;
 /// Ceilings of the native reference upload (`upload_input`). ComfyUI's aiohttp application refuses any
 /// request body above its `--max-upload-size` (100 MB by default) with `413 Payload Too Large` before
 /// `/upload/image` runs, so the owned backend is started with a ceiling above the video limit
@@ -85,6 +89,10 @@ pub struct Jobs(
     crate::resources::Compute,
 );
 
+/// True once the owned process that took a job has ended, so it can never answer for it again.
+pub(crate) type BackendEnded = Arc<dyn Fn() -> bool + Send + Sync>;
+pub(crate) type OwnedRun = Arc<dyn Fn(&reqwest::Url) -> Option<BackendEnded> + Send + Sync>;
+
 #[derive(Default)]
 struct Session {
     auto_refine: bool,
@@ -98,6 +106,8 @@ struct Session {
     admission_epoch: u64,
     stop: Option<tokio::sync::watch::Receiver<Option<Result<Value, String>>>>,
     stop_requested: bool,
+    /// Names a Studio Run for its caller until it has a job (`native_workbench_withdraw`).
+    ticket: Option<String>,
     cancel_attempted: bool,
     interrupt_attempted: bool,
     preparing: Option<String>,
@@ -107,6 +117,9 @@ struct Session {
     // engine (`native_job_submit`, `workbench_run_inner`): the Job copies it at
     // construction so the reload-after-render leg can read the LLM settings from it.
     llm_root: Option<String>,
+    /// Stamped with it; `backend_ended` is the answer for the job this session holds.
+    owned_run: Option<OwnedRun>,
+    backend_ended: Option<BackendEnded>,
     output: Option<std::sync::Arc<job_outputs::CachedOutput>>,
     completed: std::collections::VecDeque<job_outputs::CompletedOutputs>,
 }
@@ -383,8 +396,33 @@ impl LocalModels {
             self.validate_relay_vsr()?;
             self.validate_ltx_text_projection()?;
             self.validate_text_encoder_width()?;
+            self.validate_yue2_pair()?;
         }
         Ok(())
+    }
+
+    /// Split YuE2: ComfyUI's UNETLoader cannot recognize a diffusion file without its
+    /// `model.diffusion_model.` prefix, and the text encoder hands every one of its layers to the
+    /// diffusion model, so a pair of different depths loads and fails at the first sampling step.
+    fn validate_yue2_pair(&self) -> Result<(), String> {
+        let (Some("yue2"), Some(model), Some(encoder)) = (
+            self.context["family"].as_str(),
+            self.context["checkpoint"].as_str(),
+            self.context["diffusion"]["textEncoder"].as_str(),
+        ) else {
+            return Ok(());
+        };
+        let layers =
+            |field, name| crate::downloads::models::yue2_layers_selected(&self.roots, field, name);
+        match (layers("diffusionModels", model), layers("textEncoders", encoder)) {
+            (Some((_, false)), _) => Err(format!(
+                "MODEL_FAMILY_MISMATCH: {model}: ComfyUI only loads a separate YuE2 diffusion model whose tensors keep the model.diffusion_model. prefix (header check); use the all-in-one checkpoint in checkpoints instead"
+            )),
+            (Some((m, _)), Some((e, _))) if m != e => Err(format!(
+                "MODEL_COMPONENT_MISMATCH: {encoder}: this YuE2 text encoder has {e} layers, {model} has {m} (header check); use the encoder and diffusion model of the same YuE2 checkpoint"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The selected text encoder must produce the feature width the family's DiT projects
@@ -664,10 +702,12 @@ async fn request(
             "Native job endpoint returned HTTP {status}; redirects forbidden"
         ));
     }
-    if response
-        .content_length()
-        .is_some_and(|n| n > RESPONSE_LIMIT as u64)
-    {
+    let limit = if path == "queue" {
+        QUEUE_RESPONSE_LIMIT
+    } else {
+        RESPONSE_LIMIT
+    };
+    if response.content_length().is_some_and(|n| n > limit as u64) {
         return Err("Native job response size limit exceeded".into());
     }
     let mut bytes = Vec::new();
@@ -676,7 +716,7 @@ async fn request(
         .await
         .map_err(|_| "Native job response interrupted")?
     {
-        if chunk.len() > RESPONSE_LIMIT - bytes.len() {
+        if chunk.len() > limit - bytes.len() {
             return Err("Native job response size limit exceeded".into());
         }
         bytes.extend_from_slice(&chunk);
@@ -900,6 +940,7 @@ pub(crate) fn note_llm_root(jobs: &Jobs, engine: Option<&crate::install::Engine>
         .map(|p| p.request.storage_path);
     if let Ok(mut session) = jobs.lock() {
         session.llm_root = root;
+        session.owned_run = engine.map(|e| e.backend.run_watch());
     }
 }
 
@@ -4055,6 +4096,26 @@ impl Jobs {
                 .await
                 .map_err(|_| "AUDIO_SETTINGS: Runtime validation failed")??;
         }
+        // Shared compute gate: submission holds it until the backend has accepted the prompt,
+        // so an audio admission decision cannot be invalidated by an interleaved start. Stop and
+        // cancel never take it. A Studio Run waits its turn (another Run being sent, or an audio
+        // stage at work); everything else is told to come back.
+        let studio = self.lock()?.studio;
+        let _compute = if studio {
+            let stopped = || self.lock().map_or(true, |session| session.stop_requested);
+            self.4
+                .turn(stopped)
+                .await
+                .ok_or("Workbench preparation discarded by Stop")?
+        } else {
+            self.4
+                .reserve()
+                .map_err(|_| "Workbench jobs are in flight or unknown".to_string())?
+        };
+        // An agent-API cycle can have taken the card during that wait.
+        if let Some(refusal) = crate::resources::fence_wait_for_submit("native submission") {
+            return Err(refusal);
+        }
         // P-02 host RAM admission (docs/PLAN.md P-02, "RAM admission" bullet): refuse before the
         // plan is consumed, so the job can be retried after the user frees memory. Resolving the
         // graph's model files and reading RAM stays off the async runtime and never holds the
@@ -4083,13 +4144,6 @@ impl Jobs {
         if let crate::host_memory::Decision::Refused(message) = decision {
             return Err(message);
         }
-        // Shared compute gate: submission holds it until the backend has accepted the prompt,
-        // so an audio admission decision cannot be invalidated by an interleaved start.
-        // Acquired without blocking: backend Stop and cancel paths stay reachable either way.
-        let _compute = self
-            .4
-            .reserve()
-            .map_err(|_| "Workbench jobs are in flight or unknown".to_string())?;
         let client = client()?;
         // Consume before the first submission await: a lost response must never authorize a retry.
         let mut job = {
@@ -4142,6 +4196,10 @@ impl Jobs {
                 live: Arc::default(),
             };
             session.output = None;
+            session.backend_ended = session
+                .owned_run
+                .as_ref()
+                .and_then(|run| run(&job.plan.base));
             session.job = Some(job.clone());
             self.3.admit(
                 &job,
@@ -4235,7 +4293,31 @@ impl Jobs {
         self.status_inner(job_id, false).await
     }
 
+    /// A job whose owned backend process has ended is over: nothing can report on it any more, and
+    /// an open job keeps media edits, updates and the app restart waiting. The audio stage runs in
+    /// DEAS itself and goes on.
+    fn end_with_backend(&self) -> Result<(), String> {
+        let mut session = self.lock()?;
+        let session = &mut *session;
+        let (Some(job), Some(ended), None) = (
+            session.job.as_mut(),
+            session.backend_ended.as_ref(),
+            session.audio_post.as_ref(),
+        ) else {
+            return Ok(());
+        };
+        if job.terminal() || job.submitting || job.polling || !ended() {
+            return Ok(());
+        }
+        job.state = "failed";
+        job.error = Some("The backend stopped or was restarted before this job's result was confirmed. If it was already finished, the file is in the output folder; otherwise run it again.".into());
+        job.stop_observer();
+        self.3.observe(job);
+        Ok(())
+    }
+
     async fn status_inner(&self, job_id: String, stopping: bool) -> Result<Value, String> {
+        self.end_with_backend()?;
         let mut job = {
             let mut session = self.lock()?;
             if session.audio_post.is_some() || (session.stop_requested && !stopping) {

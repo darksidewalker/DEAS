@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { forgeError, nativeForgeCancel, nativeForgeRevise, nativeForgeTargets, nativeForgeWrite, nativeWriteModel, type NativeCameraOption, type NativeResult, type NativeSegment, type NativeTargets, type NativeWrite } from '../../lib/forge';
 import { isString, usePref } from '../../lib/preferences';
-import { ModelSelect, type useForgeModels } from './ForgeButton';
+import { ModelSelect, PictureHost, type useForgeModels } from './ForgeButton';
 import { canonicalForgeAspect, forgeAspectChoices, resolveForgeCanvas, type ForgeCanvasContext, type ForgeSendCanvas } from '../../lib/forgeCanvas';
 import type { Size } from '../../lib/resolution';
 import { LayoutStudio, applyGenerated, exportLayout, forPrompt, resizeProject, useLayoutProject } from './LayoutStudio';
@@ -291,8 +291,8 @@ export function NativeForge({ root, canvasContext, target, forge, brief, setBrie
           {!!spec.camera?.light.length && <Tiles name="light" label={t('forge.lightFrom')} value={pick.light} onChange={setLight} options={camTiles(spec.camera.light)}/>}
         </>)}
         {fold('tags', root && <TagPicker root={root} target={target} tags={tags} onTags={setTags} weightRange={spec.weightRange}/>)}
-        {fold('refs', root && targets?.references && <ReferenceImages root={root} target={target} model={forge.model ? nativeWriteModel(forge.model) : ''} vocab={targets.references} pictures={pictures}
-          onPictures={setPictures}/>)}
+        {fold('refs', root && targets?.references && <>{pictures.length > 0 && <PictureHost root={root} model={forge.model}/>}<ReferenceImages root={root} target={target} model={forge.model ? nativeWriteModel(forge.model) : ''} vocab={targets.references} pictures={pictures}
+          onPictures={setPictures}/></>)}
       </div>}
       {!music && <p className={geometryError ? 'forge-warning' : 'forge-note'} data-forge-canvas role={geometryError ? 'status' : undefined}>
         {geometryError ? `${t(geometryError)}${selectedAspect === null ? ` (${aspect})` : ''}` : canvas ? t('forge.canvas.resolved', { width: String(canvas.width), height: String(canvas.height) }) : t('forge.aspectNone')}

@@ -74,18 +74,20 @@ let pendingWorkbenchStop: Promise<WorkbenchStopResult> | undefined;
 export function runWorkbenchJob(baseUrl: string, intent: Sam3VideoMaskIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: Sam3MaskIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: VideoIntentV1, admissionEpoch: number): Promise<JobStatus>;
-export function runWorkbenchJob(baseUrl: string, intent: VideoEnhanceIntentV1, admissionEpoch: number): Promise<JobStatus>;
+export function runWorkbenchJob(baseUrl: string, intent: VideoEnhanceIntentV1, admissionEpoch: number, ticket?: string): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: H3JoinIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: H3FaceRefineIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: H3ClipRefineIntentV1 | H3DeropeIntentV1 | H3FaceTracksIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: JobIntent, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: DiagnosticImageIntentV1, admissionEpoch: number): Promise<JobStatus>;
-export function runWorkbenchJob(baseUrl: string, intent: WorkbenchIntent | H3JoinIntentV1 | H3FaceRefineIntentV1 | H3ClipRefineIntentV1 | H3DeropeIntentV1 | H3FaceTracksIntentV1, admissionEpoch: number): Promise<JobStatus> {
+export function runWorkbenchJob(baseUrl: string, intent: WorkbenchIntent | H3JoinIntentV1 | H3FaceRefineIntentV1 | H3ClipRefineIntentV1 | H3DeropeIntentV1 | H3FaceTracksIntentV1, admissionEpoch: number, ticket?: string): Promise<JobStatus> {
   if (!baseUrl.trim()) return Promise.reject(new Error('An explicit backend endpoint is required.'));
   if (pendingWorkbenchStop) return Promise.reject(new Error('Workbench Stop is in progress.'));
   pendingWorkbenchRuns.set(admissionEpoch, (pendingWorkbenchRuns.get(admissionEpoch) ?? 0) + 1);
-  return native<JobStatus>('native_workbench_run', { baseUrl, intent, confirmed: true, admissionEpoch }).finally(() => { const left = (pendingWorkbenchRuns.get(admissionEpoch) ?? 1) - 1; if (left) pendingWorkbenchRuns.set(admissionEpoch, left); else pendingWorkbenchRuns.delete(admissionEpoch); });
+  return native<JobStatus>('native_workbench_run', { baseUrl, intent, confirmed: true, admissionEpoch, ...(ticket ? { ticket } : {}) }).finally(() => { const left = (pendingWorkbenchRuns.get(admissionEpoch) ?? 1) - 1; if (left) pendingWorkbenchRuns.set(admissionEpoch, left); else pendingWorkbenchRuns.delete(admissionEpoch); });
 }
+/** Ends a Run that still waits for its turn (`ticket` = the one it was started with); false when it already has a job to stop. */
+export const withdrawWorkbenchRun = (ticket: string) => native<boolean>('native_workbench_withdraw', { ticket });
 export interface AutoRefineSettings {checkpoint:string;targets:string[];denoise:number;margin:number;maskBlur:number;threshold:number}
 export interface RefineMask {name:string;png:number[]}
 export interface AutoRefineResult {job:JobStatus|null;skipped:number}
@@ -124,15 +126,19 @@ async function observeWorkbench(command: string): Promise<WorkbenchSnapshot> {
 }
 export const readCurrentWorkbench = (): Promise<WorkbenchSnapshot> => observeWorkbench('native_workbench_current');
 export const pollWorkbench = (): Promise<WorkbenchSnapshot> => observeWorkbench('native_workbench_poll');
+/** One missed answer reads `unknown` while the job goes on (issue #84), so a waiter ends on it only
+ * after this many reads in a row; a backend that is gone for good never answers again. */
+export const UNKNOWN_READS=60;
 /** Observe an explicitly submitted editor selection; never retry an uncertain submission. */
 export async function waitForWorkbenchJob(job:JobStatus,active:()=>boolean):Promise<JobStatus>{
+ let unknown=job.state==='unknown'?UNKNOWN_READS:0;
  while(active()){
   if(job.state==='succeeded')return job;
-  if(['failed','cancelled','unknown'].includes(job.state))throw Object.assign(new Error(job.error||`SAM selection ${job.state}`),{jobState:job.state,jobId:job.id});
+  if(job.state==='failed'||job.state==='cancelled'||unknown>=UNKNOWN_READS)throw Object.assign(new Error(job.error||`SAM selection ${job.state}`),{jobState:job.state,jobId:job.id});
   await new Promise(resolve=>setTimeout(resolve,500));
   if(!active())break;
   const next=await pollWorkbench();const found=next.jobs.find(j=>j.id===job.id);
-  if(!found)throw new Error('SAM selection job is no longer retained.');job=found;
+  if(!found)throw new Error('SAM selection job is no longer retained.');job=found;unknown=job.state==='unknown'?unknown+1:0;
  }
  throw new Error('SAM selection cancelled.');
 }
@@ -165,6 +171,16 @@ export interface RefModCreated { name: string; members: number; counts: { image:
 export type RefModExportState = { state: 'queued' | 'running' | 'cancelled' | 'missing' } | { state: 'done'; result: RefModCreated } | { state: 'failed'; error: string };
 export const submitRefMod = (baseUrl: string, request: RefModCreateRequest, modelsDir?: string): Promise<{ promptId: string }> => native('native_h3_refmod_submit', { baseUrl, request, modelsDir });
 export const refModStatus = (baseUrl: string, promptId: string): Promise<RefModExportState> => native('native_h3_refmod_status', { baseUrl, promptId });
+/** One member of a saved RefMod, read from its header. `output` is what it decodes to: a `stack` video member holds separate pictures. `sound` is the audio member stored with this clip. */
+export interface RefModMember { index: number; kind: RefModFile['media']; output: RefModFile['media']; description: string; width?: number; height?: number; frames?: number; pictures?: number; seconds?: number; sound?: number; problem?: 'layout' | 'too-large' }
+export interface RefModContents { name: string; /** File identity: a decode refuses a RefMod that changed since. */ identity: string; description: string; members: RefModMember[] }
+export interface RefModFile { path: string; name: string; media: 'image' | 'video' | 'audio' }
+export type RefModDecodeState = { state: 'queued' | 'running' | 'cancelled' | 'missing' } | { state: 'done'; files: RefModFile[] } | { state: 'failed'; error: string };
+export const readRefModContents = (baseUrl: string, name: string): Promise<RefModContents> => native('native_h3_refmod_contents', { baseUrl, name });
+export const decodeRefMod = (baseUrl: string, request: { name: string; identity: string; member: number; vae?: string; audioVae?: string }, modelsDir?: string): Promise<{ promptId: string }> => native('native_h3_refmod_decode', { baseUrl, request, modelsDir });
+export const refModDecodeStatus = (baseUrl: string, promptId: string): Promise<RefModDecodeState> => native('native_h3_refmod_decode_status', { baseUrl, promptId });
+/** Copies one decoded file into the output folder (never overwriting); returns its path. */
+export const keepRefModFile = (promptId: string, index: number): Promise<string> => native('native_h3_refmod_keep', { promptId, index });
 export const cancelRefMod = (baseUrl: string, promptId: string): Promise<{ cancelled: 'queued' | 'running' | 'none' }> => native('native_h3_refmod_cancel', { baseUrl, promptId });
 
 /** One dial-creation request (owner minimal set: the maker node's user-facing inputs). */

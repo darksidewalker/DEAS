@@ -314,12 +314,12 @@ fn a_node_pack_change_belongs_to_a_comfyui_update() {
     lock(&engine.inner).repair = Some(plan);
     for scope in [UpdateScope::Torch, UpdateScope::Previous] {
         assert!(engine
-            .update_to(false, true, scope, Some("main"))
+            .update_to(false, true, scope, Some("main"), false)
             .unwrap_err()
             .contains("ComfyUI update"));
     }
     assert!(engine
-        .update_to(false, true, UpdateScope::Comfy, Some("--bad"))
+        .update_to(false, true, UpdateScope::Comfy, Some("--bad"), false)
         .is_err());
     assert_ne!(lock(&engine.inner).status.state, "running");
 }
@@ -441,7 +441,7 @@ async fn real_cpu_install_continues_after_a_stop_and_follows_a_chosen_node_pack(
 
     // A name that does not exist stops before anything changes.
     engine
-        .update_to(false, true, UpdateScope::Comfy, Some("no-such-version"))
+        .update_to(false, true, UpdateScope::Comfy, Some("no-such-version"), false)
         .unwrap();
     let status = settled(&engine).await;
     assert_eq!(status.state, "failed");
@@ -449,11 +449,52 @@ async fn real_cpu_install_continues_after_a_stop_and_follows_a_chosen_node_pack(
     assert_eq!(engine.info().nodepack.unwrap().reference, "main");
     let chosen = before.revision.clone();
     engine
-        .update_to(false, true, UpdateScope::Comfy, Some(&chosen))
+        .update_to(false, true, UpdateScope::Comfy, Some(&chosen), false)
         .unwrap();
     let status = settled(&engine).await;
     assert_eq!(status.state, "succeeded", "{status:?}");
     let after = engine.info().nodepack.unwrap();
     assert_eq!((after.reference, after.revision), (chosen.clone(), chosen));
     println!("size: {:?}", std::process::Command::new("du").args(["-sc", "--block-size=1M"]).arg(root).output());
+}
+
+#[test]
+fn a_fixed_comfyui_version_stays_until_the_user_lets_go_of_it() {
+    for fixed in ["v0.48.0", "0.48.0", "fdeffc2", "908b255a5c7f421e908b255a5c7f421e908b255a"] {
+        assert!(is_fixed_ref(fixed), "{fixed}");
+    }
+    for moving in ["master", "main", "release/0.48", "v0.48.x", "v1", "feed"] {
+        assert!(!is_fixed_ref(moving), "{moving}");
+    }
+    let tmp = scratch();
+    let engine = Engine::default();
+    let mut typed = request(tmp.path());
+    typed.comfy_ref = "v0.48.0".into();
+    let mut plan = engine.plan(typed).unwrap();
+    plan.space = None;
+    let root = Path::new(&plan.request.storage_path);
+    std::fs::create_dir_all(root).unwrap();
+    let path = root.join("deas-plan.json");
+    std::fs::write(&path, serde_json::to_vec_pretty(&plan).unwrap()).unwrap();
+    let mut updated = plan.clone();
+    // Only the way to the latest version is recorded, never another fixed one.
+    updated.request.comfy_ref = "v0.50.0".into();
+    assert!(persist_updated_plan(&updated).is_err());
+    updated.request.comfy_ref = COMFY_REF.into();
+    persist_updated_plan(&updated).unwrap();
+    let stored: Plan = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored.request.comfy_ref, "master");
+
+    lock(&engine.inner).repair = Some(plan);
+    assert_eq!(engine.info().comfy_pin.as_deref(), Some("v0.48.0"));
+    for (reinstall, scope) in [
+        (false, UpdateScope::Torch),
+        (false, UpdateScope::Previous),
+        (true, UpdateScope::Comfy),
+    ] {
+        assert!(engine
+            .update_to(reinstall, true, scope, None, true)
+            .unwrap_err()
+            .contains("ComfyUI update"));
+    }
 }

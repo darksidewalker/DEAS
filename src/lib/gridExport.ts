@@ -60,6 +60,16 @@ export function gridImageLayout(m: Pick<GridManifest, 'axes'>, aspect: number, c
   return { width: left + columns * width, height: top + rows * height, cell: { width, height }, left, top, columns, rows, title };
 }
 
+/** What the overview picture may become: browsers refuse longer edges, and the native export takes at most 128 MiB per picture. */
+const PICTURE_EDGE = 16_000, PICTURE_PIXELS = 32_000_000;
+/** Cell width of the overview picture: 512 px, less when many columns, many rows or tall cells would make the picture too large to write. */
+export function gridCellWidth(m: Pick<GridManifest, 'axes'>, aspect: number): number {
+  let width = Math.max(128, Math.min(512, Math.floor(12000 / Math.max(1, m.axes[0]?.values.length ?? 1))));
+  const fits = (w: number) => { const l = gridImageLayout(m, aspect, w); return l.width <= PICTURE_EDGE && l.height <= PICTURE_EDGE && l.width * l.height <= PICTURE_PIXELS; };
+  while (width > 16 && !fits(width)) width = Math.max(16, Math.floor(width * 0.95));
+  return width;
+}
+
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** Self-contained offline viewer: the manifest is embedded, cells load from `cells/` beside the HTML file. */

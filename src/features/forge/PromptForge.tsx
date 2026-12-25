@@ -9,12 +9,12 @@ import type { Size } from '../../lib/resolution';
 /** MOSS has a native writer but no generation family yet. */
 const dialects = [...new Set([...familyDialects, 'MOSS'])];
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { clipFrame, openClip } from '../../lib/analysis';
+import { analysisError, clipFrame, openClip } from '../../lib/analysis';
 import { isString, oneOf, usePref } from '../../lib/preferences';
 import { normalizedMediaPath, relativeMediaPath, type MediaDeletion, type MediaItem } from '../../lib/media';
 import { mediaTypes, mediaViews, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
 import { MediaPanel } from '../media/MediaPanel';
-import { ModelSelect, useForgeModels } from './ForgeButton';
+import { ModelSelect, PictureHost, SawPictures, useForgeModels } from './ForgeButton';
 
 const modes = ['T2VA', 'I2VA', 'FL2VA', 'L2VA', 'REF2VA'] as const;
 /** Frame modes take exactly these keyframes (data/h3_forge.json mode_limits). */
@@ -61,7 +61,9 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
   const editResult = (text: string) => { textRevision.current++; setResult(text); };
   const [negative, setNegative] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
-  const [blind, setBlind] = useState(false);
+  const [saw, setSaw] = useState<number | null>(null);
+  const [frameError, setFrameError] = useState('');
+  const sampling = useRef(new Map<string, object>()); // latest frame request per video
   const [association, setAssociation] = useState<Association | null>(null);
   const [pending, setPending] = useState<{ scope: object; token: object } | null>(null);
   const [error, setError] = useState('');
@@ -107,6 +109,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
     // input folder only when the write is explicitly started.
     if (item.media !== 'video' || !item.path) return;
     if (shown.length >= limit || shown.some(p => p.nativePath === item.path)) return;
+    setFrameError('');
     void (async () => {
       try {
         const info = await openClip(item.path!);
@@ -114,23 +117,25 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
         setPictures(values => values.length >= limit || values.some(p => p.nativePath === item.path)
           ? values
           : [...values, { path: '', nativePath: item.path!, src: convertFileSrc(frame), role: roles[Math.min(values.length, 3)], video: true, framePath: frame, frameSeconds: 0, frameCount: info.count, fps: info.fps, pending: true }]);
-      } catch { /* a clip that cannot be probed simply does not become a picture */ }
+      } catch (e) { setFrameError(analysisError(e)); }
     })();
   };
   const resample = (index: number, seconds: number) => {
     const p = shown[index];
     if (!p.video || !p.framePath || !p.fps || !p.frameCount) return;
     const frame = Math.max(0, Math.min(p.frameCount - 1, Math.round(seconds * p.fps)));
+    // Matched by file and newest request: rows can move or go, and an older frame can arrive last.
+    const token = {}; sampling.current.set(p.nativePath, token); setFrameError('');
     void clipFrame(p.nativePath, frame, p.frameCount).then(extracted => {
-      setPictures(values => values.map((q, j) => j === index ? { ...q, framePath: extracted, frameSeconds: frame / (q.fps ?? 1), src: convertFileSrc(extracted) } : q));
-    }, () => { /* keep the previous frame */ });
+      if (sampling.current.get(p.nativePath) === token) setPictures(values => values.map(q => q.nativePath === p.nativePath ? { ...q, framePath: extracted, frameSeconds: frame / (q.fps ?? 1), src: convertFileSrc(extracted) } : q));
+    }, e => { if (sampling.current.get(p.nativePath) === token) setFrameError(analysisError(e)); }); // the previous frame stays
   };
   const missing = h3 && mode !== 'REF2VA' && shown.length !== limit;
   const run = async () => {
     if (!active || !root || !forge.model || busy || request.current || resolved.error || missing || (!brief.trim() && !shown.length)) return;
     const token = {}, snapshot: Association = { scope, ...(resolved.canvas ? { canvas: { ...resolved.canvas } } : {}), contextKey: canvasContext?.key ?? '' };
     const consumedTextRevision = textRevision.current;
-    request.current = token; setPending({ scope, token }); setError(''); setWarnings([]); setBlind(false);
+    request.current = token; setPending({ scope, token }); setError(''); setWarnings([]); setSaw(null);
     const ownsRequest = () => latestScope.current === scope && request.current === token;
     const canPublish = () => ownsRequest() && textRevision.current === consumedTextRevision;
     try {
@@ -147,10 +152,10 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
       if (h3) {
         const references: H3Reference[] = resolved.map(p => mode === 'REF2VA' ? { kind: 'image', role: 'subject', path: p.path, easy_role: p.role } : { kind: 'image', role: 'keyframe', path: p.path });
         const out = await forgeH3(endpoint, root, { model: forge.model, mode, brief, duration, shots, detail, creativity: forge.list?.creativity[creativity - 1] ?? '', references, easy: mode === 'REF2VA' && references.length > 0, see_pictures: mode === 'REF2VA' && see && shown.length > 0 }); // no output_canvas: H3 prompts carry no aspect ratio or resolution; the canvas goes to Studio on Send
-        if (canPublish()) { setResult(out.simple_prompt); setWarnings(out.warnings); setAssociation(snapshot); }
+        if (canPublish()) { if (shown.length && (mode !== 'REF2VA' || see) && typeof out.saw_images === 'number') setSaw(out.saw_images); setResult(out.simple_prompt); setWarnings(out.warnings); setAssociation(snapshot); }
       } else {
         const out = await writePrompt(endpoint, root, { model: forge.model, write_for: target, idea: brief, detail, creativity, images: resolved.map(p => p.path) });
-        if (canPublish()) { setResult(out.prompt); setBlind(shown.length > 0 && !out.saw_images); setAssociation(snapshot); }
+        if (canPublish()) { setResult(out.prompt); setSaw(shown.length ? out.saw_images || 0 : null); setAssociation(snapshot); }
       }
     } catch (e) { if (canPublish()) setError(forgeError(e)); }
     finally {
@@ -187,7 +192,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
       <label className="forge-field"><span>{t('forge.brief')}</span><PromptTextarea data-forge-brief value={brief} maxLength={16384} onChange={e => setBrief(e.target.value)}/></label>
       {limit > 0 && <div className="forge-pictures">
         <p className="field-help">{t('forge.pictures', { count: shown.length, limit })}</p>
-        <ul>{shown.map((p, i) => <li key={p.path}>
+        <ul>{shown.map((p, i) => <li key={p.nativePath}>
           <img src={p.src} alt={p.path}/>
           {h3 && mode === 'REF2VA' ? <select data-forge-role aria-label={p.path} value={p.role} onChange={e => setPictures(shown.map((q, j) => j === i ? { ...q, role: e.target.value } : q))}>{roles.map(r => <option key={r} value={r}>{t(`forge.role.${r.replace(/-\d$/, '')}`, { n: r.slice(-1) })}</option>)}</select>
             : <span>{h3 ? t(mode === 'I2VA' || (mode === 'FL2VA' && !i) ? 'forge.role.first-frame' : 'forge.role.last-frame') : p.video ? t('forge.videoFrameLabel', { name: p.nativePath.split(/[\\/]/).pop() ?? p.nativePath, seconds: (p.frameSeconds ?? 0).toFixed(2) }) : p.pending ? t('forge.copyInPending') : p.path}</span>}
@@ -196,6 +201,8 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
         </li>)}</ul>
         {h3 && mode !== 'REF2VA' && shown.length > 0 && <p className="field-help" data-forge-auto-see>{t('forge.autoSee')}</p>}
         {h3 && mode === 'REF2VA' && shown.length > 0 && <label className="forge-check"><input type="checkbox" data-forge-see checked={see} onChange={e => setSee(e.target.checked)}/>{t('forge.see')}</label>}
+        {frameError && <p className="error-message" role="alert" data-forge-frame-error>{t('forge.frameFailed', { reason: frameError })}</p>}
+        {shown.length > 0 && (!h3 || mode !== 'REF2VA' || see) && <PictureHost root={root} model={forge.model}/>}
         {shown.some(p => p.pending) && <p className="field-help" data-forge-copy-in>{t('forge.copyInNote')}</p>}
         {shown.length > 0 && (h3 ? mode === 'REF2VA' : true) && <p className="field-help" data-forge-vision-reason>{t(h3 ? (see ? 'forge.visionReason.on' : 'forge.visionReason.off') : 'forge.visionReason.unknown')}</p>}
       </div>}
@@ -206,7 +213,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
     </div>
     <div className="forge-output">
       <label className="forge-field"><span>{t('forge.result')}</span><PromptTextarea data-forge-result value={result} onChange={e => editResult(e.target.value)}/></label>
-      {blind && <p className="forge-warning">{t('forge.blind')}</p>}
+      <SawPictures count={saw}/>
       {warnings.map(w => <p key={w} className="forge-warning">{w}</p>)}
       <label className="forge-field"><span>{t('forge.negative')}</span><PromptTextarea data-forge-negative className="forge-negative" value={negative} onChange={e => setNegative(e.target.value)}/></label>
       {result.trim() && !resultFits && <p className="forge-warning" data-forge-stale role="status">{t('forge.canvas.stale')}</p>}

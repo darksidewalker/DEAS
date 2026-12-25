@@ -3913,6 +3913,21 @@ law, so concurrent mask writes serialize. Fixed gate order, spool first then
 ledger, neither reentrant — the bench door's pattern, copied, not restated.
 --------------------------------------------------------------------------------- */
 
+/// Puts a file at `path` whole or not at all: a content-addressed name with half its bytes (a full
+/// disk) would read as "hand-edited or corrupted" at every later try. The dot keeps the staging
+/// file out of the listings.
+fn place_whole(
+    path: &std::path::Path,
+    write: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let staging = path.with_file_name(format!(".deas-mask.{}.tmp", std::process::id()));
+    let placed = write(&staging).and_then(|()| std::fs::rename(&staging, path));
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    placed
+}
+
 /// The POST door's inspections, run under BOTH gates (the spool's bench window
 /// and the ledger's write hold — PR12 decisions 3+4). Three laws, in order:
 ///
@@ -3999,7 +4014,7 @@ fn mask_write_inspections(
                     "the mask placement folder cannot be prepared for the write: {problem}"
                 ))
             })?;
-            std::fs::write(&path, bytes).map_err(|problem| {
+            place_whole(&path, |staging| std::fs::write(staging, bytes)).map_err(|problem| {
                 ApiError::new(ErrorKind::MaintenanceActive).with_hint(format!(
                     "the mask placement write failed; operator attention required: {problem}"
                 ))
@@ -5288,6 +5303,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_mask_write_that_fails_half_way_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("mask.png");
+        let full_disk = place_whole(&path, |target| {
+            std::fs::write(target, b"half")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(full_disk.is_err());
+        let left = std::fs::read_dir(dir.path()).expect("folder").count();
+        assert_eq!(left, 0, "the next try must find a free name");
+        place_whole(&path, |target| std::fs::write(target, b"whole")).expect("second try");
+        assert_eq!(std::fs::read(&path).expect("mask"), b"whole");
+    }
     #[test]
     fn a_hex_lora_reference_rewrites_to_the_entry_name_at_the_door() {
         let entries = vec![wrongly_stamped_lora_entry()];

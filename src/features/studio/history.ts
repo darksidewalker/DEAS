@@ -10,6 +10,7 @@ import { aceDurationStep, aceMusicProfile, isAceMusicFlashIntent, isAceMusicInte
 import { defaultOptions, type OptionsPref } from './OptionsPanel';
 import { relativeMediaPath } from '../../lib/media';
 import { fromRegions } from '../../lib/regions';
+import { resolveSplit } from '../../lib/splitFamily';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
 
 /** Historical data only: these identities never grant live job or filesystem authority. */
@@ -56,7 +57,7 @@ export async function readHistoryForMedia(path:string):Promise<HistoryRecord|nul
 
 export interface RestoreContext {
  endpoint:string; inputRoot?:string; allow:RecipeAllowlist|null;
- models:readonly {name:string;family?:string}[];
+ models:readonly {name:string;family?:string;category?:string}[];
 }
 export interface RestoredReference {name:string;strength:number;path?:string}
 /** A REF2VA media file kept as a named authoring input; re-pick supplies the file. */
@@ -107,6 +108,8 @@ function restorableAce(intent:AceStepMusicIntent):boolean {
 
 /** Options controls of a run's model patches; `none` of a patch is its own off value. */
 export const patchesOf=(o:RunOptions|undefined)=>({attention:o?.attention?`a:${o.attention}`:o?.sage?`s:${o.sage}`:'',cache:o?.cache?.node??'' as const,threshold:o?.cache?.threshold??defaultOptions.threshold,compile:o?.compile??'',vae:o?.vaeTile?'tiled' as const:'full' as const,tile:o?.vaeTile??defaultOptions.tile});
+/** YuE2 records name no components (all-in-one checkpoint) or exactly the encoder and VAE of its separate files. */
+const restorableYueFiles=(d:unknown):boolean=>d===undefined||!!d&&typeof d==='object'&&Object.keys(d).length===2&&['textEncoder','vae'].every(k=>{const v=(d as Record<string,unknown>)[k];return typeof v==='string'&&!!v.trim();});
 /** Pure authoring projection; deliberately performs no discovery, uploads or execution. */
 export function historyRestore(record:HistoryRecord,context:RestoreContext):HistoryRestore {
  const intent=structuredClone(record.intent),video=isVideoIntent(intent),image=isImageIntent(intent);
@@ -115,7 +118,7 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
  // Flash records stay readable, not restorable: the Workbench restore branch shows the authoring
  // text; historyProblems keeps Run blocked until the user edits. Legacy wrapper records fail the same way.
  if(isMusicIntent(intent)&&isAceMusicFlashIntent(intent))return {intent,pipeline:'t2m',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['music intent'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
- if(isMusicIntent(intent)&&(intent.family==='yue2'?Object.hasOwn(intent,'ace')||Object.hasOwn(intent,'diffusion'):!isAceMusicIntent(intent)||!restorableAce(intent)))return {intent,pipeline:'t2m',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['music intent'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
+ if(isMusicIntent(intent)&&(intent.family==='yue2'?Object.hasOwn(intent,'ace')||!restorableYueFiles(intent.diffusion):!isAceMusicIntent(intent)||!restorableAce(intent)))return {intent,pipeline:'t2m',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['music intent'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
  // TVE enhance jobs have no authoring controls in Studio; the record stays readable, not restorable.
  if(isVideoEnhanceIntent(intent))return {intent,pipeline:'v2v',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['video-enhance'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
  // This schema records no original input-root identity or backend namespace.
@@ -124,7 +127,8 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
  const resolve=(name:string,strength=1):RestoredReference=>({name,strength});
  const model=video?intent.model:intent.checkpoint;
  const modelFamily=context.models.find(m=>m.name===model)?.family;
- const family=(builtinFamilies as {id:string;loader:string;loraFamily?:string;temporalLatent?:boolean;clipType?:string;sigmas?:number[];imagePrompting?:string;defaults?:{width:number;height:number};multiple?:number;video?:{modelSlots?:{id:string;primary?:boolean;namePair?:[string,string]}[];fixedFps?:boolean;fps:number}}[]).find(f=>f.id===modelFamily);
+ // Separate files give the family its split form, so the saved CLIP type and components are compared with that one.
+ const family=resolveSplit((builtinFamilies as {id:string;loader:string;loraFamily?:string;temporalLatent?:boolean;clipType?:string;sigmas?:number[];imagePrompting?:string;defaults?:{width:number;height:number};multiple?:number;video?:{modelSlots?:{id:string;primary?:boolean;namePair?:[string,string]}[];fixedFps?:boolean;fps:number};split?:object}[]).find(f=>f.id===modelFamily),context.models.find(m=>m.name===model&&('diffusion' in intent&&!!intent.diffusion)===(m.category!=='checkpoints')));
  if(!context.models.some(m=>m.name===model))unavailable.push(`model: ${model}`);
  for(const l of intent.loras??[])if(!context.allow?.loras?.includes(l.name)||!context.models.some(m=>m.name===l.name))unavailable.push(`LoRA: ${l.name}`);
  for(const [field,value,list] of [['sampler',intent.sampler,context.allow?.samplers],['scheduler',intent.scheduler,context.allow?.schedulers]] as const)if(!list?.includes(value))unavailable.push(`${field}: ${value}`);
@@ -161,6 +165,12 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
     if(!context.allow?.audioEncoders?.includes(intent.audioEncoder))unavailable.push(`audioEncoder: ${intent.audioEncoder}`);
    }
    if(modelFamily!=='yue2')unavailable.push('family: yue2');
+   if(intent.diffusion){
+    for(const node of ['UNETLoader','CLIPLoader','VAELoader'])if(!context.allow?.nodes.includes(node))unavailable.push(node);
+    if(!context.allow?.clipTypes?.includes('yue2'))unavailable.push('CLIPLoader: yue2');
+    if(!context.allow?.textEncoders?.includes(intent.diffusion.textEncoder))unavailable.push(`textEncoder: ${intent.diffusion.textEncoder}`);
+    if(!context.allow?.vaes?.includes(intent.diffusion.vae))unavailable.push(`vae: ${intent.diffusion.vae}`);
+   }
   }
  }else if(image){
   pipeline=intent.inputImage?'i2i':'t2i';

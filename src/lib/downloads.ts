@@ -8,7 +8,7 @@ export interface DownloadResource { id:string; label:string; kind:string; url?:s
 export interface BrowseRequest { providerId:string; scope:DownloadScope; locator:string; cursor?:string; authenticated:boolean; nsfw?:boolean }
 export interface DownloadListing { resources:DownloadResource[]; nextCursor:string|null; warnings:string[] }
 export interface PlanRequest { providerId:string; resources:DownloadResource[]; parentPath:string; folderName:string; authenticated:boolean }
-export interface DownloadPlan { id:string; target:string; resources:DownloadResource[]; totalKnownBytes:number; unknownSizeCount:number; warnings:string[]; canExecute:boolean; freeBytes?:number|null }
+export interface DownloadPlan { id:string; target:string; resources:DownloadResource[]; totalKnownBytes:number; unknownSizeCount:number; warnings:string[]; skipped?:string[]; canExecute:boolean; freeBytes?:number|null }
 /** One background queue entry; persisted by the native engine and resumable after interruption. */
 export interface DownloadJob { id:string; label:string; provider:{id:string;kind:string;label:string;origin:string}; target:string; resources:DownloadResource[]; state:'queued'|'running'|'succeeded'|'failed'|'cancelled'|'interrupted'; completed:number; bytesPlaced:number; totalBytes:number; currentFile:string|null; error:string|null; fileBytes?:number[] }
 export interface DownloadStatus { state:'idle'|'running'|'succeeded'|'failed'|'cancelled'; completed:number; total:number; bytesDownloaded:number; error:string|null; bytesPlaced?:number; totalBytes?:number; jobs?:DownloadJob[] }

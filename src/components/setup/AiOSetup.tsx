@@ -28,6 +28,7 @@ import { authProviders } from '../../features/downloads/DownloadPluginPanel';
 import { readAuthStatus, verifyAuthToken, percentOf } from '../../lib/downloads';
 import type { DownloadStatus } from '../../lib/downloads';
 import { forgetPref, isBoolean, isString, readPref, usePref, writePref } from '../../lib/preferences';
+import { moveModelOrganization } from '../../lib/modelOrganization';
 import {ExperienceWelcome,type Experience,type BeginnerPage} from '../../features/beginner/Experience';
 // Root of the last successful install; restored on start only while its deas-install.json still exists.
 const installedKey='install.root';
@@ -191,7 +192,7 @@ const [updateNotice,setUpdateNotice]=useState('');
  useEffect(()=>{if(!native)return;let alive=true;invoke<NonNullable<typeof available>>('native_update_check').then(value=>{if(alive)setAvailable(appReplaced?{...value,app:null}:value);},()=>{});return()=>{alive=false;};},[native,updates]);
  const pending=available?[available.app&&`DEAS ${available.app}`,available.comfy&&'ComfyUI',available.nodepack&&t('app.updateNodes')].filter(Boolean):[];
  // Component versions, tools and free space of the open environment; read again after every run.
- const [info,setInfo]=useState<NativeEnvironmentInfo|null>(null);const [nodepackDraft,setNodepackDraft]=useState<string|null>(null);
+ const [info,setInfo]=useState<NativeEnvironmentInfo|null>(null);const [nodepackDraft,setNodepackDraft]=useState<string|null>(null);const [comfyLatest,setComfyLatest]=useState(false);
  const updateHint=pending.length?t('app.update',{list:pending.join(' · ')}):'';
  const inBackend=view==='backend';
  useEffect(()=>{if(!native)return;let alive=true;
@@ -364,7 +365,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   try{
    const moved=await invoke<{root:string;warnings:string[]}>('native_environment_move',{target,confirmed:true});
    panelRoots.current[moved.root]=panelRoots.current[installedRoot]??installedRoot;
-   setInstalledRoot(moved.root);writePref(installedKey,moved.root);
+   setInstalledRoot(moved.root);writePref(installedKey,moved.root);moveModelOrganization(installedRoot,moved.root);
    setMoveNotice([t('setup.moveEnvironmentDone',{path:moved.root}),...moved.warnings].join(' '));
   }catch(e){setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);setMoving(false);setUpdates(n=>n+1);}
@@ -411,7 +412,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   invoke<TorchUpdate>('native_torch_update_check').then(v=>{if(alive)setTorchUpdate(v);},e=>{if(alive)setTorchUpdate({from:[],to:null,blocked:String(e)});});
   return()=>{alive=false;};
  },[confirmUpgrade,native,installed]); // eslint-disable-line react-hooks/exhaustive-deps
- useEffect(()=>{if(!confirmUpgrade)setUpdateNotice('');},[confirmUpgrade]);
+ useEffect(()=>{if(!confirmUpgrade){setUpdateNotice('');setComfyLatest(false);}},[confirmUpgrade]);
  useEffect(()=>{
   if(!confirmPrevious||!native)return;
   let alive=true;setPreviousCore('checking');setPreviousError('');
@@ -433,7 +434,7 @@ const [updateNotice,setUpdateNotice]=useState('');
    setManualAppTag('');
    if(!reinstall&&(scope==='all'||scope==='app')&&manualApp)setManualAppTag(available?.app??'');
    else if(!reinstall&&(scope==='all'||scope==='app')){const replaced=await invoke<boolean>('native_app_update',{confirmed:true}).catch(e=>{if(available?.app)setManualAppTag(available.app);throw e;});if(replaced){setAppReplaced(true);setAvailable(old=>old?{...old,app:null}:old);}}
-   if(reinstall||(installed&&scope!=='app')){const next=await invoke<NativeInstallStatus>('native_install_update',{reinstall,confirmed:true,...(scope==='torch'||scope==='previous'?{scope}:!reinstall&&nodepackChange?{nodepackRef:nodepackChange}:{})});updating.current=true;setStatus(next);if(scope==='all'&&!reinstall){void invoke<NativeDocsUpdate>('native_update_docs').then(r=>setDocsNotice(t('setup.updateDocsDone',{files:r.files,commit:r.commit})),()=>{});}}
+   if(reinstall||(installed&&scope!=='app')){const next=await invoke<NativeInstallStatus>('native_install_update',{reinstall,confirmed:true,...(scope==='torch'||scope==='previous'?{scope}:!reinstall?{...(nodepackChange?{nodepackRef:nodepackChange}:{}),...(comfyLatest&&info?.comfyPin?{comfyLatest:true}:{})}:{})});updating.current=true;setStatus(next);if(scope==='all'&&!reinstall){void invoke<NativeDocsUpdate>('native_update_docs').then(r=>setDocsNotice(t('setup.updateDocsDone',{files:r.files,commit:r.commit})),()=>{});}}
   }
   catch(e){setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);}
@@ -591,6 +592,7 @@ const [updateNotice,setUpdateNotice]=useState('');
      const hint=scope!=='torch'?t(`setup.update.${scope}${manualApp&&scope!=='comfy'?'Manual':''}Hint`):torch==='checking'||!torch?t('setup.update.torchChecking'):torch.blocked?torch.blocked:torch.to?`${torch.from.join(', ')} → ${torch.to.join(', ')}. ${t('setup.update.torchHint')}`:t('setup.update.torchCurrent',{from:torch.from.join(', ')});
      return <label key={scope} className="aio-update-scope"><input type="radio" name="update-scope" value={scope} checked={upgradeScope===scope} disabled={blocked} onChange={()=>setUpgradeScope(scope)}/><span><strong>{t(`setup.update.${scope}`)}</strong><small>{hint}</small></span></label>;})}
    </fieldset>}
+   {installed&&info?.comfyPin&&(upgradeScope==='all'||upgradeScope==='comfy')&&<div className="aio-auto-fields" data-comfy-pin><p className="aio-help"><strong>{t('setup.comfyPin',{version:info.comfyPin})}</strong> {t('setup.comfyPinHelp')}</p><label><input type="checkbox" data-comfy-latest checked={comfyLatest} onChange={e=>setComfyLatest(e.target.checked)}/>{t('setup.comfyLatest')}</label></div>}
    {installed&&info?.nodepack&&(upgradeScope==='all'||upgradeScope==='comfy')&&<div className="aio-auto-fields"><label htmlFor="update-nodepack">{t('setup.nodepackRef')}</label><input id="update-nodepack" value={nodepackDraft??info.nodepack.reference} maxLength={120} spellCheck={false} onChange={e=>setNodepackDraft(e.target.value)}/><p className="aio-help">{t('setup.nodepackRefHelp')}</p></div>}
    {installed&&<SpaceNote space={updateSpace(upgradeScope)} always/>}
    <div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmUpgrade(false)}>{t('setup.reinstallCancel')}</button><button type="button" disabled={!native||running||busy||(installed&&updateSpace(upgradeScope)?.level==='short')||!validNodepackRef(nodepackDraft??'')||(upgradeScope==='torch'&&(torchUpdate==='checking'||!torchUpdate?.to||!!torchUpdate.blocked))} onClick={()=>void update(false,installed?upgradeScope:'all')}>{t('setup.updateConfirm')}</button></div></div></div>}

@@ -1306,6 +1306,28 @@ it('the movie survives leaving the tab or restarting: the working draft is resto
   expect((q('[data-movie-title]') as HTMLInputElement).value).toBe('');
 });
 
+it('a working draft that cannot be read is kept as a file, and stays in DEAS until that worked', async () => {
+  const draft = 'deas.pref.wizards.movie.draft', held = 'deas.pref.wizards.movie.draftUnreadable', text = '{"movie":{"id":"old"},"dirty":true}';
+  const usual = vi.mocked(invoke).getMockImplementation()!;
+  let full = true; const kept: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== 'native_movie_keep_draft') return usual(command, args);
+    if (full) throw 'MOVIE_WRITE';
+    kept.push((args as { text: string }).text); return '/data/movies/unreadable-drafts/draft-1.json';
+  });
+  localStorage.setItem(draft, text);
+  const first = render(<I18nProvider><MovieMaker/></I18nProvider>);
+  await screen.findByText(/A copy is kept inside DEAS/);
+  first.unmount();
+  expect(JSON.parse(localStorage.getItem(held)!)).toBe(text);
+  // The next start tries again.
+  full = false;
+  render(<I18nProvider><MovieMaker/></I18nProvider>);
+  await screen.findByText(/unreadable-drafts\/draft-1\.json/);
+  expect(kept).toEqual([text]);
+  expect(localStorage.getItem(held)).toBeNull();
+});
+
 it('removing a made scene asks first; cancelling keeps it, an unmade one goes without a question', async () => {
   let m = applyPlan(setBrief(newMovie('mm', 'F'), { story: 's' }), { lore: 'l', segments: [{ title: 'A', prompt: 'a', seconds: 5, continuous: false, dialogue: [] }, { title: 'B', prompt: 'b', seconds: 5, continuous: false, dialogue: [] }] });
   m = completeItem(m, 'seg-1', { outputId: '/out/a.mp4' });
@@ -1583,6 +1605,7 @@ it('deferred film and mix completions do not mark the draft complete after assem
   });
   await waitFor(() => expect((q('[data-movie-music-run]') as HTMLButtonElement).disabled).toBe(false));
   expect(q('[data-movie-scored-video]')).toBeNull();
+  expect(q('[data-movie-note]').textContent).toContain('the movie changed in the meantime');
   expect((q('[data-movie-new]') as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(q('[data-movie-new]'));
   expect((q('[data-movie-title]') as HTMLInputElement).value).toBe('');
@@ -2756,4 +2779,117 @@ it('closes its hand-over buttons while Generate runs a movie plan of its own acc
   expect((q('[data-movie-run]') as HTMLButtonElement).disabled).toBe(true);
   view.rerender(ui());
   expect([make().disabled, prepare().disabled, (q('[data-movie-run]') as HTMLButtonElement).disabled]).toEqual([false, false, false]);
+});
+
+it('a finished plan survives leaving the tab, and New or Open ask before it is thrown away', async () => {
+  llmReply = answer; llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'qwen.gguf', provider: 'local', name: 'qwen' }]);
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_movie_save' ? JSON.parse((args as { manifest: string }).manifest).id : base(command, args));
+  await prepare(false);
+  await planAll('[data-movie-plan-run]');
+  const warnings = document.querySelectorAll('[data-movie-plan-warning]').length;
+  cleanup();
+  view();
+  expect(q('[data-movie-plan-apply]')).toBeTruthy();
+  expect(document.querySelectorAll('[data-movie-plan-warning]')).toHaveLength(warnings);
+  // Saved: only the plan is left to lose.
+  fireEvent.click(q('[data-movie-save]'));
+  await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByText('New movie'));
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(q('[data-movie-plan-apply]')).toBeTruthy();
+  ask.mockRestore();
+  fireEvent.click(q('[data-movie-plan-apply]'));
+  expect(document.querySelectorAll('[data-movie-scene-card]').length).toBeGreaterThan(0);
+  cleanup(); view();
+  expect(q('[data-movie-plan-apply]')).toBeNull();
+});
+
+/** Two planned scenes and a planner whose next call to `command` waits until `answer()`. */
+const slowPlanner = async (command: string, provider = 'local') => {
+  llmReply = JSON.stringify({ lore: 'Dusk.', segments: [{ title: 'One', prompt: 'Anna runs', seconds: 5, continuous: false }, { title: 'Two', prompt: 'Ben hides', seconds: 5, continuous: false }] });
+  llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider, name: 'q' }]);
+  await prepare();
+  await planAll('[data-movie-plan-run]');
+  fireEvent.click(q('[data-movie-plan-apply]'));
+  llmReply = JSON.stringify({ prompt: 'Ben crouches behind wet bins.', dialogue: [] });
+  let answer!: () => void, asked = 0; const slow = new Promise<void>(r => { answer = r; });
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (c, a) => { if (c === command) { asked++; await slow; } return base(c, a); });
+  return { answer: async () => { answer(); await act(async () => { await new Promise(r => setTimeout(r, 20)); }); }, asked: () => asked };
+};
+
+it('a rewrite that arrives late never lands on another scene that took the number', async () => {
+  const planner = await slowPlanner('native_llm_generate');
+  fireEvent.click(inScene('seg-2', '[data-movie-scene-rewrite]'));
+  await waitFor(() => expect(planner.asked()).toBe(1));
+  fireEvent.click(q('[data-movie-scene-remove="seg-2"]'));
+  fireEvent.click(q('[data-movie-scene-add]'));
+  await planner.answer();
+  pick('seg-2');
+  expect(q('[data-movie-scene-proposal]')).toBeNull();
+});
+
+it('starting a new movie while a rewrite is being prepared does not leave the planner busy', async () => {
+  const planner = await slowPlanner('native_llm_read', 'ollama');
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  fireEvent.click(inScene('seg-2', '[data-movie-scene-rewrite]'));
+  await waitFor(() => expect(planner.asked()).toBe(1));
+  const requests = generated.length;
+  fireEvent.click(screen.getByText('New movie'));
+  await planner.answer();
+  fireEvent.click(q('[data-movie-scene-add]'));
+  expect((inScene('seg-1', '[data-movie-scene-rewrite]') as HTMLButtonElement).disabled).toBe(false);
+  expect(generated).toHaveLength(requests);
+  ask.mockRestore();
+});
+
+it('an edit made while the movie is being saved still counts as unsaved', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let answer!: () => void; const slow = new Promise<void>(r => { answer = r; });
+  vi.mocked(invoke).mockImplementation(async (c, a) => { if (c === 'native_movie_save') await slow; return base(c, a); });
+  view();
+  const title = () => q('[data-movie-title]') as HTMLInputElement;
+  fireEvent.change(title(), { target: { value: 'First' } });
+  fireEvent.click(q('[data-movie-save]'));
+  fireEvent.change(title(), { target: { value: 'Second' } });
+  answer();
+  await waitFor(() => expect(Object.keys(stored)).toHaveLength(1));
+  await act(async () => { await new Promise(r => setTimeout(r, 20)); });
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByText('New movie'));
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(title().value).toBe('Second');
+  ask.mockRestore();
+});
+
+it('keeps and saves a movie that grows past 32 scenes', async () => {
+  let m = setBrief(newMovie('mm', 'Long film'), { story: 's' });
+  for (let i = 0; i < 32; i++) m = addScene(m, 5);
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: true }));
+  const first = view();
+  fireEvent.click(q('[data-movie-scene-add]'));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem('deas.pref.wizards.movie.draft')!).movie.items.filter((i: { kind: string }) => i.kind === 'segment')).toHaveLength(33));
+  fireEvent.click(q('[data-movie-save]'));
+  await waitFor(() => expect(Object.keys(stored)).toEqual(['mm']));
+  first.unmount(); view();
+  expect(document.querySelectorAll('[data-movie-scene-card]')).toHaveLength(33);
+});
+
+it('typing a scene length over another value does not outdate the later scenes when the length ends up the same', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [10, 4]) m = addScene(m, s);
+  m = setMix(setMusicFile(m, '/song.wav'), { mode: 'h3-reference' });
+  for (const id of ['seg-1', 'seg-2']) m = completeItem(m, id, { outputId: `/out/${id}.mp4`, seconds: 4 });
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: false }));
+  view();
+  const field = inScene('seg-1', '[data-movie-seg-seconds]'), made = stateOf('seg-2');
+  fireEvent.focus(field);
+  fireEvent.change(field, { target: { value: '1' } });
+  expect(stateOf('seg-2')).not.toBe(made);
+  fireEvent.change(field, { target: { value: '10' } });
+  expect(stateOf('seg-2')).toBe(made);
 });

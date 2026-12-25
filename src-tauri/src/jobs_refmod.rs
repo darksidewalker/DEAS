@@ -4,6 +4,13 @@
 use super::*;
 use std::path::Path;
 
+#[path = "jobs_refmod_decode.rs"]
+mod decode;
+pub use decode::{
+    native_h3_refmod_contents, native_h3_refmod_decode, native_h3_refmod_decode_status,
+    native_h3_refmod_keep,
+};
+
 const CONCEPTS: [&str; 5] = ["generic", "identity", "style", "motion", "audio"];
 const OUTPUT: &str = "refmod";
 
@@ -195,7 +202,7 @@ pub(crate) fn with_idle_media_edit<T>(
         .lock()
         .map_err(|_| "RefMod ownership lock failed")?;
     if submitted.iter().any(|entry| entry.active) {
-        return Err("Wait for RefMod exports to finish and check their status before deleting media; an uncertain submission requires checking the backend queue before restarting DEAS".into());
+        return Err("Wait for RefMod exports and previews to finish and check their status before deleting media; an uncertain submission requires checking the backend queue before restarting DEAS".into());
     }
     edit()
 }
@@ -442,6 +449,11 @@ pub async fn refmod_submit_inner(
     let base = crate::validate_base_url(&base_url)?;
     let request = fill_h3_vaes(&base, request, models_dir.as_deref().map(Path::new)).await;
     let graph = compile(&request, &uuid::Uuid::new_v4().to_string())?;
+    enqueue(&base, graph, "export").await
+}
+
+/// Queues one isolated RefMod prompt (`what`: export or decode) and keeps its ownership record.
+async fn enqueue(base: &reqwest::Url, graph: Value, what: &str) -> Result<Value, String> {
     let client_id = format!("deas-refmod-{}", uuid::Uuid::new_v4());
     // Reserve before POST: a lost reply is not evidence the backend rejected the job.
     {
@@ -464,12 +476,12 @@ pub async fn refmod_submit_inner(
         });
     }
     let (status, v) = request_json(
-        &base,
+        base,
         "prompt",
         Some(json!({"prompt":graph,"client_id":client_id})),
     )
     .await.inspect_err(|_| {
-        log(&format!("ERROR: RefMod export operation=submit job={client_id} reply uncertain; media deletion remains blocked until backend ownership is reconciled"));
+        log(&format!("ERROR: RefMod {what} operation=submit job={client_id} reply uncertain; media deletion remains blocked until backend ownership is reconciled"));
     })?;
     let id = v["prompt_id"].as_str().filter(|id| prompt_id(id));
     match (status.is_success(), id) {
@@ -480,7 +492,7 @@ pub async fn refmod_submit_inner(
                 .find(|entry| entry.client_id == client_id)
                 .ok_or("RefMod ownership reservation lost")?;
             entry.prompt_id = id.to_owned();
-            log(&format!("INFO: RefMod export queued: prompt={id}"));
+            log(&format!("INFO: RefMod {what} queued: prompt={id}"));
             Ok(json!({"promptId":id}))
         }
         _ => {
@@ -493,9 +505,9 @@ pub async fn refmod_submit_inner(
             }
             let reason = bounded(&rejection(&v));
             log(&format!(
-                "ERROR: RefMod export rejected (HTTP {status}): {reason}"
+                "ERROR: RefMod {what} rejected (HTTP {status}): {reason}"
             ));
-            Err(format!("RefMod export rejected: {reason}"))
+            Err(format!("RefMod {what} rejected: {reason}"))
         }
     }
 }
@@ -548,7 +560,8 @@ fn queued_state(queue: &Value, id: &str) -> Option<&'static str> {
     }
 }
 
-fn history_state(entry: &Value) -> Option<Value> {
+/// How a prompt ended without a result: `failed` or `cancelled`.
+fn failure_state(entry: &Value, fallback: &str) -> Option<Value> {
     let failure = entry["status"]["messages"]
         .as_array()
         .into_iter()
@@ -559,12 +572,18 @@ fn history_state(entry: &Value) -> Option<Value> {
                 .contains(&kind)
                 .then_some((kind, &m[1]))
         });
-    if let Some((kind, detail)) = failure {
-        return Some(if kind == "execution_interrupted" {
+    failure.map(|(kind, detail)| {
+        if kind == "execution_interrupted" {
             json!({"state":"cancelled"})
         } else {
-            json!({"state":"failed","error":bounded(detail["exception_message"].as_str().unwrap_or("RefMod export failed"))})
-        });
+            json!({"state":"failed","error":bounded(detail["exception_message"].as_str().unwrap_or(fallback))})
+        }
+    })
+}
+
+fn history_state(entry: &Value) -> Option<Value> {
+    if let Some(state) = failure_state(entry, "RefMod export failed") {
+        return Some(state);
     }
     if let Some(r) = entry["outputs"][OUTPUT]["dasiwa_refmod_export"].get(0) {
         let name = r["name"].as_str().filter(|n| model_name(n));
@@ -584,30 +603,19 @@ fn history_state(entry: &Value) -> Option<Value> {
     })
 }
 
-/// `queued` | `running` | `done` (+result) | `failed` (+error) | `cancelled` | `missing` (left the queue without history).
-#[tauri::command]
-pub async fn native_h3_refmod_status(base_url: String, prompt_id: String) -> Result<Value, String> {
-    let base = crate::validate_base_url(&base_url)?;
-    submitted(&base, &prompt_id)?;
-    let history = get(&client()?, &base, &format!("history/{prompt_id}")).await?;
-    if let Some(state) = history.get(&prompt_id).and_then(history_state) {
-        release_media(&base, &prompt_id);
-        let detail = match state["state"].as_str() {
-            Some("done") => format!(
-                "INFO: RefMod export saved: {}.safetensors ({} members)",
-                state["result"]["name"].as_str().unwrap_or_default(),
-                state["result"]["members"]
-            ),
-            Some("failed") => format!(
-                "ERROR: RefMod export failed: prompt={prompt_id}; {}",
-                state["error"].as_str().unwrap_or_default()
-            ),
-            _ => format!("INFO: RefMod export cancelled: prompt={prompt_id}"),
-        };
-        log(&detail);
+/// One poll of an owned prompt: its finished state as `finished` reads it, else its place in the queue.
+async fn observe(
+    base: &reqwest::Url,
+    prompt_id: &str,
+    finished: fn(&Value) -> Option<Value>,
+) -> Result<Value, String> {
+    submitted(base, prompt_id)?;
+    let history = get(&client()?, base, &format!("history/{prompt_id}")).await?;
+    if let Some(state) = history.get(prompt_id).and_then(finished) {
+        release_media(base, prompt_id);
         return Ok(state);
     }
-    let queue = get(&client()?, &base, "queue").await?;
+    let queue = get(&client()?, base, "queue").await?;
     if !["queue_running", "queue_pending"].iter().all(|key| {
         queue[*key]
             .as_array()
@@ -615,11 +623,33 @@ pub async fn native_h3_refmod_status(base_url: String, prompt_id: String) -> Res
     }) {
         return Err("Invalid RefMod queue reply; media ownership remains active".into());
     }
-    let state = queued_state(&queue, &prompt_id).unwrap_or("missing");
+    let state = queued_state(&queue, prompt_id).unwrap_or("missing");
     if state == "missing" {
-        release_media(&base, &prompt_id);
+        release_media(base, prompt_id);
     }
     Ok(json!({"state":state}))
+}
+
+/// `queued` | `running` | `done` (+result) | `failed` (+error) | `cancelled` | `missing` (left the queue without history).
+#[tauri::command]
+pub async fn native_h3_refmod_status(base_url: String, prompt_id: String) -> Result<Value, String> {
+    let base = crate::validate_base_url(&base_url)?;
+    let state = observe(&base, &prompt_id, history_state).await?;
+    let detail = match state["state"].as_str() {
+        Some("done") => format!(
+            "INFO: RefMod export saved: {}.safetensors ({} members)",
+            state["result"]["name"].as_str().unwrap_or_default(),
+            state["result"]["members"]
+        ),
+        Some("failed") => format!(
+            "ERROR: RefMod export failed: prompt={prompt_id}; {}",
+            state["error"].as_str().unwrap_or_default()
+        ),
+        Some("cancelled") => format!("INFO: RefMod export cancelled: prompt={prompt_id}"),
+        _ => return Ok(state),
+    };
+    log(&detail);
+    Ok(state)
 }
 
 /// Scoped to this app's own prompt on the owned backend: a pending one is deleted, a running one goes through
@@ -662,7 +692,7 @@ pub async fn native_h3_refmod_cancel(
         return Err(format!("RefMod cancel rejected (HTTP {})", status.as_u16()));
     }
     log(&format!(
-        "INFO: RefMod export cancel requested: prompt={prompt_id}; {state}"
+        "INFO: RefMod cancel requested: prompt={prompt_id}; {state}"
     ));
     Ok(json!({"cancelled":state}))
 }

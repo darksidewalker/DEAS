@@ -9,8 +9,11 @@ import './projects.css';
 
 const draftKeyOf = (value: ImageDraft) => JSON.stringify(value, Object.keys(value).sort());
 
-export interface ProjectBarProps { draft: ImageDraft; busy: boolean; onRestore: (project: ProjectSnapshot | null) => void }
-export function ProjectBar({ draft, busy, onRestore }: ProjectBarProps) {
+/** `create` keeps the form it was saved from; `import` changes only the project's picture. */
+export type ProjectChange = 'open' | 'create' | 'import' | 'close';
+/** `applied` is the snapshot the parent's `draft` already reflects. Its effective values may differ from the stored ones, e.g. the canvas of another picture. */
+export interface ProjectBarProps { draft: ImageDraft; busy: boolean; applied?: ProjectSnapshot | null; onRestore: (project: ProjectSnapshot | null, change: ProjectChange) => void }
+export function ProjectBar({ draft, busy, applied, onRestore }: ProjectBarProps) {
  const { t } = useI18n();
  const [slot, setSlot] = useState<HTMLElement | null>(null);
  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
@@ -34,16 +37,17 @@ export function ProjectBar({ draft, busy, onRestore }: ProjectBarProps) {
  }, []);
  const [project, setProject] = useState<ProjectSnapshot | null>(null);
  const [working, setWorking] = useState<'operation' | 'save' | null>(null);
- const [failed, setFailed] = useState(false);
- const [hydrating, setHydrating] = useState<string | null>(null);
+ const [failed, setFailed] = useState<'operation' | 'save' | null>(null);
+ const [hydrating, setHydrating] = useState<ProjectSnapshot | null>(null);
  const inFlight = useRef(false);
+ const saving = useRef(false);
  const mounted = useRef(true);
  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
  const initialRestore = useRef(false);
  const draftKey = draftKeyOf(draft);
  const latestDraftKey = useRef(draftKey);
  useLayoutEffect(() => { latestDraftKey.current = draftKey; }, [draftKey]);
- useEffect(() => { if (hydrating === draftKey) setHydrating(null); }, [hydrating, draftKey]);
+ useEffect(() => { if (hydrating && (applied === hydrating || draftKeyOf(hydrating.draft) === draftKey)) setHydrating(null); }, [hydrating, applied, draftKey]);
  const dirty = !!project && !hydrating && draftKeyOf(project.draft) !== draftKey;
  const locked = busy || !!working || !!hydrating || dirty || !isTauri();
  const [closeBlocked,setCloseBlocked]=useState(false);
@@ -71,23 +75,23 @@ export function ProjectBar({ draft, busy, onRestore }: ProjectBarProps) {
  },[closeScope]);
  const run = async (task: () => Promise<void>, kind: 'operation' | 'save' = 'operation') => {
   if (inFlight.current) return;
-  inFlight.current = true; setWorking(kind); setFailed(false);
-  try { await task(); } catch { if (mounted.current) setFailed(true); }
+  inFlight.current = true; saving.current = false; setWorking(kind); setFailed(null);
+  try { await task(); } catch { if (mounted.current) setFailed(saving.current ? 'save' : 'operation'); }
   finally { inFlight.current = false; if (mounted.current) setWorking(null); }
  };
- const restore = (value: ProjectSnapshot) => {
+ const restore = (value: ProjectSnapshot, change: ProjectChange) => {
   if (!mounted.current) return;
-  setProject(value); setHydrating(draftKeyOf(value.draft)); onRestore(value);
+  setProject(value); if (change !== 'import') setHydrating(value); onRestore(value, change);
  };
  const persist = async (value: ProjectSnapshot, captured: ImageDraft) => {
-  setWorking('save');
+  setWorking('save'); saving.current = true;
   const saved = await saveProject(value.id, value.revision, captured);
   if (!mounted.current) return;
   setProject(saved);
-  if (initialRestore.current && latestDraftKey.current === draftKeyOf(saved.draft)) { initialRestore.current = false; restore(saved); }
+  if (initialRestore.current && latestDraftKey.current === draftKeyOf(saved.draft)) { initialRestore.current = false; restore(saved, 'create'); }
  };
  useEffect(() => {
-  if (!project || !dirty || busy || working || failed || !isTauri()) return;
+  if (!project || !dirty || busy || working || failed === 'save' || !isTauri()) return; // a refused export or import leaves the project writable
   const timer = setTimeout(() => {
    void run(() => persist(project, JSON.parse(draftKey) as ImageDraft), 'save');
   }, 500);
@@ -105,22 +109,22 @@ export function ProjectBar({ draft, busy, onRestore }: ProjectBarProps) {
  };
  const open = () => {
   if (locked) return;
-  void run(async () => { const opened = await openProject(t('projects.open')); if (opened) restore(opened); });
+  void run(async () => { const opened = await openProject(t('projects.open')); if (opened) restore(opened, 'open'); });
  };
  const close = (withoutSaving = false) => {
   if (!project || busy || working || !isTauri() || (locked && !(withoutSaving && failed))) return;
-  void run(async () => { await closeProject(project.id); if (mounted.current) { initialRestore.current = false; setHydrating(null); setProject(null); onRestore(null); } });
+  void run(async () => { await closeProject(project.id); if (mounted.current) { initialRestore.current = false; setHydrating(null); setProject(null); onRestore(null, 'close'); } });
  };
  const importImage = () => {
   if (!project || locked) return;
   void run(async () => {
    const imported = await importProjectImage(t('projects.import'), project.id, project.revision);
-   if (imported) restore(imported);
+   if (imported) restore(imported, 'import');
   });
  };
  const importPackage = () => {
   if (locked) return;
-  void run(async () => { const opened = await importProjectPackage(t('projects.packageImport')); if (opened) restore(opened); });
+  void run(async () => { const opened = await importProjectPackage(t('projects.packageImport')); if (opened) restore(opened, 'open'); });
  };
  const exportPackage = () => {
   if (!project || locked) return;

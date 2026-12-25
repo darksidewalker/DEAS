@@ -8,10 +8,10 @@ const library:WildcardLibrary={Art:[{subject:'Lighting',booru_wildcards:['{red|b
 beforeEach(()=>{localStorage.clear();localStorage.setItem('deas.locale','en');});
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 function Harness({initialLibrary=library,initialPositive='',initialNegative=''}:{initialLibrary?:WildcardLibrary|null;initialPositive?:string;initialNegative?:string}={}){
- const [rules,setRules]=useState(defaultWildcard);const [enabled,setEnabled]=useState(false);
+ const [rules,setRules]=useState(defaultWildcard);const [enabled,setEnabled]=useState(false);const [custom,setCustom]=useState('{}');
  const [lib,setLib]=useState<WildcardLibrary|null>(initialLibrary);
  const [error,setError]=useState(initialLibrary?'':'404 missing plugin');
- return <I18nProvider><WildcardPanel library={lib} loading={false} error={error} onReload={()=>{setLib(library);setError('');}} value={rules} onChange={setRules} enabled={enabled} onEnabled={setEnabled} positive={initialPositive} negative={initialNegative} onInsert={name=>{void name;}}/><output data-testid="rules">{JSON.stringify(rules)}</output></I18nProvider>;
+ return <I18nProvider><WildcardPanel library={lib} loading={false} error={error} onReload={()=>{setLib(library);setError('');}} value={rules} onChange={setRules} enabled={enabled} onEnabled={setEnabled} customVariables={custom} onCustomVariables={setCustom} positive={initialPositive} negative={initialNegative} onInsert={name=>{void name;}}/><output data-testid="rules">{JSON.stringify(rules)}</output></I18nProvider>;
 }
 it('preserves independent preset/wildcard weights and explicit activation',async()=>{
  render(<Harness/>);

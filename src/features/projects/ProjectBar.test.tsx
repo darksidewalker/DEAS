@@ -32,6 +32,20 @@ test('close listener registration failure is visible and reaches a fixed native 
  expect(invoke).toHaveBeenCalledWith('native_project_close_notice',{reason:'unavailable'});
  expect(document.body.textContent).not.toContain('SECRET');
 });
+test('a refused ZIP export keeps autosave working',async()=>{
+ vi.useFakeTimers();
+ vi.mocked(invoke).mockImplementation(async command=>{
+  if(command==='native_project_open')return snapshot(2);
+  if(command==='native_project_export_package')throw new Error('target exists');
+  if(command==='native_project_save')return snapshot(3,{...draft,positivePrompt:'later edit'});
+ });
+ render(<Harness/>);await click('Open project');await click('Export draft ZIP…');
+ expect(screen.getByRole('alert').textContent).toBe('Project operation failed. Your settings are unchanged.');
+ edit('later edit');await tick();
+ expect(invoke).toHaveBeenLastCalledWith('native_project_save',{projectId:'project-1',expectedRevision:2,draft:{...draft,positivePrompt:'later edit'}});
+ expect(screen.getByRole('status').textContent).toBe('Saved');
+});
+
 test('window close is guarded during project creation and listener cleanup waits for a late registration',async()=>{
  const pending=deferred<ProjectSnapshot|null>();const registered=deferred<()=>void>();
  closeEvents.listen.mockImplementationOnce((handler:typeof closeEvents.handler)=>{closeEvents.handler=handler;return registered.promise;});

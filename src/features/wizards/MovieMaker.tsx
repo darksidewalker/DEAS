@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { LORA_STRENGTH, SCENE_FAMILIES, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
+import { LORA_STRENGTH, SCENE_FAMILIES, followMusic, type MusicMade, musicPerScene, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
 import type { LlmModel } from '../../lib/llm';
 import { applyMusic, applyPlan, inputsLine, actualSeconds, withoutPlanPlacements, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
 import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestRevision, requestScene } from '../../lib/movieStoryRun';
@@ -16,7 +16,7 @@ import { MUSIC_BPM, MUSIC_PRESETS, musicPreset, presetDialect, presetName, style
 import { MOVIE_RESOLUTIONS, modelVariant, movieRender, movieSize, shotSampling } from '../../lib/movieRender';
 import { SHOT_FAMILY } from '../../lib/movieSegments';
 import { aceLanguages } from '../../lib/musicIntent';
-import { forgetPref, isString, readPref, usePref, writePref } from '../../lib/preferences';
+import { forgetPref, isString, rawPref, readPref, usePref, writePref } from '../../lib/preferences';
 import { cancelForge, forgeError, forgeModels, type ForgeModels } from '../../lib/forge';
 import { forgeMusic, musicWriterApplies } from '../../lib/movieMusicForge';
 import { forgeCanvas, sceneForgeJob, type SceneForgeSettings } from '../../lib/movieForge';
@@ -39,11 +39,13 @@ import { MoviePlanPreview } from './MoviePlanPreview';
 import '../downloads/installedGallery.css';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
 import { modelsForFamilies, type WizardHandoff, type WizardModel, type WizardRun } from '../../lib/wizards';
-import { checkMovie, listMovies, newMovieId, openMovie, saveMovie, type MovieCheck, type MovieList } from '../../lib/movies';
+import { checkMovie, listMovies, newMovieId, openMovie, keepUnreadableDraft, saveMovie, type MovieCheck, type MovieList } from '../../lib/movies';
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** The movie being edited survives leaving the tab, switching wizards and restarting the app (saved movies stay explicit files). */
 const DRAFT_KEY = 'wizards.movie.draft';
+/** A draft this version cannot read waits here until it is a file beside the saved movies. */
+const UNREADABLE_KEY = 'wizards.movie.draftUnreadable';
 const DRAFT_MAX_CHARS = 2_000_000;
 type MovieDraft = { movie: MovieManifest; dirty: boolean };
 /** The planner's context window per language model (`provider:id`), chosen next to the model. */
@@ -65,6 +67,10 @@ const JOB_KEY = 'wizards.movie.planJob';
 const isJob = (v: unknown): v is PlanJob => { const j = v as PlanJob; return !!j && typeof j === 'object' && typeof j.movieId === 'string' && (j.mode === 'suggest' || j.mode === 'write') && !!j.outline?.plan && Array.isArray(j.outline.plan.segments) && Array.isArray(j.outline.cast) && Array.isArray(j.written) && j.written.length === j.outline.plan.segments.length && (j.basis === undefined || Array.isArray(j.basis) && j.basis.length === j.written.length) && Array.isArray(j.failed) && typeof j.approved === 'boolean'
   && (j.order === undefined || Array.isArray(j.order?.lands) && j.order.lands.length === j.written.length && Array.isArray(j.order.dropped))
   && (j.revision === undefined || Array.isArray(j.revision?.outline?.plan?.segments) && Array.isArray(j.revision.outline.cast) && Array.isArray(j.revision.from) && j.revision.from.length === j.revision.outline.plan.segments.length && Array.isArray(j.revision.warnings)); };
+/** The finished plan waiting for *Apply plan* (hours of model time): kept like the draft, for the movie it belongs to. */
+interface KeptPlan { movieId: string; mode: PlanMode; check: PlanCheck; opts: ApplyOptions; continuity: { scene: number; problem: string; fixed: boolean }[] | null }
+const CHECK_KEY = 'wizards.movie.planCheck';
+const isKeptPlan = (v: unknown): v is KeptPlan => { const k = v as KeptPlan; return !!k && typeof k === 'object' && typeof k.movieId === 'string' && (k.mode === 'suggest' || k.mode === 'write') && Array.isArray(k.check?.plan?.segments) && Array.isArray(k.check.errors) && Array.isArray(k.check.warnings) && !!k.opts && typeof k.opts === 'object' && (k.continuity === null || Array.isArray(k.continuity)); };
 const readDraft = (): MovieDraft | null => readPref<MovieDraft | null>(DRAFT_KEY, null, (v): v is MovieDraft => !!v && typeof v === 'object' && typeof (v as MovieDraft).dirty === 'boolean' && manifestProblem((v as MovieDraft).movie) === undefined);
 const languageLabel = (code: string, locale: string) => { try { return `${new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? code} (${code})`; } catch { return code; } };
 
@@ -102,7 +108,14 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const { t, locale } = useI18n();
   const native = isTauri();
   const restored = useRef<MovieDraft | null | undefined>(undefined);
-  if (restored.current === undefined) restored.current = readDraft();
+  const unreadable = useRef<string | null>(null);
+  if (restored.current === undefined) {
+    restored.current = readDraft();
+    const text = restored.current ? null : rawPref(DRAFT_KEY);
+    unreadable.current = text && text !== 'null' ? text : readPref(UNREADABLE_KEY, null, isString);
+    // The new draft takes the old one's place within moments.
+    if (unreadable.current) { forgetPref(DRAFT_KEY); writePref(UNREADABLE_KEY, unreadable.current); }
+  }
   const [movie, setMovie] = useState<MovieManifest>(() => restored.current?.movie ?? newMovie(newMovieId(), ''));
   const [dirty, setDirty] = useState(() => restored.current?.dirty ?? false);
   const [draft, setDraft] = useState(1);
@@ -110,6 +123,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const openSeq = useRef(0);
   const movieRef = useRef(movie); movieRef.current = movie;
   const epochsRef = useRef<Map<string, number>>(new Map());
+  const musicMade = useRef<Map<string, MusicMade>>(new Map());
   // Every change is kept as the working draft (debounced); a saved movie file is still only written by *Save movie*.
   useEffect(() => {
     const id = window.setTimeout(() => { const text = JSON.stringify({ movie, dirty }); if (text.length <= DRAFT_MAX_CHARS) writePref(DRAFT_KEY, { movie, dirty }); else forgetPref(DRAFT_KEY); }, 300);
@@ -117,6 +131,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   }, [movie, dirty]);
   const latest = useRef({ movie, dirty }); latest.current = { movie, dirty };
   const updateMovie = (next: MovieManifest, nextDirty: boolean, freshDraft = false) => {
+    // Music for the scenes switched back before anything was made again: they are up to date again.
+    if (freshDraft) musicMade.current = new Map(); else next = followMusic(movieRef.current, next, musicMade.current);
     epochsRef.current = freshDraft ? new Map() : advanceItemEpochs(movieRef.current, next, epochsRef.current);
     movieRef.current = next;
     latest.current = { movie: next, dirty: nextDirty };
@@ -124,6 +140,13 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     setDirty(nextDirty);
   };
   useEffect(() => () => { const d = latest.current; if (JSON.stringify(d).length <= DRAFT_MAX_CHARS) writePref(DRAFT_KEY, d); }, []);
+  useEffect(() => {
+    const text = unreadable.current;
+    if (!text) return;
+    unreadable.current = null;
+    if (!native) { setError(t('wizards.movie.draftHeld')); return; }
+    void keepUnreadableDraft(text).then(path => { forgetPref(UNREADABLE_KEY); setError(t('wizards.movie.draftKept', { path })); }, () => setError(t('wizards.movie.draftHeld')));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [saved, setSaved] = useState<MovieList | null>(null);
   const [note, setNote] = useState(() => restored.current?.dirty ? t('wizards.movie.restored') : '');
   const [error, setError] = useState('');
@@ -138,7 +161,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const [inputsOpen, setInputsOpen] = useState('');
   // How many scenes had no room left when a medium was marked *in every scene* (MiniMax H3 takes at most 12 references).
   const [everywhereNote, setEverywhereNote] = useState<{ path: string; scenes: number } | undefined>();
-  const [planMode, setPlanMode] = useState<PlanMode>('suggest');
+  const [keptPlan] = useState<KeptPlan | null>(() => { const k = readPref<KeptPlan | null>(CHECK_KEY, null, isKeptPlan); return k && k.movieId === restored.current?.movie.id ? k : null; });
+  const [planMode, setPlanMode] = useState<PlanMode>(keptPlan?.mode ?? 'suggest');
   const [llm, setLlm] = useState<LlmModel[] | null>(null);
   const [llmKey, setLlmKey] = useState('');
   const [contexts, setContexts] = useState<Record<string, number>>(() => readPref(CONTEXT_KEY, {}, isContexts));
@@ -163,14 +187,19 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   /** The same for a stepped plan: also with the scenes in the order its outline was given. */
   const jobOpts = (j: PlanJob): ApplyOptions => ({ ...planOpts(j.mode, !!j.rePlaceMine), ...(j.order ? { order: j.order } : {}) });
   const jobView = (m: MovieManifest, j: PlanJob) => withoutPlanPlacements(m, jobOpts(j));
-  const [checkOpts, setCheckOpts] = useState<ApplyOptions>({});
+  const [checkOpts, setCheckOpts] = useState<ApplyOptions>(keptPlan?.opts ?? {});
   // What the continuity review of the shown proposal found (null = no review ran).
-  const [continuity, setContinuity] = useState<{ scene: number; problem: string; fixed: boolean }[] | null>(null);
+  const [continuity, setContinuity] = useState<{ scene: number; problem: string; fixed: boolean }[] | null>(keptPlan?.continuity ?? null);
   const [planning, setPlanning] = useState(false);
   const [ask, setAsk] = useState<{ host: string; chars: number; scenes: number; mode: PlanMode | 'music' } | null>(null);
   const [musicCheck, setMusicCheck] = useState<MusicCheck | null>(null);
   const [musicReplace, setMusicReplace] = useState(false);
-  const [check, setCheck] = useState<PlanCheck | null>(null);
+  const [check, setCheck] = useState<PlanCheck | null>(keptPlan?.check ?? null);
+  // Kept until it is applied, discarded or replaced; leaving the tab or restarting must not cost the whole writing run.
+  useEffect(() => {
+    if (check?.plan) writePref(CHECK_KEY, { movieId: movieRef.current.id, mode: planMode, check, opts: checkOpts, continuity } satisfies KeptPlan);
+    else forgetPref(CHECK_KEY);
+  }, [check, checkOpts, continuity, planMode]);
   const limits = segmentLimits(PLAN_FAMILY);
   const h3Models = models ? modelsForFamilies([PLAN_FAMILY], models) : [];
   // The default video model is part of the movie (its Steps/CFG belong to it); the first installed one when unset or gone.
@@ -603,16 +632,18 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     return warnings;
   };
   // One scene written by Prompt Forge from its current text, inputs and length; shown before it replaces anything.
+  /** Scene ids are used again after a scene was removed: a late answer belongs to the scene it was asked for, not to a new one of the same id. */
+  const sceneStill = (id: string) => { const epoch = epochsRef.current.get(id) ?? 0; return () => (epochsRef.current.get(id) ?? 0) === epoch && movieRef.current.items.some(i => i.id === id); };
   const forgeOne = async (id: string) => {
     if (forgeBlocked || rewriting) return;
-    const startDraft = draftRef.current;
+    const startDraft = draftRef.current, still = sceneStill(id);
     const r = sceneForgeJob(movieRef.current, id, forgeSettings());
     if ('blocked' in r) { setError(t(`wizards.movie.forge.blocked.${r.blocked}`)); return; }
     setRewriting(id); setSceneProposal(null); setError('');
     const req = crypto.randomUUID(); forgeRequest.current = req;
     try {
       const out = await r.run(endpoint!, root!, req);
-      if (draftRef.current !== startDraft || forgeRequest.current !== req) return;
+      if (draftRef.current !== startDraft || forgeRequest.current !== req || !still()) return;
       const text = out.simple_prompt?.trim();
       if (text) setSceneProposal({ id, forged: true, scene: { prompt: text.slice(0, promptLimit().maxChars), dialogue: [] } });
       else setError(t('wizards.movie.forge.empty'));
@@ -623,16 +654,16 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   // *Rewrite with the planner* on one scene: its story, neighbours and inputs; the answer is shown before it replaces anything.
   const rewriteScene = async (id: string) => {
     if (!llmModel || !root || rewriting) return;
-    const startDraft = draftRef.current, cur = movieRef.current;
+    const startDraft = draftRef.current, cur = movieRef.current, still = sceneStill(id);
     const g = cur.items.find(i => i.id === id);
     const c = existingSceneContext(cur, id, g?.inputs ? inputsLine(g, !!sceneFamily(cur, g)) : 'none (text only)');
     if (!c) return;
-    try { const where = await plannerDestination(root, llmModel); if (where.remote && !window.confirm(t('wizards.movie.scene.rewriteRemote', { host: where.host }))) return; }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
+    try { const where = await plannerDestination(root, llmModel); if (draftRef.current !== startDraft || !still()) return; if (where.remote && !window.confirm(t('wizards.movie.scene.rewriteRemote', { host: where.host }))) return; }
+    catch (e) { if (draftRef.current === startDraft) setError(e instanceof Error ? e.message : String(e)); return; }
     setRewriting(id); setSceneProposal(null); setError('');
     try {
       const res = await requestScene(root, llmModel, c, context);
-      if (draftRef.current !== startDraft) return;
+      if (draftRef.current !== startDraft || !still()) return;
       if (res.scene) setSceneProposal({ id, scene: res.scene }); else setError(`${t('wizards.movie.plan.invalid')} ${res.errors.join(' ')}`);
     } catch (e) { if (draftRef.current === startDraft) setError(e instanceof Error ? e.message : String(e)); }
     finally { if (draftRef.current === startDraft) setRewriting(''); }
@@ -695,7 +726,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const mixRef = useRef<{ submitted: SubmittedMix } | null>(null);
   const [mixing, setMixing] = useState(false);
   // Reference mode: the music goes to H3 as an audio reference of each cut shot (its slice of the track) instead of being mixed in afterwards.
-  const referenceMode = musicOn(movie) && score?.mix?.mode === 'h3-reference' && !!music?.file;
+  const referenceMode = musicPerScene(movie);
   const [trackInfo, setTrackInfo] = useState<{ path: string; seconds: number } | null>(null);
   const trackInfoRef = useRef<{ path: string; seconds: number } | null>(null);
   const updateTrackInfo = (next: { path: string; seconds: number } | null) => { trackInfoRef.current = next; setTrackInfo(next); };
@@ -758,6 +789,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       const r = await mixMusic(musicPlan);
       if (mixRef.current !== mine || !canCompleteMix(draftRef.current, movieRef.current, epochsRef.current, mine.submitted)) {
         if (mixRef.current === mine && autoRunRef.current) { autoRunRef.current = false; setAutoRun(false); }
+        // Never drop a finished mix silently, as for the film.
+        if (mixRef.current === mine && draftRef.current === mine.submitted.draft) setNote(t('wizards.movie.music.changed'));
         return;
       }
       updateMovie(recordScore(movieRef.current, r), true);
@@ -810,6 +843,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const chainLen = (id: string) => { const f = chainOf(movie, id); return f && f.chain.ids[0] === id ? f.chain.ids.length : 1; };
   const continued = (id: string) => { const f = chainOf(movie, id); return !!f && f.chain.ids[0] !== id; };
   const shotBlock = (g: { id: string }, _n: number) => !videoModel ? t('wizards.movie.shot.noModel') : continued(g.id) ? t('wizards.movie.shot.withChain') : undefined;
+  /** The movie as it was when a scene's length field got the focus (its values in between do not count). */
+  const lengthFrom = useRef<MovieManifest | null>(null);
   const change = (f: (m: MovieManifest) => MovieManifest) => {
     setError(''); setNote('');
     try { updateMovie(f(movieRef.current), true); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -861,12 +896,14 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const save = async () => {
     setError(''); setNote('');
     const cur = movieRef.current, startDraft = draftRef.current;
-    try { await saveMovie(cur.title.trim() ? cur : { ...cur, title: t('wizards.movie.untitled') }); if (draftRef.current === startDraft) { latest.current = { movie: movieRef.current, dirty: false }; setDirty(false); setNote(t('wizards.movie.saved')); } await refresh(); }
+    try { await saveMovie(cur.title.trim() ? cur : { ...cur, title: t('wizards.movie.untitled') }); if (draftRef.current === startDraft) { /* An edit or a finished scene that came in meanwhile is not in the file. */ if (movieRef.current === cur) { latest.current = { movie: cur, dirty: false }; setDirty(false); } setNote(t('wizards.movie.saved')); } await refresh(); }
     catch (e) { if (draftRef.current === startDraft) setError(e instanceof Error ? e.message : String(e)); }
   };
+  /** A plan being written or waiting to be applied is work too: New and Open drop it with the movie. */
+  const unsaved = () => dirty || !!jobRef.current || !!check?.plan;
   const open = async (id: string) => {
     if (isStageBusy()) return;
-    if (dirty && !window.confirm(t('wizards.movie.discard'))) return;
+    if (unsaved() && !window.confirm(t('wizards.movie.discard'))) return;
     const req = ++openSeq.current;
     setError(''); setNote('');
     setGone(null);
@@ -880,7 +917,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       void checkMovie(id).then(c => { if (draftRef.current === openedDraft) setGone(c.missing.length || c.truncated ? c : null); }, () => { if (draftRef.current === openedDraft) setError(t('wizards.movie.check.failed')); });
     } catch (e) { if (req === openSeq.current) setError(e instanceof Error ? e.message : String(e)); }
   };
-  const fresh = () => { if (isStageBusy()) return; if (dirty && !window.confirm(t('wizards.movie.discard'))) return; openSeq.current += 1; resetDraftRunState(); updateMovie(newMovie(newMovieId(), ''), false, true); setGone(null); setError(''); setNote(''); forgetPref(DRAFT_KEY); };
+  const fresh = () => { if (isStageBusy()) return; if (unsaved() && !window.confirm(t('wizards.movie.discard'))) return; openSeq.current += 1; resetDraftRunState(); updateMovie(newMovie(newMovieId(), ''), false, true); setGone(null); setError(''); setNote(''); forgetPref(DRAFT_KEY); };
   // Steps in the order a movie is made; each step says when it is done, so the next thing to do is visible.
   const steps = [
     { n: 1, key: 'idea', done: !!brief.text.trim() || !!movie.media?.length },
@@ -1237,6 +1274,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
           const at = segments.findIndex(g => g.id === id), g = segments[at];
           if (!g || (g.state === 'done' && !window.confirm(t('wizards.movie.scene.removeMade', { name: g.title.trim() || t('wizards.movie.scene.untitled', { n: String(at + 1) }) })))) return;
           change(m => removeScene(m, id));
+          setSceneProposal(p => p?.id === id ? null : p);
           if (panel?.kind === 'scene' && panel.id === id) { const next = segments[at + 1]?.id ?? segments[at - 1]?.id; setPanel(next ? { kind: 'scene', id: next } : null); }
         }}/>
     </section>
@@ -1265,7 +1303,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       <div className="wizards-step movie-scene-editor" key={g.id} data-movie-segment={g.id}>
           <div className="wizards-row">
                         <label className="forge-note">{t('wizards.movie.plan.segSeconds')} <input type="number" data-movie-seg-seconds min={limits?.min ?? 1} max={limits?.max ?? 15} step={limits?.step ?? 0.5} value={g.seconds ?? 0} disabled={!!g.locked}
-              onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) change(m => setSceneSeconds(m, g.id, v)); }}/></label>
+              onFocus={() => { lengthFrom.current = movieRef.current; }} onBlur={() => { lengthFrom.current = null; }}
+              onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) change(m => setSceneSeconds(m, g.id, v, lengthFrom.current ?? m)); }}/></label>
           </div>
           <textarea aria-label={t('wizards.movie.plan.segPrompt')} data-movie-seg-prompt rows={3} maxLength={promptLimit().maxChars} disabled={!!g.locked} value={g.text} placeholder={t('wizards.movie.scene.promptPlaceholder')} onChange={e => change(m => editItem(m, g.id, e.target.value))}/>
           {g.forged && <p className="forge-note" data-movie-scene-forged>{t('wizards.movie.forge.forged', { model: familyData(familyOf(g) ?? PLAN_FAMILY)?.name ?? '' })}</p>}

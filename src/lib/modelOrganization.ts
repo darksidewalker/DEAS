@@ -7,6 +7,20 @@ export type ModelAnnotation={favorite?:boolean;notes?:string;tags?:string[]};
 export type ModelOrganization=Record<string,ModelAnnotation>;
 const organizationPreferenceKeys=['library.local.organization','library.catalog.organization'];
 export const validOrganization=(v:unknown):v is ModelOrganization=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.entries(v).length<=10000&&Object.entries(v).every(([path,a])=>path.length<=32768&&a&&typeof a==='object'&&(a.favorite===undefined||typeof a.favorite==='boolean')&&(a.notes===undefined||typeof a.notes==='string'&&a.notes.length<=4000)&&(a.tags===undefined||Array.isArray(a.tags)&&a.tags.length<=20&&a.tags.every((tag:unknown)=>typeof tag==='string'&&tag.length<=50)));
+/** The environment was moved: what is stored below `from` belongs to the same file below `to`. Unreadable data stays as it is. */
+export function moveModelOrganization(from:string,to:string){
+ const key=organizationPreferenceKeys[0],plain=(path:string)=>path.replace(/^[\\/]{2}\?[\\/]UNC[\\/]/i,'\\\\').replace(/^[\\/]{2}\?[\\/]/,'').replace(/[\\/]+$/,'');
+ const root=plain(from),target=plain(to),current=readPref<ModelOrganization>(key,{},validOrganization);
+ const moved=(path:string)=>{const full=plain(path),rest=full.slice(root.length);return /^[\\/]/.test(rest)&&modelPathKey(full.slice(0,root.length))===modelPathKey(root)?target+rest:null;};
+ const entries=Object.entries(current).map(([path,value])=>({path:moved(path),old:path,value}));
+ if(!root||!entries.some(e=>e.path))return;
+ // A file may already have an entry at the new place: it keeps what the moved one does not say.
+ const next:ModelOrganization=Object.fromEntries(entries.filter(e=>!e.path).map(e=>[e.old,e.value]));
+ const there=new Map(Object.keys(next).map(path=>[modelPathKey(path),path]));
+ for(const {path,value} of entries)if(path){const at=there.get(modelPathKey(path))??path;next[at]={...next[at],...value};there.set(modelPathKey(path),at);}
+ try{localStorage.setItem('deas.pref.'+key,JSON.stringify(next));}catch{reportLibraryError('organization');}
+ window.dispatchEvent(new Event('deas:model-organization'));
+}
 export function useModelOrganization(scope:'local'|'catalog'='local'){
  const key=organizationPreferenceKeys[scope==='catalog'?1:0],changed=scope==='catalog'?'deas:catalog-organization':'deas:model-organization';
  const identityKey=scope==='catalog'?(identity:string)=>identity:modelPathKey;

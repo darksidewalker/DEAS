@@ -36,10 +36,11 @@ test('a chain with one missing scene says how many finished scenes are made agai
   assert.deepEqual(previewMovieRun(m, env).steps[0], { kind: 'scene', ids: ['seg-1', 'seg-2'], seconds: r3(226 / 24), again: 1 });
 });
 
-test('a chosen track is mixed, not made; the H3 audio-reference mode mixes nothing', () => {
+test('a chosen track is mixed, not made; the H3 audio-reference mode mixes nothing and makes the scenes with it', () => {
   const m = setMusicFile(finished(), '/in/track.flac');
   assert.deepEqual(previewMovieRun(m, env).steps, [{ kind: 'mix', seconds: 15 }]);
-  assert.deepEqual(previewMovieRun(setMix(m, { mode: 'h3-reference' }), env).steps, []);
+  const steps = previewMovieRun(setMix(m, { mode: 'h3-reference' }), env).steps;
+  assert.deepEqual(steps.map(s => s.kind), ['scene', 'scene', 'scene', 'film']);
 });
 
 test('where the run would stop is said up front: failed scene, no stitching, no music model, a refused hand-over', () => {

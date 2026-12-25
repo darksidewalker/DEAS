@@ -142,7 +142,7 @@ export async function mountMoss(nodes=mossNodes,clipTypes=['moss_image']){
   {category:'vae',name:'flux2-vae.safetensors',component:'flux2-vae',path:'/m/vae',size:1,info:null},
   {category:'loras',name:'unknown.safetensors',path:'/m/lora',size:1,info:null},
  ]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,missingNodes:['CheckpointLoaderSimple','EmptyLatentImage'],allowlist:{...evidence.allowlist,diffusionModels:['moss.safetensors'],nodes,clipTypes}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,missingNodes:['CheckpointLoaderSimple','EmptyLatentImage'],allowlist:{...evidence.allowlist,diffusionModels:['moss.safetensors'],loras:['style.safetensors','unknown.safetensors'],nodes,clipTypes}});
  vi.mocked(runWorkbenchJob).mockResolvedValue({id:'moss-job',promptId:'p',baseUrl:evidence.baseUrl,state:'succeeded',outputs:[],error:null,generationReady:false} as JobStatus);
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',input:'/input'}}/></I18nProvider>);
  await screen.findByRole('option',{name:'moss.safetensors'});

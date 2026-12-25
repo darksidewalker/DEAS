@@ -4,7 +4,7 @@
 //! none or one chosen cell. Encoding is AV1 8-bit at CRF/CQ 24: NVENC when FFmpeg offers it and it works, else SVT-AV1, else
 //! libaom. The result is written into the grid folder under the requested fresh name through a partial file and a hard link,
 //! never overwriting; sources are only read.
-use crate::video_post::{inspect_source, run_tool};
+use crate::video_post::{complete, inspect_source, run_encode, run_tool, stream_facts};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -17,6 +17,7 @@ pub const MAX_CELLS: usize = 16;
 const MAX_EDGE: u32 = 3840;
 const CLIP_EXT: [&str; 4] = ["mp4", "mov", "mkv", "webm"];
 const BACKGROUND: &str = "0x101116";
+const QUALITY: &str = "24";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -180,7 +181,7 @@ pub fn graph(p: &Plan, labels: bool) -> String {
     let size = (h / 18).max(14);
     let text = |i: usize| {
         if labels {
-            format!(",drawtext=fontfile=font.ttf:textfile=l{i}.txt:fontsize={size}:fontcolor=white:box=1:boxcolor=0x000000@0.6:boxborderw=6:x=10:y=10")
+            format!(",drawtext=fontfile=font.ttf:textfile=l{i}.txt:expansion=none:fontsize={size}:fontcolor=white:box=1:boxcolor=0x000000@0.6:boxborderw=6:x=10:y=10")
         } else {
             String::new()
         }
@@ -212,7 +213,8 @@ pub fn graph(p: &Plan, labels: bool) -> String {
     g.join(";\n")
 }
 
-pub fn encoder_args(encoder: &str) -> Vec<&'static str> {
+/// AV1 8-bit at constant quality `crf` (CQ for NVENC).
+pub fn encoder_args<'a>(encoder: &str, crf: &'a str) -> Vec<&'a str> {
     match encoder {
         "av1_nvenc" => vec![
             "-c:v",
@@ -224,16 +226,16 @@ pub fn encoder_args(encoder: &str) -> Vec<&'static str> {
             "-rc",
             "vbr",
             "-cq",
-            "24",
+            crf,
             "-b:v",
             "0",
         ],
-        "libsvtav1" => vec!["-c:v", "libsvtav1", "-crf", "24", "-preset", "8"],
+        "libsvtav1" => vec!["-c:v", "libsvtav1", "-crf", crf, "-preset", "8"],
         _ => vec![
             "-c:v",
             "libaom-av1",
             "-crf",
-            "24",
+            crf,
             "-b:v",
             "0",
             "-cpu-used",
@@ -269,7 +271,7 @@ pub fn args(p: &Plan, encoder: &str, graph: &str, output: &Path) -> Vec<std::ffi
     } else {
         a.push("-an".into());
     }
-    a.extend(encoder_args(encoder).into_iter().map(Into::into));
+    a.extend(encoder_args(encoder, QUALITY).into_iter().map(Into::into));
     a.extend(
         ["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-n"]
             .iter()
@@ -289,6 +291,32 @@ pub fn encoders(listing: &str) -> Vec<&'static str> {
                 .any(|l| l.split_whitespace().nth(1) == Some(*e))
         })
         .collect()
+}
+
+/// A font for the labels `text`: one with Chinese, Japanese and Korean characters when the text has any (the usual Latin fonts
+/// draw empty boxes for them), else the usual one.
+pub fn label_font(text: &str) -> Option<PathBuf> {
+    let east_asian = text
+        .chars()
+        .any(|c| matches!(c as u32, 0x1100..=0x11ff | 0x2e80..=0xd7ff | 0xf900..=0xfaff | 0xff00..=0xffef));
+    let wide: &[&str] = if cfg!(windows) {
+        &[
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            "C:\\Windows\\Fonts\\YuGothM.ttc",
+            "C:\\Windows\\Fonts\\malgun.ttf",
+        ]
+    } else {
+        &[
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+        ]
+    };
+    east_asian
+        .then(|| wide.iter().map(PathBuf::from).find(|p| p.is_file()))
+        .flatten()
+        .or_else(font)
 }
 
 /// A TrueType font for the labels; without one the video is made without labels.
@@ -339,10 +367,32 @@ fn advice(code: &str) -> &'static str {
     }
 }
 
-fn tool(args: &[&str]) -> Command {
+/// FFmpeg for an AV1 export. SVT-AV1 prints a banner on stderr, which the owned-process runner reads as a failure, so its log
+/// is limited to errors.
+pub(crate) fn encoder_command() -> Command {
     let mut c = Command::new(crate::managed_tools::program("ffmpeg"));
+    c.env("SVT_LOG", "1");
+    c
+}
+fn tool(args: &[&str]) -> Command {
+    let mut c = encoder_command();
     c.args(args);
     c
+}
+
+/// Whether a video made in spite of reported problems lasts as long as its shortest clip (or the chosen sound, if that is shorter).
+fn whole(p: &Plan, made: &Path) -> bool {
+    let mut seconds = f64::INFINITY;
+    for input in &p.inputs {
+        match stream_facts(&input.path, "v:0") {
+            Some(clip) => seconds = seconds.min(clip.seconds),
+            None => return false,
+        }
+    }
+    if let Some(sound) = p.audio.and_then(|i| stream_facts(&p.inputs[i].path, "a:0")) {
+        seconds = seconds.min(sound.seconds);
+    }
+    complete(made, seconds, seconds * p.fps.0 as f64 / p.fps.1 as f64)
 }
 
 pub fn stitch(
@@ -371,7 +421,7 @@ pub fn stitch(
     ));
     std::fs::create_dir_all(&work).map_err(|_| "GRID_VIDEO_WRITE".to_string())?;
     let result = (|| {
-        let labels = match font() {
+        let labels = match label_font(&p.labels.concat()) {
             Some(f) => std::fs::copy(&f, work.join("font.ttf")).is_ok(),
             None => false,
         };
@@ -382,20 +432,23 @@ pub fn stitch(
             }
         }
         let filter = graph(&p, labels);
-        let partial = folder.join(format!(".grid-video-{}.partial.mp4", std::process::id()));
+        let partial = crate::publish::partial(folder, "grid-video", "mp4");
         let mut last = "GRID_VIDEO_FFMPEG".to_string();
         for encoder in available {
             let _ = std::fs::remove_file(&partial);
-            let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+            let mut command = encoder_command();
             command
                 .current_dir(&work)
                 .args(args(&p, encoder, &filter, &partial));
-            match run_tool(command, Duration::from_secs(3600), cancel, None) {
+            match run_encode(command, Duration::from_secs(3600), cancel) {
+                // Another encoder would meet the same damaged clip.
+                Ok(messages) if messages && !whole(&p, &partial) => break,
                 Ok(_) => {
-                    let target = folder.join(&req.output);
-                    let linked = std::fs::hard_link(&partial, &target);
-                    let _ = std::fs::remove_file(&partial);
-                    linked.map_err(|_| "GRID_VIDEO_OUTPUT".to_string())?;
+                    let target = crate::publish::publish(
+                        &partial,
+                        std::iter::once(folder.join(&req.output)),
+                    )
+                    .ok_or_else(|| "GRID_VIDEO_OUTPUT".to_string())?;
                     return Ok(GridVideoResult {
                         path: target.to_string_lossy().into_owned(),
                         encoder: encoder.into(),
@@ -653,6 +706,63 @@ mod tests {
                 eprintln!("skipped: {code}")
             }
             Err(code) => panic!("{code}"),
+        }
+    }
+
+    /// On the processor only (SVT-AV1 or libaom), so no graphics card is needed.
+    #[test]
+    fn a_comparison_video_that_a_damaged_clip_cut_short_is_not_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.mp4");
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=320x176:rate=24:duration=4")
+            .args(["-f", "lavfi", "-i", "sine=duration=3"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+            .arg(&good)
+            .status();
+        let listing = Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output();
+        let (Ok(made), Ok(listing)) = (made, listing) else {
+            return;
+        };
+        assert!(made.success());
+        let found = encoders(&String::from_utf8_lossy(&listing.stdout));
+        let Some(encoder) = found.into_iter().find(|e| *e != "av1_nvenc") else {
+            return;
+        };
+        let bad = dir.path().join("bad.mp4");
+        for (from, length, audio, fine) in [
+            (0.5, 0, None, true),
+            (0.5, 0, Some(1), true),
+            (0.5, 1500, None, true),
+            (0.45, usize::MAX, None, false),
+        ] {
+            crate::video_post::test_damage(&good, &bad, from, length);
+            let p = Plan {
+                columns: 2,
+                rows: 1,
+                cell_width: 320,
+                cell_height: 176,
+                fps: (24, 1),
+                places: vec![Some(0), Some(1)],
+                labels: vec![String::new(), String::new()],
+                inputs: [&bad, &good]
+                    .iter()
+                    .map(|path| Input {
+                        path: path.to_path_buf(),
+                        has_audio: true,
+                    })
+                    .collect(),
+                audio,
+            };
+            let out = dir.path().join("out.mp4");
+            let _ = std::fs::remove_file(&out);
+            let mut command = Command::new("ffmpeg");
+            command.args(args(&p, encoder, &graph(&p, false), &out));
+            run_encode(command, Duration::from_secs(120), &AtomicBool::new(false)).unwrap();
+            assert_eq!(whole(&p, &out), fine, "{from} {length} {audio:?}");
         }
     }
 }

@@ -258,6 +258,9 @@ impl GpuSampler for StockGpuSampler {
 pub(crate) trait WedgeControl: Send + Sync {
     /// The live native jobs as `(job id, state word)`; only `running`/`queued` matter.
     fn live_jobs(&self) -> BoxFuture<'static, Vec<(String, String)>>;
+    /// Whether the render of this `running` job is over and its sound is being worked on.
+    /// That stage may leave the card still for minutes, so it is never judged.
+    fn in_audio_stage(&self, job_id: &str) -> BoxFuture<'static, bool>;
     /// Scoped interruption of one running job (the stock token-gated path).
     fn interrupt_running(&self, job_id: &str) -> BoxFuture<'static, Result<(), String>>;
     /// Scoped pending cancellation — the `{"delete"}` mutation — of one queued job.
@@ -728,6 +731,14 @@ impl Watchdog {
         true
     }
 
+    /// Take a posture back whose arm could not run its legs.
+    fn release_owed_restore(&self, key: &str) {
+        let mut state = self.lock();
+        if state.restore_latched.as_deref() == Some(key) {
+            state.restore_latched = None;
+        }
+    }
+
     /// The owed-restore latch as it stands (test read: the posture the loop took).
     #[cfg(test)]
     #[must_use]
@@ -782,8 +793,9 @@ enum OwedRestore {
     /// A restore is owed but a LATER cycle owns queued rows: stand down and say so once.
     Deferred { cycle_id: String },
     /// A restore is owed, nothing is left to drive and the readiness target is down: run
-    /// the arm's own legs (idle proof, free, restore) under `owedRestore`.
-    Arm { cycle_id: String },
+    /// the arm's own legs (idle proof, free, restore) under `owedRestore`. `cancels`: a job
+    /// of our own still runs, and the arm stops it first.
+    Arm { cycle_id: String, cancels: bool },
 }
 
 /// The owed-restore read (LEG AF3-URB, owner law: an unwound/faulted cycle must not
@@ -798,7 +810,15 @@ enum OwedRestore {
 ///   is surface-then-answer, never a silent retry loop.
 /// * `fault.reason == jobWedged` is NOT eligible. That report is the arm's OWN answer;
 ///   arming on it is an unbounded bat-hammer, one arm per second forever.
-async fn owed_restore_posture(plane: &LoopPlane, guard: &GuardConfig) -> OwedRestore {
+///
+/// A live job that no spool row owns is the person's own render: the arm waits for it, so
+/// neither its cancel leg nor its restore bat can hit that render (§8.1). A backend queue
+/// that is not proven idle is waited for the same way: an arm would only answer `queueLive`.
+async fn owed_restore_posture(
+    plane: &LoopPlane,
+    guard: &GuardConfig,
+    control: &Arc<dyn WedgeControl>,
+) -> OwedRestore {
     if !guard.auto_cycle_vram {
         // The operator's words run no cycle legs, so the machine owns no restore bat: an
         // arm that invented one would spawn a command the guard never named.
@@ -842,8 +862,34 @@ async fn owed_restore_posture(plane: &LoopPlane, guard: &GuardConfig) -> OwedRes
     if queued {
         OwedRestore::Deferred { cycle_id }
     } else {
-        OwedRestore::Arm { cycle_id }
+        let live = control.live_jobs().await;
+        // An unanswered status read (`unknown`) may still be a render.
+        if live.iter().any(|(id, state)| {
+            (is_live(state) || state == "unknown") && !owned_by_api(&plane.spool, id)
+        }) {
+            return OwedRestore::None;
+        }
+        let cancels = live.iter().any(|(_, state)| is_live(state));
+        if !cancels && queue_live(&plane.seams.door.queue_idle_proof().await) {
+            return OwedRestore::None;
+        }
+        OwedRestore::Arm { cycle_id, cancels }
     }
+}
+
+fn queue_live(proof: &Result<(), cycle::IdleProofFault>) -> bool {
+    matches!(proof, Err(fault) if fault.class == cycle::ProofFault::QueueLive)
+}
+
+fn is_live(state: &str) -> bool {
+    matches!(state, "running" | "queued")
+}
+
+/// Whether a spool row submitted this stock job. An unreadable spool proves nothing: `false`.
+fn owned_by_api(spool: &Spool, job_id: &str) -> bool {
+    spool
+        .snapshot()
+        .is_ok_and(|rows| rows.iter().any(|row| row.job_id.as_deref() == Some(job_id)))
 }
 
 /// Spawns the watchdog loop when the plane starts. The loop owns its own 1 s tick and
@@ -923,7 +969,7 @@ pub(crate) async fn tick(watchdog: &Arc<Watchdog>, plane: &LoopPlane) {
     // watchdog's only worker) - and it runs the SAME sever machinery (idle proof, free,
     // bounded restore) under its own trigger word. The wedge window below stays untouched
     // by it: an owed restore is a card posture, not a wedge subject.
-    match owed_restore_posture(plane, &guard).await {
+    match owed_restore_posture(plane, &guard, &watchdog.seams.control).await {
         OwedRestore::None => {}
         OwedRestore::Deferred { cycle_id } => {
             // A later cycle owns those queued rows and its own end legs run its own
@@ -938,8 +984,12 @@ pub(crate) async fn tick(watchdog: &Arc<Watchdog>, plane: &LoopPlane) {
                 );
             }
         }
-        OwedRestore::Arm { cycle_id } => {
-            if !watchdog.note_owed_restore(&format!("arm:{cycle_id}")) {
+        OwedRestore::Arm { cycle_id, cancels } => {
+            // An arm that had to cancel a job first may end beside a live queue. The restore
+            // is then still owed, and gets its own arm once that job is gone.
+            let word = if cancels { "cancel" } else { "arm" };
+            let latch = format!("{word}:{cycle_id}");
+            if !watchdog.note_owed_restore(&latch) {
                 // Already armed for this cycle: the arm's answer is a surfaced terminal
                 // fact, never a silent retry loop (§8.4).
                 return;
@@ -957,7 +1007,7 @@ pub(crate) async fn tick(watchdog: &Arc<Watchdog>, plane: &LoopPlane) {
                     "agent-api: cycle {cycle_id} left the restore unproved with the owned backend still holding the card; the watchdog's owed-restore arm runs the free and restore legs now"
                 ),
             );
-            sever(&SeverRun {
+            let answer = sever(&SeverRun {
                 cell: Arc::clone(&plane.cell),
                 spool: Arc::clone(&plane.spool),
                 cycle_seams: Arc::clone(&plane.seams),
@@ -970,6 +1020,12 @@ pub(crate) async fn tick(watchdog: &Arc<Watchdog>, plane: &LoopPlane) {
                 row_id: None,
             })
             .await;
+            // A render or a stock stage slipped in after the check: nothing ran, so the
+            // next quiet tick tries again.
+            let refused = answer["reason"] == "cycleInFlight";
+            if refused || (!cancels && answer["restoreStillOwed"] == true) {
+                watchdog.release_owed_restore(&latch);
+            }
             return;
         }
     }
@@ -1053,11 +1109,14 @@ async fn attributed_subject(
         // pinned by seam test here, never against a live backend in this build.
         let confirmed_running = match row.job_id.as_deref() {
             None => false,
-            Some(job_id) => control
-                .live_jobs()
-                .await
-                .iter()
-                .any(|(id, state)| id == job_id && state == "running"),
+            Some(job_id) => {
+                control
+                    .live_jobs()
+                    .await
+                    .iter()
+                    .any(|(id, state)| id == job_id && state == "running")
+                    && !control.in_audio_stage(job_id).await
+            }
         };
         return Some(Subject {
             key: row.id.clone(),
@@ -1070,18 +1129,18 @@ async fn attributed_subject(
         // never judged, never severed.
         return None;
     }
-    control
+    let (job_id, _) = control
         .live_jobs()
         .await
         .into_iter()
-        .find(|(_, state)| state == "running")
-        .map(|(job_id, _)| Subject {
-            key: job_id.clone(),
-            row_id: None,
-            // The seam only offers this posture for a job the stock row driver
-            // already calls `running` — confirmed by construction (W3-7).
-            confirmed_running: true,
-        })
+        .find(|(_, state)| state == "running")?;
+    Some(Subject {
+        // The seam only offers this posture for a job the stock row driver already
+        // calls `running` (W3-7); its audio stage is not a render.
+        confirmed_running: !control.in_audio_stage(&job_id).await,
+        key: job_id,
+        row_id: None,
+    })
 }
 
 /// The arm's hold on the cycle cell: either it claimed a free fence, or it borrowed
@@ -1092,6 +1151,7 @@ enum Hold {
         cycle_id: String,
     },
     Borrowed {
+        cycle_id: String,
         phase_before: CyclePhase,
     },
     /// A stock stage holds the fence: the arm stands down honestly.
@@ -1099,7 +1159,8 @@ enum Hold {
 }
 
 fn take_cell(cell: &CycleCell) -> Hold {
-    let phase_before = cell.live().phase;
+    let live = cell.live();
+    let phase_before = live.phase;
     if phase_before == CyclePhase::Idle {
         return match cell.claim(CyclePhase::Severing) {
             Ok(cycle_id) => Hold::Claimed { cycle_id },
@@ -1107,7 +1168,19 @@ fn take_cell(cell: &CycleCell) -> Hold {
         };
     }
     cell.set_phase(CyclePhase::Severing);
-    Hold::Borrowed { phase_before }
+    Hold::Borrowed {
+        cycle_id: live.cycle_id.unwrap_or_default(),
+        phase_before,
+    }
+}
+
+impl Hold {
+    /// Show an arm leg on the cycle it runs for, never on a later one.
+    fn set_phase(&self, cell: &CycleCell, phase: CyclePhase) {
+        if let Hold::Claimed { cycle_id } | Hold::Borrowed { cycle_id, .. } = self {
+            cell.set_phase_of(cycle_id, phase);
+        }
+    }
 }
 
 /// RAII finalizer for one sever arm (W3), created the moment the arm takes the cell.
@@ -1202,11 +1275,13 @@ impl Drop for SeverGuard {
                     },
                 }));
             }
-            Hold::Borrowed { phase_before } => {
+            Hold::Borrowed {
+                cycle_id,
+                phase_before,
+            } => {
                 // The drain owns this cycle: hand the phase back and leave the latch in
                 // the cell, so the drain records the fault and skips its own legs.
-                self.cell.set_phase(phase_before);
-                self.cell.note_sever(answer.clone());
+                self.cell.settle_sever(&cycle_id, phase_before, &answer);
             }
             Hold::Refused => {}
         }
@@ -1261,6 +1336,9 @@ pub(crate) struct SeverRun {
 /// shipped bounded leg reused verbatim; the answer carries `restored:false` when it
 /// exhausts (§8.4), never a coined word.
 pub(crate) async fn sever(run: &SeverRun) -> Value {
+    let owed_report = (run.trigger == TRIGGER_OWED_RESTORE)
+        .then(|| run.cell.live().report)
+        .flatten();
     let hold = take_cell(&run.cell);
     if matches!(hold, Hold::Refused) {
         logs::push(
@@ -1313,13 +1391,13 @@ pub(crate) async fn sever(run: &SeverRun) -> Value {
         "restored": false,
         "phase": "arm-running",
     }));
-    let answer = sever_legs(run, guard.hold()).await;
+    let answer = sever_legs(run, guard.hold(), owed_report).await;
     guard.complete();
     answer
 }
 
 /// over. Journal rows are the instrument that pins the order.
-async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
+async fn sever_legs(run: &SeverRun, hold: &Hold, owed_report: Option<Value>) -> Value {
     let control = &run.watchdog.seams.control;
     let journal = run.watchdog.journal().clone();
     // M18d cleanup (LEG AF2-M19b): a journal write failure never rides silently —
@@ -1332,7 +1410,11 @@ async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
 
     // 1. cancel: the scoped interrupt on the running job, the `{"delete"}` cancel on
     //    every pending job. Scoped verbs only — never a global interrupt.
-    let live = control.live_jobs().await;
+    let mut live = control.live_jobs().await;
+    if run.trigger == TRIGGER_OWED_RESTORE {
+        // No render wedged here: a job the person started in the meantime is left alone.
+        live.retain(|(id, _)| owned_by_api(&run.spool, id));
+    }
     let running: Vec<String> = live
         .iter()
         .filter(|(_, state)| state == "running")
@@ -1506,10 +1588,7 @@ async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
     //    up. Neither freed nor queue-live: the inherited posture stands, and the
     //    crash-recovery restore (backendDown proof failure, the drain's own
     //    unload) runs when the word runs bats.
-    let proof_says_queue_live = matches!(
-        &idle_proof,
-        Err(fault) if fault.class == cycle::ProofFault::QueueLive
-    );
+    let proof_says_queue_live = queue_live(&idle_proof);
     let mut restored = true;
     let mut card_at_risk = false;
     let mut restore_detail: Option<String> = None;
@@ -1535,7 +1614,7 @@ async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
         );
     } else if freed {
         if run.guard.auto_cycle_vram {
-            run.cell.set_phase(CyclePhase::Restoring);
+            hold.set_phase(&run.cell, CyclePhase::Restoring);
             restored = matches!(
                 cycle::restore_leg(&run.cycle_seams, &run.guard, None).await,
                 cycle::RestoreOutcome::Restored
@@ -1553,7 +1632,7 @@ async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
             }
         }
     } else if run.guard.auto_cycle_vram {
-        run.cell.set_phase(CyclePhase::Restoring);
+        hold.set_phase(&run.cell, CyclePhase::Restoring);
         restored = matches!(
             cycle::restore_leg(&run.cycle_seams, &run.guard, None).await,
             cycle::RestoreOutcome::Restored
@@ -1595,7 +1674,16 @@ async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
     if let Some(detail) = &restore_detail {
         answer["detail"] = json!(detail);
     }
+    // An owed-restore arm that met a live queue did nothing for the card. The cycle it armed
+    // for keeps its report, so the restore stays owed.
+    let owed_report = owed_report.filter(|_| proof_says_queue_live);
+    if owed_report.is_some() {
+        answer["restoreStillOwed"] = json!(true);
+    }
     match hold {
+        Hold::Claimed { .. } if owed_report.is_some() => {
+            run.cell.finish(owed_report.unwrap_or_default());
+        }
         Hold::Claimed { cycle_id, .. } => {
             let mut report = answer.clone();
             report["cycleId"] = json!(cycle_id);
@@ -1616,13 +1704,16 @@ async fn sever_legs(run: &SeverRun, hold: &Hold) -> Value {
             });
             run.cell.finish(report);
         }
-        Hold::Borrowed { phase_before } => {
+        Hold::Borrowed {
+            cycle_id,
+            phase_before,
+        } => {
             // The drain owns this cycle: hand the phase back and leave the answer in
             // the cell, so the drain's finish path reports the sever as its fault
             // instead of re-running the legs this arm just ran (§8.4 rationale: never
-            // spam-load an engine the arm already restored).
-            run.cell.set_phase(*phase_before);
-            run.cell.note_sever(answer.clone());
+            // spam-load an engine the arm already restored). A drain that closed on the
+            // provisional latch gets the answer into its report.
+            run.cell.settle_sever(cycle_id, *phase_before, &answer);
         }
         Hold::Refused => {}
     }
@@ -1679,6 +1770,16 @@ impl WedgeControl for StockWedgeControl {
                 }
             }
             live
+        })
+    }
+
+    fn in_audio_stage(&self, job_id: &str) -> BoxFuture<'static, bool> {
+        let app = self.app.clone();
+        let job_id = job_id.to_owned();
+        Box::pin(async move {
+            crate::jobs::native_job_status(Self::jobs(&app), job_id)
+                .await
+                .is_ok_and(|status| status["phase"] == "audio")
         })
     }
 
@@ -1812,6 +1913,8 @@ mod fakes {
     pub(crate) struct ScriptControl {
         pub(crate) calls: Mutex<Vec<String>>,
         pub(crate) live: Vec<(String, String)>,
+        /// The live jobs whose render is over and whose sound is being worked on.
+        pub(crate) audio: Vec<String>,
         pub(crate) fail: Vec<String>,
         pub(crate) terminal: Vec<String>,
         /// F1 (LEG AF2-M20) probe mount: when set, the seam snapshots the cell's
@@ -1845,6 +1948,10 @@ mod fakes {
             }
             let live = self.live.clone();
             Box::pin(async move { live })
+        }
+        fn in_audio_stage(&self, job_id: &str) -> BoxFuture<'static, bool> {
+            let audio = self.audio.iter().any(|id| id == job_id);
+            Box::pin(async move { audio })
         }
         fn interrupt_running(&self, job_id: &str) -> BoxFuture<'static, Result<(), String>> {
             self.calls
@@ -2155,10 +2262,14 @@ mod tests {
 
     impl Harness {
         fn new() -> Self {
+            Self::with_control(ScriptControl::one_running())
+        }
+
+        fn with_control(control: ScriptControl) -> Self {
             let dir = tempfile::tempdir().expect("tempdir");
             let spool = Arc::new(Spool::new(dir.path()));
             let cell = Arc::new(CycleCell::new(dir.path()));
-            let control = Arc::new(ScriptControl::one_running());
+            let control = Arc::new(control);
             let sampler: Arc<dyn GpuSampler> = Arc::new(ScriptSampler::new(Vec::new(), quiet()));
             let control_dyn: Arc<dyn WedgeControl> = control.clone();
             let seams = Arc::new(WatchdogSeams {
@@ -2677,7 +2788,12 @@ mod tests {
     /// A guard file whose words RUN the cycle legs, so the owed-restore arm has a real
     /// restore command to spawn and a readiness URL to probe.
     fn vram_guard_harness() -> Harness {
-        let harness = Harness::new();
+        // No live job: the faulted cycle is over and nobody renders.
+        vram_guard_harness_with(ScriptControl::default())
+    }
+
+    fn vram_guard_harness_with(control: ScriptControl) -> Harness {
+        let harness = Harness::with_control(control);
         std::fs::write(
             harness.dir.path().join(super::super::guard::FILE),
             r#"{"autoCycleVram": true, "unloadCommand": "unload.bat /agent", "restoreCommand": "restore.bat /agent", "readyUrl": "http://127.0.0.1:18502/health", "watchdog": {"windowSec": 30, "graceSec": 0}}"#,
@@ -2780,6 +2896,119 @@ mod tests {
             Some(format!("arm:{cycle_id}").as_str()),
             "the latch names the cycle it armed for"
         );
+    }
+
+    #[tokio::test]
+    async fn an_owed_restore_waits_for_the_persons_own_render() {
+        let _gate = crate::resources::fence_test_gate();
+        // A restart leaves the debt in the report while the person already renders again. The
+        // arm cancelled that render; it must wait, whichever job state the render is in.
+        for state in ["running", "queued", "unknown"] {
+            let live = vec![("persons-job".to_owned(), state.to_owned())];
+            let mut harness = vram_guard_harness_with(ScriptControl {
+                live: live.clone(),
+                ..ScriptControl::default()
+            });
+            model_down(&mut harness);
+            owe_the_restore(&harness);
+            let plane = LoopPlane {
+                cell: Arc::clone(&harness.cell),
+                spool: Arc::clone(&harness.spool),
+                seams: harness.cycle_seams(),
+            };
+            drive_ticks(&harness.watchdog, &plane, 3).await;
+            assert_eq!(bat_spawns(&harness), 0, "{state}: no bat beside the render");
+            let calls = harness.control_calls();
+            assert!(calls.iter().all(|call| call == "live"), "{calls:?}");
+            assert_eq!(
+                harness.watchdog.owed_restore_latch(),
+                None,
+                "{state}: the debt stays owed until the render is over"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_owed_restore_survives_a_queue_that_is_live_for_a_moment() {
+        let _gate = crate::resources::fence_test_gate();
+        let busy = || {
+            Err(cycle::IdleProofFault::new(
+                cycle::ProofFault::QueueLive,
+                "scripted",
+            ))
+        };
+        // Busy at the check; then a render that starts between the check and the arm.
+        for proofs in [vec![busy(), busy()], vec![Ok(()), busy()]] {
+            let mut harness = vram_guard_harness();
+            model_down(&mut harness);
+            let cycle_id = owe_the_restore(&harness);
+            *harness.door.proof_script.lock().expect("proof script") = proofs.into();
+            let plane = LoopPlane {
+                cell: Arc::clone(&harness.cell),
+                spool: Arc::clone(&harness.spool),
+                seams: harness.cycle_seams(),
+            };
+            drive_ticks(&harness.watchdog, &plane, 1).await;
+            assert_eq!(bat_spawns(&harness), 0, "no bat beside a live queue");
+            assert_eq!(harness.cell.live().phase, CyclePhase::Idle);
+            assert_eq!(harness.cell.live().cycle_id.as_ref(), Some(&cycle_id));
+            drive_ticks(&harness.watchdog, &plane, 4).await;
+            assert!(bat_spawns(&harness) > 0, "the owed restore still ran");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_owed_restore_survives_a_stock_stage_that_holds_the_card() {
+        let _gate = crate::resources::fence_test_gate();
+        let mut harness = vram_guard_harness();
+        model_down(&mut harness);
+        owe_the_restore(&harness);
+        let plane = LoopPlane {
+            cell: Arc::clone(&harness.cell),
+            spool: Arc::clone(&harness.spool),
+            seams: harness.cycle_seams(),
+        };
+        assert!(crate::resources::fence_claim());
+        drive_ticks(&harness.watchdog, &plane, 1).await;
+        assert_eq!(bat_spawns(&harness), 0);
+        crate::resources::fence_release();
+        drive_ticks(&harness.watchdog, &plane, 1).await;
+        assert!(bat_spawns(&harness) > 0, "the owed restore still ran");
+    }
+
+    #[tokio::test]
+    async fn an_owed_restore_neither_arms_nor_cancels_again_and_again() {
+        let _gate = crate::resources::fence_test_gate();
+        // A queue that stays live: wait, without an audit row per second. A job of our own
+        // that ignores its cancel: one cancel, not one per second.
+        for own_job in [false, true] {
+            let mut control = ScriptControl::default();
+            if own_job {
+                control.live = vec![("own-job".to_owned(), "running".to_owned())];
+            }
+            let mut harness = vram_guard_harness_with(control);
+            model_down(&mut harness);
+            owe_the_restore(&harness);
+            if own_job {
+                let mut own = row("row-own", RowStatus::Done);
+                own.job_id = Some("own-job".to_owned());
+                harness.spool.append(&own).expect("row");
+            }
+            harness.door = Arc::new(ScriptDoor::proof_failing(cycle::ProofFault::QueueLive));
+            let plane = LoopPlane {
+                cell: Arc::clone(&harness.cell),
+                spool: Arc::clone(&harness.spool),
+                seams: harness.cycle_seams(),
+            };
+            drive_ticks(&harness.watchdog, &plane, 5).await;
+            assert_eq!(bat_spawns(&harness), 0);
+            let calls = harness.control_calls();
+            let cancels = calls.iter().filter(|c| c.starts_with("interrupt")).count();
+            assert_eq!(cancels, usize::from(own_job), "{calls:?}");
+            let words = harness.journal_words();
+            let trips = words.iter().filter(|w| *w == "watchdog-trip").count();
+            assert_eq!(trips, usize::from(own_job), "{words:?}");
+        }
     }
 
     #[tokio::test]
@@ -3054,7 +3283,8 @@ mod tests {
             matches!(
                 hold,
                 Hold::Borrowed {
-                    phase_before: CyclePhase::Draining
+                    phase_before: CyclePhase::Draining,
+                    ..
                 }
             ),
             "a live cycle is the borrowed hold"
@@ -3091,6 +3321,66 @@ mod tests {
             "the unwind is journalled: {:?}",
             harness.journal_words()
         );
+    }
+
+    #[tokio::test]
+    async fn the_arms_answer_reaches_a_report_that_closed_before_it() {
+        let _gate = crate::resources::fence_test_gate();
+        // The drain stops at the provisional latch and closes its report while the arm still
+        // runs its free and restore legs. The report said "not restored" for good.
+        let closed_early = |cycle_id: &str| {
+            json!({
+                "ok": false, "cycleId": cycle_id, "freed": false, "modelRestored": false,
+                "rows": [], "fault": { "reason": FAULT_SEVER, "detail": "the arm was running" },
+            })
+        };
+        let run = |harness: &Harness| SeverRun {
+            cell: Arc::clone(&harness.cell),
+            spool: Arc::clone(&harness.spool),
+            cycle_seams: harness.cycle_seams(),
+            watchdog: Arc::clone(&harness.watchdog),
+            guard: Harness::guard(true),
+            guard_corrupt: false,
+            trigger: "judge",
+            pre_journal_problems: Vec::new(),
+            row_id: Some("row-a".to_owned()),
+        };
+        let harness = Harness::new();
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let hold = take_cell(&harness.cell);
+        harness.cell.finish(closed_early(&cycle_id));
+        sever_legs(&run(&harness), &hold, None).await;
+        let live = harness.cell.live();
+        let report = live.report.expect("report");
+        assert_eq!(live.phase, CyclePhase::Idle);
+        assert_eq!(report["freed"], true, "{report}");
+        assert_eq!(report["modelRestored"], true, "{report}");
+        let detail = report["fault"]["detail"].as_str().expect("detail");
+        assert!(detail.contains("restored true"), "{detail}");
+        let reopened = CycleCell::new(harness.dir.path()).live().report;
+        // A restart never vouches for the card, but the stored report has the arm's facts.
+        let reopened = reopened.expect("the report survives a restart");
+        assert_eq!(reopened["freed"], true, "{reopened}");
+        assert_eq!(reopened["fault"], report["fault"]);
+
+        // The arm can also answer between the drain's last look and its close.
+        let harness = Harness::new();
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let hold = take_cell(&harness.cell);
+        sever_legs(&run(&harness), &hold, None).await;
+        let report = harness.cell.finish(closed_early(&cycle_id));
+        assert_eq!(report["modelRestored"], true, "{report}");
+
+        // A later cycle that started meanwhile keeps its own phase and gets no sever.
+        let harness = Harness::new();
+        let cycle_id = harness.cell.claim(CyclePhase::Draining).expect("claim");
+        let hold = take_cell(&harness.cell);
+        harness.cell.finish(closed_early(&cycle_id));
+        harness.cell.claim(CyclePhase::Unloading).expect("next");
+        sever_legs(&run(&harness), &hold, None).await;
+        assert_eq!(harness.cell.live().phase, CyclePhase::Unloading);
+        assert!(harness.cell.sever().is_none());
+        harness.cell.finish(json!({ "ok": true }));
     }
 
     #[tokio::test]
@@ -3369,6 +3659,23 @@ mod tests {
             !subject.confirmed_running,
             "correlated but queued is the healthy gate wait, never a wedge candidate"
         );
+        // The video is done and its sound is enhanced on the processor: the card is quiet for
+        // minutes and that is no wedge, for an API row and for a judged user render alike.
+        let audio_control: Arc<dyn WedgeControl> = Arc::new(ScriptControl {
+            audio: vec!["job-run".to_owned()],
+            ..ScriptControl::one_running()
+        });
+        let judge_all = WatchdogConfig {
+            guard_own_runs: false,
+            ..WatchdogConfig::default()
+        };
+        let no_rows = Harness::new();
+        for spool in [&harness.spool, &no_rows.spool] {
+            let subject = attributed_subject(&audio_control, spool, &judge_all)
+                .await
+                .expect("subject");
+            assert!(!subject.confirmed_running, "an audio stage is not judged");
+        }
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@ const under=(path:string|undefined,root?:string)=>!!path&&!!root&&(normalizedMed
 const UNDO_LIMIT=50;
 type Undo=
  {kind:'index';path:string;rating?:number;review?:''|'keep'}|
- {kind:'star';path:string;unstar:boolean}|
+ {kind:'star';path:string;from:string;unstar:boolean}|
  {kind:'trash';path:string;item:MediaItem;at:number};
 /** Typing in a field (tags, notes) keeps its keys; the review keys only act on the viewer itself. */
 const typing=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
@@ -82,7 +82,7 @@ export function MediaReview({items,start=0,roots,onClose}:{items:MediaItem[];sta
   if(!owned(item)){setNote({text:t('media.review.starOwned'),error:true});return;}
   const unstar=under(item.path,roots.output&&roots.output.replace(/[\\/]+$/,'')+'/starred');
   const moved=await starMedia(item.path!,unstar);
-  push({kind:'star',path:moved.path,unstar:!unstar});
+  push({kind:'star',path:moved.path,from:item.path!,unstar:!unstar});
   setNote({text:t(unstar?'media.review.unstarred':'media.review.starred'),error:false});
  });
  const trash=(item:MediaItem)=>run(async()=>{
@@ -108,7 +108,12 @@ export function MediaReview({items,start=0,roots,onClose}:{items:MediaItem[];sta
    const moved=await starMedia(last.path,last.unstar);setPath(moved.path);
   }else{
    const trashed=await listTrash();
-   if(!trashed.supported){setNote({text:t('media.review.restoreOs'),error:true});return;}
+   // Only the system can restore this file: its own steps go too (a star gave it another path), the steps of other files stay.
+   if(!trashed.supported){
+    let at=normalizedMediaPath(last.path);const kept:Undo[]=[];
+    for(const step of undo.current.slice(0,-1).reverse()){if(normalizedMediaPath(step.path)!==at)kept.unshift(step);else if(step.kind==='star')at=normalizedMediaPath(step.from);}
+    undo.current=kept;setUndoCount(kept.length);setNote({text:t('media.review.restoreOs'),error:true});return;
+   }
    const entry=trashed.entries.filter(e=>normalizedMediaPath(e.original)===normalizedMediaPath(last.path)).sort((a,b)=>b.deleted.localeCompare(a.deleted))[0];
    if(!entry)throw new Error(t('media.review.restoreMissing',{name:last.item.name}));
    const report=await restoreTrash([entry.id]);

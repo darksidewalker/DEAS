@@ -195,7 +195,7 @@ pub(crate) const MUSIC_REQUIRED_FIELDS: [&str; 16] = [
 /// `MUSIC_REQUIRED_FIELDS` plus the members of this list the request carried. No LoRA
 /// bag, no `options` bag, no image key can ride a music intent, and the whitelist
 /// test says so.
-static MUSIC_PASSTHROUGH_KEYS: [&str; 3] = ["abc", "sourceAudio", "audioEncoder"];
+static MUSIC_PASSTHROUGH_KEYS: [&str; 4] = ["abc", "sourceAudio", "audioEncoder", "diffusion"];
 
 /// The music arm's YuE2 family. Stock dispatch is one test
 /// (`jobs_music::compile`: `if i["family"] != "yue2" { return ace::compile(i) }`);
@@ -1001,8 +1001,8 @@ impl IntentPlan {
         // The split-loader component recipe is a resolver-owned compile key — for
         // the image arm only: the video recipe counts no `diffusion` key, its
         // components land as the required `textEncoder`/`vae` fields above, and the
-        // YuE2 music struct has no such field at all (`deny_unknown_fields` refuses
-        // it). The ACE struct DOES count one: the 1.5 split triple (M14b).
+        // YuE2 pair rides the passthrough extras (`fill_music_yue2`). The ACE struct
+        // counts one as a slot: the 1.5 split triple (M14b).
         match self.key_law {
             KeyLaw::Image => {
                 if let Some(diffusion) = &self.slots.diffusion {
@@ -1017,8 +1017,7 @@ impl IntentPlan {
                 }
             }
             // The YuE2 arm's `outputPrefix` is a required field, already resolved
-            // above; the struct counts no other optional key of its own. A stray
-            // `diffusion` slot stays unemitted — the stock struct would refuse it.
+            // above; its optional keys are the passthrough extras.
             // The flash struct is the same story (M-03): the all-in-one checkpoint
             // recipe counts no component field, so its stray slot stays unemitted.
             KeyLaw::Music | KeyLaw::MusicFlash => {}
@@ -3602,7 +3601,9 @@ fn fill_music_yue2(
             ));
         }
         match key.as_str() {
-            "checkpoint" | "positivePrompt" | "outputPrefix" | "diffusion" => {
+            // `diffusion` is no slot here: the YuE2 struct names its own two files
+            // (`jobs_music::Diffusion`), so it rides the passthrough law below.
+            "checkpoint" | "positivePrompt" | "outputPrefix" => {
                 read_slot(key, value, &mut slots)?;
             }
             "seed" => seed_request = Some(value),
@@ -4329,8 +4330,24 @@ fn check_music_passthrough_shape(key: &str, value: &Value) -> Result<(), ApiErro
             }
             Ok(())
         }
+        // Separate files (MD-07): `jobs_music::Diffusion` counts exactly these two names.
+        "diffusion" => {
+            let exact = value.as_object().is_some_and(|object| object.len() == 2);
+            for slot in ["textEncoder", "vae"] {
+                let name = value[slot].as_str().unwrap_or_default();
+                if !exact
+                    || !crate::jobs::comfy_model_name(name)
+                    || name.to_ascii_lowercase().ends_with(".gguf")
+                {
+                    return Err(invalid(
+                        "the YuE2 split recipe is exactly {textEncoder, vae}, both safe non-GGUF ComfyUI model identifiers".to_owned(),
+                    ));
+                }
+            }
+            Ok(())
+        }
         other => {
-            unreachable!("MUSIC_PASSTHROUGH_KEYS holds only abc/sourceAudio/audioEncoder: {other}")
+            unreachable!("MUSIC_PASSTHROUGH_KEYS holds no {other}")
         }
     }
 }
@@ -11022,6 +11039,29 @@ mod tests {
             concrete.complete_or_refuse().expect("complete"),
             "two door words, one recipe"
         );
+    }
+
+    #[test]
+    fn separate_yue2_files_ride_the_intent_and_compile() {
+        let mut request = music_slots();
+        request.insert(
+            "diffusion".to_owned(),
+            json!({"textEncoder":"te.safetensors","vae":"v.safetensors"}),
+        );
+        let intent = fill("yue2", "music", None, &sheet("{}"), Some(&request))
+            .expect("fills")
+            .plan()
+            .complete_or_refuse()
+            .expect("complete");
+        let graph = crate::jobs::compile(&intent).expect("stock compile");
+        assert_eq!(graph["1"]["class_type"], "UNETLoader");
+        assert_eq!(graph["T"]["inputs"]["clip_name"], "te.safetensors");
+        // The image recipe's block is not this struct: the CLIP type is the compiler's.
+        request.insert(
+            "diffusion".to_owned(),
+            json!({"textEncoder":"te.safetensors","clipType":"yue2","vae":"v.safetensors"}),
+        );
+        assert!(fill("yue2", "music", None, &sheet("{}"), Some(&request)).is_err());
     }
 
     #[test]

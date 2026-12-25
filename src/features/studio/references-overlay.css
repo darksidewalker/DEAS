@@ -48,4 +48,17 @@
 .refmod-create input[type="text"], .refmod-create textarea, .refmod-create select { width: 100%; min-width: 0; box-sizing: border-box; }
 .refmod-create-members { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
 .refmod-create-members li { display: grid; gap: .25rem; }
-.refmod-create-members label { display: flex; gap: .4rem; align-items: center; overflow-wrap: anywhere; }
+.refmod-create .refmod-create-members label { display: flex; gap: .4rem; align-items: center; overflow-wrap: anywhere; }
+.refmod-create-members input[type="checkbox"] { flex: none; width: auto; }
+/* RefMod contents: decoded files as tiles; the open one takes the full row. */
+.refmod-content p { margin: 0; overflow-wrap: anywhere; }
+.refmod-content progress { flex: 1 1 8rem; min-width: 6rem; }
+.refmod-content-files { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); gap: .5rem; }
+.refmod-create-members .refmod-content-files li { align-content: start; min-width: 0; }
+.refmod-content-files .reference-thumb { width: 100%; padding: 0; border: 0; pointer-events: auto; cursor: pointer; }
+.refmod-content-files .reference-card-name { overflow-wrap: anywhere; font-size: .75rem; }
+.refmod-content-files li[data-open] { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto auto; }
+.refmod-content-files li[data-open] > :is(.reference-thumb, .refmod-content-viewer, p) { grid-column: 1 / -1; }
+.refmod-content-files li[data-open] > .reference-thumb { height: 3rem; }
+.refmod-content-viewer img, .refmod-content-viewer video { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto; }
+.refmod-content-viewer audio { width: 100%; }

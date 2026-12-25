@@ -7,6 +7,8 @@ import { writeModelFamily, type LocalModel } from '../../lib/models';
 import families from '../../families/builtin.json' with { type: 'json' };
 import './modelMetadata.css';
 const changedEvent='deas:model-family-changed';
+/** Tells every open model list about one saved declaration. */
+export const publishModelFamily=(model:LocalModel)=>window.dispatchEvent(new CustomEvent(changedEvent,{detail:model}));
 /** Patch exact paths only; no mount-time scan or unrelated metadata requests. */
 export function useModelMetadataUpdates(setModels:Dispatch<SetStateAction<LocalModel[]|null>>) {
  useEffect(()=>{const update=(event:Event)=>{const model=(event as CustomEvent<LocalModel>).detail;setModels(old=>old?.map(m=>m.path===model.path?{...model,addedAt:m.addedAt,localPreview:m.localPreview}:m)??old);};const batch=(event:Event)=>{const change=(event as CustomEvent<ModelLibraryUpdate>).detail;if(change.updates)setModels(old=>old?patchModels(old,change.updates!):old);};window.addEventListener(changedEvent,update);window.addEventListener(MODEL_LIBRARY_UPDATED,batch);return()=>{window.removeEventListener(changedEvent,update);window.removeEventListener(MODEL_LIBRARY_UPDATED,batch);};},[setModels]);
@@ -27,7 +29,7 @@ export function ModelMetadataEditor({model,onClose}:{model:LocalModel;onClose:()
  const supported=['checkpoints','diffusion_models','unet','loras'].includes(model.category);const native=isTauri();
  useEffect(()=>{live.current=true;dialog.current?.showModal();return()=>{live.current=false;};},[]);
  const label=(id?:string)=>families.find(f=>f.id===id)?.name??id??t('modelMeta.unknown');
- const save=async(value:string|null)=>{if(lock.current||!supported||!native)return;lock.current=true;setBusy(true);setError(false);try{const updated=await writeModelFamily(model.path,value);if(live.current&&updated.path===model.path){window.dispatchEvent(new CustomEvent(changedEvent,{detail:updated}));onClose();}}catch{if(live.current)setError(true);}finally{lock.current=false;if(live.current)setBusy(false);}};
+ const save=async(value:string|null)=>{if(lock.current||!supported||!native)return;lock.current=true;setBusy(true);setError(false);try{const updated=await writeModelFamily(model.path,value);if(live.current&&updated.path===model.path){publishModelFamily(updated);onClose();}}catch{if(live.current)setError(true);}finally{lock.current=false;if(live.current)setBusy(false);}};
  return <dialog ref={dialog} className="model-meta-dialog" aria-label={t('modelMeta.title')} onCancel={e=>{e.preventDefault();if(!busy)onClose();}} onContextMenu={e=>e.stopPropagation()}>
  <h2>{t('modelMeta.title')}</h2><dl><dt>{t('modelMeta.filename')}</dt><dd>{model.name}</dd><dt>{t('modelMeta.path')}</dt><dd>{model.path}</dd><dt>{t('modelMeta.detected')}</dt><dd>{label(model.detectedFamily)}</dd>{model.familyEvidence&&<><dt>{t('modelMeta.evidence')}</dt><dd data-model-family-evidence={model.familyEvidence}>{t(`modelMeta.evidence.${model.familyEvidence}`)}</dd></>}<dt>{t('modelMeta.declared')}</dt><dd>{model.familyOverride?label(model.familyOverride):t('modelMeta.none')}</dd></dl>
  {model.metadataError&&<p role="alert">{t('modelMeta.invalid')}</p>}

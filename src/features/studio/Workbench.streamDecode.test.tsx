@@ -8,6 +8,7 @@ import { scanModels } from '../../lib/models';
 import { runWorkbenchJob } from '../../lib/jobs';
 import { applyStudioSettings, captureStudioSettings } from '../../lib/preferences';
 import { defaultTve } from './TvePostControls';
+import { defaultRegenerate } from './workbenchPrefs';
 import { revealTarget, searchIndex } from '../../lib/search';
 
 const upscaler='minimax_h3_latent_upscaler.safetensors';
@@ -145,4 +146,18 @@ test('a backend without the post stream saver names it instead of the fused H3 s
  await waitFor(()=>expect(document.querySelector('#wb-stream-help')?.textContent).toContain('DEAS_VideoPostStreamSave'));
  expect(toggle.disabled).toBe(true);
  expect(document.querySelector('#wb-stream-help')?.textContent).not.toContain('DEAS_H3StreamVideoSave');
+});
+
+test('Beginner turns off H3 options it does not show, so they cannot block Run, and Advanced gets them back',async()=>{
+ const view=await mount(true);
+ const hidden={'studio.run.regenerate.h3':{...defaultRegenerate,enabled:true},'studio.run.faceRefine':{auto:true,denoise:0.25,cropFactor:2.5,feather:6,prompt:'',minFace:24},'studio.run.imageFaceRefine':true};
+ act(()=>{expect(applyStudioSettings(hidden)).toBe(true);});
+ fireEvent.change(document.querySelector('[data-run-positive]')!,{target:{value:'a cat walks'}});
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
+ view.rerender(<I18nProvider><Workbench {...props} beginner/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector<HTMLButtonElement>('[data-run]')!.disabled).toBe(false));
+ expect(document.querySelector('[data-stream-decode]')).toBeNull();
+ expect(captureStudioSettings()).toMatchObject({'studio.run.streamDecode':false,'studio.run.regenerate.h3':{enabled:false},'studio.run.faceRefine':{auto:false},'studio.run.imageFaceRefine':false});
+ view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(captureStudioSettings()).toMatchObject({...hidden,'studio.run.streamDecode':true}));
 });
