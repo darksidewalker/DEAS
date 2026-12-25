@@ -801,6 +801,39 @@ async fn wildcard_library_is_bounded_read_only_and_preserves_category_order() {
 }
 
 #[tokio::test]
+async fn a_big_queue_of_other_workflows_does_not_hide_our_job() {
+    // Somebody else's workflow waits in the same ComfyUI (Comfy tab); its queue answer repeats it.
+    let mut ours = vec![];
+    let (base, task) = server(move |path, body| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            ours.push(json!([1, id, body["prompt"], {"client_id": body["client_id"]}, ["7"]]));
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        "GET /comfy/queue HTTP/1.1" => {
+            let big = json!([2, "other", {"1": {"text": "x".repeat(2 * 1024 * 1024)}}, {}, ["1"]]);
+            (
+                200,
+                json!({"queue_running": ours, "queue_pending": [big]}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    jobs.workbench_run(base, intent(), true, 0, None)
+        .await
+        .unwrap();
+    let job = &jobs.workbench_poll().await.unwrap()["jobs"][0];
+    task.abort();
+    assert_eq!(job["state"], "running", "{}", job["error"]);
+}
+
+#[tokio::test]
 async fn wildcard_prepare_requires_original_plugin_without_submitting() {
     for installed in [false, true] {
         let (base, task) = server(move |path, _| {

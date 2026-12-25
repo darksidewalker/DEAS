@@ -54,6 +54,8 @@ pub(crate) use workbench::validate_compile_triton;
 pub use workbench::{native_workbench_current, native_workbench_poll, native_workbench_run};
 
 const RESPONSE_LIMIT: usize = 1024 * 1024;
+/// ComfyUI's queue answer repeats the whole graph of every waiting run, also those from the Comfy tab.
+const QUEUE_RESPONSE_LIMIT: usize = 64 * 1024 * 1024;
 /// Ceilings of the native reference upload (`upload_input`). ComfyUI's aiohttp application refuses any
 /// request body above its `--max-upload-size` (100 MB by default) with `413 Payload Too Large` before
 /// `/upload/image` runs, so the owned backend is started with a ceiling above the video limit
@@ -671,10 +673,12 @@ async fn request(
             "Native job endpoint returned HTTP {status}; redirects forbidden"
         ));
     }
-    if response
-        .content_length()
-        .is_some_and(|n| n > RESPONSE_LIMIT as u64)
-    {
+    let limit = if path == "queue" {
+        QUEUE_RESPONSE_LIMIT
+    } else {
+        RESPONSE_LIMIT
+    };
+    if response.content_length().is_some_and(|n| n > limit as u64) {
         return Err("Native job response size limit exceeded".into());
     }
     let mut bytes = Vec::new();
@@ -683,7 +687,7 @@ async fn request(
         .await
         .map_err(|_| "Native job response interrupted")?
     {
-        if chunk.len() > RESPONSE_LIMIT - bytes.len() {
+        if chunk.len() > limit - bytes.len() {
             return Err("Native job response size limit exceeded".into());
         }
         bytes.extend_from_slice(&chunk);
