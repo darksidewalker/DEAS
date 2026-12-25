@@ -153,7 +153,8 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             "file",
             "-show_entries",
         ])
-        .arg("stream=codec_type,codec_name,sample_rate,channels,color_space:stream_side_data=rotation")
+        // The whole list: FFprobe 4.4 (Ubuntu 22.04) refuses `stream_side_data=rotation`.
+        .arg("stream=codec_type,codec_name,sample_rate,channels,color_space:stream_side_data_list")
         .args(["-of", "json"])
         .arg(path);
     let json: Value = serde_json::from_slice(
