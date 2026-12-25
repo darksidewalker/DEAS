@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.32 (published)
+
+GitHub release `v0.4.32` (Latest), source commit `d085b4b220fc68a327dacea4979eb20609e28aa1`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39. The hashes are those of the files downloaded back from GitHub.
+
+- `deas-linux-amd64` `5b9c7400e27f023d3a6661822fdabc862eb5725fc08d1f6b0c6157c5f10bd12c`
+- `deas.exe` `2d3650cbf5746d70437f21d8fc14eab81cfd6a77f9db4407dff2349b88e49ac3`
+- `deas-linux-amd64.tar.gz` `b63e3063f2c55cdb54fca94d615269733acada92a4e7337d7bc9291453322280`
+- `deas-windows-amd64.7z` `12453b08cbed9ffe1d21e2c7f1ed88c93ae1c9d925751021f6d3d72ef2eaa92c`
+- `BUILD-MANIFEST.json` `1b87635a0c41ae2c0927199649f6ef3883178158b197141a98df4cf3f1886489`
+- `SHA256SUMS` `2337268241c333eef0c34610b1c2672a9433e2467a17d58cf58b6afea8513bd2`
+
+**Launched before publishing**, empty profile: Linux main window with content; Windows 11 through WebView2 (19,574 characters of interface, version 0.4.32, screenshot looked at). An existing profile was not tried. The packed files were not used for a real update yet; that is possible from 0.4.32 on.
+
+**Gates:** typecheck, core (392), full UI suite (3,205), layout, fmt, clippy (Linux debug and release, Windows target), Rust serial (2,808). The Rust and UI runs were on `c20bfc3b`; after it only release notes and one Windows-only test changed.
+
 ## Release 0.4.31 (published)
 
 GitHub release `v0.4.31` (Latest), source commit `49c6f20cef7d339fb3675b94b527a2dff091731f`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39.
