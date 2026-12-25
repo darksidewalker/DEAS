@@ -5,9 +5,10 @@
 use crate::install::{lock, Engine, Plan, VENV_BIN, VENV_PYTHON};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::Manager;
 
@@ -93,9 +94,11 @@ fn move_stopped_environment(engine: &Engine, target: &str) -> Result<Environment
     }
     let from = old.to_str().ok_or("Environment path must be UTF-8")?;
     let to = new.to_str().ok_or("Target path must be UTF-8")?;
+    let mut seen = Stamps::new();
     let copied = match fs::rename(&old, &new) {
         Ok(()) => false,
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
+            seen = stamps(&old);
             if let Err(e) = copy_tree(&old, &new, &old.join("cache")) {
                 return Err(format!(
                     "Copy to the other drive failed; the environment was not moved: {e}"
@@ -106,9 +109,14 @@ fn move_stopped_environment(engine: &Engine, target: &str) -> Result<Environment
         Err(e) => return Err(format!("Cannot move the environment: {e}")),
     };
     let mut warnings = vec![];
+    let mut whole = true;
     let checked = (|| {
         rebase_environment(&new, from, to, &mut warnings)?;
         python_check(&new)?;
+        // The copy and this check take minutes, and chats and settings stay usable meanwhile.
+        if copied {
+            whole = catch_up(&old, &new, &mut seen, false, &mut warnings);
+        }
         let bytes = crate::backend::read_owned(&new.join("deas-plan.json"), 1024 * 1024)?;
         let plan: Plan = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         crate::backend::Approved::capture(&plan)
@@ -153,7 +161,13 @@ fn move_stopped_environment(engine: &Engine, target: &str) -> Result<Environment
     }
     drop(g);
     if copied {
-        if let Err(e) = fs::remove_dir_all(&old) {
+        // Writes that began just before the switch; from here on everything goes to the new root.
+        whole &= catch_up(&old, &new, &mut seen, true, &mut warnings);
+        if !whole {
+            warnings.push(format!(
+                "The original at {from} was kept, because files written during the move could not be copied"
+            ));
+        } else if let Err(e) = fs::remove_dir_all(&old) {
             warnings.push(format!(
                 "The original at {from} could not be removed completely: {e}"
             ));
@@ -167,6 +181,106 @@ fn move_stopped_environment(engine: &Engine, target: &str) -> Result<Environment
         root: to.into(),
         warnings,
     })
+}
+
+type Stamps = HashMap<PathBuf, (SystemTime, u64)>;
+
+/// Time and size of every file a running DEAS can write. Python and the caches are left out:
+/// they are large and only the (blocked) installer writes them.
+fn stamps(root: &Path) -> Stamps {
+    fn walk(root: &Path, dir: &Path, out: &mut Stamps) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Ok(rest) = path.strip_prefix(root) else {
+                continue;
+            };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if !["venv", "runtime", "cache"]
+                    .iter()
+                    .any(|n| rest == Path::new(n))
+                {
+                    walk(root, &path, out);
+                }
+            } else if kind.is_file() {
+                if let Ok(meta) = fs::metadata(&path) {
+                    let time = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                    out.insert(rest.to_path_buf(), (time, meta.len()));
+                }
+            }
+        }
+    }
+    let mut out = Stamps::new();
+    walk(root, root, &mut out);
+    out
+}
+
+/// Copy what changed in `old` since `seen`, and point changed settings at the new root. With
+/// `live`, DEAS already writes to `new` and a newer file there wins. `false` when something could
+/// not be copied; the next call tries that file again.
+fn catch_up(
+    old: &Path,
+    new: &Path,
+    seen: &mut Stamps,
+    live: bool,
+    warnings: &mut Vec<String>,
+) -> bool {
+    let mut now = stamps(old);
+    // Only the installer writes these two, and the approval of the new root holds their identity.
+    now.retain(|rest, _| {
+        !["deas-plan.json", "deas-install.json"]
+            .iter()
+            .any(|n| rest == Path::new(n))
+    });
+    let mut failed = vec![];
+    for (rest, stamp) in &now {
+        let (from, to) = (old.join(rest), new.join(rest));
+        let newer = || {
+            fs::metadata(&to)
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t > stamp.0)
+        };
+        if seen.get(rest) == Some(stamp) || (live && newer()) {
+            continue;
+        }
+        // Whole or not at all: a half copy would look newer than the original.
+        let tmp = to.with_file_name(format!(".deas-move-{}", uuid::Uuid::new_v4()));
+        let copied = to
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::copy(&from, &tmp))
+            .and_then(|_| fs::rename(&tmp, &to));
+        if let Err(e) = copied {
+            let _ = fs::remove_file(&tmp);
+            // A temporary file that was renamed since is no loss.
+            if from.exists() {
+                warnings.push(format!("{}: {e}", from.display()));
+                failed.push(rest.clone());
+            }
+        }
+    }
+    let mut whole = failed.is_empty();
+    for rest in failed {
+        now.remove(&rest);
+    }
+    *seen = now;
+    let (from, to) = (old.to_string_lossy(), new.to_string_lossy());
+    for rewritten in [
+        rewrite(&new.join("deas-settings.json"), |text| {
+            rebase(text, &json(&from), &json(&to))
+        }),
+        rewrite(&new.join("deas-models.yaml"), |text| {
+            rebase(text, &from, &to)
+        }),
+    ] {
+        if let Err(e) = rewritten {
+            warnings.push(e);
+            whole = false;
+        }
+    }
+    whole
 }
 
 /// Rewrite every absolute path under the environment that points at `from`.
@@ -432,6 +546,65 @@ mod tests {
         crate::resources::fence_release();
         assert!(error.starts_with("CYCLE_FENCE:"), "{error}");
         assert!(error.contains("environment move"), "{error}");
+    }
+
+    #[test]
+    fn what_is_written_during_a_cross_drive_move_is_not_lost() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+        fs::create_dir_all(old.join("chats")).unwrap();
+        fs::write(old.join("chats/a.json"), "one").unwrap();
+        fs::write(old.join("chats/idle.json"), "idle").unwrap();
+        let mut seen = stamps(&old);
+        copy_tree(&old, &new, &old.join("cache")).unwrap();
+        // The person keeps chatting while the copy is checked.
+        fs::write(old.join("chats/a.json"), "one two").unwrap();
+        fs::write(old.join("chats/b.json"), "new chat").unwrap();
+        fs::write(new.join("chats/idle.json"), "rebased").unwrap();
+        assert!(catch_up(&old, &new, &mut seen, false, &mut vec![]));
+        let read = |name: &str| fs::read_to_string(new.join("chats").join(name)).unwrap();
+        assert_eq!(read("a.json"), "one two");
+        assert_eq!(read("b.json"), "new chat");
+        assert_eq!(
+            read("idle.json"),
+            "rebased",
+            "an unchanged file is left alone"
+        );
+        // After the switch: a late write arrives, but never over a newer one.
+        fs::write(old.join("chats/late.json"), "late").unwrap();
+        fs::write(old.join("chats/a.json"), "stale answer").unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        fs::write(new.join("chats/a.json"), "one two three").unwrap();
+        assert!(catch_up(&old, &new, &mut seen, true, &mut vec![]));
+        assert_eq!(read("late.json"), "late");
+        assert_eq!(read("a.json"), "one two three");
+    }
+
+    #[test]
+    fn a_late_write_that_cannot_be_copied_is_reported_and_tried_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (old, new) = (tmp.path().join("old"), tmp.path().join("new"));
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("a.json"), "one").unwrap();
+        let mut seen = stamps(&old);
+        copy_tree(&old, &new, &old.join("cache")).unwrap();
+        fs::write(old.join("a.json"), "one two").unwrap();
+        let saved = serde_json::json!({ "models": old.join("models") }).to_string();
+        fs::write(old.join("deas-settings.json"), saved).unwrap();
+        fs::remove_file(new.join("a.json")).unwrap();
+        fs::create_dir(new.join("a.json")).unwrap();
+        let mut warnings = vec![];
+        assert!(!catch_up(&old, &new, &mut seen, false, &mut warnings));
+        assert!(warnings.len() == 1 && warnings[0].contains("a.json"));
+        // Settings saved during the move point at the new root.
+        let settings = fs::read(new.join("deas-settings.json")).unwrap();
+        let settings: serde_json::Value = serde_json::from_slice(&settings).unwrap();
+        assert_eq!(settings["models"], serde_json::json!(new.join("models")));
+
+        fs::remove_dir(new.join("a.json")).unwrap();
+        assert!(catch_up(&old, &new, &mut seen, true, &mut warnings));
+        assert_eq!(fs::read_to_string(new.join("a.json")).unwrap(), "one two");
+        assert_eq!(fs::read_dir(&new).unwrap().count(), 2, "no leftovers");
     }
 
     #[test]

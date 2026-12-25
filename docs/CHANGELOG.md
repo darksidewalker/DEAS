@@ -5,6 +5,7 @@
 - **Fixed: switching between Beginner and Advanced while a movie was being made** ended its seamless chain after the current scene, or put old references into the next one. The switch now waits until the running movie scene is finished and says so.
 - **Fixed: Grid cells could run as steps of a movie chain** that had only been prepared in Generate. A grid now releases such a chain, as every other wizard does.
 - **Fixed: Replace and Mood showed each other's progress and results**, and those of Movie Maker and Grid. With a video open in Replace, a foreign picture could even become its edited first frame.
+- **Fixed: chat messages and settings written while an environment moves to another drive were lost.** They are now taken along before the old folder is removed.
 
 ## 0.4.31
 
