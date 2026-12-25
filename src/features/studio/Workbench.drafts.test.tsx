@@ -1,4 +1,5 @@
-import { collection, dock, evidence, h3VideoFiles, heldJob, videoEvidence, videoSam } from './Workbench.testHarness';
+import { collection, dock, evidence, h3VideoFiles, heldJob, videoEvidence, videoSam, settingsDrop } from './Workbench.testHarness';
+import stageFixture from '../../../tests/fixtures/video-stages.json';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { Workbench } from './Workbench';
@@ -6,6 +7,7 @@ import { I18nProvider } from '../../i18n/I18nProvider';
 import { faceRefineNodes, faceRefineStreamNodes, sam3VideoNodes } from '../../lib/sam3';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { readImageMetadata } from '../../lib/imageMetadata';
+import { applyStudioSettings, captureStudioSettings } from '../../lib/preferences';
 import { scanModels } from '../../lib/models';
 import { deleteH3Draft, pollWorkbench, readCurrentWorkbench, readH3Session, runWorkbenchJob, uploadInput, type JobStatus } from '../../lib/jobs';
 
@@ -127,3 +129,30 @@ test('a plain Run keeps a draft only when asked to, and a draft is finished with
  expect(finish).not.toHaveProperty('latentUpscale');
  expect(deleteH3Draft).not.toHaveBeenCalled();
 },20000);
+
+test('Use these settings on a clip without history brings its shifts, length and post stages back, and switches off what it did not run',async()=>{
+ const stages=stageFixture as unknown as Record<string,{intent:any;graph:unknown}>;
+ await mount();
+ act(()=>{expect(applyStudioSettings({'studio.run.tve':{...JSON.parse(localStorage.getItem('deas.pref.studio.run.tve')??'null')??(captureStudioSettings()['studio.run.tve'] as object),denoise:true}})).toBe(true);});
+ const drop=async(name:string)=>{
+  const {intent,graph}=stages[name];
+  vi.mocked(readImageMetadata).mockResolvedValue([['prompt',JSON.stringify(graph).replaceAll(intent.model,'h3.safetensors')]]);
+  settingsDrop(`/outside/${name}.mp4`);
+  await waitFor(()=>expect(captureStudioSettings()['studio.run.seed']).toBe(intent.seed));
+  await waitFor(()=>expect((captureStudioSettings()['studio.run.derope'] as {preset:string}).preset).toBe(intent.videoPost.derope.preset));
+  return {intent,settings:captureStudioSettings() as Record<string,any>};
+ };
+ const all=await drop('h3all');
+ expect(all.settings['studio.run.video']).toMatchObject({shiftVideo:all.intent.h3.shiftVideo,shiftAudio:all.intent.h3.shiftAudio,seconds:124/24});
+ expect(all.settings['studio.run.latent.h3']).toMatchObject({enabled:true,scale:1.5,steps:4,denoise:0.3,advanced:{spikeGuard:true,guardSensitivity:5,cfg:1.5}});
+ expect(all.settings['studio.run.faceRefine']).toMatchObject({auto:true,denoise:0.25,primaryOnly:true});
+ expect(all.settings['studio.run.derope']).toMatchObject({enabled:true,mode:'turbo',inject:0.7,keepBackground:true});
+ expect(all.settings['studio.run.tve']).toMatchObject({denoise:true,denoiseQuality:'High',rtxUpscale:true,rtxScale:1.5,frameGen:true,engine:'rife',multiplier:2});
+ expect(all.settings['studio.run.options']).toMatchObject({attention:'a:pytorch attention',vae:'tiled',tile:512,cache:'EasyCache',threshold:0.1,compile:'inductor'});
+ // The other clip regenerated instead, without a face pass or RTX refine: those go off.
+ const other=await drop('h3regen');
+ expect(other.settings['studio.run.latent.h3'].enabled).toBe(false);
+ expect(other.settings['studio.run.regenerate.h3']).toMatchObject({enabled:true,target:'2K',start:0.6,strength:0.9,spatialTiling:false});
+ expect(other.settings['studio.run.faceRefine'].auto).toBe(false);
+ expect(other.settings['studio.run.tve']).toMatchObject({denoise:false,rtxUpscale:false,frameGen:true,engine:'rtx',multiplier:3});
+});
