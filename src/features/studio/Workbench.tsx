@@ -693,7 +693,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const audioVae=video.audioVae||recommended?.audioVaes[0]||'';
  /** The spatial upscaler the picker shows: a run sends this same file, never an empty value the picker hides. */
  const spatialUpscaler=video.upscaler||choices?.latentUpscaleModels?.[0]||'';
- const faceRefineBlock:H3FaceRefineBlock={samCheckpoint:sam.checkpoint,prompt:faceRefine.prompt.trim()||positive,threshold:sam.threshold,maxObjects:sam.video.maxObjects,detectInterval:sam.video.detectInterval,...(isVideo&&sam.video.cuts?{sceneThreshold:sam.video.sceneThreshold}:{}),denoise:faceRefine.denoise,cropFactor:faceRefine.cropFactor,feather:faceRefine.feather,...(faceRefine.minFace!==undefined?{minFace:faceRefine.minFace}:{}),...(faceRefine.primaryOnly?{subjects:'primary' as const}:{})};
+ const faceRefineBlock:H3FaceRefineBlock={samCheckpoint:sam.checkpoint,prompt:faceRefine.prompt.trim()||submittedPrompts.positive,threshold:sam.threshold,maxObjects:sam.video.maxObjects,detectInterval:sam.video.detectInterval,...(isVideo&&sam.video.cuts?{sceneThreshold:sam.video.sceneThreshold}:{}),denoise:faceRefine.denoise,cropFactor:faceRefine.cropFactor,feather:faceRefine.feather,...(faceRefine.minFace!==undefined?{minFace:faceRefine.minFace}:{}),...(faceRefine.primaryOnly?{subjects:'primary' as const}:{})};
  const faceRefineMissing=choices?(h3Image?faceRefineStillNodes:faceRefineNodes).filter(node=>!choices.nodes.includes(node)):[];
  // Blockers shared by generation chaining and the explicit action (which also needs a source video).
  const faceRefineSetup=!native?t('studio.sam.native'):!endpoint.trim()?t('studio.samVideo.noBackend'):!choices?t('studio.sam.checking')
@@ -1617,8 +1617,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   if(lock.current||faceRefineUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||!isH3Video(videoFamily))return;
   const capturedSeed=seedMode==='random'?rollSeed():seed;
   const sourcePath=samVideoSource.path,capturedEndpoint=endpoint;
+  // The shown video's own prompt: a random wildcard has rolled the word for the next run by now.
+  const made=browsed?undefined:shown?.intent as {positivePrompt?:string;faceRefine?:{prompt?:string}}|undefined;
+  const madeWith=made?.positivePrompt??made?.faceRefine?.prompt;
   const draft:Omit<H3FaceRefineIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-face-refine',version:1,family:videoFamily,model:checkpoint,textEncoder,vae,audioVae,startSeconds:0,durationSeconds:0,
-   seed:capturedSeed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,outputPrefix:'raw/video/DEAS_face_refine',faceRefine:faceRefineBlock});
+   seed:capturedSeed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,outputPrefix:'raw/video/DEAS_face_refine',faceRefine:{...faceRefineBlock,prompt:faceRefine.prompt.trim()||madeWith||faceRefineBlock.prompt}});
   const ticket=beginRun();let admitted=false;
   try{
    const sourceVideo=await uploadInput(capturedEndpoint,sourcePath);
