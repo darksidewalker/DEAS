@@ -1369,6 +1369,56 @@ async fn status_rereads_when_the_prompt_finishes_between_history_and_queue_reads
 }
 
 #[tokio::test]
+async fn a_run_waits_for_its_turn_instead_of_being_refused() {
+    let (base, task) = server(move |path, _| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    // What audio enhancement (Clean/Deep/Stems) holds while it works.
+    let stage = jobs.4.reserve().unwrap();
+    let run = |seed: u64| {
+        let (jobs, base) = (jobs.clone(), base.clone());
+        let mut intent = intent();
+        intent["seed"] = json!(seed);
+        tokio::spawn(async move { jobs.workbench_run(base, intent, true, 0, None).await })
+    };
+    let (one, two) = (run(1), run(2));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let waiting = jobs.workbench_current().unwrap();
+    assert_eq!(waiting["preparing"], 2, "{waiting}");
+    drop(stage);
+    assert_eq!(one.await.unwrap().unwrap()["state"], "queued");
+    assert_eq!(two.await.unwrap().unwrap()["state"], "queued");
+
+    // Stop also ends a Run that is still waiting; it is never sent later.
+    let stage = jobs.4.reserve().unwrap();
+    let late = run(3);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    jobs.workbench_stop(
+        true,
+        Arc::new(|_| Err("not owned".into())),
+        Arc::new(|_| Err("not owned".into())),
+    )
+    .await
+    .unwrap();
+    let error = late.await.unwrap().unwrap_err();
+    assert!(error.contains("discarded by Stop"), "{error}");
+    drop(stage);
+    let kept = jobs.workbench_current().unwrap();
+    task.abort();
+    assert_eq!(kept["jobs"].as_array().unwrap().len(), 2, "{kept}");
+}
+
+#[tokio::test]
 async fn workbench_poll_coalesces_concurrent_reads_and_survives_cancelled_waiter() {
     let (base, submission) = server(|path, _| match path.as_str() {
         "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),

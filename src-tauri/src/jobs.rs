@@ -3991,6 +3991,26 @@ impl Jobs {
                 .await
                 .map_err(|_| "AUDIO_SETTINGS: Runtime validation failed")??;
         }
+        // Shared compute gate: submission holds it until the backend has accepted the prompt,
+        // so an audio admission decision cannot be invalidated by an interleaved start. Stop and
+        // cancel never take it. A Studio Run waits its turn (another Run being sent, or an audio
+        // stage at work); everything else is told to come back.
+        let studio = self.lock()?.studio;
+        let _compute = if studio {
+            let stopped = || self.lock().map_or(true, |session| session.stop_requested);
+            self.4
+                .turn(stopped)
+                .await
+                .ok_or("Workbench preparation discarded by Stop")?
+        } else {
+            self.4
+                .reserve()
+                .map_err(|_| "Workbench jobs are in flight or unknown".to_string())?
+        };
+        // An agent-API cycle can have taken the card during that wait.
+        if let Some(refusal) = crate::resources::fence_wait_for_submit("native submission") {
+            return Err(refusal);
+        }
         // P-02 host RAM admission (docs/PLAN.md P-02, "RAM admission" bullet): refuse before the
         // plan is consumed, so the job can be retried after the user frees memory. Resolving the
         // graph's model files and reading RAM stays off the async runtime and never holds the
@@ -4019,13 +4039,6 @@ impl Jobs {
         if let crate::host_memory::Decision::Refused(message) = decision {
             return Err(message);
         }
-        // Shared compute gate: submission holds it until the backend has accepted the prompt,
-        // so an audio admission decision cannot be invalidated by an interleaved start.
-        // Acquired without blocking: backend Stop and cancel paths stay reachable either way.
-        let _compute = self
-            .4
-            .reserve()
-            .map_err(|_| "Workbench jobs are in flight or unknown".to_string())?;
         let client = client()?;
         // Consume before the first submission await: a lost response must never authorize a retry.
         let mut job = {

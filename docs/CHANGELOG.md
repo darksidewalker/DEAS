@@ -30,6 +30,7 @@
 - **Fixed: renaming or pinning a chat while it answers** was undone when the answer was finished.
 - **Fixed: a failed or stopped *Draw again* in Chat removed the picture that was already there.** The picture now stays and the reason is shown below it.
 - **Fixed: DEAS stayed "busy" after the backend was stopped, restarted or crashed during a job.** The job stayed *unknown* and starring, moving and deleting media, updates and moving the environment were refused until DEAS was restarted. Such a job now ends as failed as soon as its backend process is gone, and says that a finished file is in the output folder. Jobs on a backend DEAS did not start are not judged.
+- **Fixed: a second Run pressed quickly was refused** ("Workbench jobs are in flight or unknown") and lost, and so was every Run while Clean, Deep or Stems worked on a sound. Such a Run now waits for its turn; **Stop** ends it.
 
 ## 0.4.31
 
