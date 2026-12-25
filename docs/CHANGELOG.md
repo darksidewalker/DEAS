@@ -2,6 +2,15 @@
 
 ## 0.4.33 (unreleased)
 
+- **Added: look at the faces before refining them (PLAN P-03).** *H3 Face-Refiner* → **Show the faces first** lists every face of the shown video per shot, with pictures, height and time on screen. Untick a face or a whole shot and **Refine faces** leaves it as it is. The preview loads no H3 model and changes nothing. See [Studio](STUDIO.md#h3-face-refinement).
+- **Changed: face refinement needs less RAM (PLAN P-03).** *Refine faces after H3 generation* blends the refined faces in on the way into the encoder instead of holding a second full copy of the video, when nothing follows it. **Refine faces** saves one window copy too. Faces below the minimum size are now sorted out before their full-size masks are made.
+- **Added: refine ordinary clips later (PLAN V-20, issue #96).** **Post-Processing → Refine later (drafts) → Keep a draft of each clip** (off by default) saves each MiniMax H3 clip as the model made it. **Refine a kept draft** finishes it as often as you like; **Delete this draft** frees the space.
+- **Changed: refining a saved clip now runs everything switched on in Post-Processing**: De-rope, Face-Refiner, Latent upscale or Hi-Res Regenerate, then the TVE stages. Until now only the upscale or Regenerate ran, and it still is Regenerate when nothing is on. For a clip made with references you can tick the pictures set in Generate.
+- **Added: De-rope for videos that already exist (PLAN P-04).** **De-rope this video** runs the second pass on the shown H3 clip (24 fps, 32-pixel steps, up to 15 s).
+- **Fixed: De-rope's turbo LoRA ran at the wrong strength when the generation already used it.** The pass now runs it at 1.0 in all, and also notices the same file under another name.
+- **Added: *Use these settings* on a video without history brings back more (PLAN D-09)**: length of a new H3 clip, H3 shifts, VAEs and scaling, Wan's low-noise model, shifts and hand-over step, attention, cache, compile and tiled decode, and the stages after sampling (upscale, Regenerate, Face-Refiner, De-rope, RTX, frame generation, model upscale, Seamless loop). A stage a DEAS file did not run is switched off.
+- **Fixed: the first and last frame PNG of a processed video is checked against the exact size (PLAN P-01).** Until now any size was accepted after a TVE stage. The frame PNGs of **Refine faces** were always refused, because the source size was missing.
+- **Restart the backend once** after the update: DEAS installs three new helper nodes. Until then the new buttons say so, and face refinement works as before.
 ## 0.4.32
 
 - **Changed: Upgrade says when ComfyUI stays on a fixed version.** An environment installed with a typed tag or commit (`v0.48.0`) reported a successful update and stayed there without a word. The update question now names the version, and **Move ComfyUI to the latest version** lets go of it.
