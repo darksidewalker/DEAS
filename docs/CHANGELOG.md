@@ -47,6 +47,8 @@
 - **Fixed: the TVE queue could not export a seamless loop, or any enhanced video whose length had changed.** It asked for the original length and the export refused the trim. The queue now reads the length of the enhanced file.
 - **Fixed: Stop in the TVE queue could leave the graphics card working.** Pressed while a video was still being read or uploaded, it started the job anyway; pressed just as the job began, it only looked stopped. If the backend refuses to stop, the queue says so.
 - **Fixed: a TVE queue item failed when something else was busy for a moment**, for example an open file chooser or an export started by hand. The queue now waits for its turn, and never shows another export's result as its own.
+- **Fixed: portrait phone videos were exported lying in a landscape frame** by Finish and the TVE queue, small and with black bars. The export now has the shape you see in the player.
+- **Fixed: cutting only the last frame or two off a 60 fps clip did nothing** in Finish: the clip was exported whole.
 
 ## 0.4.31
 

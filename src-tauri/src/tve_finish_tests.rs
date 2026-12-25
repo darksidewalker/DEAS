@@ -73,6 +73,7 @@ fn info(path: &str, seconds: f64) -> ClipInfo {
         audio_codec: Some("aac".into()),
         sample_rate: Some(48000),
         channels: Some(1),
+        quarter_turns: 0,
     }
 }
 
@@ -667,4 +668,81 @@ fn an_export_that_lost_much_of_a_clip_fails() {
         .file_name()
         .to_string_lossy()
         .contains("partial")));
+}
+
+#[test]
+fn removing_the_last_frame_is_a_trim_at_every_frame_rate() {
+    let mode = |fps: u32, end: f64| {
+        let film = ClipInfo {
+            fps_numerator: fps,
+            ..info("/v/a.mp4", 4.0)
+        };
+        plan_with(
+            &request(vec![whole("/v/a.mp4", end)]),
+            &mut fake(vec![film]),
+        )
+        .unwrap()
+        .verdict
+        .reason
+    };
+    for fps in [24, 60, 120] {
+        // "End here" on the second-last frame.
+        assert_eq!(mode(fps, 4.0 - 1.5 / f64::from(fps)), Some("trim"), "{fps}");
+        // A length rounded to milliseconds is still the whole clip.
+        assert_eq!(mode(fps, 3.999), None, "{fps}");
+    }
+}
+
+/// A clip filmed upright: stored 320x176 with a quarter turn, shown 176x320.
+fn phone_clip(dir: &Path) -> (PathBuf, PathBuf) {
+    let flat = clip(dir, "flat.mp4", 1.0, "320x176", false);
+    let phone = dir.join("phone.mp4");
+    let o = Command::new("ffmpeg")
+        .args(["-v", "error", "-display_rotation", "90", "-i"])
+        .arg(&flat)
+        .args(["-c", "copy"])
+        .arg(&phone)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    (flat, phone)
+}
+
+#[test]
+fn a_portrait_phone_clip_stays_portrait() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (flat, phone) = phone_clip(dir.path());
+    let seconds = inspect(&phone).unwrap().seconds;
+    let export = |clips: Vec<FinishClip>, name: &str| {
+        let p = plan(&request(clips)).unwrap();
+        let out = run(
+            &p,
+            &dir.path().join(name),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        let made = inspect(&out).unwrap();
+        (p.verdict.mode, made.width, made.height)
+    };
+    let phone_whole = || whole(phone.to_str().unwrap(), seconds);
+    // Trimmed (re-encoded) and copied: shown 176x320 either way.
+    let trimmed = FinishClip {
+        start: 0.2,
+        ..whole(phone.to_str().unwrap(), 0.9)
+    };
+    assert_eq!(export(vec![trimmed], "trimmed.mp4"), ("encode", 176, 320));
+    assert_eq!(
+        export(vec![phone_whole()], "copied.mp4"),
+        ("copy", 176, 320)
+    );
+    // Joined with a flat clip it cannot be copied: one of the two would be shown lying down.
+    let flat_whole = whole(flat.to_str().unwrap(), seconds);
+    assert_eq!(
+        export(vec![phone_whole(), flat_whole], "joined.mp4"),
+        ("encode", 176, 320)
+    );
 }

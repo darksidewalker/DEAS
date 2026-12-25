@@ -99,6 +99,9 @@ pub struct ClipInfo {
     pub audio_codec: Option<String>,
     pub sample_rate: Option<u32>,
     pub channels: Option<u32>,
+    /// Quarter turns players apply when showing the clip (phone videos); `width` and `height` are as shown.
+    #[serde(skip)]
+    pub quarter_turns: u8,
 }
 
 /// What a run would do: `copy` (lossless) or `encode`, with the first reason that forces re-rendering.
@@ -157,7 +160,7 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             "file",
             "-show_entries",
         ])
-        .arg("stream=codec_type,codec_name,sample_rate,channels")
+        .arg("stream=codec_type,codec_name,sample_rate,channels:stream_side_data=rotation")
         .args(["-of", "json"])
         .arg(path);
     let json: Value = serde_json::from_slice(
@@ -169,6 +172,17 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
     let video = first("video").ok_or_else(|| fail("TVE_FINISH_CLIP"))?;
     let audio = first("audio");
     let text = |v: &Value, key: &str| v[key].as_str().filter(|s| s.len() <= 64).map(str::to_owned);
+    // FFmpeg turns the picture upright before it is scaled, so the canvas must have the shown shape.
+    let rotation = video["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|d| d["rotation"].as_f64()))
+        .unwrap_or(0.0);
+    let quarter_turns = (rotation / 90.0).round().rem_euclid(4.0) as u8;
+    let (width, height) = if quarter_turns % 2 == 1 {
+        (info.height, info.width)
+    } else {
+        (info.width, info.height)
+    };
     Ok(ClipInfo {
         path: path.to_string_lossy().into_owned(),
         name: path
@@ -176,8 +190,8 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
         seconds,
-        width: info.width,
-        height: info.height,
+        width,
+        height,
         fps_numerator: info.fps_numerator,
         fps_denominator: info.fps_denominator,
         has_audio: audio.is_some(),
@@ -192,6 +206,7 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             .as_ref()
             .and_then(|a| a["channels"].as_u64())
             .map(|c| c as u32),
+        quarter_turns,
     })
 }
 
@@ -266,14 +281,17 @@ pub fn plan_with(
         return Err(fail("TVE_FINISH_PLAN"));
     }
     let first = &clips[0].1;
-    let trimmed = clips
-        .iter()
-        .any(|(c, i)| c.start > 0.001 || c.end < i.seconds - 0.05);
+    // Less than half a frame off the end is rounding; one whole frame, also of a 60 fps clip, is a trim.
+    let trimmed = clips.iter().any(|(c, i)| {
+        let half_frame = 0.5 * f64::from(i.fps_denominator) / f64::from(i.fps_numerator);
+        c.start > 0.001 || c.end < i.seconds - half_frame.clamp(0.002, 0.05)
+    });
     let silenced = clips.iter().any(|(c, i)| !c.audio && i.has_audio);
     let same = clips.iter().all(|(_, i)| {
         i.video_codec == first.video_codec
             && i.width == first.width
             && i.height == first.height
+            && i.quarter_turns == first.quarter_turns
             && i.fps_numerator as u64 * first.fps_denominator as u64
                 == first.fps_numerator as u64 * i.fps_denominator as u64
             && i.pixel_format == first.pixel_format
