@@ -730,6 +730,38 @@ impl CycleCell {
         }
     }
 
+    /// The answer of an arm that borrowed `cycle_id`'s fence. While that cycle still runs, the
+    /// phase goes back and the answer is latched for the drain. A drain that already closed on
+    /// the PROVISIONAL latch reported "not restored" before the arm knew; its report gets the
+    /// arm's facts. A later cycle is never touched.
+    pub(crate) fn settle_sever(&self, cycle_id: &str, phase_before: CyclePhase, answer: &Value) {
+        let report = {
+            let mut state = self.lock();
+            if state.cycle_id.as_deref() != Some(cycle_id) {
+                return;
+            }
+            if state.phase != CyclePhase::Idle {
+                state.phase = phase_before;
+                state.sever = Some(answer.clone());
+                return;
+            }
+            let Some(report) = state.terminal.as_mut() else {
+                return;
+            };
+            apply_sever(report, answer);
+            report.clone()
+        };
+        self.persist_terminal(cycle_id, now_ms(), &report);
+    }
+
+    /// [`Self::set_phase`] for an arm: only while `cycle_id` is still the live cycle.
+    pub(crate) fn set_phase_of(&self, cycle_id: &str, phase: CyclePhase) {
+        let mut state = self.lock();
+        if state.phase != CyclePhase::Idle && state.cycle_id.as_deref() == Some(cycle_id) {
+            state.phase = phase;
+        }
+    }
+
     /// The sever latched onto the current cycle, if any (the drain's finish path).
     pub(crate) fn sever(&self) -> Option<Value> {
         self.lock().sever.clone()
@@ -765,7 +797,7 @@ impl CycleCell {
     /// spool's atomic idiom), then release the fence. The report is returned so the
     /// held caller gets the same object the file carries (the dropped-socket law:
     /// the caller and the file can never disagree).
-    pub(crate) fn finish(&self, report: Value) -> Value {
+    pub(crate) fn finish(&self, mut report: Value) -> Value {
         let cycle_id = report["cycleId"].as_str().unwrap_or_default().to_owned();
         let completed_at = now_ms();
         // §14.6/E14: the stock-facing mirror goes down with the cell's own fence, before
@@ -775,7 +807,12 @@ impl CycleCell {
         {
             let mut state = self.lock();
             state.phase = CyclePhase::Idle;
-            state.sever = None;
+            // The arm can answer after the drain read its provisional latch.
+            if let Some(answer) = state.sever.take() {
+                if answer["provisional"] != true {
+                    apply_sever(&mut report, &answer);
+                }
+            }
             // The terminal cycle's id rides the report: after the finish, the view
             // names the cycle that answered (a caller that never claims, only
             // reads, still sees WHICH cycle finished).
@@ -1732,15 +1769,30 @@ fn record_sever(result: &mut BatchResult, sever: &Value) {
     // `restored` word proved nothing about a restore — claiming `true` there was
     // the config-shaped lie this fix removes; the posture derives from DID-RESTORE.
     result.model_restored = sever["restored"].as_bool().unwrap_or(false);
-    result.fault(
-        super::watchdog::FAULT_SEVER,
-        format!(
-            "the watchdog severed row {}; freed {}, restored {}",
-            sever["severedRow"].as_str().unwrap_or("(unattributed)"),
-            result.freed,
-            result.model_restored
-        ),
-    );
+    result.fault(super::watchdog::FAULT_SEVER, sever_detail(sever));
+}
+
+/// What a finished arm did, in the words the cycle's fault carries.
+fn sever_detail(sever: &Value) -> String {
+    format!(
+        "the watchdog severed row {}; freed {}, restored {}",
+        sever["severedRow"].as_str().unwrap_or("(unattributed)"),
+        sever["freed"].as_bool().unwrap_or(false),
+        sever["restored"].as_bool().unwrap_or(false),
+    )
+}
+
+/// Put a finished arm's facts into a report that was closed as severed.
+fn apply_sever(report: &mut Value, sever: &Value) {
+    if report["fault"]["reason"] != super::watchdog::FAULT_SEVER {
+        return;
+    }
+    report["freed"] = json!(sever["freed"].as_bool().unwrap_or(false));
+    report["modelRestored"] = json!(sever["restored"].as_bool().unwrap_or(false));
+    report["fault"]["detail"] = json!(sever_detail(sever));
+    if sever["cardAtRisk"] == true {
+        report["cardAtRisk"] = json!(true);
+    }
 }
 
 // ── AF2-M32 story chaining: the resolution legs ───────────────────────────

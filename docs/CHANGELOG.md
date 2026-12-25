@@ -75,6 +75,9 @@
 - **Fixed: songs longer than about 65 seconds had no waveform.**
 - **Fixed: video and audio tiles could stay without a picture or waveform until DEAS was restarted**, when many were read at once. They now ask again while they are on screen.
 - **Fixed (Agent API): healthy long renders were cancelled.** A job that was still waiting when DEAS first looked was ended after 10 minutes although it was running, and one missed status check after 3 minutes ended a job too. Both limits now count only the time that the job really waits or is out of sight.
+- **Fixed (Agent API): the watchdog could stop a job, and the rest of its batch, while only its sound was being enhanced.** The graphics card is quiet in that stage, which looked like a hang. The watchdog no longer judges it.
+- **Fixed (Agent API): the watchdog could cancel your own render** when an earlier API batch had ended without bringing the LLM back, for example after a restart of DEAS. It now waits until your render is finished, and then still brings the LLM back.
+- **Fixed (Agent API): after a watchdog stop the report kept saying that the LLM was not brought back**, although it was. The report now gets the final answer.
 
 ## 0.4.31
 
