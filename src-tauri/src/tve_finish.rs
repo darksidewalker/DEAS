@@ -7,7 +7,8 @@
 //! stitch (`movie_stitch.rs`) and the TVE source inspection.
 use crate::media_job::{export, preview_file, JobSlot, JobStatus, Made};
 use crate::video_post::{
-    complete, inspect_source, leave_holes, run_encode, run_probe, run_tool, stream_facts,
+    complete, inspect_source, leave_holes, prints_a_frame, run_encode, run_probe, run_tool,
+    stream_facts, tagged_seconds,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -156,7 +157,7 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             "-show_entries",
         ])
         // The whole list: FFprobe 4.4 (Ubuntu 22.04) refuses `stream_side_data=rotation`.
-        .arg("stream=codec_type,codec_name,sample_rate,channels,color_space:stream_side_data_list")
+        .arg("stream=codec_type,codec_name,sample_rate,channels,color_space,duration:stream_tags=DURATION:stream_side_data_list")
         .args(["-of", "json"])
         .arg(path);
     let json: Value = serde_json::from_slice(
@@ -167,6 +168,10 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
     let first = |kind: &str| streams.iter().find(|s| s["codec_type"] == kind).cloned();
     let video = first("video").ok_or_else(|| fail("TVE_FINISH_CLIP"))?;
     let audio = first("audio");
+    // Without a length of its own, the picture got the file's, which is that of a longer sound.
+    let seconds = tagged_seconds(&video)
+        .filter(|s| *s > 0.0 && video["duration"].is_null())
+        .map_or(seconds, |s| s.min(seconds));
     let text = |v: &Value, key: &str| v[key].as_str().filter(|s| s.len() <= 64).map(str::to_owned);
     // FFmpeg turns the picture upright before it is scaled, so the canvas must have the shown shape.
     let rotation = video["side_data_list"]
@@ -330,6 +335,10 @@ pub fn plan_with(
     })
 }
 
+fn info_rate(i: &ClipInfo) -> f64 {
+    f64::from(i.fps_numerator) / f64::from(i.fps_denominator)
+}
+
 fn fps(p: &Plan) -> String {
     let i = &p.clips[0].1;
     format!("{}/{}", i.fps_numerator, i.fps_denominator)
@@ -374,8 +383,10 @@ pub fn graph(p: &Plan) -> String {
     let mut joined = String::new();
     for (i, (clip, info)) in p.clips.iter().enumerate() {
         let length = clip.end - clip.start;
+        // FFmpeg 4.4 can go on with the last picture after the end of the part. One frame to spare, so none is lost.
+        let most = (length * info_rate(&p.clips[0].1)).ceil() as u64 + 1;
         g.push(format!(
-            "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={rate},format=yuv420p,setsar=1,settb=AVTB[v{i}]"
+            "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={rate},trim=end_frame={most},format=yuv420p,setsar=1,settb=AVTB[v{i}]"
         ));
         g.push(if clip.audio && info.has_audio {
             format!("[{i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={length:.3},{CLOCK}[a{i}]")
@@ -448,9 +459,7 @@ fn shows_a_picture(clip: &FinishClip, cancel: &AtomicBool) -> Result<bool, Strin
         .args(part_args(clip))
         .args(["-map", "0:v:0", "-frames:v", "1", "-f", "framecrc", "-"]);
     match run_tool(command, Duration::from_secs(120), cancel, None) {
-        Ok(out) => Ok(String::from_utf8_lossy(&out)
-            .lines()
-            .any(|l| !l.starts_with('#') && !l.trim().is_empty())),
+        Ok(out) => Ok(prints_a_frame(&out)),
         Err(e) if e.starts_with("AUDIO_CANCELLED") || e.starts_with("VIDEO_TOOL_MISSING") => Err(e),
         Err(_) => Ok(true),
     }

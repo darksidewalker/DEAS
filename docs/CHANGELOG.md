@@ -4,6 +4,14 @@
 
 - **Added: music video from a song (Movie Maker).** Choose a song and get a film for all of it. DEAS finds the beat and cuts the film there, reads the lyrics with their times, writes every scene to the words sung in it, and gives MiniMax H3 exactly that part of the song so the singer sings it in sync. The film's sound is your song itself, unchanged. Up to 15 minutes. See [Music video from a song](DARK-WIZARDS.md#music-video-from-a-song).
 - **Added: lyrics from a song.** Whisper large-v3 turbo (1.6 GB, only fetched when you press the button) runs on the processor of your PC; the song is not sent anywhere. If you paste the lyrics, or the file carries them, your words are kept and only their times are heard, so names stay right.
+- **Fixed: a Finish export could fill the whole memory or never end** when the chosen part of a clip has no sound left, as in a download or recording that broke off. Clips whose sound ends early or starts late can now be joined too; until now that failed. A part without any picture is refused.
+- **Fixed: a blend in Movie Maker never ended** when a clip broke off before its first sound and FFmpeg is 6.1.
+- **Fixed: the TVE queue took the length of a longer sound as the length of a WebM or MKV clip**, so its last part had no picture.
+- **Fixed: some parts of a TVE export came out too long, with a picture that stands still,** with FFmpeg 4.4.
+- **Fixed: Finish, the TVE queue and Assemble videos refused every clip with FFmpeg 4.4** (Ubuntu 22.04).
+- **Fixed: a film or TVE export that lost much of a silent clip was saved with a picture that stands still** when FFmpeg is 6.1 or older. It is refused again, as with newer versions.
+- **Fixed: a blend in Movie Maker could hide a clip that lost its end.** The film was saved with a picture that stands still during the blend; it is refused now, as with a cut.
+- **Fixed: saved folders pointed to the wrong place after moving an environment to another drive** when the new path contains the old one (`/ai` to `/mnt/ai`).
 
 ## 0.4.34
 
@@ -14,11 +22,6 @@
 - **Checked on a graphics card: Refine later and Show the faces first.** Finishing a kept draft gives exactly the video that the same run would have given (faces, latent upscale, RTX, and De-rope with faces and upscale). A face or shot you untick stays as it was.
 - **Fixed: Refine on Flux.2 and Flux.3 drew a new picture.** It ran the whole schedule whatever its denoise said, and with **Tiled** its model was missing. It now runs only the last steps, as on every other model. Not rendered yet: no Flux.2 or Flux.3 model was at hand.
 - **Checked: Multi-pass on a graphics card.** SDXL, Krea 2 Turbo, MOSS-Image, Qwen Image 2.1 Turbo, MiniMax H3 and Wan 2.2 keep people, pose and composition at the default 0.2 and redraw details. A follow-up pass takes seconds. See [Multi-pass](MULTI-PASS.md#what-to-expect).
-- **Fixed: a Finish export could fill the whole memory or never end** when the chosen part of a clip has no sound left, as in a download or recording that broke off. Clips whose sound ends early or starts late can now be joined too; until now that failed. A part without any picture is refused.
-- **Fixed: Finish, the TVE queue and Assemble videos refused every clip with FFmpeg 4.4** (Ubuntu 22.04).
-- **Fixed: a film or TVE export that lost much of a silent clip was saved with a picture that stands still** when FFmpeg is 6.1 or older. It is refused again, as with newer versions.
-- **Fixed: a blend in Movie Maker could hide a clip that lost its end.** The film was saved with a picture that stands still during the blend; it is refused now, as with a cut.
-- **Fixed: saved folders pointed to the wrong place after moving an environment to another drive** when the new path contains the old one (`/ai` to `/mnt/ai`).
 
 ## 0.4.33
 

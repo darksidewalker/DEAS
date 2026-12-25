@@ -742,8 +742,29 @@ fn a_part_after_the_end_of_the_sound_is_joined_with_silence() {
     let out = dir.path().join("out.mp4");
     let made = run(&p, &out, &AtomicBool::new(false), &mut |_| {}).unwrap();
     let facts = stream_facts(&made, "v:0").unwrap();
-    // Not checked upwards: FFmpeg 4.4 holds the last picture too long here, with or without a second clip.
-    assert!(facts.packets >= 47, "{}", facts.packets);
+    assert!((47..=50).contains(&facts.packets), "{}", facts.packets);
+}
+
+#[test]
+fn a_clip_is_as_long_as_its_picture_when_the_sound_is_longer() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["long.mkv", "long.mp4"] {
+        let path = dir.path().join(name);
+        let o = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=320x176:rate=24:duration=2")
+            .args(["-f", "lavfi", "-i", "sine=duration=4"])
+            .args(["-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let seconds = inspect(&path).unwrap().seconds;
+        assert!((seconds - 2.0).abs() < 0.1, "{name}: {seconds}");
+    }
 }
 
 #[test]
