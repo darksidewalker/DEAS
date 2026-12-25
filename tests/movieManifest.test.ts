@@ -257,3 +257,11 @@ test('one setting for several media at once: each takes it where it can, the res
   r = bulkMedia(r.movie, ['/in/a.png', '/in/c.wav'], { kind: 'remove' });
   assert.deepEqual([r.movie.media!.map(x => x.path), manifestProblem(r.movie)], [['/in/b.png'], undefined]);
 });
+
+test('a film of 33 to 60 scenes stays a valid movie: the film depends on every scene', () => {
+  let m = setBrief(newMovie('mv', 'Long film'), { story: 's' });
+  for (let i = 0; i < 60; i++) m = addScene(m, 5);
+  assert.equal(m.items.find(i => i.id === 'final')!.deps.length, 60);
+  assert.equal(manifestProblem(m), undefined);
+  assert.deepEqual(parseManifest(serializeManifest(m)), JSON.parse(JSON.stringify(m)));
+});

@@ -2568,3 +2568,16 @@ it('closes its hand-over buttons while Generate runs a movie plan of its own acc
   view.rerender(ui());
   expect([make().disabled, prepare().disabled, (q('[data-movie-run]') as HTMLButtonElement).disabled]).toEqual([false, false, false]);
 });
+
+it('keeps and saves a movie that grows past 32 scenes', async () => {
+  let m = setBrief(newMovie('mm', 'Long film'), { story: 's' });
+  for (let i = 0; i < 32; i++) m = addScene(m, 5);
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: true }));
+  const first = view();
+  fireEvent.click(q('[data-movie-scene-add]'));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem('deas.pref.wizards.movie.draft')!).movie.items.filter((i: { kind: string }) => i.kind === 'segment')).toHaveLength(33));
+  fireEvent.click(q('[data-movie-save]'));
+  await waitFor(() => expect(Object.keys(stored)).toEqual(['mm']));
+  first.unmount(); view();
+  expect(document.querySelectorAll('[data-movie-scene-card]')).toHaveLength(33);
+});

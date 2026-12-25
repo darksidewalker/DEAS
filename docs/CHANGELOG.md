@@ -7,6 +7,7 @@
 - **Fixed: Replace and Mood showed each other's progress and results**, and those of Movie Maker and Grid. With a video open in Replace, a foreign picture could even become its edited first frame.
 - **Fixed: chat messages and settings written while an environment moves to another drive were lost.** They are now taken along before the old folder is removed.
 - **Fixed: a finished video was deleted when it was saved to an exFAT drive, some network shares or other places without hard links.** Finish, the TVE queue, Movie Maker's film and music mix and the Grid's comparison videos rendered to the end, then reported *Cannot write the file* and threw the result away. They now save there, still without replacing a file, and a video that cannot be given its name is kept.
+- **Fixed: a movie with more than 32 scenes could not be saved and was gone after a restart.** Movie Maker allows 60 scenes, but the movie file accepted a film made of 32 at most. A working draft that was refused for this reason opens again if it has not been replaced since.
 
 ## 0.4.31
 

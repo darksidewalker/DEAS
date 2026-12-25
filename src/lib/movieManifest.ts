@@ -4,7 +4,7 @@
  * and exact segment-duration arithmetic. No UI, no persistence and no generation live here; a stage later becomes an ordinary intent.
  */
 export const MOVIE_MANIFEST_VERSION = 1;
-export const MOVIE_LIMITS = { items: 400, deps: 32, revisions: 20, text: 20000, id: 80, sceneRefs: 16, dialogue: 32, loras: 1024, media: 32, note: 2000 } as const;
+export const MOVIE_LIMITS = { items: 400, deps: 64, revisions: 20, text: 20000, id: 80, sceneRefs: 16, dialogue: 32, loras: 1024, media: 32, note: 2000 } as const;
 export const LORA_STRENGTH = [-4, 4] as const;
 /** Crossfade length of a *Blend* transition, seconds. */
 export const BLEND_LIMITS = [0.25, 3] as const;
