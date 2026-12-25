@@ -81,17 +81,22 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
  const openReview=(items:MediaItem[])=>{if(!items.length)return;const start=Math.max(0,items.findIndex(i=>i.path&&i.path===selected?.path));setReview({items,start});};
  const indexing=native&&(filtersOpen||!!query.trim());
  const scanning=useRef(false);
+ const wanted=useRef('');wanted.current=indexing?folder:'';
+ const [again,setAgain]=useState(0);
  const scan=async(rebuild=false)=>{
   if(!folder||scanning.current)return;
-  scanning.current=true;setIndexBusy(true);setIndexNote(null);
+  scanning.current=true;setIndexBusy(true);setIndexNote(null);let cancelled=false;
   try{const report=await scanIndex(rebuild?[...new Set([folder,roots.output,roots.input].filter((p):p is string=>!!p))].slice(0,4):[folder],rebuild);
-   if(report.cancelled)setIndexNote({text:t('media.index.cancelled'),error:false});
+   cancelled=report.cancelled;
+   if(cancelled)setIndexNote({text:t('media.index.cancelled'),error:false});
    else if(rebuild||report.failed||report.truncated)setIndexNote({text:t(report.truncated?'media.index.scanCut':'media.index.scanned',{count:report.scanned,failed:report.failed}),error:report.failed>0});}
   catch(e){setIndexNote({text:String(e),error:true});}
   finally{scanning.current=false;setIndexBusy(false);setProgress(null);setRevision(r=>r+1);}
+  // Only one scan runs at a time: a folder opened meanwhile has its turn now.
+  if(!cancelled&&wanted.current&&wanted.current!==folder)setAgain(n=>n+1);
  };
  // An incremental scan (unchanged files are skipped) each time the searched folder changes.
- useEffect(()=>{if(indexing&&folder)void scan();},[indexing,folder]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(indexing&&folder)void scan();},[indexing,folder,again]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
   if(!indexing||!folder){setResult(null);return;}
   let alive=true;

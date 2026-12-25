@@ -192,6 +192,19 @@ const indexed=()=>{
  });
 };
 const calls=(command:string)=>vi.mocked(invoke).mock.calls.filter(([c])=>c===command).map(([,a])=>a);
+it('opening another folder while the index scan runs also scans that folder',async()=>{
+ indexed();const base=vi.mocked(invoke).getMockImplementation()!;
+ let go!:()=>void;const slow=new Promise<void>(r=>{go=r;});
+ vi.mocked(invoke).mockImplementation(async(c,a)=>{if(c==='native_media_index_scan')await slow;return base(c,a);});
+ await openMedia();
+ fireEvent.change(screen.getByRole('searchbox',{name:'Search'}),{target:{value:'dragon'}});
+ await waitFor(()=>expect(calls('native_media_index_scan')).toHaveLength(1));
+ fireEvent.click(screen.getAllByRole('button',{name:'Input'})[0]);
+ await waitFor(()=>expect(calls('native_media_list').some(a=>(a as {path:string}).path==='/env/in')).toBe(true));
+ await act(async()=>{await new Promise(r=>setTimeout(r,500));});expect(calls('native_media_index_scan')).toHaveLength(1);
+ await act(async()=>{await new Promise(r=>setTimeout(r,100));go();await new Promise(r=>setTimeout(r,300));});
+ expect(calls('native_media_index_scan').map(a=>(a as {paths:string[]}).paths[0])).toContain('/env/in');
+});
 
 it('rating, tags and notes are explicit writes from the details pane; opening Media never scans',async()=>{
  indexed();

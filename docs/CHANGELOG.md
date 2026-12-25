@@ -69,6 +69,7 @@
 - **Fixed: Beginner's Run could be blocked by an Advanced option it does not show**, for example *Stream decode* asking for the H3 latent upscale. Beginner now switches off Stream decode, Hi-Res Regenerate and automatic face refine as it already did with the other Advanced options; Advanced has them back unchanged.
 - **Fixed: face refine drew the face from the wildcard text** (`{red|blue} hair`) while the picture used the chosen word ("blue hair"). Without a face prompt of its own it now gets the prompt the picture was made with; *Refine faces* takes it from the shown video.
 - **Fixed: in long sessions DEAS rewrote its whole log file for every new line**, which kept the drive busy. A full file now keeps its newest half and has room again.
+- **Fixed: Library search said *No media* after changing the folder while DEAS was still reading the previous one.** The new folder is now read right after it.
 
 ## 0.4.31
 
