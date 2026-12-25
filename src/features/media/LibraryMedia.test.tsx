@@ -287,6 +287,40 @@ it('Rate & tag applies one change to every picked file',async()=>{
 });
 
 // ── Review (L-06 M6) ─────────────────────────────────────────────────────
+it('a slow rating reply for one file never shows its notes under the next file',async()=>{
+ indexed();const base=vi.mocked(invoke).getMockImplementation()!;
+ await base('native_media_index_set',{change:{paths:['/env/out/raw/shot.png'],notes:'notes of shot'}} as never);
+ await base('native_media_index_set',{change:{paths:['/env/out/raw/clip.mp4'],notes:'notes of clip'}} as never);
+ let go!:()=>void;const slow=new Promise<void>(r=>{go=r;});
+ vi.mocked(invoke).mockImplementation(async(c,a)=>{if(c==='native_media_index_set'&&!(a as {change:{notes?:string}}).change.notes)await slow;return base(c,a);});
+ await openMedia();fireEvent.click(screen.getByRole('button',{name:'shot.png'}));
+ const region=async()=>within(await screen.findByRole('region',{name:'Rating, tags and notes'}));
+ await waitFor(async()=>expect((await region()).getByRole('textbox',{name:'Notes'})).toHaveProperty('value','notes of shot'));
+ fireEvent.click((await region()).getByRole('button',{name:'Rate 4 of 5 stars'}));
+ fireEvent.click(screen.getByRole('button',{name:'clip.mp4'}));
+ await act(async()=>{await new Promise(r=>setTimeout(r,50));go();await new Promise(r=>setTimeout(r,50));});
+ expect((await region()).getByRole('textbox',{name:'Notes'})).toHaveProperty('value','notes of clip');
+ expect((await region()).queryByText('4 of 5')).toBeNull(); // the rating belongs to shot.png
+});
+it('with the native order (a read waits for the write) the notes shown are the right file\'s',async()=>{
+ indexed();const base=vi.mocked(invoke).getMockImplementation()!;
+ await base('native_media_index_set',{change:{paths:['/env/out/raw/shot.png'],notes:'notes of shot'}} as never);
+ await base('native_media_index_set',{change:{paths:['/env/out/raw/clip.mp4'],notes:'notes of clip'}} as never);
+ // One native mutex: a set in progress makes the next get wait.
+ let lock:Promise<unknown>=Promise.resolve();let go!:()=>void;const slow=new Promise<void>(r=>{go=r;});
+ vi.mocked(invoke).mockImplementation((c,a)=>{
+  if(c!=='native_media_index_set'&&c!=='native_media_index_get')return base(c,a);
+  const before=lock;const mine=(async()=>{await before;if(c==='native_media_index_set')await slow;return base(c,a);})();lock=mine.then(()=>undefined,()=>undefined);return mine;
+ });
+ await openMedia();fireEvent.click(screen.getByRole('button',{name:'shot.png'}));
+ const region=async()=>within(await screen.findByRole('region',{name:'Rating, tags and notes'}));
+ await waitFor(async()=>expect((await region()).getByRole('textbox',{name:'Notes'})).toHaveProperty('value','notes of shot'));
+ fireEvent.click((await region()).getByRole('button',{name:'Rate 4 of 5 stars'}));
+ fireEvent.click(screen.getByRole('button',{name:'clip.mp4'}));
+ await act(async()=>{await new Promise(r=>setTimeout(r,50));go();await new Promise(r=>setTimeout(r,200));});
+ expect(document.querySelector('.library-media-name')?.textContent).toBe('clip.mp4');
+ expect((await region()).getByRole('textbox',{name:'Notes'})).toHaveProperty('value','notes of clip');
+});
 const reviewMocks=()=>{
  indexed();
  const base=vi.mocked(invoke).getMockImplementation()!;

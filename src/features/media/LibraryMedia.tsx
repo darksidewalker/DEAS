@@ -170,7 +170,7 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
      <button type="button" className="wb-dock-action" data-library-media-export disabled={!owned||exporting} title={owned?t('studio.run.exportClean.hint'):t('library.media.exportOwned')} onClick={()=>void exportClean()}>{t('studio.run.exportClean.label')}</button>
     </div>}
     {status&&<p className={status.error?'media-error':'media-help'} role={status.error?'alert':'status'}>{status.text}</p>}
-    {path&&native&&<IndexDetails path={path} onOpen={openPath=>setSelected({name:openPath.split(/[\\/]/).at(-1)??openPath,path:openPath,src:toSrc(openPath),media:kindOf(openPath)})}/>}
+    {path&&native&&<IndexDetails key={path} path={path} onOpen={openPath=>setSelected({name:openPath.split(/[\\/]/).at(-1)??openPath,path:openPath,src:toSrc(openPath),media:kindOf(openPath)})}/>}
     <GenerationMetadata job={null} media={selected}/>
    </>}
   </aside>
