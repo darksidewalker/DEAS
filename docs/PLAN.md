@@ -701,7 +701,7 @@ Acceptance criteria:
 
 **Type:** FEATURE · **Needs:** PRIORITY, GPU
 
-*2026-12-25: two SDXL regions measured on four seeds, placement, leakage, time and VRAM ([GPU session](VERIFICATION.md#real-model-gpu-session-second-part-2026-12-24-shipped-in-0433)). Left: the Studio editor on a GPU (`region-*.json`), `invoke`.*
+*2026-12-25: two SDXL regions measured on four seeds, placement, leakage, time and VRAM ([GPU session](VERIFICATION.md#real-model-gpu-session-second-part-2026-12-24-shipped-in-0433)). The other models ran in 0.4.34 ([evidence](VERIFICATION.md#regions-on-five-models-0434-2026-12-25)); boxes on Krea 2 and Anima were wrong and are fixed. Left: the remaining image families, native clicks, `invoke`.*
 
 *2026-12-23 ([GPU session](VERIFICATION.md#real-model-gpu-session-on-linux-and-windows-2026-12-23-0431)): Two SDXL areas work at weight 2.0, leak at 1.0. `style: invoke` has no nodes in the published pack, so it can only be refused.*
 

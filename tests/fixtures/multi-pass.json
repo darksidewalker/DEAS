@@ -1568,57 +1568,26 @@
           "prompt": "a cat"
         }
       },
-      "RB0": {
-        "class_type": "SolidMask",
-        "inputs": {
-          "height": 1024,
-          "value": 0,
-          "width": 1024
-        }
-      },
       "RG0": {
-        "class_type": "ConditioningSetMask",
+        "class_type": "ConditioningSetAreaPercentageVideo",
         "inputs": {
           "conditioning": [
             "RX0",
             0
           ],
-          "mask": [
-            "RM0",
-            0
-          ],
-          "set_cond_area": "default",
-          "strength": 1
+          "height": 1,
+          "strength": 1,
+          "temporal": 1,
+          "width": 0.5,
+          "x": 0,
+          "y": 0,
+          "z": 0
         }
       },
       "RI0": {
         "class_type": "LoadImage",
         "inputs": {
           "image": "ref.png"
-        }
-      },
-      "RM0": {
-        "class_type": "MaskComposite",
-        "inputs": {
-          "destination": [
-            "RB0",
-            0
-          ],
-          "operation": "add",
-          "source": [
-            "RW0",
-            0
-          ],
-          "x": 0,
-          "y": 0
-        }
-      },
-      "RW0": {
-        "class_type": "SolidMask",
-        "inputs": {
-          "height": 1024,
-          "value": 1,
-          "width": 512
         }
       },
       "RX0": {

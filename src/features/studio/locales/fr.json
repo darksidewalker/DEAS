@@ -1669,7 +1669,7 @@
   "studio.regions.strengthExact": "Intensité exacte de la région {index}",
   "studio.regions.strengthHint": "Une région est mélangée au prompt principal : l’intensité 1 donne moitié-moitié, 2 donne deux parts de région pour une part de prompt principal. Dans un test SDXL, les régions débordaient à 1 et étaient bien placées à 2.",
   "studio.regions.background": "Le prompt principal couvre toujours toute l’image : décrivez-y la scène, la lumière et le style. Le prompt négatif s’applique partout.",
-  "studio.regions.untested": "Les régions n’ont été vérifiées qu’avec SDXL. Avec ce modèle, le placement et la bonne intensité ne sont pas encore connus.",
+  "studio.regions.untested": "Les régions ont été vérifiées avec SDXL, Krea 2, Anima, MOSS-Image et Qwen Image 2.1 Turbo. Avec ce modèle, le placement et la bonne intensité ne sont pas encore connus.",
   "studio.regions.x": "Gauche",
   "studio.regions.y": "Haut",
   "studio.regions.width": "Largeur",

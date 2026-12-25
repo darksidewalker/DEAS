@@ -71,7 +71,7 @@ import { DeropeControls, defaultDerope, deropeBlock, deropeNodes, fromDerope, is
 import { facePreviewNode, facePreviewOf, faceSkip, type FacePreview, type H3FaceTracksIntentV1 } from '../../lib/faceTracks';
 import { DialStrip } from './DialStrip';
 import { RegionEditorDialog } from './RegionEditorDialog';
-import { activeRegions, fromRegions, isRegionRows, noRegions, regionGate, regionSpecs, regionsWithoutPrompt, type RegionRow } from '../../lib/regions';
+import { activeRegions, fromRegions, isRegionRows, noRegions, regionGate, regionsChecked, regionSpecs, regionsWithoutPrompt, type RegionRow } from '../../lib/regions';
 import { DialRackDialog } from './DialRackDialog';
 import { DialPresetsDialog } from './DialPresetsDialog';
 import { DialCreateDialog } from './DialCreateDialog';
@@ -3284,7 +3284,7 @@ const promptTools=forgeContext&&<>
  {showDials&&rackOpen&&!imageDialModel&&<DialRackDialog value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} onRead={loadChoices} timeline={dialSpan} steps={steps} conflicts={dialConflicts} endpoint={endpoint} modelsDir={modelsDir} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} pipeline={dialPipeline} onClose={()=>{setRackOpen(false);rackButton.current?.focus();}}/>}
  {showDials&&dialPresetsOpen&&!rackOpen&&<DialPresetsDialog endpoint={endpoint} rows={dialList} seconds={dialSpan.seconds} still={!!imageDialModel} onLoad={setDialList} onClose={()=>setDialPresetsOpen(false)}/>}
  {showDials&&dialCreateOpen&&<DialCreateDialog endpoint={endpoint} modelsDir={modelsDir} onClose={()=>setDialCreateOpen(false)} onSaved={()=>loadChoices()}/>}
- {regionsHere&&regionsOpen&&!planVisible&&<RegionEditorDialog value={regions} onChange={setRegions} size={outputSize} gate={regionBlock} untested={family?.id!=='sdxl'} root={root} target={nativeTarget(dialectOf(model?.family))??'generic'} onClose={()=>{setRegionsOpen(false);regionsButton.current?.focus();}}/>}
+ {regionsHere&&regionsOpen&&!planVisible&&<RegionEditorDialog value={regions} onChange={setRegions} size={outputSize} gate={regionBlock} untested={!regionsChecked(family?.id)} root={root} target={nativeTarget(dialectOf(model?.family))??'generic'} onClose={()=>{setRegionsOpen(false);regionsButton.current?.focus();}}/>}
  {continuityOpen&&continuityAvailable&&!planVisible&&<ContinuityOverlay blocker={dialTransitionBlock?t('studio.dials.conflict.transition'):undefined} captureTransition={continuityAvailable&&videoFamily&&model&&split&&naming!==null&&!dialTransitionBlock?()=>{
     const epoch=admissionEpoch.current,capturedEndpoint=endpoint,uploads=new Set<string>();
     const identify=(item:MediaItem,force=false)=>{const name=!force&&comfyName(item);if(name)return name;uploads.add(item.path!);return item.path!;};

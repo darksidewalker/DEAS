@@ -1695,7 +1695,7 @@
   "studio.regions.strengthExact": "Exact strength of region {index}",
   "studio.regions.strengthHint": "A region is blended with the main prompt: strength 1 is half and half, 2 is two parts region to one part main prompt. In one SDXL test the regions mixed at 1 and landed in place at 2.",
   "studio.regions.background": "The main prompt still covers the whole picture: use it for the scene, light and style. The negative prompt applies everywhere.",
-  "studio.regions.untested": "Regions have been checked on SDXL only. With this model placement and a good strength are not known yet.",
+  "studio.regions.untested": "Regions have been checked on SDXL, Krea 2, Anima, MOSS-Image and Qwen Image 2.1 Turbo. With this model placement and a good strength are not known yet.",
   "studio.regions.x": "Left",
   "studio.regions.y": "Top",
   "studio.regions.width": "Width",

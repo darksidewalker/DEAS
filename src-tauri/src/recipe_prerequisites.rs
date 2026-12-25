@@ -13,7 +13,7 @@ const REQUIRED_NODES: [&str; 6] = [
 ];
 /// Image-to-image (`LoadImage`, `VAEEncode`), split diffusion-model loading and the DaSiWa
 /// Civitai-metadata saver; their absence blocks only the recipe variant that needs them.
-const OPTIONAL_NODES: [&str; 53] = [
+const OPTIONAL_NODES: [&str; 52] = [
     "PreviewImage",
     // DEAS adapter (deas_ram_reserve.py): pre-stage RAM reserve; prepare inserts it only when listed.
     crate::ram_reserve::NODE,
@@ -69,9 +69,8 @@ const OPTIONAL_NODES: [&str; 53] = [
     "ConditioningSetAreaPercentage",
     "ConditioningSetMask",
     "ConditioningCombine",
-    // An area locator on a temporal-latent family is drawn as a mask from these two.
-    "SolidMask",
-    "MaskComposite",
+    // An area locator on a temporal-latent family (3-D latent).
+    "ConditioningSetAreaPercentageVideo",
     // PR13 stage 2 leg B — the invoke-style regions arm: the DaSiWa pack's per-family nodes
     // that port InvokeAI's boolean cross-attention mask onto each family's DiT (anima,
     // krea-2, sdxl). A backend without the 0.5.78+ pack simply does not list them, and the

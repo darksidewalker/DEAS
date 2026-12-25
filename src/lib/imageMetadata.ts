@@ -165,7 +165,7 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   const found:Record<string,unknown>[]=[];let base=link;
   for(let depth=0;depth<REGION_ROWS&&kind(node(base))==='ConditioningCombine';depth++){
    const p=inputs(node(base)),set=node(p.conditioning_2);
-   if(!['ConditioningSetAreaPercentage','ConditioningSetMask'].includes(String(kind(set)))||kind(node(inputs(set).conditioning))!=='CLIPTextEncode')return {base:link,skipped:[]};
+   if(!['ConditioningSetAreaPercentage','ConditioningSetAreaPercentageVideo','ConditioningSetMask'].includes(String(kind(set)))||kind(node(inputs(set).conditioning))!=='CLIPTextEncode')return {base:link,skipped:[]};
    found.unshift(set as Record<string,unknown>);base=p.conditioning_1;
   }
   if(!found.length)return {base:link,skipped:[]};
@@ -173,7 +173,7 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
    const p=inputs(set),r4=(v:number)=>Math.round(v*1e4)/1e4;
    let area:Record<string,unknown>|undefined=p;
    if(kind(set)==='ConditioningSetMask'){
-    // A box drawn as a mask: a white rectangle placed on a black canvas. A painted mask is a file and has no box.
+    // A box drawn as a mask (Krea 2 and Anima, 0.4.32 and 0.4.33): a white rectangle placed on a black canvas. A painted mask is a file and has no box.
     const m=node(p.mask),c=inputs(m),canvas=inputs(node(c.destination)),box=inputs(node(c.source));
     const [w,h]=[num(canvas.width),num(canvas.height)];
     area=kind(m)==='MaskComposite'&&w&&h?{x:r4(Number(c.x)/w),y:r4(Number(c.y)/h),width:r4(Number(box.width)/w),height:r4(Number(box.height)/h)}:undefined;

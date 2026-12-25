@@ -1,5 +1,14 @@
 # News
 
+## 0.4.34
+
+- **LTX 2.5 on cards with little video memory.** The finished video is now decoded in pieces when it does not fit on the card. Before, such a job ended with "out of memory" after all the sampling. Long videos no longer have to fit into RAM either.
+- **Regions work on Krea 2 and Anima.** Each subject is now drawn inside its box instead of being cut off or merged with the next one. Also checked on MOSS-Image and Qwen Image 2.1 Turbo.
+- **Face-Refiner: small faces are really enlarged.** Stray pixels of the face tracker could stretch the work area over the whole picture and damage a face.
+- **Refine on Flux.2 and Flux.3** keeps your picture instead of drawing a new one.
+- **Multi-pass, kept drafts and leaving out faces** were run on a graphics card and do what they promise. What to expect from Multi-pass is in its guide.
+- **Restart the backend once** after the update.
+
 ## 0.4.33
 
 - **Post-processing works after large generations.** RelayVSR, upscale models and frame generation no longer stop with "not enough free RAM": DEAS first releases the models the generation left behind. RelayVSR to 4K and 5K also runs with little free VRAM (tested down to 7.3 GB); before, it could end the backend.

@@ -1669,7 +1669,7 @@
   "studio.regions.strengthExact": "Bölge {index} için tam güç",
   "studio.regions.strengthHint": "Bölge ana promptla karıştırılır: güç 1 yarı yarıya, 2 ise bir ölçü ana prompta iki ölçü bölge demektir. Tek bir SDXL testinde bölgeler 1'de birbirine karıştı, 2'de yerine oturdu.",
   "studio.regions.background": "Ana prompt yine görüntünün tamamını kapsar: sahneyi, ışığı ve stili orada anlatın. Negatif prompt her yerde geçerlidir.",
-  "studio.regions.untested": "Bölgeler yalnızca SDXL'de denendi. Bu modelde yerleşim ve uygun güç henüz bilinmiyor.",
+  "studio.regions.untested": "Bölgeler SDXL, Krea 2, Anima, MOSS-Image ve Qwen Image 2.1 Turbo'da denendi. Bu modelde yerleşim ve uygun güç henüz bilinmiyor.",
   "studio.regions.x": "Sol",
   "studio.regions.y": "Üst",
   "studio.regions.width": "Genişlik",

@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { autoRefine, waitForWorkbenchJob, isImageIntent, stopWorkbench, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, prepareDiagnosticJob, submitDiagnosticJob, readDiagnosticJobStatus, readCurrentDiagnosticJob, loadDiagnosticJobOutput, exportDiagnosticJobOutput } from './jobs';
-import { areaPixels, compileRecipe, RecipeCompileError, type DiagnosticImageIntentV1 } from './execution';
+import { compileRecipe, RecipeCompileError, type DiagnosticImageIntentV1 } from './execution';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => true) }));
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); });
 const intent: DiagnosticImageIntentV1 = {
@@ -473,33 +473,24 @@ test('regions compose with the inpaint legs after the inputImage arm', () => {
 });
 
 // The stock area node keeps four fractions, which a temporal-latent family's 3-D latent cannot
-// index (every anima/krea-2 area row died with `tuple index out of range`). The rectangle is drawn
-// as a mask there, the locator that renders; non-temporal families keep the area node.
-test('an area region on a temporal-latent family is drawn as a mask, elsewhere it stays an area', () => {
+// index (every anima/krea-2 area row died with `tuple index out of range`); its video twin does.
+test('an area region on a temporal-latent family uses the video area node', () => {
   const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
-    'LoadImageMask', 'SolidMask', 'MaskComposite', 'ConditioningSetMask', 'ConditioningSetAreaPercentage', 'ConditioningCombine'];
+    'LoadImageMask', 'ConditioningSetMask', 'ConditioningSetAreaPercentageVideo', 'ConditioningSetAreaPercentage', 'ConditioningCombine'];
   const allow = { nodes, checkpoints: [], diffusionModels: ['anima.safetensors', 'krea2.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['stable_diffusion', 'krea2'], vaes: ['vae.safetensors'], samplers: ['euler'], schedulers: ['normal'] };
   const area = { x: 0.5, y: 0, width: 0.5, height: 0.25 };
   const anima = { ...intent, checkpoint: 'anima.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors', family: 'anima' } };
   const krea = { ...intent, checkpoint: 'krea2.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'krea2', vae: 'vae.safetensors' } };
   for (const row of [anima, krea]) {
     const g = compileRecipe({ ...row, regions: [{ area, prompt: 'x', weight: 2 }] }, allow).graph;
-    const { width: W, height: H } = intent;
-    expect(g['RB0']).toEqual({ class_type: 'SolidMask', inputs: { value: 0, width: W, height: H } });
-    expect(g['RW0']).toEqual({ class_type: 'SolidMask', inputs: { value: 1, width: W / 2, height: H / 4 } });
-    expect(g['RM0']).toEqual({ class_type: 'MaskComposite', inputs: { destination: ['RB0', 0], source: ['RW0', 0], x: W / 2, y: 0, operation: 'add' } });
-    expect(g['RG0'].inputs).toEqual({ conditioning: ['RX0', 0], mask: ['RM0', 0], strength: 2, set_cond_area: 'default' });
+    expect(g['RG0']).toEqual({ class_type: 'ConditioningSetAreaPercentageVideo', inputs: { conditioning: ['RX0', 0], width: 0.5, height: 0.25, temporal: 1, x: 0.5, y: 0, z: 0, strength: 2 } });
+    expect(g['RM0']).toBeUndefined();
     expect(g['5'].inputs.positive).toEqual(['RY0', 0]);
   }
   const mask = compileRecipe({ ...anima, regions: [{ mask: 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png', prompt: 'x' }] }, allow).graph;
   expect(mask['RM0'].class_type).toEqual('LoadImageMask');
   const plain = compileRecipe({ ...intent, regions: [{ area, prompt: 'x' }] }, { ...allow, nodes: [...allow.nodes, 'CheckpointLoaderSimple'], checkpoints: [intent.checkpoint] }).graph;
   expect(plain['RG0'].class_type).toEqual('ConditioningSetAreaPercentage');
-  expect(plain['RB0']).toBeUndefined();
-});
-test('a region rectangle keeps at least one pixel inside the canvas', () => {
-  expect(areaPixels({ x: 0, y: 0, width: 1, height: 1 }, 1024, 768)).toEqual({ x: 0, y: 0, width: 1024, height: 768 });
-  expect(areaPixels({ x: 0.9999, y: 0.5, width: 0.0001, height: 0.0001 }, 1024, 768)).toEqual({ x: 1023, y: 384, width: 1, height: 1 });
 });
 // The Dial Rack on the image families: after the LoRAs, before every other model patch (jobs.rs::compile).
 test('dial rows compile on MOSS-Image and Krea 2 only, without a time curve', () => {

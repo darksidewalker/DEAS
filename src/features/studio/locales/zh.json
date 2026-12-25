@@ -1669,7 +1669,7 @@
   "studio.regions.strengthExact": "区域 {index} 的精确强度",
   "studio.regions.strengthHint": "区域会与主提示词混合：强度 1 为各占一半，2 为区域两份、主提示词一份。在一次 SDXL 测试中，强度 1 时区域相互混杂，2 时位置正确。",
   "studio.regions.background": "主提示词仍作用于整张画面：请用它描述场景、光线和风格。负面提示词作用于全图。",
-  "studio.regions.untested": "区域功能仅在 SDXL 上验证过。此模型的位置准确度和合适强度尚不清楚。",
+  "studio.regions.untested": "区域功能已在 SDXL、Krea 2、Anima、MOSS-Image 和 Qwen Image 2.1 Turbo 上验证过。此模型的位置准确度和合适强度尚不清楚。",
   "studio.regions.x": "左",
   "studio.regions.y": "上",
   "studio.regions.width": "宽",

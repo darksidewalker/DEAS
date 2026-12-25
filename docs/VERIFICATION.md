@@ -8024,3 +8024,12 @@ Same isolated backend, limits and job as [above](#streamed-post-processing-memor
 - **Effect:** in a second clip a skull 99 px high (box 678 → 195 px) lost its teeth and jaw before and keeps them now. Faces whose box was only a little too wide look the same. Refining a face that is already sharp still softens it (Laplacian variance 0.73 to 0.86 of the original on this clip).
 - **Leaving out faces** (standalone refine, which used other window lengths than the preview): each left-out face changes by 0.7 to 1.3 of 255 against 1.0 to 4.2 when refined (2.4 to 4.2 for the five largest changes), the level of the second encoding; the others are refined as before. Leaving out a shot works the same way.
 - **Refine and encode in one node (`DEAS_H3FaceRefineSave`)** against the old graph: bit-identical. Peak anonymous RAM of the job 42.1 against 41.3 GiB: no saving visible, because ComfyUI fills free RAM with models.
+
+### Regions on five models (0.4.34, 2026-12-25)
+
+32 GB test GPU, Linux, isolated backend, graphs from DEAS's compiler, 1216×832, main prompt "a snowy pine forest at dawn". Cases: left half fox and right half blue owl at strength 1, 2, 4 (8), a second seed, and one small off-centre fox box. 45 pictures, judged by eye.
+
+- **SDXL, MOSS-Image, Qwen Image 2.1 Turbo** (`ConditioningSetAreaPercentage`): both animals whole and in their halves at 2 and 4, the small fox in its box. Qwen's owl is grey instead of blue. At 4 the seam between two touching backgrounds is visible.
+- **Krea 2 Turbo and Anima as shipped in 0.4.32 and 0.4.33** (box drawn as a mask, `ConditioningSetMask`): wrong at every strength. Krea 2: no owl on one seed, half a fox joined to an owl on the other. Anima: a tiny fox at 1 and 2, fox and owl grown together at 4, no fox in the small box. The mask only weighs a prediction made for the whole canvas.
+- **With `ConditioningSetAreaPercentageVideo`**, same prompts and seeds: both animals whole and in place on two seeds at 2 and 4, the small fox in its box, also in an odd box (61 %, 47 %, 27 % × 41 %) and after Refine to 1824×1248. At 1 the main prompt shows through the animals. Krea 2 14 s instead of 21 s with a warm model, Anima 15 s both ways.
+- Not run: the other image families, more than two regions, the editor in the running app.

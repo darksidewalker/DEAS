@@ -525,16 +525,6 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   return input as unknown as DiagnosticImageIntentV1;
 }
 
-/** A region rectangle (fractions 0..1) in whole pixels of the canvas: at least one pixel, always inside. Mirror of `jobs::area_pixels`. */
-export function areaPixels(area: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, width: number, height: number) {
-  const span = (from: number, size: number, edge: number) => {
-    const start = Math.min(Math.round(from * edge), edge - 1);
-    return [start, Math.min(edge, Math.max(start + 1, Math.round((from + size) * edge))) - start] as const;
-  };
-  const [x, w] = span(area.x, area.width, width), [y, h] = span(area.y, area.height, height);
-  return { x, y, width: w, height: h };
-}
-
 /** Pure compilation only: allowlists must be verified by the caller, not user declarations. */
 export function compileRecipe(input: unknown, verified: unknown, models:readonly LocalModel[]=[]): CompiledRecipe {
   const intent = validateIntent(input);
@@ -853,13 +843,10 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
           graph[`RM${position}`] = { class_type: 'LoadImageMask', inputs: { image: region.mask, channel: 'red' } };
           graph[id] = { class_type: 'ConditioningSetMask', inputs: { conditioning: [encode, 0], mask: [`RM${position}`, 0], strength: weight, set_cond_area: 'default' } };
         } else if (recipe?.temporalLatent) {
-          // The stock area node's four fractions cannot index a temporal family's 3-D latent, so the
-          // same rectangle is drawn as a mask at the canvas size (mirror of jobs.rs::compile).
-          const box = areaPixels(region.area!, intent.width, intent.height);
-          graph[`RB${position}`] = { class_type: 'SolidMask', inputs: { value: 0, width: intent.width, height: intent.height } };
-          graph[`RW${position}`] = { class_type: 'SolidMask', inputs: { value: 1, width: box.width, height: box.height } };
-          graph[`RM${position}`] = { class_type: 'MaskComposite', inputs: { destination: [`RB${position}`, 0], source: [`RW${position}`, 0], x: box.x, y: box.y, operation: 'add' } };
-          graph[id] = { class_type: 'ConditioningSetMask', inputs: { conditioning: [encode, 0], mask: [`RM${position}`, 0], strength: weight, set_cond_area: 'default' } };
+          // The stock area node's four fractions cannot index a temporal family's 3-D latent; its video
+          // twin keeps six. Not a mask of the box: the model would draw the region over the whole canvas.
+          const area = region.area!;
+          graph[id] = { class_type: 'ConditioningSetAreaPercentageVideo', inputs: { conditioning: [encode, 0], width: area.width, height: area.height, temporal: 1, x: area.x, y: area.y, z: 0, strength: weight } };
         } else {
           const area = region.area as { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
           graph[id] = { class_type: 'ConditioningSetAreaPercentage', inputs: { conditioning: [encode, 0], width: area.width, height: area.height, x: area.x, y: area.y, strength: weight } };

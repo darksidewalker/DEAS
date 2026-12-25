@@ -1,8 +1,10 @@
 # Changelog
 
-## 0.4.34 (unreleased)
+## 0.4.34
 
 - **Added: Stream decode/export for LTX 2.5 (PLAN P-02).** Long LTX 2.5 videos no longer have to fit into RAM as a whole, and they can be saved on cards with little VRAM: with 7.3 GB free, 1280×704 clips of 4 and 10 seconds were saved that otherwise stop with "out of memory" after sampling. If the clip fits on the graphics card, the picture is exactly the same; longer ones are decoded in overlapping pieces without visible seams and take longer. DEAS uses it by itself when the video would not fit on the graphics card or into RAM, and says so in Logs; you can also turn it on under **Post-Processing → Stream decode/export**. Restart the backend once.
+- **Fixed: regions on Krea 2 and Anima.** Subjects were cut in half, merged or missing, because each region was drawn over the whole picture and then cut to its box. They are now drawn inside their boxes, as on the other models, and faster. Boxes of pictures made with the older versions still come back with *Use these settings*. The same settings give another picture than before.
+- **Checked: regions on Krea 2, Anima, MOSS-Image and Qwen Image 2.1 Turbo.** Two halves and one small box land in place at strength 2, also after Refine. The editor no longer warns on these models.
 - **Fixed: the Face-Refiner could work on the whole picture instead of the face.** The tracker leaves single stray pixels in its masks. One of them was enough to stretch a face's work area, so small faces were hardly enlarged and could come out damaged. In nine test clips this hit 13 of 34 faces. The pictures in **Show the faces first** are cropped correctly now too.
 - **Checked on a graphics card: Refine later and Show the faces first.** Finishing a kept draft gives exactly the video that the same run would have given (faces, latent upscale, RTX, and De-rope with faces and upscale). A face or shot you untick stays as it was.
 - **Fixed: Refine on Flux.2 and Flux.3 drew a new picture.** It ran the whole schedule whatever its denoise said, and with **Tiled** its model was missing. It now runs only the last steps, as on every other model. Not rendered yet: no Flux.2 or Flux.3 model was at hand.

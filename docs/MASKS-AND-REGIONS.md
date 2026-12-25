@@ -329,12 +329,12 @@ Semantics — the three laws that shape the compile:
    attention row alive.
 3. **Mask locators ride the inpaint mask law** — red channel, `deas-masks/` placements, slot
    forms resolved at the queue door before anything else reads the row.
-4. **A rectangle on a temporal-latent family is drawn as a mask.** The stock area node keeps four
-   fractions, which a 3-D latent (`anima`, `krea-2`) cannot index: every such row used to die in the
-   sampler with `tuple index out of range`, and earlier versions refused it. The compiler now places
-   a white `SolidMask` on a black one with `MaskComposite` (whole pixels of the canvas, at least one)
-   and sends that through `ConditioningSetMask`. Checked on the CPU with the real core code: the mask
-   lands on the exact half of a 5-D latent. Not rendered yet. Other families keep the area node.
+4. **A rectangle on a temporal-latent family uses the video area node.** The stock area node keeps four
+   fractions, which a 3-D latent (`anima`, `krea-2`) cannot index; `ConditioningSetAreaPercentageVideo`
+   keeps six. The model then draws the region *inside* its box. 0.4.32 and 0.4.33 drew the box as a
+   mask instead: the model drew each region over the whole canvas and the box cut a piece out of it,
+   so subjects were cut in half or missing. **A painted mask still works that way on every family**:
+   draw it where the subject would stand anyway, or use a box.
 
 **Mode `inpaint` ADMITS `regions`**: the inpaint
 leg and the regions chain are ORTHOGONAL in the compile — the noise-mask chain (W/X/Y)
@@ -428,7 +428,7 @@ settings column opens an empty canvas with the shape of the output picture.
   covers the whole picture: use it for the scene, light and style. The negative prompt applies
   everywhere; a region has none of its own.
 - **Strength** blends a region with the main prompt (law 2): 1 is half and half, 2 is two parts
-  region. A new region starts at **2**, because in the one measured case (SDXL, two halves) the
+  region. A new region starts at **2**, because on every measured model (two halves) the
   regions mixed at 1 and landed in place at 2. The slider goes to 4, the number field to 10.
 - A region that is on without a prompt blocks **Run** and is named. Without an active region the
   graph is exactly the graph without the feature.
@@ -436,7 +436,7 @@ settings column opens an empty canvas with the shape of the output picture.
   refine pass uses them too.
 
 **Models.** Every image family except MiniMax H3 and Mage-Flow, whose own nodes take the prompt.
-Only SDXL has been measured; for every other model the editor says so. **While a picture is being
+Rendered and checked: SDXL, Krea 2, Anima, MOSS-Image and Qwen Image 2.1 Turbo, all in place at strength 2; at 1 the main prompt shows through. Boxes that touch can show a line between their backgrounds, more so at 4. For every other model the editor says that it is unchecked. **While a picture is being
 edited** (resample or inpaint) the regions are kept and not sent, and the settings column says so.
 They are never part of the inpaint mask. Beginner has no regions.
 

@@ -61,9 +61,11 @@ export function fromRegions(specs:DiagnosticImageIntentV1['regions']):{rows:Regi
  return {rows,dropped:all.length-rows.length};
 }
 
+/** Models on which boxes were rendered and landed in place (docs/VERIFICATION.md); the editor warns on the others. */
+export const regionsChecked=(family?:string)=>['sdxl','krea-2','anima','moss-image','qwen-image-2.1-turbo'].includes(family??'');
 export type RegionGate=''|'family'|'mode'|'nodeMissing';
-/** The nodes the compiler emits for boxes: the stock area node, or on a temporal-latent family a mask drawn from the box. */
-export const regionNodes=(temporalLatent:boolean)=>temporalLatent?['SolidMask','MaskComposite','ConditioningSetMask','ConditioningCombine']:['ConditioningSetAreaPercentage','ConditioningCombine'];
+/** The nodes the compiler emits for boxes: the stock area node, or on a temporal-latent family its video twin. */
+export const regionNodes=(temporalLatent:boolean)=>temporalLatent?['ConditioningSetAreaPercentageVideo','ConditioningCombine']:['ConditioningSetAreaPercentage','ConditioningCombine'];
 /**
  * Why regions cannot run here (first match), '' = usable. The families that put prompt and picture into a node of their own (MiniMax H3,
  * Mage-Flow) are refused or have no plain prompt encoder a region could use; every other image family takes them. `editing` = a picture is

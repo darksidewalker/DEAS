@@ -1695,7 +1695,7 @@
   "studio.regions.strengthExact": "Genaue Stärke von Region {index}",
   "studio.regions.strengthHint": "Eine Region wird mit dem Haupt-Prompt gemischt: Stärke 1 ist halb und halb, 2 sind zwei Teile Region auf einen Teil Haupt-Prompt. In einem SDXL-Test liefen die Regionen bei 1 ineinander und saßen bei 2 richtig.",
   "studio.regions.background": "Der Haupt-Prompt gilt weiter für das ganze Bild: Er beschreibt Szene, Licht und Stil. Der negative Prompt gilt überall.",
-  "studio.regions.untested": "Regionen wurden nur mit SDXL geprüft. Bei diesem Modell sind Platzierung und passende Stärke noch nicht bekannt.",
+  "studio.regions.untested": "Regionen wurden mit SDXL, Krea 2, Anima, MOSS-Image und Qwen Image 2.1 Turbo geprüft. Bei diesem Modell sind Platzierung und passende Stärke noch nicht bekannt.",
   "studio.regions.x": "Links",
   "studio.regions.y": "Oben",
   "studio.regions.width": "Breite",

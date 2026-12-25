@@ -8608,11 +8608,11 @@ fn regions_invoke_style_refine_walls_refuse_by_name() {
 
 /// An area locator on a temporal-latent family. The stock ConditioningSetAreaPercentage stores a
 /// 4-value percentage tuple the 5-D latent's 3-dim area resolution cannot index (measured live:
-/// every anima/krea-2 area row died in the sampler), while mask locators render there. So the
-/// rectangle is drawn as a mask at the canvas size. Keyed off the recipe's temporal flag through
-/// the compiler's OWN chain, never family names; other families keep the stock area node.
+/// every anima/krea-2 area row died in the sampler). Its video twin stores six values. A mask of the
+/// box rendered, but wrongly: whole subjects drawn over the canvas and cut at the box (0.4.32). Keyed
+/// off the recipe's temporal flag through the compiler's OWN chain, never family names.
 #[test]
-fn area_regions_on_temporal_latent_families_are_drawn_as_masks() {
+fn area_regions_on_temporal_latent_families_use_the_video_area_node() {
     let area = json!({"x": 0.5, "y": 0, "width": 0.5, "height": 0.25});
     let split = |clip: &str| json!({"textEncoder": "clip.safetensors", "clipType": clip, "vae": "vae.safetensors"});
     let mut temporal = Vec::new();
@@ -8637,24 +8637,12 @@ fn area_regions_on_temporal_latent_families_are_drawn_as_masks() {
             {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"},
             {"area": area, "prompt": "y", "weight": 2}]);
         let g = compile(&i).unwrap();
-        let (w, h) = (i["width"].as_u64().unwrap(), i["height"].as_u64().unwrap());
         assert_eq!(g["RM0"]["class_type"], "LoadImageMask");
         assert_eq!(
-            g["RB1"],
-            json!({"class_type":"SolidMask","inputs":{"value":0,"width":w,"height":h}})
-        );
-        assert_eq!(
-            g["RW1"],
-            json!({"class_type":"SolidMask","inputs":{"value":1,"width":w/2,"height":h/4}})
-        );
-        assert_eq!(
-            g["RM1"],
-            json!({"class_type":"MaskComposite","inputs":{"destination":["RB1",0],"source":["RW1",0],"x":w/2,"y":0,"operation":"add"}})
-        );
-        assert_eq!(
             g["RG1"],
-            json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":["RX1",0],"mask":["RM1",0],"strength":2,"set_cond_area":"default"}})
+            json!({"class_type":"ConditioningSetAreaPercentageVideo","inputs":{"conditioning":["RX1",0],"width":0.5,"height":0.25,"temporal":1,"x":0.5,"y":0,"z":0,"strength":2}})
         );
+        assert!(g.get("RM1").is_none());
         assert_eq!(g["5"]["inputs"]["positive"], json!(["RY1", 0]));
     }
     // A named non-temporal family over a temporal diffusion hint, and a non-temporal clipType.
@@ -8668,7 +8656,6 @@ fn area_regions_on_temporal_latent_families_are_drawn_as_masks() {
         i["regions"] = json!([{"area": area, "prompt": "x"}]);
         let g = compile(&i).unwrap();
         assert_eq!(g["RG0"]["class_type"], "ConditioningSetAreaPercentage");
-        assert!(g.get("RB0").is_none());
     }
 }
 

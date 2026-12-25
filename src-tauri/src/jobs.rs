@@ -2508,23 +2508,11 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                     graph[&id] = json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":[&encode,0],"mask":[&load,0],"strength":weight,"set_cond_area":"default"}});
                 } else if recipe.temporal_latent {
                     // The stock area node keeps four fractions, which a temporal family's 3-D latent
-                    // cannot index (the sampler died with `tuple index out of range`). Mask locators
-                    // render there, so the same rectangle is drawn as a mask at the canvas size.
-                    let (cw, ch) = (
-                        i["width"].as_f64().unwrap_or_default(),
-                        i["height"].as_f64().unwrap_or_default(),
-                    );
-                    let (x, y, w, h) = area_pixels(&entry["area"], cw, ch);
-                    let (black, white, load) = (
-                        format!("RB{position}"),
-                        format!("RW{position}"),
-                        format!("RM{position}"),
-                    );
-                    graph[&black] = json!({"class_type":"SolidMask","inputs":{"value":0,"width":i["width"],"height":i["height"]}});
-                    graph[&white] =
-                        json!({"class_type":"SolidMask","inputs":{"value":1,"width":w,"height":h}});
-                    graph[&load] = json!({"class_type":"MaskComposite","inputs":{"destination":[&black,0],"source":[&white,0],"x":x,"y":y,"operation":"add"}});
-                    graph[&id] = json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":[&encode,0],"mask":[&load,0],"strength":weight,"set_cond_area":"default"}});
+                    // cannot index (the sampler died with `tuple index out of range`); its video twin
+                    // keeps six. A mask of the same box is no replacement: the model then draws the
+                    // region's prompt over the whole canvas and the box only cuts a piece out of it.
+                    let area = &entry["area"];
+                    graph[&id] = json!({"class_type":"ConditioningSetAreaPercentageVideo","inputs":{"conditioning":[&encode,0],"width":area["width"],"height":area["height"],"temporal":1,"x":area["x"],"y":area["y"],"z":0,"strength":weight}});
                 } else {
                     let area = &entry["area"];
                     graph[&id] = json!({"class_type":"ConditioningSetAreaPercentage","inputs":{"conditioning":[&encode,0],"width":area["width"],"height":area["height"],"x":area["x"],"y":area["y"],"strength":weight}});
@@ -3127,22 +3115,6 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
         }
     }
     Ok(())
-}
-
-/// A region rectangle (fractions 0..1) in whole pixels of a `width` x `height` canvas: at least one
-/// pixel, always inside. Mirror of `areaPixels` in `src/lib/execution.ts`.
-fn area_pixels(area: &Value, width: f64, height: f64) -> (u64, u64, u64, u64) {
-    let span = |from: &str, size: &str, edge: f64| {
-        let (from, size) = (
-            area[from].as_f64().unwrap_or_default(),
-            area[size].as_f64().unwrap_or_default(),
-        );
-        let start = (from * edge).round().min(edge - 1.0);
-        let end = ((from + size) * edge).round().clamp(start + 1.0, edge);
-        (start as u64, (end - start) as u64)
-    };
-    let ((x, w), (y, h)) = (span("x", "width", width), span("y", "height", height));
-    (x, y, w, h)
 }
 
 /// The image recipe an intent resolves to: the chain (intent `family` → `diffusion.family` →

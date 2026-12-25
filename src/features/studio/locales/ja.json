@@ -1669,7 +1669,7 @@
   "studio.regions.strengthExact": "領域 {index} の強さ（数値）",
   "studio.regions.strengthHint": "領域はメインプロンプトと混ざります。強さ 1 は半々、2 は領域 2 に対してメインプロンプト 1 です。SDXL での 1 回のテストでは、1 で領域同士が混ざり、2 で正しい位置に収まりました。",
   "studio.regions.background": "メインプロンプトは引き続き画像全体に効きます。場面、光、スタイルはそちらに書いてください。ネガティブプロンプトは全体に適用されます。",
-  "studio.regions.untested": "領域は SDXL でのみ確認済みです。このモデルでの配置の精度と適切な強さはまだわかっていません。",
+  "studio.regions.untested": "領域は SDXL、Krea 2、Anima、MOSS-Image、Qwen Image 2.1 Turbo で確認済みです。このモデルでの配置の精度と適切な強さはまだわかっていません。",
   "studio.regions.x": "左",
   "studio.regions.y": "上",
   "studio.regions.width": "幅",
