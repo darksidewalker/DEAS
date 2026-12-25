@@ -6,7 +6,9 @@
 //! written next to the chosen name, never replacing an existing file. Uses the same owned-process runner as Movie Maker's
 //! stitch (`movie_stitch.rs`) and the TVE source inspection.
 use crate::media_job::{export, preview_file, JobSlot, JobStatus, Made};
-use crate::video_post::{complete, inspect_source, run_encode, run_probe, stream_facts};
+use crate::video_post::{
+    complete, inspect_source, leave_holes, run_encode, run_probe, stream_facts,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -448,6 +450,7 @@ pub fn encode_args(p: &Plan, progress: &Path, output: &Path) -> Vec<std::ffi::Os
         "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", preset, "-crf", crf,
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
     ]));
+    a.extend(os(&leave_holes()));
     a.extend(os(&CLEAN));
     a.extend(os(&["-movflags", "+faststart", "-f", "mp4", "-n"]));
     a.push(output.into());

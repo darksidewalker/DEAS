@@ -2,7 +2,7 @@
 //! *Blend* — a crossfade of picture (`xfade`) and sound (`acrossfade`) — and hard cuts (`concat`) elsewhere. Without blends the Join
 //! clips recipe on the backend stays the stitcher. Every clip is brought to the first clip's canvas, 24 fps and 48 kHz stereo; a clip
 //! without sound gets silence of its own length. The result is written next to the first clip under a fresh name, never overwriting.
-use crate::video_post::{complete, inspect_source, run_encode, stream_facts};
+use crate::video_post::{complete, inspect_source, leave_holes, run_encode, stream_facts};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -211,6 +211,7 @@ pub fn args(p: &Plan, output: &Path) -> Vec<std::ffi::OsString> {
     }
     a.push("-filter_complex".into());
     a.push(graph(p).into());
+    a.extend(leave_holes().map(Into::into));
     a.extend(
         [
             "-map",

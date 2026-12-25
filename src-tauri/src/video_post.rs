@@ -554,6 +554,19 @@ pub(crate) fn stream_facts(path: &Path, stream: &str) -> Option<StreamFacts> {
     })
 }
 
+/// FFmpeg 6.1 and older fill a hole at the end of a clip with copies of its last picture, so a film that lost much of a clip
+/// still has all its frames. Newer versions leave the hole; this asks every version for that. 5.1 renamed the option, and later
+/// versions no longer know the old name.
+pub(crate) fn leave_holes() -> [&'static str; 2] {
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+    command
+        .args(["-nostdin", "-v", "error", "-f", "lavfi"])
+        .args(["-i", "nullsrc=s=16x16:d=0.1"])
+        .args(["-fps_mode", "vfr", "-f", "null", "-"]);
+    let renamed = run_probe(command, PROBE_TIMEOUT).is_ok();
+    [if renamed { "-fps_mode" } else { "-vsync" }, "vfr"]
+}
+
 /// Frames a result may miss: one damaged frame can take a few neighbours with it.
 const MISSING_FRAMES: f64 = 5.0;
 
