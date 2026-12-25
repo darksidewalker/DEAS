@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.34 (published)
+
+GitHub release `v0.4.34` (Latest), source commit `c8ac291b217aab833899c33b62d0eb5c090a97d4`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39. The hashes are those of the files downloaded back from GitHub.
+
+- `deas-linux-amd64` `5e6b1a6471456f550a07dfefe5260a207fae27d875a684e6495f91b6c920d91f`
+- `deas.exe` `02c7f14a3a2bb91f1bc5cb8fe934aed35ff3b62f21000cd48b58bae2c2dacef0`
+- `deas-linux-amd64.tar.gz` `28a43ba359bf6259a9d4a5fd22ddbbaddd3db3ec22dc28d00ae3638f7da37f77`
+- `deas-windows-amd64.7z` `1b1ffb878faad08a4ac904f4f5e68c09bb48915d4e80d58b9c1ec7d57c158946`
+- `BUILD-MANIFEST.json` `258891a18b84ca8baf2e5ed19d3e31a8d0dc453bae54406c7bac1f0a397460e4`
+- `SHA256SUMS` `588968c2b7e8617efc1fe3249b1f301ee1b15143e586a25ee009a9f78d868bf5`
+
+**Launched before publishing**, empty profile: Linux main window with content. **Windows was not launched** (test PC off, cross-build accepted by the owner's rule); still to do for 0.4.33 and 0.4.34.
+
+**Gates** (what the changes touch, owner rule 2026-12-25): core, typecheck, fmt, Clippy (Linux and Windows target), Rust serial 2,848 passed with one stale shared fixture, which was written again and its module rerun (20 passed); `src/lib` and the region, stream and part 2 Workbench tests. The full UI suite and the layout gate were last run for 0.4.33.
+
 ## Release 0.4.33 (published)
 
 GitHub release `v0.4.33` (Latest), source commit `7ef117de3256fa49081ee9d6248b3457fd36ceed`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39. The hashes are those of the files downloaded back from GitHub.
