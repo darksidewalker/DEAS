@@ -693,7 +693,8 @@ pub fn strip_aspect(body: &str, aspect: &str, protected: &[&str]) -> (String, Ve
             continue;
         }
         loop {
-            let lower = out.to_lowercase();
+            // ASCII only: a full lower-casing can change the length, and `hit` indexes `out`.
+            let lower = out.to_ascii_lowercase();
             let hit =
                 find_parenthetical(&lower, spelling).or_else(|| find_trailing(&lower, spelling));
             let Some((start, end)) = hit else { break };
@@ -1117,6 +1118,12 @@ mod tests {
             "$Species_Kemonomimi, ${Character_Eyes} cat ears, $$5 off, $Character___Face"
         );
         assert_eq!(changed, 2);
+    }
+
+    #[test]
+    fn leaked_aspect_is_found_after_a_letter_that_grows_in_lower_case() {
+        let (text, _) = strip_aspect("A street in \u{130}stanbul (16:9)", "16:9 Wide", &[]);
+        assert_eq!(text, "A street in \u{130}stanbul");
     }
 
     #[test]

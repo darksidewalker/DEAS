@@ -95,8 +95,11 @@ fn trim_label_chars(s: &str) -> &str {
 fn strip_label(line: &str) -> Option<(Section, &str)> {
     let t = trim_label_chars(line);
     for (name, section) in SECTIONS {
-        if t.len() >= name.len() && t[..name.len()].eq_ignore_ascii_case(name) {
-            let rest = trim_label_chars(&t[name.len()..]);
+        let Some((start, rest)) = t.split_at_checked(name.len()) else {
+            continue;
+        };
+        if start.eq_ignore_ascii_case(name) {
+            let rest = trim_label_chars(rest);
             if let Some(after) = rest.strip_prefix(':') {
                 return Some((section, trim_label_chars(after)));
             }
@@ -323,6 +326,13 @@ mod tests {
         assert_eq!(l.tags, "1girl, solo");
         assert_eq!(l.modifiers, "cinematic lighting");
         assert_eq!(l.description, "She walks.");
+    }
+
+    #[test]
+    fn split_reads_lines_with_letters_longer_than_one_byte() {
+        // The ninth byte of the line, where "core tags" would end, is inside the apostrophe.
+        assert!(split_labelled("The girl\u{2019}s hair is red.").is_none());
+        assert!(split_labelled("Eine sch\u{f6}ne Stra\u{df}e \u{2013} nachts").is_none());
     }
 
     #[test]

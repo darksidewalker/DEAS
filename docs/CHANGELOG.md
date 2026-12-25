@@ -54,6 +54,7 @@
 - **Fixed: Replace got stuck after *Run both steps*** when you opened another wizard while the first frame was being edited, or when Generate refused the first step: the edited frame was lost and the video buttons stayed grey. The frame is now kept, and if you were in another wizard the video step waits for **Run the video step**.
 - **Fixed: Replace mixed up clips.** Choosing another clip during the first step gave it the edited frame of the old one, and a slowly read clip could replace a picture you had chosen after it.
 - **Fixed: Prompt Forge deleted weighted tags** such as `(chibi:2)`, because it took them for invented characters. Groups under one weight keep their brackets when a tag inside is removed, and faces like `>_<` and LoRA names stay as written.
+- **Fixed: Prompt Forge stopped without a result on some letters.** A curly apostrophe or an accented letter near the start of a line, or the Turkish İ before a leaked picture ratio, crashed the clean-up of the finished prompt.
 
 ## 0.4.31
 
