@@ -590,6 +590,7 @@
   "wizards.mood.summary": "Donnez à une image une autre lumière, un autre monde ou un autre style artistique ; son contenu reste.",
   "wizards.mood.subject": "Ce qui est sur l’image (facultatif)",
   "wizards.mood.subjectPlaceholder": "une femme avec un parapluie rouge dans une rue",
+  "wizards.mood.subjectMissing": "Sans description, le nouveau dessin peut remplacer les personnes ou les objets de l’image, ou les faire disparaître.",
   "wizards.mood.looks": "Look",
   "wizards.mood.looksHint": "Choisissez un look, ou deux pour les mélanger.",
   "wizards.mood.group.light": "Lumière et couleur",

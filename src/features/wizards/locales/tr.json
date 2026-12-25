@@ -590,6 +590,7 @@
   "wizards.mood.summary": "Bir resme başka bir ışık, dünya veya sanat tarzı verir; içeriği aynı kalır.",
   "wizards.mood.subject": "Resimde ne var (isteğe bağlı)",
   "wizards.mood.subjectPlaceholder": "sokakta kırmızı şemsiyeli bir kadın",
+  "wizards.mood.subjectMissing": "Açıklama olmadan yeniden çizim, resimdeki kişileri veya nesneleri değiştirebilir ya da kaldırabilir.",
   "wizards.mood.looks": "Görünüm",
   "wizards.mood.looksHint": "Bir görünüm seçin ya da ikisini karıştırın.",
   "wizards.mood.group.light": "Işık ve renk",

@@ -590,6 +590,7 @@
   "wizards.mood.summary": "Gib einem Bild ein anderes Licht, eine andere Welt oder einen anderen Kunststil; der Inhalt bleibt.",
   "wizards.mood.subject": "Was auf dem Bild zu sehen ist (optional)",
   "wizards.mood.subjectPlaceholder": "eine Frau mit rotem Regenschirm auf einer Straße",
+  "wizards.mood.subjectMissing": "Ohne Beschreibung kann das Neuzeichnen Personen oder Gegenstände im Bild ersetzen oder weglassen.",
   "wizards.mood.looks": "Look",
   "wizards.mood.looksHint": "Wähle einen Look oder zwei, um sie zu mischen.",
   "wizards.mood.group.light": "Licht und Farbe",

@@ -590,6 +590,7 @@
   "wizards.mood.summary": "为图片换一种光线、世界或艺术风格；内容保持不变。",
   "wizards.mood.subject": "图中有什么（可选）",
   "wizards.mood.subjectPlaceholder": "街道上一名打着红伞的女子",
+  "wizards.mood.subjectMissing": "如果没有描述，重绘可能会替换图中的人物或物体，或让它们消失。",
   "wizards.mood.looks": "风格",
   "wizards.mood.looksHint": "选一种风格，或选两种混合。",
   "wizards.mood.group.light": "光线与色彩",

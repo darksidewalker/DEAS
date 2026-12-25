@@ -590,6 +590,7 @@
   "wizards.mood.summary": "Придаёт картинке другой свет, мир или художественный стиль; её содержание сохраняется.",
   "wizards.mood.subject": "Что на картинке (необязательно)",
   "wizards.mood.subjectPlaceholder": "женщина с красным зонтом на улице",
+  "wizards.mood.subjectMissing": "Без описания перерисовка может заменить людей или предметы на картинке либо убрать их.",
   "wizards.mood.looks": "Образ",
   "wizards.mood.looksHint": "Выберите один образ или два, чтобы смешать их.",
   "wizards.mood.group.light": "Свет и цвет",
