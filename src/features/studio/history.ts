@@ -3,6 +3,7 @@ import { isImageIntent, type JobIntent, type JobStatus } from '../../lib/jobs';
 import { lyingSigmaNode } from '../../lib/lyingSigma';
 import { safeOutputPrefix } from '../../lib/outputNaming';
 import type { RunOptions, RecipeAllowlist } from '../../lib/execution';
+import { defaultMultiPass, fromMultiPass, isMultiPassBlock, multiPassBlock } from '../../lib/multiPass';
 import { DRAFT_SESSION } from '../../lib/clipRefine';
 import { faceRefineStillNodes, isFaceRefineBlock } from '../../lib/sam3';
 import { defaultVideoOutput, isVideoEnhanceIntent, isVideoIntent, videoFrames } from '../../lib/videoIntent';
@@ -21,7 +22,7 @@ export interface HistoryRecord {
  outputRoot:string|null; outputRootIdentity?:string|null; backendOrigin:string; error:string|null;
  startedAt?:number|null;generationMs?:number|null;
  /** Host/GPU maxima sampled natively while the job was active; absent for older records. */
- peaks?:{samples:number;cpuPercent:number|null;ramUsed:number|null;gpuUtilization:number|null;vramUsed:number|null;temperature:number|null;powerW:number|null;diskReadMibS:number|null;diskWriteMibS:number|null}|null;
+ peaks?:{samples:number;cpuPercent:number|null;ramUsed:number|null;gpuUtilization:number|null;vramUsed:number|null;temperature:number|null;powerW:number|null;diskReadMibS:number|null;diskWriteMibS:number|null;/** Each card's own maxima, only where the host has several. */gpus?:{index:number;name:string;utilization:number|null;vramUsed:number|null;temperature:number|null;powerW:number|null}[]}|null;
 }
 export interface HistorySnapshot {schemaVersion:1;records:HistoryRecord[];readOnly:boolean;error:string|null}
 export async function readHistory():Promise<HistorySnapshot> {
@@ -133,12 +134,19 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
  for(const l of intent.loras??[])if(!context.allow?.loras?.includes(l.name)||!context.models.some(m=>m.name===l.name))unavailable.push(`LoRA: ${l.name}`);
  for(const [field,value,list] of [['sampler',intent.sampler,context.allow?.samplers],['scheduler',intent.scheduler,context.allow?.schedulers]] as const)if(!list?.includes(value))unavailable.push(`${field}: ${value}`);
  const o=intent.options;
- const options:OptionsPref={...structuredClone(defaultOptions),...patchesOf(o),
+ const options:OptionsPref={...structuredClone(defaultOptions),...patchesOf(o),multiPass:image||video?fromMultiPass(intent.multiPass):defaultMultiPass,
   // The intent's prefix is already resolved; feeding it back as a template would freeze date/seed.
   // The Options keep the user's live template instead (Workbench merges it on restore).
   sigmas:image?intent.sigmas?.join(', ')??'':'',
   output:video?{...defaultVideoOutput,...intent.output}:{...defaultVideoOutput,imageFormat:(image&&intent.imageFormat)||'png',imageCompression:(image?intent.imageCompression:undefined)??44}};
  if(!intent.outputPrefix.startsWith('raw/'))unsupported.push('outputPrefix');
+ if((image||video)&&intent.multiPass){
+  // A fixed schedule's tail is derived again from the schedule; another tail (Agent API) has no control.
+  const m=intent.multiPass,schedule=image?intent.sigmas:undefined;
+  if(!isMultiPassBlock(m,!!schedule)||schedule&&JSON.stringify(multiPassBlock(fromMultiPass(m),{steps:intent.steps,schedule}).sigmas)!==JSON.stringify(m.sigmas))unsupported.push('multiPass');
+  const gate=video?'DEAS_VideoPostprocessGate':'DEAS_ImagePostprocessGate';
+  if(!context.allow?.nodes.includes(gate))unavailable.push(gate);
+ }
  if(o?.attention&&!context.allow?.attention?.includes(o.attention))unavailable.push(`attention: ${o.attention}`);
  if(o?.sage&&!context.allow?.sage?.includes(o.sage))unavailable.push(`sage: ${o.sage}`);
  if(o?.compile&&!context.allow?.compile?.includes(o.compile))unavailable.push(`compile: ${o.compile}`);

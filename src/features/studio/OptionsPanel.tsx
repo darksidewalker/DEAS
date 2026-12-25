@@ -3,15 +3,16 @@ import { useI18n } from '../../i18n/I18nProvider';
 import type { RecipeAllowlist, RunOptions } from '../../lib/execution';
 import { defaultOutputNaming, outputNamingTemplate, outputPrefix } from '../../lib/outputNaming';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
+import { isMultiPassPref, maxPasses, defaultMultiPass, type MultiPassPref } from '../../lib/multiPass';
 import { audioBitrates, audioCodecs, bitDepths, defaultVideoOutput, isVideoOutput, videoCodecs, videoContainers, type VideoOutput } from '../../lib/videoIntent';
 
 /** Remembered Options tab state; only what the backend lists is ever submitted. `attention` is `a:<ModelAttentionBackend>`, `s:<Sage mode>` or '' (launch default). `sigmas` is the custom schedule text ('' = the model's own, if any). */
-export interface OptionsPref { attention:string; vae:'full'|'tiled'; tile:number; cache:''|'EasyCache'|'LazyCache'; threshold:number; compile:string; sigmas?:string; outputNaming?:string; /** Feed-forward chunking headroom for video (0 = off; 1 ≈ 24 GB … 4 ≈ 8 GB, the DaSiWa workflows' table). */ chunkHeadroom?:number; output?:VideoOutput; enhancedPreview?:boolean; /** Image runs write to the backend's temp folder, not the Output folder (default off). */ previewOnly?:boolean }
+export interface OptionsPref { attention:string; vae:'full'|'tiled'; tile:number; cache:''|'EasyCache'|'LazyCache'; threshold:number; compile:string; sigmas?:string; outputNaming?:string; /** Feed-forward chunking headroom for video (0 = off; 1 ≈ 24 GB … 4 ≈ 8 GB, the DaSiWa workflows' table). */ chunkHeadroom?:number; output?:VideoOutput; enhancedPreview?:boolean; /** Image runs write to the backend's temp folder, not the Output folder (default off). */ previewOnly?:boolean; /** Samples the finished generation again (default off; absent = off). */ multiPass?:MultiPassPref }
 const tiles=[256,512,768,1024];
 const headrooms=[0,1,2,3,4];
 const namingPlaceholders=['type','date_yyyy-mm-dd','time','seed','model'];
 // Threshold 0.05: the nodes' own 0.2 (tuned for video DiTs) ruined SDXL images in a real run; 0.05 kept them coherent.
-export const defaultOptions:OptionsPref={attention:'',vae:'full',tile:512,cache:'',threshold:0.05,compile:'',sigmas:'',outputNaming:defaultOutputNaming,chunkHeadroom:0,output:defaultVideoOutput,previewOnly:false};
+export const defaultOptions:OptionsPref={attention:'',vae:'full',tile:512,cache:'',threshold:0.05,compile:'',sigmas:'',outputNaming:defaultOutputNaming,chunkHeadroom:0,output:defaultVideoOutput,previewOnly:false,multiPass:defaultMultiPass};
 /** Known model-fixed schedules come from the family plugin (e.g. Qwen Image 2.1 Turbo's saved 8-step sigmas). */
 export const sigmaPresets=(builtinFamilies as {id:string;name:string;sigmas?:number[]}[]).filter(f=>f.sigmas).map(f=>({id:f.id,name:f.name,sigmas:f.sigmas!}));
 export const sigmaText=(s:readonly number[])=>s.join(', ');
@@ -25,7 +26,7 @@ const kitchen=(p:OptionsPref)=>p.attention==='a:comfy kitchen attention';
 export const isOptionsPref=(v:unknown):v is OptionsPref=>{
  const o=v as OptionsPref;
  return !!o&&typeof o==='object'&&typeof o.attention==='string'&&(o.vae==='full'||o.vae==='tiled')&&Number.isInteger(o.tile)&&o.tile>=256&&o.tile<=4096&&o.tile%64===0
-  &&['','EasyCache','LazyCache'].includes(o.cache)&&typeof o.threshold==='number'&&o.threshold>=0&&o.threshold<=3&&typeof o.compile==='string'&&(o.sigmas===undefined||typeof o.sigmas==='string')&&(o.outputNaming===undefined||typeof o.outputNaming==='string')&&(o.chunkHeadroom===undefined||headrooms.includes(o.chunkHeadroom))&&(o.output===undefined||isVideoOutput(o.output))&&(o.enhancedPreview===undefined||typeof o.enhancedPreview==='boolean')&&(o.previewOnly===undefined||typeof o.previewOnly==='boolean');
+  &&['','EasyCache','LazyCache'].includes(o.cache)&&typeof o.threshold==='number'&&o.threshold>=0&&o.threshold<=3&&typeof o.compile==='string'&&(o.sigmas===undefined||typeof o.sigmas==='string')&&(o.outputNaming===undefined||typeof o.outputNaming==='string')&&(o.chunkHeadroom===undefined||headrooms.includes(o.chunkHeadroom))&&(o.output===undefined||isVideoOutput(o.output))&&(o.enhancedPreview===undefined||typeof o.enhancedPreview==='boolean')&&(o.previewOnly===undefined||typeof o.previewOnly==='boolean')&&(o.multiPass===undefined||isMultiPassPref(o.multiPass));
 };
 type Allow=Pick<RecipeAllowlist,'nodes'|'attention'|'sage'|'compile'|'videoPreviews'|'triton'|'attentionCompileUnsafe'>;
 /** `inductor` generates Triton kernels; an owned GPU environment without Triton cannot run it. */
@@ -48,9 +49,11 @@ export function runOptions(p:OptionsPref,allow:Allow|null):RunOptions|undefined{
  return Object.keys(o).length?o:undefined;
 }
 
-export interface OptionsPanelProps { value:OptionsPref; onChange:(next:OptionsPref)=>void; allow:Allow|null; /** Model family id: the Spectrum step cache belongs to MiniMax H3 only. */ family?:string; video?:boolean; imageInput:boolean; onRead:()=>void; canRead:boolean }
+/** `steps` = what a follow-up pass runs; `fixed` = the model's own schedule decides them; `unsupported` = this model takes none (why); `problem` = the reason it cannot run now. */
+export interface MultiPassView { steps:number; fixed:boolean; unsupported:string; problem:string }
+export interface OptionsPanelProps { value:OptionsPref; onChange:(next:OptionsPref)=>void; allow:Allow|null; /** Model family id: the Spectrum step cache belongs to MiniMax H3 only. */ family?:string; video?:boolean; imageInput:boolean; /** What the controls come to for this model; absent = shown without a model. */ multiPass?:MultiPassView; onRead:()=>void; canRead:boolean }
 /** Options tab: per-job speed/memory patches compiled into the graph, so no backend restart is needed. */
-export function OptionsPanel({value:p,onChange,allow,family,video=false,imageInput,onRead,canRead}:OptionsPanelProps){
+export function OptionsPanel({value:p,onChange,allow,family,video=false,imageInput,multiPass,onRead,canRead}:OptionsPanelProps){
  const {t}=useI18n();
  const [help,setHelp]=useState('');
  const set=(patch:Partial<OptionsPref>)=>onChange({...p,...patch});
@@ -73,6 +76,8 @@ export function OptionsPanel({value:p,onChange,allow,family,video=false,imageInp
  const shown=sigmas||(modelSigmas?sigmaText(modelSigmas):'');
  const preset=sigmaPresets.find(f=>sigmaText(f.sigmas)===shown.trim())?.id??(shown?'custom':'');
  const out=p.output??defaultVideoOutput;const setOut=(patch:Partial<VideoOutput>)=>set({output:{...out,...patch}});
+ const passes=p.multiPass??defaultMultiPass,setPasses=(patch:Partial<MultiPassPref>)=>{const next={...passes,...patch};if(isMultiPassPref(next))set({multiPass:next});};
+ const noPasses=!!multiPass?.unsupported;
  const naming=outputNamingTemplate(p.outputNaming);
  const namingValid=outputPrefix(naming,{type:'image',seed:0,model:'model'})!==null;
  const namingHelp=<>{t('studio.run.opt.outputNaming.hint')}<span className="wb-help-list">{namingPlaceholders.map(k=><span key={k}><code>{`%${k}%`}</code> {outputPrefix(`%${k}%`,{type:'image',seed:42,model:'My Model.safetensors'})?.slice(4)}</span>)}</span></>;
@@ -99,6 +104,15 @@ export function OptionsPanel({value:p,onChange,allow,family,video=false,imageInp
    <option value="custom" disabled>{t('studio.run.opt.sigmas.custom')}</option>
   </select><input type="text" className="wb-sigmas" aria-label={t('studio.run.opt.sigmas')} value={shown} placeholder={sigmaText([1,0.5,0])} spellCheck={false} onChange={e=>set({sigmas:e.target.value})}/></span>,
    missing('SamplerCustomAdvanced')||t('studio.run.opt.sigmas.hint'),shown&&!parseSigmas(shown)?t('studio.run.opt.sigmas.invalid'):undefined)}
+  {card('multiPass',<div className="wb-option-grid">
+   <label className="wb-option-row" title={multiPass?.unsupported||t('studio.run.opt.multiPass.hint')}><input data-multi-pass="enabled" type="checkbox" role="switch" aria-label={t('studio.run.opt.multiPass')} checked={!noPasses&&passes.enabled} disabled={noPasses} onChange={e=>setPasses({enabled:e.target.checked})}/>{t('studio.run.multiPass.enable')}</label>
+   {!noPasses&&passes.enabled&&<>
+    <label title={t('studio.run.multiPass.passesHint')}><span>{t('studio.run.multiPass.passes')}</span><input data-multi-pass="passes" type="number" value={passes.passes} min={2} max={maxPasses} step={1} onChange={e=>setPasses({passes:Number(e.target.value)})}/></label>
+    <label title={t(multiPass?.fixed?'studio.run.multiPass.stepsFixed':'studio.run.multiPass.stepsHint')}><span>{t('studio.run.multiPass.steps')}</span><input data-multi-pass="steps" type="number" value={multiPass?.fixed?multiPass.steps:passes.steps||multiPass?.steps||''} disabled={multiPass?.fixed} min={1} max={150} step={1} onChange={e=>setPasses({steps:Number(e.target.value)})}/></label>
+    <label title={t('studio.run.multiPass.denoiseHint')}><span>{t('studio.run.multiPass.denoise')}</span><input data-multi-pass="denoise" type="number" value={passes.denoise} min={0.05} max={0.95} step={0.05} onChange={e=>setPasses({denoise:Number(e.target.value)})}/></label>
+   </>}
+   {noPasses&&<small data-multi-pass="unsupported">{multiPass!.unsupported}</small>}
+  </div>,t('studio.run.opt.multiPass.hint'),!noPasses&&passes.enabled&&multiPass?.problem?multiPass.problem:undefined,()=>set({multiPass:defaultMultiPass}))}
   {card('chunking',<select aria-label={t('studio.run.opt.chunking')} value={p.chunkHeadroom??0} onChange={e=>set({chunkHeadroom:Number(e.target.value)})}>{headrooms.map(h=><option key={h} value={h}>{h===0?t('studio.run.opt.off'):`${[24,16,12,8][h-1]} GB · ${h.toFixed(1)}`}</option>)}</select>,t('studio.run.opt.chunking.hint'))}
   {card('output',<div className="wb-option-grid">{([['codec',videoCodecs],['container',videoContainers],['bitDepth',bitDepths],['audioCodec',audioCodecs],['audioBitrate',audioBitrates]] as const).map(([k,list])=><label key={k}><span>{t(`studio.run.opt.output.${k}`)}</span><select value={out[k]} onChange={e=>setOut({[k]:e.target.value})}>{list.map(v=><option key={v} value={v}>{v==='Auto'?t('studio.run.opt.output.auto'):v}</option>)}</select></label>)}
    <label><span>{t('studio.run.opt.output.quality')}</span><input type="number" value={out.quality} min={0} max={51} step={1} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=0&&n<=51)setOut({quality:n});}}/></label>

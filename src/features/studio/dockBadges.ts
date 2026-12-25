@@ -6,7 +6,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** Options fields that differ from their defaults (absent fields from older saves count as default). */
 export function changedOptions(pref: OptionsPref): string[] {
-  return (Object.keys(defaultOptions) as (keyof OptionsPref)[]).filter(k => pref[k] !== undefined && !same(pref[k], defaultOptions[k]));
+  return (Object.keys(defaultOptions) as (keyof OptionsPref)[]).filter(k => pref[k] !== undefined && (k !== 'multiPass' || pref[k].enabled) && !same(pref[k], defaultOptions[k]));
 }
 
 /** The Options card (or field) a changed preference belongs to, as its label key. */

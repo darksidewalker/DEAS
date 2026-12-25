@@ -1,5 +1,6 @@
 import { activeDials, isDialRows, type DialRow } from './dials.ts';
 import { applyLyingSigma, isLyingSigma, lyingSigmaScheduleIssue, type LyingSigmaSettings } from './lyingSigma.ts';
+import { applyMultiPass, isMultiPassBlock, type MultiPassBlock } from './multiPass.ts';
 import families from '../families/builtin.json' with { type: 'json' };
 import {checkModel} from './modelCheck.ts';
 import type {LocalModel} from './models';
@@ -89,6 +90,8 @@ export interface DiagnosticImageIntentV1 {
   readonly refine?: { readonly width: number; readonly height: number; readonly denoise: number; readonly upscaleModel?: string; readonly sigmas?: readonly number[];
     /** Sample the refine pass in overlapping latent tiles (DaSiWa Tiled Diffusion): tile = the model's native size, overlap blended per step. */
     readonly tiled?: { readonly tileWidth: number; readonly tileHeight: number; readonly overlap: number } };
+  /** Follow-up passes over the finished first generation, before `refine`; the first generation is kept as Original. */
+  readonly multiPass?: MultiPassBlock;
   /** Options → Output: DaSiWa saver file format and 0–100 compression (PNG level / WebP quality); core SaveImage ignores them. */
   /** Options → Preview only: results stay in ComfyUI's temp folder instead of the output folder. */
   readonly previewOnly?: true;
@@ -250,7 +253,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       .find(f => f.id === id)?.multiple ?? 8;
   })();
   for (const key of Object.keys(input)) {
-    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions', 'dials'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
+    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'multiPass', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions', 'dials'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
   }
   if (Object.hasOwn(input,'animaLoraRemap')&&typeof input.animaLoraRemap!=='boolean') invalid('animaLoraRemap','Expected a boolean.','Turn Anima LoRA compatibility on or off.');
   if (Object.hasOwn(input,'lyingSigma')&&!isLyingSigma(input.lyingSigma)) invalid('lyingSigma','Invalid Lying Sigma settings.','Use factor -0.999..1 and 0 <= startPercent < endPercent <= 1.');
@@ -389,6 +392,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       invalid('refine', 'Invalid refine pass.', 'Supply aligned width/height (at most 16,777,216 pixels), denoise in (0, 1], an optional listed upscale model, sigmas exactly when the first pass has them, and tiled {tileWidth, tileHeight, overlap} aligned to 8 with overlap below the tile.');
     }
   }
+  if (Object.hasOwn(input, 'multiPass') && !isMultiPassBlock(input.multiPass, s !== undefined)) invalid('multiPass', 'Invalid multi-pass block.', 'Supply {passes 2..6 including the first, steps 1..150, denoise 0.05..0.95} and sigmas (steps + 1 values) exactly when the first pass has them.');
   if (Object.hasOwn(input, 'imageReference')) {
     const r = input.imageReference;
     if (input.diffusion !== undefined
@@ -517,7 +521,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
     }
   }
   const prefix = input.outputPrefix;
-  if (!safeOutputPrefix(prefix) || (input.refine !== undefined && !safeOutputPrefix(`${prefix}_original`))) invalid('outputPrefix', 'Unsafe output prefix.', 'Use a relative output path of at most 512 ASCII characters, with safe segments of at most 180 characters, including the _original suffix when refining.');
+  if (!safeOutputPrefix(prefix) || ((input.refine !== undefined || input.multiPass !== undefined) && !safeOutputPrefix(`${prefix}_original`))) invalid('outputPrefix', 'Unsafe output prefix.', 'Use a relative output path of at most 512 ASCII characters, with safe segments of at most 180 characters, including the _original suffix when refining.');
   return input as unknown as DiagnosticImageIntentV1;
 }
 
@@ -873,11 +877,17 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
       }
     }
   }
+  applyMultiPass(result.graph as Record<string, ApiNode>, intent.multiPass, intent.seed, intent.outputPrefix);
+  if (intent.multiPass && !intent.refine) {
+    const graph = result.graph as Record<string, ApiNode>;
+    graph.PG = { class_type: 'DEAS_ImagePostprocessGate', inputs: { baseline: ['B7', 0], image: graph['7'].inputs.images } };
+    graph['7'] = { ...graph['7'], inputs: { ...graph['7'].inputs, images: ['PG', 0] } };
+  }
   if (intent.refine) {
     const graph = result.graph as Record<string, ApiNode>;
     const r = intent.refine;
     let image = graph['7'].inputs.images as ApiLink;
-    graph.B7 = { ...graph['7'], inputs: { ...graph['7'].inputs, filename_prefix: `${intent.outputPrefix}_original` } };
+    graph.B7 ??= { ...graph['7'], inputs: { ...graph['7'].inputs, filename_prefix: `${intent.outputPrefix}_original` } };
     if (r.upscaleModel) {
       graph.RL = { class_type: 'UpscaleModelLoader', inputs: { model_name: r.upscaleModel } };
       graph.RU = { class_type: 'ImageUpscaleWithModel', inputs: { upscale_model: ['RL', 0], image } };
@@ -908,7 +918,7 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   if (['DaSiWa_MetadataImageSaver', 'DaSiWa_MetadataConfig'].every(node => allowlist.nodes.includes(node))) {
     const graph = result.graph as Record<string, ApiNode>;
     graph.M = { class_type: 'DaSiWa_MetadataConfig', inputs: { save_workflow: true, model_hash: '', node_positive: ['2', 0], node_negative: ['3', 0], node_model: ['1', 0], node_latent: ['5', 0] } };
-    for (const id of intent.refine ? ['7', 'B7'] : ['7']) {
+    for (const id of graph.B7 ? ['7', 'B7'] : ['7']) {
       graph[id] = { class_type: 'DaSiWa_MetadataImageSaver', inputs: { images: graph[id].inputs.images, filename_prefix: graph[id].inputs.filename_prefix, file_format: intent.imageFormat ?? 'png', compression: intent.imageCompression ?? 44, save_output: true, metadata_config: ['M', 0] } };
     }
   }
@@ -916,9 +926,9 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
     // Final savers write to ComfyUI's temp folder. The DaSiWa saver keeps its metadata and post-save output with save_output off;
     // plain SaveImage becomes PreviewImage, which has no output for the refine gate.
     const graph = result.graph as Record<string, ApiNode>;
-    for (const id of intent.refine ? ['7', 'B7'] : ['7']) {
+    for (const id of graph.B7 ? ['7', 'B7'] : ['7']) {
       if (graph[id].class_type === 'DaSiWa_MetadataImageSaver') graph[id] = { ...graph[id], inputs: { ...graph[id].inputs, save_output: false } };
-      else if (intent.refine) throw new RecipeCompileError('MISSING_CAPABILITY', 'previewOnly', 'Preview only with Refine needs the DaSiWa image saver (Output package).', 'Update the backend node packs or turn Preview only off.');
+      else if (graph.B7) throw new RecipeCompileError('MISSING_CAPABILITY', 'previewOnly', 'Preview only with Refine or Multi-pass needs the DaSiWa image saver (Output package).', 'Update the backend node packs or turn Preview only off.');
       else graph[id] = { class_type: 'PreviewImage', inputs: { images: graph[id].inputs.images } };
     }
   }
@@ -978,7 +988,7 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
   applyLyingSigma(result.graph as Record<string,ApiNode>,intent.lyingSigma);
   const emitted = Object.freeze([...new Set(Object.values(result.graph).map(node => node.class_type))]);
   for (const node of emitted) {
-    if (checkModel(undefined,{loaders:allowlist.nodes,requiredLoaders:[node]}).availability==='missing') throw new RecipeCompileError('MISSING_CAPABILITY', node, node === 'DEAS_ImagePostprocessGate' ? 'Refine requires the DEAS lazy gate and a compatible post-save saver output; update the owned backend or disable post-processing.' : 'Required built-in node is unavailable.', 'Verify a compatible backend with this built-in node before compiling.');
+    if (checkModel(undefined,{loaders:allowlist.nodes,requiredLoaders:[node]}).availability==='missing') throw new RecipeCompileError('MISSING_CAPABILITY', node, node === 'DEAS_ImagePostprocessGate' ? 'Refine and Multi-pass require the DEAS lazy gate and a compatible post-save saver output; update the owned backend or disable post-processing.' : 'Required built-in node is unavailable.', 'Verify a compatible backend with this built-in node before compiling.');
   }
   if (checkModel(undefined,{name:intent.checkpoint,available:d?(isGguf(intent.checkpoint)?allowlist.ggufDiffusionModels:allowlist.diffusionModels)??[]:allowlist.checkpoints}).availability==='missing') throw new RecipeCompileError('MISSING_MODEL', 'checkpoint', 'Checkpoint is not in the verified model list.', 'Select an exact checkpoint identifier from the verified backend model list.');
   if (d && !((isGguf(d.textEncoder) ? allowlist.ggufTextEncoders : allowlist.textEncoders)?.includes(d.textEncoder) && allowlist.vaes?.includes(d.vae) && (d.textEncoder2 !== undefined /* the dual loader has its own type list, checked below */ || (isGguf(d.textEncoder) ? allowlist.ggufClipTypes : allowlist.clipTypes)?.includes(d.clipType)))) throw new RecipeCompileError('MISSING_MODEL', 'diffusion', 'Text encoder, VAE or CLIP type is not in the verified backend lists.', 'Select files and a CLIP type the backend lists.');

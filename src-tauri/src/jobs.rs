@@ -640,6 +640,8 @@ impl Job {
                     value["progress"] = json!({"value":live.value,"max":live.max});
                     if let Some(unit) = live.unit {
                         value["progressUnit"] = json!(unit);
+                    } else if let Some((pass, of)) = live.stages.pass {
+                        value["samplingPass"] = json!({"pass":pass,"of":of});
                     }
                 }
                 if let Some(temporal) = &live.temporal {
@@ -1709,6 +1711,11 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     if refine.is_some_and(|r| !valid_refine(r, sigmas.is_some())) {
         return Err("Invalid refine: aligned size, denoise in (0, 1], optional listed upscale model, sigmas exactly with the first pass, tiled {tileWidth, tileHeight, overlap} aligned to 8 with overlap below the tile".into());
     }
+    // `multiPass` samples the finished first generation again in latent space, before `refine`.
+    let multi_pass = object.get("multiPass");
+    if multi_pass.is_some_and(|m| !crate::jobs_multi_pass::valid(m, sigmas.is_some())) {
+        return Err(crate::jobs_multi_pass::LAW.into());
+    }
     // Options → Output: DaSiWa saver format/compression (used only when that saver is present).
     let format = object.get("imageFormat");
     let compression = object.get("imageCompression");
@@ -1727,6 +1734,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             + usize::from(preview.is_some())
             + usize::from(upscale.is_some())
             + usize::from(refine.is_some())
+            + usize::from(multi_pass.is_some())
             + usize::from(face_refine.is_some())
             + usize::from(format.is_some())
             + usize::from(compression.is_some())
@@ -1949,7 +1957,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     }
     if !i["outputPrefix"].as_str().is_some_and(|prefix| {
         safe_output_prefix(prefix)
-            && ((refine.is_none() && face_refine.is_none())
+            && ((refine.is_none() && face_refine.is_none() && multi_pass.is_none())
                 || safe_output_prefix(&format!("{prefix}_original")))
     }) {
         return Err("Unsafe output prefix".into());
@@ -2205,16 +2213,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     graph["5"]["inputs"]["model"] = model;
     graph["6"]["inputs"]["vae"] = vae.clone();
     if let Some(s) = sigmas {
-        // f64 Display matches JS number formatting, so both compilers emit the same string.
-        let list = s
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(Value::as_f64)
-            .map(|v| v.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let schedule = json!({"class_type":"ManualSigmas","inputs":{"sigmas":list}});
+        let schedule = json!({"class_type":"ManualSigmas","inputs":{"sigmas":sigma_text(s)}});
         graph["N"] = json!({"class_type":"RandomNoise","inputs":{"noise_seed":i["seed"]}});
         graph["G"] = json!({"class_type":"CFGGuider","inputs":{"model":graph["5"]["inputs"]["model"],"positive":["2",0],"negative":["3",0],"cfg":i["cfg"]}});
         graph["Q"] = json!({"class_type":"KSamplerSelect","inputs":{"sampler_name":i["sampler"]}});
@@ -2545,11 +2544,24 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             }
         }
     }
+    // The H3 arms add their passes to their own sampler.
+    if let (Some(m), None) = (multi_pass, h3) {
+        let last = crate::jobs_multi_pass::follow_ups(&mut graph, "5", m, &i["seed"]);
+        crate::jobs_multi_pass::keep_original(
+            &mut graph,
+            &["6", "IR", "Y"],
+            json!(["5", 0]),
+            last,
+            "samples",
+            &i["outputPrefix"],
+        );
+        if refine.is_none() {
+            image_gate(&mut graph);
+        }
+    }
     if let Some(r) = refine {
         let mut image = graph["7"]["inputs"]["images"].clone();
-        graph["B7"] = graph["7"].clone();
-        graph["B7"]["inputs"]["filename_prefix"] =
-            json!(format!("{}_original", i["outputPrefix"].as_str().unwrap()));
+        image_baseline(&mut graph, i);
         if let Some(u) = r.get("upscaleModel") {
             graph["RL"] = json!({"class_type":"UpscaleModelLoader","inputs":{"model_name":u}});
             graph["RU"] = json!({"class_type":"ImageUpscaleWithModel","inputs":{"upscale_model":["RL",0],"image":image}});
@@ -2579,15 +2591,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             }
         }
         if let Some(s) = r.get("sigmas") {
-            let list = s
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(Value::as_f64)
-                .map(|v| v.to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            graph["RZ"] = json!({"class_type":"ManualSigmas","inputs":{"sigmas":list}});
+            graph["RZ"] = json!({"class_type":"ManualSigmas","inputs":{"sigmas":sigma_text(s)}});
             graph["R5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":guider,"sampler":["Q",0],"sigmas":["RZ",0],"latent_image":["RE",0]}});
         } else {
             graph["R5"] = graph["5"].clone();
@@ -2626,6 +2630,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         let tiles = json!({"tile_size":tile,"overlap":64,"temporal_size":64,"temporal_overlap":8});
         for (id, node) in [
             ("6", "VAEDecodeTiled"),
+            ("MO6", "VAEDecodeTiled"),
             ("U6", "VAEDecodeTiled"),
             ("9", "VAEEncodeTiled"),
             ("R6", "VAEDecodeTiled"),
@@ -2694,6 +2699,22 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     }
     lying_sigma::apply(&mut graph, object.get("lyingSigma"))?;
     Ok(graph)
+}
+
+/// The Original of a picture with stages after its generation. Multi-pass already kept the first pass's own.
+fn image_baseline(graph: &mut Value, i: &Value) {
+    if graph.get("B7").is_none() {
+        graph["B7"] = graph["7"].clone();
+        graph["B7"]["inputs"]["filename_prefix"] =
+            json!(format!("{}_original", i["outputPrefix"].as_str().unwrap()));
+    }
+}
+
+/// Saver 7 behind the lazy gate: the Original is written before any later stage starts.
+fn image_gate(graph: &mut Value) {
+    let image = graph["7"]["inputs"]["images"].take();
+    graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":image}});
+    graph["7"]["inputs"]["images"] = json!(["PG", 0]);
 }
 
 /// MiniMax H3 has no image latent: like the DaSiWa Director's "Image Inpaint" mode, the picture that would be
@@ -2790,14 +2811,18 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
         "SEP".into(),
         json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":["5",0]}}),
     );
+    let sampled = match i.get("multiPass") {
+        Some(m) => crate::jobs_multi_pass::follow_ups(graph, "5", m, &i["seed"]),
+        None => json!(["5", 0]),
+    };
     // The upscale leg. Hi-Res Regenerate replaces the tiled upscale exactly as the video arm does
     // (`jobs_video`), and it builds its refiner model chain into the graph, so it takes the graph
     // itself: the object borrow above ends here and the rest of this arm works on `graph`.
     if i.get("latentUpscale").is_some() {
         let upscale = if i["latentUpscale"].get("regenerate").is_some() {
-            crate::jobs_video::h3_regenerate_node(graph, i, cond, json!(["5", 0]))
+            crate::jobs_video::h3_regenerate_node(graph, i, cond, sampled.clone())
         } else {
-            crate::jobs_video::h3_upscale_node(i, cond, json!(["5", 0]))
+            crate::jobs_video::h3_upscale_node(i, cond, sampled.clone())
         };
         graph["U"] = upscale;
         // Face refinement keeps the base separator; its re-encode reuses the untouched audio latent.
@@ -2807,11 +2832,25 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
     }
     graph["6"]["inputs"]["samples"] = json!(["SEP", 0]);
     graph["F"] = json!({"class_type":"ImageFromBatch","inputs":{"image":["6",0],"batch_index":0,"length":1}});
+    if i.get("multiPass").is_some() {
+        // The face pass decodes its own picture from `U6`; without it the upscale already feeds `SEP`.
+        let last = if i.get("latentUpscale").is_some() && i.get("faceRefine").is_none() {
+            json!(["U", 0])
+        } else {
+            sampled
+        };
+        crate::jobs_multi_pass::keep_original(
+            graph,
+            &["SEP", "6", "F", "IR", "Y"],
+            json!(["5", 0]),
+            last,
+            "av_latent",
+            &i["outputPrefix"],
+        );
+    }
     if let Some(f) = i.get("faceRefine") {
         let images = graph["7"]["inputs"]["images"].clone();
-        graph["B7"] = graph["7"].clone();
-        graph["B7"]["inputs"]["filename_prefix"] =
-            json!(format!("{}_original", i["outputPrefix"].as_str().unwrap()));
+        image_baseline(graph, i);
         let refined = crate::jobs_face_refine::insert(
             graph,
             images,
@@ -2838,6 +2877,9 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
         };
         graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":final_image}});
         graph["7"]["inputs"]["images"] = json!(["PG", 0]);
+    }
+    if graph.get("B7").is_some() && graph.get("PG").is_none() {
+        image_gate(graph);
     }
     if let Some(rtx) = i.get("rtxPost") {
         // The RTX stage is the video arm's `PR` node, fed the still's block under `rtx` so
@@ -2948,7 +2990,11 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     graph["B"] =
         json!({"class_type":"BasicGuider","inputs":{"model":sampling,"conditioning":["DG",0]}});
     graph["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":["DG",1]}});
-    graph["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":["5",0],"context":["DG",2]}});
+    let sampled = match i.get("multiPass") {
+        Some(m) => crate::jobs_multi_pass::follow_ups(graph, "5", m, &i["seed"]),
+        None => json!(["5", 0]),
+    };
+    graph["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":sampled,"context":["DG",2]}});
     graph["SD"] = json!({"class_type":"DaSiWaH3ContinuitySegmentDecode","inputs":{"latent":["SP",0],"vae":vae,"audio_vae":["AV",0],"context":["SP",1]}});
     // Frame 0 of that decode is the picture; every former consumer of the image decode follows it,
     // exactly as the plain still arm re-homes its own decode.
@@ -2960,6 +3006,18 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
         }
     }
     graph["F"] = json!({"class_type":"ImageFromBatch","inputs":{"image":["SD",0],"batch_index":0,"length":1}});
+    if i.get("multiPass").is_some() {
+        crate::jobs_multi_pass::keep_original(
+            graph,
+            &["SD", "F"],
+            json!(["5", 0]),
+            json!(["SP", 0]),
+            "latent",
+            &i["outputPrefix"],
+        );
+        // Not through Segment Prepare: its context would pull the last pass ahead of the Original.
+        graph["MOSD"]["inputs"]["context"] = json!(["DG", 2]);
+    }
     // Post-processing rides the Director as the video arm rides it (`jobs_video`): the upscale leg takes
     // the PREPARED latent and is handed the continuity context, the guide and the vae, and the Director's
     // own decode then decodes the upscaled latent. With a face refiner the order matters, so the refiner
@@ -2968,9 +3026,7 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     // decode: pushing `U` through `SD` in that shape would close a cycle through the refiner.
     let refined = i.get("faceRefine").map(|f| {
         let images = graph["7"]["inputs"]["images"].clone();
-        graph["B7"] = graph["7"].clone();
-        graph["B7"]["inputs"]["filename_prefix"] =
-            json!(format!("{}_original", i["outputPrefix"].as_str().unwrap()));
+        image_baseline(graph, i);
         let refined = crate::jobs_face_refine::insert(
             graph,
             images,
@@ -3025,6 +3081,9 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     } else if let Some(picture) = refined {
         graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":picture}});
         graph["7"]["inputs"]["images"] = json!(["PG", 0]);
+    }
+    if graph.get("B7").is_some() && graph.get("PG").is_none() {
+        image_gate(graph);
     }
     if let Some(rtx) = i.get("rtxPost") {
         // The same stage law as the plain still arm: the video arm's `PR` node through
@@ -3127,8 +3186,19 @@ pub(crate) fn valid_refine(r: &Value, first_sigmas: bool) -> bool {
         && r.get("sigmas").is_none_or(|s| valid_sigmas(s, None))
 }
 
+/// `ManualSigmas` text. f64 Display matches JS number formatting, so both compilers emit the same string.
+pub(crate) fn sigma_text(s: &Value) -> String {
+    s.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// `steps` = `None` checks only the schedule shape (2–151 values).
-fn valid_sigmas(s: &Value, steps: Option<f64>) -> bool {
+pub(crate) fn valid_sigmas(s: &Value, steps: Option<f64>) -> bool {
     let Some(list) = s.as_array() else {
         return false;
     };
@@ -3220,8 +3290,11 @@ fn preview_saver(graph: &mut Value, intent: &Value) -> Result<(), String> {
         if node["class_type"] == "DaSiWa_MetadataImageSaver" {
             graph[id]["inputs"]["save_output"] = json!(false);
         } else if node["class_type"] == "SaveImage" {
-            if intent.get("refine").is_some() || intent.get("faceRefine").is_some() {
-                return Err("Preview only with Refine or Refine faces needs the DaSiWa image saver (Output package); update the backend packs or turn Preview only off".into());
+            if ["refine", "faceRefine", "multiPass"]
+                .iter()
+                .any(|k| intent.get(*k).is_some())
+            {
+                return Err("Preview only with Refine, Refine faces or Multi-pass needs the DaSiWa image saver (Output package); update the backend packs or turn Preview only off".into());
             }
             graph[id] =
                 json!({"class_type":"PreviewImage","inputs":{"images":node["inputs"]["images"]}});
@@ -3696,7 +3769,7 @@ impl Jobs {
                 && intent["streamDecode"] != true
                 && !crate::jobs_video_post::is_enhance(&intent)
                 && !crate::jobs_clip_refine::streams(&intent)
-                && (intent.get("videoPost").is_some() || intent.get("faceRefine").is_some() || intent.get("latentUpscale").is_some())
+                && ["videoPost", "faceRefine", "latentUpscale", "multiPass"].iter().any(|k| intent.get(*k).is_some())
                 && !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!("DEAS_VideoPostprocessGate")))
             {
                 return Err("Video post-processing requires the DEAS baseline-first lazy gate and a video saver with a filename output. Update/reopen the owned backend or disable post-processing; unsupported external backends cannot run it".into());
@@ -3767,10 +3840,10 @@ impl Jobs {
                 if intent.get("faceRefine").is_some() && allow["faceRefineStill"] != true {
                     return Err("H3 image face refinement requires the still_image BOOLEAN adapter input. Update/reopen the owned backend or disable face refinement".into());
                 }
-                if (intent.get("refine").is_some() || intent.get("faceRefine").is_some())
+                if ["refine", "faceRefine", "multiPass"].iter().any(|k| intent.get(*k).is_some())
                     && !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!("DEAS_ImagePostprocessGate")))
                 {
-                    return Err("Refine requires the DEAS baseline-first lazy gate and a compatible post-save saver output. Update/reopen the owned backend or disable post-processing; unsupported external backends cannot run it".into());
+                    return Err("Refine and Multi-pass require the DEAS baseline-first lazy gate and a compatible post-save saver output. Update/reopen the owned backend or disable post-processing; unsupported external backends cannot run it".into());
                 }
             }
             // Video recipes name their models/encoders/VAEs/images per family; image recipes below.

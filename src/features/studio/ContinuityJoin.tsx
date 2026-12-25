@@ -205,8 +205,8 @@ export function ContinuityJoin({ family = 'h3', outputRoot, endpoint, session, r
         notice = 'preparation-failed';
         if (!isH3Video(draft.family) || !('h3' in draft)) throw new Error(t('studio.run.cont.join.failed'));
         // Transitions replace source conditioning, not the captured model/sampler/Director settings.
-        const {latentUpscale, videoPost, faceRefine, audioEnhance, firstFrame, lastFrame, sourceVideo, ...generation} = draft;
-        void latentUpscale; void videoPost; void faceRefine; void audioEnhance; void firstFrame; void lastFrame; void sourceVideo;
+        const {multiPass, latentUpscale, videoPost, faceRefine, audioEnhance, firstFrame, lastFrame, sourceVideo, ...generation} = draft;
+        void multiPass; void latentUpscale; void videoPost; void faceRefine; void audioEnhance; void firstFrame; void lastFrame; void sourceVideo;
         const {continuity, transition, ...director} = draft.h3;
         void continuity; void transition;
         for (let i = 0; i < selected.length - 1; i++) {

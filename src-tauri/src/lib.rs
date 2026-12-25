@@ -59,6 +59,7 @@ pub mod jobs;
 pub mod jobs_clip_refine;
 pub mod jobs_derope;
 pub mod jobs_face_refine;
+pub mod jobs_multi_pass;
 pub mod jobs_music;
 pub mod jobs_sam3;
 pub mod jobs_sam3_video;
