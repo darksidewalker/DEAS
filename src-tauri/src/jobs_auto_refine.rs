@@ -204,6 +204,34 @@ fn model_canvas(intent: &Value) -> (u64, u64) {
     })
 }
 
+/// The generation settings on the source's canvas, without the stages a pass leaves out.
+fn preflight(intent: &Value, size: (u32, u32)) -> Result<Value, String> {
+    let mut check = intent.clone();
+    let object = check
+        .as_object_mut()
+        .ok_or("Auto Refine requires an image intent")?;
+    for key in [
+        "refine",
+        "upscaleModel",
+        "inputResize",
+        "inputLayers",
+        "inputMask",
+        "inpaintCrop",
+        "maskBlur",
+        "autoRefine",
+        "lyingSigma",
+        "rtxPost",
+        "faceRefine",
+        "inputImage",
+        "denoise",
+    ] {
+        object.remove(key);
+    }
+    object.insert("width".into(), json!(size.0));
+    object.insert("height".into(), json!(size.1));
+    Ok(check)
+}
+
 fn pass_intent(
     base: &Value,
     source: &str,
@@ -231,6 +259,7 @@ fn pass_intent(
         "latentUpscale",
         "autoRefine",
         "lyingSigma",
+        "rtxPost",
         "faceRefine",
     ] {
         object.remove(key);
@@ -463,28 +492,7 @@ impl Jobs {
             return Err("Auto Refine input dimensions do not match the verified source".into());
         }
         // Validate preserved model/settings before the first SAM job can run.
-        let mut check = intent.clone();
-        let check_object = check
-            .as_object_mut()
-            .ok_or("Auto Refine requires an image intent")?;
-        for key in [
-            "refine",
-            "upscaleModel",
-            "inputResize",
-            "inputLayers",
-            "inputMask",
-            "inpaintCrop",
-            "maskBlur",
-            "autoRefine",
-            "lyingSigma",
-            "faceRefine",
-        ] {
-            check_object.remove(key);
-        }
-        check_object.insert("width".into(), json!(size.0));
-        check_object.insert("height".into(), json!(size.1));
-        check_object.remove("inputImage");
-        check_object.remove("denoise");
+        let check = preflight(&intent, size)?;
         // H3 is input-only, so its existing compiler validates it on the first cropped pass.
         if check["family"] != "minimax-h3" {
             compile(&check)?;
@@ -871,6 +879,31 @@ mod tests {
             .next()
             .unwrap();
         assert_eq!(source.matches(r#""faceRefine""#).count(), 2);
+    }
+
+    #[test]
+    fn auto_refine_keeps_the_rtx_stage_on_the_initial_pass_only() {
+        let mut base = super::super::tests::intent();
+        base["rtxPost"] =
+            json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
+        assert!(compile(&base).is_ok(), "the first picture runs with it");
+        let pass = pass_intent(
+            &base,
+            "source.png",
+            "deas-masks/12345678-1234-1234-1234-123456789abc.png",
+            (512, 512),
+            json!({"x":0,"y":0,"width":512,"height":512,"targetWidth":512,"targetHeight":512}),
+            &settings(0),
+            false,
+        )
+        .unwrap();
+        assert!(pass.get("rtxPost").is_none());
+        compile(&pass).expect("a refine pass compiles");
+        // The check before the first SAM job measures the finished, already enlarged picture.
+        assert!(preflight(&base, (8192, 2048))
+            .unwrap()
+            .get("rtxPost")
+            .is_none());
     }
 
     #[test]
