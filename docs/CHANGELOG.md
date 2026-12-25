@@ -66,6 +66,7 @@
 - **Fixed: custom variables typed in the Wildcards tab were ignored until DEAS was restarted.** `$color` was sent with the list from the last start; Run and the tab now share one list.
 - **Fixed: automatic SAM refine always failed when the RTX stage was on.** The picture was generated and then the refine ended in an error. The RTX stage now runs on the picture once and the refine passes leave it out.
 - **Fixed: *Use these settings* on a MiniMax H3 picture made with Hi-Res Regenerate** switched on the plain latent upscale (×2) instead. It now restores Regenerate with its target, LoRA and strength, as it already did for videos.
+- **Fixed: Beginner's Run could be blocked by an Advanced option it does not show**, for example *Stream decode* asking for the H3 latent upscale. Beginner now switches off Stream decode, Hi-Res Regenerate and automatic face refine as it already did with the other Advanced options; Advanced has them back unchanged.
 
 ## 0.4.31
 
