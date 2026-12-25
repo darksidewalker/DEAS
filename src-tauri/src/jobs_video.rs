@@ -36,7 +36,8 @@ const FIELDS: [&str; 17] = [
     "sampler",
     "scheduler",
 ];
-const OPTIONAL: [&str; 15] = [
+const OPTIONAL: [&str; 16] = [
+    "multiPass",
     "dials",
     "wildcardSeed",
     "streamDecode",
@@ -227,7 +228,8 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
         // The LTX 2.5 decoder cannot be streamed; its processed output can (it is decoded whole first).
         !is_ltx_25(i) || post.is_some()
     } else if is_wan(family) {
-        true
+        // Its stream saver has no baseline input, so it cannot keep a multi-pass Original.
+        i.get("multiPass").is_none() || post.is_some()
     } else {
         return false;
     };
@@ -2044,6 +2046,7 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         "wan" => validate_wan(&i["wan"], steps)?,
         _ => validate_h3(&i["h3"])?,
     }
+    crate::jobs_multi_pass::validate_video(i, family)?;
     validate_dials(i, family)?;
     for name in [&i["vae"], &i["ltx"]["audioVae"], &i["h3"]["audioVae"]] {
         if crate::jobs::is_gguf(name.as_str().unwrap_or_default()) {
@@ -2421,8 +2424,11 @@ fn post_with_context(
             };
             (json!(["PG", 0]), fps, audio)
         }
-        // A latent-upscale-only branch needs the same baseline-first lazy barrier.
-        None if i.get("faceRefine").is_some() || i.get("latentUpscale").is_some() => {
+        // Every other stage behind the first generation needs the same baseline-first lazy barrier.
+        None if ["faceRefine", "latentUpscale", "multiPass"]
+            .iter()
+            .any(|k| i.get(*k).is_some()) =>
+        {
             crate::jobs_face_refine::gate(g, images);
             (json!(["PG", 0]), frame_rate, audio)
         }
@@ -2432,7 +2438,9 @@ fn post_with_context(
 
 /// The baseline is the first decode: before the latent upscale when there is one, else before the TVE chain.
 fn needs_post_baseline(i: &Value) -> bool {
-    (i.get("videoPost").is_some() || i.get("faceRefine").is_some())
+    ["videoPost", "faceRefine", "multiPass"]
+        .iter()
+        .any(|k| i.get(*k).is_some())
         && i.get("latentUpscale").is_none()
 }
 
@@ -2917,11 +2925,18 @@ fn wan(i: &Value) -> Result<Value, String> {
     };
     g["KH"] = sampler(json!(["SH", 0]), json!(["W", 2]), true);
     g["KL"] = sampler(json!(["SL", 0]), json!(["KH", 0]), false);
-    decode(&mut g, "6", json!(["KL", 0]), json!(["V", 0]), i);
+    // Follow-up passes start below the expert switch, so the low-noise model samples them alone.
+    let (mut sampled, mut original) = (json!(["KL", 0]), json!(["6", 0]));
+    if let Some(m) = i.get("multiPass") {
+        sampled = crate::jobs_multi_pass::follow_ups(&mut g, "KL", m, &i["seed"]);
+        decode(&mut g, "MO6", json!(["KL", 0]), json!(["V", 0]), i);
+        original = json!(["MO6", 0]);
+    }
+    decode(&mut g, "6", sampled, json!(["V", 0]), i);
     let (images, fps, audio) = post(&mut g, json!(["6", 0]), i["frameRate"].clone(), None, i);
     combine(&mut g, images, audio, fps, i);
     if needs_post_baseline(i) {
-        baseline_combine(&mut g, json!(["6", 0]), None, i["frameRate"].clone(), i);
+        baseline_combine(&mut g, original, None, i["frameRate"].clone(), i);
     }
     if stream_decode(i) {
         // Keep the exact house encoding/naming settings; the Wan stream saver decodes the video
@@ -3194,8 +3209,16 @@ fn h3(i: &Value) -> Value {
     );
     g["B"] = json!({"class_type":"BasicGuider","inputs":{"model":sampling.clone(),"conditioning":["G",0]}});
     g["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":["G",1]}});
+    // The follow-up passes come first, so every later stage works on their result. Capture is refused
+    // with them: the Original is decoded without a Segment Prepare of its own.
+    let multi_pass = i.get("multiPass");
+    let mut sampled = json!(["5", 0]);
+    if let Some(m) = multi_pass {
+        sampled = crate::jobs_multi_pass::follow_ups(&mut g, "5", m, &i["seed"]);
+        g["MOD"] = json!({"class_type":"DaSiWaH3ContinuitySegmentDecode","inputs":{"latent":["5",0],"vae":["V",0],"audio_vae":["AV",0],"context":["G",2]}});
+    }
     // Segment Prepare/Decode serve both Director output modes and are plain decode without capture.
-    g["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":["5",0],"context":["G",2]}});
+    g["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":sampled,"context":["G",2]}});
     g["SD"] = json!({"class_type":"DaSiWaH3ContinuitySegmentDecode","inputs":{"latent":["SP",0],"vae":["V",0],"audio_vae":["AV",0],"context":["SP",1]}});
     let upscale = i.get("latentUpscale").is_some();
     let segment_capture = c["capture"] == true && c["outputMode"] == "segment";
@@ -3210,7 +3233,7 @@ fn h3(i: &Value) -> Value {
         g["WA"] =
             json!({"class_type":"VAEDecodeAudio","inputs":{"samples":["SP",0],"vae":["AV",0]}});
         (json!(["BA", 0]), json!(["WA", 0]))
-    } else if upscale && !segment_capture {
+    } else if upscale && !segment_capture && (refining || multi_pass.is_none()) {
         // With latent upscale, the fixes work on the base decode BSD (SD decodes the upscale).
         g["BSD"] = g["SD"].clone();
         (json!(["BSD", 0]), json!(["BSD", 1]))
@@ -3293,11 +3316,11 @@ fn h3(i: &Value) -> Value {
         i,
         relay_context,
     );
-    // With latent upscale the saver's audio comes from the upscale decode: pass it through the gate
-    // too, else saver 7 pulls the upscale (and everything before it) ahead of the baseline B7.
+    // With latent upscale or follow-up passes the saver's audio comes from their decode: pass it through
+    // the gate too, else saver 7 pulls them (and everything before them) ahead of the baseline B7.
     let audio = match audio {
         Some(a)
-            if upscale
+            if (upscale || multi_pass.is_some())
                 && !segment_capture
                 && g.get("PG").is_some()
                 && g["PG"]["inputs"].get("audio").is_none() =>
@@ -3308,11 +3331,16 @@ fn h3(i: &Value) -> Value {
         a => a,
     };
     combine(&mut g, images, audio, fps, i);
+    let base = match (multi_pass, upscale) {
+        (Some(_), _) => "MOD",
+        (None, true) => "BSD",
+        (None, false) => "SD",
+    };
     if needs_post_baseline(i) {
         baseline_combine(
             &mut g,
-            json!(["SD", 0]),
-            Some(json!(["SD", 1])),
+            json!([base, 0]),
+            Some(json!([base, 1])),
             json!(["D", 8]),
             i,
         );
@@ -3356,8 +3384,8 @@ fn h3(i: &Value) -> Value {
             g["SD"]["inputs"]["latent"] = json!(["U", 0]);
             baseline_combine(
                 &mut g,
-                json!(["BSD", 0]),
-                Some(json!(["BSD", 1])),
+                json!([base, 0]),
+                Some(json!([base, 1])),
                 json!(["D", 8]),
                 i,
             );
@@ -3373,7 +3401,8 @@ fn h3(i: &Value) -> Value {
     g["P"] = json!({"class_type":"DaSiWaH3ContinuityPublish","inputs":{"filename":[exporter,1],"ticket":["SP",2]}});
     if stream_decode(i) {
         // Keep the exact house encoding/naming settings; no IMAGE or eager audio can pull U before B7.
-        for (id, samples) in [("B7", json!(["SP", 0])), ("7", json!(["U", 0]))] {
+        let first = if multi_pass.is_some() { "5" } else { "SP" };
+        for (id, samples) in [("B7", json!([first, 0])), ("7", json!(["U", 0]))] {
             let saver = &mut g[id];
             saver["class_type"] = json!("DEAS_H3StreamVideoSave");
             let inputs = saver["inputs"].as_object_mut().unwrap();
@@ -3386,7 +3415,7 @@ fn h3(i: &Value) -> Value {
             inputs.insert("audio_vae".into(), json!(["AV", 0]));
         }
         g["7"]["inputs"]["baseline"] = json!(["B7", 1]);
-        for id in ["BSD", "SD", "PG"] {
+        for id in ["BSD", "MOD", "SD", "PG"] {
             g.as_object_mut().unwrap().remove(id);
         }
     }

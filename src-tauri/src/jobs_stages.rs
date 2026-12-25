@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Stages {
     job: String,
     nodes: BTreeMap<String, Node>,
+    /// Samplers of a multi-pass chain and the one at work: (pass, of).
+    passes: BTreeMap<String, (u64, u64)>,
+    pub(super) pass: Option<(u64, u64)>,
     unknown_failure: bool,
     finished: bool,
 }
@@ -56,6 +59,13 @@ impl Stages {
                 "withheld".into()
             },
             nodes,
+            passes: graph
+                .as_object()
+                .into_iter()
+                .flat_map(|nodes| nodes.keys())
+                .filter_map(|id| Some((id.clone(), crate::jobs_multi_pass::pass_of(graph, id)?)))
+                .collect(),
+            pass: None,
             unknown_failure: false,
             finished: false,
         }
@@ -89,6 +99,9 @@ impl Stages {
             _ => return,
         };
         let id = data[field].as_str().unwrap_or_default();
+        if kind == "executing" {
+            self.pass = self.passes.get(id).copied();
+        }
         if kind == "execution_error" && !self.nodes.contains_key(id) && !self.unknown_failure {
             self.unknown_failure = true;
             crate::logs::push(
@@ -264,6 +277,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         "KSampler" | "KSamplerAdvanced" | "SamplerCustomAdvanced" => match id {
             "R5" => "image-refine",
             "DRK" => "de-rope",
+            _ if id.starts_with("MP") => "follow-up-pass",
             _ => "sampling",
         },
         "ImageUpscaleWithModel" => "image-upscale",

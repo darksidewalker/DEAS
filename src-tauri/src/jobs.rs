@@ -640,6 +640,8 @@ impl Job {
                     value["progress"] = json!({"value":live.value,"max":live.max});
                     if let Some(unit) = live.unit {
                         value["progressUnit"] = json!(unit);
+                    } else if let Some((pass, of)) = live.stages.pass {
+                        value["samplingPass"] = json!({"pass":pass,"of":of});
                     }
                 }
                 if let Some(temporal) = &live.temporal {
@@ -2830,6 +2832,22 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
     }
     graph["6"]["inputs"]["samples"] = json!(["SEP", 0]);
     graph["F"] = json!({"class_type":"ImageFromBatch","inputs":{"image":["6",0],"batch_index":0,"length":1}});
+    if i.get("multiPass").is_some() {
+        // The face pass decodes its own picture from `U6`; without it the upscale already feeds `SEP`.
+        let last = if i.get("latentUpscale").is_some() && i.get("faceRefine").is_none() {
+            json!(["U", 0])
+        } else {
+            sampled
+        };
+        crate::jobs_multi_pass::keep_original(
+            graph,
+            &["SEP", "6", "F", "IR", "Y"],
+            json!(["5", 0]),
+            last,
+            "av_latent",
+            &i["outputPrefix"],
+        );
+    }
     if let Some(f) = i.get("faceRefine") {
         let images = graph["7"]["inputs"]["images"].clone();
         image_baseline(graph, i);
@@ -2859,6 +2877,9 @@ fn h3_edit(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String> {
         };
         graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":final_image}});
         graph["7"]["inputs"]["images"] = json!(["PG", 0]);
+    }
+    if graph.get("B7").is_some() && graph.get("PG").is_none() {
+        image_gate(graph);
     }
     if let Some(rtx) = i.get("rtxPost") {
         // The RTX stage is the video arm's `PR` node, fed the still's block under `rtx` so
@@ -2969,7 +2990,11 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     graph["B"] =
         json!({"class_type":"BasicGuider","inputs":{"model":sampling,"conditioning":["DG",0]}});
     graph["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":["DG",1]}});
-    graph["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":["5",0],"context":["DG",2]}});
+    let sampled = match i.get("multiPass") {
+        Some(m) => crate::jobs_multi_pass::follow_ups(graph, "5", m, &i["seed"]),
+        None => json!(["5", 0]),
+    };
+    graph["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":sampled,"context":["DG",2]}});
     graph["SD"] = json!({"class_type":"DaSiWaH3ContinuitySegmentDecode","inputs":{"latent":["SP",0],"vae":vae,"audio_vae":["AV",0],"context":["SP",1]}});
     // Frame 0 of that decode is the picture; every former consumer of the image decode follows it,
     // exactly as the plain still arm re-homes its own decode.
@@ -2981,6 +3006,18 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
         }
     }
     graph["F"] = json!({"class_type":"ImageFromBatch","inputs":{"image":["SD",0],"batch_index":0,"length":1}});
+    if i.get("multiPass").is_some() {
+        crate::jobs_multi_pass::keep_original(
+            graph,
+            &["SD", "F"],
+            json!(["5", 0]),
+            json!(["SP", 0]),
+            "latent",
+            &i["outputPrefix"],
+        );
+        // Not through Segment Prepare: its context would pull the last pass ahead of the Original.
+        graph["MOSD"]["inputs"]["context"] = json!(["DG", 2]);
+    }
     // Post-processing rides the Director as the video arm rides it (`jobs_video`): the upscale leg takes
     // the PREPARED latent and is handed the continuity context, the guide and the vae, and the Director's
     // own decode then decodes the upscaled latent. With a face refiner the order matters, so the refiner
@@ -3044,6 +3081,9 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     } else if let Some(picture) = refined {
         graph["PG"] = json!({"class_type":"DEAS_ImagePostprocessGate","inputs":{"baseline":["B7",0],"image":picture}});
         graph["7"]["inputs"]["images"] = json!(["PG", 0]);
+    }
+    if graph.get("B7").is_some() && graph.get("PG").is_none() {
+        image_gate(graph);
     }
     if let Some(rtx) = i.get("rtxPost") {
         // The same stage law as the plain still arm: the video arm's `PR` node through

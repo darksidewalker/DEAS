@@ -63,7 +63,9 @@ pub(crate) fn validate_video(i: &Value, family: &str) -> Result<(), String> {
         if c["capture"] == true || c["sourceId"].as_str().is_some_and(|s| !s.is_empty()) {
             return Err("multiPass: H3 Continuity stores the take straight from the Director's sampler; the node pack refuses a second sampler behind it. Turn Continuity or Multi-pass off".into());
         }
-        if crate::model_families::video_recipe(family).sigma_node.is_some()
+        if crate::model_families::video_recipe(family)
+            .sigma_node
+            .is_some()
             && m["steps"].as_u64() != Some(tail_steps(steps, denoise))
         {
             return Err(format!("multiPass.steps: {family} samples its stored {steps}-step schedule; denoise {denoise} leaves {} of them", tail_steps(steps, denoise)));
@@ -126,8 +128,7 @@ fn tail(g: &mut Value, m: &Value) -> Value {
     let steps = m["steps"].as_u64().unwrap_or(1);
     let mut z = g["Z"].clone();
     let split = |g: &mut Value, from: &str, step: u64| {
-        g["MPS"] =
-            json!({"class_type":"SplitSigmas","inputs":{"sigmas":[from,0],"step":step}});
+        g["MPS"] = json!({"class_type":"SplitSigmas","inputs":{"sigmas":[from,0],"step":step}});
         json!(["MPS", 1])
     };
     match z["class_type"].as_str().unwrap_or_default() {
