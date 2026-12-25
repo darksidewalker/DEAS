@@ -10,6 +10,7 @@
 - **Fixed: a movie with more than 32 scenes could not be saved and was gone after a restart.** Movie Maker allows 60 scenes, but the movie file accepted a film made of 32 at most. A working draft that was refused for this reason opens again if it has not been replaced since.
 - **Fixed: an edit made while Movie Maker was saving counted as saved**, so **New movie** or opening another one dropped it without asking. The same went for a scene that finished in that moment.
 - **Fixed: a scene rewrite that arrived late could be offered for the wrong scene** after its scene was removed and a new one added, and starting a new movie at the wrong moment left the planner buttons grey.
+- **Fixed: a finished Movie Maker plan was lost when you left the tab before *Apply plan*.** The outline and written scenes were kept while the plan was being written, but not once it was done. The finished plan now waits for you, also after a restart, and **New movie** or opening a saved movie asks before a plan is thrown away.
 
 ## 0.4.31
 

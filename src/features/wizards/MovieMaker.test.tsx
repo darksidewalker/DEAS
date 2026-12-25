@@ -2569,6 +2569,32 @@ it('closes its hand-over buttons while Generate runs a movie plan of its own acc
   expect([make().disabled, prepare().disabled, (q('[data-movie-run]') as HTMLButtonElement).disabled]).toEqual([false, false, false]);
 });
 
+it('a finished plan survives leaving the tab, and New or Open ask before it is thrown away', async () => {
+  llmReply = answer; llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'qwen.gguf', provider: 'local', name: 'qwen' }]);
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_movie_save' ? JSON.parse((args as { manifest: string }).manifest).id : base(command, args));
+  await prepare(false);
+  await planAll('[data-movie-plan-run]');
+  const warnings = document.querySelectorAll('[data-movie-plan-warning]').length;
+  cleanup();
+  view();
+  expect(q('[data-movie-plan-apply]')).toBeTruthy();
+  expect(document.querySelectorAll('[data-movie-plan-warning]')).toHaveLength(warnings);
+  // Saved: only the plan is left to lose.
+  fireEvent.click(q('[data-movie-save]'));
+  await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  fireEvent.click(screen.getByText('New movie'));
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(q('[data-movie-plan-apply]')).toBeTruthy();
+  ask.mockRestore();
+  fireEvent.click(q('[data-movie-plan-apply]'));
+  expect(document.querySelectorAll('[data-movie-scene-card]').length).toBeGreaterThan(0);
+  cleanup(); view();
+  expect(q('[data-movie-plan-apply]')).toBeNull();
+});
+
 /** Two planned scenes and a planner whose next call to `command` waits until `answer()`. */
 const slowPlanner = async (command: string, provider = 'local') => {
   llmReply = JSON.stringify({ lore: 'Dusk.', segments: [{ title: 'One', prompt: 'Anna runs', seconds: 5, continuous: false }, { title: 'Two', prompt: 'Ben hides', seconds: 5, continuous: false }] });

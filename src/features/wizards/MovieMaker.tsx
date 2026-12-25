@@ -59,6 +59,10 @@ type MusicPart = Pick<StoryPlan, 'music' | 'musicLyrics' | 'musicBpm'>;
 interface PlanJob { basis?: (SceneBasis | null)[]; musicBasis?: string; musicErrors?: string[]; movieId: string; mode: PlanMode; rePlaceMine?: boolean; outline: Outline; warnings: string[]; approved: boolean; written: (WrittenScene | null)[]; failed: { n: number; error: string }[]; reviewed?: boolean; fixes?: { scene: number; problem: string; fixed: boolean }[]; music?: MusicPart; musicDone: boolean }
 const JOB_KEY = 'wizards.movie.planJob';
 const isJob = (v: unknown): v is PlanJob => { const j = v as PlanJob; return !!j && typeof j === 'object' && typeof j.movieId === 'string' && (j.mode === 'suggest' || j.mode === 'write') && !!j.outline?.plan && Array.isArray(j.outline.plan.segments) && Array.isArray(j.outline.cast) && Array.isArray(j.written) && j.written.length === j.outline.plan.segments.length && (j.basis === undefined || Array.isArray(j.basis) && j.basis.length === j.written.length) && Array.isArray(j.failed) && typeof j.approved === 'boolean'; };
+/** The finished plan waiting for *Apply plan* (hours of model time): kept like the draft, for the movie it belongs to. */
+interface KeptPlan { movieId: string; mode: PlanMode; check: PlanCheck; opts: ApplyOptions; continuity: { scene: number; problem: string; fixed: boolean }[] | null }
+const CHECK_KEY = 'wizards.movie.planCheck';
+const isKeptPlan = (v: unknown): v is KeptPlan => { const k = v as KeptPlan; return !!k && typeof k === 'object' && typeof k.movieId === 'string' && (k.mode === 'suggest' || k.mode === 'write') && Array.isArray(k.check?.plan?.segments) && Array.isArray(k.check.errors) && Array.isArray(k.check.warnings) && !!k.opts && typeof k.opts === 'object' && (k.continuity === null || Array.isArray(k.continuity)); };
 const readDraft = (): MovieDraft | null => readPref<MovieDraft | null>(DRAFT_KEY, null, (v): v is MovieDraft => !!v && typeof v === 'object' && typeof (v as MovieDraft).dirty === 'boolean' && manifestProblem((v as MovieDraft).movie) === undefined);
 const languageLabel = (code: string, locale: string) => { try { return `${new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? code} (${code})`; } catch { return code; } };
 
@@ -132,7 +136,8 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   const [inputsOpen, setInputsOpen] = useState('');
   // How many scenes had no room left when a medium was marked *in every scene* (MiniMax H3 takes at most 12 references).
   const [everywhereNote, setEverywhereNote] = useState<{ path: string; scenes: number } | undefined>();
-  const [planMode, setPlanMode] = useState<PlanMode>('suggest');
+  const [keptPlan] = useState<KeptPlan | null>(() => { const k = readPref<KeptPlan | null>(CHECK_KEY, null, isKeptPlan); return k && k.movieId === restored.current?.movie.id ? k : null; });
+  const [planMode, setPlanMode] = useState<PlanMode>(keptPlan?.mode ?? 'suggest');
   const [llm, setLlm] = useState<LlmModel[] | null>(null);
   const [llmKey, setLlmKey] = useState('');
   const [contexts, setContexts] = useState<Record<string, number>>(() => readPref(CONTEXT_KEY, {}, isContexts));
@@ -150,14 +155,19 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
   /** How a plan of this mode treats existing media placements, and the movie as that plan sees it. */
   const planOpts = (mode: PlanMode, mine = rePlaceMine): ApplyOptions => mode === 'suggest' ? { replan: true, ...(mine ? { rePlaceMine: true } : {}) } : {};
   const planView = (m: MovieManifest, mode: PlanMode, mine = rePlaceMine) => withoutPlanPlacements(m, planOpts(mode, mine));
-  const [checkOpts, setCheckOpts] = useState<ApplyOptions>({});
+  const [checkOpts, setCheckOpts] = useState<ApplyOptions>(keptPlan?.opts ?? {});
   // What the continuity review of the shown proposal found (null = no review ran).
-  const [continuity, setContinuity] = useState<{ scene: number; problem: string; fixed: boolean }[] | null>(null);
+  const [continuity, setContinuity] = useState<{ scene: number; problem: string; fixed: boolean }[] | null>(keptPlan?.continuity ?? null);
   const [planning, setPlanning] = useState(false);
   const [ask, setAsk] = useState<{ host: string; chars: number; scenes: number; mode: PlanMode | 'music' } | null>(null);
   const [musicCheck, setMusicCheck] = useState<MusicCheck | null>(null);
   const [musicReplace, setMusicReplace] = useState(false);
-  const [check, setCheck] = useState<PlanCheck | null>(null);
+  const [check, setCheck] = useState<PlanCheck | null>(keptPlan?.check ?? null);
+  // Kept until it is applied, discarded or replaced; leaving the tab or restarting must not cost the whole writing run.
+  useEffect(() => {
+    if (check?.plan) writePref(CHECK_KEY, { movieId: movieRef.current.id, mode: planMode, check, opts: checkOpts, continuity } satisfies KeptPlan);
+    else forgetPref(CHECK_KEY);
+  }, [check, checkOpts, continuity, planMode]);
   const limits = segmentLimits(PLAN_FAMILY);
   const h3Models = models ? modelsForFamilies([PLAN_FAMILY], models) : [];
   // The default video model is part of the movie (its Steps/CFG belong to it); the first installed one when unset or gone.
@@ -809,9 +819,11 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     try { await saveMovie(cur.title.trim() ? cur : { ...cur, title: t('wizards.movie.untitled') }); if (draftRef.current === startDraft) { /* An edit or a finished scene that came in meanwhile is not in the file. */ if (movieRef.current === cur) { latest.current = { movie: cur, dirty: false }; setDirty(false); } setNote(t('wizards.movie.saved')); } await refresh(); }
     catch (e) { if (draftRef.current === startDraft) setError(e instanceof Error ? e.message : String(e)); }
   };
+  /** A plan being written or waiting to be applied is work too: New and Open drop it with the movie. */
+  const unsaved = () => dirty || !!jobRef.current || !!check?.plan;
   const open = async (id: string) => {
     if (isStageBusy()) return;
-    if (dirty && !window.confirm(t('wizards.movie.discard'))) return;
+    if (unsaved() && !window.confirm(t('wizards.movie.discard'))) return;
     const req = ++openSeq.current;
     setError(''); setNote('');
     setGone(null);
@@ -825,7 +837,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       void checkMovie(id).then(c => { if (draftRef.current === openedDraft) setGone(c.missing.length || c.truncated ? c : null); }, () => { if (draftRef.current === openedDraft) setError(t('wizards.movie.check.failed')); });
     } catch (e) { if (req === openSeq.current) setError(e instanceof Error ? e.message : String(e)); }
   };
-  const fresh = () => { if (isStageBusy()) return; if (dirty && !window.confirm(t('wizards.movie.discard'))) return; openSeq.current += 1; resetDraftRunState(); updateMovie(newMovie(newMovieId(), ''), false, true); setGone(null); setError(''); setNote(''); forgetPref(DRAFT_KEY); };
+  const fresh = () => { if (isStageBusy()) return; if (unsaved() && !window.confirm(t('wizards.movie.discard'))) return; openSeq.current += 1; resetDraftRunState(); updateMovie(newMovie(newMovieId(), ''), false, true); setGone(null); setError(''); setNote(''); forgetPref(DRAFT_KEY); };
   // Steps in the order a movie is made; each step says when it is done, so the next thing to do is visible.
   const steps = [
     { n: 1, key: 'idea', done: !!brief.text.trim() || !!movie.media?.length },
