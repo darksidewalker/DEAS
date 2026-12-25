@@ -20,6 +20,7 @@ const OUTPUT_LIMIT: usize = 1024 * 1024;
 const STDERR_LIMIT: usize = 16 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) static INSPECTING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+static CHOOSING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,18 +89,32 @@ pub async fn native_video_post_inspect(
     if let Err(error) = validate_title(&title) {
         return finish(id, Err(error));
     }
-    let Some(permit) = acquire() else {
+    choose(id, async move {
+        rfd::AsyncFileDialog::new()
+            .set_title(title)
+            .add_filter("Video", &["mp4", "mov", "m4v", "mkv", "webm"])
+            .pick_file()
+            .await
+            .map(|file| file.path().to_owned())
+    })
+    .await
+}
+
+/// One chooser at a time. The inspection slot is taken only once a file is chosen, so an open chooser never blocks the TVE queue.
+async fn choose(
+    id: uuid::Uuid,
+    pick: impl std::future::Future<Output = Option<std::path::PathBuf>>,
+) -> Result<Option<VideoSourceInspection>, String> {
+    let Ok(_chooser) = CHOOSING.try_acquire() else {
         return busy(id);
     };
-    let selected = rfd::AsyncFileDialog::new()
-        .set_title(title)
-        .add_filter("Video", &["mp4", "mov", "m4v", "mkv", "webm"])
-        .pick_file()
-        .await;
-    let Some(selected) = selected else {
+    let Some(selected) = pick.await else {
         return finish(id, Ok(None));
     };
-    inspect_owned(id, permit, selected.path().to_owned()).await
+    let Ok(permit) = INSPECTING.acquire().await else {
+        return busy(id);
+    };
+    inspect_owned(id, permit, selected).await
 }
 
 /// Media-panel seam: an absolute path of a file DEAS already lists (input/output roots); the same

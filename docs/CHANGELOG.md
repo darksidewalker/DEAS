@@ -44,6 +44,9 @@
 - **Fixed: one model file that was deleted outside DEAS stopped the whole Fetch.** The missing file is counted as failed and the others get their information.
 - **Fixed: Fetch could erase your own trigger words and a CivitAI link you had set by hand** after the models were moved to another drive. Both now stay with the file as long as its content is the same.
 - **Fixed: one damaged frame in a clip threw a whole finished export away.** FFmpeg mentions such a frame and carries on, but Finish, the TVE queue, Movie Maker's film and music mix and the Grid's comparison videos treated any message as a failure. The video is now kept when FFmpeg finished and the result has its full length; Logs say that a source had problems.
+- **Fixed: the TVE queue could not export a seamless loop, or any enhanced video whose length had changed.** It asked for the original length and the export refused the trim. The queue now reads the length of the enhanced file.
+- **Fixed: Stop in the TVE queue could leave the graphics card working.** Pressed while a video was still being read or uploaded, it started the job anyway; pressed just as the job began, it only looked stopped. If the backend refuses to stop, the queue says so.
+- **Fixed: a TVE queue item failed when something else was busy for a moment**, for example an open file chooser or an export started by hand. The queue now waits for its turn, and never shows another export's result as its own.
 
 ## 0.4.31
 

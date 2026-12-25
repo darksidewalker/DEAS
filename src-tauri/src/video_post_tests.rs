@@ -200,7 +200,7 @@ async fn invalid_title_reaches_shared_log_without_opening_chooser() {
 }
 #[tokio::test]
 async fn admission_refuses_concurrent_ipc_before_chooser() {
-    let permit = INSPECTING.try_acquire().unwrap();
+    let permit = CHOOSING.try_acquire().unwrap();
     let result = native_video_post_inspect("Inspect video".into()).await;
     assert!(result.unwrap_err().starts_with("VIDEO_BUSY:"));
     drop(permit);
@@ -480,4 +480,26 @@ fn an_encode_is_judged_by_its_exit_code_however_much_it_reports() {
         run_tool(noisy(0), time, &go, None).is_err(),
         "probes stay strict"
     );
+}
+#[tokio::test]
+async fn an_open_chooser_does_not_block_the_queues_inspection() {
+    let missing = tempfile::tempdir().unwrap().path().join("gone.mp4");
+    let mut during = None;
+    let mut chosen = Ok(None);
+    // Another test may hold the one chooser slot for a moment.
+    for _ in 0..200 {
+        chosen = choose(uuid::Uuid::new_v4(), async {
+            during =
+                Some(native_video_post_inspect_path(missing.to_string_lossy().into_owned()).await);
+            None
+        })
+        .await;
+        if during.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(matches!(chosen, Ok(None)));
+    let error = during.unwrap().unwrap_err();
+    assert!(!error.starts_with("VIDEO_BUSY"), "{error}");
 }
