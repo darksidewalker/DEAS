@@ -452,3 +452,32 @@ fn untagged_progressive_h3_output_blocks_post_processing_but_not_a_join() {
     v["streams"][0]["field_order"] = json!("tt");
     assert_eq!(parse(&v).unwrap().join_blockers, ["interlaced"]);
 }
+/// FFmpeg can report far more than the probe limit about one damaged source; making a video must survive that.
+#[test]
+fn an_encode_is_judged_by_its_exit_code_however_much_it_reports() {
+    let noisy = |code: u8| {
+        #[cfg(windows)]
+        let mut c = Command::new("cmd");
+        #[cfg(windows)]
+        c.args([
+            "/D",
+            "/C",
+            &format!("(for /L %i in (1,1,2000) do @echo damaged macroblock 1>&2) & exit {code}"),
+        ]);
+        #[cfg(not(windows))]
+        let mut c = Command::new("sh");
+        #[cfg(not(windows))]
+        c.args([
+            "-c",
+            &format!("i=0; while [ $i -lt 2000 ]; do echo damaged macroblock >&2; i=$((i+1)); done; exit {code}"),
+        ]);
+        c
+    };
+    let (time, go) = (Duration::from_secs(60), AtomicBool::new(false));
+    assert_eq!(run_encode(noisy(0), time, &go), Ok(true));
+    assert!(run_encode(noisy(3), time, &go).is_err());
+    assert!(
+        run_tool(noisy(0), time, &go, None).is_err(),
+        "probes stay strict"
+    );
+}

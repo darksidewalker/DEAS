@@ -611,3 +611,60 @@ fn live_tve_finish() {
     );
     println!("tags {}", probe(&out, "format_tags:stream_tags"));
 }
+
+#[test]
+fn one_damaged_frame_does_not_throw_the_whole_export_away() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let good = clip(dir.path(), "good.mp4", 4.0, "320x176", false);
+    let bad = dir.path().join("bad.mp4");
+    crate::video_post::test_damage(&good, &bad, 0.5, 1500);
+    for path in [&good, &bad] {
+        let p = plan(&request(vec![FinishClip {
+            start: 0.1,
+            ..whole(path.to_str().unwrap(), 3.8)
+        }]))
+        .unwrap();
+        let out = dir.path().join("out.mp4");
+        let made = run(&p, &out, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert!((duration(&made) - 3.7).abs() < 0.2);
+    }
+}
+
+/// One spoiled frame is accepted, also in a film of several clips; a clip that lost much of its picture is a failed export, wherever the hole is.
+#[test]
+fn an_export_that_lost_much_of_a_clip_fails() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let good = clip(dir.path(), "good.mp4", 4.0, "320x176", false);
+    let size = std::fs::metadata(&good).unwrap().len() as usize;
+    let out = dir.path().join("out.mp4");
+    for (name, from, length, fine) in [
+        ("frame", 0.5, 1500, true),
+        ("end", 0.45, size, false),
+        ("middle", 0.35, size * 3 / 10, false),
+    ] {
+        let bad = dir.path().join(format!("{name}.mp4"));
+        crate::video_post::test_damage(&good, &bad, from, length);
+        let p = plan(&request(vec![
+            FinishClip {
+                start: 0.1,
+                ..whole(bad.to_str().unwrap(), 4.0)
+            },
+            whole(good.to_str().unwrap(), 4.0),
+        ]))
+        .unwrap();
+        assert_eq!(p.verdict.mode, "encode");
+        let made = run(&p, &out, &AtomicBool::new(false), &mut |_| {});
+        assert_eq!(made.is_ok(), fine, "{name}: {made:?}");
+    }
+    assert!(std::fs::read_dir(dir.path()).unwrap().all(|e| !e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .contains("partial")));
+}

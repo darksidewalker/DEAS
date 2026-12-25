@@ -1,7 +1,7 @@
 //! Movie Maker music bed (UX-22d5b): mixes one music file onto the joined film with FFmpeg. The video stream is copied (never
 //! re-encoded), the music is looped and cut to the film's length with a fade-out and ducked by the film's own sound when it has any
 //! (the speech H3 generated stays audible), and the result is written next to the film under a fresh name — nothing is overwritten.
-use crate::video_post::{inspect_source, run_tool};
+use crate::video_post::{complete, inspect_source, run_encode, run_tool, stream_facts};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -216,12 +216,22 @@ pub fn mix(req: &MixRequest, cancel: &AtomicBool) -> Result<MixResult, String> {
     let mut command = Command::new("ffmpeg");
     command.args(args(&p, &partial));
     let _ = std::fs::remove_file(&partial);
-    let result = run_tool(
+    let result = run_encode(
         command,
         Duration::from_secs(600 + (p.seconds * 4.0) as u64),
         cancel,
-        None,
-    );
+    )
+    .and_then(|messages| {
+        // The picture is copied, so the result has the film's own frames.
+        let whole = || {
+            stream_facts(&p.film, "v:0")
+                .is_some_and(|film| complete(&partial, p.seconds, film.seconds * film.rate))
+        };
+        if messages && !whole() {
+            return Err("MOVIE_MIX_FFMPEG".into());
+        }
+        Ok(())
+    });
     if let Err(e) = result {
         let _ = std::fs::remove_file(&partial);
         return Err(if e.starts_with("VIDEO_TOOL_MISSING") {

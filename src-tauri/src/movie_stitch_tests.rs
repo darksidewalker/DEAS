@@ -189,6 +189,37 @@ fn a_real_stitch_crossfades_and_cuts_and_never_overwrites() {
         .contains("partial")));
 }
 
+#[test]
+fn a_film_that_lost_much_of_a_clip_fails_and_one_spoiled_frame_does_not() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // Without sound the film gets silence of the full length, so the missing picture does not show in how long it is.
+    let good = clip(dir.path(), "good.mp4", 4.0, true);
+    let bad = dir.path().join("bad.mp4");
+    for blend in [None, Some(0.5)] {
+        let film = |bad: &Path| {
+            stitch(
+                &StitchRequest {
+                    clips: [bad, good.as_path()]
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect(),
+                    blends: vec![blend],
+                },
+                &AtomicBool::new(false),
+            )
+            .map(|r| r.seconds)
+        };
+        crate::video_post::test_damage(&good, &bad, 0.5, 1500);
+        assert!(film(&bad).is_ok(), "one frame, {blend:?}");
+        // FFmpeg itself gives up when most of a clip is gone; with less it reports success.
+        crate::video_post::test_damage(&good, &bad, 0.7, usize::MAX);
+        assert_eq!(film(&bad), Err("MOVIE_STITCH_FFMPEG".into()), "{blend:?}");
+    }
+}
+
 /// A film that could not get its name is kept, and the next try leaves it alone.
 #[test]
 fn the_next_try_does_not_delete_a_film_that_was_kept() {

@@ -43,6 +43,7 @@
 - **Fixed: files that arrived after Cancel and Resume were not listed.** The Library and Studio now show them without a manual refresh.
 - **Fixed: one model file that was deleted outside DEAS stopped the whole Fetch.** The missing file is counted as failed and the others get their information.
 - **Fixed: Fetch could erase your own trigger words and a CivitAI link you had set by hand** after the models were moved to another drive. Both now stay with the file as long as its content is the same.
+- **Fixed: one damaged frame in a clip threw a whole finished export away.** FFmpeg mentions such a frame and carries on, but Finish, the TVE queue, Movie Maker's film and music mix and the Grid's comparison videos treated any message as a failure. The video is now kept when FFmpeg finished and the result has its full length; Logs say that a source had problems.
 
 ## 0.4.31
 

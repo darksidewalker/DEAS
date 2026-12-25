@@ -2,7 +2,7 @@
 //! *Blend* — a crossfade of picture (`xfade`) and sound (`acrossfade`) — and hard cuts (`concat`) elsewhere. Without blends the Join
 //! clips recipe on the backend stays the stitcher. Every clip is brought to the first clip's canvas, 24 fps and 48 kHz stereo; a clip
 //! without sound gets silence of its own length. The result is written next to the first clip under a fresh name, never overwriting.
-use crate::video_post::{inspect_source, run_tool};
+use crate::video_post::{complete, inspect_source, run_encode, stream_facts};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -208,6 +208,14 @@ pub fn args(p: &Plan, output: &Path) -> Vec<std::ffi::OsString> {
     a.push(output.into());
     a
 }
+/// The frames the film has when no clip lost any (24 fps, the picture's own length of each clip).
+fn film_frames(p: &Plan) -> Option<f64> {
+    let mut seconds = -p.blends.iter().flatten().sum::<f64>();
+    for c in &p.clips {
+        seconds += stream_facts(&c.path, "v:0")?.seconds;
+    }
+    Some(seconds * 24.0)
+}
 /// `film.mp4`, then `film-2.mp4` …, next to the first clip; never an existing file.
 fn fresh_names(first: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     (1..200).map(move |n| {
@@ -225,12 +233,17 @@ pub fn stitch(req: &StitchRequest, cancel: &AtomicBool) -> Result<StitchResult, 
     let partial = crate::publish::partial(folder, "film", "mp4");
     let mut command = Command::new("ffmpeg");
     command.args(args(&p, &partial));
-    let result = run_tool(
+    let result = run_encode(
         command,
         Duration::from_secs(900 + (p.seconds * 20.0) as u64),
         cancel,
-        None,
-    );
+    )
+    .and_then(|messages| {
+        if messages && !film_frames(&p).is_some_and(|n| complete(&partial, p.seconds, n)) {
+            return Err("MOVIE_STITCH_FFMPEG".into());
+        }
+        Ok(())
+    });
     if let Err(e) = result {
         let _ = std::fs::remove_file(&partial);
         return Err(if e.starts_with("VIDEO_TOOL_MISSING") {

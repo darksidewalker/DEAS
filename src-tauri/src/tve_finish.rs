@@ -5,7 +5,7 @@
 //! at a time in the background; progress comes from FFmpeg's `-progress` file, Stop kills the owned process, and the result is
 //! written next to the chosen name, never replacing an existing file. Uses the same owned-process runner as Movie Maker's
 //! stitch (`movie_stitch.rs`) and the TVE source inspection.
-use crate::video_post::{inspect_source, run_probe, run_tool};
+use crate::video_post::{complete, inspect_source, run_encode, run_probe, stream_facts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -487,6 +487,24 @@ pub fn progress_seconds(text: &str) -> Option<f64> {
         .map(|us| us / 1_000_000.0)
 }
 
+/// The frames the result has when no clip lost any: copied clips keep their own rate, encoded ones get the first clip's.
+fn planned_frames(p: &Plan) -> Option<f64> {
+    let first = &p.clips.first()?.1;
+    let rate = first.fps_numerator as f64 / first.fps_denominator as f64;
+    let mut frames = 0.0;
+    for (clip, _) in &p.clips {
+        let source = stream_facts(Path::new(&clip.path), "v:0")?;
+        let seconds = (clip.end.min(source.seconds) - clip.start).max(0.0);
+        frames += seconds
+            * if p.verdict.mode == "copy" {
+                source.rate
+            } else {
+                rate
+            };
+    }
+    Some(frames)
+}
+
 /// Runs a planned job to `target` (or the next free name), reporting progress 0–1. Blocking.
 pub fn run(
     p: &Plan,
@@ -516,7 +534,7 @@ pub fn run(
     let timeout = Duration::from_secs(900 + (p.verdict.seconds * 30.0) as u64);
     let total = p.verdict.seconds.max(0.001);
     let result = std::thread::scope(|scope| {
-        let worker = scope.spawn(|| run_tool(command, timeout, cancel, None));
+        let worker = scope.spawn(|| run_encode(command, timeout, cancel));
         while !worker.is_finished() {
             if let Some(done) = std::fs::read_to_string(&progress_file)
                 .ok()
@@ -529,6 +547,13 @@ pub fn run(
         worker
             .join()
             .unwrap_or_else(|_| Err("TVE_FINISH_FFMPEG".into()))
+    })
+    .and_then(|messages| {
+        if messages && !planned_frames(p).is_some_and(|n| complete(&partial, p.verdict.seconds, n))
+        {
+            return Err("TVE_FINISH_FFMPEG".into());
+        }
+        Ok(())
     });
     if let Err(e) = result {
         let _ = std::fs::remove_file(&partial);
@@ -578,20 +603,15 @@ pub fn preview(p: &Plan, index: usize, at: f64, output: &Path) -> Result<(), Str
     a.push(output.into());
     let mut command = Command::new("ffmpeg");
     command.args(a);
-    run_tool(
-        command,
-        Duration::from_secs(30),
-        &AtomicBool::new(false),
-        None,
-    )
-    .map(|_| ())
-    .map_err(|e| {
-        if e.starts_with("VIDEO_TOOL_MISSING") {
-            fail("TVE_FINISH_TOOL")
-        } else {
-            fail("TVE_FINISH_FFMPEG")
-        }
-    })
+    run_encode(command, Duration::from_secs(30), &AtomicBool::new(false))
+        .map(|_| ())
+        .map_err(|e| {
+            if e.starts_with("VIDEO_TOOL_MISSING") {
+                fail("TVE_FINISH_TOOL")
+            } else {
+                fail("TVE_FINISH_FFMPEG")
+            }
+        })
 }
 
 // ── job and commands ─────────────────────────────────────────────────────────
