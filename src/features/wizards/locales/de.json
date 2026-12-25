@@ -449,6 +449,7 @@
   "wizards.movie.plan.outlineOpened": "Szene 1 eröffnet den Film und hat keinen Übergang: Ihr nahtloser Anschluss oder ihre Überblendung wurde entfernt.",
   "wizards.movie.plan.outlineSeamCut": "Jetzt ein Schnitt: Szene {scenes}. Ein nahtloser Anschluss braucht MiniMax H3 auf beiden Seiten.",
   "wizards.movie.plan.outlineOrphaned": "{names}: nur in der entfernten Szene platziert. Der fertige Plan platziert es neu oder sagt, dass es nicht platziert ist.",
+  "wizards.movie.plan.mediaGone": "Nicht mehr in den Medien, aber in diesen Szenen eingeplant: {files}. Die Szenen entstehen ohne sie; keine andere Datei rückt nach. Füge die Datei wieder hinzu, um sie zu verwenden.",
   "wizards.movie.plan.outlineOrderWrite": "Diese Gliederung schreibt deine eigenen Szenen, daher bleiben Anzahl und Reihenfolge. Um Szenen hinzuzufügen, zu entfernen oder zu verschieben, verwirf die Gliederung, ändere die Zeitleiste und plane erneut aus deinen Szenen.",
   "wizards.movie.plan.outlineOrderFollows": "Ein fertiger Clip, deine eigenen Eingaben und eigene Modell- oder Einstellungswerte einer Szene wandern mit ihrer Szene mit und verschwinden auch mit ihr. Der Film selbst ändert sich erst, wenn du den fertigen Plan anwendest.",
   "wizards.movie.plan.outlineOrderChain": "Szene {n} setzt den Clip der Szene davor fort: Die beiden bleiben zusammen.",

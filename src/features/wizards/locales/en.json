@@ -449,6 +449,7 @@
   "wizards.movie.plan.outlineOpened": "Scene 1 opens the film and has no transition: its seamless join or blend was removed.",
   "wizards.movie.plan.outlineSeamCut": "Now a cut: scene {scenes}. A seamless join needs MiniMax H3 on both sides.",
   "wizards.movie.plan.outlineOrphaned": "{names}: placed only in the removed scene. The finished plan places it anew, or says that it is not placed.",
+  "wizards.movie.plan.mediaGone": "No longer in the media, but planned in these scenes: {files}. The scenes are made without it; no other file takes its place. Add the file again to use it.",
   "wizards.movie.plan.outlineOrderWrite": "This outline writes your own scenes, so their number and order stay. To add, remove or move scenes, discard the outline, change the timeline and plan from your scenes again.",
   "wizards.movie.plan.outlineOrderFollows": "A made clip, your own inputs and a scene's own model or settings move and go with their scene. The movie itself changes only when you apply the finished plan.",
   "wizards.movie.plan.outlineOrderChain": "Scene {n} continues the clip of the scene before it: the two stay together.",

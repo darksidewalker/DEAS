@@ -34,6 +34,7 @@ export function withinH3References(kinds: readonly (string | undefined)[]): bool
   const n = (k: string) => kinds.filter(x => x === k).length;
   return kinds.length <= 12 && n('image') <= 9 && n('video') <= 3 && n('audio') <= 3;
 }
+export const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
 const segs = (m: MovieManifest) => m.items.filter(i => i.kind === 'segment');
 /** What the planner is told about a scene's inputs: kinds, roles, labels and the user's own notes — never a file or its name. */
@@ -313,6 +314,15 @@ export function goneMedia(m: MovieManifest, segments: readonly Pick<PlannedSegme
   const out = new Map<string, number[]>();
   segments.forEach((s, n) => { for (const i of s.inputs ?? []) if (!mediumAt(m, i.media)) out.set(i.media, [...out.get(i.media) ?? [], n + 1]); });
   return [...out].map(([path, scenes]) => ({ path, scenes }));
+}
+/**
+ * A plan as it was stored up to 0.4.32, when a planned medium was its position in the pool. `m` is the movie stored with it. A position
+ * without a medium becomes the name the planner used (`m3`), so that it is reported as missing instead of guessed.
+ */
+export function planWithPaths(plan: StoryPlan, m: MovieManifest): StoryPlan {
+  const old = (i: { media: unknown }) => typeof i.media === 'number';
+  if (!plan.segments.some(s => s.inputs?.some(old))) return plan;
+  return { ...plan, segments: plan.segments.map(s => s.inputs?.some(old) ? { ...s, inputs: s.inputs.map(i => old(i) ? { ...i, media: (m.media ?? [])[Number(i.media)]?.path ?? `m${Number(i.media) + 1}` } : i) } : s) };
 }
 /** The scene inputs a placement gives, built from the pool (a reference carries the medium's note as its description). */
 export function plannedInputs(m: MovieManifest, list: readonly PlannedInput[] | undefined): SceneInputs | undefined {

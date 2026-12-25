@@ -7,7 +7,7 @@
  * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
  */
 import { familyAt, sceneFamily, MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
-import { fitPlan, checkPlan, extractJson, goneMedia, mediumAt, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
+import { fitPlan, checkPlan, extractJson, fileName, goneMedia, mediumAt, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
 
 /** Context windows the planner can ask for (the native side accepts exactly these). */
 export const CONTEXT_CHOICES = [4096, 8192, 16384, 32768] as const;
@@ -435,16 +435,8 @@ export function composePlan(m: MovieManifest, o: Outline, written: readonly (Wri
     ...(mode === 'suggest' && music && (music.music || music.musicLyrics || music.musicBpm) ? { music: { ...(music.music ? { style: music.music } : {}), ...(music.musicLyrics ? { lyrics: music.musicLyrics } : {}), ...(music.musicBpm ? { bpm: music.musicBpm } : {}) } } : {}),
   };
   const check = checkPlan(raw, m, limits, mode);
-  const gone = goneMedia(m, o.plan.segments).map(x => `${x.path.split(/[\\/]/).pop()} is no longer in the media: scene ${x.scenes.join(', ')} ${x.scenes.length > 1 ? 'were' : 'was'} planned with it and ${x.scenes.length > 1 ? 'are' : 'is'} written without it.`);
+  const gone = goneMedia(m, o.plan.segments).map(x => `${fileName(x.path)} is no longer in the media: scene ${x.scenes.join(', ')} ${x.scenes.length > 1 ? 'were' : 'was'} planned with it and ${x.scenes.length > 1 ? 'are' : 'is'} written without it.`);
   return gone.length ? { ...check, warnings: [...gone, ...check.warnings] } : check;
-}
-/**
- * An outline as it was stored up to 0.4.31, when a planned medium was its position in the pool. `m` is the movie stored with it. A
- * position without a medium becomes the name the planner used (`m3`), so that it is reported as missing instead of guessed.
- */
-export function outlineWithPaths(o: Outline, m: MovieManifest): Outline {
-  if (!o.plan.segments.some(s => s.inputs?.some(i => typeof i.media !== 'string'))) return o;
-  return { ...o, plan: { ...o.plan, segments: o.plan.segments.map(s => s.inputs ? { ...s, inputs: s.inputs.map(i => typeof i.media === 'string' ? i : { ...i, media: (m.media ?? [])[i.media as number]?.path ?? `m${Number(i.media) + 1}` }) } : s) } };
 }
 
 // --- a single scene rewritten on its own ----------------------------------------------------------------------------------------------

@@ -449,6 +449,7 @@
   "wizards.movie.plan.outlineOpened": "1. sahne filmi açar ve geçişi yoktur: kesintisiz bağlantısı veya karışımı kaldırıldı.",
   "wizards.movie.plan.outlineSeamCut": "Artık kesme: {scenes}. sahne. Kesintisiz bağlantı için iki tarafta da MiniMax H3 gerekir.",
   "wizards.movie.plan.outlineOrphaned": "{names}: yalnızca kaldırılan sahneye yerleştirilmişti. Bitmiş plan onu yeniden yerleştirir veya yerleştirilmediğini bildirir.",
+  "wizards.movie.plan.mediaGone": "Medyadan kaldırıldı ama şu sahnelerde planlanmıştı: {files}. Sahneler bu dosya olmadan yapılır, yerini başka bir dosya almaz. Kullanmak için dosyayı yeniden ekle.",
   "wizards.movie.plan.outlineOrderWrite": "Bu taslak kendi sahnelerini yazar, bu yüzden sayıları ve sıraları korunur. Sahne eklemek, kaldırmak veya taşımak için taslaktan vazgeç, zaman çizelgesini değiştir ve sahnelerinden yeniden planla.",
   "wizards.movie.plan.outlineOrderFollows": "Oluşturulmuş klip, kendi girdileriniz ve sahnenin kendi modeli ya da ayarları sahnesiyle birlikte taşınır ve onunla birlikte kaldırılır. Filmin kendisi yalnızca bitmiş planı uyguladığınızda değişir.",
   "wizards.movie.plan.outlineOrderChain": "Sahne {n}, önceki sahnenin klibini sürdürür: ikisi birlikte kalır.",

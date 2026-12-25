@@ -449,6 +449,7 @@
   "wizards.movie.plan.outlineOpened": "シーン 1 は映画の冒頭なので切り替えがありません。シームレス接続またはブレンドは解除されました。",
   "wizards.movie.plan.outlineSeamCut": "カットに変更されました：シーン {scenes}。シームレス接続には前後とも MiniMax H3 が必要です。",
   "wizards.movie.plan.outlineOrphaned": "{names}：削除したシーンにだけ配置されていました。完成したプランで改めて配置されるか、未配置と表示されます。",
+  "wizards.movie.plan.mediaGone": "メディアから削除されましたが、次のシーンで使う予定でした：{files}。このファイルなしでシーンを作成し、別のファイルで置き換えることはありません。使うにはもう一度追加してください。",
   "wizards.movie.plan.outlineOrderWrite": "このアウトラインはあなたのシーンを書くため、数と順序は変わりません。シーンを追加・削除・移動するには、アウトラインを破棄してタイムラインを変更し、自分のシーンからもう一度プランを作成してください。",
   "wizards.movie.plan.outlineOrderFollows": "作成済みのクリップ、自分で設定した入力、シーン独自のモデルや設定は、シーンと一緒に移動し、シーンを削除すると一緒になくなります。映画自体が変わるのは、完成したプランを適用したときだけです。",
   "wizards.movie.plan.outlineOrderChain": "シーン {n} は直前のシーンのクリップの続きなので、この2つは離せません。",

@@ -449,6 +449,7 @@
   "wizards.movie.plan.outlineOpened": "场景 1 是影片开头，没有转场：其无缝衔接或叠化已移除。",
   "wizards.movie.plan.outlineSeamCut": "现在改为直接切换：场景 {scenes}。无缝衔接要求前后两侧都使用 MiniMax H3。",
   "wizards.movie.plan.outlineOrphaned": "{names}：仅放置在被删除的场景中。完成的计划会重新放置它，或说明它未被放置。",
+  "wizards.movie.plan.mediaGone": "已从媒体中移除，但仍计划用于以下场景：{files}。这些场景将在没有该文件的情况下制作，不会用其他文件替代。如需使用，请重新添加该文件。",
   "wizards.movie.plan.outlineOrderWrite": "此大纲写的是你自己的场景，因此数量和顺序保持不变。要添加、删除或移动场景，请放弃大纲，修改时间线后再根据你的场景规划。",
   "wizards.movie.plan.outlineOrderFollows": "已生成的片段、你自己的输入以及场景自带的模型或设置会随场景一起移动，删除场景时也会一起移除。只有应用完成的计划时，影片本身才会改变。",
   "wizards.movie.plan.outlineOrderChain": "场景 {n} 延续前一个场景的片段，因此两者必须在一起。",

@@ -2177,7 +2177,7 @@ it('outline warnings follow added, removed, moved and resized scenes: no wrong s
   fireEvent.click(q('[data-movie-plan-run]'));
   await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
   const warnings = () => [...document.querySelectorAll('[data-movie-plan-warning]')].map(x => x.textContent!).filter(w => !w.startsWith('Prompt Forge'));
-  const clip = (n: number) => `Segment ${n}: m1 is not a picture, so it is used as a reference instead of a frame.`;
+  const clip = (n: number) => `Segment ${n}: run.mp4 is not a picture, so it is used as a reference instead of a frame.`;
   const fitted = 'Scene lengths adjusted to 18 s in total (the planner gave 15 s).';
   expect(warnings()).toEqual([clip(2), fitted]);
   fireEvent.click(row(2, '[data-movie-outline-up]')); // same scenes, same total: the note moves with its scene
@@ -2551,6 +2551,35 @@ it('a plan stopped by the released version (no edit information) is editable the
   type(await waitFor(() => { const el = q('[data-movie-media-note]'); expect(el).toBeTruthy(); return el; }), 'Anna in a red coat');
   expect(marks()).toBe('written again -');
   expect(rewriteNote()).toContain('Scenes 2: their media, inputs or video model changed.');
+});
+
+it('plans stored by 0.4.32 with media positions still open; a removed medium is named and no other file takes its place', async () => {
+  const m = addMedia(setBrief(newMovie('movie-pos', 'Chase'), { story: 'Anna runs.' }), [{ path: '/in/anna.png', media: 'image' }, { path: '/in/castle.png', media: 'image' }]);
+  const segments = ['One', 'Two'].map((title, n) => ({ title, prompt: `${title} happens`, seconds: 5, continuous: false, dialogue: [], inputs: [{ media: n, role: 'reference' }] }));
+  const store = (key: string, value: unknown) => localStorage.setItem(`deas.pref.wizards.movie.${key}`, JSON.stringify(value));
+  const removeAnna = () => fireEvent.click(q('[data-movie-media-remove][aria-label*="anna.png"]'));
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  // The outline being written.
+  store('draft', { movie: m, dirty: true });
+  store('planJob', { movieId: 'movie-pos', mode: 'suggest', outline: { plan: { lore: 'Dusk.', segments }, cast: [] }, warnings: [], approved: true, written: [{ prompt: 'Text one', dialogue: [] }, null], failed: [], musicDone: true });
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
+  const media = (n: number) => row(n, '[data-movie-outline-media]').textContent;
+  expect([media(1), media(2), q('[data-movie-plan-gone]')]).toEqual(['Media: anna.png (Reference)', 'Media: castle.png (Reference)', null]);
+  removeAnna();
+  expect([media(1), media(2)]).toEqual(['Media: no media (text to video)', 'Media: castle.png (Reference)']);
+  expect(q('[data-movie-plan-gone]').textContent).toContain('anna.png (1)');
+  expect(marks()).toBe('again -'); // scene 1 was written with the picture
+  cleanup(); localStorage.clear();
+  // The finished plan waiting to be applied.
+  store('draft', { movie: m, dirty: true });
+  store('planCheck', { movieId: 'movie-pos', mode: 'suggest', check: { plan: { lore: 'Dusk.', segments }, errors: [], warnings: [] }, opts: { replan: true }, continuity: null });
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect(q('[data-movie-plan-apply]')).toBeTruthy());
+  removeAnna();
+  expect(q('[data-movie-plan-gone]').textContent).toContain('anna.png (1)');
+  fireEvent.click(q('[data-movie-plan-apply]'));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem('deas.pref.wizards.movie.draft')!).movie.items.filter((i: any) => i.kind === 'segment').map((i: any) => i.inputs?.refs?.map((r: any) => r.path))).toEqual([undefined, ['/in/castle.png']]));
 });
 
 it('one scene can be rewritten by the planner; the suggestion replaces the text only when applied', async () => {

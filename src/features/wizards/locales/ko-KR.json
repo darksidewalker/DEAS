@@ -449,6 +449,7 @@
   "wizards.movie.plan.outlineOpened": "장면 1은 영화의 시작이라 전환이 없습니다. 매끄러운 연결 또는 블렌드를 제거했습니다.",
   "wizards.movie.plan.outlineSeamCut": "컷으로 바뀐 장면: {scenes}. 매끄러운 연결에는 양쪽 모두 MiniMax H3가 필요합니다.",
   "wizards.movie.plan.outlineOrphaned": "{names}: 삭제한 장면에만 배치되어 있었습니다. 완성된 계획에서 다시 배치하거나 배치되지 않았다고 알려 줍니다.",
+  "wizards.movie.plan.mediaGone": "미디어에서 삭제되었지만 다음 장면에 계획되어 있습니다: {files}. 장면은 이 파일 없이 만들어지며 다른 파일로 대체되지 않습니다. 사용하려면 파일을 다시 추가하세요.",
   "wizards.movie.plan.outlineOrderWrite": "이 개요는 직접 만든 장면을 작성하므로 장면 수와 순서가 유지됩니다. 장면을 추가, 삭제 또는 이동하려면 개요를 버리고 타임라인을 변경한 다음 내 장면으로 다시 계획하세요.",
   "wizards.movie.plan.outlineOrderFollows": "만들어진 클립, 직접 지정한 입력, 장면의 자체 모델이나 설정은 해당 장면과 함께 이동하고 함께 사라집니다. 영화 자체는 완성된 계획을 적용할 때만 바뀝니다.",
   "wizards.movie.plan.outlineOrderChain": "장면 {n}은(는) 바로 앞 장면의 클립을 이어 가므로 두 장면은 떨어질 수 없습니다.",

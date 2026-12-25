@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { WANTED_LIMITS, type MovieManifest, type SegmentLimits } from '../../lib/movieManifest';
-import type { PlanMode } from '../../lib/movieStory';
+import { fileName, mediumAt, type PlanMode } from '../../lib/movieStory';
 import { transitionOf, type Outline, type Transition } from '../../lib/moviePlanSteps';
 import { OUTLINE_LIMITS, addOutlineScene, canBeSeamless, editOutlineCast, editOutlineScene, moveOutlineScene, outlineAddBlock, outlineChained, outlineFixed, outlineMoveBlock, outlineRemoveBlock, removeOutlineScene, sceneLosses, setOutlineTransition, snapSeconds, type OutlineBlock, type OutlineChange, type SceneLoss } from '../../lib/movieOutlineEdit';
 
@@ -46,7 +46,7 @@ export function MovieOutlineEditor({ outline, movie, mode, limits, written, fail
     setNotice([said,
       change.opened ? t('wizards.movie.plan.outlineOpened') : '',
       change.cut.length ? t('wizards.movie.plan.outlineSeamCut', { scenes: change.cut.join(', ') }) : '',
-      change.orphaned.length ? t('wizards.movie.plan.outlineOrphaned', { names: change.orphaned.map(k => k.split(/[\\/]/).pop() ?? '').join(', ') }) : '',
+      change.orphaned.length ? t('wizards.movie.plan.outlineOrphaned', { names: change.orphaned.map(fileName).join(', ') }) : '',
     ].filter(Boolean).join(' '));
     focus.current = { scene, fields };
     onChange(change.outline, change.from);
@@ -111,6 +111,7 @@ export function MovieOutlineEditor({ outline, movie, mode, limits, written, fail
           </span>}
         </div>
         <textarea data-movie-outline-beat aria-label={t('wizards.movie.plan.segPrompt')} rows={2} maxLength={OUTLINE_LIMITS.beat} value={s.prompt} onChange={e => edit(editOutlineScene(outline, n, { prompt: e.target.value }))}/>
+        {!!s.inputs?.length && <span className="forge-note" data-movie-outline-media>{t('wizards.movie.plan.rowMedia', { media: s.inputs.filter(i => mediumAt(movie, i.media)).map(i => `${fileName(i.media)} (${t(`studio.run.video.roles.${i.role}`)})`).join(', ') || t('wizards.movie.plan.placedNone') })}</span>}
         {state && <span className="forge-note movie-outline-mark" data-movie-outline-mark={state}>{state === 'written' ? '✓' : '↻'} {t(state === 'written' ? 'wizards.movie.plan.sceneWritten' : 'wizards.movie.plan.sceneAgain')}</span>}
         {error && <span className="error-message" data-movie-outline-failed>{error}</span>}
       </li>; })}</ol>

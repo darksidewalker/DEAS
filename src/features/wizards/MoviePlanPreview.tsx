@@ -1,8 +1,13 @@
 import { useI18n } from '../../i18n/I18nProvider';
-import { mediumAt, musicDiff, planRows, type ApplyOptions, type PlanRow, type StoryPlan, sceneActualSeconds } from '../../lib/movieStory';
+import { fileName, goneMedia, mediumAt, musicDiff, planRows, type ApplyOptions, type PlanRow, type StoryPlan, sceneActualSeconds } from '../../lib/movieStory';
 import type { MovieManifest } from '../../lib/movieManifest';
 
-const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+/** Media the plan places that are no longer in the media, by name with their scenes: those scenes are made without them, never with another file. */
+export function MovieGoneMedia({ movie, segments }: { movie: MovieManifest; segments: StoryPlan['segments'] }) {
+  const { t } = useI18n();
+  const gone = goneMedia(movie, segments);
+  return gone.length ? <p className="error-message" role="status" data-movie-plan-gone>{t('wizards.movie.plan.mediaGone', { files: gone.map(x => `${fileName(x.path)} (${x.scenes.join(', ')})`).join('; ') })}</p> : null;
+}
 
 /**
  * The proposal in full before anything changes (UX-22d8): the story bible, then every scene as the film would have it — status (new /
