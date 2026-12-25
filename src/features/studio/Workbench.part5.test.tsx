@@ -701,6 +701,18 @@ test.each(['i2v','ref2v','v2v'])('legacy Video preference %s remains readable an
  expect(uploadInput).not.toHaveBeenCalled();expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
 
+test.each([['i2i','image'],['cover','music'],[undefined,'image']])('a stored mode %s shows the %s entry, is written back unchanged and never runs without its input',async(stored,entry)=>{
+ vi.mocked(scanModels).mockResolvedValue([...yue2Models]);vi.mocked(checkRecipePrerequisites).mockResolvedValue(musicEvidence());
+ vi.mocked(invoke).mockImplementation(async command=>command==='native_jobs_history'?{schemaVersion:1,records:[],readOnly:false,error:null}:{path:'/input',parent:'/',entries:[],truncated:false});
+ if(stored)localStorage.setItem('deas.pref.studio.run.pipeline',JSON.stringify(stored));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',input:'/input'}}/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector('[data-model-picker]')?.textContent).toContain(entry==='music'?'yue2_3b':'a.safetensors'));
+ expect(document.querySelector('[data-pipeline]')).toHaveProperty('value',entry);
+ expect(captureStudioSettings()['studio.run.pipeline']).toBe(stored??'t2i');
+ if(stored)expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
+ expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
 test('H3 RefMods survive switching to LTX, block unsupported Run and can be removed explicitly',async()=>{
  const {view,props}=await roleVideoFixture('minimax-h3');
  fireEvent.click(document.querySelector('[data-open-references]')!);
