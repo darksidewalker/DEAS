@@ -2,6 +2,8 @@
 
 ## 0.4.33 (unreleased)
 
+- **Changed: Mood says when a light redraw needs a description (PLAN UX-22).** With **Redraw lightly** and an empty *What is in the picture*, the form warns that people or objects can be replaced or lost. Real runs on Krea 2 showed both.
+- **Fixed: Mood's *Stained glass* restyles the whole picture.** On two of three pictures Qwen put a stained glass window into the background instead.
 - **Added: look at the faces before refining them (PLAN P-03).** *H3 Face-Refiner* → **Show the faces first** lists every face of the shown video per shot, with pictures, height and time on screen. Untick a face or a whole shot and **Refine faces** leaves it as it is. The preview loads no H3 model and changes nothing. See [Studio](STUDIO.md#h3-face-refinement).
 - **Changed: face refinement needs less RAM (PLAN P-03).** *Refine faces after H3 generation* blends the refined faces in on the way into the encoder instead of holding a second full copy of the video, when nothing follows it. **Refine faces** saves one window copy too. Faces below the minimum size are now sorted out before their full-size masks are made.
 - **Added: refine ordinary clips later (PLAN V-20, issue #96).** **Post-Processing → Refine later (drafts) → Keep a draft of each clip** (off by default) saves each MiniMax H3 clip as the model made it. **Refine a kept draft** finishes it as often as you like; **Delete this draft** frees the space.
