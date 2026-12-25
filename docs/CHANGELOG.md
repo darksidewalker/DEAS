@@ -28,6 +28,7 @@
 - **Fixed: a new output could already have stars, notes and a *posted* mark.** They belonged to a deleted file with the same name. They now wait for that file and return when it is restored.
 - **Fixed: Retry in Chat deleted the old answer before there was a new one.** With the LLM server off, the good answer, its prompt and the link to its picture were gone. The old answer now stays until the new one is there.
 - **Fixed: renaming or pinning a chat while it answers** was undone when the answer was finished.
+- **Fixed: a failed or stopped *Draw again* in Chat removed the picture that was already there.** The picture now stays and the reason is shown below it.
 
 ## 0.4.31
 

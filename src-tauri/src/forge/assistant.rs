@@ -1643,7 +1643,18 @@ pub fn record_render(
         (None, None) => "[The picture was not drawn.]".into(),
     };
     let had = prompt.picture.is_some();
-    prompt.picture = Some(result);
+    // Drawn again without a new picture: the one from before stays, with the reason.
+    let kept = prompt
+        .picture
+        .take()
+        .filter(|old| old.path.is_some() && result.path.is_none());
+    prompt.picture = Some(match kept {
+        Some(old) => RenderResult {
+            error: result.error,
+            ..old
+        },
+        None => result,
+    });
     if !had {
         message.content = format!("{}\n\n{note}", message.content.trim_end());
     }
@@ -2793,6 +2804,17 @@ mod tests {
             .content
             .ends_with("[The picture was drawn: 1344×768, anima-v1.safetensors, seed 7.]"));
         assert!(record_render(&root, &id, first.at, 3, RenderResult::default()).is_err());
+        // "Draw again" that fails says why and leaves the picture drawn before.
+        let failed = RenderResult {
+            error: Some("stopped".into()),
+            ..RenderResult::default()
+        };
+        let after = record_render(&root, &id, first.at, 0, failed).unwrap();
+        let picture = after.prompts[0].picture.as_ref().unwrap();
+        assert_eq!(picture.path.as_deref(), Some("C:/out/a.png"));
+        assert_eq!((picture.width, picture.height), (1344, 768));
+        assert_eq!(picture.error.as_deref(), Some("stopped"));
+        assert_eq!(after.content, recorded.content);
 
         // same_prompt draws that prompt again without a writer call.
         let (url, _rx, server) =
