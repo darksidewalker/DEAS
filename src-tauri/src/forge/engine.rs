@@ -443,6 +443,9 @@ pub async fn write(
                 e.to_string()
             }
         })?;
+    if reply.truncated {
+        warnings.push(CUT_OFF.into());
+    }
 
     if !refused {
         post_process(
@@ -476,6 +479,9 @@ pub async fn write(
         reference_analysis: refs_state.analysis,
     })
 }
+
+/// An asked length keeps what was written up to it, even in the middle of a sentence.
+const CUT_OFF: &str = "The model reached the length limit before it was finished, so the end of the prompt may be missing. Raise the length, or write again.";
 
 /// The person names one change; everything else comes back word for word.
 const REFINE_INSTRUCTION: &str = "The person has read the prompt you wrote and wants one change. Make that change and only that change. \
@@ -597,6 +603,9 @@ pub async fn revise(
         })
         .collect();
     let (mut warnings, mut fixes) = (vec![], vec![]);
+    if reply.truncated {
+        warnings.push(CUT_OFF.into());
+    }
     post_process(
         data,
         p.model,
@@ -1760,6 +1769,23 @@ mod tests {
             .unwrap();
         server.await.unwrap();
         assert!(out.prompt.contains("a fox"));
+        // They are told: the text can end in the middle of a sentence.
+        assert_eq!(out.warnings, [CUT_OFF]);
+
+        // The same when a draft is refined.
+        let (url, _rx, server) = fixture(vec![cut()]).await;
+        let refine = ReviseRequest {
+            write: ceiling_req(Some(message::MaxLength {
+                unit: "words".into(),
+                value: 30,
+            })),
+            segments: out.segments,
+            instruction: Some("make it night".into()),
+            reference_analysis: None,
+        };
+        let out = revise(&data, &config(url), &refine).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(out.warnings, [CUT_OFF]);
     }
 
     #[test]
