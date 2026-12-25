@@ -141,6 +141,11 @@ pub(crate) fn derived(output: &Path, sources: &[String], kind: &str) {
     }
 }
 
+/// These files are about to go to the trash: their user data waits for the content they have now.
+pub(crate) fn before_trashing(paths: &[String]) {
+    with_existing(|store| store.refresh_fingerprints(paths));
+}
+
 /// A file left its folder: trash keeps its user data (a restore or rescan finds it again by path
 /// or fingerprint), permanent deletion drops it.
 pub(crate) fn removed(path: &str, keep_user_data: bool) {
@@ -549,6 +554,21 @@ fn key(path: &str) -> String {
         path.to_string_lossy().into_owned()
     } else {
         path.to_owned()
+    }
+}
+
+/// Where the user data of a trashed file waits: a name below the file itself, which no other file can
+/// have. The path is free again, so the next output to use the name starts without marks.
+const TRASHED: &str = ".deas-trashed-";
+fn trashed_path(path: &str, id: i64) -> String {
+    format!("{path}{}{TRASHED}{id}", std::path::MAIN_SEPARATOR)
+}
+
+/// The path a trashed file had; other paths unchanged.
+fn before_trash(path: &str) -> &str {
+    match path.rsplit_once(std::path::MAIN_SEPARATOR) {
+        Some((file, name)) if name.starts_with(TRASHED) => file,
+        _ => path,
     }
 }
 
@@ -1058,9 +1078,81 @@ impl Store {
                 .execute("DELETE FROM items WHERE path = ?1", [path])
                 .map_err(db)?
                 > 0;
+        if keep_user_data {
+            if let Some((id, _)) = Self::item_at(&tx, path)? {
+                tx.execute(
+                    "UPDATE items SET path = ?1 WHERE id = ?2",
+                    params![trashed_path(path, id), id],
+                )
+                .map_err(db)?;
+            }
+        }
         tx.commit().map_err(db)?;
         if dropped {
             self.write_backup()?;
+        }
+        Ok(())
+    }
+
+    /// A file edited in place after it was rated has other content than its row remembers.
+    fn refresh_fingerprints(&mut self, paths: &[String]) -> Result<(), String> {
+        for path in paths {
+            let path = &*key(path);
+            let Some((id, old)) = Self::item_at(&self.db, path)? else {
+                continue;
+            };
+            if let Some(now) = fingerprint(Path::new(path)).ok().filter(|now| *now != old) {
+                self.db
+                    .execute(
+                        "UPDATE items SET fingerprint = ?1 WHERE id = ?2",
+                        params![now, id],
+                    )
+                    .map_err(db)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives restored files their user data back at once, without waiting for a scan: the trashed row of
+    /// the same path and content, unless the file has data of its own by now.
+    pub(crate) fn reclaim(&mut self, paths: &[String]) -> Result<(), String> {
+        for path in paths {
+            let path = &*key(path);
+            if Self::item_at(&self.db, path)?.is_some() {
+                continue;
+            }
+            let (low, high) = scope_range(&format!("{path}{}", std::path::MAIN_SEPARATOR));
+            let waiting: Vec<(i64, String)> = {
+                let mut query = self
+                    .db
+                    .prepare_cached("SELECT id, fingerprint, path FROM items WHERE path >= ?1 AND path < ?2 ORDER BY id DESC")
+                    .map_err(db)?;
+                let rows = query
+                    .query_map([&low, &high], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))
+                    })
+                    .map_err(db)?;
+                rows.filter_map(Result::ok)
+                    .filter(|(.., at)| before_trash(at) == path)
+                    .map(|(id, print, _)| (id, print))
+                    .collect()
+            };
+            if waiting.is_empty() {
+                continue;
+            }
+            let Ok(print) = fingerprint(Path::new(path)) else {
+                continue;
+            };
+            if let Some((id, _)) = waiting.iter().find(|(_, own)| *own == print) {
+                let tx = self.db.transaction().map_err(db)?;
+                tx.execute(
+                    "UPDATE items SET path = ?1 WHERE id = ?2",
+                    params![path, id],
+                )
+                .map_err(db)?;
+                Self::refresh_search_path(&tx, path)?;
+                tx.commit().map_err(db)?;
+            }
         }
         Ok(())
     }
@@ -1069,6 +1161,10 @@ impl Store {
 
     /// One answer per given path, in the caller's spelling.
     pub(crate) fn get(&self, paths: &[String]) -> Result<Vec<ItemData>, String> {
+        let shown = |link: Link| Link {
+            path: before_trash(&link.path).to_owned(),
+            ..link
+        };
         paths
             .iter()
             .map(|path| {
@@ -1110,8 +1206,8 @@ impl Store {
                     notes,
                     review,
                     releases: Self::releases_of(&self.db, id)?,
-                    sources: Self::links(&self.db, "SELECT s.path, l.kind FROM item_sources l JOIN items s ON s.id = l.source WHERE l.item = ?1 ORDER BY s.path", id)?,
-                    uses: Self::links(&self.db, "SELECT o.path, l.kind FROM item_sources l JOIN items o ON o.id = l.item WHERE l.source = ?1 ORDER BY o.path", id)?,
+                    sources: Self::links(&self.db, "SELECT s.path, l.kind FROM item_sources l JOIN items s ON s.id = l.source WHERE l.item = ?1 ORDER BY s.path", id)?.into_iter().map(shown).collect(),
+                    uses: Self::links(&self.db, "SELECT o.path, l.kind FROM item_sources l JOIN items o ON o.id = l.item WHERE l.source = ?1 ORDER BY o.path", id)?.into_iter().map(shown).collect(),
                     overrides: Self::overrides_of(&self.db, id)?,
                 })
             })
@@ -1169,6 +1265,9 @@ impl Store {
         if !valid_kind(kind) || sources.is_empty() || sources.len() > MAX_SOURCES {
             return Err("Invalid provenance record".into());
         }
+        // Before the rows below: a new empty one would hide the data of a restored file for good.
+        self.reclaim(sources)?;
+        self.reclaim(&[output.to_owned()])?;
         let mut seen = HashSet::new();
         let mut prepared = Vec::new();
         for path in std::iter::once(output).chain(sources.iter().map(String::as_str)) {
@@ -1251,6 +1350,7 @@ impl Store {
         if paths.is_empty() || paths.len() > MAX_PATHS {
             return Err(format!("Select 1 to {MAX_PATHS} files"));
         }
+        self.reclaim(&paths)?;
         if change.rating.is_some_and(|r| r > 5) {
             return Err("Ratings are 1 to 5 stars (0 clears)".into());
         }
@@ -1642,6 +1742,22 @@ impl Store {
                     .map_err(db)?;
                 rows.filter_map(Result::ok).collect()
             };
+            // A restored file goes before a copy of it elsewhere.
+            let home = before_trash(&path);
+            if home != path {
+                let back: Option<String> = self
+                    .db
+                    .query_row(
+                        "SELECT f.path FROM files f WHERE f.path = ?1 AND f.fingerprint = ?2 AND NOT EXISTS (SELECT 1 FROM items j WHERE j.path = f.path)",
+                        [home, &fp],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(db)?;
+                if let Some(back) = back {
+                    candidates = vec![back];
+                }
+            }
             if present {
                 // Windows still finds a file by its old name when only upper/lower case changed.
                 let folded = path.to_lowercase();
@@ -2260,7 +2376,13 @@ pub fn native_media_index_get(paths: Vec<String>) -> Result<Vec<ItemData>, Strin
             if paths.len() > MAX_PATHS {
                 return Err(format!("At most {MAX_PATHS} files"));
             }
-            with(|store| store.get(&paths))
+            with(|store| {
+                // Reading works without it, also while a scan holds the database.
+                if let Err(error) = store.reclaim(&paths) {
+                    log("WARN", &error);
+                }
+                store.get(&paths)
+            })
         })(),
     )
 }

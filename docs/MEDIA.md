@@ -151,7 +151,7 @@ first within the same rating.
 Files keep their rating, tags and notes when DEAS moves them (star, unstar, **Move to…**,
 folder rename) and when you move or rename them outside DEAS: the next scan of the new
 folder recognises the file by its content (size plus the first and last 64 KiB), as long
-as exactly one file matches. Files moved to the trash keep their data for a restore;
+as exactly one file matches. Files moved to the trash keep their data for a restore, and a new file that gets the same name starts without it;
 deleting permanently removes it.
 
 **Backups:** every change writes `media-index-backups/latest.json` in the DEAS data folder

@@ -25,6 +25,7 @@
 - **Fixed: loading a preset erased your *Custom variables*.** Presets no longer store or replace them; one saved by an older version only adds names you do not have.
 - **Fixed: a damaged folder settings file looked like empty folders, and *Save folders* overwrote it.** The fields now stay locked, the reason is shown and *Retry* reads the file again.
 - **Fixed: after *Move environment…* all model favorites, notes and tags were gone from the Library**, and pictures and videos showed no stars, tags or notes. They now move along.
+- **Fixed: a new output could already have stars, notes and a *posted* mark.** They belonged to a deleted file with the same name. They now wait for that file and return when it is restored.
 
 ## 0.4.31
 
