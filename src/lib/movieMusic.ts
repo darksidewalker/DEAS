@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { MUSIC_TEXT_LIMITS, completeItem, musicOn, newItem, setMusicFile, setShotLoras, sungLyrics, type MovieItem, type MovieLora, type MovieMix, type MovieManifest } from './movieManifest';
+import { MUSIC_TEXT_LIMITS, completeItem, musicOn, newItem, setMusicFile, setShotLoras, staleMusicScenes, sungLyrics, type MovieItem, type MovieLora, type MovieMix, type MovieManifest } from './movieManifest';
 import type { WizardHandoff } from './wizards';
 import { aceMusicProfile } from './musicIntent.ts';
 import { styleFor } from './musicPresets.ts';
@@ -81,7 +81,7 @@ export function setMusicOn(m: MovieManifest, on: boolean): MovieManifest {
   if (!!music.enabled === on) return next;
   const { enabled: _e, ...rest } = music;
   const item: MovieItem = on ? { ...rest, enabled: true, ...(music.vocals === undefined && music.lyrics?.trim() ? { vocals: true } : {}) } : rest;
-  return { ...next, items: next.items.map(i => i === music ? item : i) };
+  return staleMusicScenes(m, { ...next, items: next.items.map(i => i === music ? item : i) });
 }
 /**
  * The style text as it is sent to the model, with the vocals cue made to match the lyrics: ACE-Step follows both at once, so an

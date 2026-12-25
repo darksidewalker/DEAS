@@ -322,7 +322,7 @@
         "id": "stained-glass",
         "group": "art",
         "denoise": 0.65,
-        "prompt": "stained glass window, thick lead lines, luminous coloured glass panes, light shining through"
+        "prompt": "stained glass art, all figures and objects built from luminous coloured glass panes, thick lead lines, light shining through"
       },
       {
         "id": "comic",

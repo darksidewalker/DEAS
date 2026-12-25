@@ -1,11 +1,15 @@
 import {useI18n} from '../../i18n/I18nProvider';
 import type {Sam3VideoMaskIntentV1} from '../../lib/sam3';
+import {FaceTracks} from './FaceTracks';
+import type {FacePreview} from '../../lib/faceTracks';
 import {ModelFilterInput,modelFilterMatch,useModelFilter} from './ModelFilter';
 
 export type Sam3VideoSettings = Pick<Sam3VideoMaskIntentV1,'checkpoint'|'threshold'|'maxObjects'|'detectInterval'|'startSeconds'|'durationSeconds'> & {cuts:boolean;sceneThreshold:number};
 /** H3 face refinement settings; an empty prompt uses the current positive prompt. `auto` chains it after H3 generation. */
 export interface FaceRefineSettings {auto:boolean;denoise:number;cropFactor:number;feather:number;prompt:string;/** Absent in preferences saved before it existed = 0 (refine every face). */minFace?:number;/** Absent = refine every tracked face. */primaryOnly?:boolean}
-export interface FaceRefineControls {value:FaceRefineSettings;onChange:(value:FaceRefineSettings)=>void;unavailable:string;autoUnavailable:string;onRefine?:()=>void}
+export interface FaceRefineControls {value:FaceRefineSettings;onChange:(value:FaceRefineSettings)=>void;unavailable:string;autoUnavailable:string;onRefine?:()=>void;
+ /** Existing videos: look at the faces first and choose which are refined. */
+ tracks?:{unavailable:string;/** The look is running. */looking:boolean;onLook:()=>void;/** Of the source shown now. */found?:{preview:FacePreview;sheet:string;stale:boolean;off:ReadonlySet<number>;onOff:(off:ReadonlySet<number>)=>void}}}
 const refineFields={denoise:['studio.faceRefine.denoise','studio.faceRefine.denoiseHint',0.05,0.05,1],cropFactor:['studio.faceRefine.cropFactor','studio.faceRefine.cropFactorHint',1.2,0.1,8],feather:['studio.faceRefine.feather','studio.faceRefine.featherHint',0,1,256],minFace:['studio.faceRefine.minFace','studio.faceRefine.minFaceHint',0,8,4096]} as const;
 export function FaceRefineControls({refine,busy=false,still=false}:{refine:FaceRefineControls;busy?:boolean;still?:boolean}){
  const {t}=useI18n();
@@ -18,6 +22,11 @@ export function FaceRefineControls({refine,busy=false,still=false}:{refine:FaceR
    <p className="media-help">{t(still?'studio.faceRefine.stillHint':'studio.faceRefine.hint')}</p>
    {/* One live region per group: the analysis status above; refinement blockers are plain text. */}
    {!still&&refine.unavailable&&<p className="media-help" data-face-refine="unavailable">{refine.unavailable}</p>}
+   {!still&&refine.tracks&&<>
+    <button type="button" className="wb-dock-action" data-face-refine="look" disabled={busy||refine.tracks.looking||!!refine.tracks.unavailable} title={refine.tracks.unavailable||t('studio.faceTracks.lookHint')} onClick={refine.tracks.onLook}>{t(refine.tracks.looking?'studio.faceTracks.looking':'studio.faceTracks.look')}</button>
+    {refine.tracks.unavailable&&refine.tracks.unavailable!==refine.unavailable&&<p className="media-help" data-face-refine="look-unavailable">{refine.tracks.unavailable}</p>}
+    {refine.tracks.found&&<FaceTracks preview={refine.tracks.found.preview} sheet={refine.tracks.found.sheet} stale={refine.tracks.found.stale} off={refine.tracks.found.off} onChange={refine.tracks.found.onOff} minFace={refine.value.minFace||0}/>}
+   </>}
    {!still&&<button type="button" className="wb-dock-action" data-face-refine="run" disabled={busy||!!refine.unavailable} title={refine.unavailable||t('studio.faceRefine.hint')} onClick={refine.onRefine}>{t('studio.faceRefine.run')}</button>}
   </div>;
 }

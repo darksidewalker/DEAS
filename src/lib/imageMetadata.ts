@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { isLyingSigma } from './lyingSigma.ts';
 import { isWildcardRules, type WildcardRules } from './wildcard.ts';
 import { DIAL_SECONDS, isDialRows, type DialRow } from './dials.ts';
+import { videoStages, type VideoStages } from './videoMetadata.ts';
 import { isRegionRow, REGION_ROWS, type RegionRow } from './regions.ts';
 
 export type ImageMetadata = [string,string][];
@@ -51,6 +52,7 @@ export function imageMetadataRows(entries:ImageMetadata):ImageMetadata {
     const names:Record<string,string>={positive:'prompt',negative:'negative_prompt',checkpoint:'model',cfg:'cfgscale',frameRate:'fps'};
     for(const [name,v] of Object.entries(settings)){
      if(v===undefined||['media','skipped'].includes(name))continue;
+     if(name==='video'){for(const [stage,value] of Object.entries(v as VideoStages))if(value!==null)rows.push([stage,text(value)]);continue;}
      rows.push([names[name]??name,name==='loras'&&Array.isArray(v)?v.map(l=>`${l.name} (${l.strength})`).join(', '):text(v)]);
     }
     continue;
@@ -77,6 +79,8 @@ export interface GenerationSettings {
  wildcard?:WildcardRules;
  /** Partial video graph settings are not an executable/restorable DEAS video intent. */
  media?:'video';frames?:number;frameRate?:number;sigmas?:number[];
+ /** What the graph's own wiring says about the other video settings and the stages after sampling. */
+ video?:VideoStages;
  positive?:string;negative?:string;checkpoint?:string;seed?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;width?:number;height?:number;
  loras?:{name:string;strength:number}[];
  /** Split-loader components read from the literal CLIP/VAE loaders feeding the sampler. */
@@ -220,6 +224,7 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
  }
  // Components: the positive encoder's CLIP through LoRA clip outputs, and the VAE decoding this sampler's latent.
  let textEncoder:string|undefined,textEncoder2:string|undefined,vae:string|undefined;
+ const sampled=custom?g.model:i.model;
  let clip=inputs(node(positive)).clip;
  for(let depth=0;depth<64;depth++){
   const n=node(clip),p=inputs(n),type=String(kind(n));if(!n)break;
@@ -229,7 +234,8 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   break;
  }
  const decode=nodes.find(n=>['VAEDecode','VAEDecodeTiled'].includes(String(n.class_type))&&Array.isArray(inputs(n).samples)&&(inputs(n).samples as unknown[])[0]===samplerKey);
- const vaeNode=node(inputs(decode).vae);if(kind(vaeNode)==='VAELoader')vae=str(inputs(vaeNode).vae_name);
+ // H3 decodes behind its segment nodes; the Director Guide names the same VAE.
+ const vaeNode=node(inputs(decode).vae??(kind(node(positive))==='MiniMaxH3DirectorGuide'?inputs(node(positive)).vae:undefined));if(kind(vaeNode)==='VAELoader')vae=str(inputs(vaeNode).vae_name);
  // DEAS image-to-image: LoadImage → [ImageUpscaleWithModel] → [ImageScale] → VAEEncode(Tiled) → sampler.
  let inputImage:string|undefined,upscaleModel:string|undefined,resized:Record<string,unknown>|undefined;
  if(!custom&&['VAEEncode','VAEEncodeTiled'].includes(String(kind(node(i.latent_image))))){
@@ -251,6 +257,8 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
  }
  const conditioning=inputs(node(positive)),directorNode=node(conditioning.guide),director=inputs(directorNode);
  const video=['EmptyLTXVLatentVideo','WanImageToVideo','WanFirstLastFrameToVideo'].includes(String(latentKind))||kind(directorNode)==='MiniMaxH3Director';
+ // DEAS hands the Director the exact length of a new take (17k+5 frames); any other duration is snapped by the node and stays open.
+ const directed=Math.round(Number(director.duration)*24);
  const frameRate=video?num(conditioning.frame_rate??director.frame_rate):undefined;
  let sigmas:number[]|undefined;
  if(kind(schedule)==='ManualSigmas'&&typeof z.sigmas==='string'){
@@ -268,6 +276,8 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   if(isDialRows(authored)){dials=authored;dialStart=start;}
   else{dials=undefined;dialSkipped.push('dials.time');}
  }
+ const h3Frames=kind(directorNode)==='MiniMaxH3Director'&&!continued&&director.frame_rate===24&&Math.abs(Number(director.duration)*24-directed)<1e-6&&directed>=5&&(directed-5)%17===0?directed:undefined;
+ const {stages,skipped:stageSkipped}=video?videoStages(graph,samplerKey,sampled,conditioning):{stages:undefined,skipped:[]};
  if(!dials&&!dialSkipped.length&&kind(directorNode)==='MiniMaxH3Director')dials=[];
  // Wildcard rules restore only from the wired node's literal inputs: a wildcard
  // node whose output feeds the prompt chain is the setting itself, an unwired or
@@ -292,7 +302,7 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
    if(isWildcardRules(candidate))wildcard=candidate;else wildcardSkipped.push('wildcard');
   }
  }
- const skipped=[...lyingSigmaSkipped,...slgSkipped,...dialSkipped,...regionSkipped,...wildcardSkipped];
+ const skipped=[...lyingSigmaSkipped,...slgSkipped,...dialSkipped,...regionSkipped,...wildcardSkipped,...stageSkipped];
  return {positive:textOf(positive),negative:textOf(negative),checkpoint,skipLayers:checkpoint?skipLayers:undefined,
   seed:num(custom?inputs(node(i.noise)).noise_seed:i.seed??i.noise_seed),
   steps:custom?(sigmas?sigmas.length-1:['BasicScheduler','Flux2Scheduler'].includes(String(kind(schedule)))?num(z.steps):undefined):num(i.steps),
@@ -300,7 +310,7 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   sampler:str(custom?inputs(samplerNode).sampler_name:i.sampler_name),scheduler:str(custom?kind(schedule)==='BasicScheduler'?z.scheduler:undefined:i.scheduler),sigmas,lyingSigma,
   width:num(resized?.width??latent.width??director.width),height:num(resized?.height??latent.height??director.height),loras:checkpoint&&completeLoras?loras:undefined,
   textEncoder,textEncoder2,vae,dials,dialStart,regions,wildcard,inputImage,denoise:inputImage?num(i.denoise):undefined,upscaleModel,
-  ...(video?{media:'video' as const,frames:num(latent.length),frameRate,skipped:['video.intent',...skipped]}:skipped.length?{skipped}:{}),
+  ...(video?{media:'video' as const,frames:num(latent.length)??h3Frames,frameRate,...(stages&&Object.keys(stages).length?{video:stages}:{}),skipped:['video.intent',...skipped]}:skipped.length?{skipped}:{}),
  };
 }
 /** SwarmUI `sui_image_params`. */

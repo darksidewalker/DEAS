@@ -575,7 +575,7 @@ test.each(['missing','incompatible','invalid','wrong-folder','unsupported','empt
  const option=picker.selectedOptions[0];
  expect(picker.value).toBe(selected.name);expect(option.disabled).toBe(true);
  expect(option.title).toBeTruthy();expect(option.textContent).toContain(option.title);expect(picker.title).toBe(option.title);
- expect(option.title).toMatch(kind==='incompatible'?/recipe/i:kind==='invalid'?/metadata/i:kind==='wrong-folder'?/diffusion_models/i:kind==='unsupported'?/GGUF/i:/unavailable/i);
+ expect(option.title).toMatch(kind==='incompatible'?/recipe/i:kind==='invalid'?/metadata/i:kind==='wrong-folder'?/diffusion_models/i:kind==='unsupported'?/GGUF/i:/file not found.*deleted, moved or renamed/i);
  expect([...picker.options].map(o=>o.value)).toEqual(kind==='empty'?[selected.name]:[selected.name,'compatible.safetensors']);
  expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.checkpoint')!)).toBe(selected.name);
@@ -706,7 +706,7 @@ test.each(['metadata','gguf','integrity','conflict'])('selected LoRA %s policy k
  const name=issue==='gguf'?'bad.gguf':'bad.safetensors';
  localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify([{name,strength:1}]));
  vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',path:'/m/a.safetensors',size:1,info:null},{category:'loras',name,path:'/m/'+name,size:1,info:null,...(issue==='metadata'?{metadataError:'invalid metadata'}:issue==='integrity'?{integrity:'truncated'}:issue==='conflict'?{familyEvidence:'conflict' as const}:{family:'sdxl',familyOverride:'sdxl'})}]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,loras:[name]}});
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  await waitFor(()=>expect(document.querySelector('[data-model-picker]')?.textContent).toContain('a.safetensors'));
  expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',issue!=='conflict');if(issue!=='conflict')expect(screen.getByRole('alert').textContent).toContain(name);

@@ -15,6 +15,7 @@ import { runWorkbenchJob, readCurrentWorkbench, waitForWorkbenchJob, pollWorkben
 
 test('IPC fixture: with an environment the models folder is scanned on mount instead of probing the backend',async()=>{
  vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'sdxl/base.safetensors',path:'/m/checkpoints/sdxl/base.safetensors',size:1,info:null},{category:'loras',name:'grain.safetensors',path:'/m/loras/grain.safetensors',size:1,info:null},{category:'vae',name:'x.safetensors',path:'/m/vae/x.safetensors',size:1,info:null}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,checkpoints:['sdxl/base.safetensors']}});
  render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m'}}/></I18nProvider>);
  dock('Models');
  expect((await screen.findByRole('button',{name:'sdxl/base.safetensors'})).getAttribute('aria-pressed')).toBe('true');
@@ -39,6 +40,7 @@ test('folder eye toggles hide Studio descendants without changing the active mod
 test('Studio submits selected differently labelled LoRAs without a family confirmation or popup',async()=>{
  const file=(category:string,name:string,family?:string)=>({category,name,family,path:'/m/'+category+'/'+name,size:1,info:null});
  vi.mocked(scanModels).mockResolvedValue([file('checkpoints','a.safetensors','sdxl'),file('checkpoints','b.safetensors','sd15'),file('loras','same/style.safetensors','sdxl'),file('loras','other/flux.safetensors','flux'),file('loras','unknown.pt')]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,loras:['same/style.safetensors','other/flux.safetensors','unknown.pt']}});
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);dock('LoRAs');
  const incompatible=await screen.findByRole('button',{name:'other/flux.safetensors'});
  expect(incompatible.getAttribute('aria-disabled')).toBe('false');expect(incompatible.getAttribute('title')).toContain('Family label differs');
@@ -719,7 +721,7 @@ test('IPC fixture: families gate models and LoRAs, picking applies the family de
  const m=(category:string,name:string,family?:string)=>({category,name,path:`/m/${category}/${name}`,size:1,info:null,...(family?{family}:{})});
  vi.mocked(scanModels).mockResolvedValue([m('checkpoints','ill.safetensors','sdxl'),m('diffusion_models','k2.safetensors','krea-2'),m('diffusion_models','h3.safetensors','minimax-h3'),m('unet','odd.safetensors'),
   m('text_encoders','qwen3vl_4b.safetensors'),m('vae','Q/qwen_image_vae.safetensors'),m('loras','k-style.safetensors','krea-2'),m('loras','ill-style.safetensors','sdxl'),m('loras','mystery.safetensors')]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,checkpoints:['ill.safetensors'],diffusionModels:['k2.safetensors','h3.safetensors','odd.safetensors'],nodes:[...evidence.allowlist.nodes,'UNETLoader'],samplers:['euler','er_sde','res_multistep'],schedulers:['normal','simple','beta']}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,checkpoints:['ill.safetensors'],loras:['k-style.safetensors','ill-style.safetensors','mystery.safetensors'],diffusionModels:['k2.safetensors','h3.safetensors','odd.safetensors'],nodes:[...evidence.allowlist.nodes,'UNETLoader'],samplers:['euler','er_sde','res_multistep'],schedulers:['normal','simple','beta']}});
  vi.mocked(runWorkbenchJob).mockResolvedValue({id:'job-3',baseUrl:'http://127.0.0.1:7801/',promptId:'p',state:'failed',outputs:[],error:'x',generationReady:false});
  render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m'}}/></I18nProvider>);
  dock('Models');
@@ -746,7 +748,7 @@ test('switching model architecture leaves retained LoRAs inactive without losing
  const lora={name:'xl-style.safetensors',strength:1};
  localStorage.setItem('deas.pref.studio.run.checkpoint',JSON.stringify('xl.safetensors'));
  vi.mocked(scanModels).mockResolvedValue([m('xl.safetensors','sdxl'),m('xl-next.safetensors','sdxl'),m('sd15.safetensors','sd15'),m(lora.name,'sdxl','loras')]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,checkpoints:['xl.safetensors','xl-next.safetensors','sd15.safetensors']}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,checkpoints:['xl.safetensors','xl-next.safetensors','sd15.safetensors'],loras:[lora.name]}});
  vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('switched','failed'),error:'fixture'});
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  dock('Models');fireEvent.click(await screen.findByRole('button',{name:'xl.safetensors'}));
@@ -1134,6 +1136,7 @@ test('H3 frame people are opt-in, reach the Forge and reset on a new source pict
 test('pre-mount Library additions survive asynchronous inventory and draft restoration with Windows roots',async()=>{
  const lora={category:'loras',name:'style.safetensors',path:'L:/Models/loras/style.safetensors',family:'sdxl',size:1,info:null};
  requestStudioLora('l:\\models\\',lora);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,checkpoints:['base.safetensors']}});
  let release!:(models:typeof lora[])=>void;
  vi.mocked(scanModels).mockReturnValueOnce(new Promise(resolve=>{release=resolve;}));
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'L:/Models'}}/></I18nProvider>);
@@ -1149,6 +1152,7 @@ test('pre-mount Library additions survive asynchronous inventory and draft resto
 test('disabled LoRAs stay in the draft but do not block or enter Run; submitted order follows the picker',async()=>{
  const file=(category:string,name:string)=>({category,name,path:'/m/'+category+'/'+name,size:1,info:null,family:'sdxl'});
  vi.mocked(scanModels).mockResolvedValue([file('checkpoints','a.safetensors'),...['a','c'].map(n=>file('loras',n+'.safetensors')),{...file('loras','b.pt'),integrity:'truncated',metadataError:'stale'}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,loras:['a.safetensors','b.pt','c.safetensors']}});
  localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify([{name:'missing.safetensors',strength:.6,enabled:false},{name:'a.safetensors',strength:.4},{name:'b.pt',strength:.8,enabled:false},{name:'c.safetensors',strength:.2}]));
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  await waitFor(()=>expect(document.querySelector('[data-run]')).toHaveProperty('disabled',false));

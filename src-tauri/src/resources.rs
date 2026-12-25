@@ -50,6 +50,21 @@ impl Compute {
             "RESOURCE_BUSY: Another native compute stage is active; retry after it finishes".into()
         })
     }
+
+    /// Wait for the gate, first come first served; `None` once `stopped` says so.
+    pub(crate) async fn turn(
+        &self,
+        stopped: impl Fn() -> bool,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let turn = self.0.clone().acquire_owned();
+        tokio::pin!(turn);
+        while !stopped() {
+            if let Ok(permit) = tokio::time::timeout(Duration::from_millis(100), &mut turn).await {
+                return permit.ok();
+            }
+        }
+        None
+    }
 }
 
 /* ---------------- cycle fence (STOCK-REFERENCE §14.6, API-DESIGN §12 E14) --------------

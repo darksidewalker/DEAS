@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import { backendErrorText } from './lib/backendErrors';
 import { useI18n } from './i18n/I18nProvider';
 import { inspectBackend, type BackendSnapshot } from './lib/comfy';
@@ -14,7 +15,9 @@ import { PromptForge } from './features/forge/PromptForge';
 import { Chat } from './features/chat/Chat';
 import { Analysis } from './features/analysis/Analysis';
 import { DarkWizards } from './features/wizards/DarkWizards';
+import { refreshModelIndexAtStart } from './features/downloads/installedListing';
 import { FindBar } from './features/find/FindBar';
+import { VideoTools } from './features/media/VideoTools';
 import type { WizardBusy, WizardHandoff, WizardRun } from './lib/wizards';
 import type { GridBase } from './lib/grid';
 import { SEND_TO_TVE, type MediaItem } from './lib/media';
@@ -72,6 +75,9 @@ export default function App(){
  // ComfyUI's own input/output live beside the managed checkout unless Settings redirected them.
  const [environment,setEnvironment]=useState<{root:string;folders:Folders}|null>(null);
  const roots=environment?{input:environment.folders.input??`${environment.root}/ComfyUI/input`,output:environment.folders.output??`${environment.root}/ComfyUI/output`,models:environment.folders.models??`${environment.root}/ComfyUI/models`,extraModels:environment.folders.extraModels??[]}:undefined;
+ // The saved model index opens at once; files changed while DEAS was closed are picked up behind it.
+ const modelRoots=roots?JSON.stringify([roots.models,...roots.extraModels]):'';
+ useEffect(()=>{if(!modelRoots||!isTauri())return;const [models,...extra]=JSON.parse(modelRoots) as string[];refreshModelIndexAtStart(models,extra);},[modelRoots]);
  // Prompt Forge mounts on first visit (it reads the backend's model list) and then keeps its draft.
  const forgeOpened=useRef(false);if(tab==='forge')forgeOpened.current=true;
  const chatOpened=useRef(false);if(tab==='chat')chatOpened.current=true;
@@ -195,5 +201,6 @@ export default function App(){
    </div>}/>
   </main>
   <FindBar/>
+  <VideoTools/>
  </div>;
 }

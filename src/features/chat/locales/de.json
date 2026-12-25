@@ -42,6 +42,7 @@
   "chat.render.missing": "Generieren kann mit den aktuellen Einstellungen nicht laufen (fehlt: {names}). Behebe das in Studio → Generieren und frag dann erneut.",
   "chat.render.history": "Generieren hat einen wiederhergestellten Verlaufseintrag, der nicht zu den Einstellungen passt. Entferne ihn in Studio → Generieren und frag dann erneut.",
   "chat.render.badSize": "Diese Größe ließ sich nicht verwenden ({aspect} {resolution}). Gib ein Seitenverhältnis wie 16:9 oder eine Größe wie 1920x1080 an.",
+  "chat.render.otherModel": "Dieser Prompt wurde für {label} geschrieben, in Generieren ist jetzt aber {model} ausgewählt. Wähle in Studio → Generieren einen {label}-Checkpoint aus oder frag erneut.",
   "chat.render.notStarted": "Generieren konnte dieses Bild nicht starten. Den Grund findest du in Studio → Generieren oder in den Logs.",
   "chat.render.starting": "Wird an Generieren übergeben…",
   "chat.render.queued": "Wartet in der Warteschlange von Generieren…",

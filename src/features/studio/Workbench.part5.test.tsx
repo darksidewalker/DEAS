@@ -1458,7 +1458,7 @@ test('beginner LoRAs use known matching families, native strengths and Ctrl+Ente
   {name:'other.safetensors',category:'loras',path:'/m/other',size:1,info:null,family:'anima'},
   {name:'unknown.safetensors',category:'loras',path:'/m/unknown',size:1,info:null}
  ]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('beginner-lora','failed'),error:'fixture'});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,loras:['watercolor.safetensors','other.safetensors','unknown.safetensors']}});vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('beginner-lora','failed'),error:'fixture'});
  const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};const view=render(<I18nProvider><Workbench {...props} beginner/></I18nProvider>);
  fireEvent.click(screen.getByText('LoRAs (optional)'));
  await waitFor(()=>expect(screen.getByRole('option',{name:'watercolor'})).toBeDefined());
@@ -1736,15 +1736,63 @@ test('Chat renders draw its own prompt and size with Generate settings and leave
  await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
  // Chat learns what draws: the checkpoint and its Forge dialect, not blocked.
  await waitFor(()=>expect(onChatStudio).toHaveBeenLastCalledWith({checkpoint:'a.safetensors',dialect:'Illustrious'}));
- view.rerender(<I18nProvider><Workbench {...props} chatRender={{id:'r1',positive:'1girl, fox ears, snow',negative:'lowres',aspect:'1:1',resolution:'1080p'}}/></I18nProvider>);
+ view.rerender(<I18nProvider><Workbench {...props} chatRender={{id:'r1',target:'illustrious',label:'Illustrious XL',positive:'1girl, fox ears, snow',negative:'lowres',aspect:'1:1',resolution:'1080p'}}/></I18nProvider>);
  await waitFor(()=>expect(onChatRender).toHaveBeenCalledWith('r1',expect.objectContaining({job,width:1088,height:1088,checkpoint:'a.safetensors'})));
  const intent=vi.mocked(runWorkbenchJob).mock.calls[0][1] as {positivePrompt:string;negativePrompt:string;width:number;height:number};
  expect(intent).toMatchObject({positivePrompt:'1girl, fox ears, snow',negativePrompt:'lowres',width:1088,height:1088});
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.positive')!)).toBe('my own studio prompt');
  // A size it cannot read is refused with a reason, and nothing runs.
- view.rerender(<I18nProvider><Workbench {...props} chatRender={{id:'r2',positive:'x',negative:'',aspect:'cinematic'}}/></I18nProvider>);
+ view.rerender(<I18nProvider><Workbench {...props} chatRender={{id:'r2',target:'Illustrious',label:'Illustrious',positive:'x',negative:'',aspect:'cinematic'}}/></I18nProvider>);
  await waitFor(()=>expect(onChatRender).toHaveBeenCalledWith('r2',{error:expect.stringContaining('That size could not be used')}));
  expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
+});
+
+test('Chat does not draw a prompt written for another model than the one now in Generate',async()=>{
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',path:'/m/a',family:'sdxl',size:1,info:null}]);
+ const onChatRender=vi.fn();
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'},onChatRender};
+ const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ view.rerender(<I18nProvider><Workbench {...props} chatRender={{id:'r1',target:'krea2',label:'Krea 2',positive:'A fox stands in the snow.',negative:''}}/></I18nProvider>);
+ await waitFor(()=>expect(onChatRender).toHaveBeenCalledWith('r1',{error:expect.stringContaining('This prompt was written for Krea 2, but the model selected in Generate is now Illustrious')}));
+ expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
+test('Chat does not draw with a checkpoint of an unknown family either, and names it',async()=>{
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',path:'/m/a',size:1,info:null}]);
+ const onChatRender=vi.fn();
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'},onChatRender};
+ const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ view.rerender(<I18nProvider><Workbench {...props} chatRender={{id:'r1',target:'krea2',label:'Krea 2',positive:'A fox stands in the snow.',negative:''}}/></I18nProvider>);
+ await waitFor(()=>expect(onChatRender).toHaveBeenCalled());
+ expect(onChatRender).toHaveBeenCalledWith('r1',{error:expect.stringContaining('the model selected in Generate is now a.safetensors')});
+ expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
+test('Chat gets the job at once and the refined picture later when SAM refine is automatic',async()=>{
+ const sam='SAM3/sam3.1_multiplex_fp16.safetensors';
+ for(const [key,value] of Object.entries({samCheckpoint:sam,samTargets:'eyes',samEnabled:true}))localStorage.setItem('deas.pref.studio.run.'+key,JSON.stringify(value));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,nodes:[...evidence.allowlist.nodes,'SAM3_Detect'],checkpoints:[...evidence.allowlist.checkpoints,sam]}});
+ vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',path:'/m/a',family:'sdxl',size:1,info:null}]);
+ const job:JobStatus={id:'chat-job',baseUrl:evidence.baseUrl,promptId:'prompt',state:'queued',outputs:[],error:null,generationReady:false};
+ vi.mocked(runWorkbenchJob).mockResolvedValue(job);
+ let finish!:(r:{job:JobStatus|null;skipped:number})=>void;
+ vi.mocked(autoRefine).mockReturnValue(new Promise(r=>{finish=r;}));
+ const onChatRender=vi.fn();
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'},onChatRender};
+ const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ view.rerender(<I18nProvider><Workbench {...props} chatRender={{id:'r1',target:'illustrious',label:'Illustrious XL',positive:'1girl',negative:''}}/></I18nProvider>);
+ await waitFor(()=>expect(autoRefine).toHaveBeenCalledOnce());
+ // The refine is still running.
+ expect(onChatRender).toHaveBeenCalledWith('r1',expect.objectContaining({job}));
+ const refined:JobStatus={...job,id:'refined',state:'succeeded'};
+ await act(async()=>finish({job:refined,skipped:0}));
+ expect(await vi.mocked(onChatRender).mock.calls[0][1].refined).toEqual(refined);
+ expect(onChatRender).toHaveBeenCalledOnce();
 });
 
 test('Chat cannot render while Generate is not on text-to-image, and says what to change',async()=>{
@@ -1908,12 +1956,12 @@ test('Post-Processing category cards show ordered status/counts, guard incompati
  await waitFor(()=>expect(document.querySelector('[data-model-picker]')?.textContent).toContain('a.safetensors'));
  dock('Post-Processing');
  const cards=()=>Array.from(document.querySelectorAll<HTMLButtonElement>('[data-post-card]'));
- expect(cards().map(c=>c.dataset.postCard)).toEqual(['audio','latent','stream','regenerate','face-analysis','sam','refine','model','derope','tve-rtx','tve-loop','tve-relay','tve-frame']);
+ expect(cards().map(c=>c.dataset.postCard)).toEqual(['audio','latent','stream','regenerate','face-analysis','sam','refine','model','derope','drafts','tve-rtx','tve-loop','tve-relay','tve-frame']);
  // Every TVE stage card carries the mini TVE tag; no other card does.
  expect(cards().filter(c=>c.querySelector('[data-post-card-tve]')).map(c=>c.dataset.postCard)).toEqual(['tve-rtx','tve-loop','tve-relay','tve-frame']);
  expect(document.querySelector('[data-post-card="tve-relay"] [data-post-card-tve]')?.textContent).toBe('TVE');
  // Audio/video categories stay unavailable on image pipelines, with 0 active functions.
- for(const id of ['audio','latent','stream','regenerate','face-analysis','derope','tve-loop','tve-relay','tve-frame']){
+ for(const id of ['audio','latent','stream','regenerate','face-analysis','derope','drafts','tve-loop','tve-relay','tve-frame']){
   const card=document.querySelector<HTMLButtonElement>(`[data-post-card="${id}"]`)!;
   expect(card.dataset.postState).toBe('unavailable');
   expect(card.dataset.postCount).toBe('0');

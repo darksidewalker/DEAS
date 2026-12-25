@@ -141,6 +141,66 @@ fn h3_image_face_refine_pngs_keep_roles_and_exact_base_or_upscaled_sizes() {
     }
 }
 
+/// `ftyp` + `moov` with one video track header of this size: all the size probe reads.
+fn mp4_header(width: u32, height: u32) -> Vec<u8> {
+    let boxed = |kind: &[u8; 4], body: &[u8]| {
+        let mut out = (body.len() as u32 + 8).to_be_bytes().to_vec();
+        out.extend(kind);
+        out.extend(body);
+        out
+    };
+    let mut tkhd = vec![0u8; 84];
+    tkhd[76..80].copy_from_slice(&(width << 16).to_be_bytes());
+    tkhd[80..84].copy_from_slice(&(height << 16).to_be_bytes());
+    let mut file = boxed(b"ftyp", b"isomiso2mp41");
+    file.extend(boxed(b"moov", &boxed(b"trak", &boxed(b"tkhd", &tkhd))));
+    file
+}
+
+#[test]
+fn processed_video_frame_pngs_match_their_own_video_and_else_the_chains_size() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("p.mp4"), mp4_header(1920, 1088)).unwrap();
+    std::fs::write(dir.path().join("o.mp4"), mp4_header(960, 544)).unwrap();
+    let jobs = completed("http://127.0.0.1:9/");
+    let mut session = jobs.lock().unwrap();
+    let job = session.job.as_mut().unwrap();
+    job.plan.graph = json!({"B7":{},"7":{}});
+    let out = |name: &str, role: &str| {
+        let mut o = json!({"filename":name,"subfolder":"","type":"output","role":role});
+        if name.ends_with(".mp4") {
+            o["format"] = json!("video/mp4");
+        }
+        o
+    };
+    job.outputs = vec![
+        out("p.mp4", "processed"),
+        out("p.png", "processed"),
+        out("o.mp4", "original"),
+        out("o.png", "original"),
+    ];
+    let frame = |job: &Job, at: usize, w: u32, h: u32| {
+        jobs.validate_png(job, &job.outputs[at], &png_bytes(w, h))
+            .is_ok()
+    };
+    // A model upscale has no size in the intent: the encoded video next to the frame has it.
+    job.plan.intent = json!({"recipeId":"video-generation","family":"ltx-2","width":960,"height":544,"videoPost":{"upscaleModel":"x2.pth"}});
+    assert!(frame(job, 1, 1000, 500), "open without the file");
+    job.plan.media_root = Some(MediaRoot::capture(dir.path().to_path_buf()).unwrap());
+    assert!(frame(job, 1, 1920, 1088));
+    assert!(!frame(job, 1, 1000, 500));
+    assert!(frame(job, 3, 960, 544));
+    // An existing source: its size is not in the intent at all, both frames follow their videos.
+    job.plan.intent = json!({"recipeId":"h3-face-refine","faceRefine":{}});
+    assert!(frame(job, 1, 1920, 1088) && frame(job, 3, 960, 544));
+    assert!(!frame(job, 1, 960, 544) && !frame(job, 3, 1920, 1088));
+    // Without the file the chain's own rule still decides.
+    job.plan.media_root = None;
+    job.plan.intent = json!({"recipeId":"video-generation","family":"ltx-2","width":960,"height":544,"videoPost":{"rtx":{"upscale":{"mode":"VSR","scale":1.5}}}});
+    assert!(frame(job, 1, 1440, 816));
+    assert!(!frame(job, 1, 1920, 1088));
+}
+
 #[test]
 fn audio_terminal_output_authority_stays_inside_owned_root() {
     let dir = tempfile::tempdir().unwrap();

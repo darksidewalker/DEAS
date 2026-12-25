@@ -886,6 +886,21 @@ fn log_local_failure(line: String) {
     crate::logs::push(crate::logs::Source::Deas, &line);
 }
 
+/// The longest line a local session takes (`SESSION_INPUT` in llm_worker.py).
+const SESSION_INPUT: usize = 80 * 1024 * 1024;
+
+fn session_line(request: &Value, limit: usize) -> Result<Vec<u8>, String> {
+    let mut line = serde_json::to_vec(request).map_err(|_| "Cannot encode local LLM request")?;
+    line.push(b'\n');
+    if line.len() > limit {
+        return Err(
+            "The pictures are too large together for the local model. Use fewer or smaller ones."
+                .into(),
+        );
+    }
+    Ok(line)
+}
+
 struct LocalWorker {
     model: String,
     _permit: tokio::sync::SemaphorePermit<'static>,
@@ -924,9 +939,7 @@ impl LocalWorker {
     }
 
     async fn exchange(&mut self, request: &Value) -> Result<Value, String> {
-        let mut line =
-            serde_json::to_vec(request).map_err(|_| "Cannot encode local LLM request")?;
-        line.push(b'\n');
+        let line = session_line(request, SESSION_INPUT)?;
         if self.stdin.write_all(&line).await.is_err() {
             return Err(self.died().await);
         }

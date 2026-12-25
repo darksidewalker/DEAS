@@ -5,7 +5,7 @@
 import { assemblyPlan } from './movieAssemble.ts';
 import { chainHandoff, chainOf } from './movieChainRun.ts';
 import { chains } from './movieChains.ts';
-import { generatedTrack, musicOn, sungLyrics, type MovieItemState, type MovieManifest, type MovieMix } from './movieManifest.ts';
+import { generatedTrack, musicOn, musicPerScene, sungLyrics, type MovieItemState, type MovieManifest, type MovieMix } from './movieManifest.ts';
 import { shotHandoff, type ShotEnv } from './movieSegments.ts';
 
 export type MovieStep =
@@ -30,6 +30,11 @@ export function nextMovieStep(m: MovieManifest, caps: MovieRunCaps): MovieStep {
   if (!scenes.length) return { kind: 'blocked', why: 'noScenes' };
   const failed = scenes.find(s => s.state === 'failed');
   if (failed) return { kind: 'blocked', why: 'failed', id: failed.id };
+  // Music only when *Add music to the film* is on; a generated track whose settings changed since is made again (a chosen file is kept).
+  const music = musicOn(m) ? m.items.find(i => i.kind === 'music') : undefined, score = m.items.find(i => i.kind === 'score');
+  const needsTrack = !!music && (!music.file || (generatedTrack(music) && music.state !== 'done')) && !!music.text.trim();
+  // Scenes that are made with their part of the track need it first; a new track would outdate them all.
+  if (needsTrack && score?.mix?.mode === 'h3-reference' && music.state !== 'failed' && caps.musicModel) return { kind: 'music' };
   // Not made, outdated, or a made scene switched to *Remake*.
   const todo = scenes.find(s => s.state !== 'done' || s.remake);
   if (todo) {
@@ -41,9 +46,7 @@ export function nextMovieStep(m: MovieManifest, caps: MovieRunCaps): MovieStep {
     if (!caps.canStitch) return { kind: 'blocked', why: 'noFilmRecipe' };
     return assemblyPlan(m).ok ? { kind: 'film' } : { kind: 'blocked', why: 'failed' };
   }
-  // Music only when *Add music to the film* is on; a generated track whose settings changed since is made again (a chosen file is kept).
-  const music = musicOn(m) ? m.items.find(i => i.kind === 'music') : undefined, score = m.items.find(i => i.kind === 'score');
-  if (music && (!music.file || (generatedTrack(music) && music.state !== 'done')) && music.text.trim()) {
+  if (music && needsTrack) {
     if (music.state === 'failed') return { kind: 'blocked', why: 'failed', id: music.id };
     return caps.musicModel ? { kind: 'music' } : { kind: 'blocked', why: 'noMusicModel' };
   }
@@ -127,9 +130,8 @@ export type PendingGeneration =
 
 const identitySrc = (p: string) => p;
 const isH3ReferenceMode = (m: MovieManifest): { active: boolean; musicFile?: string } => {
-  const music = m.items.find(i => i.kind === 'music'), score = m.items.find(i => i.kind === 'score');
-  const active = score?.mix?.mode === 'h3-reference' && !!music?.file;
-  return { active, ...(music?.file ? { musicFile: music.file } : {}) };
+  const music = m.items.find(i => i.kind === 'music');
+  return { active: musicPerScene(m), ...(music?.file ? { musicFile: music.file } : {}) };
 };
 
 function computeSceneSharedInputs(

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cellSignature, expandRange, gridKindsFor, planGrid, runOrder, splitValues, gridFolderName, type GridBase, type GridLine } from '../src/lib/grid.ts';
-import { buildManifest, cellAt, cellFileName, compareAxes, compareCell, exportedManifest, gridHtml, gridImageLayout, gridPages, shareSafeManifest, videoJobs, type GridCellResult, type GridManifest } from '../src/lib/gridExport.ts';
+import { buildManifest, cellAt, cellFileName, compareAxes, compareCell, exportedManifest, gridCellWidth, gridHtml, gridImageLayout, gridPages, shareSafeManifest, videoJobs, type GridCellResult, type GridManifest } from '../src/lib/gridExport.ts';
 import { parseSavedGrid } from '../src/lib/gridSaved.ts';
 
 const h3 = { name: 'MiniMaxH3/h3_turbo.safetensors', path: '/m/h3', family: 'minimax-h3' };
@@ -164,4 +164,14 @@ test('the viewer lists the comparison videos of the folder', () => {
   const html = gridHtml({ ...buildManifest('v', base, plan, new Map(), 'now'), videos: [{ file: 'grid-video-1.mp4', page: [], part: 1, columns: 1, rows: 1, cells: ['0'] }] }, { videos: 'Comparison videos' });
   assert.ok(html.includes('"videos":[{"file":"grid-video-1.mp4"'));
   assert.ok(html.includes("m.videos&&m.videos.length"));
+});
+
+test('the overview picture of any allowed grid stays small enough to be written', () => {
+  const axes = (x: number, y: number) => ({ axes: [x, y].map(n => ({ kind: 'seed' as const, values: Array.from({ length: n }, (_, i) => String(i)) })) });
+  // A 1 × 100 grid of portrait cells was 512 × 74 948 px: the browser refuses such a canvas and the whole export failed.
+  for (const [x, y, aspect] of [[1, 100, 832 / 1216], [100, 1, 1], [32, 32, 9 / 16], [10, 100, 16 / 9], [100, 10, 9 / 16]] as const) {
+    const l = gridImageLayout(axes(x, y), aspect, gridCellWidth(axes(x, y), aspect));
+    assert.ok(l.width <= 16_000 && l.height <= 16_000 && l.width * l.height <= 32_000_000, `${x}×${y}: ${l.width}×${l.height}`);
+  }
+  assert.equal(gridCellWidth(axes(4, 4), 1), 512, 'an ordinary grid keeps its size');
 });

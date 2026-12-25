@@ -57,6 +57,7 @@ pub use api::native_negotiate_api;
 pub(crate) mod host_memory;
 pub mod jobs;
 pub mod jobs_clip_refine;
+pub mod jobs_derope;
 pub mod jobs_face_refine;
 pub mod jobs_multi_pass;
 pub mod jobs_music;
@@ -75,16 +76,18 @@ pub use jobs::{
     native_jobs_history, native_jobs_history_outputs, native_logs_history_error,
     native_ltx_session, native_mask_upload, native_workbench_cancel_pending,
     native_workbench_current, native_workbench_interrupt_running, native_workbench_poll,
-    native_workbench_run, native_workbench_stop,
+    native_workbench_run, native_workbench_stop, native_workbench_withdraw,
 };
 pub mod grid_export;
 pub mod grid_store;
 pub mod grid_video;
+pub mod media_job;
 pub mod model_check;
 pub mod model_families;
 pub mod movie_mix;
 pub mod movie_stitch;
 pub mod tve_finish;
+pub mod video_assembly;
 pub use tve_finish::{
     native_tve_finish_cancel, native_tve_finish_inspect, native_tve_finish_pick_watermark,
     native_tve_finish_plan, native_tve_finish_preview, native_tve_finish_start,
@@ -118,6 +121,7 @@ pub use hardware::native_detect_hardware;
 pub mod monitoring;
 pub use monitoring::native_monitoring_sample;
 pub mod projects;
+mod publish;
 pub use projects::{
     native_project_close, native_project_close_notice, native_project_create,
     native_project_export_package, native_project_import_image, native_project_import_package,
@@ -154,6 +158,7 @@ pub use media_reference::{
 pub mod token_page;
 pub use token_page::{
     native_open_civitai_creator, native_open_civitai_model, native_open_token_page,
+    native_open_web_page,
 };
 pub mod app_update;
 pub use app_update::{

@@ -103,7 +103,7 @@ test('a picture drawn from Chat takes its own prompt, not the regions', async ()
   const onChatRender = vi.fn();
   const view = await mount([fox], { props: { onChatRender } });
   await waitFor(() => expect(run().disabled).toBe(false));
-  view.rerender(<I18nProvider><Workbench {...props} onChatRender={onChatRender} chatRender={{ id: 'r1', positive: 'a lighthouse', negative: '' }}/></I18nProvider>);
+  view.rerender(<I18nProvider><Workbench {...props} onChatRender={onChatRender} chatRender={{ id: 'r1', target: 'illustrious', label: 'Illustrious XL', positive: 'a lighthouse', negative: '' }}/></I18nProvider>);
   await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
   const sent = vi.mocked(runWorkbenchJob).mock.calls[0][1];
   expect(sent).toMatchObject({ positivePrompt: 'a lighthouse' });

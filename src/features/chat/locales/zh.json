@@ -42,6 +42,7 @@
   "chat.render.missing": "生成无法以当前设置运行（缺少：{names}）。请在 工作室 → 生成 中修正，然后再问一次。",
   "chat.render.history": "生成中恢复了一条与当前设置不符的历史记录。请在 工作室 → 生成 中清除它，然后再问一次。",
   "chat.render.badSize": "无法使用这个尺寸（{aspect} {resolution}）。请使用 16:9 这样的比例或 1920x1080 这样的尺寸。",
+  "chat.render.otherModel": "这个提示词是为 {label} 编写的，但生成中现在选择的模型是 {model}。请在 工作室 → 生成 中选择 {label} 检查点，或再问一次。",
   "chat.render.notStarted": "生成无法开始这张图。原因请查看 工作室 → 生成 或日志。",
   "chat.render.starting": "正在交给生成…",
   "chat.render.queued": "正在生成队列中等待…",

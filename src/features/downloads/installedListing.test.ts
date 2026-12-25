@@ -1,7 +1,7 @@
 import { beforeEach,expect,it,vi } from 'vitest';
 import { scanModels,type LocalModel } from '../../lib/models';
-import { claimDownloadRefresh,clearInstalledListing,downloadRefreshScope,loadInstalledListing,refreshAfterDownloads,reloadAfterFetch } from './installedListing';
-import { MODEL_LIBRARY_UPDATED,publishModelLibrary } from '../../lib/modelLibrary';
+import { claimDownloadRefresh,clearInstalledListing,downloadRefreshScope,loadInstalledListing,refreshAfterDownloads,refreshModelIndex,refreshModelIndexAtStart,reloadAfterFetch } from './installedListing';
+import { MODEL_LIBRARY_UPDATED,applyLibraryUpdate,publishModelLibrary } from '../../lib/modelLibrary';
 vi.mock('../../lib/models',()=>({scanModels:vi.fn()}));
 const model:LocalModel={category:'loras',name:'style.pt',path:'/m/loras/style.pt',size:1,info:null};
 beforeEach(()=>{clearInstalledListing();vi.mocked(scanModels).mockReset().mockResolvedValue([model]);});
@@ -80,7 +80,7 @@ it('refreshes each finished download folder once, scoped, and publishes the new 
  vi.mocked(scanModels).mockResolvedValue([model,added]);
  const receive=vi.fn();window.addEventListener(MODEL_LIBRARY_UPDATED,receive);
  try{
-  expect(claimDownloadRefresh('job-1')).toBe(true);expect(claimDownloadRefresh('job-1')).toBe(false);
+  expect(claimDownloadRefresh('job-1',1)).toBe(true);expect(claimDownloadRefresh('job-1',1)).toBe(false);
   expect(refreshAfterDownloads('/m',['/elsewhere/workflows'])).toBeNull();
   const models=await refreshAfterDownloads('/m',['/m/loras','/m/loras','/elsewhere'])!;
   expect(vi.mocked(scanModels).mock.calls.at(-1)).toEqual(['/m',[],true,{category:'loras'}]);
@@ -95,4 +95,39 @@ it('falls back to one full refresh when the index cannot serve the scoped refres
  const models=await refreshAfterDownloads('/m',['/m/loras/new'])!;
  expect(models).toEqual([expect.objectContaining({path:model.path})]);
  expect(vi.mocked(scanModels).mock.calls.map(call=>call[3]??'full')).toEqual([{category:'loras',folder:'new'},'full']);
+});
+
+it('the start check keeps the saved list usable and reports only real changes, once per folder set',async()=>{
+ const deleted={...model,category:'loras',name:'gone.safetensors',path:'/m/loras/gone.safetensors'};
+ let finish!:(models:LocalModel[])=>void;const receive=vi.fn();
+ vi.mocked(scanModels).mockImplementation((_root,_extra,refresh)=>refresh?new Promise(resolve=>{finish=resolve;}):Promise.resolve([model,deleted]));
+ window.addEventListener(MODEL_LIBRARY_UPDATED,receive);
+ try{
+  refreshModelIndexAtStart('/m');refreshModelIndexAtStart('/m');
+  await vi.waitFor(()=>expect(scanModels).toHaveBeenLastCalledWith('/m',[],true));
+  // Library opened during the check: the saved list, no waiting.
+  expect(await loadInstalledListing('/m')).toHaveLength(2);
+  finish([model]);
+  await vi.waitFor(()=>expect(receive).toHaveBeenCalledTimes(1));
+  expect((receive.mock.calls[0][0] as CustomEvent).detail.models.map((m:LocalModel)=>m.path)).toEqual([model.path]);
+  expect(await loadInstalledListing('/m')).toHaveLength(1);
+  expect(vi.mocked(scanModels).mock.calls.filter(call=>call[2])).toHaveLength(1);
+  // Nothing changed: no event, no cover reload.
+  vi.mocked(scanModels).mockResolvedValue([model]);await refreshModelIndex('/m');
+  expect(receive).toHaveBeenCalledTimes(1);
+  expect((await loadInstalledListing('/m'))[0].previewRevision).toBeUndefined();
+ }finally{window.removeEventListener(MODEL_LIBRARY_UPDATED,receive);}
+});
+
+it('extra model folders are checked too and replace the whole Studio list',async()=>{
+ const extra={...model,name:'extra.safetensors',path:'/x/loras/extra.safetensors'};let refreshed=false;const receive=vi.fn();
+ vi.mocked(scanModels).mockImplementation(async(_root,extraRoots,refresh)=>{if(!extraRoots?.length)return [model];if(refresh)refreshed=true;return refreshed?[model]:[model,extra];});
+ window.addEventListener(MODEL_LIBRARY_UPDATED,receive);
+ try{
+  await refreshModelIndex('/m',['/x']);
+  expect(receive).toHaveBeenCalledTimes(1);
+  const change=(receive.mock.calls[0][0] as CustomEvent).detail;
+  expect(change.models).toBeUndefined();
+  expect(applyLibraryUpdate([model,extra],change)).toEqual([model]);
+ }finally{window.removeEventListener(MODEL_LIBRARY_UPDATED,receive);}
 });

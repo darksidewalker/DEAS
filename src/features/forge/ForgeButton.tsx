@@ -174,6 +174,8 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
   const [choosing, setChoosing] = useState(false);
   const [brief, setBrief] = useState(inline ? value : '');
   const [result, setResult] = useState('');
+  /** The model family the result was written for. */
+  const [writtenFor, setWrittenFor] = useState(dialect);
   const [busy, setBusy] = useState(false);
   const changeBusy = (next: boolean) => {
     if (inFlight.current === next) return;
@@ -203,7 +205,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
   };
   const write = async () => {
     const current = request.current = { id: '', cancelled: false, endpoint, root: root! };
-    changeBusy(true); setError(''); setSaw(null); setWarnings([]); setSegments([]);
+    changeBusy(true); setError(''); setSaw(null); setWarnings([]); setSegments([]); setWrittenFor(dialect);
     if (!h3) setResult(''); // a Director draft stays visible (and in history) while the next one is written or cancelled
     try {
       if (h3) {
@@ -253,7 +255,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
     finally { if (readRequest.current === current) { setReading(''); readRequest.current = null; } }
   };
   const cancel = () => { const current = request.current; if (!current) return; current.cancelled = true; changeBusy(false); (current.id ? cancelForge(current.endpoint, current.root, current.id) : nativeForgeCancel()).catch(e => { if (request.current === current) setError(forgeError(e)); }); };
-  const stale = !!h3 && !!result && draftFit !== fit;
+  const stale = !!result && (h3 ? draftFit !== fit : writtenFor !== dialect);
   // The writer's own names for the ten steps (H3 Forge: `detail_levels` and the creativity presets); a bare number without them.
   const named = (key: string, n: number) => { const s = key === 'forge.detail' ? forge.list?.detail_levels?.[String(n)] : forge.list?.creativity[n - 1]; return s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : ''; };
   const level = (key: string, v: number, set: (n: number) => void) => <label className="forge-ladder" data-forge-level={key.slice(6)}>
@@ -301,8 +303,9 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
           <label className="forge-field forge-new"><span>{t('forge.new')}</span><PromptTextarea data-forge-result aria-label={t('forge.result')} value={result} onChange={e => setResult(e.target.value)}/></label>
         </div>
         {onSegments && segments.some(s => s.label === 'Metadata') && <p className="forge-note" data-forge-extras>{t('forge.extras', { values: segments.find(s => s.label === 'Metadata')!.body.split(/\r?\n/).map(l => l.trim()).filter(Boolean).join(' · ') })}</p>}
+        {stale && <p className="forge-warning" role="status">{t('forge.stale')}</p>}
         <div className="forge-row">
-          <button type="button" className="action-button" data-forge-apply onClick={() => { setUndo(value); onApply(result); onSegments?.(segments); setOpen(false); opener.current?.focus(); }}>{t('forge.useNew')}</button>
+          <button type="button" className="action-button" data-forge-apply disabled={stale} onClick={() => { setUndo(value); onApply(result); onSegments?.(segments); setOpen(false); opener.current?.focus(); }}>{t('forge.useNew')}</button>
           <button type="button" data-forge-keep onClick={() => { setOpen(false); opener.current?.focus(); }}>{t('forge.keepCurrent')}</button>
         </div>
       </>}

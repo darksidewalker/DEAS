@@ -157,7 +157,7 @@
 .wb-edit-tools button { max-width: 100%; min-width: 0; height: auto; min-height: 22px; white-space: normal; overflow-wrap: anywhere; }
 /* Both images share one cell and the same contain-fit, so the clip line lands on the same pixel of each. */
 .wb-compare { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden; }
-.wb-compare > img, .wb-compare > video, .wb-compare-top { grid-area: 1 / 1; }
+.wb-compare > img, .wb-compare > video, .wb-compare-base, .wb-compare-top { grid-area: 1 / 1; }
 /* The edited picture is clipped by its untransformed wrapper, so zooming (CompareView) never moves the divider. */
 .wb-compare-top { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; clip-path: inset(0 0 0 var(--divide)); pointer-events: none; }
 .wb-compare img, .wb-compare video { transform-origin: 0 0; }
@@ -174,6 +174,18 @@
 .wb-compare::after { content: ''; position: absolute; top: 0; bottom: 0; left: var(--divide); width: 2px; background: var(--accent, #c8762c); pointer-events: none; }
 .wb-compare input[type="range"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 .wb-compare input[type="range"]:focus-visible { opacity: .4; }
+/* The other views of a compared video pair (Compare videos); the wipe above is the default. */
+.wb-compare-base { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden; }
+/* Both clips get the larger one's shape, centred, over black: B never shows A beside itself. The zoom origin stays the pane's corner. */
+.wb-compare[data-mode] :is(.wb-compare-base, .wb-compare-top) { container-type: size; place-items: center; background: #000; }
+.wb-compare[data-mode] video { --w: min(100cqw, 100cqh * var(--aspect)); width: var(--w); height: calc(var(--w) / var(--aspect)); max-width: none; max-height: none; transform-origin: calc((var(--w) - 100cqw) / 2) calc((var(--w) / var(--aspect) - 100cqh) / 2); }
+.wb-compare[data-mode]:not([data-mode="wipe"])::after { display: none; }
+.wb-compare[data-mode]:not([data-mode="wipe"]) .wb-compare-top { clip-path: inset(0); }
+.wb-compare[data-mode="side"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wb-compare[data-mode="side"] .wb-compare-top { grid-area: 1 / 2; }
+.wb-compare[data-mode="blend"] .wb-compare-top { opacity: var(--mix); }
+.wb-compare[data-mode="difference"] { isolation: isolate; filter: brightness(var(--gain)); }
+.wb-compare[data-mode="difference"] .wb-compare-top { mix-blend-mode: difference; }
 /* Keep one source editor mounted while the queue result is shown. */
 .wb-editor-host { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,auto) minmax(0,auto); flex:1; min-height:0; min-width:0; }
 .wb-editor-host > .sie { min-height:0; }
@@ -239,6 +251,14 @@
 .wb-tiles li { display: flex; flex-direction: column; align-items: center; }
 .wb-loras input[type="number"] { width: 4.4rem; padding: 2px 5px; font-size: .72rem; }
 .wb-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 8px; align-content: start; align-items: start; }
+/* Faces found in a video: the pictures are windows onto one contact sheet. */
+.wb-face-tracks { grid-column: 1 / -1; display: grid; gap: 8px; min-width: 0; }
+.wb-face-shot { min-width: 0; margin: 0; padding: 0; border: 0; }
+.wb-face-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; margin-top: 4px; }
+.wb-face { display: grid; gap: 2px; justify-items: start; min-width: 0; cursor: pointer; }
+.wb-face-pictures { display: block; max-width: 100%; overflow: hidden; border-radius: 6px; }
+.wb-face-pictures img { display: block; max-width: none; height: auto; }
+.wb-face[data-off] .wb-face-pictures { opacity: .35; }
 .wb-option[data-video-post] { overflow-wrap: anywhere; }
 .wb-sam-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 [data-sam-controls] > .wb-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }

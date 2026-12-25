@@ -801,6 +801,39 @@ async fn wildcard_library_is_bounded_read_only_and_preserves_category_order() {
 }
 
 #[tokio::test]
+async fn a_big_queue_of_other_workflows_does_not_hide_our_job() {
+    // Somebody else's workflow waits in the same ComfyUI (Comfy tab); its queue answer repeats it.
+    let mut ours = vec![];
+    let (base, task) = server(move |path, body| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            ours.push(json!([1, id, body["prompt"], {"client_id": body["client_id"]}, ["7"]]));
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        "GET /comfy/queue HTTP/1.1" => {
+            let big = json!([2, "other", {"1": {"text": "x".repeat(2 * 1024 * 1024)}}, {}, ["1"]]);
+            (
+                200,
+                json!({"queue_running": ours, "queue_pending": [big]}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    jobs.workbench_run(base, intent(), true, 0, None)
+        .await
+        .unwrap();
+    let job = &jobs.workbench_poll().await.unwrap()["jobs"][0];
+    task.abort();
+    assert_eq!(job["state"], "running", "{}", job["error"]);
+}
+
+#[tokio::test]
 async fn wildcard_prepare_requires_original_plugin_without_submitting() {
     for installed in [false, true] {
         let (base, task) = server(move |path, _| {
@@ -1145,7 +1178,7 @@ async fn workbench_failure_categories_do_not_suppress_each_other_or_expose_input
         .all(|e| !e.text.contains("secret") && !e.text.contains("private.invalid")));
 }
 
-fn nodes() -> Value {
+pub(crate) fn nodes() -> Value {
     json!({"CheckpointLoaderSimple":{"input":{"required":{"ckpt_name":[["sd/model.safetensors"]]}}},
         "CLIPTextEncode":{},"EmptyLatentImage":{},"KSampler":{"input":{"required":{"sampler_name":[["euler"]],"scheduler":[["normal"]]}}},"VAEDecode":{},"SaveImage":{},
         "LoadImage":{"input":{"required":{"image":[["ref.png","my ref ä.png","../bad.png"]]}}},"VAEEncode":{}})
@@ -1365,6 +1398,92 @@ async fn status_rereads_when_the_prompt_finishes_between_history_and_queue_reads
     assert_eq!(refreshed["jobs"][0]["state"], "succeeded");
     assert_eq!(refreshed["jobs"][0]["outputs"][0]["filename"], "out.png");
     assert_eq!(history_reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_run_waits_for_its_turn_instead_of_being_refused() {
+    let (base, task) = server(move |path, _| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    // What audio enhancement (Clean/Deep/Stems) holds while it works.
+    let stage = jobs.4.reserve().unwrap();
+    let run = |seed: u64| {
+        let (jobs, base) = (jobs.clone(), base.clone());
+        let mut intent = intent();
+        intent["seed"] = json!(seed);
+        tokio::spawn(async move { jobs.workbench_run(base, intent, true, 0, None).await })
+    };
+    let (one, two) = (run(1), run(2));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let waiting = jobs.workbench_current().unwrap();
+    assert_eq!(waiting["preparing"], 2, "{waiting}");
+    drop(stage);
+    assert_eq!(one.await.unwrap().unwrap()["state"], "queued");
+    assert_eq!(two.await.unwrap().unwrap()["state"], "queued");
+
+    // Stop also ends a Run that is still waiting; it is never sent later.
+    let stage = jobs.4.reserve().unwrap();
+    let late = run(3);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    jobs.workbench_stop(
+        true,
+        Arc::new(|_| Err("not owned".into())),
+        Arc::new(|_| Err("not owned".into())),
+    )
+    .await
+    .unwrap();
+    let error = late.await.unwrap().unwrap_err();
+    assert!(error.contains("discarded by Stop"), "{error}");
+    drop(stage);
+    let kept = jobs.workbench_current().unwrap();
+    task.abort();
+    assert_eq!(kept["jobs"].as_array().unwrap().len(), 2, "{kept}");
+}
+
+#[tokio::test]
+async fn one_waiting_run_can_be_withdrawn_without_touching_the_others() {
+    let (base, task) = server(move |path, _| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    let stage = jobs.4.reserve().unwrap();
+    let run = |ticket: &str| {
+        let (jobs, base, ticket) = (jobs.clone(), base.clone(), Some(ticket.to_owned()));
+        tokio::spawn(async move {
+            jobs.workbench_run_as(base, intent(), true, 0, None, ticket)
+                .await
+        })
+    };
+    let (queue, other) = (run("queue"), run("other"));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(!jobs.workbench_withdraw("unknown").unwrap());
+    assert!(jobs.workbench_withdraw("queue").unwrap());
+    let error = queue.await.unwrap().unwrap_err();
+    assert!(error.contains("discarded by Stop"), "{error}");
+    drop(stage);
+    assert_eq!(other.await.unwrap().unwrap()["state"], "queued");
+    // A Run that has its job is stopped as a job.
+    assert!(!jobs.workbench_withdraw("other").unwrap());
     task.abort();
 }
 
@@ -1693,6 +1812,7 @@ fn workbench_commands_are_registered_exported_and_local_only() {
         "native_workbench_cancel_pending",
         "native_workbench_interrupt_running",
         "native_workbench_stop",
+        "native_workbench_withdraw",
     ] {
         assert!(main.contains(&format!("deas::{command},")));
         assert!(jobs["commands"]["allow"]
@@ -9715,4 +9835,113 @@ async fn llm_cycle_reload_is_ignored_while_unload_is_off() {
     while rx.try_recv().is_ok() {}
     LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
     LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A backend that accepts prompts and keeps them running; `queue_padding` bytes of somebody else's
+/// workflow (Comfy tab) wait in the same queue.
+async fn busy_backend(queue_padding: usize) -> (String, tokio::task::JoinHandle<()>) {
+    let mut rows: Vec<Value> = vec![];
+    server(move |path, body| {
+        if path == "GET /comfy/object_info HTTP/1.1" {
+            return (200, nodes().to_string());
+        }
+        if path == "POST /comfy/prompt HTTP/1.1" {
+            let id = uuid::Uuid::new_v4().to_string();
+            rows.push(json!([1, id, body["prompt"], {"client_id": body["client_id"]}, ["7"]]));
+            return (200, json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string());
+        }
+        if path.starts_with("GET /comfy/history/") {
+            return (200, "{}".into());
+        }
+        if path == "GET /comfy/queue HTTP/1.1" {
+            let mut pending = vec![];
+            if queue_padding > 0 {
+                pending.push(json!([2, uuid::Uuid::new_v4().to_string(), {"1": {"class_type": "Note", "inputs": {"text": "x".repeat(queue_padding)}}}, {"client_id": "comfy-tab"}, ["1"]]));
+            }
+            return (200, json!({"queue_running": rows, "queue_pending": pending}).to_string());
+        }
+        panic!("Unexpected request: {path}");
+    })
+    .await
+}
+
+fn first_state(snapshot: &Value) -> &str {
+    snapshot["jobs"][0]["state"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn a_job_ends_with_the_owned_backend_that_ran_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // `lost`: the submission reply never arrived, so the job has no prompt ID.
+    for (owned, lost) in [(true, false), (true, true), (false, false)] {
+        let (base, task) = busy_backend(0).await;
+        let jobs = Jobs::default();
+        jobs.workbench_run(base, intent(), true, 0, None)
+            .await
+            .unwrap();
+        let polled = jobs.workbench_poll().await.unwrap();
+        assert_eq!(first_state(&polled), "running");
+        let ended = Arc::new(AtomicBool::new(false));
+        {
+            let session = jobs.lock().unwrap();
+            let mut held = session.workbench[0].lock().unwrap();
+            if owned {
+                let ended = ended.clone();
+                held.backend_ended = Some(Arc::new(move || ended.load(Ordering::Relaxed)));
+            }
+            if lost {
+                let job = held.job.as_mut().unwrap();
+                job.prompt_id = None;
+                job.unknown("reply lost".into());
+            }
+        }
+        task.abort();
+        let _ = task.await;
+        // No answer alone proves nothing: the process may only be slow.
+        let polled = jobs.workbench_poll().await.unwrap();
+        assert_eq!(first_state(&polled), "unknown", "owned={owned} lost={lost}");
+        assert!(jobs.media_move_idle().is_err());
+        ended.store(true, Ordering::Relaxed);
+        let polled = jobs.workbench_poll().await.unwrap();
+        if owned {
+            assert_eq!(first_state(&polled), "failed", "lost={lost}");
+            assert!(polled["jobs"][0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("backend stopped"));
+            assert!(jobs.media_move_idle().is_ok());
+        } else {
+            assert_eq!(
+                first_state(&polled),
+                "unknown",
+                "a foreign backend is not judged"
+            );
+            assert!(jobs.media_move_idle().is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn stop_all_settles_a_job_whose_owned_backend_is_gone() {
+    let (base, task) = busy_backend(0).await;
+    let jobs = Jobs::default();
+    jobs.workbench_run(base, intent(), true, 0, None)
+        .await
+        .unwrap();
+    jobs.lock().unwrap().workbench[0]
+        .lock()
+        .unwrap()
+        .backend_ended = Some(Arc::new(|| true));
+    task.abort();
+    let _ = task.await;
+    let stop = jobs
+        .workbench_stop(
+            true,
+            Arc::new(|_| Err("No owned running backend".into())),
+            Arc::new(|_| Err("No owned running backend".into())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stop["outcome"], "settled", "{stop}");
+    assert!(jobs.media_move_idle().is_ok());
 }
