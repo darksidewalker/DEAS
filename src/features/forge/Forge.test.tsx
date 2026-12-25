@@ -219,6 +219,24 @@ it('continuity uses the next-action locale label and consumes Escape inside its 
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it('a hammer result written for another model cannot be applied, until that model is back', async () => {
+  const apply = vi.fn();
+  const el = (dialect: string) => <I18nProvider><ForgeButton endpoint="http://127.0.0.1:8188" root="/env" dialect={dialect} value="a girl in rain" onApply={apply}/></I18nProvider>;
+  const view = render(el('Illustrious'));
+  const button = (name: string) => document.querySelector<HTMLButtonElement>(`[data-forge-${name}]`)!;
+  fireEvent.click(button('open'));
+  await waitFor(() => expect(button('write').disabled).toBe(false));
+  fireEvent.click(button('write'));
+  await waitFor(() => expect(button('apply')).toBeTruthy());
+  view.rerender(el('Krea2'));
+  fireEvent.click(button('apply'));
+  expect(apply).not.toHaveBeenCalled();
+  expect(screen.getByText(/written for other settings/)).toBeTruthy();
+  view.rerender(el('Illustrious'));
+  fireEvent.click(button('apply'));
+  expect(apply).toHaveBeenCalledWith('1girl, rain');
+});
+
 it('checkpoint Forge displays bounded source-evidence warnings and clears them on a new Write', async () => {
   const base = vi.mocked(invoke).getMockImplementation()!;
   let writes = 0;
