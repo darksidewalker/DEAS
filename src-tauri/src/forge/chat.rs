@@ -348,7 +348,59 @@ fn local_reply(text: &str, finish: Option<&str>) -> Reply {
     }
 }
 
-async fn local_round(r: &Round<'_>) -> Result<Reply, String> {
+/// Whether an answer is a call of an offered tool in a shape `local_reply` does not read:
+/// bare `{"name": "tool"}`, `[tool(...)]` or `<function=tool>`.
+fn looks_like_a_call(content: &str, tools: &Value) -> bool {
+    let body = content
+        .trim_start_matches("```json")
+        .trim_start_matches("```");
+    let body = body.trim_start();
+    if !["{", "[", "<function="]
+        .iter()
+        .any(|open| body.starts_with(open))
+    {
+        return false;
+    }
+    let tools = tools.as_array().into_iter().flatten();
+    tools
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .any(|name| {
+            body.contains(&format!("\"{name}\""))
+                || body.starts_with(&format!("[{name}("))
+                || body.starts_with(&format!("<function={name}>"))
+        })
+}
+
+/// A local answer through `ask`. A model that ignores or fumbles its tools is asked once more
+/// without them: Prompt Forge (`segments`) when no prompt came back, Chat when nothing did.
+async fn local_answer<F>(
+    request: Value,
+    segments: bool,
+    ask: impl Fn(Value) -> F,
+) -> Result<Reply, String>
+where
+    F: Future<Output = Result<(String, Option<String>), String>>,
+{
+    let (text, finish) = ask(request.clone()).await?;
+    let reply = local_reply(&text, finish.as_deref());
+    let usable = if segments {
+        reply.content.contains("===SEGMENT:")
+    } else {
+        // A call that could not be read is cut out, and the words before it are no answer.
+        !reply.content.is_empty()
+            && !text.contains("tool_call")
+            && !looks_like_a_call(&reply.content, &request["tools"])
+    };
+    if request["tools"].is_null() || !reply.calls.is_empty() || usable {
+        return Ok(reply);
+    }
+    let mut plain = request;
+    plain["tools"] = Value::Null;
+    let (text, finish) = ask(plain).await?;
+    Ok(local_reply(&text, finish.as_deref()))
+}
+
+async fn local_round(r: &Round<'_>, segments: bool) -> Result<Reply, String> {
     let model = &r.model[LOCAL_PREFIX.len()..];
     // Picture rounds load the paired mmproj projector; without one the worker
     // answers `no_vision` with the actionable reason instead of misreading.
@@ -363,21 +415,16 @@ async fn local_round(r: &Round<'_>) -> Result<Reply, String> {
         "presence_penalty": r.presence_penalty,
         "max_tokens": r.max_tokens,
     });
-    let (text, finish) = runner.round(model, request.clone(), r.timeout).await?;
-    let reply = local_reply(&text, finish.as_deref());
-    // A model that ignores or fumbles its tools still writes when asked without them.
-    if r.tools.is_some() && reply.calls.is_empty() && !reply.content.contains("===SEGMENT:") {
-        let mut plain = request;
-        plain["tools"] = Value::Null;
-        let (text, finish) = runner.round(model, plain, r.timeout).await?;
-        return Ok(local_reply(&text, finish.as_deref()));
-    }
-    Ok(reply)
+    let runner = runner.as_ref();
+    local_answer(request, segments, |request| {
+        runner.round(model, request, r.timeout)
+    })
+    .await
 }
 
 pub async fn round(r: Round<'_>) -> Result<Reply, String> {
     if is_local(r.model) {
-        return local_round(&r).await;
+        return local_round(&r, true).await;
     }
     let (url, body, ollama) = request(&r, false)?;
     let mut response = post(r.config, url.clone(), &body, r.timeout).await?;
@@ -426,7 +473,7 @@ pub async fn stream_round(
         let reply = tokio::select! {
             biased;
             _ = cancelled(stop) => return Ok(Reply { content: String::new(), calls: vec![], truncated: false }),
-            reply = local_round(&r) => reply?,
+            reply = local_round(&r, false) => reply?,
         };
         if !reply.content.is_empty() {
             on_text(&reply.content);
@@ -848,6 +895,61 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_local_chat_answer_is_written_once() {
+        let rounds = |segments: bool, first: &'static str| async move {
+            let asked = std::cell::RefCell::new(vec![]);
+            let tools = json!([{ "type": "function", "function": { "name": "search_tags" } }]);
+            let reply = local_answer(json!({ "tools": tools }), segments, |request| {
+                let text = if asked.borrow().is_empty() {
+                    first
+                } else {
+                    "again"
+                };
+                asked.borrow_mut().push(request["tools"].is_null());
+                std::future::ready(Ok((text.to_string(), None)))
+            })
+            .await
+            .unwrap();
+            (reply.content, asked.into_inner())
+        };
+        // Chat: plain text is the answer. Only an empty or unreadable one is asked again, without tools.
+        assert_eq!(
+            rounds(false, "Hello.").await,
+            ("Hello.".into(), vec![false])
+        );
+        for fumbled in [
+            "<tool_call>not json</tool_call>",
+            "Let me look. <|tool_call>nothing<tool_call|>",
+            // Calls in a shape this reader does not know.
+            r#"{"name": "search_tags", "arguments": {"query": "kimono"}}"#,
+            r#"[{"name": "search_tags", "arguments": {}}]"#,
+            r#"[search_tags(query="kimono")]"#,
+            "<function=search_tags><parameter=query>kimono</parameter></function>",
+            "```json\n{\"name\": \"search_tags\"}\n```",
+        ] {
+            assert_eq!(
+                rounds(false, fumbled).await,
+                ("again".into(), vec![false, true])
+            );
+        }
+        // An answer may start with a bracket too, and may talk about a tool.
+        for answer in [
+            r#"{"prompt": "1girl", "seed": 7}"#,
+            "[1] says so. I can use search_tags for more.",
+            "I would call search_tags for that.",
+        ] {
+            assert_eq!(rounds(false, answer).await, (answer.into(), vec![false]));
+        }
+        // Prompt Forge needs a prompt in its segment format.
+        assert_eq!(
+            rounds(true, "Hello.").await,
+            ("again".into(), vec![false, true])
+        );
+        let prompt = "===SEGMENT: Prompt===\n1girl";
+        assert_eq!(rounds(true, prompt).await, (prompt.into(), vec![false]));
+    }
+
+    #[tokio::test]
     async fn local_rounds_need_a_runner_and_pair_pictures_via_mmproj() {
         let config = &LlmConfig::default();
         let round = |messages: Vec<Value>| async move {
@@ -862,7 +964,7 @@ pub(super) mod tests {
                 max_tokens: None,
                 timeout: Duration::from_secs(1),
             };
-            local_round(&r).await.map(|_| ())
+            local_round(&r, true).await.map(|_| ())
         };
         // Outside a runner scope both rounds fail the same way; the worker itself
         // answers `no_vision` for unpaired picture rounds (see llm_worker).
