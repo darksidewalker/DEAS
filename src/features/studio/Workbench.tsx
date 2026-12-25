@@ -1060,12 +1060,15 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const ask=chatRender;
   const fail=(error:string)=>onChatRender?.(ask.id,{error});
   if(chatBlocked){fail(chatBlocked);return;}
+  // The model can have been changed while the prompt was written.
+  if(![chatDialect,nativeTarget(chatDialect)].some(d=>d?.toLowerCase()===ask.target.toLowerCase())){fail(t('chat.render.otherModel',{label:ask.label,model:chatDialect??checkpoint}));return;}
   const size=chatRenderSize(ask,modelSize,outputSize,grid);
   if(size===null){fail(t('chat.render.badSize',{aspect:ask.aspect??'',resolution:ask.resolution??''}));return;}
   lastError.current='';
-  void run(undefined,undefined,{positive:ask.positive,negative:ask.negative,...(size?{size}:{})}).then(started=>{
-   if(started)onChatRender?.(ask.id,{job:started.job,width:'width' in started.intent?started.intent.width:0,height:'height' in started.intent?started.intent.height:0,seed:started.intent.seed,checkpoint:'checkpoint' in started.intent?started.intent.checkpoint:started.intent.model});
-   else fail(lastError.current||t('chat.render.notStarted'));
+  // Told as soon as the job exists: Chat follows it, and an automatic refine after it, by itself.
+  const started=(job:JobStatus,intent:DiagnosticImageIntentV1,refined?:Promise<JobStatus|null>)=>onChatRender?.(ask.id,{job,width:intent.width,height:intent.height,seed:intent.seed,checkpoint:intent.checkpoint,...(refined?{refined}:{})});
+  void run(undefined,undefined,{positive:ask.positive,negative:ask.negative,...(size?{size}:{}),started}).then(done=>{
+   if(!done)fail(lastError.current||t('chat.render.notStarted'));
   },e=>fail(e instanceof Error?e.message:String(e)));
  },[chatRender?.id]); // eslint-disable-line react-hooks/exhaustive-deps
  const ratio=aspect==='auto'?(source?source.width/source.height:1):aspect==='custom'?aspectWidth/aspectHeight:Number(aspect.split(':')[0])/Number(aspect.split(':')[1]);
@@ -1078,7 +1081,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  }
  /** `only` = Post-process: the refine/upscale pass alone on that image (an image-to-image job), without a first generation. */
  /** `step` = a continuity planner step (H3): its seconds and action replace the controls, and the finished job's clip is pinned to it. */
- async function run(only?:{image:string;size:Size;src:string;item:MediaItem;upscaleOnly?:boolean},step?:{index:number;all:boolean},chat?:{positive:string;negative:string;size?:Size}):Promise<{job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>{
+ async function run(only?:{image:string;size:Size;src:string;item:MediaItem;upscaleOnly?:boolean},step?:{index:number;all:boolean},chat?:{positive:string;negative:string;size?:Size;started?:(job:JobStatus,intent:DiagnosticImageIntentV1,refined?:Promise<JobStatus|null>)=>void}):Promise<{job:JobStatus;intent:DiagnosticImageIntentV1|VideoIntentV1|MusicIntentV1}|undefined>{
   if(!native||stopLock.current||admissionBlocked||samBusy||nativeRefining||scanning||((step||autoPlan||planRun.current||resolving)&&(!step||serialBlocked)))return;
   if(step&&!continuityOn)return;
   if(!isMusic&&wildcardPacks.pending)return;
@@ -1111,6 +1114,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const from=only?.item??(pipeline==='i2i'?media:null);
   const ticket=beginRun();
   let admitted=false;let started:JobStatus|undefined;
+  let refined:JobStatus|null=null;let settleRefined:((job:JobStatus|null)=>void)|undefined;
   try{
    // Canvas paint is mutable and cannot be structured-cloned.
    for(const layer of layerSnapshot){
@@ -1159,9 +1163,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const job=await runWorkbenchJob(endpoint,Object.freeze(sentRow),ticket.admissionEpoch);
    started=job;
    if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSelectedJob(job.id);if(from)setSources(s=>({...s,[job.id]:from}));setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));}
-   if(automaticSam&&activeRun(ticket)){setSamBusy(true);const result=await autoRefine(endpoint,intent,automaticSam,ticket.admissionEpoch,job.id);if(activeRun(ticket)){if(result.job){addJob(result.job);setSelectedJob(result.job.id);setSelectedOutput(0);}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}}
+   const refining=automaticSam&&activeRun(ticket);
+   chat?.started?.(job,intent,refining?new Promise(resolve=>{settleRefined=resolve;}):undefined);
+   if(refining){setSamBusy(true);const result=await autoRefine(endpoint,intent,automaticSam,ticket.admissionEpoch,job.id);refined=result.job;if(activeRun(ticket)){if(result.job){addJob(result.job);setSelectedJob(result.job.id);setSelectedOutput(0);}setSamStatus(t('studio.sam.done',{skipped:String(result.skipped)}));setOutputRevision(r=>r+1);}}
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
-  finally{if(activeRun(ticket))setSamBusy(false);finishRun(ticket,admitted);}
+  finally{settleRefined?.(refined);if(activeRun(ticket))setSamBusy(false);finishRun(ticket,admitted);}
   return started&&{job:started,intent};
  }
  /** Adds one SAM mask layer per target (or for the picked selection); `only` replaces the SAM targets field (Dark Wizards' *Replace what*). Resolves to the number of layers added, undefined when it did not complete. */

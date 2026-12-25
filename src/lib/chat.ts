@@ -13,9 +13,10 @@ export interface RenderResult { path?: string | null; width: number; height: num
 export interface WrittenPrompt { target: string; label: string; prompt: string; negative?: string | null; render?: RenderAsk; picture?: RenderResult }
 /** What Studio's Generate can draw with, sent with each chat message. `blocked` = why it cannot right now. */
 export interface ChatStudio { checkpoint: string; dialect?: string; blocked?: string }
-/** A picture Chat hands to Generate: drawn with Generate's settings, its own prompt and (optionally) size. */
-export interface ChatRenderRequest extends RenderAsk { id: string; positive: string; negative: string }
-export type ChatRenderOutcome = { job: JobStatus; width: number; height: number; seed: number; checkpoint: string } | { error: string };
+/** A picture Chat hands to Generate: drawn with Generate's settings, its own prompt and (optionally) size. `target` and `label` = the model the prompt was written for. */
+export interface ChatRenderRequest extends RenderAsk { id: string; target: string; label: string; positive: string; negative: string }
+/** `refined` = automatic SAM refine runs after the job: its finished picture, or null when there is none. */
+export type ChatRenderOutcome = { job: JobStatus; width: number; height: number; seed: number; checkpoint: string; refined?: Promise<JobStatus | null> } | { error: string };
 
 const snap = (n: number, grid: number) => Math.max(grid, Math.round(n / grid) * grid);
 /**

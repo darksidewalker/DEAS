@@ -42,6 +42,7 @@
   "chat.render.missing": "현재 설정으로는 생성을 실행할 수 없습니다(누락: {names}). Studio → 생성에서 수정한 후 다시 요청하세요.",
   "chat.render.history": "생성에 해당 설정과 일치하지 않는 복원된 기록 항목이 있습니다. Studio → 생성에서 지우고 다시 요청하세요.",
   "chat.render.badSize": "해당 크기는 사용할 수 없습니다({aspect} {resolution}). 16:9와 같은 비율이나 1920x1080과 같은 크기를 요청하세요.",
+  "chat.render.otherModel": "이 프롬프트는 {label}용으로 작성되었지만 지금 생성에서 선택된 모델은 {model}입니다. Studio → 생성에서 {label} Checkpoint를 선택하거나 다시 질문하세요.",
   "chat.render.notStarted": "생성할 수 없습니다. 이 사진을 시작할 수 없습니다. 이유는 Studio → 생성 또는 로그를 참조하세요.",
   "chat.render.starting": "생성하기 위해 전달 중…",
   "chat.render.queued": "생성 대기열에서 대기 중…",

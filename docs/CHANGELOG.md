@@ -59,6 +59,8 @@
 - **Prompt Forge now says when a length limit cut the prompt off.** Before, a small *Length* could end the prompt in the middle of a sentence without a word about it.
 - **Fixed: a local vision model failed on normal reference pictures.** Pictures of together more than about 3 MB ended in "Verify llama-cpp-python…", or the prompt was written without them.
 - **Fixed: Chat with a local GGUF model wrote every normal answer twice** and showed only the second, so answers took about twice as long.
+- **Fixed: Chat with automatic SAM refine** showed no progress, ended with the unrefined picture, and *Stop* did nothing. Chat now follows the refine steps, shows the refined picture, and *Stop* works.
+- **Fixed: Chat drew a prompt with the wrong model** when the model in Generate was changed while the prompt was being written. It now says which model the prompt is for and does not draw, also when the family of the new model is not known.
 
 ## 0.4.31
 

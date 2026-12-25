@@ -52,6 +52,12 @@ function Rich({ text, citations }: { text: string; citations: ChatHit[] }) {
   return <div className="chat-rich">{blocks}</div>;
 }
 
+/** A SAM or inpaint pass of the automatic refine that follows a chat render: it keeps the render's seed. */
+const isRefinePass = (j: JobStatus, seed: number) => {
+  const intent = j.intent as { outputPrefix?: string; inputMask?: string; seed?: number } | undefined;
+  return ['queued', 'running'].includes(j.state) && (intent?.outputPrefix === 'raw/auto-refine-mask' || (!!intent?.inputMask && intent.seed === seed));
+};
+
 /** A chat render in progress, shown on its prompt card. */
 interface Draw { state: 'room' | 'starting' | 'queued' | 'running'; value?: number; max?: number; preview?: string }
 
@@ -165,7 +171,7 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
     show({ state: 'starting' });
     let result: RenderResult;
     try {
-      const outcome = await onRender({ id: crypto.randomUUID(), positive: p.prompt, negative: p.negative ?? '', aspect: p.render.aspect, resolution: p.render.resolution });
+      const outcome = await onRender({ id: crypto.randomUUID(), target: p.target, label: p.label, positive: p.prompt, negative: p.negative ?? '', aspect: p.render.aspect, resolution: p.render.resolution });
       if ('error' in outcome) result = fail(outcome.error);
       else {
         let job = outcome.job;
@@ -178,6 +184,20 @@ export function Chat({ endpoint, root, active = true, onSend, studio, onRender }
           const found = (await pollWorkbench()).jobs.find(j => j.id === job.id);
           if (!found) { job = { ...job, state: 'failed', error: t('chat.render.lost') }; break; }
           job = found; drawing.current = job;
+        }
+        if (job.state === 'succeeded' && outcome.refined) {
+          // Automatic SAM refine: follow its passes, and show its picture. Without one the first picture stays.
+          drawing.current = null;
+          let refined: JobStatus | null | undefined;
+          void outcome.refined.then(j => { refined = j; });
+          await Promise.resolve();
+          while (refined === undefined && Date.now() - started < 30 * 60_000) {
+            const pass = await pollWorkbench().then(s => s.jobs.find(j => isRefinePass(j, outcome.seed)), () => undefined);
+            if (pass && stopDrawing.current) await stopWorkbenchJob(pass).catch(() => undefined);
+            show({ state: 'running', value: pass?.progress?.value, max: pass?.progress?.max, preview: pass?.preview });
+            await Promise.race([outcome.refined, new Promise(r => setTimeout(r, 750))]);
+          }
+          if (refined) job = refined;
         }
         const out = job.outputs.find(o => !o.format?.startsWith('video/'));
         if (job.state === 'succeeded' && out && job.outputRoot) {
