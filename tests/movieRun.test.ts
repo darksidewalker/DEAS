@@ -230,3 +230,12 @@ test('the Keep / Remake switch: a made scene marked Remake is made again by Make
   assert.equal(setRemake(three(), 'seg-1', true).items.find(i => i.id === 'seg-1')!.remake, undefined);
   assert.match(manifestProblem({ ...m, items: m.items.map(i => i.id === 'final' ? { ...i, remake: true as const } : i) }) ?? '', /remake/);
 });
+
+test('music switched off: a scene can be made although the mix still says music per scene', () => {
+  const ref = { path: '/p/anna.png', media: 'image' as const, mediaMode: 'video' as const, second: 0, strength: 1 };
+  const movie = (on: boolean) => { const m = setMix(setMusicFile(setMusicPrompt(setSceneInputs(three(), 'seg-1', { refs: [ref] }), 'pop'), '/song.wav'), { mode: 'h3-reference' }); return { ...m, items: m.items.map(i => i.kind === 'music' ? { ...i, enabled: on ? true as const : undefined } : i) }; };
+  const ctx: SceneInputContext = { defaultModel: { name: 'h3_turbo.safetensors', path: '/m/h3_turbo' } };
+  assert.ok(captureSceneSubmission(1, 1, movie(true), new Map(), ['seg-1'], [5], true, 'manual', false, { ...ctx, track: { path: '/song.wav', seconds: 40 } }));
+  assert.equal(captureSceneSubmission(1, 1, movie(true), new Map(), ['seg-1'], [5], true, 'manual', false, ctx), null, 'the track is needed while the music is on');
+  assert.ok(captureSceneSubmission(1, 1, movie(false), new Map(), ['seg-1'], [5], true, 'manual', false, ctx));
+});

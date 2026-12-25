@@ -1,5 +1,5 @@
 import type { TveBuiltPlan } from './tvePlan';
-import type { JobStatus } from './jobs';
+import { UNKNOWN_READS, type JobStatus } from './jobs';
 import type { FinishQuality, FinishRequest, FinishStatus, FinishWatermark } from './tveFinish';
 import type { VideoEnhanceIntentV1, VideoOutput, VideoPost } from './videoIntent';
 import type { TvePref } from '../features/studio/TvePostControls';
@@ -8,8 +8,8 @@ import type { TvePref } from '../features/studio/TvePostControls';
 
 export type ItemRunState = 'waiting' | 'enhancing' | 'enhanced' | 'exporting' | 'done' | 'failed' | 'skipped' | 'stopped';
 
-/** `trimmed`: the enhanced output already is the item's cut (the job read only that range, PLAN P-09d). */
-export interface ItemRun { state: ItemRunState; jobId?: string; output?: string; error?: string; progress?: number; trimmed?: boolean }
+/** `trimmed`: the enhanced output already is the item's cut (the job read only that range, PLAN P-09d); `seconds`: its measured length. */
+export interface ItemRun { state: ItemRunState; jobId?: string; output?: string; error?: string; progress?: number; trimmed?: boolean; seconds?: number }
 
 export interface RunDeps {
   inspect(path: string): Promise<{ sourceId?: string; fpsNumerator: number; fpsDenominator: number } | null>;
@@ -17,8 +17,9 @@ export interface RunDeps {
   epoch(): Promise<number>; // admission epoch
   submit(intent: VideoEnhanceIntentV1, epoch: number): Promise<JobStatus>;
   poll(): Promise<JobStatus[]>; // current Workbench jobs
-  stopJob(job: JobStatus): Promise<unknown>;
+  stopJob(job: JobStatus): Promise<JobStatus>; // the job as the backend sees it afterwards
   outputPath(job: JobStatus): string | undefined; // local path of the job's final video
+  measure(path: string): Promise<number | undefined>; // length of an enhanced video in seconds, as the export reads it
   startFinish(request: FinishRequest): Promise<FinishStatus | null>; // null = Save dialog cancelled
   finishStatus(): Promise<FinishStatus | null>;
   cancelFinish(id: string): Promise<unknown>;
@@ -35,6 +36,19 @@ export interface RunContext {
 }
 
 export interface RunSignal { stopped: boolean }
+
+/** The one native inspection or export slot is taken for the moment (a file being read, a manual export). */
+const isBusy = (e: unknown): boolean => /^(Error: )?(VIDEO_BUSY|TVE_FINISH_BUSY)/.test(String(e));
+
+/** Calls `step`, waiting for as long as its native slot is busy; `null` when Stop came first. */
+async function whenFree<T>(step: () => Promise<T>, deps: RunDeps, signal: RunSignal): Promise<{ value: T } | null> {
+  while (!signal.stopped) {
+    try { return { value: await step() }; }
+    catch (e) { if (!isBusy(e)) throw e; }
+    await deps.wait(500);
+  }
+  return null;
+}
 
 export async function runPlan(
   plan: TveBuiltPlan,
@@ -96,13 +110,17 @@ export async function runPlan(
     }
     let job: JobStatus;
     try {
-      const info = await deps.inspect(step.item.path);
+      // Stop is looked at after every step: nothing may be submitted once it was pressed.
+      const looked = await whenFree(() => deps.inspect(step.item.path), deps, signal);
+      if (!looked || signal.stopped) { stopFromEnhance(i); return runs; }
+      const info = looked.value;
       if (!info || !info.sourceId) {
         set(key, { state: 'failed', error: 'The video cannot be read.' });
         continue;
       }
       const name = await deps.upload(info.sourceId);
-      const epoch = await deps.epoch();
+      const epoch = signal.stopped ? 0 : await deps.epoch();
+      if (signal.stopped) { stopFromEnhance(i); return runs; }
       job = await deps.submit({
         recipeId: 'video-enhance',
         version: 1,
@@ -121,11 +139,22 @@ export async function runPlan(
     }
     set(key, { state: 'enhancing', jobId: job.id });
     let current = job;
-    let pollErrors = 0;
+    let pollErrors = 0, unknown = 0;
     while (true) {
       await deps.wait(1000);
       if (signal.stopped) {
-        await deps.stopJob(current);
+        try {
+          // A Stop fits one state. When the job turns out to be in another (it started meanwhile, or read `unknown`), nothing was
+          // sent and the answer names the real one: stop that.
+          let sent = current, after = await deps.stopJob(sent);
+          for (let more = 0; more < 2 && (after.state === 'queued' || after.state === 'running') && after.state !== sent.state; more++) {
+            sent = after;
+            after = await deps.stopJob(sent);
+          }
+          // An interrupted job may still read `running` for a moment; anything else that is not over goes on in the backend.
+          const going = after.state === 'unknown' || after.state === 'queued' || after.state === 'running' && (!!after.error || sent.state !== 'running');
+          if (going) set(key, { state: 'failed', error: after.error ?? 'The job could not be stopped.' });
+        } catch (e) { set(key, { state: 'failed', error: e instanceof Error ? e.message : String(e) }); }
         stopFromEnhance(i);
         return runs;
       }
@@ -145,11 +174,14 @@ export async function runPlan(
       current = found;
       if (found.state === 'succeeded') {
         const out = deps.outputPath(found);
-        if (out) set(key, { state: 'enhanced', output: out, ...(step.item.cut ? { trimmed: true } : {}) });
+        // Enhancing may change the length (a seamless loop drops frames), and the export refuses a range outside the file.
+        const seconds = out ? await deps.measure(out).catch(() => undefined) : undefined;
+        if (out) set(key, { state: 'enhanced', output: out, ...(step.item.cut ? { trimmed: true } : {}), ...(seconds ? { seconds } : {}) });
         else set(key, { state: 'failed', error: 'The job finished without a video.' });
         break;
       }
-      if (found.state === 'failed' || found.state === 'cancelled' || found.state === 'unknown') {
+      unknown = found.state === 'unknown' ? unknown + 1 : 0;
+      if (found.state === 'failed' || found.state === 'cancelled' || unknown >= UNKNOWN_READS) {
         set(key, { state: 'failed', error: found.error ?? found.state });
         break;
       }
@@ -174,8 +206,8 @@ export async function runPlan(
       clips: step.items.map(it => {
         const run = runs[it.key];
         const enhanced = run?.state === 'enhanced';
-        // An output enhanced from the cut range is exported whole; otherwise the cut applies here.
-        if (enhanced && run.trimmed && it.cut) return { path: run.output!, start: 0, end: it.cut.end - it.cut.start, audio: it.audio && ctx.infos[it.key].hasAudio };
+        // What a job made is exported whole, at its real length; otherwise the cut applies here.
+        if (enhanced && (run.seconds || run.trimmed && it.cut)) return { path: run.output!, start: 0, end: run.seconds ?? it.cut!.end - it.cut!.start, audio: it.audio && ctx.infos[it.key].hasAudio };
         return {
           path: enhanced ? run.output! : it.path,
           start: it.cut?.start ?? 0,
@@ -189,7 +221,9 @@ export async function runPlan(
     for (const it of step.items) set(it.key, { state: 'exporting' });
     let status: FinishStatus | null;
     try {
-      status = await deps.startFinish(request);
+      const started = await whenFree(() => deps.startFinish(request), deps, signal);
+      if (!started) { stopFromFinish(i); return runs; }
+      status = started.value;
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e);
       for (const it of step.items) set(it.key, { state: 'failed', error });
@@ -211,6 +245,8 @@ export async function runPlan(
       // The native export status is retried on errors; twenty empty or failed answers in a row mean it was lost.
       let next: FinishStatus | null;
       try { next = await deps.finishStatus(); } catch { next = null; }
+      // The slot may already hold another export (one started by hand in Finish): that is not this one's result.
+      if (next && next.id !== currentStatus.id) next = null;
       if (next === null) {
         if (++lost < 20) continue;
         for (const it of step.items) set(it.key, { state: 'failed', error: 'The export status was lost.' });

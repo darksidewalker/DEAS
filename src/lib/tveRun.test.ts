@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runPlan, type ItemRun, type RunContext, type RunDeps, type RunSignal } from './tveRun';
 import type { PlanItem, TveBuiltPlan } from './tvePlan';
-import type { JobStatus } from './jobs';
+import { UNKNOWN_READS, type JobStatus } from './jobs';
 import type { FinishRequest, FinishStatus } from './tveFinish';
 import { defaultVideoOutput, type VideoEnhanceIntentV1, type VideoPost } from './videoIntent';
 import { defaultTve, type TvePref } from '../features/studio/TvePostControls';
@@ -70,6 +70,8 @@ function fakeDeps(opts: {
       return `input/${sourceId}.mp4`;
     },
     epoch: async () => { calls.epoch++; return 7; },
+    // By default an enhanced video is as long as its source's cut (the lengths the other tests expect).
+    measure: async () => undefined,
     submit: async (intent, epoch) => {
       calls.submit.push({ intent, epoch });
       events.push(`submit:${intent.sourceVideo}`);
@@ -81,7 +83,7 @@ function fakeDeps(opts: {
       events.push(`poll:${next.map(j => `${j.id}:${j.state}`).join(',')}`);
       return next;
     },
-    stopJob: async (j) => { calls.stopJob.push(j); return j; },
+    stopJob: async (j) => { calls.stopJob.push(j); return { ...j, state: 'cancelled' }; },
     outputPath: (j) => (j.state === 'succeeded' ? `/enhanced/${j.id}.mp4` : undefined),
     startFinish: opts.startFinish ?? (async (request) => {
       calls.startFinish.push(request);
@@ -105,6 +107,20 @@ const run = async (
   const result = await runPlan(plan, ctx, fake.deps, (key, r) => updates.push([key, r]), signal);
   return { result, updates };
 };
+
+describe('an unclear status answer', () => {
+  const plan: TveBuiltPlan = { enhance: [{ item: planItem('a'), skipAudioEnhance: false }], finish: [{ group: '', items: [planItem('a')] }], idle: [] };
+  const ctx = makeCtx({ infos: infosFor({ a: { seconds: 10, hasAudio: true } }) });
+  it('does not fail an item whose job goes on', async () => {
+    const fake = fakeDeps({ pollQueue: [[job('job-1', 'unknown')], [job('job-1', 'running')], [job('job-1', 'succeeded')]] });
+    expect((await run(plan, ctx, fake)).result.a.state).toBe('done');
+  });
+  it('fails it when no clear answer comes any more', async () => {
+    const fake = fakeDeps({ pollQueue: Array.from({ length: 200 }, () => [job('job-1', 'unknown')]) });
+    expect((await run(plan, ctx, fake)).result.a.state).toBe('failed');
+    expect(fake.calls.poll).toBe(UNKNOWN_READS);
+  });
+});
 
 describe('runPlan', () => {
   it('two-item full run: sequential enhance then one group export with enhanced paths and trim/audio rules', async () => {
@@ -350,5 +366,95 @@ describe('cut handling (P-09d)', () => {
     await runPlan(plan, makeCtx({ infos: infosFor({ a: { seconds: 10, hasAudio: true } }) }), fake.deps, () => {}, { stopped: false });
     expect(fake.calls.submit).toHaveLength(0);
     expect(fake.calls.startFinish[0].clips).toEqual([{ path: '/v/a.mp4', start: 2, end: 5, audio: true }]);
+  });
+});
+
+describe('runPlan while something else is busy, or Stop comes at an awkward moment', () => {
+  const single = (): TveBuiltPlan => { const a = planItem('a'); return { enhance: [{ item: a, skipAudioEnhance: false }], finish: [{ group: null, items: [a] }], idle: [] }; };
+  const ctx = () => makeCtx({ infos: infosFor({ a: { seconds: 5.167, hasAudio: true } }) });
+
+  it('exports an enhanced video at the length it really has', async () => {
+    // A seamless loop makes 109 of 124 frames; asking for the original length was refused as a bad trim.
+    const f = fakeDeps({ pollQueue: [[job('job-1', 'succeeded')]] });
+    f.deps.measure = async path => { expect(path).toBe('/enhanced/job-1.mp4'); return 4.542; };
+    await run(single(), ctx(), f);
+    expect(f.calls.startFinish[0].clips).toEqual([{ path: '/enhanced/job-1.mp4', start: 0, end: 4.542, audio: true }]);
+  });
+
+  it('Stop during inspection, upload or admission submits no job', async () => {
+    for (const at of ['inspect', 'upload', 'epoch'] as const) {
+      const f = fakeDeps(), signal = { stopped: false };
+      const real = f.deps[at] as (...a: unknown[]) => Promise<unknown>;
+      (f.deps as unknown as Record<string, unknown>)[at] = async (...a: unknown[]) => { signal.stopped = true; return real(...a); };
+      const { result } = await run(single(), ctx(), f, signal);
+      expect([at, f.calls.submit.length, result.a.state]).toEqual([at, 0, 'stopped']);
+    }
+  });
+
+  it('a job that started just before Stop is interrupted, not only reported as stopped', async () => {
+    const signal = { stopped: false };
+    const f = fakeDeps({ wait: () => { signal.stopped = true; } });
+    const submit = f.deps.submit;
+    f.deps.submit = async (i, e) => ({ ...await submit(i, e), state: 'queued' });
+    // Cancelling a queued job that has started meanwhile sends nothing and answers `running`.
+    f.deps.stopJob = async j => { f.calls.stopJob.push(j); return { ...j, state: j.state === 'running' ? 'cancelled' : 'running' }; };
+    const { result } = await run(single(), ctx(), f, signal);
+    expect([f.calls.stopJob.map(j => j.state), result.a.state]).toEqual([['queued', 'running'], 'stopped']);
+  });
+
+  it('a job whose real state only the first Stop reveals is stopped with a second one', async () => {
+    for (const [seen, real] of [['unknown', 'queued'], ['unknown', 'running'], ['running', 'queued']] as const) {
+      const signal = { stopped: false };
+      const f = fakeDeps({ wait: () => { signal.stopped = true; } });
+      f.deps.stopJob = async j => { f.calls.stopJob.push(j); return { ...j, state: j.state === real ? 'cancelled' : real }; };
+      const submit = f.deps.submit; f.deps.submit = async (...a) => ({ ...await submit(...a), state: seen });
+      const { result } = await run(single(), ctx(), f, signal);
+      expect([f.calls.stopJob.map(j => j.state), result.a.state]).toEqual([[seen, real], 'stopped']);
+    }
+  });
+
+  it('a Stop that came back without a stopped job is shown as failed', async () => {
+    for (const answer of [{ state: 'unknown', error: 'reply lost' }, { state: 'running', error: 'rejected' }, { state: 'queued' }] as const) {
+      const signal = { stopped: false };
+      const f = fakeDeps({ wait: () => { signal.stopped = true; } });
+      f.deps.stopJob = async j => ({ ...j, ...answer });
+      const { result } = await run(single(), ctx(), f, signal);
+      expect([answer.state, result.a.state]).toEqual([answer.state, 'failed']);
+      expect(result.a.error).toBe('error' in answer ? answer.error : 'The job could not be stopped.');
+    }
+  });
+
+  it('a Stop the backend refuses is shown, and the run ends', async () => {
+    const signal = { stopped: false };
+    const f = fakeDeps({ wait: () => { signal.stopped = true; } });
+    f.deps.stopJob = async () => { throw new Error('backend gone'); };
+    const { result } = await run(single(), ctx(), f, signal);
+    expect(result.a).toEqual({ state: 'failed', error: 'backend gone' });
+  });
+
+  it('waits for the inspection and the export slot instead of failing the item', async () => {
+    let looks = 0, starts = 0;
+    const f = fakeDeps({
+      pollQueue: [[job('job-1', 'succeeded')]],
+      inspect: async () => { if (looks++ < 2) throw new Error('VIDEO_BUSY: A video inspection is already open'); return { sourceId: 'src-a', fpsNumerator: 24, fpsDenominator: 1 }; },
+      startFinish: async () => { if (starts++ < 2) throw 'TVE_FINISH_BUSY'; return finish(); },
+    });
+    f.deps.finishStatus = async () => finish({ state: 'succeeded', path: '/export/final.mp4' });
+    expect((await run(single(), ctx(), f)).result.a.state).toBe('done');
+  });
+
+  it('Stop ends the wait for a busy slot', async () => {
+    const signal = { stopped: false };
+    const f = fakeDeps({ wait: () => { signal.stopped = true; }, inspect: async () => { throw new Error('VIDEO_BUSY: open'); } });
+    expect((await run(single(), ctx(), f, signal)).result.a.state).toBe('stopped');
+    const g = fakeDeps({ startFinish: async () => { throw 'TVE_FINISH_BUSY'; } }), later = { stopped: false };
+    g.deps.wait = async () => { later.stopped = true; };
+    const a = planItem('a', { enhance: null });
+    expect((await run({ enhance: [], finish: [{ group: null, items: [a] }], idle: [] }, ctx(), g, later)).result.a.state).toBe('stopped');
+  });
+
+  it('another export in the one native slot is never taken for this one', async () => {
+    const f = fakeDeps({ finishQueue: [finish({ id: 'someone-else', state: 'succeeded', path: '/export/other.mp4' }), finish({ id: 'fin-1', state: 'succeeded', path: '/export/mine.mp4' })], pollQueue: [[job('job-1', 'succeeded')]] });
+    expect((await run(single(), ctx(), f)).result.a.output).toBe('/export/mine.mp4');
   });
 });

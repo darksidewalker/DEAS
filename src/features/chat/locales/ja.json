@@ -42,6 +42,7 @@
   "chat.render.missing": "生成は現在の設定では実行できません（不足: {names}）。スタジオ → 生成で直してから、もう一度頼んでください。",
   "chat.render.history": "生成に設定と合わない履歴エントリが復元されています。スタジオ → 生成で解除してから、もう一度頼んでください。",
   "chat.render.badSize": "このサイズは使えませんでした（{aspect} {resolution}）。16:9のような比率か、1920x1080のようなサイズを指定してください。",
+  "chat.render.otherModel": "このプロンプトは{label}用に書かれましたが、生成で選ばれているモデルは現在{model}です。スタジオ → 生成で{label}のチェックポイントを選ぶか、もう一度頼んでください。",
   "chat.render.notStarted": "生成でこの画像を開始できませんでした。理由はスタジオ → 生成またはログを確認してください。",
   "chat.render.starting": "生成に渡しています…",
   "chat.render.queued": "生成のキューで待機中…",

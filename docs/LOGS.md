@@ -37,7 +37,7 @@ Reports and attachments are public. Never upload tokens, credentials, private pr
 The in-memory ring is mirrored line by line into **`<app data>/deas-log.jsonl`** (JSON per line, mode
 `0600` on Unix) as the session runs. At startup the tail of that file (last 4 MiB) is read back, so the
 view opens with the previous session's rows and the sequence numbering continues above them. When the
-file passes 12 MiB it is rewritten from what the ring still retains, so it cannot grow without bound. The
+file passes 12 MiB it is rewritten with its newest entries, about 6 MiB of them, so it cannot grow without bound. The
 Logs view prints the path under its toolbar (*Log file*), which is the file a bug report should attach.
 
 That matters because two shipped flows tell the user to consult Logs and one of them (the app self-update)

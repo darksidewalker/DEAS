@@ -80,7 +80,7 @@ it('refreshes each finished download folder once, scoped, and publishes the new 
  vi.mocked(scanModels).mockResolvedValue([model,added]);
  const receive=vi.fn();window.addEventListener(MODEL_LIBRARY_UPDATED,receive);
  try{
-  expect(claimDownloadRefresh('job-1')).toBe(true);expect(claimDownloadRefresh('job-1')).toBe(false);
+  expect(claimDownloadRefresh('job-1',1)).toBe(true);expect(claimDownloadRefresh('job-1',1)).toBe(false);
   expect(refreshAfterDownloads('/m',['/elsewhere/workflows'])).toBeNull();
   const models=await refreshAfterDownloads('/m',['/m/loras','/m/loras','/elsewhere'])!;
   expect(vi.mocked(scanModels).mock.calls.at(-1)).toEqual(['/m',[],true,{category:'loras'}]);

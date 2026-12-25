@@ -5,7 +5,7 @@
 import { assemblyPlan } from './movieAssemble.ts';
 import { chainHandoff, chainOf } from './movieChainRun.ts';
 import { chains } from './movieChains.ts';
-import { generatedTrack, musicOn, sungLyrics, type MovieItemState, type MovieManifest, type MovieMix } from './movieManifest.ts';
+import { generatedTrack, musicOn, musicPerScene, sungLyrics, type MovieItemState, type MovieManifest, type MovieMix } from './movieManifest.ts';
 import { shotHandoff, type ShotEnv } from './movieSegments.ts';
 
 export type MovieStep =
@@ -127,9 +127,8 @@ export type PendingGeneration =
 
 const identitySrc = (p: string) => p;
 const isH3ReferenceMode = (m: MovieManifest): { active: boolean; musicFile?: string } => {
-  const music = m.items.find(i => i.kind === 'music'), score = m.items.find(i => i.kind === 'score');
-  const active = score?.mix?.mode === 'h3-reference' && !!music?.file;
-  return { active, ...(music?.file ? { musicFile: music.file } : {}) };
+  const music = m.items.find(i => i.kind === 'music');
+  return { active: musicPerScene(m), ...(music?.file ? { musicFile: music.file } : {}) };
 };
 
 function computeSceneSharedInputs(

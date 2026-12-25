@@ -6,7 +6,7 @@
 //! written next to the chosen name, never replacing an existing file. Uses the same owned-process runner as Movie Maker's
 //! stitch (`movie_stitch.rs`) and the TVE source inspection.
 use crate::media_job::{export, preview_file, JobSlot, JobStatus, Made};
-use crate::video_post::{inspect_source, run_probe, run_tool};
+use crate::video_post::{complete, inspect_source, run_encode, run_probe, stream_facts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -99,6 +99,9 @@ pub struct ClipInfo {
     pub channels: Option<u32>,
     /// The colour matrix tag, when the file has one.
     pub color_space: Option<String>,
+    /// Quarter turns players apply when showing the clip (phone videos); `width` and `height` are as shown.
+    #[serde(skip)]
+    pub quarter_turns: u8,
 }
 
 /// What a run would do: `copy` (lossless) or `encode`, with the first reason that forces re-rendering.
@@ -150,7 +153,7 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             "file",
             "-show_entries",
         ])
-        .arg("stream=codec_type,codec_name,sample_rate,channels,color_space")
+        .arg("stream=codec_type,codec_name,sample_rate,channels,color_space:stream_side_data=rotation")
         .args(["-of", "json"])
         .arg(path);
     let json: Value = serde_json::from_slice(
@@ -162,6 +165,17 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
     let video = first("video").ok_or_else(|| fail("TVE_FINISH_CLIP"))?;
     let audio = first("audio");
     let text = |v: &Value, key: &str| v[key].as_str().filter(|s| s.len() <= 64).map(str::to_owned);
+    // FFmpeg turns the picture upright before it is scaled, so the canvas must have the shown shape.
+    let rotation = video["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|d| d["rotation"].as_f64()))
+        .unwrap_or(0.0);
+    let quarter_turns = (rotation / 90.0).round().rem_euclid(4.0) as u8;
+    let (width, height) = if quarter_turns % 2 == 1 {
+        (info.height, info.width)
+    } else {
+        (info.width, info.height)
+    };
     Ok(ClipInfo {
         path: path.to_string_lossy().into_owned(),
         name: path
@@ -169,8 +183,8 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
         seconds,
-        width: info.width,
-        height: info.height,
+        width,
+        height,
         fps_numerator: info.fps_numerator,
         fps_denominator: info.fps_denominator,
         has_audio: audio.is_some(),
@@ -186,6 +200,7 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             .and_then(|a| a["channels"].as_u64())
             .map(|c| c as u32),
         color_space: text(&video, "color_space").filter(|c| c != "unknown"),
+        quarter_turns,
     })
 }
 
@@ -260,14 +275,17 @@ pub fn plan_with(
         return Err(fail("TVE_FINISH_PLAN"));
     }
     let first = &clips[0].1;
-    let trimmed = clips
-        .iter()
-        .any(|(c, i)| c.start > 0.001 || c.end < i.seconds - 0.05);
+    // Less than half a frame off the end is rounding; one whole frame, also of a 60 fps clip, is a trim.
+    let trimmed = clips.iter().any(|(c, i)| {
+        let half_frame = 0.5 * f64::from(i.fps_denominator) / f64::from(i.fps_numerator);
+        c.start > 0.001 || c.end < i.seconds - half_frame.clamp(0.002, 0.05)
+    });
     let silenced = clips.iter().any(|(c, i)| !c.audio && i.has_audio);
     let same = clips.iter().all(|(_, i)| {
         i.video_codec == first.video_codec
             && i.width == first.width
             && i.height == first.height
+            && i.quarter_turns == first.quarter_turns
             && i.fps_numerator as u64 * first.fps_denominator as u64
                 == first.fps_numerator as u64 * i.fps_denominator as u64
             && i.pixel_format == first.pixel_format
@@ -456,6 +474,24 @@ pub fn copy_args(list: &Path, progress: &Path, output: &Path) -> Vec<std::ffi::O
     a
 }
 
+/// The frames the result has when no clip lost any: copied clips keep their own rate, encoded ones get the first clip's.
+fn planned_frames(p: &Plan) -> Option<f64> {
+    let first = &p.clips.first()?.1;
+    let rate = first.fps_numerator as f64 / first.fps_denominator as f64;
+    let mut frames = 0.0;
+    for (clip, _) in &p.clips {
+        let source = stream_facts(Path::new(&clip.path), "v:0")?;
+        let seconds = (clip.end.min(source.seconds) - clip.start).max(0.0);
+        frames += seconds
+            * if p.verdict.mode == "copy" {
+                source.rate
+            } else {
+                rate
+            };
+    }
+    Some(frames)
+}
+
 /// Runs a planned job to `target` (or the next free name), reporting progress 0–1. Blocking.
 pub fn run(
     p: &Plan,
@@ -482,6 +518,7 @@ pub fn run(
             });
             command
         },
+        |made| planned_frames(p).is_some_and(|n| complete(made, p.verdict.seconds, n)),
     )
 }
 
@@ -515,20 +552,15 @@ pub fn preview(p: &Plan, index: usize, at: f64, output: &Path) -> Result<(), Str
     a.push(output.into());
     let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args(a);
-    run_tool(
-        command,
-        Duration::from_secs(30),
-        &AtomicBool::new(false),
-        None,
-    )
-    .map(|_| ())
-    .map_err(|e| {
-        if e.starts_with("VIDEO_TOOL_MISSING") {
-            fail("TVE_FINISH_TOOL")
-        } else {
-            fail("TVE_FINISH_FFMPEG")
-        }
-    })
+    run_encode(command, Duration::from_secs(30), &AtomicBool::new(false))
+        .map(|_| ())
+        .map_err(|e| {
+            if e.starts_with("VIDEO_TOOL_MISSING") {
+                fail("TVE_FINISH_TOOL")
+            } else {
+                fail("TVE_FINISH_FFMPEG")
+            }
+        })
 }
 
 // ── job and commands ─────────────────────────────────────────────────────────

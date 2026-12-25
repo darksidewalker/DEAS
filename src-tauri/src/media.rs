@@ -18,6 +18,8 @@ pub use star::{
 };
 
 const MAX_ENTRIES: usize = 5000;
+/// Files looked at to find the newest `MAX_ENTRIES`; the same bound as an index scan.
+const MAX_WALK: usize = 200_000;
 /// Longest thumbnail edge: twice the 5.6rem tile so HiDPI tiles stay sharp.
 const THUMB_EDGE: u32 = 192;
 const THUMB_DECODE_LIMIT: usize = 256 * 1024 * 1024;
@@ -93,9 +95,11 @@ fn absolute(path: &str) -> Result<PathBuf, String> {
 
 /// `depth` 1 lists only this folder; deeper levels add files from subfolders (name = relative path),
 /// never descending into symlinked folders (loops) or hidden ones. Folders are listed at the top level only.
+/// Of more than `MAX_ENTRIES` files the newest are listed.
 pub fn list_directory(path: &Path, depth: u32) -> Result<MediaListing, String> {
     let shown = path.to_str().ok_or("Path is not valid UTF-8")?.to_owned();
     let mut entries = vec![];
+    let mut files = vec![];
     let mut truncated = false;
     let mut pending = vec![(path.to_path_buf(), 1u32)];
     while let Some((dir, level)) = pending.pop() {
@@ -111,30 +115,50 @@ pub fn list_directory(path: &Path, depth: u32) -> Result<MediaListing, String> {
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue; // shortcut: hidden entries are skipped, add a toggle when someone needs them
             }
-            if entries.len() >= MAX_ENTRIES {
+            if files.len() >= MAX_WALK || entries.len() >= MAX_ENTRIES {
                 truncated = true;
                 break;
             }
-            // Unreadable entries (dangling links, permission errors) are omitted, not fatal.
-            let Ok(mut described) = describe(&entry.path()) else {
+            // Read with the folder itself on Windows; a link is followed for its target's kind and time.
+            let Ok(mut meta) = entry.metadata() else {
                 continue;
             };
-            if described.kind == "directory" {
-                if level < depth.max(1) && !described.symlink {
-                    pending.push((entry.path(), level + 1));
-                }
-                if level > 1 {
+            let symlink = meta.file_type().is_symlink();
+            if symlink {
+                // Unreadable entries (dangling links, permission errors) are omitted, not fatal.
+                let Ok(target) = std::fs::metadata(entry.path()) else {
                     continue;
-                }
-            } else if level > 1 {
-                described.name = entry
-                    .path()
-                    .strip_prefix(path)
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or(described.name);
+                };
+                meta = target;
             }
-            entries.push(described);
+            if !meta.is_dir() {
+                files.push((meta.modified().ok(), entry.path(), level));
+                continue;
+            }
+            if level < depth.max(1) && !symlink {
+                pending.push((entry.path(), level + 1));
+            }
+            if level == 1 {
+                entries.extend(describe(&entry.path()));
+            }
         }
+    }
+    let room = MAX_ENTRIES - entries.len();
+    if files.len() > room {
+        truncated = true;
+        files.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        files.truncate(room);
+    }
+    for (_, file, level) in files {
+        let Ok(mut described) = describe(&file) else {
+            continue;
+        };
+        if level > 1 {
+            if let Ok(relative) = file.strip_prefix(path) {
+                described.name = relative.to_string_lossy().into_owned();
+            }
+        }
+        entries.push(described);
     }
     entries.sort_by(|a, b| {
         (a.kind != "directory")
@@ -454,6 +478,32 @@ pub async fn native_media_thumbnail(app: tauri::AppHandle, path: String) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_very_large_folder_lists_its_newest_files() {
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        for i in 0..MAX_ENTRIES {
+            std::fs::write(root.path().join(format!("a{i:05}.png")), b"i").unwrap();
+        }
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        for newest in [root.path().join("zzz.png"), sub.join("newest.png")] {
+            let file = std::fs::File::create(newest).unwrap();
+            file.set_modified(later).unwrap();
+        }
+        let listing = list_directory(root.path(), 2).unwrap();
+        assert!(listing.truncated);
+        assert_eq!(listing.entries.len(), MAX_ENTRIES);
+        let names: Vec<_> = listing
+            .entries
+            .iter()
+            .map(|e| e.name.replace(std::path::MAIN_SEPARATOR, "/"))
+            .collect();
+        for name in ["sub", "zzz.png", "sub/newest.png"] {
+            assert!(names.iter().any(|n| n == name), "{name}");
+        }
+    }
 
     #[test]
     fn folder_only_reveal_preserves_literal_punctuation_in_the_directory() {

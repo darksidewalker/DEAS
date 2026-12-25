@@ -184,6 +184,7 @@ impl Jobs {
         })
         .await
         .map_err(|_| "Workbench Stop job stayed busy; no further mutation sent")??;
+        held.end_with_backend()?;
         let (terminal, prompt, reconcile_only, base) = {
             let entry = held.lock()?;
             let job = entry.job.as_ref().ok_or("Missing held Stop job")?;

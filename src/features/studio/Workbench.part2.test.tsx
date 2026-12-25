@@ -1,4 +1,4 @@
-import { adopt, h3VideoFiles, askCancel, askConfirm, askDialog, choosePipe, clickMedia, collection, dock, dropTile, evidence, heldJob, ltxModels, sharedNativeDropFailure as nativeDropFailure, sharedNativeDrops as nativeDrops, pipe, projectFixture, promptDrop, recentHistoryRecord, referenceModels, referenceNodes, refsEvidence, reorderReferences, sessionModel, sessionModels, sessionSettings, settingsDrop, videoEvidence } from './Workbench.testHarness';
+import { adopt, h3VideoFiles, askCancel, askConfirm, askDialog, choosePipe, clickMedia, collection, dock, dropTile, evidence, heldJob, ltxModels, mediaEntries, sharedNativeDropFailure as nativeDropFailure, sharedNativeDrops as nativeDrops, pipe, projectFixture, promptDrop, recentHistoryRecord, referenceModels, referenceNodes, refsEvidence, reorderReferences, sessionModel, sessionModels, sessionSettings, settingsDrop, videoEvidence } from './Workbench.testHarness';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -632,6 +632,79 @@ test('More offers Refine and Upscale; Upscale runs the pass alone (denoise 0, no
  expect(sent).toMatchObject({denoise:0,inputImage:'deas-inputs/result.png',width:2048,height:2048});
  expect(sent.sigmas).toBeUndefined(); // upscale-only: sigmas absent (the backend's valid_sigmas rejects an empty [])
  expect(sent.steps).toBeGreaterThan(0); // no empty-tail steps = -1
+});
+
+test('Upscale of a browsed picture or an RTX-upscaled result uses the size of the picture file',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',family:'sdxl',path:'/m/a',size:1,info:null}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ localStorage.setItem('deas.pref.studio.run.upscale','1.5');
+ const intent={recipeId:'checkpoint-text-to-image-diagnostic',version:1,positivePrompt:'old',negativePrompt:'',checkpoint:'a.safetensors',seed:42,cfg:6,sampler:'euler',scheduler:'normal',outputPrefix:'raw/old',width:1024,height:1024,steps:20,rtxPost:{upscale:{mode:'VSR',quality:'Ultra',scale:2}}} as const;
+ vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([{...heldJob('rtx-image','succeeded'),outputRoot:'/env/ComfyUI/output',intent,outputs:[{filename:'big.png',subfolder:'raw',type:'output' as const}]}]));
+ vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string})?.path,parent:'/env',entries:mediaEntries,truncated:false}));
+ vi.mocked(uploadInput).mockResolvedValue('deas-inputs/ref.png');
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('upscaled','failed'),baseUrl:evidence.baseUrl});
+ // The files on disk: the RTX result is 2048 px, the browsed picture a portrait.
+ vi.stubGlobal('Image',class{onload?:()=>void;naturalWidth=0;naturalHeight=0;set src(src:string){const big=src.includes('big.png');this.naturalWidth=big?2048:768;this.naturalHeight=big?2048:1152;queueMicrotask(()=>this.onload?.());}});
+ const upscale=()=>document.querySelector<HTMLButtonElement>('[data-run-upscale]');
+ try{
+  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
+  await waitFor(()=>expect(upscale()?.disabled).toBe(false));
+  fireEvent.click(upscale()!);
+  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({width:3072,height:3072});
+  fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+  fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));
+  await waitFor(()=>expect(document.querySelector('[data-browsed-preview] img')).not.toBeNull());
+  await waitFor(()=>expect(upscale()?.disabled).toBe(false));
+  fireEvent.click(upscale()!);
+  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(runWorkbenchJob).mock.calls[1][1]).toMatchObject({width:1152,height:1728,inputResize:{width:1152,height:1728}});
+ }finally{vi.unstubAllGlobals();}
+});
+
+/** Opens a dock picture of this size with Upscale ready; `load` answers the measuring. */
+const dockPicture=async(width:number,height:number,load:(done:()=>void)=>void=queueMicrotask)=>{
+ vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',family:'sdxl',path:'/m/a',size:1,info:null}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string})?.path,parent:'/env',entries:mediaEntries,truncated:false}));
+ vi.mocked(uploadInput).mockResolvedValue('deas-inputs/ref.png');
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('upscaled','failed'),baseUrl:evidence.baseUrl});
+ vi.stubGlobal('Image',class{onload?:()=>void;naturalWidth=width;naturalHeight=height;set src(_:string){load(()=>this.onload?.());}});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
+ fireEvent.click(within(await screen.findByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+ fireEvent.click(await screen.findByRole('button',{name:'ref.png'}));
+ await waitFor(()=>expect(document.querySelector<HTMLButtonElement>('[data-run-upscale]')?.disabled).toBe(false));
+ return document.querySelector<HTMLButtonElement>('[data-run-upscale]')!;
+};
+
+test('Upscale of a large picture uses the largest scale that fits the canvas limit',async()=>{
+ localStorage.setItem('deas.pref.studio.run.upscale','2');
+ try{
+  fireEvent.click(await dockPicture(2048,3072));
+  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+  // 4096×6144 would be 25 MP; the limit is 16.7 MP.
+  expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({width:3328,height:4992,inputResize:{width:3328,height:4992}});
+ }finally{vi.unstubAllGlobals();}
+});
+
+test('a picture already above the canvas limit is refused, not shrunk',async()=>{
+ try{
+  fireEvent.click(await dockPicture(6144,6144));
+  await screen.findByText('Use 64–8192 px, multiples of 8, at most 16 MP.');
+  expect(runWorkbenchJob).not.toHaveBeenCalled();
+ }finally{vi.unstubAllGlobals();}
+});
+
+test('a second click while the picture is still being measured starts no second job',async()=>{
+ const loads:(()=>void)[]=[];
+ try{
+  const upscale=await dockPicture(768,1152,done=>{loads.push(done);});
+  fireEvent.click(upscale);fireEvent.click(upscale);
+  await act(async()=>{loads.forEach(done=>done());});
+  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalled());
+  await act(async()=>{await new Promise(r=>setTimeout(r,50));});
+  expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
+ }finally{vi.unstubAllGlobals();}
 });
 
 test('preview settings drop reads the dropped file without submitting or replacing the editor source',async()=>{

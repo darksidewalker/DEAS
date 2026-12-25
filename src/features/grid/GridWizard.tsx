@@ -4,7 +4,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { stopWorkbenchJob } from '../../lib/jobs';
 import { clipFrame, openClip } from '../../lib/analysis';
 import { GRID_CONFIRM_CELLS, GRID_MAX_LINES, cellSignature, gridFolderName, gridKindsFor, newLine, planGrid, runOrder, splitValues, type GridBase, type GridCell, type GridKind, type GridLine, type GridPlan, type GridPreset } from '../../lib/grid';
-import { buildManifest, cellAt, cellFileName, compareAxes, compareCell, exportedManifest, gridHtml, gridImageLayout, gridPages, placeLabel, shareSafeManifest, videoJobs, type GridCellResult, type GridManifest, type GridVideo } from '../../lib/gridExport';
+import { buildManifest, cellAt, cellFileName, compareAxes, compareCell, exportedManifest, gridCellWidth, gridHtml, gridImageLayout, gridPages, placeLabel, shareSafeManifest, videoJobs, type GridCellResult, type GridManifest, type GridVideo } from '../../lib/gridExport';
 import { defaultVideoOptions, gridId, parseSavedGrid, type GridVideoOptions, type SavedGrid, type SavedGridEntry } from '../../lib/gridSaved';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import type { WizardHandoff, WizardRun } from '../../lib/wizards';
@@ -108,6 +108,9 @@ export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpen
   const [compareId, setCompareId] = useState('');
   const [compare, setCompare] = useState<SavedGrid['last'] | null>(null);
   const runRef = useRef(run); runRef.current = run;
+  // Resume and Re-render first look for the finished files: a second click meanwhile is ignored, and the number of the last hand-over is read afterwards.
+  const starting = useRef(false);
+  const handoffRef = useRef(handoff); handoffRef.current = handoff;
   const createdAt = useRef(new Date().toISOString());
   // The record of the last run (or of the reopened saved grid), written into the saved grid on Save.
   const lastRun = useRef<SavedGrid['last']>(undefined);
@@ -198,7 +201,7 @@ export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpen
   };
   /** `all` renders every runnable cell; `resume` reuses finished matching cells; `selected` renders the selected cells and reuses the rest where it can. */
   const start = async (mode: 'all' | 'resume' | 'selected') => {
-    if (!base || !plan || runBlocked || busy) return;
+    if (!base || !plan || runBlocked || busy || starting.current) return;
     const order = runOrder(plan);
     const initial = new Map<string, GridCellResult>(plan.cells.map(c => [c.key, { key: c.key, coords: c.coords, labels: c.labels, state: c.skip ? 'skipped' : c.error ? 'invalid' : 'pending', ...(c.error ? { error: t(c.error, { value: c.param ?? '' }) } : {}) }]));
     let todo = order;
@@ -207,7 +210,9 @@ export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpen
       const candidates = order.filter(c => !wanted.has(c.key) && bySignature.has(cellSignature(base, c)));
       const files = candidates.map(c => bySignature.get(cellSignature(base, c))!.file!);
       let present: boolean[] = files.map(() => false);
+      starting.current = true;
       try { if (files.length) present = await invoke<boolean[]>('native_grid_check', { files }); } catch { /* treated as missing: those cells render again */ }
+      finally { starting.current = false; }
       const kept = new Set<string>();
       candidates.forEach((c, i) => {
         if (!present[i]) return;
@@ -218,7 +223,7 @@ export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpen
       todo = mode === 'selected' ? order.filter(c => wanted.has(c.key)) : order.filter(c => !kept.has(c.key));
     }
     setResults(initial); setExported({}); setError(''); setLive(undefined); setPage(plan.axes.slice(2).map(() => 0)); setSelected(new Set());
-    const r: Running = { plan, base, order: todo, index: 0, expect: (handoff ?? 0) + 1, phase: 'cells', stopping: false, failed: false, name: gridFolderName(name), createdAt: new Date().toISOString() };
+    const r: Running = { plan, base, order: todo, index: 0, expect: (handoffRef.current ?? 0) + 1, phase: 'cells', stopping: false, failed: false, name: gridFolderName(name), createdAt: new Date().toISOString() };
     if (!todo.length) { setRun({ ...r, phase: 'export' }); return; }
     setRun(r); send(todo[0], base);
   };
@@ -250,8 +255,9 @@ export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpen
   // After the restore: export whatever finished into one folder (owner decision: folder with HTML, grid pictures and cells).
   useEffect(() => {
     const r = run; if (!r || r.phase !== 'export') return;
-    setRun({ ...r, phase: 'done' });
-    void exportGrid(r, results);
+    // Locked until the files and the saved grid are written: opening, saving or running another grid meanwhile would mix the two up.
+    void exportGrid(r, results).catch(e => setExported({ error: t('grid.export.failed', { error: e instanceof Error ? e.message : String(e) }) }))
+      .finally(() => setRun({ ...r, phase: 'done' }));
   }, [run?.phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const viewerLabels = (r: Running): Record<string, string> => ({ xAxis: t('grid.axis.x'), yAxis: t('grid.axis.y'), none: t('grid.axis.none'), cellSize: t('grid.html.cellSize'), showLabels: t('grid.html.labels'), playPause: t('grid.html.play'), restart: t('grid.html.restart'), videos: t('grid.html.videos'), part: t('grid.html.part'),
@@ -267,8 +273,7 @@ export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpen
     let folder = '';
     try {
       const pages = gridPages(full).slice(0, 64);
-      const aspect = r.base.width / Math.max(1, r.base.height), columns = Math.max(1, full.axes[0]?.values.length ?? 1);
-      const cellWidth = Math.max(128, Math.min(512, Math.floor(12000 / columns)));
+      const aspect = r.base.width / Math.max(1, r.base.height), cellWidth = gridCellWidth(full, aspect);
       const pictures: { target: string; bytes: number[] }[] = [];
       for (const [i, p] of pages.entries()) pictures.push({ target: `grid-${i + 1}.png`, bytes: Array.from(await gridPicture(full, p, aspect, cellWidth, t('grid.state.missing'))) });
       folder = await invoke<string>('native_grid_export', { request: { name: r.name, files, texts: [], pictures, clean: shareSafe } });

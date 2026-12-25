@@ -42,6 +42,7 @@
   "chat.render.missing": "Oluştur mevcut ayarlarıyla çalışamıyor (eksik: {names}). Bunu Stüdyo → Oluştur'da düzelt, sonra tekrar iste.",
   "chat.render.history": "Oluştur'da ayarlarıyla uyuşmayan geri yüklenmiş bir geçmiş kaydı var. Stüdyo → Oluştur'da temizle, sonra tekrar iste.",
   "chat.render.badSize": "Bu boyut kullanılamadı ({aspect} {resolution}). 16:9 gibi bir oran ya da 1920x1080 gibi bir boyut iste.",
+  "chat.render.otherModel": "Bu prompt {label} için yazıldı, ancak Oluştur'da seçili model artık {model}. Stüdyo → Oluştur'da bir {label} checkpoint'i seç ya da tekrar iste.",
   "chat.render.notStarted": "Oluştur bu resmi başlatamadı. Nedeni için Stüdyo → Oluştur'a ya da Günlüklere bak.",
   "chat.render.starting": "Oluştur'a aktarılıyor…",
   "chat.render.queued": "Oluştur kuyruğunda bekliyor…",

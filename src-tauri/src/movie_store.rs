@@ -13,7 +13,7 @@ use std::{
 const VERSION: u64 = 1;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ITEMS: usize = 400;
-const MAX_DEPS: usize = 32;
+const MAX_DEPS: usize = 64;
 const MAX_REVISIONS: usize = 20;
 const MAX_TEXT: usize = 20_000;
 const MAX_MOVIES: usize = 500;

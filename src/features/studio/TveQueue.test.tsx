@@ -165,7 +165,7 @@ const installRunMocks = (pollState = 'succeeded') => {
     if (command === 'native_workbench_current') return { jobs: [], preparing: 0, capacity: 1, stopAvailable: false, admissionEpoch: 3, stopping: false };
     if (command === 'native_workbench_run') return job;
     if (command === 'native_workbench_poll') return snapshot;
-    if (command === 'native_workbench_interrupt_running' || command === 'native_workbench_cancel_pending') return job;
+    if (command === 'native_workbench_interrupt_running' || command === 'native_workbench_cancel_pending') return { ...job, state: 'cancelled' };
     if (command === 'native_tve_finish_start') return { id: 'fin-1', state: 'running', progress: 0, mode: 'encode', seconds: 2, path: null, error: null };
     if (command === 'native_tve_finish_status') return { id: 'fin-1', state: 'succeeded', progress: 1, mode: 'encode', seconds: 2, path: '/exports/final.mp4', error: null };
     return null;

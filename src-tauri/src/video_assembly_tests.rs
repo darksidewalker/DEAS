@@ -17,6 +17,7 @@ fn info(path: &str, width: u32, height: u32, fps: u32, seconds: f64, has_audio: 
         sample_rate: None,
         channels: None,
         color_space: None,
+        quarter_turns: 0,
     }
 }
 fn request(count: usize) -> AssemblyRequest {

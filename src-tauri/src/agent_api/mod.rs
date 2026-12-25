@@ -349,6 +349,41 @@ pub fn init_free_on_render(app_data: &Path) {
     crate::backend::RAM_WATCHDOG.store(ram_watchdog, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The boot sweep of a DEAS whose plane is off. A crash can leave a `draining` row behind, and
+/// with the plane off nothing else ever answers it: the panel then reads "another DEAS instance
+/// owns the plane" for good. The port is the arbiter here as well (F6): a live plane holds it, so
+/// only a free port proves that the row's driver is gone.
+fn recover_without_plane(app_data: &Path) {
+    let spool = spool::Spool::new(app_data);
+    let stuck = spool.snapshot().is_ok_and(|rows| {
+        rows.iter()
+            .any(|row| row.status == spool::RowStatus::Draining)
+    });
+    if !stuck {
+        return;
+    }
+    let port = std::fs::read(app_data.join(config::FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<config::AgentSettings>(&bytes).ok())
+        .map(|settings| settings.port)
+        .filter(|port| *port != 0)
+        .unwrap_or(config::DEFAULT_PORT);
+    // Held until the sweep is done, so no plane can start in between.
+    let Ok(_port) = std::net::TcpListener::bind(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+    else {
+        return;
+    };
+    let line = match spool.recover_draining_orphans() {
+        Ok(orphans) => format!(
+            "agent-api: the plane is off; boot failed {} spool row(s) a previous process left `draining`: {}",
+            orphans.len(),
+            orphans.join(", ")
+        ),
+        Err(problem) => format!("agent-api: boot could not sweep the spool: {problem}"),
+    };
+    logs::push(Source::Deas, &line);
+}
+
 /// Starts the `/v1` plane when — and only when — operator settings opt in.
 ///
 /// An absent, disabled or malformed `deas-agent-settings.json` returns without binding
@@ -366,7 +401,10 @@ pub fn init_free_on_render(app_data: &Path) {
 pub fn start_if_enabled(app: &tauri::AppHandle, app_data: &Path) {
     let settings = match config::load(app_data) {
         Ok(Some(settings)) => settings,
-        Ok(None) => return,
+        Ok(None) => {
+            recover_without_plane(app_data);
+            return;
+        }
         Err(reason) => {
             logs::push(
                 Source::Deas,
@@ -525,6 +563,42 @@ pub fn start_if_enabled(app: &tauri::AppHandle, app_data: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An API render ran, the plane was switched off, DEAS crashed: the next start left the
+    /// row `draining` and every Agent API and Memory setting refused for good.
+    #[test]
+    fn a_crash_with_the_plane_off_does_not_lock_the_settings() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let owner = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("port");
+        let port = owner.local_addr().expect("addr").port();
+        std::fs::write(
+            dir.path().join(config::FILE),
+            serde_json::json!({ "enabled": false, "port": port }).to_string(),
+        )
+        .expect("settings");
+        spool::Spool::new(dir.path())
+            .append(&spool::QueueRow {
+                id: "row-a".to_owned(),
+                created_at: 1_700_000_000_000,
+                status: spool::RowStatus::Draining,
+                envelope: serde_json::json!({}),
+                slots: fill_plane::Slots::default(),
+                extras: serde_json::Map::new(),
+                job_id: None,
+                story_link: None,
+            })
+            .expect("row");
+        let write = || {
+            settings_bridge::settings_write(dir.path(), &serde_json::Map::new(), Some(true))
+                .map(|_| ())
+        };
+        // A live plane holds the port: its row and the wall stay.
+        recover_without_plane(dir.path());
+        assert!(write().expect_err("owned").contains("row-a"));
+        drop(owner);
+        recover_without_plane(dir.path());
+        write().expect("nobody owns the plane any more");
+    }
 
     /// W3-16 pin (LEG AF2-M21b), re-pinned by W4-F (LEG AF2-M22): every own-family
     /// staging shape carrying the CURRENT process's pid sweeps; foreign `.tmp`

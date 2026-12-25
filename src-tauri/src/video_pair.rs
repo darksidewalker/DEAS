@@ -189,6 +189,7 @@ mod tests {
             sample_rate: None,
             channels: None,
             color_space: None,
+            quarter_turns: 0,
         }
     }
 
