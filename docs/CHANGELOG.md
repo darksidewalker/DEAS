@@ -16,6 +16,10 @@
 - **Fixed: a double click on Resume or Re-render in the Grid wizard** started two runs at once and could leave the wizard waiting for ever.
 - **Fixed: *Update everything* deleted your own files in the environment's `docs` folder.** An adopted folder can already have one. DEAS now remembers which documents it wrote and only removes those when they are outdated; everything else stays. If your own file has the same name as a DEAS document, it is moved to `docs/replaced-by-deas` instead of being overwritten. Documents left over from earlier DEAS versions are no longer removed either.
 - **Fixed: adopting a ComfyUI that was not installed with git stopped halfway**, and DEAS then said the folder may be deleted although it held your own models and pictures. DEAS now refuses such a folder (ZIP or portable package, or a node pack this setup installs, without `.git`) before anything is written and says why. An adoption that stops for another reason no longer suggests deleting the folder.
+- **Fixed: a project could hang on *Project operation in progress…* for good.** It happened when the canvas of the project's picture differed from the stored size, for example after a second PNG import. Autosave stopped and neither the project nor the DEAS window could be closed.
+- **Fixed: Beginner cleared the open project's negative prompt on disk** and could reset its size. While Beginner is on, the project keeps its Advanced settings; prompt and model changes are still saved.
+- **Fixed: a refused project export switched autosave off** until *Retry save* was pressed.
+- **Fixed: reference pictures of the session went into a project's runs.** They are put aside when a project is opened and return when it closes. *Import PNG* now changes only the picture; it used to reset LoRAs, post-processing and references.
 
 ## 0.4.31
 

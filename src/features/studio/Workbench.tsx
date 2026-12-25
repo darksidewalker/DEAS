@@ -78,7 +78,7 @@ import { mediaTypes, mediaViews, VideoStill, type MediaAction, type MediaRoots, 
 import { MediaPanel, MediaControls } from '../media/MediaPanel';
 import { describeMedia, dropCssPoint, exportWithoutMetadata, itemFromEntry, dragItem, draggedItem, MEDIA_DRAG, MEDIA_IMAGE_DRAG, normalizedMediaPath, relativeMediaPath, relocatedJob, relocatedMediaItem, sameMediaSrc, sendToTve, type MediaDeletion, type MediaItem, type MediaRelocation } from '../../lib/media';
 import { isBoolean, isString, oneOf, readPref, writePref, usePref, PreferencePersistenceContext, resetStudioPreferences, captureStudioSettings, applyStudioSettings } from '../../lib/preferences';
-import { ProjectBar } from '../projects/ProjectBar';
+import { ProjectBar, type ProjectChange } from '../projects/ProjectBar';
 import type { ImageDraft, ProjectSnapshot } from '../../lib/projects';
 import { JobOutputPreview } from './JobOutputPreview';
 import { GenerationMetadata } from './GenerationMetadata';
@@ -264,7 +264,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  // Manual picks for split-checkpoint companion slots (Wan 2.2 low noise), keyed by slot id.
  const [slotModels,setSlotModels]=usePref<Record<string,string>>('studio.run.video.slotModels',{},(v:unknown):v is Record<string,string>=>!!v&&!Array.isArray(v)&&typeof v==='object'&&Object.values(v).every(x=>typeof x==='string'));
  const [animaLoraRemap,setAnimaLoraRemap]=usePref('studio.run.animaLoraRemap',false,isBoolean);
- const {imageRefs,setImageRefs,imageRefmods,setImageRefmods,lastFrame,setLastFrame,sourceVideo,setSourceVideo,sourceVideoSize,setSourceVideoSize,lastOnlySrc,setLastOnlySrc,framePeople,setFramePeople,refs,setRefs,refmods,setRefmods,clearVideoInputs,relocateReferences,dropReferences}=useReferenceDraft(media);
+ const {imageRefs,setImageRefs,imageRefmods,setImageRefmods,lastFrame,setLastFrame,sourceVideo,setSourceVideo,sourceVideoSize,setSourceVideoSize,lastOnlySrc,setLastOnlySrc,framePeople,setFramePeople,refs,setRefs,refmods,setRefmods,clearVideoInputs,holdReferences,returnReferences,relocateReferences,dropReferences}=useReferenceDraft(media);
  // The Director still is a NAMED opt-in, not a side effect of a filled lane (`h3Edit.ref2img`): off, the
  // picture edit stays the stock arm exactly as upstream; on, it runs through MiniMaxH3Director, which owns
  // the RefMod lane, the free canvas and denoise 1. Default off is the whole point of the switch.
@@ -2125,7 +2125,7 @@ const promptTools=forgeContext&&<>
  const beginnerCollectionOpened=useRef(false);if(beginner&&beginnerPage==='collection')beginnerCollectionOpened.current=true;
  // Keep technical settings in a separate in-session draft. Prompts and the chosen model
  // are shared; entering beginner never runs, downloads or replaces a running job.
- const beginnerModelKey=useRef(''),beginnerSamplingEdited=useRef(false);
+ const beginnerModelKey=useRef(''),beginnerSamplingEdited=useRef(false),beginnerSizeEdited=useRef(false),projectSize=useRef<{id:string;settings:Record<string,unknown>}|null>(null);
  const beginnerMusicEdited=useRef(new Set<string>());
  const musicSettingPreferenceKeys=['studio.run.music.planning','studio.run.music.maxDuration','studio.run.music.audioEncoder','studio.run.music.abc','studio.run.music.generation','studio.run.music.ace','studio.run.music.ace.duration','studio.run.music.aceProfile'];
  const editMusic=<T,>(index:number,set:(value:T)=>void)=>(value:T)=>{if(beginner)beginnerMusicEdited.current.add(musicSettingPreferenceKeys[index]);set(value);};
@@ -2136,8 +2136,11 @@ const promptTools=forgeContext&&<>
   if(beginner){
    const saved=captureStudioSettings();
    const modeSharedPreferenceKeys=['studio.run.positive','studio.run.checkpoint','studio.run.pipeline','studio.run.aspect','studio.run.resolution',...musicPromptPreferenceKeys];// canvas size is authored intent, like prompt and model
+   // An open project owns its size: it comes back too, unless another one is chosen in Beginner.
+   const sizePreferenceKeys=['studio.run.aspect','studio.run.resolution'];
+   projectSize.current=project?{id:project.id,settings:Object.fromEntries(sizePreferenceKeys.map(key=>[key,saved[key]]))}:null;
    for(const key of modeSharedPreferenceKeys)delete saved[key];
-   advancedSettings.current=saved;beginnerSamplingEdited.current=false;beginnerMusicEdited.current.clear();
+   advancedSettings.current=saved;beginnerSamplingEdited.current=false;beginnerSizeEdited.current=false;beginnerMusicEdited.current.clear();
    advancedReferences.current={imageRefs,refs,refmods,lastFrame,lastOnlySrc,sourceVideo,framePeople,plan:userPlan,ltxPlan,movie:moviePlan?{n:moviePlan.n,enabled:moviePlan.plan.enabled}:undefined};
    clearVideoInputs();setImageRefs([]);setFramePeople({});setUserPlan(p=>({...p,enabled:false}));setLtxPlan(p=>({...p,enabled:false}));if(moviePlan)setPlan(p=>({...p,enabled:false}));
    setLoras(model&&beginnerLoraDraft.current?.model===identity(model)?beginnerLoraDraft.current.loras:[]);setNegative('');setPost(false);setTve(defaultTve);setDerope(defaultDerope);setDialRows([]);setH3Latent(defaultLatent);setLtxLatent(defaultLatent);setWildcardEnabled(false);setOptions(defaultOptions);setLyingSigma({...defaultLyingSigma});setSeedMode('random');setEdit('resample');setTextEncoder('');setVae('');setComponentOverrides(defaultComponentOverrides);
@@ -2146,12 +2149,13 @@ const promptTools=forgeContext&&<>
   }else if(advancedSettings.current){
    // Steps/CFG the user typed in Beginner carry over; automatic family values never overwrite Advanced ones.
    if(beginnerSamplingEdited.current)Object.assign(advancedSettings.current,{'studio.run.steps':steps,'studio.run.cfg':cfg});
+   if(projectSize.current&&projectSize.current.id===project?.id&&!beginnerSizeEdited.current)Object.assign(advancedSettings.current,projectSize.current.settings);
    const authored=captureStudioSettings();
    if(beginnerMusicEdited.current.size&&aceProfile)beginnerMusicEdited.current.add(musicSettingPreferenceKeys[7]);
    for(const key of beginnerMusicEdited.current)advancedSettings.current[key]=authored[key];
    applyStudioSettings(advancedSettings.current);advancedSettings.current=null;const saved=advancedReferences.current;if(saved){setImageRefs(saved.imageRefs);setRefs(saved.refs);setRefmods(saved.refmods);setLastFrame(saved.lastFrame);setLastOnlySrc(saved.lastOnlySrc);setFramePeople(saved.framePeople);setSourceVideo(saved.sourceVideo);setUserPlan(saved.plan);setLtxPlan(saved.ltxPlan);/* Only the switch Beginner turned off: the held chain may be another one by now, or have pinned clips since. */if(saved.movie&&moviePlan?.n===saved.movie.n){const{enabled}=saved.movie;setPlan(p=>({...p,enabled}));}advancedReferences.current=null;}}
  },[beginner]);
- useEffect(()=>{if(!beginner||!model)return;const sameModel=beginnerModelKey.current===identity(model);beginnerModelKey.current=identity(model);const draft=beginnerLoraDraft.current;const allowed=new Set(beginnerLoraModels.map(m=>m.name));setLoras(!isGguf(model.name)&&draft?.model===identity(model)?draft.loras.filter(l=>allowed.has(l.name)):[]);if(!isMusic){startingSettings(model);if(sameModel){setSteps(steps);setCfg(cfg);}}const fromWizard=wizardBeginnerSize.current;if(fromWizard?.model===identity(model)){wizardBeginnerSize.current=null;if(fromWizard.size){setWidth(fromWizard.size.width);setHeight(fromWizard.size.height);setResolution('fixed');}if(fromWizard.cfg!==undefined)setCfg(fromWizard.cfg);if(fromWizard.sampling)applySampling(fromWizard.sampling);if(fromWizard.resolution&&(fromWizard.resolution==='model'||Object.hasOwn(resolutions,fromWizard.resolution)))setResolution(fromWizard.resolution);}const wizardSeconds=fromWizard?.model===identity(model)?fromWizard.seconds:undefined;const videoDefaults=familyOf(model)?.video;setVideo({...defaultVideo,...(videoDefaults?{seconds:videoDefaults.seconds,fps:videoDefaults.fps}:{}),...(wizardSeconds?{seconds:wizardSeconds}:{})});},[beginner,model?.path,model?.name,model?.family]);
+ useEffect(()=>{if(!beginner||!model)return;const sameModel=beginnerModelKey.current===identity(model);beginnerModelKey.current=identity(model);const draft=beginnerLoraDraft.current;const allowed=new Set(beginnerLoraModels.map(m=>m.name));setLoras(!isGguf(model.name)&&draft?.model===identity(model)?draft.loras.filter(l=>allowed.has(l.name)):[]);if(!isMusic){startingSettings(model);if(sameModel){setSteps(steps);setCfg(cfg);}}const fromWizard=wizardBeginnerSize.current;if(fromWizard?.model===identity(model)){wizardBeginnerSize.current=null;if(fromWizard.size||fromWizard.resolution)beginnerSizeEdited.current=true;if(fromWizard.size){setWidth(fromWizard.size.width);setHeight(fromWizard.size.height);setResolution('fixed');}if(fromWizard.cfg!==undefined)setCfg(fromWizard.cfg);if(fromWizard.sampling)applySampling(fromWizard.sampling);if(fromWizard.resolution&&(fromWizard.resolution==='model'||Object.hasOwn(resolutions,fromWizard.resolution)))setResolution(fromWizard.resolution);}const wizardSeconds=fromWizard?.model===identity(model)?fromWizard.seconds:undefined;const videoDefaults=familyOf(model)?.video;setVideo({...defaultVideo,...(videoDefaults?{seconds:videoDefaults.seconds,fps:videoDefaults.fps}:{}),...(wizardSeconds?{seconds:wizardSeconds}:{})});},[beginner,model?.path,model?.name,model?.family]);
  // Only authored intent is shared across restarts. Automatic beginner settings must
  // never overwrite the user's persisted advanced technical defaults.
  useEffect(()=>{if(!beginner||project)return;writePref('studio.run.positive',positive);writePref('studio.run.checkpoint',checkpointPref);writePref('studio.run.pipeline',pipeline);writePref('studio.run.aspect',aspectPref);if(resolutionPref!=='fixed')writePref('studio.run.resolution',resolutionPref);writePref(musicPromptPreferenceKeys[0],musicStyle);writePref(musicPromptPreferenceKeys[1],musicLyrics);},[beginner,project,positive,checkpointPref,pipeline,aspectPref,resolutionPref,musicStyle,musicLyrics]);
@@ -2472,8 +2476,19 @@ const promptTools=forgeContext&&<>
  },[native]);
  const planNotices=[t('studio.plan.validation'),...(!isMusic&&wildcardPacks.pending?[t('wildpacks.resolving')]:[]),...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),...(backendPending?[t('studio.run.backendPending')]:[]),...(unavailable.length?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),...(musicNeedsStyle?[t('studio.music.needsStyle')]:[]),...(!checkpoint?[t('studio.run.noModels')]:[]),...(sizeError?[t(sizeError,{multiple:String(grid)})]:[]),...(inpaint&&!masked?[t('studio.run.edit.needsMask')]:[]),...(naming===null?[t('studio.run.opt.outputNaming.invalid')]:[]),...(!choices?[]:[]),...((isVideo&&(post||wildcardEnabled||optionsPref.sigmas?.trim()))||(h3Image&&post)?[t('studio.plan.imageOnly')]:[]),...(h3Image&&imageRefs.length&&outputSize.width*outputSize.height<2_000_000?[t('studio.run.reference.h3Area')]:[]),...(isMusic&&(post||wildcardEnabled||optionsPref.sigmas?.trim()||(!aceProfile&&activeLoras.length))?[t('studio.plan.imageOnly')]:[])];
  const inputNotes=[...(inpaint?[t('studio.plan.mask',{blur:String(maskBlur),grow:String(maskGrow),crop:t(inpaintOnlyMasked?'studio.plan.yes':'studio.plan.no')})]:[]),...(pipeline==='i2i'&&layers.some(l=>l.visible)?[t('studio.plan.layersPending')]:[]),...(isVideo||imageRefs.length||pipeline==='cover'?[t('studio.plan.uploadPending')]:[])];
- const projectDraft:ImageDraft={positivePrompt:positive,negativePrompt:negative,checkpoint:project?checkpointPref:checkpoint,width:project&&!model?width:outputSize.width,height:project&&!model?height:outputSize.height,steps,cfg,sampler,scheduler,seed,denoise,pipeline:pipeline==='i2i'?'i2i':'t2i'};
- const restoreProject=(next:ProjectSnapshot|null)=>{
+ const liveProjectDraft:ImageDraft={positivePrompt:positive,negativePrompt:negative,checkpoint:project?checkpointPref:checkpoint,width:project&&!model?width:outputSize.width,height:project&&!model?height:outputSize.height,steps,cfg,sampler,scheduler,seed,denoise,pipeline:pipeline==='i2i'?'i2i':'t2i'};
+ // Beginner replaces the technical controls with its own; the open project keeps the Advanced ones and follows only what both modes share.
+ const heldProjectDraft=useRef(liveProjectDraft);if(!beginner)heldProjectDraft.current=liveProjectDraft;
+ const projectDraft:ImageDraft=beginner?{...heldProjectDraft.current,positivePrompt:positive,checkpoint:liveProjectDraft.checkpoint,pipeline:liveProjectDraft.pipeline,...(beginnerSamplingEdited.current?{steps,cfg}:{}),...(beginnerSizeEdited.current?{width:liveProjectDraft.width,height:liveProjectDraft.height}:{})}:liveProjectDraft;
+ const showProjectInput=(input:ProjectSnapshot['input']|undefined)=>{
+  sourceEpoch.current++;setEditorSnapshot(undefined);setLayers([]);setMasked(false);setBrowsed(null);setSelectedJob('');
+  setMedia(input?{name:input.id+'.png',path:input.path,src:convertFileSrc(input.path),media:'image'}:null);
+  setMediaSize(input?{src:convertFileSrc(input.path),width:input.width,height:input.height}:null);
+ };
+ const restoreProject=(next:ProjectSnapshot|null,change:ProjectChange)=>{
+  // An imported picture is only a new source; LoRAs, post-processing and references stay as they are.
+  if(change==='import'){if(historyDraft)setHistorySourceSelected(true);onProject(next);showProjectInput(next?.input);return;}
+  if(change==='open')holdReferences();else if(change==='close')returnReferences();
   rememberDraft();outgoingDraft.current=null;explicitScopeRestore.current=true;draftEpoch.current++;setModelIdentity('');setEditorSnapshot(undefined);
   setHistoryDraft(null);
   const d=next?.draft??{positivePrompt:readPref('studio.run.positive','',isString),negativePrompt:readPref('studio.run.negative','',isString),checkpoint:readPref('studio.run.checkpoint','',isString),width:readPref('studio.run.width',1024,isNumber),height:readPref('studio.run.height',1024,isNumber),steps:readPref('studio.run.steps',20,isNumber),cfg:readPref('studio.run.cfg',5,isNumber),sampler:readPref('studio.run.sampler','euler',isString),scheduler:readPref('studio.run.scheduler','normal',isString),seed:readPref('studio.run.seed',0,isSeed),denoise:readPref('studio.run.denoise',0.6,isNumber),pipeline:readPref('studio.run.pipeline','t2i',oneOf(...pipelines))};
@@ -2489,10 +2504,7 @@ const promptTools=forgeContext&&<>
   setComponentOverrides(next?defaultComponentOverrides:readPref('studio.run.componentOverrides',defaultComponentOverrides,isComponentOverrides));setVideo(next?defaultVideo:readPref('studio.run.video',defaultVideo,isVideoPref));
   setWildcardEnabled(next?false:readPref('studio.run.wildcardEnabled',false,isBoolean));setEdit(next?'resample':readPref('studio.run.edit','resample',oneOf(...editModes)));setInputScaling(next?'off':readPref('studio.run.inputScaling','off',oneOf(...scalingModes)));
   setRecentSeeds(readPref('studio.run.recentSeeds',[],isSeeds));
-  sourceEpoch.current++;setLayers([]);setMasked(false);setBrowsed(null);setSelectedJob('');
-  const input=next?.input;
-  setMedia(input?{name:input.id+'.png',path:input.path,src:convertFileSrc(input.path),media:'image'}:null);
-  setMediaSize(input?{src:convertFileSrc(input.path),width:input.width,height:input.height}:null);
+  showProjectInput(next?.input);
  };
  // Beginner has no component pickers: missing ACE split files become a download card, not a dependency warning.
  // An ACE all-in-one in unet/diffusion_models only needs moving: never offer downloads of what the file already holds.
@@ -2626,7 +2638,7 @@ const promptTools=forgeContext&&<>
      </div>}
  </>;
  return <>
- <div className="studio-project-bar-host" hidden={beginner}><ProjectBar draft={projectDraft} busy={busy||!!current||nativeRefining||autoPlan||resolving} onRestore={restoreProject}/></div>
+ <div className="studio-project-bar-host" hidden={beginner}><ProjectBar draft={projectDraft} applied={project} busy={busy||!!current||nativeRefining||autoPlan||resolving} onRestore={restoreProject}/></div>
  {planVisible&&<RunPlan intent={preview} pipeline={pipeline} notices={planNotices} outputRoot={outputDir} inputNotes={inputNotes}/>}
  {beginnerModelsOpened.current&&<div className="beginner-workspace" hidden={!beginner||beginnerPage!=='models'}><BeginnerModels models={allModels} library={models??[]} root={root} modelsDir={modelsDir} loading={scanning} onRefresh={()=>void load()} onUse={beginnerUse} reason={m=>beginnerTarget(m)?'':!familyOf(m)?.defaults&&m.family!=='yue2'&&!aceMusicProfile(m.family)?t('beginner.unknownFamily'):t(modeBlocked(m,pipeline)||'studio.run.pipe.noRecipe')}/></div>}
  {beginnerCollectionOpened.current&&<section className="beginner-collection" hidden={!beginner||beginnerPage!=='collection'} aria-label={t('beginner.collection')}>
@@ -2653,8 +2665,8 @@ const promptTools=forgeContext&&<>
   {beginner&&misplacedAio&&<div className="beginner-input" data-beginner-misplaced-aio><p>{misplacedAioNote}</p><button type="button" disabled={scanning} onClick={()=>void load()}>{t('studio.music.aceRescan')}</button></div>}
   {aceMissing.length>0&&<div className="beginner-input" data-beginner-components><p>{t('beginner.aceComponents')}</p>{(['text_encoders','vae'] as const).map(target=>{const files=aceMissing.filter(m=>m.target===target).map(m=>m.file);return files.length?<BeginnerModelDownload key={target+files.join()} guide={{name:family!.name,repo:'Comfy-Org/ace_step_1.5_ComfyUI_files',files,target}} root={root} modelsDir={modelsDir} onStatus={s=>{if(s.state==='succeeded'){void load();void refreshChoices(false);}}}/>:null;})}</div>}
   {isMusic?<div className="wb-controls">{musicSettings}</div>:<div className="beginner-size-picker">
-   <label className="beginner-control-label" htmlFor="beginner-aspect">{t('studio.run.resolution.aspect')}<select id="beginner-aspect" data-beginner-aspect value={aspect} onChange={e=>{setAspect(e.target.value as typeof aspect);if(resolution==='fixed')setResolution('model');}}>{aspects.filter(a=>a!=='custom'&&(a!=='auto'||mediaPipeline)).map(a=><option key={a} value={a}>{a==='auto'?t('studio.run.resolution.auto'):a}</option>)}</select></label>
-   <label className="beginner-control-label" htmlFor="beginner-resolution">{t('studio.run.resolution.title')}<select id="beginner-resolution" data-beginner-resolution value={resolution} onChange={e=>setResolution(e.target.value)}>{['model',...Object.keys(resolutions),...(resolutionPref==='fixed'?['fixed']:[])].map(r=><option key={r} value={r} disabled={r==='model'&&!family?.defaults}>{r in resolutions?r:r==='fixed'?t('beginner.wizard.size',{size:`${width}×${height}`}):t(`studio.run.resolution.${r}`)}</option>)}</select></label>
+   <label className="beginner-control-label" htmlFor="beginner-aspect">{t('studio.run.resolution.aspect')}<select id="beginner-aspect" data-beginner-aspect value={aspect} onChange={e=>{beginnerSizeEdited.current=true;setAspect(e.target.value as typeof aspect);if(resolution==='fixed')setResolution('model');}}>{aspects.filter(a=>a!=='custom'&&(a!=='auto'||mediaPipeline)).map(a=><option key={a} value={a}>{a==='auto'?t('studio.run.resolution.auto'):a}</option>)}</select></label>
+   <label className="beginner-control-label" htmlFor="beginner-resolution">{t('studio.run.resolution.title')}<select id="beginner-resolution" data-beginner-resolution value={resolution} onChange={e=>{beginnerSizeEdited.current=true;setResolution(e.target.value);}}>{['model',...Object.keys(resolutions),...(resolutionPref==='fixed'?['fixed']:[])].map(r=><option key={r} value={r} disabled={r==='model'&&!family?.defaults}>{r in resolutions?r:r==='fixed'?t('beginner.wizard.size',{size:`${width}×${height}`}):t(`studio.run.resolution.${r}`)}</option>)}</select></label>
   </div>
   }
   {(!isMusic||aceProfile)&&<div className="beginner-size-picker beginner-sampling">{samplingFields}{aceProfile&&samplerField}</div>}
