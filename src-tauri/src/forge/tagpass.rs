@@ -21,6 +21,7 @@
 //! one-list path only ever replaces through the lexicon resolver, which is
 //! not bundled, so it is a no-op here too.
 
+use super::clean;
 use std::collections::HashSet;
 
 /// The three labelled sections, in the order the writer emits them.
@@ -126,12 +127,24 @@ fn key_of(s: &str) -> String {
     out
 }
 
-/// `(chibi:2)` is the tag `chibi` at weight 2.
+/// [`key_of`], except for a face: it has one letter or none, so its signs tell it apart.
+fn tag_key(tag: &str) -> String {
+    let key = key_of(tag);
+    if key.chars().count() < 2 {
+        return clean::face_key(tag);
+    }
+    key
+}
+
+/// `(chibi:2)` is the tag `chibi` at weight 2; `(:3)` is a face.
 fn unweigh(item: &str) -> &str {
     if let Some(body) = item.strip_prefix('(').and_then(|b| b.strip_suffix(')')) {
         if let Some(colon) = body.rfind(':') {
             let number = body[colon + 1..].trim();
-            if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            if !body[..colon].trim().is_empty()
+                && !number.is_empty()
+                && number.chars().all(|c| c.is_ascii_digit() || c == '.')
+            {
                 return body[..colon].trim();
             }
         }
@@ -153,13 +166,6 @@ fn card_pattern(bare: &str) -> bool {
             && it.next().is_none();
     }
     false
-}
-
-fn items(s: &str) -> Vec<&str> {
-    s.split(',')
-        .map(str::trim)
-        .filter(|x| !x.is_empty())
-        .collect()
 }
 
 /// A user's text-modifier vocabulary: every backticked term under the
@@ -225,14 +231,18 @@ pub fn tag_pass(
             moved: Vec::new(),
         };
     };
-    let allowed_keys: HashSet<String> = allowed.iter().map(|s| key_of(s)).collect();
-    let spared_keys: HashSet<String> = spared.iter().flat_map(|s| items(s)).map(key_of).collect();
+    let allowed_keys: HashSet<String> = allowed.iter().map(|s| tag_key(s)).collect();
+    let spared_keys: HashSet<String> = spared
+        .iter()
+        .flat_map(|s| clean::tags(s))
+        .map(|t| tag_key(&t))
+        .collect();
     let mut dropped = Vec::new();
     let mut moved = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
     let is_allowed = |bare: &str| {
-        let k = key_of(bare);
+        let k = tag_key(bare);
         let bare = bare.trim();
         allowed_keys.contains(&k)
             || spared_keys.contains(&k)
@@ -240,6 +250,8 @@ pub fn tag_pass(
             // which the tag clean-up already treats as names, not tags.
             || bare.starts_with('@')
             || bare.starts_with('$')
+            // `<lora:my_style:0.8>` names a file.
+            || (bare.starts_with('<') && bare.ends_with('>') && bare.contains(':'))
             || card_pattern(bare)
     };
 
@@ -247,47 +259,38 @@ pub fn tag_pass(
     // modifiers on the wrong line, dropped if neither. Without a database
     // nothing is ever removed, and a modifier on the tag line stays put.
     let has_db = known.is_some();
-    let mut tags = Vec::new();
-    for item in items(&labelled.tags) {
+    let tags = clean::filter_tags(&labelled.tags, &mut |item| {
         let bare = unweigh(item).replace("\\(", "(").replace("\\)", ")");
-        let k = key_of(&bare);
+        let k = tag_key(&bare);
         if k.is_empty() {
-            continue;
+            return false;
         }
         if is_allowed(&bare) || known.is_some_and(|f| f(&bare)) {
-            if seen.insert(k) {
-                tags.push(item.to_string());
-            }
-            continue;
+            return seen.insert(k);
         }
         if has_db {
             if modifiers.contains(&k) {
                 moved.push(item.to_string());
-                continue;
+            } else {
+                dropped.push(item.to_string());
             }
-            dropped.push(item.to_string());
-            continue;
+            return false;
         }
-        if seen.insert(k) {
-            tags.push(item.to_string());
-        }
-    }
+        seen.insert(k)
+    });
     // Modifiers as written, after any moved off the tag line. Only one that
     // repeats a tag already on the line goes — a modifier never duplicates a
     // native tag.
-    let mut mods = Vec::new();
-    for m in moved
-        .iter()
-        .map(String::as_str)
-        .chain(items(&labelled.modifiers))
-    {
-        let k = key_of(m);
-        if k.is_empty() || !seen.insert(k) {
-            continue;
-        }
-        mods.push(m.to_string());
-    }
-    let list = tags.into_iter().chain(mods).collect::<Vec<_>>().join(", ");
+    let written = format!("{}, {}", moved.join(", "), labelled.modifiers);
+    let mods = clean::filter_tags(&written, &mut |m| {
+        let k = tag_key(m);
+        !k.is_empty() && seen.insert(k)
+    });
+    let list = [tags, mods]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
     let prose = labelled.description.trim();
     let text = match (list.is_empty(), prose.is_empty()) {
         (false, false) => format!("{list}, {prose}"),
@@ -451,6 +454,31 @@ mod tests {
         assert!(!out.labelled);
         assert_eq!(out.text, "1girl, solo, she walks.");
         assert!(out.dropped.is_empty());
+    }
+
+    #[test]
+    fn pass_keeps_weighted_groups_faces_and_loras() {
+        let known = |t: &str| matches!(t, "1girl" | "red eyes" | "rain" | ">_<" | ":d");
+        let run = |tags: &str| {
+            tag_pass(
+                &format!("Core tags: {tags}\nText modifiers: grain"),
+                Some(&known),
+                &[],
+                &[],
+                &HashSet::new(),
+            )
+        };
+        for kept in [
+            "1girl, (red eyes, rain:1.2)",
+            "1girl, >_<, :d",
+            "1girl, (>_<:1.2)",
+            "1girl, <lora:my_style:0.8>",
+        ] {
+            assert_eq!(run(kept).text, format!("{kept}, grain"));
+        }
+        let out = run("1girl, (red eyes, madeuptag:1.2), ^_^");
+        assert_eq!(out.text, "1girl, (red eyes:1.2), grain");
+        assert_eq!(out.dropped, ["madeuptag", "^_^"]);
     }
 
     #[test]

@@ -53,6 +53,7 @@
 - **Fixed: no scene could be made after *Add music to the film* was switched off** while the music was set to go to H3 scene by scene.
 - **Fixed: Replace got stuck after *Run both steps*** when you opened another wizard while the first frame was being edited, or when Generate refused the first step: the edited frame was lost and the video buttons stayed grey. The frame is now kept, and if you were in another wizard the video step waits for **Run the video step**.
 - **Fixed: Replace mixed up clips.** Choosing another clip during the first step gave it the edited frame of the old one, and a slowly read clip could replace a picture you had chosen after it.
+- **Fixed: Prompt Forge deleted weighted tags** such as `(chibi:2)`, because it took them for invented characters. Groups under one weight keep their brackets when a tag inside is removed, and faces like `>_<` and LoRA names stay as written.
 
 ## 0.4.31
 

@@ -1335,13 +1335,20 @@ fn keep_as_written(
             .join(" ")
     };
     // A new line separates tags too: a model that puts a trigger word on its
-    // own line has still kept it.
+    // own line has still kept it. `(a, b:1.2)` is put back whole or not at all.
     let split = |s: &str| {
-        s.split([',', '\n'])
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(String::from)
+        s.split('\n')
+            .flat_map(clean::split_groups)
             .collect::<Vec<_>>()
+    };
+    // Brackets without a weight are escaped by now, which hides a typed `(a, b)`.
+    let present = |body: &str| -> std::collections::HashSet<String> {
+        let plain = body.replace("\\(", "(").replace("\\)", ")");
+        [split(body), split(&plain)]
+            .concat()
+            .iter()
+            .map(|t| norm(t))
+            .collect()
     };
     let positive = controls
         .positive
@@ -1367,8 +1374,7 @@ fn keep_as_written(
                         }
                     }),
             );
-            let mut have: std::collections::HashSet<String> =
-                split(&pos.body).iter().map(|t| norm(t)).collect();
+            let mut have = present(&pos.body);
             let missing: Vec<String> = want.into_iter().filter(|t| have.insert(norm(t))).collect();
             if !missing.is_empty() {
                 let base = pos.body.trim().trim_end_matches(',').trim().to_string();
@@ -1396,8 +1402,7 @@ fn keep_as_written(
         .to_string();
     if !negative.is_empty() {
         if let Some(neg) = segs.iter_mut().find(|s| s.label == "Negative prompt") {
-            let mut have: std::collections::HashSet<String> =
-                split(&neg.body).iter().map(|t| norm(t)).collect();
+            let mut have = present(&neg.body);
             let missing: Vec<String> = split(&negative)
                 .into_iter()
                 .filter(|t| have.insert(norm(t)))
@@ -1755,6 +1760,61 @@ mod tests {
             .unwrap();
         server.await.unwrap();
         assert!(out.prompt.contains("a fox"));
+    }
+
+    #[test]
+    fn a_typed_group_under_one_weight_is_put_back_whole() {
+        let model: PackModel = serde_json::from_value(json!({
+            "entry": { "label": "Anima", "segments": ["Positive prompt"], "tag_style": "space" },
+            "system": ""
+        }))
+        .unwrap();
+        let controls = Controls {
+            positive: Some("(red eyes, rain:1.2)".into()),
+            ..Controls::default()
+        };
+        let put_back = |body: &str| {
+            let mut segs = vec![Segment {
+                label: "Positive prompt".into(),
+                body: body.into(),
+            }];
+            keep_as_written(&model, &controls, &mut segs, &mut vec![]);
+            segs.remove(0).body
+        };
+        let kept = "1girl, (red eyes, rain:1.2)";
+        assert_eq!(put_back(kept), kept);
+        assert_eq!(put_back("1girl"), kept);
+        // The model changed the weight: not only the half that differs.
+        assert_eq!(
+            put_back("1girl, (red eyes, rain:1.3)"),
+            "1girl, (red eyes, rain:1.3), (red eyes, rain:1.2)"
+        );
+    }
+
+    #[test]
+    fn a_typed_group_that_was_escaped_is_not_put_back_twice() {
+        let model: PackModel = serde_json::from_value(json!({
+            "entry": { "label": "Anima", "segments": ["Positive prompt", "Negative prompt"], "tag_style": "space" },
+            "system": ""
+        }))
+        .unwrap();
+        // Typed plain, and typed with the escapes already there.
+        for typed in ["(red eyes, blue hair)", "\\(red eyes, blue hair\\)"] {
+            let controls = Controls {
+                positive: Some(typed.into()),
+                negative: Some(typed.into()),
+                ..Controls::default()
+            };
+            let body = clean::escape_literal_parens(&format!("1girl, {typed}")).0;
+            let mut segs = ["Positive prompt", "Negative prompt"].map(|label| Segment {
+                label: label.into(),
+                body: body.clone(),
+            });
+            keep_as_written(&model, &controls, &mut segs, &mut vec![]);
+            for s in segs {
+                assert_eq!(s.body, "1girl, \\(red eyes, blue hair\\)", "{}", s.label);
+            }
+        }
     }
 
     #[test]
