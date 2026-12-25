@@ -1999,5 +1999,6 @@
   "studio.run.multiPass.wanStream": "Multi-Pass läuft nicht mit Wan-Stream: Dessen Speicherknoten schreibt nur ein Ergebnis, das Original ginge verloren. Schalte eines von beiden aus.",
   "studio.run.multiPass.gateMissing": "Multi-Pass braucht das Nachbearbeitungs-Gate von DEAS im Backend. Starte das Backend neu oder aktualisiere es.",
   "studio.jobs.pass": "Durchgang {pass}/{of}",
-  "studio.plan.multiPass": "Multi-Pass"
+  "studio.plan.multiPass": "Multi-Pass",
+  "studio.jobs.elapsedHint": "Von diesem Fenster gemessen, seit es den Auftrag wartend oder laufend gesehen hat."
 }

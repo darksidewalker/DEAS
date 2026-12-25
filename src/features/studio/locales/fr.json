@@ -1999,5 +1999,6 @@
   "studio.run.multiPass.wanStream": "Le multi-passe ne fonctionne pas avec le Stream de Wan : son enregistreur n’écrit qu’un résultat, l’Original serait perdu. Désactivez l’un des deux.",
   "studio.run.multiPass.gateMissing": "Le multi-passe a besoin du nœud de post-traitement de DEAS dans le backend. Redémarrez ou mettez à jour le backend.",
   "studio.jobs.pass": "Passe {pass}/{of}",
-  "studio.plan.multiPass": "Multi-passe"
+  "studio.plan.multiPass": "Multi-passe",
+  "studio.jobs.elapsedHint": "Mesuré par cette fenêtre depuis qu’elle a vu la tâche en attente ou en cours."
 }

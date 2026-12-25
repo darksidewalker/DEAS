@@ -1999,5 +1999,6 @@
   "studio.run.multiPass.wanStream": "Çok geçişli örnekleme Wan Stream ile çalışmaz: kaydedicisi tek sonuç yazar ve Orijinal kaybolur. Birini kapatın.",
   "studio.run.multiPass.gateMissing": "Çok geçişli örnekleme için backend’de DEAS işlem sonrası kapısı gerekir. Backend’i yeniden başlatın veya yükseltin.",
   "studio.jobs.pass": "Geçiş {pass}/{of}",
-  "studio.plan.multiPass": "Çok geçişli örnekleme"
+  "studio.plan.multiPass": "Çok geçişli örnekleme",
+  "studio.jobs.elapsedHint": "Bu pencerenin işi beklerken veya çalışırken ilk gördüğü andan beri ölçtüğü süre."
 }

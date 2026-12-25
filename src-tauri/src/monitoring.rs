@@ -1,6 +1,6 @@
 //! One read-only telemetry sample for the Monitoring tab: CPU, RAM, swap, disk and GPUs.
 //! NVIDIA GPUs come from `nvidia-smi`; without it (AMD), the running owned ComfyUI's `system_stats`
-//! supplies name and VRAM (no load, temperature or power).
+//! supplies name and VRAM, and its node pack's System Monitor load and temperature.
 //! Works without the backend; nothing here writes, installs or touches ComfyUI.
 use serde::Serialize;
 use std::sync::Mutex;
@@ -399,13 +399,71 @@ pub fn parse_system_stats_gpus(stats: &serde_json::Value) -> Vec<Gpu> {
         .take(16)
         .collect()
 }
-/// GPUs as the running owned ComfyUI reports them; `None` when it is not running or does not answer.
-async fn backend_gpus() -> Option<Vec<Gpu>> {
+/// Cards the node pack's System Monitor reads through ADLX or `rocm-smi` (`/dasiwa/system-monitor/gpus`).
+/// NVIDIA cards have their own source here; a card without one live reading (Intel) says nothing.
+pub fn parse_monitor_gpus(list: &serde_json::Value) -> Vec<Gpu> {
+    let num = |v: &serde_json::Value| v.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["vendor"].as_str().is_some_and(|v| v != "NVIDIA"))
+        .filter_map(|d| {
+            let gpu = Gpu {
+                index: d["index"].as_u64().unwrap_or(0) as u32,
+                name: d["name"]
+                    .as_str()
+                    .unwrap_or("GPU")
+                    .trim()
+                    .chars()
+                    .take(120)
+                    .collect(),
+                utilization: num(&d["utilization"]),
+                memory_used: num(&d["memory_used"]).map(|n| n as u64),
+                memory_total: num(&d["memory_total"]).map(|n| n as u64),
+                temperature: num(&d["temperature"]),
+                power_w: None,
+                power_limit_w: None,
+            };
+            (gpu.utilization.is_some() || gpu.memory_used.is_some()).then_some(gpu)
+        })
+        .take(16)
+        .collect()
+}
+/// Adds what the monitor knows to the cards already listed. The first card stays the one the backend
+/// runs on (its own list names it); the monitor lists every card and may start with another one, so a
+/// card is the same when its memory size is. The rest follow, numbered on. `nvidia` = the listed cards are
+/// NVIDIA's own, none of which the monitor list repeats.
+pub fn merge_monitor_gpus(mut cards: Vec<Gpu>, monitor: Vec<Gpu>, nvidia: bool) -> Vec<Gpu> {
+    let mut enriched = vec![false; cards.len()];
+    for m in monitor {
+        let same = |g: &Gpu| match (g.memory_total, m.memory_total) {
+            (Some(a), Some(b)) => a.abs_diff(b) <= a / 20,
+            _ => false,
+        };
+        let at = (!nvidia)
+            .then(|| (0..enriched.len()).find(|n| !enriched[*n] && same(&cards[*n])))
+            .flatten();
+        if let Some(at) = at {
+            enriched[at] = true;
+            let g = &mut cards[at];
+            g.utilization = g.utilization.or(m.utilization);
+            g.temperature = g.temperature.or(m.temperature);
+            g.memory_used = g.memory_used.or(m.memory_used);
+        } else {
+            let index = cards.iter().map(|g| g.index + 1).max().unwrap_or(0);
+            cards.push(Gpu { index, ..m });
+        }
+    }
+    cards.truncate(16);
+    cards
+}
+/// A read-only JSON route of the running owned ComfyUI; `None` when it is not running or does not answer.
+async fn backend_json(path: &str) -> Option<serde_json::Value> {
     let base = BACKEND_ENDPOINT
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone()?;
-    let url = reqwest::Url::parse(&base).ok()?.join("system_stats").ok()?;
+    let url = reqwest::Url::parse(&base).ok()?.join(path).ok()?;
     if !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) {
         return None;
     }
@@ -435,18 +493,48 @@ async fn backend_gpus() -> Option<Vec<Gpu>> {
             Err(_) => return None,
         }
     }
-    Some(parse_system_stats_gpus(
-        &serde_json::from_slice(&bytes).ok()?,
-    ))
+    serde_json::from_slice(&bytes).ok()
+}
+/// The backend whose monitor listed nothing beyond NVIDIA cards: its cards do not change while it runs.
+static MONITOR_EMPTY: Mutex<Option<String>> = Mutex::new(None);
+async fn monitor_gpus() -> Vec<Gpu> {
+    let endpoint = BACKEND_ENDPOINT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if endpoint.is_none() || *MONITOR_EMPTY.lock().unwrap_or_else(|e| e.into_inner()) == endpoint {
+        return vec![];
+    }
+    // No answer (no node pack, monitor switched off) is asked again.
+    let Some(list) = backend_json("dasiwa/system-monitor/gpus").await else {
+        return vec![];
+    };
+    let found = parse_monitor_gpus(&list);
+    if found.is_empty() {
+        *MONITOR_EMPTY.lock().unwrap_or_else(|e| e.into_inner()) = endpoint;
+    }
+    found
 }
 /// NVIDIA cards from `nvidia-smi`; without any, the running owned ComfyUI's view (AMD and others).
-async fn gpus() -> Result<Vec<Gpu>, String> {
-    match nvidia_gpus().await {
-        Ok(found) if !found.is_empty() => Ok(found),
-        nvidia => match backend_gpus().await {
-            Some(found) if !found.is_empty() => Ok(found),
-            _ => nvidia,
-        },
+/// `monitor` adds what the node pack reads of the other vendors' cards, for showing only: memory
+/// admission and the watchdog keep deciding on the first two sources.
+async fn gpus(monitor: bool) -> Result<Vec<Gpu>, String> {
+    let nvidia = nvidia_gpus().await;
+    let has_nvidia = nvidia.as_ref().is_ok_and(|found| !found.is_empty());
+    let mut cards = match &nvidia {
+        Ok(found) if has_nvidia => found.clone(),
+        _ => backend_json("system_stats")
+            .await
+            .map(|stats| parse_system_stats_gpus(&stats))
+            .unwrap_or_default(),
+    };
+    if monitor {
+        cards = merge_monitor_gpus(cards, monitor_gpus().await, has_nvidia);
+    }
+    if cards.is_empty() {
+        nvidia
+    } else {
+        Ok(cards)
     }
 }
 async fn nvidia_gpus() -> Result<Vec<Gpu>, String> {
@@ -478,6 +566,9 @@ async fn nvidia_gpus() -> Result<Vec<Gpu>, String> {
 }
 
 pub async fn sample(root: Option<&std::path::Path>) -> Sample {
+    sample_with(root, false).await
+}
+async fn sample_with(root: Option<&std::path::Path>, monitor: bool) -> Sample {
     let (ram, swap) = memory();
     let mut sample = Sample {
         at: SystemTime::now()
@@ -496,7 +587,7 @@ pub async fn sample(root: Option<&std::path::Path>) -> Sample {
         gpus: vec![],
         warnings: vec![],
     };
-    match gpus().await {
+    match gpus(monitor).await {
         Ok(gpus) => sample.gpus = gpus,
         Err(warning) => sample.warnings.push(warning),
     }
@@ -510,7 +601,7 @@ pub async fn sample(root: Option<&std::path::Path>) -> Sample {
 /// Read-only: one telemetry sample; `root` only names the disk to report.
 #[tauri::command]
 pub async fn native_monitoring_sample(root: Option<String>) -> Sample {
-    sample(root.as_deref().map(std::path::Path::new)).await
+    sample_with(root.as_deref().map(std::path::Path::new), true).await
 }
 
 /// Highest values seen while a job was queued/running; absent components stay `None`.
@@ -526,6 +617,19 @@ pub struct Peaks {
     pub power_w: Option<f64>,
     pub disk_read_mib_s: Option<f64>,
     pub disk_write_mib_s: Option<f64>,
+    /// Each card's own maxima, kept only where the host has several; the fields above are the first card's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<GpuPeaks>,
+}
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GpuPeaks {
+    pub index: u32,
+    pub name: String,
+    pub utilization: Option<f64>,
+    pub vram_used: Option<u64>,
+    pub temperature: Option<f64>,
+    pub power_w: Option<f64>,
 }
 fn max_f(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     match (a, b) {
@@ -550,6 +654,28 @@ impl Peaks {
         self.vram_used = max_u(self.vram_used, gpu.and_then(|g| g.memory_used));
         self.temperature = max_f(self.temperature, gpu.and_then(|g| g.temperature));
         self.power_w = max_f(self.power_w, gpu.and_then(|g| g.power_w));
+        if s.gpus.len() > 1 {
+            for g in &s.gpus {
+                let at = self
+                    .gpus
+                    .iter()
+                    .position(|p| p.index == g.index && p.name == g.name);
+                let at = at.unwrap_or_else(|| {
+                    self.gpus.push(GpuPeaks {
+                        index: g.index,
+                        name: g.name.clone(),
+                        ..Default::default()
+                    });
+                    self.gpus.len() - 1
+                });
+                let p = &mut self.gpus[at];
+                p.utilization = max_f(p.utilization, g.utilization);
+                p.vram_used = max_u(p.vram_used, g.memory_used);
+                p.temperature = max_f(p.temperature, g.temperature);
+                p.power_w = max_f(p.power_w, g.power_w);
+            }
+            self.gpus.truncate(16);
+        }
         self.disk_read_mib_s = max_f(self.disk_read_mib_s, s.disk_io.map(|d| d.read_mib_s));
         self.disk_write_mib_s = max_f(self.disk_write_mib_s, s.disk_io.map(|d| d.write_mib_s));
     }
@@ -584,7 +710,7 @@ pub fn spawn_job_sampler(jobs: crate::jobs::Jobs) {
             if ids.is_empty() {
                 continue;
             }
-            let s = sample(None).await;
+            let s = sample_with(None, true).await;
             record_peaks(&ids, &s);
         }
     });
@@ -628,6 +754,85 @@ mod tests {
         );
         assert!(parse_system_stats_gpus(&serde_json::json!({})).is_empty());
     }
+    fn card(index: u32, name: &str, total: u64) -> Gpu {
+        Gpu {
+            index,
+            name: name.into(),
+            utilization: None,
+            memory_used: Some(5),
+            memory_total: Some(total),
+            temperature: None,
+            power_w: None,
+            power_limit_w: None,
+        }
+    }
+
+    #[test]
+    fn the_node_pack_monitor_completes_other_vendors_cards() {
+        let gib = 1024.0 * 1024.0 * 1024.0;
+        // As `/dasiwa/system-monitor/gpus` answers: rocm-smi floats, unknown = null.
+        let monitor = parse_monitor_gpus(&serde_json::json!([
+            {"id":"NVIDIA:0","index":0,"vendor":"NVIDIA","name":"Test NVIDIA","utilization":9.0,"memory_used":1,"memory_total":2,"temperature":40.0},
+            {"id":"AMD:card0","index":0,"vendor":"AMD","name":"Test iGPU","utilization":3.0,"memory_used":0.5 * gib,"memory_total":2.0 * gib,"temperature":41.0},
+            {"id":"AMD:card1","index":1,"vendor":"AMD","name":"Test Radeon","utilization":97.0,"memory_used":12.0 * gib,"memory_total":16.0 * gib,"temperature":66.0},
+            {"id":"Intel:2","index":0,"vendor":"Intel","name":"Intel i915","utilization":null,"memory_used":null,"memory_total":null,"temperature":null}
+        ]));
+        assert_eq!(monitor.len(), 2);
+        // The backend's card stays first and is found by size, not by position; the other follows.
+        let sixteen = (15.98 * gib) as u64;
+        let cards = merge_monitor_gpus(
+            vec![card(0, "Radeon as torch names it", sixteen)],
+            monitor.clone(),
+            false,
+        );
+        assert_eq!(cards.len(), 2);
+        assert_eq!(
+            (
+                cards[0].utilization,
+                cards[0].temperature,
+                cards[0].memory_used
+            ),
+            (Some(97.0), Some(66.0), Some(5))
+        );
+        assert_eq!((cards[1].index, cards[1].name.as_str()), (1, "Test iGPU"));
+        // Beside NVIDIA cards every other card is one more, even at the same size.
+        let cards = merge_monitor_gpus(vec![card(0, "NVIDIA", sixteen)], monitor, true);
+        assert_eq!(cards.len(), 3);
+        assert_eq!(cards[0].utilization, None);
+        assert!(parse_monitor_gpus(&serde_json::json!({"error":"disabled"})).is_empty());
+    }
+
+    #[test]
+    fn several_cards_keep_their_own_peaks_and_one_card_adds_nothing() {
+        let mut busy = card(1, "b", 100);
+        let both = |s: &mut Peaks, busy: &Gpu| {
+            s.fold(&Sample {
+                gpus: vec![card(0, "a", 100), busy.clone()],
+                ..Default::default()
+            })
+        };
+        let mut peaks = Peaks::default();
+        (busy.utilization, busy.memory_used) = (Some(80.0), Some(70));
+        both(&mut peaks, &busy);
+        (busy.utilization, busy.memory_used) = (Some(20.0), Some(90));
+        both(&mut peaks, &busy);
+        assert_eq!((peaks.vram_used, peaks.gpu_utilization), (Some(5), None));
+        assert_eq!(peaks.gpus.len(), 2);
+        assert_eq!(
+            (peaks.gpus[1].utilization, peaks.gpus[1].vram_used),
+            (Some(80.0), Some(90))
+        );
+        let text = serde_json::to_string(&peaks).unwrap();
+        assert_eq!(serde_json::from_str::<Peaks>(&text).unwrap(), peaks);
+        let mut one = Peaks::default();
+        one.fold(&Sample {
+            gpus: vec![busy],
+            ..Default::default()
+        });
+        // Records of one-card hosts read as before, by older versions too.
+        assert!(!serde_json::to_string(&one).unwrap().contains("gpus"));
+    }
+
     #[test]
     fn cpu_percent_is_a_delta_clamped_to_range() {
         *CPU_TIMES.lock().unwrap() = None;

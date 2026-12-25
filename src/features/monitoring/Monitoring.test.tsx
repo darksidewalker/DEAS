@@ -2,7 +2,8 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../../i18n/I18nProvider';
-import { Monitoring, SAMPLE_LIMIT, axisTop, describeIntent, peakSummary, timeline, type MonitoringSample } from './Monitoring';
+import { Monitoring, SAMPLE_LIMIT, axisTop, peakSummary, timeline, type MonitoringSample } from './Monitoring';
+import { describeIntent } from '../studio/describeIntent';
 import type { HistoryRecord } from '../studio/history';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => true) }));
@@ -26,6 +27,9 @@ test('describes intents and derives queued/running timing from the history recor
   expect(peakSummary(undefined, 'en')).toBeNull();
   expect(peakSummary({ samples: 0, cpuPercent: 1, ramUsed: null, gpuUtilization: null, vramUsed: null, temperature: null, powerW: null, diskReadMibS: null, diskWriteMibS: null }, 'en')).toBeNull();
   expect(peakSummary({ samples: 3, cpuPercent: 81.6, ramUsed: 30 * 2 ** 30, gpuUtilization: 99, vramUsed: 31 * 2 ** 30, temperature: 71.2, powerW: 418, diskReadMibS: 240, diskWriteMibS: null }, 'en')).toBe('CPU 82 % · RAM 30 GiB · GPU 99 % · VRAM 31 GiB · 71 °C · 418 W · I/O 240 MiB/s / —');
+  // Several cards: each with its own maxima instead of the first card's.
+  const gpus = [{ index: 0, name: 'NVIDIA GeForce Test', utilization: 99, vramUsed: 31 * 2 ** 30, temperature: 71.2, powerW: 418 }, { index: 1, name: 'Test Radeon', utilization: null, vramUsed: 2 * 2 ** 30, temperature: 40, powerW: null }];
+  expect(peakSummary({ samples: 3, cpuPercent: 81.6, ramUsed: null, gpuUtilization: 99, vramUsed: 31 * 2 ** 30, temperature: 71.2, powerW: 418, diskReadMibS: null, diskWriteMibS: null, gpus }, 'en')).toBe('CPU 82 % · GPU0 Test 99 % · VRAM 31 GiB · 71 °C · 418 W · GPU1 Test Radeon VRAM 2 GiB · 40 °C');
 });
 
 test('inactive tab makes no native calls; active tab polls history and one telemetry sample per second, bounded to 60', async () => {

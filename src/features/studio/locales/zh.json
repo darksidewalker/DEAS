@@ -1999,5 +1999,6 @@
   "studio.run.multiPass.wanStream": "多次采样不能与 Wan 流式导出同时使用：它的保存节点只写入一个结果，原始版本会丢失。请关闭其中一项。",
   "studio.run.multiPass.gateMissing": "多次采样需要后端中的 DEAS 后处理节点。请重启或升级后端。",
   "studio.jobs.pass": "第 {pass}/{of} 遍",
-  "studio.plan.multiPass": "多次采样"
+  "studio.plan.multiPass": "多次采样",
+  "studio.jobs.elapsedHint": "从本窗口首次看到任务排队或运行时开始计时。"
 }

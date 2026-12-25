@@ -1,12 +1,13 @@
-import { dock, evidence, h3VideoFiles, heldJob, ltxModels, videoEvidence } from './Workbench.testHarness';
+import { collection, dock, evidence, h3VideoFiles, heldJob, ltxModels, videoEvidence } from './Workbench.testHarness';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { Workbench } from './Workbench';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels, type LocalModel } from '../../lib/models';
-import { runWorkbenchJob } from '../../lib/jobs';
+import { pollWorkbench, readCurrentWorkbench, runWorkbenchJob } from '../../lib/jobs';
 import { applyStudioSettings, captureStudioSettings } from '../../lib/preferences';
+import { clock, observeState } from './queueElapsed';
 import { changedOptions } from './dockBadges';
 import { defaultOptions, isOptionsPref } from './OptionsPanel';
 import { revealTarget, searchIndex } from '../../lib/search';
@@ -104,4 +105,22 @@ test('older options stay valid, the badge counts it only while on, and search op
  const entry=searchIndex.find(e=>e.label==='studio.run.opt.multiPass')!;
  expect(document.querySelector(entry.target!)).not.toBeNull();
  expect(revealTarget(entry.target!)).toBeTruthy();
+});
+test('a running queue row names its pass, the measured time, steps, seed and checkpoint',async()=>{
+ const intent={recipeId:'checkpoint-text-to-image-diagnostic',version:1,positivePrompt:'p',negativePrompt:'',checkpoint:'sub/a.safetensors',seed:77,width:512,height:512,steps:20,cfg:5,sampler:'euler',scheduler:'normal',outputPrefix:'raw/x'} as never;
+ const live={...heldJob('live-job','running'),intent,progress:{value:3,max:4},samplingPass:{pass:2,of:3}};
+ vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([live,{...heldJob('done-job','succeeded'),intent}]) as never);
+ vi.mocked(pollWorkbench).mockResolvedValue(collection([live,{...heldJob('done-job','succeeded'),intent}]) as never);
+ await mount([sdxl],image);
+ const row=await waitFor(()=>{const e=document.querySelector('[data-job-id="live-job"]');expect(e).not.toBeNull();return e!;});
+ expect(row.textContent).toContain('Pass 2/3 · 3/4');
+ expect(row.querySelector('[data-queue-live]')!.textContent).toMatch(/^0:0\d · 20 Steps · Seed 77 · a\.safetensors$/);
+ expect(row.querySelector('[data-queue-elapsed]')!.getAttribute('title')).toContain('Measured by this window');
+ expect(document.querySelector('[data-job-id="done-job"] [data-queue-live]')).toBeNull();
+});
+test('elapsed time restarts with the state and reads like a clock',()=>{
+ const queued=observeState(undefined,'queued',1000);
+ expect(observeState(queued,'queued',9000)).toBe(queued);
+ expect(observeState(queued,'running',9000)).toEqual({state:'running',since:9000});
+ expect([0,7400,750_000,3_723_000,-5].map(clock)).toEqual(['0:00','0:07','12:30','1:02:03','0:00']);
 });

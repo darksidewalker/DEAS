@@ -1999,5 +1999,6 @@
   "studio.run.multiPass.wanStream": "マルチパスは Wan の Stream と同時に使えません。その保存ノードは結果を 1 つしか書かず、オリジナルが失われます。どちらかをオフにしてください。",
   "studio.run.multiPass.gateMissing": "マルチパスにはバックエンドの DEAS 後処理ゲートが必要です。バックエンドを再起動または更新してください。",
   "studio.jobs.pass": "パス {pass}/{of}",
-  "studio.plan.multiPass": "マルチパス"
+  "studio.plan.multiPass": "マルチパス",
+  "studio.jobs.elapsedHint": "このウィンドウがジョブの待機または実行を最初に確認してからの時間です。"
 }

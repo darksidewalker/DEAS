@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { isTauri, invoke } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import type { JobIntent } from '../../lib/jobs';
-import { isVideoEnhanceIntent, isVideoIntent, type VideoEnhanceIntentV1 } from '../../lib/videoIntent';
-import { isMusicIntent } from '../../lib/musicIntent';
+import { describeIntent } from '../studio/describeIntent';
 import { historicalRows, readHistory, type HistoryRecord } from '../studio/history';
 import './monitoring.css';
 
@@ -27,13 +25,6 @@ const metrics=[
  {key:'ioWrite',color:'#f472b6',max:undefined,value:(s:MonitoringSample)=>s.diskIo?.writeMibS??null},
 ] as const;
 
-/** What a finished attempt ran, read from its immutable effective intent. */
-export function describeIntent(intent:JobIntent|VideoEnhanceIntentV1):{pipeline:string;model:string;size:string;steps:number|null;seed:number|null} {
- if(isVideoEnhanceIntent(intent))return {pipeline:'video-enhance',model:'',size:'',steps:null,seed:intent.seed};
- if(isMusicIntent(intent))return {pipeline:`music/${intent.mode}`,model:intent.checkpoint,size:`${intent.maxDuration}s`,steps:null,seed:intent.seed};
- if(isVideoIntent(intent))return {pipeline:`${intent.family}${intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow'?`/${intent.h3.mode}`:''}`,model:intent.model,size:`${intent.width}×${intent.height} · ${intent.frames}f @ ${intent.frameRate}`,steps:intent.steps,seed:intent.seed};
- return {pipeline:intent.inputImage?'i2i':'t2i',model:intent.checkpoint,size:`${intent.width}×${intent.height}`,steps:intent.steps,seed:intent.seed};
-}
 /** queued = admission → start; running = start → generation end (or last observation while no end is known). */
 export function timeline(r:HistoryRecord):{queuedMs:number;runningMs:number;wallMs:number} {
  const started=r.startedAt??null;
@@ -45,15 +36,19 @@ const gib=(bytes:number,locale:string)=>new Intl.NumberFormat(locale,{maximumFra
 const seconds=(ms:number,locale:string)=>new Intl.NumberFormat(locale,{style:'unit',unit:'second',unitDisplay:'short',maximumFractionDigits:1}).format(ms/1000);
 const pct=(v:number|null|undefined)=>v==null?'—':`${Math.round(v)} %`;
 const mibs=(v:number|null|undefined)=>v==null?'—':`${v<10?v.toFixed(1):Math.round(v)} MiB/s`;
+const shortGpu=(name:string)=>name.replace(/^NVIDIA (GeForce )?/,'');
 /** Peak line for one finished attempt; absent components are left out, nothing sampled = null. */
 export function peakSummary(p:HistoryRecord['peaks'],locale:string):string|null {
  if(!p||!p.samples)return null;
- const parts=[p.cpuPercent!=null&&`CPU ${pct(p.cpuPercent)}`,p.ramUsed!=null&&`RAM ${gib(p.ramUsed,locale)}`,p.gpuUtilization!=null&&`GPU ${pct(p.gpuUtilization)}`,p.vramUsed!=null&&`VRAM ${gib(p.vramUsed,locale)}`,p.temperature!=null&&`${Math.round(p.temperature)} °C`,p.powerW!=null&&`${Math.round(p.powerW)} W`,(p.diskReadMibS!=null||p.diskWriteMibS!=null)&&`I/O ${mibs(p.diskReadMibS)} / ${mibs(p.diskWriteMibS)}`].filter(Boolean);
+ // Several cards: each with its own maxima. One card, and every record from before 0.4.33: the plain fields.
+ const card=(g:{utilization?:number|null;vramUsed?:number|null;temperature?:number|null;powerW?:number|null},name='GPU')=>[g.utilization!=null&&`${name} ${pct(g.utilization)}`,g.vramUsed!=null&&`${name==='GPU'?'':g.utilization==null?`${name} `:''}VRAM ${gib(g.vramUsed,locale)}`,g.temperature!=null&&`${Math.round(g.temperature)} °C`,g.powerW!=null&&`${Math.round(g.powerW)} W`];
+ const cards=p.gpus&&p.gpus.length>1?p.gpus.flatMap(g=>card(g,`GPU${g.index} ${shortGpu(g.name)}`)):card({utilization:p.gpuUtilization,vramUsed:p.vramUsed,temperature:p.temperature,powerW:p.powerW});
+ const parts=[p.cpuPercent!=null&&`CPU ${pct(p.cpuPercent)}`,p.ramUsed!=null&&`RAM ${gib(p.ramUsed,locale)}`,...cards,(p.diskReadMibS!=null||p.diskWriteMibS!=null)&&`I/O ${mibs(p.diskReadMibS)} / ${mibs(p.diskWriteMibS)}`].filter(Boolean);
  return parts.length?parts.join(' · '):null;
 }
 /** One line of current values for the header; GPU index/name only, the rest as compact pairs. */
 export function currentSummary(s:MonitoringSample,locale:string,t:(k:string)=>string):string {
- const parts=[s.cpu&&`${t('monitoring.cpu')} ${pct(s.cpu.percent)}`,s.ram&&`${t('monitoring.ram')} ${gib(s.ram.used,locale)} / ${gib(s.ram.total,locale)}`,s.swap&&s.swap.total>0&&`${t('monitoring.swap')} ${gib(s.swap.used,locale)}`,...s.disks.map(d=>`${t('monitoring.disk')} ${gib(d.used,locale)} / ${gib(d.total,locale)}`),s.diskIo&&`I/O ${mibs(s.diskIo.readMibS)} / ${mibs(s.diskIo.writeMibS)}`,...s.gpus.map(g=>`${t('monitoring.gpu')}${g.index} ${g.name.replace(/^NVIDIA (GeForce )?/,'')} ${pct(g.utilization)} · ${t('monitoring.vram')} ${g.memoryUsed!=null&&g.memoryTotal!=null?`${gib(g.memoryUsed,locale)} / ${gib(g.memoryTotal,locale)}`:'—'}${g.temperature!=null?` · ${Math.round(g.temperature)} °C`:''}${g.powerW!=null?` · ${Math.round(g.powerW)} W`:''}`)].filter(Boolean);
+ const parts=[s.cpu&&`${t('monitoring.cpu')} ${pct(s.cpu.percent)}`,s.ram&&`${t('monitoring.ram')} ${gib(s.ram.used,locale)} / ${gib(s.ram.total,locale)}`,s.swap&&s.swap.total>0&&`${t('monitoring.swap')} ${gib(s.swap.used,locale)}`,...s.disks.map(d=>`${t('monitoring.disk')} ${gib(d.used,locale)} / ${gib(d.total,locale)}`),s.diskIo&&`I/O ${mibs(s.diskIo.readMibS)} / ${mibs(s.diskIo.writeMibS)}`,...s.gpus.map(g=>`${t('monitoring.gpu')}${g.index} ${shortGpu(g.name)} ${pct(g.utilization)} · ${t('monitoring.vram')} ${g.memoryUsed!=null&&g.memoryTotal!=null?`${gib(g.memoryUsed,locale)} / ${gib(g.memoryTotal,locale)}`:'—'}${g.temperature!=null?` · ${Math.round(g.temperature)} °C`:''}${g.powerW!=null?` · ${Math.round(g.powerW)} W`:''}`)].filter(Boolean);
  return parts.join(' · ');
 }
 

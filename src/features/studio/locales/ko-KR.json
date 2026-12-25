@@ -1999,5 +1999,6 @@
   "studio.run.multiPass.wanStream": "멀티패스는 Wan 스트림과 함께 실행할 수 없습니다. 스트림 저장 노드는 결과를 하나만 써서 원본이 사라집니다. 둘 중 하나를 끄세요.",
   "studio.run.multiPass.gateMissing": "멀티패스에는 백엔드의 DEAS 후처리 게이트가 필요합니다. 백엔드를 다시 시작하거나 업그레이드하세요.",
   "studio.jobs.pass": "패스 {pass}/{of}",
-  "studio.plan.multiPass": "멀티패스"
+  "studio.plan.multiPass": "멀티패스",
+  "studio.jobs.elapsedHint": "이 창이 작업의 대기 또는 실행을 처음 확인한 뒤부터 잰 시간입니다."
 }

@@ -1999,5 +1999,6 @@
   "studio.run.multiPass.wanStream": "Multi-pass cannot run with Wan Stream: its saver writes one result only, so the Original would be lost. Turn one of them off.",
   "studio.run.multiPass.gateMissing": "Multi-pass needs DEAS’s post-processing gate on the backend. Restart or upgrade the backend.",
   "studio.jobs.pass": "Pass {pass}/{of}",
-  "studio.plan.multiPass": "Multi-pass"
+  "studio.plan.multiPass": "Multi-pass",
+  "studio.jobs.elapsedHint": "Measured by this window since it first saw the job waiting or running."
 }
