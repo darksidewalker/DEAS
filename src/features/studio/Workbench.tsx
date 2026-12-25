@@ -86,7 +86,7 @@ import type { ImageDraft, ProjectSnapshot } from '../../lib/projects';
 import { JobOutputPreview } from './JobOutputPreview';
 import { GenerationMetadata } from './GenerationMetadata';
 import { RecentHistory } from './RecentHistory';
-import { checkHistoryOutputs, historyInputSelectionContext, historyRestore, readHistoryForMedia, type HistoryOutputAvailability, type HistoryRestore } from './history';
+import { checkHistoryOutputs, historyInputSelectionContext, historyRestore, patchesOf, readHistoryForMedia, type HistoryOutputAvailability, type HistoryRestore } from './history';
 import type { ForgeCanvasContext, ForgeSendCanvas } from '../../lib/forgeCanvas';
 import { generationDuration } from './generationDuration';
 import { formatEta, observeStep, stepRemaining, type StepEta } from './stepEta';
@@ -2369,9 +2369,17 @@ const promptTools=forgeContext&&<>
   }else skipped.push(`${t('studio.run.upscale')}: ${pass.width}×${pass.height}`);
   return skipped;
  };
+ const restoreFaces=(face:H3FaceRefineBlock|undefined,auto:boolean)=>{
+  setFaceRefine(face?{auto,denoise:face.denoise,cropFactor:face.cropFactor,feather:face.feather,prompt:face.prompt,minFace:face.minFace??0,primaryOnly:face.subjects==='primary'}:{...faceRefine,auto});
+  if(face)sam.setVideo({checkpoint:face.samCheckpoint,threshold:face.threshold,maxObjects:face.maxObjects,detectInterval:face.detectInterval,cuts:face.sceneThreshold!==undefined,sceneThreshold:face.sceneThreshold??0.3});
+ };
+ const restoreH3Finish=(u:H3LatentUpscale|H3RegenerateUpscale|undefined)=>{
+  setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
+  setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,...(u.regenerate.temporalChunking===false?{temporalChunking:false}:{}),strength:u.regenerate.strength,start:regenerateStartOf(u.regenerate),v:3}:{...regeneratePref,enabled:false});
+ };
  const applySettings=(s:GenerationSettings):string[]=>{
   rememberDraft();
-  setFaceRefine({...faceRefine,auto:false});setImageFaceRefine(false);
+  restoreFaces(s.video?.faceRefine??undefined,!!s.video?.faceRefine);setImageFaceRefine(false);
   setLyingSigma(s.lyingSigma&&isLyingSigma(s.lyingSigma)?{...s.lyingSigma}:{...lyingSigma,factor:0});
   setMossSkip(s.skipLayers??'');
   const skipped=(s.skipped??[]).map(item=>item==='video.intent'?t('studio.run.metadata.videoPartial'):item);
@@ -2413,6 +2421,18 @@ const promptTools=forgeContext&&<>
   const settingsFamily=restoredModel?restoredFamily:family;
   if(s.width&&s.height)restoreCanvas(s.width,s.height,settingsFamily);
   if(s.textEncoder!==undefined||s.vae!==undefined){const open={};setTextEncoder(keepAuto(settingsFamily,'textEncoders',s.textEncoder,open));setTextEncoder2(keepAuto(settingsFamily,'textEncoders',s.textEncoder2,open,true));if(s.vae!==undefined)setVae(keepAuto(settingsFamily,'vaes',s.vae,open));openAll(open);}
+  if(s.video){
+   // Undefined = the file does not say; null = its graph shows that the stage was off.
+   const v=s.video,open:Partial<Record<ComponentSlot,boolean>>={};
+   const known=Object.fromEntries((['shiftVideo','shiftAudio','shiftHigh','shiftLow','refinerStep'] as const).flatMap(k=>v[k]===undefined?[]:[[k,v[k]]]));
+   setVideo(old=>({...old,...known,...(v.audioVae?{audioVae:keepAuto(settingsFamily,'audioVaes',v.audioVae,open)}:{})}));
+   if(v.lowModel)setSlotModels({low:v.lowModel});
+   const scaling=h3Scalings.find(x=>x===v.inputScaling);if(scaling)setH3Scaling(scaling);
+   if(v.options)setOptions(old=>({...old,...patchesOf(v.options)}));
+   if(v.latentUpscale!==undefined)restoreH3Finish(v.latentUpscale??undefined);
+   if(v.videoPost!==undefined){setTve(fromVideoPost(v.videoPost??undefined));setDerope(fromDerope(v.videoPost?.derope));}
+   openAll(open);
+  }
   if(s.loras){const candidates=(models??[]).filter(m=>m.category==='loras');setLoras(s.loras.flatMap(l=>{const m=resolveMetadataModel(candidates,l.name);if(!m)skipped.push(`LoRA: ${l.name}`);return m?[{name:m.name,strength:l.strength,enabled:true}]:[];}));}
   return skipped;
  };
@@ -2502,8 +2522,7 @@ const promptTools=forgeContext&&<>
   const restoredFace=isFaceRefineBlock(intent.faceRefine)?intent.faceRefine:undefined;
   if(isImageIntent(intent))setImageFaceRefine(!!restoredFace);
   const restoredFaceAuto=isVideoIntent(intent)?!!restoredFace:faceRefine.auto;
-  setFaceRefine(restoredFace?{auto:restoredFaceAuto,denoise:restoredFace.denoise,cropFactor:restoredFace.cropFactor,feather:restoredFace.feather,prompt:restoredFace.prompt,minFace:restoredFace.minFace??0,primaryOnly:restoredFace.subjects==='primary'}:{...faceRefine,auto:restoredFaceAuto});
-  if(restoredFace)sam.setVideo({checkpoint:restoredFace.samCheckpoint,threshold:restoredFace.threshold,maxObjects:restoredFace.maxObjects,detectInterval:restoredFace.detectInterval,cuts:restoredFace.sceneThreshold!==undefined,sceneThreshold:restoredFace.sceneThreshold??0.3});
+  restoreFaces(restoredFace,restoredFaceAuto);
   setPositive(intent.positivePrompt);setNegative(intent.negativePrompt);
   fixedSeed(intent.seed);setCheckpoint(isVideoIntent(intent)?intent.model:intent.checkpoint);
   setSteps(intent.steps);setCfg(intent.cfg);setSampler(intent.sampler);setScheduler(intent.scheduler);
@@ -2527,9 +2546,7 @@ const promptTools=forgeContext&&<>
    setTve(fromVideoPost(intent.videoPost));setDerope(fromDerope(intent.videoPost?.derope));audioEnhance.restore(intent.audioEnhance);
    setStreamDecode(intent.streamDecode===true);
    if(intent.family==='minimax-h3'){
-    const u=intent.latentUpscale;
-    setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
-    setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,...(u.regenerate.temporalChunking===false?{temporalChunking:false}:{}),strength:u.regenerate.strength,start:regenerateStartOf(u.regenerate),v:3}:{...regeneratePref,enabled:false});
+    restoreH3Finish(intent.latentUpscale);
    }
    if(intent.family==='ltx-2')setLtxLatent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...ltxLatent,enabled:false});
   }
