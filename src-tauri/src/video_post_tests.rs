@@ -200,7 +200,8 @@ async fn invalid_title_reaches_shared_log_without_opening_chooser() {
 }
 #[tokio::test]
 async fn admission_refuses_concurrent_ipc_before_chooser() {
-    let permit = CHOOSING.try_acquire().unwrap();
+    // The test with an open chooser may hold the slot for a moment.
+    let permit = CHOOSING.acquire().await.unwrap();
     let result = native_video_post_inspect("Inspect video".into()).await;
     assert!(result.unwrap_err().starts_with("VIDEO_BUSY:"));
     drop(permit);
