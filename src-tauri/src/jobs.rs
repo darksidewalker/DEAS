@@ -2574,9 +2574,12 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
             image = json!(["RS", 0]);
         }
         graph["RE"] = json!({"class_type":"VAEEncode","inputs":{"pixels":image,"vae":vae}});
+        // A guided first pass (custom sigmas, or a family scheduler such as Flux2Scheduler) has no `model`
+        // or `denoise` input: its refine pass needs a guider and a schedule of its own.
+        let guided = r.get("sigmas").is_some() || recipe.sigma_node.is_some();
         // Tiled: the refine sampler gets the model through the tiling patch (its own guider on the sigmas path); the first pass keeps the plain model.
         let mut guider = json!(["G", 0]);
-        let mut model = if r.get("sigmas").is_some() {
+        let mut model = if guided {
             graph["G"]["inputs"]["model"].clone()
         } else {
             graph["5"]["inputs"]["model"].clone()
@@ -2584,15 +2587,34 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         if let Some(t) = r.get("tiled") {
             graph["RT"] = json!({"class_type":"DaSiWaTiledDiffusion","inputs":{"model":model,"tile_width":t["tileWidth"],"tile_height":t["tileHeight"],"overlap":t["overlap"]}});
             model = json!(["RT", 0]);
-            if r.get("sigmas").is_some() {
+            if guided {
                 graph["RG"] = graph["G"].clone();
                 graph["RG"]["inputs"]["model"] = model.clone();
                 guider = json!(["RG", 0]);
             }
         }
-        if let Some(s) = r.get("sigmas") {
-            graph["RZ"] = json!({"class_type":"ManualSigmas","inputs":{"sigmas":sigma_text(s)}});
-            graph["R5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":guider,"sampler":["Q",0],"sigmas":["RZ",0],"latent_image":["RE",0]}});
+        if guided {
+            let schedule = if let Some(s) = r.get("sigmas") {
+                graph["RZ"] =
+                    json!({"class_type":"ManualSigmas","inputs":{"sigmas":sigma_text(s)}});
+                json!(["RZ", 0])
+            } else {
+                // The schedule tail KSampler's own `denoise` would take: `steps` of floor(steps / denoise),
+                // for the refined size (the family scheduler derives its shift from the canvas).
+                let steps = i["steps"].as_f64().unwrap_or(1.0) as u64;
+                let denoise = r["denoise"].as_f64().unwrap_or(1.0);
+                let total = (steps as f64 / denoise).floor() as u64;
+                if total > 10000 {
+                    return Err(
+                        "Derived refine steps exceed 10000; increase its denoise or reduce steps"
+                            .into(),
+                    );
+                }
+                graph["RZ"] = json!({"class_type":recipe.sigma_node,"inputs":{"steps":total,"width":r["width"],"height":r["height"]}});
+                graph["RZD"] = json!({"class_type":"SplitSigmas","inputs":{"sigmas":["RZ",0],"step":total - steps}});
+                json!(["RZD", 1])
+            };
+            graph["R5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":guider,"sampler":["Q",0],"sigmas":schedule,"latent_image":["RE",0]}});
         } else {
             graph["R5"] = graph["5"].clone();
             graph["R5"]["inputs"]["model"] = model;

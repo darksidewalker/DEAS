@@ -95,12 +95,18 @@ fn default_edges(family: &str) -> (u64, u64) {
 ///   opened the refine/upscale post pass for MOSS-Image; the family law and the
 ///   `FAMILY_KEY_REFUSALS` door mirror lifted `refine`/`upscaleModel`, so both
 ///   modes now cross the matrix for the family.
-const COMBO_EXCLUSIONS: [(&str, &str, &str); 5] = [
-    ("ref2va", "minimax-h3-hyperflow", "REF2VA media is the H3 Director leg"),
+const COMBO_EXCLUSIONS: [(&str, &str, &str); 3] = [
+    (
+        "ref2va",
+        "minimax-h3-hyperflow",
+        "REF2VA media is the H3 Director leg",
+    ),
     ("ref2va", "ltx-2", "REF2VA media is the H3 Director leg"),
-    ("refine", "minimax-h3", "the H3 image-edit path forbids the refine leg (jobs.rs:658-663)"),
-    ("refine", "flux2", "stock-side null: refine over a sigmaNode recipe emits SamplerCustomAdvanced.model=null — pinned by the evidence test below"),
-    ("refine", "flux3", "stock-side null: refine over a sigmaNode recipe emits SamplerCustomAdvanced.model=null — pinned by the evidence test below"),
+    (
+        "refine",
+        "minimax-h3",
+        "the H3 image-edit path forbids the refine leg (jobs.rs:658-663)",
+    ),
 ];
 
 /// The matrix, DERIVED not listed: every [`defaults::MODES`] word crossed with every
@@ -920,8 +926,10 @@ async fn p4_combo_matrix_every_supported_mode_family_cell_lands_its_settings_car
     // 2026-12-15 (owner decision): +2 — MOSS-Image joins the refine gate (the moss
     // exclusion retired with the family law) and the upscale gate (no image-mode
     // exclusion remains for it): refine 24 → 25, upscale 25 → 26.
+    // 2026-12-25: +2 — refine over flux2 and flux3 runs its own guider and schedule tail
+    // since 0.4.34, so both left the exclusions: refine 25 → 27.
     assert_eq!(
-        cells, 162,
+        cells, 164,
         "the derived matrix size drifted from the sheet: {table:?}"
     );
     for (mode, families) in table {
@@ -996,12 +1004,9 @@ async fn p4_combo_matrix_every_supported_mode_family_cell_lands_its_settings_car
 }
 
 #[tokio::test]
-async fn stock_side_evidence_refine_over_a_sigma_node_recipe_carries_the_null_model_stock_owns() {
-    // Raw STOCK intent (bypasses fill entirely): flux2 family + refine leg. STOCK
-    // itself emits `SamplerCustomAdvanced.model = null` for the sigmaNode recipes
-    // (flux2/flux3 declare Flux2Scheduler in builtin.json) — the hole is stock-side,
-    // reproducible with the Workbench's own shape, and the two refine matrix
-    // exclusions above stand on this pin, not on a dodge.
+async fn refine_over_a_family_scheduler_leaves_no_hole_in_the_graph() {
+    // Raw stock intent (bypasses fill): until 0.4.34 the refine sampler of flux2/flux3 carried `model: null`
+    // and the first pass's whole schedule; both families are back in the refine matrix since.
     let raw = json!({"recipeId":"checkpoint-text-to-image-diagnostic","version":1,
         "positivePrompt":"p","negativePrompt":"","checkpoint":"flux2/model.safetensors",
         "diffusion":{"textEncoder":"flux2/encoder.safetensors","clipType":"flux2","vae":"flux2/vae.safetensors"},
@@ -1009,10 +1014,6 @@ async fn stock_side_evidence_refine_over_a_sigma_node_recipe_carries_the_null_mo
         "sampler":"euler","scheduler":"normal","outputPrefix":"agent/m13",
         "refine":{"width":1024,"height":1024,"denoise":0.35}});
     let graph = crate::jobs::compile(&raw).expect("stock compiles it");
-    let (empties, nulls) = value_holes(&graph);
-    assert_eq!(
-        nulls,
-        vec!["SamplerCustomAdvanced.model".to_owned()],
-        "the stock-side refine/sigmaNode hole must stay exactly as pinned (if stock fixes it, the matrix exclusion must be revisited): empties {empties:?}"
-    );
+    let (_, nulls) = value_holes(&graph);
+    assert!(nulls.is_empty(), "{nulls:?}");
 }

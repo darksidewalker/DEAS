@@ -16,6 +16,16 @@ that a denoise value adds depends on the model. MiniMax H3 shifts its schedule s
 so 0.2 there starts at about 0.71 of full noise; on SDXL it is far milder. Lower the value if a
 model redraws too much.
 
+## What to expect
+
+Measured on a 32 GB card, one prompt and seed per model:
+
+- **0.2 keeps the picture.** People, pose, composition and cuts stay; textures, small objects and lettering are drawn anew. It does not repair lettering.
+- **Each further pass moves further away** from the Original. Three passes change more than two.
+- **MiniMax H3:** 0.2 is fine although it starts at 0.71 of full noise. 0.05 to 0.1 changes less and came out a little sharper. The sound is sampled again too: at 0.2 it kept its course but was 17 % louder, with three passes 29 %. Faces and lips move slightly differently.
+- **Qwen Image 2.1 Turbo changes most**, because its schedule has few steps. The scene stays, branches and snow do not.
+- **SDXL at 0.4** still keeps the figure and the scene.
+
 ## Two results, one job
 
 1. The first generation is decoded and saved as **Original** (`…_original`).
@@ -55,5 +65,6 @@ Agents send the same block as `multiPass`: see [Agent API](AGENT-API.md).
 
 Graphs of every image family, Wan and H3 are tested, and the main ones validated against the real
 nodes without loading a model. One SDXL picture (512 × 512, 3 passes) and one inpaint ran on the CPU: the
-Original was written before the follow-up passes, and nothing outside the mask changed. Quality,
-time and memory on a GPU are not measured yet.
+Original was written before the follow-up passes, and nothing outside the mask changed. 16 GPU runs
+on six models are recorded in [Verification](VERIFICATION.md#multi-pass-on-a-gpu-0434-2026-12-25). Not run on
+a GPU: Flux.2, Flux.3 and the other image families, HyperFlow Flash, inpaint, Windows.

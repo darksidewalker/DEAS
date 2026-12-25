@@ -104,6 +104,16 @@ test('Flux.2 compiles Flux2Scheduler instead of KSampler', () => {
   expect(g['5'].inputs.sigmas).toEqual(['Z', 0]);
   expect(g.G.inputs.cfg).toBe(5);
 });
+test('Flux.2 refine runs only the schedule tail its denoise asks for, tiled too',()=>{
+ const nodes=['UNETLoader','CLIPLoader','VAELoader','CLIPTextEncode','VAEDecode','VAEEncode','SaveImage','EmptyFlux2LatentImage','RandomNoise','CFGGuider','KSamplerSelect','Flux2Scheduler','SamplerCustomAdvanced','SplitSigmas','ImageScale','DEAS_ImagePostprocessGate','DaSiWaTiledDiffusion'];
+ const allow={nodes,imagePostprocessGate:true,checkpoints:[],diffusionModels:['flux.safetensors'],textEncoders:['qwen.safetensors'],clipTypes:['flux2'],vaes:['ae.safetensors'],samplers:['euler'],schedulers:['normal']};
+ const row={...intent,checkpoint:'flux.safetensors',diffusion:{textEncoder:'qwen.safetensors',clipType:'flux2',vae:'ae.safetensors',family:'flux2'},refine:{width:1024,height:1024,denoise:0.4,tiled:{tileWidth:768,tileHeight:768,overlap:64}}};
+ const g=compileRecipe(row,allow).graph;
+ expect(g.RZ).toEqual({class_type:'Flux2Scheduler',inputs:{steps:50,width:1024,height:1024}});
+ expect(g.RZD.inputs).toEqual({sigmas:['RZ',0],step:30});
+ expect(g.R5).toEqual({class_type:'SamplerCustomAdvanced',inputs:{noise:['N',0],guider:['RG',0],sampler:['Q',0],sigmas:['RZD',1],latent_image:['RE',0]}});
+ expect(g.RT.inputs.model).toEqual(g.G.inputs.model);
+});
 test('Flux.2 masked refinement keeps sampler step count and derives denoise at the cropped canvas',()=>{
  const mask='deas-masks/00000000-0000-0000-0000-000000000001.png';
  const nodes=['UNETLoader','CLIPLoader','VAELoader','CLIPTextEncode','VAEDecode','SaveImage','EmptyFlux2LatentImage','RandomNoise','CFGGuider','KSamplerSelect','Flux2Scheduler','SamplerCustomAdvanced','SplitSigmas','LoadImage','VAEEncode','LoadImageMask','SetLatentNoiseMask','ImageCompositeMasked','ImageCrop','ImageScale','CropMask','MaskToImage','ImageToMask'];

@@ -9973,3 +9973,41 @@ fn an_ltx_25_clip_too_large_for_the_card_is_recompiled_with_its_stream_saver() {
         "it fits"
     );
 }
+
+/// Flux.2 and Flux.3 have no KSampler: Refine used to run their whole schedule, so it drew a new picture
+/// whatever its denoise said, and its tiling patch had no model.
+#[test]
+fn refine_on_a_family_scheduler_runs_only_the_tail_its_denoise_asks_for() {
+    for family in ["flux2", "flux3"] {
+        let mut i = intent();
+        i["steps"] = json!(20);
+        i["diffusion"] = json!({"textEncoder":"te.safetensors","clipType":family,"vae":"flux2-vae.safetensors","family":family});
+        i["refine"] = json!({"width":1024,"height":1536,"denoise":0.4});
+        let g = compile(&i).unwrap();
+        assert_eq!(
+            g["RZ"],
+            json!({"class_type":"Flux2Scheduler","inputs":{"steps":50,"width":1024,"height":1536}})
+        );
+        assert_eq!(
+            g["RZD"]["inputs"],
+            json!({"sigmas":["RZ",0],"step":30}),
+            "20 of 50 steps run"
+        );
+        assert_eq!(
+            g["R5"]["inputs"],
+            json!({"noise":["N",0],"guider":["G",0],"sampler":["Q",0],"sigmas":["RZD",1],"latent_image":["RE",0]})
+        );
+        assert_eq!(
+            g["5"]["inputs"]["sigmas"],
+            json!(["Z", 0]),
+            "the first pass keeps its own"
+        );
+        i["refine"]["tiled"] = json!({"tileWidth":768,"tileHeight":768,"overlap":64});
+        let g = compile(&i).unwrap();
+        assert_eq!(g["RT"]["inputs"]["model"], g["G"]["inputs"]["model"]);
+        assert_eq!(g["RG"]["inputs"]["model"], json!(["RT", 0]));
+        assert_eq!(g["R5"]["inputs"]["guider"], json!(["RG", 0]));
+        i["refine"]["denoise"] = json!(0.0001);
+        assert!(compile(&i).unwrap_err().contains("refine steps"));
+    }
+}

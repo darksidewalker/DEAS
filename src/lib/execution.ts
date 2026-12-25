@@ -900,16 +900,25 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
     }
     graph.RE = { class_type: tiled ? 'VAEEncodeTiled' : 'VAEEncode', inputs: { pixels: image, vae, ...tiles } };
     // Tiled: the refine sampler gets the model through the tiling patch (its own guider on the sigmas path); the first pass keeps the plain model.
-    let guider: ApiLink = ['G', 0], model = (r.sigmas ? graph.G : graph['5']).inputs.model as ApiLink;
+    // A guided first pass (custom sigmas or a family scheduler) has no `model`/`denoise` input to reuse.
+    const guided = !!r.sigmas || !!recipe?.sigmaNode;
+    let guider: ApiLink = ['G', 0], model = (guided ? graph.G : graph['5']).inputs.model as ApiLink;
     if (r.tiled) {
       graph.RT = { class_type: 'DaSiWaTiledDiffusion', inputs: { model, tile_width: r.tiled.tileWidth, tile_height: r.tiled.tileHeight, overlap: r.tiled.overlap } };
       model = ['RT', 0];
-      if (r.sigmas) { graph.RG = { ...graph.G, inputs: { ...graph.G.inputs, model } }; guider = ['RG', 0]; }
+      if (guided) { graph.RG = { ...graph.G, inputs: { ...graph.G.inputs, model } }; guider = ['RG', 0]; }
     }
-    graph.R5 = r.sigmas
-      ? { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['N', 0], guider, sampler: ['Q', 0], sigmas: ['RZ', 0], latent_image: ['RE', 0] } }
+    graph.R5 = guided
+      ? { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['N', 0], guider, sampler: ['Q', 0], sigmas: r.sigmas ? ['RZ', 0] : ['RZD', 1], latent_image: ['RE', 0] } }
       : { class_type: 'KSampler', inputs: { ...graph['5'].inputs, model, latent_image: ['RE', 0], denoise: r.denoise } };
     if (r.sigmas) graph.RZ = { class_type: 'ManualSigmas', inputs: { sigmas: r.sigmas.join(', ') } };
+    else if (recipe?.sigmaNode) {
+      // The tail KSampler's own denoise would take, on a schedule made for the refined size.
+      const total = Math.floor(intent.steps / r.denoise);
+      if (total > 10000) throw new RecipeCompileError('INVALID_INPUT', 'refine', 'Derived refine steps exceed 10000.', 'Increase its denoise or reduce steps.');
+      graph.RZ = { class_type: recipe.sigmaNode, inputs: { steps: total, width: r.width, height: r.height } };
+      graph.RZD = { class_type: 'SplitSigmas', inputs: { sigmas: ['RZ', 0], step: total - intent.steps } };
+    }
     graph.R6 = { class_type: tiled ? 'VAEDecodeTiled' : 'VAEDecode', inputs: { samples: ['R5', 0], vae, ...tiles } };
     graph.PG = { class_type: 'DEAS_ImagePostprocessGate', inputs: { baseline: ['B7', 0], image: ['R6', 0] } };
     graph['7'] = { ...graph['7'], inputs: { ...graph['7'].inputs, images: ['PG', 0] } };

@@ -3,6 +3,8 @@
 ## 0.4.34 (unreleased)
 
 - **Added: Stream decode/export for LTX 2.5 (PLAN P-02).** Long LTX 2.5 videos no longer have to fit into RAM as a whole, and they can be saved on cards with little VRAM: with 7.3 GB free, 1280×704 clips of 4 and 10 seconds were saved that otherwise stop with "out of memory" after sampling. If the clip fits on the graphics card, the picture is exactly the same; longer ones are decoded in overlapping pieces without visible seams and take longer. DEAS uses it by itself when the video would not fit on the graphics card or into RAM, and says so in Logs; you can also turn it on under **Post-Processing → Stream decode/export**. Restart the backend once.
+- **Fixed: Refine on Flux.2 and Flux.3 drew a new picture.** It ran the whole schedule whatever its denoise said, and with **Tiled** its model was missing. It now runs only the last steps, as on every other model. Not rendered yet: no Flux.2 or Flux.3 model was at hand.
+- **Checked: Multi-pass on a graphics card.** SDXL, Krea 2 Turbo, MOSS-Image, Qwen Image 2.1 Turbo, MiniMax H3 and Wan 2.2 keep people, pose and composition at the default 0.2 and redraw details. A follow-up pass takes seconds. See [Multi-pass](MULTI-PASS.md#what-to-expect).
 
 ## 0.4.33
 

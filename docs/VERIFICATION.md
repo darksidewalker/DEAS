@@ -7991,3 +7991,26 @@ Same isolated backend, limits and job as [above](#streamed-post-processing-memor
 - **Whole jobs** (official distilled model, 8 steps, compiled graphs, sound included): 97 frames normal and streamed 69 s, decoded files identical; 241 frames 140 / 157 s. With 7.3 GiB free: normal fails in `VAEDecode` after sampling, streamed 97 frames 99 s, 241 frames 381 s.
 - **Automatic activation by VRAM** (owner decision): Core's own estimate against the card's total minus 2.5 GiB. At 1280×704 a 32 GB card keeps the normal decode at 97 frames and streams 241; 16 and 8 GB cards stream 97. Rust tests only; not run through the app.
 - CPU: stock decoder class with small random weights: a clip that fits equals the stock decode bit for bit, pieces equal the whole, running out of VRAM continues with smaller pieces, a changed Core decoder falls back to ComfyUI's tiled decode with a warning.
+
+### Multi-pass on a GPU (0.4.34, 2026-12-25)
+
+32 GB test GPU, Linux, isolated backend, graphs from the released compiler (`benches/gpu-intents/multipass-*`, five more with lower denoise). 16 of 16 succeeded, each with Original and Processed. One prompt and one seed per model; judged by eye on stills and by the numbers. Original against Processed: *layout* = mean difference of 16-pixel blocks (0 to 255), *sharp* = Laplacian variance ratio.
+
+| Run (passes, denoise) | PSNR | layout | sharp |
+| --- | --- | --- | --- |
+| H3 832×480, 124 frames: 2, 0.05 | 32.2 | 1.7 | 1.16 |
+| H3: 2, 0.1 with 2 / 3 steps | 30.1 / 29.5 | 2.4 / 2.6 | 1.09 / 1.22 |
+| H3: 2, 0.2 | 26.9 | 3.9 | 1.03 |
+| H3: 3, 0.2 | 24.9 | 5.4 | 1.04 |
+| H3: 2, 0.2, then De-rope | 22.5 | 8.8 | 0.84 |
+| Wan 2.2: 3, 0.2 | 30.6 | 2.5 | 0.93 |
+| Krea 2 Turbo: 2, 0.05 / 0.1 / 0.2 | 27.1 / 23.6 / 20.0 | 2.3 / 3.7 / 6.6 | 0.99 / 1.01 / 1.10 |
+| Krea 2 Turbo: 3, 0.2 | 18.7 | 8.8 | 1.14 |
+| SDXL: 2, 0.2 / 3, 0.2 / 2, 0.4 | 22.9 / 21.3 / 20.3 | 4.6 / 6.3 / 7.7 | 1.01 / 0.99 / 0.91 |
+| MOSS-Image: 2, 0.2 | 22.8 | 5.2 | 0.91 |
+| Qwen Image 2.1 Turbo: 2, 0.2 | 14.6 | 13.9 | 0.93 |
+
+- Frame-to-frame change of the videos stays within 6 % of the Original, so no added flicker.
+- H3 sound against the Original at 0.05 / 0.1 / 0.2 / three passes: loudness curve correlation 0.99 / 0.98 / 0.95 / 0.88, level ×1.04 / 1.08 / 1.17 / 1.29. Nobody listened to it.
+- With the model loaded and the first pass cached: pictures 2 to 4 s per run, H3 10 to 13 s, both files included.
+- Refine on Flux.2/Flux.3: graph tests in Rust and TypeScript only; both families are back in the Agent API's refine matrix.
