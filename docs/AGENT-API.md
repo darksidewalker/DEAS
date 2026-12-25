@@ -165,7 +165,7 @@ the stock compiler's pairing laws`. This forbids wall fires BEFORE the `rtxPost`
 | `i2i` | `i2i` | `inputImage`, `denoise` | `inputMask`, `maskBlur`, `inpaintCrop`, `upscaleModel`, `refine` |
 | `inpaint` | `i2i` | `inputImage`, `denoise`, `inputMask` | `inputResize`, `upscaleModel`, `refine`, `latentUpscale` |
 | `refine` | `t2i`, `i2i` | `refine` + first-pass `denoise` in `dials` (hard pairing, §3.4) | `inputMask`, `maskBlur`, `inpaintCrop`, `upscaleModel`, `latentUpscale` |
-| `upscale` | `i2i` | `inputImage`, `denoise`, `inputResize`, `upscaleModel` | `refine`, `inputMask`, `maskBlur`, `inpaintCrop`, `latentUpscale`, `regions` |
+| `upscale` | `i2i` | `inputImage`, `denoise`, `inputResize`, `upscaleModel` | `refine`, `inputMask`, `maskBlur`, `inpaintCrop`, `latentUpscale`, `regions`, `multiPass` |
 | `refmod` | (none — an export row) | — | — (the row wall names every forbiddance by name; §5.1) |
 | `ref2va` | `ref2v` | at least ONE reference (an `images`/`videos`/`audio` entry, a `pictureN`/`videoN`/`audioN` alias, or a `refmods` bag) — the row wall refuses by name | — |
 | `video` | `t2v`, `i2v`, `v2v` | — | — |
@@ -630,7 +630,7 @@ refused BY NAME — the closed set is the one below.
 "tiny" }` — fast decode preview.
 ⚠ HAZARD: the video row's top-level key set is CLOSED (`dials, streamDecode, faceRefine,
 enhancedPreview, latentUpscale, videoPost, sourceVideo, output, loras, options,
-firstFrame, lastFrame, chunks, audioEnhance` + reference arrays + `h3` + `frames`/
+firstFrame, lastFrame, chunks, audioEnhance, multiPass` + reference arrays + `h3` + `frames`/
 `frameRate` + slots/seed). Sending a key from outside it is refused BY NAME — that is why
 `h3Edit` on a video row says `"…not an intent key the 'i2v' door accepts"`.
 
@@ -1312,6 +1312,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `inputResize` | [IMG] | top-level | `{width,height,crop:"center"|"disabled",pad?}` (dims + pad = canvas edge); refused BY NAME on the Director still arm |
 | `upscaleModel` | [IMG] | top-level | models-door name |
 | `refine` | [IMG] | top-level | `{width,height,denoise}` + dials.denoise pairing |
+| `multiPass` | [IMG, VID except ltx-2] | top-level | `{passes 2..=6 including the first, steps 1..=150, denoise 0.05..=0.95}`: samples the finished generation again; you get two files, the first generation as `_original` and the last pass. `sigmas` (steps + 1 values) exactly when the row has its own `sigmas`. Refused BY NAME on `upscale` mode, on ltx-2 (use `ltx.passes`), beside `h3.continuity` capture or source and `h3.transition`, on wan with `streamDecode` alone or a `denoise` above the low-noise share `1 - refinerStep/steps`, and on hyperflow when `steps` is not `round(steps x denoise)` of its stored schedule |
 | `h3Edit` | [H3 image] | top-level | `{shiftVideo,shiftAudio}`; denoise REQUIRED; `ref2img:true` opts into the Director still arm, which adds `{audioVae}` (paired with `ref2img`) and may carry `refmods` (`refmods` without `ref2img:true` is refused) |
 | `rtxPost` | [IMG all] | top-level | `{denoise?, deblur?, upscale?{mode:"VSR"|"High Bitrate"|"Streaming Medium"|"Streaming Ultra", quality, scale 1..4 numeric, fractional legal}, chunkFrames?}`; any image family; refuses BY NAME rows carrying `refine`/`inputResize`/`inpaintCrop`/a reshaping `latentUpscale` (§3.5b); NVIDIA-plan-gated; the RESULT canvas obeys the stock law |
 | `videoPost` | [VID] | top-level | the closed stage block (§3.9): `upscaleModel`, `rtx`, `relayVsr`, `frameGeneration`, `loop`, `derope`, `useMmap`/`diskOutput` |
