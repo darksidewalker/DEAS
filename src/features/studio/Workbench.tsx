@@ -24,7 +24,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, maxRunLoras, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
 import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readLtxSession, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus } from '../../lib/jobs';
 import type { ClipRefineSetup } from './ContinuityRefine';
-import { clipRefineNodes, type H3ClipRefineIntentV1 } from '../../lib/clipRefine';
+import { clipRefineNodes, maxClipReferences, type H3ClipRefineIntentV1 } from '../../lib/clipRefine';
 import { defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, postStreamable, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, rtxPostRefusedLeg, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3LatentUpscale,type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
 import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicMaxDuration, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
 import { MusicPrompts, aceMusicFlashDialect, type MusicField } from './MusicPrompts';
@@ -1608,6 +1608,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   // its current settings — runs on the clip's saved latent. Nothing of the plan, the prompt box or the switches changes.
   const clipUpscale=():H3LatentUpscale|H3RegenerateUpscale=>latentEnabled?learnedUpscale():regenerateUpscale();
   const clipSize=(width:number,height:number)=>latentEnabled?latentUpscaleSize('minimax-h3',{width,height},latentPref.scale):regenerateSize(width,height,regeneratePref.target);
+  // A clip's reference pictures are not saved with it; the ones in References now can be used again, in their `<Picture N>` order.
+  const clipPictures=refs.filter(r=>r.item.media==='image').slice(0,maxClipReferences);
   const clipRefine:ClipRefineSetup|undefined=continuityH3&&videoFamily==='minimax-h3'?{
    finish:latentEnabled?`${t('studio.run.post.group.latent')} ×${latentPref.scale}`:`${t('studio.run.regenerate.title')} ${regenerateOriginal?t('studio.run.regenerate.original'):regeneratePref.target}`,
    size:clipSize,
@@ -1620,15 +1622,19 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     const size=clipSize(clip.width,clip.height);
     return (latentEnabled?[...(latentProblems),...(validCanvas(size)?[]:[t('studio.run.resolution.invalid')])]:regenerateGaps(['DaSiWaH3HiResRegenerate'],size))[0]??'';
    },
-   run:async(clip,prompt)=>{
+   references:clipPictures.length,
+   run:async(clip,prompt,useReferences)=>{
     if(lock.current||serialBlocked||admissionBlocked||scanning)return false;
     const capturedEndpoint=endpoint,output=optionsPref.output&&!optionsPref.output.container.startsWith('Animated')?optionsPref.output:undefined;
-    const intent:H3ClipRefineIntentV1=Object.freeze({recipeId:'h3-clip-refine',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,session:plan.session,clipId:clip.clipId,
+    const pictures=useReferences?clipPictures.map(r=>r.item):[];
+    const intent:H3ClipRefineIntentV1={recipeId:'h3-clip-refine',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,session:plan.session,clipId:clip.clipId,
      width:clip.width,height:clip.height,frames:clip.frames,prompt,seed:seedMode==='random'?rollSeed():seed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,
-     latentUpscale:clipUpscale(),...(latentEnabled&&activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(output?{output}:{}),outputPrefix:'raw/video/DEAS_clip_refine'});
+     latentUpscale:clipUpscale(),...(latentEnabled&&activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(output?{output}:{}),outputPrefix:'raw/video/DEAS_clip_refine'};
     const ticket=beginRun();let admitted=false;
     try{
-     admitted=true;const job=await runWorkbenchJob(capturedEndpoint,intent,ticket.admissionEpoch);
+     const references=await Promise.all(pictures.map(item=>uploadInput(capturedEndpoint,item.path!)));
+     if(!activeRun(ticket))return false;
+     admitted=true;const job=await runWorkbenchJob(capturedEndpoint,Object.freeze({...intent,...(references.length?{references}:{})}),ticket.admissionEpoch);
      if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
      return true;
     }finally{finishRun(ticket,admitted);}

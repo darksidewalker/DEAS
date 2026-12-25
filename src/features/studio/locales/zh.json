@@ -1041,6 +1041,8 @@
   "studio.run.cont.refine.prompt": "细化用的提示词",
   "studio.run.cont.refine.promptHint": "制作该片段时使用的文本；仅为引导细节时才修改。",
   "studio.run.cont.refine.promptRefs": "该片段使用了参考。参考不会随它一起保存，因此细化只遵循文本；<Picture 1> 等标签在这里没有图片。请检查结果中的面部。",
+  "studio.run.cont.refine.useRefs": "使用生成中的参考图片（{count}）",
+  "studio.run.cont.refine.useRefsHint": "请先把制作该片段所用的图片按相同顺序放入参考。没有它们，人脸和服装可能会改变。参考视频和声音不会使用。",
   "studio.run.cont.refine.finish": "{finish}：结果 {size}",
   "studio.run.cont.refine.run": "细化此片段",
   "studio.run.cont.refine.started": "已开始。结果会出现在队列中；已保存的片段保持不变。",

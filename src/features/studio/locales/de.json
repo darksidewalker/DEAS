@@ -1041,6 +1041,8 @@
   "studio.run.cont.refine.prompt": "Prompt für die Verfeinerung",
   "studio.run.cont.refine.promptHint": "Der Text, womit der Clip erstellt wurde; ändere ihn nur, um Details zu steuern.",
   "studio.run.cont.refine.promptRefs": "Dieser Clip wurde mit Referenzen erstellt. Sie werden nicht mit ihm gespeichert, also folgt die Verfeinerung nur dem Text; Tags wie <Picture 1> haben hier kein Bild. Prüfe Gesichter im Ergebnis.",
+  "studio.run.cont.refine.useRefs": "Referenzbilder aus Generieren verwenden ({count})",
+  "studio.run.cont.refine.useRefsHint": "Lege zuerst die Bilder, mit denen der Clip erstellt wurde, in derselben Reihenfolge in die Referenzen. Ohne sie können sich Gesichter und Kleidung ändern. Referenzvideos und Stimmen werden nicht verwendet.",
   "studio.run.cont.refine.finish": "{finish}: Ergebnis {size}",
   "studio.run.cont.refine.run": "Diesen Clip verfeinern",
   "studio.run.cont.refine.started": "Gestartet. Das Ergebnis erscheint in der Warteschlange; der gespeicherte Clip bleibt wie er ist.",

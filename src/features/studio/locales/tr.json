@@ -1041,6 +1041,8 @@
   "studio.run.cont.refine.prompt": "İyileştirme için istem",
   "studio.run.cont.refine.promptHint": "Klipin yapıldığı metin; yalnızca ayrıntıları yönlendirmek için değiştirin.",
   "studio.run.cont.refine.promptRefs": "Bu klip referanslarla yapıldı. Referanslar onunla birlikte kaydedilmez, bu yüzden iyileştirme yalnızca metni izler; <Picture 1> gibi etiketlerin burada resmi yoktur. Sonuçtaki yüzleri kontrol edin.",
+  "studio.run.cont.refine.useRefs": "Oluştur’daki referans resimleri kullan ({count})",
+  "studio.run.cont.refine.useRefsHint": "Önce klibin yapıldığı resimleri aynı sırayla Referanslar’a koyun. Onlar olmadan yüzler ve giysiler değişebilir. Referans videoları ve sesler kullanılmaz.",
   "studio.run.cont.refine.finish": "{finish}: sonuç {size}",
   "studio.run.cont.refine.run": "Bu klipi iyileştir",
   "studio.run.cont.refine.started": "Başladı. Sonuç Kuyruk'ta görünür; kaydedilmiş klip olduğu gibi kalır.",

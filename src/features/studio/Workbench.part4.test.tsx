@@ -7,7 +7,7 @@ import { defaultOptions } from './OptionsPanel';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels } from '../../lib/models';
-import { stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, uploadMask, uploadInput, readRefMods, type JobStatus } from '../../lib/jobs';
+import { stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, uploadMask, uploadInput, readH3Session, readRefMods, type JobStatus } from '../../lib/jobs';
 
 test('pending video upload is dropped on unmount before native admission',async()=>{
  vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
@@ -309,6 +309,39 @@ test('IPC fixture: LTX Video → Video uploads the source video; Multi-reference
  fireEvent.click(document.querySelector('[data-open-references]')!);dock('Media');choosePipe('Video → Video');
  expect(screen.queryByRole('tab',{name:'References'})).toBeNull();
  await waitFor(()=>expect(screen.getByRole('tab',{name:'Media'}).getAttribute('aria-selected')).toBe('true'));
+});
+
+test('Refine a saved clip uploads the pictures in References only when asked, never videos or voices',async()=>{
+ const lora='H3/open_h3_regenerate_2k_h3.safetensors',up='minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors';
+ vi.stubGlobal('Image',class{naturalWidth=1024;naturalHeight=640;onload?:()=>void;set src(_:string){queueMicrotask(()=>this.onload?.());}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3TiledUpscale','DaSiWaH3HiResRegenerate','DEAS_H3StreamVideoSave','DEAS_H3ClipLoad'],h3LatentUpscaleModels:[up],h3RegenerateTuning:true,h3RegenerateStart:true,loras:[lora]}});
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'diffusion_models',name:'MiniMaxH3/h3_ref2va.safetensors',path:'/m/diffusion_models/MiniMaxH3/h3_ref2va.safetensors',size:1,info:null,family:'minimax-h3'},
+  {category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',path:'/m/t.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_video_vae_fp16.safetensors',path:'/m/v.safetensors',size:1,info:null},
+  {category:'vae',name:'MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors',path:'/m/a.safetensors',size:1,info:null},
+  {category:'loras',name:lora,path:`/m/loras/${lora}`,size:1,info:null},{category:'latent_upscale_models',name:up,path:`/m/latent_upscale_models/${up}`,size:1,info:null}]);
+ vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string}).path,parent:'/env',entries:mediaEntries,truncated:false}));
+ vi.mocked(readH3Session).mockResolvedValue({latestId:'take1',clips:[{clipId:'take1',parent:null,frames:124,completed:1,export:null,width:1152,height:672,prompt:'Anna runs',modeFamily:'ref2va'}]});
+ vi.mocked(uploadInput).mockImplementation(async(_b,path)=>`deas-inputs/${path.split('/').at(-1)}`);
+ vi.mocked(runWorkbenchJob).mockImplementation(async(base,intent)=>({...heldJob('refined','failed',base),intent}) as never);
+ localStorage.setItem('deas.pref.studio.run.pipeline','"ref2v"');
+ render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" root="/env" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
+ await waitFor(()=>expect(pipe('Multi-reference → Video').disabled).toBe(false));
+ fireEvent.click(within(screen.getByRole('group',{name:'Environment folders'})).getByRole('button',{name:'Input'}));
+ for(const name of ['voice.wav','ref.png']){await screen.findByRole('button',{name});fireEvent.click(menuOf(name).getByRole('menuitem',{name:'Add as reference'}));}
+ fireEvent.click(document.querySelector('[data-continuity-open]')!);fireEvent.click(document.querySelector('[data-cont-refine-open]')!);
+ await waitFor(()=>expect(document.querySelector('[data-cont-refine-clip] option[value="take1"]')).toBeTruthy());fireEvent.change(document.querySelector('[data-cont-refine-clip]')!,{target:{value:'take1'}});
+ await waitFor(()=>expect(document.querySelector('[data-cont-refine-run]')).toHaveProperty('disabled',false));
+ await act(async()=>{fireEvent.click(document.querySelector('[data-cont-refine-run]')!);});
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect(uploadInput).not.toHaveBeenCalled();expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).not.toHaveProperty('references');
+ fireEvent.click(screen.getByRole('checkbox',{name:/reference pictures from Generate \(1\)/}));
+ await waitFor(()=>expect(document.querySelector('[data-cont-refine-run]')).toHaveProperty('disabled',false));
+ await act(async()=>{fireEvent.click(document.querySelector('[data-cont-refine-run]')!);});
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(2));
+ expect(vi.mocked(uploadInput).mock.calls.map(c=>c[1])).toEqual([expect.stringMatching(/ref\.png$/)]);
+ expect(vi.mocked(runWorkbenchJob).mock.calls[1][1]).toMatchObject({recipeId:'h3-clip-refine',clipId:'take1',references:['deas-inputs/ref.png']});
 });
 
 test('IPC fixture: MiniMax H3 runs Video → Video and Multi-reference → Video as REF2VA timeline media',async()=>{

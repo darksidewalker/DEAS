@@ -1,7 +1,8 @@
 //! Refine a saved clip (`h3-clip-refine`, PLAN V-20, issue #96): a finished H3 Continuity checkpoint is the draft, and only
 //! the finish runs - Hi-Res Regenerate or the learned latent upscale - without sampling the clip again. The checkpoint is
 //! read, never written, so every pass starts from the same draft. The result streams from the latent into the encoder.
-//! The clip's references and frames are not stored with it: the pass is conditioned on its text alone.
+//! The clip's references and frames are not stored with it: the pass is conditioned on its text, plus the reference pictures
+//! the caller names in `references` (in the clip's own `<Picture N>` order).
 use crate::jobs::{comfy_model_name, is_gguf, safe_output_prefix};
 use serde_json::{json, Value};
 
@@ -28,7 +29,9 @@ const REQUIRED: [&str; 20] = [
     "shiftAudio",
     "latentUpscale",
 ];
-const OPTIONAL: [&str; 4] = ["loras", "options", "outputPrefix", "output"];
+const OPTIONAL: [&str; 5] = ["loras", "options", "outputPrefix", "output", "references"];
+/// Core `MiniMaxH3ReferenceToVideo` takes up to nine reference pictures.
+const MAX_REFERENCES: usize = 9;
 
 pub(crate) fn is_clip_refine(i: &Value) -> bool {
     i["recipeId"] == "h3-clip-refine"
@@ -71,6 +74,16 @@ fn valid(i: &Value) -> bool {
             .all(|s| !s.is_empty() && s.len() <= 64)
         && shift("shiftVideo")
         && shift("shiftAudio")
+        && i.get("references").is_none_or(|r| {
+            r.as_array().is_some_and(|a| {
+                (1..=MAX_REFERENCES).contains(&a.len())
+                    && a.iter().all(|f| {
+                        f.as_str().is_some_and(|s| {
+                            s.starts_with("deas-inputs/") && crate::jobs::model_name(s)
+                        })
+                    })
+            })
+        })
         && i.get("options").is_none_or(crate::jobs::valid_options)
         && i.get("outputPrefix")
             .is_none_or(|p| p.as_str().is_some_and(safe_output_prefix))
@@ -128,6 +141,17 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         // Text only, as the face pass does it: no frame is attached, so the encoder reads the prompt alone.
         "TX":{"class_type":"MiniMaxH3ImageToVideo","inputs":{"clip":["C",0],"vae":["V",0],"prompt":i["prompt"],"width":i["width"],"height":i["height"],"length":5}},
     });
+    if let Some(references) = i["references"].as_array() {
+        // The same-run finish is conditioned on them too; without them a redrawn face loses its likeness.
+        let mut inputs = g["TX"]["inputs"].take();
+        inputs["ref_image_size"] = json!("match");
+        for (n, file) in references.iter().enumerate() {
+            let id = format!("TXI{n}");
+            inputs[format!("ref_images.ref_image_{n}")] = json!([id, 0]);
+            g[&id] = json!({"class_type":"LoadImage","inputs":{"image":file}});
+        }
+        g["TX"] = json!({"class_type":"MiniMaxH3ReferenceToVideo","inputs":inputs});
+    }
     let (conditioning, latent) = (json!(["TX", 0]), json!(["CL", 0]));
     g["U"] = if regenerate {
         // The regenerate recipe brings its own schedule and refuses other LoRAs.
@@ -263,8 +287,30 @@ mod tests {
     }
 
     #[test]
+    fn named_reference_pictures_condition_the_pass_in_their_order() {
+        assert_eq!(
+            compile(&intent()).unwrap()["TX"]["class_type"],
+            "MiniMaxH3ImageToVideo"
+        );
+        for mut i in [intent(), upscale()] {
+            i["references"] = json!(["deas-inputs/anna.png", "deas-inputs/coat.png"]);
+            let g = compile(&i).unwrap();
+            let inputs = &g["TX"]["inputs"];
+            assert_eq!(g["TX"]["class_type"], "MiniMaxH3ReferenceToVideo");
+            assert_eq!(inputs["prompt"], "Anna runs");
+            assert_eq!(inputs["ref_images.ref_image_0"], json!(["TXI0", 0]));
+            assert_eq!(inputs["ref_images.ref_image_1"], json!(["TXI1", 0]));
+            assert_eq!(g["TXI0"]["inputs"]["image"], "deas-inputs/anna.png");
+            assert_eq!(g["TXI1"]["inputs"]["image"], "deas-inputs/coat.png");
+            assert_eq!(g["U"]["inputs"]["conditioning"], json!(["TX", 0]));
+        }
+    }
+
+    #[test]
     fn every_link_points_at_a_node_that_exists() {
-        for i in [intent(), upscale()] {
+        let mut referenced = intent();
+        referenced["references"] = json!(["deas-inputs/anna.png"]);
+        for i in [intent(), upscale(), referenced] {
             let g = compile(&i).unwrap();
             for (id, node) in g.as_object().unwrap() {
                 for (name, v) in node["inputs"].as_object().unwrap() {
@@ -276,8 +322,14 @@ mod tests {
                     crate::jobs_video::VIDEO_NODES.contains(&node["class_type"].as_str().unwrap())
                         || crate::jobs_face_refine::ALLOW_NODES
                             .contains(&node["class_type"].as_str().unwrap())
-                        || ["UNETLoader", "CLIPLoader", "VAELoader"]
-                            .contains(&node["class_type"].as_str().unwrap()),
+                        || [
+                            "UNETLoader",
+                            "CLIPLoader",
+                            "VAELoader",
+                            "LoadImage",
+                            "MiniMaxH3ReferenceToVideo",
+                        ]
+                        .contains(&node["class_type"].as_str().unwrap()),
                     "{}",
                     node["class_type"]
                 );
@@ -303,6 +355,10 @@ mod tests {
             ("output", json!({"container":"Animated WebP"})),
             ("model", json!("../h3.safetensors")),
             ("latentUpscale", json!(null)),
+            ("references", json!([])),
+            ("references", json!(["anna.png"])),
+            ("references", json!(["deas-inputs/../anna.png"])),
+            ("references", json!(vec!["deas-inputs/a.png"; 10])),
             ("loras", json!([{"name":"../x.safetensors","strength":1.0}])),
         ] {
             bad(&|i| i[key] = value.clone());
