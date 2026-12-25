@@ -469,7 +469,7 @@ sys.modules['llama_cpp'] = types.SimpleNamespace(Llama=Fixture, llama_supports_g
 with tempfile.TemporaryDirectory() as folder:
     path = os.path.join(folder, 'fixture.gguf')
     open(path, 'wb').close()
-    lines = [{{'modelPath':path}}, {{'messages':[{{'content':'one','tool_calls':[{{'function':{{'arguments':'{{\"query\":\"x\"}}'}}}}]}}],'tools':[{{'type':'function'}}],'max_tokens':9,'temperature':None}}, {{'messages':[{{'content':'long'}}]}}, {{'messages':[{{'content':'bad'}}]}}, {{'messages':[{{'content':'two'}}]}}]
+    lines = [{{'modelPath':path}}, {{'messages':[{{'content':'one','tool_calls':[{{'function':{{'arguments':'{{\"query\":\"x\"}}'}}}}]}}],'tools':[{{'type':'function'}}],'max_tokens':9,'temperature':None}}, {{'messages':[{{'content':'long'}}]}}, {{'messages':[{{'content':'bad'}}]}}, {{'messages':[{{'content':'p' * (5 * 2**20)}}]}}, {{'messages':[{{'content':'two'}}]}}]
     read, write = os.pipe()
     keep, saved = sys.stdin, os.dup(1)
     sys.stdin = types.SimpleNamespace(buffer=io.BytesIO(b''.join(json.dumps(l).encode() + b'\n' for l in lines)))
@@ -481,7 +481,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert code == 0 and 'SECRET' not in out
     replies = [json.loads(l) for l in out.splitlines()]
     tool = {{'text':'<tool_call>x</tool_call>','finish':'stop'}}
-    assert replies == [{{'ready':True,'context':32768}}, tool, {{'error':'context','kind':'ValueError'}}, {{'error':'failed','kind':'RuntimeError'}}, tool], replies
+    assert replies == [{{'ready':True,'context':32768}}, tool, {{'error':'context','kind':'ValueError'}}, {{'error':'failed','kind':'RuntimeError'}}, tool, tool], replies
     assert calls[0]['n_ctx'] == 32768 and sum(isinstance(c, dict) and 'model_path' in c for c in calls) == 1
     assert calls[1]['tool_choice'] == 'auto' and calls[1]['max_tokens'] == 9 and 'temperature' not in calls[1]
     assert calls[1]['messages'][0]['tool_calls'][0]['function']['arguments'] == {{'query':'x'}}
@@ -527,6 +527,22 @@ print('session fixtures passed')
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+#[test]
+fn local_session_takes_every_picture_a_request_may_carry() {
+    // Six reference pictures at their limit, and room for the text.
+    const { assert!(SESSION_INPUT > 6 * crate::forge::refs::MAX_DATA_URI) };
+    // The worker stops at a longer line, so both ends must agree.
+    let limit = format!("SESSION_INPUT = {} * 1024 * 1024\n", SESSION_INPUT >> 20);
+    assert!(include_str!("llm_worker.py")
+        .replace("\r\n", "\n")
+        .contains(&limit));
+    // Too much is refused before it is sent, with the reason.
+    let request = json!({"messages":[{"content":"picture"}]});
+    assert!(session_line(&request, 100).unwrap().ends_with(b"\n"));
+    assert!(session_line(&request, 10)
+        .unwrap_err()
+        .contains("too large"));
 }
 #[test]
 fn python_worker_mocked_import_fixtures() {

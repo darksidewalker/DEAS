@@ -7,7 +7,8 @@ import sys
 
 MAX_INPUT = 1024 * 1024
 MAX_OUTPUT = 1024 * 1024
-SESSION_INPUT = 4 * 1024 * 1024
+# Reference pictures travel in the line as text: six of up to 12 MB (SESSION_INPUT in llm.rs).
+SESSION_INPUT = 80 * 1024 * 1024
 SESSION_CONTEXTS = (32768, 16384, 8192)
 # Measured on real GGUFs: the cost of each context token, plus a small fixed overhead.
 CONTEXT_BYTES = 215 * 1024

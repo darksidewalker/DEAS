@@ -57,6 +57,7 @@
 - **Fixed: Prompt Forge stopped without a result on some letters.** A curly apostrophe or an accented letter near the start of a line, or the Turkish İ before a leaked picture ratio, crashed the clean-up of the finished prompt.
 - **Fixed: the hammer could apply a prompt written for another model.** After the model was changed while the result was showing, *Use new prompt* put for example tags into a model that wants sentences. The button is now off until you write again or go back to the first model.
 - **Prompt Forge now says when a length limit cut the prompt off.** Before, a small *Length* could end the prompt in the middle of a sentence without a word about it.
+- **Fixed: a local vision model failed on normal reference pictures.** Pictures of together more than about 3 MB ended in "Verify llama-cpp-python…", or the prompt was written without them.
 
 ## 0.4.31
 
