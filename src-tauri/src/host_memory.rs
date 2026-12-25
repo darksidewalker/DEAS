@@ -173,8 +173,8 @@ pub(crate) fn footprint(graph: &Value, intent: &Value, roots: &[PathBuf]) -> Foo
             None => unresolved += 1,
         }
     }
-    let bounded = intent["streamDecode"] == Value::Bool(true)
-        || crate::jobs_clip_refine::is_clip_refine(intent);
+    let bounded =
+        intent["streamDecode"] == Value::Bool(true) || crate::jobs_clip_refine::streams(intent);
     Footprint {
         model_bytes: bytes,
         model_files: counted.len(),
@@ -210,6 +210,10 @@ fn pixel_batches(intent: &Value, processed: bool) -> u64 {
             .saturating_mul(12)
     };
     let mut total = batch(width, height);
+    // Multi-pass decodes its Original beside the last pass; an upscale already counts one of the two.
+    if intent.get("multiPass").is_some() && intent.get("latentUpscale").is_none() {
+        total = total.saturating_mul(2);
+    }
     let (mut post_w, mut post_h) = (width, height);
     if intent.get("latentUpscale").is_some() {
         let (up_w, up_h) = crate::jobs_video::latent_upscale_size(intent);

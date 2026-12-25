@@ -397,6 +397,31 @@ it('a video as the picture to change edits its first frame, then hands the edite
   expect(document.querySelector('[data-wizard-video]')).toBeNull();
 });
 
+it('the video method and the model picked for it are kept for the next session; a model that is gone falls back', async () => {
+  const other = { ...ltx, name: 'ltx23-dev.safetensors', path: '/m/diffusion_models/ltx23-dev.safetensors' };
+  models = [qwenFull, ltx, other, h3];
+  const props = { active: true, roots: { models: '/m', input: '/in' }, onPrepare: vi.fn() };
+  const select = () => document.querySelector<HTMLSelectElement>('[data-wizard-video-model]')!;
+  render(<I18nProvider><DarkWizards {...props}/></I18nProvider>);
+  await chooseClip();
+  const first = select().value, picked = first === ltx.path ? other.path : ltx.path;
+  fireEvent.change(select(), { target: { value: picked } });
+  cleanup();
+  render(<I18nProvider><DarkWizards {...props}/></I18nProvider>);
+  await chooseClip();
+  expect(select().value).toBe(picked);
+  // Each method keeps its own model.
+  fireEvent.click(document.querySelector('[data-wizard-video-method="reanimate"]')!);
+  expect(select().value).toBe(h3.path);
+  cleanup();
+  models = models.filter(m => (m as typeof ltx).path !== picked);
+  render(<I18nProvider><DarkWizards {...props}/></I18nProvider>);
+  await chooseClip();
+  expect(document.querySelector('[data-wizard-video-method="reanimate"]')!.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(document.querySelector('[data-wizard-video-method="edit"]')!);
+  expect(select().value).toBe(first);
+});
+
 it('a failed frame run does not start the video step, and a video cannot be the object picture', async () => {
   models = [qwenFull, ltx];
   const onPrepare = vi.fn();
@@ -548,6 +573,7 @@ it('Mood restyles with Qwen from the picked looks and needs only a picture and a
   fireEvent.click(screen.getByRole('button', { name: 'Horror' }));
   fireEvent.click(screen.getByRole('button', { name: 'Calligraphy' }));
   expect(screen.getByRole('button', { name: 'Horror', pressed: true })).toBeTruthy();
+  expect(document.querySelector('[data-wizard-subject-missing]')).toBeNull();
   fireEvent.click(prepare);
   const handoff = onPrepare.mock.calls[0][0];
   expect(handoff).toMatchObject({ wizard: 'mood', strategy: 'reference', pipeline: 't2i', source: 'reference', model: { path: qwen.path }, picture: { path: '/pics/street.png' } });
@@ -561,7 +587,10 @@ it('Mood without a Qwen model redraws lightly on the model grid at the look\'s o
   openMood();
   await choosePicture(4000, 3000);
   fireEvent.click(screen.getByRole('button', { name: 'Golden hour' }));
+  // The redraw sees only the text: without a description it may lose the person, so the form says so until there is one.
+  expect(document.querySelector('[data-wizard-subject-missing]')?.textContent).toMatch(/may replace the people or objects/);
   type('What is in the picture (optional)', 'an old lighthouse');
+  expect(document.querySelector('[data-wizard-subject-missing]')).toBeNull();
   // The picture is scaled to the model's size, so the inpaint grid notice has no place here.
   expect(document.querySelector('[data-wizard-off-grid]')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Prepare and run' }));

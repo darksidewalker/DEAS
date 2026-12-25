@@ -77,20 +77,24 @@ pub struct Round<'a> {
     pub timeout: Duration,
 }
 
-/// True for a versioned xAI Grok id (e.g. "grok-4.1", "x-ai/grok-3.5-fast", "GROK-4.20"):
-/// the last `/`-segment, lowercased, must START with "grok-" then digits, '.', digits.
-fn versioned_grok(model: &str) -> bool {
+/// True for the xAI Grok ids that take neither the thinking switch nor a presence penalty: every
+/// "grok-N.x", "grok-4" and later in any spelling ("grok-4-fast", "grok-4-1-fast") and "grok-code…"
+/// (xAI's answer: "Model grok-4 does not support parameter presencePenalty."). Only the last
+/// `/`-segment counts, so OpenRouter's "x-ai/…" matches too. Older ids are asked as any other model.
+fn strict_grok(model: &str) -> bool {
     let segment = model.rsplit('/').next().unwrap_or(model);
     let lower = segment.to_ascii_lowercase();
     let Some(rest) = lower.strip_prefix("grok-") else {
         return false;
     };
-    let Some((major, tail)) = rest.split_once('.') else {
-        return false;
-    };
-    !major.is_empty()
-        && major.bytes().all(|b| b.is_ascii_digit())
-        && tail.starts_with(|c: char| c.is_ascii_digit())
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let (major, tail) = rest.split_at(digits);
+    let mut tail = tail.chars();
+    match (major.parse::<u32>(), tail.next()) {
+        (Ok(major), None | Some('-')) => major >= 4,
+        (Ok(_), Some('.')) => tail.next().is_some_and(|c| c.is_ascii_digit()),
+        _ => rest == "code" || rest.starts_with("code-"),
+    }
 }
 
 /// The request for a round: endpoint, body and which wire shape answers.
@@ -127,7 +131,7 @@ fn request(r: &Round<'_>, stream: bool) -> Result<(reqwest::Url, Value, bool), S
         b
     } else {
         // xAI Grok rejects the thinking switch and the presence penalty it does not know.
-        let grok = versioned_grok(r.model);
+        let grok = strict_grok(r.model);
         let mut b = if grok {
             json!({ "model": r.model, "messages": r.messages, "stream": stream })
         } else {
@@ -188,6 +192,40 @@ async fn post(
             "LLM server unavailable or transport failed".to_string()
         }
     })
+}
+
+/// Sends a round and returns the accepted answer. A server that explicitly rejects an optional
+/// field is asked again without it (each such field once); any other refusal is the error.
+async fn accepted(
+    r: &Round<'_>,
+    url: reqwest::Url,
+    mut body: Value,
+    ollama: bool,
+) -> Result<reqwest::Response, String> {
+    loop {
+        let mut response = post(r.config, url.clone(), &body, r.timeout).await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
+            let take = chunk.len().min(4096 - bytes.len());
+            bytes.extend_from_slice(&chunk[..take]);
+            if bytes.len() == 4096 {
+                break;
+            }
+        }
+        match unsupported_field(status.as_u16(), &bytes)
+            .filter(|field| !ollama && body.get(field).is_some())
+        {
+            Some(field) => {
+                warn_retry(&url, r.model, field);
+                body = without(&body, field);
+            }
+            None => return Err(http_error(status, &bytes)),
+        }
+    }
 }
 
 fn http_error(status: reqwest::StatusCode, bytes: &[u8]) -> String {
@@ -427,34 +465,13 @@ pub async fn round(r: Round<'_>) -> Result<Reply, String> {
         return local_round(&r, true).await;
     }
     let (url, body, ollama) = request(&r, false)?;
-    let mut response = post(r.config, url.clone(), &body, r.timeout).await?;
-    let mut status = response.status();
+    let mut response = accepted(&r, url, body, ollama).await?;
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
         if bytes.len() + chunk.len() > MAX_RESPONSE {
             return Err("LLM response exceeds byte limit".into());
         }
         bytes.extend_from_slice(&chunk);
-    }
-    // A server that explicitly rejects an optional field gets one retry without it.
-    if !status.is_success() && !ollama {
-        if let Some(field) =
-            unsupported_field(status.as_u16(), &bytes).filter(|field| body.get(field).is_some())
-        {
-            warn_retry(&url, r.model, field);
-            response = post(r.config, url, &without(&body, field), r.timeout).await?;
-            status = response.status();
-            bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
-                if bytes.len() + chunk.len() > MAX_RESPONSE {
-                    return Err("LLM response exceeds byte limit".into());
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-        }
-    }
-    if !status.is_success() {
-        return Err(http_error(status, &bytes));
     }
     let value: Value =
         serde_json::from_slice(&bytes).map_err(|_| "LLM server returned invalid JSON")?;
@@ -483,46 +500,7 @@ pub async fn stream_round(
     let (url, body, ollama) = request(&r, true)?;
     let mut parser = StreamParser::new(ollama);
     let receive = async {
-        let mut response = post(r.config, url.clone(), &body, r.timeout).await?;
-        let mut status = response.status();
-        if !status.is_success() {
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
-                let take = chunk.len().min(4096 - bytes.len());
-                bytes.extend_from_slice(&chunk[..take]);
-                if bytes.len() == 4096 {
-                    break;
-                }
-            }
-            // A server that explicitly rejects an optional field gets one retry without it.
-            let field = if !ollama {
-                unsupported_field(status.as_u16(), &bytes).filter(|field| body.get(field).is_some())
-            } else {
-                None
-            };
-            match field {
-                Some(field) => {
-                    warn_retry(&url, r.model, field);
-                    response =
-                        post(r.config, url.clone(), &without(&body, field), r.timeout).await?;
-                    status = response.status();
-                    if !status.is_success() {
-                        let mut bytes = Vec::new();
-                        while let Some(chunk) =
-                            response.chunk().await.map_err(|_| "LLM response failed")?
-                        {
-                            let take = chunk.len().min(4096 - bytes.len());
-                            bytes.extend_from_slice(&chunk[..take]);
-                            if bytes.len() == 4096 {
-                                break;
-                            }
-                        }
-                        return Err(http_error(status, &bytes));
-                    }
-                }
-                None => return Err(http_error(status, &bytes)),
-            }
-        }
+        let mut response = accepted(&r, url, body, ollama).await?;
         let mut total = 0usize;
         while let Some(chunk) = response.chunk().await.map_err(|_| "LLM response failed")? {
             total += chunk.len();
@@ -1437,12 +1415,29 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn versioned_grok_matches_only_versioned_ids() {
-        for model in ["grok-4.1", "x-ai/grok-3.5-fast", "GROK-4.20"] {
-            assert!(versioned_grok(model), "{model}");
+    fn strict_grok_covers_the_ids_xai_serves_and_nothing_else() {
+        for model in [
+            "grok-4.1",
+            "x-ai/grok-3.5-fast",
+            "GROK-4.20",
+            "grok-4",
+            "x-ai/grok-4-fast",
+            "grok-4-1-fast-reasoning",
+            "grok-code-fast-1",
+        ] {
+            assert!(strict_grok(model), "{model}");
         }
-        for model in ["grok-beta", "grok-4", "gpt-4.1", "my-grok-4.1", ""] {
-            assert!(!versioned_grok(model), "{model}");
+        for model in [
+            "grok-beta",
+            "grok-3",
+            "grok-2-vision",
+            "grok-4b",
+            "gpt-4.1",
+            "my-grok-4.1",
+            "grok-",
+            "",
+        ] {
+            assert!(!strict_grok(model), "{model}");
         }
     }
 
@@ -1528,6 +1523,47 @@ pub(super) mod tests {
             timeout: Duration::from_secs(2),
         };
         let reply = round(r).await.unwrap();
+        assert_eq!(reply.content, "ok");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_rejected_optional_field_is_left_out_in_turn() {
+        let refuse = |message: &str| {
+            let body =
+                format!(r#"{{"code":"Client specified an invalid argument","error":"{message}"}}"#);
+            format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        // The words xAI uses, for an id the list above does not know.
+        let first = refuse("Model house-grok does not support parameter presencePenalty.");
+        let second = refuse("Model house-grok does not support parameter chat_template_kwargs.");
+        let ok = complete("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
+        let (url, _received, server) = fixture(vec![first, second, ok]).await;
+        let config = LlmConfig {
+            provider: Provider::Openai,
+            base_url: url,
+            api_key: String::new(),
+        };
+        let reply = stream_round(
+            Round {
+                config: &config,
+                model: "house-grok",
+                messages: &[],
+                tools: None,
+                temperature: None,
+                top_p: None,
+                presence_penalty: Some(1.5),
+                max_tokens: None,
+                timeout: Duration::from_secs(2),
+            },
+            &mut |_: &str| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .await
+        .unwrap();
         assert_eq!(reply.content, "ok");
         server.await.unwrap();
     }

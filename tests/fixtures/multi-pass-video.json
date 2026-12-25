@@ -1,0 +1,1002 @@
+[
+  {
+    "family": "wan",
+    "graph": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "WAN22/high.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "1L": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "WAN22/low.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "2": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "C",
+            0
+          ],
+          "text": "a fox"
+        }
+      },
+      "3": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "C",
+            0
+          ],
+          "text": "text and subtitles"
+        }
+      },
+      "6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "MP3",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "7": {
+        "class_type": "DaSiWa_EnhancedVideoCombine",
+        "inputs": {
+          "audio_bitrate": "192k",
+          "audio_codec": "Auto",
+          "bit_depth": "Auto",
+          "codec": "Auto",
+          "container": "Auto",
+          "crop_to_audio": false,
+          "filename_prefix": "video/2026-10-18/x",
+          "frame_rate": 16,
+          "images": [
+            "PG",
+            0
+          ],
+          "log_level": "Standard",
+          "pass_frames": false,
+          "pingpong": false,
+          "quality": 20,
+          "save_first_frame": false,
+          "save_last_frame": false,
+          "save_metadata": true,
+          "save_output": true,
+          "seed": 7
+        }
+      },
+      "8": {
+        "class_type": "LoadImage",
+        "inputs": {
+          "image": "first.png"
+        }
+      },
+      "8S": {
+        "class_type": "ImageScale",
+        "inputs": {
+          "crop": "center",
+          "height": 768,
+          "image": [
+            "8",
+            0
+          ],
+          "upscale_method": "lanczos",
+          "width": 528
+        }
+      },
+      "B7": {
+        "class_type": "DaSiWa_EnhancedVideoCombine",
+        "inputs": {
+          "audio_bitrate": "192k",
+          "audio_codec": "Auto",
+          "bit_depth": "Auto",
+          "codec": "Auto",
+          "container": "Auto",
+          "crop_to_audio": false,
+          "filename_prefix": "video/2026-10-18/x_original",
+          "frame_rate": 16,
+          "images": [
+            "MO6",
+            0
+          ],
+          "log_level": "Standard",
+          "pass_frames": false,
+          "pingpong": false,
+          "quality": 20,
+          "save_first_frame": false,
+          "save_last_frame": false,
+          "save_metadata": true,
+          "save_output": true,
+          "seed": 7
+        }
+      },
+      "C": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "umt5_xxl_fp8.safetensors",
+          "type": "wan"
+        }
+      },
+      "KH": {
+        "class_type": "KSamplerAdvanced",
+        "inputs": {
+          "add_noise": "enable",
+          "cfg": 1,
+          "end_at_step": 2,
+          "latent_image": [
+            "W",
+            2
+          ],
+          "model": [
+            "SH",
+            0
+          ],
+          "negative": [
+            "W",
+            1
+          ],
+          "noise_seed": 7,
+          "positive": [
+            "W",
+            0
+          ],
+          "return_with_leftover_noise": "enable",
+          "sampler_name": "euler",
+          "scheduler": "linear_quadratic",
+          "start_at_step": 0,
+          "steps": 4
+        }
+      },
+      "KL": {
+        "class_type": "KSamplerAdvanced",
+        "inputs": {
+          "add_noise": "disable",
+          "cfg": 1,
+          "end_at_step": 10000,
+          "latent_image": [
+            "KH",
+            0
+          ],
+          "model": [
+            "SL",
+            0
+          ],
+          "negative": [
+            "W",
+            1
+          ],
+          "noise_seed": 7,
+          "positive": [
+            "W",
+            0
+          ],
+          "return_with_leftover_noise": "disable",
+          "sampler_name": "euler",
+          "scheduler": "linear_quadratic",
+          "start_at_step": 2,
+          "steps": 4
+        }
+      },
+      "MO6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "KL",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "MP2": {
+        "class_type": "KSamplerAdvanced",
+        "inputs": {
+          "add_noise": "enable",
+          "cfg": 1,
+          "end_at_step": 10000,
+          "latent_image": [
+            "KL",
+            0
+          ],
+          "model": [
+            "SL",
+            0
+          ],
+          "negative": [
+            "W",
+            1
+          ],
+          "noise_seed": 8,
+          "positive": [
+            "W",
+            0
+          ],
+          "return_with_leftover_noise": "disable",
+          "sampler_name": "euler",
+          "scheduler": "linear_quadratic",
+          "start_at_step": 5,
+          "steps": 8
+        }
+      },
+      "MP3": {
+        "class_type": "KSamplerAdvanced",
+        "inputs": {
+          "add_noise": "enable",
+          "cfg": 1,
+          "end_at_step": 10000,
+          "latent_image": [
+            "MP2",
+            0
+          ],
+          "model": [
+            "SL",
+            0
+          ],
+          "negative": [
+            "W",
+            1
+          ],
+          "noise_seed": 9,
+          "positive": [
+            "W",
+            0
+          ],
+          "return_with_leftover_noise": "disable",
+          "sampler_name": "euler",
+          "scheduler": "linear_quadratic",
+          "start_at_step": 5,
+          "steps": 8
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_VideoPostprocessGate",
+        "inputs": {
+          "baseline": [
+            "B7",
+            1
+          ],
+          "image": [
+            "6",
+            0
+          ]
+        }
+      },
+      "SH": {
+        "class_type": "ModelSamplingSD3",
+        "inputs": {
+          "model": [
+            "1",
+            0
+          ],
+          "shift": 5
+        }
+      },
+      "SL": {
+        "class_type": "ModelSamplingSD3",
+        "inputs": {
+          "model": [
+            "1L",
+            0
+          ],
+          "shift": 5
+        }
+      },
+      "V": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "Wan/wan_2.1_vae.safetensors"
+        }
+      },
+      "W": {
+        "class_type": "WanImageToVideo",
+        "inputs": {
+          "batch_size": 1,
+          "height": 768,
+          "length": 81,
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "start_image": [
+            "8S",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ],
+          "width": 528
+        }
+      }
+    },
+    "multiPass": {
+      "denoise": 0.35,
+      "passes": 3,
+      "steps": 3
+    }
+  },
+  {
+    "family": "minimax-h3",
+    "graph": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "MiniMaxH3/fl2va.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "5": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "B",
+            0
+          ],
+          "latent_image": [
+            "G",
+            1
+          ],
+          "noise": [
+            "N",
+            0
+          ],
+          "sampler": [
+            "Q",
+            0
+          ],
+          "sigmas": [
+            "Z",
+            0
+          ]
+        }
+      },
+      "7": {
+        "class_type": "DaSiWa_EnhancedVideoCombine",
+        "inputs": {
+          "audio": [
+            "PG",
+            1
+          ],
+          "audio_bitrate": "192k",
+          "audio_codec": "Auto",
+          "bit_depth": "Auto",
+          "codec": "Auto",
+          "container": "Auto",
+          "crop_to_audio": false,
+          "filename_prefix": "video/2026-10-18/x",
+          "frame_rate": [
+            "D",
+            8
+          ],
+          "images": [
+            "PG",
+            0
+          ],
+          "log_level": "Standard",
+          "pass_frames": false,
+          "pingpong": false,
+          "quality": 20,
+          "save_first_frame": false,
+          "save_last_frame": false,
+          "save_metadata": true,
+          "save_output": true,
+          "seed": 7
+        }
+      },
+      "AV": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "MiniMaxH3/audio_vae.safetensors"
+        }
+      },
+      "B": {
+        "class_type": "BasicGuider",
+        "inputs": {
+          "conditioning": [
+            "G",
+            0
+          ],
+          "model": [
+            "SS",
+            0
+          ]
+        }
+      },
+      "B7": {
+        "class_type": "DaSiWa_EnhancedVideoCombine",
+        "inputs": {
+          "audio": [
+            "MOD",
+            1
+          ],
+          "audio_bitrate": "192k",
+          "audio_codec": "Auto",
+          "bit_depth": "Auto",
+          "codec": "Auto",
+          "container": "Auto",
+          "crop_to_audio": false,
+          "filename_prefix": "video/2026-10-18/x_original",
+          "frame_rate": [
+            "D",
+            8
+          ],
+          "images": [
+            "MOD",
+            0
+          ],
+          "log_level": "Standard",
+          "pass_frames": false,
+          "pingpong": false,
+          "quality": 20,
+          "save_first_frame": false,
+          "save_last_frame": false,
+          "save_metadata": true,
+          "save_output": true,
+          "seed": 7
+        }
+      },
+      "C": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+          "type": "minimax"
+        }
+      },
+      "D": {
+        "class_type": "MiniMaxH3Director",
+        "inputs": {
+          "builder_state": "",
+          "duration": 5.166666666666667,
+          "fl2va_model": [
+            "1",
+            0
+          ],
+          "frame_rate": 24,
+          "height": 768,
+          "mode": "I2VA",
+          "prompt": "a fox",
+          "ref_image_size": "match",
+          "timeline_data": "{\"continuity\":{\"capture\":false,\"output_mode\":\"full\",\"session\":\"deas\",\"version\":3},\"items\":[{\"enabled\":true,\"id\":\"ref0\",\"order\":0,\"slot\":0,\"type\":\"image\",\"value\":\"deas-inputs/a.png\"}],\"prompt_blocks\":[],\"resolution\":{\"input_scaling\":\"Fill and crop\"},\"version\":1}",
+          "width": 1024
+        }
+      },
+      "G": {
+        "class_type": "MiniMaxH3DirectorGuide",
+        "inputs": {
+          "audio_vae": [
+            "AV",
+            0
+          ],
+          "clip": [
+            "C",
+            0
+          ],
+          "guide": [
+            "D",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "MOD": {
+        "class_type": "DaSiWaH3ContinuitySegmentDecode",
+        "inputs": {
+          "audio_vae": [
+            "AV",
+            0
+          ],
+          "context": [
+            "G",
+            2
+          ],
+          "latent": [
+            "5",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "MP2": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "B",
+            0
+          ],
+          "latent_image": [
+            "5",
+            0
+          ],
+          "noise": [
+            "MPN2",
+            0
+          ],
+          "sampler": [
+            "Q",
+            0
+          ],
+          "sigmas": [
+            "MPZ",
+            0
+          ]
+        }
+      },
+      "MPN2": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 8
+        }
+      },
+      "MPZ": {
+        "class_type": "BasicScheduler",
+        "inputs": {
+          "denoise": 0.2,
+          "model": [
+            "SS",
+            0
+          ],
+          "scheduler": "simple",
+          "steps": 2
+        }
+      },
+      "N": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 7
+        }
+      },
+      "P": {
+        "class_type": "DaSiWaH3ContinuityPublish",
+        "inputs": {
+          "filename": [
+            "7",
+            1
+          ],
+          "ticket": [
+            "SP",
+            2
+          ]
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_VideoPostprocessGate",
+        "inputs": {
+          "audio": [
+            "SD",
+            1
+          ],
+          "baseline": [
+            "B7",
+            1
+          ],
+          "image": [
+            "SD",
+            0
+          ]
+        }
+      },
+      "Q": {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+          "sampler_name": "euler"
+        }
+      },
+      "SD": {
+        "class_type": "DaSiWaH3ContinuitySegmentDecode",
+        "inputs": {
+          "audio_vae": [
+            "AV",
+            0
+          ],
+          "context": [
+            "SP",
+            1
+          ],
+          "latent": [
+            "SP",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "SP": {
+        "class_type": "DaSiWaH3ContinuitySegmentPrepare",
+        "inputs": {
+          "context": [
+            "G",
+            2
+          ],
+          "sampled": [
+            "MP2",
+            0
+          ]
+        }
+      },
+      "SS": {
+        "class_type": "MiniMaxH3SigmaShift",
+        "inputs": {
+          "model": [
+            "D",
+            5
+          ],
+          "shift_audio": 3,
+          "shift_video": 10
+        }
+      },
+      "V": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "MiniMaxH3/video_vae.safetensors"
+        }
+      },
+      "Z": {
+        "class_type": "BasicScheduler",
+        "inputs": {
+          "denoise": 1.0,
+          "model": [
+            "SS",
+            0
+          ],
+          "scheduler": "simple",
+          "steps": 4
+        }
+      }
+    },
+    "multiPass": {
+      "denoise": 0.2,
+      "passes": 2,
+      "steps": 2
+    }
+  },
+  {
+    "family": "minimax-h3-hyperflow",
+    "graph": {
+      "1": {
+        "class_type": "HyperFlowGGUFLoader",
+        "inputs": {
+          "unet_name": "MiniMaxH3/hyperflow_flash.gguf"
+        }
+      },
+      "5": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "B",
+            0
+          ],
+          "latent_image": [
+            "G",
+            1
+          ],
+          "noise": [
+            "N",
+            0
+          ],
+          "sampler": [
+            "Q",
+            0
+          ],
+          "sigmas": [
+            "Z",
+            0
+          ]
+        }
+      },
+      "7": {
+        "class_type": "DaSiWa_EnhancedVideoCombine",
+        "inputs": {
+          "audio": [
+            "PG",
+            1
+          ],
+          "audio_bitrate": "192k",
+          "audio_codec": "Auto",
+          "bit_depth": "Auto",
+          "codec": "Auto",
+          "container": "Auto",
+          "crop_to_audio": false,
+          "filename_prefix": "video/2026-10-18/x",
+          "frame_rate": [
+            "D",
+            8
+          ],
+          "images": [
+            "PG",
+            0
+          ],
+          "log_level": "Standard",
+          "pass_frames": false,
+          "pingpong": false,
+          "quality": 20,
+          "save_first_frame": false,
+          "save_last_frame": false,
+          "save_metadata": true,
+          "save_output": true,
+          "seed": 7
+        }
+      },
+      "AV": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "MiniMaxH3/audio_vae.safetensors"
+        }
+      },
+      "B": {
+        "class_type": "BasicGuider",
+        "inputs": {
+          "conditioning": [
+            "G",
+            0
+          ],
+          "model": [
+            "D",
+            5
+          ]
+        }
+      },
+      "B7": {
+        "class_type": "DaSiWa_EnhancedVideoCombine",
+        "inputs": {
+          "audio": [
+            "MOD",
+            1
+          ],
+          "audio_bitrate": "192k",
+          "audio_codec": "Auto",
+          "bit_depth": "Auto",
+          "codec": "Auto",
+          "container": "Auto",
+          "crop_to_audio": false,
+          "filename_prefix": "video/2026-10-18/x_original",
+          "frame_rate": [
+            "D",
+            8
+          ],
+          "images": [
+            "MOD",
+            0
+          ],
+          "log_level": "Standard",
+          "pass_frames": false,
+          "pingpong": false,
+          "quality": 20,
+          "save_first_frame": false,
+          "save_last_frame": false,
+          "save_metadata": true,
+          "save_output": true,
+          "seed": 7
+        }
+      },
+      "C": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+          "type": "minimax"
+        }
+      },
+      "D": {
+        "class_type": "MiniMaxH3Director",
+        "inputs": {
+          "builder_state": "",
+          "duration": 5.166666666666667,
+          "fl2va_model": [
+            "1",
+            0
+          ],
+          "frame_rate": 24,
+          "height": 768,
+          "mode": "I2VA",
+          "prompt": "a fox",
+          "ref_image_size": "match",
+          "timeline_data": "{\"continuity\":{\"capture\":false,\"output_mode\":\"full\",\"session\":\"deas\",\"version\":3},\"items\":[{\"enabled\":true,\"id\":\"ref0\",\"order\":0,\"slot\":0,\"type\":\"image\",\"value\":\"deas-inputs/a.png\"}],\"prompt_blocks\":[],\"resolution\":{\"input_scaling\":\"Fill and crop\"},\"version\":1}",
+          "width": 1024
+        }
+      },
+      "G": {
+        "class_type": "MiniMaxH3DirectorGuide",
+        "inputs": {
+          "audio_vae": [
+            "AV",
+            0
+          ],
+          "clip": [
+            "C",
+            0
+          ],
+          "guide": [
+            "D",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "MOD": {
+        "class_type": "DaSiWaH3ContinuitySegmentDecode",
+        "inputs": {
+          "audio_vae": [
+            "AV",
+            0
+          ],
+          "context": [
+            "G",
+            2
+          ],
+          "latent": [
+            "5",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "MP2": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "B",
+            0
+          ],
+          "latent_image": [
+            "5",
+            0
+          ],
+          "noise": [
+            "MPN2",
+            0
+          ],
+          "sampler": [
+            "Q",
+            0
+          ],
+          "sigmas": [
+            "MPS",
+            1
+          ]
+        }
+      },
+      "MPN2": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 8
+        }
+      },
+      "MPS": {
+        "class_type": "SplitSigmas",
+        "inputs": {
+          "sigmas": [
+            "Z",
+            0
+          ],
+          "step": 5
+        }
+      },
+      "N": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 7
+        }
+      },
+      "P": {
+        "class_type": "DaSiWaH3ContinuityPublish",
+        "inputs": {
+          "filename": [
+            "7",
+            1
+          ],
+          "ticket": [
+            "SP",
+            2
+          ]
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_VideoPostprocessGate",
+        "inputs": {
+          "audio": [
+            "SD",
+            1
+          ],
+          "baseline": [
+            "B7",
+            1
+          ],
+          "image": [
+            "SD",
+            0
+          ]
+        }
+      },
+      "Q": {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+          "sampler_name": "euler"
+        }
+      },
+      "SD": {
+        "class_type": "DaSiWaH3ContinuitySegmentDecode",
+        "inputs": {
+          "audio_vae": [
+            "AV",
+            0
+          ],
+          "context": [
+            "SP",
+            1
+          ],
+          "latent": [
+            "SP",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "SP": {
+        "class_type": "DaSiWaH3ContinuitySegmentPrepare",
+        "inputs": {
+          "context": [
+            "G",
+            2
+          ],
+          "sampled": [
+            "MP2",
+            0
+          ]
+        }
+      },
+      "V": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "MiniMaxH3/video_vae.safetensors"
+        }
+      },
+      "Z": {
+        "class_type": "HyperFlowSigmas",
+        "inputs": {
+          "model": [
+            "D",
+            5
+          ],
+          "steps": 6
+        }
+      }
+    },
+    "multiPass": {
+      "denoise": 0.2,
+      "passes": 2,
+      "steps": 1
+    }
+  }
+]

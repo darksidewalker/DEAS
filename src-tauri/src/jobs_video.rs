@@ -36,7 +36,8 @@ const FIELDS: [&str; 17] = [
     "sampler",
     "scheduler",
 ];
-const OPTIONAL: [&str; 15] = [
+const OPTIONAL: [&str; 16] = [
+    "multiPass",
     "dials",
     "wildcardSeed",
     "streamDecode",
@@ -227,7 +228,8 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
         // The LTX 2.5 decoder cannot be streamed; its processed output can (it is decoded whole first).
         !is_ltx_25(i) || post.is_some()
     } else if is_wan(family) {
-        true
+        // Its stream saver has no baseline input, so it cannot keep a multi-pass Original.
+        i.get("multiPass").is_none() || post.is_some()
     } else {
         return false;
     };
@@ -252,7 +254,7 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
 
 /// The fused bounded decode-to-encoder savers (P-02a–c): `streamDecode` on a row without a TVE chain.
 pub(crate) fn stream_decode(i: &Value) -> bool {
-    crate::jobs_clip_refine::is_clip_refine(i)
+    crate::jobs_clip_refine::streams(i)
         || (i["streamDecode"] == true && i.get("videoPost").is_none())
 }
 
@@ -282,6 +284,8 @@ pub(crate) fn is_video(intent: &Value) -> bool {
         || crate::jobs_video_post::is_enhance(intent)
         || is_join(intent)
         || crate::jobs_face_refine::is_face_refine(intent)
+        || crate::jobs_face_refine::is_face_tracks(intent)
+        || crate::jobs_derope::is_derope(intent)
         || crate::jobs_clip_refine::is_clip_refine(intent)
 }
 
@@ -2042,6 +2046,7 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         "wan" => validate_wan(&i["wan"], steps)?,
         _ => validate_h3(&i["h3"])?,
     }
+    crate::jobs_multi_pass::validate_video(i, family)?;
     validate_dials(i, family)?;
     for name in [&i["vae"], &i["ltx"]["audioVae"], &i["h3"]["audioVae"]] {
         if crate::jobs::is_gguf(name.as_str().unwrap_or_default()) {
@@ -2146,6 +2151,12 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     }
     if crate::jobs_face_refine::is_face_refine(i) {
         return crate::jobs_face_refine::compile(i);
+    }
+    if crate::jobs_face_refine::is_face_tracks(i) {
+        return crate::jobs_face_refine::compile_tracks(i);
+    }
+    if crate::jobs_derope::is_derope(i) {
+        return crate::jobs_derope::compile(i);
     }
     if crate::jobs_clip_refine::is_clip_refine(i) {
         return crate::jobs_clip_refine::compile(i);
@@ -2278,7 +2289,7 @@ fn input_image(g: &mut Value, id: &str, name: &Value, w: &Value, h: &Value) -> V
     json!([scaled, 0])
 }
 
-fn decode(g: &mut Value, id: &str, samples: Value, vae: Value, i: &Value) {
+pub(crate) fn decode(g: &mut Value, id: &str, samples: Value, vae: Value, i: &Value) {
     g[id] = match i["options"]["vaeTile"].as_u64() {
         Some(t) => {
             json!({"class_type":"VAEDecodeTiled","inputs":{"samples":samples,"vae":vae,"tile_size":t,"overlap":64,"temporal_size":64,"temporal_overlap":8}})
@@ -2368,7 +2379,7 @@ pub(crate) fn baseline_combine(
 }
 
 /// Optional TVE chain after the decode: returns (combine images, combine frame rate, combine audio).
-fn post(
+pub(crate) fn post(
     g: &mut Value,
     images: Value,
     frame_rate: Value,
@@ -2413,8 +2424,11 @@ fn post_with_context(
             };
             (json!(["PG", 0]), fps, audio)
         }
-        // A latent-upscale-only branch needs the same baseline-first lazy barrier.
-        None if i.get("faceRefine").is_some() || i.get("latentUpscale").is_some() => {
+        // Every other stage behind the first generation needs the same baseline-first lazy barrier.
+        None if ["faceRefine", "latentUpscale", "multiPass"]
+            .iter()
+            .any(|k| i.get(*k).is_some()) =>
+        {
             crate::jobs_face_refine::gate(g, images);
             (json!(["PG", 0]), frame_rate, audio)
         }
@@ -2424,7 +2438,9 @@ fn post_with_context(
 
 /// The baseline is the first decode: before the latent upscale when there is one, else before the TVE chain.
 fn needs_post_baseline(i: &Value) -> bool {
-    (i.get("videoPost").is_some() || i.get("faceRefine").is_some())
+    ["videoPost", "faceRefine", "multiPass"]
+        .iter()
+        .any(|k| i.get(*k).is_some())
         && i.get("latentUpscale").is_none()
 }
 
@@ -2909,11 +2925,18 @@ fn wan(i: &Value) -> Result<Value, String> {
     };
     g["KH"] = sampler(json!(["SH", 0]), json!(["W", 2]), true);
     g["KL"] = sampler(json!(["SL", 0]), json!(["KH", 0]), false);
-    decode(&mut g, "6", json!(["KL", 0]), json!(["V", 0]), i);
+    // Follow-up passes start below the expert switch, so the low-noise model samples them alone.
+    let (mut sampled, mut original) = (json!(["KL", 0]), json!(["6", 0]));
+    if let Some(m) = i.get("multiPass") {
+        sampled = crate::jobs_multi_pass::follow_ups(&mut g, "KL", m, &i["seed"]);
+        decode(&mut g, "MO6", json!(["KL", 0]), json!(["V", 0]), i);
+        original = json!(["MO6", 0]);
+    }
+    decode(&mut g, "6", sampled, json!(["V", 0]), i);
     let (images, fps, audio) = post(&mut g, json!(["6", 0]), i["frameRate"].clone(), None, i);
     combine(&mut g, images, audio, fps, i);
     if needs_post_baseline(i) {
-        baseline_combine(&mut g, json!(["6", 0]), None, i["frameRate"].clone(), i);
+        baseline_combine(&mut g, original, None, i["frameRate"].clone(), i);
     }
     if stream_decode(i) {
         // Keep the exact house encoding/naming settings; the Wan stream saver decodes the video
@@ -2934,30 +2957,71 @@ fn wan(i: &Value) -> Result<Value, String> {
     Ok(g)
 }
 
-/// H3 sigma schedule as `Z` (shifted `BasicScheduler`, or the distilled family's own sigma node
-/// reading the stored schedule); returns the model link the guiders sample.
+/// Settles the De-rope pass LoRA `DRL` against the generation LoRAs, whose patches the pass inherits:
+/// `same` says whether two names are one file. LoRA patches add up, so the loader keeps only the
+/// strength missing to 1.0 (negative after a stronger generation) and goes when nothing is missing.
+pub(crate) fn settle_derope_lora(
+    g: &mut Value,
+    loras: &Value,
+    same: impl Fn(&str, &str) -> bool,
+) -> Result<(), String> {
+    let Some(name) = g["DRL"]["inputs"]["lora_name"].as_str() else {
+        return Ok(());
+    };
+    let carried: f64 = loras
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| l["name"].as_str().is_some_and(|other| same(name, other)))
+        .filter_map(|l| l["strength"].as_f64())
+        .sum();
+    let missing = ((1.0 - carried) * 1e6).round() / 1e6;
+    if missing != 0.0 {
+        g["DRL"]["inputs"]["strength_model"] = json!(missing);
+        return Ok(());
+    }
+    let nodes = g.as_object_mut().ok_or("Malformed De-rope graph")?;
+    let source = nodes.remove("DRL").unwrap()["inputs"]["model"].clone();
+    for node in nodes.values_mut() {
+        for input in node["inputs"].as_object_mut().into_iter().flatten() {
+            if *input.1 == json!(["DRL", 0]) {
+                *input.1 = source.clone();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// ComfyUI lists one file as `a/b` or `a\b`, depending on the system.
+pub(crate) fn same_lora_name(a: &str, b: &str) -> bool {
+    a.replace('\\', "/") == b.replace('\\', "/")
+}
+
 /// De-rope second pass (MAINodes Motion Lab via DaSiWa De-rope Prepare/Recover): hold the hot motion
 /// spans of the baseline, re-render them at partial denoise, drop the holds; Prepare also moves the
 /// Director's frame-indexed keyframes onto the slowed clock. Feeds the post gate, so
 /// the baseline saver runs first; the result keeps the baseline audio (Motion Lab's reference_mix 1).
-fn derope(g: &mut Value, images: Value, audio: Value, model: Value, d: &Value, i: &Value) -> Value {
+/// `source` = the latent the baseline `images` belong to, and the conditioning of the pass.
+pub(crate) fn derope(
+    g: &mut Value,
+    images: Value,
+    audio: Value,
+    model: Value,
+    source: (Value, Value),
+    d: &Value,
+    i: &Value,
+) -> Value {
     // The owner declares a distilled generation chain (turbo checkpoint or a turbo LoRA in the
     // generation LoRAs): it then gets Motion Lab's turbo schedule on that same chain. The step count
     // is no evidence of distillation.
     let distilled = d["distilled"] == true;
-    let in_chain = |name: &Value| {
-        i["loras"]
-            .as_array()
-            .is_some_and(|l| l.iter().any(|x| &x["name"] == name))
-    };
     let (model, steps, scheduler) = match d.get("lora") {
-        // Motion Lab's turbo pass: 6 total steps on beta, of which inject × 6 run. A LoRA the
-        // generation chain already carries is not stacked a second time.
-        Some(lora) if !in_chain(lora) => {
+        // Motion Lab's turbo pass: 6 total steps on beta, of which inject × 6 run. The pass runs the
+        // LoRA at 1.0 in all: what the generation chain already carries of it is not added again.
+        Some(lora) => {
             g["DRL"] = json!({"class_type":"LoraLoaderModelOnly","inputs":{"model":model,"lora_name":lora,"strength_model":1.0}});
             (json!(["DRL", 0]), 6, json!("beta"))
         }
-        Some(_) => (model, 6, json!("beta")),
         None if distilled => (model, 6, json!("beta")),
         None => (model, 25, i["scheduler"].clone()),
     };
@@ -2971,8 +3035,8 @@ fn derope(g: &mut Value, images: Value, audio: Value, model: Value, d: &Value, i
         model
     };
 
-    g["DRP"] = json!({"class_type":"DaSiWaH3DeropePrepare","inputs":{"images":images.clone(),"samples":["SP",0],"vae":["V",0],
-        "preset":d["preset"],"frame_rate":i["frameRate"],"audio":audio,"audio_vae":["AV",0],"conditioning":["G",0],
+    g["DRP"] = json!({"class_type":"DaSiWaH3DeropePrepare","inputs":{"images":images.clone(),"samples":source.0,"vae":["V",0],
+        "preset":d["preset"],"frame_rate":i["frameRate"],"audio":audio,"audio_vae":["AV",0],"conditioning":source.1,
         // A continuation's keyframes index the sampled clip, not the decoded timeline/window.
         "keep_keyframes":!c_source(&i["h3"])}});
     g["DRZ"] = json!({"class_type":"BasicScheduler","inputs":{"model":model,"scheduler":scheduler,"steps":steps,"denoise":1.0}});
@@ -2986,9 +3050,12 @@ fn derope(g: &mut Value, images: Value, audio: Value, model: Value, d: &Value, i
         g["DRR"]["inputs"]["baseline"] = images;
         g["DRR"]["inputs"]["keep_background"] = json!(true);
     }
+    settle_derope_lora(g, &i["loras"], same_lora_name).expect("the graph is an object");
     json!(["DRR", 0])
 }
 
+/// H3 sigma schedule as `Z` (shifted `BasicScheduler`, or the distilled family's own sigma node
+/// reading the stored schedule); returns the model link the guiders sample.
 pub(crate) fn h3_schedule(
     g: &mut Value,
     model: Value,
@@ -3142,8 +3209,16 @@ fn h3(i: &Value) -> Value {
     );
     g["B"] = json!({"class_type":"BasicGuider","inputs":{"model":sampling.clone(),"conditioning":["G",0]}});
     g["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":["G",1]}});
+    // The follow-up passes come first, so every later stage works on their result. Capture is refused
+    // with them: the Original is decoded without a Segment Prepare of its own.
+    let multi_pass = i.get("multiPass");
+    let mut sampled = json!(["5", 0]);
+    if let Some(m) = multi_pass {
+        sampled = crate::jobs_multi_pass::follow_ups(&mut g, "5", m, &i["seed"]);
+        g["MOD"] = json!({"class_type":"DaSiWaH3ContinuitySegmentDecode","inputs":{"latent":["5",0],"vae":["V",0],"audio_vae":["AV",0],"context":["G",2]}});
+    }
     // Segment Prepare/Decode serve both Director output modes and are plain decode without capture.
-    g["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":["5",0],"context":["G",2]}});
+    g["SP"] = json!({"class_type":"DaSiWaH3ContinuitySegmentPrepare","inputs":{"sampled":sampled,"context":["G",2]}});
     g["SD"] = json!({"class_type":"DaSiWaH3ContinuitySegmentDecode","inputs":{"latent":["SP",0],"vae":["V",0],"audio_vae":["AV",0],"context":["SP",1]}});
     let upscale = i.get("latentUpscale").is_some();
     let segment_capture = c["capture"] == true && c["outputMode"] == "segment";
@@ -3158,7 +3233,7 @@ fn h3(i: &Value) -> Value {
         g["WA"] =
             json!({"class_type":"VAEDecodeAudio","inputs":{"samples":["SP",0],"vae":["AV",0]}});
         (json!(["BA", 0]), json!(["WA", 0]))
-    } else if upscale && !segment_capture {
+    } else if upscale && !segment_capture && (refining || multi_pass.is_none()) {
         // With latent upscale, the fixes work on the base decode BSD (SD decodes the upscale).
         g["BSD"] = g["SD"].clone();
         (json!(["BSD", 0]), json!(["BSD", 1]))
@@ -3167,7 +3242,16 @@ fn h3(i: &Value) -> Value {
     };
     // De-rope re-renders the whole clip, so it runs before face refinement and the TVE chain.
     if let Some(d) = derope_block {
-        frames = derope(&mut g, frames, audio.clone(), sampling.clone(), d, i);
+        let source = (json!(["SP", 0]), json!(["G", 0]));
+        frames = derope(
+            &mut g,
+            frames,
+            audio.clone(),
+            sampling.clone(),
+            source,
+            d,
+            i,
+        );
     }
     if window && !upscale {
         // Back to the new segment before face refinement; the segment decode carries its audio.
@@ -3232,11 +3316,11 @@ fn h3(i: &Value) -> Value {
         i,
         relay_context,
     );
-    // With latent upscale the saver's audio comes from the upscale decode: pass it through the gate
-    // too, else saver 7 pulls the upscale (and everything before it) ahead of the baseline B7.
+    // With latent upscale or follow-up passes the saver's audio comes from their decode: pass it through
+    // the gate too, else saver 7 pulls them (and everything before them) ahead of the baseline B7.
     let audio = match audio {
         Some(a)
-            if upscale
+            if (upscale || multi_pass.is_some())
                 && !segment_capture
                 && g.get("PG").is_some()
                 && g["PG"]["inputs"].get("audio").is_none() =>
@@ -3247,11 +3331,16 @@ fn h3(i: &Value) -> Value {
         a => a,
     };
     combine(&mut g, images, audio, fps, i);
+    let base = match (multi_pass, upscale) {
+        (Some(_), _) => "MOD",
+        (None, true) => "BSD",
+        (None, false) => "SD",
+    };
     if needs_post_baseline(i) {
         baseline_combine(
             &mut g,
-            json!(["SD", 0]),
-            Some(json!(["SD", 1])),
+            json!([base, 0]),
+            Some(json!([base, 1])),
             json!(["D", 8]),
             i,
         );
@@ -3295,8 +3384,8 @@ fn h3(i: &Value) -> Value {
             g["SD"]["inputs"]["latent"] = json!(["U", 0]);
             baseline_combine(
                 &mut g,
-                json!(["BSD", 0]),
-                Some(json!(["BSD", 1])),
+                json!([base, 0]),
+                Some(json!([base, 1])),
                 json!(["D", 8]),
                 i,
             );
@@ -3312,7 +3401,8 @@ fn h3(i: &Value) -> Value {
     g["P"] = json!({"class_type":"DaSiWaH3ContinuityPublish","inputs":{"filename":[exporter,1],"ticket":["SP",2]}});
     if stream_decode(i) {
         // Keep the exact house encoding/naming settings; no IMAGE or eager audio can pull U before B7.
-        for (id, samples) in [("B7", json!(["SP", 0])), ("7", json!(["U", 0]))] {
+        let first = if multi_pass.is_some() { "5" } else { "SP" };
+        for (id, samples) in [("B7", json!([first, 0])), ("7", json!(["U", 0]))] {
             let saver = &mut g[id];
             saver["class_type"] = json!("DEAS_H3StreamVideoSave");
             let inputs = saver["inputs"].as_object_mut().unwrap();
@@ -3325,7 +3415,7 @@ fn h3(i: &Value) -> Value {
             inputs.insert("audio_vae".into(), json!(["AV", 0]));
         }
         g["7"]["inputs"]["baseline"] = json!(["B7", 1]);
-        for id in ["BSD", "SD", "PG"] {
+        for id in ["BSD", "MOD", "SD", "PG"] {
             g.as_object_mut().unwrap().remove(id);
         }
     }
@@ -3356,8 +3446,11 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
         // Model-free assembly: the pack nodes ride H3_CONTINUITY_NODES evidence; no models/files needed.
         return Vec::new();
     }
-    if crate::jobs_face_refine::is_face_refine(i) {
+    if crate::jobs_face_refine::is_face_refine(i) || crate::jobs_face_refine::is_face_tracks(i) {
         return crate::jobs_face_refine::requirements(i);
+    }
+    if crate::jobs_derope::is_derope(i) {
+        return crate::jobs_derope::requirements(i);
     }
     if crate::jobs_clip_refine::is_clip_refine(i) {
         return crate::jobs_clip_refine::requirements(i);

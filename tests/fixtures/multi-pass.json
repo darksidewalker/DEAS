@@ -1,0 +1,1700 @@
+[
+  {
+    "graph": {
+      "1": {
+        "class_type": "CheckpointLoaderSimple",
+        "inputs": {
+          "ckpt_name": "sd/model.safetensors"
+        }
+      },
+      "2": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "1",
+            1
+          ],
+          "text": "a cat"
+        }
+      },
+      "3": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "1",
+            1
+          ],
+          "text": ""
+        }
+      },
+      "4": {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+          "batch_size": 1,
+          "height": 1024,
+          "width": 1024
+        }
+      },
+      "5": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 1,
+          "latent_image": [
+            "4",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 123,
+          "steps": 20
+        }
+      },
+      "6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "MP3",
+            0
+          ],
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test",
+          "images": [
+            "PG",
+            0
+          ]
+        }
+      },
+      "B7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test_original",
+          "images": [
+            "MO6",
+            0
+          ]
+        }
+      },
+      "MO6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "5",
+            0
+          ],
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "MP2": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 0.2,
+          "latent_image": [
+            "5",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 124,
+          "steps": 4
+        }
+      },
+      "MP3": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 0.2,
+          "latent_image": [
+            "MP2",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 125,
+          "steps": 4
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_ImagePostprocessGate",
+        "inputs": {
+          "baseline": [
+            "B7",
+            0
+          ],
+          "image": [
+            "6",
+            0
+          ]
+        }
+      }
+    },
+    "intent": {
+      "cfg": 7,
+      "checkpoint": "sd/model.safetensors",
+      "height": 1024,
+      "multiPass": {
+        "denoise": 0.2,
+        "passes": 3,
+        "steps": 4
+      },
+      "negativePrompt": "",
+      "outputPrefix": "DEAS_test",
+      "positivePrompt": "a cat",
+      "recipeId": "checkpoint-text-to-image-diagnostic",
+      "sampler": "euler",
+      "scheduler": "normal",
+      "seed": 123,
+      "steps": 20,
+      "version": 1,
+      "width": 1024
+    },
+    "name": "plain"
+  },
+  {
+    "graph": {
+      "1": {
+        "class_type": "CheckpointLoaderSimple",
+        "inputs": {
+          "ckpt_name": "sd/model.safetensors"
+        }
+      },
+      "2": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "1",
+            1
+          ],
+          "text": "a cat"
+        }
+      },
+      "3": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "1",
+            1
+          ],
+          "text": ""
+        }
+      },
+      "5": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 0.6,
+          "latent_image": [
+            "X",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 123,
+          "steps": 20
+        }
+      },
+      "6": {
+        "class_type": "VAEDecodeTiled",
+        "inputs": {
+          "overlap": 64,
+          "samples": [
+            "MP2",
+            0
+          ],
+          "temporal_overlap": 8,
+          "temporal_size": 64,
+          "tile_size": 512,
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test",
+          "images": [
+            "PG",
+            0
+          ]
+        }
+      },
+      "8": {
+        "class_type": "LoadImage",
+        "inputs": {
+          "image": "source.png"
+        }
+      },
+      "9": {
+        "class_type": "VAEEncodeTiled",
+        "inputs": {
+          "overlap": 64,
+          "pixels": [
+            "IS",
+            0
+          ],
+          "temporal_overlap": 8,
+          "temporal_size": 64,
+          "tile_size": 512,
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "B7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test_original",
+          "images": [
+            "MOY",
+            0
+          ]
+        }
+      },
+      "CI": {
+        "class_type": "MaskToImage",
+        "inputs": {
+          "mask": [
+            "MC",
+            0
+          ]
+        }
+      },
+      "IC": {
+        "class_type": "ImageCrop",
+        "inputs": {
+          "height": 512,
+          "image": [
+            "8",
+            0
+          ],
+          "width": 512,
+          "x": 0,
+          "y": 0
+        }
+      },
+      "IR": {
+        "class_type": "ImageScale",
+        "inputs": {
+          "crop": "disabled",
+          "height": 512,
+          "image": [
+            "6",
+            0
+          ],
+          "upscale_method": "lanczos",
+          "width": 512
+        }
+      },
+      "IS": {
+        "class_type": "ImageScale",
+        "inputs": {
+          "crop": "disabled",
+          "height": 1024,
+          "image": [
+            "IC",
+            0
+          ],
+          "upscale_method": "lanczos",
+          "width": 1024
+        }
+      },
+      "MC": {
+        "class_type": "CropMask",
+        "inputs": {
+          "height": 512,
+          "mask": [
+            "W",
+            0
+          ],
+          "width": 512,
+          "x": 0,
+          "y": 0
+        }
+      },
+      "MO6": {
+        "class_type": "VAEDecodeTiled",
+        "inputs": {
+          "overlap": 64,
+          "samples": [
+            "5",
+            0
+          ],
+          "temporal_overlap": 8,
+          "temporal_size": 64,
+          "tile_size": 512,
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "MOIR": {
+        "class_type": "ImageScale",
+        "inputs": {
+          "crop": "disabled",
+          "height": 512,
+          "image": [
+            "MO6",
+            0
+          ],
+          "upscale_method": "lanczos",
+          "width": 512
+        }
+      },
+      "MOY": {
+        "class_type": "ImageCompositeMasked",
+        "inputs": {
+          "destination": [
+            "8",
+            0
+          ],
+          "mask": [
+            "MC",
+            0
+          ],
+          "resize_source": false,
+          "source": [
+            "MOIR",
+            0
+          ],
+          "x": 0,
+          "y": 0
+        }
+      },
+      "MP2": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 0.2,
+          "latent_image": [
+            "5",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 124,
+          "steps": 4
+        }
+      },
+      "MS": {
+        "class_type": "ImageScale",
+        "inputs": {
+          "crop": "disabled",
+          "height": 1024,
+          "image": [
+            "CI",
+            0
+          ],
+          "upscale_method": "bilinear",
+          "width": 1024
+        }
+      },
+      "NM": {
+        "class_type": "ImageToMask",
+        "inputs": {
+          "channel": "red",
+          "image": [
+            "MS",
+            0
+          ]
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_ImagePostprocessGate",
+        "inputs": {
+          "baseline": [
+            "B7",
+            0
+          ],
+          "image": [
+            "R6",
+            0
+          ]
+        }
+      },
+      "R5": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 0.3,
+          "latent_image": [
+            "RE",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 123,
+          "steps": 20
+        }
+      },
+      "R6": {
+        "class_type": "VAEDecodeTiled",
+        "inputs": {
+          "overlap": 64,
+          "samples": [
+            "R5",
+            0
+          ],
+          "temporal_overlap": 8,
+          "temporal_size": 64,
+          "tile_size": 512,
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "RE": {
+        "class_type": "VAEEncodeTiled",
+        "inputs": {
+          "overlap": 64,
+          "pixels": [
+            "RS",
+            0
+          ],
+          "temporal_overlap": 8,
+          "temporal_size": 64,
+          "tile_size": 512,
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "RS": {
+        "class_type": "ImageScale",
+        "inputs": {
+          "crop": "disabled",
+          "height": 1536,
+          "image": [
+            "Y",
+            0
+          ],
+          "upscale_method": "lanczos",
+          "width": 1536
+        }
+      },
+      "W": {
+        "class_type": "LoadImageMask",
+        "inputs": {
+          "channel": "red",
+          "image": "deas-masks/12345678-1234-1234-1234-123456789abc.png"
+        }
+      },
+      "X": {
+        "class_type": "SetLatentNoiseMask",
+        "inputs": {
+          "mask": [
+            "NM",
+            0
+          ],
+          "samples": [
+            "9",
+            0
+          ]
+        }
+      },
+      "Y": {
+        "class_type": "ImageCompositeMasked",
+        "inputs": {
+          "destination": [
+            "8",
+            0
+          ],
+          "mask": [
+            "MC",
+            0
+          ],
+          "resize_source": false,
+          "source": [
+            "IR",
+            0
+          ],
+          "x": 0,
+          "y": 0
+        }
+      }
+    },
+    "intent": {
+      "cfg": 7,
+      "checkpoint": "sd/model.safetensors",
+      "denoise": 0.6,
+      "height": 1024,
+      "inpaintCrop": {
+        "height": 512,
+        "targetHeight": 1024,
+        "targetWidth": 1024,
+        "width": 512,
+        "x": 0,
+        "y": 0
+      },
+      "inputImage": "source.png",
+      "inputMask": "deas-masks/12345678-1234-1234-1234-123456789abc.png",
+      "multiPass": {
+        "denoise": 0.2,
+        "passes": 2,
+        "steps": 4
+      },
+      "negativePrompt": "",
+      "options": {
+        "vaeTile": 512
+      },
+      "outputPrefix": "DEAS_test",
+      "positivePrompt": "a cat",
+      "recipeId": "checkpoint-text-to-image-diagnostic",
+      "refine": {
+        "denoise": 0.3,
+        "height": 1536,
+        "width": 1536
+      },
+      "sampler": "euler",
+      "scheduler": "normal",
+      "seed": 123,
+      "steps": 20,
+      "version": 1,
+      "width": 1024
+    },
+    "name": "inpaint-refine"
+  },
+  {
+    "graph": {
+      "1": {
+        "class_type": "CheckpointLoaderSimple",
+        "inputs": {
+          "ckpt_name": "sd/model.safetensors"
+        }
+      },
+      "2": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "1",
+            1
+          ],
+          "text": "a cat"
+        }
+      },
+      "3": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "1",
+            1
+          ],
+          "text": ""
+        }
+      },
+      "4": {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+          "batch_size": 1,
+          "height": 1024,
+          "width": 1024
+        }
+      },
+      "5": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "LSG",
+            0
+          ],
+          "latent_image": [
+            "4",
+            0
+          ],
+          "noise": [
+            "LSN",
+            0
+          ],
+          "sampler": [
+            "LS",
+            0
+          ],
+          "sigmas": [
+            "LSZ",
+            0
+          ]
+        }
+      },
+      "6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "MP3",
+            0
+          ],
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test",
+          "images": [
+            "PG",
+            0
+          ]
+        }
+      },
+      "B7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test_original",
+          "images": [
+            "MO6",
+            0
+          ]
+        }
+      },
+      "LS": {
+        "class_type": "DEAS_LyingSigmaSampler",
+        "inputs": {
+          "dishonesty_factor": -0.05,
+          "end_percent": 0.9,
+          "sampler": [
+            "LSQ",
+            0
+          ],
+          "start_percent": 0.1
+        }
+      },
+      "LSG": {
+        "class_type": "CFGGuider",
+        "inputs": {
+          "cfg": 7,
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ]
+        }
+      },
+      "LSN": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 123
+        }
+      },
+      "LSQ": {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+          "sampler_name": "euler"
+        }
+      },
+      "LSZ": {
+        "class_type": "BasicScheduler",
+        "inputs": {
+          "denoise": 1,
+          "model": [
+            "1",
+            0
+          ],
+          "scheduler": "normal",
+          "steps": 20
+        }
+      },
+      "MO6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "5",
+            0
+          ],
+          "vae": [
+            "1",
+            2
+          ]
+        }
+      },
+      "MP2": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 0.2,
+          "latent_image": [
+            "5",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 124,
+          "steps": 4
+        }
+      },
+      "MP3": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 0.2,
+          "latent_image": [
+            "MP2",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 125,
+          "steps": 4
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_ImagePostprocessGate",
+        "inputs": {
+          "baseline": [
+            "B7",
+            0
+          ],
+          "image": [
+            "6",
+            0
+          ]
+        }
+      }
+    },
+    "intent": {
+      "cfg": 7,
+      "checkpoint": "sd/model.safetensors",
+      "height": 1024,
+      "lyingSigma": {
+        "endPercent": 0.9,
+        "factor": -0.05,
+        "startPercent": 0.1
+      },
+      "multiPass": {
+        "denoise": 0.2,
+        "passes": 3,
+        "steps": 4
+      },
+      "negativePrompt": "",
+      "outputPrefix": "DEAS_test",
+      "positivePrompt": "a cat",
+      "recipeId": "checkpoint-text-to-image-diagnostic",
+      "sampler": "euler",
+      "scheduler": "normal",
+      "seed": 123,
+      "steps": 20,
+      "version": 1,
+      "width": 1024
+    },
+    "name": "lying-sigma"
+  },
+  {
+    "graph": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "split/model.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "5": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "G",
+            0
+          ],
+          "latent_image": [
+            "QI",
+            2
+          ],
+          "noise": [
+            "N",
+            0
+          ],
+          "sampler": [
+            "Q",
+            0
+          ],
+          "sigmas": [
+            "Z",
+            0
+          ]
+        }
+      },
+      "6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "MP2",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test",
+          "images": [
+            "PG",
+            0
+          ]
+        }
+      },
+      "B7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test_original",
+          "images": [
+            "MO6",
+            0
+          ]
+        }
+      },
+      "C": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "te.safetensors",
+          "type": "qwen_image"
+        }
+      },
+      "G": {
+        "class_type": "CFGGuider",
+        "inputs": {
+          "cfg": 7,
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "QI",
+            1
+          ],
+          "positive": [
+            "QI",
+            0
+          ]
+        }
+      },
+      "MO6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "5",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "MP2": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "G",
+            0
+          ],
+          "latent_image": [
+            "5",
+            0
+          ],
+          "noise": [
+            "MPN2",
+            0
+          ],
+          "sampler": [
+            "Q",
+            0
+          ],
+          "sigmas": [
+            "MPZ",
+            0
+          ]
+        }
+      },
+      "MPN2": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 124
+        }
+      },
+      "MPZ": {
+        "class_type": "ManualSigmas",
+        "inputs": {
+          "sigmas": "0.7, 0.4, 0"
+        }
+      },
+      "N": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 123
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_ImagePostprocessGate",
+        "inputs": {
+          "baseline": [
+            "B7",
+            0
+          ],
+          "image": [
+            "6",
+            0
+          ]
+        }
+      },
+      "Q": {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+          "sampler_name": "euler"
+        }
+      },
+      "QI": {
+        "class_type": "TextEncodeQwenImage21",
+        "inputs": {
+          "clip": [
+            "C",
+            0
+          ],
+          "images.image_1": [
+            "QR",
+            0
+          ],
+          "negative_prompt": "",
+          "prompt": "a cat",
+          "resolution": 0,
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "QR": {
+        "class_type": "ImageScale",
+        "inputs": {
+          "crop": "center",
+          "height": 1024,
+          "image": [
+            "RI0",
+            0
+          ],
+          "upscale_method": "lanczos",
+          "width": 1024
+        }
+      },
+      "RI0": {
+        "class_type": "LoadImage",
+        "inputs": {
+          "image": "ref.png"
+        }
+      },
+      "V": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "vae.safetensors"
+        }
+      },
+      "Z": {
+        "class_type": "ManualSigmas",
+        "inputs": {
+          "sigmas": "1, 0.9, 0.7, 0.4, 0"
+        }
+      }
+    },
+    "intent": {
+      "cfg": 7,
+      "checkpoint": "split/model.safetensors",
+      "diffusion": {
+        "clipType": "qwen_image",
+        "family": "qwen-image-2.1-turbo",
+        "textEncoder": "te.safetensors",
+        "vae": "vae.safetensors"
+      },
+      "family": "qwen-image-2.1-turbo",
+      "height": 1024,
+      "multiPass": {
+        "denoise": 0.4,
+        "passes": 2,
+        "sigmas": [
+          0.7,
+          0.4,
+          0
+        ],
+        "steps": 2
+      },
+      "nativeImageReference": {
+        "images": [
+          "ref.png"
+        ],
+        "method": "qwen-image-2.1"
+      },
+      "negativePrompt": "",
+      "outputPrefix": "DEAS_test",
+      "positivePrompt": "a cat",
+      "recipeId": "checkpoint-text-to-image-diagnostic",
+      "sampler": "euler",
+      "scheduler": "normal",
+      "seed": 123,
+      "sigmas": [
+        1,
+        0.9,
+        0.7,
+        0.4,
+        0
+      ],
+      "steps": 4,
+      "version": 1,
+      "width": 1024
+    },
+    "name": "fixed-schedule-reference"
+  },
+  {
+    "graph": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "split/model.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "2": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "C",
+            0
+          ],
+          "text": "a cat"
+        }
+      },
+      "3": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "C",
+            0
+          ],
+          "text": ""
+        }
+      },
+      "4": {
+        "class_type": "EmptyFlux2LatentImage",
+        "inputs": {
+          "batch_size": 1,
+          "height": 1024,
+          "width": 1024
+        }
+      },
+      "5": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "G",
+            0
+          ],
+          "latent_image": [
+            "4",
+            0
+          ],
+          "noise": [
+            "N",
+            0
+          ],
+          "sampler": [
+            "Q",
+            0
+          ],
+          "sigmas": [
+            "Z",
+            0
+          ]
+        }
+      },
+      "6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "MP2",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test",
+          "images": [
+            "PG",
+            0
+          ]
+        }
+      },
+      "B7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test_original",
+          "images": [
+            "MO6",
+            0
+          ]
+        }
+      },
+      "C": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "te.safetensors",
+          "type": "flux2"
+        }
+      },
+      "G": {
+        "class_type": "CFGGuider",
+        "inputs": {
+          "cfg": 7,
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "3",
+            0
+          ],
+          "positive": [
+            "2",
+            0
+          ]
+        }
+      },
+      "MO6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "5",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "MP2": {
+        "class_type": "SamplerCustomAdvanced",
+        "inputs": {
+          "guider": [
+            "G",
+            0
+          ],
+          "latent_image": [
+            "5",
+            0
+          ],
+          "noise": [
+            "MPN2",
+            0
+          ],
+          "sampler": [
+            "Q",
+            0
+          ],
+          "sigmas": [
+            "MPS",
+            1
+          ]
+        }
+      },
+      "MPN2": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 124
+        }
+      },
+      "MPS": {
+        "class_type": "SplitSigmas",
+        "inputs": {
+          "sigmas": [
+            "MPZ",
+            0
+          ],
+          "step": 16
+        }
+      },
+      "MPZ": {
+        "class_type": "Flux2Scheduler",
+        "inputs": {
+          "height": 1024,
+          "steps": 20,
+          "width": 1024
+        }
+      },
+      "N": {
+        "class_type": "RandomNoise",
+        "inputs": {
+          "noise_seed": 123
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_ImagePostprocessGate",
+        "inputs": {
+          "baseline": [
+            "B7",
+            0
+          ],
+          "image": [
+            "6",
+            0
+          ]
+        }
+      },
+      "Q": {
+        "class_type": "KSamplerSelect",
+        "inputs": {
+          "sampler_name": "euler"
+        }
+      },
+      "V": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "vae.safetensors"
+        }
+      },
+      "Z": {
+        "class_type": "Flux2Scheduler",
+        "inputs": {
+          "height": 1024,
+          "steps": 20,
+          "width": 1024
+        }
+      }
+    },
+    "intent": {
+      "cfg": 7,
+      "checkpoint": "split/model.safetensors",
+      "diffusion": {
+        "clipType": "flux2",
+        "family": "flux2",
+        "textEncoder": "te.safetensors",
+        "vae": "vae.safetensors"
+      },
+      "family": "flux2",
+      "height": 1024,
+      "multiPass": {
+        "denoise": 0.2,
+        "passes": 2,
+        "steps": 4
+      },
+      "negativePrompt": "",
+      "outputPrefix": "DEAS_test",
+      "positivePrompt": "a cat",
+      "recipeId": "checkpoint-text-to-image-diagnostic",
+      "sampler": "euler",
+      "scheduler": "normal",
+      "seed": 123,
+      "steps": 20,
+      "version": 1,
+      "width": 1024
+    },
+    "name": "family-scheduler"
+  },
+  {
+    "graph": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {
+          "unet_name": "split/model.safetensors",
+          "weight_dtype": "default"
+        }
+      },
+      "4": {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+          "batch_size": 1,
+          "height": 1024,
+          "width": 1024
+        }
+      },
+      "5": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 1,
+          "latent_image": [
+            "4",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "QI",
+            1
+          ],
+          "positive": [
+            "RY0",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 123,
+          "steps": 20
+        }
+      },
+      "6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "MP2",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test",
+          "images": [
+            "PG",
+            0
+          ]
+        }
+      },
+      "B7": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "DEAS_test_original",
+          "images": [
+            "MO6",
+            0
+          ]
+        }
+      },
+      "C": {
+        "class_type": "CLIPLoader",
+        "inputs": {
+          "clip_name": "te.safetensors",
+          "type": "krea2"
+        }
+      },
+      "MO6": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "5",
+            0
+          ],
+          "vae": [
+            "V",
+            0
+          ]
+        }
+      },
+      "MP2": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 7,
+          "denoise": 0.2,
+          "latent_image": [
+            "5",
+            0
+          ],
+          "model": [
+            "1",
+            0
+          ],
+          "negative": [
+            "QI",
+            1
+          ],
+          "positive": [
+            "RY0",
+            0
+          ],
+          "sampler_name": "euler",
+          "scheduler": "normal",
+          "seed": 124,
+          "steps": 4
+        }
+      },
+      "PG": {
+        "class_type": "DEAS_ImagePostprocessGate",
+        "inputs": {
+          "baseline": [
+            "B7",
+            0
+          ],
+          "image": [
+            "6",
+            0
+          ]
+        }
+      },
+      "QI": {
+        "class_type": "DEAS_ImagePromptEncode",
+        "inputs": {
+          "clip": [
+            "C",
+            0
+          ],
+          "image_1": [
+            "RI0",
+            0
+          ],
+          "negative_prompt": "",
+          "prompt": "a cat"
+        }
+      },
+      "RB0": {
+        "class_type": "SolidMask",
+        "inputs": {
+          "height": 1024,
+          "value": 0,
+          "width": 1024
+        }
+      },
+      "RG0": {
+        "class_type": "ConditioningSetMask",
+        "inputs": {
+          "conditioning": [
+            "RX0",
+            0
+          ],
+          "mask": [
+            "RM0",
+            0
+          ],
+          "set_cond_area": "default",
+          "strength": 1
+        }
+      },
+      "RI0": {
+        "class_type": "LoadImage",
+        "inputs": {
+          "image": "ref.png"
+        }
+      },
+      "RM0": {
+        "class_type": "MaskComposite",
+        "inputs": {
+          "destination": [
+            "RB0",
+            0
+          ],
+          "operation": "add",
+          "source": [
+            "RW0",
+            0
+          ],
+          "x": 0,
+          "y": 0
+        }
+      },
+      "RW0": {
+        "class_type": "SolidMask",
+        "inputs": {
+          "height": 1024,
+          "value": 1,
+          "width": 512
+        }
+      },
+      "RX0": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "C",
+            0
+          ],
+          "text": "a red door"
+        }
+      },
+      "RY0": {
+        "class_type": "ConditioningCombine",
+        "inputs": {
+          "conditioning_1": [
+            "QI",
+            0
+          ],
+          "conditioning_2": [
+            "RG0",
+            0
+          ]
+        }
+      },
+      "V": {
+        "class_type": "VAELoader",
+        "inputs": {
+          "vae_name": "vae.safetensors"
+        }
+      }
+    },
+    "intent": {
+      "cfg": 7,
+      "checkpoint": "split/model.safetensors",
+      "diffusion": {
+        "clipType": "krea2",
+        "family": "krea-2",
+        "textEncoder": "te.safetensors",
+        "vae": "vae.safetensors"
+      },
+      "family": "krea-2",
+      "height": 1024,
+      "multiPass": {
+        "denoise": 0.2,
+        "passes": 2,
+        "steps": 4
+      },
+      "nativeImageReference": {
+        "images": [
+          "ref.png"
+        ],
+        "method": "krea-2"
+      },
+      "negativePrompt": "",
+      "outputPrefix": "DEAS_test",
+      "positivePrompt": "a cat",
+      "recipeId": "checkpoint-text-to-image-diagnostic",
+      "regions": [
+        {
+          "area": {
+            "height": 1,
+            "width": 0.5,
+            "x": 0,
+            "y": 0
+          },
+          "prompt": "a red door"
+        }
+      ],
+      "sampler": "euler",
+      "scheduler": "normal",
+      "seed": 123,
+      "steps": 20,
+      "version": 1,
+      "width": 1024
+    },
+    "name": "regions-reference"
+  }
+]

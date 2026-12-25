@@ -13,7 +13,7 @@ const revise = (raw: object, m = movie(), o = outline(), mode: 'suggest' | 'writ
 
 test('the request holds the outline, the idea and the instruction, and never a file', () => {
   const m = addMedia(movie(), [{ path: '/in/secret.png', media: 'image', note: 'Anna' }]), o = outline();
-  o.plan.segments[0] = { ...o.plan.segments[0], inputs: [{ media: 0, role: 'reference' }] } as never;
+  o.plan.segments[0] = { ...o.plan.segments[0], inputs: [{ media: '/in/secret.png', role: 'reference' }] } as never;
   const r = reviseRequest(m, o, limits, 'suggest', ' make the ending happier ');
   for (const text of ['Anna chases Ben.', '"beat":"Ben escapes."', '"transition":"seamless"', '"media":"m1"', 'm1. picture — Anna', 'Instruction: make the ending happier']) assert.ok(r.user.includes(text), text);
   assert.ok(!`${r.system}${r.user}`.includes('secret'));
@@ -69,9 +69,9 @@ test('made and locked scenes keep length and transition, a locked one stays and 
 
 test('media stay with their scene unless the answer places them; none are placed unasked', () => {
   const m = addMedia(movie(), [{ path: '/in/a.png', media: 'image' }, { path: '/in/b.png', media: 'image' }]), o = outline();
-  o.plan.segments[1] = { ...o.plan.segments[1], inputs: [{ media: 0, role: 'reference' }] } as never;
+  o.plan.segments[1] = { ...o.plan.segments[1], inputs: [{ media: '/in/a.png', role: 'reference' }] } as never;
   const kept = revise({ segments: [{ from: 2 }, { from: 1, beat: 'x' }] }, m, o).revision!;
-  assert.deepEqual([kept.outline.plan.segments.map(s => s.inputs), kept.warnings], [[[{ media: 0, role: 'reference' }], undefined], []]);
+  assert.deepEqual([kept.outline.plan.segments.map(s => s.inputs), kept.warnings], [[[{ media: '/in/a.png', role: 'reference' }], undefined], []]);
   const placed = revise({ segments: [{ from: 1, inputs: [{ media: 'm2', role: 'first' }] }, { from: 2, inputs: [] }] }, m, o).revision!;
-  assert.deepEqual(placed.outline.plan.segments.map(s => s.inputs), [[{ media: 1, role: 'first' }], undefined]);
+  assert.deepEqual(placed.outline.plan.segments.map(s => s.inputs), [[{ media: '/in/b.png', role: 'first' }], undefined]);
 });

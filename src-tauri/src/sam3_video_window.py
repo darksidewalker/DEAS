@@ -602,6 +602,109 @@ def crop_box(mask, crop_factor, smooth=9):
     return tops, lefts, side, present
 
 
+def track_boxes(track):
+    """Per tracked object its box (left, top, right, bottom) in source pixels per frame, None where
+    absent. Read from the tracker's bit-packed low-resolution masks, so finding, skipping or drawing
+    a face never needs its full-size mask."""
+    import torch
+    packed = track.get("packed_masks")
+    if packed is None:
+        return []
+    height, width = track["orig_size"]
+    grid_h, grid_w = packed.shape[2], packed.shape[3] * 8
+    rows = packed.any(dim=3)
+    # [m, objects, byte columns] per bit, interleaved to one column per mask pixel (bit 0 first).
+    cols = torch.stack([((packed >> bit) & 1).any(dim=2) for bit in range(8)], dim=-1).flatten(2)
+    boxes = []
+    for obj in range(packed.shape[1]):
+        frames = []
+        for f in range(packed.shape[0]):
+            r = rows[f, obj].nonzero().flatten()
+            if not len(r):
+                frames.append(None)
+                continue
+            c = cols[f, obj].nonzero().flatten()
+            frames.append((int(c[0]) * width / grid_w, int(r[0]) * height / grid_h,
+                           (int(c[-1]) + 1) * width / grid_w, (int(r[-1]) + 1) * height / grid_h))
+        boxes.append(frames)
+    return boxes
+
+
+def box_heights(boxes):
+    return [round(b[3] - b[1]) for b in boxes if b is not None]
+
+
+def box_overlap(a, b):
+    """Intersection over union of two (left, top, right, bottom) boxes."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    both = w * h
+    return both / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - both)
+
+
+# A tracked face is the one that was unticked when their boxes agree this much on average, over at
+# least this share of the frames it is seen in.
+SKIP_OVERLAP = 0.4
+SKIP_SHARE = 0.25
+
+
+def parse_skip(text):
+    """Faces and frame ranges the user unticked in the preview: {"shots": [[first, end], ...],
+    "tracks": [[[frame, left, top, right, bottom], ...], ...]} in frames of the whole source."""
+    import json
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+        if not isinstance(data, dict) or not set(data) <= {"shots", "tracks"}:
+            raise ValueError("unknown fields")
+
+        def row(values, length):
+            if (not isinstance(values, list) or len(values) != length
+                    or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in values)):
+                raise ValueError("finite numbers expected")
+            return tuple(values)
+        shots = [row(shot, 2) for shot in data.get("shots", [])]
+        tracks = [sorted(row(box, 5) for box in track) for track in data.get("tracks", [])]
+        if any(end <= first for first, end in shots) or any(not track for track in tracks):
+            raise ValueError("empty range or face")
+    except (ValueError, TypeError) as error:
+        raise ValueError(f"DEAS_H3_FACE_REFINE: invalid skip selection: {error}") from error
+    return {"shots": shots, "tracks": tracks} if shots or tracks else None
+
+
+def skipped_shot(skip, first, end):
+    """Most of [first, end) lies in shots the user left out."""
+    covered = sum(max(0, min(end, b) - max(first, a)) for a, b in skip["shots"])
+    return covered * 2 > end - first
+
+
+def box_at(track, frame):
+    """Box of a sampled track at a frame, linear between its samples; None outside them."""
+    before = after = None
+    for sample in track:
+        if sample[0] <= frame:
+            before = sample
+        if sample[0] >= frame:
+            after = sample
+            break
+    if before is None or after is None:
+        return None
+    share = 0.0 if after[0] == before[0] else (frame - before[0]) / (after[0] - before[0])
+    return tuple(a + (b - a) * share for a, b in zip(before[1:], after[1:]))
+
+
+def skipped_face(skip, boxes, first):
+    """Whether these per-frame boxes (frame `first` onwards) follow a face the user left out."""
+    seen = [(first + f, box) for f, box in enumerate(boxes) if box is not None]
+    for track in skip["tracks"]:
+        shared = [box_overlap(box, other) for frame, box in seen if (other := box_at(track, frame)) is not None]
+        if shared and len(shared) >= SKIP_SHARE * len(seen) and sum(shared) / len(shared) >= SKIP_OVERLAP:
+            return True
+    return False
+
+
 def feather_mask(mask, radius):
     """Grow then soften a [m,h,w] mask by radius pixels so the stitch has no hard seam."""
     import torch.nn.functional as F
@@ -649,8 +752,40 @@ def check_strength(strength, steps, scheduler, colour_match):
 def refine_frames(images, offset, sam_model, sam_conditioning, detection_threshold, max_objects,
                   detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor,
                   feather, audio=None, audio_vae=None, min_face=0, subjects="all", still_image=False,
-                  strength=0.0, steps=0, scheduler="simple", colour_match=1.0):
-    """Refined copy of `images`, frames [offset, offset+n) of `audio`'s timeline (validated inputs).
+                  strength=0.0, steps=0, scheduler="simple", colour_match=1.0, skip=None, owned=False):
+    """`images` with refined faces, frames [offset, offset+n) of `audio`'s timeline (validated inputs).
+
+    The input stays untouched unless it is `owned` by the caller; without a refined face it is returned
+    as it is, so a full copy exists only when something changed, and only after all sampling.
+    """
+    patches = face_patches(images, offset, sam_model, sam_conditioning, detection_threshold, max_objects,
+                           detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor,
+                           feather, audio, audio_vae, min_face, subjects, still_image, strength, steps,
+                           scheduler, colour_match, skip)
+    if not patches:
+        return images
+    out = images if owned else images.clone()
+    for f in range(len(out)):
+        paste_faces(out[f], patches, f)
+    return out
+
+
+def paste_faces(frame, patches, index):
+    """Blend the refined faces of frame `index` into it, in place."""
+    for first, boxes, refined, alpha in patches:
+        if first <= index < first + len(boxes):
+            f = index - first
+            (t, l), side = boxes[f], refined.shape[1]
+            region = frame[t:t + side, l:l + side]
+            frame[t:t + side, l:l + side] = region * (1 - alpha[f]) + refined[f] * alpha[f]
+
+
+def face_patches(images, offset, sam_model, sam_conditioning, detection_threshold, max_objects,
+                 detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor,
+                 feather, audio=None, audio_vae=None, min_face=0, subjects="all", still_image=False,
+                 strength=0.0, steps=0, scheduler="simple", colour_match=1.0, skip=None):
+    """Refined faces of `images` as (first frame, (top, left) per frame, crops, blend masks), in paste
+    order. Only the crops are held, never a second copy of the frames.
 
     strength > 0 builds each face's own schedule (refine_sigmas, scaled by face_scale) and ignores
     `sigmas`; strength 0 samples the given `sigmas` as they are (older graphs)."""
@@ -663,30 +798,40 @@ def refine_frames(images, offset, sam_model, sam_conditioning, detection_thresho
     from comfy_extras.nodes_custom_sampler import SamplerCustomAdvanced
     from comfy_extras.nodes_minimax_h3 import temporal_shape, _encode_ref_audio
     boundaries = shot_boundaries(images, scene_threshold or None, "DEAS_H3_FACE_REFINE")
-    out = images.clone()
+    patches = []
     for first, end in zip(boundaries, boundaries[1:]):
         mm.throw_exception_if_processing_interrupted()
         if end - first < 5 and not still_image:
             _log.info("DEAS_H3FaceRefine shot=[%d,%d) skipped: shorter than H3's 5-frame minimum", first, end)
             continue
+        if skip and skipped_shot(skip, offset + first, offset + end):
+            _log.info("DEAS_H3FaceRefine shot=[%d,%d) skipped: left out in the face preview", first, end)
+            continue
         track = track_shot(images, first, end, sam_model, sam_conditioning, detection_threshold,
                            max_objects, detect_interval, "DEAS_H3_FACE_REFINE")
         packed = track.get("packed_masks")
-        objects = range(0 if packed is None else packed.shape[1])
+        boxes_of = track_boxes(track)
+        objects = []
+        for obj, boxes in enumerate(boxes_of):
+            tallest = max(box_heights(boxes), default=0)
+            if skip and skipped_face(skip, boxes, offset + first):
+                _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d skipped: left out in the face preview", first, end, obj)
+            elif tallest < max(1, min_face):
+                if tallest:
+                    _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d skipped: face %d px < minimum %d px",
+                              first, end, obj, tallest, min_face)
+            else:
+                objects.append(obj)
         if subjects == "primary" and len(objects) > 1:
             # Set bits of the bit-packed tracker masks = mask area per object; argmax keeps the lower index on ties.
             area = sum(((packed >> b) & 1).sum(dim=(0, 2, 3), dtype=torch.int64) for b in range(8))
-            objects = [int(area.argmax())]
+            objects = [max(objects, key=lambda obj: (int(area[obj]), -obj))]
             _log.info("DEAS_H3FaceRefine shot=[%d,%d) subjects=primary object=%d of %d", first, end, objects[0], len(area))
         for obj in objects:
             mm.throw_exception_if_processing_interrupted()
             mask = SAM3_TrackToMask.execute(track_data=track, object_indices=str(obj)).result[0].cpu() > 0.5
             box = crop_box(mask, crop_factor)
             if box is None:
-                continue
-            if face_height(mask) < min_face:
-                _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d skipped: face %d px < minimum %d px",
-                          first, end, obj, face_height(mask), min_face)
                 continue
             tops, lefts, side, present = box
             count = end - first
@@ -731,16 +876,14 @@ def refine_frames(images, offset, sam_model, sam_conditioning, detection_thresho
             boxes = list(zip(tops, lefts))
             refined = colour_matched(refined, images[first:end], mask, boxes, side, colour_match)
             reach = MASK_SMOOTH // 2
-            for f, (t, l) in enumerate(boxes):
-                # The tracked face of the neighbouring frames, seen through this frame's box.
-                around = mask[max(0, f - reach):min(count, f + reach + 1), t:t + side, l:l + side]
-                alpha = feather_mask(around, feather).mean(dim=0)[..., None]
-                region = out[first + f, t:t + side, l:l + side]
-                out[first + f, t:t + side, l:l + side] = region * (1 - alpha) + refined[f] * alpha
+            # The tracked face of the neighbouring frames, seen through each frame's box.
+            alpha = torch.stack([feather_mask(mask[max(0, f - reach):min(count, f + reach + 1), t:t + side, l:l + side],
+                                              feather).mean(dim=0)[..., None] for f, (t, l) in enumerate(boxes)])
+            patches.append((first, boxes, refined, alpha))
             del crop, video, sound, latent, sampled, refined, alpha
         del track, packed
     mm.throw_exception_if_processing_interrupted()
-    return out
+    return patches
 
 
 class H3FaceRefine:
@@ -915,6 +1058,31 @@ def _saver_schema():
     return schema
 
 
+def _publish(stream, house, decode, shape, audio, depth, rate, saver, check, tag):
+    """The house saver's encoding of a frame-by-frame decode, with this node's own saver inputs."""
+    return stream.publish(decode, shape, audio, depth, house=house, codec=saver["codec"],
+                          container=saver["container"], frame_rate=float(rate), quality=saver["quality"],
+                          save_metadata=saver["save_metadata"], filename_prefix=saver["filename_prefix"],
+                          save_output=saver["save_output"], crop_to_audio=saver.get("crop_to_audio", False),
+                          audio_codec=saver.get("audio_codec", "Auto"), audio_bitrate=saver.get("audio_bitrate", "192k"),
+                          save_first_frame=saver.get("save_first_frame", False),
+                          save_last_frame=saver.get("save_last_frame", False), seed=saver.get("seed"),
+                          prompt=saver.get("prompt"), extra_pnginfo=saver.get("extra_pnginfo"),
+                          interrupt=check, log_tag=tag)
+
+
+def refine_windows(width, height, total, max_objects, tag):
+    """Frame windows of a refinement (and of its preview, which must see the same shots and faces)."""
+    length = stream_window_frames(width, height, max_objects, available_memory())
+    # A refine window must hold both crossfades plus H3's 5-frame minimum shot.
+    least = min(total, 2 * STREAM_OVERLAP + 5)
+    if length < least:
+        raise MemoryError(f"{tag}: not enough free RAM for even a {least}-frame window at {width}x{height} "
+                          f"({window_estimate(width, height, least, max_objects)} bytes planned); "
+                          "close other programs or lower the video resolution")
+    return stream_windows(total, length, STREAM_OVERLAP)
+
+
 def stream_source_save(video, start_seconds, duration_seconds, max_objects, saver, refine=None,
                        tag="DEAS_SOURCE_STREAM"):
     """Encode [start, start+duration) of a managed input video window by window; with `refine`
@@ -934,14 +1102,14 @@ def stream_source_save(video, start_seconds, duration_seconds, max_objects, save
     if refine is not None:
         check_refine(fps, refine["crop_factor"], refine["feather"], None, None, refine["subjects"], False, total)
     overlap = STREAM_OVERLAP if refine is not None else 0
-    length = stream_window_frames(width, height, max_objects, available_memory())
-    # A refine window must hold both crossfades plus H3's 5-frame minimum shot.
-    least = min(total, 2 * overlap + 5 if refine is not None else 1)
-    if length < least:
-        raise MemoryError(f"{tag}: not enough free RAM for even a {least}-frame window at {width}x{height} "
-                          f"({window_estimate(width, height, least, max_objects)} bytes planned); "
-                          "close other programs or lower the video resolution")
-    windows = stream_windows(total, length, overlap)
+    if refine is not None:
+        windows = refine_windows(width, height, total, max_objects, tag)
+    else:
+        length = stream_window_frames(width, height, max_objects, available_memory())
+        if length < 1:
+            raise MemoryError(f"{tag}: not enough free RAM for a single {width}x{height} frame; "
+                              "close other programs or lower the video resolution")
+        windows = stream_windows(total, length, overlap)
     _log.info("%s frames=%d windows=%d window_frames=%d overlap=%d %dx%d", tag, total, len(windows),
               windows[0][1] - windows[0][0], overlap, width, height)
     audio_value = window_audio(meta["path"], meta["start"], meta["duration"], interrupt)
@@ -982,7 +1150,8 @@ def stream_source_save(video, start_seconds, duration_seconds, max_objects, save
             out = frames(a, b)
             if refine is not None:
                 _log.info("%s window %d/%d frames [%d,%d)", tag, index + 1, len(windows), a, b)
-                out = refine_frames(out, a, audio=audio_value, **refine)
+                # This window was decoded for the refinement alone: no second copy of it.
+                out = refine_frames(out, a, audio=audio_value, owned=True, **refine)
             done = 0
             if tail is not None:
                 # The previous window refined these frames too: fade from its result to this one.
@@ -1001,15 +1170,7 @@ def stream_source_save(video, start_seconds, duration_seconds, max_objects, save
     if depth is None:
         # Probing pixel depth would refine everything twice: follow the source's coded depth.
         depth = 8 if saver["codec"] == "Auto" or probe.get_bit_depth() <= 8 else 10
-    return stream.publish(decode, shape, audio, depth, house=house, codec=saver["codec"],
-                          container=saver["container"], frame_rate=float(fps), quality=saver["quality"],
-                          save_metadata=saver["save_metadata"], filename_prefix=saver["filename_prefix"],
-                          save_output=saver["save_output"], crop_to_audio=saver.get("crop_to_audio", False),
-                          audio_codec=saver.get("audio_codec", "Auto"), audio_bitrate=saver.get("audio_bitrate", "192k"),
-                          save_first_frame=saver.get("save_first_frame", False),
-                          save_last_frame=saver.get("save_last_frame", False), seed=saver.get("seed"),
-                          prompt=saver.get("prompt"), extra_pnginfo=saver.get("extra_pnginfo"),
-                          interrupt=check_export, log_tag=tag)
+    return _publish(stream, house, decode, shape, audio, depth, fps, saver, check_export, tag)
 
 
 SAVER_KEYS = ("codec", "container", "bit_depth", "quality", "save_metadata", "filename_prefix", "save_output",
@@ -1071,7 +1232,9 @@ class H3FaceRefineStreamSave:
                               "min_face": refine["optional"]["min_face"],
                               "subjects": refine["optional"]["subjects"],
                               **{name: refine["optional"][name] for name in REFINE_STRENGTH},
-                              "baseline": ("STRING", {"default": "", "forceInput": True})}
+                              "baseline": ("STRING", {"default": "", "forceInput": True}),
+                              # Faces and shots the user left out in the preview (parse_skip).
+                              "skip": ("STRING", {"default": ""})}
         return schema
     RETURN_TYPES = ("IMAGE", "STRING")
     RETURN_NAMES = ("frames", "filename")
@@ -1093,7 +1256,7 @@ class H3FaceRefineStreamSave:
     def save(self, video, start_seconds, duration_seconds, max_objects, sam_model, sam_conditioning,
              detection_threshold, detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae,
              crop_factor, feather, audio_vae=None, min_face=0, subjects="all", baseline="",
-             strength=0.0, steps=0, scheduler="simple", colour_match=1.0, **saver):
+             strength=0.0, steps=0, scheduler="simple", colour_match=1.0, skip="", **saver):
         self.check_lazy_status(baseline=baseline)
         check_strength(strength, steps, scheduler, colour_match)
         unknown = set(saver) - set(SAVER_KEYS)
@@ -1105,9 +1268,293 @@ class H3FaceRefineStreamSave:
                   "guider": guider, "sampler": sampler, "sigmas": sigmas, "vae": vae,
                   "crop_factor": crop_factor, "feather": feather, "audio_vae": audio_vae,
                   "min_face": min_face, "subjects": subjects, "strength": strength, "steps": steps,
-                  "scheduler": scheduler, "colour_match": colour_match}
+                  "scheduler": scheduler, "colour_match": colour_match, "skip": parse_skip(skip)}
         return stream_source_save(video, start_seconds, duration_seconds, max_objects, saver, refine,
                                   tag="DEAS_FACE_REFINE_STREAM")
+
+
+REFINE_TAG = "DEAS_FACE_REFINE_SAVE"
+REFINE_SAVE_LAZY = ("images", "audio", *REFINE_LAZY)
+
+
+class H3FaceRefineSave:
+    """Processed product of a generation's face refinement when nothing else follows it: the faces are
+    refined on the decoded frames and blended in one frame at a time on the way into the encoder, so
+    the refined video never exists as a second full-length frame tensor."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        import copy
+        schema = _saver_schema()
+        refine = H3FaceRefine.INPUT_TYPES()
+
+        def spec(name, value):
+            return (value[0], {**(value[1] if len(value) > 1 else {}), "lazy": True}) if name in REFINE_SAVE_LAZY else value
+        frame_rate = copy.deepcopy(_stream_module()._pack().DaSiWa_EnhancedVideoCombine.INPUT_TYPES()["required"]["frame_rate"])
+        schema["required"] = {"frame_rate": frame_rate, "baseline": ("STRING", {"forceInput": True}),
+                              **{name: spec(name, value) for name, value in refine["required"].items()},
+                              **schema["required"]}
+        schema["optional"] = {**schema["optional"],
+                              **{name: spec(name, value) for name, value in refine["optional"].items() if name != "still_image"}}
+        return schema
+    RETURN_TYPES = ("IMAGE", "STRING")
+    RETURN_NAMES = ("frames", "filename")
+    FUNCTION = "save"
+    OUTPUT_NODE = True
+    CATEGORY = "DEAS/internal"
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
+
+    def check_lazy_status(self, baseline=None, **kwargs):
+        if baseline is None:
+            return ["baseline"]
+        if not isinstance(baseline, str) or (baseline and not Path(baseline).is_file()):
+            raise ValueError(f"{REFINE_TAG}: baseline must be a completed file before refinement")
+        return [name for name in REFINE_SAVE_LAZY if name in kwargs and kwargs[name] is None]
+
+    def save(self, images, frame_rate, baseline, fps, sam_model, sam_conditioning, detection_threshold, max_objects,
+             detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor, feather,
+             audio=None, audio_vae=None, min_face=0, subjects="all", strength=0.0, steps=0, scheduler="simple",
+             colour_match=1.0, **saver):
+        import comfy.model_management as mm
+        self.check_lazy_status(baseline=baseline)
+        unknown = set(saver) - set(SAVER_KEYS)
+        if unknown:
+            raise ValueError(f"{REFINE_TAG}: unknown inputs {sorted(unknown)}")
+        check_refine(fps, crop_factor, feather, audio, audio_vae, subjects, False, len(images))
+        check_strength(strength, steps, scheduler, colour_match)
+        stream = _stream_module()
+        house = stream._pack()
+        # Same depth rule as the streamed post chain: the frames are unquantized floats.
+        depth = {"8-bit": 8, "10-bit": 10}.get(saver["bit_depth"])
+        if depth is None:
+            depth = 8 if saver["codec"] == "Auto" else house.detect_bit_depth(images)
+        patches = face_patches(images, 0, sam_model, sam_conditioning, detection_threshold, max_objects,
+                               detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor,
+                               feather, audio, audio_vae, min_face, subjects, False, strength, steps, scheduler,
+                               colour_match)
+        count, height, width = images.shape[:3]
+        sound, _ = house._audio_file(audio)
+
+        def decode(sink):
+            for f in range(count):
+                # clamp() copies: the decoded frames belong to the Original and stay as they are.
+                frame = images[f, ..., :3].float().clamp(0, 1)
+                paste_faces(frame, patches, f)
+                sink[:, :, f:f + 1, :, :].copy_(
+                    frame.clamp(0, 1).permute(2, 0, 1).reshape(1, 3, 1, height, width).contiguous())
+            sink.finish()
+        return _publish(stream, house, decode, (1, 3, count, height, width), sound, depth, frame_rate, saver,
+                        mm.throw_exception_if_processing_interrupted, REFINE_TAG)
+
+
+PREVIEW_TAG = "DEAS_H3_FACE_PREVIEW"
+PREVIEW_KEY = "deas_face_tracks"  # PNG text entry the interface reads the faces from
+PREVIEW_TILE = 160
+PREVIEW_SAMPLES = 3  # pictures per face: first, middle and last sighting
+PREVIEW_COLUMNS = 4  # faces per row of the sheet
+PREVIEW_FACES = 128
+PREVIEW_STRIDE = 12  # frames between the boxes handed to the refinement, which interpolates
+
+
+def join_shots(known, first, end, window_start):
+    """Index of shot [first, end) in the clip's shot list, extended across overlapping windows."""
+    for index, shot in enumerate(known):
+        if shot[0] == first or (first == window_start and shot[0] <= first < shot[1]):
+            if end > shot[1]:
+                index = len(known) - 1
+                known[index][1] = max(known[index][1], end)
+            return index
+    known.append([first, end])
+    return len(known) - 1
+
+
+def join_face(faces, shot, boxes, taken):
+    """The face of an earlier window that these {frame: box} continue, or None."""
+    best, found = 0.5, None
+    for face in faces:
+        if face["shot"] != shot or id(face) in taken:
+            continue
+        shared = [box_overlap(box, face["boxes"][frame]) for frame, box in boxes.items() if frame in face["boxes"]]
+        score = sum(shared) / len(shared) if shared else 0.0
+        if score > best:
+            best, found = score, face
+    return found
+
+
+def face_tile(frame, box):
+    """uint8 [TILE, TILE, 3] picture of a face with its surroundings."""
+    import comfy.utils
+    height, width = frame.shape[:2]
+    side = min(max(16, round(2 * max(box[2] - box[0], box[3] - box[1]))), height, width)
+    top = min(max(round((box[1] + box[3] - side) / 2), 0), height - side)
+    left = min(max(round((box[0] + box[2] - side) / 2), 0), width - side)
+    crop = frame[top:top + side, left:left + side, :3].float().movedim(-1, 0)[None]
+    small = comfy.utils.common_upscale(crop, PREVIEW_TILE, PREVIEW_TILE, "area", "disabled")[0].movedim(0, -1)
+    return (small.clamp(0, 1) * 255).round().byte().cpu()
+
+
+def find_faces(windows, read, track):
+    """(shots, faces) of a clip read in overlapping windows: `read(a, b)` gives the frames,
+    `track(images)` yields (first, end, per-object boxes) per shot of them."""
+    shots, faces = [], []
+    for a, b in windows:
+        images, taken = read(a, b), set()
+        for start, end, objects in track(images):
+            shot = join_shots(shots, a + start, a + end, a)
+            for boxes in objects:
+                seen = {a + start + f: box for f, box in enumerate(boxes) if box is not None}
+                if not seen:
+                    continue
+                face = join_face(faces, shot, seen, taken)
+                if face is None:
+                    face = {"shot": shot, "boxes": {}, "tiles": {}}
+                    faces.append(face)
+                taken.add(id(face))
+                frames = sorted(seen)
+                for frame in {frames[0], frames[len(frames) // 2], frames[-1]}:
+                    face["tiles"][frame] = face_tile(images[frame - a], seen[frame])
+                face["boxes"].update(seen)
+        del images
+    return shots, faces
+
+
+def face_report(face):
+    """What the interface shows and hands back for one face (frames of the whole source)."""
+    frames = sorted(face["boxes"])
+    kept = [f for n, f in enumerate(frames) if n % PREVIEW_STRIDE == 0 or f == frames[-1]]
+    heights = sorted(box_heights(face["boxes"].values()))
+    return {"shot": face["shot"], "first": frames[0], "last": frames[-1], "seen": len(frames),
+            "height": heights[-1], "median": heights[len(heights) // 2],
+            "boxes": [[f, *(round(v, 1) for v in face["boxes"][f])] for f in kept]}
+
+
+class H3FacePreview:
+    """Read-only look at the faces a standalone refinement would find: same windows, shots and tracker
+    settings, one row of pictures per face in a contact sheet. The face list travels in the PNG."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        refine = H3FaceRefine.INPUT_TYPES()["required"]
+        return {"required": {
+            "video": ("VIDEO",),
+            "sam_model": ("MODEL",),
+            "sam_conditioning": ("CONDITIONING",),
+            **{name: refine[name] for name in ("detection_threshold", "max_objects", "detect_interval", "scene_threshold")},
+            "filename_prefix": ("STRING", {"default": "DEAS/SAM3/faces"}),
+        }}
+    RETURN_TYPES = ()
+    FUNCTION = "preview"
+    OUTPUT_NODE = True
+    CATEGORY = "DEAS/internal"
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
+
+    def preview(self, video, sam_model, sam_conditioning, detection_threshold, max_objects, detect_interval,
+                scene_threshold, filename_prefix):
+        import json
+        import folder_paths
+        import torch
+        import comfy.utils
+        import comfy.model_management as mm
+        from PIL import Image, ImageDraw
+        from PIL.PngImagePlugin import PngInfo
+        probe = open_window(video, 0, 0, max_objects, admit=False)
+        meta = probe.source
+        fps, total = meta["fps"], int(round(meta["duration"] * meta["fps"]))
+        # The refinement's own source rules: a preview of a clip it refuses would be no help.
+        check_refine(fps, 1.2, 0, None, None, "all", False, total)
+        windows = refine_windows(meta["width"], meta["height"], total, max_objects, PREVIEW_TAG)
+        progress = comfy.utils.ProgressBar(len(windows))
+
+        def read(a, b):
+            mm.throw_exception_if_processing_interrupted()
+            _log.info("%s frames [%d,%d) of %d", PREVIEW_TAG, a, b, total)
+            part = open_window(video, float(Fraction(a) / fps), float(Fraction(b - a) / fps), max_objects)
+            return part.get_components().images
+
+        def track(images):
+            edges = shot_boundaries(images, scene_threshold or None, PREVIEW_TAG)
+            for first, end in zip(edges, edges[1:]):
+                mm.throw_exception_if_processing_interrupted()
+                # Shots below H3's 5-frame minimum are never refined.
+                yield first, end, [] if end - first < 5 else track_boxes(track_shot(
+                    images, first, end, sam_model, sam_conditioning, detection_threshold, max_objects,
+                    detect_interval, PREVIEW_TAG))
+            progress.update(1)
+
+        shots, faces = find_faces(windows, read, track)
+        faces.sort(key=lambda face: (face["shot"], min(face["boxes"]), -max(box_heights(face["boxes"].values()))))
+        found, faces = len(faces), faces[:PREVIEW_FACES]
+        columns = min(PREVIEW_COLUMNS, max(1, len(faces)))
+        rows = max(1, math.ceil(len(faces) / columns))
+        sheet = torch.zeros(rows * PREVIEW_TILE, columns * PREVIEW_SAMPLES * PREVIEW_TILE, 3, dtype=torch.uint8)
+        for n, face in enumerate(faces):
+            frames = sorted(face["tiles"])
+            for k, frame in enumerate((frames[0], frames[len(frames) // 2], frames[-1])):
+                y, x = n // columns * PREVIEW_TILE, (n % columns * PREVIEW_SAMPLES + k) * PREVIEW_TILE
+                sheet[y:y + PREVIEW_TILE, x:x + PREVIEW_TILE] = face["tiles"][frame]
+        picture = Image.fromarray(sheet.numpy())
+        draw = ImageDraw.Draw(picture)
+        for n in range(len(faces)):
+            y, x = n // columns * PREVIEW_TILE, n % columns * PREVIEW_SAMPLES * PREVIEW_TILE
+            draw.rectangle((x, y, x + 9 + 7 * len(str(n + 1)), y + 15), fill=(0, 0, 0))
+            draw.text((x + 5, y + 2), str(n + 1), fill=(255, 255, 255))
+        info = PngInfo()
+        info.add_text(PREVIEW_KEY, json.dumps({
+            "version": 1, "fps": float(fps), "frames": total, "width": meta["width"], "height": meta["height"],
+            "tile": PREVIEW_TILE, "samples": PREVIEW_SAMPLES, "columns": columns, "found": found,
+            "shots": shots, "faces": [face_report(face) for face in faces]}, separators=(",", ":")))
+        folder, name, counter, subfolder, _ = folder_paths.get_save_image_path(
+            filename_prefix, folder_paths.get_output_directory(), picture.width, picture.height)
+        filename = f"{name}_{counter:05}_.png"
+        picture.save(os.path.join(folder, filename), pnginfo=info)
+        _log.info("%s shots=%d faces=%d", PREVIEW_TAG, len(shots), found)
+        return {"ui": {"images": [{"filename": filename, "subfolder": subfolder, "type": "output"}]}}
+
+
+H3_MAX_FRAMES = 362  # H3's longest 17k+5 clip, 15 s at 24 fps
+
+
+class H3SourceClip:
+    """An existing video as an H3 baseline for a second pass: its frames held to H3's 17k+5 grid by
+    repeating the last one, its soundtrack and its own frame count (to cut the padding off again)."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"video": ("VIDEO",)}}
+    RETURN_TYPES = ("IMAGE", "AUDIO", "INT")
+    RETURN_NAMES = ("images", "audio", "frames")
+    FUNCTION = "load"
+    CATEGORY = "DEAS/internal"
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
+
+    def load(self, video):
+        import torch
+        tag = "DEAS_H3_SOURCE_CLIP"
+        clip = open_window(video, 0, 0, 1, include_audio=True)
+        meta = clip.source
+        count = int(round(meta["duration"] * meta["fps"]))
+        if meta["fps"] != H3_FPS:
+            raise ValueError(f"{tag}: MiniMax H3 works at 24 fps only; this video has {float(meta['fps']):g} fps")
+        if meta["width"] % 32 or meta["height"] % 32:
+            raise ValueError(f"{tag}: MiniMax H3 needs a width and height in steps of 32 pixels; this video is "
+                             f"{meta['width']}x{meta['height']}")
+        if count > H3_MAX_FRAMES:
+            raise ValueError(f"{tag}: at most {H3_MAX_FRAMES} frames (15 s) in one pass; this video has {count}. "
+                             "Cut it first")
+        parts = clip.get_components()
+        images = parts.images[..., :3]
+        # Three jerk steps of the De-rope oracle need more than H3's shortest clip.
+        length = max(22, 5 + 17 * math.ceil(max(0, count - 5) / 17))
+        if length > count:
+            images = torch.cat([images, images[-1:].expand(length - count, -1, -1, -1)])
+        _log.info("%s %dx%d frames=%d padded=%d", tag, meta["width"], meta["height"], count, length)
+        return (images, parts.audio, count)
 
 
 ENHANCE_TAG = "DEAS_VIDEO_ENHANCE_STREAM"
@@ -1515,15 +1962,7 @@ def _stream_enhance(windows, read_audio, source, depth, saver, upscale_model, in
             raise ValueError(f"{tag}: wrote {position} of {frames_out} frames")
         sink.finish()
 
-    return stream.publish(decode, shape, audio, depth, house=house, codec=saver["codec"],
-                          container=saver["container"], frame_rate=float(fps * multiplier), quality=saver["quality"],
-                          save_metadata=saver["save_metadata"], filename_prefix=saver["filename_prefix"],
-                          save_output=saver["save_output"], crop_to_audio=saver.get("crop_to_audio", False),
-                          audio_codec=saver.get("audio_codec", "Auto"), audio_bitrate=saver.get("audio_bitrate", "192k"),
-                          save_first_frame=saver.get("save_first_frame", False),
-                          save_last_frame=saver.get("save_last_frame", False), seed=saver.get("seed"),
-                          prompt=saver.get("prompt"), extra_pnginfo=saver.get("extra_pnginfo"),
-                          interrupt=check_export, log_tag=tag)
+    return _publish(stream, house, decode, shape, audio, depth, fps * multiplier, saver, check_export, tag)
 
 
 POST_TAG = "DEAS_VIDEO_POST_STREAM"
@@ -1652,5 +2091,7 @@ class VideoEnhanceStreamSave:
 NODE_CLASS_MAPPINGS = {"DEAS_SAM3VideoWindow": SAM3VideoWindow, "DEAS_SAM3ShotMask": SAM3ShotMask,
                        "DEAS_H3FaceRefine": H3FaceRefine, "DEAS_SourceVideoStreamSave": SourceVideoStreamSave,
                        "DEAS_H3FaceRefineStreamSave": H3FaceRefineStreamSave,
+                       "DEAS_H3FaceRefineSave": H3FaceRefineSave, "DEAS_H3FacePreview": H3FacePreview,
+                       "DEAS_H3SourceClip": H3SourceClip,
                        "DEAS_VideoEnhanceStreamSave": VideoEnhanceStreamSave,
                        "DEAS_VideoPostStreamSave": VideoPostStreamSave}

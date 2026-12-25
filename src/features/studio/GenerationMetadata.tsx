@@ -10,7 +10,7 @@ import { isImageIntent, type JobStatus } from '../../lib/jobs';
 import { useI18n } from '../../i18n/I18nProvider';
 import { generationDuration } from './generationDuration';
 import { composeParameters, savedParameters } from '../../lib/copyParameters';
-import { regionText } from './RunPlan';
+import { multiPassText, regionText } from './RunPlan';
 
 function CopyBar({prompt,negative,parameters,reconstructed}:{prompt?:string;negative?:string;parameters:string|null;reconstructed:boolean}) {
  const {t}=useI18n();const [status,setStatus]=useState<'copied'|'reconstructed'|'failed'|null>(null);
@@ -73,6 +73,7 @@ export function GenerationMetadata({job,media=null,onRestore}:{job:JobStatus|nul
    {row('studio.run.video.settings',JSON.stringify(v.family==='ltx-2'?v.ltx:v.family==='wan'?v.wan:{...v.h3,references:v.h3.references.map(r=>r.image)}))}
    {v.latentUpscale&&<>{row('studio.run.latent.model',v.latentUpscale.model)}{row('studio.run.dock.post',JSON.stringify(v.latentUpscale))}{row('studio.run.latent.enabled',`${latentOutputSize(v.family,v,v.latentUpscale).width} × ${latentOutputSize(v.family,v,v.latentUpscale).height}`)}</>}
    {audioRow}
+   {v.multiPass&&row('studio.run.opt.multiPass',multiPassText(v.multiPass,t))}
    {v.faceRefine&&row('studio.samVideo.title',JSON.stringify(v.faceRefine))}
    {v.videoPost&&row('studio.tve.post.title',`${describeVideoPost(v.videoPost)} · ${videoPostFrameRate(v.frameRate,v.videoPost)} fps`)}
    {timing}{job?.appVersion&&row('studio.run.metadata.version',job?.appVersion)}
@@ -93,6 +94,7 @@ export function GenerationMetadata({job,media=null,onRestore}:{job:JobStatus|nul
    {!!i.loras?.length&&row('studio.run.loras',i.loras.map(l=>`${l.name} (${l.strength}${'target' in l&&l.target?` · ${t(`studio.run.video.loraTarget.${l.target}`)}`:''})`).join(', '))}
    {!!i.dials?.length&&row('studio.run.dock.dials',i.dials.map(d=>`${d.dial} (${d.strength})`).join(', '))}
    {i.inputImage&&<>{row('studio.run.pipe.input',i.inputImage)}{row('studio.run.denoise',i.denoise)}</>}
+   {i.multiPass&&row('studio.run.opt.multiPass',multiPassText(i.multiPass,t))}
    {i.faceRefine&&row('studio.samVideo.title',JSON.stringify(i.faceRefine))}
    {i.maskBlur!=null&&row('studio.run.maskBlur',i.maskBlur)}
    {i.inpaintCrop&&row('studio.run.inpaintOnlyMasked',`${i.inpaintCrop.x}, ${i.inpaintCrop.y} · ${i.inpaintCrop.width} × ${i.inpaintCrop.height} → ${i.inpaintCrop.targetWidth} × ${i.inpaintCrop.targetHeight}`)}

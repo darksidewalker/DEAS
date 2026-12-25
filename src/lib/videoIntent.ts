@@ -1,4 +1,5 @@
 import type { H3FaceRefineBlock } from './sam3';
+import type { MultiPassBlock } from './multiPass';
 import type { VideoPreviewConfig } from './videoPreview';
 import type { AudioEnhanceIntent } from './audioEnhance';
 import type { RunOptions } from './execution';
@@ -59,8 +60,9 @@ export interface VideoPost {
  rtx?:{ denoise?:RtxQuality; deblur?:RtxQuality; upscale?:{ mode:typeof rtxUpscaleModes[number]; quality:RtxQuality; scale:number }; chunkFrames?:number };
  frameGeneration?:{ engine:'rtx'; multiplier:number; mode:typeof frameGenModes[number] }|{ engine:'rife'; multiplier:number; model:string };
  /** MiniMax H3 de-rope second pass (generation only, never TVE); `lora` = turbo pass, absent = base model. */
- derope?:{ preset:DeropePreset; inject:typeof deropeInjects[number]; lora?:string; keepBackground?:boolean; distilled?:true };
+ derope?:DeropeBlock;
 }
+export interface DeropeBlock { preset:DeropePreset; inject:typeof deropeInjects[number]; lora?:string; keepBackground?:boolean; distilled?:true }
 /** Whether the Stream control can run this chain window by window from the decoded frames (PLAN P-02d):
  * model upscale or RelayVSR with optional RIFE. One mirror of `jobs_video_post.rs::post_streamable`
  * (RTX refine/frame generation, Seamless loop and De-rope need the whole clip). */
@@ -106,7 +108,7 @@ export const isVideoPost=(v:unknown):v is VideoPost=>{
 };
 /** Output frame rate of a post chain; frame generation multiplies the source cadence. */
 export const videoPostFrameRate=(fps:number,post:VideoPost|undefined)=>fps*(post?.frameGeneration?.multiplier??1);
-interface VideoBase { readonly streamDecode?:true; readonly faceRefine?:H3FaceRefineBlock; readonly enhancedPreview?:VideoPreviewConfig; readonly audioEnhance?:AudioEnhanceIntent; readonly recipeId:'video-generation'; readonly version:1; readonly positivePrompt:string; readonly negativePrompt:string; readonly model:string; readonly textEncoder:string; readonly vae:string; readonly seed:number; readonly width:number; readonly height:number; readonly frames:number; readonly frameRate:number; readonly steps:number; readonly cfg:number; readonly sampler:string; readonly scheduler:string; readonly outputPrefix:string; readonly output:Omit<VideoOutput,'imageFormat'|'imageCompression'>; readonly firstFrame?:string; readonly lastFrame?:string; readonly sourceVideo?:string; readonly loras?:readonly {name:string;strength:number;target?:'high'|'low'}[]; readonly options?:RunOptions; readonly chunks?:number; readonly videoPost?:VideoPost }
+interface VideoBase { readonly multiPass?:MultiPassBlock; readonly streamDecode?:true; readonly faceRefine?:H3FaceRefineBlock; readonly enhancedPreview?:VideoPreviewConfig; readonly audioEnhance?:AudioEnhanceIntent; readonly recipeId:'video-generation'; readonly version:1; readonly positivePrompt:string; readonly negativePrompt:string; readonly model:string; readonly textEncoder:string; readonly vae:string; readonly seed:number; readonly width:number; readonly height:number; readonly frames:number; readonly frameRate:number; readonly steps:number; readonly cfg:number; readonly sampler:string; readonly scheduler:string; readonly outputPrefix:string; readonly output:Omit<VideoOutput,'imageFormat'|'imageCompression'>; readonly firstFrame?:string; readonly lastFrame?:string; readonly sourceVideo?:string; readonly loras?:readonly {name:string;strength:number;target?:'high'|'low'}[]; readonly options?:RunOptions; readonly chunks?:number; readonly videoPost?:VideoPost }
 /** Optional `DaSiWaH3TiledUpscale` inputs; omitted keys keep the node defaults in `h3LatentDefaults`. */
 export interface H3LatentAdvanced { cfg?:number; scheduler?:string; precision?:'auto'|'bf16'|'fp16'|'fp32'; memoryBudgetMb?:number; spatialTiling?:boolean; temporalChunking?:boolean; spikeGuard?:boolean; guardSensitivity?:number; guardStrength?:number; guardMode?:'burn_direction'|'both'; memoryPlanning?:boolean; memoryReservePct?:number; continuitySoftRefine?:boolean; continuityMaskStrength?:number; sharpness?:number; temporalJoin?:'prefix'|'crossfade'; tileReferences?:'full'|'crop_video'|'crop_all'; weightResidency?:'auto'|'keep'|'stream'; maxResidentGb?:number }
 export const h3LatentDefaults:Required<H3LatentAdvanced>={cfg:1,scheduler:'simple',precision:'auto',memoryBudgetMb:0,spatialTiling:true,temporalChunking:true,spikeGuard:false,guardSensitivity:4.3,guardStrength:1,guardMode:'burn_direction',memoryPlanning:true,memoryReservePct:5,continuitySoftRefine:false,continuityMaskStrength:1,sharpness:1,temporalJoin:'prefix',tileReferences:'full',weightResidency:'auto',maxResidentGb:0};

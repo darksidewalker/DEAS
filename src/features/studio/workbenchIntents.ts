@@ -7,6 +7,7 @@ import type { DialTimeline } from '../../lib/dialCurve';
 import { imageDialRows, withDials, withDialSourceFrames, type DialRow } from '../../lib/dials';
 import { regionSpecs, type RegionRow } from '../../lib/regions';
 import type { DiagnosticImageIntentV1, RunOptions } from '../../lib/execution';
+import type { MultiPassBlock } from '../../lib/multiPass';
 import type { LyingSigmaSettings } from '../../lib/lyingSigma';
 import type { MediaItem } from '../../lib/media';
 import type { ComponentSlot } from '../../lib/modelComponents';
@@ -26,6 +27,7 @@ type Prompts = { positive: string; negative: string };
 interface SharedSettings {
  activeLoras:Lora[]; componentOverrides:Record<ComponentSlot,boolean>; checkpoint:string; seed:number; steps:number; cfg:number; sampler:string; scheduler:string;
  family?:Family; pipeline:Pipeline; textEncoder:string; vae:string;
+ /** Set only while Multi-pass is on and the family takes it. */ multiPass?:MultiPassBlock;
 }
 export interface ImageSettings extends SharedSettings {
  /** The prompts as sent (wildcard packs filled in); `positive`/`negative` are the typed ones, which decide the variable pins. */
@@ -75,7 +77,7 @@ export interface VideoSettings extends SharedSettings {
 }
 /** `only` = the refine/upscale pass alone on that image, without a first generation. */
 export function imageIntent(s:ImageSettings,naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
- const {activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,submittedPrompts,positive,negative,wildcardSeed,wildcard,wildcardEnabled,variables,family,split,dualClip,textEncoder,textEncoder2,vae,audioVae,pipeline,outputSize,up,upscaleModel,sigmas,refineTail,refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale,faceRefine,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,options,previewOnly}=s;
+ const {activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,submittedPrompts,positive,negative,wildcardSeed,wildcard,wildcardEnabled,variables,family,split,dualClip,textEncoder,textEncoder2,vae,audioVae,pipeline,outputSize,up,upscaleModel,sigmas,refineTail,refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale,faceRefine,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,options,previewOnly,multiPass}=s;
  // Like the LoRAs, the dials ride every pass of the picture; only the active rows are sent.
  const dials=imageDialRows(s.dials),regions=regionSpecs(s.regions);
  const target=up(only?only.size:outputSize);
@@ -94,7 +96,7 @@ export function imageIntent(s:ImageSettings,naming:string,out:VideoOutput,only?:
  // refuses `rtxPost` beside refine / inputResize / inpaintCrop / a reshaping latentUpscale, so a composed
  // run strips the stage exactly like the `only` arm and AutoRefine drop it. The inpaint crop leg rides the
  // run row (it needs the editor's mask bounds), where `run` re-checks the composed row with the same mirror.
- const row={...common,...(h3Image&&includeFaceRefine&&faceRefine?{faceRefine:{...faceRefine}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(regions.length&&pipeline!=='i2i'?{regions}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})} as DiagnosticImageIntentV1;
+ const row={...common,...(h3Image&&includeFaceRefine&&faceRefine?{faceRefine:{...faceRefine}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(regions.length&&pipeline!=='i2i'?{regions}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),...(multiPass?{multiPass}:{}),...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})} as DiagnosticImageIntentV1;
  return Object.freeze(rtxStill&&!rtxPostRefusedLeg(row)?{...row,rtxPost:rtxStill}:row);
 }
 /** Music intent from the independent music state only (no image `common` spread); `sourceAudio` is the uploaded name for covers. */
@@ -108,7 +110,7 @@ export function musicIntent(s:MusicSettingsSnapshot,naming:string,capturedSeed:n
 }
 /** `cont` = the continuity planner step to build; `nameOf` turns a dock file into the name the backend will read. */
 export function videoIntent(s:VideoSettings,vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
- const {activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,submittedPrompts,wildcardSeed,family,textEncoder,vae,audioVae,textProjection,spatialUpscaler,lowModel,pipeline,outputSize,fps,video,plan,options,chunkHeadroom,enhancedPreview,videoPost,audioEnhance,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio,refs,refmods,latentUpscale,ltxLatentModel,faceRefine,streamDecode,dials,dialSpan}=s;
+ const {activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,submittedPrompts,wildcardSeed,family,textEncoder,vae,audioVae,textProjection,spatialUpscaler,lowModel,pipeline,outputSize,fps,video,plan,options,chunkHeadroom,enhancedPreview,videoPost,audioEnhance,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio,refs,refmods,latentUpscale,ltxLatentModel,faceRefine,streamDecode,dials,dialSpan,multiPass}=s;
  const seconds=cont&&plan.steps[cont.index]?plan.steps[cont.index].seconds:video.seconds;
  const count=videoFrames(vf,seconds,fps);
  // An LTX continuation samples its pinned tail plus the new frames (both 8k+1 grids, so the sum is 8k+1 again).
@@ -158,6 +160,7 @@ export function videoIntent(s:VideoSettings,vf:VideoFamily,naming:string,out:Vid
   if(vf==='minimax-h3'&&intent.family==='minimax-h3'&&latentUpscale)intent={...intent,latentUpscale};
   if(isH3Video(vf)&&faceRefine)intent={...intent,faceRefine};
   if((vf==='minimax-h3'||vf==='ltx-2'||vf==='wan')&&streamDecode)intent={...intent,streamDecode:true};
+  if(vf!=='ltx-2'&&multiPass)intent={...intent,multiPass};
   intent=withDials(intent,dials);
   // A step that pins a clip whose frame count the rack's lanes were laid out with: on a plan that continues a clip whose count the plan
   // holds, the picked clip's plus every finished step's extension; on a plan that starts the piece, the take's frames plus every finished

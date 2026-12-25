@@ -208,9 +208,9 @@ test('planning an LTX movie: the planner is told, references are never placed an
   assert.doesNotMatch(outlineRequest(three(), limits, 'suggest').system, /LTX/);
   const o = parseOutline(JSON.stringify({ lore: 'l', style: 's', cast: [], segments: [
     { title: 'A', beat: 'a', seconds: 5, transition: 'cut', inputs: [{ media: 'm1', role: 'first' }, { media: 'm2', role: 'reference' }] }, { title: 'B', beat: 'b', seconds: 5, transition: 'seamless' }] }), m, limits, 'suggest');
-  assert.deepEqual(o.outline?.plan.segments.map(s => [s.continuous, s.inputs]), [[false, [{ media: 0, role: 'first' }]], [false, undefined]]);
-  assert.match(o.warnings.join(' '), /m2 is not used as a reference/);
-  assert.match(o.warnings.join(' '), /Not placed in any scene: m2, m3 \(LTX/);
+  assert.deepEqual(o.outline?.plan.segments.map(s => [s.continuous, s.inputs]), [[false, [{ media: '/in/a.png', role: 'first' }]], [false, undefined]]);
+  assert.match(o.warnings.join(' '), /b\.png is not used as a reference/);
+  assert.match(o.warnings.join(' '), /Not placed in any scene: b\.png, c\.png \(LTX/);
   const applied = applyPlan(m, o.outline!.plan);
   assert.deepEqual(applied.items.filter(i => i.kind === 'segment').map(i => i.inputs), [{ first: { path: '/in/a.png', media: 'image' } }, undefined]);
   // A clip can be the source of an LTX scene, never of an H3 one.

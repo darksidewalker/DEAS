@@ -24,9 +24,9 @@ import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, maxRunLoras, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
-import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readLtxSession, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus } from '../../lib/jobs';
-import type { ClipRefineSetup } from './ContinuityRefine';
-import { clipRefineNodes, type H3ClipRefineIntentV1 } from '../../lib/clipRefine';
+import { deleteH3Draft, autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readLtxSession, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus } from '../../lib/jobs';
+import { ContinuityRefine, type ClipRefineSetup } from './ContinuityRefine';
+import { clipRefineNodes, deropeSourceNode, DRAFT_SESSION, type H3ClipRefineIntentV1, type H3DeropeIntentV1 } from '../../lib/clipRefine';
 import { defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, postStreamable, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, rtxPostRefusedLeg, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3LatentUpscale,type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
 import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicMaxDuration, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
 import { MusicPrompts, aceMusicFlashDialect, type MusicField } from './MusicPrompts';
@@ -47,6 +47,7 @@ import { wizardDraft } from './wizardDraft';
 import { h3PlanKey, ltxPlanKey, splitContinuityPlans } from '../../lib/continuityPlans';
 import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
+import { defaultMultiPass, fromMultiPass, multiPassBlock } from '../../lib/multiPass';
 import { LyingSigmaControls } from './LyingSigmaControls';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels, writeModelFamily, type LocalModel } from '../../lib/models';
@@ -66,7 +67,8 @@ import { AudioEnhance, AudioEnhanceInstallFeedback } from './AudioEnhance';
 import { activeWildcards, changedOptions, isTveCategory, optionLabelKey, postCategoryFunctions, postCategoryOrder, wildcardLabelKeys, type PostCategoryId, type TveCategoryId } from './dockBadges';
 import { useAudioEnhance } from './useAudioEnhance';
 import { TvePostControls, defaultTve, type TveSection, fromVideoPost, isTvePref, relayIssue, rtxHardware, toVideoPost, usesRtx } from './TvePostControls';
-import { DeropeControls, defaultDerope, deropeNodes, fromDerope, isDeropePref, withDerope } from './DeropeControls';
+import { DeropeControls, defaultDerope, deropeBlock, deropeNodes, fromDerope, isDeropePref, withDerope } from './DeropeControls';
+import { facePreviewNode, facePreviewOf, faceSkip, type FacePreview, type H3FaceTracksIntentV1 } from '../../lib/faceTracks';
 import { DialStrip } from './DialStrip';
 import { RegionEditorDialog } from './RegionEditorDialog';
 import { activeRegions, fromRegions, isRegionRows, noRegions, regionGate, regionSpecs, regionsWithoutPrompt, type RegionRow } from '../../lib/regions';
@@ -86,8 +88,10 @@ import { ProjectBar, type ProjectChange } from '../projects/ProjectBar';
 import type { ImageDraft, ProjectSnapshot } from '../../lib/projects';
 import { JobOutputPreview } from './JobOutputPreview';
 import { GenerationMetadata } from './GenerationMetadata';
+import { describeIntent } from './describeIntent';
+import { clock, observeState, type StateSpan } from './queueElapsed';
 import { RecentHistory } from './RecentHistory';
-import { checkHistoryOutputs, historyInputSelectionContext, historyRestore, readHistoryForMedia, type HistoryOutputAvailability, type HistoryRestore } from './history';
+import { checkHistoryOutputs, historyInputSelectionContext, historyRestore, patchesOf, readHistoryForMedia, type HistoryOutputAvailability, type HistoryRestore } from './history';
 import type { ForgeCanvasContext, ForgeSendCanvas } from '../../lib/forgeCanvas';
 import { generationDuration } from './generationDuration';
 import { formatEta, observeStep, stepRemaining, type StepEta } from './stepEta';
@@ -417,6 +421,8 @@ const referencesButton=useRef<HTMLButtonElement>(null);
  const [faceRefineFilter,setFaceRefineFilter]=useModelFilter();
  // Off by default; denoise/crop/feather start from the reference node's defaults (unverified on H3 quality).
  const [faceRefine,setFaceRefine]=usePref<FaceRefineSettings>('studio.run.faceRefine',{auto:false,denoise:0.25,cropFactor:2.5,feather:6,prompt:'',minFace:24},isFaceRefineSettings);
+ // Off: every kept draft is a latent file on disk.
+ const [keepDraft,setKeepDraft]=usePref('studio.run.h3KeepLatent',false,isBoolean);
  const [imageFaceRefine,setImageFaceRefine]=usePref('studio.run.imageFaceRefine',false,isBoolean);
  const [samBusy,setSamBusy]=useState(false);const [samStatus,setSamStatus]=useState('');
  const [masked,setMasked]=useState(false);
@@ -853,6 +859,19 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const lyingSigmaMissing=lyingSigmaActive&&choices?(lyingSigmaCustom?lyingSigmaSamplingNodes.slice(0,1):lyingSigmaSamplingNodes).filter(n=>!choices.nodes.includes(n)):[];
  const lyingSigmaUnavailable=lyingSigmaIssue?t(`studio.run.lyingSigma.${lyingSigmaIssue}`):lyingSigmaMissing.length?t('studio.run.lyingSigma.missing'):undefined;
  const options=runOptions(optionsPref,choices);
+ // Multi-pass (Options): LTX and music have none, which the card and the plan say; on other models a conflict blocks Run.
+ const multiPref=optionsPref.multiPass??defaultMultiPass;
+ const multiPassNone=isMusic?t('studio.run.multiPass.music'):videoFamily==='ltx-2'?t('studio.run.multiPass.ltx'):'';
+ const multiPassSetting=multiPassBlock(multiPref,{steps,schedule:isVideo||h3Image?undefined:schedule,stored:isVideo&&!!family?.videoSigmaNode});
+ const multiPassOn=multiPref.enabled&&!multiPassNone&&!beginner;
+ const wanShare=Math.floor((1-video.refinerStep/steps)*100+1e-6)/100;
+ const multiPassGate=isVideo?'DEAS_VideoPostprocessGate':'DEAS_ImagePostprocessGate';
+ const multiPassProblem=!multiPassOn?''
+  :isVideo&&isH3Video(videoFamily)&&continuityOn?t('studio.run.multiPass.continuity')
+  :videoFamily==='minimax-h3'&&isVideo&&keepDraft&&!(optionsPref.output?.container??'').startsWith('Animated')?t('studio.run.multiPass.draft')
+  :videoFamily==='wan'&&isVideo&&multiPref.denoise>wanShare?t('studio.run.multiPass.wanDenoise',{max:String(wanShare)})
+  :videoFamily==='wan'&&isVideo&&streamRequested&&!videoPost?t('studio.run.multiPass.wanStream')
+  :choices&&!choices.nodes.includes(multiPassGate)?t('studio.run.multiPass.gateMissing'):'';
  const moss=family?.id==='moss-image';
  const mossIssues:{name:string;reset:()=>void}[]=!moss?[]:[
   ...(['attention','cache','compile','vae','sigmas'] as const).filter(k=>k==='vae'?optionsPref.vae==='tiled':!!optionsPref[k]?.trim()).map(k=>({name:t(`studio.run.opt.${k}`),reset:()=>setOptions({...optionsPref,[k]:defaultOptions[k]})})),
@@ -869,6 +888,25 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const musicNeedsStyle=isMusic&&!musicStyle.trim();
  // No backend capabilities yet (starting, stopped, unreachable): one calm notice and a disabled Run, never dependency warnings.
  const backendPending=native&&!choices;
+ // What the video post chain lacks: its own settings, then nodes and files the backend does not list. A saved draft's finish has the same needs.
+ const postSetupGaps:string[]=[
+  ...(isVideo&&((tve.frameGen&&tve.engine==='rife'&&!tve.rifeModel)||(tve.loop&&tve.loopBackend==='rife'&&!tve.loopModel))?[t('studio.tve.post.needsRifeModel')]:[]),
+  ...(isVideo&&derope.enabled&&derope.mode==='turbo'&&!derope.lora?[t('studio.run.derope.needsLora')]:[]),
+  ...(isVideo&&!rtxHardware(choices)&&usesRtx({...defaultTve,...tve})?[t('studio.tve.post.rtxHardwareOff')]:[]),
+  // An enabled RelayVSR stage that cannot run blocks Run with its reason (missing node, files or an upscaler conflict).
+  ...(isVideo&&relayIssue({...defaultTve,...tve},choices)?[t(`studio.tve.post.relayIssue.${relayIssue({...defaultTve,...tve},choices)}`)]:[]),
+ ];
+ const postMissing:string[]=[
+  ...(isVideo&&videoPost&&choices?[...(videoPost.upscaleModel&&!choices.upscaleModels?.includes(videoPost.upscaleModel)?[videoPost.upscaleModel]:[]),
+   ...(videoPost.rtx&&!choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner')?['DaSiWa_RTX_UpscalerRefiner']:[]),
+   ...(videoPost.frameGeneration?.engine==='rtx'&&!choices.nodes.includes('DaSiWa_RTX_FrameGeneration')?['DaSiWa_RTX_FrameGeneration']:[]),
+   ...(videoPost.frameGeneration?.engine==='rife'&&!choices.frameInterpolationModels?.includes(videoPost.frameGeneration.model)?[videoPost.frameGeneration.model]:[]),
+   ...(videoPost.loop&&!choices.nodes.includes('DaSiWa_SeamlessLoop')?['DaSiWa_SeamlessLoop']:[]),
+   ...(videoPost.derope?.keepBackground&&!choices.deropeKeepBackground?[t('studio.run.derope.keepBackgroundMissing')]:[]),
+   ...(videoPost.derope?deropeNodes.filter(n=>!choices.nodes.includes(n)):[]),
+   ...(videoPost.derope?.lora&&!choices.loras?.includes(videoPost.derope.lora)?[videoPost.derope.lora]:[]),
+   ...(videoPost.loop?.backend==='rife'&&videoPost.loop.model&&!choices.frameInterpolationModels?.includes(videoPost.loop.model)?[videoPost.loop.model]:[])]:[]),
+ ];
  // A LoRA in DEAS's index that the backend does not list would only fail after Run.
  const backendLoraNames=useMemo(()=>choices?.loras?new Set(choices.loras.map(backendModelNameKey)):null,[choices?.loras]);
  const unlistedLoras=backendLoraNames?selectedLoras.filter(l=>loraByName.has(backendModelNameKey(l.name))&&!backendLoraNames.has(backendModelNameKey(l.name))):[];
@@ -897,11 +935,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   ...(split&&!split.vaes.includes(vae)?[vae||t('studio.run.vae')]:[]),
   ...(split&&isVideo&&family?.audioVaes&&!split.audioVaes.includes(audioVae)?[audioVae||t('studio.run.video.audioVae')]:[]),
   ...(split&&isVideo&&family?.textProjections&&!split.projections.includes(textProjection)?[textProjection||t('studio.run.video.textProjection')]:[]),
-  ...(isVideo&&((tve.frameGen&&tve.engine==='rife'&&!tve.rifeModel)||(tve.loop&&tve.loopBackend==='rife'&&!tve.loopModel))?[t('studio.tve.post.needsRifeModel')]:[]),
-  ...(isVideo&&derope.enabled&&derope.mode==='turbo'&&!derope.lora?[t('studio.run.derope.needsLora')]:[]),
-  ...(isVideo&&!rtxHardware(choices)&&usesRtx({...defaultTve,...tve})?[t('studio.tve.post.rtxHardwareOff')]:[]),
-  // An enabled RelayVSR stage that cannot run blocks Run with its reason (missing node, files or an upscaler conflict).
-  ...(isVideo&&relayIssue({...defaultTve,...tve},choices)?[t(`studio.tve.post.relayIssue.${relayIssue({...defaultTve,...tve},choices)}`)]:[]),
+  ...postSetupGaps,
   // Active dial rows that cannot run block Run with the reason instead of being dropped.
   ...(activeDials(dials).length?[...(dialBlock==='nodeMissing'?[t('studio.dials.nodeMissingRun')]:[]),
    ...(dialListed?activeDials(dials).filter(r=>!dialListed.includes(r.dial)).map(r=>t('studio.dials.unavailable',{name:r.dial})):[]),
@@ -910,15 +944,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    ...dialConflicts.map(c=>t(`studio.dials.conflict.${c}`))]:[]),
   // A region that cannot run blocks Run with the reason instead of being left out of the picture.
   ...(activeRegions(regionRows).length?[...(regionBlock==='nodeMissing'?[t('studio.regions.reason.nodeMissing')]:[]),...regionsWithoutPrompt(regionRows).map(n=>t('studio.regions.needsPrompt',{index:String(n)}))]:[]),
-  ...(isVideo&&videoPost&&choices?[...(videoPost.upscaleModel&&!choices.upscaleModels?.includes(videoPost.upscaleModel)?[videoPost.upscaleModel]:[]),
-   ...(videoPost.rtx&&!choices.nodes.includes('DaSiWa_RTX_UpscalerRefiner')?['DaSiWa_RTX_UpscalerRefiner']:[]),
-   ...(videoPost.frameGeneration?.engine==='rtx'&&!choices.nodes.includes('DaSiWa_RTX_FrameGeneration')?['DaSiWa_RTX_FrameGeneration']:[]),
-   ...(videoPost.frameGeneration?.engine==='rife'&&!choices.frameInterpolationModels?.includes(videoPost.frameGeneration.model)?[videoPost.frameGeneration.model]:[]),
-   ...(videoPost.loop&&!choices.nodes.includes('DaSiWa_SeamlessLoop')?['DaSiWa_SeamlessLoop']:[]),
-   ...(videoPost.derope?.keepBackground&&!choices.deropeKeepBackground?[t('studio.run.derope.keepBackgroundMissing')]:[]),
-   ...(videoPost.derope?deropeNodes.filter(n=>!choices.nodes.includes(n)):[]),
-   ...(videoPost.derope?.lora&&!choices.loras?.includes(videoPost.derope.lora)?[videoPost.derope.lora]:[]),
-   ...(videoPost.loop?.backend==='rife'&&videoPost.loop.model&&!choices.frameInterpolationModels?.includes(videoPost.loop.model)?[videoPost.loop.model]:[])]:[]),
+  ...postMissing,
   ...(choices?[...(!isVideo&&wildcardEnabled&&!choices.nodes.includes(wildcardNode)?[wildcardNode]:[]),...(!choices.samplers.includes(sampler)?[sampler]:[]),...(!choices.schedulers.includes(scheduler)?[scheduler]:[]),
   ...(imageRefs.length>0&&revisionOk&&(!refVision||!choices.visionModels?.includes(refVision))?[refVision||t('studio.run.reference.vision')]:[]),
    ...(imagePost&&upscaleModelPref&&!choices.upscaleModels?.includes(upscaleModelPref)?[upscaleModelPref]:[]),
@@ -929,6 +955,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    ...(optionsPref.vae==='tiled'&&!options?.vaeTile?['VAEDecodeTiled']:[])]:[])
  ];
  if(lyingSigmaUnavailable)unavailable.push(lyingSigmaUnavailable);
+ if(multiPassProblem)unavailable.push(multiPassProblem);
  if(!isMusic&&wildcardPacks.error)unavailable.push(wildcardPacks.error);
  if(animaLoraRequested&&choices&&!animaLoraAvailable)unavailable.push(t('loraSets.animaRemapUnavailable'));
  if((isMusic||isVideo&&videoFamily!=='wan')&&!audioEnhance.ready)unavailable.push(t('studio.audioEnhance.notReady'));
@@ -1126,7 +1153,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  function buildImageIntent(naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
   return imageIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,positive,negative,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,wildcard,wildcardEnabled,variables:wildcardVars.lib,
    split:!!split,dualClip,textEncoder2,audioVae,outputSize,up,upscaleModel,sigmas,refineTail:tail(refineDenoise),refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,
-   ...(only?{up:upWithin}:{}),h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
+   ...(only?{up:upWithin}:{}),h3Image,h3Director,h3Denoise,denoisePinned,video,multiPass:multiPassOn?multiPassSetting:undefined,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
  }
  /** The pixel size of a picture, read from the file itself. */
  async function pictureSize(src:string):Promise<Size>{
@@ -1149,7 +1176,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   if(step&&!continuityOn)return;
   if(!isMusic&&wildcardPacks.pending)return;
   if(!checkpoint){setError(t('studio.run.noModels'));return;}
-  if(backendPending||(only?unavailable.filter(issue=>issue!==lyingSigmaUnavailable):unavailable).length||musicNeedsStyle||historyProblems.length)return; // The overlay derives dependency warnings from the current selections.
+  if(backendPending||(only?unavailable.filter(issue=>issue!==lyingSigmaUnavailable&&issue!==multiPassProblem):unavailable).length||musicNeedsStyle||historyProblems.length)return; // The overlay derives dependency warnings from the current selections.
   const editing=!only&&inpaint;
   if(!only&&!chat?.size&&(step?continuitySizeError:sizeError)){setError(t(step?continuitySizeError:sizeError,{multiple:String(grid)}));return;}
   if(editing&&!masked){setError(t('studio.run.edit.needsMask'));return;}
@@ -1282,7 +1309,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const png=sourcePng??await flattenImages([{id:'source',name:picked!.name,src:picked!.src,x:0,y:0,...sourceSize,visible:true}],sourceSize.width,sourceSize.height);
    const sourceImage=await uploadMask(endpoint,png);
    Object.assign(intent,{width:sourceSize.width,height:sourceSize.height,inputImage:sourceImage,denoise:settings.denoise});
-   for(const key of ['inputResize','inputLayers','inputMask','maskBlur','inpaintCrop','upscaleModel','refine','lyingSigma','faceRefine','rtxPost','regions'] as const)delete intent[key];
+   for(const key of ['inputResize','inputLayers','inputMask','maskBlur','inpaintCrop','upscaleModel','refine','lyingSigma','faceRefine','rtxPost','regions','multiPass'] as const)delete intent[key];
    if(refs.length&&method){const uploaded=await Promise.all(refs.map(r=>uploadInput(endpoint,r.item.path!)));if(method==='revision')intent.imageReference={visionModel:vision,images:uploaded.map((image,i)=>({image,strength:refs[i].strength}))};else intent.nativeImageReference={method,images:uploaded};}
    if(!activeRun(ticket))return;
    admitted=true;const result=await autoRefine(endpoint,intent,settings,ticket.admissionEpoch,null,selectedMasks.map(m=>({name:m.name,png:Array.from(m.png)})));
@@ -1319,9 +1346,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  }
  function buildVideoIntent(vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
   return videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,fps,video,plan,
-   options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs,refmods,
+   multiPass:multiPassOn?multiPassSetting:undefined,options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs,refmods,
    latentUpscale:latentEnabled?learnedUpscale():regenerateEnabled?regenerateUpscale():undefined,ltxLatentModel:latentEnabled?latentModel:undefined,faceRefine:faceRefine.auto?faceRefineBlock:undefined,streamDecode,dials,dialSpan},vf,naming,out,nameOf,cont);
  }
+ const wizardRunning=useRef(false);
+ const draftAvailable=isVideo&&videoFamily==='minimax-h3'&&!continuityOn;
+ const draftProblem=draftAvailable&&keepDraft&&(optionsPref.output?.container??'').startsWith('Animated')?t('studio.drafts.container'):'';
+ const draftKept=draftAvailable&&keepDraft&&!draftProblem&&!beginner /* its switch is an Advanced control */;
  async function runVideo(naming:string,out:VideoOutput,capturedSeed:number,step?:{index:number;all:boolean}):Promise<{job:JobStatus;intent:VideoIntentV1}|undefined>{
   if(!videoFamily||!family||!split||!model)return;
   // A restart of the owned backend listens on a new loopback port, which makes the pinned source look foreign. The
@@ -1332,7 +1363,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   }
   // Issue #80: a plain Run with Continuity active and no picked source is a new take. It must capture its checkpoint like planner step 0 does.
   if(continuityLtx&&plan.source?.kind==='video'){setError(t('studio.run.cont.ltxNoVideoSource'));movie.stopRunAll(moviePlan?.n);return;}
-  const freshTake:ReturnType<typeof nextStep>=!step&&continuityOn&&!plan.source&&!plan.steps.some(s=>s.clipId)?{index:0,continuity:{session:plan.session,sourceId:'',capture:true,action:'',outputMode:plan.outputMode}}:null;
+  const freshTake:ReturnType<typeof nextStep>=!step&&continuityOn&&!plan.source&&!plan.steps.some(s=>s.clipId)?{index:0,continuity:{session:plan.session,sourceId:'',capture:true,action:'',outputMode:plan.outputMode}}
+   // A kept draft is such a take in a session of its own; index -1 takes nothing from the plan's steps. A wizard's clips are not kept.
+   :!step&&!wizardRunning.current&&draftKept?{index:-1,continuity:{session:DRAFT_SESSION,sourceId:'',capture:true,action:'',outputMode:'full'}}:null;
   const next=step?nextStep(plan):freshTake;
   const cont=next?{...next,continuity:{...next.continuity}}:null;
   if(cont&&!continuityReferences)delete cont.continuity.useReferences;
@@ -1529,8 +1562,16 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // names itself and reports the media milliseconds it has actually processed (the step ETA law does not
  // apply to it).
  const audioWorkingKey=(job:JobStatus)=>job.postStage?.mode==='stems'?'studio.run.audioWorking.stems':job.postStage?.mode==='deep'?'studio.run.audioWorking.deep':job.postStage?.mode==='clean'?'studio.run.audioWorking.clean':'studio.run.audioWorking';
+ // Queue rows of waiting and running jobs: time as this window measured it, since the native status carries none before the end.
+ const spans=useRef(new Map<string,StateSpan>());
+ const liveRow=(job:JobStatus)=>{
+  if(job.state!=='queued'&&job.state!=='running'){spans.current.delete(job.id);return null;}
+  const now=Date.now(),span=observeState(spans.current.get(job.id),job.state,now);spans.current.set(job.id,span);
+  const i=job.intent,d=i&&(isImageIntent(i)||isVideoIntent(i)||isMusicIntent(i)||isVideoEnhanceIntent(i))?describeIntent(i):null,facts=d?[d.steps!==null&&`${d.steps} ${t('studio.run.steps')}`,d.seed!==null&&`${t('studio.run.seed')} ${d.seed}`,d.model.split(/[\\/]/).pop()].filter(Boolean).join(' · '):job.id.slice(0,8);
+  return <span data-queue-live title={facts}><span data-queue-elapsed title={t('studio.jobs.elapsedHint')}>{clock(now-span.since)}</span> · {facts}</span>;
+ };
  const workingLabel=(job:JobStatus)=>job.phase==='audio'?t(audioWorkingKey(job)):t('studio.run.working');
- const progressText=(job:JobStatus)=>job.progress?(job.progressUnit==='milliseconds'?<>{formatEta(job.progress.value,locale)} / {formatEta(job.progress.max,locale)}</>:<>{job.progress.value}/{job.progress.max}</>):null;
+ const progressText=(job:JobStatus)=>job.progress?(job.progressUnit==='milliseconds'?<>{formatEta(job.progress.value,locale)} / {formatEta(job.progress.max,locale)}</>:<>{job.samplingPass&&<>{t('studio.jobs.pass',{pass:String(job.samplingPass.pass),of:String(job.samplingPass.of)})} · </>}{job.progress.value}/{job.progress.max}</>):null;
  // Metadata is an overlay on the preview, opened on demand, so the stage keeps the column's width.
  const [metaOpen,setMetaOpen]=usePref('studio.run.metadataOpen',false,isBoolean);
  // A queue pick of an edit job brings its source back into the editor (with the job's mode) when no other draft is open,
@@ -1656,18 +1697,57 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
   finally{finishRun(ticket,admitted);}
  }
+ // Read-only look at the faces of the shown video; the ticks belong to that video and stay until another look.
+ const [faceLook,setFaceLook]=useState<{jobId:string;source:string;settings:string}|null>(null);
+ const [faceFound,setFaceFound]=useState<{source:string;settings:string;preview:FacePreview;sheet:string}|null>(null);
+ const [facesOff,setFacesOff]=useState<ReadonlySet<number>>(new Set());
+ const faceDetection={samCheckpoint:sam.checkpoint,threshold:sam.threshold,maxObjects:sam.video.maxObjects,detectInterval:sam.video.detectInterval,...(sam.video.cuts?{sceneThreshold:sam.video.sceneThreshold}:{})};
+ const faceDetectionKey=JSON.stringify(faceDetection);
+ const facesHere=faceFound&&samVideoSource?.path&&normalizedMediaPath(samVideoSource.path)===faceFound.source?faceFound:null;
+ const faceLookJob=faceLook?jobs.find(j=>j.id===faceLook.jobId):undefined;
+ const faceLookDone=faceLookJob?.state==='succeeded'&&!!faceLookJob.outputRoot;
+ useEffect(()=>{
+  if(!faceLook||faceLookJob&&['queued','running','unknown'].includes(faceLookJob.state))return;
+  const look=faceLook;setFaceLook(null);
+  if(!faceLookJob)return; // cleared from the queue
+  const sheet=faceLookDone&&faceLookJob.outputs[0]?outputItem(faceLookJob,faceLookJob.outputs[0]):null;
+  if(!sheet?.path)return;
+  void readImageMetadata(sheet.path).then(rows=>{
+   if(!live.current)return;
+   const preview=facePreviewOf(rows);
+   if(!preview){setError(t('studio.faceTracks.unreadable'));return;}
+   setFacesOff(new Set());setFaceFound({source:look.source,settings:look.settings,preview,sheet:sheet.src});
+  }).catch(e=>{if(live.current)setError(e instanceof Error?e.message:String(e));});
+ },[faceLook,faceLookJob?.state,faceLookDone]); // eslint-disable-line react-hooks/exhaustive-deps
+ const faceLookUnavailable=samVideoSource?.media!=='video'?t('studio.samVideo.noSource'):!samVideoSource.path?t('studio.samVideo.localSource')
+  :faceRefineSetup||(choices&&!choices.nodes.includes(facePreviewNode)?t('studio.faceTracks.adapter'):'');
+ async function lookForFaces(){
+  if(lock.current||faceLookUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||!isH3Video(videoFamily))return;
+  const sourcePath=samVideoSource.path,capturedEndpoint=endpoint,settings=faceDetectionKey;
+  const draft:Omit<H3FaceTracksIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-face-tracks',version:1,...faceDetection,outputPrefix:'DEAS/SAM3/faces'});
+  const ticket=beginRun();let admitted=false;
+  try{
+   const sourceVideo=await uploadInput(capturedEndpoint,sourcePath);
+   if(!activeRun(ticket))return;
+   // The video stays on screen: its faces are chosen beside it, the sheet is only their carrier.
+   admitted=true;const job=await runWorkbenchJob(capturedEndpoint,Object.freeze({...draft,sourceVideo}),ticket.admissionEpoch);
+   if(activeRun(ticket)){addJob(job);setFaceLook({jobId:job.id,source:normalizedMediaPath(sourcePath),settings});}
+  }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
+  finally{finishRun(ticket,admitted);}
+ }
  const faceRefineUnavailable=faceRefineSetup||(samVideoSource?.media!=='video'?t('studio.samVideo.noSource'):!samVideoSource.path?t('studio.samVideo.localSource')
   :!checkpoint||!textEncoder||!vae||!audioVae?t('studio.faceRefine.models')
-  :choices&&faceRefineStreamNodes.some(node=>!choices.nodes.includes(node))?t('studio.samVideo.core',{names:faceRefineStreamNodes.filter(node=>!choices.nodes.includes(node)).join(', ')}):'');
+  :choices&&faceRefineStreamNodes.some(node=>!choices.nodes.includes(node))?t('studio.samVideo.core',{names:faceRefineStreamNodes.filter(node=>!choices.nodes.includes(node)).join(', ')})
+  :facesHere&&facesHere.preview.faces.length>0&&facesOff.size===facesHere.preview.faces.length?t('studio.faceTracks.allOff'):'');
+ // The shown video's own prompt: a random wildcard has rolled the word for the next run by now.
+ const shownPrompt=()=>{const made=browsed?undefined:shown?.intent as {positivePrompt?:string;prompt?:string;faceRefine?:{prompt?:string}}|undefined;return made?.positivePrompt??made?.prompt??made?.faceRefine?.prompt;};
  async function refineFaces(){
   if(lock.current||faceRefineUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||!isH3Video(videoFamily))return;
   const capturedSeed=seedMode==='random'?rollSeed():seed;
-  const sourcePath=samVideoSource.path,capturedEndpoint=endpoint;
-  // The shown video's own prompt: a random wildcard has rolled the word for the next run by now.
-  const made=browsed?undefined:shown?.intent as {positivePrompt?:string;faceRefine?:{prompt?:string}}|undefined;
-  const madeWith=made?.positivePrompt??made?.faceRefine?.prompt;
+  const sourcePath=samVideoSource.path,capturedEndpoint=endpoint,skip=facesHere?faceSkip(facesHere.preview,facesOff):undefined;
+  const madeWith=shownPrompt();
   const draft:Omit<H3FaceRefineIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-face-refine',version:1,family:videoFamily,model:checkpoint,textEncoder,vae,audioVae,startSeconds:0,durationSeconds:0,
-   seed:capturedSeed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,outputPrefix:'raw/video/DEAS_face_refine',faceRefine:{...faceRefineBlock,prompt:faceRefine.prompt.trim()||madeWith||faceRefineBlock.prompt}});
+   seed:capturedSeed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,outputPrefix:'raw/video/DEAS_face_refine',faceRefine:{...faceRefineBlock,prompt:faceRefine.prompt.trim()||madeWith||faceRefineBlock.prompt},...(skip?{skip}:{})});
   const ticket=beginRun();let admitted=false;
   try{
    const sourceVideo=await uploadInput(capturedEndpoint,sourcePath);
@@ -1677,35 +1757,75 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
   finally{finishRun(ticket,admitted);}
  }
-  // Refine a saved clip (Continuity): the finish set in Post-Processing — the latent upscale when it is on, else Hi-Res Regenerate with
-  // its current settings — runs on the clip's saved latent. Nothing of the plan, the prompt box or the switches changes.
+ // De-rope of the shown video, with the group's own settings; its prompt is the current one.
+ const deropeVideoUnavailable=!native?t('studio.sam.native'):!endpoint.trim()?t('studio.samVideo.noBackend'):!choices?t('studio.sam.checking')
+  :samVideoSource?.media!=='video'?t('studio.samVideo.noSource'):!samVideoSource.path?t('studio.samVideo.localSource')
+  :deropeNodes.some(n=>!choices.nodes.includes(n))?t('studio.run.derope.missing')
+  :!choices.nodes.includes(deropeSourceNode)?t('studio.run.derope.existingAdapter')
+  :!checkpoint||!textEncoder||!vae||!audioVae?t('studio.faceRefine.models')
+  :deropePref.mode==='turbo'&&!deropePref.lora?t('studio.run.derope.needsLora')
+  :deropePref.mode==='turbo'&&!choices.loras?.includes(deropePref.lora)?deropePref.lora
+  :deropePref.keepBackground&&!choices.deropeKeepBackground?t('studio.run.derope.keepBackgroundMissing'):'';
+ async function deropeVideo(){
+  if(lock.current||deropeVideoUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||videoFamily!=='minimax-h3')return;
+  const sourcePath=samVideoSource.path,capturedEndpoint=endpoint;
+  const draft:Omit<H3DeropeIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-derope',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,prompt:shownPrompt()??submittedPrompts.positive,
+   seed:seedMode==='random'?rollSeed():seed,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,derope:deropeBlock(deropePref),
+   ...(activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(optionsPref.output?{output:optionsPref.output}:{}),outputPrefix:'raw/video/DEAS_derope'});
+  const ticket=beginRun();let admitted=false;
+  try{
+   const sourceVideo=await uploadInput(capturedEndpoint,sourcePath);
+   if(!activeRun(ticket))return;
+   admitted=true;const job=await runWorkbenchJob(capturedEndpoint,Object.freeze({...draft,sourceVideo}),ticket.admissionEpoch);
+   if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
+  }catch(e){if(activeRun(ticket))setError(e instanceof Error?e.message:String(e));}
+  finally{finishRun(ticket,admitted);}
+ }
+  // Refine a saved clip (a Continuity clip or a kept draft): the finishes switched on in Post-Processing run on the clip's saved latent, in a
+  // generation's order; with none on, Hi-Res Regenerate with its current settings. Nothing of the plan, the prompt box or the switches changes.
+  const clipFaces=faceRefine.auto,clipUpscales=latentEnabled||regenerateEnabled||!(clipFaces||videoPost);
   const clipUpscale=():H3LatentUpscale|H3RegenerateUpscale=>latentEnabled?learnedUpscale():regenerateUpscale();
-  const clipSize=(width:number,height:number)=>latentEnabled?latentUpscaleSize('minimax-h3',{width,height},latentPref.scale):regenerateSize(width,height,regeneratePref.target);
-  const clipRefine:ClipRefineSetup|undefined=continuityH3&&videoFamily==='minimax-h3'?{
-   finish:latentEnabled?`${t('studio.run.post.group.latent')} ×${latentPref.scale}`:`${t('studio.run.regenerate.title')} ${regenerateOriginal?t('studio.run.regenerate.original'):regeneratePref.target}`,
+  const clipSize=(width:number,height:number)=>!clipUpscales?{width,height}:latentEnabled?latentUpscaleSize('minimax-h3',{width,height},latentPref.scale):regenerateSize(width,height,regeneratePref.target);
+  const clipPictures=refs.filter(r=>r.item.media==='image'&&r.item.path).slice(0,9);
+  const refinableHere=isVideo&&videoFamily==='minimax-h3';
+  const clipRefine=(session:string):ClipRefineSetup=>({
+   finish:[...(videoPost?.derope?[t('studio.run.derope.title')]:[]),...(clipFaces?[t('studio.samVideo.title')]:[]),
+    ...(clipUpscales?[latentEnabled?`${t('studio.run.post.group.latent')} ×${latentPref.scale}`:`${t('studio.run.regenerate.title')} ${regenerateOriginal?t('studio.run.regenerate.original'):regeneratePref.target}`]:[]),
+    ...(videoPost&&Object.keys(videoPost).some(k=>!['derope','useMmap','diskOutput'].includes(k))?[t('studio.tve.post.title')]:[])].join(' → '),
    size:clipSize,
+   references:clipPictures.length,
    problem:clip=>{
     if(!native||!endpoint.trim())return t('studio.sam.native');
     if(!choices)return t('studio.sam.checking');
     const missing=clipRefineNodes.filter(n=>!choices.nodes.includes(n));
     if(missing.length)return t('studio.run.cont.refine.adapter');
     if(!checkpoint||!textEncoder||!vae||!audioVae)return t('studio.faceRefine.models');
+    if(clipFaces&&faceRefineSetup)return faceRefineSetup;
+    const gaps=[...postSetupGaps,...postMissing];
+    if(gaps.length)return gaps.join(' · ');
+    if(!clipUpscales)return '';
     const size=clipSize(clip.width,clip.height);
     return (latentEnabled?[...(latentProblems),...(validCanvas(size)?[]:[t('studio.run.resolution.invalid')])]:regenerateGaps(['DaSiWaH3HiResRegenerate'],size))[0]??'';
    },
-   run:async(clip,prompt)=>{
+   run:async(clip,prompt,useReferences)=>{
     if(lock.current||serialBlocked||admissionBlocked||scanning)return false;
     const capturedEndpoint=endpoint,output=optionsPref.output&&!optionsPref.output.container.startsWith('Animated')?optionsPref.output:undefined;
-    const intent:H3ClipRefineIntentV1=Object.freeze({recipeId:'h3-clip-refine',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,session:plan.session,clipId:clip.clipId,
+    const pictures=useReferences?clipPictures.map(r=>r.item.path!):[];
+    // The clip's own prompt steers its faces too, unless Face-Refiner has one.
+    const faces=clipFaces?{faceRefine:{...faceRefineBlock,prompt:faceRefine.prompt.trim()||prompt}}:{};
+    const draft:H3ClipRefineIntentV1=Object.freeze({recipeId:'h3-clip-refine',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,session,clipId:clip.clipId,
      width:clip.width,height:clip.height,frames:clip.frames,prompt,seed:seedMode==='random'?rollSeed():seed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,
-     latentUpscale:clipUpscale(),...(latentEnabled&&activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(output?{output}:{}),outputPrefix:'raw/video/DEAS_clip_refine'});
+     ...(clipUpscales?{latentUpscale:clipUpscale()}:{}),...faces,...(videoPost?{videoPost}:{}),...((latentEnabled||clipFaces||videoPost?.derope)&&activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(output?{output}:{}),outputPrefix:'raw/video/DEAS_clip_refine'});
     const ticket=beginRun();let admitted=false;
     try{
+     const references=await Promise.all(pictures.map(path=>uploadInput(capturedEndpoint,path)));
+     if(!activeRun(ticket))return false;
+     const intent=Object.freeze({...draft,...(references.length?{references}:{})});
      admitted=true;const job=await runWorkbenchJob(capturedEndpoint,intent,ticket.admissionEpoch);
      if(activeRun(ticket)){addJob(job);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);}
      return true;
     }finally{finishRun(ticket,admitted);}
-   }}:undefined;
+   }});
  const shownOutput=shown&&terminalOutput(shown)&&shown.outputRoot&&shown.outputs[outputIndex]&&shown.intent&&isImageIntent(shown.intent)?outputItem(shown,shown.outputs[outputIndex]):null;
  // No `size` when only the file knows it: an RTX or latent upscale changes it after the settings, and a dock file has none.
  const postFor=(item:MediaItem):{image:string;size?:Size;src:string;item:MediaItem}|null=>shownOutput?.src===item.src&&shown?.intent&&isImageIntent(shown.intent)?{image:'',size:shown.outputs[outputIndex]?.role==='original'?shown.intent:shown.intent.rtxPost?.upscale||shown.intent.latentUpscale?undefined:shown.intent.refine??shown.intent,src:shownOutput.src,item:shownOutput}
@@ -2163,7 +2283,8 @@ const promptTools=forgeContext&&<>
   if(admissionBlocked||samBusy||nativeRefining||scanning||resolving||(!isMusic&&wildcardPacks.pending))return;
   setWizardStart(undefined);lastError.current='';
   // A later hand-over replaced this run: its late reply must not take the newer run's place.
-  void run().then(started=>{
+  wizardRunning.current=true;const running=run();wizardRunning.current=false; // read before run's first await
+  void running.then(started=>{
    if(wizardApplied.current!==n)return;
    if(!started){runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error:lastError.current||t('wizards.run.notStarted')});return;}
    wizardJob.current={n,job:started.job,intent:started.intent};
@@ -2354,9 +2475,17 @@ const promptTools=forgeContext&&<>
   }else skipped.push(`${t('studio.run.upscale')}: ${pass.width}×${pass.height}`);
   return skipped;
  };
+ const restoreFaces=(face:H3FaceRefineBlock|undefined,auto:boolean)=>{
+  setFaceRefine(face?{auto,denoise:face.denoise,cropFactor:face.cropFactor,feather:face.feather,prompt:face.prompt,minFace:face.minFace??0,primaryOnly:face.subjects==='primary'}:{...faceRefine,auto});
+  if(face)sam.setVideo({checkpoint:face.samCheckpoint,threshold:face.threshold,maxObjects:face.maxObjects,detectInterval:face.detectInterval,cuts:face.sceneThreshold!==undefined,sceneThreshold:face.sceneThreshold??0.3});
+ };
+ const restoreH3Upscale=(u:H3LatentUpscale|H3RegenerateUpscale|undefined)=>{
+  setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
+  setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,...(u.regenerate.temporalChunking===false?{temporalChunking:false}:{}),strength:u.regenerate.strength,start:regenerateStartOf(u.regenerate),v:3}:{...regeneratePref,enabled:false});
+ };
  const applySettings=(s:GenerationSettings):string[]=>{
   rememberDraft();
-  setFaceRefine({...faceRefine,auto:false});setImageFaceRefine(false);
+  restoreFaces(s.video?.faceRefine??undefined,!!s.video?.faceRefine);setImageFaceRefine(false);
   setLyingSigma(s.lyingSigma&&isLyingSigma(s.lyingSigma)?{...s.lyingSigma}:{...lyingSigma,factor:0});
   setMossSkip(s.skipLayers??'');
   const skipped=(s.skipped??[]).map(item=>item==='video.intent'?t('studio.run.metadata.videoPartial'):item);
@@ -2376,6 +2505,7 @@ const promptTools=forgeContext&&<>
    }
   }
   setHistoryDraft(null);
+  setOptions(v=>({...v,multiPass:fromMultiPass(s.multiPass)}));
   if(s.wildcard&&isWildcardRules(s.wildcard)){setWildcardEnabled(true);setWildcard(structuredClone(s.wildcard));}
   if(s.sigmas)setOptions(v=>({...v,sigmas:s.sigmas!.join(', ')}));else if(s.scheduler&&(!choices?.schedulers||choices.schedulers.includes(s.scheduler)))setOptions(v=>({...v,sigmas:''}));
   // Rows the graph's MAIDialRack ran come back switched on; an H3 graph without a rack clears stale rows.
@@ -2398,6 +2528,18 @@ const promptTools=forgeContext&&<>
   const settingsFamily=restoredModel?restoredFamily:family;
   if(s.width&&s.height)restoreCanvas(s.width,s.height,settingsFamily);
   if(s.textEncoder!==undefined||s.vae!==undefined){const open={};setTextEncoder(keepAuto(settingsFamily,'textEncoders',s.textEncoder,open));setTextEncoder2(keepAuto(settingsFamily,'textEncoders',s.textEncoder2,open,true));if(s.vae!==undefined)setVae(keepAuto(settingsFamily,'vaes',s.vae,open));openAll(open);}
+  if(s.video){
+   // Undefined = the file does not say; null = its graph shows that the stage was off.
+   const v=s.video,open:Partial<Record<ComponentSlot,boolean>>={};
+   const known=Object.fromEntries((['shiftVideo','shiftAudio','shiftHigh','shiftLow','refinerStep'] as const).flatMap(k=>v[k]===undefined?[]:[[k,v[k]]]));
+   setVideo(old=>({...old,...known,...(v.audioVae?{audioVae:keepAuto(settingsFamily,'audioVaes',v.audioVae,open)}:{})}));
+   if(v.lowModel)setSlotModels({low:v.lowModel});
+   const scaling=h3Scalings.find(x=>x===v.inputScaling);if(scaling)setH3Scaling(scaling);
+   if(v.options)setOptions(old=>({...old,...patchesOf(v.options)}));
+   if(v.latentUpscale!==undefined)restoreH3Upscale(v.latentUpscale??undefined);
+   if(v.videoPost!==undefined){setTve(fromVideoPost(v.videoPost??undefined));setDerope(fromDerope(v.videoPost?.derope));}
+   openAll(open);
+  }
   if(s.loras){const candidates=(models??[]).filter(m=>m.category==='loras');setLoras(s.loras.flatMap(l=>{const m=resolveMetadataModel(candidates,l.name);if(!m)skipped.push(`LoRA: ${l.name}`);return m?[{name:m.name,strength:l.strength,enabled:true}]:[];}));}
   return skipped;
  };
@@ -2490,8 +2632,7 @@ const promptTools=forgeContext&&<>
   const restoredFace=isFaceRefineBlock(intent.faceRefine)?intent.faceRefine:undefined;
   if(isImageIntent(intent))setImageFaceRefine(!!restoredFace);
   const restoredFaceAuto=isVideoIntent(intent)?!!restoredFace:faceRefine.auto;
-  setFaceRefine(restoredFace?{auto:restoredFaceAuto,denoise:restoredFace.denoise,cropFactor:restoredFace.cropFactor,feather:restoredFace.feather,prompt:restoredFace.prompt,minFace:restoredFace.minFace??0,primaryOnly:restoredFace.subjects==='primary'}:{...faceRefine,auto:restoredFaceAuto});
-  if(restoredFace)sam.setVideo({checkpoint:restoredFace.samCheckpoint,threshold:restoredFace.threshold,maxObjects:restoredFace.maxObjects,detectInterval:restoredFace.detectInterval,cuts:restoredFace.sceneThreshold!==undefined,sceneThreshold:restoredFace.sceneThreshold??0.3});
+  restoreFaces(restoredFace,restoredFaceAuto);
   setPositive(intent.positivePrompt);setNegative(intent.negativePrompt);
   fixedSeed(intent.seed);setCheckpoint(isVideoIntent(intent)?intent.model:intent.checkpoint);
   setSteps(intent.steps);setCfg(intent.cfg);setSampler(intent.sampler);setScheduler(intent.scheduler);
@@ -2512,10 +2653,6 @@ const promptTools=forgeContext&&<>
   setImageRefs(value.references.map(ref=>({item:{name:ref.name,media:'image',src:''},strength:ref.strength})));
   setPost(false);setInputScaling('off');setEdit('resample');
   // Videos and stills carry the same block: the learned latent upscale or Hi-Res Regenerate, never both.
-  const restoreH3Upscale=(u?:H3LatentUpscale|H3RegenerateUpscale)=>{
-   setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
-   setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,...(u.regenerate.temporalChunking===false?{temporalChunking:false}:{}),strength:u.regenerate.strength,start:regenerateStartOf(u.regenerate),v:3}:{...regeneratePref,enabled:false});
-  };
   if(isVideoIntent(intent)){
    setTve(fromVideoPost(intent.videoPost));setDerope(fromDerope(intent.videoPost?.derope));audioEnhance.restore(intent.audioEnhance);
    setStreamDecode(intent.streamDecode===true);
@@ -2586,7 +2723,7 @@ const promptTools=forgeContext&&<>
   }))().then(stop=>{if(alive)unlisten=stop;else stop();}).catch(()=>{if(alive)setMoreResult(t('studio.run.metadata.dropFailed'));});
   return()=>{alive=false;unlisten?.();};
  },[native]);
- const planNotices=[t('studio.plan.validation'),...(!isMusic&&wildcardPacks.pending?[t('wildpacks.resolving')]:[]),...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),...(backendPending?[t('studio.run.backendPending')]:[]),...(unavailable.length?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),...(musicNeedsStyle?[t('studio.music.needsStyle')]:[]),...(!checkpoint?[t('studio.run.noModels')]:[]),...(sizeError?[t(sizeError,{multiple:String(grid)})]:[]),...(inpaint&&!masked?[t('studio.run.edit.needsMask')]:[]),...(naming===null?[t('studio.run.opt.outputNaming.invalid')]:[]),...(!choices?[]:[]),...((isVideo&&(post||wildcardEnabled||optionsPref.sigmas?.trim()))||(h3Image&&post)?[t('studio.plan.imageOnly')]:[]),...(h3Image&&imageRefs.length&&outputSize.width*outputSize.height<2_000_000?[t('studio.run.reference.h3Area')]:[]),...(isMusic&&(post||wildcardEnabled||optionsPref.sigmas?.trim()||(!aceProfile&&activeLoras.length))?[t('studio.plan.imageOnly')]:[])];
+ const planNotices=[t('studio.plan.validation'),...(multiPref.enabled&&multiPassNone&&!beginner?[multiPassNone]:[]),...(!isMusic&&wildcardPacks.pending?[t('wildpacks.resolving')]:[]),...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),...(backendPending?[t('studio.run.backendPending')]:[]),...(unavailable.length?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),...(musicNeedsStyle?[t('studio.music.needsStyle')]:[]),...(!checkpoint?[t('studio.run.noModels')]:[]),...(sizeError?[t(sizeError,{multiple:String(grid)})]:[]),...(inpaint&&!masked?[t('studio.run.edit.needsMask')]:[]),...(naming===null?[t('studio.run.opt.outputNaming.invalid')]:[]),...(!choices?[]:[]),...((isVideo&&(post||wildcardEnabled||optionsPref.sigmas?.trim()))||(h3Image&&post)?[t('studio.plan.imageOnly')]:[]),...(h3Image&&imageRefs.length&&outputSize.width*outputSize.height<2_000_000?[t('studio.run.reference.h3Area')]:[]),...(isMusic&&(post||wildcardEnabled||optionsPref.sigmas?.trim()||(!aceProfile&&activeLoras.length))?[t('studio.plan.imageOnly')]:[])];
  const inputNotes=[...(inpaint?[t('studio.plan.mask',{blur:String(maskBlur),grow:String(maskGrow),crop:t(inpaintOnlyMasked?'studio.plan.yes':'studio.plan.no')})]:[]),...(pipeline==='i2i'&&layers.some(l=>l.visible)?[t('studio.plan.layersPending')]:[]),...(isVideo||imageRefs.length||pipeline==='cover'?[t('studio.plan.uploadPending')]:[])];
  const liveProjectDraft:ImageDraft={positivePrompt:positive,negativePrompt:negative,checkpoint:project?checkpointPref:checkpoint,width:project&&!model?width:outputSize.width,height:project&&!model?height:outputSize.height,steps,cfg,sampler,scheduler,seed,denoise,pipeline:pipeline==='i2i'?'i2i':'t2i'};
  // Beginner replaces the technical controls with its own; the open project keeps the Advanced ones and follows only what both modes share.
@@ -2680,6 +2817,7 @@ const promptTools=forgeContext&&<>
   derope:videoFamily==='minimax-h3'&&derope.enabled,
   deropeKeepBackground:videoFamily==='minimax-h3'&&derope.enabled&&deropePref.keepBackground,
   deropeDistilled:videoFamily==='minimax-h3'&&derope.enabled&&deropePref.mode==='full'&&deropePref.distilled,
+  keepDraft:videoFamily==='minimax-h3'&&keepDraft,
  });
  const postChanges=postCategoryOrder.flatMap(id=>postByCategory[id]);
  const tveTitles:Record<TveCategoryId,string>={'tve-rtx':'studio.run.post.card.tveRtx','tve-loop':'studio.tve.post.loop','tve-relay':'studio.tve.post.relayVsr','tve-frame':'studio.tve.post.frameGen'};
@@ -2687,7 +2825,7 @@ const promptTools=forgeContext&&<>
  const postCategories=postCategoryOrder.map(id=>{
   const count=postByCategory[id].length;
   const active=count>0;
-  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='stream'?streamVideoFamily:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image:id==='derope'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?!isMusic&&(rtxHardware(choices)||active):isVideo;
+  const available=id==='audio'?isMusic||isVideo:id==='latent'?latent:id==='stream'?streamVideoFamily:id==='face-analysis'?(h3Image||isVideo&&isH3Video(videoFamily)):id==='sam'?!isVideo&&!isMusic:(id==='refine'||id==='model'&&!isVideo)?!isVideo&&!isMusic&&!h3Image:id==='derope'||id==='drafts'?isVideo&&videoFamily==='minimax-h3':id==='regenerate'?regenerateAvailable:id==='tve-rtx'?!isMusic&&(rtxHardware(choices)||active):isVideo;
   const reason=id==='audio'?(!isMusic&&!isVideo?t('studio.run.post.reason.audioVideoOnly'):isVideo&&videoFamily==='wan'&&audioEnhance.mode!=='off'?t('studio.run.post.reason.audioManualOnly'):'')
    :id==='latent'?(h3MaskedEdit?t('studio.run.post.reason.latentMasked'):!latent?t('studio.run.post.reason.latentOnly'):latentProblems[0]??'')
    :id==='stream'?(!isVideo?t('studio.run.post.reason.videoOnly'):'')
@@ -2695,11 +2833,12 @@ const promptTools=forgeContext&&<>
    :id==='sam'?(isVideo||isMusic?t('studio.run.post.reason.imageOnly'):sam.enabled&&sam.unavailable?sam.unavailable:'')
    :(id==='refine'||id==='model'&&!isVideo)?(isVideo||isMusic?t('studio.run.post.reason.imageOnly'):h3Image?t('studio.run.h3EditHint'):'')
    :id==='derope'?(!(isVideo&&videoFamily==='minimax-h3')?t('studio.run.post.reason.h3VideoOnly'):'')
+   :id==='drafts'?(!(isVideo&&videoFamily==='minimax-h3')?t('studio.run.post.reason.h3VideoOnly'):keepDraft?draftProblem:'')
    :id==='regenerate'?(!regenerateAvailable?t(h3MaskedEdit?'studio.run.post.reason.regenerateMasked':'studio.run.post.reason.h3VideoOnly'):regenerateProblems[0]??'')
    :id==='tve-rtx'&&isMusic?t('studio.run.post.reason.videoOnly') /* D15: the panel's own fallback for a TVE stage on music already says this; the card must not stay silent */
    :id==='tve-rtx'&&!rtxHardware(choices)?t('studio.tve.post.rtxHardware')
    :!isVideo&&id!=='tve-rtx'?t('studio.run.post.reason.videoOnly'):'';
-  const title=t(id==='audio'?'studio.audioEnhance.title':id==='latent'?'studio.run.post.group.latent':id==='stream'?'studio.run.post.group.stream':id==='face-analysis'?'studio.samVideo.title':id==='sam'?'studio.sam.title':id==='refine'?'studio.run.post.group.refine':id==='model'?'studio.run.post.model':id==='derope'?'studio.run.derope.title':id==='regenerate'?'studio.run.regenerate.title':tveTitles[id as TveCategoryId]);
+  const title=t(id==='audio'?'studio.audioEnhance.title':id==='latent'?'studio.run.post.group.latent':id==='stream'?'studio.run.post.group.stream':id==='face-analysis'?'studio.samVideo.title':id==='sam'?'studio.sam.title':id==='refine'?'studio.run.post.group.refine':id==='model'?'studio.run.post.model':id==='derope'?'studio.run.derope.title':id==='drafts'?'studio.drafts.title':id==='regenerate'?'studio.run.regenerate.title':tveTitles[id as TveCategoryId]);
   return {id,title,count,active,available,reason};
  });
  const activePostCategory=openPostCategory?postCategories.find(c=>c.id===openPostCategory):undefined;
@@ -2734,6 +2873,7 @@ const promptTools=forgeContext&&<>
    if(counted('sam'))sam.setValue({...sam.value,enabled:false});
    if(counted('refine'))setPost(false);
    if(counted('derope'))setDerope({...deropePref,enabled:false});
+   if(counted('drafts'))setKeepDraft(false);
    if(counted('model')||postCategoryOrder.some(id=>isTveCategory(id)&&counted(id)))setTve({...tve,...(counted('model')&&isVideo?{upscaleModel:''}:{}),...(counted('tve-rtx')?{denoise:false,deblur:false,rtxUpscale:false}:{}),...(counted('tve-loop')?{loop:false}:{}),...(counted('tve-relay')?{relayVsr:false}:{}),...(counted('tve-frame')?{frameGen:false}:{})});
   }},
   options:{count:optionChanges.length,names:optionChanges.map(k=>t(optionLabelKey(k))),reset:()=>setOptions(structuredClone(defaultOptions))},
@@ -2951,7 +3091,7 @@ const promptTools=forgeContext&&<>
     <h3>{t('studio.run.queue')}</h3>
     {jobs.length===0?<p className="media-help">{t('studio.run.queueEmpty')}</p>:<ul hidden={historyOpen}>{jobs.map(j=><li key={j.id} data-job-id={j.id}>{(terminalOutput(j)?j.outputs:[null]).map((o,index)=><div className="wb-queue-output" key={index}><button className="wb-queue-select" type="button" aria-current={j.id===selectedJob&&(!j.outputs.some(o=>o.role)||index===outputIndex)} data-state={j.state} onClick={()=>pickJob(j,index)} onKeyDown={e=>{const path=o?outputItem(j,o).path:undefined;if((e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey)&&native&&(reusable(j)||stoppable(j)||path)){e.preventDefault();const r=e.currentTarget.getBoundingClientRect();setJobMenu({x:r.left,y:r.bottom,job:j,trigger:e.currentTarget,path});}}} onContextMenu={e=>{const path=o?outputItem(j,o).path:undefined;if(!native||!(reusable(j)||stoppable(j)||path))return;e.preventDefault();setJobMenu({x:e.clientX,y:e.clientY,job:j,trigger:e.currentTarget,path});}}>
      {o&&outputItem(j,o).media==='audio'?<span className="wb-thumb" aria-hidden="true">♪</span>:j.outputRoot&&o&&!isVideoOut(o)?<img src={fileSrc(j,o)!} alt="" draggable onDragStart={e=>dragItem(e.dataTransfer,outputItem(j,o))}/>:o&&isVideoOut(o)?(native&&j.outputRoot?<VideoStill path={[j.outputRoot,o.subfolder,o.filename].filter(Boolean).join('/')} fallback={<span className="wb-thumb" aria-hidden="true">▶</span>}/>:<span className="wb-thumb" aria-hidden="true">▶</span>):j.preview?<img src={j.preview} alt=""/>:<span className="wb-thumb" aria-hidden="true">{j.state==='cancelled'?'×':j.state==='failed'||j.state==='unknown'?'!':j.state==='succeeded'?'✓':'…'}</span>}
-     <span className="wb-queue-text"><strong>{t(`studio.jobs.${j.state}`)} · {j.id.slice(0,8)}{duration(j)}{j.phase==='audio'&&<> · {t(audioWorkingKey(j))}</>}{j.progress&&<> {progressText(j)}{eta(j)}</>}</strong><small>{o?.role&&<strong>{t(`studio.jobs.role.${o.role}`)} · </strong>}{o?.filename??j.outputs[0]?.filename??j.id.slice(0,8)}</small></span></button>{o&&j.outputRoot&&<StarMediaButton item={outputItem(j,o)}/>}</div>)}</li>)}</ul>}
+     <span className="wb-queue-text"><strong>{t(`studio.jobs.${j.state}`)} · {j.id.slice(0,8)}{duration(j)}{j.phase==='audio'&&<> · {t(audioWorkingKey(j))}</>}{j.progress&&<> {progressText(j)}{eta(j)}</>}</strong><small>{o?.role&&<strong>{t(`studio.jobs.role.${o.role}`)} · </strong>}{o?.filename??j.outputs[0]?.filename??liveRow(j)??j.id.slice(0,8)}</small></span></button>{o&&j.outputRoot&&<StarMediaButton item={outputItem(j,o)}/>}</div>)}</li>)}</ul>}
     {jobMenu&&<div className="media-menu" role="menu" aria-label={jobMenu.job.id.slice(0,8)} style={{left:Math.min(jobMenu.x,window.innerWidth-200),top:Math.min(jobMenu.y,window.innerHeight-48)}}>{reusable(jobMenu.job)&&<button type="button" role="menuitem" autoFocus data-job-reuse disabled={working||autoPlan||resolving||!!planRun.current} onClick={()=>{const job=jobMenu.job;setJobMenu(null);reuseJob(job);}}>{t('studio.run.metadata.apply')}</button>}{jobMenu.job.intent&&(isImageIntent(jobMenu.job.intent)||isVideoIntent(jobMenu.job.intent))&&<button type="button" role="menuitem" data-job-reuse-prompt disabled={working||autoPlan||resolving||!!planRun.current} onClick={()=>{const job=jobMenu.job;setJobMenu(null);reusePrompt(job);}}>{t('studio.run.metadata.reuse')}</button>}{stoppable(jobMenu.job)&&<button type="button" role="menuitem" autoFocus={!reusable(jobMenu.job)} data-job-stop onClick={()=>{const job=jobMenu.job;setJobMenu(null);void stopJob(job);}}>{t('studio.run.stop.job')}</button>}{jobMenu.path&&<button type="button" role="menuitem" autoFocus={!reusable(jobMenu.job)&&!stoppable(jobMenu.job)} data-job-export-clean title={t('studio.run.exportClean.hint')} onClick={()=>{const path=jobMenu.path!;setJobMenu(null);void exportClean(path);}}>{t('studio.run.exportClean.label')}</button>}</div>}
      {runControls}
      <div id="project-status-slot" hidden={beginner}/>{stopStatus&&<p role="status" data-run-stop-status>{stopStatus}</p>}
@@ -3069,7 +3209,8 @@ const promptTools=forgeContext&&<>
         </fieldset>:<p className="field-help" data-post-unavailable="regenerate">{t(h3MaskedEdit?'studio.run.post.reason.regenerateMasked':'studio.run.post.reason.h3VideoOnly')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="face-analysis" hidden={openPostCategory!=='face-analysis'}>
-        {isVideo&&isH3Video(videoFamily)?<Sam3VideoControls value={sam.video} onChange={sam.setVideo} models={sam.files} sourceName={samVideoSource?.media==='video'?samVideoSource.name:undefined} unavailable={samVideoUnavailable} busy={serialBlocked||admissionBlocked||scanning} onAnalyze={()=>void analyzeFaceMasks()} refine={{value:faceRefine,onChange:setFaceRefine,unavailable:faceRefineUnavailable,autoUnavailable:faceRefineAutoUnavailable,onRefine:()=>void refineFaces()}}/>:h3Image?<fieldset className="wb-group" data-post-group="face-analysis"><legend>{t('studio.samVideo.title')}</legend><div className="wb-options"><label className="wb-option"><span>{t('studio.sam.model')}</span><ModelFilterInput attr="data-face-refine-filter" value={faceRefineFilter} onQuery={setFaceRefineFilter}/><select data-face-refine="checkpoint" value={sam.checkpoint} onChange={e=>sam.setVideo({checkpoint:e.target.value})}><option value="">{t('studio.sam.choose')}</option>{sam.files.filter(name=>modelFilterMatch(name,faceRefineFilter)||name===sam.checkpoint).map(name=><option key={name} value={name}>{name}</option>)}</select></label><label className="wb-option"><span>{t('studio.sam.threshold')}</span><input data-face-refine="threshold" type="number" min={0} max={1} step={0.05} value={Number.isNaN(sam.threshold)?'':sam.threshold} onChange={e=>sam.setVideo({threshold:e.target.valueAsNumber})}/></label></div><FaceRefineControls still refine={{value:{...faceRefine,auto:imageFaceRefine},onChange:v=>{setImageFaceRefine(v.auto);setFaceRefine({...v,auto:faceRefine.auto});},unavailable:'',autoUnavailable:faceRefineAutoUnavailable}}/></fieldset>:<p className="field-help" data-post-unavailable="face-analysis">{t('studio.faceRefine.h3Only')}</p>}
+        {isVideo&&isH3Video(videoFamily)?<Sam3VideoControls value={sam.video} onChange={sam.setVideo} models={sam.files} sourceName={samVideoSource?.media==='video'?samVideoSource.name:undefined} unavailable={samVideoUnavailable} busy={serialBlocked||admissionBlocked||scanning} onAnalyze={()=>void analyzeFaceMasks()} refine={{value:faceRefine,onChange:setFaceRefine,unavailable:faceRefineUnavailable,autoUnavailable:faceRefineAutoUnavailable,onRefine:()=>void refineFaces(),
+         tracks:{unavailable:faceLookUnavailable,looking:!!faceLook,onLook:()=>void lookForFaces(),...(facesHere?{found:{preview:facesHere.preview,sheet:facesHere.sheet,stale:facesHere.settings!==faceDetectionKey,off:facesOff,onOff:setFacesOff}}:{})}}}/>:h3Image?<fieldset className="wb-group" data-post-group="face-analysis"><legend>{t('studio.samVideo.title')}</legend><div className="wb-options"><label className="wb-option"><span>{t('studio.sam.model')}</span><ModelFilterInput attr="data-face-refine-filter" value={faceRefineFilter} onQuery={setFaceRefineFilter}/><select data-face-refine="checkpoint" value={sam.checkpoint} onChange={e=>sam.setVideo({checkpoint:e.target.value})}><option value="">{t('studio.sam.choose')}</option>{sam.files.filter(name=>modelFilterMatch(name,faceRefineFilter)||name===sam.checkpoint).map(name=><option key={name} value={name}>{name}</option>)}</select></label><label className="wb-option"><span>{t('studio.sam.threshold')}</span><input data-face-refine="threshold" type="number" min={0} max={1} step={0.05} value={Number.isNaN(sam.threshold)?'':sam.threshold} onChange={e=>sam.setVideo({threshold:e.target.valueAsNumber})}/></label></div><FaceRefineControls still refine={{value:{...faceRefine,auto:imageFaceRefine},onChange:v=>{setImageFaceRefine(v.auto);setFaceRefine({...v,auto:faceRefine.auto});},unavailable:'',autoUnavailable:faceRefineAutoUnavailable}}/></fieldset>:<p className="field-help" data-post-unavailable="face-analysis">{t('studio.faceRefine.h3Only')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="sam" hidden={openPostCategory!=='sam'}>
         {!isVideo&&!isMusic?samControls():<p className="field-help" data-post-unavailable="sam">{t('studio.run.post.reason.imageOnly')}</p>}
@@ -3090,7 +3231,15 @@ const promptTools=forgeContext&&<>
         </div></fieldset>}
        </div>
        <div className="wb-post-category" data-post-category="derope" hidden={openPostCategory!=='derope'}>
-        {isVideo&&videoFamily==='minimax-h3'?<DeropeControls value={deropePref} onChange={setDerope} allow={choices} onRead={loadChoices} conflict={continuityOn&&plan.outputMode==='segment'&&nextStep(plan)?.continuity.sourceKind==='video'}/>:<p className="field-help" data-post-unavailable="derope">{t('studio.run.post.reason.h3VideoOnly')}</p>}
+        {isVideo&&videoFamily==='minimax-h3'?<DeropeControls value={deropePref} onChange={setDerope} allow={choices} onRead={loadChoices} conflict={continuityOn&&plan.outputMode==='segment'&&nextStep(plan)?.continuity.sourceKind==='video'}
+         existing={{source:samVideoSource?.media==='video'?samVideoSource.name:undefined,unavailable:deropeVideoUnavailable,busy:serialBlocked||admissionBlocked||scanning,onRun:()=>void deropeVideo()}}/>:<p className="field-help" data-post-unavailable="derope">{t('studio.run.post.reason.h3VideoOnly')}</p>}
+       </div>
+       <div className="wb-post-category" data-post-category="drafts" hidden={openPostCategory!=='drafts'}>
+        {refinableHere?<fieldset className="wb-group" data-post-group="drafts"><legend>{t('studio.drafts.title')}</legend>
+         <div className="wb-options"><div className="wb-option"><label className="wb-option-row"><input data-keep-draft type="checkbox" checked={keepDraft} onChange={e=>setKeepDraft(e.target.checked)}/>{t('studio.drafts.keep')}</label><small>{t('studio.drafts.keepHint')}</small>
+          {keepDraft&&continuityOn&&<small data-draft-continuity>{t('studio.drafts.continuity')}</small>}{keepDraft&&draftProblem&&<small role="status">{draftProblem}</small>}</div></div>
+         {openPostCategory==='drafts'&&<ContinuityRefine endpoint={endpoint} session={DRAFT_SESSION} running={!!current||busy} setup={clipRefine(DRAFT_SESSION)} onDelete={clip=>deleteH3Draft(clip.clipId)}/>}
+        </fieldset>:<p className="field-help" data-post-unavailable="drafts">{t('studio.run.post.reason.h3VideoOnly')}</p>}
        </div>
        {(Object.keys(tveSections) as TveCategoryId[]).map(id=><div key={id} className="wb-post-category" data-post-category={id} hidden={openPostCategory!==id}>
         {(isVideo||(id==='tve-rtx'&&!isVideo&&!isMusic))?<fieldset className="wb-group" data-post-group={id}><legend>{t(tveTitles[id])}</legend><TvePostControls section={tveSections[id]} image={!isVideo} value={tve} onChange={setTve} allow={choices} onRead={loadChoices} fps={fps} modelCard={false} onRelayDownload={d=>setCompanionDownload({target:d.target,download:{entry:d.entry,files:[d.file]}})}/>{onOpenVideoPost&&<button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button>}</fieldset>:<><p className="field-help" data-post-unavailable={id}>{t('studio.run.post.reason.videoOnly')}</p>{onOpenVideoPost&&<fieldset className="wb-group" data-post-group={id}><legend>{t(tveTitles[id])}</legend><button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button></fieldset>}</>}
@@ -3101,7 +3250,7 @@ const promptTools=forgeContext&&<>
    </section>}
 
 
-   {dockTab==='options'&&<section className="wb-dock-panel" aria-label={t('studio.run.dock.options')}><OptionsPanel value={optionsPref} onChange={setOptions} allow={choices} family={family?.id} video={isVideo} imageInput={pipeline==='i2i'} onRead={loadChoices} canRead={native&&!!endpoint.trim()}/></section>}
+   {dockTab==='options'&&<section className="wb-dock-panel" aria-label={t('studio.run.dock.options')}><OptionsPanel value={optionsPref} onChange={setOptions} allow={choices} multiPass={{steps:multiPassSetting.steps,fixed:!!multiPassSetting.sigmas||isVideo&&!!family?.videoSigmaNode,unsupported:multiPassNone,problem:multiPassProblem}} family={family?.id} video={isVideo} imageInput={pipeline==='i2i'} onRead={loadChoices} canRead={native&&!!endpoint.trim()}/></section>}
    {(dockTab==='models'||dockTab==='loras')&&<section className="wb-dock-panel wb-model-browser-panel" aria-label={t(`studio.run.dock.${dockTab}`)}>
     {!models&&!(dockTab==='loras'&&backendOnlyCount>0)&&<p className="media-help">{t(modelsDir?'studio.run.scanHelp':'studio.run.loadHelp')}</p>}
     {models&&dockTab==='models'&&(browsedModels.length===0?<div className="media-browser">{folderTree(allModels)}<p className="media-help">{t(favoriteView?'library.noFavorites':'studio.run.noModels')}</p></div>:<div className="media-browser">{folderTree(favoriteView?allModels:browsedModels)}<div className="studio-model-results" data-model-scroll><ul className="wb-tiles" data-run-checkpoint>{visibleModelTiles(browsedModels).map(m=>tile(m,m===model,()=>pickModel(m),undefined,pipeBlocked(m)))}</ul>{moreModelTiles(browsedModels)}</div></div>)}
@@ -3145,6 +3294,6 @@ const promptTools=forgeContext&&<>
       const names=new Map(await Promise.all([...uploads].map(async path=>[path,await uploadInput(capturedEndpoint,path)] as const)));
       return JSON.parse(JSON.stringify(intent),(key,value:unknown)=>['image','file','sourceVideo','firstFrame','lastFrame'].includes(key)&&typeof value==='string'&&names.has(value)?names.get(value):value) as VideoIntentV1;
     }};
-  }:undefined} clipRefine={clipRefine} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} outputRoot={outputDir} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runner.runPlan} sourceRebound={sourceRebound} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
+  }:undefined} clipRefine={continuityH3&&refinableHere?clipRefine(plan.session):undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} outputRoot={outputDir} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runner.runPlan} sourceRebound={sourceRebound} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
  </div></>;
 }

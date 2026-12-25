@@ -3,7 +3,7 @@ import type { MovieManifest } from '../../lib/movieManifest';
 import { transitionOf, type Outline } from '../../lib/moviePlanSteps';
 import { orderProblem, sceneLosses } from '../../lib/movieOutlineEdit';
 import { outlineDiff, type OutlineRevision } from '../../lib/movieOutlineRevise';
-import type { PlannedSegment } from '../../lib/movieStory';
+import { fileName, mediumAt, type PlannedSegment } from '../../lib/movieStory';
 import { lossText } from './MovieOutlineEditor';
 
 /**
@@ -27,10 +27,10 @@ export function MovieOutlineProposal({ outline, movie, revision, instruction, wr
     const kind = transitionOf(s, n);
     return [t('wizards.movie.scene.seconds', { seconds: String(s.seconds) }), ...(kind === 'first' ? [] : [t(`wizards.movie.transition.${kind}`, { seconds: String(s.blend ?? 1) })])].join(' · ');
   };
-  const media = (s: PlannedSegment) => (s.inputs ?? []).map(i => `${movie.media?.[i.media]?.path.split(/[\\/]/).pop() ?? ''} (${t(`studio.run.video.roles.${i.role}`)})`).join(', ') || t('wizards.movie.plan.placedNone');
+  const media = (s: PlannedSegment) => (s.inputs ?? []).filter(i => mediumAt(movie, i.media)).map(i => `${fileName(i.media)} (${t(`studio.run.video.roles.${i.role}`)})`).join(', ') || t('wizards.movie.plan.placedNone');
   const before = (text: string) => <details className="movie-plan-before"><summary className="forge-note">{t('wizards.movie.plan.before')}</summary><p className="movie-plan-text">{text || '—'}</p></details>;
   const placed = new Set(list.flatMap(s => s.inputs ?? []).map(i => i.media));
-  const orphaned = [...new Set(d.removed.flatMap(n => old[n].inputs ?? []).map(i => i.media))].filter(k => !placed.has(k) && movie.media?.[k] && !movie.media[k].everywhere);
+  const orphaned = [...new Set(d.removed.flatMap(n => old[n].inputs ?? []).map(i => i.media))].filter(k => { const x = mediumAt(movie, k); return !!x && !placed.has(k) && !x.everywhere; });
   return <div className="wizards-step" role="group" aria-label={t('wizards.movie.plan.revise.title')} data-movie-revision>
     <strong>{t('wizards.movie.plan.revise.proposal', { scenes: String(list.length), seconds: String(seconds) })}</strong>
     <p className="forge-note">{t('wizards.movie.plan.revise.asked', { text: instruction })}</p>
@@ -57,7 +57,7 @@ export function MovieOutlineProposal({ outline, movie, revision, instruction, wr
     </div>
     {d.removed.map(n => { const lost = sceneLosses(movie, n, written[n]), at = { n: String(n + 1), title: old[n].title };
       return <p key={n} className="forge-note" data-movie-revision-removed={n + 1}>{lost.length ? t('wizards.movie.plan.revise.removedLost', { ...at, what: lossText(t, lost) }) : t('wizards.movie.plan.revise.removed', at)}</p>; })}
-    {!!orphaned.length && <p className="forge-note">{t('wizards.movie.plan.outlineOrphaned', { names: orphaned.map(k => movie.media![k].path.split(/[\\/]/).pop() ?? '').join(', ') })}</p>}
+    {!!orphaned.length && <p className="forge-note">{t('wizards.movie.plan.outlineOrphaned', { names: orphaned.map(fileName).join(', ') })}</p>}
     {!!again.length && <p className="forge-note" data-movie-revision-again>{t('wizards.movie.plan.revise.again', { scenes: again.join(', ') })}</p>}
     {musicAgain && <p className="forge-note">{t('wizards.movie.plan.rewrite.music')}</p>}
     {revision.warnings.map((w, n) => <p key={n} className="forge-note" data-movie-plan-warning>{w}</p>)}

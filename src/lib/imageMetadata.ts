@@ -1,7 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
+import { isMultiPassBlock, type MultiPassBlock } from './multiPass.ts';
 import { isLyingSigma } from './lyingSigma.ts';
 import { isWildcardRules, type WildcardRules } from './wildcard.ts';
 import { DIAL_SECONDS, isDialRows, type DialRow } from './dials.ts';
+import { videoStages, type VideoStages } from './videoMetadata.ts';
 import { isRegionRow, REGION_ROWS, type RegionRow } from './regions.ts';
 
 export type ImageMetadata = [string,string][];
@@ -51,6 +53,7 @@ export function imageMetadataRows(entries:ImageMetadata):ImageMetadata {
     const names:Record<string,string>={positive:'prompt',negative:'negative_prompt',checkpoint:'model',cfg:'cfgscale',frameRate:'fps'};
     for(const [name,v] of Object.entries(settings)){
      if(v===undefined||['media','skipped'].includes(name))continue;
+     if(name==='video'){for(const [stage,value] of Object.entries(v as VideoStages))if(value!==null)rows.push([stage,text(value)]);continue;}
      rows.push([names[name]??name,name==='loras'&&Array.isArray(v)?v.map(l=>`${l.name} (${l.strength})`).join(', '):text(v)]);
     }
     continue;
@@ -77,6 +80,8 @@ export interface GenerationSettings {
  wildcard?:WildcardRules;
  /** Partial video graph settings are not an executable/restorable DEAS video intent. */
  media?:'video';frames?:number;frameRate?:number;sigmas?:number[];
+ /** What the graph's own wiring says about the other video settings and the stages after sampling. */
+ video?:VideoStages;
  positive?:string;negative?:string;checkpoint?:string;seed?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;width?:number;height?:number;
  loras?:{name:string;strength:number}[];
  /** Split-loader components read from the literal CLIP/VAE loaders feeding the sampler. */
@@ -85,6 +90,8 @@ export interface GenerationSettings {
  dials?:DialRow[];
  /** Set with `dials` when their time curves came from a continued H3 segment: the piece second its window starts at. The curves are in piece seconds. */
  dialStart?:number;
+ /** Samplers that ran again straight on the first one's latent; without `sigmas`, which follow from the schedule. */
+ multiPass?:MultiPassBlock;
  /** Regional prompt boxes the graph joined to the main prompt. */
  regions?:RegionRow[];
  /** Image-to-image source wiring: the uploaded input name, the sampler denoise and a model upscale before the exact resize. */
@@ -220,6 +227,7 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
  }
  // Components: the positive encoder's CLIP through LoRA clip outputs, and the VAE decoding this sampler's latent.
  let textEncoder:string|undefined,textEncoder2:string|undefined,vae:string|undefined;
+ const sampled=custom?g.model:i.model;
  let clip=inputs(node(positive)).clip;
  for(let depth=0;depth<64;depth++){
   const n=node(clip),p=inputs(n),type=String(kind(n));if(!n)break;
@@ -229,7 +237,8 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   break;
  }
  const decode=nodes.find(n=>['VAEDecode','VAEDecodeTiled'].includes(String(n.class_type))&&Array.isArray(inputs(n).samples)&&(inputs(n).samples as unknown[])[0]===samplerKey);
- const vaeNode=node(inputs(decode).vae);if(kind(vaeNode)==='VAELoader')vae=str(inputs(vaeNode).vae_name);
+ // H3 decodes behind its segment nodes; the Director Guide names the same VAE.
+ const vaeNode=node(inputs(decode).vae??(kind(node(positive))==='MiniMaxH3DirectorGuide'?inputs(node(positive)).vae:undefined));if(kind(vaeNode)==='VAELoader')vae=str(inputs(vaeNode).vae_name);
  // DEAS image-to-image: LoadImage → [ImageUpscaleWithModel] → [ImageScale] → VAEEncode(Tiled) → sampler.
  let inputImage:string|undefined,upscaleModel:string|undefined,resized:Record<string,unknown>|undefined;
  if(!custom&&['VAEEncode','VAEEncodeTiled'].includes(String(kind(node(i.latent_image))))){
@@ -251,11 +260,41 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
  }
  const conditioning=inputs(node(positive)),directorNode=node(conditioning.guide),director=inputs(directorNode);
  const video=['EmptyLTXVLatentVideo','WanImageToVideo','WanFirstLastFrameToVideo'].includes(String(latentKind))||kind(directorNode)==='MiniMaxH3Director';
+ // DEAS hands the Director the exact length of a new take (17k+5 frames); any other duration is snapped by the node and stays open.
+ const directed=Math.round(Number(director.duration)*24);
  const frameRate=video?num(conditioning.frame_rate??director.frame_rate):undefined;
  let sigmas:number[]|undefined;
  if(kind(schedule)==='ManualSigmas'&&typeof z.sigmas==='string'){
   const values=z.sigmas.split(',').map(num);
   if(values.length>=2&&values.every((v):v is number=>v!==undefined&&v>=0)&&values.at(-1)===0&&values.every((v,n)=>n===0||values[n-1]!>v))sigmas=values;
+ }
+ const multiPass=followUps();
+ /** DEAS's follow-up passes: samplers chained latent to latent. Wan's low-noise half adds no noise and is no pass of its own. */
+ function followUps():MultiPassBlock|undefined {
+  let key=samplerKey,first:Record<string,unknown>|undefined,passes=1;
+  for(const seenKeys=new Set([key]);;){
+   const next=Object.entries(graph).find(([k,n])=>!seenKeys.has(k)&&['KSampler','KSamplerAdvanced','SamplerCustomAdvanced'].includes(String(kind(n)))&&Array.isArray(inputs(n).latent_image)&&(inputs(n).latent_image as unknown[])[0]===key);
+   if(!next)break;key=next[0];seenKeys.add(key);
+   if(inputs(next[1]).add_noise==='disable')continue;
+   passes++;first??=next[1] as Record<string,unknown>;
+  }
+  if(!first)return undefined;
+  // `share` keeps floor(steps / denoise) at the total the graph shows.
+  const p=inputs(first),share=(n:number,of:number)=>Math.floor(n*1000/of)/1000;
+  let steps:number|undefined,denoise:number|undefined;
+  if(kind(first)==='KSampler'){steps=num(p.steps);denoise=num(p.denoise);}
+  else if(kind(first)==='KSamplerAdvanced'){const total=num(p.steps),start=num(p.start_at_step);if(total&&start!==undefined){steps=total-start;denoise=share(steps,total);}}
+  else{
+   const tail=node(p.sigmas),q=inputs(tail);
+   if(kind(tail)==='BasicScheduler'){steps=num(q.steps);denoise=num(q.denoise);}
+   else{
+    const total=kind(tail)==='ManualSigmas'?(sigmas?.length??0)-1:num(inputs(node(q.sigmas)).steps);
+    steps=kind(tail)==='ManualSigmas'?String(q.sigmas).split(',').length-1:kind(tail)==='SplitSigmas'&&total?total-(num(q.step)??total):undefined;
+    if(steps&&total&&total>0)denoise=share(steps,total);
+   }
+  }
+  const block={passes,steps,denoise};
+  return isMultiPassBlock(block,false)?block:undefined;
  }
  if(slgSeen&&!checkpoint)slgSkipped.push('skipLayers');
  // A continued H3 segment's curves run in the clip's own seconds, moved by its window start. DEAS writes that start (a piece frame) beside
@@ -268,6 +307,8 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   if(isDialRows(authored)){dials=authored;dialStart=start;}
   else{dials=undefined;dialSkipped.push('dials.time');}
  }
+ const h3Frames=kind(directorNode)==='MiniMaxH3Director'&&!continued&&director.frame_rate===24&&Math.abs(Number(director.duration)*24-directed)<1e-6&&directed>=5&&(directed-5)%17===0?directed:undefined;
+ const {stages,skipped:stageSkipped}=video?videoStages(graph,samplerKey,sampled,conditioning):{stages:undefined,skipped:[]};
  if(!dials&&!dialSkipped.length&&kind(directorNode)==='MiniMaxH3Director')dials=[];
  // Wildcard rules restore only from the wired node's literal inputs: a wildcard
  // node whose output feeds the prompt chain is the setting itself, an unwired or
@@ -292,15 +333,15 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
    if(isWildcardRules(candidate))wildcard=candidate;else wildcardSkipped.push('wildcard');
   }
  }
- const skipped=[...lyingSigmaSkipped,...slgSkipped,...dialSkipped,...regionSkipped,...wildcardSkipped];
+ const skipped=[...lyingSigmaSkipped,...slgSkipped,...dialSkipped,...regionSkipped,...wildcardSkipped,...stageSkipped];
  return {positive:textOf(positive),negative:textOf(negative),checkpoint,skipLayers:checkpoint?skipLayers:undefined,
   seed:num(custom?inputs(node(i.noise)).noise_seed:i.seed??i.noise_seed),
   steps:custom?(sigmas?sigmas.length-1:['BasicScheduler','Flux2Scheduler'].includes(String(kind(schedule)))?num(z.steps):undefined):num(i.steps),
   cfg:custom?(kind(guider)==='CFGGuider'?num(g.cfg):undefined):num(i.cfg),
-  sampler:str(custom?inputs(samplerNode).sampler_name:i.sampler_name),scheduler:str(custom?kind(schedule)==='BasicScheduler'?z.scheduler:undefined:i.scheduler),sigmas,lyingSigma,
+  sampler:str(custom?inputs(samplerNode).sampler_name:i.sampler_name),scheduler:str(custom?kind(schedule)==='BasicScheduler'?z.scheduler:undefined:i.scheduler),sigmas,lyingSigma,multiPass,
   width:num(resized?.width??latent.width??director.width),height:num(resized?.height??latent.height??director.height),loras:checkpoint&&completeLoras?loras:undefined,
   textEncoder,textEncoder2,vae,dials,dialStart,regions,wildcard,inputImage,denoise:inputImage?num(i.denoise):undefined,upscaleModel,
-  ...(video?{media:'video' as const,frames:num(latent.length),frameRate,skipped:['video.intent',...skipped]}:skipped.length?{skipped}:{}),
+  ...(video?{media:'video' as const,frames:num(latent.length)??h3Frames,frameRate,...(stages&&Object.keys(stages).length?{video:stages}:{}),skipped:['video.intent',...skipped]}:skipped.length?{skipped}:{}),
  };
 }
 /** SwarmUI `sui_image_params`. */

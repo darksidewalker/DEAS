@@ -89,7 +89,8 @@ pub(crate) const VIDEO_REQUIRED_FIELDS: [&str; 17] = [
 /// before dispatch, while the enhancement itself is a native post-render stage
 /// off the job machinery (jobs_audio_post.rs; jobs.rs:2387): the compiled graph
 /// never carries it. The door arm calls the stock `settings` validator itself.
-static VIDEO_PASSTHROUGH_KEYS: [&str; 14] = [
+static VIDEO_PASSTHROUGH_KEYS: [&str; 15] = [
+    "multiPass",
     "dials",
     "streamDecode",
     "faceRefine",
@@ -448,7 +449,8 @@ pub(crate) const REQUIRED_FIELDS: [&str; 13] = [
 ];
 
 /// compile's optional intent keys that this plane passes through for compile to validate.
-static PASSTHROUGH_KEYS: [&str; 21] = [
+static PASSTHROUGH_KEYS: [&str; 22] = [
+    "multiPass",
     "inputImage",
     "inputMask",
     "maskBlur",
@@ -658,6 +660,7 @@ static MODE_SPECS: [ModeSpec; 14] = [
         // upscale mode's denoise-0 floor a region conditioning can never be visible, so the
         // key would be a silent no-op on this mode; the same forbids-before-unknown-key wall
         // answers `modeUnsupported` naming it (the inpaint row's refusal above is the idiom).
+        // `multiPass` likewise: there is no generation to sample again.
         forbids: &[
             "refine",
             "inputMask",
@@ -665,6 +668,7 @@ static MODE_SPECS: [ModeSpec; 14] = [
             "inpaintCrop",
             "latentUpscale",
             "regions",
+            "multiPass",
         ],
         floors: &[("denoise", 0.0)],
     },
@@ -2229,6 +2233,15 @@ fn fill_video(
         Value::Object(block)
     };
     extras.insert(block_key.to_owned(), block);
+    if extras.contains_key("multiPass") {
+        // The combination laws read the family block and the merged steps, so they are asked here.
+        let mut row = extras.clone();
+        if let Some(steps) = dial_value(&fields, "steps") {
+            row.insert("steps".to_owned(), steps.clone());
+        }
+        crate::jobs_multi_pass::validate_video(&Value::Object(row), family)
+            .map_err(|law| ApiError::new(ErrorKind::ModeUnsupported).with_hint(law))?;
+    }
 
     let (seed, seed_mode, seed_mode_source, seed_value_source) =
         resolve_seed(&fields, seed_request)?;
@@ -2669,6 +2682,11 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
             // minimax-h3 latent pass, and the compiler says so at PREPARE.
             if !crate::jobs_video::latent_upscale_settings_valid(value, family) {
                 return Err(invalid(LATENT_RECIPE_LAW.to_owned()));
+            }
+        }
+        "multiPass" => {
+            if !crate::jobs_multi_pass::valid(value, false) && !crate::jobs_video::is_ltx(family) {
+                return Err(invalid(crate::jobs_multi_pass::LAW.to_owned()));
             }
         }
         "faceRefine" => {
@@ -5211,6 +5229,11 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
         // `rtxPost` is the direct-law case: the TVE/video arm already owns this exact stage
         // table (`jobs_video_post::validate_rtx`, the same object `videoPost.rtx` carries), so
         // the door calls it with the still's key word rather than restating the tiers.
+        "multiPass" => {
+            if !crate::jobs_multi_pass::valid(value, value.get("sigmas").is_some()) {
+                return Err(invalid(crate::jobs_multi_pass::LAW.to_owned()));
+            }
+        }
         "rtxPost" => {
             crate::jobs_video_post::validate_rtx(value, "rtxPost").map_err(invalid)?;
         }
@@ -5569,6 +5592,12 @@ fn check_pairing_laws(
     if has("refine") && extras["refine"].get("sigmas").is_some() != has("sigmas") {
         return Err(refusal(
             "refine.sigmas",
+            "present exactly when the first pass carries sigmas",
+        ));
+    }
+    if has("multiPass") && extras["multiPass"].get("sigmas").is_some() != has("sigmas") {
+        return Err(refusal(
+            "multiPass.sigmas",
             "present exactly when the first pass carries sigmas",
         ));
     }
@@ -8848,6 +8877,71 @@ mod tests {
     /// plan's backend word and refuses an unreadable plan, and the RESULT canvas obeys the
     /// stock law. Non-H3 families ride the same door without a pairing refusal.
     #[test]
+    fn multi_pass_rides_image_rows_and_answers_its_laws_at_the_door() {
+        let row = |mode: &str, more: &str| {
+            fill(
+                "anima",
+                mode,
+                None,
+                &sheet("{}"),
+                Some(&extras(&format!(
+                    r#"{{"checkpoint":"a.safetensors","positivePrompt":"p","outputPrefix":"agent/run","diffusion":{{"textEncoder":"t.safetensors","clipType":"stable_diffusion","vae":"v.safetensors"}},{more}}}"#
+                ))),
+            )
+        };
+        let block = r#""multiPass":{"passes":3,"steps":4,"denoise":0.2}"#;
+        let intent = row("t2i", block)
+            .expect("anima t2i takes follow-up passes")
+            .plan()
+            .complete_or_refuse()
+            .expect("complete");
+        assert_eq!(intent["multiPass"]["passes"], 3);
+        crate::jobs::compile(&intent).expect("the compiler takes the row as filled");
+        for (mode, more, word) in [
+            (
+                "t2i",
+                r#""multiPass":{"passes":1,"steps":4,"denoise":0.2}"#,
+                "multiPass",
+            ),
+            (
+                "t2i",
+                r#""multiPass":{"passes":2,"steps":2,"denoise":0.2,"sigmas":[0.7,0.4,0]}"#,
+                "multiPass.sigmas",
+            ),
+            ("upscale", block, "multiPass"),
+        ] {
+            let refused = body(row(mode, more).expect_err("a law refuses"));
+            assert!(hint_names(&refused, word), "{mode}: {refused}");
+        }
+    }
+
+    #[test]
+    fn multi_pass_on_video_rows_answers_the_family_reasons_at_the_door() {
+        let row = |family: &str, block: &str, denoise: f64| {
+            fill(
+                family,
+                "i2v",
+                None,
+                &sheet("{}"),
+                Some(&extras(&format!(
+                    r#"{{"checkpoint":"m.safetensors","positivePrompt":"p","outputPrefix":"agent/run","firstFrame":"deas-inputs/a.png","diffusion":{{"textEncoder":"t.safetensors","clipType":"wan","vae":"v.safetensors"}},{block},"multiPass":{{"passes":2,"steps":3,"denoise":{denoise}}}}}"#
+                ))),
+            )
+        };
+        let wan = r#""wan":{"lowModel":"low.safetensors","shiftHigh":5.0,"shiftLow":1.0,"refinerStep":2}"#;
+        let plan = row("wan", wan, 0.2)
+            .expect("wan takes follow-up passes")
+            .plan();
+        assert_eq!(plan.extras["multiPass"]["steps"], 3);
+        let high = body(row("wan", wan, 0.95).expect_err("above the expert switch"));
+        assert!(hint_names(&high, "low-noise"), "{high}");
+        let ltx =
+            r#""ltx":{"textProjection":"p.safetensors","audioVae":"a.safetensors","passes":1}"#;
+        let own = body(row("ltx-2", ltx, 0.2).expect_err("LTX has its own passes"));
+        assert!(hint_names(&own, "ltx.passes"), "{own}");
+    }
+
+    #[test]
     fn rtx_post_rides_any_image_family_and_every_refusal_names_its_cause() {
         use crate::install::Backend;
         let nvidia = || Some(Backend::Nvidia);
@@ -9840,7 +9934,8 @@ mod tests {
         "sampler",
         "scheduler",
     ];
-    const STOCK_VIDEO_OPTIONAL: [&str; 14] = [
+    const STOCK_VIDEO_OPTIONAL: [&str; 15] = [
+        "multiPass",
         "dials",
         "streamDecode",
         "faceRefine",

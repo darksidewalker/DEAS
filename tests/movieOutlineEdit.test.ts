@@ -57,7 +57,7 @@ test('own, made and locked scenes keep length and transition; LTX scenes take no
 });
 
 const planned = (): Outline => ({ plan: { lore: 'Night.', segments: [
-  seg('A', 'a', 5), { ...seg('B', 'b', 4, true), inputs: [{ media: 0, role: 'reference' as const }] }, { ...seg('C', 'c', 6), blend: 1 }, seg('D', 'd', 3, true),
+  seg('A', 'a', 5), { ...seg('B', 'b', 4, true), inputs: [{ media: '/in/anna.png', role: 'reference' as const }] }, { ...seg('C', 'c', 6), blend: 1 }, seg('D', 'd', 3, true),
 ] }, cast: [], style: 'film' });
 const titles = (o: Outline) => o.plan.segments.map(s => s.title).join('');
 const withScenes = (count: number): MovieManifest => { let m = movie(); for (let k = 0; k < count; k++) m = addScene(m, 5); return m; };
@@ -68,7 +68,7 @@ test('moving a scene takes everything it carries and fixes the transition of the
   assert.equal(titles(up.outline), 'BACD');
   assert.deepEqual([up.from, up.opened, up.cut, up.orphaned], [[1, 0, 2, 3], true, [], []]);
   assert.deepEqual(up.outline.plan.segments.map(s => [s.continuous, s.blend]), [[false, undefined], [false, undefined], [false, 1], [true, undefined]]);
-  assert.deepEqual(up.outline.plan.segments[0].inputs, [{ media: 0, role: 'reference' }]);
+  assert.deepEqual(up.outline.plan.segments[0].inputs, [{ media: '/in/anna.png', role: 'reference' }]);
   const down = moveOutlineScene(planned(), movie(), 'suggest', 2, 3)!;
   assert.deepEqual([titles(down.outline), down.opened], ['ABDC', false]);
   assert.equal(down.outline.plan.segments[2].continuous, true);
@@ -94,7 +94,7 @@ test('added and removed scenes: an empty cut, never none, at most 60, media that
   const first = addOutlineScene(planned(), m, 'suggest', 0, 5)!.outline;
   assert.equal(first.plan.segments[0].title, '');
   const removed = removeOutlineScene(planned(), m, 'suggest', 1)!;
-  assert.deepEqual([titles(removed.outline), removed.orphaned], ['ACD', [0]]);
+  assert.deepEqual([titles(removed.outline), removed.orphaned], ['ACD', ['/in/anna.png']]);
   // Kept in every scene: nothing to report.
   assert.deepEqual(removeOutlineScene(planned(), { ...m, media: [{ path: '/in/anna.png', media: 'image', everywhere: true }] }, 'suggest', 1)!.orphaned, []);
   // Removing the opening scene makes the next one the opening.
@@ -206,8 +206,8 @@ test('outline warnings follow their scenes and never keep a wrong scene number, 
   const beat = (title: string, extra: object = {}) => ({ title, beat: `${title} happens`, seconds: 5, transition: 'cut', ...extra });
   const check = checkOutline({ lore: 'Night.', cast: 'nobody', segments: [beat('A'), beat('B', { inputs: [{ media: 'm1', role: 'first' }], dialogue: [{ speaker: 'Zed', line: 'Hi' }] }), beat('C')] }, m, limits, 'suggest');
   const o = check.outline!, all = check.warnings;
-  const at = (n: number) => [`Segment ${n}: Zed speaks but the prompt does not name them.`, `Segment ${n}: m1 is not a picture, so it is used as a reference instead of a frame.`];
-  const unplaced = all.find(w => w.startsWith('The plan did not say where m2'))!, kept = all.find(w => w.startsWith('The plan has 3 scenes but'))!;
+  const at = (n: number) => [`Segment ${n}: Zed speaks but the prompt does not name them.`, `Segment ${n}: run.mp4 is not a picture, so it is used as a reference instead of a frame.`];
+  const unplaced = all.find(w => w.startsWith('The plan did not say where anna.png'))!, kept = all.find(w => w.startsWith('The plan has 3 scenes but'))!;
   const lengths = 'Scene lengths adjusted to 18 s in total (the planner gave 15 s).', cast = '"cast" is not a list; the outline has no cast sheet.';
   assert.deepEqual(all, [...at(2), unplaced, kept, cast, lengths]);
   // Nothing changed, or only a text: everything stays.

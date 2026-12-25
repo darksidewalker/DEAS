@@ -18,6 +18,15 @@ spec.loader.exec_module(window)
 needs_torch = unittest.skipIf(importlib.util.find_spec("torch") is None, "requires installed torch")
 
 
+def tracked(*masks):
+    """Tracker output whose bit-packed masks are exactly these [frames, H, W] masks (W a multiple of 8)."""
+    import torch
+    stacked = torch.stack([m > 0.5 for m in masks], dim=1)
+    bits = stacked.unflatten(-1, (-1, 8)).to(torch.uint8) * torch.tensor([1 << b for b in range(8)], dtype=torch.uint8)
+    return {"packed_masks": bits.sum(-1, dtype=torch.uint8), "orig_size": tuple(masks[0].shape[1:]),
+            "n_frames": masks[0].shape[0]}
+
+
 def plan(**kwargs):
     values = dict(width=64, height=48, fps=Fraction(24), frames=24, seconds=1,
                   start=0, duration=0.5, max_objects=4, available=10**10)
@@ -29,6 +38,7 @@ class WindowTests(unittest.TestCase):
     def test_managed_mapping_and_shot_schema_import_without_core(self):
         self.assertEqual(set(window.NODE_CLASS_MAPPINGS), {"DEAS_SAM3VideoWindow", "DEAS_SAM3ShotMask", "DEAS_H3FaceRefine",
                                                           "DEAS_SourceVideoStreamSave", "DEAS_H3FaceRefineStreamSave",
+                                                          "DEAS_H3FaceRefineSave", "DEAS_H3FacePreview", "DEAS_H3SourceClip",
                                                           "DEAS_VideoEnhanceStreamSave", "DEAS_VideoPostStreamSave"})
         node = window.NODE_CLASS_MAPPINGS["DEAS_SAM3ShotMask"]
         self.assertEqual(node.RETURN_TYPES, ("MASK",))
@@ -56,6 +66,50 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(window.cut_frames(flash, 0.3), [10, 11])
         self.assertEqual(window.cut_frames([0.0], 0.3), [])
         self.assertEqual(window.cut_frames([0.0, 0.2], 0.3), [])
+
+    def test_skip_selection_is_parsed_strictly(self):
+        self.assertIsNone(window.parse_skip(""))
+        self.assertIsNone(window.parse_skip('{"shots":[],"tracks":[]}'))
+        found = window.parse_skip('{"shots":[[10,20]],"tracks":[[[12,1,2,3,4],[0,1,2,3,4]]]}')
+        self.assertEqual(found, {"shots": [(10, 20)], "tracks": [[(0, 1, 2, 3, 4), (12, 1, 2, 3, 4)]]})
+        for bad in ("[]", "{", '{"faces":[]}', '{"shots":[[2,2]]}', '{"shots":[[1]]}', '{"tracks":[[]]}',
+                    '{"tracks":[[[0,1,2,3,null]]]}', '{"tracks":[[[0,1,2,3,true]]]}'):
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "invalid skip selection"):
+                window.parse_skip(bad)
+
+    def test_a_left_out_face_is_recognised_by_where_it_is(self):
+        # It moves 10 px a second to the right; the samples are 12 frames apart.
+        moving = [(f, 100 + f * 10 / 24, 50, 140 + f * 10 / 24, 100) for f in range(0, 241, 12)]
+        skip = {"shots": [], "tracks": [moving]}
+        at = lambda f, dx=0: (100 + f * 10 / 24 + dx, 50, 140 + f * 10 / 24 + dx, 100)
+        # Another window of the same clip, tracked a little differently and with gaps.
+        self.assertTrue(window.skipped_face(skip, [at(f, 3) if f % 7 else None for f in range(97, 180)], 97))
+        self.assertFalse(window.skipped_face(skip, [at(f, 60) for f in range(97, 180)], 97), "a neighbour")
+        self.assertFalse(window.skipped_face(skip, [at(f) for f in range(97, 180)], 300), "the same place later")
+        self.assertFalse(window.skipped_face(skip, [None] * 5, 0))
+        # Someone who only passes that place for a moment is not the face that stayed there.
+        crossing = [at(f) if f < 110 else at(f, 400) for f in range(97, 180)]
+        self.assertFalse(window.skipped_face(skip, crossing, 97))
+
+    def test_a_left_out_shot_covers_the_windows_that_mostly_lie_in_it(self):
+        skip = {"shots": [(100, 200)], "tracks": []}
+        self.assertTrue(window.skipped_shot(skip, 100, 200))
+        self.assertTrue(window.skipped_shot(skip, 150, 230))
+        self.assertFalse(window.skipped_shot(skip, 160, 260))
+        self.assertFalse(window.skipped_shot(skip, 0, 100))
+
+    def test_shots_and_faces_join_across_overlapping_windows(self):
+        shots = []
+        # Window [0,60) with a cut at 50, then window [48,108): the cut is seen again, the last shot goes on.
+        self.assertEqual([window.join_shots(shots, 0, 50, 0), window.join_shots(shots, 50, 60, 0)], [0, 1])
+        self.assertEqual([window.join_shots(shots, 48, 50, 48), window.join_shots(shots, 50, 108, 48)], [0, 1])
+        self.assertEqual(shots, [[0, 50], [50, 108]])
+        box = (0, 0, 10, 10)
+        face = {"shot": 1, "boxes": {f: box for f in range(50, 60)}}
+        self.assertIs(window.join_face([face], 1, {f: (1, 0, 11, 10) for f in range(50, 80)}, set()), face)
+        self.assertIsNone(window.join_face([face], 1, {f: (30, 0, 40, 10) for f in range(50, 80)}, set()))
+        self.assertIsNone(window.join_face([face], 0, {50: box}, set()), "never across a cut")
+        self.assertIsNone(window.join_face([face], 1, {50: box}, {id(face)}), "one tracked object per face")
 
     def test_stream_windows_cover_in_order_with_equal_sizes_and_minimum_overlap(self):
         self.assertEqual(window.stream_windows(294, 294, 12), [(0, 294)])
@@ -591,12 +645,12 @@ class CoreWindowTests(unittest.TestCase):
             self.assertEqual(len(frames),3)
             self.assertEqual(int(frames[0].to_ndarray(format="rgb24").max()),0)
 
-    def chunk_fixture(self):
+    def chunk_fixture(self, size="64x48", name="chunked.mp4"):
         import subprocess
-        source = os.path.join(self.root, "chunked.mp4")
+        source = os.path.join(self.root, name)
         if not os.path.exists(source):
             subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                            "-f", "lavfi", "-i", "color=gray:size=64x48:rate=24:duration=5",
+                            "-f", "lavfi", "-i", f"color=gray:size={size}:rate=24:duration=5",
                             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5",
                             "-c:v", "libx264", "-pix_fmt", "yuv444p", "-qp", "0", "-threads", "1",
                             "-c:a", "aac", "-shortest", source], check=True)
@@ -744,6 +798,53 @@ class CoreWindowTests(unittest.TestCase):
                       min_face=0, subjects="all")
         with self.assertRaisesRegex(MemoryError, "29-frame window"):
             self.recorded_stream(source, refine=refine, window_frames=20)
+
+    def test_face_preview_reports_each_face_once_with_pictures_and_boxes(self):
+        import json
+        import torch
+        from PIL import Image
+        from comfy_api.latest import InputImpl
+        source = self.chunk_fixture()
+        def fake_track(images, first, end, *args):
+            masks = torch.zeros(2, end - first, 48, 64)
+            masks[0, :, 10:30, 8:24] = 1
+            masks[1, :, 40:46, 40:48] = 1
+            return tracked(*masks)
+        with patch("folder_paths.get_input_directory", return_value=self.root), \
+                patch("folder_paths.get_output_directory", return_value=self.root), \
+                patch.object(window, "stream_window_frames", return_value=60), \
+                patch.object(window, "track_shot", side_effect=fake_track):
+            ui = window.H3FacePreview().preview(InputImpl.VideoFromFile(source), None, None, 0.5, 4, 1, 0.0, "DEAS/faces")["ui"]
+        out, = ui["images"]
+        self.assertEqual((out["type"], out["subfolder"]), ("output", "DEAS"))
+        picture = Image.open(Path(self.root) / out["subfolder"] / out["filename"])
+        data = json.loads(picture.text[window.PREVIEW_KEY])
+        self.assertEqual((data["frames"], data["fps"], data["found"], data["shots"]), (120, 24.0, 2, [[0, 120]]))
+        self.assertEqual(picture.size, (2 * 3 * 160, 160))
+        large, small = data["faces"]
+        self.assertEqual([(f["first"], f["last"], f["seen"], f["shot"]) for f in (large, small)], [(0, 119, 120, 0)] * 2)
+        self.assertEqual((large["height"], small["height"]), (20, 6))
+        self.assertEqual([b[0] for b in large["boxes"]], [*range(0, 120, 12), 119])
+        # The boxes lead the refinement to exactly that face.
+        skip = window.parse_skip(json.dumps({"tracks": [small["boxes"]]}))
+        def boxes(face):
+            return [window.box_at([tuple(b) for b in face["boxes"]], f) for f in range(36, 96)]
+        self.assertTrue(window.skipped_face(skip, boxes(small), 36))
+        self.assertFalse(window.skipped_face(skip, boxes(large), 36))
+
+    def test_source_clip_is_padded_to_the_h3_grid_and_keeps_its_count(self):
+        import torch
+        from comfy_api.latest import InputImpl
+        source = self.chunk_fixture("64x64", "square.mp4")
+        with patch("folder_paths.get_input_directory", return_value=self.root):
+            with self.assertRaisesRegex(ValueError, "steps of 32 pixels; this video is 64x48"):
+                window.H3SourceClip().load(InputImpl.VideoFromFile(self.chunk_fixture()))
+            images, audio, count = window.H3SourceClip().load(InputImpl.VideoFromFile(source))
+            self.assertEqual((count, images.shape[0]), (120, 124))
+            self.assertTrue(torch.equal(images[120:], images[119:120].expand(4, -1, -1, -1)))
+            self.assertGreater(audio["waveform"].shape[-1], 0)
+            with patch.object(window, "H3_MAX_FRAMES", 119), self.assertRaisesRegex(ValueError, "Cut it first"):
+                window.H3SourceClip().load(InputImpl.VideoFromFile(source))
 
     def test_non_file_and_external_paths_rejected(self):
         with patch("folder_paths.get_input_directory",return_value=self.root):
@@ -989,7 +1090,7 @@ class CoreRefineTests(unittest.TestCase):
             seen["noise_mask"] = kwargs["latent_image"]["noise_mask"].unbind()
             seen["sound"] = kwargs["latent_image"]["samples"].unbind()[1]
             return SimpleNamespace(result=({"samples": kwargs["latent_image"]["samples"]},))
-        track = {"packed_masks": torch.zeros(1, 1, 2, 2, dtype=torch.uint8)}
+        track = tracked(mask)
         with patch.object(window, "track_shot", return_value=track) as tracker, \
                 patch.object(nodes_sam3.SAM3_TrackToMask, "execute", return_value=SimpleNamespace(result=(mask,))), \
                 patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
@@ -1064,7 +1165,7 @@ class CoreRefineTests(unittest.TestCase):
         def sample(**kwargs):
             seen["noise_mask"] = kwargs["latent_image"]["noise_mask"].unbind()
             return SimpleNamespace(result=({"samples": kwargs["latent_image"]["samples"]},))
-        track = {"packed_masks": torch.zeros(frames, 1, 2, 2, dtype=torch.uint8)}
+        track = tracked(mask)
         with patch.object(window, "track_shot", return_value=track), \
                 patch.object(nodes_sam3.SAM3_TrackToMask, "execute", return_value=SimpleNamespace(result=(mask,))), \
                 patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
@@ -1097,9 +1198,6 @@ class CoreRefineTests(unittest.TestCase):
         small, big = torch.zeros(frames, h, w), torch.zeros(frames, h, w)
         small[:, 5:9, 5:9] = 1
         big[:, 30:44, 60:74] = 1
-        packed = torch.zeros(frames, 2, 2, 2, dtype=torch.uint8)
-        packed[:, 0, 0, 0] = 0b1  # object 0: 1 bit per frame
-        packed[:, 1, 0, :] = 0xFF  # object 1: 16 bits per frame
         asked = []
         def masks(track_data, object_indices):
             asked.append(object_indices)
@@ -1112,7 +1210,7 @@ class CoreRefineTests(unittest.TestCase):
         sample = lambda **kw: SimpleNamespace(result=({"samples": kw["latent_image"]["samples"]},))
         def run(subjects):
             asked.clear()
-            with patch.object(window, "track_shot", return_value={"packed_masks": packed}), \
+            with patch.object(window, "track_shot", return_value=tracked(small, big)), \
                     patch.object(nodes_sam3.SAM3_TrackToMask, "execute", side_effect=masks), \
                     patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
                 return window.H3FaceRefine().refine(images, 24.0, None, None, 0.5, 4, 1, 0.0, None, None, None,
@@ -1126,6 +1224,105 @@ class CoreRefineTests(unittest.TestCase):
         self.assertEqual(asked, ["0", "1"])
         with self.assertRaisesRegex(ValueError, "subjects"):
             run("everyone")
+
+    def test_left_out_faces_and_shots_keep_their_pixels_and_primary_picks_from_the_rest(self):
+        import torch
+        from types import SimpleNamespace
+        from comfy_extras import nodes_custom_sampler
+        from comfy_extras.nodes_minimax_h3 import temporal_shape
+        frames = 30
+        images = torch.full((frames, 64, 96, 3), 0.25)
+        small, big = torch.zeros(frames, 64, 96), torch.zeros(frames, 64, 96)
+        small[:, 5:13, 8:16] = 1
+        big[:, 30:44, 64:78] = 1
+        class Vae:
+            def encode(self, pixels):
+                return torch.zeros(1, 24, temporal_shape(frames)[1], 48, 48)
+            def decode(self, latent):
+                return torch.ones(1, 39, 768, 768, 3)
+        sample = lambda **kw: SimpleNamespace(result=({"samples": kw["latent_image"]["samples"]},))
+        # Frames 100.. of the source; the big face was left out in the preview.
+        track = [(100, 64, 30, 78, 44), (129, 64, 30, 78, 44)]
+        def run(**kwargs):
+            with patch.object(window, "track_shot", return_value=tracked(small, big)) as tracker, \
+                    patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
+                out = window.refine_frames(images, 100, None, None, 0.5, 4, 1, 0.0, None, None, None, None, Vae(), 2.5, 0,
+                                           colour_match=0.0, **kwargs)
+            return out, tracker.call_count
+        for subjects in ("all", "primary"):
+            out, _ = run(skip={"shots": [], "tracks": [track]}, subjects=subjects)
+            self.assertTrue(torch.equal(out[:, 30:44, 64:78], images[:, 30:44, 64:78]))
+            self.assertAlmostEqual(out[:, 5:13, 8:16].mean().item(), 1.0, places=4)
+        out, tracked_shots = run(skip={"shots": [(90, 140)], "tracks": []})
+        self.assertIs(out, images)
+        self.assertEqual(tracked_shots, 0, "a left-out shot is not even tracked")
+        # Only a caller that owns the frames has them changed in place.
+        out, _ = run()
+        self.assertIsNot(out, images)
+        self.assertEqual(images.max().item(), 0.25)
+        own = images.clone()
+        with patch.object(window, "track_shot", return_value=tracked(small, big)), \
+                patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
+            same = window.refine_frames(own, 0, None, None, 0.5, 4, 1, 0.0, None, None, None, None, Vae(), 2.5, 0,
+                                        colour_match=0.0, owned=True)
+        self.assertIs(same, own)
+        self.assertTrue(torch.equal(own, out))
+
+    def test_track_boxes_follow_the_masks_in_source_pixels(self):
+        import torch
+        mask = torch.zeros(3, 64, 96)
+        mask[0, 20:30, 41:53] = 1
+        mask[2, 0:64, 95:96] = 1
+        track = tracked(mask, torch.zeros(3, 64, 96))
+        self.assertEqual(window.track_boxes(track), [[(41, 20, 53, 30), None, (95, 0, 96, 64)], [None] * 3])
+        track["orig_size"] = (128, 288)
+        self.assertEqual(window.track_boxes(track)[0][0], (123, 40, 159, 60))
+        self.assertEqual(window.track_boxes({"packed_masks": None}), [])
+
+    def test_refine_save_streams_the_same_pixels_as_the_image_node(self):
+        import torch
+        from types import SimpleNamespace
+        from comfy_extras import nodes_custom_sampler
+        from comfy_extras.nodes_minimax_h3 import temporal_shape
+        frames = 30
+        images = torch.rand(frames, 64, 96, 3)
+        mask = torch.zeros(frames, 64, 96)
+        mask[:, 20:30, 40:50] = 1
+        class Vae:
+            def encode(self, pixels):
+                return torch.zeros(1, 24, temporal_shape(frames)[1], 48, 48)
+            def decode(self, latent):
+                return torch.ones(1, 39, 768, 768, 3) * 0.75
+        sample = lambda **kw: SimpleNamespace(result=({"samples": kw["latent_image"]["samples"]},))
+        written = {}
+        class Sink:
+            def __getitem__(self, key):
+                return SimpleNamespace(copy_=lambda part, at=key[2].start: written.__setitem__(at, part[0, :, 0].permute(1, 2, 0)))
+            def finish(self):
+                written["done"] = True
+        class Stream:
+            def _pack(self):
+                return SimpleNamespace(_audio_file=lambda audio: (audio, None))
+            def publish(self, decode, shape, audio, depth, **kwargs):
+                written.update(shape=shape, depth=depth, rate=kwargs["frame_rate"], tag=kwargs["log_tag"])
+                decode(Sink())
+                return "saved"
+        saver = dict(codec="Auto", container="MP4", bit_depth="Auto", quality=10, save_metadata=True,
+                     filename_prefix="x", save_output=True)
+        original = images.clone()
+        with tempfile.NamedTemporaryFile() as baseline, patch.object(window, "_stream_module", return_value=Stream()), \
+                patch.object(window, "track_shot", return_value=tracked(mask)), \
+                patch.object(nodes_custom_sampler.SamplerCustomAdvanced, "execute", side_effect=sample):
+            args = (None, None, 0.5, 4, 1, 0.0, None, None, None, None, Vae(), 2.5, 4)
+            self.assertEqual(window.H3FaceRefineSave().save(images, 24.0, baseline.name, 24.0, *args, **saver), "saved")
+            whole, = window.H3FaceRefine().refine(images, 24.0, *args)
+        self.assertEqual((written["shape"], written["depth"], written["rate"], written["done"]), ((1, 3, frames, 64, 96), 8, 24.0, True))
+        self.assertTrue(torch.equal(torch.stack([written[f] for f in range(frames)]), whole))
+        self.assertTrue(torch.equal(images, original))
+        self.assertFalse(torch.equal(whole, original))
+        lazy = window.H3FaceRefineSave().check_lazy_status
+        self.assertEqual(lazy(baseline=None, images=None), ["baseline"])
+        self.assertEqual(lazy(baseline="", images=None, audio=None, vae=1, sam_model=None), ["images", "audio", "sam_model"])
 
     def refine_run(self, images, mask, **kwargs):
         """One tracked face through H3FaceRefine with a synthetic H3 pass that returns all-ones
@@ -1144,7 +1341,7 @@ class CoreRefineTests(unittest.TestCase):
         def sample(**kw):
             seen["sigmas"] = kw["sigmas"]
             return SimpleNamespace(result=({"samples": kw["latent_image"]["samples"]},))
-        track = {"packed_masks": torch.zeros(frames, 1, 2, 2, dtype=torch.uint8)}
+        track = tracked(mask)
         args = dict(sigmas=None, guider=None)
         args.update(kwargs)
         with patch.object(window, "track_shot", return_value=track), \

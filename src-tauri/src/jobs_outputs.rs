@@ -534,37 +534,50 @@ impl Jobs {
         });
         let mut reader = decoder.read_info().map_err(|_| "Invalid PNG header")?;
         let (width, height) = (reader.info().width, reader.info().height);
-        let (expected_width, expected_height) =
-            if job.plan.intent.get("videoPost").is_some() && image["role"] != "original" {
-                // shortcut: a model/RTX upscale scale is only known at run time, accept the decoded size within the caps below; upgrade when the chain reports its geometry.
-                (Some(u64::from(width)), Some(u64::from(height)))
-            } else if (job.plan.graph.get("B7").is_some() && image["role"] == "processed")
+        let (expected_width, expected_height) = if (job.plan.intent.get("videoPost").is_some()
+            && image["role"] != "original")
+            || (crate::jobs_video::is_video(&job.plan.intent)
+                && job.plan.intent.get("width").is_none())
+        {
+            // A first/last frame has the size of the video it was cut from. Without that file at
+            // hand (remote backend, a container without a readable header) the chain's own rule
+            // decides. A model upscale and the size of an existing source are open there.
+            let own = (u64::from(width), u64::from(height));
+            let known = match sibling_video_size(job, image) {
+                Some(size) => vec![size],
+                None => crate::jobs_video_post::processed_sizes(&job.plan.intent),
+            };
+            match known.first() {
+                Some(first) if !known.contains(&own) => (Some(first.0), Some(first.1)),
+                _ => (Some(own.0), Some(own.1)),
+            }
+        } else if (job.plan.graph.get("B7").is_some() && image["role"] == "processed")
                 // A saved clip's refine pass has one product, at the finish's size.
                 || crate::jobs_clip_refine::is_clip_refine(&job.plan.intent)
+        {
+            if crate::jobs_video::is_video(&job.plan.intent)
+                || (job.plan.intent.get("h3Edit").is_some()
+                    && job.plan.intent.get("latentUpscale").is_some())
             {
-                if crate::jobs_video::is_video(&job.plan.intent)
-                    || (job.plan.intent.get("h3Edit").is_some()
-                        && job.plan.intent.get("latentUpscale").is_some())
-                {
-                    let (w, h) = crate::jobs_video::latent_upscale_size(&job.plan.intent);
-                    (Some(w), Some(h))
-                } else if job.plan.intent.get("faceRefine").is_some() {
-                    (
-                        job.plan.intent["width"].as_u64(),
-                        job.plan.intent["height"].as_u64(),
-                    )
-                } else {
-                    (
-                        job.plan.intent["refine"]["width"].as_u64(),
-                        job.plan.intent["refine"]["height"].as_u64(),
-                    )
-                }
-            } else {
+                let (w, h) = crate::jobs_video::latent_upscale_size(&job.plan.intent);
+                (Some(w), Some(h))
+            } else if job.plan.intent.get("faceRefine").is_some() {
                 (
                     job.plan.intent["width"].as_u64(),
                     job.plan.intent["height"].as_u64(),
                 )
-            };
+            } else {
+                (
+                    job.plan.intent["refine"]["width"].as_u64(),
+                    job.plan.intent["refine"]["height"].as_u64(),
+                )
+            }
+        } else {
+            (
+                job.plan.intent["width"].as_u64(),
+                job.plan.intent["height"].as_u64(),
+            )
+        };
         if width == 0
             || height == 0
             || width > 8192
@@ -585,6 +598,20 @@ impl Jobs {
         Ok((width, height))
     }
 }
+
+/// Picture size of the encoded video the frame PNG `image` belongs to (same role), from the file's own header.
+fn sibling_video_size(job: &Job, image: &Value) -> Option<(u64, u64)> {
+    let root = job.plan.media_root.as_ref()?.current_path()?;
+    let video = job.outputs.iter().find(|o| {
+        o["role"] == image["role"]
+            && o["format"]
+                .as_str()
+                .is_some_and(|f| f.starts_with("video/"))
+    })?;
+    let (w, h) = crate::media_index::probe(&output_path(root, video)).0?;
+    Some((u64::from(w), u64::from(h)))
+}
+
 /// Fully decodes the stream (nothing retained) so a truncated or forged FLAC never reaches the player or export.
 pub(crate) fn validate_flac(bytes: &[u8]) -> Result<(), String> {
     validate_flac_inner(bytes, false)

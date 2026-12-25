@@ -251,6 +251,14 @@
 .wb-tiles li { display: flex; flex-direction: column; align-items: center; }
 .wb-loras input[type="number"] { width: 4.4rem; padding: 2px 5px; font-size: .72rem; }
 .wb-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 8px; align-content: start; align-items: start; }
+/* Faces found in a video: the pictures are windows onto one contact sheet. */
+.wb-face-tracks { grid-column: 1 / -1; display: grid; gap: 8px; min-width: 0; }
+.wb-face-shot { min-width: 0; margin: 0; padding: 0; border: 0; }
+.wb-face-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; margin-top: 4px; }
+.wb-face { display: grid; gap: 2px; justify-items: start; min-width: 0; cursor: pointer; }
+.wb-face-pictures { display: block; max-width: 100%; overflow: hidden; border-radius: 6px; }
+.wb-face-pictures img { display: block; max-width: none; height: auto; }
+.wb-face[data-off] .wb-face-pictures { opacity: .35; }
 .wb-option[data-video-post] { overflow-wrap: anywhere; }
 .wb-sam-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 [data-sam-controls] > .wb-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }

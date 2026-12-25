@@ -1,5 +1,6 @@
 import { isUploadedMask, RecipeCompileError, type ApiNode, type RecipeAllowlist } from './execution.ts';
 import { safeOutputPrefix } from './outputNaming.ts';
+import type { FaceSkip } from './faceTracks.ts';
 
 export interface Sam3MaskIntentV1 {
   recipeId: 'sam3-mask';
@@ -79,6 +80,8 @@ export interface H3FaceRefineIntentV1 {
   shiftAudio: number;
   outputPrefix: string;
   faceRefine: H3FaceRefineBlock;
+  /** Shots and faces unticked in the face preview; absent = refine everything found. */
+  skip?: FaceSkip;
 }
 /** Mirrors native `jobs_face_refine::NODES`. */
 export const faceRefineNodes = ['DEAS_H3FaceRefine','DEAS_VideoPostprocessGate','CheckpointLoaderSimple','CLIPTextEncode','SAM3_VideoTrack','MiniMaxH3ImageToVideo','SplitSigmasDenoise'] as const;

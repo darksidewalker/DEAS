@@ -57,7 +57,9 @@ pub use api::native_negotiate_api;
 pub(crate) mod host_memory;
 pub mod jobs;
 pub mod jobs_clip_refine;
+pub mod jobs_derope;
 pub mod jobs_face_refine;
+pub mod jobs_multi_pass;
 pub mod jobs_music;
 pub mod jobs_sam3;
 pub mod jobs_sam3_video;
@@ -182,7 +184,8 @@ pub use startup::{native_startup_read, native_startup_write};
 pub mod forge;
 pub mod llm;
 pub use llm::{
-    native_forge, native_llm_generate, native_llm_models, native_llm_read, native_llm_write,
+    native_forge, native_llm_cancel, native_llm_generate, native_llm_models, native_llm_read,
+    native_llm_write,
 };
 pub mod install_defaults;
 pub use install_defaults::native_install_defaults;

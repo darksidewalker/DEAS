@@ -23,6 +23,7 @@ use std::{
 
 #[path = "media_index_meta.rs"]
 mod meta;
+pub(crate) use meta::probe;
 
 const FILE: &str = "media-index.sqlite3";
 const BACKUPS: &str = "media-index-backups";

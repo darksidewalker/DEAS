@@ -1835,3 +1835,41 @@ async fn forge_names_a_dead_backend_instead_of_a_bare_upload_or_request_failure(
         );
     }
 }
+
+#[tokio::test]
+async fn a_cancelled_generation_ends_at_once_and_drops_its_work() {
+    struct Dropped(std::sync::Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let id = uuid::Uuid::new_v4().to_string();
+    let guard = Dropped(dropped.clone());
+    let task = tokio::spawn(cancellable(Some(id.clone()), async move {
+        let _guard = guard;
+        std::future::pending::<()>().await;
+        Ok(())
+    }));
+    while !CANCELS.lock().unwrap().contains_key(&id) {
+        tokio::task::yield_now().await;
+    }
+    // The same id cannot run twice, and another id does not end this one.
+    assert!(cancellable(Some(id.clone()), async { Ok(()) })
+        .await
+        .unwrap_err()
+        .contains("already running"));
+    assert!(!native_llm_cancel(uuid::Uuid::new_v4().to_string()));
+    assert!(native_llm_cancel(id.clone()));
+    assert_eq!(task.await.unwrap().unwrap_err(), CANCELLED);
+    assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(!native_llm_cancel(id.clone()));
+    // Finished work leaves nothing behind; work without an id cannot be cancelled and runs as before.
+    assert_eq!(cancellable(Some(id.clone()), async { Ok(7) }).await, Ok(7));
+    assert!(!native_llm_cancel(id));
+    assert_eq!(cancellable(None, async { Ok(7) }).await, Ok(7));
+    assert!(cancellable(Some("x".into()), async { Ok(()) })
+        .await
+        .is_err());
+}

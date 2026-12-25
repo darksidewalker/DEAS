@@ -7,6 +7,7 @@ import { describeMedia, dropCssPoint, itemFromEntry, pastedPaths, pastedPictures
 import { stopWorkbenchJob } from '../../lib/jobs';
 import { scanModels } from '../../lib/models';
 import { builtinWizards, editGrid, findInLibrary, gridCopyName, gridCrop, lookDenoise, lookGroups, lookText, preferredChoice, toggleLook, strategyCfg, wizardTargets, strategyPrompt, usesObject, videoPrompt, videoSeconds, wizardCanvas, wizardChoices, wizardReady, wizardVideoChoices, type WizardBusy, type WizardField, type WizardHandoff, type WizardModel, type WizardPicture, type WizardRun } from '../../lib/wizards';
+import { usePref } from '../../lib/preferences';
 import { MovieMaker } from './MovieMaker';
 import { GridWizard } from '../grid/GridWizard';
 import type { GridBase } from '../../lib/grid';
@@ -28,6 +29,8 @@ async function cropPicture(src: string, r: { x: number; y: number; width: number
   const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/png')); if (!blob) throw new Error('canvas');
   return blob;
 }
+type VideoPick = { method: string; models: Record<string, string> };
+const isVideoPick = (v: unknown): v is VideoPick => { const p = v as VideoPick; return !!p && typeof p.method === 'string' && !!p.models && typeof p.models === 'object' && Object.values(p.models).every(x => typeof x === 'string'); };
 const busyReasons = { movie: 'wizards.movie.run.running', plan: 'wizards.busy.plan', grid: 'wizards.busy.grid', wizard: 'wizards.busy.wizard' } as const;
 /** `target` is the picture to change (reference 1 / picture to edit); `object` the optional picture whose content goes in (reference 2). */
 type Slot = 'target' | 'object';
@@ -93,8 +96,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const clip = wizard?.video ? heldClip : null;
   const [clipBusy, setClipBusy] = useState(false);
   const [editedFrame, setEditedFrame] = useState<WizardPicture | null>(null);
-  const [videoMethodId, setVideoMethodId] = useState('');
-  const [videoModelPath, setVideoModelPath] = useState('');
+  // Kept across restarts: the method, and for every method the model picked for it (a file that is gone falls back to the best one).
+  const [videoPick, setVideoPick] = usePref<VideoPick>('wizards.video.pick', { method: '', models: {} }, isVideoPick);
   const [chain, setChain] = useState<number | 'next' | null>(null);
   const tab = useRef<HTMLElement>(null), scan = useRef(0);
   /** Who sent the last hand-over: a wizard's id, 'movie' or 'grid'. */
@@ -148,8 +151,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const targets = wizard?.fields.includes('target') ? wizardTargets(fields.target ?? '') : [];
   const replacement = fields.replacement?.replace(/\s+/g, ' ').trim() || (withObject ? t('wizards.replace.multiObject') : '');
   const videoChoices = clip && wizard?.video && models ? wizardVideoChoices(wizard.video, models) : [];
-  const videoChoice = videoChoices.find(c => c.method.id === videoMethodId && c.models.length) ?? videoChoices.find(c => c.models.length);
-  const videoModel = videoChoice?.models.find(m => m.path === videoModelPath) ?? videoChoice?.models[0];
+  const videoChoice = videoChoices.find(c => c.method.id === videoPick.method && c.models.length) ?? videoChoices.find(c => c.models.length);
+  const videoModel = videoChoice?.models.find(m => m.path === videoPick.models[videoChoice.method.id]) ?? videoChoice?.models[0];
   const clipSeconds = clip && videoChoice ? videoSeconds(clip.seconds, videoChoice.method.maxSeconds) : undefined;
   const videoBlocked = !native ? t('wizards.run.native') : !videoModel ? t('wizards.video.noModel') : '';
 
@@ -365,6 +368,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
             </div>
             {routed && <p className="forge-note" data-wizard-object-routed>{t(`wizards.${wizard.id}.objectRouted`)}</p>}
             <p className="forge-note" data-wizard-hint>{t(hint)}</p>
+            {/* Measured on Krea 2 at 0.7: with the picture's content left out of the prompt, two of ten looks redrew the person away. */}
+            {wizard.looks && chosen.strategy.edit === 'resample' && !fields.subject?.trim() && <p className="forge-note" data-wizard-subject-missing>{t(`wizards.${wizard.id}.subjectMissing`)}</p>}
             {targets.length > 1 && replacement && <p className="forge-note" data-wizard-multi-target>{t('wizards.replace.multiTarget', { count: String(targets.length), targets: targets.join(', '), replacement })}</p>}
             {object && !withObject && <p className="forge-note" data-wizard-object-unused>{t('wizards.picture.objectUnused')}</p>}
             {offGrid && pictureSize && <div className="wizards-grid" data-wizard-off-grid>
@@ -391,11 +396,11 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
         <span className="forge-note">{t('wizards.video.title')}</span>
         <div className="wizards-methods" role="group" aria-label={t('wizards.video.title')}>
           {videoChoices.map(c => <button type="button" key={c.method.id} className="forge-ghost" data-wizard-video-method={c.method.id} aria-pressed={videoChoice?.method.id === c.method.id}
-            disabled={!c.models.length} title={c.models.length ? undefined : t('wizards.video.noModel')} onClick={() => setVideoMethodId(c.method.id)}>{t(`wizards.${wizard.id}.video.${c.method.id}`)}</button>)}
+            disabled={!c.models.length} title={c.models.length ? undefined : t('wizards.video.noModel')} onClick={() => setVideoPick({ ...videoPick, method: c.method.id })}>{t(`wizards.${wizard.id}.video.${c.method.id}`)}</button>)}
         </div>
         {videoChoice && videoModel && <>
           <label className="forge-field"><span>{t('wizards.video.model')}</span>
-            <select data-wizard-video-model value={videoModel.path} onChange={e => setVideoModelPath(e.target.value)}>
+            <select data-wizard-video-model value={videoModel.path} onChange={e => setVideoPick({ ...videoPick, models: { ...videoPick.models, [videoChoice.method.id]: e.target.value } })}>
               {videoChoice.models.map(m => <option key={m.path} value={m.path}>{m.name}</option>)}
             </select></label>
           <p className="forge-note" data-wizard-video-hint>{t(`wizards.${wizard.id}.video.hint.${videoChoice.method.id}`)}</p>
