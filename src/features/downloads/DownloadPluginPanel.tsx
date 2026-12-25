@@ -262,7 +262,7 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const queueJobs=status?.jobs??[];
  const queuePending=queueJobs.filter(j=>j.state!=='succeeded').length;
  // A finished job that placed files re-reads its destination folder once, so Installed and Studio list the new models now.
- useEffect(()=>{if(!io.native||!modelsRoot)return;const done=(status?.jobs??[]).filter(j=>j.completed>0&&['succeeded','failed','cancelled','interrupted'].includes(j.state)&&claimDownloadRefresh(j.id));if(!done.length)return;void refreshAfterDownloads(modelsRoot,done.map(j=>j.target))?.catch(()=>{});},[io.native,modelsRoot,status]);
+ useEffect(()=>{if(!io.native||!modelsRoot)return;const done=(status?.jobs??[]).filter(j=>j.completed>0&&['succeeded','failed','cancelled','interrupted'].includes(j.state)&&claimDownloadRefresh(j.id,j.completed));if(!done.length)return;void refreshAfterDownloads(modelsRoot,done.map(j=>j.target))?.catch(()=>{});},[io.native,modelsRoot,status]);
  // Every successful queue job releases its files from the selection basket.
  const releaseBasket=useCallback((jobs:DownloadJob[])=>{const done=jobs.filter(j=>j.state==='succeeded');if(!done.length)return;setBasket(old=>old.filter(b=>!done.some(j=>j.resources.some(r=>key(r)===key(b.resource)))));},[]);
  const applyCatalog=(value:DownloadCatalog)=>{sourceEdit();setCatalog(value);setProviderId(value.providers[0]?.id??'');setScope(value.providers[0]?.scopes[0]??'index');setLocator('');setEntryId('');const first=categories(value)[0];setCategory(c=>initialCategory??(categories(value).includes(c)?c:first||''));};

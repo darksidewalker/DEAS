@@ -919,6 +919,17 @@ it('an open Installed view adopts a listing refreshed elsewhere for its root onl
  expect(await screen.findByRole('button',{name:'new.safetensors'})).toBeTruthy();
 });
 
+it('lists the files that arrive after Cancel and Resume without a manual refresh',async()=>{
+ const job={id:'resumed-refresh',label:'group',provider:{id:'fixture',kind:'http',label:'Fixture provider',origin:'https://example.invalid'},target:'/configured/loras',resources:[{...resource,id:'a',label:'a.bin'},{...resource,id:'b',label:'b.bin'}],state:'cancelled',completed:1,bytesPlaced:23,totalBytes:46,currentFile:null,error:null};
+ const done={...job,state:'succeeded',completed:2,bytesPlaced:46};
+ vi.mocked(invoke).mockImplementation(async c=>c==='native_download_catalog'?catalog:c==='native_auth_status'||c==='native_models_scan'?[]:c==='native_download_status'?{state:'cancelled',completed:1,total:2,bytesDownloaded:23,error:null,jobs:[job]}:c==='native_download_resume'?{state:'succeeded',completed:2,total:2,bytesDownloaded:23,error:null,jobs:[done]}:null);
+ const refreshes=()=>vi.mocked(invoke).mock.calls.filter(([c,a])=>c==='native_models_scan'&&(a as {refresh?:boolean}).refresh).length;
+ render(<I18nProvider><DownloadPanel embedded modelsDir="/configured" installTarget="/env"/></I18nProvider>);
+ await waitFor(()=>expect(refreshes()).toBe(1));
+ fireEvent.click(document.querySelector('[data-download-resume-all]')!);
+ await waitFor(()=>expect(refreshes()).toBe(2));
+});
+
 it('lists every queued file on its own line with its own progress, not one cumulative row',async()=>{
  const sized=(id:string,size:number)=>({...resource,id,label:`${id}.safetensors`,size});
  const job={id:'multi',label:'Krea2 LoRAs',provider:{id:'fixture',kind:'http',label:'Fixture provider',origin:'https://example.invalid'},target:'/configured/loras',resources:[sized('done',100),sized('active',200),sized('waiting',300)],state:'running',completed:1,bytesPlaced:150,totalBytes:600,currentFile:'active.safetensors',error:null,fileBytes:[100,50,0]};

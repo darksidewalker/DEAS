@@ -40,6 +40,7 @@
 - **Fixed: a download whose name is already in the folder was refused only after all its gigabytes had arrived.** DEAS now checks the name first, tells you which file it is and still downloads the others you picked.
 - **Fixed: a leftover part file could block a model for good** ("Provider returned HTTP 416") after the provider replaced it with a smaller one. DEAS now starts such a download again from zero.
 - **Fixed: with creators who have more than 1,000 files, some files in the list could not be downloaded** ("Refresh native browse before planning"). The list now stays usable from the first page to the last.
+- **Fixed: files that arrived after Cancel and Resume were not listed.** The Library and Studio now show them without a manual refresh.
 
 ## 0.4.31
 
