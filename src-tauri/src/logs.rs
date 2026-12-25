@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
-/// The on-disk mirror is bounded too: past this the file is rewritten from the retained ring.
+/// The on-disk mirror is bounded too: past this the file is rewritten with the newest entries of the ring.
 const MAX_FILE_BYTES: u64 = 12 * 1024 * 1024;
 /// Only this tail of a previous session's file is read back; the rest stays available on disk.
 const RESTORE_BYTES: u64 = 4 * 1024 * 1024;
@@ -98,7 +98,8 @@ impl Store {
         let _ = self.rotate_if_over(MAX_FILE_BYTES);
     }
 
-    /// Rewrite the file from what the ring still retains, then keep appending.
+    /// Rewrite the file with the newest entries, then keep appending. At most half the limit is kept:
+    /// a file that stayed near it would be rewritten for every following line.
     fn rotate_if_over(&mut self, limit: u64) -> (usize, u64) {
         if self.file_bytes <= limit {
             return (0, self.file_bytes);
@@ -106,11 +107,22 @@ impl Store {
         let Some(path) = self.file_path.clone() else {
             return (0, self.file_bytes);
         };
-        let lines: Vec<String> = self
+        let mut kept = 0;
+        let mut lines: Vec<String> = Vec::new();
+        for line in self
             .entries
             .iter()
+            .rev()
             .filter_map(|entry| serde_json::to_string(entry).ok())
-            .collect();
+        {
+            kept += line.len() as u64 + 1;
+            // The newest entry always stays, however long it is.
+            if kept > limit / 2 && !lines.is_empty() {
+                break;
+            }
+            lines.push(line);
+        }
+        lines.reverse();
         match write_lines(&path, &lines) {
             Ok(size) => {
                 self.file = OpenOptions::new()
@@ -602,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_log_file_is_rewritten_from_the_retained_ring() {
+    fn an_oversized_log_file_is_rewritten_with_its_newest_entries() {
         let _turn = FILE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = probe_dir("rotate");
         let path = attach_data_dir(&dir);
@@ -614,20 +626,21 @@ mod tests {
             );
         }
         push(Source::Deas, marker);
-        let (written, size_after, entries) = {
+        let (written, size_before, size_after, entries) = {
             let mut s = store();
-            let (written, size_after) = s.rotate_if_over(1);
+            let limit = s.file_bytes - 1;
+            let (written, size_after) = s.rotate_if_over(limit);
             // Read the tail under the SAME store lock the rotation ran under. The log
             // store is process-wide, so a sibling test's push between rotation and read
             // would otherwise append past what this rotation wrote and break the bound;
             // holding the lock makes the (written, tail) snapshot atomic.
             let entries = restore_entries(&read_tail(&path).unwrap());
-            (written, size_after, entries)
+            (written, limit + 1, size_after, entries)
         };
         assert!(written > 0, "an oversized file must rotate");
         assert!(
             entries.iter().any(|entry| entry.text == marker),
-            "rotation keeps the entries the ring still retains"
+            "rotation keeps the newest entries"
         );
         // The tail is now read atomically with the rotation, so the bound is exact:
         // rotation wrote `written` lines and the rewritten file's tail holds no more.
@@ -637,9 +650,42 @@ mod tests {
             entries.len()
         );
         assert!(
-            size_after <= MAX_BYTES as u64 + 256 * 1024,
-            "the rewritten file stays inside the retained budget: {size_after} bytes"
+            size_after <= size_before / 2,
+            "the rewritten file leaves room for new lines: {size_after} of {size_before} bytes"
         );
+    }
+
+    #[test]
+    fn a_long_session_does_not_rewrite_the_file_for_every_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOG_FILE);
+        let mut store = Store {
+            file: File::create(&path).ok(),
+            file_path: Some(path.clone()),
+            ..Store::default()
+        };
+        // Short lines: their JSON is far larger than the text the ring counts.
+        for n in 0..1000 {
+            store.push(Source::Comfyui, &format!("{n:>40}"));
+        }
+        let limit = store.file_bytes - 1;
+        let (written, size) = store.rotate_if_over(limit);
+        assert!(written > 0 && size <= limit / 2);
+        assert_eq!(size, std::fs::metadata(&path).unwrap().len());
+        let mut rewritten = 0;
+        for n in 1000..1100 {
+            store.push(Source::Comfyui, &format!("{n:>40}"));
+            rewritten += store.rotate_if_over(limit).0;
+        }
+        assert_eq!(rewritten, 0, "the rotated file has room for new lines");
+        let entries = restore_entries(&read_tail(&path).unwrap());
+        let first = 1000 - written as u64 + 1;
+        assert_eq!(
+            entries.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            (first..=1100).collect::<Vec<_>>(),
+            "the newest lines, in order and without a gap"
+        );
+        assert_eq!(store.entries.len(), 1100, "the Logs view keeps everything");
     }
 
     #[test]
