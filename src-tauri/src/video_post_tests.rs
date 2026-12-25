@@ -200,7 +200,7 @@ async fn invalid_title_reaches_shared_log_without_opening_chooser() {
 }
 #[tokio::test]
 async fn admission_refuses_concurrent_ipc_before_chooser() {
-    let permit = INSPECTING.try_acquire().unwrap();
+    let permit = CHOOSING.try_acquire().unwrap();
     let result = native_video_post_inspect("Inspect video".into()).await;
     assert!(result.unwrap_err().starts_with("VIDEO_BUSY:"));
     drop(permit);
@@ -451,4 +451,55 @@ fn untagged_progressive_h3_output_blocks_post_processing_but_not_a_join() {
     let mut v = metadata();
     v["streams"][0]["field_order"] = json!("tt");
     assert_eq!(parse(&v).unwrap().join_blockers, ["interlaced"]);
+}
+/// FFmpeg can report far more than the probe limit about one damaged source; making a video must survive that.
+#[test]
+fn an_encode_is_judged_by_its_exit_code_however_much_it_reports() {
+    let noisy = |code: u8| {
+        #[cfg(windows)]
+        let mut c = Command::new("cmd");
+        #[cfg(windows)]
+        c.args([
+            "/D",
+            "/C",
+            &format!("(for /L %i in (1,1,2000) do @echo damaged macroblock 1>&2) & exit {code}"),
+        ]);
+        #[cfg(not(windows))]
+        let mut c = Command::new("sh");
+        #[cfg(not(windows))]
+        c.args([
+            "-c",
+            &format!("i=0; while [ $i -lt 2000 ]; do echo damaged macroblock >&2; i=$((i+1)); done; exit {code}"),
+        ]);
+        c
+    };
+    let (time, go) = (Duration::from_secs(60), AtomicBool::new(false));
+    assert_eq!(run_encode(noisy(0), time, &go), Ok(true));
+    assert!(run_encode(noisy(3), time, &go).is_err());
+    assert!(
+        run_tool(noisy(0), time, &go, None).is_err(),
+        "probes stay strict"
+    );
+}
+#[tokio::test]
+async fn an_open_chooser_does_not_block_the_queues_inspection() {
+    let missing = tempfile::tempdir().unwrap().path().join("gone.mp4");
+    let mut during = None;
+    let mut chosen = Ok(None);
+    // Another test may hold the one chooser slot for a moment.
+    for _ in 0..200 {
+        chosen = choose(uuid::Uuid::new_v4(), async {
+            during =
+                Some(native_video_post_inspect_path(missing.to_string_lossy().into_owned()).await);
+            None
+        })
+        .await;
+        if during.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(matches!(chosen, Ok(None)));
+    let error = during.unwrap().unwrap_err();
+    assert!(!error.starts_with("VIDEO_BUSY"), "{error}");
 }

@@ -1,7 +1,7 @@
 //! One background FFmpeg export at a time per feature (TVE Finish, video assembly): an owned process with progress from
 //! FFmpeg's `-progress` file, Stop, a hidden partial file and publication under the chosen name or the next free one, never
 //! replacing an existing file. Error codes are `<prefix>_BUSY|CANCELLED|TOOL|FFMPEG|WRITE`.
-use crate::video_post::run_tool;
+use crate::video_post::run_encode;
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -206,7 +206,8 @@ pub fn progress_seconds(text: &str) -> Option<f64> {
 }
 
 /// Runs the command `build(progress file, partial file)` makes and publishes its result as `target` or the next free name.
-/// `seconds` is the length of the result; progress is reported 0–1. Blocking.
+/// `seconds` is the length of the result; progress is reported 0–1. `whole` judges a result FFmpeg finished in spite of reported
+/// problems (a damaged frame in a source). Blocking.
 pub fn export(
     prefix: &str,
     target: &Path,
@@ -214,6 +215,7 @@ pub fn export(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
     build: impl FnOnce(&Path, &Path) -> Command,
+    whole: impl FnOnce(&Path) -> bool,
 ) -> Result<PathBuf, String> {
     let fail = |code: &str| format!("{prefix}_{code}");
     let folder = target
@@ -222,16 +224,12 @@ pub fn export(
         .ok_or_else(|| fail("WRITE"))?;
     let work = tempfile::tempdir().map_err(|_| fail("WRITE"))?;
     let progress_file = work.path().join("progress.txt");
-    let partial = folder.join(format!(
-        ".export-{}-{}.partial.mp4",
-        std::process::id(),
-        uuid::Uuid::new_v4().simple()
-    ));
+    let partial = crate::publish::partial(folder, "export", "mp4");
     let command = build(&progress_file, &partial);
     let timeout = Duration::from_secs(900 + (seconds * 30.0) as u64);
     let total = seconds.max(0.001);
     let result = std::thread::scope(|scope| {
-        let worker = scope.spawn(|| run_tool(command, timeout, cancel, None));
+        let worker = scope.spawn(|| run_encode(command, timeout, cancel));
         while !worker.is_finished() {
             if let Some(done) = std::fs::read_to_string(&progress_file)
                 .ok()
@@ -242,6 +240,12 @@ pub fn export(
             std::thread::sleep(Duration::from_millis(200));
         }
         worker.join().unwrap_or_else(|_| Err(fail("FFMPEG")))
+    })
+    .and_then(|messages| {
+        if messages && !whole(&partial) {
+            return Err(fail("FFMPEG"));
+        }
+        Ok(())
     });
     if let Err(e) = result {
         let _ = std::fs::remove_file(&partial);
@@ -255,19 +259,10 @@ pub fn export(
             },
         );
     }
-    for name in fresh_names(target) {
-        match std::fs::hard_link(&partial, &name) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&partial);
-                progress(1.0);
-                return Ok(name);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
-        }
-    }
-    let _ = std::fs::remove_file(&partial);
-    Err(fail("WRITE"))
+    let name =
+        crate::publish::publish(&partial, fresh_names(target)).ok_or_else(|| fail("WRITE"))?;
+    progress(1.0);
+    Ok(name)
 }
 
 /// A fresh preview still in the app cache folder `name` (the last eight are kept).

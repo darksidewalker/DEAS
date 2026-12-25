@@ -256,7 +256,7 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const [category,setCategory]=usePref('library.category','',isString);const [folder,setFolder]=useState('');const [savedBase,setBase]=usePref('library.base','',isString);
  const [mediaFilter,setMediaFilter]=usePref('library.media','all',oneOf('all','image','video'));const [search,setSearch]=useState('');
  const [listing,setListing]=useState<DownloadListing|null>(null);const [basket,setBasket]=useState<Picked[]>([]);const [version,setVersion]=useState('');
- const [parentPath,setParentPath]=useState('');const [folderName,setFolderName]=useState('');const [blocked,setBlocked]=useState<DownloadPlan|null>(null);const [prepared,setPrepared]=useState<Prepared|null>(null);
+ const [parentPath,setParentPath]=useState('');const [folderName,setFolderName]=useState('');const [blocked,setBlocked]=useState<DownloadPlan|null>(null);const [prepared,setPrepared]=useState<Prepared|null>(null);const [leftOut,setLeftOut]=useState<string[]>([]);
  // Identity of the card whose files are open; downloads are remembered against it.
  const [openCard,setOpenCard]=useState('');const [queue,setQueue]=useState<Group[]>([]);const [status,setStatus]=useState<DownloadStatus|null>(null);
  const [view,setView]=useState<LibraryView>(()=>assign&&installTarget?'installed':'catalog');
@@ -267,7 +267,7 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const selectViewLive=useRef(selectView);selectViewLive.current=selectView;
  useEffect(()=>{const on=(e:Event)=>{const next=(e as CustomEvent).detail;if((views as readonly string[]).includes(next))selectViewLive.current(next);};window.addEventListener('deas:library-view',on);return()=>window.removeEventListener('deas:library-view',on);},[]);
  const running=status?.state==='running';const executionLock=useRef(false);const locked=running||executionLock.current||!!suggested&&!status;
- const edit=()=>{io.invalidate();setBlocked(null);setPrepared(null);};
+ const edit=()=>{io.invalidate();setBlocked(null);setPrepared(null);setLeftOut([]);};
  const sourceEdit=()=>{edit();setListing(null);setVersion('');setOpenCard('');};
  useEffect(()=>{if(!executionLock.current)io.invalidate();setBlocked(null);setPrepared(null);setListing(null);},[authRevision,io.invalidate]);
  // Embedded panels load the catalog on mount; a direct call (not io.request) survives StrictMode's effect replay.
@@ -280,7 +280,7 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const queueJobs=status?.jobs??[];
  const queuePending=queueJobs.filter(j=>j.state!=='succeeded').length;
  // A finished job that placed files re-reads its destination folder once, so Installed and Studio list the new models now.
- useEffect(()=>{if(!io.native||!modelsRoot)return;const done=(status?.jobs??[]).filter(j=>j.completed>0&&['succeeded','failed','cancelled','interrupted'].includes(j.state)&&claimDownloadRefresh(j.id));if(!done.length)return;void refreshAfterDownloads(modelsRoot,done.map(j=>j.target))?.catch(()=>{});},[io.native,modelsRoot,status]);
+ useEffect(()=>{if(!io.native||!modelsRoot)return;const done=(status?.jobs??[]).filter(j=>j.completed>0&&['succeeded','failed','cancelled','interrupted'].includes(j.state)&&claimDownloadRefresh(j.id,j.completed));if(!done.length)return;void refreshAfterDownloads(modelsRoot,done.map(j=>j.target))?.catch(()=>{});},[io.native,modelsRoot,status]);
  // Every successful queue job releases its files from the selection basket.
  const releaseBasket=useCallback((jobs:DownloadJob[])=>{const done=jobs.filter(j=>j.state==='succeeded');if(!done.length)return;setBasket(old=>old.filter(b=>!done.some(j=>j.resources.some(r=>key(r)===key(b.resource)))));},[]);
  const applyCatalog=(value:DownloadCatalog)=>{sourceEdit();setCatalog(value);setProviderId(value.providers[0]?.id??'');setScope(value.providers[0]?.scopes[0]??'index');setLocator('');setEntryId('');const first=categories(value)[0];setCategory(c=>initialCategory??(categories(value).includes(c)?c:first||''));};
@@ -358,12 +358,15 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
  const remember=(next:Group[],plans:DownloadPlan[])=>{const out=readDownloaded();
   next.forEach((group,i)=>group.request.resources.forEach((r,j)=>{const card=group.cards[j],target=plans[i]?.target;if(!card||!target||!fileName(r))return;const path=`${target}/${fileName(r)}`;const paths=out[card]??[];delete out[card];out[card]=[...paths.filter(p=>p!==path),path].slice(-32);}));
   writePref('library.downloaded',Object.fromEntries(Object.entries(out).slice(-DOWNLOADED_CARDS)));};
- const planAll=async(next:Group[])=>{const plans:DownloadPlan[]=[];for(const group of next){const plan=await planDownloads(group.request);plans.push(plan);if(!plan.canExecute)break;}return plans;};
+ // A folder that already has every picked file has nothing to do; it does not stop the other folders.
+ const nothingLeft=(plan:DownloadPlan)=>!plan.canExecute&&!plan.resources.length&&!!plan.skipped?.length;
+ const planAll=async(next:Group[])=>{const plans:DownloadPlan[]=[];for(const group of next){const plan=await planDownloads(group.request);plans.push(plan);if(!plan.canExecute&&!nothingLeft(plan))break;}return plans;};
  // The click that starts a download is the explicit authorization; a plan the native side marks non-executable stops the run.
  // Every folder group is planned up front and handed to the native background queue as one run;
  // the queue survives tab switches and restarts and resumes kept partials.
- const startGroups=(next:Group[],ready?:DownloadPlan[])=>{if(executionLock.current||!next.length)return;executionLock.current=true;setQueue(next);let published=false;
-  void io.request(async()=>{const plans=ready??await planAll(next);const plan=plans.find(p=>!p.canExecute);if(plan)return{plan,plans,status:null as DownloadStatus|null};return {plan:null as DownloadPlan|null,plans,status:await startDownloadsQueue(plans.map(p=>p.id))};},({plan,plans,status})=>{if(status){published=true;remember(next,plans);publishStatus(status);setPrepared(null);setView('queue');}else setBlocked(plan);}).finally(()=>{if(!published){executionLock.current=false;setQueue([]);
+ // Files the folder already has are left out and named; the rest is still queued.
+ const startGroups=(next:Group[],ready?:DownloadPlan[])=>{if(executionLock.current||!next.length)return;executionLock.current=true;setQueue(next);setLeftOut([]);let published=false;
+  void io.request(async()=>{const plans=ready??await planAll(next);const runnable=plans.filter(p=>p.canExecute);const plan=plans.find(p=>!p.canExecute&&!nothingLeft(p))??(runnable.length?undefined:plans[0]);if(plan)return{plan,plans,status:null as DownloadStatus|null};return {plan:null as DownloadPlan|null,plans,status:await startDownloadsQueue(runnable.map(p=>p.id))};},({plan,plans,status})=>{if(status){published=true;remember(next,plans);setLeftOut(plans.flatMap(p=>p.skipped??[]));publishStatus(status);setPrepared(null);setView('queue');}else setBlocked(plan);}).finally(()=>{if(!published){executionLock.current=false;setQueue([]);
    // A native plan is consumed by a start attempt: prepare again.
    if(ready)setPrepared(null);}});};
  // Prepare shows exact sizes and free space before anything is queued.
@@ -419,7 +422,7 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
   {destinationControls}
   {planReview}
   <div className="aio-actions">{prepared?<>
-    <button type="button" className="action-button" data-download-start disabled={!idle||prepared.plans.length<prepared.groups.length||!prepared.plans.every(plan=>plan.canExecute)} onClick={()=>startGroups(prepared.groups,prepared.plans)}>{t('downloads.plan.start')}</button>
+    <button type="button" className="action-button" data-download-start disabled={!idle||prepared.plans.length<prepared.groups.length||!prepared.plans.some(plan=>plan.canExecute)||!prepared.plans.every(plan=>plan.canExecute||nothingLeft(plan))} onClick={()=>startGroups(prepared.groups,prepared.plans)}>{t('downloads.plan.start')}</button>
     <button type="button" className="action-button" disabled={io.busy||running} onClick={edit}>{t('downloads.plan.discard')}</button>
    </>:<button type="button" className="action-button" data-download-prepare title={t('downloads.prepareHelp')} disabled={!idle||!cardPicks.length||!cardPicks.every(b=>placeOf(b.folder))} onClick={()=>prepare(groups(cardPicks))}>{t('downloads.prepare')}{cardPicks.length>0&&` (${cardPicks.length})`}</button>}</div>
   {blockedNotice}
@@ -469,6 +472,7 @@ export function DownloadPanel({media,installTarget,modelsDir,authRevision=0,onSt
     </>}
    </>}
    {!(view==='catalog'&&flowInPicker)&&blockedNotice}
+   {leftOut.length>0&&<div className="download-plan" role="status">{leftOut.map((name,i)=><p key={i}>{name} · {t('downloads.local')}</p>)}</div>}
    {view==='queue'&&<section className="download-queue" data-download-queue aria-label={t('downloads.view.queue')}>
     <p className="field-help">{t('downloads.queue.help')}</p>
     {!queueJobs.length&&!status&&<p role="status">{t('downloads.queue.empty')}</p>}

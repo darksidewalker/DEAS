@@ -199,7 +199,7 @@ first within the same rating.
 Files keep their rating, tags and notes when DEAS moves them (star, unstar, **Move to…**,
 folder rename) and when you move or rename them outside DEAS: the next scan of the new
 folder recognises the file by its content (size plus the first and last 64 KiB), as long
-as exactly one file matches. Files moved to the trash keep their data for a restore;
+as exactly one file matches. Files moved to the trash keep their data for a restore, and a new file that gets the same name starts without it;
 deleting permanently removes it.
 
 **Backups:** every change writes `media-index-backups/latest.json` in the DEAS data folder
@@ -227,7 +227,7 @@ videos play through the native player in the Linux app. Keys:
 | **Delete** | Moves the file to the system trash (Input/Output files only). It never deletes permanently: on a drive without a trash nothing happens and a note says so |
 | **F** | Star or unstar (Output files) |
 | **1**–**5**, **0** | Rate, or clear the rating |
-| **Z** (or Ctrl+Z) | Undo the last keep, rating, star or trash of this review, back to 50 steps. Trash is undone by restoring the file from the trash (Linux; on Windows restore from the Recycle Bin) |
+| **Z** (or Ctrl+Z) | Undo the last keep, rating, star or trash of this review, back to 50 steps. Trash is undone by restoring the file from the trash (Linux; on Windows restore from the Recycle Bin; Undo then goes on with the files before it) |
 | **←** / **→** | Previous / next file |
 | **I**, **L**, **M**, **V** | Info, Loop, Sound, Videos only |
 | **,** / **.**, **Shift+←** / **Shift+→** | One frame back / forward in a video (pauses) |

@@ -54,10 +54,11 @@ export function downloadRefreshScope(root:string,target:string):ModelRefreshScop
  return {category:parts[0],...(parts.length>1?{folder:parts.slice(1).join('/')}:{})};
 }
 
-// One refresh per finished download job for this app session, run one after another.
+// One refresh per stop of a download job for this app session, run one after another. A resumed
+// job keeps its id and stops again with more files, so the number of placed files counts too.
 const refreshedDownloads=new Set<string>();
 let downloadRefresh:Promise<unknown>=Promise.resolve();
-export function claimDownloadRefresh(jobId:string){if(refreshedDownloads.has(jobId))return false;refreshedDownloads.add(jobId);return true;}
+export function claimDownloadRefresh(jobId:string,completed:number){const key=`${jobId}:${completed}`;if(refreshedDownloads.has(key))return false;refreshedDownloads.add(key);return true;}
 /** Re-reads the folders that finished downloads wrote to, so Library and Studio list the new files without a restart.
  * Scoped where possible; a scope the index cannot serve (first run, unknown category) falls back to one full refresh. */
 export function refreshAfterDownloads(root:string,targets:string[]):Promise<LocalModel[]>|null {

@@ -395,6 +395,10 @@ impl History {
         let subfolder = parent
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
+        // A place the file cannot record must not stop every later save: the old one stays, shown as missing.
+        if !valid_location(filename, &subfolder) {
+            return;
+        }
         let identity = format!("{}:{}", identity.0, identity.1);
         let mut state = self.lock();
         let mut changed = false;
@@ -474,6 +478,21 @@ fn projection_outputs(job: &Job) -> Vec<HistoryOutput> {
         .collect()
 }
 
+/// Where an output lies below its root. The person names folders (`media_star::folder_name` allows spaces and
+/// umlauts), so this only refuses what could leave the root or is no visible name; it grants no file access.
+fn valid_location(filename: &str, subfolder: &str) -> bool {
+    let part = |name: &str| {
+        !matches!(name, "" | "." | "..")
+            && name.len() <= 1024
+            && !name.contains(['\\', ':'])
+            && !name.chars().any(char::is_control)
+    };
+    !filename.contains('/')
+        && part(filename)
+        && subfolder.len() <= 4096
+        && (subfolder.is_empty() || subfolder.split('/').all(part))
+}
+
 fn validate_record(record: &HistoryRecord) -> Result<(), String> {
     compile(&record.intent.0).map_err(|_| "Invalid historical effective intent")?;
     if !canonical_uuid(&record.id)
@@ -527,11 +546,7 @@ fn validate_record(record: &HistoryRecord) -> Result<(), String> {
                 .as_deref()
                 .is_some_and(|role| !["original", "processed"].contains(&role))
                 || o.output_type != "output"
-                || o.filename.len() > 255
-                || o.filename.contains('/')
-                || !safe_path(&o.filename, false)
-                || o.subfolder.len() > 255
-                || !safe_path(&o.subfolder, true)
+                || !valid_location(&o.filename, &o.subfolder)
                 || o.format.as_ref().is_some_and(|f| {
                     f.len() > 64
                         || !f

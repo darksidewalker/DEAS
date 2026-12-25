@@ -119,6 +119,7 @@ pub use hardware::native_detect_hardware;
 pub mod monitoring;
 pub use monitoring::native_monitoring_sample;
 pub mod projects;
+mod publish;
 pub use projects::{
     native_project_close, native_project_close_notice, native_project_create,
     native_project_export_package, native_project_import_image, native_project_import_package,
@@ -155,6 +156,7 @@ pub use media_reference::{
 pub mod token_page;
 pub use token_page::{
     native_open_civitai_creator, native_open_civitai_model, native_open_token_page,
+    native_open_web_page,
 };
 pub mod app_update;
 pub use app_update::{

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { relocatedMediaItem, sameMediaSrc, type MediaItem, type MediaRelocation } from '../../lib/media';
 import type { Size } from '../../lib/resolution';
 import type { FramePeople, RefMod, VideoRef } from './ReferencesPanel';
@@ -26,6 +26,16 @@ export function useReferenceDraft(media:MediaItem|null){
  const [refmods,setRefmods]=useState<RefMod[]>([]);
  /** Drops everything a video draft refers to; the picture-prompt references stay. */
  const clearVideoInputs=useCallback(()=>{setSourceVideo(null);setLastFrame(null);setLastOnlySrc(null);setRefs([]);setRefmods([]);},[setRefs]);
+ // The references of the session while a project is open. They never enter that project's runs, and return when it closes.
+ const held=useRef<{imageRefs:typeof imageRefs;imageRefmods:RefMod[];lastFrame:MediaItem|null;sourceVideo:MediaItem|null;sourceVideoSize:typeof sourceVideoSize;lastOnlySrc:string|null;framePeople:typeof framePeople;refs:VideoRef[];refmods:RefMod[]}|null>(null);
+ const holdReferences=()=>{
+  held.current??={imageRefs,imageRefmods,lastFrame,sourceVideo,sourceVideoSize,lastOnlySrc,framePeople,refs,refmods};
+  setImageRefs([]);setImageRefmods([]);setSourceVideoSize(null);setFramePeople({});clearVideoInputs();
+ };
+ const returnReferences=()=>{
+  const saved=held.current;held.current=null;if(!saved)return;
+  setImageRefs(saved.imageRefs);setImageRefmods(saved.imageRefmods);setLastFrame(saved.lastFrame);setSourceVideo(saved.sourceVideo);setSourceVideoSize(saved.sourceVideoSize);setLastOnlySrc(saved.lastOnlySrc);setFramePeople(saved.framePeople);setRefs(saved.refs);setRefmods(saved.refmods);
+ };
  /** A file was moved or renamed; `oldSrc`/`newSrc` are its display URLs. */
  const relocateReferences=useCallback((move:MediaRelocation,oldSrc:string,newSrc:string)=>{
   const repair=(item:MediaItem|null)=>item?relocatedMediaItem(item,move):null;
@@ -35,6 +45,8 @@ export function useReferenceDraft(media:MediaItem|null){
   setRefs(values=>values.map(ref=>({...ref,item:relocatedMediaItem(ref.item,move)})));
   setImageRefs(values=>values.map(ref=>({...ref,item:relocatedMediaItem(ref.item,move)})));
   setFramePeople(values=>{const old=Object.keys(values).find(src=>sameMediaSrc(src,oldSrc));if(!old||!values[old])return values;const next={...values,[newSrc]:values[old]};delete next[old];return next;});
+  const kept=held.current;if(kept)held.current={...kept,lastFrame:repair(kept.lastFrame),sourceVideo:repair(kept.sourceVideo),lastOnlySrc:sameMediaSrc(kept.lastOnlySrc,oldSrc)?newSrc:kept.lastOnlySrc,
+   refs:kept.refs.map(ref=>({...ref,item:relocatedMediaItem(ref.item,move)})),imageRefs:kept.imageRefs.map(ref=>({...ref,item:relocatedMediaItem(ref.item,move)}))};
  },[setRefs]);
  /** Files were deleted; `srcs` holds their display URLs. */
  const dropReferences=useCallback((missing:(item:MediaItem|null|undefined)=>boolean,srcs:ReadonlySet<string>)=>{
@@ -43,6 +55,8 @@ export function useReferenceDraft(media:MediaItem|null){
   setRefs(values=>values.filter(ref=>!missing(ref.item)));setImageRefs(values=>values.filter(ref=>!missing(ref.item)));
   setLastOnlySrc(value=>value&&srcs.has(value)?null:value);
   setSourceVideoSize(value=>value&&srcs.has(value.src)?null:value);
+  const kept=held.current;if(kept)held.current={...kept,lastFrame:keep(kept.lastFrame),sourceVideo:keep(kept.sourceVideo),lastOnlySrc:kept.lastOnlySrc&&srcs.has(kept.lastOnlySrc)?null:kept.lastOnlySrc,
+   refs:kept.refs.filter(ref=>!missing(ref.item)),imageRefs:kept.imageRefs.filter(ref=>!missing(ref.item))};
  },[setRefs]);
- return {imageRefs,setImageRefs,imageRefmods,setImageRefmods,lastFrame,setLastFrame,sourceVideo,setSourceVideo,sourceVideoSize,setSourceVideoSize,lastOnlySrc,setLastOnlySrc,framePeople,setFramePeople,refs,setRefs,refmods,setRefmods,clearVideoInputs,relocateReferences,dropReferences};
+ return {imageRefs,setImageRefs,imageRefmods,setImageRefmods,lastFrame,setLastFrame,sourceVideo,setSourceVideo,sourceVideoSize,setSourceVideoSize,lastOnlySrc,setLastOnlySrc,framePeople,setFramePeople,refs,setRefs,refmods,setRefmods,clearVideoInputs,holdReferences,returnReferences,relocateReferences,dropReferences};
 }

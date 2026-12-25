@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addScene, completeItem, manifestProblem, newMovie, setBrief, setLocked, setSceneInputs, type MovieManifest, type SegmentLimits } from '../src/lib/movieManifest.ts';
+import { addScene, completeItem, setMix, setMusicFile, manifestProblem, newMovie, setBrief, setLocked, setSceneInputs, type MovieManifest, type SegmentLimits } from '../src/lib/movieManifest.ts';
 import { applyPlan, checkPlan, extractJson, parsePlannerAnswer, planDiff, plannerRequest, type StoryPlan } from '../src/lib/movieStory.ts';
 
 const limits: SegmentLimits = { min: 5, max: 15, overlap: 1 };
@@ -334,4 +334,13 @@ test('a new suggested plan places again what the previous plan placed, follows a
   mine = completeItem(mine, 'seg-1', { outputId: '/out/1.mp4' });
   const made = applyPlan(mine, plan(['m1', 'm2']), { replan: true, rePlaceMine: true });
   assert.deepEqual(refs(made)[0], ['/p/a.png']);
+});
+
+test('a plan that changes an earlier length marks later made scenes outdated while the music goes to H3 scene by scene', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [5, 4]) m = addScene(m, s);
+  m = completeItem(m, 'seg-2', { outputId: '/out/2.mp4', seconds: 4 });
+  m = setMix(setMusicFile(m, '/song.wav'), { mode: 'h3-reference' });
+  const plan = { lore: 'L', segments: [{ title: 'A', text: 'a', seconds: 8, continuous: false }, { title: 'B', text: 'b', seconds: 4, continuous: false }] } as unknown as Parameters<typeof applyPlan>[1];
+  assert.equal(applyPlan(m, plan).items.find(i => i.id === 'seg-2')!.state, 'stale');
 });

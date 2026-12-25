@@ -23,6 +23,15 @@ export function forgetPref(key:string){try{localStorage.removeItem(prefix+key);}
 
 export const STUDIO_RESET_EVENT='deas:reset-studio-preferences';
 const preservedStudioPreferenceKeys=['studio.run.recentSeeds','studio.run.continuity','studio.run.continuity.ltx','studio.run.metadataOpen'];
+/** The person's own collections (JSON objects) among the Studio keys: presets and remembered drafts neither store nor replace them;
+ *  one saved by an older version adds only the entries that are missing. */
+const collectionPreferenceKeys=['studio.run.customVariables'];
+export const isStudioCollection=(key:string)=>collectionPreferenceKeys.includes(key);
+const addMissing=(own:unknown,incoming:unknown)=>{
+ const parse=(text:unknown)=>{try{const v:unknown=JSON.parse(String(text)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;}catch{return null;}};
+ const mine=parse(own),more=parse(incoming);
+ return mine&&more&&Object.keys(more).some(k=>!Object.hasOwn(mine,k))?JSON.stringify({...more,...mine}):own;
+};
 const STUDIO_SETTINGS_EVENT='deas:studio-settings';
 type SettingsTransfer={mode:'capture'|'defaults'|'validate'|'apply';settings:Record<string,unknown>;keys:Set<string>;invalid:string[]};
 /** Capture live controls, including an unsaved project draft, not stale localStorage. */
@@ -57,17 +66,23 @@ export function usePref<T>(key:string,fallback:T,valid:Valid<T>) {
  const canonicalDefault=useRef(fallback);
  useEffect(()=>{
   if(!key.startsWith('studio.run.')||preservedStudioPreferenceKeys.includes(key))return;
+  const collection=isStudioCollection(key);
   const transfer=(event:Event)=>{
    const detail=(event as CustomEvent<SettingsTransfer>).detail;detail.keys.add(key);
+   if(collection&&(detail.mode==='capture'||detail.mode==='defaults'))return;
    if(detail.mode==='capture')detail.settings[key]=structuredClone(value);
    else if(detail.mode==='defaults')detail.settings[key]=structuredClone(canonicalDefault.current);
    else if(Object.hasOwn(detail.settings,key)){
     if(!valid(detail.settings[key]))detail.invalid.push(key);
-    else if(detail.mode==='apply')setValue(structuredClone(detail.settings[key]));
+    else if(detail.mode==='apply'){
+     const next=structuredClone(detail.settings[key]);
+     // Several components may hold a collection; the stored text is the latest.
+     setValue(own=>(collection?addMissing(persist?readPref(key,own,valid):own,next):next) as T);
+    }
    }
   };
   window.addEventListener(STUDIO_SETTINGS_EVENT,transfer);return()=>window.removeEventListener(STUDIO_SETTINGS_EVENT,transfer);
- },[key,value,valid]);
+ },[key,value,valid,persist]);
  useEffect(()=>{
   if(!key.startsWith('studio.run.')||preservedStudioPreferenceKeys.includes(key))return;
   const reset=()=>setValue(structuredClone(canonicalDefault.current));

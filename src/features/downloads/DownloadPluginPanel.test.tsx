@@ -65,6 +65,32 @@ it('offers MatlowAI dials without downloading until requested and batches them i
  expect(plans().map(([,args])=>(args as {request:{resources:unknown[]}}).request.resources.length)).toEqual([16,1]);
 });
 
+it('queues the rest of a basket and names the files the folder already has',async()=>{
+ const files=Array.from({length:17},(_,i)=>({...resource,id:`f${i}`,label:`f${i}.bin`,locator:`f${i}.bin`}));
+ const taken=new Set(['f0.bin','f16.bin']);let planned=0;
+ vi.mocked(invoke).mockImplementation(async(c,args)=>{
+  if(c==='native_download_catalog')return catalog;
+  if(c==='native_auth_status')return [];
+  if(c==='native_files_present')return files.map(()=>false);
+  if(c==='native_download_browse')return {resources:files,warnings:[],nextCursor:null};
+  if(c==='native_pick_directory')return '/parent';
+  if(c==='native_download_plan'){const all=(args as {request:{resources:typeof files}}).request.resources;const wanted=all.filter(r=>!taken.has(r.label));return {id:`plan-${++planned}`,target:'/parent',resources:wanted,warnings:['already there'],skipped:all.filter(r=>taken.has(r.label)).map(r=>r.label),totalKnownBytes:1,unknownSizeCount:0,canExecute:wanted.length>0};}
+  return {state:'running',completed:0,total:1,bytesDownloaded:0,error:null};
+ });
+ await open();fireEvent.change(screen.getByLabelText('Curated source'),{target:{value:'curated'}});click('Browse resources');await screen.findByLabelText('f0.bin');
+ for(const f of files)fireEvent.click(screen.getByLabelText(f.label));
+ click('Choose existing parent folder');await screen.findByText('/parent');
+ // The second group holds only a file that is already there.
+ click('Download all (17)');await screen.findByText('f0.bin · already local');
+ expect(screen.getByText('f16.bin · already local')).toBeTruthy();
+ expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_download_start_queue').map(([,args])=>(args as {planIds:string[]}).planIds)).toEqual([['plan-1']]);
+});
+it('starts nothing and says why when the folder already has every picked file',async()=>{
+ await pick();const usual=vi.mocked(invoke).getMockImplementation()!;
+ vi.mocked(invoke).mockImplementation(async(c,args)=>c==='native_download_plan'?{id:'none',target:'/parent',resources:[],warnings:['file.bin is already in the destination folder'],skipped:['file.bin'],totalKnownBytes:0,unknownSizeCount:0,canExecute:false}:usual(c,args));
+ click('Download all (1)');await screen.findByText('file.bin is already in the destination folder');
+ expect(vi.mocked(invoke).mock.calls.some(([c])=>c==='native_download_start_queue')).toBe(false);
+});
 it('catalog uses the installed-style base filter and card grouping without implicit browse',async()=>{
  const a={...catalog.entries[0],id:'a',label:'Alpha',base:'Anima',target:'checkpoints',media:'image'},b={...a,id:'b',label:'Beta',base:'SDXL',media:'video'};
  vi.mocked(invoke).mockImplementation(async c=>c==='native_download_catalog'?{...catalog,entries:[a,b]}:c==='native_auth_status'?[]:null);
@@ -893,6 +919,17 @@ it('an open Installed view adopts a listing refreshed elsewhere for its root onl
  expect(await screen.findByRole('button',{name:'new.safetensors'})).toBeTruthy();
 });
 
+it('lists the files that arrive after Cancel and Resume without a manual refresh',async()=>{
+ const job={id:'resumed-refresh',label:'group',provider:{id:'fixture',kind:'http',label:'Fixture provider',origin:'https://example.invalid'},target:'/configured/loras',resources:[{...resource,id:'a',label:'a.bin'},{...resource,id:'b',label:'b.bin'}],state:'cancelled',completed:1,bytesPlaced:23,totalBytes:46,currentFile:null,error:null};
+ const done={...job,state:'succeeded',completed:2,bytesPlaced:46};
+ vi.mocked(invoke).mockImplementation(async c=>c==='native_download_catalog'?catalog:c==='native_auth_status'||c==='native_models_scan'?[]:c==='native_download_status'?{state:'cancelled',completed:1,total:2,bytesDownloaded:23,error:null,jobs:[job]}:c==='native_download_resume'?{state:'succeeded',completed:2,total:2,bytesDownloaded:23,error:null,jobs:[done]}:null);
+ const refreshes=()=>vi.mocked(invoke).mock.calls.filter(([c,a])=>c==='native_models_scan'&&(a as {refresh?:boolean}).refresh).length;
+ render(<I18nProvider><DownloadPanel embedded modelsDir="/configured" installTarget="/env"/></I18nProvider>);
+ await waitFor(()=>expect(refreshes()).toBe(1));
+ fireEvent.click(document.querySelector('[data-download-resume-all]')!);
+ await waitFor(()=>expect(refreshes()).toBe(2));
+});
+
 it('lists every queued file on its own line with its own progress, not one cumulative row',async()=>{
  const sized=(id:string,size:number)=>({...resource,id,label:`${id}.safetensors`,size});
  const job={id:'multi',label:'Krea2 LoRAs',provider:{id:'fixture',kind:'http',label:'Fixture provider',origin:'https://example.invalid'},target:'/configured/loras',resources:[sized('done',100),sized('active',200),sized('waiting',300)],state:'running',completed:1,bytesPlaced:150,totalBytes:600,currentFile:'active.safetensors',error:null,fileBytes:[100,50,0]};
@@ -958,6 +995,24 @@ it('prepares the ticked files of a card, shows exact size and free space, and st
  fireEvent.click(await within(picker).findByRole('button',{name:'Start download'}));
  await waitFor(()=>expect(calls('native_download_start_queue')).toEqual([{planIds:['plan-1'],confirmed:true}]));
  expect(calls('native_download_plan')).toHaveLength(2);
+});
+
+it('starts a prepared plan without the file the folder already has, and names that file',async()=>{
+ flow(request=>planned(request,{resources:request.resources.filter(r=>r.id!=='two'),warnings:['two.safetensors is already in the destination folder'],skipped:['two.safetensors']}));const picker=await openCard();
+ for(const name of ['Remote file','Second file'])fireEvent.click(within(picker).getByRole('checkbox',{name}));
+ fireEvent.click(within(picker).getByRole('button',{name:'Prepare download (2)'}));
+ await within(picker).findByText('two.safetensors is already in the destination folder');
+ fireEvent.click(within(picker).getByRole('button',{name:'Start download'}));
+ await screen.findByText('two.safetensors · already local');
+ expect(calls('native_download_start_queue')).toEqual([{planIds:['plan-1'],confirmed:true}]);
+});
+
+it('a folder without enough space stops the start even when files there were left out',async()=>{
+ flow(request=>planned(request,{resources:request.resources.filter(r=>r.id!=='two'),skipped:['two.safetensors'],canExecute:false,freeBytes:1024}));const picker=await openCard();
+ for(const name of ['Remote file','Second file'])fireEvent.click(within(picker).getByRole('checkbox',{name}));
+ fireEvent.click(within(picker).getByRole('button',{name:'Prepare download (2)'}));
+ await within(picker).findByText('Not enough free space: only 1 KB free on the destination drive.');
+ expect(within(picker).getByRole('button',{name:'Start download'})).toHaveProperty('disabled',true);
 });
 
 it('refuses to start without enough free space and says how much is left',async()=>{

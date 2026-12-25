@@ -4,7 +4,7 @@
 //! none or one chosen cell. Encoding is AV1 8-bit at CRF/CQ 24: NVENC when FFmpeg offers it and it works, else SVT-AV1, else
 //! libaom. The result is written into the grid folder under the requested fresh name through a partial file and a hard link,
 //! never overwriting; sources are only read.
-use crate::video_post::{inspect_source, run_tool};
+use crate::video_post::{complete, inspect_source, run_encode, run_tool, stream_facts};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -380,6 +380,21 @@ fn tool(args: &[&str]) -> Command {
     c
 }
 
+/// Whether a video made in spite of reported problems lasts as long as its shortest clip (or the chosen sound, if that is shorter).
+fn whole(p: &Plan, made: &Path) -> bool {
+    let mut seconds = f64::INFINITY;
+    for input in &p.inputs {
+        match stream_facts(&input.path, "v:0") {
+            Some(clip) => seconds = seconds.min(clip.seconds),
+            None => return false,
+        }
+    }
+    if let Some(sound) = p.audio.and_then(|i| stream_facts(&p.inputs[i].path, "a:0")) {
+        seconds = seconds.min(sound.seconds);
+    }
+    complete(made, seconds, seconds * p.fps.0 as f64 / p.fps.1 as f64)
+}
+
 pub fn stitch(
     req: &GridVideoRequest,
     folder: &Path,
@@ -417,7 +432,7 @@ pub fn stitch(
             }
         }
         let filter = graph(&p, labels);
-        let partial = folder.join(format!(".grid-video-{}.partial.mp4", std::process::id()));
+        let partial = crate::publish::partial(folder, "grid-video", "mp4");
         let mut last = "GRID_VIDEO_FFMPEG".to_string();
         for encoder in available {
             let _ = std::fs::remove_file(&partial);
@@ -425,12 +440,15 @@ pub fn stitch(
             command
                 .current_dir(&work)
                 .args(args(&p, encoder, &filter, &partial));
-            match run_tool(command, Duration::from_secs(3600), cancel, None) {
+            match run_encode(command, Duration::from_secs(3600), cancel) {
+                // Another encoder would meet the same damaged clip.
+                Ok(messages) if messages && !whole(&p, &partial) => break,
                 Ok(_) => {
-                    let target = folder.join(&req.output);
-                    let linked = std::fs::hard_link(&partial, &target);
-                    let _ = std::fs::remove_file(&partial);
-                    linked.map_err(|_| "GRID_VIDEO_OUTPUT".to_string())?;
+                    let target = crate::publish::publish(
+                        &partial,
+                        std::iter::once(folder.join(&req.output)),
+                    )
+                    .ok_or_else(|| "GRID_VIDEO_OUTPUT".to_string())?;
                     return Ok(GridVideoResult {
                         path: target.to_string_lossy().into_owned(),
                         encoder: encoder.into(),
@@ -688,6 +706,63 @@ mod tests {
                 eprintln!("skipped: {code}")
             }
             Err(code) => panic!("{code}"),
+        }
+    }
+
+    /// On the processor only (SVT-AV1 or libaom), so no graphics card is needed.
+    #[test]
+    fn a_comparison_video_that_a_damaged_clip_cut_short_is_not_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.mp4");
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=320x176:rate=24:duration=4")
+            .args(["-f", "lavfi", "-i", "sine=duration=3"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+            .arg(&good)
+            .status();
+        let listing = Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output();
+        let (Ok(made), Ok(listing)) = (made, listing) else {
+            return;
+        };
+        assert!(made.success());
+        let found = encoders(&String::from_utf8_lossy(&listing.stdout));
+        let Some(encoder) = found.into_iter().find(|e| *e != "av1_nvenc") else {
+            return;
+        };
+        let bad = dir.path().join("bad.mp4");
+        for (from, length, audio, fine) in [
+            (0.5, 0, None, true),
+            (0.5, 0, Some(1), true),
+            (0.5, 1500, None, true),
+            (0.45, usize::MAX, None, false),
+        ] {
+            crate::video_post::test_damage(&good, &bad, from, length);
+            let p = Plan {
+                columns: 2,
+                rows: 1,
+                cell_width: 320,
+                cell_height: 176,
+                fps: (24, 1),
+                places: vec![Some(0), Some(1)],
+                labels: vec![String::new(), String::new()],
+                inputs: [&bad, &good]
+                    .iter()
+                    .map(|path| Input {
+                        path: path.to_path_buf(),
+                        has_audio: true,
+                    })
+                    .collect(),
+                audio,
+            };
+            let out = dir.path().join("out.mp4");
+            let _ = std::fs::remove_file(&out);
+            let mut command = Command::new("ffmpeg");
+            command.args(args(&p, encoder, &graph(&p, false), &out));
+            run_encode(command, Duration::from_secs(120), &AtomicBool::new(false)).unwrap();
+            assert_eq!(whole(&p, &out), fine, "{from} {length} {audio:?}");
         }
     }
 }

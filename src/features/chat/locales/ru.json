@@ -42,6 +42,7 @@
   "chat.render.missing": "Generate не может запуститься с текущими настройками (не хватает: {names}). Исправьте это в Studio → Generate, затем спросите снова.",
   "chat.render.history": "В Generate есть восстановленная запись истории, не соответствующая настройкам. Очистите её в Studio → Generate, затем спросите снова.",
   "chat.render.badSize": "Этот размер нельзя использовать ({aspect} {resolution}). Попросите пропорцию вроде 16:9 или размер вроде 1920x1080.",
+  "chat.render.otherModel": "Этот промпт написан для {label}, но в Generate сейчас выбрана модель {model}. Выберите checkpoint {label} в Studio → Generate или спросите снова.",
   "chat.render.notStarted": "Generate не смог запустить эту картинку. Причина — в Studio → Generate или Логах.",
   "chat.render.starting": "Передаю в Generate…",
   "chat.render.queued": "Ожидание в очереди Generate…",

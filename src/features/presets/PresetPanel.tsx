@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { applyStudioSettings, captureStudioSettings, checkStudioSettings, studioDefaults } from '../../lib/preferences';
+import { applyStudioSettings, captureStudioSettings, checkStudioSettings, isStudioCollection, studioDefaults } from '../../lib/preferences';
 import { changedCount, equal, getAt, leaves, overrides, resolve, setAt, type Settings } from '../../lib/presetSettings';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import './presets.css';
 
 type Preset={name:string;settings:Settings};
 /** Presets hold only overrides of the Studio defaults (see lib/presetSettings); older full snapshots are reduced the same way when read. */
+/** Older presets may hold the custom variables: they are kept in the file, but are no setting to count or edit. */
+const listed=(settings:Preset['settings'])=>Object.fromEntries(Object.entries(settings).filter(([key])=>!isStudioCollection(key)));
 export function PresetPanel({disabled}:{disabled:boolean}){
  const {t}=useI18n();const [presets,setPresets]=useState<Preset[]|null>(null),[selected,setSelected]=useState(''),[error,setError]=useState(''),[status,setStatus]=useState(''),[saving,setSaving]=useState(false);
  // `editing.name===''` is a new preset: the editor shows the current overrides and asks for the name.
@@ -54,7 +56,7 @@ export function PresetPanel({disabled}:{disabled:boolean}){
     <button type="button" data-preset={p.name} aria-pressed={selected===p.name} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" title={t('presets.tileHint')}
      onClick={()=>setSelected(p.name)} onContextMenu={e=>{e.preventDefault();openMenu(p.name,e.clientX,e.clientY);}}
      onKeyDown={e=>{if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();const r=e.currentTarget.getBoundingClientRect();openMenu(p.name,r.left,r.bottom);}}}>
-     <span className="wb-thumb" aria-hidden="true">{p.name.trim().slice(0,2).toUpperCase()}</span><span className="wb-tile-name">{p.name}</span><small>{t('presets.changed',{count:String(changedCount(overrides(p.settings,defaults)))})}</small>
+     <span className="wb-thumb" aria-hidden="true">{p.name.trim().slice(0,2).toUpperCase()}</span><span className="wb-tile-name">{p.name}</span><small>{t('presets.changed',{count:String(changedCount(overrides(listed(p.settings),defaults)))})}</small>
     </button></li>)}</ul>}
   </>}
   {menu&&chosen&&createPortal(<div role="menu" aria-label={menu.name} className="preset-menu" style={{left:Math.max(0,Math.min(menu.x,window.innerWidth-240)),top:Math.max(0,Math.min(menu.y,window.innerHeight-140))}}
@@ -84,7 +86,7 @@ function PresetEditor({preset,taken,saving,onCancel,onSave}:{preset:Preset;taken
  const resolved=resolve(over,defaults);const invalid=checkStudioSettings(resolved).invalid;
  const setLeaf=(key:string,path:string[],value:unknown)=>setOver(o=>{const next={...o};const d=overrides({[key]:setAt(resolve(o,defaults)[key],path,value)},defaults)[key];if(d===undefined)delete next[key];else next[key]=d;return next;});
  const trimmed=name.trim();const nameOk=!!trimmed&&!taken.includes(trimmed);const badJson=Object.values(text).some(s=>!parses(s));
- const rows=[...new Set([...Object.keys(defaults),...Object.keys(over)])].sort().flatMap(key=>{const known=Object.hasOwn(defaults,key);
+ const rows=[...new Set([...Object.keys(defaults),...Object.keys(listed(over))])].sort().flatMap(key=>{const known=Object.hasOwn(defaults,key);
   return leaves(resolved[key]).map(({path,value})=>{const fallback=known?getAt(defaults[key],path):undefined;return {key,path,value,fallback,known,id:[key,...path].join('.'),label:[key.replace(/^studio\.run\./,''),...path].join(' › '),changed:!known||!equal(value,fallback)};});
  }).filter(r=>all||r.changed);
  const field=(r:typeof rows[number])=>{

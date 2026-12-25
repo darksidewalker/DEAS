@@ -81,3 +81,20 @@ test('a preset cell puts only that preset\'s keys on the held draft; a preset wi
   await waitFor(() => expect(applied).toHaveBeenCalledWith(2, 'This preset holds settings this version of Generate does not know; open it in the Presets dock.'));
   expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
 });
+
+test('a grid still runs a preset saved with the custom variables, and leaves the own ones alone', async () => {
+  vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('grid-v', 'running'));
+  vi.mocked(scanModels).mockResolvedValue(scanned);
+  const variables = 'deas.pref.studio.run.customVariables', own = JSON.stringify(JSON.stringify({ color: ['red'] }));
+  localStorage.setItem(variables, own);
+  const applied = vi.fn(), bases: GridBase[] = [];
+  const props = { endpoint: evidence.baseUrl, roots: { models: '/m' }, onWizardApplied: applied, onGridBase: (b: GridBase) => bases.push(b) };
+  const view = render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+  await waitFor(() => expect(bases.at(-1)?.model?.name).toBe('a.safetensors'));
+  const model = bases.at(-1)!.model!;
+  const cell: GridCellHandoff = { model, loras: [], positive: 'a red car', negative: '', seed: 3, wildcardSeed: 1, preset: { name: 'Old', settings: { 'studio.run.cfg': 2.5, 'studio.run.customVariables': JSON.stringify({ color: ['green'] }) } } };
+  view.rerender(<I18nProvider><Workbench {...props} wizard={{ n: 1, wizard: 'grid', strategy: 'grid', pipeline: 't2i', source: 'grid', model, positive: cell.positive, grid: { cell }, run: true }}/></I18nProvider>);
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({ cfg: 2.5 });
+  expect(localStorage.getItem(variables)).toBe(own);
+});

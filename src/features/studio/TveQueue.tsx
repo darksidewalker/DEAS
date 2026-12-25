@@ -78,6 +78,7 @@ export function TveQueue({ picked, endpoint = '', incoming }: { picked: MediaIte
       poll: async () => (await pollWorkbench()).jobs,
       stopJob: job => stopWorkbenchJob(job),
       outputPath: finalVideo,
+      measure: async path => (await inspectFinishClips([path]))[0].seconds,
       startFinish: request => startFinish(request, t('studio.tve.finish.saveTitle')),
       finishStatus: () => finishStatus(),
       cancelFinish: id => cancelFinish(id),

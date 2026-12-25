@@ -504,6 +504,8 @@ pub fn run(
                 ));
                 c
             },
+            // A clip that ends early stands still here, so the length cannot show what was lost: any reported problem fails.
+            |_| false,
         ) {
             Ok(path) => {
                 return Ok(Made {

@@ -42,6 +42,7 @@
   "chat.render.missing": "Generate cannot run with its current settings (missing: {names}). Fix that in Studio → Generate, then ask again.",
   "chat.render.history": "Generate has a restored history entry that does not match its settings. Clear it in Studio → Generate, then ask again.",
   "chat.render.badSize": "That size could not be used ({aspect} {resolution}). Ask for a ratio like 16:9 or a size like 1920x1080.",
+  "chat.render.otherModel": "This prompt was written for {label}, but the model selected in Generate is now {model}. Select a {label} checkpoint in Studio → Generate, or ask again.",
   "chat.render.notStarted": "Generate could not start this picture. See Studio → Generate or Logs for why.",
   "chat.render.starting": "Handing it to Generate…",
   "chat.render.queued": "Waiting in Generate's queue…",
