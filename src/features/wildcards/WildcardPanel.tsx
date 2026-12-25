@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
-import { usePref, isString } from '../../lib/preferences';
 import { mergeVariableLibrary, parsePins, parseVariableLibrary, resolveVariables, scanVariables, variableName, variableNames as categoryNames, variablePick, type WildcardLibrary, type WildcardRules } from '../../lib/wildcard';
 import './wildcards.css';
 
@@ -8,7 +7,7 @@ const kinds=['wildcards','presets'] as const;
 type Library=WildcardLibrary;
 /** Same rejection-sampled crypto picks as the node's Random Select. */
 function randomIndex(limit:number){const range=0x100000000,ceiling=range-range%limit,n=new Uint32Array(1);do{crypto.getRandomValues(n);}while(n[0]>=ceiling);return n[0]%limit;}
-export function WildcardPanel({library,loading,error,onReload,value,onChange,enabled,onEnabled,positive,negative,onInsert}:{library:Library|null;loading:boolean;error:string;onReload:()=>void;value:WildcardRules;onChange:(v:WildcardRules)=>void;enabled:boolean;onEnabled:(v:boolean)=>void,positive:string;negative:string;onInsert:(name:string)=>void}){
+export function WildcardPanel({library,loading,error,onReload,value,onChange,enabled,onEnabled,customVariables,onCustomVariables,positive,negative,onInsert}:{library:Library|null;loading:boolean;error:string;onReload:()=>void;value:WildcardRules;onChange:(v:WildcardRules)=>void;enabled:boolean;onEnabled:(v:boolean)=>void;/** The person's own variables as JSON text; a run sends the same text. */customVariables:string;onCustomVariables:(v:string)=>void;positive:string;negative:string;onInsert:(name:string)=>void}){
  const {t}=useI18n();const [query,setQuery]=useState('');
  const prefix=value.style==='Booru'?'booru':'nl';
  const entries=Object.entries(library??{}).flatMap(([category,subjects])=>subjects.flatMap(subject=>kinds.flatMap(kind=>{
@@ -22,7 +21,6 @@ export function WildcardPanel({library,loading,error,onReload,value,onChange,ena
  const randomSelect=()=>{const candidates=[...entries],state:WildcardRules['selection_state']={};const count=Math.min(candidates.length,1+randomIndex(10));
   for(let i=0;i<count;i++){const j=i+randomIndex(candidates.length-i);[candidates[i],candidates[j]]=[candidates[j],candidates[i]];const key=candidates[i].key;state[key]={enabled:true,weight:value.selection_state[key]?.weight??1};}update({selection_state:state});
  };
- const [customVariables,setCustomVariables]=usePref('studio.run.customVariables','{}',isString);
  const customLibrary=parseCustomLibrary(customVariables);
  const variableCategories:Record<string,string[]>={};for(const e of entries)for(const label of categoryNames(e.category)){const target=variableCategories[label]??(variableCategories[label]=[]);for(const x of e.text){const trimmed=x.trim();if(trimmed&&!target.includes(trimmed))target.push(trimmed);}}
  const variableNames=new Set([...scanVariables(positive,{}).map(x=>x.name),...scanVariables(negative,{}).map(x=>x.name),...Object.keys(customLibrary.library)]);
@@ -62,7 +60,7 @@ export function WildcardPanel({library,loading,error,onReload,value,onChange,ena
     <h4>{t('wildcards.varsTitle')}</h4>
     <p className="wildcard-vars-help">{t('wildcards.varsHelp')}</p>
     <label className="wildcard-vars-custom"><span>{t('wildcards.custom')}</span>
-     <textarea value={customVariables} onChange={e=>setCustomVariables(e.target.value)} rows={4} spellCheck={false} aria-label={t('wildcards.custom')}/>
+     <textarea value={customVariables} onChange={e=>onCustomVariables(e.target.value)} rows={4} spellCheck={false} aria-label={t('wildcards.custom')}/>
      {customLibrary.error&&<small className="error-message">{t('wildcards.customInvalid',{message:customLibrary.error})}</small>}
     </label>
     {positiveTokens.length+negativeTokens.length===0&&<p className="wildcard-vars-empty">{t('wildcards.varsNone')}</p>}

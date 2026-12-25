@@ -4,7 +4,8 @@ import type { AudioEnhanceIntent } from '../../lib/audioEnhance';
 import { guidePlacements, joinedPrompt, storyTimelineBlock } from '../../lib/ltxTimeline';
 import type { ContinuityPlan, nextStep } from '../../lib/continuity';
 import type { DialTimeline } from '../../lib/dialCurve';
-import { withDials, withDialSourceFrames, type DialRow } from '../../lib/dials';
+import { imageDialRows, withDials, withDialSourceFrames, type DialRow } from '../../lib/dials';
+import { regionSpecs, type RegionRow } from '../../lib/regions';
 import type { DiagnosticImageIntentV1, RunOptions } from '../../lib/execution';
 import type { LyingSigmaSettings } from '../../lib/lyingSigma';
 import type { MediaItem } from '../../lib/media';
@@ -43,11 +44,18 @@ export interface ImageSettings extends SharedSettings {
  latentUpscale?:H3LatentUpscale|H3RegenerateUpscale;
  /** H3 Image: set only while automatic face refine is on. */
  faceRefine?:H3FaceRefineBlock;
- rtxStill?:DiagnosticImageIntentV1['rtxPost']; lyingSigma:LyingSigmaSettings; lyingSigmaActive:boolean; animaLoraRequested:boolean; mossSkip:string; options?:RunOptions; previewOnly?:boolean;
+ rtxStill?:DiagnosticImageIntentV1['rtxPost']; lyingSigma:LyingSigmaSettings; lyingSigmaActive:boolean; animaLoraRequested:boolean; mossSkip:string;
+ /** Dial Rack rows of the selected image family; empty where the family has none. */
+ dials:readonly DialRow[];
+ /** Regional prompt boxes of a text-to-image run; empty where they cannot run. */
+ regions:readonly RegionRow[];
+ options?:RunOptions; previewOnly?:boolean;
 }
 export interface MusicSettingsSnapshot extends SharedSettings {
  textEncoder2:string; style:string; lyrics:string; planning:MusicPlanning; duration:{t2m:number;cover:number};
  generation:Extract<MusicIntentV1,{family:'yue2'}>['generation']; abc:AbcSettings; audioEncoder:string;
+ /** YuE2 from a separate diffusion model, text encoder and VAE instead of an all-in-one checkpoint. */
+ split?:boolean;
  /** ACE Music V1 Flash / ACE-Step, set for the selected family only; neither = YuE2. */
  flash?:{duration:number;abc:boolean}; ace?:{settings:Extract<MusicIntentV1,{family:AceStepFamily}>['ace'];duration:number;split:boolean};
  audioEnhance?:AudioEnhanceIntent;
@@ -68,6 +76,8 @@ export interface VideoSettings extends SharedSettings {
 /** `only` = the refine/upscale pass alone on that image, without a first generation. */
 export function imageIntent(s:ImageSettings,naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
  const {activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,submittedPrompts,positive,negative,wildcardSeed,wildcard,wildcardEnabled,variables,family,split,dualClip,textEncoder,textEncoder2,vae,audioVae,pipeline,outputSize,up,upscaleModel,sigmas,refineTail,refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,h3Image,h3Director,h3Denoise,denoisePinned,video,latentUpscale,faceRefine,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,options,previewOnly}=s;
+ // Like the LoRAs, the dials ride every pass of the picture; only the active rows are sent.
+ const dials=imageDialRows(s.dials),regions=regionSpecs(s.regions);
  const target=up(only?only.size:outputSize);
  const refinePass=post&&!h3Image;
  const inputLayers=visibleImages(layers);
@@ -77,22 +87,22 @@ export function imageIntent(s:ImageSettings,naming:string,out:VideoOutput,only?:
  // first (<Picture 1>, the node's image_1); references follow. The video family keeps its own law
  // (edit picture rides `inputImage`), other methods keep the reference list exactly as it was.
  const refImages=referenceMethod==='minimax-h3'&&family?.condNode&&media?.path?[comfyName(media)||media.path!,...imageRefs.map(r=>comfyName(r.item)||r.item.path!)]:imageRefs.map(r=>comfyName(r.item)||r.item.path!);
- const common={recipeId:'checkpoint-text-to-image-diagnostic',version:1,...(lyingSigmaActive&&!only?{lyingSigma:{...lyingSigma}}:{}),...(animaLoraRequested?{animaLoraRemap:true}:{}),...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),positivePrompt:submittedPrompts.positive,negativePrompt:submittedPrompts.negative,checkpoint,seed,cfg,sampler,scheduler,outputPrefix:naming,...(wildcardSeed!==undefined?{wildcardSeed}:{}),...(wildcardEnabled?{wildcard:wiredWildcard}:{}),...(activeLoras.length?{loras:activeLoras}:{}),...(split&&family?.clipType?{diffusion:{textEncoder,...(dualClip&&textEncoder2?{textEncoder2}:{}),clipType:family.clipType,vae,family:family.id}}:{}),...(family?{family:family.id}:{}),...(family?.id==='moss-image'&&mossSkip.trim()?{skipLayers:mossSkip.trim()}:{}),...(h3Image?{h3Edit:{shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,...(h3Director?{ref2img:true,audioVae,...(imageRefmods.length?{refmods:imageRefmods.map((r,n)=>({slot:n+1,name:r.name,strength:r.strength,...(r.description?{description:r.description}:{})}))}:{})}:{})},...(latentUpscale&&!only?{latentUpscale}:{})}:{}),...(refImages.length&&referenceMethod?(referenceMethod==='revision'?{imageReference:{visionModel:refVision,images:imageRefs.map(r=>({image:comfyName(r.item)||r.item.path!,strength:r.strength}))}}:{nativeImageReference:{method:referenceMethod,images:refImages}}):{}),...(options?{options}:{}),...(previewOnly&&!only?{previewOnly:true as const}:{}),...(out.imageFormat!=='png'||out.imageCompression!==44?{imageFormat:out.imageFormat,imageCompression:out.imageCompression}:{})} as const;
+ const common={recipeId:'checkpoint-text-to-image-diagnostic',version:1,...(lyingSigmaActive&&!only?{lyingSigma:{...lyingSigma}}:{}),...(animaLoraRequested?{animaLoraRemap:true}:{}),...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),positivePrompt:submittedPrompts.positive,negativePrompt:submittedPrompts.negative,checkpoint,seed,cfg,sampler,scheduler,outputPrefix:naming,...(wildcardSeed!==undefined?{wildcardSeed}:{}),...(wildcardEnabled?{wildcard:wiredWildcard}:{}),...(activeLoras.length?{loras:activeLoras}:{}),...(dials.length?{dials}:{}),...(split&&family?.clipType?{diffusion:{textEncoder,...(dualClip&&textEncoder2?{textEncoder2}:{}),clipType:family.clipType,vae,family:family.id}}:{}),...(family?{family:family.id}:{}),...(family?.id==='moss-image'&&mossSkip.trim()?{skipLayers:mossSkip.trim()}:{}),...(h3Image?{h3Edit:{shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,...(h3Director?{ref2img:true,audioVae,...(imageRefmods.length?{refmods:imageRefmods.map((r,n)=>({slot:n+1,name:r.name,strength:r.strength,...(r.description?{description:r.description}:{})}))}:{})}:{})},...(latentUpscale&&!only?{latentUpscale}:{})}:{}),...(refImages.length&&referenceMethod?(referenceMethod==='revision'?{imageReference:{visionModel:refVision,images:imageRefs.map(r=>({image:comfyName(r.item)||r.item.path!,strength:r.strength}))}}:{nativeImageReference:{method:referenceMethod,images:refImages}}):{}),...(options?{options}:{}),...(previewOnly&&!only?{previewOnly:true as const}:{}),...(out.imageFormat!=='png'||out.imageCompression!==44?{imageFormat:out.imageFormat,imageCompression:out.imageCompression}:{})} as const;
  const resized=!!upscaleModel||target.width!==only?.size.width||target.height!==only?.size.height;
  if(only)return Object.freeze({...common,width:target.width,height:target.height,steps:refineSigmas?refineSigmas.length-1:steps,...(refineSigmas?{sigmas:refineSigmas}:{}),inputImage:only.image,denoise:only.upscaleOnly?0:refineDenoise,...(resized?{inputResize:{...target,crop:'disabled' as const}}:{}),...(upscaleModel?{upscaleModel}:{})});
  // The FULL image row. W1 leg law (mirror: `jobs_video_post::rtx_post_leg_refusal`, both walls): the engine
  // refuses `rtxPost` beside refine / inputResize / inpaintCrop / a reshaping latentUpscale, so a composed
  // run strips the stage exactly like the `only` arm and AutoRefine drop it. The inpaint crop leg rides the
  // run row (it needs the editor's mask bounds), where `run` re-checks the composed row with the same mirror.
- const row={...common,...(h3Image&&includeFaceRefine&&faceRefine?{faceRefine:{...faceRefine}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})} as DiagnosticImageIntentV1;
+ const row={...common,...(h3Image&&includeFaceRefine&&faceRefine?{faceRefine:{...faceRefine}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(regions.length&&pipeline!=='i2i'?{regions}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})} as DiagnosticImageIntentV1;
  return Object.freeze(rtxStill&&!rtxPostRefusedLeg(row)?{...row,rtxPost:rtxStill}:row);
 }
 /** Music intent from the independent music state only (no image `common` spread); `sourceAudio` is the uploaded name for covers. */
 export function musicIntent(s:MusicSettingsSnapshot,naming:string,capturedSeed:number,sourceAudio?:string):MusicIntentV1{
- const {activeLoras,componentOverrides,checkpoint,steps,cfg,sampler,scheduler,pipeline,family,textEncoder,textEncoder2,vae,style,lyrics,planning,duration,generation,abc,audioEncoder,flash,ace,audioEnhance}=s;
+ const {activeLoras,componentOverrides,checkpoint,steps,cfg,sampler,scheduler,pipeline,family,textEncoder,textEncoder2,vae,style,lyrics,planning,duration,generation,abc,audioEncoder,split,flash,ace,audioEnhance}=s;
  if(flash)return {recipeId:'music-generation',version:1,family:'ace-music-flash',mode:'t2m',style,lyrics,seed:capturedSeed,maxDuration:flash.duration,abc:flash.abc,checkpoint,outputPrefix:naming,...(audioEnhance?{audioEnhance}:{})};
  if(ace)return {recipeId:'music-generation',version:1,family:family!.id as AceStepFamily,checkpoint,...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),mode:'t2m',planning:'off',style,lyrics,seed:capturedSeed,maxDuration:ace.duration,steps,cfg,sampler,scheduler,outputPrefix:naming,ace:structuredClone(ace.settings),...(ace.split?{diffusion:{textEncoder,textEncoder2,vae}}:{}),...(activeLoras.length?{loras:activeLoras}:{}),...(audioEnhance?{audioEnhance}:{})};
- const base={recipeId:'music-generation',version:1,family:'yue2',checkpoint,style,lyrics,seed:capturedSeed,steps,cfg,sampler,scheduler,generation:structuredClone(generation),outputPrefix:naming,...(audioEnhance?{audioEnhance}:{})} as const;
+ const base={recipeId:'music-generation',version:1,family:'yue2',checkpoint,style,lyrics,seed:capturedSeed,steps,cfg,sampler,scheduler,generation:structuredClone(generation),outputPrefix:naming,...(split?{diffusion:{textEncoder,vae},...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{})}:{}),...(audioEnhance?{audioEnhance}:{})} as const;
  if(pipeline==='cover')return {...base,mode:'cover',planning:'melody',maxDuration:duration.cover,sourceAudio:sourceAudio??'',audioEncoder};
  return planning==='off'?{...base,mode:'t2m',planning:'off',maxDuration:duration.t2m}:{...base,mode:'t2m',planning,maxDuration:duration.t2m,abc:structuredClone(abc)};
 }

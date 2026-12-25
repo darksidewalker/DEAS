@@ -38,6 +38,63 @@ fn fixture(body: Vec<u8>) -> (String, thread::JoinHandle<String>) {
     });
     (url, task)
 }
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn a_leftover_part_of_another_file_does_not_block_a_download() {
+    let bytes = b"small file".to_vec();
+    // The listed size can also be stale: `behind` lists the old, larger size, so only the
+    // provider's 416 tells that the kept bytes belong to another file.
+    for behind in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let body = bytes.clone();
+        let (seen, asked) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            while let Ok((mut s, _)) = listener.accept() {
+                let ranged = request(&mut s).to_lowercase().contains("range: bytes=");
+                seen.send(ranged).unwrap();
+                let _ = if ranged {
+                    write!(s, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                } else {
+                    write!(
+                        s,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .and_then(|()| s.write_all(&body))
+                };
+            }
+        });
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        let size = if behind { 100 } else { bytes.len() as u64 };
+        let r = resource(&origin, Some(hash), Some(size));
+        let e = engine(provider(origin), &r);
+        let d = scratch();
+        let leftover = d.path().join("deas-tiny.bin.partial");
+        std::fs::write(&leftover, b"a much larger file with the same name").unwrap();
+        let plan = e
+            .plan(PlanRequest {
+                provider_id: "fixture".into(),
+                resources: vec![r],
+                parent_path: d.path().to_str().unwrap().into(),
+                folder_name: String::new(),
+                authenticated: false,
+            })
+            .unwrap();
+        e.start(plan.id, true, &AuthState::default()).unwrap();
+        let status = finished(&e);
+        assert!(!leftover.exists());
+        if behind {
+            // The listing is wrong, and that is what the message says; it never sticks at 416.
+            assert_eq!(status.error.as_deref(), Some("Download size mismatch"));
+            assert_eq!(asked.try_iter().collect::<Vec<_>>(), [true, false]);
+        } else {
+            assert_eq!(status.state, "succeeded", "{:?}", status.error);
+            assert_eq!(status.bytes_placed, bytes.len() as u64);
+            assert_eq!(std::fs::read(d.path().join("tiny.bin")).unwrap(), bytes);
+        }
+    }
+}
 fn provider(origin: String) -> Provider {
     Provider {
         id: "fixture".into(),
@@ -68,6 +125,7 @@ fn resource(origin: &str, hash: Option<String>, size: Option<u64>) -> Resource {
         published_at: None,
         version: None,
         variant: None,
+        model: None,
     }
 }
 #[cfg(any(target_os = "linux", windows))]
@@ -251,7 +309,13 @@ fn strict_catalog_and_extension() {
 fn catalog_entry_extension_references_existing_provider() {
     let e = DownloadEngine::default();
     let text = "version=1\nproviders=[]\n[[entries]]\nid='another-repo'\nlabel='Another repo'\nproviderId='github'\nscope='repo'\nlocator='alice/tiny'\nkind='repo'\ntarget='tiny-files'";
+    {
+        let mut i = e.inner.lock().unwrap();
+        i.known_order
+            .push_back(("github".into(), "seen-before".into()));
+    }
     let c = e.import(text.into()).unwrap();
+    assert!(e.inner.lock().unwrap().known_order.is_empty());
     assert_eq!(c.entries.last().unwrap().id, "another-repo");
     assert!(e.import(text.into()).is_err());
 }
@@ -453,6 +517,7 @@ async fn foreign_redirect_strips_credential() {
     let mut response = fetch(
         &client_for(false, None).unwrap(),
         &p,
+        reqwest::Method::GET,
         &format!("{origin}/tiny.bin"),
         Some(HeaderValue::from_static("Bearer fixture-secret")),
         &AtomicBool::new(false),
@@ -652,24 +717,21 @@ fn empty_folder_stages_into_existing_parent_without_manifest_or_clobber() {
     };
     let p = e.plan(request.clone()).unwrap();
     assert_eq!(p.target, d.path().to_str().unwrap());
+    // Planned before the file is there, started after.
+    let late = engine(provider(origin.clone()), &r);
+    let late_plan = late.plan(request.clone()).unwrap();
     e.start(p.id, true, &AuthState::default()).unwrap();
     assert_eq!(finished(&e).state, "succeeded");
     server.join().unwrap();
     assert_eq!(std::fs::read(d.path().join("tiny.bin")).unwrap(), b"abc");
     assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
     // A second run into the same folder must not replace the existing file.
-    let (origin2, server2) = fixture(b"xyz".to_vec());
-    let r2 = resource(&origin2, None, Some(3));
-    let e2 = engine(provider(origin2), &r2);
-    let p2 = e2
-        .plan(PlanRequest {
-            resources: vec![r2],
-            ..request
-        })
+    let e2 = engine(provider(origin), &r);
+    let refused = e2.plan(request).unwrap();
+    assert!(!refused.can_execute && refused.skipped == ["tiny.bin"]);
+    late.start(late_plan.id, true, &AuthState::default())
         .unwrap();
-    e2.start(p2.id, true, &AuthState::default()).unwrap();
-    assert_eq!(finished(&e2).state, "failed");
-    let _ = server2.join();
+    assert_eq!(finished(&late).state, "failed");
     assert_eq!(std::fs::read(d.path().join("tiny.bin")).unwrap(), b"abc");
 }
 #[cfg(target_os = "linux")]
@@ -745,7 +807,7 @@ async fn official_adapter_shapes_use_real_fixture_transport() {
             "civitai",
             "user",
             "alice",
-            serde_json::json!({"items":[{"id":12,"modelVersions":[{"id":34,"files":[{"id":56,"name":"tiny.safetensors","downloadUrl":"https://civitai.com/api/download/models/34","hashes":{"SHA256":"0".repeat(64)}}]}]}],"metadata":{}}),
+            serde_json::json!({"items":[{"id":12,"name":"Tiny model","modelVersions":[{"id":34,"files":[{"id":56,"name":"tiny.safetensors","downloadUrl":"https://civitai.com/api/download/models/34","hashes":{"SHA256":"0".repeat(64)}}]}]}],"metadata":{}}),
             "/api/v1/models?username=alice&sort=Newest&limit=25&page=1&nsfw=false",
             true,
         ),
@@ -796,6 +858,10 @@ async fn official_adapter_shapes_use_real_fixture_transport() {
             assert_eq!(
                 page.resources[0].version.as_deref(),
                 (scope == "model").then_some("fp8 v2")
+            );
+            assert_eq!(
+                page.resources[0].model.as_deref(),
+                (scope == "user").then_some("Tiny model")
             );
             if scope == "model" {
                 assert_eq!(
@@ -1021,6 +1087,48 @@ async fn continuation_is_native_opaque_and_bound_to_request() {
     r.cursor = Some(cursor);
     r.locator = "bob".into();
     assert!(e.browse(r, &AuthState::default()).await.is_err());
+}
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn a_file_that_is_already_there_is_refused_before_the_download() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let r = resource(&origin, None, Some(7));
+    let e = engine(provider(origin), &r);
+    let d = scratch();
+    let request = || PlanRequest {
+        provider_id: "fixture".into(),
+        resources: vec![r.clone()],
+        parent_path: d.path().to_str().unwrap().into(),
+        folder_name: String::new(),
+        authenticated: false,
+    };
+    let early = e.plan(request()).unwrap();
+    std::fs::write(d.path().join("tiny.bin"), b"already here").unwrap();
+    let refused = e.plan(request()).unwrap();
+    assert!(!refused.can_execute && refused.resources.is_empty());
+    assert!(refused.warnings.concat().contains("tiny.bin is already"));
+
+    // Another file picked together with it is still planned.
+    let mut free = r.clone();
+    free.id = "free".into();
+    let key = ("fixture".to_owned(), free.id.clone());
+    let named = (free.clone(), "free.bin".to_owned());
+    e.inner.lock().unwrap().known.insert(key, named);
+    let mut mixed = request();
+    mixed.resources.push(free.clone());
+    let mixed = e.plan(mixed).unwrap();
+    assert!(mixed.can_execute && mixed.resources == [free]);
+    assert_eq!(mixed.skipped, ["tiny.bin"]);
+
+    // The same name can also arrive between the plan and the download.
+    e.start(early.id, true, &AuthState::default()).unwrap();
+    let error = finished(&e).error.unwrap();
+    assert!(error.contains("tiny.bin is already"), "{error}");
+    assert!(listener.accept().is_err(), "nothing may be requested");
+    let kept = std::fs::read(d.path().join("tiny.bin")).unwrap();
+    assert_eq!(kept, b"already here");
 }
 #[tokio::test]
 async fn real_generic_index_and_ollama_non_downloadable() {
@@ -1264,6 +1372,47 @@ async fn live_civitai_checkpoint_lists_selectable_files() {
         files[0].label,
         files[0].version
     );
+}
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn cancel_stops_the_waiting_downloads_too_and_they_can_be_resumed_or_cleared() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let (started, wait) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        request(&mut s);
+        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\npay");
+        let _ = s.flush();
+        started.send(()).unwrap();
+        thread::sleep(Duration::from_secs(2));
+    });
+    let r = resource(&origin, None, Some(7));
+    let e = engine(provider(origin), &r);
+    let (one, two) = (scratch(), scratch());
+    let ids = vec![prepare(&e, r.clone(), &one).id, prepare(&e, r, &two).id];
+    e.enqueue(ids, true, &AuthState::default()).unwrap();
+    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+    e.cancel().unwrap();
+    let status = finished(&e);
+    assert_eq!(status.state, "cancelled");
+    let states: Vec<_> = status.jobs.iter().map(|j| j.state.as_str()).collect();
+    assert_eq!(states, ["cancelled", "cancelled"]);
+
+    // A queue file written by an older version can still hold a waiting job.
+    let saved = scratch();
+    let mut jobs = status.jobs;
+    jobs[1].state = "queued".into();
+    std::fs::write(
+        saved.path().join("download-queue.json"),
+        serde_json::to_vec(&PersistedQueue { version: 1, jobs }).unwrap(),
+    )
+    .unwrap();
+    let restarted = DownloadEngine::default();
+    restarted.attach(saved.path());
+    assert_eq!(restarted.status().unwrap().jobs[1].state, "interrupted");
+
+    assert!(e.clear_finished().unwrap().jobs.is_empty());
 }
 #[cfg(any(target_os = "linux", windows))]
 #[test]
@@ -1545,4 +1694,331 @@ fn resumed_multi_file_job_skips_published_files_and_reports_per_file_bytes() {
         paths[2].starts_with("GET /b.bin"),
         "resume must not fetch a.bin again: {paths:?}"
     );
+}
+
+/// Answers each connection with the next raw response and returns the request lines.
+fn script(replies: Vec<&'static str>) -> (String, thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = thread::spawn(move || {
+        replies
+            .into_iter()
+            .map(|reply| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let req = request(&mut stream);
+                stream.write_all(reply.as_bytes()).unwrap();
+                req.lines().next().unwrap_or_default().to_string()
+            })
+            .collect()
+    });
+    (url, task)
+}
+#[cfg(any(target_os = "linux", windows))]
+fn request_for(r: Resource, d: &tempfile::TempDir) -> PlanRequest {
+    PlanRequest {
+        provider_id: "fixture".into(),
+        resources: vec![r],
+        parent_path: d.path().to_str().unwrap().into(),
+        folder_name: "stage".into(),
+        authenticated: false,
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[tokio::test]
+async fn a_plan_asks_the_server_for_missing_sizes() {
+    let cases: [(Vec<&'static str>, Option<u64>, &[&str]); 4] = [
+        (
+            vec!["HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n"],
+            Some(4096),
+            &["HEAD"],
+        ),
+        // Signed download links refuse HEAD; the ranged GET names the whole length.
+        (
+            vec![
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-99/100\r\nContent-Length: 100\r\nConnection: close\r\n\r\n",
+            ],
+            Some(100),
+            &["HEAD", "GET"],
+        ),
+        // A login or error page has a length too, but not the file's.
+        (
+            vec![
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 900\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 900\r\nConnection: close\r\n\r\n",
+            ],
+            None,
+            &["HEAD", "GET"],
+        ),
+        (
+            vec![
+                "HTTP/1.1 500 Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 500 Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ],
+            None,
+            &["HEAD", "GET"],
+        ),
+    ];
+    for (replies, size, methods) in cases {
+        let (origin, server) = script(replies);
+        let r = resource(&origin, None, None);
+        let e = engine(provider(origin), &r);
+        let d = scratch();
+        let plan = e
+            .plan_measured(request_for(r, &d), &AuthState::default())
+            .await
+            .unwrap();
+        assert_eq!(plan.resources[0].size, size);
+        assert_eq!(plan.total_known_bytes, size.unwrap_or(0));
+        assert_eq!(plan.unknown_size_count, usize::from(size.is_none()));
+        assert!(plan.can_execute && plan.free_bytes.is_some());
+        let seen = server.join().unwrap();
+        assert_eq!(seen.len(), methods.len());
+        for (line, method) in seen.iter().zip(methods) {
+            assert_eq!(line, &format!("{method} /tiny.bin HTTP/1.1"));
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn a_plan_without_enough_free_space_cannot_run() {
+    let origin = "http://127.0.0.1:9".to_string();
+    let r = resource(&origin, None, Some(3));
+    let e = engine(provider(origin), &r);
+    e.inner.lock().unwrap().free_space = |_| Some(2);
+    let d = scratch();
+    let plan = prepare(&e, r.clone(), &d);
+    assert!(!plan.can_execute);
+    assert_eq!(plan.free_bytes, Some(2));
+    assert!(plan
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("Not enough free space")));
+    assert!(e.start(plan.id, true, &AuthState::default()).is_err());
+
+    // Two folder groups that fit alone but not together are refused when queued.
+    e.inner.lock().unwrap().free_space = |_| Some(5);
+    let first = prepare(&e, r.clone(), &d);
+    let second = e
+        .plan(PlanRequest {
+            folder_name: "other".into(),
+            ..request_for(r, &d)
+        })
+        .unwrap();
+    assert!(first.can_execute && second.can_execute);
+    let error = e
+        .enqueue(vec![first.id, second.id], true, &AuthState::default())
+        .unwrap_err();
+    assert!(error.starts_with("Not enough free space"), "{error}");
+    assert!(e.status().unwrap().jobs.is_empty());
+    assert!(!d.path().join("stage").exists() && !d.path().join("other").exists());
+}
+
+#[test]
+fn variant_labels_name_the_quantization_and_size() {
+    for (name, size, label) in [
+        (
+            "wan2.2-i2v-Q4_K_M.gguf",
+            Some(4_402_341_888),
+            Some("Q4_K_M · 4.1 GB"),
+        ),
+        ("flux1-dev-Q8_0.gguf", None, Some("Q8_0")),
+        (
+            "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+            None,
+            Some("int8_convrot"),
+        ),
+        (
+            "t5xxl_fp8_e4m3fn_scaled.safetensors",
+            Some(2048),
+            Some("fp8_e4m3fn_scaled · 2 KB"),
+        ),
+        ("ltx-2.3-22b-dev-fp8.safetensors", None, Some("fp8")),
+        (
+            "Model-BF16.safetensors",
+            Some(1_073_741_824),
+            Some("BF16 · 1 GB"),
+        ),
+        // No quantization in the name: the size alone, and nothing without one.
+        ("qwen3vl_4b.safetensors", Some(5), Some("5 B")),
+        ("qwen3vl_4b.safetensors", None, None),
+        ("readme.md", Some(0), None),
+    ] {
+        assert_eq!(
+            providers::file_variant(name, size).as_deref(),
+            label,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn browsed_hugging_face_files_carry_a_variant_label() {
+    let body = serde_json::json!([{"type":"file","path":"split/model-Q4_K_M.gguf","size":3,"lfs":{"oid":"0".repeat(64),"size":3}}]);
+    let (origin, server) = fixture(serde_json::to_vec(&body).unwrap());
+    let mut p = provider(origin);
+    p.kind = "huggingface".into();
+    p.scopes = vec!["repo".into()];
+    let e = DownloadEngine::default();
+    e.inner.lock().unwrap().catalog = Ok(Catalog {
+        version: 1,
+        providers: vec![p.clone()],
+        entries: vec![],
+    });
+    let listing = e
+        .browse(
+            BrowseRequest {
+                provider_id: p.id,
+                scope: "repo".into(),
+                locator: "models:alice/tiny".into(),
+                cursor: None,
+                authenticated: false,
+                nsfw: false,
+            },
+            &AuthState::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        listing.resources[0].variant.as_deref(),
+        Some("Q4_K_M · 3 B")
+    );
+    server.join().unwrap();
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn a_full_batch_survives_earlier_plans_that_were_never_started() {
+    let origin = "http://127.0.0.1:9".to_string();
+    let r = resource(&origin, None, Some(3));
+    let e = engine(provider(origin), &r);
+    let d = scratch();
+    for _ in 0..40 {
+        prepare(&e, r.clone(), &d);
+    }
+    let batch: Vec<String> = (0..MAX_FILES)
+        .map(|_| prepare(&e, r.clone(), &d).id)
+        .collect();
+    let i = e.inner.lock().unwrap();
+    assert!(i.plans.len() <= MAX_PLANS);
+    assert!(batch.iter().all(|id| i.plans.contains_key(id)));
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn two_downloads_into_one_new_folder_both_arrive() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        while let Ok((mut s, _)) = listener.accept() {
+            request(&mut s);
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\npayload"
+            );
+        }
+    });
+    let first = resource(&origin, None, Some(7));
+    let mut second = first.clone();
+    second.id = "other".into();
+    second.url = Some(format!("{origin}/other.bin"));
+    second.locator = Some("other.bin".into());
+    let e = engine(provider(origin), &first);
+    e.inner.lock().unwrap().known.insert(
+        ("fixture".into(), "other".into()),
+        (second.clone(), "other.bin".into()),
+    );
+    let d = scratch();
+    let ids = vec![
+        prepare(&e, first, &d).id,
+        prepare(&e, second.clone(), &d).id,
+    ];
+    let folder = d.path().join("stage");
+    e.enqueue(ids, true, &AuthState::default()).unwrap();
+    let status = finished(&e);
+    assert_eq!(status.state, "succeeded", "{:?}", status.error);
+    for name in ["tiny.bin", "other.bin", "deas-download-manifest.json"] {
+        assert!(folder.join(name).is_file(), "{name}");
+    }
+    let second_record = format!("deas-download-manifest-{}.json", status.jobs[1].id);
+    assert!(folder.join(second_record).is_file());
+    assert!(!folder.join(JOB_MARKER).exists());
+
+    // A folder this queue did not make is still refused.
+    let d = scratch();
+    let plan = prepare(&e, second, &d);
+    std::fs::create_dir(d.path().join("stage")).unwrap();
+    assert!(e.start(plan.id, true, &AuthState::default()).is_err());
+}
+
+#[tokio::test]
+async fn a_long_listing_keeps_its_first_files_downloadable() {
+    let page = |n: usize| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let body = serde_json::json!({"version":1,"resources":[{"id":format!("file-{n}"),"label":"Fixture file","kind":"file","url":format!("{origin}/tiny.bin"),"size":3,"downloadable":true,"locator":"tiny.bin"}]}).to_string();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            request(&mut stream);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        (origin, server)
+    };
+    let (origin, server) = page(1);
+    let p = provider(origin.clone());
+    let e = DownloadEngine::default();
+    let use_provider = |p: &Provider| {
+        e.inner.lock().unwrap().catalog = Ok(Catalog {
+            version: 1,
+            providers: vec![p.clone()],
+            entries: vec![],
+        });
+    };
+    let browse = |origin: &str| BrowseRequest {
+        provider_id: "fixture".into(),
+        scope: "index".into(),
+        locator: format!("{origin}/index.json"),
+        cursor: None,
+        authenticated: false,
+        nsfw: false,
+    };
+    use_provider(&p);
+    let auth = AuthState::default();
+    let first = e.browse(browse(&origin), &auth).await.unwrap().resources;
+    server.join().unwrap();
+    // Many pages of the same creator later, the first file is still in the list on screen.
+    let fill = |count: usize| {
+        let mut i = e.inner.lock().unwrap();
+        for n in 0..count {
+            let key = ("fixture".to_owned(), format!("filler-{n}"));
+            i.known.insert(key.clone(), (first[0].clone(), "x".into()));
+            i.known_order.push_back(key);
+        }
+    };
+    let known = |id: &str| {
+        let i = e.inner.lock().unwrap();
+        i.known.contains_key(&("fixture".to_owned(), id.to_owned()))
+    };
+    fill(5000);
+    let (origin, server) = page(2);
+    use_provider(&provider(origin.clone()));
+    e.browse(browse(&origin), &auth).await.unwrap();
+    server.join().unwrap();
+    assert!(known("file-1") && known("file-2"));
+
+    // The list stays bounded: the oldest entries go first.
+    fill(MAX_KNOWN);
+    let (origin, server) = page(3);
+    use_provider(&provider(origin.clone()));
+    e.browse(browse(&origin), &auth).await.unwrap();
+    server.join().unwrap();
+    assert!(!known("file-1") && known("file-3"));
+    assert_eq!(e.inner.lock().unwrap().known.len(), MAX_KNOWN);
 }

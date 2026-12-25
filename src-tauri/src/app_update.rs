@@ -98,7 +98,17 @@ pub(crate) fn version(tag: &str) -> Option<(u64, u64, u64)> {
     ))
 }
 
-/// The one raw release executable a platform may replace itself with.
+/// Unpacks `.tar.gz`/`.7z` release assets.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+#[path = "app_update_packed.rs"]
+mod packed;
+
+/// The one release executable a platform may replace itself with: published raw as `asset`, and
+/// optionally packed as `packed`, an archive whose single file is named `asset`.
 #[cfg(any(
     test,
     all(target_os = "linux", target_arch = "x86_64"),
@@ -107,6 +117,7 @@ pub(crate) fn version(tag: &str) -> Option<(u64, u64, u64)> {
 #[derive(Clone, Copy)]
 struct Platform {
     asset: &'static str,
+    packed: Option<&'static str>,
     label: &'static str,
 }
 #[cfg(any(
@@ -129,16 +140,19 @@ enum Format {
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
 const LINUX: Platform = Platform {
     asset: "deas-linux-amd64",
+    packed: Some("deas-linux-amd64.tar.gz"),
     label: "Linux x86_64",
 };
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 const WINDOWS: Platform = Platform {
     asset: "deas.exe",
+    packed: Some("deas-windows-amd64.7z"),
     label: "Windows x86_64",
 };
 #[cfg(any(test, all(windows, target_arch = "aarch64")))]
 const WINDOWS_ARM64: Platform = Platform {
     asset: "deas-windows-arm64.exe",
+    packed: None,
     label: "Windows ARM64",
 };
 
@@ -190,11 +204,16 @@ fn select_for<'a>(
     if latest <= version(current).ok_or("Invalid application version")? {
         return Ok(None);
     }
-    // Only the published raw executable is supported: never unpack release archives/installers.
-    let mut matching = release.assets.iter().filter(|a| a.name == platform.asset);
+    // The smaller packed asset when the release has one, else the raw executable. Installers and
+    // other archives are never selected.
+    let name = platform
+        .packed
+        .filter(|packed| release.assets.iter().any(|a| a.name == *packed))
+        .unwrap_or(platform.asset);
+    let mut matching = release.assets.iter().filter(|a| a.name == name);
     let asset = matching.next().ok_or_else(|| {
         format!(
-            "Latest release has no {} raw executable; install manually",
+            "Latest release has no {} executable; install manually",
             platform.label
         )
     })?;
@@ -203,7 +222,7 @@ fn select_for<'a>(
     }
     let expected = format!(
         "https://github.com/darksidewalker/DEAS/releases/download/{}/{}",
-        release.tag_name, platform.asset
+        release.tag_name, name
     );
     if asset.browser_download_url != expected
         || asset.id == 0
@@ -374,21 +393,25 @@ fn validate_binary(file: &mut std::fs::File, size: u64, asset: &Asset) -> Result
     validate_as(file, size, asset, Format::Elf)
 }
 
-#[cfg(any(
-    test,
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
+/// Verify a raw asset in place: published size and digest, then the executable image.
+#[cfg(test)]
 fn validate_as(
     file: &mut std::fs::File,
     size: u64,
     asset: &Asset,
     format: Format,
 ) -> Result<(), String> {
+    install_as(file, size, asset, format, &asset.name).map(drop)
+}
+
+/// SHA-256 of the whole file as `sha256:<hex>`, with its first 64 bytes.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn digest_of(file: &mut std::fs::File) -> Result<(String, [u8; 64]), String> {
     use std::io::{Read, Seek, SeekFrom};
-    if size != asset.size {
-        return Err("Update binary size mismatch".into());
-    }
     file.seek(SeekFrom::Start(0))
         .map_err(|_| "Cannot read staged update")?;
     let mut digest = Sha256::new();
@@ -406,37 +429,70 @@ fn validate_as(
         }
         digest.update(&buffer[..n]);
     }
+    Ok((format!("sha256:{:x}", digest.finalize()), header))
+}
+
+/// Turn the downloaded asset in `file` into the verified executable: check the published size and
+/// digest, unpack a packed asset in place, then check the image. Returns the executable's digest.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn install_as(
+    file: &mut std::fs::File,
+    size: u64,
+    asset: &Asset,
+    format: Format,
+    entry: &str,
+) -> Result<String, String> {
+    use std::io::{Seek, SeekFrom};
+    if size != asset.size {
+        return Err("Update binary size mismatch".into());
+    }
+    let (mut digest, mut header) = digest_of(file)?;
     if !asset
         .digest
         .as_deref()
-        .is_some_and(|d| d.eq_ignore_ascii_case(&format!("sha256:{:x}", digest.finalize())))
+        .is_some_and(|d| d.eq_ignore_ascii_case(&digest))
     {
         return Err("Update binary SHA-256 mismatch".into());
     }
-    if format == Format::Pe {
-        return pe_image(
+    if let Some(kind) = packed::packing(&header) {
+        // The verified archive moves aside; only its one executable is left in the staged file.
+        let mut archive = tempfile::tempfile().map_err(|_| "Cannot unpack the update archive")?;
+        file.seek(SeekFrom::Start(0))
+            .and_then(|_| std::io::copy(file, &mut archive))
+            .and_then(|_| file.set_len(0))
+            .and_then(|_| file.seek(SeekFrom::Start(0)))
+            .map_err(|_| "Cannot unpack the update archive")?;
+        packed::unpack(kind, &mut archive, entry, file, MAX_BINARY)?;
+        (digest, header) = digest_of(file)?;
+    }
+    match format {
+        Format::Pe => pe_image(
             file,
             &header,
             0x8664,
             "Release asset is not a Windows x86-64 executable",
-        );
-    }
-    if format == Format::PeArm64 {
-        return pe_image(
+        )?,
+        Format::PeArm64 => pe_image(
             file,
             &header,
             0xAA64,
             "Release asset is not a Windows ARM64 executable",
-        );
+        )?,
+        // ELF64 little-endian x86_64 executable/shared PIE; other files and machines fail closed.
+        Format::Elf => {
+            if &header[..7] != b"\x7fELF\x02\x01\x01"
+                || !matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
+                || u16::from_le_bytes([header[18], header[19]]) != 62
+            {
+                return Err("Release asset is not a Linux x86_64 ELF executable".into());
+            }
+        }
     }
-    // ELF64 little-endian x86_64 executable/shared PIE; archives and other architectures fail closed.
-    if &header[..7] != b"\x7fELF\x02\x01\x01"
-        || !matches!(u16::from_le_bytes([header[16], header[17]]), 2 | 3)
-        || u16::from_le_bytes([header[18], header[19]]) != 62
-    {
-        return Err("Release asset is not a Linux x86_64 ELF executable".into());
-    }
-    Ok(())
+    Ok(digest)
 }
 
 /// PE32+ executable image (not a DLL) for `expected_machine`; installers/archives and other
@@ -484,7 +540,9 @@ async fn download(
     staged: &mut std::fs::File,
     auth: &crate::auth::AuthState,
 ) -> Result<(), String> {
-    download_as(client, asset, staged, auth, Format::Elf).await
+    download_as(client, asset, staged, auth, Format::Elf, LINUX.asset)
+        .await
+        .map(drop)
 }
 
 #[cfg(any(
@@ -498,7 +556,8 @@ async fn download_as(
     staged: &mut std::fs::File,
     auth: &crate::auth::AuthState,
     format: Format,
-) -> Result<(), String> {
+    entry: &str,
+) -> Result<String, String> {
     use std::io::Write;
     let mut response = response(
         client,
@@ -527,7 +586,7 @@ async fn download_as(
             .write_all(&chunk)
             .map_err(|_| "Cannot write staged update")?;
     }
-    validate_as(staged, size, asset, format)
+    install_as(staged, size, asset, format, entry)
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -659,10 +718,7 @@ mod linux {
             .map_err(|_| "Cannot stage update beside executable")?;
         log(
             "INFO",
-            &format!(
-                "Downloading verified raw executable for {}",
-                release.tag_name
-            ),
+            &format!("Downloading {} for {}", asset.name, release.tag_name),
         );
         download(&client, asset, staged.as_file_mut(), auth).await?;
         staged
@@ -858,20 +914,30 @@ fn write_version(path: Option<&std::path::Path>, tag: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    let version = plain_version(tag);
     let _ = std::fs::write(
         path,
-        serde_json::to_vec(&serde_json::json!({ "version": tag })).unwrap_or_default(),
+        serde_json::to_vec(&serde_json::json!({ "version": version })).unwrap_or_default(),
     );
 }
 
+/// Release tags carry a `v`, the running build does not.
+fn plain_version(tag: &str) -> &str {
+    tag.strip_prefix('v').unwrap_or(tag)
+}
+
+/// The recorded build while it waits for a restart. A record that is not newer than the running
+/// build is spent: that restart happened, or the person installed a newer DEAS another way.
 fn read_version(path: Option<&std::path::Path>, running: &str) -> String {
+    let parts = |version: &str| -> Option<Vec<u64>> {
+        version.split('.').map(|part| part.parse().ok()).collect()
+    };
     path.and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|value| {
-            value
-                .get("version")
-                .and_then(|v| v.as_str())
-                .map(String::from)
+            // Records written before this strip still hold the tag.
+            let recorded = plain_version(value.get("version")?.as_str()?).to_owned();
+            (parts(&recorded)? > parts(running)?).then_some(recorded)
         })
         .unwrap_or_else(|| running.to_string())
 }
@@ -981,10 +1047,12 @@ async fn refresh_docs(
 }
 
 /// Extract the `docs/` tree from a repository tarball into `docs`, replacing its
-/// contents; returns the file count and the commit the tarball was cut at. The
-/// tarball root is `<owner>-<repo>-<shortsha>`; only files under `docs/` land,
-/// and anything already under `docs/` that the archive did not carry is pruned,
-/// because the folder is fully owned by this refresh.
+/// own files; returns the file count and the commit the tarball was cut at. The
+/// tarball root is `<owner>-<repo>-<shortsha>`; only files under `docs/` land.
+/// A file an earlier refresh wrote and this archive no longer carries is pruned;
+/// anything else in the folder is the person's own (an adopted folder can already
+/// have a `docs` folder) and stays. A different file under a name DEAS ships moves
+/// to [`DOCS_ASIDE`] unless an earlier refresh wrote it.
 #[cfg(any(
     test,
     all(target_os = "linux", target_arch = "x86_64"),
@@ -993,6 +1061,7 @@ async fn refresh_docs(
 fn extract_docs(tarball: &[u8], docs: &std::path::Path) -> Result<(usize, String), String> {
     let decoder = flate2::read::GzDecoder::new(tarball);
     let mut archive = tar::Archive::new(decoder);
+    let earlier: HashSet<String> = docs_list(docs).iter().map(|n| docs_key(n)).collect();
     let mut written: HashSet<String> = HashSet::new();
     let mut commit = String::new();
     for entry in archive
@@ -1023,9 +1092,15 @@ fn extract_docs(tarball: &[u8], docs: &std::path::Path) -> Result<(usize, String
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|_| "Cannot create documentation folder")?;
         }
-        entry
-            .unpack(&target)
-            .map_err(|_| "Documentation file failed to write")?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes)
+            .map_err(|_| "Documentation archive entry failed")?;
+        if !std::fs::read(&target).is_ok_and(|own| own == bytes) {
+            if !earlier.contains(&docs_key(in_docs)) {
+                set_aside(docs, in_docs)?;
+            }
+            std::fs::write(&target, bytes).map_err(|_| "Documentation file failed to write")?;
+        }
         written.insert(in_docs.to_string());
     }
     if written.is_empty() {
@@ -1035,49 +1110,98 @@ fn extract_docs(tarball: &[u8], docs: &std::path::Path) -> Result<(usize, String
     Ok((written.len(), commit))
 }
 
-/// Remove files under `docs/` the refresh did not just write.
+/// Names the refresh wrote, kept beside them. Without this list nothing is pruned.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+const DOCS_LIST: &str = ".deas-docs.json";
+
+/// Folder inside `docs` for files that stood where DEAS puts its own.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+const DOCS_ASIDE: &str = "replaced-by-deas";
+
+/// How two names compare on this system's file systems.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn docs_key(name: &str) -> String {
+    if cfg!(windows) {
+        name.to_lowercase()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The names the last refresh wrote; empty before the first one.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn docs_list(docs: &std::path::Path) -> Vec<String> {
+    std::fs::read(docs.join(DOCS_LIST))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Move `docs/<name>` out of the way, under a name that is still free.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn set_aside(docs: &std::path::Path, name: &str) -> Result<(), String> {
+    let taken = |path: &std::path::Path| std::fs::symlink_metadata(path).is_ok();
+    let own = docs.join(name);
+    if !taken(&own) {
+        return Ok(());
+    }
+    let mut kept = docs.join(DOCS_ASIDE).join(name);
+    let mut number = 2;
+    while taken(&kept) {
+        kept = docs.join(DOCS_ASIDE).join(format!("{number}")).join(name);
+        number += 1;
+    }
+    let failed = |_| format!("Cannot keep your own docs/{name}; nothing in it was changed");
+    std::fs::create_dir_all(kept.parent().unwrap_or(docs)).map_err(failed)?;
+    std::fs::rename(&own, &kept).map_err(failed)
+}
+
+/// Remove files an earlier refresh wrote and this one did not, then record this one.
 #[cfg(any(
     test,
     all(target_os = "linux", target_arch = "x86_64"),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
 fn prune_docs(docs: &std::path::Path, written: &HashSet<String>) -> Result<(), String> {
-    let mut existing = Vec::new();
-    collect_files(docs, docs, &mut existing);
-    for (path, rel) in existing {
-        if !written.contains(&rel) {
-            let _ = std::fs::remove_file(path);
+    use std::path::{Component, Path};
+    let current: HashSet<String> = written.iter().map(|name| docs_key(name)).collect();
+    for name in docs_list(docs) {
+        if current.contains(&docs_key(&name)) {
+            continue;
+        }
+        // Only a plain relative name can be one of ours, whatever the list says.
+        if Path::new(&name)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            let _ = std::fs::remove_file(docs.join(name));
         }
     }
-    Ok(())
-}
-
-#[cfg(any(
-    test,
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
-))]
-fn collect_files(
-    base: &std::path::Path,
-    dir: &std::path::Path,
-    out: &mut Vec<(std::path::PathBuf, String)>,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_files(base, &path, out);
-        } else if path.is_file() {
-            let rel = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            out.push((path, rel));
-        }
-    }
+    let mut names: Vec<&String> = written.iter().collect();
+    names.sort();
+    let bytes = serde_json::to_vec_pretty(&names).map_err(|e| e.to_string())?;
+    std::fs::write(docs.join(DOCS_LIST), bytes)
+        .map_err(|_| "Cannot record the documentation files".into())
 }
 
 /// Only a successful, confirmed replacement authorizes restarting this process.

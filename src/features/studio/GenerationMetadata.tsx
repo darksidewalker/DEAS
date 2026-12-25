@@ -10,6 +10,7 @@ import { isImageIntent, type JobStatus } from '../../lib/jobs';
 import { useI18n } from '../../i18n/I18nProvider';
 import { generationDuration } from './generationDuration';
 import { composeParameters, savedParameters } from '../../lib/copyParameters';
+import { regionText } from './RunPlan';
 
 function CopyBar({prompt,negative,parameters,reconstructed}:{prompt?:string;negative?:string;parameters:string|null;reconstructed:boolean}) {
  const {t}=useI18n();const [status,setStatus]=useState<'copied'|'reconstructed'|'failed'|null>(null);
@@ -60,7 +61,7 @@ export function GenerationMetadata({job,media=null,onRestore}:{job:JobStatus|nul
   {e?<dl data-tve-metadata>{row('studio.tve.source',e.sourceVideo)}{row('studio.tve.post.title',describeVideoPost(e.videoPost))}{row('studio.tve.fps',`${e.frameRate} → ${videoPostFrameRate(e.frameRate,e.videoPost)}`)}{row('studio.run.seed',e.seed)}{audioRow}{timing}{job?.appVersion&&row('studio.run.metadata.version',job?.appVersion)}</dl>
   :m?<dl data-music-metadata>{/* Music has no image "use these settings"; Recent history restores the whole record. */}
    {row('studio.music.style',m.style)}{m.lyrics&&row('studio.music.lyrics',m.lyrics)}{row('studio.run.checkpoint',m.checkpoint)}
-   {ace?<>{row('studio.plan.family',ace.family)}{row('studio.run.textEncoder',ace.diffusion?.textEncoder??t('studio.plan.checkpointParts'))}{ace.diffusion?.textEncoder2&&row('studio.run.textEncoder2',ace.diffusion.textEncoder2)}{row('studio.run.vae',ace.diffusion?.vae??t('studio.plan.checkpointParts'))}{row('studio.music.maxDuration',m.maxDuration)}</>:flash?<>{row('studio.plan.family',flash.family)}{row('studio.music.maxDuration',`${flash.maxDuration} · ${t('studio.music.durationHint')}`)}</>:<>{row('studio.music.planning',t(`studio.music.${m.planning}`))}{row('studio.music.maxDuration',`${m.maxDuration} · ${t('studio.music.durationHint')}`)}</>}
+   {ace?<>{row('studio.plan.family',ace.family)}{row('studio.run.textEncoder',ace.diffusion?.textEncoder??t('studio.plan.checkpointParts'))}{ace.diffusion?.textEncoder2&&row('studio.run.textEncoder2',ace.diffusion.textEncoder2)}{row('studio.run.vae',ace.diffusion?.vae??t('studio.plan.checkpointParts'))}{row('studio.music.maxDuration',m.maxDuration)}</>:flash?<>{row('studio.plan.family',flash.family)}{row('studio.music.maxDuration',`${flash.maxDuration} · ${t('studio.music.durationHint')}`)}</>:<>{m.diffusion&&<>{row('studio.run.textEncoder',m.diffusion.textEncoder)}{row('studio.run.vae',m.diffusion.vae)}</>}{row('studio.music.planning',t(`studio.music.${m.planning}`))}{row('studio.music.maxDuration',`${m.maxDuration} · ${t('studio.music.durationHint')}`)}</>}
    {m.mode==='cover'&&<>{row('studio.music.source',m.sourceAudio)}{row('studio.music.audioEncoder',m.audioEncoder)}</>}
    {row('studio.run.seed',m.seed)}{!flash&&<>{row('studio.run.steps',m.steps)}{row('studio.run.cfg',m.cfg)}{row('studio.recipe.sampler',m.sampler)}{row('studio.recipe.scheduler',m.scheduler)}</>}
    {audioRow}{ace?Object.entries(ace.ace).map(([k,v])=>row(`studio.music.ace.${k}`,typeof v==='boolean'?t(v?'studio.plan.yes':'studio.plan.no'):v)):!flash&&row('studio.music.generationSettings',JSON.stringify(m.generation))}{!ace&&!flash&&m.mode==='t2m'&&m.abc&&row('studio.music.abcSettings',JSON.stringify(m.abc))}
@@ -78,6 +79,7 @@ export function GenerationMetadata({job,media=null,onRestore}:{job:JobStatus|nul
   </dl></>:i?<>{onRestore&&job&&<button type="button" className="wb-dock-action" data-metadata-apply onClick={()=>onRestore(job)}>{t('studio.run.metadata.apply')}</button>}<CopyBar prompt={i.positivePrompt} negative={i.negativePrompt} parameters={composeParameters({positive:i.positivePrompt,negative:i.negativePrompt,steps:i.steps,sampler:i.sampler,scheduler:i.scheduler,cfg:i.cfg,seed:i.seed,width:i.width,height:i.height,model:i.checkpoint,loras:i.loras})} reconstructed={true}/><dl>
    {row('studio.run.positive',i.positivePrompt)}
    {i.negativePrompt&&row('studio.run.negative',i.negativePrompt)}
+   {!!i.regions?.length&&row('studio.regions.title',<ul>{i.regions.map((r,n)=><li key={n}>{regionText(r,t)}</li>)}</ul>)}
    {i.wildcard&&<>{row('wildcards.title',<><strong>{t(i.wildcard.auto_reroll?'wildcards.activeAuto':'wildcards.active')}</strong><p>{t('wildcards.baseNotice')}</p>{Object.entries(i.wildcard.selection_state).filter(([,s])=>s.enabled).map(([key,s])=><div key={key}>{key} ({s.weight})</div>)}</>)}{row('wildcards.style',i.wildcard.style)}{row('wildcards.seed',i.wildcard.seed)}{row('wildcards.budget',i.wildcard.token_budget)}</>}
    {row('studio.run.checkpoint',i.checkpoint)}
    {row('studio.run.resolution.title',`${i.width} × ${i.height}`)}
@@ -89,6 +91,7 @@ export function GenerationMetadata({job,media=null,onRestore}:{job:JobStatus|nul
    {i.lyingSigma?.factor!==undefined&&i.lyingSigma.factor!==0&&<>{row('studio.run.lyingSigma',i.lyingSigma.factor)}{row('studio.run.lyingSigma.timing',`${i.lyingSigma.startPercent*100}% – ${i.lyingSigma.endPercent*100}%`)}</>}
    {i.diffusion&&<>{row('studio.run.textEncoder',i.diffusion.textEncoder)}{row('studio.run.vae',i.diffusion.vae)}</>}
    {!!i.loras?.length&&row('studio.run.loras',i.loras.map(l=>`${l.name} (${l.strength}${'target' in l&&l.target?` · ${t(`studio.run.video.loraTarget.${l.target}`)}`:''})`).join(', '))}
+   {!!i.dials?.length&&row('studio.run.dock.dials',i.dials.map(d=>`${d.dial} (${d.strength})`).join(', '))}
    {i.inputImage&&<>{row('studio.run.pipe.input',i.inputImage)}{row('studio.run.denoise',i.denoise)}</>}
    {i.faceRefine&&row('studio.samVideo.title',JSON.stringify(i.faceRefine))}
    {i.maskBlur!=null&&row('studio.run.maskBlur',i.maskBlur)}

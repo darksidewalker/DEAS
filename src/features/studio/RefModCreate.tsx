@@ -9,6 +9,9 @@ const busyPhases:Phase[]=['uploading','queued','running'];
 
 export interface RefModCreateProps { endpoint:string; refs:VideoRef[]; /** Director tags (`<Picture 1>`…) per reference. */ tags:string[]; /** Saved RefMod rows that can be re-bundled. */ saved:string[]; vae:string; audioVae:string; /** The pipeline's own matching model list — the Model files **Matching** set for that slot. A lane the user left unchosen takes its first entry; `tae*` preview decoders are not in the VAE slot's set. */ vaes?:string[]; audioVaes?:string[]; /** The configured models folder: with the backend stopped the native resolver reads `vae/` from it. */ modelsDir?:string; /** Copies a local file into the backend input folder; returns its `deas-inputs/…` name. */ upload:(path:string)=>Promise<string>; onSaved:(name:string)=>void }
 
+/** The backend side both RefMod dialogs need: the H3 VAEs, the library files a missing one is filled from, the upload into the backend input folder; `onKept` runs after a decoded file was saved to Media. */
+export type RefModBackend=Pick<RefModCreateProps,'vae'|'audioVae'|'vaes'|'audioVaes'|'modelsDir'|'upload'>&{onKept?:()=>void};
+
 /** Director *Create RefMod*: encodes the checked references into one new file in `models/refmods`. References and prompt stay unchanged. */
 export function RefModCreate({endpoint,refs,tags,saved,vae,audioVae,vaes=[],audioVaes=[],modelsDir,upload,onSaved}:RefModCreateProps){
  const {t}=useI18n();

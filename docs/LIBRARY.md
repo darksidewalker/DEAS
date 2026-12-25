@@ -6,7 +6,7 @@
 
 Library is a main tab and Provider authorization is a pane in **Backend**'s left menu; optional downloads are also reachable from the studio plugin area, independently of baseline installation. A strict native TOML catalog feeds the UI; add resources/providers in `src-tauri/downloads/default.toml` or explicitly import an additive catalog for the current session. Browse HF users/model/dataset repositories, CivitAI creators/models, GitHub accounts/repository files, configured HTTPS direct/index sources or an explicitly configured loopback Ollama tags endpoint. Repository listings lead to explicit repository browsing; Ollama tags never imply a pull or downloadable file.
 
-Provider tokens are optional and origin-bound. The UI defaults to the OS credential store with an explicit session-only opt-out; persistence/restoration never falls back to plaintext. Ticked files from any card collect in a **Selected for download** overview; **Download all** builds one immutable native plan per provider and folder and hands them to a native **download queue** that runs in the background. Files go to their managed ComfyUI folder, or to a chosen parent with an optional new subfolder. Staged files are inert data, not installed models or executed workflows. Linux scratch HTTP transfers and UI/IPC fixtures are tested; Windows write paths exist in code but are not runtime-verified. Live authenticated providers and real OS-store operation remain unverified; large-download resume is implemented and fixture-verified (kept partials continue with HTTP Range only when the source pins size and SHA-256), while live-provider resume acceptance stays open. See [catalog examples, contracts and limits](DOWNLOAD-PLUGINS.md).
+Provider tokens are optional and origin-bound. The UI defaults to the OS credential store with an explicit session-only opt-out; persistence/restoration never falls back to plaintext. Each card's files can be [downloaded from the card itself](#download-from-a-card). Ticked files from any card also collect in a **Selected for download** overview; **Download all** builds one immutable native plan per provider and folder and hands them to a native **download queue** that runs in the background. Files go to their managed ComfyUI folder, or to a chosen parent with an optional new subfolder. Staged files are inert data, not installed models or executed workflows. Linux scratch HTTP transfers and UI/IPC fixtures are tested; Windows write paths exist in code but are not runtime-verified. Live authenticated providers and real OS-store operation remain unverified; large-download resume is implemented and fixture-verified (kept partials continue with HTTP Range only when the source pins size and SHA-256), while live-provider resume acceptance stays open. See [catalog examples, contracts and limits](DOWNLOAD-PLUGINS.md).
 
 ## Media view
 
@@ -33,7 +33,40 @@ filters with counts, and **Rate & tag…** applies a rating or tags to picked fi
 rate and undo, and **Privacy blur** blurs thumbnails (see
 [Media → Review and player](MEDIA.md#review-and-player)), and **Send to TVE Finish** puts picked
 videos on TVE's Finish clip list for a trimmed, watermarked release export (see
-[Media → Send to TVE](MEDIA.md#send-to-tve)).
+[Media → Send to TVE](MEDIA.md#send-to-tve)). **Compare the two** and **Assemble** play two picked
+videos on one clock or put up to 16 beside each other in one new file (see
+[Media → Compare two videos](MEDIA.md#compare-two-videos)).
+
+## Download from a card
+
+Click a card to list its files. Everything needed to download them is inside that list:
+
+- **Download** beside a file fetches just that file with one click: DEAS plans it, checks it and puts it in the Queue.
+- To check first, tick one or more files and press **Prepare download**. DEAS shows the destination, the exact size, the free space left on that drive and the provider's licence and checksum notes. **Start download** queues what you reviewed; **Discard plan** or changing the selection drops it.
+- The destination is the matching ComfyUI folder of your environment. Without a managed environment, choose a parent folder (and optionally a new subfolder) in the same place.
+
+### Exact sizes and free space
+
+Where a listing gives no exact size (CivitAI, direct HTTPS links), preparing a download asks the server: a `HEAD` request, or the headers of a ranged `GET` when the host refuses `HEAD`. No file content is transferred. A server that does not say leaves the file **of unknown size**; it can still be downloaded. Sizes the server declares are checked against what arrives.
+
+A plan that needs more than the destination drive has free cannot be started, also with **Download all**: several folders on one drive are added up, together with what a running queue still has to write there. Files of unknown size are not counted, so a drive can still fill up during such a download; the kept partial resumes after you make room.
+
+### Variant labels
+
+Every file row names its variant so quantizations are easy to tell apart. CivitAI files show precision, pruning, format and rounded size from the provider. Hugging Face, GitHub and HTTPS files show the quantization suffix read from the file name (for example `Q4_K_M`, `fp8_scaled`, `int8_convrot`) and the listed size. A name without such a suffix shows the size only; the label is a reading aid, not a check of the file.
+
+### One card per CivitAI model
+
+A **Catalog source** creator and CivitAI file results show one card per model, not one per file. The card opens all its files, grouped by the **Version** buttons. Favorites, tags and notes belong to the model card.
+
+### On this PC
+
+A card shows **✓ On this PC** when at least one of its files is here:
+
+- a file that DEAS queued from that card, as long as it is still where it was placed (this list is kept on this computer; files you moved or deleted lose the mark), or
+- for a CivitAI model, any file in your models folder whose fetched CivitAI metadata names that model (**Installed → Fetch** or **Scan Files**). The mark uses the saved Library listing and does not scan your folders.
+
+A file without either stays unmarked even if you have it. Inside a card's list, a file that already exists in the destination folder is shown as **already local** and cannot be selected again.
 
 ## Background download queue
 

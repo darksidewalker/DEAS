@@ -1655,3 +1655,224 @@ fn an_old_row_does_not_go_to_a_new_file_at_its_path() {
         assert_eq!(store.status().unwrap().items, 1, "never dropped");
     }
 }
+
+#[test]
+fn user_data_follows_a_moved_environment() {
+    let data = tempfile::tempdir().unwrap();
+    let place = tempfile::tempdir().unwrap();
+    let (old, new) = (place.path().join("old ü"), place.path().join("new"));
+    let beside = place.path().join("old ü 2");
+    std::fs::create_dir_all(old.join("output")).unwrap();
+    std::fs::create_dir(&beside).unwrap();
+    let text = |p: PathBuf| p.to_string_lossy().into_owned();
+    png(&old.join("a.png"), 2, 2, &[]);
+    // Two equal files: a scan could not tell which one the marks belong to.
+    png(&old.join("output/b.png"), 4, 4, &[]);
+    png(&old.join("output/copy.png"), 4, 4, &[]);
+    png(&beside.join("c.png"), 6, 6, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, place.path());
+    let marked = [
+        text(old.join("a.png")),
+        text(old.join("output/b.png")),
+        text(beside.join("c.png")),
+    ];
+    let marks = change(serde_json::json!({"paths": marked, "rating": 4, "addTags": ["kept"]}));
+    store.set(&marks, &mut no_family).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    store.relocate_tree(&text(old), &text(new.clone())).unwrap();
+
+    let rating = |path: String| store.get(&[path]).unwrap()[0].rating;
+    assert_eq!(rating(text(new.join("a.png"))), Some(4));
+    assert_eq!(rating(text(new.join("output/b.png"))), Some(4));
+    assert_eq!(rating(text(new.join("output/copy.png"))), None);
+    assert_eq!(
+        rating(text(beside.join("c.png"))),
+        Some(4),
+        "a neighbour stays"
+    );
+    let found = store
+        .query(&Query {
+            text: "kept".into(),
+            ..query(&new)
+        })
+        .unwrap();
+    assert_eq!(paths(&found), vec!["a.png", "output/b.png"]);
+    let folders: i64 = store
+        .db
+        .query_row(
+            "SELECT count(*) FROM files WHERE folder IN (?1, ?2)",
+            [key(&text(new.clone())), key(&text(new.join("output")))],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(folders, 3);
+    let report = scan(&mut store, &new);
+    assert_eq!((report.unchanged, report.reassociated), (3, 0));
+}
+
+#[test]
+fn a_new_file_does_not_inherit_the_marks_of_a_trashed_one() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let a = media.path().join("DEAS-00001.png");
+    let trash = media.path().join(".trash.png");
+    let path = a.to_string_lossy().into_owned();
+    let mark = |store: &mut Store, rating: u8| {
+        let marks = change(
+            serde_json::json!({"paths": [&path], "rating": rating, "notes": format!("note {rating}")}),
+        );
+        store.set(&marks, &mut no_family).unwrap();
+    };
+    let shown = |store: &Store| {
+        let item = store.get(std::slice::from_ref(&path)).unwrap().remove(0);
+        (item.rating, item.notes)
+    };
+    let mut store = Store::open(data.path()).unwrap();
+    png(&a, 2, 2, &[]);
+    scan(&mut store, media.path());
+    mark(&mut store, 5);
+    // DEAS trash, then the next output takes the free number.
+    std::fs::rename(&a, &trash).unwrap();
+    store.forget(&path, true).unwrap();
+    png(&a, 9, 5, &[]);
+    scan(&mut store, media.path());
+    assert_eq!(shown(&store), (None, String::new()));
+
+    // The new file's own marks and the waiting ones are both kept, also through a backup.
+    mark(&mut store, 2);
+    assert_eq!(shown(&store), (Some(2), "note 2".into()));
+    let backup = std::fs::read_to_string(store.write_backup().unwrap()).unwrap();
+    assert_eq!(store.restore(&backup).unwrap().restored, 2);
+    assert_eq!(shown(&store), (Some(2), "note 2".into()));
+
+    // The new file leaves for good and the old one comes back: it has its own marks again.
+    std::fs::remove_file(&a).unwrap();
+    store.forget(&path, false).unwrap();
+    std::fs::rename(&trash, &a).unwrap();
+    scan(&mut store, media.path());
+    assert_eq!(shown(&store), (Some(5), "note 5".into()));
+    assert_eq!(store.status().unwrap().items, 1);
+}
+
+#[test]
+fn a_restored_file_has_its_marks_before_the_next_scan() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let (a, b) = (media.path().join("a.png"), media.path().join("b.png"));
+    let trash = media.path().join(".trash.png");
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    png(&a, 2, 2, &[]);
+    png(&b, 4, 4, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, media.path());
+    let marks = change(serde_json::json!({"paths": [text(&a)], "rating": 4}));
+    store.set(&marks, &mut no_family).unwrap();
+    store.derive(&text(&b), &[text(&a)], "frame").unwrap();
+    std::fs::rename(&a, &trash).unwrap();
+    store.forget(&text(&a), true).unwrap();
+    // The export still names the file it came from.
+    let sources = store.get(&[text(&b)]).unwrap().remove(0).sources;
+    assert_eq!(sources[0].path, text(&a));
+
+    // Another file at the path gets nothing; the same file gets its row back.
+    png(&a, 9, 5, &[]);
+    store.reclaim(&[text(&a)]).unwrap();
+    assert_eq!(store.get(&[text(&a)]).unwrap()[0].rating, None);
+    std::fs::rename(&trash, &a).unwrap();
+    store.reclaim(&[text(&a)]).unwrap();
+    assert_eq!(store.get(&[text(&a)]).unwrap()[0].rating, Some(4));
+    assert_eq!(store.status().unwrap().items, 2);
+}
+
+#[test]
+fn a_file_trashed_by_an_older_deas_still_gets_its_marks_back() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let a = media.path().join("a.png");
+    let path = a.to_string_lossy().into_owned();
+    png(&a, 2, 2, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, media.path());
+    let marks = change(serde_json::json!({"paths": [&path], "rating": 4}));
+    store.set(&marks, &mut no_family).unwrap();
+    // Older versions left the row under the file's own path.
+    store.db.execute("DELETE FROM files", []).unwrap();
+    let print = fingerprint(&a).unwrap();
+    std::fs::remove_file(&a).unwrap();
+    drop(store);
+    let mut store = Store::open(data.path()).unwrap();
+    png(&a, 2, 2, &[]);
+    assert_eq!(fingerprint(&a).unwrap(), print);
+    scan(&mut store, media.path());
+    assert_eq!(store.get(&[path]).unwrap()[0].rating, Some(4));
+}
+
+#[test]
+fn an_export_from_a_restored_file_does_not_hide_its_marks() {
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let text = |name: &str| media.path().join(name).to_string_lossy().into_owned();
+    let (clip, export, trash) = (text("clip.png"), text("export.png"), text(".trash.png"));
+    png(Path::new(&clip), 2, 2, &[]);
+    png(Path::new(&export), 4, 4, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, media.path());
+    for path in [&clip, &export] {
+        let marks = change(serde_json::json!({"paths": [path], "rating": 4, "notes": "mine"}));
+        store.set(&marks, &mut no_family).unwrap();
+        std::fs::rename(path, &trash).unwrap();
+        store.forget(path, true).unwrap();
+        std::fs::rename(&trash, path).unwrap();
+    }
+    // Restored outside Library's view, then used before anything selected or scanned it.
+    store
+        .derive(&export, std::slice::from_ref(&clip), "frame")
+        .unwrap();
+    for item in store.get(&[clip.clone(), export]).unwrap() {
+        assert_eq!(
+            (item.rating, &*item.notes),
+            (Some(4), "mine"),
+            "{}",
+            item.path
+        );
+    }
+    assert_eq!(store.status().unwrap().items, 2);
+}
+
+#[test]
+fn a_file_edited_after_rating_gets_its_marks_back_from_the_trash() {
+    // The index may have seen the edit (scan) or not, and may have older content than the rating.
+    for (scanned, rated_again) in [(true, false), (false, false), (false, true)] {
+        let data = tempfile::tempdir().unwrap();
+        let media = tempfile::tempdir().unwrap();
+        let a = media.path().join("a.png");
+        let path = a.to_string_lossy().into_owned();
+        let trash = media.path().join(".trash.png");
+        let marks = change(serde_json::json!({"paths": [&path], "rating": 4}));
+        let mut store = Store::open(data.path()).unwrap();
+        png(&a, 2, 2, &[]);
+        scan(&mut store, media.path());
+        store.set(&marks, &mut no_family).unwrap();
+        png(&a, 9, 5, &[]);
+        if scanned {
+            scan(&mut store, media.path());
+        }
+        if rated_again {
+            store.set(&marks, &mut no_family).unwrap();
+        }
+        store
+            .refresh_fingerprints(std::slice::from_ref(&path))
+            .unwrap();
+        std::fs::rename(&a, &trash).unwrap();
+        store.forget(&path, true).unwrap();
+        std::fs::rename(&trash, &a).unwrap();
+        store.reclaim(std::slice::from_ref(&path)).unwrap();
+        let rating = store.get(std::slice::from_ref(&path)).unwrap()[0].rating;
+        assert_eq!(
+            rating,
+            Some(4),
+            "scanned {scanned}, rated again {rated_again}"
+        );
+    }
+}

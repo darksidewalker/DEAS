@@ -12,3 +12,8 @@ commands.allow = ["native_audio_enhance_capabilities", "native_audio_enhance_exp
 identifier = "allow-native-tve-finish"
 description = "TVE Finish: inspection of local clips, the copy/re-encode verdict, a PNG watermark chosen in the native open dialog, preview stills in the app cache, and one background local-FFmpeg export (trim, order, sound or silence, watermark, metadata stripped) to a file chosen in the native Save dialog, never replacing an existing file, with status and Stop. No backend, upload or GPU."
 commands.allow = ["native_tve_finish_inspect", "native_tve_finish_plan", "native_tve_finish_pick_watermark", "native_tve_finish_preview", "native_tve_finish_start", "native_tve_finish_status", "native_tve_finish_cancel"]
+
+[[permission]]
+identifier = "allow-native-video-assembly"
+description = "Video assembly: videos chosen in the native open dialog (also for the comparison view), the size/length verdict, preview stills in the app cache, and one background local-FFmpeg export of 2-16 local videos beside each other to a file chosen in the native Save dialog, never replacing an existing file, with status and Stop. Sources are only read; no backend, upload or download."
+commands.allow = ["native_videos_pick", "native_video_assembly_plan", "native_video_assembly_preview", "native_video_assembly_start", "native_video_assembly_status", "native_video_assembly_cancel"]

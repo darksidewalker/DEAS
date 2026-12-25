@@ -9,16 +9,21 @@ import './nativeVideo.css';
 export const nativeVideo = () => isTauri() && /Linux/.test(navigator.userAgent);
 export type VideoSource = {previewJobId:string;previewRevision:number} | {path:string} | {baseUrl:string;filename:string;subfolder:string;type:string};
 export type NativeVideoStatus = {position:number;duration:number;width:number;height:number;paused:boolean;muted:boolean;volume:number;ended?:boolean;error?:string;
+ /** Comparison only: the divider/mix as last changed (also by dragging on the picture) and the zoom. */
+ compare?:{amount:number;zoom:number};
  /** Frames per second and the shown frame number (0-based) when the player knows them. */
  fps?:number;frame?:number};
 export type NativeVideoControl = {seek:(seconds:number)=>void;setRate:(rate:number)=>void;pause:()=>void;play:()=>void;playCrop:(start:number,end:number)=>void;
  /** Pause and move by whole frames (negative = back). */
- step:(frames:number)=>void};
+ step:(frames:number)=>void;setVolume:(volume:number)=>void};
+export type CompareMode='side'|'wipe'|'blend'|'difference';
+/** A second local video (B) on the same clock as the source (A), PLAN R-01. */
+export type NativeCompare={path:string;mode:CompareMode;amount:number;/** Raise to fit the picture again. */fit:number;sound:'a'|'b'|'off'};
 const clock=(seconds:number)=>{const whole=Math.max(0,Math.floor(seconds));return `${Math.floor(whole/60)}:${String(whole%60).padStart(2,'0')}`;};
 const initial:NativeVideoStatus={position:0,duration:0,width:0,height:0,paused:true,muted:false,volume:100};
-export function NativeVideo({source,label,active=true,autoPlay=false,loop=false,onSize,onStatus,controlRef,muted,audioOnly=false,controls,resume,onTogglePlayback,frameStep=false}:{source:VideoSource;label:string;active?:boolean;autoPlay?:boolean;loop?:boolean;onSize?:(w:number,h:number)=>void;onStatus?:(status:NativeVideoStatus)=>void;controlRef?:RefObject<NativeVideoControl|null>;muted?:boolean;audioOnly?:boolean;controls?:ReactNode;resume?:number;onTogglePlayback?:()=>void;
+export function NativeVideo({source,label,active=true,autoPlay=false,loop=false,onSize,onStatus,controlRef,muted,audioOnly=false,controls,resume,onTogglePlayback,frameStep=false,compare}:{source:VideoSource;label:string;active?:boolean;autoPlay?:boolean;loop?:boolean;onSize?:(w:number,h:number)=>void;onStatus?:(status:NativeVideoStatus)=>void;controlRef?:RefObject<NativeVideoControl|null>;muted?:boolean;audioOnly?:boolean;controls?:ReactNode;resume?:number;onTogglePlayback?:()=>void;
  /** Frame-step buttons, frame counter and the `,`/`.`/Shift+←/→ keys (PLAN L-07 F1). */
- frameStep?:boolean}) {
+ frameStep?:boolean;compare?:NativeCompare}) {
  const {t}=useI18n();
  const surface=useRef<HTMLDivElement>(null),size=useRef(onSize);size.current=onSize;
  const report=useRef(onStatus);report.current=onStatus;
@@ -27,7 +32,7 @@ export function NativeVideo({source,label,active=true,autoPlay=false,loop=false,
  const owner=useRef('');
  const root=useRef<HTMLDivElement>(null);
  const [id,setId]=useState(''),[error,setError]=useState(''),[status,setStatus]=useState<NativeVideoStatus>(initial),[maximized,setMaximized]=useState(false);
- const sourceKey=JSON.stringify(source);
+ const sourceKey=JSON.stringify(source),comparePath=compare?.path;
  useEffect(()=>{
   setId('');setError('');setStatus(initial);
   if(!active)return;
@@ -58,7 +63,7 @@ export function NativeVideo({source,label,active=true,autoPlay=false,loop=false,
     }
    } catch(e){if(!disposed){setError(String(e));ready=false;void close();}} finally {busy=false;}
   };
-  void invoke('native_video_open',{id:token,source:JSON.parse(sourceKey),autoPlay,repeat:loop,muted:modes.current.muted??false}).then(()=>{
+  void invoke('native_video_open',{id:token,source:JSON.parse(sourceKey),autoPlay,repeat:loop,muted:modes.current.muted??false,...(comparePath?{compare:comparePath}:{})}).then(()=>{
    if(disposed){void close();return;}
    ready=true;setId(token);
    // Growing previews reopen per revision; resume keeps the watched position (one seek per open).
@@ -71,9 +76,21 @@ export function NativeVideo({source,label,active=true,autoPlay=false,loop=false,
   window.addEventListener('resize',refresh);document.addEventListener('visibilitychange',refresh);
   const observer=new MutationObserver(refresh);observer.observe(document.body,{attributes:true,attributeFilter:["hidden","open","aria-modal","class","style"],childList:true,subtree:true});
   return ()=>{disposed=true;owner.current='';clearInterval(timer);observer.disconnect();window.removeEventListener('resize',refresh);document.removeEventListener('visibilitychange',refresh);void close();};
- },[sourceKey,active,autoPlay,loop]);
+ },[sourceKey,active,autoPlay,loop,comparePath]);
  const control=(action:object)=>{const token=id;if(token&&active)void invoke('native_video_update',{id:token,action}).catch(e=>{if(owner.current===token)setError(String(e));});};
- useImperativeHandle(controlRef,()=>({seek:seconds=>control({kind:'seek',seconds}),setRate:rate=>control({kind:'rate',rate}),pause:()=>control({kind:'pause',paused:true}),play:()=>control({kind:'pause',paused:false}),playCrop:(start,end)=>control({kind:'crop',start,end}),step:frames=>control({kind:'step',frames})}));
+ useImperativeHandle(controlRef,()=>({seek:seconds=>control({kind:'seek',seconds}),setRate:rate=>control({kind:'rate',rate}),pause:()=>control({kind:'pause',paused:true}),play:()=>control({kind:'pause',paused:false}),playCrop:(start,end)=>control({kind:'crop',start,end}),step:frames=>control({kind:'step',frames}),setVolume:volume=>control({kind:'volume',volume})}));
+ const shownCompare=useRef({mode:'',fit:0,amount:-1});
+ useEffect(()=>{shownCompare.current={mode:'',fit:compare?.fit??0,amount:-1};},[id]); // eslint-disable-line react-hooks/exhaustive-deps
+ if(status.compare)shownCompare.current.amount=status.compare.amount;
+ useEffect(()=>{
+  if(!compare||!id)return;
+  const shown=shownCompare.current,fit=compare.fit!==shown.fit;
+  // A divider dragged on the picture comes back through the status: do not send that position a second time.
+  if(!fit&&shown.mode===compare.mode&&Math.abs(shown.amount-compare.amount)<1e-6)return;
+  shownCompare.current={mode:compare.mode,fit:compare.fit,amount:compare.amount};
+  control({kind:'compare',mode:compare.mode,amount:compare.amount,...(fit?{fit:true}:{})});
+ },[id,compare?.mode,compare?.amount,compare?.fit]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{if(compare&&id)control({kind:'sound',from:compare.sound});},[id,compare?.sound]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if(muted!==undefined)control({kind:'mute',muted});},[id,active,muted]);
  useEffect(()=>{report.current?.({...status,muted:muted===true||status.muted,...(error?{error}:{})});},[status,error,muted]);
  const enabled=!!id&&active&&!error;

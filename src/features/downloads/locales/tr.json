@@ -321,5 +321,17 @@
   "library.stopBatch": "Durdur",
   "library.favoriteAction": "Favorilere ekle",
   "library.unfavoriteAction": "Favorilerden kaldır",
-  "library.noFavorites": "Henüz favori yok. Kitaplıkta yıldız ekleyin veya Studio kartına sağ tıklayın."
+  "library.noFavorites": "Henüz favori yok. Kitaplıkta yıldız ekleyin veya Studio kartına sağ tıklayın.",
+  "downloads.onThisPc": "Bu bilgisayarda",
+  "downloads.get": "İndir",
+  "downloads.getName": "{name} dosyasını indir",
+  "downloads.getHelp": "Yalnızca bu dosyayı şimdi indirir. Aşağıda gösterilen hedefe kaydedilir ve kuyruğa eklenir.",
+  "downloads.prepare": "İndirmeyi hazırla",
+  "downloads.prepareHelp": "Yukarıdan dosyaları işaretleyin, ardından indirmeden önce tam boyutu ve boş alanı kontrol edin.",
+  "downloads.plan.size": "{count} dosya, indirilecek boyut {size}",
+  "downloads.plan.unknown": "{n} tanesinin boyutu bilinmiyor",
+  "downloads.plan.free": "Hedef sürücüdeki boş alan: {free}",
+  "downloads.plan.noSpace": "Yeterli boş alan yok: hedef sürücüde yalnızca {free} boş.",
+  "downloads.plan.start": "İndirmeyi başlat",
+  "downloads.plan.discard": "Planı sil"
 }

@@ -1,4 +1,4 @@
-# Dials for MiniMax H3 video (experimental)
+# Dials for MiniMax H3 video, MOSS-Image and Krea 2 (experimental)
 
 [Studio](STUDIO.md) · [Plan](PLAN.md) · [Verification](VERIFICATION.md)
 
@@ -30,6 +30,8 @@ the seconds of the piece.
 
 - A MiniMax H3 **video** recipe (`minimax-h3`, or HyperFlow Flash, `minimax-h3-hyperflow`), on a
   safetensors or GGUF base model.
+  Or a **MOSS-Image** or **Krea 2** image model
+  ([constant strengths only](#moss-image-and-krea-2-pictures)).
 - The Dial Rack nodes on the backend: `MAIDialRack`, and `MAIDialHoldMap` when De-rope
   runs with a time curve. Both come with **ComfyUI-Dials** or with **ComfyUI-MAINodes**
   (the node ids are the same in both).
@@ -51,7 +53,9 @@ DEAS does not change or restart external services.
 ## Dials in Studio settings
 
 In Advanced Studio, select a MiniMax H3 **video** pipeline and open **Dials** in
-Generate settings beside **References** and **Continuity**. The button is hidden
+Generate settings beside **References** and **Continuity**. With a MOSS-Image or Krea 2
+model the button is in the image settings
+([what differs there](#moss-image-and-krea-2-pictures)). The button is hidden
 on unsupported pipelines and in Beginner mode. For MatlowAI’s published files,
 see [Library → Catalog → Dials](LIBRARY.md#matlowai-dials). The empty panel points
 to that catalog; reopen Dials after downloading files.
@@ -137,7 +141,35 @@ When a row has a time curve that the next job cannot run, the tab lists the reas
 under the heading and Run is blocked with the same reason; see
 [When a time curve cannot run](#when-a-time-curve-cannot-run).
 
-Not built yet: reordering rows.
+**Reordering:** drag the grip in front of a row, or focus it and press the up or down key
+(shown from two rows on; also in the rack dialog, where one drag is one Undo step and the
+selected lane stays on its dial). The order is for reading only: the pack adds the rows'
+shifts up, so it does not change the result (read from the pack's source, not rendered).
+
+### MOSS-Image and Krea 2 pictures
+
+The pinned pack steers these two image families with the same Dial Rack node, so the same
+**Dials** panel opens in the image settings. What was checked in the pack's source at the
+pinned revision, and what Studio offers because of it:
+
+| | MOSS-Image | Krea 2 |
+| --- | --- | --- |
+| Constant strength, on/off, several rows, rack presets, dial info | yes | yes |
+| Time curves, blend steps, audio mode, the rack timeline | no: a picture has no clip; the node refuses them | no, the same |
+| **Create dial…** | no: DEAS's form makes MiniMax H3 dials | no |
+| What the pack's author reports (not measured in DEAS) | Text dials clear at about ±4, overcooked near ±8 (SFT, CFG 3) | Partial: day/night and weather worked on the negative side only, to about -4; colour grades break the picture, and strength can jump (Raw, CFG 4) |
+
+- Works in every image mode: text to image, resample, inpaint and prompt-picture references,
+  with safetensors and GGUF models. The rack sits after the last LoRA; the Refine pass uses it too.
+- **Each family has its own rows** (`studio.run.imageDials`), so a rack never follows a model
+  change into a family that would refuse its files. A dial file fits one family; files the catalog
+  says were made for another one are not offered.
+- The slider reaches ±8 here instead of ±3, and the hint under the rows quotes the pack's numbers.
+- A rack preset's row with a time curve is not loaded, with the reason.
+- **Plan** lists the rows. *Use these settings* on a saved picture and *Recent generations*
+  bring them back; a MOSS-Image or Krea 2 picture without a rack clears that family's rows.
+- **Not rendered.** The graph is checked against the installed nodes only. There was no
+  MOSS-Image or Krea 2 dial file on the development machine.
 
 ### Dial info
 
@@ -735,7 +767,9 @@ DEAS refuses these with an `Invalid dials: …` error instead of sending them:
 - hold rows, step envelopes, block strengths, audio-driven curves, wired dial inputs
   and solo. A [rack preset](#rack-presets) that holds one of these is loaded without
   that row, or with the change named on the row;
-- dials on LTX or Wan;
+- dials on LTX or Wan, and on image families other than MOSS-Image, Krea 2 and the MiniMax H3
+  Director still of the Agent API;
+- time curves on any picture;
 - a **time curve** together with any of: face refinement, the tiled latent upscale,
   an H3 transition window, De-rope on a continued segment, or a continuation of an
   imported video. Each of these samples a clip whose clock this version does not map
@@ -744,9 +778,13 @@ DEAS refuses these with an `Invalid dials: …` error instead of sending them:
 
 Dial rows come back from a recent generation and from a saved H3 video's embedded graph.
 Rows that are off or have strength 0 are not sent by Studio, so either restore brings back
-only the rows that ran. One exception: the time curves of a **continued segment** run in the
-clip's own seconds (shifted by its window start), so a file restore does not bring those rows
-back and says `dials.time` instead of shifting them by a guess.
+only the rows that ran. The time curves of a **continued segment** run in the
+clip's own seconds, so DEAS writes the segment's start in the piece beside the source clip
+(`deas_dial_window_start`, a frame number the pack ignores; only when a row has a curve). A
+file restore moves the points back by it, gives the curves exactly as authored and says at
+which second of the piece the clip starts. They fit a Continuity plan that continues the same
+clip; the plan itself is not restored. A file made before this version has no start: its
+curves are not brought back and `dials.time` is named as not carried over.
 
 ## Troubleshooting
 
@@ -904,7 +942,7 @@ and would re-implement the pack's info check.
   and L2VA → `fl2v`. The pack names `fl2v` "first/last frame"; reading a single frame
   as the same pipeline is DEAS's assumption.
 - **Family and mode** are kept per dial (`DialInfo.family`, `DialInfo.mode`).
-  `dialOtherFamily` is true for a recorded family other than `MiniMax H3`, the pack's
+  `dialOtherFamily` is true for a recorded family other than the model in use (`MiniMax H3` by default), the pack's
   name for the family of the H3 video and image models (`core.TEXT_PATHS`); the
   Workbench leaves such files out of the add list, because the node refuses them
   (`core.check_family`). `dialNoCurve` is true for `mode: pre`: the rack dialog locks
@@ -955,7 +993,7 @@ and strength edits while the switch and Remove stay usable.
 
 | Case | Source | In the strip | Run |
 | --- | --- | --- | --- |
-| Not MiniMax H3 video (LTX, Wan, images, music) | family | reason, rows inert | not blocked, rows not sent |
+| Not MiniMax H3 video, MOSS-Image or Krea 2 | family | reason, rows inert | not blocked, rows not sent |
 | `MAIDialRack` not registered | allowlist `nodes`, as De-rope checks its nodes | reason | active rows block, node named |
 | Dial file not listed | backend LoRA list, else library scan | "Not on the backend" on the row | an active row blocks, file named |
 | More than 8 rows | `DIAL_ROWS` | adding disabled with the reason | cannot occur |
@@ -1144,8 +1182,8 @@ backend has no rack preset route", and the dialog then offers neither load nor s
   1.2 worked for the motion dial on one prompt and seed (see above). A preset could
   carry a suggested strength; nothing supports a general value yet.
 - **Rows are keyed by position.** The validator allows the same dial twice (the compiler
-  does); the strip only never offers it. Reordering was left out; the rack adds the
-  rows' shifts, so order is not expected to change the result (not tested).
+  does); the strip only never offers it. A row's key is its dial and which occurrence of it it is,
+  so a reorder keeps focus and pointer capture (`usePointerReorder`).
 - **Off rows are not sent**, so history cannot restore them. If the rack should come
   back whole, send them with `on: false` (the compiler accepts and ignores them) and
   drop the filter in `withDials`.

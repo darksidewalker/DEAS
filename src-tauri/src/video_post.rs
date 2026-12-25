@@ -20,6 +20,7 @@ const OUTPUT_LIMIT: usize = 1024 * 1024;
 const STDERR_LIMIT: usize = 16 * 1024;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) static INSPECTING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+static CHOOSING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,18 +89,32 @@ pub async fn native_video_post_inspect(
     if let Err(error) = validate_title(&title) {
         return finish(id, Err(error));
     }
-    let Some(permit) = acquire() else {
+    choose(id, async move {
+        rfd::AsyncFileDialog::new()
+            .set_title(title)
+            .add_filter("Video", &["mp4", "mov", "m4v", "mkv", "webm"])
+            .pick_file()
+            .await
+            .map(|file| file.path().to_owned())
+    })
+    .await
+}
+
+/// One chooser at a time. The inspection slot is taken only once a file is chosen, so an open chooser never blocks the TVE queue.
+async fn choose(
+    id: uuid::Uuid,
+    pick: impl std::future::Future<Output = Option<std::path::PathBuf>>,
+) -> Result<Option<VideoSourceInspection>, String> {
+    let Ok(_chooser) = CHOOSING.try_acquire() else {
         return busy(id);
     };
-    let selected = rfd::AsyncFileDialog::new()
-        .set_title(title)
-        .add_filter("Video", &["mp4", "mov", "m4v", "mkv", "webm"])
-        .pick_file()
-        .await;
-    let Some(selected) = selected else {
+    let Some(selected) = pick.await else {
         return finish(id, Ok(None));
     };
-    inspect_owned(id, permit, selected.path().to_owned()).await
+    let Ok(permit) = INSPECTING.acquire().await else {
+        return busy(id);
+    };
+    inspect_owned(id, permit, selected).await
 }
 
 /// Media-panel seam: an absolute path of a file DEAS already lists (input/output roots); the same
@@ -309,7 +324,7 @@ fn inspect_retained(path: &Path) -> Result<RetainedSource, String> {
     } else {
         return Err(TYPE.into());
     };
-    let mut command = Command::new("ffprobe");
+    let mut command = Command::new(crate::managed_tools::program("ffprobe"));
     command.args([
         "-v",
         "error",
@@ -460,12 +475,119 @@ pub(crate) fn run_probe(command: Command, timeout: Duration) -> Result<Vec<u8>, 
 }
 
 /// Shared owned-process runner: streamed output stays descriptor-anchored, diagnostics bounded.
+/// Strict: anything on stderr is a failure, which is right for reading a source.
 pub(crate) fn run_tool(
     command: Command,
     timeout: Duration,
     cancel: &AtomicBool,
     file: Option<File>,
 ) -> Result<Vec<u8>, String> {
+    run_owned(command, timeout, cancel, file, true).map(|(output, _)| output)
+}
+
+/// The same runner for making a video: FFmpeg reports a damaged frame and carries on, so its exit code decides. Returns whether it
+/// reported anything; the caller then checks that the result is `complete`.
+pub(crate) fn run_encode(
+    command: Command,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<bool, String> {
+    let (_, messages) = run_owned(command, timeout, cancel, None, false)?;
+    if messages > 0 {
+        // Never the text itself: it names files.
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!("WARN: FFmpeg finished but reported problems with a source (messageBytes={messages}); a frame may be damaged"),
+        );
+    }
+    Ok(messages > 0)
+}
+
+/// One stream as its file states it: length in seconds, mean frame rate (0 for sound) and the packets that are really there.
+pub(crate) struct StreamFacts {
+    pub seconds: f64,
+    pub rate: f64,
+    pub packets: u64,
+}
+
+/// Reads a stream without decoding it (`v:0`, `a:0`). Messages about damage are expected here, and the path may be a network share.
+pub(crate) fn stream_facts(path: &Path, stream: &str) -> Option<StreamFacts> {
+    let mut command = Command::new(crate::managed_tools::program("ffprobe"));
+    command
+        .args(["-v", "error", "-protocol_whitelist", "file"])
+        .args(["-select_streams", stream, "-count_packets"])
+        .args([
+            "-show_entries",
+            "stream=duration,avg_frame_rate,nb_read_packets:stream_tags=DURATION:format=duration",
+        ])
+        .args(["-of", "json", "-i"])
+        .arg(path);
+    let (out, _) = run_owned(
+        command,
+        Duration::from_secs(600),
+        &AtomicBool::new(false),
+        None,
+        false,
+    )
+    .ok()?;
+    let v: Value = serde_json::from_slice(&out).ok()?;
+    let s = v["streams"].get(0)?;
+    let number = |v: &Value| v.as_str().and_then(|t| t.parse::<f64>().ok());
+    // Matroska keeps a stream's length in a tag, as h:m:s.
+    let tag = s["tags"]["DURATION"].as_str().and_then(|t| {
+        t.split(':').try_fold(0.0, |sum, part| {
+            Some(sum * 60.0 + part.parse::<f64>().ok()?)
+        })
+    });
+    let rate = s["avg_frame_rate"]
+        .as_str()
+        .and_then(|r| r.split_once('/'))
+        .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?))
+        .filter(|r| r.is_finite())
+        .unwrap_or(0.0);
+    Some(StreamFacts {
+        seconds: number(&s["duration"])
+            .or(tag)
+            .or_else(|| number(&v["format"]["duration"]))?,
+        rate,
+        packets: s["nb_read_packets"].as_str()?.parse().ok()?,
+    })
+}
+
+/// Frames a result may miss: one damaged frame can take a few neighbours with it.
+const MISSING_FRAMES: f64 = 5.0;
+
+/// Whether a video made in spite of reported problems is whole. A source that broke off leaves frames out; a hole in the middle
+/// makes the picture run longer than planned, because it stands still there.
+pub(crate) fn complete(path: &Path, seconds: f64, frames: f64) -> bool {
+    stream_facts(path, "v:0").is_some_and(|made| {
+        made.packets as f64 >= frames - MISSING_FRAMES && made.seconds <= seconds + 0.25
+    })
+}
+
+/// Test helper: overwrites a clip's stored picture and sound from `from` (0-1 of the data) for `length` bytes.
+#[cfg(test)]
+pub(crate) fn test_damage(good: &Path, to: &Path, from: f64, length: usize) {
+    let mut bytes = std::fs::read(good).unwrap();
+    let at = bytes.windows(4).position(|w| w == b"mdat").unwrap() + 4;
+    let size = u32::from_be_bytes(bytes[at - 8..at - 4].try_into().unwrap()) as usize - 8;
+    let start = at + (size as f64 * from) as usize;
+    let end = start.saturating_add(length).min(at + size);
+    let mut noise = 7u32;
+    for b in &mut bytes[start..end] {
+        noise = noise.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        *b = (noise >> 16) as u8;
+    }
+    std::fs::write(to, bytes).unwrap();
+}
+
+fn run_owned(
+    command: Command,
+    timeout: Duration,
+    cancel: &AtomicBool,
+    file: Option<File>,
+    strict: bool,
+) -> Result<(Vec<u8>, u64), String> {
     let mut owned = OwnedProbe::spawn(command, file)?;
     let stdout = owned.child.stdout.take();
     let stderr = owned
@@ -479,7 +601,15 @@ pub(crate) fn run_tool(
             Some(stdout) => capture(stdout, OUTPUT_LIMIT, &overflow),
             None => Ok(Vec::new()),
         });
-        let errors = scope.spawn(|| capture(stderr, STDERR_LIMIT, &overflow));
+        let errors = scope.spawn(|| {
+            if strict {
+                capture(stderr, STDERR_LIMIT, &overflow).map(|bytes| bytes.len() as u64)
+            } else {
+                // Read to the end, however much it is: a full pipe would stop FFmpeg.
+                std::io::copy(&mut { stderr }, &mut std::io::sink())
+                    .map_err(|_| "VIDEO_PROBE: Cannot read ffprobe response.".to_string())
+            }
+        });
         let deadline = Instant::now() + timeout;
         let outcome = loop {
             if cancel.load(Ordering::Relaxed) {
@@ -543,10 +673,10 @@ pub(crate) fn run_tool(
         let success = status.is_some_and(|s| s.success());
         #[cfg(not(any(unix, windows)))]
         let success = false;
-        if !success || !errors.is_empty() {
+        if !success || (strict && errors > 0) {
             return Err("VIDEO_PROBE_FAILED: ffprobe could not inspect this source cleanly; try a repaired supported video.".into());
         }
-        Ok(output)
+        Ok((output, errors))
     })
 }
 

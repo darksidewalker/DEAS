@@ -1,14 +1,17 @@
 //! Read-only video reference frames; no WebView video decoder or persistent worker.
-use crate::video_post::{identity, open_source, run_probe};
+use crate::video_post::{identity, open_source, run_probe, run_tool};
 use sha2::{Digest, Sha256};
 use std::{
-    io::Write,
+    io::{BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
 static EXTRACTING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// Decoded mono 8 kHz audio of one waveform at most: a little over four and a half hours.
+const PCM_LIMIT: u64 = 256 * 1024 * 1024;
 static PEAKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String> {
@@ -51,7 +54,7 @@ fn thumbnail(path: &Path, seconds: f64, cache: &Path) -> Result<PathBuf, String>
         return Ok(target);
     }
     // The shared runner caps stdout at 1 MiB, stderr at 16 KiB and owns process-tree cleanup.
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args([
         "-v",
         "error",
@@ -166,7 +169,7 @@ fn filmstrip(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     }
     let vf = format!("fps={FILMSTRIP_FRAMES}/{duration},scale={FILMSTRIP_W}:{FILMSTRIP_H}:force_original_aspect_ratio=decrease,pad={FILMSTRIP_W}:{FILMSTRIP_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,tile={FILMSTRIP_FRAMES}x1");
     // The shared runner caps stdout at 1 MiB, stderr at 16 KiB and owns process-tree cleanup.
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args([
         "-v",
         "error",
@@ -246,7 +249,7 @@ fn filmstrip(path: &Path, cache: &Path) -> Result<PathBuf, String> {
 }
 
 fn probe_duration(source: &Path) -> Option<f64> {
-    let mut command = Command::new("ffprobe");
+    let mut command = Command::new(crate::managed_tools::program("ffprobe"));
     command.args([
         "-v",
         "error",
@@ -272,13 +275,12 @@ fn finish<T>(result: Result<T, String>) -> Result<T, String> {
 /// Audio peaks for the trim waveform (V-06): the first audio stream decoded to
 /// mono 8 kHz s16le, per-bucket max of |sample|, normalized to 0..1. A source
 /// without an audio stream answers an empty list (the UI hides the waveform).
-/// The shared runner caps stdout at 1 MiB, which covers the 2-15 s reference
-/// clips with room to spare.
+/// The samples go through a temporary file, so a whole song or film fits.
 fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     let buckets = buckets.clamp(16, 512);
     let _file = open_source(path)?;
     let source = dunce::canonicalize(path).map_err(|_| "Cannot resolve reference audio")?;
-    let mut probe = Command::new("ffprobe");
+    let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
     probe.args([
         "-v",
         "error",
@@ -299,7 +301,7 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     if !String::from_utf8_lossy(&probed).contains("audio") {
         return Ok(vec![]);
     }
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args([
         "-v",
         "error",
@@ -314,38 +316,42 @@ fn peaks(path: &Path, buckets: usize) -> Result<Vec<f64>, String> {
     ]);
     command.arg(&source);
     command.args([
-        "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1",
+        "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "8000", "-fs",
     ]);
-    let bytes = run_probe(command, Duration::from_secs(20)).map_err(|error| {
+    command.args([&PCM_LIMIT.to_string(), "-f", "s16le", "pipe:1"]);
+    let mut decoded =
+        tempfile::tempfile().map_err(|_| "Cannot stage the reference waveform audio")?;
+    let sink = decoded
+        .try_clone()
+        .map_err(|_| "Cannot stage the reference waveform audio")?;
+    let cancel = AtomicBool::new(false);
+    run_tool(command, Duration::from_secs(60), &cancel, Some(sink)).map_err(|error| {
         let kind = error.split(':').next().unwrap_or("AUDIO_PROBE");
         let message = format!("Reference waveform FFmpeg extraction failed ({kind}); check FFmpeg is on PATH and the audio is decodable");
         crate::logs::native_logs_reference_media_detail(&message);
         message
     })?;
-    let samples: Vec<i16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&c| i16::from_le_bytes(c))
-        .collect();
-    if samples.is_empty() {
+    let unreadable = |_| "Cannot read the reference waveform audio".to_string();
+    let length = decoded.seek(SeekFrom::End(0)).map_err(unreadable)?;
+    if length >= PCM_LIMIT {
+        return Err("The audio is too long for a waveform".into());
+    }
+    let samples = (length / 2) as usize;
+    if samples == 0 {
         return Ok(vec![]);
     }
-    let per = (samples.len() / buckets).max(1);
+    decoded.rewind().map_err(unreadable)?;
+    let mut reader = BufReader::new(decoded);
+    let per = (samples / buckets).max(1);
     let mut buckets_max = vec![0i32; buckets];
-    let mut global = 0i32;
-    for (i, slot) in buckets_max.iter_mut().enumerate() {
-        let slice = &samples[i * per..((i + 1) * per).min(samples.len())];
-        for s in slice {
-            let a = (*s as i32).abs();
-            if a > *slot {
-                *slot = a;
-            }
-        }
-        if *slot > global {
-            global = *slot;
-        }
+    let mut sample = [0u8; 2];
+    for i in 0..samples.min(per * buckets) {
+        reader.read_exact(&mut sample).map_err(unreadable)?;
+        let level = i32::from(i16::from_le_bytes(sample)).abs();
+        let slot = &mut buckets_max[i / per];
+        *slot = level.max(*slot);
     }
+    let global = buckets_max.iter().copied().max().unwrap_or(0);
     if global == 0 {
         return Ok(vec![0.0; buckets]);
     }
@@ -572,6 +578,38 @@ mod tests {
         run_probe(fixture, Duration::from_secs(10)).unwrap();
         assert_eq!(peaks(&video_only, 32).unwrap(), Vec::<f64>::new());
         assert!(peaks(&root.path().join("missing.mp4"), 32).is_err());
+    }
+
+    #[test]
+    fn a_whole_song_has_a_waveform_that_follows_it() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg unavailable; long waveform fixture skipped");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let song = root.path().join("song.flac");
+        let mut fixture = Command::new("ffmpeg");
+        // Three minutes: loud first half, quiet second half.
+        fixture.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=16000:duration=180",
+            "-af",
+            "volume='if(lt(t,90),1,0.25)':eval=frame",
+        ]);
+        fixture.arg(&song);
+        run_probe(fixture, Duration::from_secs(10)).unwrap();
+        let wave = peaks(&song, 48).unwrap();
+        assert_eq!(wave.len(), 48);
+        assert!(wave[..23].iter().all(|p| *p > 0.9), "{wave:?}");
+        assert!(
+            wave[25..].iter().all(|p| (0.2..0.3).contains(p)),
+            "{wave:?}"
+        );
     }
 
     #[test]

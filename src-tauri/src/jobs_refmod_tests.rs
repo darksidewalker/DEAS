@@ -569,6 +569,10 @@ fn commands_are_registered_and_permitted() {
         "native_h3_refmod_submit",
         "native_h3_refmod_status",
         "native_h3_refmod_cancel",
+        "native_h3_refmod_contents",
+        "native_h3_refmod_decode",
+        "native_h3_refmod_decode_status",
+        "native_h3_refmod_keep",
     ] {
         assert!(main.contains(&format!("deas::{command},")), "{command}");
         assert!(

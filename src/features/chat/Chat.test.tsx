@@ -242,6 +242,59 @@ it('draws a render_picture answer with Generate, shows its progress and the pict
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy());
 });
 
+/** A chat answer with one picture to draw; `polls` answers each look at the queue. */
+const drawingChat = (prompt: Record<string, unknown>, at: number, poll: () => unknown[]) => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const a = args as Record<string, any>;
+    if (command === 'native_chat_send') { a.onEvent.onmessage({ event: 'chat', id: ID, title: 't' }); return { role: 'assistant', content: 'Anima prompt, written by the Anima prompt writer:\n\na fox', pictures: 0, prompts: [prompt], citations: [], tools: [], at }; }
+    if (command === 'native_workbench_poll') return { jobs: poll(), preparing: 0, capacity: 1, stopAvailable: true, admissionEpoch: 0, stopping: false };
+    if (command === 'native_workbench_interrupt_running') return { id: a.jobId, state: 'cancelled', outputs: [] };
+    if (command === 'native_chat_render_result') return { role: 'assistant', content: 'x', pictures: 0, prompts: [{ ...prompt, picture: a.result }], citations: [], tools: [], at };
+    return base(command, args);
+  });
+};
+const askFor = async (onRender: unknown) => {
+  render(<I18nProvider><Chat endpoint="http://127.0.0.1:8188" root="/env" onSend={vi.fn()} studio={{ checkpoint: 'anima.safetensors', dialect: 'Anima' }} onRender={onRender as never}/></I18nProvider>);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: 'draw a fox' } });
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Enter' });
+};
+const picture = (id: string, filename: string) => ({ id, baseUrl: 'http://127.0.0.1:8188', promptId: 'p', state: 'succeeded', outputs: [{ filename, subfolder: '', type: 'output' }], outputRoot: 'C:\\out', error: null, generationReady: false });
+
+it('follows automatic SAM refine: shows its steps, then the refined picture', async () => {
+  const pass = { ...picture('pass', 'x.png'), state: 'running', outputs: [], progress: { value: 2, max: 8 }, intent: { recipeId: 'checkpoint-text-to-image-diagnostic', seed: 42, inputMask: 'deas-masks/m.png' } };
+  drawingChat({ target: 'anima', label: 'Anima', prompt: 'a fox', negative: null, render: {} }, 7, () => [picture('base', 'plain.png'), pass]);
+  let refined!: (job: unknown) => void;
+  await askFor(async () => ({ job: picture('base', 'plain.png'), width: 1024, height: 1024, seed: 42, checkpoint: 'anima.safetensors', refined: new Promise(r => { refined = r; }) }));
+  await screen.findByText('Drawing… step 2 of 8');
+  expect(screen.queryByRole('img', { name: 'a fox' })).toBeNull();
+  await act(async () => refined(picture('pass', 'refined.png')));
+  expect((await screen.findByRole('img', { name: 'a fox' }, { timeout: 3000 })).getAttribute('src')).toBe('C:\\out\\refined.png');
+});
+
+it('Stop during automatic SAM refine stops the refine pass only and keeps the first picture', async () => {
+  const pass = { ...picture('pass', 'x.png'), state: 'running', outputs: [], intent: { recipeId: 'checkpoint-text-to-image-diagnostic', seed: 42, inputMask: 'deas-masks/m.png' } };
+  const other = { ...pass, id: 'other', intent: { recipeId: 'checkpoint-text-to-image-diagnostic', seed: 5 } };
+  drawingChat({ target: 'anima', label: 'Anima', prompt: 'a fox', negative: null, render: {} }, 7, () => [other, pass]);
+  let refined!: (job: unknown) => void;
+  await askFor(async () => ({ job: picture('base', 'plain.png'), width: 1024, height: 1024, seed: 42, checkpoint: 'anima.safetensors', refined: new Promise(r => { refined = r; }) }));
+  await screen.findByText('Drawing…');
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  const stops = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_workbench_interrupt_running').map(([, a]) => (a as { jobId: string }).jobId);
+  await waitFor(() => expect(stops()).toContain('pass'), { timeout: 3000 });
+  await act(async () => refined(null));
+  expect((await screen.findByRole('img', { name: 'a fox' }, { timeout: 3000 })).getAttribute('src')).toBe('C:\\out\\plain.png');
+  expect(new Set(stops())).toEqual(new Set(['pass']));
+});
+
+it('hands Generate the model the prompt was written for', async () => {
+  drawingChat({ target: 'anima', label: 'Anima', prompt: 'a fox', negative: null, render: {} }, 7, () => []);
+  const onRender = vi.fn(async () => ({ error: 'no' }));
+  await askFor(onRender);
+  await waitFor(() => expect(onRender).toHaveBeenCalledWith(expect.objectContaining({ target: 'anima', label: 'Anima' })));
+});
+
 it('says why a picture was not drawn when Generate refuses it', async () => {
   const prompt = { target: 'anima', label: 'Anima', prompt: 'a fox', negative: null, render: {} };
   const base = vi.mocked(invoke).getMockImplementation()!;
@@ -259,6 +312,24 @@ it('says why a picture was not drawn when Generate refuses it', async () => {
   fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Enter' });
   await screen.findByText('Not drawn: The backend is not running. Start it under Backend, then ask again.');
   expect(screen.getByRole('button', { name: 'Draw again' })).toBeTruthy();
+});
+
+it('opens a web source in the system browser: the window itself opens no new pages', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  const url = 'https://example.org/a?b=1&c=2';
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_chat_get') return { ...old, messages: [old.messages[0], { ...old.messages[1], content: 'Snow is cold [1].', citations: [{ n: 1, title: 'Snow', url, domain: 'example.org', snippet: '' }] }] };
+    if (command === 'native_open_web_page') return undefined;
+    return base(command, args);
+  });
+  render(<I18nProvider><Chat endpoint="http://127.0.0.1:8188" root="/env" onSend={vi.fn()}/></I18nProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: old.title }));
+  const opened = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_open_web_page').map(([, a]) => a);
+  // Not followed by the page itself: the click is handled.
+  expect(fireEvent.click(await screen.findByRole('link', { name: '[1]' }))).toBe(false);
+  expect(opened()).toEqual([{ url }]);
+  expect(fireEvent.click(screen.getByRole('link', { name: 'Snow' }))).toBe(false);
+  expect(opened()).toHaveLength(2);
 });
 
 it('right-click opens Rename, Pin to top and Delete; pinned chats show a pin', async () => {

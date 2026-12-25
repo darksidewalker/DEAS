@@ -13,7 +13,7 @@ const ui = (s: ClipRefineSetup, session = 'film', running = false) => <I18nProvi
 const openIt = () => { const b = document.querySelector('[data-cont-refine-open]')!; if (b.getAttribute('aria-expanded') === 'false') fireEvent.click(b); };
 const pick = async (id: string) => { openIt(); await waitFor(() => expect(document.querySelector(`[data-cont-refine-clip] option[value="${id}"]`)).toBeTruthy()); fireEvent.change(document.querySelector('[data-cont-refine-clip]')!, { target: { value: id } }); };
 const run = () => document.querySelector('[data-cont-refine-run]') as HTMLButtonElement;
-beforeEach(() => { localStorage.setItem('deas.locale.v1', 'en'); vi.mocked(readH3Session).mockResolvedValue({ latestId: 'take2', clips: [clip('take2'), clip('take1', { modeFamily: 'ref2va' }), clip('old', { width: undefined, height: undefined })] }); });
+beforeEach(() => { Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } }); localStorage.setItem('deas.locale.v1', 'en'); vi.mocked(readH3Session).mockResolvedValue({ latestId: 'take2', clips: [clip('take2'), clip('take1', { modeFamily: 'ref2va' }), clip('old', { width: undefined, height: undefined })] }); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 test('only clips with a usable size and length can be refined', () => {
@@ -29,7 +29,7 @@ test('a saved clip runs again with its own or an edited prompt, as often as want
   expect(prompt.value).toBe('prompt of take2');
   expect(document.querySelector('[data-cont-refine-finish]')!.textContent).toBe('Hi-Res 2K: result 2304 × 1344');
   await act(async () => { fireEvent.click(run()); });
-  expect(s.run).toHaveBeenLastCalledWith(expect.objectContaining({ clipId: 'take2', width: 1152, height: 672, frames: 124 }), 'prompt of take2');
+  expect(s.run).toHaveBeenLastCalledWith(expect.objectContaining({ clipId: 'take2', width: 1152, height: 672, frames: 124 }), 'prompt of take2', false);
   expect(document.querySelector('[data-cont-refine-started]')).toBeTruthy();
   fireEvent.change(prompt, { target: { value: 'sharper skin' } });
   await act(async () => { fireEvent.click(run()); });
@@ -64,4 +64,43 @@ test('a finished step brings its new clip into the list', async () => {
   vi.mocked(readH3Session).mockResolvedValue({ latestId: 'take3', clips: [clip('take3')] });
   view.rerender(ui(s, 'film', false));
   await pick('take3');
+});
+
+test('a clip made with references can take the pictures set in Generate, off until ticked', async () => {
+  const s = setup({ references: 2 });
+  render(ui(s));
+  await pick('take2');
+  expect(document.querySelector('[data-cont-refine-references]')).toBeNull();
+  await pick('take1');
+  const box = screen.getByRole('checkbox', { name: 'Use the 2 reference pictures set in Generate' }) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  fireEvent.click(box);
+  await act(async () => { fireEvent.click(run()); });
+  expect(s.run).toHaveBeenLastCalledWith(expect.objectContaining({ clipId: 'take1' }), 'prompt of take1', true);
+  // The tick means nothing for a clip without references.
+  await pick('take2');
+  await act(async () => { fireEvent.click(run()); });
+  expect(s.run).toHaveBeenLastCalledWith(expect.objectContaining({ clipId: 'take2' }), 'prompt of take2', false);
+});
+
+test('a kept draft shows its text and size and is deleted only after a question; Continuity clips have no such button', async () => {
+  vi.mocked(readH3Session).mockResolvedValue({ latestId: 'take2', clips: [clip('take2', { bytes: 165 * 1024 ** 2 })] });
+  const remove = vi.fn(async () => {});
+  const view = render(<I18nProvider><ContinuityRefine endpoint="http://b" session="deas-drafts" running={false} setup={setup()} onDelete={remove}/></I18nProvider>);
+  await pick('take2');
+  expect(document.querySelector('[data-cont-refine-clip] option[value="take2"]')!.textContent).toMatch(/^prompt of take2 · take2 · 5\.17 s · 1152 × 672 · 165 MB/);
+  const ask = () => { fireEvent.click(document.querySelector('[data-draft-delete]')!); return document.querySelector('dialog.confirm-dialog')!; };
+  expect(ask().textContent).toContain('165 MB');
+  fireEvent.click(document.querySelectorAll('dialog.confirm-dialog button')[1]!);
+  expect(remove).not.toHaveBeenCalled();
+  vi.mocked(readH3Session).mockResolvedValue({ latestId: null, clips: [] });
+  ask();
+  await act(async () => { fireEvent.click(document.querySelector('dialog.confirm-dialog [data-confirm-dialog]')!); });
+  expect(remove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ clipId: 'take2' }));
+  await waitFor(() => expect(document.querySelector('[data-cont-refine-clip]')!.textContent).toContain('No draft yet'));
+  view.unmount();
+  vi.mocked(readH3Session).mockResolvedValue({ latestId: 'take2', clips: [clip('take2')] });
+  render(ui(setup()));
+  await pick('take2');
+  expect(document.querySelector('[data-draft-delete]')).toBeNull();
 });

@@ -71,6 +71,7 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
   native_download_status:{state:'idle',completed:0,total:0,bytesDownloaded:0,error:null,jobs:[]},
   native_settings_read:{},
   native_model_scan_status:{state:'idle',id:'',total:0,completed:0,failed:0},
+  native_models_civitai_ids:[],
   native_models_scan:[{name:'video-cover.safetensors',category:'loras',path:'/fixture/models/loras/video-cover.safetensors',
     size:100,info:{civitai:{name:'Video cover fixture',version:'1',modelId:1,versionId:1,nsfw:false,trainedWords:[],
       preview:'https://image.civitai.com/library-preview-fixture.mp4',previewKind:'video'}}}],
@@ -81,6 +82,7 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
   native_backend_status:{state:'stopped',endpoint:null,logs:[],error:null,generationReady:false},
   native_analysis_overview:{runtimeReady:false,install:{running:false,stage:'',downloaded:0,total:0,error:null},taggers:[],unusable:[],defaultSize:0,runtimeSize:0,toolsSize:0},
   native_chat_list:[],native_chat_settings:{search:'off',searxngUrl:''},native_logs:[],
+  native_chat_context:{limit:null,used:0,askAt:0.7,fullAt:0.95,parts:{conversation:0,pictures:0,summary:0,instructions:0,work:0,search:0},canCompact:false,canContinue:false},
   native_spellcheck_status:{available:true,installed:true},native_spellcheck_check:[],
   native_jobs_history:{schemaVersion:1,records:[],readOnly:false,error:null},
   native_wildcard_library:JSON.stringify({categories:[]}),
@@ -88,7 +90,7 @@ window.__TAURI_INTERNALS__.invoke=async(c,a)=>{
   native_audio_enhance_capabilities:{clean:true,deep:false,stems:false},
   native_monitoring_sample:{at:0,source:'layout-fixture',cpu:null,ram:null,swap:null,disks:[],diskIo:null,gpus:[]},
   // Start-window preference (0.3.22) and multi-GPU enumeration (0.3.21): single-GPU fixture, default start mode.
-  native_window_read:'maximized',native_backend_gpus:null,
+  native_window_read:'maximized',native_backend_gpus:null,native_environment_info:{nodepack:{reference:'main',revision:'1e2a4a472b1593c0fa9be37ea80da498cff15ac4'},tools:[{id:'git',source:'system',missing:[],installable:false,hint:null},{id:'ffmpeg',source:'missing',missing:['ffmpeg','ffprobe'],installable:false,hint:'sudo apt install ffmpeg'}],interrupted:null,space:null},
   // TVE Finish (L-06 M7): TVE's mount asks whether an export is running; none here.
   native_tve_finish_status:null
  };

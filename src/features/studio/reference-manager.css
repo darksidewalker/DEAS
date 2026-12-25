@@ -127,17 +127,18 @@
  .image-reference-lower:has([data-refmods]) > .reference-ref2img { grid-row:3; }
 }
 
-.reference-manager-mods { grid-template-rows:2rem auto 2.5rem minmax(0,1fr); }
+.reference-manager-mods { grid-template-rows:2rem auto minmax(2.5rem,auto) minmax(0,1fr); }
 .reference-manager-mods > .reference-pane-heading { grid-row:1; }
 .reference-manager-mods > .media-help { grid-row:2; margin:0; padding:0 .4rem .15rem; font-size:.62rem; line-height:1.25; }
 .reference-mod-tools { grid-row:3; }
 .reference-manager-mods > .reference-pane-list { grid-row:4; }
-.reference-mod-tools { padding:.35rem .4rem; display:flex; align-items:center; gap:.3rem; min-width:0; }
-.reference-mod-tools > div { flex:1; }
+.reference-mod-tools { padding:.35rem .4rem; display:flex; flex-wrap:wrap; align-items:center; gap:.3rem; min-width:0; }
+.reference-mod-tools > div { flex:1 1 12rem; }
 .reference-mod-tools > div { display:flex; align-items:center; gap:.3rem; min-width:0; overflow:hidden; }
 .reference-mod-tools :is(select,button) { min-width:0; max-width:100%; min-height:0; box-sizing:border-box; height:1.7rem; padding:.2rem .4rem; font-size:.67rem; margin:0; }
 .reference-mod-tools select { flex:1; width:0; text-overflow:ellipsis; }
 .reference-mod-tools > div > button:first-child { flex:1; }
+.reference-mod-tools .reference-icon-button { flex:none; padding:0; }
 .reference-mod-tools span { font-size:.65rem; color:var(--muted); }
 /* One compact row per RefMod: the name with its actions beside it, then Strength and the
    description side by side under it. The card used to repeat the description as a paragraph, so each

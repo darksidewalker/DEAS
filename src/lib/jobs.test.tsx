@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { autoRefine, waitForWorkbenchJob, isImageIntent, stopWorkbench, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, prepareDiagnosticJob, submitDiagnosticJob, readDiagnosticJobStatus, readCurrentDiagnosticJob, loadDiagnosticJobOutput, exportDiagnosticJobOutput } from './jobs';
-import { compileRecipe, RecipeCompileError, type DiagnosticImageIntentV1 } from './execution';
+import { areaPixels, compileRecipe, RecipeCompileError, type DiagnosticImageIntentV1 } from './execution';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => true) }));
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); });
 const intent: DiagnosticImageIntentV1 = {
@@ -34,6 +34,20 @@ test.each(['cancelled','failed','unknown'] as const)('terminal waiter preserves 
  const job={id:'terminal-job',baseUrl:'http://127.0.0.1:9',promptId:'p',state,outputs:[],error:'native outcome',generationReady:false as const,intent};
  await expect(waitForWorkbenchJob(job,()=>true)).rejects.toMatchObject({message:'native outcome',jobState:state,jobId:job.id});
  expect(invoke).not.toHaveBeenCalled();
+});
+test('one unclear answer does not end the wait, lasting ones do',async()=>{
+ vi.useFakeTimers();
+ try{
+  vi.mocked(isTauri).mockReturnValue(true);
+  const job={id:'waited',baseUrl:'http://127.0.0.1:9',promptId:'p',state:'running' as const,outputs:[],error:null,generationReady:false as const,intent};
+  const answer=(...states:string[])=>vi.mocked(invoke).mockImplementation(async()=>({admissionEpoch:0,jobs:[{...job,state:states.length>1?states.shift():states[0]}]}));
+  answer('unknown','running','unknown','succeeded');
+  const done=waitForWorkbenchJob(job,()=>true);await vi.advanceTimersByTimeAsync(5000);
+  expect((await done).state).toBe('succeeded');
+  answer('unknown');
+  const lost=expect(waitForWorkbenchJob(job,()=>true)).rejects.toMatchObject({jobState:'unknown'});
+  await vi.advanceTimersByTimeAsync(60_000);await lost;
+ }finally{vi.useRealTimers();}
 });
 // Mage-Flow: one encode node carries prompt, negative and latent (no EmptyLatentImage, no separate negative node).
 test('Mage-Flow compiles the combined encode node', () => {
@@ -448,35 +462,50 @@ test('regions compose with the inpaint legs after the inputImage arm', () => {
   expect(g['5'].inputs.positive).toEqual(['RY0', 0]);
 });
 
-// PR13 stage 1 — the area/temporal wall (mirror of jobs.rs compile + fill_plane's queue
-// door): an area locator on a temporal-latent family refuses — the stock area node's
-// percentage tuple dies against the family's 3-D latents at the sampler (measured live:
-// every anima/krea-2 area row fails with `tuple index out of range`); mask locators are
-// the temporal families' admitted form (measured 3/3 renders done); non-temporal families
-// keep both locators. Keyed off the resolved recipe's temporal flag, never family names.
-test('area regions on a temporal-latent family refuse, mask regions are admitted', () => {
+// The stock area node keeps four fractions, which a temporal-latent family's 3-D latent cannot
+// index (every anima/krea-2 area row died with `tuple index out of range`). The rectangle is drawn
+// as a mask there, the locator that renders; non-temporal families keep the area node.
+test('an area region on a temporal-latent family is drawn as a mask, elsewhere it stays an area', () => {
   const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage',
-    'LoadImageMask', 'ConditioningSetMask', 'ConditioningSetAreaPercentage', 'ConditioningCombine'];
+    'LoadImageMask', 'SolidMask', 'MaskComposite', 'ConditioningSetMask', 'ConditioningSetAreaPercentage', 'ConditioningCombine'];
   const allow = { nodes, checkpoints: [], diffusionModels: ['anima.safetensors', 'krea2.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['stable_diffusion', 'krea2'], vaes: ['vae.safetensors'], samplers: ['euler'], schedulers: ['normal'] };
+  const area = { x: 0.5, y: 0, width: 0.5, height: 0.25 };
   const anima = { ...intent, checkpoint: 'anima.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'stable_diffusion', vae: 'vae.safetensors', family: 'anima' } };
-  // The area locator refuses on the temporal recipe — by the key, the code and the law.
-  let caught: unknown;
-  try {
-    compileRecipe({ ...anima, regions: [{ area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'x' }] }, allow);
-  } catch (e) { caught = e; }
-  expect(caught).toBeInstanceOf(RecipeCompileError);
-  expect(caught).toMatchObject({ code: 'INVALID_INTENT', field: 'regions' });
-  expect((caught as Error).message).toContain('temporal latent families');
-  expect((caught as RecipeCompileError).remedy).toContain('mask locator');
-  // The clipType selection resolves the same temporal fact (krea2 -> krea-2).
-  expect(() => compileRecipe({ ...intent, checkpoint: 'krea2.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'krea2', vae: 'vae.safetensors' }, regions: [{ area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'x' }] }, allow)).toThrow(/temporal latent families/);
-  // Mask-only regions on a temporal family are admitted (measured working)...
-  const g = compileRecipe({ ...anima, regions: [{ mask: 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png', prompt: 'x' }] }, allow).graph;
-  expect(g['RM0'].inputs.image).toEqual('deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png');
-  expect(g['5'].inputs.positive).toEqual(['RY0', 0]);
-  // ...and a non-temporal row keeps the area locator unchanged.
-  const plain = compileRecipe({ ...intent, regions: [{ area: { x: 0, y: 0, width: 0.5, height: 0.5 }, prompt: 'x' }] }, { ...allow, nodes: [...allow.nodes, 'CheckpointLoaderSimple'], checkpoints: [intent.checkpoint] }).graph;
+  const krea = { ...intent, checkpoint: 'krea2.safetensors', diffusion: { textEncoder: 'clip.safetensors', clipType: 'krea2', vae: 'vae.safetensors' } };
+  for (const row of [anima, krea]) {
+    const g = compileRecipe({ ...row, regions: [{ area, prompt: 'x', weight: 2 }] }, allow).graph;
+    const { width: W, height: H } = intent;
+    expect(g['RB0']).toEqual({ class_type: 'SolidMask', inputs: { value: 0, width: W, height: H } });
+    expect(g['RW0']).toEqual({ class_type: 'SolidMask', inputs: { value: 1, width: W / 2, height: H / 4 } });
+    expect(g['RM0']).toEqual({ class_type: 'MaskComposite', inputs: { destination: ['RB0', 0], source: ['RW0', 0], x: W / 2, y: 0, operation: 'add' } });
+    expect(g['RG0'].inputs).toEqual({ conditioning: ['RX0', 0], mask: ['RM0', 0], strength: 2, set_cond_area: 'default' });
+    expect(g['5'].inputs.positive).toEqual(['RY0', 0]);
+  }
+  const mask = compileRecipe({ ...anima, regions: [{ mask: 'deas-masks/2f4d9a1e-1c2b-4d3e-8f5a-6b7c8d9e0f11.png', prompt: 'x' }] }, allow).graph;
+  expect(mask['RM0'].class_type).toEqual('LoadImageMask');
+  const plain = compileRecipe({ ...intent, regions: [{ area, prompt: 'x' }] }, { ...allow, nodes: [...allow.nodes, 'CheckpointLoaderSimple'], checkpoints: [intent.checkpoint] }).graph;
   expect(plain['RG0'].class_type).toEqual('ConditioningSetAreaPercentage');
+  expect(plain['RB0']).toBeUndefined();
+});
+test('a region rectangle keeps at least one pixel inside the canvas', () => {
+  expect(areaPixels({ x: 0, y: 0, width: 1, height: 1 }, 1024, 768)).toEqual({ x: 0, y: 0, width: 1024, height: 768 });
+  expect(areaPixels({ x: 0.9999, y: 0.5, width: 0.0001, height: 0.0001 }, 1024, 768)).toEqual({ x: 1023, y: 384, width: 1, height: 1 });
+});
+// The Dial Rack on the image families: after the LoRAs, before every other model patch (jobs.rs::compile).
+test('dial rows compile on MOSS-Image and Krea 2 only, without a time curve', () => {
+  const nodes = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'EmptyLatentImage', 'KSampler', 'VAEDecode', 'SaveImage', 'LoraLoader', 'MAIDialRack', 'ModelAttentionBackend'];
+  const dial = 'dials/night.safetensors';
+  const allow = { nodes, checkpoints: [intent.checkpoint], diffusionModels: ['krea2.safetensors'], textEncoders: ['clip.safetensors'], clipTypes: ['krea2'], vaes: ['vae.safetensors'], loras: ['l.safetensors', dial], attention: ['pytorch'], samplers: ['euler'], schedulers: ['normal'] };
+  const krea = { ...intent, checkpoint: 'krea2.safetensors', family: 'krea-2', diffusion: { textEncoder: 'clip.safetensors', clipType: 'krea2', vae: 'vae.safetensors', family: 'krea-2' }, loras: [{ name: 'l.safetensors', strength: 1 }], options: { attention: 'pytorch' } };
+  const plain = compileRecipe(krea, allow).graph;
+  const g = compileRecipe({ ...krea, dials: [{ dial, strength: -3 }, { dial: 'dials/off.safetensors', strength: 1, on: false }] }, allow).graph;
+  expect(g['DR']).toEqual({ class_type: 'MAIDialRack', inputs: { model: ['L1', 0], rack: `[{"dial":"${dial}","strength":-3}]` } });
+  expect(g['A'].inputs.model).toEqual(['DR', 0]);
+  // Rows that do nothing leave the graph as it was.
+  expect(compileRecipe({ ...krea, dials: [{ dial, strength: 0 }] }, allow).graph).toEqual(plain);
+  expect(() => compileRecipe({ ...krea, dials: [{ dial, strength: 1 }] }, { ...allow, loras: ['l.safetensors'] })).toThrow(/Dial file/);
+  expect(() => compileRecipe({ ...krea, dials: [{ dial, strength: 1, time: { type: 'keys', points: [[0, 1], [1, 0]], unit: 'seconds' } }] }, allow)).toThrow(/Invalid dial rows/);
+  expect(() => compileRecipe({ ...intent, family: 'sdxl', dials: [{ dial, strength: 1 }] }, allow)).toThrow(/MOSS-Image and Krea 2/);
 });
 
 // PR13 stage 2 leg A — the invoke-style regions arm: the anima row with style:"invoke"

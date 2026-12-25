@@ -23,7 +23,9 @@ Throwaway backend on Linux (32 GB test GPU, Torch 2.14.1+cu130, no custom nodes)
 | 0.50.0 / kitchen 0.2.45 against 0.48.0 / kitchen 0.2.43 (INT8 and an FP16 copy of Turbo) | 45 dB or better at the same settings; no visible fault |
 | 0.50.0 with `--use-ck-attention --fast fp16_accumulation` | other details, no visible fault |
 
-**The reported corruption was not reproduced.** The choice of `gpu` rests on the open upstream report (16 GB card, Windows, *auto* corrupt, *gpu*/*cpu*/*off* clean), not on a before/after here. The graph change itself is covered by a Rust test.
+**On a 16 GB card under Windows 11** (ComfyUI 0.49.0, kitchen 0.2.44, 32 GB RAM): `auto`, `gpu`, `cpu` and `off` are bit-identical too, for text at 2048 px and edits at 1440 and 2048 px. Time for a 2048 px edit: `gpu` 183 s, `off` 183 s, `auto` 137 and 245 s, `cpu` 120 s; at 1440 px `gpu` 38 s, `cpu` 45 s, `off` 60 s. Hence `cpu` below 24 GB since 0.4.32.
+
+**The reported corruption was not reproduced** on either machine. The reports are from another card generation with 16 GB. The choice of `gpu` rests on the open upstream report (16 GB card, Windows, *auto* corrupt, *gpu*/*cpu*/*off* clean), not on a before/after here. The graph change itself is covered by a Rust test.
 
 Seen on the way, in every version: editing a picture this model made **with the same seed at the same size** gives burnt colours and hard, shard-like edges, because the edit starts from the noise the picture came from. Another seed is clean.
 

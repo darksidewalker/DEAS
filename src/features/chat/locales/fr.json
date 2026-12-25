@@ -42,6 +42,7 @@
   "chat.render.missing": "Générer ne peut pas tourner avec ses réglages actuels (manquant : {names}). Corrigez cela dans Studio → Générer, puis redemandez.",
   "chat.render.history": "Générer contient une entrée d'historique restaurée qui ne correspond pas à ses réglages. Effacez-la dans Studio → Générer, puis redemandez.",
   "chat.render.badSize": "Cette taille n'a pas pu être utilisée ({aspect} {resolution}). Demandez un rapport comme 16:9 ou une taille comme 1920x1080.",
+  "chat.render.otherModel": "Ce prompt a été écrit pour {label}, mais le modèle sélectionné dans Générer est maintenant {model}. Sélectionnez un checkpoint {label} dans Studio → Générer, ou redemandez.",
   "chat.render.notStarted": "Générer n'a pas pu lancer cette image. Voyez Studio → Générer ou les Logs pour la raison.",
   "chat.render.starting": "Transmission à Générer…",
   "chat.render.queued": "En attente dans la file de Générer…",

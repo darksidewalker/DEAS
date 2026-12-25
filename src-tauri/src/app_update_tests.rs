@@ -195,6 +195,131 @@ fn release_selection_rejects_archives_urls_missing_integrity_and_duplicates() {
     assert!(select(&r, "1.0.0").is_err());
 }
 
+fn named(name: &str, bytes: &[u8]) -> Asset {
+    let mut a = asset(bytes);
+    a.name = name.into();
+    a.browser_download_url =
+        format!("https://github.com/darksidewalker/DEAS/releases/download/v999.0.0/{name}");
+    a
+}
+fn gzipped_binary() -> Vec<u8> {
+    let bytes = binary();
+    tarball(&[("deas-linux-amd64", &bytes)])
+}
+
+#[test]
+fn selection_prefers_the_packed_asset_and_accepts_raw_only_and_mixed_releases() {
+    let packed = gzipped_binary();
+    let mut both = release();
+    both.assets.push(named("deas-linux-amd64.tar.gz", &packed));
+    // Old updaters keep finding the raw file in the same release: it is still listed beside.
+    assert!(both.assets.iter().any(|a| a.name == "deas-linux-amd64"));
+    assert_eq!(
+        select(&both, "1.0.0").unwrap().unwrap().name,
+        "deas-linux-amd64.tar.gz"
+    );
+    // Mixed: Linux packed only for Linux, Windows still raw.
+    both.assets.push(named("deas.exe", &pe()));
+    assert_eq!(
+        select_for(&both, "1.0.0", WINDOWS).unwrap().unwrap().name,
+        "deas.exe"
+    );
+    both.assets.push(named("deas-windows-amd64.7z", &pe()));
+    assert_eq!(
+        select_for(&both, "1.0.0", WINDOWS).unwrap().unwrap().name,
+        "deas-windows-amd64.7z"
+    );
+    // ARM64 has no packed asset and never takes the x86-64 archive.
+    assert!(select_for(&both, "1.0.0", WINDOWS_ARM64).is_err());
+    // Releases from before packing hold only the raw file.
+    assert_eq!(
+        select(&release(), "1.0.0").unwrap().unwrap().name,
+        "deas-linux-amd64"
+    );
+    // A packed asset gets the same URL, digest and ambiguity checks; no silent raw fallback.
+    for breakage in ["digest", "url", "duplicate"] {
+        let mut r = release();
+        let mut a = named("deas-linux-amd64.tar.gz", &packed);
+        match breakage {
+            "digest" => a.digest = None,
+            "url" => {
+                a.browser_download_url =
+                    "https://github.com/darksidewalker/DEAS/releases/download/v999.0.0/deas-linux-amd64"
+                        .into()
+            }
+            _ => r.assets.push(named("deas-linux-amd64.tar.gz", &packed)),
+        }
+        r.assets.push(a);
+        assert!(select(&r, "1.0.0").is_err(), "{breakage}");
+    }
+}
+
+#[test]
+fn a_packed_asset_is_verified_before_unpacking_and_checked_after() {
+    let install = |bytes: &[u8], published: &Asset| {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(bytes).unwrap();
+        let result = install_as(
+            &mut file,
+            bytes.len() as u64,
+            published,
+            Format::Elf,
+            "deas-linux-amd64",
+        );
+        use std::io::{Read, Seek};
+        let mut left = Vec::new();
+        file.rewind().unwrap();
+        file.read_to_end(&mut left).unwrap();
+        (result, left)
+    };
+    let packed = gzipped_binary();
+    let published = named("deas-linux-amd64.tar.gz", &packed);
+    let (result, installed) = install(&packed, &published);
+    assert_eq!(installed, binary());
+    // The reported digest is the executable's: the Windows swap re-hashes the installed file.
+    assert_eq!(
+        result.unwrap(),
+        format!("sha256:{:x}", Sha256::digest(binary()))
+    );
+    // Digest mismatch: nothing is unpacked.
+    let other = named(
+        "deas-linux-amd64.tar.gz",
+        &[packed.clone(), vec![0]].concat(),
+    );
+    let mut mismatched = named("deas-linux-amd64.tar.gz", &packed);
+    mismatched.digest = other.digest;
+    let (result, left) = install(&packed, &mismatched);
+    assert!(result.unwrap_err().contains("SHA-256"));
+    assert_eq!(left, packed);
+    // A correctly published archive of the wrong thing still fails the executable checks.
+    let wrong = tarball(&[("deas-linux-amd64", &pe())]);
+    let (result, _) = install(&wrong, &named("deas-linux-amd64.tar.gz", &wrong));
+    assert!(result.unwrap_err().contains("ELF"));
+    let extra = tarball(&[("deas-linux-amd64", &binary()), ("extra", b"x")]);
+    let (result, _) = install(&extra, &named("deas-linux-amd64.tar.gz", &extra));
+    assert!(result.unwrap_err().contains("exactly one"));
+    // Packing comes from the bytes: a raw-named asset that is packed still unpacks.
+    let (result, installed) = install(&packed, &asset(&packed));
+    assert!(result.is_ok());
+    assert_eq!(installed, binary());
+}
+
+#[test]
+fn a_packed_windows_asset_passes_the_pe_check_after_unpacking() {
+    let bytes = include_bytes!("app_update_fixtures/deas-windows-amd64.7z");
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(bytes).unwrap();
+    install_as(
+        &mut file,
+        bytes.len() as u64,
+        &named("deas-windows-amd64.7z", bytes),
+        Format::Pe,
+        "deas.exe",
+    )
+    .unwrap();
+    assert_eq!(file.metadata().unwrap().len(), 512);
+}
+
 #[test]
 fn asset_redirects_are_https_fixed_hosts_without_credentials() {
     for good in [
@@ -457,6 +582,10 @@ async fn streamed_transfer_checks_size_digest_status_and_redirects() {
     assert!(attempt("200 OK", bytes.clone(), bytes.clone(), "")
         .await
         .is_ok());
+    let packed = gzipped_binary();
+    assert!(attempt("200 OK", packed.clone(), packed.clone(), "")
+        .await
+        .is_ok());
     let mut corrupt = bytes.clone();
     corrupt[100] = 5;
     assert!(attempt("200 OK", corrupt, bytes.clone(), "")
@@ -596,12 +725,23 @@ fn tarball(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn docs_refresh_extracts_the_tree_and_prunes_stale() {
+fn docs_refresh_extracts_the_tree_and_prunes_only_what_it_wrote() {
     let dir = tempfile::tempdir().unwrap();
     let docs = dir.path().join("docs");
-    std::fs::create_dir_all(docs.join("old")).unwrap();
-    std::fs::write(docs.join("stale.md"), b"gone").unwrap();
-    std::fs::write(docs.join("old").join("B.md"), b"gone too").unwrap();
+    // An adopted folder (`D:\AI` holding `ComfyUI`) can already have its own `docs`.
+    std::fs::create_dir_all(docs.join("Letters")).unwrap();
+    std::fs::write(docs.join("Letters/tax 2026.docx"), b"mine").unwrap();
+    std::fs::write(dir.path().join("outside.md"), b"mine").unwrap();
+    let first = tarball(&[
+        ("owner-repo-abc1233/docs/stale.md", b"gone".as_slice()),
+        ("owner-repo-abc1233/docs/old/B.md", b"gone too".as_slice()),
+    ]);
+    super::extract_docs(&first, &docs).unwrap();
+    assert!(docs.join("stale.md").exists() && docs.join("old/B.md").exists());
+    // A damaged list never reaches outside the folder.
+    let list = docs.join(super::DOCS_LIST);
+    let text = std::fs::read_to_string(&list).unwrap();
+    std::fs::write(&list, text.replacen('[', "[\"../outside.md\",", 1)).unwrap();
     let bytes = tarball(&[
         ("owner-repo-abc1234/docs/A.md", b"# A".as_slice()),
         ("owner-repo-abc1234/docs/sub/B.md", b"# B".as_slice()),
@@ -619,6 +759,62 @@ fn docs_refresh_extracts_the_tree_and_prunes_stale() {
     assert!(!docs.join("src").exists(), "non-docs paths never land");
     assert!(!docs.join("stale.md").exists(), "stale files are pruned");
     assert!(!docs.join("old").join("B.md").exists());
+    assert_eq!(
+        std::fs::read(docs.join("Letters/tax 2026.docx")).unwrap(),
+        b"mine"
+    );
+    assert!(dir.path().join("outside.md").exists());
+}
+
+#[test]
+fn docs_refresh_sets_a_persons_file_of_the_same_name_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    let aside = docs.join(super::DOCS_ASIDE);
+    std::fs::create_dir_all(docs.join("sub")).unwrap();
+    std::fs::write(docs.join("README.md"), b"mine").unwrap();
+    std::fs::write(docs.join("sub/B.md"), b"mine too").unwrap();
+    std::fs::write(docs.join("SAME.md"), b"# Same").unwrap();
+    let read = |path: std::path::PathBuf| std::fs::read(path).unwrap();
+    // No list yet: also an install from before the list, whose documents must refresh.
+    let first = tarball(&[
+        ("o-r-abc1233/docs/README.md", b"# One".as_slice()),
+        ("o-r-abc1233/docs/sub/B.md", b"# B".as_slice()),
+        ("o-r-abc1233/docs/SAME.md", b"# Same".as_slice()),
+    ]);
+    super::extract_docs(&first, &docs).unwrap();
+    assert_eq!(read(docs.join("README.md")), b"# One");
+    assert_eq!(read(aside.join("README.md")), b"mine");
+    assert_eq!(read(aside.join("sub/B.md")), b"mine too");
+    assert!(!aside.join("SAME.md").exists(), "an equal file is no loss");
+
+    // From now on they are DEAS's own: refreshed in place, then pruned.
+    let second = tarball(&[("o-r-abc1234/docs/README.md", b"# Two".as_slice())]);
+    super::extract_docs(&second, &docs).unwrap();
+    assert_eq!(read(docs.join("README.md")), b"# Two");
+    assert!(!docs.join("sub/B.md").exists());
+    assert_eq!(read(aside.join("README.md")), b"mine");
+    assert_eq!(read(aside.join("sub/B.md")), b"mine too");
+
+    // A second file of the person's never replaces the one already kept.
+    std::fs::write(docs.join("sub/B.md"), b"mine again").unwrap();
+    super::extract_docs(&first, &docs).unwrap();
+    assert_eq!(read(aside.join("sub/B.md")), b"mine too");
+    assert_eq!(read(aside.join("2/sub/B.md")), b"mine again");
+}
+
+#[test]
+fn docs_refresh_keeps_a_file_renamed_only_in_letter_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    let old = tarball(&[("o-r-abc1233/docs/Foo.md", b"old".as_slice())]);
+    super::extract_docs(&old, &docs).unwrap();
+    let new = tarball(&[("o-r-abc1234/docs/foo.md", b"new".as_slice())]);
+    super::extract_docs(&new, &docs).unwrap();
+    assert_eq!(std::fs::read(docs.join("foo.md")).unwrap(), b"new");
+    assert!(!docs.join(super::DOCS_ASIDE).exists());
+    let files = std::fs::read_dir(&docs).unwrap().count();
+    assert_eq!(files, 2, "the document and the list");
 }
 
 #[test]
@@ -633,7 +829,14 @@ fn version_record_round_trips_and_falls_back_to_running() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("deas-app.json");
     super::write_version(Some(&path), "v0.4.29");
-    assert_eq!(super::read_version(Some(&path), "0.4.0"), "v0.4.29");
+    assert_eq!(super::read_version(Some(&path), "0.4.0"), "0.4.29");
+    // After the restart, and after a newer DEAS was installed another way, nothing is waiting.
+    assert_eq!(super::read_version(Some(&path), "0.4.29"), "0.4.29");
+    assert_eq!(super::read_version(Some(&path), "0.4.30"), "0.4.30");
+    // Records of earlier versions still hold the release tag.
+    std::fs::write(&path, r#"{"version":"v0.4.29"}"#).unwrap();
+    assert_eq!(super::read_version(Some(&path), "0.4.29"), "0.4.29");
+    assert_eq!(super::read_version(Some(&path), "0.4.9"), "0.4.29");
     assert_eq!(
         super::read_version(Some(&dir.path().join("missing.json")), "0.4.0"),
         "0.4.0",

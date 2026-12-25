@@ -48,6 +48,13 @@ test('H3 video metadata carries the Dial Rack rows that ran; a rackless H3 graph
  // A continued segment's curves are in the clip's own seconds: not restored as authored.
  const continued=generationSettings([['prompt',JSON.stringify(h3(curve,{source_id:'take-1'}))]]);
  expect(continued?.dials).toBeUndefined();expect(continued?.skipped).toContain('dials.time');
+ // With the window's start (piece frame 85) written beside the source they come back in piece seconds, exactly as authored.
+ const at=(t:number)=>t-85/24;
+ const shifted=JSON.stringify([{dial:'dials/a.safetensors',strength:1.5},{dial:'dials/b.safetensors',strength:1,time:{type:'keys',points:[[at(0),0],[at(5.5),0],[at(6.5),1]],unit:'seconds',steps:6}}]);
+ const piece=generationSettings([['prompt',JSON.stringify(h3(shifted,{source_id:'take-1',deas_dial_window_start:85}))]]);
+ expect(piece?.dials).toEqual([{dial:'dials/a.safetensors',strength:1.5},{dial:'dials/b.safetensors',strength:1,time:{type:'keys',points:[[0,0],[5.5,0],[6.5,1]],unit:'seconds',steps:6}}]);
+ expect(piece?.dialStart).toBeCloseTo(85/24,9);expect(piece?.skipped).not.toContain('dials.time');
+ for(const start of ['85',-1,1.5,null,1e12])expect(generationSettings([['prompt',JSON.stringify(h3(shifted,{source_id:'take-1',deas_dial_window_start:start}))]])?.skipped,String(start)).toContain('dials.time');
  // Image graphs know nothing of dials.
  expect(generationSettings([['prompt',JSON.stringify(generated)]])?.dials).toBeUndefined();
 });

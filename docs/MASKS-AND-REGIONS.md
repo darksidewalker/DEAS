@@ -304,7 +304,7 @@ rectangles of the SAME picture simultaneously. Each entry carries **exactly one 
 | key | law |
 | --- | --- |
 | `mask` | a mask placement (`deas-masks/…`, the same two grammars as `inputMask`) OR a BUFFER SLOT `mask:<lane>/<slot>` — the `regional` lane exists for exactly this (§2) |
-| `area` | `{x, y, width, height}` as fractions `0..1` — all four required, `width`/`height` > 0, `x + width` and `y + height` within 1. **Requires a 2-D-latent family** — on a temporal-latent family the locator is refused (see the refusals below) |
+| `area` | `{x, y, width, height}` as fractions `0..1` — all four required, `width`/`height` > 0, `x + width` and `y + height` within 1. On a temporal-latent family (`anima`, `krea-2`) the compiler draws the rectangle as a mask at the canvas size (see law 4) |
 | `prompt` | required; non-empty, at most 16384 UTF-16 units, no NUL (the global prompts' own cap) |
 | `weight` | finite `0..=10`, default 1 — compiles to the stock nodes' `strength`. **`style:"invoke"` caps it at 2.0** — measured law: the invoke arm rides the LLM adapter's output scaling (t5xxl_weights); above ~2 the scaled region conditioning pushes the model's fp16 activations past the overflow ceiling mid-denoise (NaN enters the residual stream, propagates, and the VAE decodes BLACK — measured: 2.5 black at step 2, 3.0 black at two seeds; 1.0/1.5/2.0 clean at BOTH 512×512/8 steps and the 1536×1024/30-step house canvas). The measurement is anima's; the cap stays UNIFORM across the three invoke families (anima, krea-2, sdxl) rather than family-specific. Refused BY NAME at the compile, the door and the script (rc 3) — never a silent clamp; the floor stays 0. The cap is **ROW-LEVEL**: when ANY entry says `style:"invoke"`, EVERY entry's weight must be ≤ 2.0 — the row's invoke arm routes every entry through the invoke node, so an UNSTYPED entry's weight over the cap refuses too (the hint names the entry and adds "the whole row must go stock to carry a heavier weight"). `"stock"` has no such limit (output-blend semantics, measured fine at 3.0; the 10 cap stands) |
 | `order` | integer >= 0, a TIE-BREAK ONLY: entries apply in ascending `order`, stable on ties in row order; duplicates allowed. **DEAS defines this semantics itself** — neither stock ComfyUI nor InvokeAI carries an order/priority field for regional conditioning |
@@ -329,14 +329,19 @@ Semantics — the three laws that shape the compile:
    attention row alive.
 3. **Mask locators ride the inpaint mask law** — red channel, `deas-masks/` placements, slot
    forms resolved at the queue door before anything else reads the row.
+4. **A rectangle on a temporal-latent family is drawn as a mask.** The stock area node keeps four
+   fractions, which a 3-D latent (`anima`, `krea-2`) cannot index: every such row used to die in the
+   sampler with `tuple index out of range`, and earlier versions refused it. The compiler now places
+   a white `SolidMask` on a black one with `MaskComposite` (whole pixels of the canvas, at least one)
+   and sends that through `ConditioningSetMask`. Checked on the CPU with the real core code: the mask
+   lands on the exact half of a 5-D latent. Not rendered yet. Other families keep the area node.
 
 **Mode `inpaint` ADMITS `regions`**: the inpaint
 leg and the regions chain are ORTHOGONAL in the compile — the noise-mask chain (W/X/Y)
 preserves the unmasked source while the regions chain re-homes only the positive/model
 links — so ONE inpaint row preserves the rest of the image and pushes every regional prompt
 into the edited sections at once (the single-render inpaint×regional combination, Invoke's
-model). On a temporal-latent family (anima, krea-2) the region locators must be MASK
-locators — the `area` locator refuses there regardless of mode (below).
+model). Both locators work on every admitted family.
 
 Refusals (the door answers them, nothing queues):
 
@@ -344,7 +349,6 @@ Refusals (the door answers them, nothing queues):
 | --- | --- |
 | `regions` on mode `upscale` | `modeUnsupported` — `mode 'upscale' does not run key 'regions'` (at the mode's denoise-0 floor a region can never be visible) |
 | `regions` on a non-image mode, or on any H3 row | refused BY NAME — the video/music arms do not carry the key; the H3 arms route conditioning through their own nodes, where a region mask is a plausible SILENT NO-OP |
-| `area` locator on a temporal-latent family | `modeUnsupported` naming the fix — mask locators only there (the stock area node's percentage tuple cannot resolve against the family's 3-D latents; every such row died at the sampler with `tuple index out of range`). The wall keys off the recipe's temporal flag through the compiler's own chain, never family names: `anima`, `krea-2` today and ANY future 3-D-latent family inherit it; MASK-only rows on temporal families are admitted |
 | unknown entry key; both locators or neither; area bounds out of law; empty array; >8 entries | `bodyInvalid` naming the law |
 | `style:"invoke"` outside anima / krea-2 / sdxl | `modeUnsupported` naming the three ports (the clipType fallback cannot prove a family, so a row naming no family refuses too) |
 | `area` beside `style:"invoke"` | `bodyInvalid` — `mask-shaped — area locators stay stock-only` |
@@ -409,6 +413,45 @@ Tested shape: the base entry stays untouched and every region is joined to it by
 `ConditioningCombine` before the sampler (the fold order follows `order`, and the refine
 pass inherits the combined head); the global prompts, the negative and the H3 arms stay
 untouched.
+
+
+### Regions in Studio
+
+Advanced Studio has the same regions as an editor, for **text to image**. **Regions…** in the
+settings column opens an empty canvas with the shape of the output picture.
+
+- **Draw** by dragging on the canvas, or press **Add region** (left half, right half, then a centred
+  box). Drag a region to move it and its corner to resize it. With a region focused, the arrow keys
+  move it by 1 %, Shift + arrow keys resize it and Delete removes it. **Left**, **Top**, **Width**
+  and **Height** are number fields in percent. Up to eight regions.
+- Each region has its **own prompt**, a **strength** and an on/off switch. The main prompt still
+  covers the whole picture: use it for the scene, light and style. The negative prompt applies
+  everywhere; a region has none of its own.
+- **Strength** blends a region with the main prompt (law 2): 1 is half and half, 2 is two parts
+  region. A new region starts at **2**, because in the one measured case (SDXL, two halves) the
+  regions mixed at 1 and landed in place at 2. The slider goes to 4, the number field to 10.
+- A region that is on without a prompt blocks **Run** and is named. Without an active region the
+  graph is exactly the graph without the feature.
+- The boxes are fractions of the canvas: they keep their layout when the size changes, and the
+  refine pass uses them too.
+
+**Models.** Every image family except MiniMax H3 and Mage-Flow, whose own nodes take the prompt.
+Only SDXL has been measured; for every other model the editor says so. **While a picture is being
+edited** (resample or inpaint) the regions are kept and not sent, and the settings column says so.
+They are never part of the inpaint mask. Beginner has no regions.
+
+**Kept with your work:** remembered across restarts, part of Studio presets and of each model's draft,
+listed in **Run Plan** and in the generation metadata. *Use these settings* on a saved picture and
+*Recent generations* bring the boxes back (on Krea 2 and Anima to the nearest pixel); a picture
+without regions clears them. Auto Refine, Chat pictures and wizard runs do not use them. A project
+file does not store them.
+
+**Not in Studio:** painted masks. A mask file lives in the backend's temporary folder and would be
+gone after its next start, so a saved layout could not be restored. The Agent API takes masks; a
+picture made with one gives back only its boxes and names `regions` as not carried over. Wildcards
+and `{a|b}` choices are not filled in inside a region's prompt.
+
+Contributor check: `tools/verify_regions.py` (Chromium, eight languages, five window sizes).
 
 
 ## 6. The chain — paint, mask, inpaint at low denoise

@@ -321,5 +321,17 @@
   "library.promptExamplesEmpty": "Получите метаданные модели, чтобы увидеть примеры — если версия модели их предоставляет.",
   "library.promptExample": "Пример {n}",
   "library.copyExamplePrompt": "Копировать промпт",
-  "library.copyExampleNegative": "Копировать негативный промпт"
+  "library.copyExampleNegative": "Копировать негативный промпт",
+  "downloads.onThisPc": "Есть на этом ПК",
+  "downloads.get": "Скачать",
+  "downloads.getName": "Скачать {name}",
+  "downloads.getHelp": "Скачать сейчас только этот файл. Он попадёт в указанную ниже папку и встанет в очередь.",
+  "downloads.prepare": "Подготовить загрузку",
+  "downloads.prepareHelp": "Отметьте файлы выше, затем перед загрузкой проверьте точный размер и свободное место.",
+  "downloads.plan.size": "Файлов: {count}, к загрузке {size}",
+  "downloads.plan.unknown": "неизвестного размера: {n}",
+  "downloads.plan.free": "Свободно на диске назначения: {free}",
+  "downloads.plan.noSpace": "Недостаточно места: на диске назначения свободно только {free}.",
+  "downloads.plan.start": "Начать загрузку",
+  "downloads.plan.discard": "Отменить план"
 }

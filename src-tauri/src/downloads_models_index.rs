@@ -354,6 +354,24 @@ pub fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
+/// CivitAI model IDs the saved snapshot ties to files that are still there. Never walks or reads
+/// a model folder: without a snapshot there is nothing to mark.
+pub fn saved_civitai_ids(directory: &Path, root: PathBuf) -> Result<Vec<u64>, String> {
+    let roots = [root];
+    let mut ids: Vec<u64> = read(&index_path(directory, &roots)?, &roots)
+        .map(|index| index.records)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|record| {
+            let id = record.model.info?.civitai?.model_id;
+            Path::new(&record.model.path).is_file().then_some(id)
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
 pub(super) fn file_members(
     directory: &Path,
     root: &Path,
@@ -585,6 +603,7 @@ pub fn load_scoped(
     let _guard = REFRESH
         .lock()
         .map_err(|_| "Model index refresh lock failed")?;
+    let started = std::time::Instant::now();
     let mut previous = read(&path, &roots);
     // Coalesce simultaneous cold starts from Library and Studio.
     if !refresh {
@@ -745,7 +764,7 @@ pub fn load_scoped(
     crate::logs::push(
         crate::logs::Source::Deas,
         &format!(
-            "INFO: Library index operation=refresh listed={} reused={} (browsing snapshot only)",
+            "INFO: Library index operation=refresh listed={} reused={} elapsed_ms={} (browsing snapshot only)",
             index.records.len(),
             index
                 .records
@@ -753,7 +772,8 @@ pub fn load_scoped(
                 .filter(|r| old
                     .get(&(r.model.category.clone(), r.model.path.clone()))
                     .is_some_and(|old| old.stamp.is_some() && old.stamp == r.stamp))
-                .count()
+                .count(),
+            started.elapsed().as_millis()
         ),
     );
     Ok(payload(index))
@@ -809,6 +829,40 @@ mod tests {
             Some("noModelHeaders"),
             "the probe case: indexed, but no recognised model headers"
         );
+    }
+
+    #[test]
+    fn saved_civitai_ids_come_from_the_snapshot_and_skip_removed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("models");
+        std::fs::create_dir_all(root.join("loras")).unwrap();
+        std::fs::write(root.join("loras/a.pt"), b"fixture").unwrap();
+        std::fs::write(root.join("loras/b.pt"), b"fixture").unwrap();
+        let cache = dir.path().join("cache");
+        // No snapshot yet: nothing is walked and nothing is marked.
+        assert!(saved_civitai_ids(&cache, root.clone()).unwrap().is_empty());
+        assert!(!cache.exists());
+        load(&cache, vec![root.clone()], false).unwrap();
+        let file = std::fs::read_dir(&cache)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut index = read(&file, std::slice::from_ref(&root)).unwrap();
+        for record in &mut index.records {
+            record.model.info = serde_json::from_value(serde_json::json!({
+                "sha256": "0".repeat(64), "size": 7, "fetchedAt": 1,
+                "civitai": {"modelId": 42, "versionId": 1, "name": "n", "version": "v",
+                    "modelType": "LORA", "category": "loras", "nsfw": false, "trainedWords": []}
+            }))
+            .unwrap();
+        }
+        publish(&file, &index).unwrap();
+        assert_eq!(saved_civitai_ids(&cache, root.clone()).unwrap(), [42]);
+        std::fs::remove_file(root.join("loras/a.pt")).unwrap();
+        std::fs::remove_file(root.join("loras/b.pt")).unwrap();
+        assert!(saved_civitai_ids(&cache, root).unwrap().is_empty());
     }
 
     #[test]

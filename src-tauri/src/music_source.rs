@@ -69,7 +69,7 @@ pub(crate) fn assess(probe: &Value, name: &str) -> Result<CoverSource, String> {
 }
 
 fn probe(path: &Path) -> Result<Value, String> {
-    let mut command = Command::new("ffprobe");
+    let mut command = Command::new(crate::managed_tools::program("ffprobe"));
     command
         .args(["-v", "error", "-protocol_whitelist", "file"])
         .args(["-select_streams", "a:0"])

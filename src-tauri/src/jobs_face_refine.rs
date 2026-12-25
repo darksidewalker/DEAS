@@ -9,13 +9,20 @@ use serde_json::{json, Value};
 
 /// Refinement nodes no other recipe list already admits into the backend allowlist
 /// (the frontend `faceRefineNodes` additionally checks the shared gate/loader/SAM nodes).
-pub(crate) const ALLOW_NODES: [&str; 5] = [
+pub(crate) const ALLOW_NODES: [&str; 8] = [
     "DEAS_H3FaceRefine",
     "MiniMaxH3ImageToVideo",
     "SplitSigmasDenoise",
     "DEAS_SourceVideoStreamSave",
     "DEAS_H3FaceRefineStreamSave",
+    REFINE_SAVER,
+    PREVIEW_NODE,
+    crate::jobs_derope::SOURCE_NODE,
 ];
+/// Refines the decoded frames of a generation and encodes them without a second full-length copy.
+pub(crate) const REFINE_SAVER: &str = "DEAS_H3FaceRefineSave";
+/// Contact sheet of the faces a standalone refinement would find (`h3-face-tracks`).
+pub(crate) const PREVIEW_NODE: &str = "DEAS_H3FacePreview";
 /// Chunked savers of the standalone recipe (the generation chain keeps `DEAS_H3FaceRefine`).
 pub(crate) const STREAM_NODES: [&str; 2] =
     ["DEAS_SourceVideoStreamSave", "DEAS_H3FaceRefineStreamSave"];
@@ -32,7 +39,7 @@ const BLOCK: [&str; 11] = [
     "minFace",
     "subjects",
 ];
-const RECIPE: [&str; 19] = [
+const RECIPE: [&str; 20] = [
     "recipeId",
     "version",
     "family",
@@ -52,7 +59,11 @@ const RECIPE: [&str; 19] = [
     "faceRefine",
     "outputPrefix",
     "output",
+    "skip",
 ];
+/// `skip` limits: a preview lists at most 128 faces; a box every 12 frames covers hours of video.
+const SKIP_ROWS: usize = 256;
+const SKIP_BOXES: usize = 100_000;
 
 fn finite(v: &Value, min: f64, max: f64) -> bool {
     v.as_f64()
@@ -61,6 +72,50 @@ fn finite(v: &Value, min: f64, max: f64) -> bool {
 
 pub(crate) fn is_face_refine(i: &Value) -> bool {
     i["recipeId"] == "h3-face-refine"
+}
+
+pub(crate) fn is_face_tracks(i: &Value) -> bool {
+    i["recipeId"] == "h3-face-tracks"
+}
+
+/// Faces and shots left out in the face preview, in frames of the whole source:
+/// `{shots: [[first, end]], tracks: [[[frame, left, top, right, bottom], ...]]}`.
+fn valid_skip(s: &Value) -> bool {
+    fn row(v: &Value, length: usize) -> bool {
+        v.as_array().is_some_and(|a| {
+            a.len() == length
+                && a.iter().all(|n| {
+                    n.as_f64()
+                        .is_some_and(|n| n.is_finite() && (0.0..=1e9).contains(&n))
+                })
+        })
+    }
+    let rows = |key: &str| {
+        s.get(key).map_or(Some(&[][..]), |v| {
+            v.as_array()
+                .map(Vec::as_slice)
+                .filter(|a| a.len() <= SKIP_ROWS)
+        })
+    };
+    let (Some(o), Some(shots), Some(tracks)) = (s.as_object(), rows("shots"), rows("tracks"))
+    else {
+        return false;
+    };
+    o.keys().all(|k| k == "shots" || k == "tracks")
+        && shots.len() + tracks.len() > 0
+        && shots
+            .iter()
+            .all(|r| row(r, 2) && r[0].as_f64() < r[1].as_f64())
+        && tracks.iter().all(|t| {
+            t.as_array()
+                .is_some_and(|t| !t.is_empty() && t.iter().all(|r| row(r, 5)))
+        })
+        && tracks
+            .iter()
+            .filter_map(Value::as_array)
+            .map(Vec::len)
+            .sum::<usize>()
+            <= SKIP_BOXES
 }
 
 /// The `faceRefine` block, shared by the standalone recipe and the generation chain.
@@ -187,6 +242,39 @@ fn legacy_sigmas(g: &mut Value, still: bool, f: &Value) -> Value {
     json!(["FRZ", 1])
 }
 
+/// A house saver turned into a chunked one that reads its frames and sound from the source video.
+fn source_saver(
+    mut saver: Value,
+    class: &str,
+    start: Value,
+    duration: Value,
+    max_objects: u64,
+) -> Value {
+    saver["class_type"] = json!(class);
+    let inputs = saver["inputs"].as_object_mut().unwrap();
+    for key in ["images", "frame_rate", "pingpong", "pass_frames", "audio"] {
+        inputs.remove(key);
+    }
+    inputs.insert("video".into(), json!(["2", 0]));
+    inputs.insert("start_seconds".into(), start);
+    inputs.insert("duration_seconds".into(), duration);
+    inputs.insert("max_objects".into(), json!(max_objects));
+    saver
+}
+
+/// `B7`: the source video `2` re-encoded window by window with the settings of saver `7`.
+pub(crate) fn source_baseline(
+    g: &mut Value,
+    i: &Value,
+    start: Value,
+    duration: Value,
+    max_objects: u64,
+) {
+    crate::jobs_video::baseline_combine(g, Value::Null, None, json!(24), i);
+    let saver = g["B7"].clone();
+    g["B7"] = source_saver(saver, STREAM_NODES[0], start, duration, max_objects);
+}
+
 /// Standalone refinement of an existing (H3-rate) video in the input folder.
 pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     let o = i.as_object().ok_or("Invalid h3-face-refine intent")?;
@@ -215,7 +303,8 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         && finite(&i["shiftAudio"], 0.01, 100.0)
         && i.get("outputPrefix")
             .is_none_or(|p| p.as_str().is_some_and(safe_output_prefix))
-        && i.get("output").is_none_or(crate::jobs_video::valid_output);
+        && i.get("output").is_none_or(crate::jobs_video::valid_output)
+        && i.get("skip").is_none_or(valid_skip);
     if !ok {
         return Err("Invalid h3-face-refine intent".into());
     }
@@ -251,18 +340,22 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     );
     let refine = g.as_object_mut().unwrap().remove("FR").unwrap()["inputs"].clone();
     crate::jobs_video::combine(&mut g, Value::Null, None, json!(24), i);
-    crate::jobs_video::baseline_combine(&mut g, Value::Null, None, json!(24), i);
-    for (id, class) in [("B7", STREAM_NODES[0]), ("7", STREAM_NODES[1])] {
-        g[id]["class_type"] = json!(class);
-        let inputs = g[id]["inputs"].as_object_mut().unwrap();
-        for key in ["images", "frame_rate", "pingpong", "pass_frames", "audio"] {
-            inputs.remove(key);
-        }
-        inputs.insert("video".into(), json!(["2", 0]));
-        inputs.insert("start_seconds".into(), i["startSeconds"].clone());
-        inputs.insert("duration_seconds".into(), i["durationSeconds"].clone());
-        inputs.insert("max_objects".into(), i["faceRefine"]["maxObjects"].clone());
-    }
+    let faces = i["faceRefine"]["maxObjects"].as_u64().unwrap_or(1);
+    source_baseline(
+        &mut g,
+        i,
+        i["startSeconds"].clone(),
+        i["durationSeconds"].clone(),
+        faces,
+    );
+    let saver = g["7"].clone();
+    g["7"] = source_saver(
+        saver,
+        STREAM_NODES[1],
+        i["startSeconds"].clone(),
+        i["durationSeconds"].clone(),
+        faces,
+    );
     let inputs = g["7"]["inputs"].as_object_mut().unwrap();
     for (key, value) in refine.as_object().unwrap() {
         if !["images", "fps", "audio", "max_objects"].contains(&key.as_str()) {
@@ -271,7 +364,92 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     }
     // Baseline-first: the saver loads the refine models only after B7's file exists.
     inputs.insert("baseline".into(), json!(["B7", 1]));
+    if let Some(skip) = i.get("skip") {
+        inputs.insert("skip".into(), json!(skip.to_string()));
+    }
     Ok(g)
+}
+
+/// Read-only face preview of an existing video: the refinement's own detection settings on the whole
+/// source, one contact sheet. The face list travels in the PNG (`deas_face_tracks`).
+pub(crate) fn compile_tracks(i: &Value) -> Result<Value, String> {
+    const FIELDS: [&str; 8] = [
+        "recipeId",
+        "version",
+        "samCheckpoint",
+        "sourceVideo",
+        "threshold",
+        "maxObjects",
+        "detectInterval",
+        "outputPrefix",
+    ];
+    let ok = i.as_object().is_some_and(|o| {
+        FIELDS.iter().all(|k| o.contains_key(*k))
+            && o.keys()
+                .all(|k| FIELDS.contains(&k.as_str()) || k == "sceneThreshold")
+    }) && i["version"].as_u64() == Some(1)
+        && i["samCheckpoint"].as_str().is_some_and(comfy_model_name)
+        && i["sourceVideo"]
+            .as_str()
+            .is_some_and(|s| model_name(s) && !s.contains(['/', '[', ']']))
+        && i["outputPrefix"].as_str().is_some_and(safe_output_prefix)
+        && finite(&i["threshold"], 0.0, 1.0)
+        && i["maxObjects"]
+            .as_u64()
+            .is_some_and(|n| (1..=64).contains(&n))
+        && i["detectInterval"]
+            .as_u64()
+            .is_some_and(|n| (1..=2_147_483_647).contains(&n))
+        && i.get("sceneThreshold")
+            .is_none_or(|v| finite(v, f64::MIN_POSITIVE, 1.0));
+    if !ok {
+        return Err("Invalid h3-face-tracks intent".into());
+    }
+    Ok(json!({
+        "2":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}},
+        "FRS":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":i["samCheckpoint"]}},
+        // The refinement's own prompt (`insert`): another one would find other faces.
+        "FRT":{"class_type":"CLIPTextEncode","inputs":{"clip":["FRS",1],"text":"face"}},
+        "7":{"class_type":PREVIEW_NODE,"inputs":{"video":["2",0],"sam_model":["FRS",0],"sam_conditioning":["FRT",0],
+            "detection_threshold":i["threshold"],"max_objects":i["maxObjects"],"detect_interval":i["detectInterval"],
+            "scene_threshold":i.get("sceneThreshold").cloned().unwrap_or(json!(0.0)),"filename_prefix":i["outputPrefix"]}},
+    }))
+}
+
+/// At prepare, on a backend that has the node: the processed product of a generation whose last stage
+/// is the face refinement is refined and encoded in one node (`REFINE_SAVER`), so the refined clip
+/// never exists as a second full-length frame batch. Compiled graphs stay as they are.
+pub(crate) fn save_without_copy(g: &mut Value) {
+    let animated = |saver: &Value| {
+        matches!(
+            saver["inputs"]["container"].as_str(),
+            Some("Animated WebP" | "Animated AVIF")
+        )
+    };
+    if g["FR"]["class_type"] != "DEAS_H3FaceRefine"
+        || g["FR"]["inputs"].get("still_image").is_some()
+        || g["7"]["class_type"] != "DaSiWa_EnhancedVideoCombine"
+        || g["7"]["inputs"]["images"] != json!(["PG", 0])
+        || g["PG"]["inputs"]["image"] != json!(["FR", 0])
+        || g["PG"]["inputs"].get("audio").is_some()
+        || g["7"]["inputs"]["audio"] != g["FR"]["inputs"]["audio"]
+        || animated(&g["7"])
+    {
+        return;
+    }
+    let nodes = g.as_object_mut().expect("indexed above");
+    let refine = nodes.remove("FR").expect("checked above");
+    nodes.remove("PG");
+    let saver = nodes.get_mut("7").expect("checked above");
+    saver["class_type"] = json!(REFINE_SAVER);
+    let inputs = saver["inputs"].as_object_mut().expect("compiled saver");
+    for key in ["images", "pingpong", "pass_frames"] {
+        inputs.remove(key);
+    }
+    for (key, value) in refine["inputs"].as_object().expect("compiled refine") {
+        inputs.insert(key.clone(), value.clone());
+    }
+    inputs.insert("baseline".into(), json!(["B7", 1]));
 }
 
 /// Baseline-first: the refine chain sits behind the gate's lazy input, after `B7` is encoded.
@@ -282,6 +460,12 @@ pub(crate) fn gate(g: &mut Value, images: Value) {
 pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
     fn s(v: &Value) -> &str {
         v.as_str().unwrap_or_default()
+    }
+    if is_face_tracks(i) {
+        return vec![
+            ("checkpoints", vec![s(&i["samCheckpoint"])]),
+            ("videos", vec![s(&i["sourceVideo"])]),
+        ];
     }
     let model = s(&i["model"]);
     let gguf = crate::jobs::is_gguf(model);
@@ -352,6 +536,85 @@ pub(crate) mod tests {
             }
             assert_eq!(g["7"]["inputs"]["audio_vae"], json!(["AV", 0]));
         }
+    }
+
+    #[test]
+    fn left_out_faces_reach_the_adapter_and_malformed_ones_never_do() {
+        let mut i = intent();
+        assert!(compile(&i).unwrap()["7"]["inputs"].get("skip").is_none());
+        let skip = json!({"shots":[[0,48]],"tracks":[[[48,10.5,20,60,90],[60,12,20,61,90]]]});
+        i["skip"] = skip.clone();
+        let g = compile(&i).unwrap();
+        let sent: Value = serde_json::from_str(g["7"]["inputs"]["skip"].as_str().unwrap()).unwrap();
+        assert_eq!(sent, skip);
+        assert!(g["B7"]["inputs"].get("skip").is_none());
+        for bad in [
+            json!(null),
+            json!({}),
+            json!({"shots":[],"tracks":[]}),
+            json!({"faces":[1]}),
+            json!({"shots":[[5,5]]}),
+            json!({"shots":[[1]]}),
+            json!({"shots":[[-1,5]]}),
+            json!({"tracks":[[]]}),
+            json!({"tracks":[[[0,1,2,3]]]}),
+            json!({"tracks":[[[0,1,2,3,"4"]]]}),
+            json!({"shots":vec![json!([0,1]);SKIP_ROWS + 1]}),
+        ] {
+            i["skip"] = bad;
+            assert!(compile(&i).is_err(), "{}", i["skip"]);
+        }
+    }
+
+    #[test]
+    fn the_face_preview_detects_like_the_refinement_and_samples_nothing() {
+        let i = json!({"recipeId":"h3-face-tracks","version":1,"samCheckpoint":"SAM3/sam3.1_multiplex_fp16.safetensors",
+            "sourceVideo":"take.mp4","threshold":0.5,"maxObjects":4,"detectInterval":1,"sceneThreshold":0.3,"outputPrefix":"DEAS/SAM3/faces"});
+        let g = crate::jobs::compile(&i).unwrap();
+        let mut block = block();
+        block["sceneThreshold"] = json!(0.3);
+        let mut refine = intent();
+        refine["faceRefine"] = block;
+        let refine = compile(&refine).unwrap();
+        for key in [
+            "sam_model",
+            "sam_conditioning",
+            "detection_threshold",
+            "max_objects",
+            "detect_interval",
+            "scene_threshold",
+        ] {
+            assert_eq!(g["7"]["inputs"][key], refine["7"]["inputs"][key], "{key}");
+        }
+        for id in ["2", "FRS", "FRT"] {
+            assert_eq!(g[id], refine[id], "{id}");
+        }
+        assert_eq!(g.as_object().unwrap().len(), 4);
+        assert!(crate::jobs_video::is_video(&i));
+        assert_eq!(requirements(&i).len(), 2);
+        for (key, value) in [
+            ("sourceVideo", json!("../x.mp4")),
+            ("maxObjects", json!(0)),
+            ("sceneThreshold", json!(0)),
+            ("faceRefine", json!({})),
+        ] {
+            let mut bad = i.clone();
+            bad[key] = value;
+            assert!(crate::jobs::compile(&bad).is_err(), "{key}");
+        }
+    }
+
+    /// `DEAS_DUMP_FACE_SAVE=<intent.json>` prints the graph the prepare step submits for it.
+    #[test]
+    #[ignore = "writes a graph for the offline Core validation"]
+    fn dump_face_save_graph() {
+        let Some(path) = std::env::var_os("DEAS_DUMP_FACE_SAVE") else {
+            return;
+        };
+        let i: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut g = crate::jobs::compile(&i).unwrap();
+        save_without_copy(&mut g);
+        println!("GRAPH:{g}");
     }
 
     #[test]
@@ -462,6 +725,43 @@ pub(crate) mod tests {
     }
 
     const STREAM_OBJECT_INFO: &str = r#"{"DEAS_SourceVideoStreamSave":{"input":{"required":{"video":["VIDEO"],"start_seconds":["FLOAT"],"duration_seconds":["FLOAT"],"max_objects":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"]}},"output":["IMAGE","STRING"],"output_node":true},"DEAS_H3FaceRefineStreamSave":{"input":{"required":{"video":["VIDEO"],"start_seconds":["FLOAT"],"duration_seconds":["FLOAT"],"max_objects":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"],"sam_model":["MODEL",{"lazy":true}],"sam_conditioning":["CONDITIONING",{"lazy":true}],"detection_threshold":["FLOAT"],"detect_interval":["INT"],"scene_threshold":["FLOAT"],"noise":["NOISE",{"lazy":true}],"guider":["GUIDER",{"lazy":true}],"sampler":["SAMPLER",{"lazy":true}],"sigmas":["SIGMAS",{"lazy":true}],"vae":["VAE",{"lazy":true}],"crop_factor":["FLOAT"],"feather":["INT"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"],"audio_vae":["VAE",{"lazy":true}],"min_face":["INT"],"subjects":["COMBO"],"baseline":["STRING"],"strength":["FLOAT"],"steps":["INT"],"scheduler":["STRING"],"colour_match":["FLOAT"]}},"output":["IMAGE","STRING"],"output_node":true}}"#;
+
+    /// The same for the in-memory refine saver.
+    const REFINE_SAVER_INFO: &str = r#"{"DEAS_H3FaceRefineSave":{"input":{"required":{"frame_rate":["FLOAT"],"baseline":["STRING"],"images":["IMAGE",{"lazy":true}],"fps":["FLOAT"],"sam_model":["MODEL",{"lazy":true}],"sam_conditioning":["CONDITIONING",{"lazy":true}],"detection_threshold":["FLOAT"],"max_objects":["INT"],"detect_interval":["INT"],"scene_threshold":["FLOAT"],"noise":["NOISE",{"lazy":true}],"guider":["GUIDER",{"lazy":true}],"sampler":["SAMPLER",{"lazy":true}],"sigmas":["SIGMAS",{"lazy":true}],"vae":["VAE",{"lazy":true}],"crop_factor":["FLOAT"],"feather":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"],"audio":["AUDIO",{"lazy":true}],"audio_vae":["VAE",{"lazy":true}],"min_face":["INT"],"subjects":["COMBO"],"strength":["FLOAT"],"steps":["INT"],"scheduler":["STRING"],"colour_match":["FLOAT"]}},"output":["IMAGE","STRING"],"output_node":true}}"#;
+
+    #[test]
+    fn the_refine_saver_is_offered_only_with_everything_lazy_behind_the_baseline() {
+        let info: Value = serde_json::from_str(REFINE_SAVER_INFO).unwrap();
+        let ready = crate::recipe_prerequisites::face_refine_saver_ready;
+        assert!(ready(&info));
+        for (group, field) in [
+            ("required", "images"),
+            ("required", "sam_model"),
+            ("optional", "audio"),
+        ] {
+            let mut eager = info.clone();
+            eager[REFINE_SAVER]["input"][group][field] =
+                json!([info[REFINE_SAVER]["input"][group][field][0]]);
+            assert!(!ready(&eager), "{field}");
+        }
+        assert!(!ready(&json!({})));
+        // Every input the prepare step writes is declared, and every required one is written.
+        let mut i = crate::jobs_video::tests::h3();
+        i["faceRefine"] = block();
+        let mut g = crate::jobs::compile(&i).unwrap();
+        save_without_copy(&mut g);
+        let schema = &info[REFINE_SAVER]["input"];
+        let sent = g["7"]["inputs"].as_object().unwrap();
+        for key in sent.keys() {
+            assert!(
+                schema["required"].get(key).is_some() || schema["optional"].get(key).is_some(),
+                "{key}"
+            );
+        }
+        for key in schema["required"].as_object().unwrap().keys() {
+            assert!(sent.contains_key(key), "misses {key}");
+        }
+    }
 
     #[test]
     fn stream_readiness_requires_both_savers_lazy_models_and_baseline() {

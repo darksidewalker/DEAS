@@ -415,6 +415,84 @@ it('a failed frame run does not start the video step, and a video cannot be the 
   await screen.findByText('A video goes into “Picture to change”; the object to put in must be a picture.');
 });
 
+const frameDone = { state: 'succeeded' as const, picture: { path: '/out/raw/edit.png', width: 1568, height: 896, seed: 3, checkpoint: 'q' } };
+async function runBothSteps() {
+  models = [qwenFull, ltx];
+  const onPrepare = vi.fn();
+  const props = { active: true, roots: { models: '/m', input: '/in' }, onPrepare };
+  const view = render(<I18nProvider><DarkWizards {...props}/></I18nProvider>);
+  await chooseClip();
+  type('Replace what', 'the phone'); type('With what', 'a red apple');
+  fireEvent.click(screen.getByRole('button', { name: 'Run both steps' }));
+  const report = (outcome?: Parameters<typeof DarkWizards>[0]['outcome']) => view.rerender(<I18nProvider><DarkWizards {...props} handoff={1} outcome={outcome}/></I18nProvider>);
+  return { onPrepare, report };
+}
+const bothButton = () => screen.getByRole('button', { name: 'Run both steps' }) as HTMLButtonElement;
+
+it('keeps the edited first frame when it finishes while another wizard is open, and frees the video buttons', async () => {
+  const { onPrepare, report } = await runBothSteps();
+  report({ n: 1, run: { state: 'running' } });
+  openMood();
+  report({ n: 1, run: frameDone });
+  fireEvent.click(document.querySelector('[data-wizard="replace"]')!);
+  expect(screen.getByText('Edited first frame ready: edit.png')).toBeTruthy();
+  expect(bothButton().disabled).toBe(false);
+  expect(onPrepare).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Run the video step' }));
+  expect(onPrepare.mock.calls[1][0]).toMatchObject({ strategy: 'edit', picture: { path: '/out/raw/edit.png' } });
+});
+
+it('frees the video buttons when Generate refuses the first step', async () => {
+  const { report } = await runBothSteps();
+  report({ n: 1, error: 'refused' });
+  expect(bothButton().disabled).toBe(false);
+});
+
+it('does not take the edited frame of one clip for another clip chosen meanwhile', async () => {
+  const { onPrepare, report } = await runBothSteps();
+  report({ n: 1, run: { state: 'running' } });
+  picks = ['/clips/other.mp4'];
+  fireEvent.click(screen.getByRole('button', { name: 'Choose… picture to change' }));
+  await screen.findByText(/Video other\.mp4/);
+  report({ n: 1, run: frameDone });
+  expect(document.querySelector('[data-wizard-edited-frame]')).toBeNull();
+  expect(onPrepare).toHaveBeenCalledTimes(1);
+});
+
+it('a clip that is read slowly does not replace the picture chosen after it', async () => {
+  models = [qwenFull, ltx]; ui();
+  let answer!: () => void; const slow = new Promise<void>(r => { answer = r; });
+  const normal = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (c, a) => { if (c === 'native_analysis_frames_open') await slow; return normal(c, a); });
+  picks = ['/clips/street.mp4', '/pics/cat.png'];
+  const choose = await screen.findByRole('button', { name: 'Choose… picture to change' });
+  fireEvent.click(choose);
+  await waitFor(() => expect(calls('native_analysis_frames_open')).toHaveLength(1));
+  fireEvent.click(choose);
+  await screen.findByRole('img', { name: 'cat.png' });
+  answer();
+  await new Promise(r => setTimeout(r, 30));
+  expect(screen.queryByRole('img', { name: 'clip-first.png' })).toBeNull();
+  expect(screen.getByRole('img', { name: 'cat.png' })).toBeTruthy();
+  expect(document.querySelector('[data-wizard-clip-reading]')).toBeNull();
+});
+
+it('a file that is refused does not cancel the clip that is still being read', async () => {
+  models = [qwenFull, ltx]; ui();
+  let answer!: () => void; const slow = new Promise<void>(r => { answer = r; });
+  const normal = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (c, a) => { if (c === 'native_analysis_frames_open') await slow; return normal(c, a); });
+  picks = ['/clips/street.mp4', '/docs/notes.txt'];
+  const choose = await screen.findByRole('button', { name: 'Choose… picture to change' });
+  fireEvent.click(choose);
+  await waitFor(() => expect(calls('native_analysis_frames_open')).toHaveLength(1));
+  fireEvent.click(choose);
+  await screen.findByRole('alert');
+  answer();
+  await screen.findByRole('img', { name: 'clip-first.png' });
+  expect(document.querySelector('[data-wizard-clip-reading]')).toBeNull();
+});
+
 it('without a model for any video method the video step says so and stays closed', async () => {
   models = [qwenFull];
   ui();

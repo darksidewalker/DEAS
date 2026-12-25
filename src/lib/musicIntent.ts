@@ -81,6 +81,8 @@ export interface MusicBase { readonly audioEnhance?:AudioEnhanceIntent;
  readonly seed:number; readonly maxDuration:number;
  readonly steps:number; readonly cfg:number; readonly sampler:string; readonly scheduler:string;
  readonly generation:MusicGenerationSettings; readonly outputPrefix:string;
+ /** Separate files (`UNETLoader` + `CLIPLoader` type yue2 + `VAELoader`): `checkpoint` then names the diffusion model. Omitted for the all-in-one checkpoint. */
+ readonly diffusion?:{textEncoder:string;vae:string;textEncoder2?:never};
  readonly options?:never; readonly loras?:never;
 }
 export type Yue2MusicIntentV1=MusicBase&(

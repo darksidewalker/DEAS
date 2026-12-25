@@ -578,6 +578,12 @@ impl CachedMetadata {
         }
     }
 
+    /// Same file by stamp, or same content by hash. Without a hash only the size can tell.
+    fn describes(&self, stamp: &SourceFingerprint, sha256: &str) -> bool {
+        self.source.as_ref() == Some(stamp)
+            || self.size == stamp.size && self.sha256.as_deref().is_none_or(|own| own == sha256)
+    }
+
     fn declaration(stamp: &SourceFingerprint) -> Self {
         Self {
             sha256: None,
@@ -589,6 +595,15 @@ impl CachedMetadata {
             trigger_words: None,
             autov3: None,
         }
+    }
+
+    /// Holds something the person entered by hand.
+    fn typed(&self) -> bool {
+        self.trigger_words.is_some()
+            || self
+                .civitai
+                .as_ref()
+                .is_some_and(|c| c.matched_by == Some(CivitaiMatch::Manual))
     }
 
     fn model_info(&self) -> Option<ModelInfo> {
@@ -930,7 +945,7 @@ pub(crate) fn validate_selected_context(
                 });
                 let checkpoint_parts = !expected.starts_with("ace-step")
                     || field != "checkpoints"
-                    || crate::model_families::ace_checkpoint_has_companions(
+                    || crate::model_families::checkpoint_has_companions(
                         &source.dir.path.join(&source.name),
                     );
                 source.verify()?;
@@ -984,6 +999,52 @@ pub(crate) fn relay_vsr_selected_scale(
     })
 }
 
+/// Whether two listed names of one allowlist field are the same model file: one path, a link to it,
+/// or a copy with the same content (only files of equal size are read).
+pub(crate) fn same_selected_file(roots: &[PathBuf], field: &str, a: &str, b: &str) -> bool {
+    let find = |name: &str| {
+        let parts: Vec<_> = name.split(['/', '\\']).collect();
+        if parts
+            .iter()
+            .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(':'))
+        {
+            return None;
+        }
+        let categories = crate::model_check::categories(field);
+        roots.iter().find_map(|root| {
+            crate::settings::model_locations(root)
+                .into_iter()
+                .filter(|(category, _)| categories.contains(category))
+                .map(|(_, base)| parts.iter().fold(base, |p, part| p.join(part)))
+                .find(|path| path.is_file())
+        })
+    };
+    let (Some(a), Some(b)) = (find(a), find(b)) else {
+        return false;
+    };
+    let same_path = matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    same_path || same_content(&a, &b).unwrap_or(false)
+}
+
+fn same_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let mut left = a.metadata()?.len();
+    if left != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut x, mut y) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    while left > 0 {
+        let n = left.min(x.len() as u64) as usize;
+        a.read_exact(&mut x[..n])?;
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        left -= n as u64;
+    }
+    Ok(true)
+}
+
 /// `Some(false)` when the named text-projection file is a readable safetensors without the LTX
 /// projection weights; `None` when it is not found or its header cannot tell.
 pub(crate) fn ltx_text_projection_selected(roots: &[PathBuf], name: &str) -> Option<bool> {
@@ -1032,6 +1093,30 @@ pub(crate) fn text_encoder_width_selected(roots: &[PathBuf], name: &str) -> Opti
     })
 }
 
+/// Block count and key prefix of a selected YuE2 file found in DEAS's model roots (header only).
+pub(crate) fn yue2_layers_selected(
+    roots: &[PathBuf],
+    field: &str,
+    name: &str,
+) -> Option<(u64, bool)> {
+    let parts: Vec<_> = name.split(['/', '\\']).collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(':'))
+    {
+        return None;
+    }
+    let categories = crate::model_check::categories(field);
+    roots.iter().find_map(|root| {
+        crate::settings::model_locations(root)
+            .into_iter()
+            .filter(|(category, _)| categories.contains(category))
+            .map(|(_, base)| parts.iter().fold(base, |p, part| p.join(part)))
+            .find(|path| path.is_file())
+            .and_then(|path| crate::model_families::yue2_layers(&path))
+    })
+}
+
 fn describe(category: &str, base: &Path, path: &Path) -> Result<LocalModel, String> {
     let shown = path
         .to_str()
@@ -1075,8 +1160,10 @@ fn describe(category: &str, base: &Path, path: &Path) -> Result<LocalModel, Stri
     let structural_integrity = defect.map(|d| d.is_none());
     let integrity = defect.flatten().map(str::to_owned);
     let misplaced_all_in_one = category != "checkpoints"
-        && family.as_deref().is_some_and(|f| f.starts_with("ace-step"))
-        && crate::model_families::ace_checkpoint_has_companions(&header_path);
+        && family
+            .as_deref()
+            .is_some_and(crate::model_families::runs_whole_or_split)
+        && crate::model_families::checkpoint_has_companions(&header_path);
     source.verify()?;
     if let Some(cache) = &cache {
         let current = Source::open(path)?;
@@ -1467,13 +1554,18 @@ fn prepare(model_path: &Path) -> Result<Prepared, String> {
         }
     }
     let expected = cache.as_ref().map(|(stamp, _)| stamp.clone());
-    let current = cache
-        .map(|(_, c)| c)
-        .filter(|c| c.source.as_ref() == Some(&source.stamp));
-    let sha256 = match current.as_ref().and_then(|c| c.sha256.clone()) {
+    let current = cache.map(|(_, c)| c);
+    let sha256 = match current
+        .as_ref()
+        .filter(|c| c.source.as_ref() == Some(&source.stamp))
+        .and_then(|c| c.sha256.clone())
+    {
         Some(sha256) => sha256,
         None => source.hash()?,
     };
+    // A copied or moved file has a new stamp but the same content: what is known about it, and
+    // what the person typed for it, stays.
+    let current = current.filter(|c| c.describes(&source.stamp, &sha256));
     source.verify()?;
     let foreign = identify::foreign_sidecars(&source, &sha256);
     Ok(Prepared {
@@ -1818,6 +1910,20 @@ async fn complete(
     .map_err(|_| "Cache publication task failed")?
 }
 
+/// Size and modification time of a model file, for callers that only need to notice a replacement.
+pub(crate) fn model_stamp(path: &Path) -> Option<String> {
+    if !path.is_absolute() || !is_model(path) {
+        return None;
+    }
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(format!("{}-{}", meta.len(), modified.as_nanos()))
+}
+
 fn model_category(path: &Path) -> Result<(&str, &Path), String> {
     let base = path
         .ancestors()
@@ -1847,7 +1953,7 @@ fn write_family(path: &Path, family: Option<&str>) -> Result<LocalModel, String>
     if let Some(family) = family {
         crate::model_families::validate_override(category, family)?;
     }
-    let source = Source::open(path)?;
+    let mut source = Source::open(path)?;
     let old = source.dir.cache(&format!("{}{SIDECAR}", source.name))?;
     if family.is_some() {
         if let Some((_, cache)) = &old {
@@ -1856,11 +1962,25 @@ fn write_family(path: &Path, family: Option<&str>) -> Result<LocalModel, String>
             }
         }
     }
-    let mut cache = old
-        .as_ref()
-        .filter(|(_, c)| c.source.as_ref() == Some(&source.stamp))
-        .map(|(_, c)| c.clone())
-        .unwrap_or_else(|| CachedMetadata::declaration(&source.stamp));
+    let mut cache = match old.as_ref().map(|(_, c)| c) {
+        Some(c) if c.source.as_ref() == Some(&source.stamp) => c.clone(),
+        // Moved or copied since: read the file once rather than drop what the person typed.
+        Some(c) if c.typed() && c.size == source.stamp.size => {
+            let sha256 = match c.sha256 {
+                Some(_) => source.hash()?,
+                None => String::new(),
+            };
+            if c.describes(&source.stamp, &sha256) {
+                CachedMetadata {
+                    source: Some(source.stamp.clone()),
+                    ..c.clone()
+                }
+            } else {
+                CachedMetadata::declaration(&source.stamp)
+            }
+        }
+        _ => CachedMetadata::declaration(&source.stamp),
+    };
     cache.family_override = family.map(str::to_owned);
     publish_cache(&source, &old.map(|(stamp, _)| stamp), &cache, || {})?;
     let model = describe(category, base, path)?;
@@ -2140,7 +2260,7 @@ pub async fn native_models_scan(
         let not_offered = headers + unreadable + no_component;
         if not_offered > 0 {
             let line = format!(
-                "INFO: Library index operation=scan indexed={} notOffered={} reasons=noModelHeaders:{},metadataUnreadable:{},noLoaderComponent:{}",
+                "INFO: Library index operation=list indexed={} notOffered={} reasons=noModelHeaders:{},metadataUnreadable:{},noLoaderComponent:{}",
                 models.len(),
                 not_offered,
                 headers,
@@ -2156,6 +2276,19 @@ pub async fn native_models_scan(
         }
     }
     result
+}
+/// Catalog cards mark CivitAI models already on this PC from the saved Library snapshot.
+#[tauri::command]
+pub async fn native_models_civitai_ids(
+    app: tauri::AppHandle,
+    root: String,
+) -> Result<Vec<u64>, String> {
+    let directory = index::directory(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        index::saved_civitai_ids(&directory, PathBuf::from(root))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn native_model_info(
@@ -2529,6 +2662,27 @@ mod tests {
         drop(source);
         // Cleanup is allowed only through the still-verified target, not the retargeted alias.
         assert_no_owned_temps(&first.path().join("checkpoints"));
+    }
+
+    #[test]
+    fn one_lora_under_two_names_is_the_same_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("loras");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for (name, bytes) in [
+            ("turbo.safetensors", b"turbo weights"),
+            ("sub/copy.safetensors", b"turbo weights"),
+            ("other.safetensors", b"other weights"),
+        ] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let roots = [root.path().to_path_buf()];
+        let same = |a: &str, b: &str| same_selected_file(&roots, "loras", a, b);
+        assert!(same("turbo.safetensors", "turbo.safetensors"));
+        assert!(same("turbo.safetensors", "sub\\copy.safetensors"));
+        assert!(!same("turbo.safetensors", "other.safetensors"));
+        assert!(!same("turbo.safetensors", "missing.safetensors"));
+        assert!(!same("turbo.safetensors", "../loras/turbo.safetensors"));
     }
 
     #[test]
@@ -3628,6 +3782,63 @@ mod tests {
         );
         assert_eq!(std::fs::read(&victim).unwrap(), json.as_bytes());
         assert_eq!(std::fs::read(&path).unwrap(), b"model");
+    }
+
+    /// What a move to another drive does to a file: same content, new stamp.
+    fn restamp(path: &Path, seconds_ago: u64) {
+        let before = Source::open(path).unwrap().stamp;
+        let bytes = std::fs::read(path).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(seconds_ago))
+            .unwrap();
+        drop(file);
+        assert_ne!(Source::open(path).unwrap().stamp, before);
+    }
+
+    #[tokio::test]
+    async fn typed_trigger_words_and_links_survive_a_moved_file() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("loras");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("a.pt");
+        let words = Some(vec!["my words".to_owned()]);
+        let stored = |path: &Path| {
+            let source = Source::open(path).unwrap();
+            let name = format!("{}{SIDECAR}", source.name);
+            source.dir.cache(&name).unwrap().unwrap().1
+        };
+        for fetched_before in [true, false] {
+            std::fs::write(&path, b"model").unwrap();
+            let _ = std::fs::remove_file(sidecar(&path));
+            let source = Source::open(&path).unwrap();
+            let mut cache = CachedMetadata::declaration(&source.stamp);
+            if fetched_before {
+                let mut info = fixture_info(&path);
+                info.civitai = Some(serde_json::from_value(serde_json::json!({"modelId":1,"versionId":2,"name":"Fixture","version":"v1","modelType":"LORA","category":"loras","nsfw":false,"trainedWords":[],"matchedBy":"manual"})).unwrap());
+                cache = CachedMetadata::from_info(&info);
+            }
+            cache.trigger_words = words.clone();
+            publish_cache(&source, &None, &cache, || {}).unwrap();
+            drop(source);
+
+            restamp(&path, 1_000);
+            write_family(&path, Some("sdxl")).unwrap();
+            assert_eq!(stored(&path).trigger_words, words, "{fetched_before}");
+            write_family(&path, None).unwrap();
+            restamp(&path, 2_000);
+            fetch_fixture(&path, || {}).await.unwrap();
+            let kept = stored(&path);
+            assert_eq!(kept.trigger_words, words, "{fetched_before}");
+            assert_eq!(kept.civitai.is_some(), fetched_before);
+
+            // Another model under the same name, even of the same size, inherits nothing.
+            std::fs::write(&path, b"other").unwrap();
+            fetch_fixture(&path, || {}).await.unwrap();
+            let fresh = stored(&path);
+            assert_eq!(fresh.trigger_words, None);
+            assert!(fresh.civitai.is_none());
+        }
     }
 
     async fn fetch_fixture(

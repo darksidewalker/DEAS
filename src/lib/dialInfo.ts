@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { DIAL_BLEND_STEPS, DIAL_LEVEL, DIAL_SLIDER, DIAL_STEP, dialName, isDialFile } from './dials';
+import { DIAL_BLEND_STEPS, DIAL_FAMILY_H3, DIAL_LEVEL, DIAL_SLIDER, DIAL_STEP, dialName, isDialFile } from './dials';
 
 /**
  * What a dial file says about itself (docs/DIALS.md): side labels, description, notes, useful and overcook strengths, evidence and
@@ -82,13 +82,11 @@ export function parseDialCatalog(v:unknown):DialInfoMap|null {
  return out;
 }
 
-/** The pack's name for the family of the MiniMax H3 video and image models (`core.TEXT_PATHS`, `DEFAULT_FAMILY`; ComfyUI-MAINodes 382f640). */
-export const DIAL_FAMILY_H3='MiniMax H3';
 /**
- * The catalog says this dial was made for another model family: the node refuses it on a MiniMax H3 model (`core.check_family`), so Studio does
- * not offer it there. False without an entry or a recorded family: then nothing is known and the dial stays offered.
+ * The catalog says this dial was made for another model family than `model` (the pack's name): the node refuses it there (`core.check_family`),
+ * so Studio does not offer it. False without an entry or a recorded family: then nothing is known and the dial stays offered.
  */
-export const dialOtherFamily=(info?:DialInfo)=>!!info?.family&&info.family!==DIAL_FAMILY_H3;
+export const dialOtherFamily=(info?:DialInfo,model=DIAL_FAMILY_H3)=>!!info?.family&&info.family!==model;
 /**
  * The catalog says this is a pre-refiner dial. The node runs time curves on post-refiner dials only (`timecurve.apply_rack`: "time curves support
  * post-refiner dials only; pre-refiner rows cannot vary over time"); a constant row of it runs. False when the catalog does not say.
@@ -97,19 +95,19 @@ export const dialNoCurve=(info?:DialInfo)=>info?.mode==='pre';
 /** The dial names of `map` that take no time curve, for `dialCurveConflicts`; undefined without a catalog. */
 export const dialNoCurveNames=(map?:DialInfoMap)=>map?Object.keys(map).filter(d=>dialNoCurve(map[d])):undefined;
 const up=(v:number)=>Math.min(DIAL_LEVEL,Math.ceil(Math.round(v/DIAL_STEP*1e6)/1e6)*DIAL_STEP);
-const reach=(s:DialSide|undefined)=>+Math.max(DIAL_SLIDER,up(s?.overcook??(s?.useful??0)*1.5)).toFixed(2);
+const reach=(s:DialSide|undefined,least:number)=>+Math.max(least,up(s?.overcook??(s?.useful??0)*1.5)).toFixed(2);
 /**
- * Slider reach per side: at least ±3, else up to the side's overcook strength, or one and a half times its useful strength when no
+ * Slider reach per side: at least ±`least` (3, on the image families 8), else up to the side's overcook strength, or one and a half times its useful strength when no
  * overcook is recorded. The number field beside the slider keeps the full ±20.
  */
-export function dialSliderRange(info?:DialInfo):{min:number;max:number} {
- return {min:-reach(info?.neg),max:reach(info?.pos)};
+export function dialSliderRange(info?:DialInfo,least=DIAL_SLIDER):{min:number;max:number} {
+ return {min:-reach(info?.neg,least),max:reach(info?.pos,least)};
 }
 export interface DialMark { side:'neg'|'pos'; kind:'useful'|'overcook'; value:number; strength:number; at:number }
 /** The recorded useful and overcook strengths as ticks: `strength` signed, `at` the fraction along the slider (0 = left end). */
-export function dialMarks(info?:DialInfo):DialMark[] {
+export function dialMarks(info?:DialInfo,least=DIAL_SLIDER):DialMark[] {
  if(!info)return [];
- const {min,max}=dialSliderRange(info);
+ const {min,max}=dialSliderRange(info,least);
  return (['neg','pos'] as const).flatMap(s=>(['useful','overcook'] as const).flatMap(kind=>{
   const value=info[s][kind];
   if(value===null)return [];

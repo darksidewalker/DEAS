@@ -212,6 +212,37 @@ test('the TVE panel names the running audio stage instead of the finished video 
   vi.useRealTimers();
 });
 
+test('the TVE panel keeps following its job after one unclear answer, and stops when the job is gone', async () => {
+  vi.useFakeTimers();
+  try {
+    const job = { id: 'j3', baseUrl: 'http://127.0.0.1:7801/', promptId: 'p', outputs: [], error: null, generationReady: false };
+    const answers = [[{ ...job, state: 'unknown' }], [{ ...job, state: 'running' }], []];
+    let polls = 0;
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === 'native_audio_enhance_install_status') return { running: false, mode: '', stage: '', downloaded: 0, total: 0 };
+      if (command === 'native_recipe_prerequisites') return { baseUrl: 'http://127.0.0.1:7801/', recipeId: 'checkpoint-text-to-image-diagnostic', version: 1, allowlist: { nodes: ['DaSiWa_RTX_UpscalerRefiner'], checkpoints: [], loras: [], images: [], samplers: [], schedulers: [], upscaleModels: [] }, missingNodes: [], generationReady: false };
+      if (command === 'native_workbench_current') return { jobs: [], preparing: 0, capacity: 1, stopAvailable: false, admissionEpoch: 4, stopping: false };
+      if (command === 'native_video_post_upload') return 'deas-input-1.mp4';
+      if (command === 'native_workbench_run') return { ...job, state: 'queued' };
+      if (command === 'native_workbench_poll') return { jobs: answers[Math.min(polls++, 2)], preparing: 0, capacity: 1, stopAvailable: true, admissionEpoch: 4, stopping: false };
+      throw new Error(`unexpected ${command}`);
+    });
+    render(<I18nProvider><TveBackendEnhance endpoint="http://127.0.0.1:7801/" source={source}/></I18nProvider>);
+    const state = () => document.querySelector('[data-tve-enhance-job]')?.getAttribute('data-state');
+    fireEvent.click(document.querySelector('[data-tve-post="denoise"]')!);
+    await act(async () => { fireEvent.click(document.querySelector('[data-tve-enhance]')!); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(state()).toBe('unknown');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(state()).toBe('running');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(state()).toBe('unknown');
+    const asked = polls;
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(polls).toBe(asked);
+  } finally { vi.useRealTimers(); }
+});
+
 test('the TVE panel polls its own job and shows the backend failure', async () => {
   vi.useFakeTimers();
   const job = { id: 'j1', baseUrl: 'http://127.0.0.1:7801/', promptId: 'p', outputs: [], error: null, generationReady: false };
@@ -444,4 +475,40 @@ test('streamed TVE RelayVSR needs the updated stream saver; with an RTX stage th
   fireEvent.click(document.querySelector('[data-tve-post="deblur"]')!);
   expect(document.querySelector('[data-tve-enhance]')).toHaveProperty('disabled', false);
   expect(document.querySelector('[data-tve-relay-blocked]')).toBeNull();
+});
+
+const rtxNodes = ['DaSiWa_RTX_UpscalerRefiner', 'DaSiWa_RTX_FrameGeneration', 'DaSiWa_SeamlessLoop', 'FrameInterpolate'];
+test('a backend installed for another card than NVIDIA does not offer RTX although its nodes are listed', () => {
+  const allow = { nodes: rtxNodes, rtxHardware: false, frameInterpolationModels: ['rife.safetensors'] } as never;
+  const changes: ReturnType<typeof fromVideoPost>[] = [];
+  const view = render(<I18nProvider><TvePostControls value={defaultTve} onChange={v => changes.push(v)} allow={allow}/></I18nProvider>);
+  expect(document.querySelector('[data-tve-post="denoise"]')).toBeNull();
+  expect(document.querySelector('[data-tve-post="rtxUnavailable"]')!.textContent).toContain('needs an NVIDIA graphics card');
+  fireEvent.click(document.querySelector('[data-tve-post="frameGenEnabled"]')!);
+  expect(changes.at(-1)).toMatchObject({ frameGen: true, engine: 'rife' });
+  view.rerender(<I18nProvider><TvePostControls value={{ ...defaultTve, frameGen: true, engine: 'rife', loop: true }} onChange={() => undefined} allow={allow}/></I18nProvider>);
+  for (const key of ['engine', 'loopBackend']) expect([...document.querySelectorAll(`[data-tve-post="${key}"] option`)].map(o => (o as HTMLOptionElement).value)).toEqual(['rife']);
+  // A stage remembered from an NVIDIA card can only be switched off.
+  view.rerender(<I18nProvider><TvePostControls value={{ ...defaultTve, denoise: true }} onChange={v => changes.push(v)} allow={allow}/></I18nProvider>);
+  expect(document.querySelector('[data-tve-post="deblur"]')).toHaveProperty('disabled', true);
+  fireEvent.click(document.querySelector('[data-tve-post="denoise"]')!);
+  expect(changes.at(-1)).toMatchObject({ denoise: false });
+  // The same nodes on an NVIDIA plan, or without a statement about the card, stay offered.
+  for (const rtxHardware of [true, undefined]) {
+    view.rerender(<I18nProvider><TvePostControls value={defaultTve} onChange={() => undefined} allow={{ nodes: rtxNodes, rtxHardware } as never}/></I18nProvider>);
+    expect(document.querySelector('[data-tve-post="denoise"]')).toHaveProperty('disabled', false);
+    expect(document.querySelector('[data-tve-post="rtxUnavailable"]')).toBeNull();
+  }
+});
+test('a remembered RTX stage blocks the TVE run on another card and says so', async () => {
+  localStorage.setItem('deas.pref.studio.tve.post', JSON.stringify({ ...defaultTve, rtxUpscale: true }));
+  vi.mocked(invoke).mockImplementation(async command => {
+    if (command === 'native_recipe_prerequisites') return { baseUrl: 'http://127.0.0.1:7801/', allowlist: { nodes: rtxNodes, checkpoints: [], samplers: [], schedulers: [], rtxHardware: false }, resources: [], warnings: [] };
+    if (command === 'native_audio_enhance_install_status') return { running: false, mode: '', stage: '', downloaded: 0, total: 0 };
+    return { clean: true, deep: true, stems: true, cuda: true };
+  });
+  await act(async () => { render(<I18nProvider><TveBackendEnhance endpoint="http://127.0.0.1:7801/" source={source}/></I18nProvider>); });
+  await act(async () => { fireEvent.focus(document.querySelector('[data-tve-post="upscaleModel"]')!); });
+  expect(document.querySelector('[data-tve-rtx-blocked]')).not.toBeNull();
+  expect(document.querySelector('[data-tve-enhance]')).toHaveProperty('disabled', true);
 });

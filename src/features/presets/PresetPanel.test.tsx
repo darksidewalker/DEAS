@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { PresetPanel } from './PresetPanel';
 import { I18nProvider } from '../../i18n/I18nProvider';
-import { isBoolean, usePref, type Valid } from '../../lib/preferences';
+import { isBoolean, isString, usePref, type Valid } from '../../lib/preferences';
 vi.mock('@tauri-apps/api/core',()=>({isTauri:()=>true,invoke:vi.fn()}));
 beforeEach(()=>{localStorage.clear();localStorage.setItem('deas.locale.v1','en');vi.resetAllMocks();HTMLDialogElement.prototype.showModal??=function(this:HTMLDialogElement){this.open=true;};});
 afterEach(cleanup);
@@ -103,4 +103,20 @@ test('Shift+F10 opens the menu and Escape returns focus to the tile',async()=>{
  await waitFor(()=>expect(document.activeElement).toBe(within(menu).getByRole('menuitem',{name:'Apply'})));
  fireEvent.keyDown(menu,{key:'Escape'});
  expect(screen.queryByRole('menu')).toBeNull();expect(document.activeElement).toBe(tile);
+});
+test('a preset saved with the custom variables by an older version applies, and Edit neither rejects nor drops them',async()=>{
+ const key='studio.run.customVariables',library=JSON.stringify({color:['green']});
+ const saved=store([{name:'Old',settings:{[key]:library,'studio.run.post':true}}]);
+ function Variables(){usePref(key,'{}',isString);return null;}
+ render(<I18nProvider><Controls/><Variables/><PresetPanel disabled={false}/></I18nProvider>);
+ expect((await screen.findByRole('button',{name:/Old/})).textContent).toContain('1');
+ fireEvent.click(within(await menuFor('Old')).getByRole('menuitem',{name:'Apply'}));
+ expect(screen.queryByRole('alert')).toBeNull();expect(live.post).toBe(true);
+ fireEvent.click(within(await menuFor('Old')).getByRole('menuitem',{name:'Edit…'}));
+ const dialog=screen.getByRole('dialog',{name:'Edit preset'});
+ expect(dialog.textContent).not.toContain('Not used by this version');
+ expect(within(dialog).getAllByRole('listitem')).toHaveLength(1);
+ fireEvent.change(within(dialog).getByRole('textbox',{name:'Preset name'}),{target:{value:'Renamed'}});
+ fireEvent.click(within(dialog).getByRole('button',{name:'Save changes'}));
+ await waitFor(()=>expect(saved()).toEqual([{name:'Renamed',settings:{[key]:library,'studio.run.post':true}}]));
 });

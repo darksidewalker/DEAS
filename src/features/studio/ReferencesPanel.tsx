@@ -6,7 +6,7 @@ import { ReferenceActionButton } from './ReferenceActionButton';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
-import { describeMedia, dropCssPoint, draggedItem, itemFromEntry, MEDIA_DRAG, normalizedMediaPath, pastedPictures, pasteToInput, relativeMediaPath, type MediaItem } from '../../lib/media';
+import { describeMedia, dropCssPoint, draggedItem, itemFromEntry, MEDIA_DRAG, normalizedMediaPath, pastedPictures, pasteToInput, relativeMediaPath, sameMediaPath, type MediaItem } from '../../lib/media';
 import type { RefModEntry } from '../../lib/jobs';
 import { labelCharacters, readPeopleBoxes, type PeopleBox, type H3Reference } from '../../lib/forge';
 import type { H3Context } from '../forge/ForgeButton';
@@ -14,7 +14,8 @@ import {PeopleBoxes} from './PeopleBoxes';
 import {PeopleDetector} from './PeopleDetector';
 import {ReferenceMedia} from './ReferenceMedia';
 import {ReferenceEditorDialog} from './ReferenceEditorDialog';
-import {RefModCreate} from './RefModCreate';
+import {RefModCreate,type RefModBackend} from './RefModCreate';
+import {RefModContent} from './RefModContent';
 import {ReferenceThumbnail} from './ReferenceThumbnail';
 
 /** A Multi-reference → Video pick: LTX uses images at a second with a guide strength; H3 (REF2VA) also takes videos/audio, optionally trimmed (seconds). */
@@ -103,7 +104,7 @@ export const refsProblem=(refs:VideoRef[])=>{
 /** A RefMod row (saved REF2VA reference in `models/refmods`); its Director slot is its position + 1. */
 export interface RefMod { name:string; strength:number; description:string; /** Library media kinds; unknown for rows loaded from a pack until the library is read. */ kinds?:string[] }
 /** A reference to add; omitted fields take the defaults (picture-only video, untrimmed). */
-export type RefAdd={item:MediaItem}&Partial<Pick<VideoRef,'mediaMode'|'trimStart'|'trimEnd'|'label'|'instructions'|'keep'|'drop'|'who'|'whoAxis'|'boxes'>>;
+export type RefAdd={item:MediaItem}&Partial<Pick<VideoRef,'mediaMode'|'trimStart'|'trimEnd'|'label'|'instructions'|'keep'|'drop'|'who'|'whoAxis'|'boxes'|'description'>>;
 const PACK='dasiwa_minimax_h3_reference_pack';
 const rank={image:0,video:1,audio:2} as Record<string,number>;
 
@@ -170,7 +171,7 @@ export function ReferencePeople({r,label,onChange,endpoint,root,inputRoot,output
 }
 
 type AssignedFrames={first:MediaItem|null;last:MediaItem|null;onRemove:(role:'first'|'last')=>void};
-export interface ReferencesPanelProps { manager?:boolean;assignment?:ReactNode;frames?:AssignedFrames;endpoint?:string; root?:string; refs:VideoRef[]; onChange:(refs:VideoRef[])=>void; family:'ltx-2'|'minimax-h3'|'minimax-h3-hyperflow'; /** Video length: LTX reference seconds stay inside it. */ seconds:number; /** Adds references in order (dropped tiles/files, loaded packs); `replace` starts from an empty list. */ onAdd:(adds:RefAdd[],replace?:boolean)=>boolean|void; /** Optional atomic pack application; rows are the final RefMod list. */ onPack?:(adds:RefAdd[],rows:RefMod[],replace:boolean)=>boolean|void; /** ComfyUI input folder: Director packs name files relative to it. */ inputRoot?:string; outputRoot?:string; label:(r:VideoRef,i:number)=>string; /** Append a Director label such as `<Picture 1>` to the prompt. */ onInsert:(label:string)=>void; /** H3 RefMod rows (Director slots 1–8 in order). */ refmods?:RefMod[]; onRefmods?:(rows:RefMod[])=>void; /** Reads the backend's RefMod library on demand. */ library?:()=>Promise<RefModEntry[]>; /** Enables *Create RefMod*: the H3 VAEs, the library files a missing one is filled from, and the upload into the backend input folder. */ refmodCreate?:{vae:string;audioVae:string;vaes?:string[];audioVaes?:string[];modelsDir?:string;upload:(path:string)=>Promise<string>} }
+export interface ReferencesPanelProps { manager?:boolean;assignment?:ReactNode;frames?:AssignedFrames;endpoint?:string; root?:string; refs:VideoRef[]; onChange:(refs:VideoRef[])=>void; family:'ltx-2'|'minimax-h3'|'minimax-h3-hyperflow'; /** Video length: LTX reference seconds stay inside it. */ seconds:number; /** Adds references in order (dropped tiles/files, loaded packs); `replace` starts from an empty list. */ onAdd:(adds:RefAdd[],replace?:boolean)=>boolean|void; /** Optional atomic pack application; rows are the final RefMod list. */ onPack?:(adds:RefAdd[],rows:RefMod[],replace:boolean)=>boolean|void; /** ComfyUI input folder: Director packs name files relative to it. */ inputRoot?:string; outputRoot?:string; label:(r:VideoRef,i:number)=>string; /** Append a Director label such as `<Picture 1>` to the prompt. */ onInsert:(label:string)=>void; /** H3 RefMod rows (Director slots 1–8 in order). */ refmods?:RefMod[]; onRefmods?:(rows:RefMod[])=>void; /** Reads the backend's RefMod library on demand. */ library?:()=>Promise<RefModEntry[]>; /** Enables *Create RefMod*: the H3 VAEs, the library files a missing one is filled from, and the upload into the backend input folder. */ refmodCreate?:RefModBackend }
 /** Multi-reference → Video editor in Director lanes; used inside the References overlay. */
 export function ReferencesPanel({manager=false,assignment,frames,endpoint='',root,refs,onChange,family,seconds,label,onAdd,onPack,onInsert,inputRoot,outputRoot,refmods=[],onRefmods,library,refmodCreate}:ReferencesPanelProps){
  const {t}=useI18n();const headerTools=useContext(ReferenceHeaderTools);
@@ -220,6 +221,7 @@ export function ReferencesPanel({manager=false,assignment,frames,endpoint='',roo
  // RefMod library: read on demand (a backend round trip), then picked from a list.
  const [entries,setEntries]=useState<RefModEntry[]|null>(null);const [pick,setPick]=useState('');
  const [creating,setCreating]=useState(false);
+ const [showing,setShowing]=useState(''); // saved RefMod whose contents dialog is open
  const readLibrary=(select?:string)=>{setError('');library?.().then(list=>{setEntries(list);setPick(select&&list.some(e=>e.name===select)?select:list[0]?.name??'');
   // Rows from a pack learn their media kinds here (the prefill needs them).
   if(refmods.some(r=>!r.kinds))onRefmods?.(refmods.map(r=>({...r,kinds:r.kinds??list.find(e=>e.name===r.name)?.kinds})));},e=>setError(String(e)));};
@@ -301,15 +303,15 @@ export function ReferencesPanel({manager=false,assignment,frames,endpoint='',roo
   </li>)}</ul>
  </section>;
  const [editingMod,setEditingMod]=useState<{slot:number;name:string}|null>(null);
- useEffect(()=>{if(creating||editingMod)setAudioPreview(null);},[creating,editingMod]);
+ useEffect(()=>{if(creating||editingMod||showing)setAudioPreview(null);},[creating,editingMod,showing]);
  const mod=editingMod&&refmods[editingMod.slot]?.name===editingMod.name?refmods[editingMod.slot]:null;
  const managerMods=<section className="reference-manager-pane reference-manager-mods" data-refmods aria-label={t('studio.run.video.refmods')}>
   <header className="reference-pane-heading"><h3>{t('studio.run.video.refmods')}</h3><span className="reference-count">{`${refmods.length} / 8`}</span></header>
-  <div className="reference-mod-tools"><div>{entries===null?<button type="button" className="wb-dock-action" disabled={!library} onClick={()=>readLibrary()}>{t('studio.run.video.refmodsRead')}</button>:entries.length===0?<span>{t('studio.run.video.refmodsNone')}</span>:<><select aria-label={t('studio.run.video.refmods')} value={pick} onChange={e=>setPick(e.target.value)}>{entries.map(e=><option key={e.name} value={e.name}>{e.name} ({e.kinds.join(' + ')})</option>)}</select><button type="button" className="wb-dock-action" disabled={!pick||refmods.length>=8} onClick={()=>onRefmods?.([...refmods,{name:pick,strength:1,description:entries.find(e=>e.name===pick)?.description??'',kinds:entries.find(e=>e.name===pick)?.kinds}])}>{t('studio.run.video.refmodAdd')}</button></>}</div>
+  <div className="reference-mod-tools"><div>{entries===null?<button type="button" className="wb-dock-action" disabled={!library} onClick={()=>readLibrary()}>{t('studio.run.video.refmodsRead')}</button>:entries.length===0?<span>{t('studio.run.video.refmodsNone')}</span>:<><select aria-label={t('studio.run.video.refmods')} value={pick} onChange={e=>setPick(e.target.value)}>{entries.map(e=><option key={e.name} value={e.name}>{e.name} ({e.kinds.join(' + ')})</option>)}</select><button type="button" className="wb-dock-action" disabled={!pick||refmods.length>=8} onClick={()=>onRefmods?.([...refmods,{name:pick,strength:1,description:entries.find(e=>e.name===pick)?.description??'',kinds:entries.find(e=>e.name===pick)?.kinds}])}>{t('studio.run.video.refmodAdd')}</button><ReferenceActionButton kind="preview" data-refmod-contents disabled={!pick||!refmodCreate||!endpoint} label={t('studio.run.video.refmodContentOf',{name:pick})} onClick={()=>setShowing(pick)}/></>}</div>
    {refmodCreate&&endpoint&&<button type="button" className="wb-dock-action" data-refmod-create disabled={!refs.length&&!refmods.length} onClick={()=>setCreating(true)}>{t('studio.run.video.refmodCreate')}</button>}</div>
   <ul className="reference-pane-list">{!refmods.length&&<li className="reference-empty">{t('studio.run.video.referencesEmpty')}</li>}{refmods.map((r,n)=><li key={n} className="wb-ref reference-manager-mod" data-refmod={r.name}>
    <strong title={r.name}><span className="media-mark">{`<RefMod ${n+1}>`}</span><span>{r.name}</span></strong>
-   <div className="reference-mod-actions"><ReferenceActionButton kind="edit" data-edit-refmod={n} label={t('studio.run.video.editReference',{name:r.name})} onClick={()=>setEditingMod({slot:n,name:r.name})}/><ReferenceActionButton kind="remove" label={t('studio.run.video.removeRef',{name:r.name})} onClick={()=>onRefmods?.(refmods.filter((_,m)=>m!==n))}/></div>
+   <div className="reference-mod-actions">{refmodCreate&&endpoint&&<ReferenceActionButton kind="preview" data-refmod-contents-of={r.name} label={t('studio.run.video.refmodContentOf',{name:r.name})} onClick={()=>setShowing(r.name)}/>}<ReferenceActionButton kind="edit" data-edit-refmod={n} label={t('studio.run.video.editReference',{name:r.name})} onClick={()=>setEditingMod({slot:n,name:r.name})}/><ReferenceActionButton kind="remove" label={t('studio.run.video.removeRef',{name:r.name})} onClick={()=>onRefmods?.(refmods.filter((_,m)=>m!==n))}/></div>
    <label><span>{t('studio.run.video.refStrength')}</span><input type="number" aria-label={t('studio.run.video.refStrengthOf',{name:r.name})} min={0.05} max={1} step={0.05} value={r.strength} onChange={e=>setRow(n,{strength:Math.min(1,Math.max(0.05,Number(e.target.value)||1))})}/></label>
    <ReferenceActionButton kind="insert" label={t('studio.run.video.insertLabel',{label:`<RefMod ${n+1}>`})} onClick={()=>onInsert(`<RefMod ${n+1}>`)}/>
   </li>)}</ul>
@@ -379,6 +381,10 @@ export function ReferencesPanel({manager=false,assignment,frames,endpoint='',roo
 
   {creating&&refmodCreate&&<ReferenceEditorDialog name="" heading={t('studio.run.video.refmodCreateTitle')} restoreFocus={()=>box.current?.querySelector<HTMLButtonElement>('[data-refmod-create]')??null} onClose={()=>setCreating(false)}>
    <RefModCreate endpoint={endpoint} refs={refs} tags={tags} saved={refmods.map(r=>r.name)} {...refmodCreate} onSaved={name=>readLibrary(name)}/>
+  </ReferenceEditorDialog>}
+  {showing&&refmodCreate&&endpoint&&<ReferenceEditorDialog name={showing} heading={t('studio.run.video.refmodContentOf',{name:showing})} restoreFocus={()=>null} onClose={()=>setShowing('')}>
+   <RefModContent endpoint={endpoint} name={showing} backend={refmodCreate} accepts={media=>lanes[family].includes(media)} used={path=>refs.some(r=>sameMediaPath(r.item.path,path))}
+    onUse={(item,m)=>onAdd([{item,...(m.sound!==undefined?{mediaMode:'video_audio' as const}:{}),...(m.description?{description:m.description}:{})}])}/>
   </ReferenceEditorDialog>}
   {h3&&editIndex>=0&&<ReferenceEditorDialog name={refs[editIndex].item.name} restoreFocus={()=>Array.from(box.current?.querySelectorAll<HTMLButtonElement>('[data-edit-reference]')??[]).find(b=>b.dataset.editReference===editing)??null} onClose={()=>setEditing(null)}>{editor(refs[editIndex],editIndex)}</ReferenceEditorDialog>}
  </div>;

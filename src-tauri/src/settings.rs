@@ -159,6 +159,10 @@ mod relocation;
 pub use relocation::{move_folders, validate, MoveReport};
 
 pub fn write(root: &Path, folders: Folders) -> Result<Folders, String> {
+    // A file that cannot be read still names the person's folders: repair it, never replace it.
+    read(root).map_err(|e| {
+        format!("{e}. Nothing was changed: repair this file or delete it, then save again")
+    })?;
     relocation::save(root, folders)
 }
 
@@ -253,6 +257,20 @@ pub fn native_files_present(paths: Vec<String>) -> Result<Vec<bool>, String> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_never_replaced() {
+        let tmp = TempDir::new().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        for text in ["{ not json", r#"{"models":"/m","fromANewerVersion":1}"#] {
+            std::fs::write(root.join(FILE), text).unwrap();
+            let error = write(&root, Folders::default()).unwrap_err();
+            assert!(error.contains(FILE) && error.contains("Nothing was changed"));
+            assert_eq!(std::fs::read_to_string(root.join(FILE)).unwrap(), text);
+        }
+        std::fs::remove_file(root.join(FILE)).unwrap();
+        assert!(write(&root, Folders::default()).is_ok());
+    }
 
     #[test]
     fn bom_prefixed_settings_file_still_reads() {

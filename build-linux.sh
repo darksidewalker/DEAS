@@ -3,6 +3,7 @@
 # A plain run uses the fast `local` Cargo profile (thin LTO, parallel codegen; ~4x faster rebuilds, slightly larger binary);
 # --bundle/--release (or DEAS_CARGO_PROFILE=release) use the fully optimised `release` profile that published assets ship with.
 # --release additionally stages a versioned release folder, cross-building Windows with cargo xwin when installed: artifacts/releases/v<version>/
+# It holds the raw executables plus packed copies (.tar.gz for Linux, .7z for Windows when 7z is installed).
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ "${1:-}" = "--release" ]; then
@@ -38,12 +39,22 @@ if { [ "${1:-}" = "--bundle" ] || [ "${1:-}" = "--release" ]; } && command -v pa
 fi
 if [ "${1:-}" = "--release" ]; then
   cp artifacts/deas-linux-amd64 "$S/deas-linux-amd64"
+  # Packed copy for updaters that unpack; the raw file stays for older ones. The archive holds only
+  # the executable and no local user or group names.
+  tar -C "$S" --format=gnu --owner=0 --group=0 --numeric-owner --mode=755 -cf - deas-linux-amd64 | gzip -9n > "$S/deas-linux-amd64.tar.gz"
   # shortcut: deb/AppImage/NSIS/portable-zip bundles need Windows-only tools
   # (makensis) or patchelf; skipped here, upgrade on a native Windows runner.
   if cargo xwin --version >/dev/null 2>&1; then
     cargo xwin build --manifest-path src-tauri/Cargo.toml --locked --release --target x86_64-pc-windows-msvc
     cp "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/deas.exe" "$S/deas.exe"
     TARGETS+=',x86_64-pc-windows-msvc'
+    # Packed copy of the Windows executable for updaters that unpack; the raw file stays.
+    SEVENZ=$(command -v 7z || command -v 7zz || command -v 7za || true)
+    if [ -n "$SEVENZ" ]; then
+      (cd "$S" && "$SEVENZ" a -t7z -mx=9 -m0=BCJ -m1=LZMA2 -bso0 -bsp0 -- deas-windows-amd64.7z deas.exe)
+    else
+      echo "7z not installed: deas-windows-amd64.7z skipped" >&2
+    fi
   else
     echo "cargo xwin not installed: Windows artifacts skipped" >&2
   fi

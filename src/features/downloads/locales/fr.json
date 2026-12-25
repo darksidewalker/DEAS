@@ -321,5 +321,17 @@
   "library.stopBatch": "Arrêter",
   "library.favoriteAction": "Ajouter aux favoris",
   "library.unfavoriteAction": "Retirer des favoris",
-  "library.noFavorites": "Aucun favori ici. Ajoutez une étoile dans la bibliothèque ou faites un clic droit sur une carte Studio."
+  "library.noFavorites": "Aucun favori ici. Ajoutez une étoile dans la bibliothèque ou faites un clic droit sur une carte Studio.",
+  "downloads.onThisPc": "Sur ce PC",
+  "downloads.get": "Télécharger",
+  "downloads.getName": "Télécharger {name}",
+  "downloads.getHelp": "Télécharge uniquement ce fichier maintenant. Il va dans la destination indiquée ci-dessous et rejoint la file.",
+  "downloads.prepare": "Préparer le téléchargement",
+  "downloads.prepareHelp": "Cochez des fichiers ci-dessus, puis vérifiez leur taille exacte et l’espace libre avant de télécharger.",
+  "downloads.plan.size": "{count} fichier(s), {size} à télécharger",
+  "downloads.plan.unknown": "{n} de taille inconnue",
+  "downloads.plan.free": "Libre sur le disque de destination : {free}",
+  "downloads.plan.noSpace": "Espace insuffisant : seulement {free} libres sur le disque de destination.",
+  "downloads.plan.start": "Démarrer le téléchargement",
+  "downloads.plan.discard": "Abandonner le plan"
 }

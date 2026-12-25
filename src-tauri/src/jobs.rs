@@ -41,19 +41,23 @@ mod stages;
 #[path = "jobs_stop.rs"]
 mod stop;
 pub use refmod::{
-    native_h3_refmod_cancel, native_h3_refmod_status, native_h3_refmod_submit, refmod_submit_inner,
+    native_h3_refmod_cancel, native_h3_refmod_contents, native_h3_refmod_decode,
+    native_h3_refmod_decode_status, native_h3_refmod_keep, native_h3_refmod_status,
+    native_h3_refmod_submit, refmod_submit_inner,
 };
 #[path = "jobs_workbench.rs"]
 mod workbench;
 pub use cancel::{native_workbench_cancel_pending, native_workbench_interrupt_running};
 pub use history::{native_jobs_history, native_jobs_history_outputs, native_logs_history_error};
 use observer::watch;
-pub use stop::native_workbench_stop;
+pub use stop::{native_workbench_stop, native_workbench_withdraw};
 #[cfg(test)]
 pub(crate) use workbench::validate_compile_triton;
 pub use workbench::{native_workbench_current, native_workbench_poll, native_workbench_run};
 
 const RESPONSE_LIMIT: usize = 1024 * 1024;
+/// ComfyUI's queue answer repeats the whole graph of every waiting run, also those from the Comfy tab.
+const QUEUE_RESPONSE_LIMIT: usize = 64 * 1024 * 1024;
 /// Ceilings of the native reference upload (`upload_input`). ComfyUI's aiohttp application refuses any
 /// request body above its `--max-upload-size` (100 MB by default) with `413 Payload Too Large` before
 /// `/upload/image` runs, so the owned backend is started with a ceiling above the video limit
@@ -85,6 +89,10 @@ pub struct Jobs(
     crate::resources::Compute,
 );
 
+/// True once the owned process that took a job has ended, so it can never answer for it again.
+pub(crate) type BackendEnded = Arc<dyn Fn() -> bool + Send + Sync>;
+pub(crate) type OwnedRun = Arc<dyn Fn(&reqwest::Url) -> Option<BackendEnded> + Send + Sync>;
+
 #[derive(Default)]
 struct Session {
     auto_refine: bool,
@@ -98,6 +106,8 @@ struct Session {
     admission_epoch: u64,
     stop: Option<tokio::sync::watch::Receiver<Option<Result<Value, String>>>>,
     stop_requested: bool,
+    /// Names a Studio Run for its caller until it has a job (`native_workbench_withdraw`).
+    ticket: Option<String>,
     cancel_attempted: bool,
     interrupt_attempted: bool,
     preparing: Option<String>,
@@ -107,6 +117,9 @@ struct Session {
     // engine (`native_job_submit`, `workbench_run_inner`): the Job copies it at
     // construction so the reload-after-render leg can read the LLM settings from it.
     llm_root: Option<String>,
+    /// Stamped with it; `backend_ended` is the answer for the job this session holds.
+    owned_run: Option<OwnedRun>,
+    backend_ended: Option<BackendEnded>,
     output: Option<std::sync::Arc<job_outputs::CachedOutput>>,
     completed: std::collections::VecDeque<job_outputs::CompletedOutputs>,
 }
@@ -383,8 +396,33 @@ impl LocalModels {
             self.validate_relay_vsr()?;
             self.validate_ltx_text_projection()?;
             self.validate_text_encoder_width()?;
+            self.validate_yue2_pair()?;
         }
         Ok(())
+    }
+
+    /// Split YuE2: ComfyUI's UNETLoader cannot recognize a diffusion file without its
+    /// `model.diffusion_model.` prefix, and the text encoder hands every one of its layers to the
+    /// diffusion model, so a pair of different depths loads and fails at the first sampling step.
+    fn validate_yue2_pair(&self) -> Result<(), String> {
+        let (Some("yue2"), Some(model), Some(encoder)) = (
+            self.context["family"].as_str(),
+            self.context["checkpoint"].as_str(),
+            self.context["diffusion"]["textEncoder"].as_str(),
+        ) else {
+            return Ok(());
+        };
+        let layers =
+            |field, name| crate::downloads::models::yue2_layers_selected(&self.roots, field, name);
+        match (layers("diffusionModels", model), layers("textEncoders", encoder)) {
+            (Some((_, false)), _) => Err(format!(
+                "MODEL_FAMILY_MISMATCH: {model}: ComfyUI only loads a separate YuE2 diffusion model whose tensors keep the model.diffusion_model. prefix (header check); use the all-in-one checkpoint in checkpoints instead"
+            )),
+            (Some((m, _)), Some((e, _))) if m != e => Err(format!(
+                "MODEL_COMPONENT_MISMATCH: {encoder}: this YuE2 text encoder has {e} layers, {model} has {m} (header check); use the encoder and diffusion model of the same YuE2 checkpoint"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The selected text encoder must produce the feature width the family's DiT projects
@@ -664,10 +702,12 @@ async fn request(
             "Native job endpoint returned HTTP {status}; redirects forbidden"
         ));
     }
-    if response
-        .content_length()
-        .is_some_and(|n| n > RESPONSE_LIMIT as u64)
-    {
+    let limit = if path == "queue" {
+        QUEUE_RESPONSE_LIMIT
+    } else {
+        RESPONSE_LIMIT
+    };
+    if response.content_length().is_some_and(|n| n > limit as u64) {
         return Err("Native job response size limit exceeded".into());
     }
     let mut bytes = Vec::new();
@@ -676,7 +716,7 @@ async fn request(
         .await
         .map_err(|_| "Native job response interrupted")?
     {
-        if chunk.len() > RESPONSE_LIMIT - bytes.len() {
+        if chunk.len() > limit - bytes.len() {
             return Err("Native job response size limit exceeded".into());
         }
         bytes.extend_from_slice(&chunk);
@@ -900,6 +940,7 @@ pub(crate) fn note_llm_root(jobs: &Jobs, engine: Option<&crate::install::Engine>
         .map(|p| p.request.storage_path);
     if let Ok(mut session) = jobs.lock() {
         session.llm_root = root;
+        session.owned_run = engine.map(|e| e.backend.run_watch());
     }
 }
 
@@ -1563,11 +1604,15 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     // (`validate_still_dials`); the still correction is the clip clock — a still
     // has no clip for a `time` curve to sample against. The rack rides the
     // Director arm only: a still that does not engage it refuses by name rather
-    // than dropping the rows silently.
+    // than dropping the rows silently. MOSS-Image and Krea 2 have no arm to engage:
+    // the rack sits on their own model chain, after the LoRAs, in every image mode.
     let dials = object.get("dials");
-    if dials.is_some() && !h3_ref2img {
+    if dials.is_some()
+        && !h3_ref2img
+        && !crate::model_families::image_dials(crate::jobs_video::still_dial_family(i))
+    {
         return Err(
-            "Invalid dials: the Dial Rack rides MiniMax H3 video rows or the h3Edit.ref2img Director still arm; this still intent engages neither"
+            "Invalid dials: the Dial Rack rides MiniMax H3 video rows or the h3Edit.ref2img Director still arm, and the MOSS-Image and Krea 2 image families; this still intent engages none of them"
                 .into(),
         );
     }
@@ -1954,27 +1999,6 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                 .into(),
         );
     }
-    // PR13 stage 1 — the area/temporal wall, the refine.tiled law's sibling (the queue
-    // door answers it first in `check_pairing_laws`; this is the compile-side mirror, so a
-    // row that bypasses the door still refuses before any graph is built): an `area`
-    // locator compiles to the stock ConditioningSetAreaPercentage, which stores a 4-value
-    // percentage tuple; a temporal-latent family's empty latent is unsqueezed to 5-D and
-    // `process_conds` resolves the percentage areas against 3 dims, so the position loop
-    // reads a[4] of a 4-element tuple and the backend's sampler dies with `tuple index out
-    // of range` (measured live: EVERY anima/krea-2 area row fails identically — 1 entry,
-    // 2 entries, any weight; mask locators measure 3/3 renders done on the same families).
-    // Keyed off the resolved recipe's temporal flag, NEVER family names: a future 3-D-latent
-    // family inherits the wall. Mask-only rows on a temporal family are ADMITTED.
-    if recipe.temporal_latent
-        && regions.is_some_and(|rows| {
-            rows.as_array()
-                .is_some_and(|entries| entries.iter().any(|entry| entry.get("area").is_some()))
-        })
-    {
-        return Err(
-            "Invalid regions: area locators do not support temporal latent families".into(),
-        );
-    }
     // The family half of the canvas law (PLAN D-15): the generic numeric table already
     // aligned every edge to one latent cell, but the family plugin names the grid THAT
     // model's latents sit on. Without this arm an anima (16-grid) 24x24 row compiles and
@@ -2107,6 +2131,14 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         let id = format!("L{}", n + 1);
         graph[&id] = json!({"class_type":lora_loader,"inputs":{"model":model,"clip":clip,"lora_name":lora["name"],"strength_model":lora["strength"],"strength_clip":lora["strength"]}});
         (model, clip) = (json!([id, 0]), json!([id, 1]));
+    }
+    // MOSS-Image and Krea 2: the Dial Rack takes the model after the last LoRA, as on H3 video. The
+    // H3 Director still places its own rack (`h3_refmod_still`).
+    if h3.is_none() {
+        if let Some(rack) = crate::jobs_video::still_dial_rack(i) {
+            graph["DR"] = json!({"class_type":"MAIDialRack","inputs":{"model":model,"rack":rack}});
+            model = json!(["DR", 0]);
+        }
     }
     let o = options.cloned().unwrap_or_default();
     // Patches chain after the LoRAs; compile last so it sees every other patch.
@@ -2352,7 +2384,8 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     // an H3 row is refused by name in the validation section, before any graph is
     // built. Node ids live in an unused namespace — `RG` alone is the refine
     // clone's; `RX0..RX7` (region encodes), `RY0..RY7` (combines), `RG0..RG7`
-    // (set nodes) and `RM0..RM7` (mask loaders) collide with nothing the graph
+    // (set nodes), `RM0..RM7` (mask loaders) and `RB0..RB7`/`RW0..RW7` (a rectangle drawn
+    // as a mask on a temporal family) collide with nothing the graph
     // emits (numbers 1-9; A/B/C/E/G/I/K/M/N/P/Q/S/T/U/V/W/X/Y/Z; L1..L1024;
     // I0-3/R0-3/B0-3; CE/UC/RI{n}; UL/UM/IC/IS/MC/CI/MS/NM/ZD/B7/R5/R6/RE/RT/
     // RG/RZ/QI/QR/WP; the video-post SV/PM/PU/LP/RVS/PF family; the video arm's
@@ -2473,6 +2506,25 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                     // placement (the slot form resolved at the queue door, e16).
                     let load = format!("RM{position}");
                     graph[&load] = json!({"class_type":"LoadImageMask","inputs":{"image":mask,"channel":"red"}});
+                    graph[&id] = json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":[&encode,0],"mask":[&load,0],"strength":weight,"set_cond_area":"default"}});
+                } else if recipe.temporal_latent {
+                    // The stock area node keeps four fractions, which a temporal family's 3-D latent
+                    // cannot index (the sampler died with `tuple index out of range`). Mask locators
+                    // render there, so the same rectangle is drawn as a mask at the canvas size.
+                    let (cw, ch) = (
+                        i["width"].as_f64().unwrap_or_default(),
+                        i["height"].as_f64().unwrap_or_default(),
+                    );
+                    let (x, y, w, h) = area_pixels(&entry["area"], cw, ch);
+                    let (black, white, load) = (
+                        format!("RB{position}"),
+                        format!("RW{position}"),
+                        format!("RM{position}"),
+                    );
+                    graph[&black] = json!({"class_type":"SolidMask","inputs":{"value":0,"width":i["width"],"height":i["height"]}});
+                    graph[&white] =
+                        json!({"class_type":"SolidMask","inputs":{"value":1,"width":w,"height":h}});
+                    graph[&load] = json!({"class_type":"MaskComposite","inputs":{"destination":[&black,0],"source":[&white,0],"x":x,"y":y,"operation":"add"}});
                     graph[&id] = json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":[&encode,0],"mask":[&load,0],"strength":weight,"set_cond_area":"default"}});
                 } else {
                     let area = &entry["area"];
@@ -2996,6 +3048,22 @@ fn h3_refmod_still(graph: &mut Value, i: &Value, h: &Value) -> Result<(), String
     Ok(())
 }
 
+/// A region rectangle (fractions 0..1) in whole pixels of a `width` x `height` canvas: at least one
+/// pixel, always inside. Mirror of `areaPixels` in `src/lib/execution.ts`.
+fn area_pixels(area: &Value, width: f64, height: f64) -> (u64, u64, u64, u64) {
+    let span = |from: &str, size: &str, edge: f64| {
+        let (from, size) = (
+            area[from].as_f64().unwrap_or_default(),
+            area[size].as_f64().unwrap_or_default(),
+        );
+        let start = (from * edge).round().min(edge - 1.0);
+        let end = ((from + size) * edge).round().clamp(start + 1.0, edge);
+        (start as u64, (end - start) as u64)
+    };
+    let ((x, w), (y, h)) = (span("x", "width", width), span("y", "height", height));
+    (x, y, w, h)
+}
+
 /// The image recipe an intent resolves to: the chain (intent `family` → `diffusion.family` →
 /// `diffusion.clipType`) that decides `temporal_latent`, negative/sampling patches and the encode
 /// node. Split out of the image validator so the Agent API door can answer the laws that read this
@@ -3190,10 +3258,11 @@ pub(crate) const QWEN21_CACHE_NODE: &str = "QwenImage21Cache";
 ///
 /// Since ComfyUI 0.48.x the default (`auto`) cache goes through dynamic-VRAM writable weights and
 /// silently corrupts pictures above about 1 MP on some 16 GB cards (Comfy-Org/ComfyUI#18469, open);
-/// an explicit device takes the older path, which the reports there call clean. `gpu` recomputes the
-/// prefix when it does not fit, so it needs no extra RAM and cannot run out of VRAM. The result is
-/// bit-identical where `auto` works (measured, docs/VERIFICATION.md). Remove once upstream is fixed.
-fn qwen21_cache(graph: &mut Value, nodes: &Value, intent: &Value) {
+/// an explicit device takes the older path, which the reports there call clean. Either device recomputes
+/// the prefix when it does not fit. A 2K reference needs about 16 GB, so a smaller card (`small_card`)
+/// keeps it in RAM: 120 s instead of 183 s on 16 GB. The result is bit-identical where `auto` works
+/// (measured, docs/VERIFICATION.md). Remove once upstream is fixed.
+fn qwen21_cache(graph: &mut Value, nodes: &Value, intent: &Value, small_card: bool) {
     // `qwen_image` is the encoder type of the two Qwen Image 2.1 families only.
     if intent["diffusion"]["clipType"] != "qwen_image"
         || !nodes
@@ -3219,7 +3288,7 @@ fn qwen21_cache(graph: &mut Value, nodes: &Value, intent: &Value) {
     }
     graph.insert(
         "QC".into(),
-        json!({"class_type":QWEN21_CACHE_NODE,"inputs":{"model":loader,"device":"gpu","dtype":"default"}}),
+        json!({"class_type":QWEN21_CACHE_NODE,"inputs":{"model":loader,"device":if small_card {"cpu"} else {"gpu"},"dtype":"default"}}),
     );
 }
 
@@ -3626,7 +3695,7 @@ impl Jobs {
             if video
                 && intent["streamDecode"] != true
                 && !crate::jobs_video_post::is_enhance(&intent)
-                && !crate::jobs_clip_refine::is_clip_refine(&intent)
+                && !crate::jobs_clip_refine::streams(&intent)
                 && (intent.get("videoPost").is_some() || intent.get("faceRefine").is_some() || intent.get("latentUpscale").is_some())
                 && !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!("DEAS_VideoPostprocessGate")))
             {
@@ -3653,6 +3722,15 @@ impl Jobs {
                 }
             }
             if video {
+                let listed = |n: &str| allow["nodes"].as_array().is_some_and(|l| l.contains(&json!(n)));
+                if intent.get("skip").is_some() && !listed(crate::jobs_face_refine::PREVIEW_NODE) {
+                    return Err("Leaving out faces needs the updated DEAS face adapter. Restart the backend once to install it".into());
+                }
+                if listed(crate::jobs_face_refine::REFINE_SAVER) {
+                    crate::jobs_face_refine::save_without_copy(&mut graph);
+                }
+            }
+            if video {
                 let dropped = crate::jobs_video::without_ltx_helpers(&mut graph, |n| {
                     allow["nodes"].as_array().is_some_and(|l| l.contains(&json!(n)))
                 })?;
@@ -3676,7 +3754,14 @@ impl Jobs {
             let sam3 = crate::jobs_sam3::is_sam3(&intent) || sam3_video;
             if !video && !music && !sam3 {
                 // Before the saver: its metadata node must keep pointing at the loader itself.
-                qwen21_cache(&mut graph, &allow["nodes"], &intent);
+                if intent["diffusion"]["clipType"] == "qwen_image" {
+                    let gpus = crate::monitoring::sample(None).await.gpus;
+                    let small = gpus
+                        .first()
+                        .and_then(|gpu| gpu.memory_total)
+                        .is_some_and(|total| total < 24 << 30);
+                    qwen21_cache(&mut graph, &allow["nodes"], &intent, small);
+                }
                 civitai_saver(&mut graph, &allow["nodes"], &intent);
                 preview_saver(&mut graph, &intent)?;
                 if intent.get("faceRefine").is_some() && allow["faceRefineStill"] != true {
@@ -3801,6 +3886,10 @@ impl Jobs {
                         required.push((field, vec![name]));
                     }
                 }
+                let dials = crate::jobs_video::dial_files(&intent);
+                if !dials.is_empty() {
+                    required.push(("loras", dials));
+                }
             }
             required.extend([
                 (
@@ -3921,6 +4010,19 @@ impl Jobs {
                 }
             }
             local_models.validate()?;
+            if graph.get("DRL").is_some() && !local_models.roots.is_empty() {
+                // The compiler compared names; the files say whether a renamed copy is the same LoRA.
+                let (roots, loras) = (local_models.roots.clone(), intent["loras"].clone());
+                graph = tokio::task::spawn_blocking(move || {
+                    crate::jobs_video::settle_derope_lora(&mut graph, &loras, |a, b| {
+                        crate::jobs_video::same_lora_name(a, b)
+                            || crate::downloads::models::same_selected_file(&roots, "loras", a, b)
+                    })
+                    .map(|()| graph)
+                })
+                .await
+                .map_err(|_| "De-rope LoRA comparison stopped")??;
+            }
             preview::bind_nodes(&mut graph, &id);
             let plan = Plan {
                 id: id.clone(),
@@ -3994,6 +4096,26 @@ impl Jobs {
                 .await
                 .map_err(|_| "AUDIO_SETTINGS: Runtime validation failed")??;
         }
+        // Shared compute gate: submission holds it until the backend has accepted the prompt,
+        // so an audio admission decision cannot be invalidated by an interleaved start. Stop and
+        // cancel never take it. A Studio Run waits its turn (another Run being sent, or an audio
+        // stage at work); everything else is told to come back.
+        let studio = self.lock()?.studio;
+        let _compute = if studio {
+            let stopped = || self.lock().map_or(true, |session| session.stop_requested);
+            self.4
+                .turn(stopped)
+                .await
+                .ok_or("Workbench preparation discarded by Stop")?
+        } else {
+            self.4
+                .reserve()
+                .map_err(|_| "Workbench jobs are in flight or unknown".to_string())?
+        };
+        // An agent-API cycle can have taken the card during that wait.
+        if let Some(refusal) = crate::resources::fence_wait_for_submit("native submission") {
+            return Err(refusal);
+        }
         // P-02 host RAM admission (docs/PLAN.md P-02, "RAM admission" bullet): refuse before the
         // plan is consumed, so the job can be retried after the user frees memory. Resolving the
         // graph's model files and reading RAM stays off the async runtime and never holds the
@@ -4022,13 +4144,6 @@ impl Jobs {
         if let crate::host_memory::Decision::Refused(message) = decision {
             return Err(message);
         }
-        // Shared compute gate: submission holds it until the backend has accepted the prompt,
-        // so an audio admission decision cannot be invalidated by an interleaved start.
-        // Acquired without blocking: backend Stop and cancel paths stay reachable either way.
-        let _compute = self
-            .4
-            .reserve()
-            .map_err(|_| "Workbench jobs are in flight or unknown".to_string())?;
         let client = client()?;
         // Consume before the first submission await: a lost response must never authorize a retry.
         let mut job = {
@@ -4081,6 +4196,10 @@ impl Jobs {
                 live: Arc::default(),
             };
             session.output = None;
+            session.backend_ended = session
+                .owned_run
+                .as_ref()
+                .and_then(|run| run(&job.plan.base));
             session.job = Some(job.clone());
             self.3.admit(
                 &job,
@@ -4174,7 +4293,31 @@ impl Jobs {
         self.status_inner(job_id, false).await
     }
 
+    /// A job whose owned backend process has ended is over: nothing can report on it any more, and
+    /// an open job keeps media edits, updates and the app restart waiting. The audio stage runs in
+    /// DEAS itself and goes on.
+    fn end_with_backend(&self) -> Result<(), String> {
+        let mut session = self.lock()?;
+        let session = &mut *session;
+        let (Some(job), Some(ended), None) = (
+            session.job.as_mut(),
+            session.backend_ended.as_ref(),
+            session.audio_post.as_ref(),
+        ) else {
+            return Ok(());
+        };
+        if job.terminal() || job.submitting || job.polling || !ended() {
+            return Ok(());
+        }
+        job.state = "failed";
+        job.error = Some("The backend stopped or was restarted before this job's result was confirmed. If it was already finished, the file is in the output folder; otherwise run it again.".into());
+        job.stop_observer();
+        self.3.observe(job);
+        Ok(())
+    }
+
     async fn status_inner(&self, job_id: String, stopping: bool) -> Result<Value, String> {
+        self.end_with_backend()?;
         let mut job = {
             let mut session = self.lock()?;
             if session.audio_post.is_some() || (session.stop_requested && !stopping) {
@@ -4536,6 +4679,7 @@ pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, St
                 | "DEAS_LTXStreamVideoSave"
                 | "DEAS_WanStreamVideoSave"
                 | "DEAS_H3FaceRefineStreamSave"
+                | "DEAS_H3FaceRefineSave"
                 | "DEAS_VideoPostStreamSave"
         )
     ) {
@@ -4756,6 +4900,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                                             | "DEAS_LTXStreamVideoSave"
                                             | "DEAS_WanStreamVideoSave"
                                             | "DEAS_H3FaceRefineStreamSave"
+                                            | "DEAS_H3FaceRefineSave"
                                             | "DEAS_VideoPostStreamSave"
                                     )
                                 ) || o["format"]
@@ -5637,6 +5782,9 @@ async fn read_continuity_session(
             }
             if let Some(prompt) = c["prompt"].as_str().filter(|p| p.encode_utf16().count() <= 16384) {
                 clip["prompt"] = json!(prompt);
+            }
+            if let Some(bytes) = c["latent_bytes"].as_u64() {
+                clip["bytes"] = json!(bytes);
             }
             // ClipStore lists provenance at the clip root; its clip_id is the backend's VAE cache identity.
             let provenance = &c["provenance"];

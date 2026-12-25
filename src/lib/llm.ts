@@ -10,6 +10,14 @@ export interface LlmRequest { model: LlmModelRef; system: string; prompt: string
 export interface LlmResult { text: string; backend: LlmProvider }
 export const defaultLlmConfig: LlmConfig = { provider: 'local', baseUrl: 'http://127.0.0.1:11434' };
 
+/** Host of an LLM server that is not this machine, else ''. Pictures sent to it leave this computer. */
+export function remoteLlmHost(baseUrl: string): string {
+  try {
+    const host = new URL(baseUrl).hostname;
+    return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(host) ? '' : host;
+  } catch { return ''; }
+}
+
 export const llmSetupEvent = 'deas:llm-setup-required';
 export function requestLlmSetup(): void {
   window.dispatchEvent(new Event(llmSetupEvent));

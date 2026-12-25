@@ -62,6 +62,10 @@ struct Family {
     multiple: Option<u64>,
     #[serde(default, rename = "temporalLatent")]
     temporal_latent: bool,
+    /// Image families the Dial Rack steers (docs/DIALS.md): the pack's own family name, which a dial
+    /// file records as `model_family`. MiniMax H3 is not declared here; its rack has its own arms.
+    #[serde(default)]
+    dials: Option<String>,
     architectures: Vec<String>,
     bases: Vec<String>,
     model: Vec<Vec<String>>,
@@ -114,6 +118,21 @@ struct Family {
     /// Video recipe points: the model-slot layout of a multi-file checkpoint family.
     #[serde(default)]
     video: VideoPoints,
+    /// A checkpoint family that also runs from separate diffusion / text encoder / VAE files.
+    #[serde(default)]
+    split: Option<Split>,
+}
+
+/// The separate-files form of a checkpoint family: how its bare diffusion model is recognized in
+/// `diffusion_models`/`unet`, and which companion architectures fit. Loader and picker fields of
+/// the same object (`clipType`, `clip`, `textEncoders`, `vaes`) are read by the frontend.
+#[derive(Deserialize)]
+struct Split {
+    #[serde(default)]
+    components: std::collections::HashMap<String, Vec<String>>,
+    model: Vec<Vec<String>>,
+    #[serde(default, rename = "modelShapes")]
+    model_shapes: Vec<ShapeRule>,
 }
 
 /// One file of a checkpoint that ships as several files (Wan 2.2 HIGH/LOW noise pair).
@@ -224,6 +243,14 @@ pub(crate) fn image_recipe_by_id(id: &str) -> Option<ImageRecipe> {
     families().iter().find(|f| f.id == id).map(recipe_of)
 }
 
+/// True for an image family whose text path the pinned Dial Rack knows (MOSS-Image, Krea 2).
+/// Explicit family id only, like `canvas_grid`: a CLIP type does not name a model.
+pub(crate) fn image_dials(family_id: Option<&str>) -> bool {
+    family_id
+        .and_then(|id| families().iter().find(|f| f.id == id))
+        .is_some_and(|f| f.dials.is_some())
+}
+
 /// The canvas grid a family's pictures sit on: its `multiple` in the bundled family
 /// plugin (PLAN D-15). Every picture- and video-facing family declares one — 8 (sd15,
 /// pixart, hunyuan-dit), 16 (anima and 22 more), 32 (MiniMax H3, LTX-2), 64 (SDXL) —
@@ -306,11 +333,11 @@ fn families() -> &'static [Family] {
 }
 
 pub(crate) fn component_matches(id: &str, slot: &str, component: &str) -> Option<bool> {
-    let components = families()
-        .iter()
-        .find(|f| f.id == id)?
+    let family = families().iter().find(|f| f.id == id)?;
+    let components = family
         .components
-        .get(slot)?;
+        .get(slot)
+        .or_else(|| family.split.as_ref()?.components.get(slot))?;
     Some(components.iter().any(|id| id == component))
 }
 
@@ -438,12 +465,43 @@ fn read_header(path: &Path) -> Option<(serde_json::Map<String, Value>, u64)> {
 }
 
 /// A checkpoint loader needs embedded VAE and text encoders, not a bare DiT in that folder.
-/// Both inspected official ACE AIO exports use these core checkpoint namespaces.
-pub(crate) fn ace_checkpoint_has_companions(path: &Path) -> bool {
+/// The inspected official ACE and YuE2 AIO exports use the first pair of core checkpoint
+/// namespaces, SDXL checkpoints the second.
+pub(crate) fn checkpoint_has_companions(path: &Path) -> bool {
     read_header(path).is_some_and(|(head, _)| {
-        head.keys().any(|key| key.starts_with("vae."))
-            && head.keys().any(|key| key.starts_with("text_encoders."))
+        [
+            ("vae.", "text_encoders."),
+            ("first_stage_model.", "conditioner."),
+        ]
+        .iter()
+        .any(|(vae, encoder)| {
+            head.keys().any(|key| key.starts_with(vae))
+                && head.keys().any(|key| key.starts_with(encoder))
+        })
     })
+}
+
+/// True for families that run from one checkpoint or from separate files, so an all-in-one file
+/// outside `checkpoints/` is a placement mistake rather than a diffusion model.
+pub(crate) fn runs_whole_or_split(id: &str) -> bool {
+    id.starts_with("ace-step") || families().iter().any(|f| f.id == id && f.split.is_some())
+}
+
+const DIFFUSION_PREFIX: &str = "model.diffusion_model.";
+
+/// Transformer blocks of a YuE2 diffusion model or text encoder, and whether they keep the
+/// `model.diffusion_model.` prefix (header only). ComfyUI samples only when both files hold the
+/// same number of blocks. `None` when the header names no blocks.
+pub(crate) fn yue2_layers(path: &Path) -> Option<(u64, bool)> {
+    let (head, _) = read_header(path)?;
+    head.keys()
+        .filter_map(|key| {
+            let (before, rest) = key.split_once("model.layers.")?;
+            let prefixed = before == DIFFUSION_PREFIX;
+            (prefixed || before.is_empty()).then_some(())?;
+            Some((rest.split('.').next()?.parse::<u64>().ok()? + 1, prefixed))
+        })
+        .max()
 }
 
 /// Folded tensor name → shape, read once per file.
@@ -514,8 +572,8 @@ fn family_named_by_metadata<'a>(values: &[String], all: &[&'a Family]) -> Option
 }
 
 /// `modelShapes` rules narrow a key-set match: every rule's tensor must exist with the declared shape prefix.
-fn shapes_match(f: &Family, shapes: &TensorShapes) -> bool {
-    f.model_shapes.iter().all(|rule| {
+fn shapes_match(rules: &[ShapeRule], shapes: &TensorShapes) -> bool {
+    rules.iter().all(|rule| {
         let key = rule.key.replace('_', ".");
         shapes.iter().any(|(name, shape)| {
             name.ends_with(&key)
@@ -1170,6 +1228,18 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
         {
             return Some("h3_video_vae");
         }
+        // YuE2 audio VAE (Oobleck, 48 kHz): the keys core tells it apart by in comfy/sd.py, in the weight-norm form
+        // of the Comfy-Org checkpoint and in torch's parametrization form; shapes from yue2_3b_int8_convrot (2026-12-24).
+        if head.contains_key("decoder.layers.1.layers.0.beta")
+            && ["weight_v", "parametrizations.weight.original1"]
+                .iter()
+                .any(|v| {
+                    shape(&format!("decoder.layers.0.{v}"), &[2048, 64, 7])
+                        && head.contains_key(&format!("decoder.layers.6.layers.1.{v}"))
+                })
+        {
+            return Some("yue2-vae");
+        }
         // H3 audio VAE: measured from the MiniMax H3 Comfy package 2026-11-22, file
         // vae/Minimax/minimax_h3_audio_vae_fp32.safetensors; id = builtin family audioVaes list.
         if shape("latents_mean", &[32])
@@ -1201,6 +1271,14 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
         )
     {
         return Some("qwen3.5-9b");
+    }
+    // YuE2 text encoder: `CLIPLoader` type yue2 reads the tokenizer from the file itself, so a file without it cannot run.
+    if head.contains_key("yue2_tokenizer_json")
+        && shape("model.embed_tokens.weight", &[184704, 2048])
+        && shape("model.layers.0.self_attn.qkv_proj.weight", &[4096, 2048])
+        && (head.contains_key("model.lm_head.weight") || head.contains_key("lm_head.weight"))
+    {
+        return Some("yue2-text-encoder");
     }
     // Both raw HF and ComfyUI's flattened Qwen3-VL text prefixes occur in local exports.
     for prefix in ["model.", "model.language_model."] {
@@ -1356,17 +1434,22 @@ pub fn detect_with_evidence(
                 .copied()
                 .find(|f| declared && f.architectures.iter().any(|a| arch.starts_with(a.as_str())))
         };
+        let signed = |signatures: &[Vec<String>]| {
+            signatures.iter().any(|signature| {
+                !signature.is_empty()
+                    && signature
+                        .iter()
+                        .all(|s| keys.contains(&s.replace('_', ".")))
+            })
+        };
         let by_signature = || {
             all.iter().copied().find(|f| {
-                shapes_match(f, &shapes)
-                    && (if lora { &f.lora } else { &f.model })
-                        .iter()
-                        .any(|signature| {
-                            !signature.is_empty()
-                                && signature
-                                    .iter()
-                                    .all(|s| keys.contains(&s.replace('_', ".")))
-                        })
+                (shapes_match(&f.model_shapes, &shapes)
+                    && signed(if lora { &f.lora } else { &f.model }))
+                    || (["diffusion_models", "unet"].contains(&category)
+                        && f.split.as_ref().is_some_and(|split| {
+                            shapes_match(&split.model_shapes, &shapes) && signed(&split.model)
+                        }))
             })
         };
         if lora {
@@ -1404,7 +1487,7 @@ pub fn detect_with_evidence(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1577,6 +1660,157 @@ mod tests {
             image_recipe("pixeldit").latent,
             Some("EmptyChromaRadianceLatentImage")
         );
+    }
+
+    /// Reduced headers of the Comfy-Org YuE2 checkpoint: `(diffusion, text encoder, VAE)` as separate files.
+    pub(crate) fn yue2_parts(layers: u64) -> (Value, Value, Value) {
+        let empty = |shape: Value| serde_json::json!({"dtype":"BF16","shape":shape});
+        let mut diffusion = serde_json::json!({
+            "model.diffusion_model.vae2llm.weight": empty(serde_json::json!([2048, 64])),
+            "model.diffusion_model.llm2vae.weight": empty(serde_json::json!([64, 2048])),
+            "model.diffusion_model.latent_pos_embed.pe": empty(serde_json::json!([24576, 2048])),
+            "model.diffusion_model.time_embedder.mlp.0.weight": empty(serde_json::json!([2048, 256])),
+        });
+        let mut encoder = serde_json::json!({
+            "yue2_tokenizer_json": {"dtype":"U8","shape":[16]},
+            "model.embed_tokens.weight": empty(serde_json::json!([184704, 2048])),
+            "model.lm_head.weight": empty(serde_json::json!([184704, 2048])),
+        });
+        for n in 0..layers {
+            let qkv = empty(serde_json::json!([4096, 2048]));
+            diffusion
+                [format!("model.diffusion_model.model.layers.{n}.self_attn.qkv_proj.weight")] =
+                qkv.clone();
+            encoder[format!("model.layers.{n}.self_attn.qkv_proj.weight")] = qkv;
+        }
+        let vae = serde_json::json!({
+            "decoder.layers.1.layers.0.beta": empty(serde_json::json!([2048])),
+            "decoder.layers.0.weight_v": empty(serde_json::json!([2048, 64, 7])),
+            "decoder.layers.6.layers.1.weight_v": empty(serde_json::json!([128, 64, 4])),
+        });
+        (diffusion, encoder, vae)
+    }
+
+    /// Writes a header with contiguous offsets and a sparse payload of the declared size.
+    pub(crate) fn write_sparse(path: &Path, mut header: Value) {
+        let mut end = 0u64;
+        for tensor in header.as_object_mut().unwrap().values_mut() {
+            let width = if tensor["dtype"] == "U8" { 1 } else { 2 };
+            let size = tensor["shape"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .fold(width, |n, d| n * d.as_u64().unwrap());
+            tensor["data_offsets"] = serde_json::json!([end, end + size]);
+            end += size;
+        }
+        let text = header.to_string();
+        let mut bytes = (text.len() as u64).to_le_bytes().to_vec();
+        bytes.extend(text.as_bytes());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, &bytes).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(bytes.len() as u64 + end)
+            .unwrap();
+    }
+
+    #[test]
+    fn separate_yue2_files_are_recognized_only_in_the_form_core_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let (diffusion, encoder, vae) = yue2_parts(2);
+        write_sparse(&at("dit.safetensors"), diffusion.clone());
+        write_sparse(&at("te.safetensors"), encoder.clone());
+        write_sparse(&at("vae.safetensors"), vae.clone());
+        for category in ["diffusion_models", "unet"] {
+            assert_eq!(
+                detect(category, &at("dit.safetensors"), None).as_deref(),
+                Some("yue2")
+            );
+        }
+        // A bare diffusion model is no checkpoint, and it does not become a LoRA family.
+        assert_eq!(detect("checkpoints", &at("dit.safetensors"), None), None);
+        assert_eq!(detect("loras", &at("dit.safetensors"), None), None);
+        assert_eq!(
+            yue2_layers(&at("dit.safetensors")).zip(yue2_layers(&at("te.safetensors"))),
+            Some(((2, true), (2, false)))
+        );
+        // Without the prefix ComfyUI cannot recognize the file, so it is not offered either.
+        let bare: serde_json::Map<String, Value> = diffusion
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.replace("model.diffusion_model.", ""), v.clone()))
+            .collect();
+        write_sparse(&at("bare.safetensors"), Value::Object(bare));
+        assert_eq!(
+            detect("diffusion_models", &at("bare.safetensors"), None),
+            None
+        );
+        assert_eq!(yue2_layers(&at("bare.safetensors")), Some((2, false)));
+
+        let component = |category: &str, name: &str| detect_component(category, &at(name));
+        assert_eq!(
+            component("text_encoders", "te.safetensors"),
+            Some("yue2-text-encoder")
+        );
+        assert_eq!(component("vae", "vae.safetensors"), Some("yue2-vae"));
+        let mut torch = vae.clone();
+        for key in ["decoder.layers.0", "decoder.layers.6.layers.1"] {
+            let v = torch
+                .as_object_mut()
+                .unwrap()
+                .remove(&format!("{key}.weight_v"))
+                .unwrap();
+            torch[format!("{key}.parametrizations.weight.original1")] = v;
+        }
+        write_sparse(&at("torch.safetensors"), torch);
+        assert_eq!(component("vae", "torch.safetensors"), Some("yue2-vae"));
+        // The tokenizer rides in the encoder file; without it `CLIPLoader` type yue2 cannot run.
+        let mut silent = encoder;
+        silent
+            .as_object_mut()
+            .unwrap()
+            .remove("yue2_tokenizer_json");
+        write_sparse(&at("silent.safetensors"), silent);
+        assert_eq!(component("text_encoders", "silent.safetensors"), None);
+        assert_eq!(
+            component_matches("yue2", "textEncoders", "yue2-text-encoder"),
+            Some(true)
+        );
+        assert_eq!(component_matches("yue2", "vaes", "flux2-vae"), Some(false));
+        assert!(runs_whole_or_split("yue2") && !runs_whole_or_split("sd15"));
+    }
+
+    #[test]
+    fn a_separate_sdxl_unet_is_told_from_the_refiner_and_the_inpaint_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, label: u64, input: u64| {
+            let tensor = |shape: Value| serde_json::json!({"dtype":"F16","shape":shape,"data_offsets":[0,0]});
+            let mut head = serde_json::Map::new();
+            for (key, shape) in [
+                (
+                    "input_blocks.0.0.weight",
+                    serde_json::json!([320, input, 3, 3]),
+                ),
+                ("label_emb.0.0.weight", serde_json::json!([1280, label])),
+                (
+                    "output_blocks.0.0.in_layers.0.weight",
+                    serde_json::json!([2560]),
+                ),
+            ] {
+                head.insert(key.into(), tensor(shape));
+            }
+            write(dir.path(), name, Value::Object(head))
+        };
+        let unet = file("a.safetensors", 2816, 4);
+        assert_eq!(detect("unet", &unet, None).as_deref(), Some("sdxl"));
+        assert_eq!(detect("checkpoints", &unet, None), None);
+        assert_eq!(detect("unet", &file("b.safetensors", 2560, 4), None), None);
+        assert_eq!(detect("unet", &file("c.safetensors", 2816, 9), None), None);
     }
 
     #[test]

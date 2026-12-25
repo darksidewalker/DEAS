@@ -597,3 +597,100 @@ fn history_error_delivery_is_shared_redacted_rate_limited_and_visible() {
         .unwrap();
     assert_eq!(entry["commands"]["allow"].as_array().unwrap().len(), 3);
 }
+
+/// Moves a finished result into `folder`, generates twice more and returns what was saved.
+fn saved_after_move_to(folder: &str) -> (Option<String>, Value) {
+    let temp = tempfile::tempdir().unwrap();
+    let output = temp.path().join("output");
+    std::fs::create_dir(&output).unwrap();
+    let root = job_outputs::MediaRoot::capture(output.clone()).unwrap();
+    let identity = root.recorded_identity();
+    let history = History::default();
+    let dir = temp.path().join("history");
+    history.initialize(&dir);
+    let mut attempt = job(image());
+    attempt.plan.media_root = Some(root);
+    attempt.outputs = vec![json!({"filename":"a.png","subfolder":"raw","type":"output"})];
+    history.admit(&attempt, "studio");
+    history.flush();
+    history.relocate(
+        &output,
+        identity,
+        &output.join("raw/a.png"),
+        &output.join("raw").join(folder).join("a.png"),
+    );
+    history.flush();
+    for _ in 0..2 {
+        history.admit(&job(image()), "studio");
+        history.flush();
+    }
+    let error = history.view().error;
+    let bytes = std::fs::read(dir.join(FILE)).unwrap();
+    // What was written is also read back at the next start.
+    let read: Document = serde_json::from_slice(&bytes).unwrap();
+    assert!(read
+        .records
+        .iter()
+        .all(|record| validate_record(record).is_ok()));
+    (error, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[test]
+fn history_keeps_saving_after_a_move_to_any_folder_the_library_accepts() {
+    let long = "ü".repeat(120);
+    for folder in [
+        "Favourites",
+        "My Favourites",
+        "Grüße & Küsse (2)",
+        "映画",
+        &long,
+    ] {
+        crate::media::star::folder_name(folder).unwrap();
+        let (error, saved) = saved_after_move_to(folder);
+        assert_eq!(error, None, "{folder}");
+        assert_eq!(saved["records"].as_array().unwrap().len(), 3, "{folder}");
+        assert_eq!(
+            saved["records"][0]["outputs"][0]["subfolder"],
+            format!("raw/{folder}")
+        );
+    }
+}
+
+#[test]
+fn history_locations_stay_below_the_output_root() {
+    for (filename, subfolder) in [
+        ("a.png", ""),
+        ("a b.png", "raw/My Favourites"),
+        ("ä.png", "raw"),
+    ] {
+        assert!(
+            valid_location(filename, subfolder),
+            "{filename} {subfolder}"
+        );
+    }
+    for (filename, subfolder) in [
+        ("", "raw"),
+        ("..", "raw"),
+        ("../a.png", "raw"),
+        ("a.png", ".."),
+        ("a.png", "raw/../.."),
+        ("a.png", "/raw"),
+        ("a.png", "raw//x"),
+        ("a.png", "raw\\..\\.."),
+        ("a.png", "C:/raw"),
+        ("a\n.png", "raw"),
+    ] {
+        assert!(
+            !valid_location(filename, subfolder),
+            "{filename} {subfolder}"
+        );
+    }
+}
+
+#[test]
+fn a_move_the_history_cannot_record_does_not_stop_it() {
+    let (error, saved) = saved_after_move_to("tab\tname");
+    assert_eq!(error, None);
+    assert_eq!(saved["records"].as_array().unwrap().len(), 3);
+    assert_eq!(saved["records"][0]["outputs"][0]["subfolder"], "raw");
+}

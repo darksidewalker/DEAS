@@ -6,6 +6,8 @@ use tauri::Manager;
 #[cfg(target_os = "linux")]
 #[path = "video_linux.rs"]
 mod linux;
+#[path = "video_pair.rs"]
+pub mod pair;
 
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -63,6 +65,17 @@ pub enum Action {
     Volume {
         volume: f64,
     },
+    /// Comparison only: how the two videos are shown; `fit` also resets zoom and position.
+    Compare {
+        mode: pair::Mode,
+        amount: f64,
+        #[serde(default)]
+        fit: bool,
+    },
+    /// Comparison only: whose sound plays.
+    Sound {
+        from: pair::Sound,
+    },
     Status,
     PreviewError,
     Close,
@@ -96,6 +109,7 @@ impl Action {
                     && *start < *end
                     && *end <= 86400.0
             }
+            Self::Compare { amount, .. } => amount.is_finite() && (0.0..=1.0).contains(amount),
             Self::Volume { volume } => volume.is_finite() && (0.0..=100.0).contains(volume),
             _ => true,
         };
@@ -170,6 +184,8 @@ pub async fn native_video_open(
     auto_play: bool,
     repeat: bool,
     muted: Option<bool>,
+    // A second local video shown against `source` (A) as B, on the same clock.
+    compare: Option<String>,
 ) -> Result<Value, String> {
     #[cfg(not(target_os = "linux"))]
     if let Source::Preview {
@@ -201,6 +217,7 @@ pub async fn native_video_open(
         auto_play,
         repeat,
         muted.unwrap_or(false),
+        compare,
     )
     .await;
     let cancelled = result
@@ -221,13 +238,14 @@ async fn open_inner(
     auto_play: bool,
     repeat: bool,
     muted: bool,
+    compare: Option<String>,
 ) -> Result<(), String> {
     if window.label() != "main" || uuid::Uuid::parse_str(&id).is_err() {
         return Err("Invalid video owner".into());
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (source, auto_play, repeat, muted);
+        let _ = (source, auto_play, repeat, muted, compare);
         Err("Native video is Linux-only".into())
     }
     #[cfg(target_os = "linux")]
@@ -236,11 +254,37 @@ async fn open_inner(
         let mut cancelled = pending.cancelled.clone();
         tokio::select! {
           _=cancelled.changed()=>Err("Video preview cancelled".into()),
-          result=prepare_video(window,id,source,auto_play,repeat,muted,pending)=>result,
+          result=prepare_video(window,id,source,auto_play,repeat,muted,compare,pending)=>result,
         }
     }
 }
+/// A local file the page may show.
 #[cfg(target_os = "linux")]
+fn scoped_path(app: &tauri::AppHandle, path: &str) -> Result<std::path::PathBuf, String> {
+    let path = local_path(path)?;
+    if !app.asset_protocol_scope().is_allowed(&path) {
+        return Err("Video is outside the media scope".into());
+    }
+    Ok(path)
+}
+/// Inspects both videos of a comparison off the UI thread.
+#[cfg(target_os = "linux")]
+async fn prepare_pair(a: std::path::PathBuf, b: std::path::PathBuf) -> Result<pair::Pair, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let read = |p: &std::path::Path| {
+            check_signature(p)?;
+            let clip = crate::tve_finish::inspect(p)?;
+            let streams = crate::video_post::inspect_source(p)?.audio_streams;
+            Ok::<_, String>((clip, streams))
+        };
+        let ((a, sa), (b, sb)) = (read(&a)?, read(&b)?);
+        Ok(pair::pair(&a, &b, [sa, sb]))
+    })
+    .await
+    .map_err(|_| "Video inspection stopped".to_string())?
+}
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 async fn prepare_video(
     window: &tauri::WebviewWindow,
     id: String,
@@ -248,9 +292,32 @@ async fn prepare_video(
     auto_play: bool,
     repeat: bool,
     muted: bool,
+    compare: Option<String>,
     pending: Pending,
 ) -> Result<(), String> {
     let app = window.app_handle();
+    if let Some(b) = compare {
+        let Source::File { path } = source else {
+            return Err("Only local videos can be compared".into());
+        };
+        let pair = prepare_pair(scoped_path(app, &path)?, scoped_path(app, &b)?).await?;
+        let cancelled = pending.cancelled.clone();
+        return on_main(app, move || {
+            if *cancelled.borrow() {
+                return Err("Video preview cancelled".into());
+            }
+            linux::open(
+                id,
+                pair.main.clone(),
+                None,
+                auto_play,
+                repeat,
+                muted,
+                Some(pair),
+            )
+        })
+        .await;
+    }
     let (path, temporary) = match source {
         Source::Preview { job_id, revision } => {
             let lease = app
@@ -258,13 +325,7 @@ async fn prepare_video(
                 .preview_video(&job_id, revision)?;
             (lease.path().to_owned(), Some(lease))
         }
-        Source::File { path } => {
-            let path = local_path(&path)?;
-            if !app.asset_protocol_scope().is_allowed(&path) {
-                return Err("Video is outside the media scope".into());
-            }
-            (path, None)
-        }
+        Source::File { path } => (scoped_path(app, &path)?, None),
         Source::Output {
             base_url,
             filename,
@@ -313,7 +374,7 @@ async fn prepare_video(
         if *cancelled.borrow() {
             return Err("Video preview cancelled".into());
         }
-        linux::open(id, path, temporary, auto_play, repeat, muted)
+        linux::open(id, path, temporary, auto_play, repeat, muted, None)
     })
     .await
 }
@@ -589,6 +650,37 @@ mod tests {
         let url = output_url("http://127.0.0.1:8188/", "a & ü.webm", "sub", "output").unwrap();
         assert_eq!(url.path(), "/view");
         assert_eq!(url.query_pairs().next().unwrap().1, "a & ü.webm");
+    }
+    #[test]
+    fn comparison_actions_are_typed_and_bounded() {
+        let action = |v| serde_json::from_value::<Action>(v);
+        let wipe =
+            action(serde_json::json!({"kind":"compare","mode":"wipe","amount":0.25})).unwrap();
+        assert!(wipe.validate().is_ok());
+        assert!(matches!(
+            wipe,
+            Action::Compare {
+                mode: pair::Mode::Wipe,
+                fit: false,
+                ..
+            }
+        ));
+        for amount in [-0.1, 1.1, f64::NAN] {
+            assert!(Action::Compare {
+                mode: pair::Mode::Blend,
+                amount,
+                fit: true
+            }
+            .validate()
+            .is_err());
+        }
+        assert!(action(serde_json::json!({"kind":"compare","mode":"xor","amount":0})).is_err());
+        assert!(matches!(
+            action(serde_json::json!({"kind":"sound","from":"off"})).unwrap(),
+            Action::Sound {
+                from: pair::Sound::Off
+            }
+        ));
     }
     #[test]
     fn step_action_is_bounded_and_rejects_unknown_fields() {

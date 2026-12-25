@@ -321,5 +321,17 @@
   "library.stopBatch": "Stoppen",
   "library.favoriteAction": "Zu Favoriten hinzufügen",
   "library.unfavoriteAction": "Aus Favoriten entfernen",
-  "library.noFavorites": "Noch keine Favoriten. In der Library markieren oder eine Studio-Karte rechtsklicken."
+  "library.noFavorites": "Noch keine Favoriten. In der Library markieren oder eine Studio-Karte rechtsklicken.",
+  "downloads.onThisPc": "Auf diesem PC",
+  "downloads.get": "Herunterladen",
+  "downloads.getName": "{name} herunterladen",
+  "downloads.getHelp": "Nur diese Datei jetzt herunterladen. Sie landet im unten gezeigten Ziel und kommt in die Warteschlange.",
+  "downloads.prepare": "Download vorbereiten",
+  "downloads.prepareHelp": "Oben Dateien anhaken, dann vor dem Download die genaue Größe und den freien Platz prüfen.",
+  "downloads.plan.size": "{count} Datei(en), {size} herunterzuladen",
+  "downloads.plan.unknown": "{n} mit unbekannter Größe",
+  "downloads.plan.free": "Frei auf dem Ziellaufwerk: {free}",
+  "downloads.plan.noSpace": "Nicht genug Speicherplatz: nur {free} frei auf dem Ziellaufwerk.",
+  "downloads.plan.start": "Download starten",
+  "downloads.plan.discard": "Plan verwerfen"
 }

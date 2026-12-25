@@ -204,6 +204,35 @@ fn model_canvas(intent: &Value) -> (u64, u64) {
     })
 }
 
+/// The generation settings on the source's canvas, without the stages a pass leaves out.
+fn preflight(intent: &Value, size: (u32, u32)) -> Result<Value, String> {
+    let mut check = intent.clone();
+    let object = check
+        .as_object_mut()
+        .ok_or("Auto Refine requires an image intent")?;
+    for key in [
+        "refine",
+        "upscaleModel",
+        "inputResize",
+        "inputLayers",
+        "inputMask",
+        "inpaintCrop",
+        "maskBlur",
+        "autoRefine",
+        "lyingSigma",
+        "rtxPost",
+        "faceRefine",
+        "regions",
+        "inputImage",
+        "denoise",
+    ] {
+        object.remove(key);
+    }
+    object.insert("width".into(), json!(size.0));
+    object.insert("height".into(), json!(size.1));
+    Ok(check)
+}
+
 fn pass_intent(
     base: &Value,
     source: &str,
@@ -231,7 +260,10 @@ fn pass_intent(
         "latentUpscale",
         "autoRefine",
         "lyingSigma",
+        "rtxPost",
         "faceRefine",
+        // Regions lay out the whole picture; a pass renders one object's crop.
+        "regions",
     ] {
         object.remove(key);
     }
@@ -295,6 +327,8 @@ fn log(operation: &str, id: Option<&str>, error: bool) {
     );
 }
 
+const UNKNOWN_PATIENCE: Duration = Duration::from_secs(60);
+
 struct Operation(Jobs);
 impl Drop for Operation {
     fn drop(&mut self) {
@@ -322,9 +356,15 @@ impl Jobs {
         epoch: u64,
         context: &str,
     ) -> Result<Value, String> {
+        // One missed answer reads `unknown` while the job goes on (issue #84). It ends the chain
+        // only when it lasts, or when the submission itself was never confirmed.
+        let mut unknown_since: Option<std::time::Instant> = None;
         loop {
             self.refine_fence(epoch)?;
             let current = held.current()?;
+            if current["state"] != "unknown" {
+                unknown_since = None;
+            }
             match current["state"].as_str() {
                 Some("succeeded") => return Ok(current),
                 Some("cancelled") => {
@@ -334,6 +374,12 @@ impl Jobs {
                     );
                     return Err("Auto Refine cancelled; no further job submitted".into());
                 }
+                Some("unknown")
+                    if !current["promptId"].is_null()
+                        && unknown_since
+                            .get_or_insert_with(std::time::Instant::now)
+                            .elapsed()
+                            < UNKNOWN_PATIENCE => {}
                 Some("failed" | "unknown") | None => {
                     crate::logs::push(
                         crate::logs::Source::Deas,
@@ -449,28 +495,7 @@ impl Jobs {
             return Err("Auto Refine input dimensions do not match the verified source".into());
         }
         // Validate preserved model/settings before the first SAM job can run.
-        let mut check = intent.clone();
-        let check_object = check
-            .as_object_mut()
-            .ok_or("Auto Refine requires an image intent")?;
-        for key in [
-            "refine",
-            "upscaleModel",
-            "inputResize",
-            "inputLayers",
-            "inputMask",
-            "inpaintCrop",
-            "maskBlur",
-            "autoRefine",
-            "lyingSigma",
-            "faceRefine",
-        ] {
-            check_object.remove(key);
-        }
-        check_object.insert("width".into(), json!(size.0));
-        check_object.insert("height".into(), json!(size.1));
-        check_object.remove("inputImage");
-        check_object.remove("denoise");
+        let check = preflight(&intent, size)?;
         // H3 is input-only, so its existing compiler validates it on the first cropped pass.
         if check["family"] != "minimax-h3" {
             compile(&check)?;
@@ -749,6 +774,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refine_wait_survives_one_unclear_answer() {
+        let intent = super::super::tests::intent();
+        let (base, server) = super::super::tests::server(|path, _| {
+            if path.contains("/object_info ") {
+                return (200, super::super::tests::nodes().to_string());
+            }
+            if path.contains("/prompt ") {
+                let id = uuid::Uuid::new_v4().to_string();
+                return (
+                    200,
+                    json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+                );
+            }
+            (200, "{}".into()) // Neither in history nor in the queue: unknown at every read.
+        })
+        .await;
+        let jobs = Jobs::default();
+        let job = jobs
+            .workbench_run(base, intent, true, 0, None)
+            .await
+            .unwrap();
+        let id = job["id"].as_str().unwrap().to_owned();
+        let held = jobs.workbench_job(&id).unwrap().unwrap();
+        let (waiting, other) = (jobs.clone(), held.clone());
+        let wait = tokio::spawn(async move { waiting.refine_wait(&other, &id, 0, "test").await });
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(held.current().unwrap()["state"], "unknown");
+        assert!(!wait.is_finished());
+        server.abort();
+        held.lock().unwrap().job.as_mut().unwrap().state = "succeeded";
+        assert_eq!(wait.await.unwrap().unwrap()["state"], "succeeded");
+    }
+
+    #[tokio::test]
     async fn auto_refine_wait_failure_keeps_series_pass_and_job() {
         let intent = super::super::tests::intent();
         let (base, server) = super::super::tests::server(|path, _| {
@@ -826,9 +885,36 @@ mod tests {
     }
 
     #[test]
+    fn auto_refine_keeps_the_rtx_stage_on_the_initial_pass_only() {
+        let mut base = super::super::tests::intent();
+        base["rtxPost"] =
+            json!({"denoise":"Ultra","upscale":{"mode":"VSR","quality":"Ultra","scale":2.0}});
+        assert!(compile(&base).is_ok(), "the first picture runs with it");
+        let pass = pass_intent(
+            &base,
+            "source.png",
+            "deas-masks/12345678-1234-1234-1234-123456789abc.png",
+            (512, 512),
+            json!({"x":0,"y":0,"width":512,"height":512,"targetWidth":512,"targetHeight":512}),
+            &settings(0),
+            false,
+        )
+        .unwrap();
+        assert!(pass.get("rtxPost").is_none());
+        compile(&pass).expect("a refine pass compiles");
+        // The check before the first SAM job measures the finished, already enlarged picture.
+        assert!(preflight(&base, (8192, 2048))
+            .unwrap()
+            .get("rtxPost")
+            .is_none());
+    }
+
+    #[test]
     fn auto_refine_keeps_lying_sigma_on_the_initial_pass_only() {
         let mut base = super::super::tests::intent();
         base["lyingSigma"] = json!({"factor":-0.05,"startPercent":0.25,"endPercent":0.9});
+        base["regions"] =
+            json!([{"area":{"x":0,"y":0,"width":0.5,"height":1},"prompt":"left","weight":2}]);
         assert!(compile(&base).unwrap().get("LS").is_some());
         let pass = pass_intent(
             &base,
@@ -841,6 +927,7 @@ mod tests {
         )
         .unwrap();
         assert!(pass.get("lyingSigma").is_none());
+        assert!(pass.get("regions").is_none());
         let graph = compile(&pass).unwrap();
         assert!(graph.get("LS").is_none());
         assert_eq!(graph["5"]["class_type"], "KSampler");

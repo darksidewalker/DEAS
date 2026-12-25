@@ -21,7 +21,7 @@ export function activeWildcards(enabled: boolean, rules: WildcardRules): string[
 
 /** The TVE stages each have their own card (`tve-*`), tagged TVE in the dock. */
 export type TveCategoryId = 'tve-rtx' | 'tve-loop' | 'tve-relay' | 'tve-frame';
-export type PostCategoryId = 'audio' | 'latent' | 'stream' | 'regenerate' | 'face-analysis' | 'sam' | 'refine' | 'model' | 'derope' | TveCategoryId;
+export type PostCategoryId = 'audio' | 'latent' | 'stream' | 'regenerate' | 'face-analysis' | 'sam' | 'refine' | 'model' | 'derope' | 'drafts' | TveCategoryId;
 export const tveCategories: readonly TveCategoryId[] = ['tve-rtx', 'tve-loop', 'tve-relay', 'tve-frame'];
 export const isTveCategory = (id: PostCategoryId): id is TveCategoryId => (tveCategories as readonly string[]).includes(id);
 
@@ -35,6 +35,7 @@ export const postCategoryOrder: readonly PostCategoryId[] = [
   'refine',
   'model',
   'derope',
+  'drafts',
   ...tveCategories,
 ];
 
@@ -63,6 +64,8 @@ export interface PostBadgeInput {
   derope?: boolean;
   deropeKeepBackground?: boolean;
   deropeDistilled?: boolean;
+  /** Keep a draft of each clip for a later finish. */
+  keepDraft?: boolean;
   /** The pack's RTX refiner node fact for an IMAGE run (the `choices` truth): `false` = definitively
    * absent, so the pressed image Run sends no `rtxPost` (the still law drops the stage) and the image
    * count excludes it (W5). Absent/true = present or unknown (counted, "absent choices = unknown,
@@ -95,6 +98,7 @@ export function postCategoryFunctions(p: PostBadgeInput): Record<PostCategoryId,
       ...(p.deropeKeepBackground ? ['derope.keepBackground'] : []),
       ...(p.deropeDistilled ? ['derope.distilled'] : []),
     ] : [],
+    drafts: p.video && p.keepDraft ? ['drafts'] : [],
     // Image runs carry the same RTX refine stages as video (`rtxPost`, owner ruling 2026-12-13: every image
     // family); every other TVE category stays video-only. The image side derives from the SAME predicate
     // as the other image cards (no duplicated `image` prop). The count describes the FULL image Run path:

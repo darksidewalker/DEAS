@@ -5,7 +5,7 @@ import type { WildcardRules } from '../../lib/wildcard';
 import { useI18n } from '../../i18n/I18nProvider';
 import { cancelForge, forgeError, forgeH3, forgePicture, forgeModels, labelCharacters, nativeForgeCancel, nativeForgeWrite, nativeTarget, nativeWriteModel, readCast, writePrompt, type ForgeModels, type H3Continuity, type H3Reference, type NativeSegment } from '../../lib/forge';
 import { isString, readPref, usePref } from '../../lib/preferences';
-import { discoverLlmModels, hasLlmConfiguration, requestLlmSetup } from '../../lib/llm';
+import { discoverLlmModels, hasLlmConfiguration, remoteLlmHost, requestLlmSetup, type LlmConfig } from '../../lib/llm';
 import { checkModel } from '../../lib/modelCheck';
 import { ModelAdvice } from '../../components/ModelAdvice';
 import './forge.css';
@@ -90,6 +90,26 @@ export function ModelSelect({ forge, advice = true }: { forge: ReturnType<typeof
   </label>;
 }
 
+/** Names the server a vision request would send the pictures to when it is not this machine; sends nothing itself. */
+export function PictureHost({ root, model }: { root?: string; model: string }) {
+  const { t } = useI18n();
+  const [host, setHost] = useState('');
+  useEffect(() => {
+    setHost('');
+    if (!root || !model || model.startsWith('local:')) return;
+    let alive = true;
+    invoke<LlmConfig | undefined>('native_llm_read', { root }).then(c => { if (alive && c && model.startsWith(`${c.provider}:`)) setHost(remoteLlmHost(c.baseUrl)); }, () => {});
+    return () => { alive = false; };
+  }, [root, model]);
+  return host ? <p className="field-help" data-forge-picture-host>{t('forge.pictureHost', { host })}</p> : null;
+}
+
+/** After a write that had pictures: how many the model really received, or that it wrote blind. */
+export function SawPictures({ count }: { count: number | null }) {
+  const { t } = useI18n();
+  return count === null ? null : <p className={count ? 'field-help' : 'forge-warning'} data-forge-saw={count}>{count ? t('forge.saw', { count: String(count) }) : t('forge.blind')}</p>;
+}
+
 /** What the Director Forge must know about the run it writes for (MiniMax H3 video). */
 export interface H3Context { continuity?: H3Continuity; mode: string; duration: number; canvas: { width: number; height: number }; references: H3Reference[]; /** Every reference is a labelled picture: the Director's picture-label writer applies. */ easy: boolean }
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -154,6 +174,8 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
   const [choosing, setChoosing] = useState(false);
   const [brief, setBrief] = useState(inline ? value : '');
   const [result, setResult] = useState('');
+  /** The model family the result was written for. */
+  const [writtenFor, setWrittenFor] = useState(dialect);
   const [busy, setBusy] = useState(false);
   const changeBusy = (next: boolean) => {
     if (inFlight.current === next) return;
@@ -161,7 +183,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
   };
   const [error, setError] = useState('');
   const [undo, setUndo] = useState<string | null>(null);
-  const [blind, setBlind] = useState(false);
+  const [saw, setSaw] = useState<number | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [segments, setSegments] = useState<NativeSegment[]>([]);
   const disabled = !dialect;
@@ -183,7 +205,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
   };
   const write = async () => {
     const current = request.current = { id: '', cancelled: false, endpoint, root: root! };
-    changeBusy(true); setError(''); setBlind(false); setWarnings([]); setSegments([]);
+    changeBusy(true); setError(''); setSaw(null); setWarnings([]); setSegments([]); setWrittenFor(dialect);
     if (!h3) setResult(''); // a Director draft stays visible (and in history) while the next one is written or cancelled
     try {
       if (h3) {
@@ -192,6 +214,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
         const out = await forgeH3(endpoint, root!, { model: forge.model, mode: h3.mode, brief, duration: h3.duration, shots, shot_briefs: Array.from({ length: count }, (_, i) => shotBriefs[i] ?? ''), detail, creativity: forge.list?.creativity[creativity - 1] ?? '', references: h3.references, easy: h3.easy, see_pictures: seeing, ...(Object.keys(cast).length ? { cast } : {}), request_id: current.id, ...(h3.continuity ? { continuity: h3.continuity } : {}) });
         if (request.current !== current || current.cancelled) return;
         setWarnings(Array.isArray(out.warnings) ? out.warnings.filter((w): w is string => typeof w === 'string').slice(0, 8).map(w => w.slice(0, 2048)) : []);
+        if (hasPictures && (!labelledPictures || seeing) && typeof out.saw_images === 'number') setSaw(out.saw_images);
         setResult(out.simple_prompt); setDraftFit(fit); setDrafts(d => [{ text: out.simple_prompt, fit }, ...d].slice(0, 3));
       } else if (nativeTarget(dialect)) {
         // PromptForge's whole pipeline in DEAS (canon, tag search, clean-up) with the settings the Prompt Forge tab
@@ -215,7 +238,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
       } else {
         const out = await writePrompt(endpoint, root!, { model: forge.model, write_for: dialect!, idea: brief, detail, creativity, images: image ? [image] : [] });
         if (request.current !== current || current.cancelled) return;
-        setResult(out.prompt); setBlind(!!image && !out.saw_images);
+        setResult(out.prompt); setSaw(image ? out.saw_images || 0 : null);
       }
     }
     catch (e) { if (request.current === current && !current.cancelled) setError(forgeError(e)); }
@@ -232,7 +255,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
     finally { if (readRequest.current === current) { setReading(''); readRequest.current = null; } }
   };
   const cancel = () => { const current = request.current; if (!current) return; current.cancelled = true; changeBusy(false); (current.id ? cancelForge(current.endpoint, current.root, current.id) : nativeForgeCancel()).catch(e => { if (request.current === current) setError(forgeError(e)); }); };
-  const stale = !!h3 && !!result && draftFit !== fit;
+  const stale = !!result && (h3 ? draftFit !== fit : writtenFor !== dialect);
   // The writer's own names for the ten steps (H3 Forge: `detail_levels` and the creativity presets); a bare number without them.
   const named = (key: string, n: number) => { const s = key === 'forge.detail' ? forge.list?.detail_levels?.[String(n)] : forge.list?.creativity[n - 1]; return s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : ''; };
   const level = (key: string, v: number, set: (n: number) => void) => <label className="forge-ladder" data-forge-level={key.slice(6)}>
@@ -259,6 +282,8 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
         <label className="forge-field"><span>{t('forge.shots')}</span><select data-forge-shots value={shots} onChange={e => setShots(e.target.value === 'Auto' ? 'Auto' : Number(e.target.value))}>{(forge.list?.shot_counts ?? ['Auto']).map(s => <option key={s} value={s}>{s === 'Auto' ? t('forge.shotsAuto') : s}</option>)}</select></label>
         {hasPictures && !labelledPictures && <p className="field-help" data-forge-auto-see>{t('forge.autoSee')}</p>}
         {hasPictures && labelledPictures && <label className="forge-check"><input type="checkbox" data-forge-see checked={see} onChange={e => setSee(e.target.checked)}/>{t('forge.see')}</label>}
+        {hasPictures && (!labelledPictures || see || castKeys.length > 0) && <PictureHost root={root} model={forge.model}/>}
+        {h3.references.some(r => r.kind !== 'image') && <p className="field-help" data-forge-unseen>{t('forge.unseenMedia')}</p>}
         {castKeys.length > 0 && <fieldset className="forge-cast" data-forge-cast><legend>{t('forge.cast')}</legend>
           {castKeys.map(k => { const name = /^\d+$/.test(k) ? t('forge.role.character', { n: k }) : k.startsWith('pose:') ? `${t('forge.role.pose')} · ${t('forge.picture')} ${wireKey(k).slice(5)}` : t(`forge.role.${k}`); return <label key={k} className="forge-field"><span>{name} <button type="button" data-forge-read={k} disabled={!!reading || busy || !forge.model} onClick={() => void read(k)}>{t(reading === k ? 'forge.reading' : cards[k]?.trim() ? 'forge.readAgain' : 'forge.read')}</button></span>
             <textarea rows={2} maxLength={600} aria-label={t('forge.cardOf', { name })} value={cards[k] ?? ''} onChange={e => setCards({ ...cards, [k]: e.target.value })}/></label>; })}
@@ -269,7 +294,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
       {busy && (h3 || nativeTarget(dialect)) ? <button type="button" className="action-button" data-forge-cancel onClick={cancel}>{t('forge.cancel')}</button>
         : <button type="button" className="action-button" data-forge-write disabled={busy || !forge.model || (!brief.trim() && !(image && !nativeTarget(dialect)) && !(h3 && shotBriefs.some(s => s.trim())))} onClick={() => void write()}>{t(busy ? 'forge.writing' : result ? 'forge.regenerate' : 'forge.write')}</button>}
       {error && <p className="error-message" role="alert">{t(error)}</p>}
-      {blind && <p className="forge-warning">{t('forge.blind')}</p>}
+      <SawPictures count={saw}/>
       {warnings.map((warning, i) => <p key={i} className="forge-warning">{warning}</p>)}
       {result && !h3 && <>
         {/* The prompt in the box and the rewrite, side by side: nothing changes until the new one is chosen. */}
@@ -278,8 +303,9 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
           <label className="forge-field forge-new"><span>{t('forge.new')}</span><PromptTextarea data-forge-result aria-label={t('forge.result')} value={result} onChange={e => setResult(e.target.value)}/></label>
         </div>
         {onSegments && segments.some(s => s.label === 'Metadata') && <p className="forge-note" data-forge-extras>{t('forge.extras', { values: segments.find(s => s.label === 'Metadata')!.body.split(/\r?\n/).map(l => l.trim()).filter(Boolean).join(' · ') })}</p>}
+        {stale && <p className="forge-warning" role="status">{t('forge.stale')}</p>}
         <div className="forge-row">
-          <button type="button" className="action-button" data-forge-apply onClick={() => { setUndo(value); onApply(result); onSegments?.(segments); setOpen(false); opener.current?.focus(); }}>{t('forge.useNew')}</button>
+          <button type="button" className="action-button" data-forge-apply disabled={stale} onClick={() => { setUndo(value); onApply(result); onSegments?.(segments); setOpen(false); opener.current?.focus(); }}>{t('forge.useNew')}</button>
           <button type="button" data-forge-keep onClick={() => { setOpen(false); opener.current?.focus(); }}>{t('forge.keepCurrent')}</button>
         </div>
       </>}

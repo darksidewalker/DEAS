@@ -801,6 +801,39 @@ async fn wildcard_library_is_bounded_read_only_and_preserves_category_order() {
 }
 
 #[tokio::test]
+async fn a_big_queue_of_other_workflows_does_not_hide_our_job() {
+    // Somebody else's workflow waits in the same ComfyUI (Comfy tab); its queue answer repeats it.
+    let mut ours = vec![];
+    let (base, task) = server(move |path, body| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            ours.push(json!([1, id, body["prompt"], {"client_id": body["client_id"]}, ["7"]]));
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        "GET /comfy/queue HTTP/1.1" => {
+            let big = json!([2, "other", {"1": {"text": "x".repeat(2 * 1024 * 1024)}}, {}, ["1"]]);
+            (
+                200,
+                json!({"queue_running": ours, "queue_pending": [big]}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    jobs.workbench_run(base, intent(), true, 0, None)
+        .await
+        .unwrap();
+    let job = &jobs.workbench_poll().await.unwrap()["jobs"][0];
+    task.abort();
+    assert_eq!(job["state"], "running", "{}", job["error"]);
+}
+
+#[tokio::test]
 async fn wildcard_prepare_requires_original_plugin_without_submitting() {
     for installed in [false, true] {
         let (base, task) = server(move |path, _| {
@@ -1145,7 +1178,7 @@ async fn workbench_failure_categories_do_not_suppress_each_other_or_expose_input
         .all(|e| !e.text.contains("secret") && !e.text.contains("private.invalid")));
 }
 
-fn nodes() -> Value {
+pub(crate) fn nodes() -> Value {
     json!({"CheckpointLoaderSimple":{"input":{"required":{"ckpt_name":[["sd/model.safetensors"]]}}},
         "CLIPTextEncode":{},"EmptyLatentImage":{},"KSampler":{"input":{"required":{"sampler_name":[["euler"]],"scheduler":[["normal"]]}}},"VAEDecode":{},"SaveImage":{},
         "LoadImage":{"input":{"required":{"image":[["ref.png","my ref ä.png","../bad.png"]]}}},"VAEEncode":{}})
@@ -1365,6 +1398,92 @@ async fn status_rereads_when_the_prompt_finishes_between_history_and_queue_reads
     assert_eq!(refreshed["jobs"][0]["state"], "succeeded");
     assert_eq!(refreshed["jobs"][0]["outputs"][0]["filename"], "out.png");
     assert_eq!(history_reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_run_waits_for_its_turn_instead_of_being_refused() {
+    let (base, task) = server(move |path, _| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    // What audio enhancement (Clean/Deep/Stems) holds while it works.
+    let stage = jobs.4.reserve().unwrap();
+    let run = |seed: u64| {
+        let (jobs, base) = (jobs.clone(), base.clone());
+        let mut intent = intent();
+        intent["seed"] = json!(seed);
+        tokio::spawn(async move { jobs.workbench_run(base, intent, true, 0, None).await })
+    };
+    let (one, two) = (run(1), run(2));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let waiting = jobs.workbench_current().unwrap();
+    assert_eq!(waiting["preparing"], 2, "{waiting}");
+    drop(stage);
+    assert_eq!(one.await.unwrap().unwrap()["state"], "queued");
+    assert_eq!(two.await.unwrap().unwrap()["state"], "queued");
+
+    // Stop also ends a Run that is still waiting; it is never sent later.
+    let stage = jobs.4.reserve().unwrap();
+    let late = run(3);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    jobs.workbench_stop(
+        true,
+        Arc::new(|_| Err("not owned".into())),
+        Arc::new(|_| Err("not owned".into())),
+    )
+    .await
+    .unwrap();
+    let error = late.await.unwrap().unwrap_err();
+    assert!(error.contains("discarded by Stop"), "{error}");
+    drop(stage);
+    let kept = jobs.workbench_current().unwrap();
+    task.abort();
+    assert_eq!(kept["jobs"].as_array().unwrap().len(), 2, "{kept}");
+}
+
+#[tokio::test]
+async fn one_waiting_run_can_be_withdrawn_without_touching_the_others() {
+    let (base, task) = server(move |path, _| match path.as_str() {
+        "GET /comfy/object_info HTTP/1.1" => (200, nodes().to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            let id = uuid::Uuid::new_v4().to_string();
+            (
+                200,
+                json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string(),
+            )
+        }
+        _ => (200, "{}".into()),
+    })
+    .await;
+    let jobs = Jobs::default();
+    let stage = jobs.4.reserve().unwrap();
+    let run = |ticket: &str| {
+        let (jobs, base, ticket) = (jobs.clone(), base.clone(), Some(ticket.to_owned()));
+        tokio::spawn(async move {
+            jobs.workbench_run_as(base, intent(), true, 0, None, ticket)
+                .await
+        })
+    };
+    let (queue, other) = (run("queue"), run("other"));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(!jobs.workbench_withdraw("unknown").unwrap());
+    assert!(jobs.workbench_withdraw("queue").unwrap());
+    let error = queue.await.unwrap().unwrap_err();
+    assert!(error.contains("discarded by Stop"), "{error}");
+    drop(stage);
+    assert_eq!(other.await.unwrap().unwrap()["state"], "queued");
+    // A Run that has its job is stopped as a job.
+    assert!(!jobs.workbench_withdraw("other").unwrap());
     task.abort();
 }
 
@@ -1693,6 +1812,7 @@ fn workbench_commands_are_registered_exported_and_local_only() {
         "native_workbench_cancel_pending",
         "native_workbench_interrupt_running",
         "native_workbench_stop",
+        "native_workbench_withdraw",
     ] {
         assert!(main.contains(&format!("deas::{command},")));
         assert!(jobs["commands"]["allow"]
@@ -7343,7 +7463,7 @@ fn qwen21_leaves_cores_automatic_prefix_cache_when_the_backend_has_the_node() {
     i["loras"] = json!([{"name":"a.safetensors","strength":1.0}]);
     let compiled = compile(&i).unwrap();
     let mut g = compiled.clone();
-    qwen21_cache(&mut g, &listed, &i);
+    qwen21_cache(&mut g, &listed, &i, false);
     assert_eq!(
         g["QC"],
         json!({"class_type":"QwenImage21Cache","inputs":{"model":["1",0],"device":"gpu","dtype":"default"}})
@@ -7357,11 +7477,12 @@ fn qwen21_leaves_cores_automatic_prefix_cache_when_the_backend_has_the_node() {
     // Without a LoRA the sampler itself reads it.
     let plain = qwen_intent();
     let mut g = compile(&plain).unwrap();
-    qwen21_cache(&mut g, &listed, &plain);
+    qwen21_cache(&mut g, &listed, &plain, true);
     assert_eq!(g["5"]["inputs"]["model"], json!(["QC", 0]));
+    assert_eq!(g["QC"]["inputs"]["device"], json!("cpu"), "a small card");
     // An older backend and every other family keep their graph.
     let mut g = compiled.clone();
-    qwen21_cache(&mut g, &json!([]), &i);
+    qwen21_cache(&mut g, &json!([]), &i, false);
     assert_eq!(g, compiled);
     let mut other = plain.clone();
     other
@@ -7371,7 +7492,7 @@ fn qwen21_leaves_cores_automatic_prefix_cache_when_the_backend_has_the_node() {
     other["diffusion"]["clipType"] = json!("krea2");
     let krea = compile(&other).unwrap();
     let mut g = krea.clone();
-    qwen21_cache(&mut g, &listed, &other);
+    qwen21_cache(&mut g, &listed, &other, false);
     assert_eq!(g, krea);
 }
 
@@ -7680,17 +7801,15 @@ fn native_reference_graphs_match_typescript_compiler_end_to_end() {
             // regions arm in both compilers, so the BASE entry's own ["2",0] conditioning
             // input is re-homed to QI and the expected graph (Rust's) must match TS's exactly.
             // (The additive shape: the region encodes carry the row's clip chain and are
-            // never re-homed by the QI walk.) The area/temporal wall (the refine.tiled law's
-            // sibling) refuses an area locator on a temporal-latent family, so the temporal
-            // slice of this parity rides the MASK locator — the form measured working on the
-            // temporal families — while the non-temporal methods keep the area form.
-            i["regions"] = if crate::model_families::image_recipe(clip).temporal_latent {
-                json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png",
-                    "prompt": "a region", "weight": 0.8}])
-            } else {
-                json!([{"area": {"x": 0.125, "y": 0.25, "width": 0.5, "height": 0.5},
-                    "prompt": "a region", "weight": 0.8}])
-            };
+            // never re-homed by the QI walk.) On the temporal family (krea-2) the rectangle is
+            // drawn as a mask, so both compilers must round it to the same pixels.
+            i["regions"] = json!([{"area": {"x": 0.127, "y": 0.253, "width": 0.501, "height": 0.499},
+                "prompt": "a region", "weight": 0.8}]);
+            // The Dial Rack rides MOSS-Image and Krea 2 in both compilers.
+            if clip != "qwen_image" {
+                i["family"] = json!(method);
+                i["dials"] = json!([{"dial":"dials/a.safetensors","strength":-2.5},{"dial":"dials/off.safetensors","strength":1,"on":false}]);
+            }
             let mut g = compile(&i).unwrap();
             civitai_saver(&mut g, &saver, &i);
             cases.push(i);
@@ -7845,7 +7964,7 @@ fn native_reference_graphs_match_typescript_compiler_end_to_end() {
             diffusionModels: ['sd/model.safetensors', 'flux-2-klein-base-4b-fp8.safetensors'],
             textEncoders: ['qwen.safetensors', 'qwen_3_4b.safetensors'], vaes: ['qwen-vae.safetensors', 'flux2-vae.safetensors'],
             clipTypes: ['qwen_image','krea2','moss_image','flux2'], visionModels: ['clip-vit.safetensors'],
-            upscaleModels: ['2x-Sharp.safetensors'],
+            upscaleModels: ['2x-Sharp.safetensors'], loras: ['dials/a.safetensors'],
             images: ['first.png','second.png','third.png','fourth.png'], samplers: ['euler'], schedulers: ['normal'] };
         process.stdout.write(JSON.stringify(cases.map((i,n) => compileRecipe(i, { ...allow, nodes: [...new Set(Object.values(expected[n]).map(n => n.class_type))] }).graph)));
     "#;
@@ -8487,74 +8606,172 @@ fn regions_invoke_style_refine_walls_refuse_by_name() {
     compile(&i).expect("the aspect wall is invoke-only");
 }
 
-/// PR13 stage 1 — the area/temporal wall, compile-side (the refine.tiled law's sibling;
-/// measured live: an area locator on a temporal-latent family dies at the backend's
-/// sampler — the stock ConditioningSetAreaPercentage stores a 4-value percentage tuple
-/// the 5-D unsqueezed latent's 3-dim area resolution cannot index). Compile refuses by
-/// name — the queue door answers it first (`fill_plane`'s post-pairing wall), this is
-/// the defense-in-depth mirror for rows that bypass the door. MASK-only rows on the
-/// same families are ADMITTED (measured 3/3 renders done); non-temporal families keep
-/// both locators. Keyed off the recipe's temporal flag through the compiler's OWN
-/// chain — never family names — so a future 3-D-latent family inherits the wall.
+/// An area locator on a temporal-latent family. The stock ConditioningSetAreaPercentage stores a
+/// 4-value percentage tuple the 5-D latent's 3-dim area resolution cannot index (measured live:
+/// every anima/krea-2 area row died in the sampler), while mask locators render there. So the
+/// rectangle is drawn as a mask at the canvas size. Keyed off the recipe's temporal flag through
+/// the compiler's OWN chain, never family names; other families keep the stock area node.
 #[test]
-fn area_regions_on_temporal_latent_families_refuse_and_mask_regions_are_admitted() {
-    let area = json!({"x": 0, "y": 0, "width": 0.5, "height": 0.5});
-    let mask_only =
-        json!([{"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"}]);
-    for (family, clip_type) in [("anima", "stable_diffusion"), ("krea-2", "krea2")] {
-        // Both temporal selections the chain carries: the explicit family id (over a
-        // conflicting diffusion hint) and the diffusion block itself.
-        for selection in ["family", "diffusion"] {
-            let mut i = intent();
-            i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": clip_type, "vae": "vae.safetensors"});
-            if selection == "family" {
-                i["family"] = json!(family);
-                i["diffusion"]["family"] = json!("sdxl");
+fn area_regions_on_temporal_latent_families_are_drawn_as_masks() {
+    let area = json!({"x": 0.5, "y": 0, "width": 0.5, "height": 0.25});
+    let split = |clip: &str| json!({"textEncoder": "clip.safetensors", "clipType": clip, "vae": "vae.safetensors"});
+    let mut temporal = Vec::new();
+    for (family, clip) in [("anima", "stable_diffusion"), ("krea-2", "krea2")] {
+        // The explicit family id (over a conflicting diffusion hint) and the diffusion block itself.
+        let mut i = intent();
+        i["diffusion"] = split(clip);
+        i["family"] = json!(family);
+        i["diffusion"]["family"] = json!("sdxl");
+        temporal.push(i);
+        let mut i = intent();
+        i["diffusion"] = split(clip);
+        i["diffusion"]["family"] = json!(family);
+        temporal.push(i);
+    }
+    let mut i = intent();
+    i["diffusion"] = split("krea2");
+    temporal.push(i);
+    for mut i in temporal {
+        // Beside a painted mask, which keeps its loader.
+        i["regions"] = json!([
+            {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"},
+            {"area": area, "prompt": "y", "weight": 2}]);
+        let g = compile(&i).unwrap();
+        let (w, h) = (i["width"].as_u64().unwrap(), i["height"].as_u64().unwrap());
+        assert_eq!(g["RM0"]["class_type"], "LoadImageMask");
+        assert_eq!(
+            g["RB1"],
+            json!({"class_type":"SolidMask","inputs":{"value":0,"width":w,"height":h}})
+        );
+        assert_eq!(
+            g["RW1"],
+            json!({"class_type":"SolidMask","inputs":{"value":1,"width":w/2,"height":h/4}})
+        );
+        assert_eq!(
+            g["RM1"],
+            json!({"class_type":"MaskComposite","inputs":{"destination":["RB1",0],"source":["RW1",0],"x":w/2,"y":0,"operation":"add"}})
+        );
+        assert_eq!(
+            g["RG1"],
+            json!({"class_type":"ConditioningSetMask","inputs":{"conditioning":["RX1",0],"mask":["RM1",0],"strength":2,"set_cond_area":"default"}})
+        );
+        assert_eq!(g["5"]["inputs"]["positive"], json!(["RY1", 0]));
+    }
+    // A named non-temporal family over a temporal diffusion hint, and a non-temporal clipType.
+    let mut named = intent();
+    named["family"] = json!("sdxl");
+    named["diffusion"] = split("stable_diffusion");
+    named["diffusion"]["family"] = json!("anima");
+    let mut clip = intent();
+    clip["diffusion"] = split("qwen_image");
+    for mut i in [named, clip] {
+        i["regions"] = json!([{"area": area, "prompt": "x"}]);
+        let g = compile(&i).unwrap();
+        assert_eq!(g["RG0"]["class_type"], "ConditioningSetAreaPercentage");
+        assert!(g.get("RB0").is_none());
+    }
+}
+
+/// The Dial Rack on MOSS-Image and Krea 2: one node after the last LoRA and before every other
+/// patch, in every image mode; nothing without an active row; the dial file is a prepare
+/// requirement like a LoRA; no time curves; no other image family.
+#[test]
+fn image_dials_ride_the_moss_and_krea_model_chain() {
+    for (family, clip) in [("moss-image", "moss_image"), ("krea-2", "krea2")] {
+        for mode in ["t2i", "i2i", "inpaint", "reference", "refine"] {
+            let mut i = qwen_intent();
+            i["diffusion"]["clipType"] = json!(clip);
+            i["diffusion"]["family"] = json!(family);
+            i["family"] = json!(family);
+            i["loras"] = json!([{"name": "a.safetensors", "strength": 1}]);
+            if mode == "reference" {
+                i["nativeImageReference"]["method"] = json!(family);
             } else {
-                i["diffusion"]["family"] = json!(family);
+                i.as_object_mut().unwrap().remove("nativeImageReference");
             }
-            // One area entry refuses…
-            i["regions"] = json!([{"area": area, "prompt": "x"}]);
-            let err = compile(&i).unwrap_err();
-            assert!(
-                err.contains("regions") && err.contains("temporal latent"),
-                "{family}/{selection}: {err}"
+            if mode == "i2i" || mode == "inpaint" {
+                i["inputImage"] = json!("first.png");
+                i["denoise"] = json!(0.4);
+            }
+            if mode == "inpaint" {
+                i["inputMask"] = json!("deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png");
+            }
+            if mode == "refine" {
+                i["refine"] = json!({"width":1024,"height":1536,"denoise":0.4});
+            }
+            let plain = compile(&i).unwrap();
+            i["dials"] = json!([{"dial":"dials/off.safetensors","strength":4,"on":false},{"dial":"dials/zero.safetensors","strength":0}]);
+            assert_eq!(compile(&i).unwrap(), plain, "{family} {mode}");
+            i["dials"] = json!([{"dial":"dials/b.safetensors","strength":4},{"dial":"dials/off.safetensors","strength":4,"on":false},{"dial":"dials/a.safetensors","strength":-1.5}]);
+            let mut g = compile(&i).unwrap();
+            assert_eq!(
+                g["DR"],
+                json!({"class_type":"MAIDialRack","inputs":{"model":["L1",0],"rack":r#"[{"dial":"dials/b.safetensors","strength":4},{"dial":"dials/a.safetensors","strength":-1.5}]"#}})
             );
-            // …and a second area entry behind a legal mask refuses too (ANY entry).
-            i["regions"] = json!([
-                {"mask": "deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png", "prompt": "x"},
-                {"area": area, "prompt": "y"}]);
-            assert!(
-                compile(&i).is_err(),
-                "{family}/{selection}: a mixed row still carries the area entry"
+            // The rack is the only difference: every link to the last LoRA's model now takes it.
+            g.as_object_mut().unwrap().remove("DR");
+            let mut unracked = g.clone();
+            for node in unracked.as_object_mut().unwrap().values_mut() {
+                if node["inputs"].get("model") == Some(&json!(["DR", 0])) {
+                    node["inputs"]["model"] = json!(["L1", 0]);
+                }
+            }
+            assert_ne!(g, plain);
+            assert_eq!(unracked, plain, "{family} {mode}");
+            assert_eq!(
+                crate::jobs_video::dial_files(&i),
+                ["dials/b.safetensors", "dials/a.safetensors"]
             );
-            // Mask-only rows on a temporal family are admitted (measured working).
-            i["regions"] = mask_only.clone();
-            compile(&i).unwrap_or_else(|e| {
-                panic!("{family}/{selection}: mask-only regions must ride: {e}")
-            });
+            i["dials"] = json!([{"dial":"dials/b.safetensors","strength":4,"time":{"type":"keys","points":[[0,0],[1,1]],"unit":"seconds"}}]);
+            assert!(compile(&i).unwrap_err().contains("clip clock"));
         }
     }
-    // The explicit family id wins over a conflicting diffusion hint: an SDXL selection
-    // over a temporal diffusion family keeps the area locator (the same chain precedence
-    // the refine.tiled law's precedence pin carries).
     let mut i = intent();
     i["family"] = json!("sdxl");
-    i["diffusion"] = json!({"family": "anima", "textEncoder": "clip.safetensors", "clipType": "stable_diffusion", "vae": "vae.safetensors"});
-    i["regions"] = json!([{"area": area, "prompt": "x"}]);
-    compile(&i).expect("the explicit non-temporal family keeps the area locator");
-    // The clipType selection resolves the same temporal fact (krea2 -> krea-2).
-    let mut i = intent();
-    i["diffusion"] =
-        json!({"textEncoder": "clip.safetensors", "clipType": "krea2", "vae": "vae.safetensors"});
-    i["regions"] = json!([{"area": area, "prompt": "x"}]);
-    assert!(compile(&i).unwrap_err().contains("temporal latent"));
-    // …while a non-temporal clipType keeps the area locator unchanged (the wall is the
-    // temporal flag, not the diffusion block's presence).
-    let mut i = intent();
-    i["diffusion"] = json!({"textEncoder": "clip.safetensors", "clipType": "qwen_image", "vae": "vae.safetensors"});
-    i["regions"] = json!([{"area": area, "prompt": "x"}]);
-    compile(&i).expect("qwen_image is not temporal-latent: the area locator rides");
+    i["dials"] = json!([{"dial":"dials/b.safetensors","strength":4}]);
+    assert!(compile(&i)
+        .unwrap_err()
+        .contains("MOSS-Image and Krea 2 image families"));
+}
+
+#[tokio::test]
+async fn image_dials_need_the_rack_node_and_the_dial_file_on_the_backend() {
+    for missing in ["", "MAIDialRack", "file"] {
+        let mut info = nodes();
+        info["UNETLoader"] = json!({"input":{"required":{"unet_name":[["sd/model.safetensors"]]}}});
+        info["CLIPLoader"] =
+            json!({"input":{"required":{"clip_name":[["qwen.safetensors"]],"type":[["krea2"]]}}});
+        info["VAELoader"] = json!({"input":{"required":{"vae_name":[["qwen-vae.safetensors"]]}}});
+        info["MAIDialRack"] = json!({"input":{},"output":["MODEL"]});
+        info["LoraLoader"] = json!({"input":{"required":{"lora_name":[["dials/a.safetensors"]]}}});
+        match missing {
+            "file" => info["LoraLoader"]["input"]["required"]["lora_name"][0] = json!([]),
+            "" => {}
+            node => {
+                info.as_object_mut().unwrap().remove(node);
+            }
+        }
+        let (base, task) = server(move |_, _| (200, info.to_string())).await;
+        let mut i = qwen_intent();
+        i.as_object_mut().unwrap().remove("nativeImageReference");
+        i["diffusion"]["clipType"] = json!("krea2");
+        i["diffusion"]["family"] = json!("krea-2");
+        i["family"] = json!("krea-2");
+        i["dials"] = json!([{"dial":"dials/a.safetensors","strength":-2}]);
+        let result = Jobs::default().prepare(base, i).await;
+        assert_eq!(result.is_ok(), missing.is_empty(), "{missing}: {result:?}");
+        if let Err(error) = result {
+            assert!(
+                error.contains(if missing == "file" {
+                    "dials/a.safetensors"
+                } else {
+                    missing
+                }),
+                "{error}"
+            );
+        }
+        task.abort();
+    }
 }
 
 /// The H3 law: an H3 row carrying regions refuses by name BEFORE any graph is built — the
@@ -9143,6 +9360,9 @@ before they return. */
 /// to read and the capture law passes.
 fn approved_fixture(root: &std::path::Path) -> crate::backend::Approved {
     let plan = crate::install::Plan {
+        interrupted: None,
+        unfinished: None,
+        space: None,
         id: "llm-cycle-fixture".into(),
         gguf_ref: None,
         preview_ref: None,
@@ -9154,6 +9374,7 @@ fn approved_fixture(root: &std::path::Path) -> crate::backend::Approved {
             features: vec![],
             options: crate::install::Options::default(),
             comfy_ref: "master".into(),
+            nodepack_ref: None,
             folders: None,
             takeover: false,
         },
@@ -9614,4 +9835,113 @@ async fn llm_cycle_reload_is_ignored_while_unload_is_off() {
     while rx.try_recv().is_ok() {}
     LLM_CYCLE_UNLOAD.store(false, std::sync::atomic::Ordering::Relaxed);
     LLM_CYCLE_RELOAD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A backend that accepts prompts and keeps them running; `queue_padding` bytes of somebody else's
+/// workflow (Comfy tab) wait in the same queue.
+async fn busy_backend(queue_padding: usize) -> (String, tokio::task::JoinHandle<()>) {
+    let mut rows: Vec<Value> = vec![];
+    server(move |path, body| {
+        if path == "GET /comfy/object_info HTTP/1.1" {
+            return (200, nodes().to_string());
+        }
+        if path == "POST /comfy/prompt HTTP/1.1" {
+            let id = uuid::Uuid::new_v4().to_string();
+            rows.push(json!([1, id, body["prompt"], {"client_id": body["client_id"]}, ["7"]]));
+            return (200, json!({"prompt_id": id, "number": 1, "node_errors": {}}).to_string());
+        }
+        if path.starts_with("GET /comfy/history/") {
+            return (200, "{}".into());
+        }
+        if path == "GET /comfy/queue HTTP/1.1" {
+            let mut pending = vec![];
+            if queue_padding > 0 {
+                pending.push(json!([2, uuid::Uuid::new_v4().to_string(), {"1": {"class_type": "Note", "inputs": {"text": "x".repeat(queue_padding)}}}, {"client_id": "comfy-tab"}, ["1"]]));
+            }
+            return (200, json!({"queue_running": rows, "queue_pending": pending}).to_string());
+        }
+        panic!("Unexpected request: {path}");
+    })
+    .await
+}
+
+fn first_state(snapshot: &Value) -> &str {
+    snapshot["jobs"][0]["state"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn a_job_ends_with_the_owned_backend_that_ran_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    // `lost`: the submission reply never arrived, so the job has no prompt ID.
+    for (owned, lost) in [(true, false), (true, true), (false, false)] {
+        let (base, task) = busy_backend(0).await;
+        let jobs = Jobs::default();
+        jobs.workbench_run(base, intent(), true, 0, None)
+            .await
+            .unwrap();
+        let polled = jobs.workbench_poll().await.unwrap();
+        assert_eq!(first_state(&polled), "running");
+        let ended = Arc::new(AtomicBool::new(false));
+        {
+            let session = jobs.lock().unwrap();
+            let mut held = session.workbench[0].lock().unwrap();
+            if owned {
+                let ended = ended.clone();
+                held.backend_ended = Some(Arc::new(move || ended.load(Ordering::Relaxed)));
+            }
+            if lost {
+                let job = held.job.as_mut().unwrap();
+                job.prompt_id = None;
+                job.unknown("reply lost".into());
+            }
+        }
+        task.abort();
+        let _ = task.await;
+        // No answer alone proves nothing: the process may only be slow.
+        let polled = jobs.workbench_poll().await.unwrap();
+        assert_eq!(first_state(&polled), "unknown", "owned={owned} lost={lost}");
+        assert!(jobs.media_move_idle().is_err());
+        ended.store(true, Ordering::Relaxed);
+        let polled = jobs.workbench_poll().await.unwrap();
+        if owned {
+            assert_eq!(first_state(&polled), "failed", "lost={lost}");
+            assert!(polled["jobs"][0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("backend stopped"));
+            assert!(jobs.media_move_idle().is_ok());
+        } else {
+            assert_eq!(
+                first_state(&polled),
+                "unknown",
+                "a foreign backend is not judged"
+            );
+            assert!(jobs.media_move_idle().is_err());
+        }
+    }
+}
+
+#[tokio::test]
+async fn stop_all_settles_a_job_whose_owned_backend_is_gone() {
+    let (base, task) = busy_backend(0).await;
+    let jobs = Jobs::default();
+    jobs.workbench_run(base, intent(), true, 0, None)
+        .await
+        .unwrap();
+    jobs.lock().unwrap().workbench[0]
+        .lock()
+        .unwrap()
+        .backend_ended = Some(Arc::new(|| true));
+    task.abort();
+    let _ = task.await;
+    let stop = jobs
+        .workbench_stop(
+            true,
+            Arc::new(|_| Err("No owned running backend".into())),
+            Arc::new(|_| Err("No owned running backend".into())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stop["outcome"], "settled", "{stop}");
+    assert!(jobs.media_move_idle().is_ok());
 }

@@ -28,7 +28,7 @@ pub struct ImageRef {
 
 /// Roles whose `character` field names the person in the picture.
 const CARRIES_CHARACTER: &[&str] = &["character"];
-const MAX_DATA_URI: usize = 12 * 1024 * 1024;
+pub const MAX_DATA_URI: usize = 12 * 1024 * 1024;
 pub const BLUEPRINT_TEMPERATURE: f64 = 0.2;
 
 pub fn blueprint_budget(images: usize) -> u32 {

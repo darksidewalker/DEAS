@@ -5,16 +5,14 @@
 //! at a time in the background; progress comes from FFmpeg's `-progress` file, Stop kills the owned process, and the result is
 //! written next to the chosen name, never replacing an existing file. Uses the same owned-process runner as Movie Maker's
 //! stitch (`movie_stitch.rs`) and the TVE source inspection.
-use crate::video_post::{inspect_source, run_probe, run_tool};
+use crate::media_job::{export, preview_file, JobSlot, JobStatus, Made};
+use crate::video_post::{complete, inspect_source, run_encode, run_probe, stream_facts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
@@ -99,6 +97,11 @@ pub struct ClipInfo {
     pub audio_codec: Option<String>,
     pub sample_rate: Option<u32>,
     pub channels: Option<u32>,
+    /// The colour matrix tag, when the file has one.
+    pub color_space: Option<String>,
+    /// Quarter turns players apply when showing the clip (phone videos); `width` and `height` are as shown.
+    #[serde(skip)]
+    pub quarter_turns: u8,
 }
 
 /// What a run would do: `copy` (lossless) or `encode`, with the first reason that forces re-rendering.
@@ -110,19 +113,6 @@ pub struct Verdict {
     pub seconds: f64,
     pub width: u32,
     pub height: u32,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct FinishStatus {
-    pub id: String,
-    /// `running`, `succeeded`, `failed` or `cancelled`.
-    pub state: &'static str,
-    pub progress: f64,
-    pub mode: &'static str,
-    pub seconds: f64,
-    pub path: Option<String>,
-    pub error: Option<String>,
 }
 
 fn extension(p: &Path) -> String {
@@ -140,7 +130,13 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
     {
         return Err(fail("TVE_FINISH_CLIP"));
     }
-    let info = inspect_source(path).map_err(|_| fail("TVE_FINISH_CLIP"))?;
+    let info = inspect_source(path).map_err(|e| {
+        fail(if e.starts_with("VIDEO_TOOL_MISSING") {
+            "TVE_FINISH_TOOL"
+        } else {
+            "TVE_FINISH_CLIP"
+        })
+    })?;
     let seconds = info
         .duration_seconds
         .filter(|s| *s > 0.0 && *s <= MAX_SECONDS)
@@ -148,7 +144,7 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
     if info.width == 0 || info.height == 0 || info.fps_numerator == 0 || info.fps_denominator == 0 {
         return Err(fail("TVE_FINISH_CLIP"));
     }
-    let mut probe = Command::new("ffprobe");
+    let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
     probe
         .args([
             "-v",
@@ -157,7 +153,7 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             "file",
             "-show_entries",
         ])
-        .arg("stream=codec_type,codec_name,sample_rate,channels")
+        .arg("stream=codec_type,codec_name,sample_rate,channels,color_space:stream_side_data=rotation")
         .args(["-of", "json"])
         .arg(path);
     let json: Value = serde_json::from_slice(
@@ -169,6 +165,17 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
     let video = first("video").ok_or_else(|| fail("TVE_FINISH_CLIP"))?;
     let audio = first("audio");
     let text = |v: &Value, key: &str| v[key].as_str().filter(|s| s.len() <= 64).map(str::to_owned);
+    // FFmpeg turns the picture upright before it is scaled, so the canvas must have the shown shape.
+    let rotation = video["side_data_list"]
+        .as_array()
+        .and_then(|list| list.iter().find_map(|d| d["rotation"].as_f64()))
+        .unwrap_or(0.0);
+    let quarter_turns = (rotation / 90.0).round().rem_euclid(4.0) as u8;
+    let (width, height) = if quarter_turns % 2 == 1 {
+        (info.height, info.width)
+    } else {
+        (info.width, info.height)
+    };
     Ok(ClipInfo {
         path: path.to_string_lossy().into_owned(),
         name: path
@@ -176,8 +183,8 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
         seconds,
-        width: info.width,
-        height: info.height,
+        width,
+        height,
         fps_numerator: info.fps_numerator,
         fps_denominator: info.fps_denominator,
         has_audio: audio.is_some(),
@@ -192,6 +199,8 @@ pub fn inspect(path: &Path) -> Result<ClipInfo, String> {
             .as_ref()
             .and_then(|a| a["channels"].as_u64())
             .map(|c| c as u32),
+        color_space: text(&video, "color_space").filter(|c| c != "unknown"),
+        quarter_turns,
     })
 }
 
@@ -266,14 +275,17 @@ pub fn plan_with(
         return Err(fail("TVE_FINISH_PLAN"));
     }
     let first = &clips[0].1;
-    let trimmed = clips
-        .iter()
-        .any(|(c, i)| c.start > 0.001 || c.end < i.seconds - 0.05);
+    // Less than half a frame off the end is rounding; one whole frame, also of a 60 fps clip, is a trim.
+    let trimmed = clips.iter().any(|(c, i)| {
+        let half_frame = 0.5 * f64::from(i.fps_denominator) / f64::from(i.fps_numerator);
+        c.start > 0.001 || c.end < i.seconds - half_frame.clamp(0.002, 0.05)
+    });
     let silenced = clips.iter().any(|(c, i)| !c.audio && i.has_audio);
     let same = clips.iter().all(|(_, i)| {
         i.video_codec == first.video_codec
             && i.width == first.width
             && i.height == first.height
+            && i.quarter_turns == first.quarter_turns
             && i.fps_numerator as u64 * first.fps_denominator as u64
                 == first.fps_numerator as u64 * i.fps_denominator as u64
             && i.pixel_format == first.pixel_format
@@ -379,7 +391,7 @@ pub fn graph(p: &Plan) -> String {
     g.join(";")
 }
 
-const HEAD: [&str; 7] = [
+pub(crate) const HEAD: [&str; 7] = [
     "-hide_banner",
     "-nostdin",
     "-nostats",
@@ -389,7 +401,7 @@ const HEAD: [&str; 7] = [
     "file",
 ];
 /// Metadata stripped: no global, chapter or stream tags, no encoder tag.
-const CLEAN: [&str; 10] = [
+pub(crate) const CLEAN: [&str; 10] = [
     "-map_metadata",
     "-1",
     "-map_chapters",
@@ -402,7 +414,7 @@ const CLEAN: [&str; 10] = [
     "+bitexact",
 ];
 
-fn os(items: &[&str]) -> Vec<std::ffi::OsString> {
+pub(crate) fn os(items: &[&str]) -> Vec<std::ffi::OsString> {
     items.iter().map(Into::into).collect()
 }
 
@@ -462,29 +474,22 @@ pub fn copy_args(list: &Path, progress: &Path, output: &Path) -> Vec<std::ffi::O
     a
 }
 
-/// `name.mp4`, then `name-2.mp4` …; never an existing file.
-fn fresh_names(target: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    let stem = target
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "finish".into());
-    (1..500).map(move |n| {
-        target.with_file_name(if n == 1 {
-            format!("{stem}.mp4")
-        } else {
-            format!("{stem}-{n}.mp4")
-        })
-    })
-}
-
-/// Last `out_time_us` of FFmpeg's progress file, in seconds.
-pub fn progress_seconds(text: &str) -> Option<f64> {
-    text.lines()
-        .rev()
-        .find_map(|l| l.strip_prefix("out_time_us="))
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .filter(|v| *v >= 0.0)
-        .map(|us| us / 1_000_000.0)
+/// The frames the result has when no clip lost any: copied clips keep their own rate, encoded ones get the first clip's.
+fn planned_frames(p: &Plan) -> Option<f64> {
+    let first = &p.clips.first()?.1;
+    let rate = first.fps_numerator as f64 / first.fps_denominator as f64;
+    let mut frames = 0.0;
+    for (clip, _) in &p.clips {
+        let source = stream_facts(Path::new(&clip.path), "v:0")?;
+        let seconds = (clip.end.min(source.seconds) - clip.start).max(0.0);
+        frames += seconds
+            * if p.verdict.mode == "copy" {
+                source.rate
+            } else {
+                rate
+            };
+    }
+    Some(frames)
 }
 
 /// Runs a planned job to `target` (or the next free name), reporting progress 0–1. Blocking.
@@ -494,67 +499,27 @@ pub fn run(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<PathBuf, String> {
-    let folder = target.parent().ok_or_else(|| fail("TVE_FINISH_WRITE"))?;
-    if !folder.is_dir() {
-        return Err(fail("TVE_FINISH_WRITE"));
-    }
-    let work = tempfile::tempdir().map_err(|_| fail("TVE_FINISH_WRITE"))?;
-    let progress_file = work.path().join("progress.txt");
-    let partial = folder.join(format!(
-        ".finish-{}-{}.partial.mp4",
-        std::process::id(),
-        uuid::Uuid::new_v4().simple()
-    ));
-    let mut command = Command::new("ffmpeg");
+    let list = tempfile::NamedTempFile::new().map_err(|_| fail("TVE_FINISH_WRITE"))?;
     if p.verdict.mode == "copy" {
-        let list = work.path().join("clips.txt");
-        std::fs::write(&list, concat_list(p)).map_err(|_| fail("TVE_FINISH_WRITE"))?;
-        command.args(copy_args(&list, &progress_file, &partial));
-    } else {
-        command.args(encode_args(p, &progress_file, &partial));
+        std::fs::write(list.path(), concat_list(p)).map_err(|_| fail("TVE_FINISH_WRITE"))?;
     }
-    let timeout = Duration::from_secs(900 + (p.verdict.seconds * 30.0) as u64);
-    let total = p.verdict.seconds.max(0.001);
-    let result = std::thread::scope(|scope| {
-        let worker = scope.spawn(|| run_tool(command, timeout, cancel, None));
-        while !worker.is_finished() {
-            if let Some(done) = std::fs::read_to_string(&progress_file)
-                .ok()
-                .and_then(|t| progress_seconds(&t))
-            {
-                progress((done / total).clamp(0.0, 0.99));
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        worker
-            .join()
-            .unwrap_or_else(|_| Err("TVE_FINISH_FFMPEG".into()))
-    });
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&partial);
-        return Err(
-            if cancel.load(Ordering::Relaxed) || e.starts_with("AUDIO_CANCELLED") {
-                fail("TVE_FINISH_CANCELLED")
-            } else if e.starts_with("VIDEO_TOOL_MISSING") {
-                fail("TVE_FINISH_TOOL")
+    export(
+        "TVE_FINISH",
+        target,
+        p.verdict.seconds,
+        cancel,
+        progress,
+        |progress_file, partial| {
+            let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+            command.args(if p.verdict.mode == "copy" {
+                copy_args(list.path(), progress_file, partial)
             } else {
-                fail("TVE_FINISH_FFMPEG")
-            },
-        );
-    }
-    for name in fresh_names(target) {
-        match std::fs::hard_link(&partial, &name) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&partial);
-                progress(1.0);
-                return Ok(name);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
-        }
-    }
-    let _ = std::fs::remove_file(&partial);
-    Err(fail("TVE_FINISH_WRITE"))
+                encode_args(p, progress_file, partial)
+            });
+            command
+        },
+        |made| planned_frames(p).is_some_and(|n| complete(made, p.verdict.seconds, n)),
+    )
 }
 
 /// One still of the finished film at `at` seconds into clip `index` (after its trim start), watermark included.
@@ -585,46 +550,22 @@ pub fn preview(p: &Plan, index: usize, at: f64, output: &Path) -> Result<(), Str
         "-y",
     ]));
     a.push(output.into());
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.args(a);
-    run_tool(
-        command,
-        Duration::from_secs(30),
-        &AtomicBool::new(false),
-        None,
-    )
-    .map(|_| ())
-    .map_err(|e| {
-        if e.starts_with("VIDEO_TOOL_MISSING") {
-            fail("TVE_FINISH_TOOL")
-        } else {
-            fail("TVE_FINISH_FFMPEG")
-        }
-    })
+    run_encode(command, Duration::from_secs(30), &AtomicBool::new(false))
+        .map(|_| ())
+        .map_err(|e| {
+            if e.starts_with("VIDEO_TOOL_MISSING") {
+                fail("TVE_FINISH_TOOL")
+            } else {
+                fail("TVE_FINISH_FFMPEG")
+            }
+        })
 }
 
 // ── job and commands ─────────────────────────────────────────────────────────
 
-struct Job {
-    status: FinishStatus,
-    cancel: Arc<AtomicBool>,
-}
-static JOB: Mutex<Option<Job>> = Mutex::new(None);
-
-fn log(text: &str) {
-    crate::logs::push(crate::logs::Source::Deas, text);
-}
-
-fn update(id: &str, change: impl FnOnce(&mut FinishStatus)) {
-    if let Some(job) = JOB
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .filter(|j| j.status.id == id)
-    {
-        change(&mut job.status);
-    }
-}
+static JOB: JobSlot = JobSlot::new("tve.finish", "TVE_FINISH");
 
 /// Clip facts for the Finish list (1–60 paths).
 #[tauri::command(async)]
@@ -675,26 +616,13 @@ pub async fn native_tve_finish_preview(
     at: f64,
 ) -> Result<String, String> {
     use tauri::Manager;
-    let dir = app
+    let cache = app
         .path()
         .app_cache_dir()
-        .map_err(|_| fail("TVE_FINISH_WRITE"))?
-        .join("tve-finish");
+        .map_err(|_| fail("TVE_FINISH_WRITE"))?;
     tauri::async_runtime::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(|_| fail("TVE_FINISH_WRITE"))?;
-        let mut old: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)
-            .map(|r| {
-                r.flatten()
-                    .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        old.sort();
-        for (_, p) in old.iter().rev().skip(7) {
-            let _ = std::fs::remove_file(p);
-        }
         let p = plan(&request)?;
-        let out = dir.join(format!("preview-{}.png", uuid::Uuid::new_v4().simple()));
+        let out = preview_file(&cache, "tve-finish").map_err(|_| fail("TVE_FINISH_WRITE"))?;
         preview(&p, index, at, &out)?;
         Ok(out.to_string_lossy().into_owned())
     })
@@ -707,18 +635,11 @@ pub async fn native_tve_finish_preview(
 pub async fn native_tve_finish_start(
     request: FinishRequest,
     title: String,
-) -> Result<Option<FinishStatus>, String> {
+) -> Result<Option<JobStatus>, String> {
     if title.is_empty() || title.len() > 200 || title.chars().any(char::is_control) {
         return Err(fail("TVE_FINISH_PLAN"));
     }
-    if JOB
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|j| j.status.state == "running")
-    {
-        return Err(fail("TVE_FINISH_BUSY"));
-    }
+    JOB.free()?;
     let checked =
         tauri::async_runtime::spawn_blocking(move || plan(&request).map(|p| (p, request)))
             .await
@@ -736,99 +657,32 @@ pub async fn native_tve_finish_start(
     start_job(checked.0, target).map(Some)
 }
 
-fn start_job(p: Plan, target: PathBuf) -> Result<FinishStatus, String> {
-    let cancel = Arc::new(AtomicBool::new(false));
-    let status = FinishStatus {
-        id: uuid::Uuid::new_v4().to_string(),
-        state: "running",
-        progress: 0.0,
-        mode: p.verdict.mode,
-        seconds: p.verdict.seconds,
-        path: None,
-        error: None,
-    };
-    {
-        let mut slot = JOB.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.as_ref().is_some_and(|j| j.status.state == "running") {
-            return Err(fail("TVE_FINISH_BUSY"));
-        }
-        *slot = Some(Job {
-            status: status.clone(),
-            cancel: cancel.clone(),
-        });
-    }
-    log(&format!(
-        "INFO: tve.finish operation=start operationId={} clips={} mode={} seconds={:.3}",
-        status.id,
-        p.clips.len(),
+fn start_job(p: Plan, target: PathBuf) -> Result<JobStatus, String> {
+    let sources: Vec<String> = p.clips.iter().map(|(c, _)| c.path.clone()).collect();
+    let kind = if sources.len() > 1 { "join" } else { "finish" };
+    JOB.start(
         p.verdict.mode,
-        p.verdict.seconds
-    ));
-    let id = status.id.clone();
-    std::thread::Builder::new()
-        .name("tve-finish".into())
-        .spawn(move || {
-            let mut logged = 0u32;
-            let mut report = |fraction: f64| {
-                let step = (fraction * 4.0).floor() as u32;
-                if (1..4).contains(&step) && step > logged {
-                    logged = step;
-                    log(&format!("INFO: tve.finish operation=progress operationId={id} percent={}", step * 25));
-                }
-                update(&id, |s| s.progress = fraction);
-            };
-            let outcome = run(&p, &target, &cancel, &mut report);
-            match &outcome {
-                Ok(path) => {
-                    log(&format!("INFO: tve.finish operation=finish operationId={id} outcome=succeeded"));
-                    // Provenance (PLAN L-07 F6): the release links back to its clips in the media index.
-                    let sources: Vec<String> = p.clips.iter().map(|(c, _)| c.path.clone()).collect();
-                    crate::media_index::derived(path, &sources, if sources.len() > 1 { "join" } else { "finish" });
-                    let path = path.to_string_lossy().into_owned();
-                    update(&id, |s| {
-                        s.state = "succeeded";
-                        s.progress = 1.0;
-                        s.path = Some(path);
-                    });
-                }
-                Err(code) if code == "TVE_FINISH_CANCELLED" => {
-                    log(&format!("INFO: tve.finish operation=finish operationId={id} outcome=cancelled"));
-                    update(&id, |s| s.state = "cancelled");
-                }
-                Err(code) => {
-                    log(&format!("ERROR: tve.finish operation=finish operationId={id} outcome=failed code={code}"));
-                    let code = code.clone();
-                    update(&id, |s| {
-                        s.state = "failed";
-                        s.error = Some(code);
-                    });
-                }
-            }
-        })
-        .map_err(|_| fail("TVE_FINISH_FFMPEG"))?;
-    Ok(status)
+        p.verdict.seconds,
+        &format!("clips={}", p.clips.len()),
+        sources,
+        kind,
+        move |cancel, progress| {
+            run(&p, &target, cancel, progress).map(|path| Made {
+                path,
+                encoder: None,
+            })
+        },
+    )
 }
 
 #[tauri::command]
-pub fn native_tve_finish_status() -> Option<FinishStatus> {
-    JOB.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|j| j.status.clone())
+pub fn native_tve_finish_status() -> Option<JobStatus> {
+    JOB.status()
 }
 
-/// Stops the running job (the owned FFmpeg process is killed; the partial file is removed).
 #[tauri::command]
 pub fn native_tve_finish_cancel(id: String) -> bool {
-    let slot = JOB.lock().unwrap_or_else(|e| e.into_inner());
-    match slot.as_ref() {
-        Some(job) if job.status.id == id && job.status.state == "running" => {
-            job.cancel.store(true, Ordering::SeqCst);
-            log(&format!("INFO: tve.finish operation=stop operationId={id}"));
-            true
-        }
-        _ => false,
-    }
+    JOB.cancel(&id)
 }
 
 #[cfg(test)]

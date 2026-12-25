@@ -275,6 +275,9 @@ export function rackReduce(s:RackState,a:RackAction):RackState {
    // being typed), which share one. The strip ends the gesture (`gesture`) at pointer up, blur or the field's change commit.
    const changed=a.rows.length===s.rows.length?a.rows.findIndex((r,i)=>JSON.stringify(r)!==JSON.stringify(s.rows[i])):-1;
    const only=changed>=0&&JSON.stringify({...a.rows[changed],strength:0})===JSON.stringify({...s.rows[changed],strength:0});
+   // A reordered or shorter rack: the selection stays on its row. One drag passes several places, so its moves share a step too.
+   const kept=s.rows[s.row]?a.rows.indexOf(s.rows[s.row]):-1,same=a.rows.length===s.rows.length,moved=same&&a.rows.every(r=>s.rows.includes(r));
+   if(kept>=0&&(moved||!same))return settle(commit(s,a.rows,moved?'rows:order':'',{row:kept}));
    // A removed row moves the selection onto another dial: no point of it is selected.
    return settle(commit(s,a.rows,only?`rows:${changed}:strength`:'',a.rows[s.row]?.dial===s.rows[s.row]?.dial?{}:{point:-1}));
   }

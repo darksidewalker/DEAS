@@ -38,6 +38,9 @@ pub(crate) fn fixture(script: &str) -> (tempfile::TempDir, Approved) {
     assert!(result.success());
     fs::write(root.join("ComfyUI/main.py"), script).unwrap();
     let plan = Plan {
+        interrupted: None,
+        unfinished: None,
+        space: None,
         gguf_ref: None,
         preview_ref: None,
         reopen_id: None,
@@ -49,6 +52,7 @@ pub(crate) fn fixture(script: &str) -> (tempfile::TempDir, Approved) {
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),
+            nodepack_ref: None,
             folders: None,
             takeover: false,
         },
@@ -437,6 +441,10 @@ fn image_prompting_installed_before_owned_child_start() {
         fs::read(directory.join("deas_ram_reserve.py")).unwrap(),
         include_bytes!("ram_reserve.py")
     );
+    assert_eq!(
+        fs::read(directory.join("deas_refmod_decode.py")).unwrap(),
+        include_bytes!("refmod_decode.py")
+    );
     let mut entries: Vec<_> = fs::read_dir(&directory)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -453,6 +461,7 @@ fn image_prompting_installed_before_owned_child_start() {
             "deas_lying_sigma.py",
             "deas_output_naming.py",
             "deas_ram_reserve.py",
+            "deas_refmod_decode.py",
             "deas_sam3_video_window.py"
         ]
     );

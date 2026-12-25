@@ -245,11 +245,11 @@ pub struct Capabilities {
 }
 
 pub(crate) fn capabilities() -> Capabilities {
-    let mut filters = Command::new("ffmpeg");
+    let mut filters = Command::new(crate::managed_tools::program("ffmpeg"));
     filters.args(["-hide_banner", "-v", "error", "-filters"]);
-    let mut encoders = Command::new("ffmpeg");
+    let mut encoders = Command::new(crate::managed_tools::program("ffmpeg"));
     encoders.args(["-hide_banner", "-v", "error", "-encoders"]);
-    let mut probe = Command::new("ffprobe");
+    let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
     probe.args(["-v", "error", "-version"]);
     let clean = run_probe(filters, Duration::from_secs(10)).is_ok_and(|bytes| {
         let text = String::from_utf8_lossy(&bytes);
@@ -344,7 +344,7 @@ impl Input {
             streams: Vec::new(),
             audio_offsets: Vec::new(),
         };
-        let mut probe = Command::new("ffprobe");
+        let mut probe = Command::new(crate::managed_tools::program("ffprobe"));
         probe.args(["-v", "error"]);
         input.arguments(&mut probe);
         probe
@@ -529,7 +529,7 @@ fn decoded_duration(input: &Input, cancel: &AtomicBool) -> Result<f64, String> {
 }
 fn audio_duration(input: &Input, track: Option<usize>, cancel: &AtomicBool) -> Result<f64, String> {
     // Streaming FLAC has no seek-patched duration; decode audio and check actual end time.
-    let mut decode = Command::new("ffmpeg");
+    let mut decode = Command::new(crate::managed_tools::program("ffmpeg"));
     decode.args(["-hide_banner", "-v", "error", "-nostdin", "-xerror"]);
     input.arguments(&mut decode);
     decode.arg("-i").arg(&input.path).args([
@@ -654,7 +654,7 @@ fn process_mode(
                 std::fs::create_dir(&dir)
                     .map_err(|_| "AUDIO_WRITE: Cannot create track workspace")?;
                 let wav = dir.join("track.wav");
-                let mut decode = Command::new("ffmpeg");
+                let mut decode = Command::new(crate::managed_tools::program("ffmpeg"));
                 decode.args(["-v", "error", "-nostdin"]);
                 input.arguments(&mut decode);
                 decode
@@ -712,7 +712,7 @@ fn process_mode(
                 processed.push(enhanced);
             }
         }
-        let mut command = Command::new("ffmpeg");
+        let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
         command.args(["-hide_banner", "-v", "error", "-nostdin"]);
         input.arguments(&mut command);
         command.args(["-i"]).arg(&input.path);

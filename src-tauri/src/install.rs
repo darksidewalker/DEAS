@@ -56,8 +56,31 @@ const UV_URL: &str =
     "https://github.com/astral-sh/uv/releases/download/0.13.8/uv-aarch64-pc-windows-msvc.zip";
 #[cfg(all(windows, target_arch = "aarch64"))]
 const UV_SHA: &str = "59e6d919bed1f72035e622a7c930058f08a8931c4c78ceaf9f56e7fb74dd2c48";
+const MANAGED_UV: &str = if cfg!(windows) {
+    "runtime/uv.exe"
+} else {
+    "runtime/uv"
+};
 const UV_STALL: Duration = Duration::from_secs(60);
-const UNFINISHED_INSTALL: &str = "This folder holds an unfinished DEAS installation: an earlier install failed or was cancelled. DEAS never deletes or reuses it: choose a new directory (you may delete this one yourself).";
+const UNFINISHED_INSTALL: &str = "This folder holds an unfinished DEAS installation: an earlier install failed or was cancelled. Continue it or start it over in Backend, or choose a new directory (you may delete this one yourself).";
+/// Same state in an adopted folder. It holds the person's own ComfyUI, so this never says that the
+/// folder may go.
+const UNFINISHED_ADOPTION: &str = "This folder holds an unfinished DEAS installation: adopting it was started but not finished. Continue it or start it over in Backend. It still holds your own ComfyUI with its models and pictures: do not delete it.";
+/// An adoption whose record cannot be continued. It avoids the phrase the setup page answers by
+/// offering a new folder and calling the old one deletable.
+const LOST_ADOPTION: &str = "Adopting this folder was started but not finished, and its record cannot be continued, so DEAS cannot open it. It still holds your own ComfyUI with its models and pictures: do not delete it. DEAS never deletes it either; choose a new directory and set your model folder there.";
+fn unfinished_install(root: &Path, plan: &[u8]) -> String {
+    let adopted = serde_json::from_slice::<serde_json::Value>(plan)
+        .is_ok_and(|plan| plan["request"]["takeover"] == true);
+    if !adopted {
+        UNFINISHED_INSTALL
+    } else if progress::unfinished(root).is_some() {
+        UNFINISHED_ADOPTION
+    } else {
+        LOST_ADOPTION
+    }
+    .into()
+}
 pub(crate) const VENV_BIN: &str = if cfg!(windows) {
     "venv/Scripts"
 } else {
@@ -87,8 +110,17 @@ const DIALS_REVISION: &str = "5984e0865fa1e989c4791012042fb8a9d0b720b7";
 const WINDOWS_TRITON: &str = "triton-windows==3.9.0.post30";
 const KJNODES: &str = "https://github.com/kijai/ComfyUI-KJNodes.git";
 const KJNODES_REVISION: &str = "01cec8f4519e35fdbd4f3e40c8e72bcf3fe692db";
+/// The node-pack ref every environment follows unless the user chose another one.
+const NODEPACK_REF: &str = "main";
 #[path = "install_previous.rs"]
 mod previous;
+#[path = "install_progress.rs"]
+mod progress;
+#[path = "install_space.rs"]
+mod space;
+pub use progress::{Interrupted, Unfinished, UnfinishedInstall};
+pub(crate) use space::gigabytes;
+pub use space::Space;
 #[path = "install_torch.rs"]
 pub(crate) mod torch_profile;
 /// Re-exported so backend commands can name the GPU types in their signatures.
@@ -231,6 +263,9 @@ pub struct Request {
     pub features: Vec<String>,
     pub options: Options,
     pub comfy_ref: String,
+    /// Branch, tag or full commit of the DaSiWa node pack; absent = `main`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nodepack_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folders: Option<crate::settings::Folders>,
     /// Rebuild an existing foreign ComfyUI folder in place: its venv and runtime are replaced,
@@ -238,6 +273,17 @@ pub struct Request {
     /// as managed. Models, inputs, outputs and untracked files are never deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takeover: bool,
+}
+impl Request {
+    pub(crate) fn nodepack_ref(&self) -> &str {
+        self.nodepack_ref.as_deref().unwrap_or(NODEPACK_REF)
+    }
+    /// Any of the features that come with the shared DaSiWa node pack.
+    fn wants_nodepack(&self) -> bool {
+        self.features
+            .iter()
+            .any(|f| ["director", "forge", "refmods", "continuity"].contains(&f.as_str()))
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -260,6 +306,15 @@ pub struct Plan {
     /// opened as-is; `native_install_repair` updates it to the pins (never persisted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repair: Option<Repair>,
+    /// Preview-only: the last run in this existing environment did not finish.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<Interrupted>,
+    /// Until Start: this plan continues or restarts the unfinished install in its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<Unfinished>,
+    /// Until Start: free-space estimate of the target drive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<Space>,
     pub request: Request,
     pub steps: Vec<Step>,
     pub warnings: Vec<String>,
@@ -303,6 +358,28 @@ pub enum UpdateScope {
     /// ComfyUI and the DaSiWa node pack as they were before the last ComfyUI update.
     Previous,
 }
+/// Read-only facts for the Backend tab's Components section and update dialogs.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentInfo {
+    pub nodepack: Option<NodepackInfo>,
+    /// The tag or commit this environment was installed with; an update keeps ComfyUI there.
+    pub comfy_pin: Option<String>,
+    pub tools: Vec<crate::managed_tools::Tool>,
+    pub interrupted: Option<Interrupted>,
+    pub space: Option<UpdateSpace>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct NodepackInfo {
+    pub reference: String,
+    pub revision: String,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct UpdateSpace {
+    pub comfy: Space,
+    pub torch: Space,
+    pub reinstall: Space,
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorchUpdate {
@@ -326,6 +403,8 @@ pub(crate) struct Inner {
     pub(crate) repair: Option<Plan>,
     status: Status,
     cancel: Arc<AtomicBool>,
+    // The run that records its progress in the environment, while one is running.
+    run: Option<progress::Run>,
 }
 pub(crate) fn lock(engine: &Arc<Mutex<Inner>>) -> std::sync::MutexGuard<'_, Inner> {
     engine.lock().unwrap_or_else(|e| e.into_inner())
@@ -385,7 +464,8 @@ pub(crate) fn validate_target(input: &str) -> Result<PathBuf, String> {
 /// symlink rules as `validate_target`; the target itself must exist as a directory containing
 /// `ComfyUI/main.py`. While `creating`, folders that already carry a DEAS manifest are rejected:
 /// they reopen through the normal owned-environment flow.
-fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
+fn validate_takeover(request: &Request, creating: bool) -> Result<PathBuf, String> {
+    let input = request.storage_path.as_str();
     let path = Path::new(input);
     if !path.is_absolute()
         || path
@@ -414,7 +494,10 @@ fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
             return Err("DEAS manifest must be a regular file".into());
         }
         Ok(_) if creating && !path.join("deas-install.json").exists() => {
-            return Err(UNFINISHED_INSTALL.into());
+            return Err(unfinished_install(
+                path,
+                &std::fs::read(path.join("deas-plan.json")).unwrap_or_default(),
+            ));
         }
         Ok(_) if creating => {
             return Err("This folder is already DEAS-managed; reopen it from Setup instead".into());
@@ -435,6 +518,24 @@ fn validate_takeover(input: &str, creating: bool) -> Result<PathBuf, String> {
     if !comfy.join("main.py").is_file() {
         return Err("Takeover target must contain ComfyUI/main.py".into());
     }
+    // `checkout` can only move an existing git checkout to the selected version. A copy from a ZIP
+    // or portable package would stop it halfway, after the manifests are written: refuse first.
+    for repo in GIT_SAFE_REPOS {
+        if repo == NODEPACK_FOLDER && !request.wants_nodepack() {
+            continue;
+        }
+        let folder = path.join(repo);
+        if std::fs::symlink_metadata(&folder).is_ok() && !folder.join(".git").is_dir() {
+            return Err(format!(
+                "{repo} in this folder was not installed with git (it has no .git folder), so DEAS cannot update it in place. Nothing was changed. {}",
+                if repo == "ComfyUI" {
+                    "Choose a new directory for DEAS and set your existing models folder there."
+                } else {
+                    "Move that node folder somewhere else, then try again: DEAS installs its own copy."
+                }
+            ));
+        }
+    }
     Ok(path.to_owned())
 }
 fn validate_ref(reference: &str) -> Result<(), String> {
@@ -450,25 +551,49 @@ fn validate_ref(reference: &str) -> Result<(), String> {
     }
     Ok(())
 }
-pub(crate) fn git_path() -> Option<PathBuf> {
-    git_in_path(&std::env::var_os("PATH")?)
+/// ComfyUI's own branch: what an update follows unless a fixed version was typed.
+const COMFY_REF: &str = "master";
+/// A tag (`v0.48.0`) or commit names one version for ever; a branch moves.
+fn is_fixed_ref(reference: &str) -> bool {
+    let commit =
+        (7..=40).contains(&reference.len()) && reference.bytes().all(|b| b.is_ascii_hexdigit());
+    let version = reference.strip_prefix('v').unwrap_or(reference);
+    let tag = version.contains('.')
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    commit || tag
 }
-fn git_in_path(paths: &std::ffi::OsStr) -> Option<PathBuf> {
-    std::env::split_paths(paths).find_map(|dir| {
-        let path = dir.join(if cfg!(windows) { "git.exe" } else { "git" });
-        let meta = path.metadata().ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o111 == 0 {
-                return None;
-            }
-        }
-        dunce::canonicalize(path).ok()
-    })
+/// `main` and an empty text are the default and are stored as absent, so plain plans stay
+/// byte-identical to those of older DEAS versions.
+fn nodepack_choice(reference: Option<&str>) -> Result<Option<String>, String> {
+    let reference = reference.unwrap_or_default().trim();
+    if reference.is_empty() || reference == NODEPACK_REF {
+        return Ok(None);
+    }
+    validate_ref(reference).map_err(|_| {
+        "DaSiWa node pack ref must be a branch, tag or full commit (for example main); no command options or URLs".to_string()
+    })?;
+    Ok(Some(reference.to_owned()))
+}
+fn is_commit(reference: &str) -> bool {
+    reference.len() == 40 && reference.bytes().all(|b| b.is_ascii_hexdigit())
+}
+/// Git for the environment at `root`: the PC's own, else the copy DEAS put into its runtime folder.
+pub(crate) fn git_path(root: Option<&Path>) -> Option<PathBuf> {
+    crate::managed_tools::git(root)
+}
+/// Whether an installer run can fetch Git itself when the PC has none.
+const GIT_BOOTSTRAP: bool = cfg!(windows);
+fn git_missing() -> String {
+    if GIT_BOOTSTRAP {
+        "Git is not available; run Upgrade once, DEAS then downloads its own copy".into()
+    } else {
+        format!(
+            "git: Git is not installed. Install your distribution's package (`{}`), then check again",
+            crate::managed_tools::package_command("git")
+        )
+    }
 }
 impl Engine {
     /// The plan of the currently approved (installed or reopened) environment, if any.
@@ -655,6 +780,20 @@ impl Engine {
         }
         Some(triton_expected(&plan) && triton_installed(Path::new(&plan.request.storage_path)))
     }
+    /// For the running owned backend at `base`: whether its installed plan has the NVIDIA GPU that RTX
+    /// Video needs. The node pack registers its RTX nodes everywhere, so they prove nothing.
+    pub(crate) fn owned_rtx(&self, base: &str) -> Option<bool> {
+        let status = self.backend.status();
+        if status.state != "running"
+            || crate::validate_base_url(status.endpoint.as_deref()?).ok()?
+                != crate::validate_base_url(base).ok()?
+        {
+            return None;
+        }
+        Some(crate::jobs_video_post::rtx_hardware_ready(Some(
+            &self.approved_plan()?.request.backend,
+        )))
+    }
     /// For the running owned backend at `base`: whether its own saved startup selects an attention
     /// kernel Torch Dynamo cannot trace, which makes Torch Compile's `inductor` unusable even when
     /// Triton is installed. Only a claim for that exact endpoint; false means "no claim".
@@ -745,6 +884,7 @@ impl Engine {
             approved.plan(),
             Path::new(&approved.plan().request.storage_path),
         )?;
+        crate::managed_tools::use_environment(Path::new(&approved.plan().request.storage_path));
         g.approved = Some(approved);
         g.status = Status { state: "succeeded".into(), step_id: None, logs: vec!["Existing DEAS environment opened. No installation, downloads or backend start performed.".into()], error: None };
         // The opened environment can expose a different node set than the one before it.
@@ -752,7 +892,8 @@ impl Engine {
         Ok(g.status.clone())
     }
     /// Turn a confirmed outdated-pin preview into the repair plan an ordinary update consumes.
-    fn arm_pin_repair(&self, id: &str, confirmed: bool) -> Result<(), String> {
+    /// Returns whether its venv has to be built again.
+    fn arm_pin_repair(&self, id: &str, confirmed: bool) -> Result<bool, String> {
         if !confirmed {
             return Err("Explicit confirmation is required".into());
         }
@@ -766,9 +907,12 @@ impl Engine {
             );
         }
         let (_, plan) = g.pin_repair.take().unwrap();
+        let root = Path::new(&plan.request.storage_path);
+        let rebuild = !root.join(VENV_PYTHON).is_file()
+            || progress::read(root).is_some_and(|last| last.venv_suspect());
         g.approved = None;
         g.repair = Some(plan);
-        Ok(())
+        Ok(rebuild)
     }
     fn existing_plan(&self, input: &str) -> Result<Plan, String> {
         let path = Path::new(input);
@@ -781,8 +925,9 @@ impl Engine {
             .map_err(|_| "This folder is not a complete DEAS environment; choose a new directory or a completed DEAS installation".to_string())?;
         // provision() writes the plan first and the install manifest last: plan alone = an interrupted install.
         if !root.join("deas-install.json").exists() {
-            return Err(UNFINISHED_INSTALL.into());
+            return Err(unfinished_install(&root, &bytes));
         }
+        let interrupted = progress::read(&root);
         let mut plan: Plan = serde_json::from_slice(&bytes)
             .map_err(|_| "Existing DEAS plan is invalid".to_string())?;
         let persisted_root = dunce::canonicalize(&plan.request.storage_path)
@@ -805,28 +950,34 @@ impl Engine {
             );
         }
         validate_ref(&plan.request.comfy_ref)?;
-        if let Err(error) = validate_gguf_install(&plan, &root) {
-            if !pin_outdated(&error) {
-                return Err(error);
+        nodepack_choice(plan.request.nodepack_ref.as_deref())?;
+        let checked = validate_gguf_install(&plan, &root)
+            .and_then(|()| crate::backend::Approved::capture(&plan));
+        let approved = match checked {
+            Ok(approved) => approved,
+            // An older DEAS installed other pack revisions, or an update stopped half-way: offer the
+            // explicit update instead of a dead end. Nothing is opened, started or changed until the
+            // user confirms it.
+            Err(error) if pin_outdated(&error) || interrupted.is_some() => {
+                let id = uuid::Uuid::new_v4().to_string();
+                let mut g = lock(&self.inner);
+                if g.status.state == "running" || self.backend.active() {
+                    return Err(
+                        "An owned installation/backend is active; no environment was changed"
+                            .into(),
+                    );
+                }
+                g.reopen = None;
+                g.pin_repair = Some((id.clone(), plan.clone()));
+                plan.id = id.clone();
+                plan.repair = Some(Repair { id, reason: error });
+                plan.steps.clear();
+                plan.interrupted = interrupted.map(Into::into);
+                plan.warnings = vec!["Existing DEAS installation with outdated node-pack revisions or an unfinished update: it is not opened. Update environment fetches the pinned packs and keeps models, inputs and outputs; nothing changes before you confirm.".into()];
+                return Ok(plan);
             }
-            // An older DEAS installed other pack revisions: offer the explicit update instead of a
-            // dead end. Nothing is opened, started or changed until the user confirms it.
-            let id = uuid::Uuid::new_v4().to_string();
-            let mut g = lock(&self.inner);
-            if g.status.state == "running" || self.backend.active() {
-                return Err(
-                    "An owned installation/backend is active; no environment was changed".into(),
-                );
-            }
-            g.reopen = None;
-            g.pin_repair = Some((id.clone(), plan.clone()));
-            plan.id = id.clone();
-            plan.repair = Some(Repair { id, reason: error });
-            plan.steps.clear();
-            plan.warnings = vec!["Existing DEAS installation with outdated node-pack revisions: it is not opened. Update environment fetches the pinned packs and keeps models, inputs and outputs; nothing changes before you confirm.".into()];
-            return Ok(plan);
-        }
-        let approved = crate::backend::Approved::capture(&plan)?;
+            Err(error) => return Err(error),
+        };
         let id = uuid::Uuid::new_v4().to_string();
         let mut g = lock(&self.inner);
         let root = Path::new(&plan.request.storage_path).to_path_buf();
@@ -839,19 +990,32 @@ impl Engine {
         g.reopen = Some((id.clone(), approved));
         plan.id = id.clone();
         plan.reopen_id = Some(id);
+        plan.interrupted = interrupted.map(Into::into);
         plan.steps.clear();
         plan.warnings = vec!["Existing DEAS installation: opening does not reinstall, update or remove files. Backend start remains a separate explicit action; generation readiness is not verified.".into()];
         Ok(plan)
     }
-    fn plan(&self, mut request: Request) -> Result<Plan, String> {
-        if request.takeover {
-            validate_takeover(&request.storage_path, true)?;
+    #[cfg(test)]
+    fn plan(&self, request: Request) -> Result<Plan, String> {
+        self.plan_for(request, None)
+    }
+    /// `unfinished`: plan the continuation or clean restart of a stopped install in its folder.
+    fn plan_for(
+        &self,
+        mut request: Request,
+        unfinished: Option<Unfinished>,
+    ) -> Result<Plan, String> {
+        if unfinished.is_some() {
+            validate_unfinished(&request)?;
+        } else if request.takeover {
+            validate_takeover(&request, true)?;
         } else if Path::new(&request.storage_path).exists() {
             return self.existing_plan(&request.storage_path);
         } else {
             validate_target(&request.storage_path)?;
         }
         validate_ref(&request.comfy_ref)?;
+        request.nodepack_ref = nodepack_choice(request.nodepack_ref.as_deref())?;
         if let Some(folders) = &request.folders {
             crate::settings::validate(folders)?;
         }
@@ -867,7 +1031,12 @@ impl Engine {
         let mut unsupported = vec![];
         let mut hardware = None;
         let mut torch = None;
-        let mut warnings = vec!["New environment only. Downloads Python, selected pinned Torch and selected source dependencies; may require several GB. No models, launch, API readiness or generation verification. Failed/cancelled partial directories are retained, never wiped.".into(),"ComfyUI branches/tags and selected nodepack main are fetched at execution time; final Git revisions are recorded. Dependency installation executes upstream package build code inside the managed environment.".into()];
+        let mut warnings = vec!["New environment only. Downloads Python, selected pinned Torch and selected source dependencies; may require several GB. No models, launch, API readiness or generation verification. Failed/cancelled partial directories are retained, never wiped.".into(),format!("ComfyUI branches/tags and selected nodepack {} are fetched at execution time; final Git revisions are recorded. Dependency installation executes upstream package build code inside the managed environment.", request.nodepack_ref())];
+        match unfinished {
+            Some(Unfinished::Resume) => warnings.push("Continues the unfinished installation in this folder: downloads and checkouts that can be checked are kept, everything else is made again.".into()),
+            Some(Unfinished::Clean) => warnings.push("Starts the unfinished installation over: DEAS deletes the Python environment, runtime and download cache it made in this folder. Models, inputs, outputs and your own files stay.".into()),
+            None => {}
+        }
         match request.backend {
             Backend::Cpu => {
                 // Upstream publishes no win_arm64 CPU torchaudio wheel, so the CPU
@@ -948,18 +1117,20 @@ impl Engine {
                 unsupported.push(format!("feature:{feature}"));
             }
         }
-        if git_path().is_none() {
-            unsupported
-                .push("git: install Git through your OS tools, then create a new plan".into());
+        let bootstrap_git =
+            git_path(Some(Path::new(&request.storage_path))).is_none() && GIT_BOOTSTRAP;
+        if bootstrap_git {
+            warnings.push(format!("Git is not installed on this PC. DEAS downloads its own copy ({}, about 40 MB, checksum verified) into this environment and uses it only for its own checkouts; PATH and the system stay unchanged.", crate::managed_tools::GIT.version));
+        } else if git_path(Some(Path::new(&request.storage_path))).is_none() {
+            unsupported.push(git_missing());
         }
-        if request
-            .features
-            .iter()
-            .any(|f| ["director", "forge", "refmods", "continuity"].contains(&f.as_str()))
-        {
+        if request.wants_nodepack() {
             warnings.push("Selected DaSiWa features select the shared nodepack only; model recipes, weights, workflows and feature readiness are not provisioned.".into());
         }
         let mut steps = vec![];
+        if bootstrap_git {
+            steps.push(git_step());
+        }
         let takeover = request.takeover;
         if takeover {
             warnings.push("Existing folder is not DEAS-managed. DEAS will delete and rebuild its venv and runtime, fetch the selected ComfyUI ref and node packs, and write DEAS manifests that mark the folder as DEAS-managed. Models, inputs, outputs and untracked files are never deleted.".into());
@@ -1008,7 +1179,7 @@ impl Engine {
             });
         }
         if request.options.ffmpeg {
-            steps.push(Step{id:"ffmpeg".into(),label_key:"installer.steps.ffmpeg".into(),detail:"Install imageio-ffmpeg; copy its static FFmpeg binary into the managed venv bin".into()});
+            steps.push(Step{id:"ffmpeg".into(),label_key:"installer.steps.ffmpeg".into(),detail:if cfg!(windows){format!("Download {} (ffmpeg and ffprobe), verify its SHA-256 and unpack it into target/runtime",crate::managed_tools::FFMPEG.version)}else{"Install imageio-ffmpeg; copy its static FFmpeg binary into the managed venv bin".into()}});
         }
         steps.push(Step {
             id: "gguf".into(),
@@ -1016,16 +1187,11 @@ impl Engine {
             detail: format!("Fetch ComfyUI-GGUF at {GGUF_REVISION}; install required GGUF loader dependencies in managed venv (no models or LoRAs)"),
         });
         steps.push(preview_step());
-        if request
-            .features
-            .iter()
-            .any(|f| ["director", "forge", "refmods", "continuity"].contains(&f.as_str()))
-        {
+        if request.wants_nodepack() {
             steps.push(Step {
                 id: "nodes".into(),
                 label_key: "installer.steps.nodes".into(),
-                detail: "Fetch DaSiWa nodepack main; install its requirements in managed venv"
-                    .into(),
+                detail: nodepack_detail(&request),
             });
         }
         steps.push(Step{id:"verify".into(),label_key:"installer.steps.verify".into(),detail:"Import exact Torch trio, confirm CPU tensors and initialize actual ComfyUI core/selected nodes without a listener; record manifest (not generation readiness)".into()});
@@ -1055,7 +1221,18 @@ impl Engine {
             warnings.push("NVIDIA preflight is read-only and bounded to 5 seconds; on multi-GPU hosts the highest-capability card is selected by default (change it in the Backend tab). CUDA 13 requires driver >=580; Pascal uses CUDA 12.1. No CUDA toolkit or attention extensions are installed.".into());
             steps.last_mut().unwrap().detail = "Verify exact framework trio, CUDA metadata, planned GPU identity and synchronized CUDA matrix multiplication; initialize actual ComfyUI core/selected nodes without a listener (not generation readiness)".into();
         }
+        let space = space::check(
+            Path::new(&request.storage_path),
+            space::Work::Install,
+            &request.backend,
+        );
+        let fits = space
+            .as_ref()
+            .is_none_or(|s| s.level != space::Level::Short);
         let plan = Plan {
+            interrupted: None,
+            unfinished,
+            space,
             gguf_ref: Some(GGUF_REVISION.into()),
             preview_ref: Some(KJNODES_REVISION.into()),
             reopen_id: None,
@@ -1064,7 +1241,7 @@ impl Engine {
             request,
             steps,
             warnings,
-            can_execute: unsupported.is_empty(),
+            can_execute: unsupported.is_empty() && fits,
             unsupported_options: unsupported,
             hardware,
             torch,
@@ -1087,7 +1264,7 @@ impl Engine {
         if self.backend.active() {
             return Err("Stop the owned backend before starting a new provision".into());
         }
-        let plan = g
+        let mut plan = g
             .plans
             .get(id)
             .ok_or("Unknown or already consumed plan ID")?
@@ -1095,12 +1272,26 @@ impl Engine {
         if !plan.can_execute {
             return Err("Plan contains unsupported selections or prerequisites".into());
         }
-        if plan.request.takeover {
-            validate_takeover(&plan.request.storage_path, false)?;
+        // Preview-only facts are not part of the recorded plan.
+        let unfinished = plan.unfinished.take();
+        plan.space = None;
+        let root = Path::new(&plan.request.storage_path);
+        if unfinished.is_some() {
+            validate_unfinished(&plan.request)?;
+        } else if plan.request.takeover {
+            validate_takeover(&plan.request, false)?;
         } else {
             validate_target(&plan.request.storage_path)?;
         }
-        let git = git_path().ok_or("Git is no longer available; install Git and re-plan")?;
+        space::refuse(space::check(
+            root,
+            space::Work::Install,
+            &plan.request.backend,
+        ))?;
+        let git = git_path(Some(root));
+        if git.is_none() && !GIT_BOOTSTRAP {
+            return Err(git_missing());
+        }
         g.plans.remove(id);
         g.approved = None;
         g.cancel = Arc::new(AtomicBool::new(false));
@@ -1108,7 +1299,14 @@ impl Engine {
             state: "running".into(),
             ..Status::default()
         };
-        launch(self.clone(), g.cancel.clone(), plan, git, None, None);
+        launch(
+            self.clone(),
+            g.cancel.clone(),
+            plan,
+            git,
+            Task::Install(unfinished),
+            None,
+        );
         Ok(g.status.clone())
     }
     // Windows locks the running manifest exclusively; mutation revalidates after owned shutdown.
@@ -1140,15 +1338,99 @@ impl Engine {
     /// Read-only: what a step back from the last ComfyUI update would restore.
     fn previous_check(&self) -> Result<Option<previous::Previous>, String> {
         let plan = self.maintenance_plan(&lock(&self.inner))?;
-        let git = git_path().ok_or("Git is not available; install Git first")?;
-        Ok(previous::find(&git, Path::new(&plan.request.storage_path)))
+        let root = Path::new(&plan.request.storage_path);
+        let git = git_path(Some(root)).ok_or_else(git_missing)?;
+        Ok(previous::find(&git, root))
     }
-    /// Update (`reinstall=false`) or rebuild the venv of (`reinstall=true`) the open environment.
+    /// Read-only facts about the open environment; without one only the PC's tools.
+    fn info(&self) -> EnvironmentInfo {
+        // Status and manifests only; never waits for a run.
+        let plan = self.maintenance_plan(&lock(&self.inner)).ok();
+        let root = plan
+            .as_ref()
+            .map(|plan| PathBuf::from(&plan.request.storage_path));
+        let idle = self.installation_idle();
+        let nodepack = plan.as_ref().zip(root.as_ref()).and_then(|(plan, root)| {
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(root.join("deas-install.json")).ok()?)
+                    .ok()?;
+            Some(NodepackInfo {
+                reference: plan.request.nodepack_ref().into(),
+                revision: manifest["nodepackRevision"].as_str()?.into(),
+            })
+        });
+        let space = plan.as_ref().zip(root.as_ref()).and_then(|(plan, root)| {
+            let check = |work| space::check(root, work, &plan.request.backend);
+            Some(UpdateSpace {
+                comfy: check(space::Work::Update)?,
+                torch: check(space::Work::Torch)?,
+                reinstall: check(space::Work::Reinstall)?,
+            })
+        });
+        EnvironmentInfo {
+            nodepack,
+            comfy_pin: plan
+                .as_ref()
+                .map(|plan| plan.request.comfy_ref.clone())
+                .filter(|reference| is_fixed_ref(reference)),
+            tools: crate::managed_tools::status(root.as_deref()),
+            interrupted: root
+                .as_deref()
+                .filter(|_| idle)
+                .and_then(progress::read)
+                .map(Into::into),
+            space,
+        }
+    }
+    /// Download DEAS's pinned copy of `git` or `ffmpeg` into the open environment (Windows).
+    fn install_tool(&self, id: &str, confirmed: bool) -> Result<Status, String> {
+        if !confirmed {
+            return Err("Explicit confirmation is required".into());
+        }
+        let tool = crate::managed_tools::pinned(id).ok_or("Unknown tool")?;
+        if !cfg!(windows) {
+            return Err(format!(
+                "Install the package of your distribution: {}",
+                crate::managed_tools::package_command(id)
+            ));
+        }
+        let mut g = lock(&self.inner);
+        if g.status.state == "running" {
+            return Err("A native installation is already running".into());
+        }
+        let root = PathBuf::from(self.maintenance_plan(&g)?.request.storage_path);
+        g.cancel = Arc::new(AtomicBool::new(false));
+        g.status = Status {
+            state: "running".into(),
+            step_id: Some(tool.id.into()),
+            ..Status::default()
+        };
+        let (inner, cancel) = (self.inner.clone(), g.cancel.clone());
+        tauri::async_runtime::spawn(async move {
+            let result = fetch_tool(tool, &root, &inner, &cancel).await;
+            finish_status(&mut lock(&inner), &cancel, result.err());
+        });
+        Ok(g.status.clone())
+    }
+    #[cfg(test)]
     fn update(
         &self,
         reinstall: bool,
         confirmed: bool,
         scope: UpdateScope,
+    ) -> Result<Status, String> {
+        self.update_to(reinstall, confirmed, scope, None, false)
+    }
+    /// Update (`reinstall=false`) or rebuild the venv of (`reinstall=true`) the open environment.
+    /// `nodepack` changes the recorded DaSiWa node-pack ref; `None` keeps it. `comfy_latest` lets go
+    /// of a fixed ComfyUI version; without it the environment stays on the one it was installed with.
+    fn update_to(
+        &self,
+        mut reinstall: bool,
+        confirmed: bool,
+        scope: UpdateScope,
+        nodepack: Option<&str>,
+        comfy_latest: bool,
     ) -> Result<Status, String> {
         if !confirmed {
             return Err("Explicit confirmation is required".into());
@@ -1159,14 +1441,30 @@ impl Engine {
         }
         let mut plan = self.maintenance_plan(&g)?;
         let original = plan.clone();
-        let git = git_path().ok_or("Git is not available; install Git first")?;
+        let root = PathBuf::from(&plan.request.storage_path);
+        let git = git_path(Some(&root));
+        if git.is_none() && !GIT_BOOTSTRAP {
+            return Err(git_missing());
+        }
+        if let Some(nodepack) = nodepack {
+            if matches!(scope, UpdateScope::Torch | UpdateScope::Previous) {
+                return Err("The node pack can only be changed with a ComfyUI update".into());
+            }
+            set_nodepack_ref(&mut plan, nodepack_choice(Some(nodepack))?);
+        }
+        if comfy_latest {
+            if reinstall || scope != UpdateScope::Comfy {
+                return Err("The ComfyUI version can only be changed with a ComfyUI update".into());
+            }
+            plan.request.comfy_ref = COMFY_REF.into();
+        }
         // Decided before the backend stops; the dialog's earlier answer is not trusted.
         let back = if scope == UpdateScope::Previous {
             if reinstall {
                 return Err("Going back cannot be combined with reinstallation".into());
             }
             Some(
-                previous::find(&git, Path::new(&plan.request.storage_path))
+                previous::find(git.as_deref().ok_or_else(git_missing)?, &root)
                     .ok_or("No earlier ComfyUI version of this environment is known")?,
             )
         } else {
@@ -1214,6 +1512,22 @@ impl Engine {
                 }
             }
         }
+        space::refuse(space::check(
+            &root,
+            match scope {
+                UpdateScope::Torch => space::Work::Torch,
+                _ if reinstall => space::Work::Reinstall,
+                _ => space::Work::Update,
+            },
+            &plan.request.backend,
+        ))?;
+        if !reinstall && progress::read(&root).is_some_and(|last| last.venv_suspect()) {
+            crate::logs::push(
+                crate::logs::Source::Deas,
+                "WARN: the last run was stopped while it installed Python packages; the venv is built again from the download cache",
+            );
+            reinstall = true;
+        }
         let previous = g.approved.clone();
         let active = self.stop_for_maintenance();
         if let Some(previous) = &previous {
@@ -1242,38 +1556,93 @@ impl Engine {
             g.cancel.clone(),
             plan,
             git,
-            Some((reinstall, scope, back)),
+            Task::Update {
+                reinstall,
+                scope,
+                back,
+            },
             Some((active, previous)),
         );
         Ok(g.status.clone())
     }
 }
-/// Run provisioning (`refresh=None`) or an update of the existing environment in the background.
+/// What `launch` runs in the background.
+enum Task {
+    Install(Option<Unfinished>),
+    Update {
+        reinstall: bool,
+        scope: UpdateScope,
+        back: Option<previous::Previous>,
+    },
+}
+/// Terminal status of a run; its error also goes to Logs.
+fn finish_status(g: &mut Inner, cancel: &AtomicBool, error: Option<String>) {
+    g.status.state = if cancel.load(Ordering::SeqCst) {
+        "cancelled"
+    } else if error.is_none() {
+        "succeeded"
+    } else {
+        "failed"
+    }
+    .into();
+    if let Some(error) = &error {
+        crate::logs::push(crate::logs::Source::Deas, &format!("ERROR: {error}"));
+    }
+    g.status.error = error;
+    g.status.step_id = None;
+}
+/// Leave the record of a run that did not finish, remove it after success. An update that stopped
+/// at its first checkout has changed nothing worth reporting.
+fn finish_progress(g: &mut Inner) {
+    let Some(mut run) = g.run.take() else { return };
+    if g.status.state == "succeeded" {
+        return progress::clear(&run.root);
+    }
+    let untouched = run.progress.run != "install"
+        && run.progress.done.iter().all(|step| step == "git")
+        && g.status.state == "failed";
+    if untouched {
+        // What an earlier run left half-done is still true.
+        return match run.before {
+            Some(before) => {
+                let _ = progress::write(&run.root, &before);
+            }
+            None => progress::clear(&run.root),
+        };
+    }
+    run.progress.state = g.status.state.clone();
+    run.progress.error = g
+        .status
+        .error
+        .as_ref()
+        .map(|error| error.chars().take(2000).collect());
+    run.save();
+}
+/// Run provisioning or an update of the existing environment in the background.
 fn launch(
     engine: Engine,
     cancel: Arc<AtomicBool>,
     plan: Plan,
-    git: PathBuf,
-    refresh: Option<(bool, UpdateScope, Option<previous::Previous>)>,
+    git: Option<PathBuf>,
+    task: Task,
     resume: Option<(bool, Option<crate::backend::Approved>)>,
 ) {
     tauri::async_runtime::spawn(async move {
         let inner = engine.inner.clone();
-        let torch = matches!(refresh, Some((_, UpdateScope::Torch, _)));
-        let result = match refresh {
-            None => provision(&plan, &git, &inner, &cancel).await,
-            Some((reinstall, scope, back)) => {
-                update(
-                    &plan,
-                    &git,
-                    &inner,
-                    &cancel,
-                    reinstall,
-                    scope,
-                    back.as_ref(),
-                )
-                .await
+        let torch = matches!(
+            task,
+            Task::Update {
+                scope: UpdateScope::Torch,
+                ..
             }
+        );
+        let result = match task {
+            Task::Install(unfinished) => provision(&plan, git, unfinished, &inner, &cancel).await,
+            Task::Update {
+                reinstall,
+                scope,
+                back,
+            } => update(&plan, git, &inner, &cancel, reinstall, scope, back.as_ref()).await,
         };
         let result = result.and_then(|()| crate::backend::Approved::capture(&plan));
         let previous = torch.then(|| current_plan(&lock(&inner)).ok()).flatten();
@@ -1285,24 +1654,14 @@ fn launch(
         if !cancel.load(Ordering::SeqCst) {
             if let Ok(approved) = &result {
                 g.approved = Some(approved.clone());
+                crate::managed_tools::use_environment(Path::new(&plan.request.storage_path));
                 if torch {
                     g.repair = Some(plan.clone());
                 }
             }
         }
-        g.status.state = if cancel.load(Ordering::SeqCst) {
-            "cancelled"
-        } else if result.is_ok() {
-            "succeeded"
-        } else {
-            "failed"
-        }
-        .into();
-        if let Err(error) = &result {
-            crate::logs::push(crate::logs::Source::Deas, &format!("ERROR: {error}"));
-        }
-        g.status.error = result.err();
-        g.status.step_id = None;
+        finish_status(&mut g, &cancel, result.err());
+        finish_progress(&mut g);
         if let Some((active, previous)) = resume {
             // Failed/cancelled updates may resume only when the original launch proof still holds.
             if g.approved.is_none() {
@@ -1321,9 +1680,43 @@ fn launch(
 #[tauri::command]
 pub fn native_install_plan(
     request: Request,
+    unfinished: Option<Unfinished>,
     engine: tauri::State<'_, Engine>,
 ) -> Result<Plan, String> {
-    engine.plan(request)
+    engine.plan_for(request, unfinished)
+}
+/// Read-only: the unfinished install in `storage_path` and its choices, `None` when there is none.
+#[tauri::command]
+pub fn native_install_unfinished(
+    storage_path: String,
+    engine: tauri::State<'_, Engine>,
+) -> Option<UnfinishedInstall> {
+    if !engine.installation_idle() {
+        return None;
+    }
+    progress::unfinished(Path::new(&storage_path)).map(|(plan, progress)| UnfinishedInstall {
+        interrupted: progress.into(),
+        request: plan.request,
+    })
+}
+/// Read-only: node-pack version, Git/FFmpeg, free space and an unfinished update.
+#[tauri::command]
+pub async fn native_environment_info(app: tauri::AppHandle) -> Result<EnvironmentInfo, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().info())
+        .await
+        .map_err(|e| e.to_string())
+}
+/// Windows: put DEAS's pinned, checksum-verified Git or FFmpeg into the open environment.
+#[tauri::command]
+pub fn native_tool_install(
+    tool: String,
+    confirmed: bool,
+    engine: tauri::State<'_, Engine>,
+    operations: tauri::State<'_, crate::FolderOperations>,
+) -> Result<Status, String> {
+    let _guard = operations.enter()?;
+    engine.install_tool(&tool, confirmed)
 }
 #[tauri::command]
 pub fn native_install_start(
@@ -1364,8 +1757,8 @@ pub async fn native_install_repair(
     // fence refuses here and leaves the engine byte-unchanged; arming first consumed the
     // one-time `pin_repair` token (and nulled `approved`) before the refusal could run.
     update_fence_gate()?;
-    app.state::<Engine>().arm_pin_repair(&plan_id, confirmed)?;
-    native_install_update(false, confirmed, None, app).await
+    let rebuild = app.state::<Engine>().arm_pin_repair(&plan_id, confirmed)?;
+    native_install_update(rebuild, confirmed, None, None, None, app).await
 }
 /// §14.6/E14: an agent-API cycle owns the card during a handoff; mutating the environment
 /// then takes the engine out from under it. Extracted so the refusal is testable without a
@@ -1379,6 +1772,8 @@ pub async fn native_install_update(
     reinstall: bool,
     confirmed: bool,
     scope: Option<UpdateScope>,
+    nodepack_ref: Option<String>,
+    comfy_latest: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<Status, String> {
     // §14.6/E14: entry refusal while the cycle fence holds; no worker is spawned.
@@ -1407,7 +1802,13 @@ pub async fn native_install_update(
                     "Wait for running Studio jobs before updating; no job was stopped".into(),
                 );
             }
-            let status = engine.update(reinstall, confirmed, scope.unwrap_or_default())?;
+            let status = engine.update_to(
+                reinstall,
+                confirmed,
+                scope.unwrap_or_default(),
+                nodepack_ref.as_deref(),
+                comfy_latest.unwrap_or_default(),
+            )?;
             Ok((guard, status))
         })();
         match result {
@@ -1462,7 +1863,13 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 fn step(inner: &Arc<Mutex<Inner>>, id: &str) {
-    lock(inner).status.step_id = Some(id.into());
+    {
+        let mut g = lock(inner);
+        g.status.step_id = Some(id.into());
+        if let Some(run) = &mut g.run {
+            run.step(id);
+        }
+    }
     log(inner, format!("Step: {id}"));
 }
 /// certifi's CA bundle in the environment venv. The uv-managed Python on Windows trusts only
@@ -1480,9 +1887,10 @@ pub(crate) fn certifi_bundle(root: &Path) -> Option<PathBuf> {
 /// maintenance git may trust. A checkout owned by a *different* Windows account otherwise
 /// aborts every fetch/checkout with `dubious ownership` (git's cross-user guard), and the
 /// isolation law in `isolated` forbids reading a user gitconfig that could whitelist it.
+const NODEPACK_FOLDER: &str = "ComfyUI/custom_nodes/ComfyUI-DaSiWa-Nodes";
 const GIT_SAFE_REPOS: [&str; 6] = [
     "ComfyUI",
-    "ComfyUI/custom_nodes/ComfyUI-DaSiWa-Nodes",
+    NODEPACK_FOLDER,
     "ComfyUI/custom_nodes/ComfyUI-GGUF",
     "ComfyUI/custom_nodes/ComfyUI-HyperFlow-Flash",
     "ComfyUI/custom_nodes/ComfyUI-Dials",
@@ -1559,6 +1967,9 @@ fn isolated(command: &mut Command, root: &Path) {
     if cfg!(windows) {
         if let Some(bundle) = certifi_bundle(root) {
             command.env("SSL_CERT_FILE", bundle);
+        }
+        if let Some(bundle) = crate::managed_tools::git_ca_bundle(root) {
+            command.env("GIT_SSL_CAINFO", bundle);
         }
     }
 }
@@ -1742,21 +2153,80 @@ async fn run_with_env(
     cancelled(cancel)?;
     Ok(out)
 }
-async fn bootstrap(
-    root: &Path,
-    inner: &Arc<Mutex<Inner>>,
-    cancel: &Arc<AtomicBool>,
-) -> Result<PathBuf, String> {
+/// The client of every pinned download.
+fn download_client() -> Result<reqwest::Client, String> {
     // A slow but moving download is fine; only a stalled one fails. A whole-request deadline
     // surfaced mid-body as reqwest's misleading "error decoding response body".
-    let client = reqwest::Client::builder()
+    reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(UV_STALL)
         .timeout(Duration::from_secs(900))
         .build()
-        .map_err(|e| e.to_string())?;
-    let bytes = download_with_retry(&client, UV_URL, 64 * 1024 * 1024, inner, cancel).await?;
+        .map_err(|e| e.to_string())
+}
+/// Download, verify and unpack DEAS's own Git or FFmpeg into `root/runtime`.
+async fn fetch_tool(
+    tool: &'static crate::managed_tools::Pinned,
+    root: &Path,
+    inner: &Arc<Mutex<Inner>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    log(
+        inner,
+        format!("Downloading {} from {}", tool.version, tool.url),
+    );
+    let bytes = download_with_retry(
+        &download_client()?,
+        tool.url,
+        crate::managed_tools::ARCHIVE_LIMIT,
+        inner,
+        cancel,
+    )
+    .await
+    .map_err(|e| format!("{}: {}", tool.version, e.replacen("uv ", "", 1)))?;
+    cancelled(cancel)?;
+    let target = root.to_owned();
+    let program = tauri::async_runtime::spawn_blocking(move || {
+        crate::managed_tools::unpack(tool, &bytes, &target)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    log(
+        inner,
+        format!("{} SHA-256 verified and unpacked", tool.version),
+    );
+    Ok(program)
+}
+/// The PC's Git, DEAS's own copy, or (Windows) a fresh download of it.
+async fn ensure_git(
+    git: Option<PathBuf>,
+    root: &Path,
+    inner: &Arc<Mutex<Inner>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    if let Some(git) = git {
+        return Ok(git);
+    }
+    if !GIT_BOOTSTRAP {
+        return Err(git_missing());
+    }
+    step(inner, "git");
+    fetch_tool(&crate::managed_tools::GIT, root, inner, cancel).await?;
+    git_path(Some(root)).ok_or_else(|| "DEAS's own Git did not unpack correctly".into())
+}
+async fn bootstrap(
+    root: &Path,
+    inner: &Arc<Mutex<Inner>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    let bytes =
+        download_with_retry(&download_client()?, UV_URL, 64 * 1024 * 1024, inner, cancel).await?;
+    let uv = root.join(MANAGED_UV);
+    if uv.exists() {
+        // A stopped install or an adopted folder: never trust the file, always replace it.
+        std::fs::remove_file(&uv).map_err(|e| format!("Cannot replace the old uv: {e}"))?;
+    }
     let uv = extract_verified_uv(&bytes, root)?;
     log(
         inner,
@@ -1991,7 +2461,10 @@ async fn checkout(
         )
         .await?;
     } else {
-        create_owned_dir(target)?;
+        let in_place = lock(inner).run.as_ref().is_some_and(|run| run.in_place);
+        if !(in_place && target.is_dir()) {
+            create_owned_dir(target)?;
+        }
         run(git, &["init", "."], target, root, inner, cancel).await?;
         run(
             git,
@@ -2038,6 +2511,81 @@ async fn checkout(
             .trim()
             .into(),
     )
+}
+/// `checkout`, unless a stopped install already finished this one: its commit and tracked files are
+/// compared first. Records the commit for a later continuation.
+#[allow(clippy::too_many_arguments)]
+async fn fetch(
+    id: &str,
+    git: &Path,
+    url: &str,
+    reference: &str,
+    target: &Path,
+    root: &Path,
+    inner: &Arc<Mutex<Inner>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<String, String> {
+    let known = lock(inner)
+        .run
+        .as_ref()
+        .and_then(|run| run.reuse.get(id).cloned())
+        .filter(|known| !is_commit(reference) || known == reference);
+    let mut revision = None;
+    if let Some(known) = known.filter(|_| target.join(".git").is_dir()) {
+        let intact = head(git, target, root, inner, cancel).await.ok().as_ref() == Some(&known)
+            && run(
+                git,
+                &["status", "--porcelain", "--untracked-files=no"],
+                target,
+                root,
+                inner,
+                cancel,
+            )
+            .await
+            .is_ok_and(|changes| changes.trim().is_empty());
+        cancelled(cancel)?;
+        if intact {
+            log(inner, format!("Kept the finished checkout {id} at {known}"));
+            revision = Some(known);
+        }
+    }
+    let revision = match revision {
+        Some(revision) => revision,
+        None => checkout(git, url, reference, target, root, inner, cancel).await?,
+    };
+    if let Some(run) = &mut lock(inner).run {
+        run.progress.revisions.insert(id.into(), revision.clone());
+        run.save();
+    }
+    Ok(revision)
+}
+/// A chosen node-pack ref is checked before anything is downloaded or changed. A full commit cannot
+/// be looked up by name; fetching it is its check.
+async fn check_nodepack_ref(
+    git: &Path,
+    reference: &str,
+    root: &Path,
+    inner: &Arc<Mutex<Inner>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    if reference == NODEPACK_REF || is_commit(reference) {
+        return Ok(());
+    }
+    let found = run_with_timeout(
+        git,
+        &["ls-remote", NODEPACK, reference],
+        root,
+        root,
+        inner,
+        cancel,
+        Duration::from_secs(60),
+    )
+    .await
+    .map_err(|e| format!("Cannot check the DaSiWa node pack version: {e}"))?;
+    if found.trim().is_empty() {
+        return Err(format!("The DaSiWa node pack has no branch or tag \"{reference}\"; a commit needs its full 40-character form. Nothing was changed"));
+    }
+    Ok(())
 }
 /// Revision of an existing owned checkout, without fetching; rejects redirected worktrees.
 async fn head(
@@ -2193,6 +2741,47 @@ pub(crate) fn validate_gguf_install(plan: &Plan, root: &Path) -> Result<(), Stri
             &format!("ERROR installer.gguf verify: {error}"),
         );
     })
+}
+
+fn git_step() -> Step {
+    Step {
+        id: "git".into(),
+        label_key: "installer.steps.git".into(),
+        detail: format!(
+            "Download {}, verify its SHA-256 and unpack it into target/runtime/git; PATH stays unchanged",
+            crate::managed_tools::GIT.version
+        ),
+    }
+}
+fn nodepack_detail(request: &Request) -> String {
+    format!(
+        "Fetch DaSiWa nodepack {}; install its requirements in managed venv",
+        request.nodepack_ref()
+    )
+}
+fn set_nodepack_ref(plan: &mut Plan, reference: Option<String>) {
+    plan.request.nodepack_ref = reference;
+    let detail = nodepack_detail(&plan.request);
+    if let Some(step) = plan.steps.iter_mut().find(|s| s.id == "nodes") {
+        step.detail = detail;
+    }
+}
+/// The folder of `request` still holds the unfinished install the user wants to go on with.
+fn validate_unfinished(request: &Request) -> Result<PathBuf, String> {
+    let path = Path::new(&request.storage_path);
+    let (plan, _) = progress::unfinished(path)
+        .ok_or("This folder no longer holds an unfinished DEAS installation; check it again")?;
+    if plan.request.takeover != request.takeover {
+        return Err("An adopted folder can only be continued as an adoption".into());
+    }
+    // The recorded spelling passed the target checks (no links, no traversal) when it was made.
+    if plan.request.storage_path != request.storage_path {
+        return Err(format!(
+            "Use the recorded folder path of the unfinished installation: {}",
+            plan.request.storage_path
+        ));
+    }
+    Ok(path.to_owned())
 }
 
 fn preview_step() -> Step {
@@ -2487,12 +3076,19 @@ fn persist_updated_plan(plan: &Plan) -> Result<(), String> {
     if serde_json::to_value(&expected).map_err(|e| e.to_string())? == actual {
         return Ok(());
     }
-    // Allowed differences: explicit companion upgrades and a verified PyTorch update.
+    // Allowed differences: explicit companion upgrades, a chosen node-pack ref, a fixed ComfyUI
+    // version that was let go of and a verified PyTorch update.
+    if plan.request.comfy_ref == COMFY_REF {
+        expected.request.comfy_ref = COMFY_REF.into();
+    }
     if plan.gguf_ref.is_some() {
         enable_gguf_upgrade(&mut expected);
     }
     if plan.preview_ref.is_some() {
         enable_preview_upgrade(&mut expected);
+    }
+    if plan.request.nodepack_ref != expected.request.nodepack_ref {
+        set_nodepack_ref(&mut expected, plan.request.nodepack_ref.clone());
     }
     expected.torch = plan.torch.clone();
     expected.hardware = plan.hardware.clone();
@@ -2833,9 +3429,27 @@ fn prepare_dirs(root: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+/// A stopped install's venv is kept only when every package step had finished and the new plan
+/// installs the same things; otherwise it is built again from the download cache.
+fn resumable_venv(old: &Plan, plan: &Plan, last: &progress::Progress) -> bool {
+    let packages = |plan: &Plan| {
+        serde_json::json!([
+            plan.torch,
+            plan.request.backend,
+            plan.request.features,
+            plan.request.options,
+            plan.request.comfy_ref,
+            plan.request.nodepack_ref,
+            plan.gguf_ref,
+            plan.preview_ref
+        ])
+    };
+    last.step == "verify" && packages(old) == packages(plan)
+}
 async fn provision(
     plan: &Plan,
-    git: &Path,
+    git: Option<PathBuf>,
+    unfinished: Option<Unfinished>,
     inner: &Arc<Mutex<Inner>>,
     cancel: &Arc<AtomicBool>,
 ) -> Result<(), String> {
@@ -2866,26 +3480,105 @@ async fn provision(
         }
     }
     let takeover = plan.request.takeover;
-    let root = if takeover {
-        validate_takeover(&plan.request.storage_path, false)?
+    let root = if unfinished.is_some() {
+        validate_unfinished(&plan.request)?
+    } else if takeover {
+        validate_takeover(&plan.request, false)?
     } else {
         validate_target(&plan.request.storage_path)?
     };
     cancelled(cancel)?;
-    if !takeover {
+    let mut run_state = progress::Run {
+        root: root.clone(),
+        progress: progress::Progress::new("install"),
+        in_place: unfinished.is_some(),
+        ..Default::default()
+    };
+    let mut keep_venv = false;
+    let mut kept_uv = None;
+    match unfinished {
+        Some(Unfinished::Clean) => {
+            log(inner, "Starting the unfinished installation over".into());
+            let target = root.clone();
+            tauri::async_runtime::spawn_blocking(move || progress::wipe(&target, takeover))
+                .await
+                .map_err(|e| e.to_string())??;
+        }
+        Some(Unfinished::Resume) => {
+            let (old, last) = progress::unfinished(&root)
+                .ok_or("The unfinished installation changed; check the folder again")?;
+            log(
+                inner,
+                format!(
+                    "Continuing the unfinished installation; it stopped at: {}",
+                    if last.step.is_empty() {
+                        "unknown"
+                    } else {
+                        &last.step
+                    }
+                ),
+            );
+            keep_venv = resumable_venv(&old, plan, &last) && root.join(VENV_PYTHON).is_file();
+            run_state.reuse = last.revisions.clone();
+            if old.request.comfy_ref != plan.request.comfy_ref {
+                run_state.reuse.remove("comfy");
+            }
+            if old.request.nodepack_ref != plan.request.nodepack_ref {
+                run_state.reuse.remove("nodes");
+            }
+            run_state.progress.revisions = run_state.reuse.clone();
+            kept_uv = last.uv_sha256.filter(|sha| {
+                std::fs::read(root.join(MANAGED_UV))
+                    .is_ok_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == *sha)
+            });
+        }
+        None => {}
+    }
+    if unfinished.is_some() || takeover {
+        progress::clear_git_locks(&root);
+    }
+    if unfinished.is_none() && !takeover {
         // Exclusive claim; never accept a target introduced after planning.
         create_owned_dir(&root).map_err(|e| format!("Cannot claim new target: {e}"))?;
     }
+    run_state.progress.uv_sha256 = kept_uv.clone();
+    run_state.save();
+    lock(inner).run = Some(run_state);
     prepare_dirs(&root)?;
-    if let Some(folders) = &plan.request.folders {
-        crate::settings::write(&root, folders.clone())?;
+    match &plan.request.folders {
+        Some(folders) => {
+            crate::settings::write(&root, folders.clone())?;
+        }
+        // The stopped install may have written folders that are no longer chosen.
+        None if unfinished.is_some() && root.join(crate::settings::FILE).exists() => {
+            crate::settings::write(&root, crate::settings::Folders::default())?;
+        }
+        None => {}
     }
     write_owned_file(
         &root.join("deas-plan.json"),
         &serde_json::to_vec_pretty(plan).map_err(|e| e.to_string())?,
     )?;
+    let git = &ensure_git(git, &root, inner, cancel).await?;
+    if plan.request.wants_nodepack() {
+        check_nodepack_ref(git, plan.request.nodepack_ref(), &root, inner, cancel).await?;
+    }
     step(inner, "uv");
-    let uv = bootstrap(&root, inner, cancel).await?;
+    let uv = if kept_uv.is_some() {
+        log(
+            inner,
+            "Kept the verified uv of the unfinished installation".into(),
+        );
+        root.join(MANAGED_UV)
+    } else {
+        let uv = bootstrap(&root, inner, cancel).await?;
+        let bytes = std::fs::read(&uv).map_err(|e| e.to_string())?;
+        if let Some(run) = &mut lock(inner).run {
+            run.progress.uv_sha256 = Some(format!("{:x}", Sha256::digest(bytes)));
+            run.save();
+        }
+        uv
+    };
     step(inner, "python");
     run(
         &uv,
@@ -2898,7 +3591,8 @@ async fn provision(
     .await?;
     step(inner, "comfy");
     let comfy = root.join("ComfyUI");
-    let revision = checkout(
+    let revision = fetch(
+        "comfy",
         git,
         COMFY,
         &plan.request.comfy_ref,
@@ -2909,7 +3603,17 @@ async fn provision(
     )
     .await?;
     packages(
-        plan, git, &root, &uv, &comfy, revision, "main", true, true, inner, cancel,
+        plan,
+        git,
+        &root,
+        &uv,
+        &comfy,
+        revision,
+        plan.request.nodepack_ref(),
+        !keep_venv,
+        true,
+        inner,
+        cancel,
     )
     .await?;
     log(inner,"Provisioning checks succeeded; backend is not launched and generation readiness is not verified".into());
@@ -2920,7 +3624,7 @@ async fn provision(
 /// Models, inputs, outputs, workflows and settings are left untouched.
 async fn update(
     plan: &Plan,
-    git: &Path,
+    git: Option<PathBuf>,
     inner: &Arc<Mutex<Inner>>,
     cancel: &Arc<AtomicBool>,
     reinstall: bool,
@@ -2928,17 +3632,34 @@ async fn update(
     back: Option<&previous::Previous>,
 ) -> Result<(), String> {
     let root = dunce::canonicalize(&plan.request.storage_path).map_err(|e| e.to_string())?;
-    let uv = root.join(if cfg!(windows) {
-        "runtime/uv.exe"
-    } else {
-        "runtime/uv"
-    });
+    let uv = root.join(MANAGED_UV);
     if !uv.is_file() || !root.join("ComfyUI/.git").is_dir() {
         return Err("Environment is missing its managed uv or ComfyUI checkout".into());
     }
     cancelled(cancel)?;
+    let before = progress::read(&root);
+    if before.is_some() {
+        progress::clear_git_locks(&root);
+    }
+    let mut run_state = progress::Run {
+        root: root.clone(),
+        progress: progress::Progress::new(match scope {
+            UpdateScope::Torch => "torch",
+            UpdateScope::Previous => "previous",
+            UpdateScope::Comfy if reinstall => "reinstall",
+            UpdateScope::Comfy => "update",
+        }),
+        before,
+        ..Default::default()
+    };
+    run_state.save();
+    lock(inner).run = Some(run_state);
+    let git = &ensure_git(git, &root, inner, cancel).await?;
     let comfy = root.join("ComfyUI");
     let sources = scope != UpdateScope::Torch;
+    if scope == UpdateScope::Comfy && plan.request.wants_nodepack() {
+        check_nodepack_ref(git, plan.request.nodepack_ref(), &root, inner, cancel).await?;
+    }
     // A PyTorch update keeps the current ComfyUI and node-pack checkouts.
     if let Some(back) = back {
         let name = |core: &previous::Core| {
@@ -2972,7 +3693,8 @@ async fn update(
         &uv,
         &comfy,
         revision,
-        back.and_then(|b| b.nodepack.as_deref()).unwrap_or("main"),
+        back.and_then(|b| b.nodepack.as_deref())
+            .unwrap_or(plan.request.nodepack_ref()),
         reinstall,
         sources,
         inner,
@@ -3160,7 +3882,13 @@ async fn packages(
     }
     args.extend(["-r", "requirements.txt"]);
     run(uv, &args, comfy, root, inner, cancel).await?;
-    if plan.request.options.ffmpeg {
+    if plan.request.options.ffmpeg && cfg!(windows) {
+        // The wheel used on Linux has no ffprobe, which most of DEAS's media tools need.
+        step(inner, "ffmpeg");
+        if crate::managed_tools::backend_path(root).is_none() {
+            fetch_tool(&crate::managed_tools::FFMPEG, root, inner, cancel).await?;
+        }
+    } else if plan.request.options.ffmpeg {
         step(inner, "ffmpeg");
         run(
             uv,
@@ -3196,7 +3924,7 @@ async fn packages(
         }
         create_owned_dirs(&comfy.join("custom_nodes"))?;
         let fetched = if upgrade {
-            checkout(git, GGUF, reference, &node, root, inner, cancel).await?
+            fetch("gguf", git, GGUF, reference, &node, root, inner, cancel).await?
         } else {
             head(git, &node, root, inner, cancel).await?
         };
@@ -3221,7 +3949,8 @@ async fn packages(
         // own (requirements.txt pins `gguf`, which the step above just installed).
         let hyperflow = node_target(comfy, "ComfyUI-HyperFlow-Flash")?;
         let hyperflow_fetched = if upgrade || !hyperflow.join(".git").exists() {
-            checkout(
+            fetch(
+                "hyperflow",
                 git,
                 HYPERFLOW,
                 HYPERFLOW_REVISION,
@@ -3241,7 +3970,17 @@ async fn packages(
         // part of the verify probe: an environment stays usable if the experimental pack fails to load.
         let dials = node_target(comfy, "ComfyUI-Dials")?;
         let dials_fetched = if upgrade || !dials.join(".git").exists() {
-            checkout(git, DIALS, DIALS_REVISION, &dials, root, inner, cancel).await?
+            fetch(
+                "dials",
+                git,
+                DIALS,
+                DIALS_REVISION,
+                &dials,
+                root,
+                inner,
+                cancel,
+            )
+            .await?
         } else {
             head(git, &dials, root, inner, cancel).await?
         };
@@ -3261,7 +4000,10 @@ async fn packages(
         let node = node_target(comfy, "ComfyUI-KJNodes")?;
         create_owned_dirs(&comfy.join("custom_nodes"))?;
         let fetched = if upgrade {
-            checkout(git, KJNODES, reference, &node, root, inner, cancel).await?
+            fetch(
+                "preview", git, KJNODES, reference, &node, root, inner, cancel,
+            )
+            .await?
         } else {
             head(git, &node, root, inner, cancel).await?
         };
@@ -3285,12 +4027,8 @@ async fn packages(
         preview_revision = Some(fetched);
     }
     let mut node_revision = None;
-    if plan
-        .request
-        .features
-        .iter()
-        .any(|f| ["director", "forge", "refmods", "continuity"].contains(&f.as_str()))
-    {
+    let nodepack_since = previous::nodepack_since(root, plan.request.nodepack_ref());
+    if plan.request.wants_nodepack() {
         step(inner, "nodes");
         let nodes = comfy.join("custom_nodes");
         if !nodes.exists() {
@@ -3298,7 +4036,18 @@ async fn packages(
         }
         let node = nodes.join("ComfyUI-DaSiWa-Nodes");
         node_revision = Some(if upgrade {
-            checkout(git, NODEPACK, nodepack_ref, &node, root, inner, cancel).await?
+            fetch(
+                "nodes",
+                git,
+                NODEPACK,
+                nodepack_ref,
+                &node,
+                root,
+                inner,
+                cancel,
+            )
+            .await
+            .map_err(|e| format!("DaSiWa node pack \"{nodepack_ref}\" could not be fetched: {e}"))?
         } else {
             head(git, &node, root, inner, cancel).await?
         });
@@ -3473,7 +4222,7 @@ async fn packages(
     )
     .await?;
     cancelled(cancel)?;
-    let manifest = serde_json::json!({"planId":plan.id,"comfyRevision":revision,"nodepackRevision":node_revision,"ggufRevision":gguf_revision,"hyperflowRevision":hyperflow_revision,"dialsRevision":dials_revision,"previewRevision":preview_revision,"tritonVersion":triton_version,"backend":plan.request.backend,"hardware":plan.hardware,"torchProfile":selected,"python":py,"versions":versions.trim(),"generationReady":false});
+    let manifest = serde_json::json!({"planId":plan.id,"comfyRevision":revision,"nodepackRevision":node_revision,"nodepackRef":plan.request.nodepack_ref(),"nodepackRefSince":nodepack_since,"ggufRevision":gguf_revision,"hyperflowRevision":hyperflow_revision,"dialsRevision":dials_revision,"previewRevision":preview_revision,"tritonVersion":triton_version,"backend":plan.request.backend,"hardware":plan.hardware,"torchProfile":selected,"python":py,"versions":versions.trim(),"generationReady":false});
     write_owned_file(
         &root.join("deas-install.json"),
         &serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
@@ -3503,6 +4252,7 @@ mod tests {
     include!("install_gguf_tests.rs");
     include!("install_preview_tests.rs");
     include!("install_update_tests.rs");
+    include!("install_resume_tests.rs");
 
     // Issue #50: paths DEAS writes itself must carry an explicit mode, because the owned
     // environment checks refuse anything group/world writable and a bare create inherits the
@@ -3556,7 +4306,10 @@ mod tests {
             std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let paths = std::env::join_paths([first, usable]).unwrap();
-        assert_eq!(git_in_path(&paths), Some(dunce::canonicalize(git).unwrap()));
+        assert_eq!(
+            crate::managed_tools::in_path("git", &paths),
+            Some(dunce::canonicalize(git).unwrap())
+        );
     }
 
     fn scratch() -> tempfile::TempDir {
@@ -3569,6 +4322,7 @@ mod tests {
             features: vec!["installer".into()],
             options: Options::default(),
             comfy_ref: "master".into(),
+            nodepack_ref: None,
             folders: None,
             takeover: false,
         }
@@ -3661,6 +4415,83 @@ mod tests {
         r.takeover = true;
         assert_eq!(engine.plan(r).unwrap_err(), UNFINISHED_INSTALL);
         assert!(tmp.path().join("deas-plan.json").exists());
+    }
+
+    #[test]
+    fn an_unfinished_adoption_never_says_the_folder_may_be_deleted() {
+        let tmp = scratch();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
+        std::fs::write(tmp.path().join("ComfyUI/main.py"), "fixture").unwrap();
+        std::fs::write(
+            tmp.path().join("deas-plan.json"),
+            r#"{"request":{"takeover":true}}"#,
+        )
+        .unwrap();
+        let engine = Engine::default();
+        let mut r = request(tmp.path());
+        r.storage_path = tmp.path().to_str().unwrap().into();
+        for takeover in [false, true] {
+            r.takeover = takeover;
+            let error = engine.plan(r.clone()).unwrap_err();
+            assert_eq!(error, LOST_ADOPTION, "takeover={takeover}");
+        }
+        // The setup page answers this phrase with a new folder and "you can delete the old one".
+        assert!(!LOST_ADOPTION.contains("unfinished DEAS installation"));
+
+        // A record that can be continued says so, and lets the setup page load it.
+        std::fs::remove_file(tmp.path().join("deas-plan.json")).unwrap();
+        let plan = engine.plan(r.clone()).unwrap();
+        std::fs::write(
+            tmp.path().join("deas-plan.json"),
+            serde_json::to_vec(&plan).unwrap(),
+        )
+        .unwrap();
+        for takeover in [false, true] {
+            r.takeover = takeover;
+            let error = engine.plan(r.clone()).unwrap_err();
+            assert_eq!(error, UNFINISHED_ADOPTION, "takeover={takeover}");
+        }
+        assert!(UNFINISHED_ADOPTION.contains("unfinished DEAS installation"));
+        r.takeover = true;
+        assert!(engine.plan_for(r, Some(Unfinished::Resume)).is_ok());
+    }
+
+    #[test]
+    fn adopting_a_folder_without_git_is_refused_before_anything_is_written() {
+        for repo in ["ComfyUI", "ComfyUI/custom_nodes/ComfyUI-KJNodes"] {
+            let tmp = scratch();
+            std::fs::create_dir_all(tmp.path().join("ComfyUI/models")).unwrap();
+            std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
+            if repo != "ComfyUI" {
+                std::fs::create_dir(tmp.path().join("ComfyUI/.git")).unwrap();
+                std::fs::create_dir_all(tmp.path().join(repo)).unwrap();
+            }
+            let engine = Engine::default();
+            let mut r = request(tmp.path());
+            r.storage_path = tmp.path().to_str().unwrap().into();
+            r.takeover = true;
+            let error = engine.plan(r.clone()).unwrap_err();
+            assert!(error.starts_with(repo) && error.contains(".git"), "{error}");
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+            std::fs::create_dir(tmp.path().join(repo).join(".git")).unwrap();
+            assert!(engine.plan(r).is_ok(), "{repo} with git is accepted");
+        }
+        // The DaSiWa nodes are only checked out for a feature that needs them.
+        let tmp = scratch();
+        let nodes = tmp.path().join(NODEPACK_FOLDER);
+        std::fs::create_dir_all(&nodes).unwrap();
+        std::fs::create_dir(tmp.path().join("ComfyUI/.git")).unwrap();
+        std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
+        let mut r = request(tmp.path());
+        r.storage_path = tmp.path().to_str().unwrap().into();
+        r.takeover = true;
+        r.features = vec![];
+        assert!(Engine::default().plan(r.clone()).is_ok());
+        for feature in ["director", "forge", "refmods", "continuity"] {
+            r.features = vec![feature.into()];
+            let error = Engine::default().plan(r.clone()).unwrap_err();
+            assert!(error.starts_with(NODEPACK_FOLDER), "{error}");
+        }
     }
 
     #[test]
@@ -4138,6 +4969,89 @@ mod tests {
         assert!(engine.plan(o).is_err());
         engine.shutdown_backend();
     }
+    /// The storage path typed by hand; `update()` records the canonical spelling of the interpreter.
+    #[cfg(windows)]
+    fn reopen_typed(
+        typed: impl Fn(&str) -> String,
+        updated: bool,
+        python: &str,
+    ) -> Result<bool, String> {
+        let tmp = scratch();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        for name in [
+            "runtime/python",
+            "ComfyUI",
+            VENV_BIN,
+            "home",
+            "cache",
+            "config",
+            "tmp",
+        ] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        for name in ["ComfyUI/main.py", VENV_PYTHON, "venv/pyvenv.cfg"] {
+            std::fs::write(root.join(name), "owned fixture; never executed").unwrap();
+        }
+        let typed = typed(root.to_str().unwrap());
+        let mut r = request(&root);
+        r.storage_path = typed.clone();
+        let persisted = Plan {
+            interrupted: None,
+            unfinished: None,
+            space: None,
+            gguf_ref: None,
+            preview_ref: None,
+            reopen_id: None,
+            repair: None,
+            id: uuid::Uuid::new_v4().to_string(),
+            request: r.clone(),
+            steps: vec![],
+            warnings: vec![],
+            unsupported_options: vec![],
+            can_execute: true,
+            hardware: None,
+            torch: Some(torch_profile::cpu()),
+        };
+        let recorded = if updated { root.clone() } else { typed.into() };
+        for (name, value) in [
+            ("deas-plan.json", serde_json::to_value(&persisted).unwrap()),
+            (
+                "deas-install.json",
+                serde_json::json!({
+                    "planId": persisted.id, "backend": "cpu", "hardware": null,
+                    "torchProfile": persisted.torch, "python": recorded.join(python),
+                    "generationReady": false
+                }),
+            ),
+        ] {
+            std::fs::write(root.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
+        }
+        Engine::default().plan(r).map(|p| p.reopen_id.is_some())
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_typed_storage_path_reopens_after_an_install_and_after_an_update() {
+        for updated in [false, true] {
+            for typed in [
+                str::to_owned,
+                |p: &str| p.replace('\\', "/"),
+                str::to_lowercase,
+            ] {
+                assert_eq!(
+                    reopen_typed(typed, updated, VENV_PYTHON),
+                    Ok(true),
+                    "updated={updated}"
+                );
+            }
+        }
+        // Another interpreter, inside or outside the environment, is still refused.
+        for python in ["runtime/python.exe", "../venv/Scripts/python.exe"] {
+            assert!(
+                reopen_typed(str::to_owned, true, python).is_err(),
+                "{python}"
+            );
+        }
+    }
     #[cfg(windows)]
     #[test]
     fn existing_environment_reopens_non_verbatim_windows_path_without_changing_manifests() {
@@ -4173,6 +5087,9 @@ mod tests {
         let mut r = request(root);
         r.storage_path = root.to_str().unwrap().into();
         let persisted = Plan {
+            interrupted: None,
+            unfinished: None,
+            space: None,
             gguf_ref: None,
             preview_ref: None,
             reopen_id: None,
@@ -4357,7 +5274,7 @@ mod tests {
         prepare_dirs(tmp.path()).unwrap();
         let source = tmp.path().join("source");
         std::fs::create_dir(&source).unwrap();
-        let git = git_path().expect("Git prerequisite");
+        let git = git_path(None).expect("Git prerequisite");
         let inner = Arc::new(Mutex::new(Inner::default()));
         let cancel = Arc::new(AtomicBool::new(false));
         run(&git, &["init", "."], &source, tmp.path(), &inner, &cancel)
@@ -4634,7 +5551,7 @@ mod tests {
     #[test]
     fn takeover_plan_warns_about_the_foreign_rebuild() {
         let tmp = scratch();
-        std::fs::create_dir_all(tmp.path().join("ComfyUI")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
         std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
         let engine = Engine::default();
         let mut r = request(tmp.path());
@@ -4668,7 +5585,7 @@ mod tests {
             .plan(r.clone())
             .unwrap_err()
             .contains("ComfyUI folder"));
-        std::fs::create_dir_all(tmp.path().join("ComfyUI")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("ComfyUI/.git")).unwrap();
         std::fs::write(tmp.path().join("ComfyUI/main.py"), "").unwrap();
         assert!(engine.plan(r.clone()).is_ok());
         std::fs::write(tmp.path().join("deas-plan.json"), "{}").unwrap();
@@ -5091,7 +6008,7 @@ mod tests {
         settled().await;
         assert_eq!(engine.previous_check().unwrap(), None);
         let root = Path::new(&plan.request.storage_path);
-        let git = git_path().unwrap();
+        let git = git_path(None).unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
         let comfy = root.join("ComfyUI");
         let old = checkout(&git, COMFY, "v0.48.0", &comfy, root, &engine.inner, &cancel)
@@ -5201,6 +6118,9 @@ mod tests {
             let mut r = request(tmp.path());
             r.storage_path = tmp.path().to_str().unwrap().into();
             let plan = Plan {
+                interrupted: None,
+                unfinished: None,
+                space: None,
                 gguf_ref: None,
                 preview_ref: None,
                 reopen_id: None,

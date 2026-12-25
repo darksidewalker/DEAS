@@ -33,6 +33,8 @@ enum Work {
         url: String,
         source: SourceFingerprint,
     },
+    /// The file is gone; it is counted as failed and never touched.
+    Missing,
 }
 
 fn selected_paths(
@@ -56,7 +58,20 @@ fn selected_paths(
         {
             return Err("Invalid Fetch model path".into());
         }
-        let source = Source::open(Path::new(&path))?;
+        let source = match Source::open(Path::new(&path)) {
+            Ok(source) => source,
+            // Deleted outside DEAS since the list was made: one file must not stop the others.
+            Err(_)
+                if matches!(std::fs::symlink_metadata(&path),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                if seen.insert(PathBuf::from(&path)) {
+                    selected.push((path, Work::Missing));
+                }
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         let resolved = source.dir.path.join(&source.name);
         if !resolved.starts_with(&root) {
             return Err("Fetch file is outside the models folder".into());
@@ -297,6 +312,7 @@ impl ModelScanEngine {
                             .await
                             .is_err()
                     }
+                    Work::Missing => true,
                 };
                 (path, failed)
             });
@@ -576,6 +592,28 @@ mod tests {
             names(listed_work(models, ScanScope::Models, true, false)),
             ["fresh.pt"]
         );
+    }
+
+    #[test]
+    fn a_deleted_file_in_a_fetch_selection_fails_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("models");
+        std::fs::create_dir_all(root.join("loras")).unwrap();
+        let there = root.join("loras").join("there.pt");
+        std::fs::write(&there, b"fixture").unwrap();
+        let there = there.to_string_lossy().into_owned();
+        let gone = root.join("loras").join("gone.pt");
+        let gone = gone.to_string_lossy().into_owned();
+        for missing_only in [false, true] {
+            let paths = vec![gone.clone(), there.clone(), gone.clone()];
+            assert_eq!(
+                selected_paths(&root, paths, missing_only, false).unwrap(),
+                vec![
+                    (gone.clone(), Work::Missing),
+                    (there.clone(), Work::Metadata)
+                ]
+            );
+        }
     }
 
     #[test]

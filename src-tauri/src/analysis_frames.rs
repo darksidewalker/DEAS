@@ -80,7 +80,7 @@ fn ffmpeg_error(e: String, what: &str) -> String {
 
 /// Frames in the first video stream, from the container's packets (nothing decoded).
 fn count_frames(source: &Path) -> Result<u32, String> {
-    let mut command = Command::new("ffprobe");
+    let mut command = Command::new(crate::managed_tools::program("ffprobe"));
     command.args(["-count_packets", "-select_streams", "v:0"]);
     input(&mut command, source);
     command.args(["-show_entries", "stream=nb_read_packets", "-of", "csv=p=0"]);
@@ -176,7 +176,7 @@ pub fn open(root: &Path, source: &Path) -> Result<Clip, String> {
         }
         fs::create_dir_all(&dir)
             .map_err(|_| "ANALYSIS_FRAMES: Cannot create the frame strip folder")?;
-        let mut command = Command::new("ffmpeg");
+        let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
         command.arg("-nostdin");
         input(&mut command, source);
         command.args([
@@ -247,7 +247,7 @@ fn frame_name(source: &Path, index: u32, count: u32) -> String {
 /// Frame `index` (from 0) at full size as a PNG at `target`.
 fn extract(source: &Path, index: u32, target: &Path) -> Result<(), String> {
     let part = target.with_extension("part.png");
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
     command.arg("-nostdin");
     input(&mut command, source);
     command.args([

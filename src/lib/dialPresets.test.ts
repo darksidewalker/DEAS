@@ -170,3 +170,10 @@ test('native failure text splits into its code and the backend\'s own reason', (
   expect(dialPresetError(new Error("DIAL_PRESETS_TOO_LARGE: The backend's rack preset answer is larger than 1 MiB and was not read")).code).toBe('DIAL_PRESETS_TOO_LARGE');
   expect(dialPresetError(new Error('something else: x'))).toEqual({ code: '', detail: 'something else: x' });
 });
+
+test('on an image family a row with a time curve is left out and named; constant rows load', () => {
+  const time = { type: 'keys', points: [[0, 0], [1, 1]] };
+  const c = fromPresetRows([pack({ dial: motion, strength: 4 }), pack({ dial: cold, strength: 4, time })], 4, [], true);
+  expect(c.rows).toEqual([{ dial: motion, strength: 4, on: true }]);
+  expect(c.report[1].leftOut).toEqual(['stillCurve']);
+});
