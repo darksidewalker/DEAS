@@ -2666,3 +2666,18 @@ it('keeps and saves a movie that grows past 32 scenes', async () => {
   first.unmount(); view();
   expect(document.querySelectorAll('[data-movie-scene-card]')).toHaveLength(33);
 });
+
+it('typing a scene length over another value does not outdate the later scenes when the length ends up the same', () => {
+  let m = setBrief(newMovie('mv', 'Order'), { story: 's' });
+  for (const s of [10, 4]) m = addScene(m, s);
+  for (const id of ['seg-1', 'seg-2']) m = completeItem(m, id, { outputId: `/out/${id}.mp4`, seconds: 4 });
+  m = setMix(setMusicFile(m, '/song.wav'), { mode: 'h3-reference' });
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: false }));
+  view();
+  const field = inScene('seg-1', '[data-movie-seg-seconds]'), made = stateOf('seg-2');
+  fireEvent.focus(field);
+  fireEvent.change(field, { target: { value: '1' } });
+  expect(stateOf('seg-2')).not.toBe(made);
+  fireEvent.change(field, { target: { value: '10' } });
+  expect(stateOf('seg-2')).toBe(made);
+});

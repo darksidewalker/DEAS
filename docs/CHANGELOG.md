@@ -49,6 +49,8 @@
 - **Fixed: a TVE queue item failed when something else was busy for a moment**, for example an open file chooser or an export started by hand. The queue now waits for its turn, and never shows another export's result as its own.
 - **Fixed: portrait phone videos were exported lying in a landscape frame** by Finish and the TVE queue, small and with black bars. The export now has the shape you see in the player.
 - **Fixed: cutting only the last frame or two off a 60 fps clip did nothing** in Finish: the clip was exported whole.
+- **Fixed: scenes kept the wrong part of the song when music is sent to H3 scene by scene.** Removing, adding or resizing a scene, or applying a plan, moves the later scenes in the film; made ones are now marked outdated, as moving a scene already did.
+- **Fixed: no scene could be made after *Add music to the film* was switched off** while the music was set to go to H3 scene by scene.
 
 ## 0.4.31
 
