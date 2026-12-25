@@ -596,3 +596,28 @@ it('a release request while Library → Media is open selects the file',async()=
  expect(details.getByRole('heading',{name:'shot.png'})).toBeTruthy();
  expect(takePendingRelease()).toBeNull();
 });
+it.each([false,true])('on Windows, undo after a delete skips the deleted file and reaches the file before it (starred first: %s)',async starred=>{
+ reviewMocks();const base=vi.mocked(invoke).getMockImplementation()!;const gone=new Set<string>();
+ vi.mocked(invoke).mockImplementation(async(c,a)=>{
+  if(c==='native_media_trash_list')return {supported:false,entries:[]};
+  if(c==='native_media_trash')for(const path of (a as {paths:string[]}).paths)gone.add(path);
+  // Native refuses a file that is not there.
+  if(c==='native_media_index_set'&&(a as {change:{paths:string[]}}).change.paths.some(path=>gone.has(path)||(starred&&path==='/env/out/raw/shot.png')&&gone.size))throw 'Not a readable file';
+  return base(c,a);
+ });
+ await openMedia();fireEvent.click(screen.getByRole('button',{name:'clip.mp4'}));fireEvent.click(screen.getByRole('button',{name:'Review'}));
+ await screen.findByRole('dialog',{name:'Review'});
+ const settle=()=>act(async()=>{await new Promise(r=>setTimeout(r,120));});
+ const written=()=>calls('native_media_index_set').map(a=>(a as {change:{paths:string[];rating?:number}}).change);
+ // Rate one file, go to the other one, rate it, maybe star it, delete it.
+ expect(viewerName()).toContain('clip.mp4');key('3');await settle();
+ key('ArrowLeft');await settle();
+ expect(viewerName()).toContain('shot.png');key('4');await settle();
+ if(starred){key('f');await settle();}
+ key('Delete');await settle();expect(calls('native_media_trash')).toHaveLength(1);expect(written()).toHaveLength(2);
+ key('z');await settle(); // the note: restore it from the Recycle Bin
+ key('z');await settle();
+ expect(written().slice(2)).toEqual([{paths:['/env/out/raw/clip.mp4'],rating:0}]);
+ expect(calls('native_media_unstar')).toHaveLength(0);
+ key('z');await settle();expect(document.body.textContent).toContain('Nothing to undo');
+});

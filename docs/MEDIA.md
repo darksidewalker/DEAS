@@ -179,7 +179,7 @@ videos play through the native player in the Linux app. Keys:
 | **Delete** | Moves the file to the system trash (Input/Output files only). It never deletes permanently: on a drive without a trash nothing happens and a note says so |
 | **F** | Star or unstar (Output files) |
 | **1**–**5**, **0** | Rate, or clear the rating |
-| **Z** (or Ctrl+Z) | Undo the last keep, rating, star or trash of this review, back to 50 steps. Trash is undone by restoring the file from the trash (Linux; on Windows restore from the Recycle Bin) |
+| **Z** (or Ctrl+Z) | Undo the last keep, rating, star or trash of this review, back to 50 steps. Trash is undone by restoring the file from the trash (Linux; on Windows restore from the Recycle Bin; Undo then goes on with the files before it) |
 | **←** / **→** | Previous / next file |
 | **I**, **L**, **M**, **V** | Info, Loop, Sound, Videos only |
 | **,** / **.**, **Shift+←** / **Shift+→** | One frame back / forward in a video (pauses) |

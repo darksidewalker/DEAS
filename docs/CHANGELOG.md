@@ -70,6 +70,7 @@
 - **Fixed: face refine drew the face from the wildcard text** (`{red|blue} hair`) while the picture used the chosen word ("blue hair"). Without a face prompt of its own it now gets the prompt the picture was made with; *Refine faces* takes it from the shown video.
 - **Fixed: in long sessions DEAS rewrote its whole log file for every new line**, which kept the drive busy. A full file now keeps its newest half and has room again.
 - **Fixed: Library search said *No media* after changing the folder while DEAS was still reading the previous one.** The new folder is now read right after it.
+- **Fixed on Windows: Undo in Review was stuck after a delete.** The Recycle Bin message appears once, and the next Undo goes on with the file before it.
 
 ## 0.4.31
 
