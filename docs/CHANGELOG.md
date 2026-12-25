@@ -20,6 +20,7 @@
 - **Fixed: Beginner cleared the open project's negative prompt on disk** and could reset its size. While Beginner is on, the project keeps its Advanced settings; prompt and model changes are still saved.
 - **Fixed: a refused project export switched autosave off** until *Retry save* was pressed.
 - **Fixed: reference pictures of the session went into a project's runs.** They are put aside when a project is opened and return when it closes. *Import PNG* now changes only the picture; it used to reset LoRAs, post-processing and references.
+- **Fixed: job history was no longer saved after a file was moved to a folder with a space, an umlaut or other non-English letters in its name.** Everything rendered after that was missing from the history at the next start.
 
 ## 0.4.31
 
