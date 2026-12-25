@@ -751,6 +751,26 @@ mod tests {
     }
 
     #[test]
+    fn the_running_multi_pass_sampler_is_named_and_cleared_by_other_nodes() {
+        let sampler = json!({"class_type":"KSampler","inputs":{}});
+        let mut stages = Stages::new(
+            "multi",
+            &json!({"5":sampler,"MP2":sampler,"MP3":sampler,"6":{"class_type":"VAEDecode","inputs":{}}}),
+        );
+        for (node, pass) in [
+            (json!("5"), Some((1, 3))),
+            (json!("MP3"), Some((3, 3))),
+            (json!("6"), None),
+            (json!("MP2"), Some((2, 3))),
+            (Value::Null, None),
+        ] {
+            stages.event("executing", &json!({"node":node}));
+            assert_eq!(stages.pass, pass, "{node}");
+        }
+        assert_eq!(stage("MP2", "KSampler"), "follow-up-pass");
+    }
+
+    #[test]
     fn execution_stage_cached_is_not_started_and_replay_is_deduplicated() {
         let id = uuid::Uuid::new_v4().to_string();
         let mut stages = Stages::new(
