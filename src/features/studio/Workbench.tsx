@@ -2426,14 +2426,15 @@ const promptTools=forgeContext&&<>
   setPipeline(value.pipeline);const open:Partial<Record<ComponentSlot,boolean>>={};
   setImageRefs(value.references.map(ref=>({item:{name:ref.name,media:'image',src:''},strength:ref.strength})));
   setPost(false);setInputScaling('off');setEdit('resample');
+  // Videos and stills carry the same block: the learned latent upscale or Hi-Res Regenerate, never both.
+  const restoreH3Upscale=(u?:H3LatentUpscale|H3RegenerateUpscale)=>{
+   setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
+   setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,...(u.regenerate.temporalChunking===false?{temporalChunking:false}:{}),strength:u.regenerate.strength,start:regenerateStartOf(u.regenerate),v:3}:{...regeneratePref,enabled:false});
+  };
   if(isVideoIntent(intent)){
    setTve(fromVideoPost(intent.videoPost));setDerope(fromDerope(intent.videoPost?.derope));audioEnhance.restore(intent.audioEnhance);
    setStreamDecode(intent.streamDecode===true);
-   if(intent.family==='minimax-h3'){
-    const u=intent.latentUpscale;
-    setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
-    setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,...(u.regenerate.temporalChunking===false?{temporalChunking:false}:{}),strength:u.regenerate.strength,start:regenerateStartOf(u.regenerate),v:3}:{...regeneratePref,enabled:false});
-   }
+   if(intent.family==='minimax-h3')restoreH3Upscale(intent.latentUpscale);
    if(intent.family==='ltx-2')setLtxLatent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...ltxLatent,enabled:false});
   }
   setWildcardEnabled(false);setSourceAudio(false);
@@ -2450,7 +2451,7 @@ const promptTools=forgeContext&&<>
    if(intent.denoise!==undefined){setDenoise(intent.denoise);setInpaintDenoise(intent.denoise);}setEdit(intent.inputMask?'inpaint':'resample');if(intent.inputMask)setMaskBlur(intent.maskBlur??0);setInpaintOnlyMasked(false);
    setRefVision(intent.imageReference?.visionModel??'');
    if(intent.wildcard){setWildcard(structuredClone(intent.wildcard));setWildcardEnabled(true);}
-   if(intent.h3Edit){const edit=intent.h3Edit;setVideo(v=>({...v,shiftVideo:edit.shiftVideo,shiftAudio:edit.shiftAudio,...(edit.audioVae?{audioVae:keepAuto(historyFamily,'audioVaes',edit.audioVae,open)}:{})}));setH3Ref2Img(intent.h3Edit.ref2img===true||!!intent.h3Edit.refmods?.length);setH3Denoise(intent.denoise??1);setH3Latent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...h3Latent,enabled:false});setImageRefmods(intent.h3Edit.refmods?.map(r=>({name:r.name,strength:r.strength,description:r.description??''}))??[]);}
+   if(intent.h3Edit){const edit=intent.h3Edit;setVideo(v=>({...v,shiftVideo:edit.shiftVideo,shiftAudio:edit.shiftAudio,...(edit.audioVae?{audioVae:keepAuto(historyFamily,'audioVaes',edit.audioVae,open)}:{})}));setH3Ref2Img(intent.h3Edit.ref2img===true||!!intent.h3Edit.refmods?.length);setH3Denoise(intent.denoise??1);restoreH3Upscale(intent.latentUpscale);setImageRefmods(intent.h3Edit.refmods?.map(r=>({name:r.name,strength:r.strength,description:r.description??''}))??[]);}
    if(intent.refine){setPost(true);setPostTiled(!!intent.refine.tiled);setUpscale(intent.refine.width/intent.width);setRefineDenoise(intent.refine.denoise);setUpscaleModel(intent.refine.upscaleModel??'');}
    // A still intent's own RTX stage seeds the shared TVE memory; each field is assigned only when the intent carries it.
    const stillRtx=intent.rtxPost;
