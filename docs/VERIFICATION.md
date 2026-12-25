@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.33 (published)
+
+GitHub release `v0.4.33` (Latest), source commit `7ef117de3256fa49081ee9d6248b3457fd36ceed`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39. The hashes are those of the files downloaded back from GitHub.
+
+- `deas-linux-amd64` `a0836e6965e2fcd873c9e79acd663a3bfd71ddfa872b48772a1f23f19394a3a8`
+- `deas.exe` `dd4e16864f4a4ddc69809eb7c6dd38ae18f4c5aadce806c8819a0027ac23d518`
+- `deas-linux-amd64.tar.gz` `d89a872fbde2e33d7bc139ec506c69e1585fb23c32cadd17308b7fffb46b1706`
+- `deas-windows-amd64.7z` `bf603a4ec7a05e8da2bbf67527e8f3faf98a332a31d63022055bed4ae1696b57`
+- `BUILD-MANIFEST.json` `4c1f7079928cc9ac169209f56694060ab2a47cb4e07bfe0535b5d7c098173e20`
+- `SHA256SUMS` `1f9089e274c07286ce913975c97323d41d03e6f34fe80289427e23ee7f494bfd`
+
+**Launched before publishing**, empty profile: Linux main window with content. **Windows was not launched**: the test PC was off, and the owner accepted the cross-build for this case. Still to do when it is on.
+
+**Gates:** Rust serial (2,846), Clippy (Linux and Windows target) and fmt on the released code before the version number was folded back to 0.4.33. Typecheck, core and layout on `ed5dd0f9`; no frontend source changed after it. The full UI suite there passed completely in one of four runs (3,286); the others failed one or two tests, different ones each time. Three of those four tests passed when run separately, the fourth (H3 continuity, ref2v) was not repeated alone. The cause is not known.
+
 ## Release 0.4.32 (published)
 
 GitHub release `v0.4.32` (Latest), source commit `d085b4b220fc68a327dacea4979eb20609e28aa1`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39. The hashes are those of the files downloaded back from GitHub.
