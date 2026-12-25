@@ -1,5 +1,79 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Real-model GPU session, second part (2026-12-24, shipped in 0.4.33)
+
+372 finished runs on one throwaway backend (32 GB test GPU, Linux), every graph from the Rust compiler. Judged by eye on still frames and by the numbers below; nobody listened to any sound. Dials, audio references, the mixed H3/LTX film, RefMod cancel, previews and scaling did not run.
+
+### Mood wizard, both methods (UX-22, 2026-12-24)
+
+32 GB test GPU, graphs from the Rust compiler, seed 77. Three generated photos: an old man (close-up), a young woman at a table, a couple. Judged by eye on contact sheets.
+
+- **Restyle, Qwen Image 2.1 Turbo:** 10 looks on all three pictures, the other 28 on two, four mixes on all three. Faces, poses and composition stayed in every picture. *Horror* and *Gothic* come out very dark. In *Twisted nightmare* the woman is drawn smaller. *Stained glass* restyled one picture and added a window to two; the new wording restyled all three. 7.5-10 s per picture warm, 27 GB VRAM.
+- **Mixes** (noir + cyberpunk, golden hour + oil painting, winter + gothic, neon night + ukiyo-e): both looks visible in 12 of 12.
+- **Redraw lightly, Krea 2 Turbo at 0.7:** without a description *Cyberpunk* and *Stained glass* lost the people in all three pictures, and most other looks showed different people. With one, the people were still there and recognisable in type in all ten looks. Their faces are not the same, and *Pencil sketch* and *Oil painting* stayed close to a photo for the woman. About 4.5 s.
+- **Redraw lightly, SDXL (anime model):** at the shipped 0.4-0.65 the light looks barely arrive. At 0.6 and 0.7 the faces change into anime faces; the old man became a girl in two of three looks.
+
+### Refine a saved REF2VA clip with and without its pictures (V-20, 2026-12-24)
+
+H3 turbo merge, 832x480, 124 frames, same seed. PSNR in the face region.
+
+| Clip | Finish | Without pictures, against same-run | With pictures, against same-run | Seconds without / with / same-run |
+| --- | --- | --- | --- | --- |
+| Close-up | Latent upscale x2 | 31.5 dB | 29.2 dB | 140 / 114 / 175 |
+| Close-up | Regenerate 2K | 26.4 dB | 23.5 dB | 261 / 242 / 269 |
+| Couple, waist up | Latent upscale x2 | 32.3 dB | 35.7 dB | 123 / 130 / 166 |
+| Small figure walking | Latent upscale x2 | 34.1 dB | 36.6 dB | 116 / 128 / 174 |
+
+- By eye the pictures help the likeness: freckles, eye colour and brows of the close-up follow the picture. Without them both the close-up (Regenerate) and the woman of the couple got earrings; with them only faint ones remain.
+- The numbers are mixed: in the close-up the pass with pictures is further from the same-run finish, because it follows the picture more than the draft.
+- Regenerate 2K changes a close face visibly in every variant, the same-run finish included.
+- Same-run times include making the draft. Seconds are single runs with changing cache state.
+
+### Face refine strength (P-03, 2026-12-24)
+
+Standalone refine, default prompt "a detailed face", 124 of 124 frames each, two clips.
+
+| Strength | Face 200-310 px | Face about 24 px |
+| --- | --- | --- |
+| 0.25 | same person, some freckles smoothed (runs at 0.09-0.18) | broken face repaired, but her glasses are gone |
+| 0.5 | same person, smoother skin | smeared and doubled |
+| 0.8 | expression and skin change, still clean | destroyed, blocks in the face |
+
+Frame-to-frame change stays at 0.98 of the source in all six. 80-242 s. These intents set no minimum face size, so far-away faces of 8-16 px were refined too, and at 0.8 the statue behind her was damaged; Studio's default of 24 px skips those.
+
+### De-rope: sampler, seed and pass length (P-04, 2026-12-24)
+
+H3 turbo merge, 832x480, two fast clips (kick, pirouettes), strength 0.48, *Balanced*. The other samplers and seeds were set by changing one node of the compiled graph.
+
+| Second pass | Sharpness kick / dance (Original 55 / 66) | Seconds |
+| --- | --- | --- |
+| 6 steps, euler, seed 1 and 2 | 42, 43 / 53, 52 | 56-65 (first run 108-173 with the draft) |
+| 6 steps, gradient_estimation, seed 1 and 2 | 42, 43 / 51, 53 | 57-65 |
+| 6 steps, res_multistep | 46 / not run | 66 |
+| 25 steps, euler | 47 / 60 | 233 / 197 |
+
+Euler and gradient_estimation look the same at the same frames, and a second seed does not change that. 25 steps keep more detail for three to four times the time. The *distilled* switch is the right choice for speed on a turbo merge. No grey field in the frames looked at. The calligraphy on the dojo wall changes in every variant.
+
+### Two regions on SDXL (I-05, 2026-12-24)
+
+1216x832, 28 steps, four seeds; left: woman in a red dress, right: man in blue armour.
+
+| Variant | Right side | Seconds |
+| --- | --- | --- |
+| Both people in one prompt | 0 of 4 (always swapped) | 4.5 |
+| Areas, weight 1.0 | 3 of 4, ghost people from the global prompt in all; once the woman is missing | 7.5 |
+| Areas, weight 2.0 | 4 of 4, ghost figures left in two | 7.5 |
+| Painted masks, weight 1.0 | 4 of 4, ghost figures in two; once the woman is tiny and cut off | 6.0 |
+| Painted masks, weight 2.0 | 4 of 4, one visible cut at the border | 6.0 |
+
+Colour leakage: blue in the left half 0.0 %, red in the right half at most 0.1 % in all 16 regional pictures. VRAM 8.5-8.7 GB in every variant.
+
+### Replace with a mask: the dark smudge, and SDXL (UX-22b, 2026-12-24)
+
+- **Cause of the smudge:** SAM masks the car, not its shadow. Below the car, 100 % of the pixels up to 32 px from the mask are nearly black in the source, 91 % at 32-64 px and 46 % at 64-96 px. With the shipped 32 px, 67-69 % of that 96 px band stays black in the result; with 64 px 31-37 %, with 96 px 5-9 % (Qwen 2.1 Turbo, three seeds). Pixels outside the mask do not change.
+- **Is the object drawn?** Qwen 2.1 Turbo and the full model at CFG 4: 12 of 12 each (bicycle, horse cart, cat, apple; three seeds). Turbo's cats have poor faces.
+- **SDXL (anime model):** also drawn 24 of 24, but 10 pictures got an extra person or hand. CFG 3.5 and 6 make no difference.
+
 ## Release 0.4.31 (published)
 
 GitHub release `v0.4.31` (Latest), source commit `49c6f20cef7d339fb3675b94b527a2dff091731f`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39.

@@ -2,6 +2,12 @@
 
 ## 0.4.33 (unreleased)
 
+- **Multi-pass sampling** (Options, off by default): DEAS can sample the result of a generation again, with few steps and little noise, on the same model, prompts, references and mask. Choose the passes (2 to 6 in all), the steps per follow-up pass (starts at steps × denoise, at least 2) and the denoise (0.2). The first generation is saved as Original before the next pass starts and stays if a pass fails or you press Stop; the last pass is Processed, and Refine, latent upscale, De-rope, Refine faces and TVE work on it. It runs on all image models, MiniMax H3 pictures and video, HyperFlow Flash and Wan 2.2. LTX keeps its own Passes and says so. A combination that cannot run names its reason instead of leaving the passes out. See [Multi-pass](MULTI-PASS.md).
+- Multi-pass settings are kept with drafts, presets and history, are listed in the Run Plan, and come back from a picture or video DEAS saved.
+- The queue shows which pass is at work (*Pass 2/3 · 3/4*).
+- Agent API: image, Wan and MiniMax H3 rows take a `multiPass` block; the door answers its laws by name.
+- **Queue:** a waiting or running row shows how long it has been in that state, its steps, seed and checkpoint.
+- **Monitoring:** while the backend runs, AMD cards show load and temperature, read from the DaSiWa node pack's System Monitor, and an AMD card beside an NVIDIA one is listed too. On a PC with several cards, Peaks lists each card's own maxima.
 - **Fixed: removing or reordering media in Movie Maker while a plan existed could give a scene another picture (PLAN UX-22d7o).** The outline and the finished plan stored media by their place in the media list. They now store the file itself. Each outline scene lists its media by name. If you remove a file that a scene is planned with, Movie Maker names the file and the scenes, makes them without it, and never lets another file take its place. Plans stored by earlier versions still open. See [Dark Wizards → Movie Maker](DARK-WIZARDS.md#movie-maker).
 - **Changed: Movie Maker's plan notes name the file** (*anna.png*) instead of the planner's own numbering (*m1*).
 - **Added: Movie Maker's planner can be stopped at once.** **Cancel** ends an outline or music request. While scenes are written, **Stop after this scene** becomes **Stop now**: pressing it again ends the request under way, and finished scenes stay. **New movie** and opening another movie end a running request too; before, it went on and blocked the next one.
