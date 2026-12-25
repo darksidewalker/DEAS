@@ -183,7 +183,8 @@ pub use startup::{native_startup_read, native_startup_write};
 pub mod forge;
 pub mod llm;
 pub use llm::{
-    native_forge, native_llm_generate, native_llm_models, native_llm_read, native_llm_write,
+    native_forge, native_llm_cancel, native_llm_generate, native_llm_models, native_llm_read,
+    native_llm_write,
 };
 pub mod install_defaults;
 pub use install_defaults::native_install_defaults;

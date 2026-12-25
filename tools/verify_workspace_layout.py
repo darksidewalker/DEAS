@@ -261,13 +261,25 @@ def verify(browser, url, shots):
                 page.screenshot(path=str(shots/f'workspace-{locale}-narrow.png'))
         # P-08: on desktop the TVE tab honours the viewport — panes scroll inside, the host never does,
         # and Finish stays inside the visible area. Narrow widths keep the page-style fallback (host scrolls).
-        for width, height in [(1440, 960), (1440, 420), (1024, 768)]:
+        for width, height in [(1440, 960), (1440, 420), (1024, 768), (960, 640)]:  # the last one is the window's minimum
             page.set_viewport_size({'width': width, 'height': height})
             page.locator('[data-studio-tab="tve"]').click()
             page.wait_for_timeout(35)
             state = page.evaluate("""()=>{const h=document.querySelector('.studio-generate-host:not([hidden])');const f=document.querySelector('.tve-queue');const hr=h.getBoundingClientRect(),fr=f.getBoundingClientRect();return {hostScroll:h.scrollHeight,hostClient:h.clientHeight,finishBottom:fr.bottom,hostBottom:hr.bottom};}""")
             assert state['hostScroll'] <= state['hostClient'] + 2, (f'TVE tab grows past the viewport at {width}x{height}; panes must scroll inside', state)
             assert state['finishBottom'] <= state['hostBottom'] + 2, (f'The processing queue (with Finish) is not inside the visible TVE area at {width}x{height}', state)
+            # Reaching the end of a pane scrolls that pane, never the page: the last control of each comes fully into view.
+            reached = page.evaluate("""()=>{
+              const h=document.querySelector('.studio-generate-host:not([hidden])'),hr=h.getBoundingClientRect();
+              return [...document.querySelectorAll('.tve-columns>.tve-panel,.tve-queue')].filter(p=>p.offsetParent).map(p=>{
+                const all=[...p.querySelectorAll('button,input,select,summary')].filter(e=>e.offsetParent&&!e.closest('.media-library'));
+                const last=all[all.length-1];if(!last)return {pane:p.className,empty:true};
+                last.scrollIntoView({block:'nearest'});
+                const r=last.getBoundingClientRect(),pr=p.getBoundingClientRect();
+                return {pane:p.className,control:last.outerHTML.slice(0,120),inPane:r.top>=pr.top-1&&r.bottom<=pr.bottom+1,visible:r.top>=hr.top-1&&r.bottom<=hr.bottom+1,hostTop:h.scrollTop};
+              });}""")
+            assert len(reached) >= 3, ('TVE panes not found', reached)
+            assert all(x.get('empty') or (x['inPane'] and x['visible'] and x['hostTop'] == 0) for x in reached), (f'The end of a TVE pane cannot be reached inside it at {width}x{height}', reached)
             checks.append(f'TVE panes scroll inside the viewport at {width}x{height}')
         page.locator('[data-studio-tab="tve"]').click()
         page.evaluate("""()=>{

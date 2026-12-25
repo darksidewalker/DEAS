@@ -40,6 +40,10 @@ export function discoverLlmModels(root: string): Promise<LlmModels> {
 }
 
 /** Explicit completion with a per-request model, never a global model preference. */
-export function generateLlm(root: string, request: LlmRequest): Promise<LlmResult> {
-  return invoke<LlmResult>('native_llm_generate', { root, request });
+export function generateLlm(root: string, request: LlmRequest, requestId?: string): Promise<LlmResult> {
+  return invoke<LlmResult>('native_llm_generate', { root, request, ...(requestId ? { requestId } : {}) });
 }
+/** Ends the generation started with this id: the server connection is closed, a local model is unloaded. */
+export const cancelLlm = (requestId: string): Promise<boolean> => invoke<boolean>('native_llm_cancel', { requestId });
+/** What a generation ended by `cancelLlm` answers. */
+export const llmCancelled = (e: unknown): boolean => (e instanceof Error ? e.message : String(e)) === 'LLM generation cancelled';

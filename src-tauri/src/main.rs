@@ -297,6 +297,7 @@ fn main() {
             deas::native_llm_read,
             deas::native_llm_write,
             deas::native_llm_generate,
+            deas::native_llm_cancel,
             deas::native_llm_models,
             deas::native_forge,
             deas::forge::engine::native_forge_write,

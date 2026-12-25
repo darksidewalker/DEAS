@@ -176,7 +176,7 @@ test('media pool: the suggestion places pool media into scenes as references or 
   ] };
   const c = checkPlan(answer, m, limits);
   assert.deepEqual(c.errors, []);
-  assert.match(c.warnings.join(' '), /m3 is not a picture/);
+  assert.match(c.warnings.join(' '), /rain\.wav is not a picture/);
   const out = applyPlan(m, c.plan!);
   assert.equal(manifestProblem(out), undefined);
   const by = (id: string) => out.items.find(i => i.id === id)!;
@@ -184,11 +184,11 @@ test('media pool: the suggestion places pool media into scenes as references or 
   assert.deepEqual(by('seg-2').inputs, { first: { path: '/p/door.png', media: 'image' } });
   // Unknown media ids are errors; media placed nowhere is a warning; references win over frames in one scene.
   assert.match(checkPlan({ lore: 'L', segments: [{ ...answer.segments[0], inputs: [{ media: 'm9', role: 'reference' }] }] }, m, limits).errors[0], /unknown medium m9/);
-  assert.match(checkPlan({ lore: 'L', segments: [answer.segments[1]] }, m, limits).warnings.join(' '), /Not placed in any scene: m1, m3/);
+  assert.match(checkPlan({ lore: 'L', segments: [answer.segments[1]] }, m, limits).warnings.join(' '), /Not placed in any scene: anna\.png, rain\.wav/);
   const mixed = checkPlan({ lore: 'L', segments: [{ ...answer.segments[0], inputs: [{ media: 'm1', role: 'reference' }, { media: 'm2', role: 'last' }] }] }, m, limits);
-  assert.deepEqual(mixed.plan!.segments[0].inputs, [{ media: 0, role: 'reference' }, { media: 1, role: 'reference' }, { media: 2, role: 'reference' }]); // m3 left out by the plan: DEAS adds it
+  assert.deepEqual(mixed.plan!.segments[0].inputs, ['anna.png', 'door.png', 'rain.wav'].map(x => ({ media: `/p/${x}`, role: 'reference' }))); // m3 left out by the plan: DEAS adds it
   // A scene that already has inputs keeps them.
-  const kept = applyPlan(applyPlan(m, c.plan!), { ...c.plan!, segments: c.plan!.segments.map(x => ({ ...x, inputs: [{ media: 1, role: 'reference' as const }] })) });
+  const kept = applyPlan(applyPlan(m, c.plan!), { ...c.plan!, segments: c.plan!.segments.map(x => ({ ...x, inputs: [{ media: '/p/door.png', role: 'reference' as const }] })) });
   assert.deepEqual(kept.items.find(i => i.id === 'seg-2')!.inputs, { first: { path: '/p/door.png', media: 'image' } });
 });
 
@@ -198,14 +198,14 @@ test('media the model did not place are placed by DEAS as references in every sc
   // The model ignored the media completely: before the fix every scene became text-to-video.
   const c = checkPlan({ lore: 'L', segments: [{ title: 'A', prompt: 'Anna walks', seconds: 5, continuous: false }, { title: 'B', prompt: 'Anna stops', seconds: 5, continuous: false }] }, m, limits);
   assert.deepEqual(c.errors, []);
-  assert.deepEqual(c.plan!.segments.map(s => s.inputs), [[{ media: 0, role: 'reference' }, { media: 1, role: 'reference' }], [{ media: 0, role: 'reference' }, { media: 1, role: 'reference' }]]);
-  assert.match(c.warnings.join(' '), /did not say where m1, m2 belong; DEAS put them into every scene/);
+  assert.deepEqual(c.plan!.segments.map(s => s.inputs), [[{ media: '/p/anna.png', role: 'reference' }, { media: '/p/rain.wav', role: 'reference' }], [{ media: '/p/anna.png', role: 'reference' }, { media: '/p/rain.wav', role: 'reference' }]]);
+  assert.match(c.warnings.join(' '), /did not say where anna\.png, rain\.wav belong; DEAS put them into every scene/);
   const out = applyPlan(m, c.plan!);
   assert.deepEqual(out.items.filter(i => i.kind === 'segment').map(i => i.inputs?.refs?.map(r => r.path)), [['/p/anna.png', '/p/rain.wav'], ['/p/anna.png', '/p/rain.wav']]);
   // A scene the plan gave frames is left alone; H3 counts are respected (at most 3 sounds).
   const framed = checkPlan({ lore: 'L', segments: [{ title: 'A', prompt: 'x', seconds: 5, continuous: false, inputs: [{ media: 'm1', role: 'first' }] }] }, m, limits);
-  assert.deepEqual(framed.plan!.segments[0].inputs, [{ media: 0, role: 'first' }]);
-  assert.match(framed.warnings.join(' '), /Not placed in any scene: m2/);
+  assert.deepEqual(framed.plan!.segments[0].inputs, [{ media: '/p/anna.png', role: 'first' }]);
+  assert.match(framed.warnings.join(' '), /Not placed in any scene: rain\.wav/);
   const sounds = addMedia(base(), Array.from({ length: 4 }, (_, i) => ({ path: `/p/${i}.wav`, media: 'audio' as const })));
   const capped = checkPlan({ lore: 'L', segments: [{ title: 'A', prompt: 'x', seconds: 5, continuous: false }] }, sounds, limits);
   assert.equal(capped.plan!.segments[0].inputs!.length, 3);
@@ -217,8 +217,8 @@ test('media the user placed are binding: the request says so, the plan cannot mo
   m = assignMedia(m, '/p/anna.png', ['seg-2'], 'reference').movie;
   assert.match(plannerRequest(m, limits, 'suggest').user, /m1\. picture \(no description\) \(already placed by the user in scene 2; keep it there, do not place it\)/);
   const c = checkPlan({ lore: 'L', segments: [{ title: 'A', prompt: 'x', seconds: 5, continuous: false, inputs: [{ media: 'm1', role: 'reference' }] }, { title: 'B', prompt: 'y', seconds: 5, continuous: false }] }, m, limits);
-  assert.doesNotMatch(c.warnings.join(' '), /m1/, 'the user\'s own placement is kept without a report');
-  assert.deepEqual(c.plan!.segments.map(s => s.inputs), [[{ media: 1, role: 'reference' }], [{ media: 1, role: 'reference' }]], 'only the Auto sound is placed by the fallback');
+  assert.doesNotMatch(c.warnings.join(' '), /anna\.png/, 'the user\'s own placement is kept without a report');
+  assert.deepEqual(c.plan!.segments.map(s => s.inputs), [[{ media: '/p/rain.wav', role: 'reference' }], [{ media: '/p/rain.wav', role: 'reference' }]], 'only the Auto sound is placed by the fallback');
   const out = applyPlan(m, c.plan!);
   assert.deepEqual(out.items.filter(i => i.kind === 'segment').map(i => i.inputs?.refs?.map(r => r.path)), [['/p/rain.wav'], ['/p/anna.png', '/p/rain.wav']], 'the user\'s picture stays in scene 2, the sound joins it');
 });
@@ -306,8 +306,8 @@ test('a new suggested plan places again what the previous plan placed, follows a
   const { withoutPlanPlacements } = await import('../src/lib/movieStory.ts');
   let m = addMedia(base(), [{ path: '/p/a.png', media: 'image' }, { path: '/p/b.png', media: 'image' }]);
   const plan = (inputs: [string, string]): StoryPlan => ({ lore: 'L', segments: [
-    { title: 'One', prompt: 'x', seconds: 5, continuous: false, dialogue: [], inputs: [{ media: Number(inputs[0].slice(1)) - 1, role: 'reference' }] },
-    { title: 'Two', prompt: 'y', seconds: 5, continuous: false, dialogue: [], inputs: [{ media: Number(inputs[1].slice(1)) - 1, role: 'reference' }] },
+    { title: 'One', prompt: 'x', seconds: 5, continuous: false, dialogue: [], inputs: [{ media: m.media![Number(inputs[0].slice(1)) - 1].path, role: 'reference' }] },
+    { title: 'Two', prompt: 'y', seconds: 5, continuous: false, dialogue: [], inputs: [{ media: m.media![Number(inputs[1].slice(1)) - 1].path, role: 'reference' }] },
   ] });
   m = applyPlan(m, plan(['m1', 'm2']), { replan: true });
   const refs = (x: MovieManifest) => x.items.filter(i => i.kind === 'segment').map(i => i.inputs?.refs?.map(r => r.path));

@@ -397,6 +397,31 @@ it('a video as the picture to change edits its first frame, then hands the edite
   expect(document.querySelector('[data-wizard-video]')).toBeNull();
 });
 
+it('the video method and the model picked for it are kept for the next session; a model that is gone falls back', async () => {
+  const other = { ...ltx, name: 'ltx23-dev.safetensors', path: '/m/diffusion_models/ltx23-dev.safetensors' };
+  models = [qwenFull, ltx, other, h3];
+  const props = { active: true, roots: { models: '/m', input: '/in' }, onPrepare: vi.fn() };
+  const select = () => document.querySelector<HTMLSelectElement>('[data-wizard-video-model]')!;
+  render(<I18nProvider><DarkWizards {...props}/></I18nProvider>);
+  await chooseClip();
+  const first = select().value, picked = first === ltx.path ? other.path : ltx.path;
+  fireEvent.change(select(), { target: { value: picked } });
+  cleanup();
+  render(<I18nProvider><DarkWizards {...props}/></I18nProvider>);
+  await chooseClip();
+  expect(select().value).toBe(picked);
+  // Each method keeps its own model.
+  fireEvent.click(document.querySelector('[data-wizard-video-method="reanimate"]')!);
+  expect(select().value).toBe(h3.path);
+  cleanup();
+  models = models.filter(m => (m as typeof ltx).path !== picked);
+  render(<I18nProvider><DarkWizards {...props}/></I18nProvider>);
+  await chooseClip();
+  expect(document.querySelector('[data-wizard-video-method="reanimate"]')!.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(document.querySelector('[data-wizard-video-method="edit"]')!);
+  expect(select().value).toBe(first);
+});
+
 it('a failed frame run does not start the video step, and a video cannot be the object picture', async () => {
   models = [qwenFull, ltx];
   const onPrepare = vi.fn();

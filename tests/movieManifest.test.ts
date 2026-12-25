@@ -221,7 +221,7 @@ test('a medium carries Prompt Forge\'s Director options into every scene referen
   assert.equal(mediaRoleText({ path: '/x', media: 'image', label: 'group-12' }), ' [characters 1 + 2]');
   assert.equal(mediaRoleText({ path: '/x', media: 'image' }), '');
   // A plan placement and *Keep in every scene* hand the same options over.
-  assert.deepEqual(plannedInputs(m, [{ media: 0, role: 'reference' }])!.refs![0], { path: '/in/pair.png', media: 'image', mediaMode: 'video', second: 0, strength: 1, label: 'custom', instructions: 'both faces', description: 'two friends' });
+  assert.deepEqual(plannedInputs(m, [{ media: '/in/pair.png', role: 'reference' }])!.refs![0], { path: '/in/pair.png', media: 'image', mediaMode: 'video', second: 0, strength: 1, label: 'custom', instructions: 'both faces', description: 'two friends' });
   const every = setEverywhere(m, '/in/pair.png', true).movie;
   assert.deepEqual([ref(every, 'seg-2').label, ref(every, 'seg-2').instructions], ['custom', 'both faces']);
   // Validation, mirrored by the native store.

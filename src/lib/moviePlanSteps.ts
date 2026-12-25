@@ -7,18 +7,29 @@
  * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
  */
 import { familyAt, sceneFamily, MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
-import { fitPlan, checkPlan, extractJson, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
+import { fitPlan, checkPlan, extractJson, fileName, goneMedia, mediumAt, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
 
 /** Context windows the planner can ask for (the native side accepts exactly these). */
 export const CONTEXT_CHOICES = [4096, 8192, 16384, 32768] as const;
 export type PlannerContext = typeof CONTEXT_CHOICES[number];
 export const DEFAULT_CONTEXT: PlannerContext = 8192;
-/** A conservative token estimate for planning text (English runs about 4 characters a token; this leaves room for other languages). */
-export const tokensOf = (chars: number) => Math.ceil(chars / 3);
+/**
+ * How much of a window a text takes, in the units `inputChars` counts: three of them are one token. English runs about 4 characters a
+ * token, so a character counts once and leaves room; Chinese, Japanese and Korean run about one token a character and count three times.
+ */
+const WIDE = /[\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/g;
+export const textSize = (s: string) => s.length + 2 * (s.match(WIDE)?.length ?? 0);
+/** `clip` by that size. */
+function clipSize(s: string, room: number): string {
+  if (textSize(s) <= room) return s;
+  let n = 0, used = 1;
+  while (n < s.length && (used += textSize(s[n])) <= room) n++;
+  return `${s.slice(0, n).trimEnd()}…`;
+}
 const MARGIN = 256;
 /** The answer budget of a step: half the window at most, never more than the native 4095 cap. */
 export const answerTokens = (context: number, wanted: number) => Math.max(256, Math.min(4095, wanted, Math.floor(context / 2)));
-/** Characters of request text that fit beside an answer of `answer` tokens. */
+/** The size (`textSize`) of request text that fits beside an answer of `answer` tokens. */
 export const inputChars = (context: number, answer: number) => Math.max(0, (context - answer - MARGIN) * 3);
 
 export interface CastEntry { name: string; look: string }
@@ -110,7 +121,7 @@ export function fitLengths(seconds: readonly number[], total: number, limits: Se
 // --- step 1: the outline ----------------------------------------------------------------------------------------------------------
 
 /** The outline request: the idea, short media notes and (writing) the user's scenes in short; the answer holds only short beats. */
-export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: PlanMode): { system: string; user: string; chars: number } {
+export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: PlanMode): { system: string; user: string; chars: number; size: number } {
   const brief = m.items.find(i => i.id === 'brief');
   const scenes = segs(m), pool = m.media ?? [];
   const sceneSchema = mode === 'write'
@@ -134,7 +145,7 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
     })] : []),
     ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''}${sceneFamily(m, i) ? ', LTX video model: never seamless with its neighbours, pictures only as first or last frame' : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
   ].join('\n');
-  return { system, user, chars: system.length + user.length };
+  return { system, user, chars: system.length + user.length, size: textSize(system) + textSize(user) };
 }
 
 /** The usable entries of an answer's cast list, one per name. */
@@ -245,20 +256,20 @@ export function sceneRequest(c: SceneContext, context: number): { system: string
     ...(c.later.length ? ['', 'Later:', ...c.later.map(x => `${x.n}. "${x.title}": ${x.beat}`)] : []),
     ...(c.fix ? ['', `A continuity review found this problem in an earlier version of this scene; fix it: ${c.fix}`] : []),
   ].join('\n');
-  const budget = inputChars(context, maxTokens) - system.length - head.length - 80;
+  const budget = inputChars(context, maxTokens) - textSize(system) - textSize(head) - 80;
   const named = (who: CastEntry) => [c.scene.title, c.scene.beat, c.previous?.beat ?? '', c.next?.beat ?? '', c.previous?.text ?? ''].some(x => x.toLowerCase().includes(who.name.toLowerCase()));
   const castLines = (list: CastEntry[]) => list.length ? `Cast sheet (write each look exactly like this whenever the person is visible):\n${list.map(x => `- ${x.name}: ${x.look}`).join('\n')}` : '';
   let cast = castLines(c.cast);
   const soFarLine = (x: SceneContext['storySoFar'][number]) => `${x.n}. "${x.title}"${x.n > 1 ? ` (${TRANSITION_WORD[x.transition]})` : ''}: ${x.beat}`;
   let soFar = c.storySoFar.map(soFarLine);
-  const size = () => cast.length + soFar.reduce((a, l) => a + l.length + 1, 0) + 40;
+  const size = () => textSize(cast) + soFar.reduce((a, l) => a + textSize(l) + 1, 0) + 40;
   // Drop the oldest story first (but keep the very beginning), then the cast of people not in this part of the story.
   while (soFar.length > 1 && size() + 200 > budget) soFar.splice(1, 1);
   if (size() + 200 > budget) cast = castLines(c.cast.filter(named));
   while (soFar.length && size() + 200 > budget) soFar.shift();
   const loreRoom = Math.max(0, budget - size() - 20);
   const user = [
-    `Story bible: ${clip(c.lore, loreRoom)}`,
+    `Story bible: ${clipSize(c.lore, loreRoom)}`,
     ...(cast ? ['', cast] : []),
     ...(soFar.length ? ['', 'Story so far:', ...soFar] : []),
     '', head,
@@ -301,9 +312,10 @@ export const parseScene = (answer: string, promptMax: number): SceneCheck => {
 
 /** What the planner is told about a scene's inputs in a scene step: kinds, roles and notes, never a file. */
 function plannedInputsLine(m: MovieManifest, list: readonly PlannedInput[] | undefined, own?: string): string {
-  const pool = m.media ?? [];
-  const parts = (list ?? []).filter(i => pool[i.media]).map(i => {
-    const x = pool[i.media], note = x.note?.trim() ? ` (${clip(x.note.trim(), NOTE_CHARS)})` : '';
+  const parts = (list ?? []).flatMap(i => {
+    const x = mediumAt(m, i.media);
+    if (!x) return [];
+    const note = x.note?.trim() ? ` (${clip(x.note.trim(), NOTE_CHARS)})` : '';
     return i.role === 'reference' ? `reference ${mediaWord(x.media)}${note}` : `${i.role} frame: a picture${note}`;
   });
   if (own) parts.unshift(own);
@@ -353,12 +365,12 @@ const reviewSystem = [
 ].join('\n');
 /** The scene windows of a review, each sized for the window: [first, last] scene indices, neighbouring windows sharing a scene. */
 export function reviewWindows(o: Outline, written: readonly (WrittenScene | null)[], context: number): [number, number][] {
-  const budget = inputChars(context, answerTokens(context, REVIEW_TOKENS)) - reviewSystem.length - 400 - (o.style?.length ?? 0) - o.cast.reduce((a, c) => a + c.name.length + c.look.length + 4, 0);
+  const budget = inputChars(context, answerTokens(context, REVIEW_TOKENS)) - reviewSystem.length - 400 - textSize(o.style ?? '') - o.cast.reduce((a, c) => a + textSize(c.name + c.look) + 4, 0);
   const total = o.plan.segments.length, out: [number, number][] = [];
   let start = 0;
   while (start < total - 1 || (start === 0 && total === 1)) {
-    let end = start, size = reviewLine(o, written, start).length;
-    while (end + 1 < total && end - start + 1 < REVIEW_SCENES && size + reviewLine(o, written, end + 1).length + 1 <= budget) { end++; size += reviewLine(o, written, end).length + 1; }
+    let end = start, size = textSize(reviewLine(o, written, start));
+    while (end + 1 < total && end - start + 1 < REVIEW_SCENES && size + textSize(reviewLine(o, written, end + 1)) + 1 <= budget) { end++; size += textSize(reviewLine(o, written, end)) + 1; }
     out.push([start, end]);
     if (end >= total - 1) break;
     start = end > start ? end : end + 1;
@@ -416,6 +428,7 @@ export function withStyle(prompt: string, style?: string): string {
  * open starts where the previous scene ended. The bible (lore, style, cast sheet) becomes the story text; the music joins when suggested.
  */
 export function composePlan(m: MovieManifest, o: Outline, written: readonly (WrittenScene | null)[], limits: SegmentLimits, mode: PlanMode, music?: Pick<StoryPlan, 'music' | 'musicLyrics' | 'musicBpm'>): PlanCheck {
+  const ids = new Map((m.media ?? []).map((x, n) => [x.path, `m${n + 1}`]));
   const missing = written.map((w, n) => w ? -1 : n).filter(n => n >= 0);
   if (written.length !== o.plan.segments.length || missing.length) return { errors: [`Scenes not written yet: ${missing.map(n => n + 1).join(', ')}.`], warnings: [] };
   const raw = {
@@ -427,12 +440,14 @@ export function composePlan(m: MovieManifest, o: Outline, written: readonly (Wri
         transition: transitionOf(s, n) === 'first' ? 'cut' : transitionOf(s, n), ...(s.blend ? { blend: s.blend } : {}),
         ...(entry ? { entry } : {}), ...(w.exit ? { exit: w.exit } : {}),
         dialogue: w.dialogue,
-        ...(s.inputs?.length ? { inputs: s.inputs.map(i => ({ media: `m${i.media + 1}`, role: i.role })) } : {}),
+        ...(s.inputs?.length ? { inputs: s.inputs.filter(i => ids.has(i.media)).map(i => ({ media: ids.get(i.media), role: i.role })) } : {}),
       };
     }),
     ...(mode === 'suggest' && music && (music.music || music.musicLyrics || music.musicBpm) ? { music: { ...(music.music ? { style: music.music } : {}), ...(music.musicLyrics ? { lyrics: music.musicLyrics } : {}), ...(music.musicBpm ? { bpm: music.musicBpm } : {}) } } : {}),
   };
-  return checkPlan(raw, m, limits, mode);
+  const check = checkPlan(raw, m, limits, mode);
+  const gone = goneMedia(m, o.plan.segments).map(x => `${fileName(x.path)} is no longer in the media: scene ${x.scenes.join(', ')} ${x.scenes.length > 1 ? 'were' : 'was'} planned with it and ${x.scenes.length > 1 ? 'are' : 'is'} written without it.`);
+  return gone.length ? { ...check, warnings: [...gone, ...check.warnings] } : check;
 }
 
 // --- a single scene rewritten on its own ----------------------------------------------------------------------------------------------

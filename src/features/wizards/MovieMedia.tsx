@@ -2,7 +2,7 @@ import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Pointe
 import { useI18n } from '../../i18n/I18nProvider';
 import type { MediaItem } from '../../lib/media';
 import type { MediaBulk, MediaDirector, MediaRole, MovieMedia as PoolItem } from '../../lib/movieManifest';
-import { describePicture } from '../../lib/analysis';
+import { clipFrame, describePicture, openClip } from '../../lib/analysis';
 import { prepare } from '../forge/ReferenceImages';
 import { MediaPanel } from '../media/MediaPanel';
 import type { MediaRoots, MediaSort, MediaType, MediaView } from '../media/MediaLibrary';
@@ -30,6 +30,12 @@ export async function describeMediaPicture(root: string, modelId: string, src: s
   const image = await prepare(new File([blob], name, { type }));
   const out = await describePicture(root, modelId, image, [], { temperature: 0.2, presencePenalty: 0 }, crypto.randomUUID(), () => undefined, true);
   return (out.description || out.text).trim();
+}
+
+/** A clip is described from its middle frame: the first is often black or a title, and one picture is what the describe command takes. */
+export async function describeMediaClip(root: string, modelId: string, path: string, toSrc: (path: string) => string): Promise<string> {
+  const { count } = await openClip(path);
+  return describeMediaPicture(root, modelId, toSrc(await clipFrame(path, Math.floor(count / 2), count)), 'frame.png');
 }
 
 /** The roles a medium can take in a scene of the family (LTX: when the whole movie is LTX), from the family's declared capabilities (as Generate's role bar offers them). */
@@ -113,7 +119,7 @@ export function MovieMediaPool({ media, scenes, usedIn, roleOf, planPlaced = () 
   const [dropAt, setDropAt] = useState<string | null>(null);
   const dragged = useRef(false);
   const add = (items: MediaItem[]) => onAdd(items.filter(i => i.path).map(i => ({ path: i.path!, media: i.media })));
-  const pictures = media.filter(x => x.media === 'image').length;
+  const pictures = media.filter(x => x.media !== 'audio').length;
   const sceneName = (id: string) => scenes.find(s => s.id === id)?.name ?? id;
   // Drag a card onto a scene card on the timeline, or onto another medium to put it in that place (pointer events: WebView2 intercepts
   // HTML drag-and-drop). The added list inside the media overlay takes the same gesture.
@@ -259,8 +265,8 @@ export function MovieMediaSettings({ item, scenes, used, current, refused, onNot
     </div>}
     <label className="forge-field"><span>{t('wizards.movie.media.noteLabel')}</span>
       <textarea rows={4} maxLength={2000} data-movie-media-note value={item.note ?? ''} placeholder={t(item.media === 'image' ? 'wizards.movie.media.notePicture' : 'wizards.movie.media.noteOther')} onChange={e => onNote(e.target.value)}/></label>
-    {item.media === 'image' && onDescribe && <div className="wizards-row movie-button-group">
-      <button type="button" className="forge-ghost" data-movie-media-describe-one disabled={describing} title={t('wizards.movie.media.describeOneHint')} onClick={onDescribe}>{t(describing ? 'wizards.movie.media.describing' : item.note?.trim() ? 'wizards.movie.media.describeAgain' : 'wizards.movie.media.describeOne')}</button>
+    {item.media !== 'audio' && onDescribe && <div className="wizards-row movie-button-group">
+      <button type="button" className="forge-ghost" data-movie-media-describe-one disabled={describing} title={t(item.media === 'video' ? 'wizards.movie.media.describeClipHint' : 'wizards.movie.media.describeOneHint')} onClick={onDescribe}>{t(describing ? 'wizards.movie.media.describing' : item.note?.trim() ? 'wizards.movie.media.describeAgain' : item.media === 'video' ? 'wizards.movie.media.describeClip' : 'wizards.movie.media.describeOne')}</button>
     </div>}
     <fieldset className="movie-media-use" data-movie-media-use>
       <legend>{t('wizards.movie.media.useIn')}</legend>
