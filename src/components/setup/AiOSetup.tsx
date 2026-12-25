@@ -27,6 +27,7 @@ import { authProviders } from '../../features/downloads/DownloadPluginPanel';
 import { readAuthStatus, verifyAuthToken, percentOf } from '../../lib/downloads';
 import type { DownloadStatus } from '../../lib/downloads';
 import { forgetPref, isBoolean, isString, readPref, usePref, writePref } from '../../lib/preferences';
+import { moveModelOrganization } from '../../lib/modelOrganization';
 import {ExperienceWelcome,type Experience,type BeginnerPage} from '../../features/beginner/Experience';
 // Root of the last successful install; restored on start only while its deas-install.json still exists.
 const installedKey='install.root';
@@ -328,7 +329,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   try{
    const moved=await invoke<{root:string;warnings:string[]}>('native_environment_move',{target,confirmed:true});
    panelRoots.current[moved.root]=panelRoots.current[installedRoot]??installedRoot;
-   setInstalledRoot(moved.root);writePref(installedKey,moved.root);
+   setInstalledRoot(moved.root);writePref(installedKey,moved.root);moveModelOrganization(installedRoot,moved.root);
    setMoveNotice([t('setup.moveEnvironmentDone',{path:moved.root}),...moved.warnings].join(' '));
   }catch(e){setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);setMoving(false);setUpdates(n=>n+1);}

@@ -282,6 +282,8 @@ describe('AiO integration — mock installation/IPC fixtures only',()=>{
   });
   // Same element after the move = the backend panel was not remounted (a remount would rerun autostart).
   const startBefore=screen.getByRole('button',{name:'Start'});
+  const organization='deas.pref.library.local.organization',root=screen.getByLabelText('Environment folder').querySelector('code')!.textContent!;
+  localStorage.setItem(organization,JSON.stringify({[root+'/ComfyUI/models/loras/a.safetensors']:{favorite:true,notes:'mine'}}));
   fireEvent.click(screen.getByRole('button',{name:'Move environment…'}));
   const dialog=await screen.findByRole('alertdialog',{name:'Move the environment?'});
   expect(dialog.textContent).toContain('/mnt/fast/mock-DEAS');
@@ -289,6 +291,7 @@ describe('AiO integration — mock installation/IPC fixtures only',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Move'}));
   await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_environment_move',{target:'/mnt/fast/mock-DEAS',confirmed:true}));
   await screen.findByText('Environment moved to /mnt/fast/mock-DEAS.');
+  expect(JSON.parse(localStorage.getItem(organization)!)).toEqual({'/mnt/fast/mock-DEAS/ComfyUI/models/loras/a.safetensors':{favorite:true,notes:'mine'}});
   expect(screen.getByLabelText('Environment folder').textContent).toContain('/mnt/fast/mock-DEAS');
   expect(screen.getByRole('button',{name:'Start'})).toBe(startBefore);
   expect(vi.mocked(invoke).mock.calls.some(([c])=>c==='native_backend_start')).toBe(false);

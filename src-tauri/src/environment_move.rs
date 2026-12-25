@@ -160,6 +160,8 @@ fn move_stopped_environment(engine: &Engine, target: &str) -> Result<Environment
         plan.request.storage_path = to.into();
     }
     drop(g);
+    // Ratings, tags and notes are stored by full path.
+    crate::media_index::tree_moved(&old, &new);
     if copied {
         // Writes that began just before the switch; from here on everything goes to the new root.
         whole &= catch_up(&old, &new, &mut seen, true, &mut warnings);

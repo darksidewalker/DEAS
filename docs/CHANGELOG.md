@@ -24,6 +24,7 @@
 - **Fixed: Library could show one file's stars, tags and notes under the next one**, when you rated a file and picked another before the rating was saved. *Save notes* then wrote them to the wrong file.
 - **Fixed: loading a preset erased your *Custom variables*.** Presets no longer store or replace them; one saved by an older version only adds names you do not have.
 - **Fixed: a damaged folder settings file looked like empty folders, and *Save folders* overwrote it.** The fields now stay locked, the reason is shown and *Retry* reads the file again.
+- **Fixed: after *Move environment…* all model favorites, notes and tags were gone from the Library**, and pictures and videos showed no stars, tags or notes. They now move along.
 
 ## 0.4.31
 

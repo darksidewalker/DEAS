@@ -119,6 +119,13 @@ pub(crate) fn relocated(old: &Path, new: &Path) {
     }
 }
 
+/// The environment was moved: every file below `old` now lies at the same place below `new`.
+pub(crate) fn tree_moved(old: &Path, new: &Path) {
+    if let (Some(old), Some(new)) = (old.to_str(), new.to_str()) {
+        with_existing(|store| store.relocate_tree(old, new));
+    }
+}
+
 /// A DEAS export (TVE Finish, Movie Maker stitch) was made from these files (PLAN L-07 F6). Best effort and
 /// never fails the export; unlike the move hooks this creates the index, because provenance cannot be
 /// recovered later.
@@ -1009,6 +1016,31 @@ impl Store {
         .map_err(db)?;
         Self::refresh_search_path(&tx, new)?;
         tx.commit().map_err(db)
+    }
+
+    /// Rows below `old` follow a moved folder tree. Where the new place already has a row, the old one
+    /// stays as it is: a scan finds its file by content.
+    fn relocate_tree(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let (low, high) = scope_range(&key(old));
+        let (target, _) = scope_range(&key(new));
+        // Without the separator at the end, so that `folder` can be the moved folder itself.
+        let (from, to) = (&low[..low.len() - 1], &target[..target.len() - 1]);
+        let tx = self.db.transaction().map_err(db)?;
+        for (table, folder) in [
+            ("files", ", folder = ?1 || substr(folder, length(?2) + 1)"),
+            ("items", ""),
+        ] {
+            tx.execute(
+                &format!("UPDATE OR IGNORE {table} SET path = ?1 || substr(path, length(?2) + 1){folder} WHERE path >= ?3 AND path < ?4"),
+                params![to, from, low, high],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)?;
+        if let Err(error) = self.write_backup() {
+            log("WARN", &format!("backup: {error}"));
+        }
+        Ok(())
     }
 
     fn forget(&mut self, path: &str, keep_user_data: bool) -> Result<(), String> {

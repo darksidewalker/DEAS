@@ -1655,3 +1655,58 @@ fn an_old_row_does_not_go_to_a_new_file_at_its_path() {
         assert_eq!(store.status().unwrap().items, 1, "never dropped");
     }
 }
+
+#[test]
+fn user_data_follows_a_moved_environment() {
+    let data = tempfile::tempdir().unwrap();
+    let place = tempfile::tempdir().unwrap();
+    let (old, new) = (place.path().join("old ü"), place.path().join("new"));
+    let beside = place.path().join("old ü 2");
+    std::fs::create_dir_all(old.join("output")).unwrap();
+    std::fs::create_dir(&beside).unwrap();
+    let text = |p: PathBuf| p.to_string_lossy().into_owned();
+    png(&old.join("a.png"), 2, 2, &[]);
+    // Two equal files: a scan could not tell which one the marks belong to.
+    png(&old.join("output/b.png"), 4, 4, &[]);
+    png(&old.join("output/copy.png"), 4, 4, &[]);
+    png(&beside.join("c.png"), 6, 6, &[]);
+    let mut store = Store::open(data.path()).unwrap();
+    scan(&mut store, place.path());
+    let marked = [
+        text(old.join("a.png")),
+        text(old.join("output/b.png")),
+        text(beside.join("c.png")),
+    ];
+    let marks = change(serde_json::json!({"paths": marked, "rating": 4, "addTags": ["kept"]}));
+    store.set(&marks, &mut no_family).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    store.relocate_tree(&text(old), &text(new.clone())).unwrap();
+
+    let rating = |path: String| store.get(&[path]).unwrap()[0].rating;
+    assert_eq!(rating(text(new.join("a.png"))), Some(4));
+    assert_eq!(rating(text(new.join("output/b.png"))), Some(4));
+    assert_eq!(rating(text(new.join("output/copy.png"))), None);
+    assert_eq!(
+        rating(text(beside.join("c.png"))),
+        Some(4),
+        "a neighbour stays"
+    );
+    let found = store
+        .query(&Query {
+            text: "kept".into(),
+            ..query(&new)
+        })
+        .unwrap();
+    assert_eq!(paths(&found), vec!["a.png", "output/b.png"]);
+    let folders: i64 = store
+        .db
+        .query_row(
+            "SELECT count(*) FROM files WHERE folder IN (?1, ?2)",
+            [key(&text(new.clone())), key(&text(new.join("output")))],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(folders, 3);
+    let report = scan(&mut store, &new);
+    assert_eq!((report.unchanged, report.reassociated), (3, 0));
+}
