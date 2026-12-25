@@ -85,6 +85,10 @@ pub struct Jobs(
     crate::resources::Compute,
 );
 
+/// True once the owned process that took a job has ended, so it can never answer for it again.
+pub(crate) type BackendEnded = Arc<dyn Fn() -> bool + Send + Sync>;
+pub(crate) type OwnedRun = Arc<dyn Fn(&reqwest::Url) -> Option<BackendEnded> + Send + Sync>;
+
 #[derive(Default)]
 struct Session {
     auto_refine: bool,
@@ -107,6 +111,9 @@ struct Session {
     // engine (`native_job_submit`, `workbench_run_inner`): the Job copies it at
     // construction so the reload-after-render leg can read the LLM settings from it.
     llm_root: Option<String>,
+    /// Stamped with it; `backend_ended` is the answer for the job this session holds.
+    owned_run: Option<OwnedRun>,
+    backend_ended: Option<BackendEnded>,
     output: Option<std::sync::Arc<job_outputs::CachedOutput>>,
     completed: std::collections::VecDeque<job_outputs::CompletedOutputs>,
 }
@@ -900,6 +907,7 @@ pub(crate) fn note_llm_root(jobs: &Jobs, engine: Option<&crate::install::Engine>
         .map(|p| p.request.storage_path);
     if let Ok(mut session) = jobs.lock() {
         session.llm_root = root;
+        session.owned_run = engine.map(|e| e.backend.run_watch());
     }
 }
 
@@ -4070,6 +4078,10 @@ impl Jobs {
                 live: Arc::default(),
             };
             session.output = None;
+            session.backend_ended = session
+                .owned_run
+                .as_ref()
+                .and_then(|run| run(&job.plan.base));
             session.job = Some(job.clone());
             self.3.admit(
                 &job,
@@ -4163,7 +4175,31 @@ impl Jobs {
         self.status_inner(job_id, false).await
     }
 
+    /// A job whose owned backend process has ended is over: nothing can report on it any more, and
+    /// an open job keeps media edits, updates and the app restart waiting. The audio stage runs in
+    /// DEAS itself and goes on.
+    fn end_with_backend(&self) -> Result<(), String> {
+        let mut session = self.lock()?;
+        let session = &mut *session;
+        let (Some(job), Some(ended), None) = (
+            session.job.as_mut(),
+            session.backend_ended.as_ref(),
+            session.audio_post.as_ref(),
+        ) else {
+            return Ok(());
+        };
+        if job.terminal() || job.submitting || job.polling || !ended() {
+            return Ok(());
+        }
+        job.state = "failed";
+        job.error = Some("The backend stopped or was restarted before this job's result was confirmed. If it was already finished, the file is in the output folder; otherwise run it again.".into());
+        job.stop_observer();
+        self.3.observe(job);
+        Ok(())
+    }
+
     async fn status_inner(&self, job_id: String, stopping: bool) -> Result<Value, String> {
+        self.end_with_backend()?;
         let mut job = {
             let mut session = self.lock()?;
             if session.audio_post.is_some() || (session.stop_requested && !stopping) {

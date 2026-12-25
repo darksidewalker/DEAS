@@ -29,6 +29,7 @@
 - **Fixed: Retry in Chat deleted the old answer before there was a new one.** With the LLM server off, the good answer, its prompt and the link to its picture were gone. The old answer now stays until the new one is there.
 - **Fixed: renaming or pinning a chat while it answers** was undone when the answer was finished.
 - **Fixed: a failed or stopped *Draw again* in Chat removed the picture that was already there.** The picture now stays and the reason is shown below it.
+- **Fixed: DEAS stayed "busy" after the backend was stopped, restarted or crashed during a job.** The job stayed *unknown* and starring, moving and deleting media, updates and moving the environment were refused until DEAS was restarted. Such a job now ends as failed as soon as its backend process is gone, and says that a finished file is in the output folder. Jobs on a backend DEAS did not start are not judged.
 
 ## 0.4.31
 

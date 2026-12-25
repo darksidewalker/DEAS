@@ -1299,6 +1299,26 @@ impl Lifecycle {
         }
     }
 
+    /// For a job sent to `base`: tells later whether the owned process that took it has ended.
+    /// `None` when `base` is not the running owned backend; nothing is claimed about others. The
+    /// process is matched by its launch, not its port, which a later one may get again.
+    pub(crate) fn run_watch(&self) -> crate::jobs::OwnedRun {
+        let owner = self.cancellation_owner();
+        let inner = self.inner.clone();
+        Arc::new(move |base| {
+            let serial = owner(base).ok()?;
+            let inner = inner.clone();
+            Some(Arc::new(move || {
+                let inner = locked(&inner);
+                inner.serial != serial
+                    || inner
+                        .child
+                        .as_ref()
+                        .is_none_or(|child| exited(child) == Ok(true))
+            }))
+        })
+    }
+
     pub(crate) fn interruption_owner(
         &self,
     ) -> impl Fn(&reqwest::Url) -> Result<(u64, String), String> + Send + Sync + 'static {
