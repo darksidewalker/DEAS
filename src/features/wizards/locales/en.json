@@ -496,6 +496,8 @@
   "wizards.movie.plan.writeScenes": "Approve outline · write the scenes ({count})",
   "wizards.movie.plan.continueWriting": "Continue writing ({count} left)",
   "wizards.movie.plan.stopWriting": "Stop after this scene",
+  "wizards.movie.plan.stopNow": "Stop now",
+  "wizards.movie.plan.stopNowHint": "Ends the request at once. What this step has written so far is lost; finished scenes stay.",
   "wizards.movie.plan.checkingContinuity": "Checking continuity (part {n} of {total}) …",
   "wizards.movie.plan.fixingScene": "Rewriting scene {n} for continuity: {title} …",
   "wizards.movie.plan.style": "Visual style: {style}",

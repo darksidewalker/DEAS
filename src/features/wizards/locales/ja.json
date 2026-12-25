@@ -496,6 +496,8 @@
   "wizards.movie.plan.writeScenes": "アウトラインを承認 · シーンを書く（{count}）",
   "wizards.movie.plan.continueWriting": "続きを書く（残り {count}）",
   "wizards.movie.plan.stopWriting": "このシーンの後で停止",
+  "wizards.movie.plan.stopNow": "今すぐ停止",
+  "wizards.movie.plan.stopNowHint": "リクエストをすぐに終了します。この手順で書きかけの内容は失われますが、完成したシーンは残ります。",
   "wizards.movie.plan.checkingContinuity": "連続性を確認中（{total} 中 {n}）…",
   "wizards.movie.plan.fixingScene": "連続性のためにシーン {n} を書き直し中：{title} …",
   "wizards.movie.plan.style": "映像スタイル：{style}",

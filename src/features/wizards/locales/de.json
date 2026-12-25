@@ -496,6 +496,8 @@
   "wizards.movie.plan.writeScenes": "Gliederung übernehmen · Szenen schreiben ({count})",
   "wizards.movie.plan.continueWriting": "Weiterschreiben (noch {count})",
   "wizards.movie.plan.stopWriting": "Nach dieser Szene anhalten",
+  "wizards.movie.plan.stopNow": "Jetzt anhalten",
+  "wizards.movie.plan.stopNowHint": "Beendet die Anfrage sofort. Was dieser Schritt bisher geschrieben hat, geht verloren; fertige Szenen bleiben.",
   "wizards.movie.plan.checkingContinuity": "Prüfe Kontinuität (Teil {n} von {total}) …",
   "wizards.movie.plan.fixingScene": "Schreibe Szene {n} für die Kontinuität neu: {title} …",
   "wizards.movie.plan.style": "Bildstil: {style}",

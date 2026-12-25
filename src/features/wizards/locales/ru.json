@@ -496,6 +496,8 @@
   "wizards.movie.plan.writeScenes": "Утвердить план · написать сцены ({count})",
   "wizards.movie.plan.continueWriting": "Продолжить (осталось {count})",
   "wizards.movie.plan.stopWriting": "Остановить после этой сцены",
+  "wizards.movie.plan.stopNow": "Остановить сейчас",
+  "wizards.movie.plan.stopNowHint": "Сразу завершает запрос. Текст текущего шага будет потерян, готовые сцены останутся.",
   "wizards.movie.plan.checkingContinuity": "Проверка непрерывности (часть {n} из {total}) …",
   "wizards.movie.plan.fixingScene": "Сцена {n} переписывается ради непрерывности: {title} …",
   "wizards.movie.plan.style": "Визуальный стиль: {style}",

@@ -1159,11 +1159,66 @@ pub fn native_llm_write(
     let _guard = operations.enter()?;
     write(Path::new(&root), config)
 }
+pub(crate) const CANCELLED: &str = "LLM generation cancelled";
+static CANCELS: std::sync::Mutex<
+    std::collections::BTreeMap<String, tokio::sync::watch::Sender<bool>>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+struct Cancellable(String);
+impl Drop for Cancellable {
+    fn drop(&mut self) {
+        if let Ok(mut map) = CANCELS.lock() {
+            map.remove(&self.0);
+        }
+    }
+}
+/// Runs `work` until it ends or `native_llm_cancel` names its id. Dropping the work closes the
+/// connection to an LLM server and ends the local worker (`kill_on_drop`), which frees the model.
+async fn cancellable<T>(
+    id: Option<String>,
+    work: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let Some(id) = id else {
+        return work.await;
+    };
+    if id.len() != 36 || uuid::Uuid::parse_str(&id).is_err() {
+        return Err("Invalid LLM request id".into());
+    }
+    let (sender, mut cancelled) = tokio::sync::watch::channel(false);
+    {
+        let mut map = CANCELS.lock().map_err(|_| "LLM request lock unavailable")?;
+        if map.contains_key(&id) {
+            return Err("This LLM request is already running".into());
+        }
+        map.insert(id.clone(), sender);
+    }
+    let _entry = Cancellable(id);
+    tokio::select! {
+        biased;
+        _ = cancelled.changed() => {
+            crate::logs::push(crate::logs::Source::Deas, "INFO: LLM generation cancelled by the user");
+            Err(CANCELLED.into())
+        }
+        result = work => result,
+    }
+}
+/// `request_id` makes the generation cancellable through `native_llm_cancel`.
 #[tauri::command]
-pub async fn native_llm_generate(root: String, request: LlmRequest) -> Result<LlmResult, String> {
+pub async fn native_llm_generate(
+    root: String,
+    request: LlmRequest,
+    request_id: Option<String>,
+) -> Result<LlmResult, String> {
     let root = std::path::PathBuf::from(root);
     let config = read(&root)?;
-    generate(&root, &config, &request).await
+    cancellable(request_id, generate(&root, &config, &request)).await
+}
+/// Ends the generation with this id; false when it is not running (any more).
+#[tauri::command]
+pub fn native_llm_cancel(request_id: String) -> bool {
+    CANCELS
+        .lock()
+        .is_ok_and(|map| map.get(&request_id).is_some_and(|x| x.send(true).is_ok()))
 }
 /// The node pack's own LLM settings shape, filled from DEAS's saved endpoint; the webview never names a server.
 fn forge_settings(config: &LlmConfig) -> Value {

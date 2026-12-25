@@ -496,6 +496,8 @@
   "wizards.movie.plan.writeScenes": "Valider le plan · écrire les scènes ({count})",
   "wizards.movie.plan.continueWriting": "Continuer ({count} restantes)",
   "wizards.movie.plan.stopWriting": "Arrêter après cette scène",
+  "wizards.movie.plan.stopNow": "Arrêter maintenant",
+  "wizards.movie.plan.stopNowHint": "Met fin à la requête immédiatement. Le texte de l’étape en cours est perdu ; les scènes terminées restent.",
   "wizards.movie.plan.checkingContinuity": "Vérification de la continuité (partie {n} sur {total}) …",
   "wizards.movie.plan.fixingScene": "Réécriture de la scène {n} pour la continuité : {title} …",
   "wizards.movie.plan.style": "Style visuel : {style}",

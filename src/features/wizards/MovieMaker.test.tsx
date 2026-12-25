@@ -2226,6 +2226,46 @@ const rewriteNote = () => q('[data-movie-outline-rewrite]')?.textContent ?? '';
 const writeButton = () => q('[data-movie-outline-write]')?.textContent;
 const type = (el: Element, value: string) => fireEvent.change(el, { target: { value } });
 
+/** The next planner request for which `held` is true waits until it is cancelled. */
+const holds = (held: (req: { system: string; prompt: string }) => boolean) => {
+  const previous = vi.mocked(invoke).getMockImplementation()!, waiting = new Map<string, (e: unknown) => void>(), cancelled: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const a = args as Record<string, any>;
+    if (command === 'native_llm_cancel') { cancelled.push(a.requestId); const end = waiting.get(a.requestId); waiting.delete(a.requestId); end?.('LLM generation cancelled'); return !!end; }
+    if (command === 'native_llm_generate' && held(a.request)) return new Promise((_, reject) => waiting.set(a.requestId, reject));
+    return previous(command, args);
+  });
+  return { waiting, cancelled };
+};
+it('Cancel ends an outline request, and Stop pressed twice ends the scene being written; neither counts as a failure', async () => {
+  llmReply = JSON.stringify({ lore: 'Dusk.', segments: ['One', 'Two'].map(title => ({ title, prompt: `${title} happens`, seconds: 5, transition: 'cut' })) });
+  llmBase = 'http://127.0.0.1:11434'; generated = [];
+  planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  await prepare(false);
+  wantReply();
+  let outline = true, second = true;
+  const { waiting, cancelled } = holds(req => outline && req.system.includes('first of several steps') || second && /THIS SCENE 2 of/.test(req.prompt));
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(waiting.size).toBe(1));
+  fireEvent.click(q('[data-movie-plan-cancel]'));
+  await waitFor(() => expect(q('[data-movie-plan-cancel]')).toBeNull());
+  expect([q('[data-movie-outline]'), document.querySelector('.error-message'), cancelled.length]).toEqual([null, null, 1]);
+  outline = false;
+  fireEvent.click(q('[data-movie-plan-run]'));
+  await waitFor(() => expect(q('[data-movie-outline-write]')).toBeTruthy());
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(waiting.size).toBe(1));
+  fireEvent.click(q('[data-movie-outline-stop]'));
+  expect([cancelled.length, q('[data-movie-outline-stop]').textContent]).toEqual([1, 'Stop now']);
+  fireEvent.click(q('[data-movie-outline-stop]'));
+  await waitFor(() => expect(writeButton()).toBe('Continue writing (1 left)'));
+  expect([marks(), q('[data-movie-outline-failed]'), cancelled.length]).toEqual(['written -', null, 2]);
+  second = false;
+  fireEvent.click(q('[data-movie-outline-write]'));
+  await waitFor(() => expect(q('[data-movie-plan-apply]')).toBeTruthy());
+  expect(vi.mocked(invoke).mock.calls.filter(c => c[0] === 'native_logs_movie_notice' && (c[1] as any).operation === 'plan-failed')).toEqual([]);
+});
+
 it('after Stop the outline stays editable: only scenes whose request changed are written again, and undo keeps the written one', async () => {
   llmReply = JSON.stringify({ lore: 'Dusk.', style: 'warm film', segments: ['One', 'Two', 'Three', 'Four'].map(title => ({ title, prompt: `${title} happens`, seconds: 5, transition: 'cut' })) });
   llmBase = 'http://127.0.0.1:11434'; generated = [];

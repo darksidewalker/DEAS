@@ -496,6 +496,8 @@
   "wizards.movie.plan.writeScenes": "Taslağı onayla · sahneleri yaz ({count})",
   "wizards.movie.plan.continueWriting": "Yazmaya devam et ({count} kaldı)",
   "wizards.movie.plan.stopWriting": "Bu sahneden sonra dur",
+  "wizards.movie.plan.stopNow": "Şimdi durdur",
+  "wizards.movie.plan.stopNowHint": "İsteği hemen bitirir. Bu adımda yazılanlar kaybolur; biten sahneler kalır.",
   "wizards.movie.plan.checkingContinuity": "Süreklilik denetleniyor (bölüm {n}/{total}) …",
   "wizards.movie.plan.fixingScene": "Süreklilik için sahne {n} yeniden yazılıyor: {title} …",
   "wizards.movie.plan.style": "Görsel üslup: {style}",

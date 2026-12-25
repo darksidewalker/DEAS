@@ -496,6 +496,8 @@
   "wizards.movie.plan.writeScenes": "确认大纲 · 写出场景（{count}）",
   "wizards.movie.plan.continueWriting": "继续写（剩余 {count}）",
   "wizards.movie.plan.stopWriting": "写完此场景后停止",
+  "wizards.movie.plan.stopNow": "立即停止",
+  "wizards.movie.plan.stopNowHint": "立即结束请求。此步骤已写的内容会丢失，已完成的场景会保留。",
   "wizards.movie.plan.checkingContinuity": "正在检查连贯性（第 {n}/{total} 部分）…",
   "wizards.movie.plan.fixingScene": "为保持连贯重写场景 {n}：{title} …",
   "wizards.movie.plan.style": "视觉风格：{style}",
