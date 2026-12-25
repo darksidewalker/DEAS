@@ -6,7 +6,7 @@
  * Pure; `MovieOutlineEditor` is the UI.
  */
 import { WANTED_LIMITS, arrangeScenes, familyAt, placedByUser, sceneFiles, type MovieItem, type MovieManifest, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
-import type { PlanMode, PlannedSegment } from './movieStory.ts';
+import { mediumAt, type PlanMode, type PlannedSegment } from './movieStory.ts';
 import { transitionOf, type CastEntry, type Outline, type Transition } from './moviePlanSteps.ts';
 
 /** Input lengths: room for a correction while a scene request still fits a small context window. */
@@ -118,8 +118,8 @@ export interface OutlineChange {
   cut: number[];
   /** A scene with a seamless join or a blend is the first one now, so its transition was removed. */
   opened: boolean;
-  /** Pool media (indices) the planner had placed only in the removed scene. */
-  orphaned: number[];
+  /** Pool media (paths) the planner had placed only in the removed scene. */
+  orphaned: string[];
 }
 /** The outline with its scenes in the order of `from`, transitions fixed where the new order cannot have them. */
 function rearranged(o: Outline, m: MovieManifest, from: (number | null)[], added?: PlannedSegment): OutlineChange {
@@ -137,7 +137,7 @@ function rearranged(o: Outline, m: MovieManifest, from: (number | null)[], added
   });
   const placed = new Set(segments.flatMap(s => s.inputs ?? []).map(i => i.media));
   const orphaned = [...new Set(old.filter((_, i) => !from.includes(i)).flatMap(s => s.inputs ?? []).map(i => i.media))]
-    .filter(k => { const x = m.media?.[k]; return !!x && !placed.has(k) && !x.everywhere && !placedByUser(m, x.path).length; });
+    .filter(k => { const x = mediumAt(m, k); return !!x && !placed.has(k) && !x.everywhere && !placedByUser(m, x.path).length; });
   return { outline: { ...o, plan: { ...o.plan, segments } }, from, cut, opened, orphaned };
 }
 const order = (o: Outline) => o.plan.segments.map((_, n): number | null => n);

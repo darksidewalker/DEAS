@@ -15,11 +15,12 @@ export interface RevisionCheck { revision?: OutlineRevision; errors: string[] }
 const segs = (m: MovieManifest) => m.items.filter(i => i.kind === 'segment');
 const clip = (s: string, n: number) => s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s;
 const word = (s: PlannedSegment, n: number) => { const t = transitionOf(s, n); return t === 'first' ? 'cut' : t; };
-const mediaId = (n: number) => `m${n + 1}`;
+/** The name (`m1`, `m2`, …) the media have in one request, by path. */
+const mediaIds = (m: MovieManifest) => new Map((m.media ?? []).map((x, n) => [x.path, `m${n + 1}`]));
 
 /** The request: the idea, the outline as it is and the instruction. `m` is the movie as the plan sees it (in the outline's order). */
 export function reviseRequest(m: MovieManifest, o: Outline, limits: SegmentLimits, mode: PlanMode, instruction: string): { system: string; user: string; chars: number } {
-  const list = o.plan.segments, pool = mode === 'suggest' ? m.media ?? [] : [], scenes = segs(m);
+  const list = o.plan.segments, pool = mode === 'suggest' ? m.media ?? [] : [], ids = mediaIds(m), scenes = segs(m);
   const system = [
     'You are a film planner. You get the outline of a film and one instruction from the user. Answer with the revised outline as one JSON object only, no prose and no code fence.',
     `Schema: {"lore"?: string, "style"?: string, "cast"?: [{"name": string, "look": string}], "segments": [{"from": number | null, "title"?: string, "beat"?: string${mode === 'suggest' ? `, "seconds"?: number, "transition"?: "cut" | "seamless" | "blend"${pool.length ? ', "inputs"?: [{"media": string, "role": "reference" | "first" | "last"}]' : ''}` : ''}}]}.`,
@@ -37,10 +38,10 @@ export function reviseRequest(m: MovieManifest, o: Outline, limits: SegmentLimit
   ];
   const user = [
     `Title: ${m.title}`, '', 'Story idea:', m.items.find(i => i.id === 'brief')?.text ?? '',
-    ...(pool.length ? ['', 'Media:', ...pool.map((x, n) => `${mediaId(n)}. ${x.media === 'image' ? 'picture' : x.media === 'video' ? 'clip' : 'sound'}${x.note?.trim() ? ` — ${clip(x.note.trim(), 300)}` : ''}${x.everywhere ? ' (in every scene; do not place it)' : ''}`)] : []),
+    ...(pool.length ? ['', 'Media:', ...pool.map(x => `${ids.get(x.path)}. ${x.media === 'image' ? 'picture' : x.media === 'video' ? 'clip' : 'sound'}${x.note?.trim() ? ` — ${clip(x.note.trim(), 300)}` : ''}${x.everywhere ? ' (in every scene; do not place it)' : ''}`)] : []),
     '', 'Outline:', JSON.stringify({
       lore: o.plan.lore, ...(o.style ? { style: o.style } : {}), cast: o.cast,
-      segments: list.map((s, n) => ({ scene: n + 1, title: s.title, beat: s.prompt, seconds: s.seconds, transition: word(s, n), ...(pool.length && s.inputs?.length ? { inputs: s.inputs.map(i => ({ media: mediaId(i.media), role: i.role })) } : {}) })),
+      segments: list.map((s, n) => ({ s, n, inputs: s.inputs?.filter(i => ids.has(i.media)) ?? [] })).map(({ s, n, inputs }) => ({ scene: n + 1, title: s.title, beat: s.prompt, seconds: s.seconds, transition: word(s, n), ...(pool.length && inputs.length ? { inputs: inputs.map(i => ({ media: ids.get(i.media), role: i.role })) } : {}) })),
     }),
     ...(rules.length ? ['', ...rules] : []),
     '', `Instruction: ${instruction.trim()}`,
@@ -96,11 +97,11 @@ export function checkRevision(raw: unknown, base: Outline, m: MovieManifest, lim
   const lore = filled(o.lore) ? clip(o.lore.trim(), OUTLINE_LIMITS.lore) : base.plan.lore;
   const check = checkPlan({ lore, segments }, then, limits, mode);
   if (!check.plan) return { errors: check.errors };
-  const plan = fitPlan(then, check.plan);
+  const plan = fitPlan(then, check.plan), names = mediaIds(m);
   const next = plan.segments.map((s, n): PlannedSegment => {
-    const was = from[n] === null ? undefined : old[from[n]!], ids = segments[n].inputs?.map(x => (x as { media?: unknown } | null)?.media);
+    const was = from[n] === null ? undefined : old[from[n]!], given = segments[n].inputs?.map(x => (x as { media?: unknown } | null)?.media);
     // Media stay with their scene. `checkPlan` also places media nobody asked it to place; the finished plan does that and says so.
-    const inputs = ids ? s.inputs?.filter(i => ids.includes(mediaId(i.media))) : was?.inputs;
+    const inputs = given ? s.inputs?.filter(i => given.includes(names.get(i.media))) : was?.inputs;
     const { inputs: _i, ...rest } = s, seg = { ...rest, ...(inputs?.length ? { inputs } : {}) };
     return was && sameSegment(was, seg) ? was : seg;
   });

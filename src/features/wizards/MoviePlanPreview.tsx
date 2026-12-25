@@ -1,5 +1,5 @@
 import { useI18n } from '../../i18n/I18nProvider';
-import { musicDiff, planRows, type ApplyOptions, type PlanRow, type StoryPlan, sceneActualSeconds } from '../../lib/movieStory';
+import { mediumAt, musicDiff, planRows, type ApplyOptions, type PlanRow, type StoryPlan, sceneActualSeconds } from '../../lib/movieStory';
 import type { MovieManifest } from '../../lib/movieManifest';
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
@@ -21,7 +21,7 @@ export function MoviePlanPreview({ movie, plan, options }: { movie: MovieManifes
   const scene = (r: PlanRow) => {
     // A kept (made) scene stays as it is: show the scene, and the plan's suggestion only as a note.
     const shown = r.status === 'kept' && r.current ? { ...r.planned, title: r.current.title, prompt: r.current.text, seconds: r.current.seconds ?? r.planned.seconds, continuous: !!r.current.continuous, entry: r.current.entry, exit: r.current.exit, dialogue: r.current.dialogue ?? [] } : r.planned;
-    const media = (r.planned.inputs ?? []).map(i => `${fileName(pool[i.media]?.path ?? '')} (${t(`studio.run.video.roles.${i.role}`)})`).filter(Boolean);
+    const media = (r.planned.inputs ?? []).filter(i => mediumAt(movie, i.media)).map(i => `${fileName(i.media)} (${t(`studio.run.video.roles.${i.role}`)})`);
     return <li key={r.n} className={`movie-plan-scene is-${r.status}`} data-movie-plan-scene={r.n} data-movie-plan-status={r.status}>
       <div className="movie-plan-scene-head">
         <span className="movie-step-n">{r.n}</span>

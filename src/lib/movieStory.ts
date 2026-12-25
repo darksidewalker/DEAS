@@ -6,8 +6,11 @@
  */
 import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, arrangeScenes, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
 
-/** Where the planner puts a pool file: index into `MovieManifest.media`, as a reference or a frame. */
-export interface PlannedInput { media: number; role: 'reference' | 'first' | 'last' }
+/**
+ * Where the planner puts a pool file, as a reference or a frame. `media` is the file's path, which is unique in `MovieManifest.media`: a
+ * plan outlives changes of the pool, so a position (the `m1`, `m2` a request uses) is only ever valid inside that one request.
+ */
+export interface PlannedInput { media: string; role: 'reference' | 'first' | 'last' }
 /** `blend`: crossfade seconds into this scene (a *Blend* transition; never with `continuous`). */
 /** `forged`: `prompt` was written by the scene model's Prompt Forge writer (a finished prompt, see `movieForge.ts`). */
 export interface PlannedSegment { title: string; prompt: string; seconds: number; continuous: boolean; blend?: number; entry?: string; exit?: string; dialogue: MovieDialogue[]; inputs?: PlannedInput[]; forged?: boolean }
@@ -178,21 +181,21 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
     }
     // Placement of pool media (suggest only): known ids and roles; frames only from pictures; references win over frames (H3 cannot mix them).
     const inputs: PlannedInput[] = [];
-    const fixed = new Set((m.media ?? []).map((x, i) => placedByUser(m, x.path).length ? i : -1).filter(i => i >= 0));
+    const fixed = new Set((m.media ?? []).filter(x => placedByUser(m, x.path).length).map(x => x.path));
     if (mode === 'suggest' && s.inputs !== undefined) {
       if (!Array.isArray(s.inputs) || s.inputs.length > MOVIE_LIMITS.sceneRefs) errors.push(`${at}: "inputs" must be a list of at most ${MOVIE_LIMITS.sceneRefs}.`);
       else for (const x of s.inputs as Record<string, unknown>[]) {
         const k = typeof x?.media === 'string' ? /^m(\d+)$/.exec(x.media) : null, idx = k ? Number(k[1]) - 1 : -1, item = (m.media ?? [])[idx];
         if (!item) errors.push(`${at}: "inputs" names an unknown medium ${String(x?.media)}.`);
         else if (!['reference', 'first', 'last'].includes(x.role as string)) errors.push(`${at}: an input role must be reference, first or last.`);
-        else if (fixed.has(idx)) continue; // placed by the user: that stays, the plan's placement is not taken (nothing to report)
-        else if (x.role !== 'reference' && item.media !== 'image') warnings.push(`${at}: m${idx + 1} is not a picture, so it is used as a reference instead of a frame.`), inputs.push({ media: idx, role: 'reference' });
-        else if (!inputs.some(i => i.media === idx)) inputs.push({ media: idx, role: x.role as PlannedInput['role'] });
+        else if (fixed.has(item.path)) continue; // placed by the user: that stays, the plan's placement is not taken (nothing to report)
+        else if (x.role !== 'reference' && item.media !== 'image') warnings.push(`${at}: ${fileName(item.path)} is not a picture, so it is used as a reference instead of a frame.`), inputs.push({ media: item.path, role: 'reference' });
+        else if (!inputs.some(i => i.media === item.path)) inputs.push({ media: item.path, role: x.role as PlannedInput['role'] });
       }
       // A medium kept in every scene makes every scene a reference scene: frames become references too.
       const ltx = !!familyAt(m, n);
       if (ltx && inputs.some(i => i.role === 'reference')) {
-        warnings.push(`${at}: LTX shows a placed picture instead of taking a likeness from it, so ${inputs.filter(i => i.role === 'reference').map(i => `m${i.media + 1}`).join(', ')} is not used as a reference; set keyframes in the scene's Inputs.`);
+        warnings.push(`${at}: LTX shows a placed picture instead of taking a likeness from it, so ${inputs.filter(i => i.role === 'reference').map(i => fileName(i.media)).join(', ')} is not used as a reference; set keyframes in the scene's Inputs.`);
         inputs.splice(0, inputs.length, ...inputs.filter(i => i.role !== 'reference'));
       }
       if (!ltx && (m.media ?? []).some(x => x.everywhere)) for (const i of inputs) i.role = 'reference';
@@ -211,25 +214,24 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
     // people, places and sound unless the plan says where they belong).
     const used = new Set(segments.flatMap(x => x.inputs ?? []).map(i => i.media));
     // Media the user placed are binding: only media left on Auto are placed by the plan or by this fallback.
-    const unused = (m.media ?? []).map((x, n) => placedByUser(m, x.path).length ? -1 : n).filter(n => n >= 0 && !used.has(n));
+    const unused = (m.media ?? []).map(x => x.path).filter(p => !placedByUser(m, p).length && !used.has(p));
     if (unused.length && segments.length) {
-      const pool = m.media ?? [];
-      const placedEverywhere: number[] = [];
-      for (const n of unused) {
+      const placedEverywhere: string[] = [];
+      for (const path of unused) {
         let placed = false;
         for (const [k, seg] of segments.entries()) {
           if (familyAt(m, k)) continue; // a reference in an LTX scene would be shown, not followed
           const list = seg.inputs ?? [];
           if (list.some(i => i.role !== 'reference')) continue;
-          const next = [...list, { media: n, role: 'reference' as const }];
-          if (!withinH3References(next.map(i => pool[i.media]?.media))) continue;
+          const next = [...list, { media: path, role: 'reference' as const }];
+          if (!withinH3References(next.map(i => mediumAt(m, i.media)?.media))) continue;
           seg.inputs = next; placed = true;
         }
-        if (placed) placedEverywhere.push(n);
+        if (placed) placedEverywhere.push(path);
       }
-      if (placedEverywhere.length) warnings.push(`The plan did not say where ${placedEverywhere.map(n => `m${n + 1}`).join(', ')} belong${placedEverywhere.length > 1 ? '' : 's'}; DEAS put ${placedEverywhere.length > 1 ? 'them' : 'it'} into every scene as a reference.`);
-      const left = unused.filter(n => !placedEverywhere.includes(n));
-      if (left.length) warnings.push(`Not placed in any scene: ${left.map(n => `m${n + 1}`).join(', ')} (${segments.some((_, k) => familyAt(m, k)) ? 'LTX scenes take pictures only where you or the plan put them as a frame or keyframe' : 'no scene had room for another reference'}).`);
+      if (placedEverywhere.length) warnings.push(`The plan did not say where ${placedEverywhere.map(fileName).join(', ')} belong${placedEverywhere.length > 1 ? '' : 's'}; DEAS put ${placedEverywhere.length > 1 ? 'them' : 'it'} into every scene as a reference.`);
+      const left = unused.filter(p => !placedEverywhere.includes(p));
+      if (left.length) warnings.push(`Not placed in any scene: ${left.map(fileName).join(', ')} (${segments.some((_, k) => familyAt(m, k)) ? 'LTX scenes take pictures only where you or the plan put them as a frame or keyframe' : 'no scene had room for another reference'}).`);
     }
     const kept = scenes.filter(i => i.inputs).length;
     if (segments.length < kept) warnings.push(`The plan has ${segments.length} scenes but ${kept} of yours have inputs; those are kept after the plan's scenes.`);
@@ -304,12 +306,20 @@ export const parsePlannerAnswer = (answer: string, m: MovieManifest, limits: Seg
   try { return checkPlan(extractJson(answer), m, limits, mode); } catch (e) { return { errors: [e instanceof Error ? e.message : String(e)], warnings: [] }; }
 };
 
+/** The pool medium a plan means, or undefined when it is no longer in the pool. */
+export const mediumAt = (m: MovieManifest, path: string) => (m.media ?? []).find(x => x.path === path);
+/** Media a plan places that are no longer in the pool, with the scenes (1-based) planned with them. */
+export function goneMedia(m: MovieManifest, segments: readonly Pick<PlannedSegment, 'inputs'>[]): { path: string; scenes: number[] }[] {
+  const out = new Map<string, number[]>();
+  segments.forEach((s, n) => { for (const i of s.inputs ?? []) if (!mediumAt(m, i.media)) out.set(i.media, [...out.get(i.media) ?? [], n + 1]); });
+  return [...out].map(([path, scenes]) => ({ path, scenes }));
+}
 /** The scene inputs a placement gives, built from the pool (a reference carries the medium's note as its description). */
 export function plannedInputs(m: MovieManifest, list: readonly PlannedInput[] | undefined): SceneInputs | undefined {
-  const pool = m.media ?? [];
+  const placed = (list ?? []).flatMap(i => { const x = mediumAt(m, i.media); return x ? [{ role: i.role, x }] : []; });
   // A placed reference carries the medium's Director options (label, what to take, which characters) like one placed by hand.
-  const refs = (list ?? []).filter(i => i.role === 'reference' && pool[i.media]).map(i => mediaRef(pool[i.media]));
-  const frame = (role: 'first' | 'last') => { const i = (list ?? []).find(x => x.role === role && pool[x.media]?.media === 'image'); return i ? { path: pool[i.media].path, media: 'image' as const } : undefined; };
+  const refs = placed.filter(i => i.role === 'reference').map(i => mediaRef(i.x));
+  const frame = (role: 'first' | 'last') => { const i = placed.find(i => i.role === role && i.x.media === 'image'); return i ? { path: i.x.path, media: 'image' as const } : undefined; };
   const out: SceneInputs = refs.length ? { refs } : { ...(frame('first') ? { first: frame('first') } : {}), ...(frame('last') ? { last: frame('last') } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
@@ -454,7 +464,7 @@ export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}
   }
   // What this plan placed is marked as the plan's, so the next suggested plan may place it again; the user's own placements stay binding.
   if (o.replan) {
-    const placedNow = new Set(plan.segments.flatMap(x => x.inputs ?? []).map(i => (m.media ?? [])[i.media]?.path).filter((p): p is string => !!p));
+    const placedNow = new Set(plan.segments.flatMap(x => x.inputs ?? []).map(i => i.media));
     const view = withoutPlanPlacements(m, o);
     if (next.media) next = { ...next, media: next.media.map(x => placedNow.has(x.path) && !placedByUser(view, x.path).length ? { ...x, placedBy: 'plan' as const } : x) };
   }

@@ -7,7 +7,7 @@
  * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
  */
 import { familyAt, sceneFamily, MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
-import { fitPlan, checkPlan, extractJson, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
+import { fitPlan, checkPlan, extractJson, goneMedia, mediumAt, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
 
 /** Context windows the planner can ask for (the native side accepts exactly these). */
 export const CONTEXT_CHOICES = [4096, 8192, 16384, 32768] as const;
@@ -301,9 +301,10 @@ export const parseScene = (answer: string, promptMax: number): SceneCheck => {
 
 /** What the planner is told about a scene's inputs in a scene step: kinds, roles and notes, never a file. */
 function plannedInputsLine(m: MovieManifest, list: readonly PlannedInput[] | undefined, own?: string): string {
-  const pool = m.media ?? [];
-  const parts = (list ?? []).filter(i => pool[i.media]).map(i => {
-    const x = pool[i.media], note = x.note?.trim() ? ` (${clip(x.note.trim(), NOTE_CHARS)})` : '';
+  const parts = (list ?? []).flatMap(i => {
+    const x = mediumAt(m, i.media);
+    if (!x) return [];
+    const note = x.note?.trim() ? ` (${clip(x.note.trim(), NOTE_CHARS)})` : '';
     return i.role === 'reference' ? `reference ${mediaWord(x.media)}${note}` : `${i.role} frame: a picture${note}`;
   });
   if (own) parts.unshift(own);
@@ -416,6 +417,7 @@ export function withStyle(prompt: string, style?: string): string {
  * open starts where the previous scene ended. The bible (lore, style, cast sheet) becomes the story text; the music joins when suggested.
  */
 export function composePlan(m: MovieManifest, o: Outline, written: readonly (WrittenScene | null)[], limits: SegmentLimits, mode: PlanMode, music?: Pick<StoryPlan, 'music' | 'musicLyrics' | 'musicBpm'>): PlanCheck {
+  const ids = new Map((m.media ?? []).map((x, n) => [x.path, `m${n + 1}`]));
   const missing = written.map((w, n) => w ? -1 : n).filter(n => n >= 0);
   if (written.length !== o.plan.segments.length || missing.length) return { errors: [`Scenes not written yet: ${missing.map(n => n + 1).join(', ')}.`], warnings: [] };
   const raw = {
@@ -427,12 +429,22 @@ export function composePlan(m: MovieManifest, o: Outline, written: readonly (Wri
         transition: transitionOf(s, n) === 'first' ? 'cut' : transitionOf(s, n), ...(s.blend ? { blend: s.blend } : {}),
         ...(entry ? { entry } : {}), ...(w.exit ? { exit: w.exit } : {}),
         dialogue: w.dialogue,
-        ...(s.inputs?.length ? { inputs: s.inputs.map(i => ({ media: `m${i.media + 1}`, role: i.role })) } : {}),
+        ...(s.inputs?.length ? { inputs: s.inputs.filter(i => ids.has(i.media)).map(i => ({ media: ids.get(i.media), role: i.role })) } : {}),
       };
     }),
     ...(mode === 'suggest' && music && (music.music || music.musicLyrics || music.musicBpm) ? { music: { ...(music.music ? { style: music.music } : {}), ...(music.musicLyrics ? { lyrics: music.musicLyrics } : {}), ...(music.musicBpm ? { bpm: music.musicBpm } : {}) } } : {}),
   };
-  return checkPlan(raw, m, limits, mode);
+  const check = checkPlan(raw, m, limits, mode);
+  const gone = goneMedia(m, o.plan.segments).map(x => `${x.path.split(/[\\/]/).pop()} is no longer in the media: scene ${x.scenes.join(', ')} ${x.scenes.length > 1 ? 'were' : 'was'} planned with it and ${x.scenes.length > 1 ? 'are' : 'is'} written without it.`);
+  return gone.length ? { ...check, warnings: [...gone, ...check.warnings] } : check;
+}
+/**
+ * An outline as it was stored up to 0.4.31, when a planned medium was its position in the pool. `m` is the movie stored with it. A
+ * position without a medium becomes the name the planner used (`m3`), so that it is reported as missing instead of guessed.
+ */
+export function outlineWithPaths(o: Outline, m: MovieManifest): Outline {
+  if (!o.plan.segments.some(s => s.inputs?.some(i => typeof i.media !== 'string'))) return o;
+  return { ...o, plan: { ...o.plan, segments: o.plan.segments.map(s => s.inputs ? { ...s, inputs: s.inputs.map(i => typeof i.media === 'string' ? i : { ...i, media: (m.media ?? [])[i.media as number]?.path ?? `m${Number(i.media) + 1}` }) } : s) } };
 }
 
 // --- a single scene rewritten on its own ----------------------------------------------------------------------------------------------

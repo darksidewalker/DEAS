@@ -46,7 +46,7 @@ export function MovieOutlineEditor({ outline, movie, mode, limits, written, fail
     setNotice([said,
       change.opened ? t('wizards.movie.plan.outlineOpened') : '',
       change.cut.length ? t('wizards.movie.plan.outlineSeamCut', { scenes: change.cut.join(', ') }) : '',
-      change.orphaned.length ? t('wizards.movie.plan.outlineOrphaned', { names: change.orphaned.map(k => movie.media?.[k]?.path.split(/[\\/]/).pop() ?? '').join(', ') }) : '',
+      change.orphaned.length ? t('wizards.movie.plan.outlineOrphaned', { names: change.orphaned.map(k => k.split(/[\\/]/).pop() ?? '').join(', ') }) : '',
     ].filter(Boolean).join(' '));
     focus.current = { scene, fields };
     onChange(change.outline, change.from);
