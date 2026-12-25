@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.33 (unreleased)
+## 0.4.33
 
 - **Multi-pass sampling** (Options, off by default): DEAS can sample the result of a generation again, with few steps and little noise, on the same model, prompts, references and mask. Choose the passes (2 to 6 in all), the steps per follow-up pass (starts at steps × denoise, at least 2) and the denoise (0.2). The first generation is saved as Original before the next pass starts and stays if a pass fails or you press Stop; the last pass is Processed, and Refine, latent upscale, De-rope, Refine faces and TVE work on it. It runs on all image models, MiniMax H3 pictures and video, HyperFlow Flash and Wan 2.2. LTX keeps its own Passes and says so. A combination that cannot run names its reason instead of leaving the passes out. See [Multi-pass](MULTI-PASS.md).
 - Multi-pass settings are kept with drafts, presets and history, are listed in the Run Plan, and come back from a picture or video DEAS saved.
@@ -30,6 +30,7 @@
 - **Fixed: H3 Hi-Res Regenerate and latent upscale reserved RAM for the small picture, not for the large one they decode.** A 2560×1440 clip of 277 frames needs 11.4 GiB; 1.1 GiB was reserved, so the PC could run out of RAM.
 - **Fixed: RelayVSR on graphics cards with 8 to 12 GB.** At 4K and 5K output it could end the whole backend. It now moves a part of its data to RAM when VRAM is short; the picture is the same and it takes a little longer.
 - **Restart the backend once** after the update: DEAS installs three new helper nodes. Until then the new buttons say so, and face refinement works as before.
+
 ## 0.4.32
 
 - **Changed: Upgrade says when ComfyUI stays on a fixed version.** An environment installed with a typed tag or commit (`v0.48.0`) reported a successful update and stayed there without a word. The update question now names the version, and **Move ComfyUI to the latest version** lets go of it.

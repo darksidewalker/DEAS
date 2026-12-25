@@ -1,5 +1,17 @@
 # News
 
+## 0.4.33
+
+- **Post-processing works after large generations.** RelayVSR, upscale models and frame generation no longer stop with "not enough free RAM": DEAS first releases the models the generation left behind. RelayVSR to 4K and 5K also runs with little free VRAM (tested down to 7.3 GB); before, it could end the backend.
+- **Multi-pass sampling.** DEAS can sample a result again with few steps and little noise, on image models, MiniMax H3 and Wan 2.2. Off by default, under Options.
+- **Choose the faces before refining them.** *Show the faces first* lists every face of a video per shot; untick the ones that should stay as they are.
+- **Refine H3 clips later.** Keep a draft of each clip and finish it as often as you like, with everything that is switched on in Post-Processing.
+- **De-rope for H3 videos that already exist.**
+- **Movie Maker:** pictures stay with their scene when you change the media, the planner can be stopped at once, clips are described too, and it says what was cut off when DEAS was closed.
+- **Use these settings** brings back much more from a video without history.
+- **Queue and Monitoring:** time, steps, seed and checkpoint on every row, and load and temperature of AMD cards while the backend runs.
+- **Restart the backend once** after the update.
+
 ## 0.4.32
 
 - **Compare and assemble videos.** Two videos on one clock: side by side, as a wipe, blended or as their difference. Or put 2 to 16 videos beside each other in one new file, with labels and sound. Both open from Library → Media and from Studio's *More* menu.
