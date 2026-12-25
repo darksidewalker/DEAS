@@ -1,5 +1,22 @@
 # News
 
+## 0.4.32
+
+- **Compare and assemble videos.** Two videos on one clock: side by side, as a wipe, blended or as their difference. Or put 2 to 16 videos beside each other in one new file, with labels and sound. Both open from Library → Media and from Studio's *More* menu.
+- **An interrupted installation can be continued.** DEAS says what stopped and at which step, keeps what it can verify and does the rest again. It also checks the free space first, and you can choose the DaSiWa node pack version.
+- **Windows:** Git and FFmpeg no longer have to be installed by hand, and *Move files & save folders* works.
+- **Regions in Studio.** Draw up to eight boxes on the picture, each with its own prompt. New, also on Krea 2 and Anima, where it has not been rendered yet.
+- **See what a saved RefMod holds** and turn its pictures, clips and sound back into files.
+- **More model files work:** YuE2, SDXL, Illustrious and Pony from separate files, and your own recipe profile for a file DEAS does not know.
+- **Movie Maker:** change the outline by an instruction ("make the ending happier"); add, remove and move scenes after *Stop* too; films with more than 32 scenes can be saved; a finished plan is no longer lost.
+- **LTX:** Video to Video keeps the speed of the source and, if you want, its sound; Storyboard segments start on time and work with 2 and 3 passes, and its files can be joined.
+- **Library:** every file has its own Download button, with exact size and a free-space check. Files deleted or added outside DEAS are noticed at the next start.
+- **Ctrl+F** finds text in the view on screen, and the spellcheck learns your own words.
+- **Qwen Image 2.1 edits at 2K are faster on 16 GB cards** (120 instead of 183 seconds in our test).
+- **55 bug fixes by @yoimtrashgaming-prog**, many about lost work: exports to exFAT drives, chats and settings during a move, project autosave, job history, stars and notes on the wrong file, downloads stuck after Cancel, Stop in the TVE queue, long Agent API renders.
+- **A fixed ComfyUI version stays fixed, and Upgrade now says so.** A box in the update question moves it to the latest version.
+- **Restart the backend once** after the update.
+
 ## 0.4.31
 
 - **Movie Maker's outline is yours to edit.** Change the story, style, cast, titles, lengths and beats before the scenes are written; add, remove and move scenes. After *Stop* only the scenes you changed are written again.

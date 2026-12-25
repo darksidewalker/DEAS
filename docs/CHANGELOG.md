@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.32 (unreleased)
+## 0.4.32
 
 - **Changed: Upgrade says when ComfyUI stays on a fixed version.** An environment installed with a typed tag or commit (`v0.48.0`) reported a successful update and stayed there without a word. The update question now names the version, and **Move ComfyUI to the latest version** lets go of it.
 - **Changed: Upscale and Refine say which scale they used** when the chosen one passes the canvas limit and a smaller one was taken.
