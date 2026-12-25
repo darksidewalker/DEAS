@@ -4996,6 +4996,9 @@ mod tests {
         let mut r = request(&root);
         r.storage_path = typed.clone();
         let persisted = Plan {
+            interrupted: None,
+            unfinished: None,
+            space: None,
             gguf_ref: None,
             preview_ref: None,
             reopen_id: None,
