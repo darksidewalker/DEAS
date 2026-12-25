@@ -405,3 +405,62 @@ fn the_running_pass_is_named_only_inside_a_chain() {
         assert_eq!(pass_of(&g, other), None, "{other}");
     }
 }
+
+fn shared_cases() -> Vec<(&'static str, Value)> {
+    let mut plain = image();
+    plain["multiPass"] = pass(3, 4, 0.2);
+    let mut inpaint = image();
+    inpaint["inputImage"] = json!("source.png");
+    inpaint["denoise"] = json!(0.6);
+    inpaint["inputMask"] = json!("deas-masks/12345678-1234-1234-1234-123456789abc.png");
+    inpaint["inpaintCrop"] =
+        json!({"x":0,"y":0,"width":512,"height":512,"targetWidth":1024,"targetHeight":1024});
+    inpaint["options"] = json!({"vaeTile":512});
+    inpaint["refine"] = json!({"width":1536,"height":1536,"denoise":0.3});
+    inpaint["multiPass"] = pass(2, 4, 0.2);
+    let mut lying = plain.clone();
+    lying["lyingSigma"] = json!({"factor":-0.05,"startPercent":0.1,"endPercent":0.9});
+    let mut turbo = split("qwen-image-2.1-turbo", "qwen_image");
+    turbo["steps"] = json!(4);
+    turbo["sigmas"] = json!([1, 0.9, 0.7, 0.4, 0]);
+    turbo["nativeImageReference"] = json!({"method":"qwen-image-2.1","images":["ref.png"]});
+    turbo["multiPass"] = json!({"passes":2,"steps":2,"denoise":0.4,"sigmas":[0.7,0.4,0]});
+    let mut flux = split("flux2", "flux2");
+    flux["multiPass"] = pass(2, 4, 0.2);
+    let mut regions = split("krea-2", "krea2");
+    regions["regions"] =
+        json!([{"area":{"x":0,"y":0,"width":0.5,"height":1},"prompt":"a red door"}]);
+    regions["nativeImageReference"] = json!({"method":"krea-2","images":["ref.png"]});
+    regions["multiPass"] = pass(2, 4, 0.2);
+    vec![
+        ("plain", plain),
+        ("inpaint-refine", inpaint),
+        ("lying-sigma", lying),
+        ("fixed-schedule-reference", turbo),
+        ("family-scheduler", flux),
+        ("regions-reference", regions),
+    ]
+}
+
+/// `tests/multiPass.test.ts` compiles the same intents and must reach the same graphs.
+/// `DEAS_WRITE_FIXTURE=1 cargo test --lib shared_graphs` writes the file again.
+#[test]
+fn shared_graphs_match_typescript() {
+    let cases: Vec<Value> = shared_cases()
+        .into_iter()
+        .map(
+            |(name, intent)| json!({"name":name,"graph":compile(&intent).unwrap(),"intent":intent}),
+        )
+        .collect();
+    if std::env::var_os("DEAS_WRITE_FIXTURE").is_some() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/multi-pass.json"
+        );
+        std::fs::write(path, serde_json::to_string_pretty(&cases).unwrap() + "\n").unwrap();
+        return;
+    }
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/multi-pass.json")).unwrap();
+    assert_eq!(json!(cases), fixture);
+}

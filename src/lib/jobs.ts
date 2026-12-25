@@ -46,6 +46,8 @@ export interface JobStatus {
   interruptCancellationAttempted?: true;
   /** Live sampler steps and latest preview data URL, only while queued/running. */
   progress?: { value: number; max: number };
+  /** The sampling pass at work in a multi-pass run; absent outside its samplers. */
+  samplingPass?: { pass: number; of: number };
   /** Unit of `progress`: the backend's own steps/frame count, or media milliseconds during a native post stage (issue #92). Omitted for the backend. */
   progressUnit?: 'steps' | 'milliseconds';
   /** Which phase of a running job is still executing: backend execution (`backend`, omitted default) or the native audio stage that follows it (`audio`). */
