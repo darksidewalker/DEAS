@@ -2694,10 +2694,10 @@ it('pictures with a note can be described again — all of them or one from its 
   localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: true }));
   render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
   await waitFor(() => expect((q('[data-movie-media-describe]') as HTMLButtonElement)?.disabled).toBe(false));
-  expect(q('[data-movie-media-describe]').textContent).toBe('Describe pictures (2)');
+  expect(q('[data-movie-media-describe]').textContent).toBe('Describe pictures and clips (2)');
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
   fireEvent.click(q('[data-movie-media-describe]'));
-  expect(confirm).toHaveBeenCalledWith('1 of 2 pictures already have a note. Describing replaces those notes. Continue?');
+  expect(confirm).toHaveBeenCalledWith('1 of 2 files already have a note. Describing replaces those notes. Continue?');
   expect(described).toHaveLength(0);
   confirm.mockReturnValue(true);
   fireEvent.click(q('[data-movie-media-describe]'));
@@ -2709,10 +2709,61 @@ it('pictures with a note can be described again — all of them or one from its 
   fireEvent.click(q('[data-movie-media-open="/in/anna.png"]'));
   expect(q('[data-movie-media-describe-one]').textContent).toBe('Describe again (replaces the note)');
   fireEvent.click(q('[data-movie-media-describe-one]'));
-  expect(confirm).toHaveBeenLastCalledWith('This picture already has a note. Describing replaces it. Continue?');
+  expect(confirm).toHaveBeenLastCalledWith('This file already has a note. Describing replaces it. Continue?');
   await waitFor(() => expect((q('[data-movie-media-note]') as HTMLTextAreaElement).value).toBe('Anna, tall, red coat, short dark hair'));
   expect(described).toHaveLength(3);
   expect((q('[data-movie-media-item="/in/ben.png"] [data-movie-media-note-preview]')).textContent).toBe('A woman in a red coat');
+  vi.unstubAllGlobals();
+});
+
+it('names what was still being made when DEAS was closed, and starts nothing again', async () => {
+  const m = addScene(addScene(setBrief(newMovie('movie-cut', 'Chase'), { story: 'Anna runs.' }), 5), 5);
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: { ...m, items: m.items.map(i => i.id === 'seg-2' ? { ...i, text: 'Ben hides.', title: 'Hide' } : i) }, dirty: true }));
+  const onPrepare = vi.fn(), inFlight = () => localStorage.getItem('deas.pref.wizards.movie.inFlight');
+  const ui = (outcome?: any, handoff?: number) => <I18nProvider><MovieMaker root="/env" models={[h3] as any} onPrepare={onPrepare} outcome={outcome} handoff={handoff}/></I18nProvider>;
+  const first = render(ui());
+  fireEvent.click(inScene('seg-2', '[data-movie-shot-make]'));
+  expect(onPrepare).toHaveBeenCalledTimes(1);
+  first.rerender(ui({ n: 1, run: { state: 'running' } }, 1));
+  await waitFor(() => expect(JSON.parse(inFlight()!)).toEqual({ movieId: 'movie-cut', ids: ['seg-2'] }));
+  cleanup();
+  const again = render(ui());
+  expect(q('[data-movie-cut-off]').textContent).toContain('being made: Hide.');
+  expect(onPrepare).toHaveBeenCalledTimes(1);
+  // Making it again takes the note away; a job that ended normally leaves no mark.
+  fireEvent.click(inScene('seg-2', '[data-movie-shot-make]'));
+  await waitFor(() => expect(q('[data-movie-cut-off]')).toBeNull());
+  again.rerender(ui({ n: 1, run: { state: 'failed', error: 'boom' } }, 1));
+  await waitFor(() => expect(inFlight()).toBeNull());
+  cleanup();
+  render(ui());
+  expect(q('[data-movie-cut-off]')).toBeNull();
+});
+
+it('a clip in the media is described from its middle frame, a sound is not', async () => {
+  const frames: unknown[] = [], fetched: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (src: string) => { fetched.push(src); return new Response(new Blob(['x'], { type: 'image/png' })); }));
+  planMock([{ id: 'qwen-vl', provider: 'ollama', name: 'qwen-vl' }]); llmBase = 'http://127.0.0.1:11434';
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_analysis_frames_open') return { name: 'run', width: 640, height: 360, fps: 24, count: 101, duration: 4.2, stride: 1, thumbs: [] };
+    if (command === 'native_analysis_frame') { frames.push(args); return '/runtime/frames/50.png'; }
+    if (command === 'native_analysis_describe') return { text: '', description: 'A man runs through the rain', characters: [], suggested: [], unknown: [], doubtful: '', cast: [], stopped: false };
+    return previous(command, args);
+  });
+  const m = addMedia(newMovie('movie-c', 'C'), [{ path: '/in/run.mp4', media: 'video' }, { path: '/in/song.wav', media: 'audio' }]);
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: true }));
+  render(<I18nProvider><MovieMaker root="/env"/></I18nProvider>);
+  await waitFor(() => expect((q('[data-movie-media-describe]') as HTMLButtonElement)?.disabled).toBe(false));
+  expect(q('[data-movie-media-describe]').textContent).toBe('Describe pictures and clips (1)');
+  fireEvent.click(q('[data-movie-media-open="/in/song.wav"]'));
+  expect(q('[data-movie-media-describe-one]')).toBeNull();
+  fireEvent.click(q('[data-movie-media-open="/in/run.mp4"]'));
+  expect(q('[data-movie-media-describe-one]').textContent).toBe('Describe this clip');
+  fireEvent.click(q('[data-movie-media-describe-one]'));
+  await waitFor(() => expect((q('[data-movie-media-note]') as HTMLTextAreaElement).value).toBe('A man runs through the rain'));
+  expect(frames).toEqual([{ path: '/in/run.mp4', index: 50, count: 101 }]);
+  expect(fetched.filter(x => x.includes('frames'))).toHaveLength(1);
   vi.unstubAllGlobals();
 });
 

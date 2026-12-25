@@ -5,7 +5,7 @@
  */
 import { arrangeScenes, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
 import { checkPlan, extractJson, fitPlan, type PlanMode, type PlannedSegment } from './movieStory.ts';
-import { readCast, readStyle, transitionOf, type CastEntry, type Outline } from './moviePlanSteps.ts';
+import { readCast, readStyle, textSize, transitionOf, type CastEntry, type Outline } from './moviePlanSteps.ts';
 import { OUTLINE_LIMITS, followOrder, orderProblem, outlineChained, outlineFixed, sameOrder } from './movieOutlineEdit.ts';
 
 export const INSTRUCTION_MAX = 1000;
@@ -19,7 +19,7 @@ const word = (s: PlannedSegment, n: number) => { const t = transitionOf(s, n); r
 const mediaIds = (m: MovieManifest) => new Map((m.media ?? []).map((x, n) => [x.path, `m${n + 1}`]));
 
 /** The request: the idea, the outline as it is and the instruction. `m` is the movie as the plan sees it (in the outline's order). */
-export function reviseRequest(m: MovieManifest, o: Outline, limits: SegmentLimits, mode: PlanMode, instruction: string): { system: string; user: string; chars: number } {
+export function reviseRequest(m: MovieManifest, o: Outline, limits: SegmentLimits, mode: PlanMode, instruction: string): { system: string; user: string; chars: number; size: number } {
   const list = o.plan.segments, pool = mode === 'suggest' ? m.media ?? [] : [], ids = mediaIds(m), scenes = segs(m);
   const system = [
     'You are a film planner. You get the outline of a film and one instruction from the user. Answer with the revised outline as one JSON object only, no prose and no code fence.',
@@ -46,7 +46,7 @@ export function reviseRequest(m: MovieManifest, o: Outline, limits: SegmentLimit
     ...(rules.length ? ['', ...rules] : []),
     '', `Instruction: ${instruction.trim()}`,
   ].join('\n');
-  return { system, user, chars: system.length + user.length };
+  return { system, user, chars: system.length + user.length, size: textSize(system) + textSize(user) };
 }
 
 /** The scene each answered scene comes from: its number, else (small models forget it) the same title, else the same place when the count is the same. */

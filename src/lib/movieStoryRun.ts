@@ -3,7 +3,7 @@ import { discoverLlmModels, generateLlm, llmCancelled, type LlmConfig, type LlmM
 import type { MovieManifest, SegmentLimits } from './movieManifest';
 import { parseRevision, reviseRequest, type RevisionCheck } from './movieOutlineRevise';
 import { musicRequest, parseMusicAnswer, plannerRequest, type MusicCheck, type PlanMode } from './movieStory';
-import { answerTokens, inputChars, outlineMusicRequest, outlineRequest, parseOutline, parseReview, parseScene, reviewRequest, sceneRequest, type ContinuityIssue, type Outline, type OutlineCheck, type SceneCheck, type SceneContext, type WrittenScene } from './moviePlanSteps';
+import { answerTokens, inputChars, outlineMusicRequest, outlineRequest, parseOutline, parseReview, parseScene, reviewRequest, sceneRequest, textSize, type ContinuityIssue, type Outline, type OutlineCheck, type SceneCheck, type SceneContext, type WrittenScene } from './moviePlanSteps';
 
 /** Answer budgets of the stepped planner: the outline holds short beats only, the music its style and lyrics. */
 const OUTLINE_TOKENS = 4095, MUSIC_TOKENS = 2048;
@@ -95,7 +95,7 @@ export async function requestOutlineMusic(root: string, model: LlmModelRef, m: M
 /** Size of the music-only request, for the disclosure and the length bound. */
 export function musicPayload(m: MovieManifest) {
   const r = musicRequest(m);
-  return { ...r, chars: r.system.length + r.user.length };
+  return { ...r, chars: r.system.length + r.user.length, size: textSize(r.system) + textSize(r.user) };
 }
 /** One explicit completion for the music only (style, tempo and — when asked for — lyrics), parsed and validated. */
 export async function requestMusic(root: string, model: LlmModelRef, m: MovieManifest, context?: number, requestId?: string): Promise<MusicCheck> {

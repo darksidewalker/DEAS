@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addMedia, addScene, newItem, newMovie, setBrief, setSceneInputs, setWanted, type MovieManifest, type SegmentLimits } from '../src/lib/movieManifest.ts';
 import { applyPlan, promptLimit } from '../src/lib/movieStory.ts';
-import { answerTokens, bibleText, checkScene, composePlan, existingSceneContext, inputChars, outlineMusicRequest, outlineRequest, outlineSceneContext, parseBible, parseOutline, parseReview, reviewRequest, reviewWindows, sceneRequest, sentences, scenePromptMax, withStyle, type Outline, type WrittenScene } from '../src/lib/moviePlanSteps.ts';
+import { answerTokens, bibleText, checkScene, composePlan, existingSceneContext, inputChars, outlineMusicRequest, outlineRequest, outlineSceneContext, parseBible, parseOutline, parseReview, reviewRequest, reviewWindows, sceneRequest, sentences, textSize, scenePromptMax, withStyle, type Outline, type WrittenScene } from '../src/lib/moviePlanSteps.ts';
 
 const limits: SegmentLimits = { min: 2, max: 15, step: 0.5 };
 const base = (): MovieManifest => setBrief(newMovie('m1', 'Chase', 30, '16:9'), { story: 'Anna chases Ben through the city.' });
@@ -257,4 +257,18 @@ test('the wanted length and scene count: defaults, feasibility, a required count
   made = completeItem(made, 'seg-1', { outputId: '/o/1.mp4' });
   const kept = parse(JSON.stringify({ lore: 'L', segments: [seg(1, 5), seg(2, 5)] }), made, lim, 'suggest');
   assert.deepEqual(kept.outline!.plan.segments.map(s => s.seconds), [8, 12]);
+});
+
+test('Chinese, Japanese and Korean text counts as about one token a character, so requests still fit the window', () => {
+  assert.deepEqual([textSize('Anna runs'), textSize('アンナ'), textSize('한국어 a')], [9, 9, 11]);
+  const budget = (context: number, answer: number) => (context - answer - 256) * 3;
+  const o = outline(), long = '安娜在雨中奔跑。'.repeat(600);
+  o.plan.lore = long;
+  o.plan.segments = Array.from({ length: 30 }, (_, n) => ({ ...o.plan.segments[0], title: `場面${n}`, prompt: '安娜跑过街道，本在后面追。'.repeat(8) }));
+  const r = sceneRequest(outlineSceneContext(base(), o, 20, []), 4096);
+  assert.ok(textSize(r.system) + textSize(r.user) <= budget(4096, r.maxTokens), `${textSize(r.system) + textSize(r.user)}`);
+  assert.ok(r.user.includes('Story bible: 安娜') && r.user.includes('THIS SCENE 21 of 30'));
+  // The same request by plain length would have been taken for one that fits.
+  const m = setBrief(newMovie('m2', 'F', 30, '16:9'), { story: '雨'.repeat(6000) }), out = outlineRequest(m, limits, 'suggest');
+  assert.equal(out.size - out.chars, 12000);
 });
