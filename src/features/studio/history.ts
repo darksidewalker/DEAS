@@ -2,7 +2,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { isImageIntent, type JobIntent, type JobStatus } from '../../lib/jobs';
 import { lyingSigmaNode } from '../../lib/lyingSigma';
 import { safeOutputPrefix } from '../../lib/outputNaming';
-import type { RecipeAllowlist } from '../../lib/execution';
+import type { RunOptions, RecipeAllowlist } from '../../lib/execution';
+import { DRAFT_SESSION } from '../../lib/clipRefine';
 import { faceRefineStillNodes, isFaceRefineBlock } from '../../lib/sam3';
 import { defaultVideoOutput, isVideoEnhanceIntent, isVideoIntent, videoFrames } from '../../lib/videoIntent';
 import { aceDurationStep, aceMusicProfile, isAceMusicFlashIntent, isAceMusicIntent, isAceSettings, isMusicIntent, type AceStepMusicIntent } from '../../lib/musicIntent';
@@ -105,6 +106,8 @@ function restorableAce(intent:AceStepMusicIntent):boolean {
  return true;
 }
 
+/** Options controls of a run's model patches; `none` of a patch is its own off value. */
+export const patchesOf=(o:RunOptions|undefined)=>({attention:o?.attention?`a:${o.attention}`:o?.sage?`s:${o.sage}`:'',cache:o?.cache?.node??'' as const,threshold:o?.cache?.threshold??defaultOptions.threshold,compile:o?.compile??'',vae:o?.vaeTile?'tiled' as const:'full' as const,tile:o?.vaeTile??defaultOptions.tile});
 /** YuE2 records name no components (all-in-one checkpoint) or exactly the encoder and VAE of its separate files. */
 const restorableYueFiles=(d:unknown):boolean=>d===undefined||!!d&&typeof d==='object'&&Object.keys(d).length===2&&['textEncoder','vae'].every(k=>{const v=(d as Record<string,unknown>)[k];return typeof v==='string'&&!!v.trim();});
 /** Pure authoring projection; deliberately performs no discovery, uploads or execution. */
@@ -130,7 +133,7 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
  for(const l of intent.loras??[])if(!context.allow?.loras?.includes(l.name)||!context.models.some(m=>m.name===l.name))unavailable.push(`LoRA: ${l.name}`);
  for(const [field,value,list] of [['sampler',intent.sampler,context.allow?.samplers],['scheduler',intent.scheduler,context.allow?.schedulers]] as const)if(!list?.includes(value))unavailable.push(`${field}: ${value}`);
  const o=intent.options;
- const options:OptionsPref={...structuredClone(defaultOptions),attention:o?.attention?`a:${o.attention}`:o?.sage?`s:${o.sage}`:'',cache:o?.cache?.node??'',threshold:o?.cache?.threshold??defaultOptions.threshold,compile:o?.compile??'',vae:o?.vaeTile?'tiled':'full',tile:o?.vaeTile??defaultOptions.tile,
+ const options:OptionsPref={...structuredClone(defaultOptions),...patchesOf(o),
   // The intent's prefix is already resolved; feeding it back as a template would freeze date/seed.
   // The Options keep the user's live template instead (Workbench merges it on restore).
   sigmas:image?intent.sigmas?.join(', ')??'':'',
@@ -252,7 +255,9 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
    component(intent.h3.audioVae,'vae');
    if(intent.firstFrame||intent.lastFrame)unsupported.push('h3.frame fields');
    if(intent.h3.mode==='REF2VA')pipeline='ref2v';
-   for(const key of ['continuity','refmods'] as const)if(intent.h3[key])unsupported.push(`h3.${key}`);
+   // A kept draft (Post-Processing) is a storage switch, not a chain to continue: such a clip restores like any other.
+   const draft=intent.h3.continuity?.session===DRAFT_SESSION&&!intent.h3.continuity.sourceId;
+   for(const key of ['continuity','refmods'] as const)if(intent.h3[key]&&!(key==='continuity'&&draft))unsupported.push(`h3.${key}`);
    if(intent.h3.mode!=='REF2VA'){
     const first=intent.h3.references.find(r=>r.slot===0),last=intent.h3.references.find(r=>r.slot===1);
     if(first){source=resolve(first.image);pipeline='i2v';}if(last)lastFrame=resolve(last.image);

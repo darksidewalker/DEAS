@@ -173,8 +173,8 @@ pub(crate) fn footprint(graph: &Value, intent: &Value, roots: &[PathBuf]) -> Foo
             None => unresolved += 1,
         }
     }
-    let bounded = intent["streamDecode"] == Value::Bool(true)
-        || crate::jobs_clip_refine::is_clip_refine(intent);
+    let bounded =
+        intent["streamDecode"] == Value::Bool(true) || crate::jobs_clip_refine::streams(intent);
     Footprint {
         model_bytes: bytes,
         model_files: counted.len(),

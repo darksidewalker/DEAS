@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generationSettings, imageMetadataRows, parseMetadataJson } from '../src/lib/imageMetadata.ts';
+import { readFileSync } from 'node:fs';
 import { compileRecipe, type DiagnosticImageIntentV1 } from '../src/lib/execution.ts';
 
 const intent:DiagnosticImageIntentV1={recipeId:'checkpoint-text-to-image-diagnostic',version:1,positivePrompt:' forest  ',negativePrompt:'',checkpoint:'base.safetensors',seed:42,width:512,height:768,steps:2,cfg:7,sampler:'euler',scheduler:'normal',outputPrefix:'raw/test'};
@@ -120,7 +121,9 @@ test('legacy NaN cache metadata yields full H3 prompt and actual sampling/model 
  assert.equal(settings?.checkpoint,'H3/model.safetensors');assert.equal(settings?.steps,6);
  assert.equal(settings?.sampler,'euler');assert.equal(settings?.seed,4041897001);
  assert.deepEqual(settings?.loras,[{name:'H3/turbo.safetensors',strength:1}]);
- assert.equal(settings?.frameRate,24);assert.equal(settings?.frames,undefined);
+ assert.equal(settings?.frameRate,24);
+ // The Director got exactly 107 frames, a length H3 renders as it is (17k+5).
+ assert.equal(settings?.frames,107);
  assert.deepEqual(settings?.skipped,['video.intent']);
  const rows=imageMetadataRows(entries);
  assert.deepEqual(rows.find(([key])=>key==='prompt'),['prompt',positive]);
@@ -133,4 +136,38 @@ test('legacy token repair respects strings, escapes, boundaries and malformed/ov
  for(const invalid of ['{"x":NaNevil}','{"x":undefined}','{"x":Infinity}','{"x":NaN}; globalThis.pwned=true','x'.repeat(2*1024*1024+1)])assert.throws(()=>parseMetadataJson(invalid));
  const broken:[string,string][]=[['prompt','{"broken":NaN + 1}']];
  assert.deepEqual(imageMetadataRows(broken),broken);assert.equal(generationSettings(broken),null);
+});
+
+// Intents and the graphs jobs.rs compiled from them (dump_intent_dir_graphs), one with the RAM reserve node the submission puts in.
+const stages=JSON.parse(readFileSync(new URL('./fixtures/video-stages.json',import.meta.url),'utf8')) as Record<string,{intent:any;graph:Record<string,any>}>;
+const videoOf=(graph:unknown)=>generationSettings(metadata(graph))!;
+test('compiled H3 video graphs give back the shifts, files, options and every stage after sampling',()=>{
+ for(const name of ['h3all','h3regen','h3dedupe']){
+  const {intent,graph}=stages[name],found=videoOf(graph),{h3}=intent;
+  assert.deepEqual([found.frames,found.vae,found.textEncoder,found.loras],[intent.frames,intent.vae,intent.textEncoder,intent.loras??[]],name);
+  assert.deepEqual(found.video,{shiftVideo:h3.shiftVideo,shiftAudio:h3.shiftAudio,audioVae:h3.audioVae,inputScaling:'Fill and crop',...(intent.options?{options:intent.options}:{}),
+   latentUpscale:intent.latentUpscale??null,faceRefine:intent.faceRefine??null,videoPost:intent.videoPost},name);
+  assert.deepEqual(found.skipped,['video.intent'],name);
+ }
+});
+test('compiled Wan and streamed LTX graphs give back their second model and post stages; RelayVSR is named, not guessed',()=>{
+ const {intent:{wan},graph}=stages.wan,w=videoOf(graph);
+ assert.deepEqual(w.video,{shiftHigh:wan.shiftHigh,shiftLow:wan.shiftLow,refinerStep:wan.refinerStep,lowModel:wan.lowModel});
+ assert.deepEqual(w.skipped,['video.intent','videoPost.relayVsr']);
+ assert.deepEqual(videoOf(stages.ltx.graph).video,{videoPost:stages.ltx.intent.videoPost});
+});
+test('a stage that does not hang on this sampler, or exists twice, is never taken for a setting',()=>{
+ const clone=()=>structuredClone(stages.h3all.graph);
+ const other=clone();other.U.inputs.latent=['elsewhere',0];
+ assert.equal(videoOf(other).video?.latentUpscale,null);
+ const twice=clone();twice.U2=structuredClone(twice.U);
+ assert.equal(videoOf(twice).video?.latentUpscale,undefined);assert.ok(videoOf(twice).skipped?.includes('latentUpscale'));
+ const odd=clone();odd.FR.inputs.crop_factor=99;
+ assert.equal(videoOf(odd).video?.faceRefine,undefined);assert.ok(videoOf(odd).skipped?.includes('faceRefine'));
+ const preset=clone();preset.DRP.inputs.preset='loud';
+ assert.equal(videoOf(preset).video?.videoPost?.derope,undefined);assert.ok(videoOf(preset).skipped?.includes('videoPost.derope'));
+ // A continued clip's length is overlap plus new frames, a snapped one is the node's: both stay open.
+ const continued=clone();continued.D.inputs.timeline_data=JSON.stringify({continuity:{source_id:'a1'}});
+ assert.equal(videoOf(continued).frames,undefined);
+ const snapped=clone();snapped.D.inputs.duration=5;assert.equal(videoOf(snapped).frames,undefined);
 });

@@ -253,10 +253,14 @@ fn stage(id: &str, class: &str) -> &'static str {
         "DaSiWaH3HiResRegenerate" => "h3-regenerate",
         "DaSiWaH3TiledUpscale" | "LTXVLatentUpsampler" => "latent-upscale",
         "DaSiWaH3DeropePrepare" | "DaSiWaH3DeropeRecover" => "de-rope",
-        "DEAS_H3FaceRefine" | "DEAS_H3FaceRefineStreamSave" => "face-refine",
-        "DEAS_SAM3VideoWindow" | "SAM3_Detect" | "SAM3_VideoTrack" | "SAM3_TrackToMask" => {
-            "segmentation"
+        "DEAS_H3FaceRefine" | "DEAS_H3FaceRefineStreamSave" | "DEAS_H3FaceRefineSave" => {
+            "face-refine"
         }
+        "DEAS_H3FacePreview"
+        | "DEAS_SAM3VideoWindow"
+        | "SAM3_Detect"
+        | "SAM3_VideoTrack"
+        | "SAM3_TrackToMask" => "segmentation",
         "KSampler" | "KSamplerAdvanced" | "SamplerCustomAdvanced" => match id {
             "R5" => "image-refine",
             "DRK" => "de-rope",
@@ -507,6 +511,8 @@ mod tests {
             ("DRR", "DaSiWaH3DeropeRecover", "de-rope"),
             ("FR", "DEAS_H3FaceRefine", "face-refine"),
             ("7", "DEAS_H3FaceRefineStreamSave", "face-refine"),
+            ("7", "DEAS_H3FaceRefineSave", "face-refine"),
+            ("7", "DEAS_H3FacePreview", "segmentation"),
             ("B7", "DEAS_SourceVideoStreamSave", "save"),
             ("PM", "ImageUpscaleWithModel", "image-upscale"),
             ("R5", "KSampler", "image-refine"),

@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { CompiledRecipe, DiagnosticImageIntentV1 } from './execution';
-import type { H3ClipRefineIntentV1 } from './clipRefine';
+import type { H3ClipRefineIntentV1, H3DeropeIntentV1 } from './clipRefine';
+import type { H3FaceTracksIntentV1 } from './faceTracks';
 import type { H3FaceRefineIntentV1, Sam3MaskIntentV1, Sam3VideoMaskIntentV1 } from './sam3';
 import { type MusicIntentV1 } from './musicIntent';
 import { type H3Media, type H3JoinIntentV1, type VideoEnhanceIntentV1, type VideoIntentV1 } from './videoIntent';
@@ -76,10 +77,10 @@ export function runWorkbenchJob(baseUrl: string, intent: VideoIntentV1, admissio
 export function runWorkbenchJob(baseUrl: string, intent: VideoEnhanceIntentV1, admissionEpoch: number, ticket?: string): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: H3JoinIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: H3FaceRefineIntentV1, admissionEpoch: number): Promise<JobStatus>;
-export function runWorkbenchJob(baseUrl: string, intent: H3ClipRefineIntentV1, admissionEpoch: number): Promise<JobStatus>;
+export function runWorkbenchJob(baseUrl: string, intent: H3ClipRefineIntentV1 | H3DeropeIntentV1 | H3FaceTracksIntentV1, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: JobIntent, admissionEpoch: number): Promise<JobStatus>;
 export function runWorkbenchJob(baseUrl: string, intent: DiagnosticImageIntentV1, admissionEpoch: number): Promise<JobStatus>;
-export function runWorkbenchJob(baseUrl: string, intent: WorkbenchIntent | H3JoinIntentV1 | H3FaceRefineIntentV1 | H3ClipRefineIntentV1, admissionEpoch: number, ticket?: string): Promise<JobStatus> {
+export function runWorkbenchJob(baseUrl: string, intent: WorkbenchIntent | H3JoinIntentV1 | H3FaceRefineIntentV1 | H3ClipRefineIntentV1 | H3DeropeIntentV1 | H3FaceTracksIntentV1, admissionEpoch: number, ticket?: string): Promise<JobStatus> {
   if (!baseUrl.trim()) return Promise.reject(new Error('An explicit backend endpoint is required.'));
   if (pendingWorkbenchStop) return Promise.reject(new Error('Workbench Stop is in progress.'));
   pendingWorkbenchRuns.set(admissionEpoch, (pendingWorkbenchRuns.get(admissionEpoch) ?? 0) + 1);
@@ -158,7 +159,7 @@ export const checkMusicSource = (path: string): Promise<MusicSourceCheck> => nat
 export interface H3PreparedVideo { sourceId:string; filename:string; sha256:string; width:number; height:number; fps:number; seconds:number; hasAudio:boolean }
 export interface H3ImportedVideo { sourceId:string; width:number; height:number; modeFamily:'fl2va'|'ref2va' }
 export const prepareH3Video=(baseUrl:string,filename:string):Promise<H3PreparedVideo>=>native('native_h3_video_prepare',{baseUrl,filename});
-export interface H3Clip { importedVideo?:H3ImportedVideo; clipId: string; parent: string | null; frames: number | null; completed: number; /** The checkpoint's own continuity family (`mode_family` in the node pack's clip metadata). */ modeFamily?: 'fl2va' | 'ref2va'; /** Draft size and the text it was made with. */ width?: number; height?: number; prompt?: string; /** `startFrame`/`frames`: which part of the clip's timeline the file holds (a *New segment only* export is just what was added). */ export: { filename: string; subfolder: string; type: string; startFrame?: number; frames?: number } | null }
+export interface H3Clip { importedVideo?:H3ImportedVideo; clipId: string; parent: string | null; frames: number | null; completed: number; /** The checkpoint's own continuity family (`mode_family` in the node pack's clip metadata). */ modeFamily?: 'fl2va' | 'ref2va'; /** Draft size and the text it was made with. */ width?: number; height?: number; prompt?: string; /** Size of the saved draft on disk. */ bytes?: number; /** `startFrame`/`frames`: which part of the clip's timeline the file holds (a *New segment only* export is just what was added). */ export: { filename: string; subfolder: string; type: string; startFrame?: number; frames?: number } | null }
 /** Read-only DaSiWa continuity session listing (clips newest first). */
 /** One DaSiWa RefMod library entry (`models/refmods`), read-only. */
 export interface RefModEntry { name: string; kinds: ('image' | 'video' | 'audio')[]; description: string }
@@ -190,6 +191,8 @@ export const dialMakeStatus = (baseUrl: string, promptId: string): Promise<DialM
 export const readDialMakeModels = (baseUrl: string, modelsDir?: string): Promise<{ models: string[] }> => native('native_dial_make_models', { baseUrl, modelsDir });
 export const readLtxSession = (baseUrl: string, session: string): Promise<{ latestId: string | null; clips: H3Clip[] }> => native('native_ltx_session', { baseUrl, session });
 export const readH3Session = (baseUrl: string, session: string): Promise<{ latestId: string | null; clips: H3Clip[] }> => native('native_h3_session', { baseUrl, session });
+/** Removes one kept draft (never a clip of a Continuity session). */
+export const deleteH3Draft = (clipId: string): Promise<void> => native('native_h3_draft_delete', { clipId });
 export const submitDiagnosticJob = (planId: string): Promise<JobStatus> => native('native_job_submit', { planId, confirmed: true });
 export const readDiagnosticJobStatus = (jobId: string): Promise<JobStatus> => native('native_job_status', { jobId });
 export const readCurrentDiagnosticJob = (): Promise<JobStatus | null> => native('native_job_current', {});

@@ -1840,6 +1840,27 @@ fn h3_derope_second_pass_sits_behind_the_baseline_gate() {
     let g = compile(&chained).unwrap();
     assert!(g.get("DRL").is_none());
     assert_eq!(g["DRZ"]["inputs"]["steps"], 6);
+    assert_eq!(g["DRZ"]["inputs"]["model"], json!(["SS", 0]));
+    assert_eq!(g["DRG"]["inputs"]["model"], json!(["SS", 0]));
+    // At another strength the pass gets the rest to its own 1.0, whatever separator the name has.
+    for (strength, missing) in [(0.6, 0.4), (1.25, -0.25)] {
+        chained["loras"] = json!([{"name":"sub/h3_turbo.safetensors","strength":strength}]);
+        chained["videoPost"]["derope"]["lora"] = json!("sub\\h3_turbo.safetensors");
+        let g = compile(&chained).unwrap();
+        assert_eq!(g["DRL"]["inputs"]["strength_model"], json!(missing));
+        assert_eq!(g["DRL"]["inputs"]["model"], json!(["SS", 0]));
+        assert_eq!(g["DRG"]["inputs"]["model"], json!(["DRL", 0]));
+    }
+    // A copy under another name counts once the caller knows it is the same file.
+    chained["loras"] = json!([{"name":"copy.safetensors","strength":1.0},{"name":"style.safetensors","strength":0.5}]);
+    let mut g = compile(&chained).unwrap();
+    assert_eq!(g["DRL"]["inputs"]["strength_model"], json!(1.0));
+    settle_derope_lora(&mut g, &chained["loras"], |_, other| {
+        other == "copy.safetensors"
+    })
+    .unwrap();
+    assert!(g.get("DRL").is_none());
+    assert_eq!(g["DRG"]["inputs"]["model"], json!(["SS", 0]));
 
     // Generation model: 25 steps on the generation scheduler unless the owner marks the chain
     // distilled. The step count alone decides nothing (the fixture runs 4 steps).
@@ -1896,6 +1917,48 @@ fn h3_derope_second_pass_sits_behind_the_baseline_gate() {
     let mut ltx_intent = ltx();
     ltx_intent["videoPost"] = i["videoPost"].clone();
     assert!(compile(&ltx_intent).unwrap_err().contains("derope"));
+}
+
+#[test]
+fn the_last_face_pass_is_saved_without_a_second_frame_batch() {
+    use crate::jobs_face_refine::{save_without_copy, REFINE_SAVER};
+    let mut i = h3();
+    i["faceRefine"] = face_block();
+    let before = compile(&i).unwrap();
+    let mut g = before.clone();
+    save_without_copy(&mut g);
+    assert!(g.get("FR").is_none() && g.get("PG").is_none());
+    assert_eq!(g["7"]["class_type"], REFINE_SAVER);
+    let inputs = &g["7"]["inputs"];
+    // Everything of the face pass and of the saver, on the generation's own frames and sound.
+    for (key, value) in before["FR"]["inputs"].as_object().unwrap() {
+        assert_eq!(&inputs[key], value, "{key}");
+    }
+    for key in ["codec", "container", "quality", "filename_prefix", "seed"] {
+        assert_eq!(inputs[key], before["7"]["inputs"][key], "{key}");
+    }
+    assert_eq!(inputs["images"], json!(["SD", 0]));
+    assert_eq!(inputs["baseline"], json!(["B7", 1]));
+    assert_eq!(g["B7"], before["B7"]);
+    assert_eq!(g["P"], before["P"]);
+    // Anything after the faces needs them as frames.
+    let unchanged = |i: &Value| {
+        let before = compile(i).unwrap();
+        let mut g = before.clone();
+        save_without_copy(&mut g);
+        assert_eq!(g, before);
+    };
+    let mut upscaled = i.clone();
+    upscaled["latentUpscale"] =
+        json!({"model":"minimax_h3_latent_upscaler.safetensors","scale":2,"steps":3,"denoise":0.3});
+    unchanged(&upscaled);
+    let mut post = i.clone();
+    post["videoPost"] = json!({"upscaleModel":"x2.safetensors"});
+    unchanged(&post);
+    let mut animated = i.clone();
+    animated["output"] = json!({"codec":"Auto","container":"Animated WebP","bitDepth":"Auto","quality":20,"audioCodec":"Auto","audioBitrate":"192k","saveFirstFrame":false,"saveLastFrame":false});
+    unchanged(&animated);
+    unchanged(&h3());
 }
 
 #[test]

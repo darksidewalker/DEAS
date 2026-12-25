@@ -3695,7 +3695,7 @@ impl Jobs {
             if video
                 && intent["streamDecode"] != true
                 && !crate::jobs_video_post::is_enhance(&intent)
-                && !crate::jobs_clip_refine::is_clip_refine(&intent)
+                && !crate::jobs_clip_refine::streams(&intent)
                 && (intent.get("videoPost").is_some() || intent.get("faceRefine").is_some() || intent.get("latentUpscale").is_some())
                 && !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!("DEAS_VideoPostprocessGate")))
             {
@@ -3719,6 +3719,15 @@ impl Jobs {
                 // Node pack < 0.5.73: no memory saver node; the graph keeps the native chunking.
                 if !listed("DaSiWa_RelayVSRMemorySaver") {
                     crate::jobs_video_post::drop_relay_memory_saver(&mut graph);
+                }
+            }
+            if video {
+                let listed = |n: &str| allow["nodes"].as_array().is_some_and(|l| l.contains(&json!(n)));
+                if intent.get("skip").is_some() && !listed(crate::jobs_face_refine::PREVIEW_NODE) {
+                    return Err("Leaving out faces needs the updated DEAS face adapter. Restart the backend once to install it".into());
+                }
+                if listed(crate::jobs_face_refine::REFINE_SAVER) {
+                    crate::jobs_face_refine::save_without_copy(&mut graph);
                 }
             }
             if video {
@@ -4001,6 +4010,19 @@ impl Jobs {
                 }
             }
             local_models.validate()?;
+            if graph.get("DRL").is_some() && !local_models.roots.is_empty() {
+                // The compiler compared names; the files say whether a renamed copy is the same LoRA.
+                let (roots, loras) = (local_models.roots.clone(), intent["loras"].clone());
+                graph = tokio::task::spawn_blocking(move || {
+                    crate::jobs_video::settle_derope_lora(&mut graph, &loras, |a, b| {
+                        crate::jobs_video::same_lora_name(a, b)
+                            || crate::downloads::models::same_selected_file(&roots, "loras", a, b)
+                    })
+                    .map(|()| graph)
+                })
+                .await
+                .map_err(|_| "De-rope LoRA comparison stopped")??;
+            }
             preview::bind_nodes(&mut graph, &id);
             let plan = Plan {
                 id: id.clone(),
@@ -4657,6 +4679,7 @@ pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, St
                 | "DEAS_LTXStreamVideoSave"
                 | "DEAS_WanStreamVideoSave"
                 | "DEAS_H3FaceRefineStreamSave"
+                | "DEAS_H3FaceRefineSave"
                 | "DEAS_VideoPostStreamSave"
         )
     ) {
@@ -4877,6 +4900,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                                             | "DEAS_LTXStreamVideoSave"
                                             | "DEAS_WanStreamVideoSave"
                                             | "DEAS_H3FaceRefineStreamSave"
+                                            | "DEAS_H3FaceRefineSave"
                                             | "DEAS_VideoPostStreamSave"
                                     )
                                 ) || o["format"]
@@ -5758,6 +5782,9 @@ async fn read_continuity_session(
             }
             if let Some(prompt) = c["prompt"].as_str().filter(|p| p.encode_utf16().count() <= 16384) {
                 clip["prompt"] = json!(prompt);
+            }
+            if let Some(bytes) = c["latent_bytes"].as_u64() {
+                clip["bytes"] = json!(bytes);
             }
             // ClipStore lists provenance at the clip root; its clip_id is the backend's VAE cache identity.
             let provenance = &c["provenance"];

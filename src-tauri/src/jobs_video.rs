@@ -252,7 +252,7 @@ pub(crate) fn stream_candidate(i: &Value) -> bool {
 
 /// The fused bounded decode-to-encoder savers (P-02a–c): `streamDecode` on a row without a TVE chain.
 pub(crate) fn stream_decode(i: &Value) -> bool {
-    crate::jobs_clip_refine::is_clip_refine(i)
+    crate::jobs_clip_refine::streams(i)
         || (i["streamDecode"] == true && i.get("videoPost").is_none())
 }
 
@@ -282,6 +282,8 @@ pub(crate) fn is_video(intent: &Value) -> bool {
         || crate::jobs_video_post::is_enhance(intent)
         || is_join(intent)
         || crate::jobs_face_refine::is_face_refine(intent)
+        || crate::jobs_face_refine::is_face_tracks(intent)
+        || crate::jobs_derope::is_derope(intent)
         || crate::jobs_clip_refine::is_clip_refine(intent)
 }
 
@@ -2147,6 +2149,12 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     if crate::jobs_face_refine::is_face_refine(i) {
         return crate::jobs_face_refine::compile(i);
     }
+    if crate::jobs_face_refine::is_face_tracks(i) {
+        return crate::jobs_face_refine::compile_tracks(i);
+    }
+    if crate::jobs_derope::is_derope(i) {
+        return crate::jobs_derope::compile(i);
+    }
     if crate::jobs_clip_refine::is_clip_refine(i) {
         return crate::jobs_clip_refine::compile(i);
     }
@@ -2278,7 +2286,7 @@ fn input_image(g: &mut Value, id: &str, name: &Value, w: &Value, h: &Value) -> V
     json!([scaled, 0])
 }
 
-fn decode(g: &mut Value, id: &str, samples: Value, vae: Value, i: &Value) {
+pub(crate) fn decode(g: &mut Value, id: &str, samples: Value, vae: Value, i: &Value) {
     g[id] = match i["options"]["vaeTile"].as_u64() {
         Some(t) => {
             json!({"class_type":"VAEDecodeTiled","inputs":{"samples":samples,"vae":vae,"tile_size":t,"overlap":64,"temporal_size":64,"temporal_overlap":8}})
@@ -2368,7 +2376,7 @@ pub(crate) fn baseline_combine(
 }
 
 /// Optional TVE chain after the decode: returns (combine images, combine frame rate, combine audio).
-fn post(
+pub(crate) fn post(
     g: &mut Value,
     images: Value,
     frame_rate: Value,
@@ -2934,30 +2942,71 @@ fn wan(i: &Value) -> Result<Value, String> {
     Ok(g)
 }
 
-/// H3 sigma schedule as `Z` (shifted `BasicScheduler`, or the distilled family's own sigma node
-/// reading the stored schedule); returns the model link the guiders sample.
+/// Settles the De-rope pass LoRA `DRL` against the generation LoRAs, whose patches the pass inherits:
+/// `same` says whether two names are one file. LoRA patches add up, so the loader keeps only the
+/// strength missing to 1.0 (negative after a stronger generation) and goes when nothing is missing.
+pub(crate) fn settle_derope_lora(
+    g: &mut Value,
+    loras: &Value,
+    same: impl Fn(&str, &str) -> bool,
+) -> Result<(), String> {
+    let Some(name) = g["DRL"]["inputs"]["lora_name"].as_str() else {
+        return Ok(());
+    };
+    let carried: f64 = loras
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| l["name"].as_str().is_some_and(|other| same(name, other)))
+        .filter_map(|l| l["strength"].as_f64())
+        .sum();
+    let missing = ((1.0 - carried) * 1e6).round() / 1e6;
+    if missing != 0.0 {
+        g["DRL"]["inputs"]["strength_model"] = json!(missing);
+        return Ok(());
+    }
+    let nodes = g.as_object_mut().ok_or("Malformed De-rope graph")?;
+    let source = nodes.remove("DRL").unwrap()["inputs"]["model"].clone();
+    for node in nodes.values_mut() {
+        for input in node["inputs"].as_object_mut().into_iter().flatten() {
+            if *input.1 == json!(["DRL", 0]) {
+                *input.1 = source.clone();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// ComfyUI lists one file as `a/b` or `a\b`, depending on the system.
+pub(crate) fn same_lora_name(a: &str, b: &str) -> bool {
+    a.replace('\\', "/") == b.replace('\\', "/")
+}
+
 /// De-rope second pass (MAINodes Motion Lab via DaSiWa De-rope Prepare/Recover): hold the hot motion
 /// spans of the baseline, re-render them at partial denoise, drop the holds; Prepare also moves the
 /// Director's frame-indexed keyframes onto the slowed clock. Feeds the post gate, so
 /// the baseline saver runs first; the result keeps the baseline audio (Motion Lab's reference_mix 1).
-fn derope(g: &mut Value, images: Value, audio: Value, model: Value, d: &Value, i: &Value) -> Value {
+/// `source` = the latent the baseline `images` belong to, and the conditioning of the pass.
+pub(crate) fn derope(
+    g: &mut Value,
+    images: Value,
+    audio: Value,
+    model: Value,
+    source: (Value, Value),
+    d: &Value,
+    i: &Value,
+) -> Value {
     // The owner declares a distilled generation chain (turbo checkpoint or a turbo LoRA in the
     // generation LoRAs): it then gets Motion Lab's turbo schedule on that same chain. The step count
     // is no evidence of distillation.
     let distilled = d["distilled"] == true;
-    let in_chain = |name: &Value| {
-        i["loras"]
-            .as_array()
-            .is_some_and(|l| l.iter().any(|x| &x["name"] == name))
-    };
     let (model, steps, scheduler) = match d.get("lora") {
-        // Motion Lab's turbo pass: 6 total steps on beta, of which inject × 6 run. A LoRA the
-        // generation chain already carries is not stacked a second time.
-        Some(lora) if !in_chain(lora) => {
+        // Motion Lab's turbo pass: 6 total steps on beta, of which inject × 6 run. The pass runs the
+        // LoRA at 1.0 in all: what the generation chain already carries of it is not added again.
+        Some(lora) => {
             g["DRL"] = json!({"class_type":"LoraLoaderModelOnly","inputs":{"model":model,"lora_name":lora,"strength_model":1.0}});
             (json!(["DRL", 0]), 6, json!("beta"))
         }
-        Some(_) => (model, 6, json!("beta")),
         None if distilled => (model, 6, json!("beta")),
         None => (model, 25, i["scheduler"].clone()),
     };
@@ -2971,8 +3020,8 @@ fn derope(g: &mut Value, images: Value, audio: Value, model: Value, d: &Value, i
         model
     };
 
-    g["DRP"] = json!({"class_type":"DaSiWaH3DeropePrepare","inputs":{"images":images.clone(),"samples":["SP",0],"vae":["V",0],
-        "preset":d["preset"],"frame_rate":i["frameRate"],"audio":audio,"audio_vae":["AV",0],"conditioning":["G",0],
+    g["DRP"] = json!({"class_type":"DaSiWaH3DeropePrepare","inputs":{"images":images.clone(),"samples":source.0,"vae":["V",0],
+        "preset":d["preset"],"frame_rate":i["frameRate"],"audio":audio,"audio_vae":["AV",0],"conditioning":source.1,
         // A continuation's keyframes index the sampled clip, not the decoded timeline/window.
         "keep_keyframes":!c_source(&i["h3"])}});
     g["DRZ"] = json!({"class_type":"BasicScheduler","inputs":{"model":model,"scheduler":scheduler,"steps":steps,"denoise":1.0}});
@@ -2986,9 +3035,12 @@ fn derope(g: &mut Value, images: Value, audio: Value, model: Value, d: &Value, i
         g["DRR"]["inputs"]["baseline"] = images;
         g["DRR"]["inputs"]["keep_background"] = json!(true);
     }
+    settle_derope_lora(g, &i["loras"], same_lora_name).expect("the graph is an object");
     json!(["DRR", 0])
 }
 
+/// H3 sigma schedule as `Z` (shifted `BasicScheduler`, or the distilled family's own sigma node
+/// reading the stored schedule); returns the model link the guiders sample.
 pub(crate) fn h3_schedule(
     g: &mut Value,
     model: Value,
@@ -3167,7 +3219,16 @@ fn h3(i: &Value) -> Value {
     };
     // De-rope re-renders the whole clip, so it runs before face refinement and the TVE chain.
     if let Some(d) = derope_block {
-        frames = derope(&mut g, frames, audio.clone(), sampling.clone(), d, i);
+        let source = (json!(["SP", 0]), json!(["G", 0]));
+        frames = derope(
+            &mut g,
+            frames,
+            audio.clone(),
+            sampling.clone(),
+            source,
+            d,
+            i,
+        );
     }
     if window && !upscale {
         // Back to the new segment before face refinement; the segment decode carries its audio.
@@ -3356,8 +3417,11 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
         // Model-free assembly: the pack nodes ride H3_CONTINUITY_NODES evidence; no models/files needed.
         return Vec::new();
     }
-    if crate::jobs_face_refine::is_face_refine(i) {
+    if crate::jobs_face_refine::is_face_refine(i) || crate::jobs_face_refine::is_face_tracks(i) {
         return crate::jobs_face_refine::requirements(i);
+    }
+    if crate::jobs_derope::is_derope(i) {
+        return crate::jobs_derope::requirements(i);
     }
     if crate::jobs_clip_refine::is_clip_refine(i) {
         return crate::jobs_clip_refine::requirements(i);
