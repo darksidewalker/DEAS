@@ -211,14 +211,8 @@ fn fresh_names(film: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 pub fn mix(req: &MixRequest, cancel: &AtomicBool) -> Result<MixResult, String> {
     let p = plan(req)?;
     let ext = extension(&p.film);
-    let partial = p.film.with_file_name(format!(
-        ".{}.mix-{}.partial.{ext}",
-        p.film
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("film"),
-        std::process::id()
-    ));
+    let folder = p.film.parent().ok_or_else(|| fail("MOVIE_MIX_WRITE"))?;
+    let partial = crate::publish::partial(folder, "mix", &ext);
     let mut command = Command::new("ffmpeg");
     command.args(args(&p, &partial));
     let _ = std::fs::remove_file(&partial);
@@ -238,23 +232,13 @@ pub fn mix(req: &MixRequest, cancel: &AtomicBool) -> Result<MixResult, String> {
             fail("MOVIE_MIX_FFMPEG")
         });
     }
-    // Publish without ever replacing a file: a hard link fails when the name exists, then the next name is tried.
-    for target in fresh_names(&p.film) {
-        match std::fs::hard_link(&partial, &target) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&partial);
-                return Ok(MixResult {
-                    path: target.to_string_lossy().into_owned(),
-                    seconds: p.seconds,
-                    ducked: p.has_audio && p.duck_db > 0.0,
-                });
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
-        }
-    }
-    let _ = std::fs::remove_file(&partial);
-    Err(fail("MOVIE_MIX_WRITE"))
+    let target = crate::publish::publish(&partial, fresh_names(&p.film))
+        .ok_or_else(|| fail("MOVIE_MIX_WRITE"))?;
+    Ok(MixResult {
+        path: target.to_string_lossy().into_owned(),
+        seconds: p.seconds,
+        ducked: p.has_audio && p.duck_db > 0.0,
+    })
 }
 fn report(code: &str) {
     crate::logs::push(

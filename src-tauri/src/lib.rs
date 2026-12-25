@@ -111,6 +111,7 @@ pub use hardware::native_detect_hardware;
 pub mod monitoring;
 pub use monitoring::native_monitoring_sample;
 pub mod projects;
+mod publish;
 pub use projects::{
     native_project_close, native_project_close_notice, native_project_create,
     native_project_export_package, native_project_import_image, native_project_import_package,

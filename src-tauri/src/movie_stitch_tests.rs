@@ -188,3 +188,38 @@ fn a_real_stitch_crossfades_and_cuts_and_never_overwrites() {
         .to_string_lossy()
         .contains("partial")));
 }
+
+/// A film that could not get its name is kept, and the next try leaves it alone.
+#[test]
+fn the_next_try_does_not_delete_a_film_that_was_kept() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (
+        clip(dir.path(), "a.mp4", 1.0, false),
+        clip(dir.path(), "b.mp4", 1.0, false),
+    );
+    for name in fresh_names(&a) {
+        std::fs::write(name, b"taken").unwrap();
+    }
+    let req = StitchRequest {
+        clips: [&a, &b]
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+        blends: vec![None],
+    };
+    for tries in 1..=2 {
+        assert_eq!(
+            stitch(&req, &AtomicBool::new(false)),
+            Err("MOVIE_STITCH_WRITE".into())
+        );
+        let kept = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".partial."))
+            .count();
+        assert_eq!(kept, tries);
+    }
+}

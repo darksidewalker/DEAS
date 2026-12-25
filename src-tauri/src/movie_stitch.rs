@@ -221,8 +221,8 @@ fn fresh_names(first: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 pub fn stitch(req: &StitchRequest, cancel: &AtomicBool) -> Result<StitchResult, String> {
     let p = plan(req)?;
     let first = p.clips[0].path.clone();
-    let partial = first.with_file_name(format!(".film-{}.partial.mp4", std::process::id()));
-    let _ = std::fs::remove_file(&partial);
+    let folder = first.parent().ok_or_else(|| fail("MOVIE_STITCH_WRITE"))?;
+    let partial = crate::publish::partial(folder, "film", "mp4");
     let mut command = Command::new("ffmpeg");
     command.args(args(&p, &partial));
     let result = run_tool(
@@ -241,21 +241,12 @@ pub fn stitch(req: &StitchRequest, cancel: &AtomicBool) -> Result<StitchResult, 
             fail("MOVIE_STITCH_FFMPEG")
         });
     }
-    for target in fresh_names(&first) {
-        match std::fs::hard_link(&partial, &target) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&partial);
-                return Ok(StitchResult {
-                    path: target.to_string_lossy().into_owned(),
-                    seconds: (p.seconds * 1000.0).round() / 1000.0,
-                });
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
-        }
-    }
-    let _ = std::fs::remove_file(&partial);
-    Err(fail("MOVIE_STITCH_WRITE"))
+    let target = crate::publish::publish(&partial, fresh_names(&first))
+        .ok_or_else(|| fail("MOVIE_STITCH_WRITE"))?;
+    Ok(StitchResult {
+        path: target.to_string_lossy().into_owned(),
+        seconds: (p.seconds * 1000.0).round() / 1000.0,
+    })
 }
 #[tauri::command]
 pub async fn native_movie_stitch(request: StitchRequest) -> Result<StitchResult, String> {

@@ -542,19 +542,10 @@ pub fn run(
             },
         );
     }
-    for name in fresh_names(target) {
-        match std::fs::hard_link(&partial, &name) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&partial);
-                progress(1.0);
-                return Ok(name);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => break,
-        }
-    }
-    let _ = std::fs::remove_file(&partial);
-    Err(fail("TVE_FINISH_WRITE"))
+    let name = crate::publish::publish(&partial, fresh_names(target))
+        .ok_or_else(|| fail("TVE_FINISH_WRITE"))?;
+    progress(1.0);
+    Ok(name)
 }
 
 /// One still of the finished film at `at` seconds into clip `index` (after its trim start), watermark included.

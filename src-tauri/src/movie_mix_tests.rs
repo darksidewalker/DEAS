@@ -301,3 +301,32 @@ fn reads_a_tracks_length_and_refuses_what_is_not_music() {
         Err("MOVIE_MIX_MUSIC".into())
     );
 }
+
+/// A mix that could not get its name is kept, and the next try leaves it alone.
+#[test]
+fn the_next_try_does_not_delete_a_mix_that_was_kept() {
+    if !ffmpeg() {
+        return;
+    }
+    let d = private();
+    let (film, music) = fixture(d.path(), true);
+    for name in fresh_names(&film) {
+        std::fs::write(name, b"taken").unwrap();
+    }
+    for tries in 1..=2 {
+        assert_eq!(
+            mix(
+                &request(&film, &music, 0.0, 0.0, 0.0),
+                &AtomicBool::new(false)
+            )
+            .map(|r| r.path),
+            Err("MOVIE_MIX_WRITE".into())
+        );
+        let kept = std::fs::read_dir(d.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".partial."))
+            .count();
+        assert_eq!(kept, tries);
+    }
+}

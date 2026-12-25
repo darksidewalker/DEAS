@@ -382,7 +382,7 @@ pub fn stitch(
             }
         }
         let filter = graph(&p, labels);
-        let partial = folder.join(format!(".grid-video-{}.partial.mp4", std::process::id()));
+        let partial = crate::publish::partial(folder, "grid-video", "mp4");
         let mut last = "GRID_VIDEO_FFMPEG".to_string();
         for encoder in available {
             let _ = std::fs::remove_file(&partial);
@@ -392,10 +392,11 @@ pub fn stitch(
                 .args(args(&p, encoder, &filter, &partial));
             match run_tool(command, Duration::from_secs(3600), cancel, None) {
                 Ok(_) => {
-                    let target = folder.join(&req.output);
-                    let linked = std::fs::hard_link(&partial, &target);
-                    let _ = std::fs::remove_file(&partial);
-                    linked.map_err(|_| "GRID_VIDEO_OUTPUT".to_string())?;
+                    let target = crate::publish::publish(
+                        &partial,
+                        std::iter::once(folder.join(&req.output)),
+                    )
+                    .ok_or_else(|| "GRID_VIDEO_OUTPUT".to_string())?;
                     return Ok(GridVideoResult {
                         path: target.to_string_lossy().into_owned(),
                         encoder: encoder.into(),
