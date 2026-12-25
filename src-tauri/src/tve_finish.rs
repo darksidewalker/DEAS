@@ -7,7 +7,7 @@
 //! stitch (`movie_stitch.rs`) and the TVE source inspection.
 use crate::media_job::{export, preview_file, JobSlot, JobStatus, Made};
 use crate::video_post::{
-    complete, inspect_source, leave_holes, run_encode, run_probe, stream_facts,
+    complete, inspect_source, leave_holes, run_encode, run_probe, run_tool, stream_facts,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -361,6 +361,11 @@ fn watermark_chain(w: &Watermark, index: usize, width: u32) -> (String, String) 
     )
 }
 
+/// Gives the silence of `apad` a clock. If the used part of a clip has no sound at all (it ended earlier, or the file broke off),
+/// that silence has no timestamps, and `concat` then adds more of it without end: FFmpeg 9.1 hangs, older versions also fill the
+/// memory, some at more than a gigabyte a second.
+const CLOCK: &str = "asetpts='if(isnan(PTS),N/SR/TB,PTS)'";
+
 /// The re-encode filter graph; outputs `[vout]` and `[aout]`.
 pub fn graph(p: &Plan) -> String {
     let (w, h) = (p.verdict.width, p.verdict.height);
@@ -373,7 +378,7 @@ pub fn graph(p: &Plan) -> String {
             "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={rate},format=yuv420p,setsar=1,settb=AVTB[v{i}]"
         ));
         g.push(if clip.audio && info.has_audio {
-            format!("[{i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={length:.3}[a{i}]")
+            format!("[{i}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad=whole_dur={length:.3},{CLOCK}[a{i}]")
         } else {
             format!("aevalsrc=0|0:c=stereo:s=48000:d={length:.3},aformat=sample_fmts=fltp[a{i}]")
         });
@@ -421,19 +426,42 @@ pub(crate) fn os(items: &[&str]) -> Vec<std::ffi::OsString> {
     items.iter().map(Into::into).collect()
 }
 
+/// The input options for the used part of a clip. No jump to the very start: in a WebM that broke off, FFmpeg up to 7.1 then finds
+/// no pictures at all.
+fn part_args(clip: &FinishClip) -> Vec<std::ffi::OsString> {
+    let mut a = Vec::new();
+    let start = format!("{:.3}", clip.start);
+    if start != "0.000" {
+        a.extend(os(&["-ss", &start]));
+    }
+    a.extend(os(&["-t", &format!("{:.3}", clip.end - clip.start), "-i"]));
+    a.push(PathBuf::from(&clip.path).into());
+    a
+}
+
+/// Whether the used part of a clip has a picture. A file that broke off still states its full length, and a sound can be longer
+/// than its picture. If the check itself fails, for example on a slow disk, the export decides.
+fn shows_a_picture(clip: &FinishClip, cancel: &AtomicBool) -> Result<bool, String> {
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+    command
+        .args(["-nostdin", "-v", "quiet", "-protocol_whitelist", "file"])
+        .args(part_args(clip))
+        .args(["-map", "0:v:0", "-frames:v", "1", "-f", "framecrc", "-"]);
+    match run_tool(command, Duration::from_secs(120), cancel, None) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out)
+            .lines()
+            .any(|l| !l.starts_with('#') && !l.trim().is_empty())),
+        Err(e) if e.starts_with("AUDIO_CANCELLED") || e.starts_with("VIDEO_TOOL_MISSING") => Err(e),
+        Err(_) => Ok(true),
+    }
+}
+
 pub fn encode_args(p: &Plan, progress: &Path, output: &Path) -> Vec<std::ffi::OsString> {
     let mut a = os(&HEAD);
     a.push("-progress".into());
     a.push(progress.into());
     for (clip, _) in &p.clips {
-        a.extend(os(&[
-            "-ss",
-            &format!("{:.3}", clip.start),
-            "-t",
-            &format!("{:.3}", clip.end - clip.start),
-            "-i",
-        ]));
-        a.push(PathBuf::from(&clip.path).into());
+        a.extend(part_args(clip));
     }
     if let Some(w) = &p.watermark {
         a.push("-i".into());
@@ -451,6 +479,11 @@ pub fn encode_args(p: &Plan, progress: &Path, output: &Path) -> Vec<std::ffi::Os
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
     ]));
     a.extend(os(&leave_holes()));
+    // Never needed by a good export: an end for one that would not stop by itself.
+    a.extend(os(&[
+        "-t",
+        &format!("{:.3}", p.verdict.seconds * 1.1 + 5.0),
+    ]));
     a.extend(os(&CLEAN));
     a.extend(os(&["-movflags", "+faststart", "-f", "mp4", "-n"]));
     a.push(output.into());
@@ -506,6 +539,17 @@ pub fn run(
     let list = tempfile::NamedTempFile::new().map_err(|_| fail("TVE_FINISH_WRITE"))?;
     if p.verdict.mode == "copy" {
         std::fs::write(list.path(), concat_list(p)).map_err(|_| fail("TVE_FINISH_WRITE"))?;
+    } else {
+        for (clip, _) in &p.clips {
+            match shows_a_picture(clip, cancel) {
+                Ok(true) => {}
+                Ok(false) => return Err(fail("TVE_FINISH_CLIP")),
+                Err(e) if e.starts_with("VIDEO_TOOL_MISSING") => {
+                    return Err(fail("TVE_FINISH_TOOL"))
+                }
+                Err(_) => return Err(fail("TVE_FINISH_CANCELLED")),
+            }
+        }
     }
     export(
         "TVE_FINISH",

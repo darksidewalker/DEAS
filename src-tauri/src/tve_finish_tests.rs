@@ -276,6 +276,10 @@ fn the_graph_trims_silences_overlays_and_strips_metadata() {
     assert!(g.contains("aevalsrc=0|0:c=stereo:s=48000:d=2.500"), "{g}");
     assert!(g.contains("[1:a:0]aresample=48000"), "{g}");
     assert!(
+        g.contains("apad=whole_dur=3.000,asetpts='if(isnan(PTS),N/SR/TB,PTS)'[a1]"),
+        "{g}"
+    );
+    assert!(
         g.contains("fps=24/1"),
         "the first clip's rate is the film's: {g}"
     );
@@ -293,6 +297,10 @@ fn the_graph_trims_silences_overlays_and_strips_metadata() {
     assert!(
         joined.contains("-ss 1.000 -t 2.500 -i /v/a.mp4"),
         "{joined}"
+    );
+    assert!(
+        joined.contains("-t 3.000 -i /v/b.mp4") && !joined.contains("-ss 0.000"),
+        "no jump to the very start: {joined}"
     );
     assert!(
         joined.contains("-map_metadata -1 -map_chapters -1 -fflags +bitexact"),
@@ -670,6 +678,72 @@ fn an_export_that_lost_much_of_a_clip_fails() {
         .file_name()
         .to_string_lossy()
         .contains("partial")));
+}
+
+#[test]
+fn a_part_that_is_missing_from_the_file_is_refused_before_the_export() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let good = clip(dir.path(), "good.mkv", 4.0, "320x176", false);
+    let bytes = std::fs::read(&good).unwrap();
+    let cut = dir.path().join("cut.mkv");
+    std::fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+    let go = AtomicBool::new(false);
+    let part = |path: &Path, start: f64, end: f64| FinishClip {
+        start,
+        end,
+        ..whole(path.to_str().unwrap(), 4.0)
+    };
+    assert_eq!(shows_a_picture(&part(&good, 3.0, 4.0), &go), Ok(true));
+    assert_eq!(shows_a_picture(&part(&cut, 0.0, 1.0), &go), Ok(true));
+    assert_eq!(shows_a_picture(&part(&cut, 3.0, 4.0), &go), Ok(false));
+    let out = dir.path().join("out.mp4");
+    let export = |clip: FinishClip, cancel: bool| {
+        let p = plan(&request(vec![clip, part(&good, 0.0, 1.0)])).unwrap();
+        assert_eq!(p.verdict.mode, "encode");
+        run(&p, &out, &AtomicBool::new(cancel), &mut |_| {})
+    };
+    assert_eq!(
+        export(part(&cut, 3.0, 4.0), false),
+        Err("TVE_FINISH_CLIP".into())
+    );
+    assert_eq!(
+        export(part(&good, 3.0, 4.0), true),
+        Err("TVE_FINISH_CANCELLED".into())
+    );
+    assert!(!out.exists());
+    assert!(export(part(&good, 3.0, 4.0), false).is_ok());
+}
+
+#[test]
+fn a_part_after_the_end_of_the_sound_is_joined_with_silence() {
+    if !ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let good = clip(dir.path(), "good.mp4", 4.0, "320x176", false);
+    let short = dir.path().join("short.mp4");
+    let o = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&good)
+        .args(["-af", "atrim=end=1", "-c:v", "copy", "-c:a", "aac"])
+        .arg(&short)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let part = |path: &Path| FinishClip {
+        start: 2.0,
+        end: 3.0,
+        ..whole(path.to_str().unwrap(), 4.0)
+    };
+    let p = plan(&request(vec![part(&short), part(&good)])).unwrap();
+    let out = dir.path().join("out.mp4");
+    let made = run(&p, &out, &AtomicBool::new(false), &mut |_| {}).unwrap();
+    let facts = stream_facts(&made, "v:0").unwrap();
+    // Not checked upwards: FFmpeg 4.4 holds the last picture too long here, with or without a second clip.
+    assert!(facts.packets >= 47, "{}", facts.packets);
 }
 
 #[test]
