@@ -26,6 +26,8 @@
 - **Fixed: a damaged folder settings file looked like empty folders, and *Save folders* overwrote it.** The fields now stay locked, the reason is shown and *Retry* reads the file again.
 - **Fixed: after *Move environment…* all model favorites, notes and tags were gone from the Library**, and pictures and videos showed no stars, tags or notes. They now move along.
 - **Fixed: a new output could already have stars, notes and a *posted* mark.** They belonged to a deleted file with the same name. They now wait for that file and return when it is restored.
+- **Fixed: Retry in Chat deleted the old answer before there was a new one.** With the LLM server off, the good answer, its prompt and the link to its picture were gone. The old answer now stays until the new one is there.
+- **Fixed: renaming or pinning a chat while it answers** was undone when the answer was finished.
 
 ## 0.4.31
 
