@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.35 (not released yet)
+
+- **Added: music video from a song (Movie Maker).** Choose a song and get a film for all of it. DEAS finds the beat and cuts the film there, reads the lyrics with their times, writes every scene to the words sung in it, and gives MiniMax H3 exactly that part of the song so the singer sings it in sync. The film's sound is your song itself, unchanged. Up to 15 minutes. See [Music video from a song](DARK-WIZARDS.md#music-video-from-a-song).
+- **Added: lyrics from a song.** Whisper large-v3 turbo (1.6 GB, only fetched when you press the button) runs on the processor of your PC; the song is not sent anywhere. If you paste the lyrics, or the file carries them, your words are kept and only their times are heard, so names stay right.
+
 ## 0.4.34
 
 - **Added: Stream decode/export for LTX 2.5 (PLAN P-02).** Long LTX 2.5 videos no longer have to fit into RAM as a whole, and they can be saved on cards with little VRAM: with 7.3 GB free, 1280×704 clips of 4 and 10 seconds were saved that otherwise stop with "out of memory" after sampling. If the clip fits on the graphics card, the picture is exactly the same; longer ones are decoded in overlapping pieces without visible seams and take longer. DEAS uses it by itself when the video would not fit on the graphics card or into RAM, and says so in Logs; you can also turn it on under **Post-Processing → Stream decode/export**. Restart the backend once.

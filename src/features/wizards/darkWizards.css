@@ -124,6 +124,7 @@
 .movie-render-reset { align-self: flex-end; }
 .movie-subtitle { margin: 6px 0 0; font-size: .85rem; }
 .movie-music-brief { display: grid; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+[data-movie-song] .wizards-row { align-items: end; }
 .movie-music-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .movie-music-texts { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 8px; }
 .movie-music-texts textarea { width: 100%; box-sizing: border-box; }

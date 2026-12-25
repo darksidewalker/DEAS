@@ -1,5 +1,15 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Music video from a song (UX-22d8, 0.4.35, 2026-12-25)
+
+**Not checked yet: a real MiniMax H3 run.** Lip-sync per scene, the join of several sung scenes and the Director's prompts with a song are untested; native clicks and Windows too.
+
+- **Tempo and beats** on eleven real songs of 59 to 310 s: the eight whose prompt asked for 120 BPM gave 119.7 to 120.3. The other three have no written tempo; their strongest repetition in an independent Fourier analysis was 144.3 against 144.0 found, and 83.8 and 86.9 against 85.0 (170.0, its double, was the strongest). One of the eleven was not compared.
+- **Lyrics** on a 109 s song with known text: Whisper large-v3 turbo, bfloat16 on 8 cores, 22 s (54 s in float32, same words but a few names); in overlapping 30 s pieces it took 236 s, repeated words and invented a sentence, so the song is read in one go. All 21 written lines were placed; the last one, sung twice and written once, was added.
+- **Scene cut** of the same song: 24 scenes at *fast*, 13 at *medium*; 20 and 10 of them start at a line or where nothing is sung.
+- **Soundtrack**: FFmpeg test with a tone after 0.5 s: starts within 4 ms, level kept, the film's own sound gone, never repeated. **Trims**: three clips cut to 107, 71 and 49 frames give a film of exactly 227.
+- **Gates**: typecheck, core, `src/lib/movie*` and wizard UI tests, Rust `movie_` tests, Clippy (Linux).
+
 ## Release 0.4.34 (published)
 
 GitHub release `v0.4.34` (Latest), source commit `c8ac291b217aab833899c33b62d0eb5c090a97d4`, built locally from a clean worktree with `npm ci`, unsigned, without hosted CI. Glibc floor 2.39. The hashes are those of the files downloaded back from GitHub.

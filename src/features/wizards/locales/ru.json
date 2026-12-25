@@ -663,7 +663,7 @@
   "wizards.movie.song.readAgain": "Прочитать снова",
   "wizards.movie.song.reading": "Прослушивание песни … (около минуты для песни на две–четыре минуты)",
   "wizards.movie.song.language": "Язык песни",
-  "wizards.movie.song.languageAuto": "определить",
+  "wizards.movie.song.languageAuto": "определить автоматически",
   "wizards.movie.song.noWords": "Спетых слов не найдено.",
   "wizards.movie.song.matched": "Ваш текст размещён в песне (строк: {lines}). Проверьте время, если сцена не подходит.",
   "wizards.movie.song.otherWords": "Текст не совпал с пением, поэтому взяты услышанные слова (строк: {lines}). Имена часто слышатся неверно; исправьте их здесь.",

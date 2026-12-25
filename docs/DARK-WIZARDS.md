@@ -172,6 +172,27 @@ A chain is the first shot after a cut plus every following scene with a *Seamles
 - **Rerunning:** *Make the chain again* always remakes the whole chain from its first shot (a new session take); there is no restart from a middle shot yet.
 - **Film:** the join takes the chain's clips like any other (in plan order). Whether the seams of continued clips are invisible in the joined film has not been checked on real footage.
 
+### Music video from a song
+
+*Since 0.4.35.* Step 1 has a section **Music video from a song**. It makes a film as long as the song, in which the scenes follow the beat and the lyrics.
+
+1. **Add a picture of the singer** to the story media. MiniMax H3 takes a song only together with a picture. If no picture is marked *in every scene*, the first one is.
+2. **Choose the song** (WAV, MP3, FLAC, OGG, M4A and others, at most 15 minutes).
+3. **Lyrics with times.** Songs made in DEAS and many tagged files carry their lyrics; these appear at once. You can also paste them. **Read the lyrics from the song** then finds out when each line is sung.
+   - Your own words are kept and only placed in time, because names are often heard wrong. A line that is sung again but written once is added as heard. If the pasted lyrics clearly belong to another song, the heard words are used and DEAS says so.
+   - Without any lyrics the heard words are taken. Check names and correct them in the text field.
+   - The format is `[mm:ss.xx] words`, one line each; `<mm:ss.xx>` between words are finer times. You can edit all of it.
+   - Reading needs Whisper large-v3 turbo (1.6 GB, MIT licence). **Get Whisper** downloads it into `whisper/` in your first models folder; a Whisper folder in Hugging Face form that is already there is used. It runs on the processor in the backend's own Python, so the graphics card stays free. A 109-second song took about 25 seconds on an 8-core Ryzen 7 7800X3D; older processors need longer.
+4. **Cuts**: fast, medium or calm (about 4, 7 or 11 seconds per scene). **Cut the film to the song** makes the scenes. Cuts go to a beat, rather to one that starts a bar, a new part of the song or a new line, and not into the middle of a word if that can be helped. A song without a steady beat is cut by length and lyrics. Scenes you already have keep their text and media, in order.
+5. In step 2 press **Plan from my scenes**. The planner gets the words sung in every scene and writes a picture that fits them. A story is optional: with lyrics the planner can start from the words alone, but a sentence about the look or the idea helps. *Suggest the plan* is off, because the song sets the number and length of the scenes.
+6. **Make the movie.**
+
+**Singing.** Every scene shows its place in the song and its words. *The singer sings on camera in this scene* is on where something is sung. Such a scene gets its exact part of the song as an audio reference, and its words are written into the prompt. Switch it off for a cutaway: that scene gets no song and needs no picture. Scenes without words have no singing.
+
+**Staying in time.** MiniMax H3 makes clips in steps of 17 frames, so a clip is usually a little longer than its place in the song. When the film is joined, every clip is cut to the exact frame, and the song is put under it from its first sample at its own level. The sound H3 made is dropped. Because of that a music video has only hard cuts: a crossfade or a seamless take would shift or change what follows.
+
+**Limits.** MiniMax H3 only; an LTX scene cannot take part. Changing the length of one scene moves the ones after it, so finished ones become outdated. Bars are counted in fours: in a waltz the cuts still fall on beats, but not always on the first of the bar. How well the lips follow depends on the model and on how clearly the singer's face is visible.
+
 ### Music bed
 
 The **Music** step sits below the Film step and needs a music file you choose; the mix itself needs the joined film (made and up to date).
