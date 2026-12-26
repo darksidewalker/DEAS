@@ -4,7 +4,7 @@
 
 **Not checked: a real second render** compared with the first one, native clicks, Windows.
 
-- **Reader**: the graph of a real ACE Music V1 Flash song made the day before is read from its FLAC file. Made-up files with a cover picture, cut-off comments and wrong lengths are skipped or refused.
+- **Reader**: the graph of a real ACE Music V1 Flash song made the day before is read from its FLAC file. Made-up files with a cover picture, cut-off comments and wrong lengths are skipped or refused. The same song converted by FFmpeg to MP3, OGG Vorbis, Opus, FLAC in OGG, M4A (with its tags kept), MKA and WebM gives the same 4,314 bytes; ID3 variants (2.3 and 2.4, four text encodings, unsynchronised) and WAV with an ID3 chunk are tested with made-up files only.
 - **Round trip**: eight settings (Flash with and without score, ACE-Step 1.0 and 1.5, split files with two LoRAs, YuE2 planned, unplanned and cover) are compiled by the native compiler to the graphs in `tests/fixtures/music/graphs.json` and rebuilt from them exactly; both sides are tested against that file.
 - **Interface**: a dropped Flash song shows its settings, is restored with Run free, and the job sent equals the original one except for the output name.
 - **Gates**: typecheck, core, Clippy (Linux), Rust metadata and music tests (29). Full UI run: 3,339 passed, 3 failed: two H3 continuity tests that pass alone, and the known unsteady *a stored mode i2i*.

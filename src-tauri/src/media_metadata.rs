@@ -76,6 +76,18 @@ pub fn read_metadata(path: &Path) -> Result<Vec<(String, String)>, String> {
     } else if count >= 4 && signature[..4] == *b"fLaC" {
         file.seek(SeekFrom::Start(4)).map_err(|e| e.to_string())?;
         flac(&mut file, size, &mut out)?;
+    } else if count >= 4 && signature[..4] == *b"OggS" {
+        ogg(&mut file, &mut out)?;
+    } else if count >= 3 && signature[..3] == *b"ID3" {
+        // Before an MP3 or AAC stream; some programs put one before a FLAC file, too.
+        let end = id3(&mut file, size, &mut out)?;
+        file.seek(SeekFrom::Start(end)).map_err(|e| e.to_string())?;
+        let mut next = [0; 4];
+        if out.is_empty() && file.read_exact(&mut next).is_ok() && next == *b"fLaC" {
+            flac(&mut file, size, &mut out)?;
+        }
+    } else if count >= 12 && signature[..4] == *b"RIFF" && signature[8..12] == *b"WAVE" {
+        wave(&mut file, size, &mut out)?;
     }
     Ok(out)
 }
@@ -221,7 +233,7 @@ fn flac(file: &mut File, size: u64, out: &mut Entries) -> Result<(), String> {
             }
             let mut b = vec![0; length as usize];
             file.read_exact(&mut b).map_err(|e| e.to_string())?;
-            return flac_comments(&b, out);
+            return vorbis_comments(&b, out);
         }
         if header[0] & 0x80 != 0 {
             return Ok(());
@@ -231,14 +243,15 @@ fn flac(file: &mut File, size: u64, out: &mut Entries) -> Result<(), String> {
     Err("Too many FLAC blocks".into())
 }
 
-fn flac_comments(b: &[u8], out: &mut Entries) -> Result<(), String> {
+/// The comment list FLAC, Ogg Vorbis and Opus share.
+fn vorbis_comments(b: &[u8], out: &mut Entries) -> Result<(), String> {
     let mut at = 0usize;
     let mut take = |length: Option<usize>| -> Result<&[u8], String> {
         let length = length.unwrap_or(4);
         let part = at
             .checked_add(length)
             .and_then(|end| b.get(at..end))
-            .ok_or("Truncated FLAC comments")?;
+            .ok_or("Truncated comments")?;
         at += length;
         Ok(part)
     };
@@ -258,6 +271,180 @@ fn flac_comments(b: &[u8], out: &mut Entries) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Ogg (Vorbis, Opus, FLAC): the comments are the second packet of a stream, over as many pages as they need. Pages of sound have a
+/// position, so the search ends with the first of them.
+fn ogg(file: &mut File, out: &mut Entries) -> Result<(), String> {
+    let mut packets: std::collections::HashMap<u32, Vec<u8>> = std::collections::HashMap::new();
+    let mut total = 0;
+    for _ in 0..MAX_CHUNKS {
+        let mut head = [0; 27];
+        if file.read_exact(&mut head).is_err() || head[..4] != *b"OggS" {
+            return Ok(());
+        }
+        let position = u64::from_le_bytes(head[6..14].try_into().unwrap());
+        if position != 0 && position != u64::MAX {
+            return Ok(());
+        }
+        let serial = u32::from_le_bytes(head[14..18].try_into().unwrap());
+        let mut lengths = vec![0; head[26] as usize];
+        file.read_exact(&mut lengths).map_err(|e| e.to_string())?;
+        for length in lengths {
+            let packet = packets.entry(serial).or_default();
+            let at = packet.len();
+            packet.resize(at + length as usize, 0);
+            file.read_exact(&mut packet[at..])
+                .map_err(|e| e.to_string())?;
+            total += length as u64;
+            if total > MAX_META {
+                return Err("Ogg headers exceed size limit".into());
+            }
+            // A length of 255 goes on; anything shorter ends the packet.
+            if length == 255 {
+                continue;
+            }
+            let packet = std::mem::take(packet);
+            let comments = packet
+                .strip_prefix(b"\x03vorbis")
+                .or_else(|| packet.strip_prefix(b"OpusTags"))
+                .or_else(|| {
+                    packet
+                        .first()
+                        .is_some_and(|kind| kind & 0x7f == 4)
+                        .then(|| packet.get(4..))
+                        .flatten()
+                });
+            if let Some(comments) = comments {
+                return vorbis_comments(comments, out);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// ID3v2.3 and 2.4 at the file's position: the user texts (`TXXX`) named like ComfyUI's tags. Returns where the tag ends.
+fn id3(file: &mut File, limit: u64, out: &mut Entries) -> Result<u64, String> {
+    let head = read::<10>(file)?;
+    // Seven bits a byte, so that no length looks like the start of the sound.
+    let safe = |b: &[u8]| b.iter().fold(0usize, |n, x| n << 7 | usize::from(x & 0x7f));
+    let length = safe(&head[6..10]);
+    let end = end_of(file, length as u64, limit)?;
+    let (version, flags) = (head[3], head[5]);
+    if !(3..=4).contains(&version) {
+        return Ok(end);
+    }
+    if length as u64 > 4 * MAX_META {
+        return Err("ID3 tag exceeds size limit".into());
+    }
+    let mut b = vec![0; length];
+    file.read_exact(&mut b).map_err(|e| e.to_string())?;
+    // `ff 00` stands for `ff`: in 2.3 in the whole tag, in 2.4 frame by frame.
+    let joined = |b: &[u8]| {
+        let mut clean = Vec::with_capacity(b.len());
+        for (n, x) in b.iter().enumerate() {
+            if !(*x == 0 && n > 0 && b[n - 1] == 0xff) {
+                clean.push(*x);
+            }
+        }
+        clean
+    };
+    if version == 3 && flags & 0x80 != 0 {
+        b = joined(&b);
+    }
+    let size = |b: &[u8]| {
+        if version == 4 {
+            safe(b)
+        } else {
+            u32::from_be_bytes(b.try_into().unwrap()) as usize
+        }
+    };
+    let mut at = 0;
+    if flags & 0x40 != 0 {
+        let extra = size(b.get(..4).ok_or("Truncated ID3 tag")?);
+        at = if version == 4 { extra } else { extra + 4 };
+    }
+    // Zeros fill the rest of the tag.
+    while let Some(frame) = b.get(at..at + 10).filter(|f| f[0] != 0) {
+        let next = (at + 10)
+            .checked_add(size(&frame[4..8]))
+            .filter(|n| *n <= b.len())
+            .ok_or("Truncated ID3 frame")?;
+        let (packed, unsync, extra) = if version == 4 {
+            (
+                frame[9] & 0x0c != 0,
+                frame[9] & 0x02 != 0 || flags & 0x80 != 0,
+                4 * usize::from(frame[9] & 0x01),
+            )
+        } else {
+            (frame[9] & 0xc0 != 0, false, 0)
+        };
+        if &frame[..4] == b"TXXX" && !packed {
+            let data = b[at + 10..next].get(extra..).unwrap_or_default();
+            let data = if unsync { joined(data) } else { data.to_vec() };
+            if let Some((name, value)) = id3_text(&data) {
+                let name = name.to_lowercase();
+                if VIDEO_TAGS.contains(&name.as_str()) && !out.iter().any(|(k, _)| *k == name) {
+                    push(out, name, value)?;
+                }
+            }
+        }
+        at = next;
+    }
+    Ok(end)
+}
+
+/// A user text: its encoding, then the name and the value with a zero between them (and maybe one after).
+fn id3_text(b: &[u8]) -> Option<(String, String)> {
+    let (kind, b) = b.split_first()?;
+    if matches!(kind, 1 | 2) {
+        let units: Vec<u16> = b
+            .chunks_exact(2)
+            .map(|x| u16::from_be_bytes([x[0], x[1]]))
+            .collect();
+        let mut parts = units.splitn(2, |x| *x == 0).map(|part| {
+            // The byte order mark tells the order; without one it is big endian.
+            let swap = part.first() == Some(&0xfffe);
+            let part = part
+                .iter()
+                .map(|x| if swap { x.swap_bytes() } else { *x })
+                .filter(|x| *x != 0xfeff)
+                .collect::<Vec<_>>();
+            String::from_utf16(&part).ok()
+        });
+        let (name, value) = (parts.next()??, parts.next()??);
+        return Some((name, value.trim_end_matches('\0').into()));
+    }
+    let mut parts = b.splitn(2, |x| *x == 0);
+    let mut text = || {
+        let part = parts.next()?;
+        if *kind == 3 {
+            utf8(part).ok()
+        } else {
+            Some(latin1(part))
+        }
+    };
+    let (name, value) = (text()?, text()?);
+    Some((name, value.trim_end_matches('\0').into()))
+}
+
+/// WAV has no place for such texts of its own; programs that keep them add an ID3 chunk.
+fn wave(file: &mut File, size: u64, out: &mut Entries) -> Result<(), String> {
+    let mut at = 12;
+    for _ in 0..MAX_CHUNKS {
+        if at + 8 > size {
+            return Ok(());
+        }
+        file.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
+        let head = read::<8>(file)?;
+        let length = u64::from(u32::from_le_bytes(head[4..].try_into().unwrap()));
+        let end = (at + 8 + length).min(size);
+        if head[..4].eq_ignore_ascii_case(b"id3 ") && end - at >= 18 {
+            return id3(file, end, out).map(|_| ());
+        }
+        at = end + (length & 1);
+    }
+    Err("Too many WAV chunks".into())
 }
 
 /// EBML variable-size integer at `at`; `None` for the all-ones "unknown size".
@@ -1047,6 +1234,153 @@ mod tests {
         assert!(read(&[info.clone(), block(true, 4, &broken)]).is_err());
         assert!(read(&[info.clone(), block(true, 4, &text)[..40].to_vec()]).is_err());
         assert!(read(&[info]).is_err());
+    }
+
+    /// `parts` written as a file and read back.
+    fn read_bytes(bytes: &[u8]) -> Result<Entries, String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song");
+        std::fs::write(&path, bytes).unwrap();
+        read_metadata(&path)
+    }
+    fn found(value: &str) -> Result<Entries, String> {
+        Ok(vec![("prompt".into(), value.into())])
+    }
+    fn tag(version: u8, flags: u8, frames: &[u8]) -> Vec<u8> {
+        let n = frames.len() + 5;
+        let size = [21, 14, 7, 0].map(|s| (n >> s & 0x7f) as u8);
+        [b"ID3", &[version, 0, flags][..], &size, frames, &[0; 5]].concat()
+    }
+    fn txxx(version: u8, flags: u8, data: &[u8]) -> Vec<u8> {
+        let n = data.len();
+        let size = if version == 4 {
+            [21, 14, 7, 0].map(|s| (n >> s & 0x7f) as u8)
+        } else {
+            (n as u32).to_be_bytes()
+        };
+        [b"TXXX", &size[..], &[0, flags], data].concat()
+    }
+
+    #[test]
+    fn a_songs_graph_is_read_from_id3_tags() {
+        let long = format!("{{\"1\":\"ü{}\"}}", "x".repeat(300));
+        let wide = |text: &str, little: bool| {
+            std::iter::once(0xfeff)
+                .chain(text.encode_utf16())
+                .flat_map(|x| {
+                    if little {
+                        x.to_le_bytes()
+                    } else {
+                        x.to_be_bytes()
+                    }
+                })
+                .collect::<Vec<u8>>()
+        };
+        for version in [3, 4] {
+            let other = txxx(version, 0, b"\x03comment\0prompt");
+            let utf8 = [b"\x03prompt\0", long.as_bytes()].concat();
+            let sound = [0xff, 0xfb, 0x90, 0x44];
+            let frames = [other, txxx(version, 0, &utf8)].concat();
+            assert_eq!(
+                read_bytes(&[tag(version, 0, &frames), sound.to_vec()].concat()),
+                found(&long)
+            );
+            for little in [true, false] {
+                let data = [
+                    vec![1],
+                    wide("PROMPT", little),
+                    vec![0, 0],
+                    wide(&long, little),
+                ]
+                .concat();
+                assert_eq!(
+                    read_bytes(&tag(version, 0, &txxx(version, 0, &data))),
+                    found(&long)
+                );
+            }
+            assert_eq!(
+                read_bytes(&tag(version, 0, &txxx(version, 0, b"\0prompt\0caf\xe9\0"))),
+                found("café")
+            );
+            // A length past the end, and a tag that says it is longer than the file.
+            let mut bad = txxx(version, 0, &utf8);
+            bad[6] = 0x7f;
+            assert!(read_bytes(&tag(version, 0, &bad)).is_err());
+            assert!(read_bytes(&tag(version, 0, &frames)[..60]).is_err());
+        }
+        // Unsynchronised: `ff 00` is `ff`. 2.4 also states the clean length first.
+        assert_eq!(
+            read_bytes(&tag(3, 0x80, &txxx(3, 0, b"\0prompt\0\xffa"))),
+            found("ÿa")
+        );
+        assert_eq!(
+            read_bytes(&tag(4, 0, &txxx(4, 3, b"\0\0\0\x0aX\0prompt\0\xff\0a")[..])),
+            Ok(vec![])
+        );
+        assert_eq!(
+            read_bytes(&tag(4, 0, &txxx(4, 3, b"\0\0\0\x0a\0prompt\0\xff\0a"))),
+            found("ÿa")
+        );
+        // In a WAV file, behind the sound.
+        let id3 = tag(4, 0, &txxx(4, 0, b"\x03prompt\0{}"));
+        let wav = [
+            b"RIFF\0\0\0\0WAVEdata\x03\0\0\0abc\0id3 ",
+            &(id3.len() as u32).to_le_bytes()[..],
+            &id3,
+        ]
+        .concat();
+        assert_eq!(read_bytes(&wav), found("{}"));
+        assert_eq!(
+            read_bytes(b"RIFF\0\0\0\0WAVEdata\xff\xff\xff\xffabc"),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn a_songs_graph_is_read_from_ogg_streams() {
+        let page = |position: u64, lengths: &[u8], data: &[u8]| {
+            [
+                b"OggS\0\0",
+                &position.to_le_bytes()[..],
+                &[1, 0, 0, 0],
+                &[0; 8],
+                &[lengths.len() as u8],
+                lengths,
+                data,
+            ]
+            .concat()
+        };
+        let value = "y".repeat(700);
+        let text = format!("PROMPT={value}");
+        let comments = [
+            &0u32.to_le_bytes()[..],
+            &1u32.to_le_bytes(),
+            &(text.len() as u32).to_le_bytes(),
+            text.as_bytes(),
+        ]
+        .concat();
+        for (first, before) in [
+            (&b"\x01vorbis"[..], &b"\x03vorbis"[..]),
+            (b"OpusHead", b"OpusTags"),
+            (b"\x7fFLAC", b"\x84\0\0\0"),
+        ] {
+            let packet = [before, &comments].concat();
+            let head = page(0, &[first.len() as u8], first);
+            let rest = (packet.len() - 510) as u8;
+            // Two pages: the first ends in the middle of the packet.
+            let file = [
+                head.clone(),
+                page(u64::MAX, &[255], &packet[..255]),
+                page(0, &[255, rest], &packet[255..]),
+            ]
+            .concat();
+            assert_eq!(read_bytes(&file), found(&value));
+            assert_eq!(
+                read_bytes(&[head.clone(), page(900, &[1], b"z")].concat()),
+                Ok(vec![])
+            );
+            assert!(read_bytes(&file[..file.len() - 9]).is_err());
+        }
     }
 
     #[test]
