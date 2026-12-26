@@ -60,3 +60,14 @@ test('the generic canvas wall floors at one latent cell; the family grid is a se
  assert.deepEqual(scaleInput('off',{width:60,height:24},{width:1024,height:1024},8),{size:{width:56,height:24}});
  assert.deepEqual(scaleInput('off',{width:60,height:24},{width:1024,height:1024},16),{size:{width:48,height:16}});
 });
+test('The aspect menu runs Auto, square, then wider pairs with landscape first, and Custom last',()=>{
+ assert.equal(aspects[0],'auto');assert.equal(aspects.at(-1),'custom');
+ const ratios=aspects.slice(1,-1).map(a=>a.split(':').map(Number));
+ assert.deepEqual(ratios[0],[1,1]);
+ const pairs=ratios.slice(1);
+ for(let i=0;i<pairs.length;i+=2){
+  const [w,h]=pairs[i];
+  assert.ok(w>h,`${w}:${h} is landscape`);assert.deepEqual(pairs[i+1],[h,w]);
+  if(i)assert.ok(w/h>pairs[i-2][0]/pairs[i-2][1],`${w}:${h} is wider than the pair before it`);
+ }
+});

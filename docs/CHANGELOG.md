@@ -13,6 +13,7 @@
 - **Fixed: a song of ACE Music V1 Flash could not be made again from Recent generation history**: Run stayed blocked with *music intent* until something was changed.
 - **Added: as few scenes as possible.** *Suggest the plan* and the cut of a music video now make the fewest scenes, each up to 15 seconds, unless you choose otherwise. The planner is asked once more when it makes too many.
 - **Added: film and music end together.** With your own music the plan is fitted to its length. In a music video you can change every scene's length, add or remove scenes, and the others make up for it. **Fit to the music** corrects the rest.
+- **Fixed: the aspect ratio list was out of order**, with 7:9 and 9:7 behind *Custom*. It now goes from square to wide, landscape before portrait, and *Custom* is last. Saved choices stay as they are.
 - **Fixed: dials set in Generate silently steered Movie Maker's scenes.** Scenes now use only the movie's dials.
 - **Fixed: global search failed** because one Movie Maker entry pointed to a missing text (only in this unreleased version).
 - **Fixed: a clip as reference was not accepted as something to look at** when a scene gets its part of the music.
