@@ -220,7 +220,8 @@ fn stamps(root: &Path) -> Stamps {
     out
 }
 
-/// Copy what changed in `old` since `seen`, and point changed settings at the new root. With
+/// Copy what changed in `old` since `seen`, and point the settings among it at the new root (only
+/// those: a new root that contains the old path must not be rewritten twice). With
 /// `live`, DEAS already writes to `new` and a newer file there wins. `false` when something could
 /// not be copied; the next call tries that file again.
 fn catch_up(
@@ -237,6 +238,7 @@ fn catch_up(
             .iter()
             .any(|n| rest == Path::new(n))
     });
+    let (root, target) = (old.to_string_lossy(), new.to_string_lossy());
     let mut failed = vec![];
     for (rest, stamp) in &now {
         let (from, to) = (old.join(rest), new.join(rest));
@@ -254,7 +256,17 @@ fn catch_up(
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| fs::copy(&from, &tmp))
-            .and_then(|_| fs::rename(&tmp, &to));
+            .and_then(|_| {
+                if rest == Path::new("deas-settings.json") {
+                    rewrite(&tmp, |text| rebase(text, &json(&root), &json(&target)))
+                } else if rest == Path::new("deas-models.yaml") {
+                    rewrite(&tmp, |text| rebase(text, &root, &target))
+                } else {
+                    Ok(())
+                }
+                .map_err(io::Error::other)
+            })
+            .and_then(|()| fs::rename(&tmp, &to));
         if let Err(e) = copied {
             let _ = fs::remove_file(&tmp);
             // A temporary file that was renamed since is no loss.
@@ -264,25 +276,11 @@ fn catch_up(
             }
         }
     }
-    let mut whole = failed.is_empty();
+    let whole = failed.is_empty();
     for rest in failed {
         now.remove(&rest);
     }
     *seen = now;
-    let (from, to) = (old.to_string_lossy(), new.to_string_lossy());
-    for rewritten in [
-        rewrite(&new.join("deas-settings.json"), |text| {
-            rebase(text, &json(&from), &json(&to))
-        }),
-        rewrite(&new.join("deas-models.yaml"), |text| {
-            rebase(text, &from, &to)
-        }),
-    ] {
-        if let Err(e) = rewritten {
-            warnings.push(e);
-            whole = false;
-        }
-    }
     whole
 }
 
@@ -581,6 +579,40 @@ mod tests {
         assert!(catch_up(&old, &new, &mut seen, true, &mut vec![]));
         assert_eq!(read("late.json"), "late");
         assert_eq!(read("a.json"), "one two three");
+    }
+
+    /// `/ai` to `/mnt/ai`: the new path contains the old one, so a second rewrite would find it again.
+    #[test]
+    fn saved_folders_are_pointed_at_the_new_root_only_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("env");
+        // On every system: the old path in full, somewhere inside the new one.
+        let tail: PathBuf = old
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::Prefix(_)))
+            .collect();
+        let new = PathBuf::from(format!("{}/moved{}", tmp.path().display(), tail.display()));
+        let (from, to) = (tail.to_str().unwrap(), new.to_str().unwrap());
+        fs::create_dir_all(&new).unwrap();
+        fs::create_dir(&old).unwrap();
+        let yaml = |root: &str| format!("deas:\n  base_path: {root}/models\n");
+        fs::write(old.join("deas-models.yaml"), yaml(from)).unwrap();
+        let mut seen = stamps(&old);
+        // What the first rewrite after the copy left behind.
+        fs::write(new.join("deas-models.yaml"), yaml(to)).unwrap();
+        let mut warnings = vec![];
+        for live in [false, true] {
+            assert!(catch_up(
+                Path::new(from),
+                &new,
+                &mut seen,
+                live,
+                &mut warnings
+            ));
+            let text = fs::read_to_string(new.join("deas-models.yaml")).unwrap();
+            assert_eq!(text, yaml(to));
+        }
+        assert!(warnings.is_empty());
     }
 
     #[test]

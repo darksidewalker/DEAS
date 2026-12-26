@@ -510,6 +510,41 @@ pub(crate) struct StreamFacts {
     pub packets: u64,
 }
 
+/// Matroska and WebM keep a stream's length in a tag, as h:m:s.
+pub(crate) fn tagged_seconds(stream: &Value) -> Option<f64> {
+    stream["tags"]["DURATION"]
+        .as_str()?
+        .split(':')
+        .try_fold(0.0, |sum, part| {
+            Some(sum * 60.0 + part.parse::<f64>().ok()?)
+        })
+}
+
+/// Whether the first sound stream holds any sound. A file that broke off can state one that never came. An unanswered question
+/// counts as yes.
+pub(crate) fn holds_sound(path: &Path) -> bool {
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+    command
+        .args([
+            "-nostdin",
+            "-v",
+            "quiet",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
+        .arg(path)
+        .args(["-map", "0:a:0", "-frames:a", "1", "-f", "framecrc", "-"]);
+    run_probe(command, Duration::from_secs(60)).map_or(true, |out| prints_a_frame(&out))
+}
+
+/// Whether FFmpeg's `framecrc` output lists a frame.
+pub(crate) fn prints_a_frame(out: &[u8]) -> bool {
+    String::from_utf8_lossy(out)
+        .lines()
+        .any(|l| !l.starts_with('#') && !l.trim().is_empty())
+}
+
 /// Reads a stream without decoding it (`v:0`, `a:0`). Messages about damage are expected here, and the path may be a network share.
 pub(crate) fn stream_facts(path: &Path, stream: &str) -> Option<StreamFacts> {
     let mut command = Command::new(crate::managed_tools::program("ffprobe"));
@@ -533,12 +568,7 @@ pub(crate) fn stream_facts(path: &Path, stream: &str) -> Option<StreamFacts> {
     let v: Value = serde_json::from_slice(&out).ok()?;
     let s = v["streams"].get(0)?;
     let number = |v: &Value| v.as_str().and_then(|t| t.parse::<f64>().ok());
-    // Matroska keeps a stream's length in a tag, as h:m:s.
-    let tag = s["tags"]["DURATION"].as_str().and_then(|t| {
-        t.split(':').try_fold(0.0, |sum, part| {
-            Some(sum * 60.0 + part.parse::<f64>().ok()?)
-        })
-    });
+    let tag = tagged_seconds(s);
     let rate = s["avg_frame_rate"]
         .as_str()
         .and_then(|r| r.split_once('/'))
@@ -554,6 +584,19 @@ pub(crate) fn stream_facts(path: &Path, stream: &str) -> Option<StreamFacts> {
     })
 }
 
+/// FFmpeg 6.1 and older fill a hole at the end of a clip with copies of its last picture, so a film that lost much of a clip
+/// still has all its frames. Newer versions leave the hole; this asks every version for that. 5.1 renamed the option, and later
+/// versions no longer know the old name.
+pub(crate) fn leave_holes() -> [&'static str; 2] {
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+    command
+        .args(["-nostdin", "-v", "error", "-f", "lavfi"])
+        .args(["-i", "nullsrc=s=16x16:d=0.1"])
+        .args(["-fps_mode", "vfr", "-f", "null", "-"]);
+    let renamed = run_probe(command, PROBE_TIMEOUT).is_ok();
+    [if renamed { "-fps_mode" } else { "-vsync" }, "vfr"]
+}
+
 /// Frames a result may miss: one damaged frame can take a few neighbours with it.
 const MISSING_FRAMES: f64 = 5.0;
 
@@ -563,6 +606,31 @@ pub(crate) fn complete(path: &Path, seconds: f64, frames: f64) -> bool {
     stream_facts(path, "v:0").is_some_and(|made| {
         made.packets as f64 >= frames - MISSING_FRAMES && made.seconds <= seconds + 0.25
     })
+}
+
+/// Whether a clip still shows pictures up to the end its file states, at `rate` frames a second. Decodes the clip. A crossfade
+/// holds the last picture of a clip that broke off, so the finished film cannot show that.
+pub(crate) fn keeps_its_end(path: &Path, rate: u32) -> bool {
+    let Some(stated) = stream_facts(path, "v:0") else {
+        return false;
+    };
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+    command
+        .args(["-nostdin", "-nostats", "-v", "error", "-stats_period", "10"])
+        .args(["-progress", "-", "-protocol_whitelist", "file", "-i"])
+        .arg(path)
+        .args(["-map", "0:v:0", "-vf", &format!("fps={rate}")])
+        .args(["-f", "null", "-"]);
+    let timeout = Duration::from_secs(900 + (stated.seconds * 20.0) as u64);
+    run_owned(command, timeout, &AtomicBool::new(false), None, false)
+        .ok()
+        .and_then(|(out, _)| {
+            String::from_utf8_lossy(&out)
+                .lines()
+                .rev()
+                .find_map(|l| l.strip_prefix("frame=")?.trim().parse::<f64>().ok())
+        })
+        .is_some_and(|shown| shown >= stated.seconds * f64::from(rate) - MISSING_FRAMES)
 }
 
 /// Test helper: overwrites a clip's stored picture and sound from `from` (0-1 of the data) for `length` bytes.
