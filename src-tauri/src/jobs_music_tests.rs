@@ -295,3 +295,13 @@ fn music_rejects_malformed_and_cross_recipe_fields() {
     assert!(compile(&json!([])).is_err());
     assert!(compile(&json!({"recipeId":"music-generation"})).is_err());
 }
+
+/// The graphs `src/lib/musicMetadata.test.ts` rebuilds the settings of a finished song from.
+#[test]
+fn saved_graphs_are_what_the_metadata_reader_is_tested_with() {
+    let all: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/music/graphs.json")).unwrap();
+    for (name, case) in all.as_object().unwrap() {
+        assert_eq!(compile(&case["intent"]).unwrap(), case["graph"], "{name}");
+    }
+}

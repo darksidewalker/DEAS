@@ -1,4 +1,4 @@
-import { aceControl, aceModel, aceNodes, aceVariants, adopt, askConfirm, askDialog, assignRole, beginnerView, changeAceModel, choosePipe, clickMedia, closeRoles, collection, dock, dropHistoryReference, evidence, heldJob, historicalImage, imageModels, ltxModels, markOf, mediaEntries, menuOf, mountAce, mountMusic, music, musicEvidence, musicJob, musicNodes, navJobs, openHistoryRecord, pipe, projectFixture, recentHistoryRecord, referenceModels, referenceNodes, refsEvidence, roleFile, roleVideoFixture, sessionModel, sessionModels, sessionSettings, stopAll, videoEvidence, yue2Models } from './Workbench.testHarness';
+import { aceControl, aceModel, aceNodes, aceVariants, adopt, askConfirm, askDialog, assignRole, beginnerView, changeAceModel, choosePipe, clickMedia, closeRoles, collection, dock, dropHistoryReference, evidence, heldJob, historicalImage, imageModels, ltxModels, markOf, mediaEntries, menuOf, mountAce, mountMusic, music, musicEvidence, musicJob, musicNodes, navJobs, openHistoryRecord, pipe, projectFixture, recentHistoryRecord, referenceModels, referenceNodes, refsEvidence, roleFile, roleVideoFixture, sessionModel, sessionModels, sessionSettings, settingsDrop, stopAll, videoEvidence, yue2Models } from './Workbench.testHarness';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -2258,4 +2258,28 @@ test('Post-Processing overlay allows Tab focus outside, ignores hidden dialogs, 
  await act(async()=>{failInstall(new Error('network interrupted'));});
  await waitFor(()=>expect(document.querySelector('[data-audio-enhance-dock-feedback] [role="alert"]')?.textContent).toContain('network interrupted'));
  void releaseInstall;
+});
+
+test('a song file shows its settings and brings them back ready to run, also ACE Music Flash without a history record',async()=>{
+ const {graph,intent}=(await import('../../../tests/fixtures/music/graphs.json')).default.flash;
+ const name='ACE/ace_music_v1_flash.safetensors';
+ const nodes=['CheckpointLoaderSimple','TextEncodeAceMusicFlash','EmptyAceMusicFlashLatentAudio','ConditioningZeroOut','KSampler','VAEDecodeAudio','SaveAudioAdvanced','AceMusicFlashGenerateABC'];
+ vi.mocked(readImageMetadata).mockResolvedValue([['prompt',JSON.stringify(graph)]]);
+ localStorage.setItem('deas.pref.studio.run.metadataOpen','true');
+ await mountMusic('Music (Text to Music)',false,musicEvidence({nodes:[...musicNodes,...nodes],checkpoints:['yue2_3b.safetensors',name]}),[...yue2Models,{...yue2Models[0],name,path:'/m/'+name,family:'ace-music-flash'}]);
+ settingsDrop('/outside/song.flac');
+ await waitFor(()=>expect(document.querySelector('[data-music-metadata]')?.textContent).toContain('calm piano'));
+ await waitFor(()=>expect(document.querySelector('[data-model-picker]')?.textContent).toContain('ace_music_v1_flash'));
+ const run=screen.getByRole('button',{name:'Run'}) as HTMLButtonElement;
+ await waitFor(()=>expect(run.disabled).toBe(false));
+ // The same from the shown song's own menu.
+ fireEvent.change(music().style,{target:{value:'techno'}});
+ fireEvent.click(document.querySelector('[data-more]')!);fireEvent.click(document.querySelector('[data-more-reuse]')!);
+ await waitFor(()=>expect(music().style.value).toBe('calm piano'));
+ fireEvent.click(document.querySelector('[data-more]')!);fireEvent.click(document.querySelector('[data-more-apply]')!);
+ await waitFor(()=>expect(document.querySelector('.wb-stage')?.textContent).toContain('All settings applied.'));
+ fireEvent.click(run);
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalled());
+ const {outputPrefix:_a,...same}=intent,{outputPrefix:_b,...sent}=vi.mocked(runWorkbenchJob).mock.calls.at(-1)![1] as unknown as Record<string,unknown>;
+ expect(sent).toEqual(same);
 });

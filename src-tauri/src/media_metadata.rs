@@ -73,6 +73,9 @@ pub fn read_metadata(path: &Path) -> Result<Vec<(String, String)>, String> {
         mp4(&mut file, size, &mut out)?;
     } else if count >= 4 && signature[..4] == [0x1a, 0x45, 0xdf, 0xa3] {
         matroska(&mut file, size, &mut out)?;
+    } else if count >= 4 && signature[..4] == *b"fLaC" {
+        file.seek(SeekFrom::Start(4)).map_err(|e| e.to_string())?;
+        flac(&mut file, size, &mut out)?;
     }
     Ok(out)
 }
@@ -200,6 +203,58 @@ fn mp4(file: &mut File, size: u64, out: &mut Entries) -> Result<(), String> {
             if data.2 - data.1 >= 8 && be32(&b, data.1)? == 1 {
                 push(out, name, utf8(&b[data.1 + 8..data.2])?)?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// FLAC comments (`KEY=value`), where ComfyUI's audio savers put the graph of a song. The blocks before the sound are walked by their
+/// lengths, so a cover picture is skipped unread.
+fn flac(file: &mut File, size: u64, out: &mut Entries) -> Result<(), String> {
+    for _ in 0..MAX_CHUNKS {
+        let header = read::<4>(file)?;
+        let length = u64::from(u32::from_be_bytes([0, header[1], header[2], header[3]]));
+        let end = end_of(file, length, size)?;
+        if header[0] & 0x7f == 4 {
+            if length > MAX_META {
+                return Err("FLAC comments exceed size limit".into());
+            }
+            let mut b = vec![0; length as usize];
+            file.read_exact(&mut b).map_err(|e| e.to_string())?;
+            return flac_comments(&b, out);
+        }
+        if header[0] & 0x80 != 0 {
+            return Ok(());
+        }
+        file.seek(SeekFrom::Start(end)).map_err(|e| e.to_string())?;
+    }
+    Err("Too many FLAC blocks".into())
+}
+
+fn flac_comments(b: &[u8], out: &mut Entries) -> Result<(), String> {
+    let mut at = 0usize;
+    let mut take = |length: Option<usize>| -> Result<&[u8], String> {
+        let length = length.unwrap_or(4);
+        let part = at
+            .checked_add(length)
+            .and_then(|end| b.get(at..end))
+            .ok_or("Truncated FLAC comments")?;
+        at += length;
+        Ok(part)
+    };
+    let number = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap()) as usize;
+    let vendor = number(take(None)?);
+    take(Some(vendor))?;
+    let count = number(take(None)?);
+    for _ in 0..count.min(MAX_CHUNKS) {
+        let length = number(take(None)?);
+        let entry = take(Some(length))?;
+        let Some(cut) = entry.iter().position(|c| *c == b'=') else {
+            continue;
+        };
+        let name = String::from_utf8_lossy(&entry[..cut]).to_lowercase();
+        if VIDEO_TAGS.contains(&name.as_str()) && !out.iter().any(|(k, _)| *k == name) {
+            push(out, name, utf8(&entry[cut + 1..])?)?;
         }
     }
     Ok(())
@@ -946,6 +1001,52 @@ mod tests {
             .read()
             .is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_songs_graph_is_read_from_flac_comments() {
+        let block = |last: bool, kind: u8, data: &[u8]| {
+            let mut b = vec![if last { 0x80 | kind } else { kind }];
+            b.extend_from_slice(&(data.len() as u32).to_be_bytes()[1..]);
+            b.extend_from_slice(data);
+            b
+        };
+        let comments = |list: &[&str]| {
+            let mut b = Vec::new();
+            for text in std::iter::once(&"Lavf").chain(list) {
+                b.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                b.extend_from_slice(text.as_bytes());
+                if b.len() == 8 {
+                    b.extend_from_slice(&(list.len() as u32).to_le_bytes());
+                }
+            }
+            b
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.flac");
+        let read = |parts: &[Vec<u8>]| {
+            std::fs::write(&path, [b"fLaC".to_vec(), parts.concat()].concat()).unwrap();
+            read_metadata(&path)
+        };
+        let info = block(false, 0, &[0; 34]);
+        let picture = block(false, 6, &vec![7; 3000]);
+        let text = comments(&[
+            "TITLE=x",
+            "PROMPT={\"1\":\"a=ü\"}",
+            "novalue",
+            "prompt=later",
+        ]);
+        assert_eq!(
+            read(&[info.clone(), picture, block(true, 4, &text), vec![0xff; 9]]).unwrap(),
+            vec![("prompt".to_string(), "{\"1\":\"a=ü\"}".to_string())]
+        );
+        assert_eq!(read(&[block(true, 0, &[0; 34])]).unwrap(), vec![]);
+        // Cut off, or lengths that point past the end.
+        let mut broken = text.clone();
+        broken[0] = 0xff;
+        assert!(read(&[info.clone(), block(true, 4, &broken)]).is_err());
+        assert!(read(&[info.clone(), block(true, 4, &text)[..40].to_vec()]).is_err());
+        assert!(read(&[info]).is_err());
     }
 
     #[test]

@@ -1,0 +1,1175 @@
+{
+ "flash": {
+  "intent": {
+   "recipeId": "music-generation",
+   "version": 1,
+   "family": "ace-music-flash",
+   "mode": "t2m",
+   "style": "calm piano",
+   "lyrics": "[Verse]\nHello \"you\"",
+   "seed": 2053668425,
+   "outputPrefix": "raw/audio/x",
+   "checkpoint": "ACE/ace_music_v1_flash.safetensors",
+   "maxDuration": 110,
+   "abc": true
+  },
+  "graph": {
+   "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+     "ckpt_name": "ACE/ace_music_v1_flash.safetensors"
+    }
+   },
+   "7": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+     "audio": [
+      "D",
+      0
+     ],
+     "filename_prefix": "raw/audio/x",
+     "format": "flac"
+    }
+   },
+   "A": {
+    "class_type": "AceMusicFlashGenerateABC",
+    "inputs": {
+     "caption": "calm piano",
+     "clip": [
+      "1",
+      1
+     ],
+     "duration": 110.0,
+     "lyrics": "[Verse]\nHello \"you\"",
+     "max_abc_tokens": 8192,
+     "seed": 2053668425
+    }
+   },
+   "D": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+     "samples": [
+      "S",
+      0
+     ],
+     "vae": [
+      "1",
+      2
+     ]
+    }
+   },
+   "L": {
+    "class_type": "EmptyAceMusicFlashLatentAudio",
+    "inputs": {
+     "batch_size": 1,
+     "seconds": [
+      "M",
+      1
+     ]
+    }
+   },
+   "M": {
+    "class_type": "TextEncodeAceMusicFlash",
+    "inputs": {
+     "abc": [
+      "A",
+      0
+     ],
+     "caption": "calm piano",
+     "clip": [
+      "1",
+      1
+     ],
+     "duration": 110.0,
+     "lyrics": "[Verse]\nHello \"you\"",
+     "plan": [
+      "A",
+      1
+     ],
+     "plan_mode": "use supplied plan",
+     "seed": 2053668425,
+     "use_abc": false
+    }
+   },
+   "S": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1.0,
+     "denoise": 1.0,
+     "latent_image": [
+      "L",
+      0
+     ],
+     "model": [
+      "1",
+      0
+     ],
+     "negative": [
+      "Z",
+      0
+     ],
+     "positive": [
+      "M",
+      0
+     ],
+     "sampler_name": "ab3",
+     "scheduler": "simple",
+     "seed": 2053668425,
+     "steps": 15
+    }
+   },
+   "Z": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "M",
+      0
+     ]
+    }
+   }
+  }
+ },
+ "flash-no-score": {
+  "intent": {
+   "recipeId": "music-generation",
+   "version": 1,
+   "family": "ace-music-flash",
+   "mode": "t2m",
+   "style": "calm piano",
+   "lyrics": "",
+   "seed": 2053668425,
+   "outputPrefix": "raw/audio/x",
+   "checkpoint": "ACE/ace_music_v1_flash.safetensors",
+   "maxDuration": 60,
+   "abc": false
+  },
+  "graph": {
+   "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+     "ckpt_name": "ACE/ace_music_v1_flash.safetensors"
+    }
+   },
+   "7": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+     "audio": [
+      "D",
+      0
+     ],
+     "filename_prefix": "raw/audio/x",
+     "format": "flac"
+    }
+   },
+   "D": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+     "samples": [
+      "S",
+      0
+     ],
+     "vae": [
+      "1",
+      2
+     ]
+    }
+   },
+   "L": {
+    "class_type": "EmptyAceMusicFlashLatentAudio",
+    "inputs": {
+     "batch_size": 1,
+     "seconds": [
+      "M",
+      1
+     ]
+    }
+   },
+   "M": {
+    "class_type": "TextEncodeAceMusicFlash",
+    "inputs": {
+     "caption": "calm piano",
+     "clip": [
+      "1",
+      1
+     ],
+     "duration": 60.0,
+     "lyrics": "",
+     "seed": 2053668425,
+     "use_abc": false
+    }
+   },
+   "S": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1.0,
+     "denoise": 1.0,
+     "latent_image": [
+      "L",
+      0
+     ],
+     "model": [
+      "1",
+      0
+     ],
+     "negative": [
+      "Z",
+      0
+     ],
+     "positive": [
+      "M",
+      0
+     ],
+     "sampler_name": "ab3",
+     "scheduler": "simple",
+     "seed": 2053668425,
+     "steps": 15
+    }
+   },
+   "Z": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "M",
+      0
+     ]
+    }
+   }
+  }
+ },
+ "ace-1.0": {
+  "intent": {
+   "recipeId": "music-generation",
+   "version": 1,
+   "family": "ace-step-1-0",
+   "mode": "t2m",
+   "style": "calm piano",
+   "lyrics": "[Verse]\nHello \"you\"",
+   "seed": 2053668425,
+   "outputPrefix": "raw/audio/x",
+   "checkpoint": "Ace/ace_step_v1.safetensors",
+   "planning": "off",
+   "maxDuration": 9.287981859410431,
+   "ace": {
+    "shift": 5,
+    "lyricsStrength": 0.8,
+    "bpm": 120,
+    "timeSignature": "4",
+    "language": "en",
+    "keyScale": "C major",
+    "generateAudioCodes": true,
+    "lmCfg": 2,
+    "temperature": 0.85,
+    "topP": 0.9,
+    "topK": 0,
+    "minP": 0
+   },
+   "steps": 50,
+   "cfg": 5,
+   "sampler": "euler",
+   "scheduler": "simple"
+  },
+  "graph": {
+   "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+     "ckpt_name": "Ace/ace_step_v1.safetensors"
+    }
+   },
+   "7": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+     "audio": [
+      "D",
+      0
+     ],
+     "filename_prefix": "raw/audio/x",
+     "format": "flac"
+    }
+   },
+   "C": {
+    "class_type": "LatentApplyOperationCFG",
+    "inputs": {
+     "model": [
+      "P",
+      0
+     ],
+     "operation": [
+      "T",
+      0
+     ]
+    }
+   },
+   "D": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+     "samples": [
+      "S",
+      0
+     ],
+     "vae": [
+      "1",
+      2
+     ]
+    }
+   },
+   "L": {
+    "class_type": "EmptyAceStepLatentAudio",
+    "inputs": {
+     "batch_size": 1,
+     "seconds": 9.287981859410433
+    }
+   },
+   "M": {
+    "class_type": "TextEncodeAceStepAudio",
+    "inputs": {
+     "clip": [
+      "1",
+      1
+     ],
+     "lyrics": "[Verse]\nHello \"you\"",
+     "lyrics_strength": 0.8,
+     "tags": "calm piano"
+    }
+   },
+   "P": {
+    "class_type": "ModelSamplingSD3",
+    "inputs": {
+     "model": [
+      "1",
+      0
+     ],
+     "shift": 5
+    }
+   },
+   "S": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 5.0,
+     "denoise": 1.0,
+     "latent_image": [
+      "L",
+      0
+     ],
+     "model": [
+      "C",
+      0
+     ],
+     "negative": [
+      "Z",
+      0
+     ],
+     "positive": [
+      "M",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 2053668425,
+     "steps": 50
+    }
+   },
+   "T": {
+    "class_type": "LatentOperationTonemapReinhard",
+    "inputs": {
+     "multiplier": 1.0
+    }
+   },
+   "Z": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "M",
+      0
+     ]
+    }
+   }
+  }
+ },
+ "ace-1.5-turbo": {
+  "intent": {
+   "recipeId": "music-generation",
+   "version": 1,
+   "family": "ace-step-1-5-turbo",
+   "mode": "t2m",
+   "style": "calm piano",
+   "lyrics": "[Verse]\nHello \"you\"",
+   "seed": 2053668425,
+   "outputPrefix": "raw/audio/x",
+   "checkpoint": "Ace/ace_step_1.5_turbo_aio.safetensors",
+   "planning": "off",
+   "maxDuration": 30,
+   "ace": {
+    "shift": 3,
+    "lyricsStrength": 1,
+    "bpm": 98,
+    "timeSignature": "3",
+    "language": "de",
+    "keyScale": "D minor",
+    "generateAudioCodes": true,
+    "lmCfg": 2,
+    "temperature": 0.85,
+    "topP": 0.9,
+    "topK": 0,
+    "minP": 0.05
+   },
+   "steps": 8,
+   "cfg": 1,
+   "sampler": "euler",
+   "scheduler": "simple"
+  },
+  "graph": {
+   "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+     "ckpt_name": "Ace/ace_step_1.5_turbo_aio.safetensors"
+    }
+   },
+   "7": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+     "audio": [
+      "D",
+      0
+     ],
+     "filename_prefix": "raw/audio/x",
+     "format": "flac"
+    }
+   },
+   "D": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+     "samples": [
+      "S",
+      0
+     ],
+     "vae": [
+      "1",
+      2
+     ]
+    }
+   },
+   "L": {
+    "class_type": "EmptyAceStep1.5LatentAudio",
+    "inputs": {
+     "batch_size": 1,
+     "seconds": 30.0
+    }
+   },
+   "M": {
+    "class_type": "TextEncodeAceStepAudio1.5",
+    "inputs": {
+     "bpm": 98,
+     "cfg_scale": 2,
+     "clip": [
+      "1",
+      1
+     ],
+     "duration": 30.0,
+     "generate_audio_codes": true,
+     "keyscale": "D minor",
+     "language": "de",
+     "lyrics": "[Verse]\nHello \"you\"",
+     "min_p": 0.05,
+     "seed": 2053668425,
+     "tags": "calm piano",
+     "temperature": 0.85,
+     "timesignature": "3",
+     "top_k": 0,
+     "top_p": 0.9
+    }
+   },
+   "P": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "1",
+      0
+     ],
+     "shift": 3
+    }
+   },
+   "S": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1.0,
+     "denoise": 1.0,
+     "latent_image": [
+      "L",
+      0
+     ],
+     "model": [
+      "P",
+      0
+     ],
+     "negative": [
+      "Z",
+      0
+     ],
+     "positive": [
+      "M",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 2053668425,
+     "steps": 8
+    }
+   },
+   "Z": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "M",
+      0
+     ]
+    }
+   }
+  }
+ },
+ "ace-1.5-xl-split-loras": {
+  "intent": {
+   "recipeId": "music-generation",
+   "version": 1,
+   "family": "ace-step-1-5-xl-sft",
+   "mode": "t2m",
+   "style": "calm piano",
+   "lyrics": "[Verse]\nHello \"you\"",
+   "seed": 2053668425,
+   "outputPrefix": "raw/audio/x",
+   "checkpoint": "Ace/ace_step_1.5_xl_sft.safetensors",
+   "planning": "off",
+   "maxDuration": 42,
+   "ace": {
+    "shift": 3,
+    "lyricsStrength": 1,
+    "bpm": 98,
+    "timeSignature": "3",
+    "language": "de",
+    "keyScale": "D minor",
+    "generateAudioCodes": false,
+    "lmCfg": 2,
+    "temperature": 0.85,
+    "topP": 0.9,
+    "topK": 0,
+    "minP": 0.05
+   },
+   "diffusion": {
+    "textEncoder": "a.safetensors",
+    "textEncoder2": "b.safetensors",
+    "vae": "v.safetensors"
+   },
+   "loras": [
+    {
+     "name": "one.safetensors",
+     "strength": 0.7
+    },
+    {
+     "name": "two.safetensors",
+     "strength": -0.5
+    }
+   ],
+   "steps": 50,
+   "cfg": 7,
+   "sampler": "euler",
+   "scheduler": "simple"
+  },
+  "graph": {
+   "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "Ace/ace_step_1.5_xl_sft.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "7": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+     "audio": [
+      "D",
+      0
+     ],
+     "filename_prefix": "raw/audio/x",
+     "format": "flac"
+    }
+   },
+   "AL1": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+     "lora_name": "one.safetensors",
+     "model": [
+      "1",
+      0
+     ],
+     "strength_model": 0.7
+    }
+   },
+   "AL2": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+     "lora_name": "two.safetensors",
+     "model": [
+      "AL1",
+      0
+     ],
+     "strength_model": -0.5
+    }
+   },
+   "D": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+     "samples": [
+      "S",
+      0
+     ],
+     "vae": [
+      "V",
+      0
+     ]
+    }
+   },
+   "E": {
+    "class_type": "DualCLIPLoader",
+    "inputs": {
+     "clip_name1": "a.safetensors",
+     "clip_name2": "b.safetensors",
+     "device": "default",
+     "type": "ace"
+    }
+   },
+   "L": {
+    "class_type": "EmptyAceStep1.5LatentAudio",
+    "inputs": {
+     "batch_size": 1,
+     "seconds": 42.0
+    }
+   },
+   "M": {
+    "class_type": "TextEncodeAceStepAudio1.5",
+    "inputs": {
+     "bpm": 98,
+     "cfg_scale": 2,
+     "clip": [
+      "E",
+      0
+     ],
+     "duration": 42.0,
+     "generate_audio_codes": false,
+     "keyscale": "D minor",
+     "language": "de",
+     "lyrics": "[Verse]\nHello \"you\"",
+     "min_p": 0.05,
+     "seed": 2053668425,
+     "tags": "calm piano",
+     "temperature": 0.85,
+     "timesignature": "3",
+     "top_k": 0,
+     "top_p": 0.9
+    }
+   },
+   "P": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "AL2",
+      0
+     ],
+     "shift": 3
+    }
+   },
+   "S": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 7.0,
+     "denoise": 1.0,
+     "latent_image": [
+      "L",
+      0
+     ],
+     "model": [
+      "P",
+      0
+     ],
+     "negative": [
+      "Z",
+      0
+     ],
+     "positive": [
+      "M",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 2053668425,
+     "steps": 50
+    }
+   },
+   "V": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "v.safetensors"
+    }
+   },
+   "Z": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "M",
+      0
+     ]
+    }
+   }
+  }
+ },
+ "yue2-full": {
+  "intent": {
+   "recipeId": "music-generation",
+   "version": 1,
+   "family": "yue2",
+   "mode": "t2m",
+   "style": "calm piano",
+   "lyrics": "[Verse]\nHello \"you\"",
+   "seed": 2053668425,
+   "outputPrefix": "raw/audio/x",
+   "checkpoint": "yue2.safetensors",
+   "planning": "full",
+   "maxDuration": 120,
+   "generation": {
+    "temperature": 1.1,
+    "topP": 0.95,
+    "topK": 100,
+    "repetitionPenalty": 1.2,
+    "cfgScale": 1.5
+   },
+   "abc": {
+    "maxTokens": 8192,
+    "temperature": 0.7,
+    "topP": 0.9,
+    "topK": 30,
+    "repetitionPenalty": 1.005,
+    "penaltyWindow": 100
+   },
+   "steps": 32,
+   "cfg": 4.5,
+   "sampler": "euler",
+   "scheduler": "simple"
+  },
+  "graph": {
+   "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+     "ckpt_name": "yue2.safetensors"
+    }
+   },
+   "7": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+     "audio": [
+      "D",
+      0
+     ],
+     "filename_prefix": "raw/audio/x",
+     "format": "flac"
+    }
+   },
+   "A": {
+    "class_type": "YuE2GenerateABC",
+    "inputs": {
+     "clip": [
+      "1",
+      1
+     ],
+     "lyrics": "[Verse]\nHello \"you\"",
+     "max_abc_tokens": 8192,
+     "mode": "full",
+     "penalty_window": 100,
+     "repetition_penalty": 1.005,
+     "seed": 2053668425,
+     "style": "calm piano",
+     "temperature": 0.7,
+     "top_k": 30,
+     "top_p": 0.9
+    }
+   },
+   "D": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+     "samples": [
+      "S",
+      0
+     ],
+     "vae": [
+      "1",
+      2
+     ]
+    }
+   },
+   "L": {
+    "class_type": "EmptyYuE2LatentAudio",
+    "inputs": {
+     "batch_size": 1,
+     "seconds": [
+      "M",
+      1
+     ]
+    }
+   },
+   "M": {
+    "class_type": "YuE2GenerateMusic",
+    "inputs": {
+     "abc": [
+      "A",
+      0
+     ],
+     "cfg_scale": 1.5,
+     "clip": [
+      "1",
+      1
+     ],
+     "lyrics": "[Verse]\nHello \"you\"",
+     "max_duration": 120.0,
+     "mode": "full",
+     "repetition_penalty": 1.2,
+     "seed": 2053668425,
+     "style": "calm piano",
+     "temperature": 1.1,
+     "top_k": 100,
+     "top_p": 0.95
+    }
+   },
+   "S": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 4.5,
+     "denoise": 1.0,
+     "latent_image": [
+      "L",
+      0
+     ],
+     "model": [
+      "1",
+      0
+     ],
+     "negative": [
+      "Z",
+      0
+     ],
+     "positive": [
+      "M",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 2053668425,
+     "steps": 32
+    }
+   },
+   "Z": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "M",
+      0
+     ]
+    }
+   }
+  }
+ },
+ "yue2-off-split": {
+  "intent": {
+   "recipeId": "music-generation",
+   "version": 1,
+   "family": "yue2",
+   "mode": "t2m",
+   "style": "calm piano",
+   "lyrics": "[Verse]\nHello \"you\"",
+   "seed": 2053668425,
+   "outputPrefix": "raw/audio/x",
+   "checkpoint": "yue2_unet.safetensors",
+   "planning": "off",
+   "maxDuration": 60,
+   "generation": {
+    "temperature": 1.1,
+    "topP": 0.95,
+    "topK": 100,
+    "repetitionPenalty": 1.2,
+    "cfgScale": 1.5
+   },
+   "diffusion": {
+    "textEncoder": "t.safetensors",
+    "vae": "v.safetensors"
+   },
+   "steps": 32,
+   "cfg": 4.5,
+   "sampler": "euler",
+   "scheduler": "simple"
+  },
+  "graph": {
+   "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "yue2_unet.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "7": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+     "audio": [
+      "D",
+      0
+     ],
+     "filename_prefix": "raw/audio/x",
+     "format": "flac"
+    }
+   },
+   "D": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+     "samples": [
+      "S",
+      0
+     ],
+     "vae": [
+      "V",
+      0
+     ]
+    }
+   },
+   "L": {
+    "class_type": "EmptyYuE2LatentAudio",
+    "inputs": {
+     "batch_size": 1,
+     "seconds": [
+      "M",
+      1
+     ]
+    }
+   },
+   "M": {
+    "class_type": "YuE2GenerateMusic",
+    "inputs": {
+     "abc": "",
+     "cfg_scale": 1.5,
+     "clip": [
+      "T",
+      0
+     ],
+     "lyrics": "[Verse]\nHello \"you\"",
+     "max_duration": 60.0,
+     "mode": "full",
+     "repetition_penalty": 1.2,
+     "seed": 2053668425,
+     "style": "calm piano",
+     "temperature": 1.1,
+     "top_k": 100,
+     "top_p": 0.95
+    }
+   },
+   "S": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 4.5,
+     "denoise": 1.0,
+     "latent_image": [
+      "L",
+      0
+     ],
+     "model": [
+      "1",
+      0
+     ],
+     "negative": [
+      "Z",
+      0
+     ],
+     "positive": [
+      "M",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 2053668425,
+     "steps": 32
+    }
+   },
+   "T": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "t.safetensors",
+     "device": "default",
+     "type": "yue2"
+    }
+   },
+   "V": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "v.safetensors"
+    }
+   },
+   "Z": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "M",
+      0
+     ]
+    }
+   }
+  }
+ },
+ "yue2-cover": {
+  "intent": {
+   "recipeId": "music-generation",
+   "version": 1,
+   "family": "yue2",
+   "mode": "cover",
+   "style": "calm piano",
+   "lyrics": "[Verse]\nHello \"you\"",
+   "seed": 2053668425,
+   "outputPrefix": "raw/audio/x",
+   "checkpoint": "yue2.safetensors",
+   "planning": "melody",
+   "maxDuration": 200,
+   "generation": {
+    "temperature": 1.1,
+    "topP": 0.95,
+    "topK": 100,
+    "repetitionPenalty": 1.2,
+    "cfgScale": 1.5
+   },
+   "sourceAudio": "deas-inputs/song.flac",
+   "audioEncoder": "sheetsage2.safetensors",
+   "steps": 32,
+   "cfg": 4.5,
+   "sampler": "euler",
+   "scheduler": "simple"
+  },
+  "graph": {
+   "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": {
+     "ckpt_name": "yue2.safetensors"
+    }
+   },
+   "7": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+     "audio": [
+      "D",
+      0
+     ],
+     "filename_prefix": "raw/audio/x",
+     "format": "flac"
+    }
+   },
+   "C": {
+    "class_type": "SheetSage2AudioToABC",
+    "inputs": {
+     "audio": [
+      "I",
+      0
+     ],
+     "audio_encoder": [
+      "E",
+      0
+     ],
+     "mode": "melody"
+    }
+   },
+   "D": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+     "samples": [
+      "S",
+      0
+     ],
+     "vae": [
+      "1",
+      2
+     ]
+    }
+   },
+   "E": {
+    "class_type": "AudioEncoderLoader",
+    "inputs": {
+     "audio_encoder_name": "sheetsage2.safetensors"
+    }
+   },
+   "I": {
+    "class_type": "LoadAudio",
+    "inputs": {
+     "audio": "deas-inputs/song.flac"
+    }
+   },
+   "L": {
+    "class_type": "EmptyYuE2LatentAudio",
+    "inputs": {
+     "batch_size": 1,
+     "seconds": [
+      "M",
+      1
+     ]
+    }
+   },
+   "M": {
+    "class_type": "YuE2GenerateMusic",
+    "inputs": {
+     "abc": [
+      "C",
+      0
+     ],
+     "cfg_scale": 1.5,
+     "clip": [
+      "1",
+      1
+     ],
+     "lyrics": "[Verse]\nHello \"you\"",
+     "max_duration": 200.0,
+     "mode": "melody",
+     "repetition_penalty": 1.2,
+     "seed": 2053668425,
+     "style": "calm piano",
+     "temperature": 1.1,
+     "top_k": 100,
+     "top_p": 0.95
+    }
+   },
+   "S": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 4.5,
+     "denoise": 1.0,
+     "latent_image": [
+      "L",
+      0
+     ],
+     "model": [
+      "1",
+      0
+     ],
+     "negative": [
+      "Z",
+      0
+     ],
+     "positive": [
+      "M",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 2053668425,
+     "steps": 32
+    }
+   },
+   "Z": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "M",
+      0
+     ]
+    }
+   }
+  }
+ }
+}

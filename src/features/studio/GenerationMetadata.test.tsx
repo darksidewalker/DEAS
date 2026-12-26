@@ -46,7 +46,7 @@ test('renders native generation settings as text and switches with the selected 
  rerender(<I18nProvider><GenerationMetadata job={{...job,id:'b',metadata:null,intent:{...(job.intent as DiagnosticImageIntentV1),positivePrompt:'second',checkpoint:'second.safetensors'}}}/></I18nProvider>);
  expect(screen.queryByText('13.31 sec')).toBeNull();expect(screen.queryByText('Krea2/model.safetensors')).toBeNull();expect(screen.getByText('second')).toBeTruthy();
  rerender(<I18nProvider><GenerationMetadata job={null}/></I18nProvider>);
- expect(screen.queryByText('second')).toBeNull();expect(screen.getByText('Select an image or generated job to see its metadata.')).toBeTruthy();
+ expect(screen.queryByText('second')).toBeNull();expect(screen.getByText('Select a picture, clip, song or generated job to see its metadata.')).toBeTruthy();
 });
 
 test.each(['de','en','fr','ja','ru','tr','zh'])('formats actual image/video duration using selected locale %s',locale=>{

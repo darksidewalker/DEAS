@@ -28,6 +28,7 @@ import { deleteH3Draft, autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob
 import { ContinuityRefine, type ClipRefineSetup } from './ContinuityRefine';
 import { clipRefineNodes, deropeSourceNode, DRAFT_SESSION, type H3ClipRefineIntentV1, type H3DeropeIntentV1 } from '../../lib/clipRefine';
 import { defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, postStreamable, regenerateSize, regenerateSteps, regenerateBlockSteps, regenerateStartOf, rtxPostRefusedLeg, REGENERATE_DEFAULT_START, REGENERATE_FULL_START, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3LatentUpscale,type H3RegenerateUpscale, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
+import { musicFromMetadata } from '../../lib/musicMetadata';
 import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicMaxDuration, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
 import { MusicPrompts, aceMusicFlashDialect, type MusicField } from './MusicPrompts';
 import { MusicSettings } from './MusicSettings';
@@ -2016,7 +2017,9 @@ const promptTools=forgeContext&&<>
   {item.media==='video'&&(()=>{const off=samVideoOutput(item)||!native||!item.path||scanning||admissionBlocked||autoPlan||resolving||!!planRun.current;const hint=samVideoOutput(item)?t('studio.samVideo.hint'):!native?t('studio.run.metadata.native'):'';return <details className="wb-more" open={moreFor===item.src}><summary data-more aria-haspopup="menu" onClick={e=>{e.preventDefault();setMoreResult(null);setMoreFor(moreFor===item.src?null:item.src);}}>{t('studio.run.more')}<span className="wb-more-caret" aria-hidden="true">▾</span></summary><div className="wb-more-menu">
    <button type="button" data-more-apply disabled={off} title={hint||t('studio.run.metadata.videoApplyHint')} onClick={()=>selectMoreAction(true,()=>void applyFileSettings(item,'all'))}>{t('studio.run.metadata.apply')}</button>
    <button type="button" data-more-reuse disabled={off} title={hint||t('studio.run.metadata.videoReuseHint')} onClick={()=>selectMoreAction(true,()=>void applyFileSettings(item,'prompt'))}>{t('studio.run.metadata.reuse')}</button>{moreActions}</div></details>;})()}
-  {item.media==='audio'&&moreActions.length>0&&<details className="wb-more" open={moreFor===item.src}><summary data-more aria-haspopup="menu" onClick={e=>{e.preventDefault();setMoreResult(null);setMoreFor(moreFor===item.src?null:item.src);}}>{t('studio.run.more')}</summary><div className="wb-more-menu">{moreActions}</div></details>}
+  {item.media==='audio'&&(native&&!!item.path||moreActions.length>0)&&<details className="wb-more" open={moreFor===item.src}><summary data-more aria-haspopup="menu" onClick={e=>{e.preventDefault();setMoreResult(null);setMoreFor(moreFor===item.src?null:item.src);}}>{t('studio.run.more')}</summary><div className="wb-more-menu">
+   {native&&!!item.path&&<><button type="button" data-more-apply disabled={scanning||admissionBlocked||autoPlan||resolving||!!planRun.current} title={t('studio.run.metadata.applyHint')} onClick={()=>selectMoreAction(true,()=>void applyFileSettings(item,'all'))}>{t('studio.run.metadata.apply')}</button>
+   <button type="button" data-more-reuse disabled={scanning||admissionBlocked||autoPlan||resolving||!!planRun.current} title={t('studio.run.metadata.musicReuseHint')} onClick={()=>selectMoreAction(true,()=>void applyFileSettings(item,'prompt'))}>{t('studio.run.metadata.musicReuse')}</button></>}{moreActions}</div></details>}
   {original&&(paired||media?.src!==item.src)&&<button type="button" className="wb-edit-view" data-edit-compare aria-pressed={slider&&(item.media==='image'||item.media==='video')} disabled={item.media!=='image'&&item.media!=='video'} title={item.media!=='image'&&item.media!=='video'?t('studio.run.edit.sliderImageOnly'):undefined} onClick={()=>setSlider(!slider)}>{t('studio.run.edit.slider')}</button>}
   {showStar&&<StarMediaButton item={item}/>}
  </div>;};
@@ -2430,7 +2433,7 @@ const promptTools=forgeContext&&<>
  const stoppable=(j:JobStatus)=>stopAvailable&&(j.state==='queued'||j.state==='running');
  const reusable=(j:JobStatus)=>!!j.intent&&!isVideoEnhanceIntent(j.intent)&&!isSam3Intent(j.intent)&&!isSam3VideoIntent(j.intent);
  // The clicked job's own immutable intent, through the same projection as Recent history.
- const reusePrompt=(j:Pick<JobStatus,'intent'>)=>{metadataRead.current++;if(j.intent&&(isImageIntent(j.intent)||isVideoIntent(j.intent))){setPositive(j.intent.positivePrompt);setNegative(j.intent.negativePrompt);}};
+ const reusePrompt=(j:Pick<JobStatus,'intent'>)=>{metadataRead.current++;if(j.intent&&(isImageIntent(j.intent)||isVideoIntent(j.intent))){setPositive(j.intent.positivePrompt);setNegative(j.intent.negativePrompt);}else if(j.intent&&isMusicIntent(j.intent)){if(!isMusic)pickPipeline('t2m');setMusicStyle(j.intent.style);setMusicLyrics(j.intent.lyrics);}};
  const reuseJob=(j:JobStatus)=>{
   if(!j.intent||isVideoEnhanceIntent(j.intent)||isSam3Intent(j.intent)||isSam3VideoIntent(j.intent))return false;
   return restoreHistory(historyRestore({id:j.id,clientId:null,promptId:j.promptId,origin:'studio',appVersion:j.appVersion??'',admittedAt:0,observedAt:0,revision:0,state:j.state,intent:j.intent,outputs:[],outputRoot:j.outputRoot??null,backendOrigin:j.baseUrl,error:j.error},{endpoint,inputRoot:roots.input,allow:choices,models:models??[]}));
@@ -2590,6 +2593,17 @@ const promptTools=forgeContext&&<>
   let entries;try{entries=await readImageMetadata(item.path);}catch{if(current()){if(preview)setBrowsed(item);setMoreResult(t('studio.run.metadata.failed'));}return;}
   if(!current())return;
   if(preview)setBrowsed(item);
+  // A song: the graph in its file is the whole job, so it comes back like a Recent history record.
+  const song=item.media==='audio'?musicFromMetadata(entries,name=>resolveMetadataModel(allModels,name)?.family):null;
+  if(song){
+   if(mode==='prompt')reusePrompt({intent:song});
+   else {
+    const intent={...song,checkpoint:resolveMetadataModel(allModels,song.checkpoint)?.name??song.checkpoint};
+    if(!restoreHistory(historyRestore({id:'file',clientId:null,promptId:null,origin:'studio',appVersion:'',admittedAt:0,observedAt:0,revision:0,state:'succeeded',intent,outputs:[],outputRoot:null,backendOrigin:(()=>{try{return new URL(endpoint).origin;}catch{return endpoint;}})(),error:null},{endpoint,inputRoot:roots.input,allow:choices,models:models??[]})))return;
+    if(preview)setBrowsed(item);
+   }
+   setMoreResult(t('studio.run.metadata.applied'));return;
+  }
   const settings=generationSettings(entries);
   if(!settings||mode==='prompt'&&settings.positive===undefined&&settings.negative===undefined)return setMoreResult(t('studio.run.metadata.reuseEmpty'));
   if(mode==='prompt'){
@@ -2704,7 +2718,7 @@ const promptTools=forgeContext&&<>
   try{
    const entries=await describeMedia(paths);
    if(!live.current||revision!==metadataRead.current||context!==metadataContext.current())return;
-   const item=entries.map(itemFromEntry).find(item=>item&&item.media!=='audio');
+   const item=entries.map(itemFromEntry).find(item=>!!item);
    if(item)void applyFileSettings(item,'all',true);
   }catch{if(live.current&&revision===metadataRead.current&&context===metadataContext.current())setMoreResult(t('studio.run.metadata.failed'));}
  };
@@ -3046,7 +3060,7 @@ const promptTools=forgeContext&&<>
    </aside>
    {columnHandle('settings')}{paneToggle(settingsHidden,setSettingsHidden,'settings','studio-settings',settingsHidden?9:sideSize+5)}
    <div className="wb-center">
-    <section className={`wb-stage${!browsed&&sideBySide?' wb-split':''}`} data-video-metadata={metaOpen&&(browsed?.media==='video'||!browsed&&(shown?visibleOutputs.some(isVideoOut)||!!playingPreview:media?.media==='video'))||undefined} aria-label={t('studio.run.preview')} onDragOver={e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG))e.preventDefault();}} onDrop={e=>{if(e.defaultPrevented)return;const item=draggedItem(e.dataTransfer);if(item&&item.media!=='audio'){e.preventDefault();void applyFileSettings(item,'all',true);}}}>
+    <section className={`wb-stage${!browsed&&sideBySide?' wb-split':''}`} data-video-metadata={metaOpen&&(browsed?.media==='video'||!browsed&&(shown?visibleOutputs.some(isVideoOut)||!!playingPreview:media?.media==='video'))||undefined} aria-label={t('studio.run.preview')} onDragOver={e=>{if(e.dataTransfer.types.includes(MEDIA_DRAG))e.preventDefault();}} onDrop={e=>{if(e.defaultPrevented)return;const item=draggedItem(e.dataTransfer);if(item){e.preventDefault();void applyFileSettings(item,'all',true);}}}>
      {stageWarnings.length>0&&<div className="wb-stage-warning" role="alert">{stageWarnings.map(message=><p key={message}>{message}</p>)}{mossIssues.map(issue=><button type="button" key={issue.name} onClick={issue.reset}>{t('studio.run.opt.reset',{name:issue.name})}</button>)}</div>}
      {(browsed||media||shown)&&<button type="button" className="wb-stage-close" data-preview-close aria-label={t('studio.run.close')} title={t('studio.run.close')} onClick={closePreview}>✕</button>}
      {(browsed||media||shown)&&<button type="button" className="wb-stage-meta" data-metadata-toggle aria-pressed={metaOpen} onClick={()=>setMetaOpen(!metaOpen)}>{t('studio.run.metadata.button')}</button>}

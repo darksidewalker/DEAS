@@ -1,5 +1,14 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Settings of a song from its file (0.4.35, 2026-12-26)
+
+**Not checked: a real second render** compared with the first one, native clicks, Windows.
+
+- **Reader**: the graph of a real ACE Music V1 Flash song made the day before is read from its FLAC file. Made-up files with a cover picture, cut-off comments and wrong lengths are skipped or refused.
+- **Round trip**: eight settings (Flash with and without score, ACE-Step 1.0 and 1.5, split files with two LoRAs, YuE2 planned, unplanned and cover) are compiled by the native compiler to the graphs in `tests/fixtures/music/graphs.json` and rebuilt from them exactly; both sides are tested against that file.
+- **Interface**: a dropped Flash song shows its settings, is restored with Run free, and the job sent equals the original one except for the output name.
+- **Gates**: typecheck, core, Clippy (Linux), Rust metadata and music tests (29). Full UI run: 3,339 passed, 3 failed: two H3 continuity tests that pass alone, and the known unsteady *a stored mode i2i*.
+
 ## Movie Maker: references, dials and automatic scene lengths (UX-22d8b, 0.4.35, 2026-12-26)
 
 **Not checked: a real MiniMax H3 run** with a RefMod singer, a song and dials together; a real planner's answer to *exactly N scenes*; native clicks (the dial rack and Inputs dialogs inside Movie Maker), Windows.

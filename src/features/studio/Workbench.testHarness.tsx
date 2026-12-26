@@ -82,7 +82,7 @@ export const h3VideoFiles=()=>[
  {category:'vae',name:'minimax_h3_video_vae_fp16.safetensors'},
  {category:'vae',name:'minimax_h3_audio_vae_fp32.safetensors'}
 ].map(m=>({...m,path:'/m/'+m.name,size:1,info:null}));
-export const settingsDrop=(path:string)=>fireEvent.drop(screen.getByRole('region',{name:'Preview'}),{dataTransfer:{types:['application/x-deas-media'],getData:()=>JSON.stringify({name:path.split('/').at(-1),path,src:'asset://localhost/'+path,media:path.endsWith('.mp4')?'video':'image'})}});
+export const settingsDrop=(path:string)=>fireEvent.drop(screen.getByRole('region',{name:'Preview'}),{dataTransfer:{types:['application/x-deas-media'],getData:()=>JSON.stringify({name:path.split('/').at(-1),path,src:'asset://localhost/'+path,media:path.endsWith('.mp4')?'video':path.endsWith('.flac')?'audio':'image'})}});
 export const clickMedia=(image:HTMLImageElement,clientX=400,clientY=300)=>{
  if(!image.naturalWidth)Object.defineProperties(image,{naturalWidth:{configurable:true,value:1024},naturalHeight:{configurable:true,value:640}});
  const bounds=Object.getOwnPropertyDescriptor(image,'getBoundingClientRect');

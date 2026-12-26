@@ -266,3 +266,13 @@ test('original ACE AIO restores without assuming 1.5 components or planning',()=
  expect(restored.unsupported).toEqual([]);expect(restored.unavailable).toEqual([]);expect(restored.intent).toEqual(intent);
  expect(historyRestore(record({...intent,diffusion:aceIntent.diffusion}),aceContext).unsupported).toContain('music intent');
 });
+
+test('an ACE Music Flash record is restored ready to run; one of the old wrapper stays readable only',()=>{
+ const flash={recipeId:'music-generation',version:1,family:'ace-music-flash',mode:'t2m',style:'pop',lyrics:'La',seed:7,maxDuration:110,abc:true,checkpoint:'flash.safetensors',outputPrefix:'raw/audio/x'} as const;
+ const nodes=['CheckpointLoaderSimple','TextEncodeAceMusicFlash','EmptyAceMusicFlashLatentAudio','ConditioningZeroOut','KSampler','VAEDecodeAudio','SaveAudioAdvanced','AceMusicFlashGenerateABC'];
+ const here:RestoreContext={...context,models:[{name:'flash.safetensors',family:'ace-music-flash'}],allow:{...context.allow!,nodes}};
+ const restored=historyRestore(record(flash as unknown as JobIntent),here);
+ expect([restored.unsupported,restored.unavailable,restored.intent]).toEqual([[],[],flash]);
+ expect(historyRestore(record(flash as unknown as JobIntent),{...here,models:[],allow:{...here.allow!,nodes:nodes.slice(0,-1)}}).unavailable).toEqual(['model: flash.safetensors','AceMusicFlashGenerateABC']);
+ for(const bad of [{checkpoint:undefined},{abc:undefined},{maxDuration:0},{maxDuration:110.01},{style:' '},{seed:-1}])expect(historyRestore(record({...flash,...bad} as unknown as JobIntent),here).unsupported).toEqual(['music intent']);
+});

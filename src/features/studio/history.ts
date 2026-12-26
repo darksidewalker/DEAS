@@ -7,7 +7,7 @@ import { defaultMultiPass, fromMultiPass, isMultiPassBlock, multiPassBlock } fro
 import { DRAFT_SESSION } from '../../lib/clipRefine';
 import { faceRefineStillNodes, isFaceRefineBlock } from '../../lib/sam3';
 import { defaultVideoOutput, isVideoEnhanceIntent, isVideoIntent, videoFrames } from '../../lib/videoIntent';
-import { aceDurationStep, aceMusicProfile, isAceMusicFlashIntent, isAceMusicIntent, isAceSettings, isMusicIntent, type AceStepMusicIntent } from '../../lib/musicIntent';
+import { aceDurationStep, aceMusicFlashDuration, aceMusicProfile, isAceMusicFlashIntent, isAceMusicIntent, isAceSettings, isMusicIntent, type AceMusicFlashIntent, type AceStepMusicIntent } from '../../lib/musicIntent';
 import { defaultOptions, type OptionsPref } from './OptionsPanel';
 import { relativeMediaPath } from '../../lib/media';
 import { fromRegions } from '../../lib/regions';
@@ -78,6 +78,13 @@ export function historyInputSelectionContext(endpoint:string,inputRoot?:string):
  return JSON.stringify([namespace,(inputRoot??'').replace(/\\/g,'/').replace(/\/+$/,'')]);
 }
 
+/** An ACE Music Flash record that names everything a run needs, inside the compiler's limits (`jobs_music_flash.rs::validate`). */
+function restorableFlash(intent:AceMusicFlashIntent):boolean {
+ const {min,max,step}=aceMusicFlashDuration,ticks=intent.maxDuration/step;
+ return intent.version===1&&intent.mode==='t2m'&&typeof intent.abc==='boolean'&&typeof intent.style==='string'&&!!intent.style.trim()&&typeof intent.lyrics==='string'
+  &&typeof intent.checkpoint==='string'&&!!intent.checkpoint.trim()&&Number.isSafeInteger(intent.seed)&&intent.seed>=0
+  &&Number.isFinite(ticks)&&intent.maxDuration>=min&&intent.maxDuration<=max&&Math.abs(ticks-Math.round(ticks))<1e-7;
+}
 /** Reject incompatible restored ACE data instead of filling missing fields from current defaults. */
 function restorableAce(intent:AceStepMusicIntent):boolean {
  const raw=intent as unknown as Record<string,unknown>,profile=aceMusicProfile(intent.family);
@@ -116,9 +123,17 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
  const intent=structuredClone(record.intent),video=isVideoIntent(intent),image=isImageIntent(intent);
  const unsupported:string[]=[],unavailable:string[]=[];
  const environmentMismatch=origin(context.endpoint)!==record.backendOrigin;
- // Flash records stay readable, not restorable: the Workbench restore branch shows the authoring
- // text; historyProblems keeps Run blocked until the user edits. Legacy wrapper records fail the same way.
- if(isMusicIntent(intent)&&isAceMusicFlashIntent(intent))return {intent,pipeline:'t2m',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['music intent'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
+ // Flash has no sampler, component or LoRA of its own to compare. Records of the old wrapper (no checkpoint, no score switch) stay readable
+ // only: Run is blocked until the user edits something.
+ if(isMusicIntent(intent)&&isAceMusicFlashIntent(intent)){
+  const usable=restorableFlash(intent);
+  if(usable){
+   const model=context.models.find(m=>m.name===intent.checkpoint);
+   if(!model)unavailable.push(`model: ${intent.checkpoint}`);else if(model.family!==intent.family)unavailable.push(`family: ${intent.family}`);
+   for(const node of ['CheckpointLoaderSimple','TextEncodeAceMusicFlash','EmptyAceMusicFlashLatentAudio','ConditioningZeroOut','KSampler','VAEDecodeAudio','SaveAudioAdvanced',...(intent.abc?['AceMusicFlashGenerateABC']:[])])if(!context.allow?.nodes.includes(node))unavailable.push(node);
+  }
+  return {intent,pipeline:'t2m',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:usable?[]:['music intent'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
+ }
  if(isMusicIntent(intent)&&(intent.family==='yue2'?Object.hasOwn(intent,'ace')||!restorableYueFiles(intent.diffusion):!isAceMusicIntent(intent)||!restorableAce(intent)))return {intent,pipeline:'t2m',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['music intent'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
  // TVE enhance jobs have no authoring controls in Studio; the record stays readable, not restorable.
  if(isVideoEnhanceIntent(intent))return {intent,pipeline:'v2v',options:structuredClone(defaultOptions),references:[],videoRefs:[],unsupported:['video-enhance'],unavailable,environmentMismatch,backendOrigin:record.backendOrigin};
