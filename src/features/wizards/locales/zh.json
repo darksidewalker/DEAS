@@ -656,9 +656,9 @@
   "wizards.movie.song.lyrics": "带时间的歌词",
   "wizards.movie.song.lyricsPlaceholder": "在此粘贴歌词，或留空，让程序从歌曲中读取。",
   "wizards.movie.song.untimed": "这些歌词还没有时间。读取歌曲后，DEAS 会把你的歌词放到演唱的位置。",
-  "wizards.movie.song.getWhisper": "获取用于歌词的 Whisper（1.6 GB）",
-  "wizards.movie.song.whisperNote": "Whisper large-v3 turbo（OpenAI，MIT 许可）能听出每个词的演唱时间。它在本机处理器上运行，歌曲不会发送到任何地方。没有它也能按节拍剪切，但场景不知道自己的歌词。",
-  "wizards.movie.song.loading": "正在下载 Whisper … {percent}%",
+  "wizards.movie.song.getModels": "获取歌词读取工具（{size} GB）",
+  "wizards.movie.song.modelsNote": "Qwen3 语音模型（阿里巴巴，Apache 2.0 许可）会找出每个词的演唱时间。已有歌词时只需较小的模型；没有歌词时，第二个模型会听出歌词。它们在这台电脑的处理器上运行，歌曲不会发送到任何地方。没有它们也能按节拍剪辑影片，但场景不知道自己的歌词。",
+  "wizards.movie.song.loading": "正在加载歌词读取工具… {percent}%",
   "wizards.movie.song.read": "从歌曲中读取歌词",
   "wizards.movie.song.readAgain": "重新读取",
   "wizards.movie.song.reading": "正在听歌曲 …（两到四分钟的歌曲约需一分钟）",
@@ -696,7 +696,7 @@
   "wizards.movie.song.error.MOVIE_MIX_MUSIC": "请选择音乐文件（MP3、WAV、FLAC、OGG、M4A）。",
   "wizards.movie.song.error.MOVIE_MIX_TOOL": "缺少 FFmpeg。",
   "wizards.movie.song.error.MOVIE_WORDS_BUSY": "已在运行。",
-  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "尚未安装 Whisper。",
+  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "尚未安装歌词读取工具。",
   "wizards.movie.song.error.MOVIE_WORDS_FOLDER": "请先设置模型文件夹（后端 → 文件夹）。",
   "wizards.movie.song.error.MOVIE_WORDS_NETWORK": "下载失败。请检查连接后重试；已完成的文件会保留。",
   "wizards.movie.song.error.MOVIE_WORDS_WRITE": "DEAS 无法写入模型文件夹。",
@@ -716,5 +716,8 @@
   "wizards.movie.dials.fromMovie": "与所有场景相同",
   "wizards.movie.dials.open": "旋钮…",
   "wizards.movie.dials.useMovie": "与所有场景相同",
-  "wizards.movie.shot.refmodTag": "文本中提到了此场景没有的 RefMod。请在输入中添加它，或删除该标签："
+  "wizards.movie.shot.refmodTag": "文本中提到了此场景没有的 RefMod。请在输入中添加它，或删除该标签：",
+  "wizards.movie.song.error.MOVIE_SONG_OTHER": "这些歌词不属于这首歌。请更正，或清空该字段以听出歌词。",
+  "wizards.movie.song.error.MOVIE_SONG_HEAR": "超过约五分钟的歌曲需要分段聆听：请在下方获取较大的歌词读取工具。",
+  "wizards.movie.forge.fallback": "Prompt Forge 无法编写 {scenes}。DEAS 已自行按 MiniMax H3 的格式整理您的文本。"
 }

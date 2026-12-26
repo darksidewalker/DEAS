@@ -256,6 +256,8 @@ fn stage(id: &str, class: &str) -> &'static str {
         "KSamplerSelect" => "sampler-setup",
         "MiniMaxH3Director"
         | "MiniMaxH3DirectorGuide"
+        | "MiniMaxH3AddGuide"
+        | "TrimAudioDuration"
         | "MiniMaxH3ImageToVideo"
         | "MiniMaxH3ReferenceToVideo"
         | "LTXVAddGuide"

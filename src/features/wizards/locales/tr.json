@@ -656,9 +656,9 @@
   "wizards.movie.song.lyrics": "Zamanlı şarkı sözleri",
   "wizards.movie.song.lyricsPlaceholder": "Sözleri buraya yapıştırın ya da boş bırakıp şarkıdan okutun.",
   "wizards.movie.song.untimed": "Bu sözlerin henüz zamanı yok. Şarkıyı okutun; DEAS sözlerinizi söylendikleri yere yerleştirir.",
-  "wizards.movie.song.getWhisper": "Sözler için Whisper'ı indir (1,6 GB)",
-  "wizards.movie.song.whisperNote": "Whisper large-v3 turbo (OpenAI, MIT lisansı) her sözün ne zaman söylendiğini duyar. Bu bilgisayarın işlemcisinde çalışır; şarkı hiçbir yere gönderilmez. Onsuz da filmi ritme göre kesebilirsiniz, ancak sahneler sözlerini bilmez.",
-  "wizards.movie.song.loading": "Whisper indiriliyor … %{percent}",
+  "wizards.movie.song.getModels": "Şarkı sözü okuyucuyu al ({size} GB)",
+  "wizards.movie.song.modelsNote": "Qwen3 konuşma modelleri (Alibaba, Apache 2.0 lisansı) her kelimenin ne zaman söylendiğini bulur. Elinizde sözler varsa küçüğü yeter; söz yoksa ikincisi kelimeleri dinler. Bu bilgisayarın işlemcisinde çalışırlar; şarkı hiçbir yere gönderilmez. Onlar olmadan film yine ritme göre kesilebilir, ama sahneler kendi sözlerini bilmez.",
+  "wizards.movie.song.loading": "Şarkı sözü okuyucu yükleniyor… %{percent}",
   "wizards.movie.song.read": "Sözleri şarkıdan oku",
   "wizards.movie.song.readAgain": "Yeniden oku",
   "wizards.movie.song.reading": "Şarkı dinleniyor … (iki-dört dakikalık şarkı için yaklaşık bir dakika)",
@@ -696,7 +696,7 @@
   "wizards.movie.song.error.MOVIE_MIX_MUSIC": "Bir müzik dosyası seçin (MP3, WAV, FLAC, OGG, M4A).",
   "wizards.movie.song.error.MOVIE_MIX_TOOL": "FFmpeg eksik.",
   "wizards.movie.song.error.MOVIE_WORDS_BUSY": "Bu zaten çalışıyor.",
-  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Whisper henüz kurulu değil.",
+  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Şarkı sözü okuyucu henüz kurulu değil.",
   "wizards.movie.song.error.MOVIE_WORDS_FOLDER": "Önce bir model klasörü belirleyin (Arka uç → Klasörler).",
   "wizards.movie.song.error.MOVIE_WORDS_NETWORK": "İndirme başarısız oldu. Bağlantıyı kontrol edip yeniden deneyin; biten dosyalar korunur.",
   "wizards.movie.song.error.MOVIE_WORDS_WRITE": "DEAS model klasörüne yazamıyor.",
@@ -716,5 +716,8 @@
   "wizards.movie.dials.fromMovie": "her sahnedeki gibi",
   "wizards.movie.dials.open": "Dial'lar…",
   "wizards.movie.dials.useMovie": "Her sahnedeki gibi",
-  "wizards.movie.shot.refmodTag": "Metin, bu sahnede olmayan bir RefMod'u anıyor. Girdilerden ekleyin veya etiketi kaldırın:"
+  "wizards.movie.shot.refmodTag": "Metin, bu sahnede olmayan bir RefMod'u anıyor. Girdilerden ekleyin veya etiketi kaldırın:",
+  "wizards.movie.song.error.MOVIE_SONG_OTHER": "Bu sözler bu şarkıya ait değil. Düzeltin veya kelimelerin dinlenmesi için alanı boşaltın.",
+  "wizards.movie.song.error.MOVIE_SONG_HEAR": "Yaklaşık beş dakikadan uzun bir şarkı parçalar halinde dinlenmelidir: aşağıdan büyük şarkı sözü okuyucuyu alın.",
+  "wizards.movie.forge.fallback": "Prompt Forge şunları yazamadı: {scenes}. DEAS metninizi MiniMax H3 için kendisi düzenledi."
 }

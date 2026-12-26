@@ -24,10 +24,13 @@ test('a chain becomes one hand-over: first take prompt, the chain plan, and the 
   assert.ok('handoff' in r);
   if (!('handoff' in r)) return;
   const h = r.handoff;
-  assert.deepEqual([h.wizard, h.strategy, h.pipeline, h.source, h.run, h.seconds, h.positive], ['movie', 'seg-1', 'ref2v', 'movie', true, 5, 'A action']);
+  assert.deepEqual([h.wizard, h.strategy, h.pipeline, h.source, h.run, h.seconds], ['movie', 'seg-1', 'ref2v', 'movie', true, 5]);
+  assert.match(h.positive, /^subject_definitions:\n<Picture 1> [^]*<Picture 2> [^]*\ndetailed_description:\nA action\n/);
+  for (const s of h.continuity!.plan.steps) assert.match(s.action, /<Picture 1> [^]*<Picture 2> [^]*<Picture 3> /, 'every scene counts the same shared list');
   assert.deepEqual(h.videoRefs!.map(x => [x.path, x.label]), [['/p/anna.png', 'character-1'], ['/p/street.png', 'place'], ['/p/ben.png', undefined]]); // scene order, no repeats
   assert.deepEqual(h.continuity!.shotIds, ['seg-1', 'seg-2', 'seg-3']);
-  assert.deepEqual(h.continuity!.plan, { enabled: true, session: 'mm-movie-ab12cd34-c1', outputMode: 'segment', overlapFrames: 22, useReferences: true,
+  const said = (action: string) => /\ndetailed_description:\n(.*)\n/.exec(action)?.[1];
+  assert.deepEqual({ ...h.continuity!.plan, steps: h.continuity!.plan.steps.map(s => ({ ...s, action: said(s.action) })) }, { enabled: true, session: 'mm-movie-ab12cd34-c1', outputMode: 'segment', overlapFrames: 22, useReferences: true,
     steps: [{ id: 'seg-1', seconds: 5, action: 'A action' }, { id: 'seg-2', seconds: 4, action: 'B action' }, { id: 'seg-3', seconds: 6, action: 'C action' }] });
   assert.deepEqual(r.actualSeconds, [124 / 24, 102 / 24, 136 / 24]);
 });

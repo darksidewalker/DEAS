@@ -3,15 +3,15 @@ import { useI18n } from '../../i18n/I18nProvider';
 import { usePref } from '../../lib/preferences';
 import { setMusicFields } from '../../lib/movieMusic';
 import { setWanted, songMode, type MovieManifest } from '../../lib/movieManifest';
-import { alignLyrics, applySongCut, cutSong, parseTimed, SONG_PACES, timedText, type SongPace } from '../../lib/movieSong';
+import { alignLyrics, applySongCut, cutSong, parseTimed, plainLines, SONG_PACES, timedText, type SongPace } from '../../lib/movieSong';
 import { cancelWords, setupWords, songLyrics, songMap, songWords, wordsStatus, type WordsStatus } from '../../lib/movieSongRun';
 
-const KNOWN = ['MOVIE_SONG_LONG', 'MOVIE_SONG_SHORT', 'MOVIE_SONG_READ', 'MOVIE_SONG_WORDS', 'MOVIE_SONG_RUNTIME', 'MOVIE_SONG_MEMORY', 'MOVIE_MIX_MUSIC', 'MOVIE_MIX_TOOL',
+const KNOWN = ['MOVIE_SONG_LONG', 'MOVIE_SONG_SHORT', 'MOVIE_SONG_READ', 'MOVIE_SONG_WORDS', 'MOVIE_SONG_RUNTIME', 'MOVIE_SONG_MEMORY', 'MOVIE_SONG_OTHER', 'MOVIE_SONG_HEAR', 'MOVIE_MIX_MUSIC', 'MOVIE_MIX_TOOL',
   'MOVIE_WORDS_BUSY', 'MOVIE_WORDS_MISSING', 'MOVIE_WORDS_FOLDER', 'MOVIE_WORDS_NETWORK', 'MOVIE_WORDS_WRITE', 'MOVIE_WORDS_SPACE', 'MOVIE_WORDS_CHECKSUM'];
 const isPace = (v: unknown): v is SongPace => typeof v === 'string' && v in SONG_PACES;
 export interface MovieSongProps {
   movie: MovieManifest; native: boolean; root?: string;
-  /** Model folders: Whisper is looked for in `<folder>/whisper/`, and downloaded into the first one. */
+  /** Model folders: the lyrics models are looked for in `<folder>/lyrics/`, and downloaded into the first one. */
   folders: string[];
   limits?: { min: number; max: number };
   languages: { code: string; label: string }[];
@@ -54,9 +54,13 @@ export function MovieSong({ movie, native, root, folders, limits, languages, bus
     songLyrics(path).then(text => { if (text && same(id, path) && !latest.current.items.find(i => i.kind === 'music')?.timed) onChange(m => setMusicFields(m, { timed: text })); }, () => undefined);
   }, [shown, native, path, movie.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fetchWhisper = async () => {
+  // Known lyrics only need their times (one small model); unknown ones have to be heard, too.
+  const sung = plainLines(timed), needHear = !sung.length || error === t('wizards.movie.song.error.MOVIE_SONG_HEAR');
+  const ready = !!status && (status.times && (!needHear || status.hear) || status.whisper), better = !!status && status.whisper && !(status.times && (!needHear || status.hear));
+  const size = ((status?.times ? 0 : 1.8) + (needHear && !status?.hear ? 1.6 : 0)).toFixed(1);
+  const fetchModels = async () => {
     setError(''); setStatus(s => s && { ...s, state: 'downloading', done: 0, total: 0 });
-    try { const s = await setupWords(folders); if (alive.current) setStatus(s); }
+    try { const s = await setupWords(folders, needHear); if (alive.current) setStatus(s); }
     catch (e) { if (!alive.current) return; setStatus(s => s && { ...s, state: 'failed' }); if (!String(e).includes('MOVIE_WORDS_CANCELLED')) fail(e); }
   };
   const read = async () => {
@@ -64,7 +68,7 @@ export function MovieSong({ movie, native, root, folders, limits, languages, bus
     const id = movie.id;
     setError(''); setNote(''); setWorking('words');
     try {
-      const words = await songWords(root, folders, path, language);
+      const words = await songWords(root, folders, path, language, sung.join('\n'));
       if (!same(id, path)) return;
       const known = latest.current.items.find(i => i.kind === 'music')?.timed, r = alignLyrics(words, known);
       if (!r.lines.length) { setNote(t('wizards.movie.song.noWords')); return; }
@@ -104,14 +108,14 @@ export function MovieSong({ movie, native, root, folders, limits, languages, bus
         <textarea data-movie-song-lyrics rows={6} maxLength={20000} value={timed} disabled={!!working} placeholder={t('wizards.movie.song.lyricsPlaceholder')} onChange={e => onChange(m => setMusicFields(m, { timed: e.target.value }))}/></label>
       {!!timed.trim() && !times && <p className="forge-note" data-movie-song-untimed>{t('wizards.movie.song.untimed')}</p>}
       <div className="wizards-row movie-button-group">
-        {status && !status.model && !loading ? <button type="button" className="action-button" data-movie-song-whisper disabled={!folders.length} title={folders.length ? undefined : t('wizards.movie.song.error.MOVIE_WORDS_FOLDER')} onClick={() => void fetchWhisper()}>{t('wizards.movie.song.getWhisper')}</button>
-          : !loading && <button type="button" className={times ? 'forge-ghost' : 'action-button'} data-movie-song-read disabled={!native || !root || !status?.model || !!working} onClick={() => void read()}>{t(working === 'words' ? 'wizards.movie.song.reading' : times ? 'wizards.movie.song.readAgain' : 'wizards.movie.song.read')}</button>}
+        {status && (!ready || better) && !loading && <button type="button" className={ready ? 'forge-ghost' : 'action-button'} data-movie-song-whisper disabled={!folders.length} title={folders.length ? undefined : t('wizards.movie.song.error.MOVIE_WORDS_FOLDER')} onClick={() => void fetchModels()}>{t('wizards.movie.song.getModels', { size })}</button>}
+        {!loading && ready && <button type="button" className={times ? 'forge-ghost' : 'action-button'} data-movie-song-read disabled={!native || !root || !!working} onClick={() => void read()}>{t(working === 'words' ? 'wizards.movie.song.reading' : times ? 'wizards.movie.song.readAgain' : 'wizards.movie.song.read')}</button>}
         {loading && <><span className="forge-note" role="status" data-movie-song-loading>{t('wizards.movie.song.loading', { percent: String(status.total ? Math.floor(status.done / status.total * 100) : 0) })}</span>
           <button type="button" className="forge-ghost" data-movie-song-whisper-stop onClick={() => void cancelWords()}>{t('wizards.movie.plan.cancel')}</button></>}
-        {!loading && status?.model && <label className="forge-note">{t('wizards.movie.song.language')} <select data-movie-song-language value={language} disabled={!!working} onChange={e => setLanguage(e.target.value)}>
+        {!loading && ready && needHear && <label className="forge-note">{t('wizards.movie.song.language')} <select data-movie-song-language value={language} disabled={!!working} onChange={e => setLanguage(e.target.value)}>
           <option value="">{t('wizards.movie.song.languageAuto')}</option>{languages.filter(l => l.code.length <= 3).map(l => <option key={l.code} value={l.code}>{l.label}</option>)}</select></label>}
       </div>
-      {status && !status.model && !loading && <p className="forge-note" data-movie-song-whisper-note>{t('wizards.movie.song.whisperNote')}</p>}
+      {status && (!ready || better) && !loading && <p className="forge-note" data-movie-song-whisper-note>{t('wizards.movie.song.modelsNote')}</p>}
       <div className="wizards-row movie-button-group">
         <label className="forge-note">{t('wizards.movie.song.pace')} <select data-movie-song-pace value={pace} disabled={!!working} onChange={e => { if (isPace(e.target.value)) setPace(e.target.value); }}>
           {(Object.keys(SONG_PACES) as SongPace[]).map(p => <option key={p} value={p}>{t(`wizards.movie.song.pace.${p}`, { seconds: String(p === 'auto' ? limits?.max ?? 15 : SONG_PACES[p]) })}</option>)}</select></label>

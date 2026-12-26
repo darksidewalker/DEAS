@@ -1348,7 +1348,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  }
  function buildVideoIntent(vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
   return videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,fps,video,plan,
-   multiPass:multiPassOn?multiPassSetting:undefined,options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs,refmods,
+   multiPass:multiPassOn?multiPassSetting:undefined,options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs:!choices||choices.nodes.includes('MiniMaxH3AddGuide')?refs:refs.map(({soundtrack:_s,...r})=>r) /* an older ComfyUI cannot anchor a song; it stays a reference */,refmods,
    latentUpscale:latentEnabled?learnedUpscale():regenerateEnabled?regenerateUpscale():undefined,ltxLatentModel:latentEnabled?latentModel:undefined,faceRefine:faceRefine.auto?faceRefineBlock:undefined,streamDecode,dials,dialSpan},vf,naming,out,nameOf,cont);
  }
  const wizardRunning=useRef(false);
@@ -2625,7 +2625,7 @@ const promptTools=forgeContext&&<>
   // autosave and unsaved-close protection. Native jobs and the queue are untouched.
   setHistoryDraft(value);setHistorySelectionContext(historyInputContext);setHistorySourceSelected(false);
   sourceEpoch.current++;setMedia(null);setMediaSize(null);setLayers([]);setMasked(false);setMusicSource(null);
-  setSourceVideo(null);setLastFrame(null);setLastOnlySrc(null);setBrowsed(null);setSelectedJob('');setRefs(value.videoRefs.map(v=>({item:{name:v.name,media:v.type,src:v.name},second:0,strength:v.strength,mediaMode:v.mediaMode??'video',...(v.trimStart!==undefined?{trimStart:v.trimStart}:{}),...(v.trimEnd!==undefined?{trimEnd:v.trimEnd}:{})})));setRefmods([]);setFramePeople({});setImageRefs([]);
+  setSourceVideo(null);setLastFrame(null);setLastOnlySrc(null);setBrowsed(null);setSelectedJob('');setRefs(value.videoRefs.map(v=>({item:{name:v.name,media:v.type,src:v.name},second:0,strength:v.strength,mediaMode:v.mediaMode??'video',...(v.trimStart!==undefined?{trimStart:v.trimStart}:{}),...(v.trimEnd!==undefined?{trimEnd:v.trimEnd}:{}),...(v.soundtrack?{soundtrack:true as const}:{})})));setRefmods([]);setFramePeople({});setImageRefs([]);
   if(isMusicIntent(intent)){
    audioEnhance.restore(intent.audioEnhance);
    if(isAceMusicFlashIntent(intent)){

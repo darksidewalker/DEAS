@@ -1,6 +1,7 @@
 //! The words of a song and when they are sung, for Movie Maker's music video (UX-22d8). Lyrics a file carries itself (songs made in
-//! DEAS, tagged files) are read with FFprobe; the times come from a local Whisper model that runs once, on the CPU, in the managed
-//! environment's Python (`song_words_worker.py`). Whisper is only fetched when the user presses the button.
+//! DEAS, tagged files) are read with FFprobe. Local models run once, on the CPU, in the managed environment's Python: Qwen3-ForcedAligner
+//! places known lyrics in time, Qwen3-ASR hears them first when they are not known (`song_align_worker.py`). They are only fetched when the
+//! user presses the button. A Whisper folder that is already there is used where they are not (`song_words_worker.py`).
 use crate::downloads::fs::Anchor;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,74 +15,121 @@ use std::{
     time::Duration,
 };
 
-/// openai/whisper-large-v3-turbo (MIT), pinned.
-const REPO: &str = "openai/whisper-large-v3-turbo";
-const REVISION: &str = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9";
-const DIR: &str = "whisper-large-v3-turbo";
-const FILES: [(&str, &str, u64); 11] = [
-    (
-        "added_tokens.json",
-        "3c51f66c4c21f9e126970078f11ae77a78c74aee8df606ee9daba86e467108e0",
-        34648,
-    ),
-    (
-        "generation_config.json",
-        "cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c",
-        3772,
-    ),
-    (
-        "merges.txt",
-        "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6",
-        493869,
-    ),
-    (
-        "normalizer.json",
-        "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd",
-        52666,
-    ),
-    (
-        "preprocessor_config.json",
-        "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
-        340,
-    ),
-    (
-        "special_tokens_map.json",
-        "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74",
-        2186,
-    ),
-    (
-        "tokenizer.json",
-        "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
-        2710337,
-    ),
-    (
-        "tokenizer_config.json",
-        "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389",
-        282843,
-    ),
-    (
-        "vocab.json",
-        "e2aa043ef015641d363d8288e7c241c85e36a5c761fb303598e0710233344387",
-        1036558,
-    ),
-    (
-        "model.safetensors",
-        "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
-        1617824864,
-    ),
-    // Last: a folder without it is not taken for a finished model.
-    (
-        "config.json",
-        "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a",
-        1256,
-    ),
-];
+/// A pinned model folder on Hugging Face; `config.json` comes last, so a folder that has it is complete.
+struct Pack {
+    repo: &'static str,
+    revision: &'static str,
+    files: &'static [(&'static str, &'static str, u64)],
+}
+impl Pack {
+    fn folder(&self) -> &'static str {
+        self.repo.rsplit('/').next().unwrap_or_default()
+    }
+    fn size(&self) -> u64 {
+        self.files.iter().map(|f| f.2).sum()
+    }
+    /// `<models>/lyrics/<name>` with every file at its size.
+    fn find(&self, roots: &[PathBuf]) -> Option<PathBuf> {
+        roots
+            .iter()
+            .map(|root| root.join(DIR).join(self.folder()))
+            .find(|dir| {
+                self.files.iter().all(|f| {
+                    std::fs::metadata(dir.join(f.0)).is_ok_and(|m| m.is_file() && m.len() == f.2)
+                })
+            })
+    }
+}
+const DIR: &str = "lyrics";
+/// Finds when known words are sung (Apache 2.0).
+const ALIGN: Pack = Pack {
+    repo: "Qwen/Qwen3-ForcedAligner-0.6B-hf",
+    revision: "c07281df297b9905d24a508279258cccf987a064",
+    files: &[
+        (
+            "chat_template.jinja",
+            "59b5ae119bda7c00089bba5f49af775791ea67c7aeb7d2b828cddda9463121bf",
+            551,
+        ),
+        (
+            "processor_config.json",
+            "bc0b230081b44e629dd5b9045b78495615c1831b4b9f4cffe97bd37e82a6156a",
+            487,
+        ),
+        (
+            "tokenizer.json",
+            "cadfb9cbd9ff8f4e309075ec6a71b063295ff796afb4b5dbc0fd2873fbb301f2",
+            11429842,
+        ),
+        (
+            "tokenizer_config.json",
+            "945e980986de2ca7768f3326bfdbb4fbea3406f972b8ae0be233089f2b253c11",
+            998,
+        ),
+        (
+            "model.safetensors",
+            "00568245ceca5af1991d28562a75fe1ddc9bfeb041c27fda66947ea05c47fb86",
+            1835545960,
+        ),
+        (
+            "config.json",
+            "82ac390b36a8f80c5a0c4e202367debd149e5d8c30abe4cf5eed439101b1c5ce",
+            248029,
+        ),
+    ],
+};
+/// Hears the words of a song whose lyrics are not known (Apache 2.0).
+const HEAR: Pack = Pack {
+    repo: "Qwen/Qwen3-ASR-0.6B-hf",
+    revision: "7f1569a48a89f3e3f4dc3a5c9d28bddd903bc76c",
+    files: &[
+        (
+            "chat_template.jinja",
+            "f50e6b694fbf4a683206e37869990d68333fe95d285730f084c838a34b0d98c2",
+            1434,
+        ),
+        (
+            "generation_config.json",
+            "9939fc9388b79bd70757f938b87381e817173d6a6158f5af6506c0b73e775c3c",
+            165,
+        ),
+        (
+            "processor_config.json",
+            "bc0b230081b44e629dd5b9045b78495615c1831b4b9f4cffe97bd37e82a6156a",
+            487,
+        ),
+        (
+            "tokenizer.json",
+            "fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05",
+            11429653,
+        ),
+        (
+            "tokenizer_config.json",
+            "945e980986de2ca7768f3326bfdbb4fbea3406f972b8ae0be233089f2b253c11",
+            998,
+        ),
+        (
+            "model.safetensors",
+            "d3f212dd20abecd315d830bc54ae3865e56ebfc3276484e57b771288ba27fd35",
+            1564928088,
+        ),
+        (
+            "config.json",
+            "9eecf6f1b383e343889c2e6010e632590fa57d4bc678e151c7d6a160a0dfb04a",
+            2398,
+        ),
+    ],
+};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WordsStatus {
-    /// Name of the Whisper folder that is used, if one is installed.
-    pub model: Option<String>,
+    /// Known lyrics can be placed in time.
+    pub times: bool,
+    /// Lyrics can be heard (needs `times` too).
+    pub hear: bool,
+    /// A Whisper folder does both, less exactly.
+    pub whisper: bool,
     /// `idle`, `downloading`, `completed`, `cancelled` or `failed`.
     pub state: String,
     pub done: u64,
@@ -131,7 +179,9 @@ fn status(roots: &[PathBuf]) -> WordsStatus {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     WordsStatus {
-        model: whisper(roots).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+        times: ALIGN.find(roots).is_some(),
+        hear: HEAR.find(roots).is_some(),
+        whisper: whisper(roots).is_some(),
         state: state.into(),
         done,
         total,
@@ -146,7 +196,13 @@ fn stopped() -> Result<(), String> {
     }
 }
 /// One pinned file, published under its name only when size and checksum match.
-async fn fetch(dir: &Path, file: &(&str, &str, u64), done: u64, total: u64) -> Result<(), String> {
+async fn fetch(
+    pack: &Pack,
+    dir: &Path,
+    file: &(&str, &str, u64),
+    done: u64,
+    total: u64,
+) -> Result<(), String> {
     let (name, sha, size) = *file;
     let refused = || "MOVIE_WORDS_NETWORK".to_string();
     let write = || "MOVIE_WORDS_WRITE".to_string();
@@ -164,7 +220,8 @@ async fn fetch(dir: &Path, file: &(&str, &str, u64), done: u64, total: u64) -> R
         .map_err(|_| refused())?;
     let mut response = client
         .get(format!(
-            "https://huggingface.co/{REPO}/resolve/{REVISION}/{name}"
+            "https://huggingface.co/{}/resolve/{}/{name}",
+            pack.repo, pack.revision
         ))
         .send()
         .await
@@ -210,20 +267,25 @@ async fn fetch(dir: &Path, file: &(&str, &str, u64), done: u64, total: u64) -> R
     }
     result
 }
-async fn download(models: &Path) -> Result<(), String> {
-    let dir = models.join("whisper").join(DIR);
-    std::fs::create_dir_all(&dir).map_err(|_| "MOVIE_WORDS_WRITE".to_string())?;
-    let total: u64 = FILES.iter().map(|f| f.2).sum();
-    if crate::monitoring::free_bytes(&dir).is_some_and(|free| free < total + 512 * 1024 * 1024) {
+async fn download(models: &Path, packs: &[&Pack]) -> Result<(), String> {
+    let folder = models.join(DIR);
+    std::fs::create_dir_all(&folder).map_err(|_| "MOVIE_WORDS_WRITE".to_string())?;
+    let total: u64 = packs.iter().map(|p| p.size()).sum();
+    if crate::monitoring::free_bytes(&folder).is_some_and(|free| free < total + 512 * 1024 * 1024) {
         return Err("MOVIE_WORDS_SPACE".into());
     }
     let mut done = 0;
-    for file in &FILES {
-        // Kept from an interrupted attempt: published files passed their checksum.
-        if !std::fs::metadata(dir.join(file.0)).is_ok_and(|m| m.is_file() && m.len() == file.2) {
-            fetch(&dir, file, done, total).await?;
+    for pack in packs {
+        let dir = folder.join(pack.folder());
+        std::fs::create_dir_all(&dir).map_err(|_| "MOVIE_WORDS_WRITE".to_string())?;
+        for file in pack.files {
+            // Kept from an interrupted attempt: published files passed their checksum.
+            if !std::fs::metadata(dir.join(file.0)).is_ok_and(|m| m.is_file() && m.len() == file.2)
+            {
+                fetch(pack, &dir, file, done, total).await?;
+            }
+            done += file.2;
         }
-        done += file.2;
     }
     Ok(())
 }
@@ -234,15 +296,24 @@ pub async fn native_movie_words_status(models: Vec<String>) -> Result<WordsStatu
         .await
         .map_err(|_| "MOVIE_WORDS_WRITE".into())
 }
-/// Fetches Whisper into the first models folder (the user pressed the button that names size and licence).
+/// Fetches what is missing into the first models folder (the user pressed the button that names size and licence): the aligner, and with
+/// `hear` the speech recognition too.
 #[tauri::command]
-pub async fn native_movie_words_setup(models: Vec<String>) -> Result<WordsStatus, String> {
+pub async fn native_movie_words_setup(
+    models: Vec<String>,
+    hear: bool,
+) -> Result<WordsStatus, String> {
     let roots = crate::analysis::model_roots(&models);
     let first = roots.first().ok_or("MOVIE_WORDS_FOLDER")?;
     let _permit = FETCHING.try_acquire().map_err(|_| "MOVIE_WORDS_BUSY")?;
     CANCEL.store(false, Ordering::Relaxed);
-    progress("downloading", 0, FILES.iter().map(|f| f.2).sum(), None);
-    let result = download(first).await;
+    let packs: Vec<&Pack> = [Some(&ALIGN), hear.then_some(&HEAR)]
+        .into_iter()
+        .flatten()
+        .filter(|p| p.find(&roots).is_none())
+        .collect();
+    progress("downloading", 0, packs.iter().map(|p| p.size()).sum(), None);
+    let result = download(first, &packs).await;
     match &result {
         Ok(()) => progress("completed", 0, 0, None),
         Err(e) if e == "MOVIE_WORDS_CANCELLED" => progress("cancelled", 0, 0, None),
@@ -251,8 +322,8 @@ pub async fn native_movie_words_setup(models: Vec<String>) -> Result<WordsStatus
     crate::logs::push(
         crate::logs::Source::Deas,
         &match &result {
-            Ok(()) => format!("INFO: Movie Maker installed {REPO} for song lyrics"),
-            Err(e) => format!("WARN: Movie Maker could not fetch {REPO} code={e}"),
+            Ok(()) => format!("INFO: Movie Maker installed the lyrics models hear={hear}"),
+            Err(e) => format!("WARN: Movie Maker could not fetch the lyrics models code={e}"),
         },
     );
     result?;
@@ -339,61 +410,112 @@ struct Heard {
 fn read_answer(bytes: &[u8]) -> Result<Vec<Word>, String> {
     let heard: Heard = serde_json::from_slice(bytes).map_err(|_| "MOVIE_SONG_WORDS".to_string())?;
     match heard.error {
-        Some(code) if matches!(code.as_str(), "MOVIE_SONG_RUNTIME" | "MOVIE_SONG_MEMORY") => {
+        Some(code)
+            if matches!(
+                code.as_str(),
+                "MOVIE_SONG_RUNTIME" | "MOVIE_SONG_MEMORY" | "MOVIE_SONG_OTHER" | "MOVIE_SONG_HEAR"
+            ) =>
+        {
             Err(code)
         }
         Some(_) => Err("MOVIE_SONG_WORDS".into()),
         None => Ok(heard.words),
     }
 }
+/// What reads the words: the aligner with or without the speech recognition, or a Whisper folder.
+pub(crate) enum Reader {
+    Qwen(PathBuf, Option<PathBuf>),
+    Whisper(PathBuf),
+}
+/// The best installed reader for a song; `known`: its lyrics are given.
+fn reader(roots: &[PathBuf], known: bool) -> Result<Reader, String> {
+    let hear = HEAR.find(roots);
+    match (ALIGN.find(roots), whisper(roots)) {
+        (Some(align), other) if known || hear.is_some() || other.is_none() => {
+            Ok(Reader::Qwen(align, hear))
+        }
+        (_, Some(model)) => Ok(Reader::Whisper(model)),
+        _ => Err("MOVIE_WORDS_MISSING".into()),
+    }
+}
 pub(crate) fn listen(
     python: &Path,
-    model: &Path,
+    reader: &Reader,
     song: &Path,
     language: &str,
+    lyrics: &str,
 ) -> Result<Vec<Word>, String> {
     let folder = tempfile::tempdir().map_err(|_| "MOVIE_SONG_READ".to_string())?;
     let raw = folder.path().join("song.f32");
     let seconds = crate::movie_song::decode_to(song, 16_000, &raw)?;
     let mut command = Command::new(python);
+    match reader {
+        Reader::Whisper(model) => {
+            command
+                .args(["-I", "-c", include_str!("song_words_worker.py")])
+                .arg(model)
+                .arg(&raw)
+                .arg(language);
+        }
+        Reader::Qwen(align, hear) => {
+            let text = folder.path().join("lyrics.txt");
+            std::fs::write(&text, lyrics).map_err(|_| "MOVIE_SONG_READ".to_string())?;
+            command
+                .args(["-I", "-c", include_str!("song_align_worker.py")])
+                .arg(align)
+                .arg(hear.as_deref().unwrap_or(Path::new("")))
+                .arg(&raw)
+                .arg(language);
+            if lyrics.trim().is_empty() {
+                command.arg("");
+            } else {
+                command.arg(&text);
+            }
+        }
+    }
     command
-        .args(["-I", "-c", include_str!("song_words_worker.py")])
-        .arg(model)
-        .arg(&raw)
-        .arg(language)
         .current_dir(folder.path())
         .env("PYTHONUTF8", "1")
         .env_remove("PYTHONPATH")
         .env_remove("PYTHONHOME");
-    // On a slow processor Whisper needs a few times the song's length.
+    // On a slow processor this takes a few times the song's length.
     let limit = Duration::from_secs(300 + (seconds * 12.0) as u64);
     let out = crate::video_post::run_tool(command, limit, &AtomicBool::new(false), None)
         .map_err(|_| "MOVIE_SONG_WORDS".to_string())?;
     read_answer(&out)
 }
-/// The song's words with their times (local Whisper, CPU). `language` is a two-letter code or empty for automatic.
+/// The song's words with their times (local models, CPU). `language` is a two-letter code or empty for automatic; `lyrics` are the song's
+/// words, one line each, or empty when they have to be heard.
 #[tauri::command]
 pub async fn native_movie_song_words(
     root: String,
     models: Vec<String>,
     path: String,
     language: String,
+    lyrics: String,
 ) -> Result<Vec<Word>, String> {
+    if lyrics.len() > 80_000 {
+        return Err("MOVIE_SONG_WORDS".into());
+    }
     if !language.is_empty()
         && !(language.len() <= 3 && language.bytes().all(|b| b.is_ascii_lowercase()))
     {
         return Err("MOVIE_SONG_WORDS".into());
     }
-    let model = whisper(&crate::analysis::model_roots(&models)).ok_or("MOVIE_WORDS_MISSING")?;
+    let reader = reader(
+        &crate::analysis::model_roots(&models),
+        !lyrics.trim().is_empty(),
+    )?;
     let _permit = LISTENING.try_acquire().map_err(|_| "MOVIE_WORDS_BUSY")?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let root = PathBuf::from(root);
         crate::llm::owned_environment(&root).map_err(|_| "MOVIE_SONG_RUNTIME".to_string())?;
         listen(
             &root.join(crate::install::VENV_PYTHON),
-            &model,
+            &reader,
             Path::new(&path),
             &language,
+            &lyrics,
         )
     })
     .await

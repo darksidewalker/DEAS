@@ -470,6 +470,16 @@ test.each([[false], [true]])('a Movie Maker scene brings its own RefMods and dia
   expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.dials')!)).toEqual([scene.dials![0], { ...mine[0], on: false }]);
 });
 
+test.each([[['MiniMaxH3AddGuide'], true], [[], false]])('a music video scene sends its part of the song as the soundtrack of the clip (backend nodes: %j)', async (nodes, anchored) => {
+  const { applied, props, view } = await videoWorkbench(false, [], nodes as string[]);
+  const handoff: WizardHandoff = { n: 62, wizard: 'movie', strategy: 'seg-2', pipeline: 'ref2v', source: 'movie', model: { name: 'h3.safetensors', path: '/m/h3' }, seconds: 14, size: { width: 1216, height: 672 }, positive: 'sings', run: true, dials: [],
+    refmods: [{ name: 'Tria', strength: 1, description: '', kinds: ['image'] }], audioRef: { name: 'song.flac', path: '/s/song.flac', src: 'asset://s', trimStart: 14.333, trimEnd: 28.333, soundtrack: true } };
+  view.rerender(<I18nProvider><Workbench {...props} wizard={handoff}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(62, undefined, expect.objectContaining({ state: 'running' })), { timeout: 5000 });
+  const intent = vi.mocked(runWorkbenchJob).mock.calls.at(-1)![1] as unknown as Record<string, any>;
+  expect(intent.h3.media).toEqual([{ type: 'audio', file: expect.stringContaining('song.flac'), slot: 0, trimStart: 14.333, trimEnd: 28.333, ...(anchored ? { soundtrack: true } : {}) }]);
+});
+
 test('a Movie Maker scene with first and last frame runs H3 FL2VA with those frames and no references', async () => {
   const { applied, props, view } = await videoWorkbench();
   const pic = (n: string) => ({ name: n, path: `/pics/${n}`, src: `asset://localhost//pics/${n}` });

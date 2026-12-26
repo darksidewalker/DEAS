@@ -2890,7 +2890,45 @@ it('the scenes\' real prompts are written by Prompt Forge\'s MiniMax H3 Director
   await waitFor(() => expect(q('[data-movie-scene-proposal]')).toBeTruthy());
   expect(q('[data-movie-scene-proposal]').textContent).toContain('Prompt Forge suggests');
   expect(forged).toHaveLength(2);
-  expect(forged[1].body.brief).toBe('REF2VA director prompt: Character 1 <Picture 1> runs; she shouts "Wait!" and stops at the door.\nAnna says: "Wait!".\nAt the end: Anna stops at the door.');
+  // Always from the scene's own text, never from the last prompt.
+  expect(forged[1].body.brief).toBe('Anna runs through the rain.\nAnna says: "Wait!".\nAt the end: Anna stops at the door.');
+  fireEvent.click(q('[data-movie-scene-proposal-discard]'));
+  // Another length: the prompt no longer fits, so it is written again before the scene is handed over.
+  fireEvent.change(q('[data-movie-seg-seconds]'), { target: { value: '8' } });
+  fireEvent.click(q('[data-movie-shot-prepare]'));
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(2));
+  expect(forged).toHaveLength(3); expect(forged[2].body).toMatchObject({ duration: 8, brief: forged[1].body.brief });
+  // A prompt the user edited is theirs.
+  fireEvent.change(q('[data-movie-seg-prompt]'), { target: { value: 'my own words' } });
+  fireEvent.change(q('[data-movie-seg-seconds]'), { target: { value: '6' } });
+  fireEvent.click(q('[data-movie-shot-prepare]'));
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(3));
+  expect(forged).toHaveLength(3); expect(onPrepare.mock.calls[2][0].positive).toBe('my own words');
+});
+
+it('a scene nobody has forged goes through Prompt Forge before it is made; if that fails it is laid out for H3 by DEAS and says so', async () => {
+  let m = addScene(addScene(newMovie('movie-first', 'First'), 5), 5);
+  m = setSceneInputs({ ...m, items: m.items.map(i => i.kind === 'segment' ? { ...i, text: `Scene ${i.id}.` } : i) }, 'seg-2', { refs: [{ path: '/in/a.png', media: 'image', mediaMode: 'video', second: 0, strength: 1 }] });
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: false }));
+  let calls = 0;
+  const base = planMock([]).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const a = args as Record<string, any>;
+    if (command === 'native_forge' && a.route === 'models') return { models: [{ id: 'ollama:director', label: 'director' }], errors: {}, creativity: [], shot_counts: [], default_shots: 'Auto' };
+    if (command === 'native_forge' && a.route === 'h3') { calls++; if (a.body.brief.includes('seg-2')) throw new Error('The model lost the thread in Detailed description. Regenerate, or pick a different model.'); return { simple_prompt: 'integrated_multimodal_description: written', warnings: [] }; }
+    return base(command, args);
+  });
+  const onPrepare = vi.fn();
+  render(<I18nProvider><MovieMaker root="/env" endpoint="http://backend" mediaRoots={{ input: '/in', output: '/out' }} models={[h3] as any} onPrepare={onPrepare}/></I18nProvider>);
+  await waitFor(() => expect((q('[data-movie-forge-model]') as HTMLSelectElement)?.value).toBe('ollama:director'));
+  pick('seg-1'); fireEvent.click(q('[data-movie-shot-prepare]'));
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
+  expect(onPrepare.mock.calls[0][0].positive).toBe('integrated_multimodal_description: written');
+  pick('seg-2'); fireEvent.click(q('[data-movie-shot-prepare]'));
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(2));
+  expect(calls).toBe(3); // the failed one was asked for twice
+  expect(onPrepare.mock.calls[1][0].positive).toMatch(/^subject_definitions:\n<Picture 1>[^]*detailed_description:\nScene seg-2\./);
+  expect(q('[data-movie-note]').textContent).toContain('Prompt Forge could not write Scene 2');
 });
 
 it('closes its hand-over buttons while Generate runs a movie plan of its own accord, with the reason', async () => {

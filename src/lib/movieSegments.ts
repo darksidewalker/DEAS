@@ -5,9 +5,10 @@
  */
 import { completeItem, failItem, sceneDials, sceneFamily, songMode, MOVIE_LIMITS, type MovieItem, type MovieManifest, type SceneRefMod } from './movieManifest.ts';
 import { actualSeconds } from './movieStory.ts';
-import { singsIn, sungIn } from './movieSong.ts';
+import { singsIn, sungLines } from './movieSong.ts';
 import type { WizardHandoff, WizardPicture } from './wizards.ts';
 import { renderCanvas, renderSampling } from './movieRender.ts';
+import { applyRefPrefill, refPrefill, type PrefillItem } from './h3Prompt.ts';
 
 /** The video family every Movie Maker shot is made with. */
 export const SHOT_FAMILY = 'minimax-h3';
@@ -17,11 +18,13 @@ const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 /** How a scene's inputs go to Generate: its frames (I2VA/FL2VA) or its references (REF2VA) with every Director option, as Generate holds them. */
 export interface SceneHandoffParts { pipeline: 't2v' | 'i2v' | 'v2v' | 'ref2v'; frames?: NonNullable<WizardHandoff['frames']>; videoRefs?: NonNullable<WizardHandoff['videoRefs']>; source?: WizardPicture }
+/** The references of a take: those of all its scenes, each file once. */
+const takeRefs = (scenes: readonly MovieItem[]) => scenes.flatMap(s => s.inputs?.refs ?? []).filter((r, n, all) => all.findIndex(x => x.path === r.path && x.mediaMode === r.mediaMode) === n);
 /** Pipeline and inputs from the scenes' inputs (a chain passes all its scenes: frames come from the first, references from all, without repeats). */
 export function sceneParts(scenes: MovieItem[], toSrc: (path: string) => string, refmods: readonly SceneRefMod[] = []): SceneHandoffParts | { blocked: string } {
   const pic = (x: { path: string }): WizardPicture => ({ name: fileName(x.path), path: x.path, src: toSrc(x.path) });
   const first = scenes[0]?.inputs;
-  const refs = scenes.flatMap(s => s.inputs?.refs ?? []).filter((r, n, all) => all.findIndex(x => x.path === r.path && x.mediaMode === r.mediaMode) === n);
+  const refs = takeRefs(scenes);
   const frames = first?.first || first?.last ? { ...(first.first ? { first: pic(first.first) } : {}), ...(first.last ? { last: pic(first.last) } : {}) } : undefined;
   // MiniMax H3 does not mix frames with references (`family.video.mixReferences`); the scene editor keeps them apart, a chain could join them.
   if ((refs.length || refmods.length) && frames) return { blocked: 'wizards.movie.shot.mixedInputs' };
@@ -110,7 +113,7 @@ export function shotAudio(m: MovieManifest, shot: MovieItem, hasPictures: boolea
   let to = Math.min(end, Math.max(start + 2, Math.floor(track.seconds * 1000) / 1000));
   // 2 to 15 s counts as the difference of two decimals: 60.02 - 45.02 is a hair more than 15.
   if (to - start > 15) to = Math.round((to - 0.001) * 1000) / 1000; else if (to - start < 2) to = Math.round((start + 2.001) * 1000) / 1000;
-  return { audioRef: { name: track.path.split(/[\\/]/).pop() ?? track.path, path: track.path, src: toSrc(track.path), trimStart: start, trimEnd: to } };
+  return { audioRef: { name: track.path.split(/[\\/]/).pop() ?? track.path, path: track.path, src: toSrc(track.path), trimStart: start, trimEnd: to, ...(songMode(m) ? { soundtrack: true as const } : {}) } };
 }
 /**
  * The canvas a shot is handed over with (`movieRender.ts`): with the movie's own settings a fixed aspect becomes the exact H3 canvas of
@@ -121,23 +124,57 @@ export const movieCanvas = (m: MovieManifest) => renderCanvas(m, m.render?.famil
 export type ShotHandoff = { handoff: Omit<WizardHandoff, 'n'>; skipped: number } | { blocked: string; detail?: string };
 /** The label MiniMax H3 knows the song by in a scene: sounds are counted, a clip's own before sound files. */
 export const songTag = (shot: MovieItem) => `<Audio ${(shot.inputs?.refs ?? []).filter(r => r.media === 'audio' || (r.media === 'video' && r.mediaMode !== 'video')).length + 1}>`;
-/** What a singing scene of a music video says about the song, in the words that made H3 sing it in sync. */
+/** What a singing scene of a music video says about the song when no Prompt Forge wrote it. */
 export function songLine(m: MovieManifest, shot: MovieItem): string {
   if (!singsIn(m, shot)) return '';
-  const tag = songTag(shot), words = sungIn(m, shot.id);
-  return `${tag} is the voice source for the singer, lending its vocal timbre, singing style, melody and lyrics. The singer sings on camera with it from beginning to end, the lips in sync with every word${words ? `: <d>${words}</d>` : ''}.`;
+  const tag = songTag(shot), lines = sungLines(m, shot.id);
+  return `The singer (S1) sings ${tag} on camera from beginning to end, the mouth clearly visible, the lips forming every word at the moment it is heard${lines.length ? `. ${lines.map(l => `At ${l.from.toFixed(1)} seconds: <d>${l.text.replace(/["“”„]/g, '')}</d>`).join(' ')}` : '.'}`;
+}
+/**
+ * A take whose sound is the song itself says so in MiniMax H3's own terms, whoever wrote the prompt: `fully_copy` and `audio reuse`, and no
+ * other sound. With `reference` H3 borrows the voice but sings in its own time (measured: up to 2 s beside the song; with `fully_copy` 0 ms).
+ */
+export function withCopiedSong(text: string, tag: string): string {
+  if (!/^[ \t]*retention_analysis:/m.test(text)) return text;
+  const section = (t: string, name: string, edit: (body: string) => string) => {
+    const at = new RegExp(`(^[ \\t]*${name}:[ \\t]*\\n?)([^]*?)(?=\\n\\s*(?:${H3_SECTIONS.join('|')}):|$(?![^]))`, 'm');
+    return at.test(t) ? t.replace(at, (_, head: string, body: string) => `${head}${edit(body)}`) : `${t.trimEnd()}\n\n${name}:\n${edit('')}`;
+  };
+  const line = `${tag}: fully_copy — the whole track is the clip's whole final soundtrack, at the same times.`, own = new RegExp(`^[ \\t]*${tag}[^\\n:]*:[^\\n]*`, 'm');
+  let out = section(text, 'retention_analysis', b => own.test(b) ? b.replace(own, l => /:\s*`?fully_copy/.test(l) ? l : line) : `${b.trimEnd()}${b.trim() ? '\n' : ''}${line}`);
+  out = section(out, 'summary', b => /\baudio reuse\b/.test(b) ? b : /audio reference/.test(b) ? b.replace('audio reference', 'audio reuse') : /^\s*\[/.test(b) ? b.replace(/^(\s*\[[^\]\n]*)\]/, '$1 + audio reuse]') : `[reference generation + audio reuse] ${b.trim()}`);
+  out = section(out, 'overall_soundscape', () => `${tag} is the only sound of the clip; no ambience, steps or effects are added.`);
+  return section(out, 'non_diegetic_music', () => 'N/A');
+}
+const H3_SECTIONS = ['subject_definitions', 'summary', 'retention_analysis', 'detailed_description', 'overall_soundscape', 'non_diegetic_music'] as const;
+/** The six sections of a reference take for a text no Prompt Forge has written: labels, roles and retention as the Director's own prefill words them. */
+function sectioned(m: MovieManifest, shot: MovieItem, text: string, take: readonly MovieItem[]): string {
+  // A chain's scenes share one list of references, and the numbers count that one.
+  const refs = takeRefs(take), rank = { image: 0, video: 1, audio: 2 } as const, slots = { image: 0, video: 0, audio: 0 };
+  const items: PrefillItem[] = [...refs].map(r => ({ type: r.media, slot: slots[r.media]++, mediaMode: r.mediaMode, description: [r.label?.replace('-', ' '), r.instructions, r.description].filter(Boolean).join('; ') })).sort((a, b) => rank[a.type] - rank[b.type]);
+  const sung = singsIn(m, shot), mods = takeRefmods(m, [shot]);
+  if (sung) items.push({ type: 'audio', slot: slots.audio, description: 'the song itself, copied whole as the soundtrack of the clip; the voice of the singer (S1)' });
+  if (!items.length && !mods.length) return text;
+  const fields = refPrefill(items, []) ?? { subject_definitions: '', summary: '[reference generation] The target video uses the saved references.', retention_analysis: '' };
+  if (sung) fields.subject_definitions = fields.subject_definitions.split('\n').map(l => l.startsWith(`${songTag(shot)} `) ? `${songTag(shot)} is the song itself, copied whole as the clip's entire soundtrack from its first frame to its last, and the voice of the singer (S1).` : l).join('\n');
+  mods.forEach((r, n) => { const what = r.description.trim().replace(/\s+/g, ' ').replace(/[.\s]+$/, ''); fields.subject_definitions = `${fields.subject_definitions}\n<Subject ${n + 1}> is ${what || 'what the reference shows'}, whose look comes from <RefMod ${n + 1}>.`.trim(); });
+  mods.forEach((_, n) => { fields.retention_analysis = `${fields.retention_analysis}\n<Subject ${n + 1}>: fully_preserved — the look from <RefMod ${n + 1}> stays the same in every shot.`.trim(); });
+  return applyRefPrefill(text, fields);
 }
 /** Text of the scene as the model reads it: what happens and who is in it, the state it starts from and ends in, and the spoken lines. */
 export function shotPrompt(m: MovieManifest, shot: MovieItem, take: readonly MovieItem[] = [shot]): string {
   // A Prompt Forge prompt is finished: its states and lines are already written into it.
-  if (shot.forged) return withRefmodTags(m, shot, shot.text.trim(), take);
+  const copied = (text: string) => singsIn(m, shot) ? withCopiedSong(text, songTag(shot)) : text;
+  if (shot.forged) return copied(withRefmodTags(m, shot, shot.text.trim(), take));
   const parts = [shot.text.trim()];
   if (shot.entry?.trim()) parts.push(`At the start: ${shot.entry.trim()}`);
   for (const d of shot.dialogue ?? []) parts.push(`${d.speaker} says: "${d.line}"${d.delivery ? ` (${d.delivery})` : ''}.`);
   if (shot.exit?.trim()) parts.push(`At the end: ${shot.exit.trim()}`);
   const song = songLine(m, shot);
   if (song) parts.push(song);
-  return withRefmodTags(m, shot, parts.filter(Boolean).join(' '), take);
+  const text = parts.filter(Boolean).join(' ');
+  if (sceneFamily(m, shot) || /^[ \t]*(subject_definitions|detailed_description):/m.test(text)) return copied(withRefmodTags(m, shot, text, take));
+  return copied(withRefmodTags(m, shot, sectioned(m, shot, text, take), take));
 }
 /**
  * The hand-over for one scene. `blocked` is an i18n key. The scene's frames, source clip and references go to Generate exactly as the

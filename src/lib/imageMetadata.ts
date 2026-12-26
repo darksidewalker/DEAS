@@ -155,7 +155,8 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
   else lyingSigmaSkipped.push('lyingSigma');
   samplerNode=inner;
  }
- const joined=custom?g.positive??g.conditioning:i.positive,negative=custom?g.negative:i.negative;
+ // A music video's song sits between the Director and the sampler (`jobs_video.rs::anchor_soundtrack`).
+ const conditioned=custom?g.positive??g.conditioning:i.positive,joined=kind(node(conditioned))==='MiniMaxH3AddGuide'?inputs(node(conditioned)).positive:conditioned,negative=custom?g.negative:i.negative;
  // Regional prompting (jobs.rs::compile): boxes and masks joined to the untouched main prompt, the last region outermost.
  const {base:positive,regions,skipped:regionSkipped}=regionsOf(joined);
  function regionsOf(link:unknown):{base:unknown;regions?:RegionRow[];skipped:string[]} {

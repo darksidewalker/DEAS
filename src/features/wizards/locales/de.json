@@ -656,9 +656,9 @@
   "wizards.movie.song.lyrics": "Songtext mit Zeiten",
   "wizards.movie.song.lyricsPlaceholder": "Songtext hier einfügen oder leer lassen und aus dem Song lesen lassen.",
   "wizards.movie.song.untimed": "Dieser Songtext hat noch keine Zeiten. Lass den Song lesen, dann setzt DEAS deine Worte an die Stellen, an denen sie gesungen werden.",
-  "wizards.movie.song.getWhisper": "Whisper für den Songtext holen (1,6 GB)",
-  "wizards.movie.song.whisperNote": "Whisper large-v3 turbo (OpenAI, MIT-Lizenz) hört, wann welches Wort gesungen wird. Es läuft auf dem Prozessor dieses PCs; der Song wird nirgendwohin gesendet. Ohne Whisper kannst du den Film trotzdem auf den Takt schneiden, aber die Szenen kennen ihre Worte nicht.",
-  "wizards.movie.song.loading": "Whisper wird geladen … {percent} %",
+  "wizards.movie.song.getModels": "Songtext-Leser laden ({size} GB)",
+  "wizards.movie.song.modelsNote": "Sprachmodelle von Qwen3 (Alibaba, Apache-2.0-Lizenz) finden heraus, wann jedes Wort gesungen wird. Für vorhandene Songtexte reicht das kleinere; ohne Songtext hört ein zweites die Wörter heraus. Sie laufen auf dem Prozessor dieses PCs; der Song wird nirgendwohin gesendet. Ohne sie lässt sich der Film trotzdem auf den Takt schneiden, aber die Szenen kennen ihre Wörter nicht.",
+  "wizards.movie.song.loading": "Songtext-Leser wird geladen … {percent} %",
   "wizards.movie.song.read": "Songtext aus dem Song lesen",
   "wizards.movie.song.readAgain": "Neu lesen",
   "wizards.movie.song.reading": "Der Song wird angehört … (etwa eine Minute bei zwei bis vier Minuten Länge)",
@@ -696,7 +696,7 @@
   "wizards.movie.song.error.MOVIE_MIX_MUSIC": "Wähle eine Musikdatei (MP3, WAV, FLAC, OGG, M4A).",
   "wizards.movie.song.error.MOVIE_MIX_TOOL": "FFmpeg fehlt.",
   "wizards.movie.song.error.MOVIE_WORDS_BUSY": "Das läuft bereits.",
-  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Whisper ist noch nicht installiert.",
+  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Der Songtext-Leser ist noch nicht installiert.",
   "wizards.movie.song.error.MOVIE_WORDS_FOLDER": "Lege zuerst einen Modellordner fest (Backend → Ordner).",
   "wizards.movie.song.error.MOVIE_WORDS_NETWORK": "Der Download ist fehlgeschlagen. Prüfe die Verbindung und versuche es erneut; fertige Dateien bleiben erhalten.",
   "wizards.movie.song.error.MOVIE_WORDS_WRITE": "DEAS kann nicht in den Modellordner schreiben.",
@@ -716,5 +716,8 @@
   "wizards.movie.dials.fromMovie": "wie in jeder Szene",
   "wizards.movie.dials.open": "Dials…",
   "wizards.movie.dials.useMovie": "Wie in jeder Szene",
-  "wizards.movie.shot.refmodTag": "Der Text nennt ein RefMod, das diese Szene nicht hat. Füge es in den Eingaben hinzu oder entferne die Marke:"
+  "wizards.movie.shot.refmodTag": "Der Text nennt ein RefMod, das diese Szene nicht hat. Füge es in den Eingaben hinzu oder entferne die Marke:",
+  "wizards.movie.song.error.MOVIE_SONG_OTHER": "Dieser Songtext gehört nicht zu diesem Song. Berichtige ihn oder leere das Feld, damit die Wörter herausgehört werden.",
+  "wizards.movie.song.error.MOVIE_SONG_HEAR": "Ein Song über etwa fünf Minuten muss in Teilen gehört werden: Lade unten den größeren Songtext-Leser.",
+  "wizards.movie.forge.fallback": "Prompt Forge konnte {scenes} nicht schreiben. DEAS hat deinen Text selbst für MiniMax H3 aufgebaut."
 }

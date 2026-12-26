@@ -19,7 +19,7 @@ describe('RefMods', () => {
   it('makes a scene a reference take and names the RefMod in its prompt', () => {
     const m = setSceneRefmods(movie(), 'seg-1', [mod('Tria', 'a red-haired woman')]), h = hand(m, 'seg-1');
     expect(h.pipeline).toBe('ref2v'); expect(h.refmods).toEqual([mod('Tria', 'a red-haired woman')]);
-    expect(h.positive).toBe('Scene 1. <RefMod 1> is a saved reference used in this video: a red-haired woman.');
+    expect(h.positive).toBe('subject_definitions:\n<Subject 1> is a red-haired woman, whose look comes from <RefMod 1>.\n\nsummary:\n[reference generation] The target video uses the saved references.\n\nretention_analysis:\n<Subject 1>: fully_preserved — the look from <RefMod 1> stays the same in every shot.\n\ndetailed_description:\nScene 1.\n\noverall_soundscape:\n\n\nnon_diegetic_music:\nN/A');
     expect(hand(m, 'seg-2')).toMatchObject({ pipeline: 't2v', refmods: [] });
     expect(parseManifest(serializeManifest(m))).toEqual(m);
     const d = wizardDraft({ ...h, n: 1 } as WizardHandoff, () => null, () => 'k')!;
@@ -37,7 +37,7 @@ describe('RefMods', () => {
   it('keeps a mentioned tag, fills the Director\'s own section and refuses a tag without a RefMod', () => {
     let m = setSceneRefmods(movie(), 'seg-1', [mod('A'), mod('B', 'a hat')]);
     m = reviseItem(m, 'seg-1', { text: '<RefMod 1> walks.' });
-    expect(hand(m, 'seg-1').positive).toBe('<RefMod 1> walks. <RefMod 2> is a saved reference used in this video: a hat.');
+    expect(hand(m, 'seg-1').positive).toContain('detailed_description:\n<RefMod 1> walks.'); expect(hand(m, 'seg-1').positive).toContain('<Subject 2> is a hat, whose look comes from <RefMod 2>.');
     const forged = reviseItem(m, 'seg-1', { text: 'subject_definitions:\n<Subject 1> <RefMod 1>\n\nsummary:\nx', forged: true });
     expect(shotPrompt(forged, scene(forged))).toBe('subject_definitions:\n<RefMod 2> is a saved reference used in this video: a hat.\n<Subject 1> <RefMod 1>\n\nsummary:\nx');
     const stray = reviseItem(m, 'seg-1', { text: '<RefMod 3> walks.' });
@@ -49,7 +49,8 @@ describe('RefMods', () => {
     const c = chainOf(m, 'seg-1')!, r = chainHandoff(m, c.chain, c.index, H3, true, src);
     if ('blocked' in r) throw new Error(r.blocked);
     expect(r.handoff.refmods!.map(x => x.name)).toEqual(['A', 'B']); expect(r.handoff.pipeline).toBe('ref2v');
-    expect(r.handoff.continuity!.plan.steps[1].action).toBe('<RefMod 2> turns.');
+    expect(r.handoff.continuity!.plan.steps[1].action).toContain('detailed_description:\n<RefMod 2> turns.');
+    expect(r.handoff.continuity!.plan.steps[1].action).not.toContain('<RefMod 1>');
   });
   it('is enough for the song: a singer needs no picture then, a voice alone does', () => {
     const song = (kinds?: string[]) => setMix(setMusicFile(setMovieRefmods(movie(), [mod('Tria', '', kinds)]), '/s.flac'), { mode: 'song' }), track = { path: '/s.flac', seconds: 10 };

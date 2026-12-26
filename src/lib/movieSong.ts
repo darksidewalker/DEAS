@@ -193,6 +193,18 @@ export function sungIn(m: MovieManifest, id: string): string | undefined {
   const lines = parseTimed(musicItem(m)?.timed), span = songSpan(m, id);
   return lines.length && span ? wordsBetween(lines, span.from, span.to) : undefined;
 }
+/** The lines sung in a scene with their times in it, from its first frame; empty when none are known. A line that goes on from the scene before starts at 0. */
+export function sungLines(m: MovieManifest, id: string): { from: number; to: number; text: string }[] {
+  const lines = parseTimed(musicItem(m)?.timed), span = songSpan(m, id), out: { from: number; to: number; text: string; line: number }[] = [];
+  if (!span) return [];
+  for (const w of spread(lines)) {
+    const mid = (w.at + w.end) / 2, last = out[out.length - 1];
+    if (mid < span.from || mid >= span.to) continue;
+    const from = Math.max(0, w.at - span.from), to = Math.min(span.to, w.end) - span.from;
+    if (last?.line === w.line) { last.text += ` ${w.word}`; last.to = to; } else out.push({ from, to, text: w.word, line: w.line });
+  }
+  return out.map(({ from, to, text }) => ({ from: Math.round(from * 10) / 10, to: Math.round(to * 10) / 10, text }));
+}
 /** Whether somebody sings on camera in this scene: only then H3 gets the song. A scene without words has no singing. */
 export const singsIn = (m: MovieManifest, scene: MovieItem): boolean => songMode(m) && scene.sings !== false && sungIn(m, scene.id) !== '';
 export type SongRefusal = 'locked' | 'short';

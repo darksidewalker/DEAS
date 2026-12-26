@@ -22,7 +22,7 @@ export const isVideoOutput=(v:unknown):v is VideoOutput=>{
   &&inList(audioCodecs,o.audioCodec)&&inList(audioBitrates,o.audioBitrate)&&typeof o.saveFirstFrame==='boolean'&&typeof o.saveLastFrame==='boolean'&&inList(['png','webp'],o.imageFormat)&&Number.isInteger(o.imageCompression)&&o.imageCompression>=0&&o.imageCompression<=100;
 };
 /** A DaSiWa Director REF2VA timeline item; `file` is an uploaded input name. */
-export interface H3Media { type:'image'|'video'|'audio'; file:string; slot:number; mediaMode?:'video'|'audio'|'video_audio'; trimStart?:number; trimEnd?:number }
+export interface H3Media { type:'image'|'video'|'audio'; file:string; slot:number; mediaMode?:'video'|'audio'|'video_audio'; trimStart?:number; trimEnd?:number; /** The clip's own soundtrack: anchored at its first frame, not only a reference. */ soundtrack?:true }
 /** DaSiWa Director input scaling of references (`timeline_data.resolution.input_scaling`); absent = `Fill and crop`. */
 export const h3Scalings=['Off','Auto','Target','Fit','Fill and crop','Fit and pad','Long side with divisible crop'] as const;
 export type H3Scaling=typeof h3Scalings[number];

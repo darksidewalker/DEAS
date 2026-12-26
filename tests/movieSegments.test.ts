@@ -26,7 +26,7 @@ test('a cut scene with references becomes a REF2VA hand-over carrying every Dire
   assert.deepEqual(h.videoRefs!.map(x => [x.path, x.media, x.name, x.src]), [['/p/anna.png', 'image', 'anna.png', 'asset:///p/anna.png'], ['/p/clip.mp4', 'video', 'clip.mp4', 'asset:///p/clip.mp4'], ['/p/street.webp', 'image', 'street.webp', 'asset:///p/street.webp']]);
   assert.deepEqual([h.videoRefs![0].label, h.videoRefs![0].description, h.videoRefs![0].boxes, h.videoRefs![1].mediaMode, h.videoRefs![1].trimStart, h.videoRefs![1].trimEnd], ['character-1', 'Anna, red coat', [{ n: 1, box: [0.1, 0.1, 0.5, 0.9] }], 'video_audio', 1, 4]);
   assert.equal(h.frames, undefined);
-  assert.match(h.positive, /^Wide shot, Anna runs At the start: dusk Anna says: "Stop!" \(shouted\)\. At the end: alley$/);
+  assert.match(h.positive, /\ndetailed_description:\nWide shot, Anna runs At the start: dusk Anna says: "Stop!" \(shouted\)\. At the end: alley\n/);
   assert.ok(h.size && h.size.width > 0);
 });
 

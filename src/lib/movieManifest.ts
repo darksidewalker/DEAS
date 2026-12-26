@@ -68,6 +68,10 @@ export interface MovieItem {
   /** Segments only: the text is a finished prompt written by the scene model's Prompt Forge writer (start/end states and spoken lines
    *  are already in it, so they are not added again when the scene is handed over). */
   forged?: true;
+  /** Segments only, with `forged`: the scene's own text Prompt Forge wrote the prompt from, and a fingerprint of everything it was told (length, media, sung
+   *  words, …). When that changed, the prompt is written again from `draft` before the scene is made. Both go when the prompt is edited by hand. */
+  draft?: string;
+  forgedFrom?: string;
   /** Segments only: `false` = nobody sings on camera in this scene of a music video (it gets no part of the song). */
   sings?: false;
   /** Music items only: the track (an absolute path picked or generated; the file itself is never copied or changed). */
@@ -204,6 +208,7 @@ function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
   if (v.remake !== undefined && (v.kind !== 'segment' || v.remake !== true)) return `${at}: bad remake mark`;
   if (v.sings !== undefined && (v.kind !== 'segment' || v.sings !== false)) return `${at}: bad singing mark`;
   if (v.forged !== undefined && (v.kind !== 'segment' || v.forged !== true)) return `${at}: bad Prompt Forge mark`;
+  if ((v.draft !== undefined || v.forgedFrom !== undefined) && (v.kind !== 'segment' || !v.forged || !textOk(v.draft) || typeof v.forgedFrom !== 'string' || v.forgedFrom.length > 64)) return `${at}: bad Prompt Forge source`;
   if (v.file !== undefined && (v.kind !== 'music' || typeof v.file !== 'string' || v.file.length < 1 || v.file.length > 1024 || v.file.includes('\0'))) return `${at}: bad music file`;
   if (v.mix !== undefined) {
     const x = v.mix, ok = (n: unknown, [lo, hi]: readonly [number, number]) => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
@@ -742,7 +747,7 @@ export function editItem(m: MovieManifest, id: string, text: string, force = fal
   const stale = new Set(downstream(m, id));
   const next = replaceItem(m, id, i => {
     const n = i.revision + 1;
-    return { ...i, text, revision: n, state: 'planned', revisions: [...i.revisions, { n, text }].slice(-MOVIE_LIMITS.revisions) };
+    return { ...i, text, ...(i.draft !== undefined ? { draft: undefined, forgedFrom: undefined } : {}), revision: n, state: 'planned', revisions: [...i.revisions, { n, text }].slice(-MOVIE_LIMITS.revisions) };
   });
   return { ...next, items: next.items.map(i => stale.has(i.id) && i.state === 'done' ? { ...i, state: 'stale' } : i) };
 }
@@ -794,7 +799,7 @@ export function setShotModel(m: MovieManifest, id: string, model: string | null,
   if (!cur) throw new Error(`Unknown shot ${id}.`);
   const was = sceneFamily(m, cur), own = model ? family : undefined, now = model ? family : m.render?.family;
   const { first, last } = cur.inputs ?? {}, frames = first || last ? { ...(first ? { first } : {}), ...(last ? { last } : {}) } : undefined;
-  const changed = cutForeignSeams(reviseItem(m, id, { model: model ?? undefined, family: own, ...(now !== was ? { sampling: undefined } : {}), ...(!now !== !was ? { loras: undefined, dials: undefined, inputs: frames } : {}) }));
+  const changed = cutForeignSeams(reviseItem(m, id, { model: model ?? undefined, family: own, ...(now !== was ? { sampling: undefined, ...(cur.draft !== undefined ? { text: cur.draft, forged: undefined, draft: undefined, forgedFrom: undefined } : {}) } : {}), ...(!now !== !was ? { loras: undefined, dials: undefined, inputs: frames } : {}) }));
   // Back to H3, the media kept in every scene return to this one.
   return was && !now ? ensureEverywhere(changed, i => i.id === id).movie : changed;
 }

@@ -19,7 +19,7 @@ import {RefModContent} from './RefModContent';
 import {ReferenceThumbnail} from './ReferenceThumbnail';
 
 /** A Multi-reference → Video pick: LTX uses images at a second with a guide strength; H3 (REF2VA) also takes videos/audio, optionally trimmed (seconds). */
-export interface VideoRef { /** UI identity of a reference slot, never sent in packs or generation intents. */ uiKey?:string; item:MediaItem; second:number; strength:number; mediaMode:'video'|'audio'|'video_audio'; trimStart?:number; trimEnd?:number; sourceDuration?:number;
+export interface VideoRef { /** UI identity of a reference slot, never sent in packs or generation intents. */ uiKey?:string; item:MediaItem; second:number; strength:number; mediaMode:'video'|'audio'|'video_audio'; trimStart?:number; trimEnd?:number; /** A Movie Maker music video's song: the clip's own soundtrack (`H3Media.soundtrack`). */ soundtrack?:true; sourceDuration?:number;
  /** Forge role for a video clip (REF2VA): whole-clip structure (default) or one movement done by `who` (PromptForge 7 Dec 2026). */ videoRole?:'motion'|'one_motion';
  /** Director Forge picture label (REF2VA images; unset = next free Character); `instructions` = what to take from this reference. */ label?:string; instructions?:string; who?:number[]; whoAxis?:'y'|'z'|'none'; boxes?:PeopleBox[];
  /** Forge keep / drop details (`forge_keep`/`forge_drop`) and the prefill's user description (the Director's `prompt`, not in packs). */ keep?:string; drop?:string; description?:string }

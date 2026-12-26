@@ -656,9 +656,9 @@
   "wizards.movie.song.lyrics": "시간이 있는 가사",
   "wizards.movie.song.lyricsPlaceholder": "가사를 여기에 붙여 넣거나, 비워 두고 노래에서 읽게 하세요.",
   "wizards.movie.song.untimed": "이 가사에는 아직 시간이 없습니다. 노래를 읽으면 DEAS가 부르는 위치에 가사를 배치합니다.",
-  "wizards.movie.song.getWhisper": "가사용 Whisper 받기 (1.6 GB)",
-  "wizards.movie.song.whisperNote": "Whisper large-v3 turbo(OpenAI, MIT 라이선스)가 각 단어를 부르는 시점을 듣습니다. 이 PC의 프로세서에서 실행되며 노래는 어디에도 전송되지 않습니다. 없어도 박자에 맞춰 자를 수 있지만 장면은 가사를 알지 못합니다.",
-  "wizards.movie.song.loading": "Whisper 받는 중 … {percent}%",
+  "wizards.movie.song.getModels": "가사 읽기 도구 받기({size} GB)",
+  "wizards.movie.song.modelsNote": "Qwen3 음성 모델(Alibaba, Apache 2.0 라이선스)이 각 단어가 언제 불리는지 찾습니다. 가사가 있으면 작은 모델만 필요하고, 가사가 없으면 두 번째 모델이 단어를 듣습니다. 이 PC의 프로세서에서 실행되며 노래는 어디에도 전송되지 않습니다. 없어도 영상을 박자에 맞춰 자를 수 있지만 장면은 자기 가사를 알지 못합니다.",
+  "wizards.movie.song.loading": "가사 읽기 도구를 불러오는 중… {percent}%",
   "wizards.movie.song.read": "노래에서 가사 읽기",
   "wizards.movie.song.readAgain": "다시 읽기",
   "wizards.movie.song.reading": "노래를 듣는 중 … (2~4분 노래에 약 1분)",
@@ -696,7 +696,7 @@
   "wizards.movie.song.error.MOVIE_MIX_MUSIC": "음악 파일(MP3, WAV, FLAC, OGG, M4A)을 선택하세요.",
   "wizards.movie.song.error.MOVIE_MIX_TOOL": "FFmpeg가 없습니다.",
   "wizards.movie.song.error.MOVIE_WORDS_BUSY": "이미 실행 중입니다.",
-  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Whisper가 아직 설치되지 않았습니다.",
+  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "가사 읽기 도구가 아직 설치되지 않았습니다.",
   "wizards.movie.song.error.MOVIE_WORDS_FOLDER": "먼저 모델 폴더를 지정하세요(백엔드 → 폴더).",
   "wizards.movie.song.error.MOVIE_WORDS_NETWORK": "다운로드에 실패했습니다. 연결을 확인하고 다시 시도하세요. 완료된 파일은 유지됩니다.",
   "wizards.movie.song.error.MOVIE_WORDS_WRITE": "DEAS가 모델 폴더에 쓸 수 없습니다.",
@@ -716,5 +716,8 @@
   "wizards.movie.dials.fromMovie": "모든 장면과 같음",
   "wizards.movie.dials.open": "다이얼…",
   "wizards.movie.dials.useMovie": "모든 장면과 같게",
-  "wizards.movie.shot.refmodTag": "텍스트에 이 장면에 없는 RefMod가 있습니다. 입력에서 추가하거나 태그를 지우세요:"
+  "wizards.movie.shot.refmodTag": "텍스트에 이 장면에 없는 RefMod가 있습니다. 입력에서 추가하거나 태그를 지우세요:",
+  "wizards.movie.song.error.MOVIE_SONG_OTHER": "이 가사는 이 노래의 것이 아닙니다. 고치거나, 필드를 비워 단어를 듣게 하세요.",
+  "wizards.movie.song.error.MOVIE_SONG_HEAR": "약 5분이 넘는 노래는 나누어 들어야 합니다. 아래에서 더 큰 가사 읽기 도구를 받으세요.",
+  "wizards.movie.forge.fallback": "Prompt Forge가 {scenes}을(를) 쓰지 못했습니다. DEAS가 텍스트를 MiniMax H3에 맞게 직접 구성했습니다."
 }

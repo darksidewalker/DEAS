@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { alignLyrics, applySongCut, cutSong, heardLines, parseTimed, plainLines, singsIn, songSpan, sungIn, timedText, wordsBetween, type SongMap, type SongWord } from './movieSong';
+import { alignLyrics, applySongCut, cutSong, heardLines, parseTimed, plainLines, singsIn, songSpan, sungIn, sungLines, timedText, wordsBetween, type SongMap, type SongWord } from './movieSong';
 import { addMedia, manifestProblem, musicPerScene, newMovie, reviseItem, setLocked, setMusicFile, setSceneSeconds, songMode, completeItem, type MovieManifest } from './movieManifest';
-import { shotHandoff, shotPrompt } from './movieSegments';
+import { shotHandoff, shotPrompt, withCopiedSong } from './movieSegments';
 import { assembleMovie, assemblyPlan, type AssembleDeps } from './movieAssemble';
 import { mixPlan, setMusicFields } from './movieMusic';
 import { nextMovieStep } from './movieRun';
-import { sceneForgeRequest } from './movieForge';
+import { forgedPatch, forgePrint, needsForge, sceneForgeRequest } from './movieForge';
 import { existingSceneContext, outlineRequest, sceneRequest } from './moviePlanSteps';
 import { h3ActualSeconds } from './movieStory';
 
@@ -118,7 +118,8 @@ describe('the movie', () => {
     if (!('handoff' in r)) throw new Error(r.blocked);
     expect(r.handoff.pipeline).toBe('ref2v');
     expect(r.handoff.audioRef).toMatchObject({ trimStart: 8, trimEnd: 16 });
-    expect(r.handoff.positive).toContain('<Audio 1> is the voice source'); expect(r.handoff.positive).toContain('<d>We run away tonight</d>');
+    expect(r.handoff.positive).toContain('<Audio 1> is the song itself'); expect(r.handoff.positive).toContain('At 1.0 seconds: <d>We run away tonight</d>');
+    expect(r.handoff.positive).toContain('[reference generation + audio reuse]'); expect(r.handoff.positive).toMatch(/retention_analysis:[^]*<Audio 1>: fully_copy/);
   });
   it('sends no song into a scene without singing', () => {
     const quiet = reviseItem(movie(), scenes(movie())[0].id, { sings: false });
@@ -161,5 +162,30 @@ describe('the movie', () => {
     let m = movie();
     for (const s of scenes(m)) m = completeItem(m, s.id, { outputId: `/o/${s.id}.mp4` });
     expect(scenes(setSceneSeconds(m, scenes(m)[1].id, 7)).map(s => s.state)).toEqual(['done', 'planned', 'stale']);
+  });
+  it('gives the Director the song as a copied track with the lines at their times in the scene', () => {
+    const m = reviseItem(movie(30, '[00:07.00] one two three four <00:10.00>\n[00:12.00] five \u201csix\u201d <00:13.00>'), 'seg-2', { text: 'She runs.' });
+    expect(sungLines(m, 'seg-2')).toEqual([{ from: 0, to: 2, text: 'two three four' }, { from: 4, to: 5, text: 'five \u201csix\u201d' }]);
+    const r = sceneForgeRequest(m, 'seg-2', { model: 'x', detail: 3, creativity: '', shots: 1, seePictures: true, canvas: { width: 1024, height: 576 }, toSrc: src });
+    if ('blocked' in r) throw new Error(r.blocked);
+    expect(r.request.brief).toContain('exactly the 8 s that play in this clip'); expect(r.request.brief).toContain('`<Audio 1>: fully_copy`'); expect(r.request.brief).toContain('`audio reuse`');
+    expect(r.request.brief).toContain('0.0-2.0 "two three four"; 4.0-5.0 "five six"');
+  });
+  it('is written again when the length, the media or the sung words changed, not otherwise', () => {
+    let m = reviseItem(movie(), 'seg-2', { text: 'She runs.' });
+    expect(needsForge(m, 'seg-2')).toBe(true);
+    m = reviseItem(m, 'seg-2', forgedPatch(m, 'seg-2', 'subject_definitions:\nx'));
+    expect(manifestProblem(m)).toBeUndefined(); expect(needsForge(m, 'seg-2')).toBe(false);
+    expect(needsForge(reviseItem(m, 'seg-1', { title: 'other' }), 'seg-2')).toBe(false);
+    expect(needsForge(setSceneSeconds(m, 'seg-2', 7), 'seg-2')).toBe(true);
+    expect(needsForge(setMusicFields(m, { timed: TIMED.replace('away', 'far') }), 'seg-2')).toBe(true);
+    expect(forgePrint(m, 'seg-2')).toBe(m.items.find(i => i.id === 'seg-2')!.forgedFrom);
+    expect(needsForge(reviseItem(m, 'seg-2', { text: 'detailed_description:\nmine', forged: undefined, draft: undefined, forgedFrom: undefined }), 'seg-2')).toBe(false);
+  });
+  it('corrects a prompt that only borrows from the song', () => {
+    const p = withCopiedSong('subject_definitions:\n<Audio 1> is a song.\n\nsummary:\n[audio reference + reference generation] x\n\nretention_analysis:\n<Subject 1>: fully_preserved\n<Audio 1>: reference - voice only\n\ndetailed_description:\n[Shot 1] sings <Audio 1>: la\n\noverall_soundscape:\nWind.\n\nnon_diegetic_music:\nStrings.', '<Audio 1>');
+    expect(p).toContain('[audio reuse + reference generation] x'); expect(p).toMatch(/<Subject 1>: fully_preserved\n<Audio 1>: fully_copy — /); expect(p).not.toContain('reference - voice');
+    expect(p).toContain('[Shot 1] sings <Audio 1>: la'); expect(p).toContain('overall_soundscape:\n<Audio 1> is the only sound'); expect(p).toMatch(/non_diegetic_music:\nN\/A$/);
+    expect(withCopiedSong(p, '<Audio 1>')).toBe(p); expect(withCopiedSong('plain', '<Audio 1>')).toBe('plain');
   });
 });

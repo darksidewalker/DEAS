@@ -504,6 +504,22 @@ fn refmods_and_dials_follow_the_rules_of_the_video_compiler() {
 }
 
 #[test]
+fn a_forged_prompt_may_keep_what_it_was_written_from() {
+    let mut m = movie("a");
+    m["items"][1]["forged"] = json!(true);
+    m["items"][1]["draft"] = json!("Anna runs.");
+    m["items"][1]["forgedFrom"] = json!("1a2b");
+    assert_eq!(problem(&m), None);
+    m["items"][1]["forgedFrom"] = json!("x".repeat(65));
+    assert_eq!(problem(&m), Some("bad Prompt Forge source"));
+    m["items"][1].as_object_mut().unwrap().remove("forgedFrom");
+    assert_eq!(problem(&m), Some("bad Prompt Forge source"));
+    m["items"][1]["forgedFrom"] = json!("1a2b");
+    m["items"][1].as_object_mut().unwrap().remove("forged");
+    assert_eq!(problem(&m), Some("bad Prompt Forge source"));
+}
+
+#[test]
 fn the_remake_mark_is_a_segment_only_true() {
     let mut m = movie("remake");
     m["items"][1]["remake"] = json!(true);

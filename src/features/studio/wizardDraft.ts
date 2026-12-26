@@ -54,7 +54,7 @@ export function wizardDraft(wizard: WizardHandoff, comfyName: (item: MediaItem) 
     // the scene editor assigned them; plus, in the music-reference mode, the scene's slice of the track as an audio reference.
     const refs: VideoRef[] = (wizard.pipeline === 'ref2v' || wizard.mixed ? wizard.videoRefs ?? [] : []).map(({ name, src, path, media, ...r }) => ({ ...r, item: { name, path, src, media }, uiKey: uiKey() }));
     const ar = wizard.audioRef;
-    if (ar && wizard.pipeline === 'ref2v') refs.push({ item: { name: ar.name, path: ar.path, src: ar.src, media: 'audio' }, second: 0, strength: 1, mediaMode: 'audio', trimStart: ar.trimStart, trimEnd: ar.trimEnd, uiKey: uiKey() });
+    if (ar && wizard.pipeline === 'ref2v') refs.push({ item: { name: ar.name, path: ar.path, src: ar.src, media: 'audio' }, second: 0, strength: 1, mediaMode: 'audio', trimStart: ar.trimStart, trimEnd: ar.trimEnd, ...(ar.soundtrack ? { soundtrack: true as const } : {}), uiKey: uiKey() });
     const f = wizard.pipeline === 'ref2v' && !wizard.mixed ? undefined : wizard.frames;
     const sv = wizard.pipeline === 'v2v' ? wizard.sourceVideo : undefined;
     return { ...(wizard.refmods ? { refmods: wizard.pipeline === 'ref2v' ? wizard.refmods.map(r => ({ ...r })) : [] } : {}), ...(wizard.dials ? { dials: wizard.dials.map(r => ({ ...r })) } : {}),

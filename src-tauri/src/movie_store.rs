@@ -492,6 +492,8 @@ pub fn problem(m: &Value) -> Option<&'static str> {
             "family",
             "remake",
             "forged",
+            "draft",
+            "forgedFrom",
             "sings",
         ]
         .iter()
@@ -542,6 +544,14 @@ pub fn problem(m: &Value) -> Option<&'static str> {
             // The text is a finished Prompt Forge prompt: only `true` is stored.
             if i.get("forged").is_some_and(|r| r.as_bool() != Some(true)) {
                 return Some("bad Prompt Forge mark");
+            }
+            // What that prompt was written from: the scene's own text and a fingerprint, both or neither.
+            if (i.get("draft").is_some() || i.get("forgedFrom").is_some())
+                && (i.get("forged").is_none()
+                    || !i.get("draft").is_some_and(text_ok)
+                    || !i["forgedFrom"].as_str().is_some_and(|f| f.len() <= 64))
+            {
+                return Some("bad Prompt Forge source");
             }
             // A music video scene in which nobody sings: only `false` is stored.
             if i.get("sings").is_some_and(|s| s.as_bool() != Some(false)) {

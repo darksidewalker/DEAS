@@ -5846,3 +5846,56 @@ fn the_segment_story_row_passes_the_pack_validator_after_ram_reserve() {
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("VALIDATOR PASS"));
 }
+
+/// A music video's song: every stage gets the conditioning with the song on the clip's own time line.
+#[test]
+fn a_soundtrack_is_anchored_at_the_first_frame() {
+    let mut i = h3();
+    i["h3"] = json!({"mode":"REF2VA","audioVae":"a.safetensors","shiftVideo":10,"shiftAudio":3,"references":[],
+        "media":[{"type":"image","file":"deas-inputs/a.png","slot":0},{"type":"audio","file":"deas-inputs/song.flac","slot":0,"trimStart":14.333,"trimEnd":28.333}]});
+    let plain = compile(&i).unwrap();
+    assert!(plain.get("TRG").is_none());
+    i["h3"]["media"][1]["soundtrack"] = json!(true);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["TRL"]["inputs"]["audio"], "deas-inputs/song.flac");
+    assert_eq!(
+        g["TRC"]["inputs"],
+        json!({"audio":["TRL",0],"start_index":14.333,"duration":14.0})
+    );
+    assert_eq!(
+        g["TRG"]["inputs"],
+        json!({"positive":["G",0],"latent":["G",1],"audio_vae":["AV",0],"audio":["TRC",0],"frame_idx":0})
+    );
+    assert_eq!(g["B"]["inputs"]["conditioning"], json!(["TRG", 0]));
+    let loose = g.as_object().unwrap().iter().filter(|(id, n)| {
+        id.as_str() != "TRG"
+            && n["inputs"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|v| *v == json!(["G", 0]))
+    });
+    assert_eq!(loose.count(), 0);
+    // Without an end it lasts as long as the clip; the Director still reads it as a reference.
+    i["h3"]["media"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("trimEnd");
+    let g = compile(&i).unwrap();
+    assert_eq!(
+        g["TRC"]["inputs"]["duration"],
+        json!((i["frames"].as_f64().unwrap() / 24.0 * 1000.0).round() / 1000.0)
+    );
+    assert!(g["D"]["inputs"]["timeline_data"]
+        .as_str()
+        .unwrap()
+        .contains("song.flac"));
+    for bad in [
+        json!([{"type":"image","file":"deas-inputs/a.png","slot":0,"soundtrack":true}]),
+        json!([{"type":"image","file":"deas-inputs/a.png","slot":0},{"type":"audio","file":"deas-inputs/s.flac","slot":0,"soundtrack":false}]),
+        json!([{"type":"image","file":"deas-inputs/a.png","slot":0},{"type":"audio","file":"deas-inputs/s.flac","slot":0,"soundtrack":true},{"type":"audio","file":"deas-inputs/t.flac","slot":1,"soundtrack":true}]),
+    ] {
+        i["h3"]["media"] = bad;
+        assert!(compile(&i).is_err());
+    }
+}

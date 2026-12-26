@@ -656,9 +656,9 @@
   "wizards.movie.song.lyrics": "Lyrics with times",
   "wizards.movie.song.lyricsPlaceholder": "Paste the lyrics here, or leave this empty and have them read from the song.",
   "wizards.movie.song.untimed": "These lyrics have no times yet. Read the song and DEAS places your words where they are sung.",
-  "wizards.movie.song.getWhisper": "Get Whisper for the lyrics (1.6 GB)",
-  "wizards.movie.song.whisperNote": "Whisper large-v3 turbo (OpenAI, MIT licence) hears when each word is sung. It runs on this PC's processor; the song is not sent anywhere. Without it you can still cut the film to the beat, but the scenes do not know their words.",
-  "wizards.movie.song.loading": "Loading Whisper … {percent}%",
+  "wizards.movie.song.getModels": "Get the lyrics reader ({size} GB)",
+  "wizards.movie.song.modelsNote": "Qwen3 speech models (Alibaba, Apache 2.0 licence) find out when each word is sung. Lyrics you have only need the smaller one; without lyrics a second one hears the words. They run on this PC's processor; the song is not sent anywhere. Without them you can still cut the film to the beat, but the scenes do not know their words.",
+  "wizards.movie.song.loading": "Loading the lyrics reader … {percent}%",
   "wizards.movie.song.read": "Read the lyrics from the song",
   "wizards.movie.song.readAgain": "Read again",
   "wizards.movie.song.reading": "Listening to the song … (about a minute for a song of two to four minutes)",
@@ -696,7 +696,7 @@
   "wizards.movie.song.error.MOVIE_MIX_MUSIC": "Choose a music file (MP3, WAV, FLAC, OGG, M4A).",
   "wizards.movie.song.error.MOVIE_MIX_TOOL": "FFmpeg is missing.",
   "wizards.movie.song.error.MOVIE_WORDS_BUSY": "This is already running.",
-  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Whisper is not installed yet.",
+  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "The lyrics reader is not installed yet.",
   "wizards.movie.song.error.MOVIE_WORDS_FOLDER": "Set a models folder first (Backend → Folders).",
   "wizards.movie.song.error.MOVIE_WORDS_NETWORK": "The download failed. Check the connection and try again; finished files are kept.",
   "wizards.movie.song.error.MOVIE_WORDS_WRITE": "DEAS cannot write into the models folder.",
@@ -716,5 +716,8 @@
   "wizards.movie.dials.fromMovie": "as every scene",
   "wizards.movie.dials.open": "Dials…",
   "wizards.movie.dials.useMovie": "As every scene",
-  "wizards.movie.shot.refmodTag": "The text names a RefMod this scene does not have. Add it in Inputs or remove the tag:"
+  "wizards.movie.shot.refmodTag": "The text names a RefMod this scene does not have. Add it in Inputs or remove the tag:",
+  "wizards.movie.song.error.MOVIE_SONG_OTHER": "These lyrics do not belong to this song. Correct them, or empty the field to have the words heard.",
+  "wizards.movie.song.error.MOVIE_SONG_HEAR": "A song over about five minutes has to be heard in parts: get the larger lyrics reader below.",
+  "wizards.movie.forge.fallback": "Prompt Forge could not write {scenes}. DEAS laid out your text for MiniMax H3 itself."
 }

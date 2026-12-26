@@ -656,9 +656,9 @@
   "wizards.movie.song.lyrics": "Текст песни со временем",
   "wizards.movie.song.lyricsPlaceholder": "Вставьте текст сюда или оставьте поле пустым, чтобы прочитать его из песни.",
   "wizards.movie.song.untimed": "У этого текста ещё нет времени. Прочитайте песню, и DEAS расставит ваши слова там, где они поются.",
-  "wizards.movie.song.getWhisper": "Скачать Whisper для текста (1,6 ГБ)",
-  "wizards.movie.song.whisperNote": "Whisper large-v3 turbo (OpenAI, лицензия MIT) слышит, когда поётся каждое слово. Он работает на процессоре этого ПК; песня никуда не отправляется. Без него фильм тоже можно разрезать по ритму, но сцены не будут знать свои слова.",
-  "wizards.movie.song.loading": "Загрузка Whisper … {percent} %",
+  "wizards.movie.song.getModels": "Загрузить чтение текста песни ({size} ГБ)",
+  "wizards.movie.song.modelsNote": "Речевые модели Qwen3 (Alibaba, лицензия Apache 2.0) определяют, когда поётся каждое слово. Если текст есть, хватает меньшей; без текста вторая распознаёт слова на слух. Они работают на процессоре этого ПК; песня никуда не отправляется. Без них фильм всё равно можно нарезать по ритму, но сцены не знают своих слов.",
+  "wizards.movie.song.loading": "Загрузка чтения текста песни… {percent}%",
   "wizards.movie.song.read": "Прочитать текст из песни",
   "wizards.movie.song.readAgain": "Прочитать снова",
   "wizards.movie.song.reading": "Прослушивание песни … (около минуты для песни на две–четыре минуты)",
@@ -696,7 +696,7 @@
   "wizards.movie.song.error.MOVIE_MIX_MUSIC": "Выберите музыкальный файл (MP3, WAV, FLAC, OGG, M4A).",
   "wizards.movie.song.error.MOVIE_MIX_TOOL": "Нет FFmpeg.",
   "wizards.movie.song.error.MOVIE_WORDS_BUSY": "Это уже выполняется.",
-  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Whisper ещё не установлен.",
+  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Чтение текста песни ещё не установлено.",
   "wizards.movie.song.error.MOVIE_WORDS_FOLDER": "Сначала задайте папку моделей (Бэкенд → Папки).",
   "wizards.movie.song.error.MOVIE_WORDS_NETWORK": "Загрузка не удалась. Проверьте соединение и повторите; готовые файлы сохраняются.",
   "wizards.movie.song.error.MOVIE_WORDS_WRITE": "DEAS не может писать в папку моделей.",
@@ -716,5 +716,8 @@
   "wizards.movie.dials.fromMovie": "как во всех сценах",
   "wizards.movie.dials.open": "Регуляторы…",
   "wizards.movie.dials.useMovie": "Как во всех сценах",
-  "wizards.movie.shot.refmodTag": "В тексте указан RefMod, которого нет в этой сцене. Добавьте его во входных данных или уберите метку:"
+  "wizards.movie.shot.refmodTag": "В тексте указан RefMod, которого нет в этой сцене. Добавьте его во входных данных или уберите метку:",
+  "wizards.movie.song.error.MOVIE_SONG_OTHER": "Этот текст не от этой песни. Исправьте его или очистите поле, чтобы слова были распознаны на слух.",
+  "wizards.movie.song.error.MOVIE_SONG_HEAR": "Песню длиннее примерно пяти минут нужно слушать по частям: загрузите ниже большее чтение текста.",
+  "wizards.movie.forge.fallback": "Prompt Forge не смог написать: {scenes}. DEAS сам оформил ваш текст для MiniMax H3."
 }

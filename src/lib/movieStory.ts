@@ -13,7 +13,7 @@ import { songMode, staleMovedScenes, BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMI
 export interface PlannedInput { media: string; role: 'reference' | 'first' | 'last' }
 /** `blend`: crossfade seconds into this scene (a *Blend* transition; never with `continuous`). */
 /** `forged`: `prompt` was written by the scene model's Prompt Forge writer (a finished prompt, see `movieForge.ts`). */
-export interface PlannedSegment { title: string; prompt: string; seconds: number; continuous: boolean; blend?: number; entry?: string; exit?: string; dialogue: MovieDialogue[]; inputs?: PlannedInput[]; forged?: boolean }
+export interface PlannedSegment { title: string; prompt: string; seconds: number; continuous: boolean; blend?: number; entry?: string; exit?: string; dialogue: MovieDialogue[]; inputs?: PlannedInput[]; forged?: boolean; /** With `forged`: the planner's own text and what the prompt was written from (`MovieItem.draft`). */ draft?: string; forgedFrom?: string }
 /**
  * `music`: the style of the music bed fitting the film (suggest only); `musicLyrics` its sung words when the movie asks the planner for
  * lyrics, `musicBpm` its tempo. Length, model and mix stay DEAS' deterministic defaults.
@@ -349,7 +349,7 @@ function mergeInputs(own: SceneInputs | undefined, placed: SceneInputs | undefin
 }
 const segmentPatch = (s: PlannedSegment, storyId: string) => ({
   title: s.title, text: s.prompt, seconds: s.seconds, continuous: s.continuous, blend: s.continuous ? undefined : s.blend, deps: [storyId],
-  dialogue: s.dialogue, entry: s.entry ?? '', exit: s.exit ?? '', forged: s.forged ? true as const : undefined,
+  dialogue: s.dialogue, entry: s.entry ?? '', exit: s.exit ?? '', forged: s.forged ? true as const : undefined, draft: s.forged ? s.draft : undefined, forgedFrom: s.forged ? s.forgedFrom : undefined,
 });
 /** How a plan is applied: made scenes are left alone unless `rewriteMade` (the proposal's *Also rewrite made scenes*). */
 /**
@@ -458,7 +458,7 @@ export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}
     let k = n + 1; while (used.has(`seg-${k}`)) k++;
     const id = `seg-${k}`; used.add(id);
     const p = segmentPatch(s, storyId);
-    const scene = { ...newItem(id, 'segment', p.title, p.deps, p.text, { seconds: p.seconds, continuous: p.continuous }), dialogue: p.dialogue, entry: p.entry, exit: p.exit, ...(p.blend ? { blend: p.blend } : {}), ...(p.forged ? { forged: true as const } : {}), ...(placed ? { inputs: placed } : {}) };
+    const scene = { ...newItem(id, 'segment', p.title, p.deps, p.text, { seconds: p.seconds, continuous: p.continuous }), dialogue: p.dialogue, entry: p.entry, exit: p.exit, ...(p.blend ? { blend: p.blend } : {}), ...(p.forged ? { forged: true as const, ...(p.draft !== undefined ? { draft: p.draft, forgedFrom: p.forgedFrom } : {}) } : {}), ...(placed ? { inputs: placed } : {}) };
     const f = next.items.findIndex(i => i.id === 'final');
     next = { ...next, items: f >= 0 ? [...next.items.slice(0, f), scene, ...next.items.slice(f)] : [...next.items, scene] };
   });

@@ -1,8 +1,28 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Music video: lips in time with the song (0.4.35, 2026-12-26)
+
+The owner saw that the first test film was a bit off. Measured: the sound MiniMax H3 made with the picture against the same seconds of the song, in windows of 3 s (cross-correlation; 40 s of one song, RefMod singer, 832x480, 8 steps, v6 GXS3 turbo int8, one 32 GB graphics card).
+
+| | song as `reference`, plain prompt | Prompt Forge, `fully_copy`, timed lines | the same, song anchored at frame 0 |
+|---|---|---|---|
+| Scene 1 (14.3 s) | -404 to +1,596 ms | 21 to 96 ms | 2 to 4 ms |
+| Scene 2 (14.0 s) | 2,000 ms after 3 s | 0 ms | 0 ms |
+| Scene 3 (11.7 s, dance, with a dial) | no match | about 240 ms (326 ms without the dial) | 7 ms |
+
+- **Cause:** H3's `reference` means that nothing is copied, and a reference has no place in time. The parts of the song given to the scenes were right all along.
+- **Prompts** of the second and third column were written by the real Director route with the owner's model, from the request DEAS builds; one of four answers was thrown away by the Forge and asked for again. For the test `overall_soundscape` and `non_diegetic_music` were set as `withCopiedSong` now does.
+- **The anchored graphs** were patched by hand for the test; the compiler now writes the same nodes (tested), but no film was rendered from its output yet.
+- **Speed:** 180 to 240 s a scene with DEAS's speed preset, against 335 to 443 s without.
+- **Lyrics** (8-core desktop processor): 236 known words of a 114 s song in 14 s; heard in 38 s. A text of another song is told apart (97 of 100 words without length, against 10). The same song three times in a row (343 s, heard): 78 s, eight of nine choruses within 0.1 s, one 1.3 s off; pieces of four minutes had been up to 5 s off.
+- **Gates**: typecheck, core, Clippy (Linux), full Rust run (2,872 passed), full UI run (3,349 passed).
+- **Not checked:** lips by the owner's eye in the third film, other songs and languages, Windows, native clicks.
+
 ## Settings of a song from its file (0.4.35, 2026-12-26)
 
-**Not checked: a real second render** compared with the first one, native clicks, Windows.
+**A second render is the same song.** Three ACE Music V1 Flash songs made the day before were made again from the graphs in their files: every sample is equal. That needs the same startup options: without DEAS's speed preset (`--use-ck-attention --fast fp16_accumulation`) the same graph gives another, equally repeatable song.
+
+**Not checked:** native clicks, Windows.
 
 - **Reader**: the graph of a real ACE Music V1 Flash song made the day before is read from its FLAC file. Made-up files with a cover picture, cut-off comments and wrong lengths are skipped or refused. The same song converted by FFmpeg to MP3, OGG Vorbis, Opus, FLAC in OGG, M4A (with its tags kept), MKA and WebM gives the same 4,314 bytes; ID3 variants (2.3 and 2.4, four text encodings, unsynchronised) and WAV with an ID3 chunk are tested with made-up files only.
 - **Round trip**: eight settings (Flash with and without score, ACE-Step 1.0 and 1.5, split files with two LoRAs, YuE2 planned, unplanned and cover) are compiled by the native compiler to the graphs in `tests/fixtures/music/graphs.json` and rebuilt from them exactly; both sides are tested against that file.
@@ -11,7 +31,9 @@
 
 ## Movie Maker: references, dials and automatic scene lengths (UX-22d8b, 0.4.35, 2026-12-26)
 
-**Not checked: a real MiniMax H3 run** with a RefMod singer, a song and dials together; a real planner's answer to *exactly N scenes*; native clicks (the dial rack and Inputs dialogs inside Movie Maker), Windows.
+**Real run (one 32 GB graphics card, throwaway backend, 832x480, 8 steps, v6 GXS3 turbo int8).** 40 s of a song, singer only from a RefMod (no picture), cut automatically into three scenes of 14.3, 14.0 and 11.7 s, the last with a dial; built with the real cut, hand-over, compiler, join and mix code. 443, 428 and 335 s a scene, up to 32.1 GB VRAM. The person, hair and clothes stay the same in all three scenes and the mouth moves as in singing. The film has exactly 960 frames, its sound is the song without a shift. H3's own sound follows the song in scene 1 (best match at -90 ms) and scene 2 (0 ms), weakly; in scene 3, a dance, no match was found. The lyrics were not read, so H3 had only the sound. **Lip-sync by eye is open (owner)**, and so is a run with the words in the prompt.
+
+**Not checked:** a real planner's answer to *exactly N scenes*; native clicks (the dial rack and Inputs dialogs inside Movie Maker), Windows.
 
 - **Hand-over**: scene → Generate → intent tested in Advanced and Beginner: `h3.refmods` and `dials` arrive as set in the movie, Generate's own rack does not, and its rows stay, switched off. A chain shares one numbered RefMod list.
 - **Graph**: REF2VA with a RefMod, a 5 s slice of a song, no picture, and two dials (one with a time curve) compiled by `jobs::compile` and accepted by ComfyUI's own validation with the installed node packs and model names (CPU, nothing sampled).

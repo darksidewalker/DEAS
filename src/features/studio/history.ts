@@ -62,7 +62,7 @@ export interface RestoreContext {
 }
 export interface RestoredReference {name:string;strength:number;path?:string}
 /** A REF2VA media file kept as a named authoring input; re-pick supplies the file. */
-export interface RestoredVideoRef {name:string;type:'image'|'video'|'audio';strength:number;mediaMode?:'video'|'audio'|'video_audio';trimStart?:number;trimEnd?:number}
+export interface RestoredVideoRef {name:string;type:'image'|'video'|'audio';strength:number;mediaMode?:'video'|'audio'|'video_audio';trimStart?:number;trimEnd?:number;soundtrack?:true}
 export interface HistoryRestore {
  intent:JobIntent; pipeline:'t2i'|'i2i'|'t2v'|'i2v'|'v2v'|'ref2v'|'t2m'|'cover'; options:OptionsPref;
  references:RestoredReference[]; source?:RestoredReference; lastFrame?:RestoredReference; videoRefs:RestoredVideoRef[];
@@ -289,7 +289,7 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
    // in Director lane order, so the Workbench lists each as a missing input to re-pick.
    else if(intent.h3.media?.length){
     const rank={image:0,video:1,audio:2} as const;
-    videoRefs=[...intent.h3.media].sort((a,b)=>rank[a.type]-rank[b.type]||a.slot-b.slot).map(m=>({name:m.file,type:m.type,strength:1,...(m.mediaMode?{mediaMode:m.mediaMode}:{}),...(m.trimStart!==undefined?{trimStart:m.trimStart}:{}),...(m.trimEnd!==undefined?{trimEnd:m.trimEnd}:{})}));
+    videoRefs=[...intent.h3.media].sort((a,b)=>rank[a.type]-rank[b.type]||a.slot-b.slot).map(m=>({name:m.file,type:m.type,strength:1,...(m.mediaMode?{mediaMode:m.mediaMode}:{}),...(m.trimStart!==undefined?{trimStart:m.trimStart}:{}),...(m.trimEnd!==undefined?{trimEnd:m.trimEnd}:{}),...(m.soundtrack?{soundtrack:true as const}:{})}));
    }
   }
   if(!context.allow?.textEncoders?.includes(intent.textEncoder))unavailable.push(`textEncoder: ${intent.textEncoder}`);

@@ -51,7 +51,52 @@ fn only_a_complete_whisper_folder_counts() {
     assert_eq!(whisper(&roots), None);
     std::fs::write(dir.join("config.json"), r#"{"model_type":"whisper"}"#).unwrap();
     assert_eq!(whisper(&roots), Some(dir));
-    assert_eq!(FILES.last().unwrap().0, "config.json");
+}
+
+#[test]
+fn the_best_installed_reader_is_used() {
+    let models = tempfile::tempdir().unwrap();
+    let roots = vec![models.path().to_path_buf()];
+    let install = |pack: &Pack, short: bool| {
+        assert_eq!(pack.files.last().unwrap().0, "config.json");
+        let dir = models.path().join(DIR).join(pack.folder());
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, _, size) in pack.files {
+            let size = size - u64::from(short && *name == "model.safetensors");
+            std::fs::File::create(dir.join(name))
+                .unwrap()
+                .set_len(size)
+                .unwrap();
+        }
+    };
+    let kind = |known| match reader(&roots, known) {
+        Ok(Reader::Qwen(_, hear)) => if hear.is_some() { "hear" } else { "times" }.to_string(),
+        Ok(Reader::Whisper(_)) => "whisper".into(),
+        Err(e) => e,
+    };
+    assert_eq!(kind(true), "MOVIE_WORDS_MISSING");
+    install(&ALIGN, true);
+    assert_eq!(kind(true), "MOVIE_WORDS_MISSING", "a file is too short");
+    install(&ALIGN, false);
+    assert_eq!((kind(true), kind(false)), ("times".into(), "times".into()));
+    let dir = models.path().join("whisper/w");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in [
+        "model.safetensors",
+        "tokenizer.json",
+        "preprocessor_config.json",
+    ] {
+        std::fs::write(dir.join(f), "x").unwrap();
+    }
+    std::fs::write(dir.join("config.json"), r#"{"model_type":"whisper"}"#).unwrap();
+    assert_eq!(
+        (kind(true), kind(false)),
+        ("times".into(), "whisper".into())
+    );
+    install(&HEAR, false);
+    assert_eq!((kind(true), kind(false)), ("hear".into(), "hear".into()));
+    let s = status(&roots);
+    assert!(s.times && s.hear && s.whisper);
 }
 
 #[test]
@@ -62,6 +107,7 @@ fn the_workers_answer_is_words_or_a_known_code() {
     );
     for (answer, code) in [
         (r#"{"error":"MOVIE_SONG_RUNTIME"}"#, "MOVIE_SONG_RUNTIME"),
+        (r#"{"error":"MOVIE_SONG_OTHER"}"#, "MOVIE_SONG_OTHER"),
         (r#"{"error":"/home/me/secret"}"#, "MOVIE_SONG_WORDS"),
         ("Traceback", "MOVIE_SONG_WORDS"),
     ] {
@@ -69,19 +115,22 @@ fn the_workers_answer_is_words_or_a_known_code() {
     }
 }
 
-/// `DEAS_PYTHON`, `DEAS_WHISPER` and `DEAS_SONG` name a managed Python, a Whisper folder and a song.
+/// `DEAS_PYTHON`, `DEAS_MODELS` and `DEAS_SONG` name a managed Python, a models folder and a song; `DEAS_LYRICS=1` uses the song's own lyrics.
 #[test]
-#[ignore = "needs a Whisper model"]
+#[ignore = "needs a lyrics model"]
 fn live_song_words() {
     let var = |n| PathBuf::from(std::env::var(n).unwrap());
     let from = std::time::Instant::now();
-    let words = listen(
-        &var("DEAS_PYTHON"),
-        &var("DEAS_WHISPER"),
-        &var("DEAS_SONG"),
-        "",
-    )
-    .unwrap();
+    let lyrics = if std::env::var_os("DEAS_LYRICS").is_some() {
+        let text = song_lyrics(&var("DEAS_SONG")).unwrap().unwrap();
+        let sung = text.lines().filter(|l| !l.starts_with('['));
+        sung.collect::<Vec<_>>().join("\n")
+    } else {
+        String::new()
+    };
+    let words = reader(&[var("DEAS_MODELS")], !lyrics.is_empty())
+        .and_then(|r| listen(&var("DEAS_PYTHON"), &r, &var("DEAS_SONG"), "", &lyrics));
+    let words = words.unwrap();
     println!(
         "{} words in {:.0} s",
         words.len(),

@@ -483,6 +483,7 @@ fn text_of(graph: &Map<String, Value>, link: Option<&Value>, depth: usize) -> Op
             )
         }
         "unCLIPConditioning" => text_of(graph, p.get("conditioning"), depth + 1),
+        "MiniMaxH3AddGuide" => text_of(graph, p.get("positive"), depth + 1),
         "MiniMaxH3DirectorGuide" => {
             let guide = p.get("guide")?.as_array()?;
             let d = graph.get(guide.first()?.as_str()?)?.as_object()?;

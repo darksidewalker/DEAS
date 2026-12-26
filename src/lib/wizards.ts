@@ -116,7 +116,7 @@ export interface WizardHandoff {
    */
   grid?: { cell?: import('./grid').GridCellHandoff; restore?: true };
   /** Movie Maker shot in the H3 audio-reference mode: the slice of the music track given to REF2VA as an audio reference (seconds into the track). */
-  audioRef?: { name: string; path: string; src: string; trimStart: number; trimEnd: number };
+  audioRef?: { name: string; path: string; src: string; trimStart: number; trimEnd: number; /** A music video: the slice is the scene's soundtrack, from its first frame. */ soundtrack?: true };
 }
 /** A Movie Maker scene reference as Generate's References editor holds it, plus the file name and webview URL. */
 export type WizardVideoRef = import('./movieManifest').SceneRef & { name: string; src: string };

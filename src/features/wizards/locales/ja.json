@@ -656,9 +656,9 @@
   "wizards.movie.song.lyrics": "時刻付きの歌詞",
   "wizards.movie.song.lyricsPlaceholder": "ここに歌詞を貼り付けるか、空のままにして曲から読み取らせてください。",
   "wizards.movie.song.untimed": "この歌詞にはまだ時刻がありません。曲を読み取ると、DEAS が歌われる位置に言葉を置きます。",
-  "wizards.movie.song.getWhisper": "歌詞用の Whisper を入手（1.6 GB）",
-  "wizards.movie.song.whisperNote": "Whisper large-v3 turbo（OpenAI、MIT ライセンス）が、各単語が歌われる時刻を聞き取ります。この PC のプロセッサーで動作し、曲はどこにも送信されません。なくても拍に合わせてカットできますが、シーンは歌詞を知りません。",
-  "wizards.movie.song.loading": "Whisper を読み込み中 … {percent}%",
+  "wizards.movie.song.getModels": "歌詞リーダーを入手（{size} GB）",
+  "wizards.movie.song.modelsNote": "Qwen3 の音声モデル（Alibaba、Apache 2.0 ライセンス）が、各単語がいつ歌われるかを調べます。歌詞がある場合は小さいほうだけで足り、歌詞がない場合は 2 つ目が単語を聞き取ります。この PC のプロセッサで動作し、曲はどこにも送信されません。なくても映像を拍に合わせて切れますが、シーンは自分の歌詞を知りません。",
+  "wizards.movie.song.loading": "歌詞リーダーを読み込み中… {percent}%",
   "wizards.movie.song.read": "曲から歌詞を読み取る",
   "wizards.movie.song.readAgain": "もう一度読み取る",
   "wizards.movie.song.reading": "曲を聴いています …（2～4分の曲で約1分）",
@@ -696,7 +696,7 @@
   "wizards.movie.song.error.MOVIE_MIX_MUSIC": "音楽ファイル（MP3、WAV、FLAC、OGG、M4A）を選んでください。",
   "wizards.movie.song.error.MOVIE_MIX_TOOL": "FFmpeg がありません。",
   "wizards.movie.song.error.MOVIE_WORDS_BUSY": "すでに実行中です。",
-  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "Whisper はまだインストールされていません。",
+  "wizards.movie.song.error.MOVIE_WORDS_MISSING": "歌詞リーダーはまだインストールされていません。",
   "wizards.movie.song.error.MOVIE_WORDS_FOLDER": "先にモデルフォルダーを設定してください（バックエンド → フォルダー）。",
   "wizards.movie.song.error.MOVIE_WORDS_NETWORK": "ダウンロードに失敗しました。接続を確認してもう一度試してください。完了したファイルは残ります。",
   "wizards.movie.song.error.MOVIE_WORDS_WRITE": "DEAS はモデルフォルダーに書き込めません。",
@@ -716,5 +716,8 @@
   "wizards.movie.dials.fromMovie": "全シーン共通",
   "wizards.movie.dials.open": "ダイヤル…",
   "wizards.movie.dials.useMovie": "全シーン共通に戻す",
-  "wizards.movie.shot.refmodTag": "テキストに、このシーンにない RefMod の指定があります。入力で追加するか、タグを消してください："
+  "wizards.movie.shot.refmodTag": "テキストに、このシーンにない RefMod の指定があります。入力で追加するか、タグを消してください：",
+  "wizards.movie.song.error.MOVIE_SONG_OTHER": "この歌詞はこの曲のものではありません。直すか、欄を空にして単語を聞き取らせてください。",
+  "wizards.movie.song.error.MOVIE_SONG_HEAR": "約 5 分を超える曲は分けて聞き取る必要があります。下の大きい歌詞リーダーを入手してください。",
+  "wizards.movie.forge.fallback": "Prompt Forge は {scenes} を書けませんでした。DEAS がテキストを MiniMax H3 用に組み立てました。"
 }

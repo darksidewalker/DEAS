@@ -1272,6 +1272,11 @@ fn validate_h3(h: &Value) -> Result<(), String> {
     if mode == "REF2VA" {
         let allow_empty = c_source(h) && h["continuity"]["useReferences"] != true;
         validate_h3_media(&h["media"], refmods, allow_empty)?;
+        let tracks = h["media"].as_array().into_iter().flatten();
+        let tracks = tracks.filter(|x| x.get("soundtrack").is_some()).count();
+        if tracks > 1 || (tracks == 1 && c_source(h)) {
+            return Err("h3.media: one soundtrack at most, and only for a new take".into());
+        }
     }
     let slots: Vec<u64> = refs.iter().filter_map(|r| r["slot"].as_u64()).collect();
     // Director slot semantics: I2VA = slot 0, L2VA = slot 1, FL2VA = {0,1}, T2VA = none.
@@ -1471,6 +1476,35 @@ pub(crate) fn refmod_bundle_name(name: &str) -> String {
     }
 }
 
+/// Nodes that put a track on the clip's own time line (ComfyUI core).
+pub(crate) const SOUNDTRACK_NODES: [&str; 2] = ["TrimAudioDuration", "MiniMaxH3AddGuide"];
+/// The reference sound that is the clip's own soundtrack (`h3.media[].soundtrack`), if any.
+fn soundtrack(h: &Value) -> Option<&Value> {
+    h["media"]
+        .as_array()?
+        .iter()
+        .find(|x| x["soundtrack"] == json!(true))
+}
+/// Anchors that sound at the clip's first frame. As a reference alone it has no place in time: H3 then sings up to seconds beside it
+/// (measured 2026-12-26: 20-240 ms with a `fully_copy` prompt, 0-7 ms anchored). Every stage that is conditioned by the Director gets it.
+fn anchor_soundtrack(g: &mut Value, track: &Value, seconds: f64) {
+    let start = track["trimStart"].as_f64().unwrap_or(0.0);
+    let length = track["trimEnd"].as_f64().map_or(seconds, |end| end - start);
+    let (from, to) = (json!(["G", 0]), json!(["TRG", 0]));
+    for node in g.as_object_mut().unwrap().values_mut() {
+        for input in node["inputs"].as_object_mut().unwrap().values_mut() {
+            if *input == from {
+                *input = to.clone();
+            }
+        }
+    }
+    g["TRL"] = json!({"class_type":"LoadAudio","inputs":{"audio":track["file"]}});
+    // The clip is up to a third of a second longer than its place in the song; the node cuts what is too much.
+    let round = |s: f64| (s * 1000.0).round() / 1000.0;
+    g["TRC"] = json!({"class_type":"TrimAudioDuration","inputs":{"audio":["TRL",0],"start_index":round(start),"duration":round(length)}});
+    g["TRG"] = json!({"class_type":"MiniMaxH3AddGuide","inputs":{"positive":["G",0],"latent":["G",1],"audio_vae":["AV",0],"audio":["TRC",0],"frame_idx":0}});
+}
+
 /// Empty media is valid with RefMods or a continuation that ignores references; present items still validate.
 pub(crate) fn validate_h3_media(m: &Value, refmods: bool, allow_empty: bool) -> Result<(), String> {
     let items = m
@@ -1492,15 +1526,29 @@ pub(crate) fn validate_h3_media(m: &Value, refmods: bool, allow_empty: bool) -> 
             };
         let ok = keys_in(
             x,
-            &["type", "file", "slot", "mediaMode", "trimStart", "trimEnd"],
-        ) && x["file"].as_str().is_some_and(|f| {
-            (f.starts_with("deas-inputs/") || f.starts_with("deas-input-")) && model_name(f)
-        }) && match kind {
-            "image" => mode.is_none() && x.get("trimStart").is_none() && x.get("trimEnd").is_none(),
-            "video" => mode.is_none_or(|m| H3_MEDIA_MODES.contains(&m)) && trims,
-            "audio" => mode.is_none() && trims,
-            _ => false,
-        };
+            &[
+                "type",
+                "file",
+                "slot",
+                "mediaMode",
+                "trimStart",
+                "trimEnd",
+                "soundtrack",
+            ],
+        ) && x
+            .get("soundtrack")
+            .is_none_or(|s| *s == json!(true) && kind == "audio")
+            && x["file"].as_str().is_some_and(|f| {
+                (f.starts_with("deas-inputs/") || f.starts_with("deas-input-")) && model_name(f)
+            })
+            && match kind {
+                "image" => {
+                    mode.is_none() && x.get("trimStart").is_none() && x.get("trimEnd").is_none()
+                }
+                "video" => mode.is_none_or(|m| H3_MEDIA_MODES.contains(&m)) && trims,
+                "audio" => mode.is_none() && trims,
+                _ => false,
+            };
         // A video used as sound only sits in the audio lane.
         let lane = if kind == "video" && mode == Some("audio") {
             "audio"
@@ -3419,6 +3467,9 @@ fn h3(i: &Value) -> Value {
         for id in ["BSD", "MOD", "SD", "PG"] {
             g.as_object_mut().unwrap().remove(id);
         }
+    }
+    if let Some(track) = soundtrack(h) {
+        anchor_soundtrack(&mut g, track, i["frames"].as_f64().unwrap_or(0.0) / 24.0);
     }
     g
 }
