@@ -12,7 +12,7 @@ import type { MediaItem } from './media';
 import { isSceneFamily, sceneFamily, type MovieItem, type MovieManifest, type SceneMedia, type SceneRef } from './movieManifest';
 import { singsIn, songSpan, sungIn } from './movieSong';
 import { songMode } from './movieManifest';
-import { songTag } from './movieSegments';
+import { songTag, takeRefmods } from './movieSegments';
 import { forgeLabels, forgeReferences, h3ForgeContext, type VideoRef } from '../features/studio/ReferencesPanel';
 
 /** The writer a scene family's prompts come from (`null`: none yet; the planner's text is used). */
@@ -54,6 +54,7 @@ export function sceneBrief(m: MovieManifest, scene: MovieItem): string {
   if (scene.entry?.trim()) parts.push(`At the start: ${scene.entry.trim()}`);
   for (const d of scene.dialogue ?? []) parts.push(`${d.speaker} says: "${d.line}"${d.delivery ? ` (${d.delivery})` : ''}.`);
   if (scene.exit?.trim()) parts.push(`At the end: ${scene.exit.trim()}`);
+  takeRefmods(m, [scene]).forEach((r, n) => parts.push(`<RefMod ${n + 1}> is a further reference${r.kinds?.length ? ` (${r.kinds.join(' and ')})` : ''} that is given to the video model${r.description.trim() ? `: ${r.description.trim()}` : ''}. It is used in this scene; name it by exactly this tag, <RefMod ${n + 1}>, never by another number.`));
   if (songMode(m)) parts.push(songBrief(m, scene));
   return parts.filter(Boolean).join('\n');
 }
@@ -72,9 +73,9 @@ export function sceneForgeRequest(m: MovieManifest, sceneId: string, s: SceneFor
   const v = scene.inputs ?? {};
   const refs = (v.refs ?? []).map(r => asRef(r, s.toSrc));
   // The scene's part of the song goes with the references, as it will when the scene is made.
-  const span = refs.length && singsIn(m, scene) ? songSpan(m, scene.id) : undefined;
+  const mods = takeRefmods(m, [scene]).length, span = (refs.length || mods) && singsIn(m, scene) ? songSpan(m, scene.id) : undefined;
   if (span) refs.push({ item: item({ path: m.items.find(i => i.kind === 'music')!.file!, media: 'audio' }, s.toSrc), second: 0, strength: 1, mediaMode: 'audio', trimStart: span.from, trimEnd: span.to, instructions: 'the song: voice source for the singer (timbre, singing style, melody, lyrics)' });
-  const pipeline = v.source ? 'v2v' : refs.length ? 'ref2v' : v.first || v.last ? 'i2v' : 't2v';
+  const pipeline = v.source ? 'v2v' : refs.length || mods ? 'ref2v' : v.first || v.last ? 'i2v' : 't2v';
   const ctx = h3ForgeContext({
     pipeline, media: v.source ? item(v.source, s.toSrc) : v.first ? item(v.first, s.toSrc) : null, lastFrame: v.last ? item(v.last, s.toSrc) : null,
     refs, sourceAudio: false, seconds: scene.seconds ?? 5, canvas: s.canvas, inputRoot: s.inputRoot, outputRoot: s.outputRoot,

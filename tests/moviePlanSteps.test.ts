@@ -245,7 +245,7 @@ test('the wanted length and scene count: defaults, feasibility, a required count
   const r = req(m, lim, 'suggest');
   assert.match(r.user, /Film length: 60 s in total\nScenes: exactly 6/);
   assert.match(r.system, /must add up to the film's length given below, in exactly 6 segments/);
-  assert.match(req(setWanted(base(), { seconds: 30 }), lim, 'suggest').user, /Scenes: as many as the story needs \(each 2–15 s; about 5 for 30 s\)/);
+  assert.match(req(setWanted(base(), { seconds: 30 }), lim, 'suggest').user, /Scenes: exactly 2 \(as few as possible, each up to 15 s\)/);
   const seg = (k: number, s: number) => ({ title: `S${k}`, beat: 'b', seconds: s, transition: 'cut' });
   assert.match(parse(JSON.stringify({ lore: 'L', segments: [seg(1, 5), seg(2, 5)] }), m, lim, 'suggest').errors.join(), /exactly 6 were asked for/);
   const ok = parse(JSON.stringify({ lore: 'L', segments: [1, 2, 3, 4, 5, 6].map(k => seg(k, k === 3 ? 1.5 : 4)) }), m, lim, 'suggest');

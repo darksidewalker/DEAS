@@ -59,3 +59,16 @@ it('fetches Whisper only when asked, and shows a readable reason when reading fa
   await waitFor(() => expect(q('error')?.textContent).toContain('backend environment'));
   expect(screen.queryByText('MOVIE_SONG_RUNTIME')).toBeNull();
 });
+
+it('cuts into as few scenes as possible unless another length is chosen', async () => {
+  show();
+  expect((q('pace') as HTMLSelectElement).value).toBe('auto');
+  await waitFor(() => expect((q('cut') as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(q('cut')!);
+  const lengths = () => state.movie.items.filter(i => i.kind === 'segment').map(s => s.seconds!);
+  await waitFor(() => expect(lengths()).toHaveLength(2));
+  fireEvent.change(q('pace')!, { target: { value: 'fast' } });
+  fireEvent.click(q('cut')!);
+  await waitFor(() => expect(lengths().length).toBeGreaterThan(3));
+  expect(lengths().reduce((a, b) => a + b, 0)).toBeCloseTo(24, 6);
+});

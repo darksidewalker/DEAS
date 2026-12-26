@@ -78,7 +78,7 @@ import { DialCreateDialog } from './DialCreateDialog';
 import { dialTimeline } from '../../lib/dialCurve';
 import { dialNoCurveNames, dialOtherFamily, dialPipelineOf, isPickerDial } from '../../lib/dialInfo';
 import { useDialInfo } from './useDialInfo';
-import { activeDials, DIAL_FAMILY_H3, dialCatalog, dialCurveConflicts, dialGate, dialName, dialRackNode, fromDials, imageDialFamilies, isDialRows, isImageDials, noDials, type DialRow, type ImageDials } from '../../lib/dials';
+import { activeDials, DIAL_FAMILY_H3, DIAL_ROWS, dialCatalog, dialCurveConflicts, dialGate, dialLabel, dialName, dialRackNode, fromDials, imageDialFamilies, isDialRows, isImageDials, noDials, type DialRow, type ImageDials } from '../../lib/dials';
 import { ReferencePeople, ReferencesPanel, referenceKey, directorTags, firstVisualRef, forgeLabels, h3ForgeContext, prefillItems, h3Full, over, refCounts, refsProblem, type RefAdd, type RefMod, type VideoRef } from './ReferencesPanel';
 import { mediaTypes, mediaViews, VideoStill, type MediaAction, type MediaRoots, type MediaSort, type MediaType, type MediaView } from '../media/MediaLibrary';
 import { MediaPanel, MediaControls } from '../media/MediaPanel';
@@ -338,6 +338,8 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [imageDials,setImageDials]=usePref<ImageDials>('studio.run.imageDials',{},isImageDials);
  const [regions,setRegions]=usePref<RegionRow[]>('studio.run.regions',[],isRegionRows);
  const [dialCreateOpen,setDialCreateOpen]=useState(false);
+ // A Movie Maker scene brings its own dials, in Beginner too (which has no rack of its own). The user's rows stay behind them, switched off.
+ const [sceneRack,setSceneRack]=useState(false);const ownDials=useRef<DialRow[]|null>(null);
  const [regionsOpen,setRegionsOpen]=useState(false);const regionsButton=useRef<HTMLButtonElement>(null);
  const audioEnhance=useAudioEnhance('post');
  const [streamDecode,setStreamDecode]=usePref('studio.run.streamDecode',false,isBoolean);
@@ -750,9 +752,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // each, constant strengths only); elsewhere the saved rows stay inert, like De-rope.
  const imageDialModel=isVideo||isMusic?undefined:imageDialFamilies[family?.id??''];
  const dialModel=imageDialModel??DIAL_FAMILY_H3;
- const dialsHere=!beginner&&(!!imageDialModel||isVideo&&isH3Video(videoFamily));
+ const dialsHere=(!beginner||sceneRack&&isVideo)&&(!!imageDialModel||isVideo&&isH3Video(videoFamily));
  const dialList=imageDialModel?imageDials[family!.id]??noDials:dialRows;
- const setDialList=(next:DialRow[])=>{if(imageDialModel)setImageDials(old=>({...old,[family!.id]:next}));else setDialRows(next);};
+ const setDialList=(next:DialRow[])=>{if(imageDialModel)setImageDials(old=>({...old,[family!.id]:next}));else {ownDials.current=null;setDialRows(next);}};
  const dials=dialsHere?dialList:noDials;
  const showDials=dialsHere&&dialsOpen&&!planVisible;
  useEffect(()=>{
@@ -2228,7 +2230,12 @@ const promptTools=forgeContext&&<>
   if(draft.video){
    // Video hand-overs reset the other inputs; a Replace video step keeps its clip as the guide, a Movie Maker shot has none.
    setRefs(draft.video.refs);setLastFrame(draft.video.lastFrame??null);setLastOnlySrc(draft.video.lastFrame&&draft.media?.src===draft.video.lastFrame.src&&!wizard.frames?.first?draft.video.lastFrame.src:null);setWizardPicture(null);setSourceVideo(draft.video.sourceVideo);setSourceVideoSize(null);
-   if(wizard.source==='movie')setRefmods([]);
+   if(wizard.source==='movie')setRefmods(draft.refmods??[]);
+   setSceneRack(!!draft.dials?.length);
+   if(draft.dials){
+    const scene=draft.dials,own=beginner?[]:ownDials.current??=dialRows;
+    setDialRows([...scene,...own.filter(r=>!scene.some(s=>dialName(s.dial)===dialName(r.dial))).map(r=>({...r,on:false}))].slice(0,DIAL_ROWS));
+   }
    if(draft.video.sourceStrength!==undefined)setSourceStrength(draft.video.sourceStrength);
    if(draft.video.sourceVideo)setKeepSourceAudio(false);
   }
@@ -2362,7 +2369,7 @@ const promptTools=forgeContext&&<>
    advancedSettings.current=saved;beginnerSamplingEdited.current=false;beginnerSizeEdited.current=false;beginnerMusicEdited.current.clear();
    advancedReferences.current={imageRefs,refs,refmods,lastFrame,lastOnlySrc,sourceVideo,framePeople,plan:userPlan,ltxPlan,movie:moviePlan?{n:moviePlan.n,enabled:moviePlan.plan.enabled}:undefined};
    clearVideoInputs();setImageRefs([]);setFramePeople({});setUserPlan(p=>({...p,enabled:false}));setLtxPlan(p=>({...p,enabled:false}));if(moviePlan)setPlan(p=>({...p,enabled:false}));
-   setLoras(model&&beginnerLoraDraft.current?.model===identity(model)?beginnerLoraDraft.current.loras:[]);setNegative('');setPost(false);setTve(defaultTve);setDerope(defaultDerope);setDialRows([]);setImageDials({});setRegions([]);setH3Latent(defaultLatent);setLtxLatent(defaultLatent);setStreamDecode(false);setRegenerate(r=>({...r,enabled:false}));setFaceRefine(f=>({...f,auto:false}));setImageFaceRefine(false);setWildcardEnabled(false);setOptions(defaultOptions);setLyingSigma({...defaultLyingSigma});setSeedMode('random');setEdit('resample');setTextEncoder('');setVae('');setComponentOverrides(defaultComponentOverrides);
+   setLoras(model&&beginnerLoraDraft.current?.model===identity(model)?beginnerLoraDraft.current.loras:[]);setNegative('');setPost(false);setTve(defaultTve);setDerope(defaultDerope);setDialRows([]);ownDials.current=null;setSceneRack(false);setImageDials({});setRegions([]);setH3Latent(defaultLatent);setLtxLatent(defaultLatent);setStreamDecode(false);setRegenerate(r=>({...r,enabled:false}));setFaceRefine(f=>({...f,auto:false}));setImageFaceRefine(false);setWildcardEnabled(false);setOptions(defaultOptions);setLyingSigma({...defaultLyingSigma});setSeedMode('random');setEdit('resample');setTextEncoder('');setVae('');setComponentOverrides(defaultComponentOverrides);
    // Entering Beginner keeps the user's Steps/CFG; only a model change resets them to family starting values.
    if(model&&!isMusic){startingSettings(model);setSteps(steps);setCfg(cfg);}beginnerModelKey.current=model?identity(model):'';
   }else if(advancedSettings.current){
@@ -2932,6 +2939,7 @@ const promptTools=forgeContext&&<>
   <div className="beginner-mode-picker"><select id="beginner-mode" aria-label={t('beginner.creationMode')} value={isImagePipe(pipeline)?'image':isVideo?'video':'music'} onChange={e=>pickPipeline(e.target.value==='image'?'t2i':e.target.value==='video'?'t2v':'t2m')}>{pipelineOptions}</select></div>
   {isVideo&&<p className="wb-active" data-video-mode>{t('studio.run.video.roles.mode',{mode:videoModeName})}</p>}
   {isImagePipe(pipeline)&&<p className="wb-active" data-image-mode>{t(`studio.run.pipe.${pipeline}`)}</p>}
+  {beginner&&activeDials(dials).length>0&&<div className="beginner-input" data-beginner-scene-dials><p>{`${t('studio.run.dock.dials')}: ${activeDials(dials).map(r=>dialLabel(r.dial)).join(', ')}`}</p><button type="button" data-beginner-scene-dials-clear onClick={()=>{setSceneRack(false);setDialRows([]);}}>{t('beginner.wizard.clear')}</button></div>}
   {isImagePipe(pipeline)&&(imageRefs.length>0||inpaint)&&<div className="beginner-input" data-beginner-wizard-draft><p>{[inpaint?t('beginner.wizard.mask'):'',imageRefs.length?t('beginner.wizard.references',{names:imageRefs.map(r=>r.item.name).join(', ')}):''].filter(Boolean).join(' · ')}</p><button type="button" data-beginner-wizard-clear onClick={()=>{setImageRefs([]);setEdit('resample');}}>{t('beginner.wizard.clear')}</button></div>}
   <span className="beginner-control-label">{t('beginner.yourModel')}</span>
   <button type="button" className="beginner-selected-model" onClick={()=>onBeginnerPage?.('models')}><span className="beginner-model-monogram" aria-hidden="true">{(family?.name??'DEAS').slice(0,1)}</span><span><strong>{model?shortName(model.name):t('beginner.chooseModel')}</strong><small>{family?.name??t('beginner.browseModels')}</small></span><span className="beginner-change-model">{t('beginner.change')} ↗</span></button>

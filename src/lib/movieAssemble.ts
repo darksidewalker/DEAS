@@ -5,12 +5,12 @@
  * When the backend join cannot make the film (refused, failed, never admitted), the same clips are stitched natively with FFmpeg
  * (`native_movie_stitch`, hard cuts) instead, and the result says why — so a finished set of scenes always ends in a film.
  */
-import { sceneFamily, completeItem, songMode, type MovieManifest } from './movieManifest.ts';
+import { sceneFamily, completeItem, ownTrackSeconds, songMode, type MovieManifest } from './movieManifest.ts';
 import type { H3JoinIntentV1 } from './videoIntent.ts';
 
 const VIDEO = /\.(mp4|webm|mkv|mov)$/i;
 /** `blend`: crossfade seconds into this clip (a *Blend* transition); unset = hard cut (or the seamless continuation's own cut). */
-export interface AssemblyClip { id: string; title: string; path: string; seconds?: number; blend?: number; /** Music video: how long the clip plays, cut to the frame. */ trim?: number }
+export interface AssemblyClip { id: string; title: string; path: string; seconds?: number; blend?: number; /** Music video, or the last scene of a film to a track: how long the clip plays, cut to the frame. */ trim?: number }
 export type AssemblyPlan = { ok: true; clips: AssemblyClip[]; expectedSeconds: number | undefined; /** Clips of different model families: only the native stitch brings them to one format. */ mixed?: true } | { ok: false; missing: { id: string; title: string; why: 'none' | 'outdated' | 'failed' | 'not-a-clip' }[] };
 
 /** The ordered clips to join, or which shots keep the film from being assembled (not made, outdated, failed, not a video file, continued). */
@@ -27,7 +27,11 @@ export function assemblyPlan(m: MovieManifest): AssemblyPlan {
   if (!shots.length) return { ok: false, missing: [] };
   if (missing.length) return { ok: false, missing };
   const known = clips.every(c => c.seconds !== undefined);
-  return { ok: true, clips, ...(shots.some(s => sceneFamily(m, s)) ? { mixed: true as const } : {}), expectedSeconds: known ? Math.round(clips.reduce((a, c) => a + c.seconds! - (c.blend ?? 0), 0) * 1000) / 1000 : undefined };
+  // A film to the user's own track ends with it: MiniMax H3 makes whole steps only, so the last scene may be a few frames too long.
+  const film = clips.reduce((a, c) => a + (c.seconds ?? 0) - (c.blend ?? 0), 0), track = songMode(m) ? undefined : ownTrackSeconds(m), over = known && track ? film - track : 0;
+  const last = clips[clips.length - 1];
+  if (over > 0.5 / 24 && over <= 1 && clips.length > 1 && last.seconds! - over >= Math.max(1, 2 * (last.blend ?? 0))) for (const c of clips) c.trim = c === last ? Math.round((c.seconds! - over) * 24) / 24 : c.seconds;
+  return { ok: true, clips, ...(shots.some(s => sceneFamily(m, s)) ? { mixed: true as const } : {}), expectedSeconds: known ? Math.round(clips.reduce((a, c) => a + (songMode(m) ? c.seconds! : c.trim ?? c.seconds!) - (c.blend ?? 0), 0) * 1000) / 1000 : undefined };
 }
 
 export interface AssembleDeps {
@@ -62,22 +66,26 @@ export async function assembleMovie(m: MovieManifest, deps: AssembleDeps, active
   const plan = assemblyPlan(m);
   if (!plan.ok) throw new AssemblyError('blocked', 'Some shots are not ready to be joined.');
   // A music video: every clip is cut to its place in the song, which only the native stitch does.
-  const song = songMode(m);
+  const song = songMode(m), cut = !song && plan.clips.some(c => c.trim !== undefined);
   // One LTX clip is the film itself (the Join clips recipe is H3's).
   if ((plan.mixed || song) && plan.clips.length === 1) {
     const { path, seconds } = plan.clips[0];
     return { job: { id: 'stitch', state: 'succeeded', outputs: [] }, path, ...(seconds ? { seconds, expectedSeconds: seconds } : {}), mismatch: false };
   }
   // A blend is a crossfade the Join clips recipe cannot make, and it joins H3 clips only: the film is then stitched natively with FFmpeg.
-  if (plan.mixed || song || plan.clips.some(c => c.blend)) {
+  if (plan.mixed || song || cut || plan.clips.some(c => c.blend)) {
     if (!active()) throw new AssemblyError('cancelled', 'Stopped.');
     onStep('join');
     let r: { path: string; seconds: number };
-    try { r = await deps.stitch({ clips: plan.clips.map(c => c.path), blends: plan.clips.slice(1).map(c => c.blend ?? null), ...(song ? { trims: plan.clips.map(c => c.trim!) } : {}) }); }
+    const joined = { clips: plan.clips.map(c => c.path), blends: plan.clips.slice(1).map(c => c.blend ?? null) }, trims = plan.clips.map(c => c.trim!);
+    try {
+      // A clip a little shorter than recorded cannot be cut to the frame; the film is then joined whole and the music ends a moment earlier.
+      r = await deps.stitch({ ...joined, ...(song || cut ? { trims } : {}) }).catch(e => { if (cut && String(e).includes('MOVIE_STITCH_TRIM')) return deps.stitch(joined); throw e; });
+    }
     catch (e) { throw new AssemblyError(String(e).includes('BLEND') ? 'blocked' : 'failed', String(e)); }
     if (!active()) throw new AssemblyError('cancelled', 'Stopped.');
     const expected = plan.expectedSeconds;
-    return { job: { id: 'stitch', state: 'succeeded', outputs: [] }, path: r.path, seconds: r.seconds, ...(expected !== undefined ? { expectedSeconds: expected } : {}), mismatch: expected !== undefined && Math.abs(r.seconds - expected) > 0.25 };
+    return { job: { id: 'stitch', state: 'succeeded', outputs: [] }, path: r.path, seconds: r.seconds, ...(expected !== undefined ? { expectedSeconds: expected } : {}), mismatch: expected !== undefined && Math.abs(r.seconds - expected) > (cut ? 1.1 : 0.25) };
   }
   try { return await backendJoin(plan, deps, active, onStep); }
   catch (e) {

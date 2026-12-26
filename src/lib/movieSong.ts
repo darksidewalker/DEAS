@@ -4,7 +4,7 @@
  * song as an audio reference, and the finished film carries the song itself. Everything counts in whole frames of 24 fps from the
  * song's start, so scenes cannot drift away from it. Pure: no React, no IPC.
  */
-import { addScene, ensureEverywhere, removeScene, reviseItem, setEverywhere, setMix, setMusicFile, songMode, MUSIC_TEXT_LIMITS, WANTED_LIMITS, type MovieItem, type MovieManifest } from './movieManifest.ts';
+import { addScene, ensureEverywhere, removeScene, reviseItem, setEverywhere, setMix, setMusicFile, setSceneSeconds, songMode, staleMovedScenes, MUSIC_TEXT_LIMITS, WANTED_LIMITS, type MovieItem, type MovieManifest } from './movieManifest.ts';
 
 /** `native_movie_song_map`: tempo, beats and bars (`change`: how much the sound turns there, 0–1), seconds in the file. */
 export interface SongMap { seconds: number; bpm: number | null; beats: number[]; bars: { at: number; change: number }[] }
@@ -138,17 +138,18 @@ export function wordsBetween(lines: readonly TimedLine[], from: number, to: numb
 
 // --- cutting the song into scenes -------------------------------------------------------------------------------------------------------
 
-/** Usual scene lengths to choose from, seconds. */
-export const SONG_PACES = { fast: 4, medium: 7, slow: 11 } as const;
+/** Usual scene lengths to choose from, seconds; `auto` = as few scenes as the song needs, each as long as the model takes. */
+export const SONG_PACES = { auto: 'auto', fast: 4, medium: 7, slow: 11 } as const;
 export type SongPace = keyof typeof SONG_PACES;
 /**
  * Scene lengths in whole frames that together are the song. Cuts go to bars (beats where bars are too far apart, any frame without a
  * pulse): near the wanted length, rather where the sound changes or a line begins, not inside a line if it can be helped.
  */
-export function cutSong(map: SongMap, wanted: number, limits: { min: number; max: number }, lines: readonly TimedLine[] = [], maxScenes: number = WANTED_LIMITS.scenes): number[] {
+export function cutSong(map: SongMap, wanted: number | 'auto', limits: { min: number; max: number }, lines: readonly TimedLine[] = [], maxScenes: number = WANTED_LIMITS.scenes): number[] {
   const total = Math.floor(map.seconds * FPS + 1e-6), min = Math.ceil(limits.min * FPS), max = Math.floor(limits.max * FPS);
   if (total < min || total > max * maxScenes) return [];
-  const goal = Math.min(max, Math.max(min, wanted * FPS, total / maxScenes * 1.15));
+  const auto = wanted === 'auto', few = Math.ceil(total / max);
+  const goal = auto ? total / few : Math.min(max, Math.max(min, wanted * FPS, total / maxScenes * 1.15));
   const sung = spread(lines);
   const inLine = (f: number) => { const t = f / FPS, w = sung.find(x => t > x.at + 0.08 && t < x.end - 0.02); if (w) return 2; const k = sung.findIndex(x => x.at >= t - 0.08); return k > 0 && sung[k].line === sung[k - 1].line ? 1 : 0; };
   // Cost of a cut at a frame; the end of the song costs nothing.
@@ -157,11 +158,14 @@ export function cutSong(map: SongMap, wanted: number, limits: { min: number; max
   for (const b of map.bars) put(b.at, -0.9 * b.change);
   for (const b of map.beats) put(b, 0.8);
   // Always a way through, also where the song has no pulse.
-  for (let f = min; f <= total - min; f += 6) if (!points.has(f)) points.set(f, (map.bars.length ? 4 : 0) + inLine(f));
+  const free = (f: number) => { if (f >= min && f <= total - min && !points.has(f)) points.set(f, (map.bars.length ? 4 : 0) + inLine(f)); };
+  for (let f = min; f <= total - min; f += 6) free(f);
+  // The fewest scenes can leave no room at all: every one is then as long as it gets, counted from either end.
+  for (let k = 1; auto && k < few; k++) { free(k * max); free(total - k * max); }
   points.set(total, 0);
   const at = [0, ...[...points.keys()].sort((a, b) => a - b)];
   // Cheapest way through the song; when that takes too many scenes, each cut is made dearer until it does not.
-  for (const each of [0.3, 1, 3, 10, 1000]) {
+  for (const each of auto ? [1e5] : [0.3, 1, 3, 10, 1000]) {
     const cost = at.map(() => Infinity), from = at.map(() => -1);
     cost[0] = 0;
     for (let k = 1; k < at.length; k++) for (let i = k - 1; i >= 0 && at[k] - at[i] <= max; i--) {
@@ -210,5 +214,67 @@ export function applySongCut(m: MovieManifest, frames: readonly number[]): { mov
   const pool = next.media ?? [];
   const singer = pool.some(x => x.everywhere && x.media === 'image') ? undefined : pool.find(x => x.media === 'image' && (x.role ?? 'reference') === 'reference');
   return { movie: singer ? setEverywhere(next, singer.path, true).movie : ensureEverywhere(next).movie };
+}
+/** Shares `diff` frames out along `order` (less when negative), each scene within the limits; what is left cannot be placed. */
+function share(frames: number[], order: readonly number[], diff: number, min: number, max: number): number {
+  for (const k of order) { const take = diff > 0 ? Math.min(diff, Math.max(0, max - frames[k])) : Math.max(diff, Math.min(0, min - frames[k])); frames[k] += take; diff -= take; if (!diff) break; }
+  return diff;
+}
+const frameList = (m: MovieManifest) => segs(m).map(s => Math.round((s.seconds ?? 0) * FPS));
+/** The frames the scenes of a music video have to fill. */
+const songFrames = (m: MovieManifest) => { const t = musicItem(m)?.fileSeconds; return t ? Math.floor(t * FPS + 1e-6) : frameList(m).reduce((a, f) => a + f, 0); };
+/** Puts new lengths on the scenes; `add`: a new scene behind scene `after`. Scenes that end up where they were stay as they are. */
+function withFrames(m: MovieManifest, frames: readonly number[], add?: { after: number; frames: number }): MovieManifest {
+  let next = m; const ids = segs(m).map(s => s.id);
+  if (add) next = addScene(next, add.frames / FPS, ids[add.after]);
+  ids.forEach((id, n) => { if (Math.round((segs(m)[n].seconds ?? 0) * FPS) !== frames[n]) next = setSceneSeconds(next, id, frames[n] / FPS, m); });
+  return next;
+}
+/**
+ * A new length for one scene of a music video. The film still ends with the song: the scenes after it (then those before it) take what it
+ * gives or needs, and when they are as long as they can be a new scene fills the rest. Locked scenes keep their length.
+ */
+export function setSongSceneSeconds(m: MovieManifest, id: string, wanted: number, limits: { min: number; max: number }): MovieManifest {
+  const all = segs(m), at = all.findIndex(s => s.id === id), min = Math.ceil(limits.min * FPS), max = Math.floor(limits.max * FPS);
+  if (at < 0 || !Number.isFinite(wanted) || all[at].locked) return m;
+  const frames = frameList(m), order = [...all.keys()].filter(k => k > at).concat([...all.keys()].filter(k => k < at).reverse()).filter(k => !all[k].locked);
+  frames[at] = Math.min(max, Math.max(min, Math.round(wanted * FPS)));
+  const left = share(frames, order, songFrames(m) - frames.reduce((a, f) => a + f, 0), min, max);
+  if (left < 0) { frames[at] = Math.max(min, frames[at] + left); return withFrames(m, frames); }
+  if (!left) return withFrames(m, frames);
+  // Too short for a scene of its own: a neighbour gives what is missing.
+  const own = Math.min(max, Math.max(min, left));
+  if (all.length >= WANTED_LIMITS.scenes || (own > left && share(frames, [...order, at], left - own, min, max))) return m;
+  return withFrames(m, frames, { after: at, frames: own });
+}
+/** A new scene in a music video takes half of the scene it follows (else of the longest one), so the film keeps its length. */
+export function addSongScene(m: MovieManifest, afterId: string | undefined, limits: { min: number; max: number }): MovieManifest | undefined {
+  const all = segs(m), frames = frameList(m), min = Math.ceil(limits.min * FPS), fits = (n: number) => n >= 0 && !all[n].locked && frames[n] >= 2 * min;
+  const wanted = all.findIndex(s => s.id === afterId), longest = frames.reduce((best, f, n) => fits(n) && (best < 0 || f > frames[best]) ? n : best, -1), at = fits(wanted) ? wanted : longest;
+  if (at < 0 || all.length >= WANTED_LIMITS.scenes) return undefined;
+  const half = Math.floor(frames[at] / 2);
+  frames[at] -= half;
+  return withFrames(m, frames, { after: at, frames: half });
+}
+/** Removes a scene of a music video; its neighbours take its time as far as they can. */
+export function removeSongScene(m: MovieManifest, id: string, limits: { min: number; max: number }): MovieManifest {
+  const at = segs(m).findIndex(s => s.id === id), next = removeScene(m, id), all = segs(next);
+  if (at < 0 || !all.length) return next;
+  const frames = frameList(next), keys = [...all.keys()].filter(k => !all[k].locked);
+  share(frames, [...keys.filter(k => k >= at), ...keys.filter(k => k < at).reverse()], songFrames(m) - frames.reduce((a, f) => a + f, 0), Math.ceil(limits.min * FPS), Math.floor(limits.max * FPS));
+  return staleMovedScenes(m, withFrames(next, frames));
+}
+/** The scenes of a music video fitted to its song again: the last ones first, with new scenes at the end when they are not enough. */
+export function fitSong(m: MovieManifest, limits: { min: number; max: number }): MovieManifest {
+  const all = segs(m), min = Math.ceil(limits.min * FPS), max = Math.floor(limits.max * FPS), total = songFrames(m);
+  const frames = frameList(m), keys = [...all.keys()].filter(k => !all[k].locked).reverse();
+  let left = share(frames, keys, total - frames.reduce((a, f) => a + f, 0), min, max);
+  let next = m; const extra: number[] = [];
+  while (left > 0 && all.length + extra.length < WANTED_LIMITS.scenes) { const f = Math.min(max, left); extra.push(f); left -= f; }
+  const short = extra.length ? min - extra[extra.length - 1] : 0;
+  if (short > 0) { const from = extra.length > 1 ? extra.length - 2 : -1; if (from >= 0) extra[from] -= short; else share(frames, keys, -short, min, max); extra[extra.length - 1] = min; }
+  next = withFrames(next, frames);
+  for (const f of extra) next = addScene(next, f / FPS);
+  return staleMovedScenes(m, next);
 }
 export { songMode };

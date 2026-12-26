@@ -443,8 +443,21 @@ fn trimmed_clips_make_a_film_of_exactly_the_wanted_frames() {
     for (bad, code) in [
         (req(&[5.5, 2.0, 2.0], None), "MOVIE_STITCH_TRIM"),
         (req(&[2.0, 2.0], None), "MOVIE_STITCH_PLAN"),
-        (req(&keep, Some(0.5)), "MOVIE_STITCH_BLEND"),
     ] {
         assert_eq!(plan(&bad).unwrap_err(), code);
     }
+    // A film to a track is cut at its end and may still blend; the crossfade counts from the cut lengths.
+    let both = plan(&req(&keep, Some(0.5))).unwrap();
+    assert!(
+        (both.seconds - (227.0 / 24.0 - 0.5)).abs() < 0.001,
+        "{}",
+        both.seconds
+    );
+    let made = stitch(&req(&keep, Some(0.5)), &AtomicBool::new(false)).unwrap();
+    let facts = stream_facts(Path::new(&made.path), "v:0").unwrap();
+    assert!(
+        (facts.seconds - both.seconds).abs() < 0.05,
+        "{}",
+        facts.seconds
+    );
 }

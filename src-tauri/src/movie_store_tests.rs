@@ -467,6 +467,43 @@ fn render_settings_shot_sampling_and_music_settings_follow_the_rules() {
 }
 
 #[test]
+fn refmods_and_dials_follow_the_rules_of_the_video_compiler() {
+    let row =
+        json!({ "name": "Tria", "strength": 1, "description": "a singer", "kinds": ["image"] });
+    let dial = json!({ "dial": "dials/h3_aura.safetensors", "strength": 1.5, "on": true });
+    let mut m = movie("a");
+    m["refmods"] = json!([row]);
+    m["render"] = json!({ "source": "movie", "dials": [dial] });
+    m["items"][1]["inputs"] = json!({ "refmods": [row] });
+    m["items"][1]["dials"] = json!([]);
+    assert_eq!(problem(&m), None);
+    for bad in [
+        json!([row, row]),
+        json!([{ "name": "x", "strength": 0, "description": "" }]),
+        json!([{ "name": "x", "strength": 1.5, "description": "" }]),
+        json!([{ "name": "x", "strength": 1, "description": "", "path": "/x" }]),
+        json!([{ "name": "x", "strength": 1, "description": "", "kinds": ["text"] }]),
+    ] {
+        m["refmods"] = bad.clone();
+        assert_eq!(problem(&m), Some("bad RefMods"), "{bad}");
+        m["refmods"] = json!([]);
+        m["items"][1]["inputs"] = json!({ "refmods": bad });
+        assert_eq!(problem(&m), Some("bad scene inputs"), "{bad}");
+    }
+    m["items"][1]["inputs"] =
+        json!({ "first": { "path": "/a.png", "media": "image" }, "refmods": [row] });
+    assert_eq!(problem(&m), Some("bad scene inputs"));
+    m["items"][1].as_object_mut().unwrap().remove("inputs");
+    m["items"][1]["dials"] = json!([{ "dial": "../x.safetensors", "strength": 1 }]);
+    assert_eq!(problem(&m), Some("bad dials"));
+    m["items"][1]["dials"] = json!(vec![dial.clone(); 9]);
+    assert_eq!(problem(&m), Some("bad dials"));
+    m["items"][1].as_object_mut().unwrap().remove("dials");
+    m["render"]["dials"] = json!([{ "dial": "dials/a.safetensors", "strength": 99 }]);
+    assert_eq!(problem(&m), Some("bad render settings"));
+}
+
+#[test]
 fn the_remake_mark_is_a_segment_only_true() {
     let mut m = movie("remake");
     m["items"][1]["remake"] = json!(true);

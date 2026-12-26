@@ -8,7 +8,9 @@ import type { MediaRoots, MediaSort, MediaType, MediaView } from '../media/Media
 import { ReferencesOverlay } from '../studio/ReferencesOverlay';
 import { ReferenceAssignmentBar } from '../studio/ReferenceAssignmentBar';
 import { ReferenceThumbnail } from '../studio/ReferenceThumbnail';
-import { ReferencesPanel, directorTags, over, refCounts, type RefAdd, type VideoRef } from '../studio/ReferencesPanel';
+import type { RefModEntry } from '../../lib/jobs';
+import type { RefModBackend } from '../studio/RefModCreate';
+import { ReferencesPanel, directorTags, over, refCounts, type RefAdd, type RefMod, type VideoRef } from '../studio/ReferencesPanel';
 import { videoRoleBlock, videoRoles, type VideoRole, type VideoRoles } from '../studio/videoRoles';
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
@@ -27,10 +29,11 @@ const GLYPH: Record<string, string> = { first: '⇤', last: '⇥', source: '⟳'
 export function SceneInputMarks({ inputs, toSrc }: { inputs?: Inputs; toSrc: (p: string) => string }) {
   const { t } = useI18n();
   const frames = (['first', 'last', 'source'] as const).flatMap(k => inputs?.[k] ? [{ k, m: inputs[k]! }] : []);
-  if (!frames.length && !inputs?.refs?.length) return <span className="forge-note" data-scene-no-inputs>{t('wizards.movie.scene.noInputs')}</span>;
+  if (!frames.length && !inputs?.refs?.length && !inputs?.refmods?.length) return <span className="forge-note" data-scene-no-inputs>{t('wizards.movie.scene.noInputs')}</span>;
   return <span className="movie-scene-marks">
     {frames.map(({ k, m }) => <span key={k} className="movie-scene-mark" data-scene-mark={k} title={`${t(`studio.run.video.roles.${k}`)}: ${fileName(m.path)}`}><ReferenceThumbnail reference={{ item: toItem(m, toSrc), second: 0, strength: 1, mediaMode: 'video' }}/><span className="movie-scene-kind" aria-hidden="true">{GLYPH[k]}</span></span>)}
     {(inputs?.refs ?? []).map((r, n) => <span key={`${r.path}-${n}`} className="movie-scene-mark" data-scene-mark={r.media === 'video' && r.mediaMode === 'audio' ? 'audio' : r.media} title={`${t('studio.run.video.roles.reference')}: ${fileName(r.path)}${r.label ? ` · ${r.label}` : ''}`}><ReferenceThumbnail reference={toRef(r, toSrc)}/><span className="movie-scene-kind" aria-hidden="true">{GLYPH[r.media === 'video' && r.mediaMode === 'audio' ? 'audio' : r.media]}</span></span>)}
+    {(inputs?.refmods ?? []).map((r, n) => <span key={`refmod-${r.name}`} className="movie-scene-mark" data-scene-mark="refmod" title={`<RefMod ${n + 1}>: ${r.name}`}><span className="movie-scene-kind">{`R${n + 1}`}</span></span>)}
   </span>;
 }
 
@@ -47,6 +50,9 @@ export interface SceneInputsProps {
   onChange: (inputs: Inputs) => void;
   /** Appends a Director label such as `<Picture 1>` to the scene's prompt. */
   onInsert: (tag: string) => void;
+  /** MiniMax H3's saved references: reads the library, and what making or opening one needs. */
+  library?: () => Promise<RefModEntry[]>;
+  refmodCreate?: RefModBackend;
   onClose: () => void;
 }
 /**
@@ -54,21 +60,23 @@ export interface SceneInputsProps {
  * reference, source — whatever the scene's model can take), and the References editor holds every Director option of each reference.
  * Nothing here is new UI; it only keeps the result as the scene's inputs instead of Generate's draft.
  */
-export function SceneInputs({ family, title, inputs, seconds, roots, endpoint, root, toSrc, onChange, onInsert, onClose }: SceneInputsProps) {
+export function SceneInputs({ family, title, inputs, seconds, roots, endpoint, root, toSrc, onChange, onInsert, library, refmodCreate, onClose }: SceneInputsProps) {
   const { t } = useI18n();
   const caps = sceneCaps(family), ltx = family === 'ltx-2';
   const [refs, setRefs] = useState<VideoRef[]>(() => sceneRefs(inputs, toSrc));
+  const [mods, setMods] = useState<RefMod[]>(() => inputs?.refmods ?? []);
   const [picked, setPicked] = useState<MediaItem | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState(''), [sort, setSort] = useState<MediaSort>('date'), [view, setView] = useState<MediaView>('tiles'), [type, setType] = useState<MediaType>('all');
   const frames = { first: inputs?.first ? toItem(inputs.first, toSrc) : null, last: inputs?.last ? toItem(inputs.last, toSrc) : null };
-  const emit = (next: { refs?: VideoRef[]; first?: SceneMedia | null; last?: SceneMedia | null; source?: SceneMedia | null; sourceStrength?: number }) => {
-    const r = next.refs ?? refs;
+  const emit = (next: { refs?: VideoRef[]; first?: SceneMedia | null; last?: SceneMedia | null; source?: SceneMedia | null; sourceStrength?: number; refmods?: RefMod[] }) => {
+    const r = next.refs ?? refs, rows = next.refmods ?? mods;
+    if (next.refmods) setMods(next.refmods);
     if (next.refs) setRefs(next.refs);
     const pick = (k: 'first' | 'last' | 'source') => (next[k] === undefined ? inputs?.[k] : next[k] ?? undefined);
-    onChange({ ...(pick('first') ? { first: pick('first')! } : {}), ...(pick('last') ? { last: pick('last')! } : {}), ...(pick('source') ? { source: pick('source')!, ...((next.sourceStrength ?? inputs?.sourceStrength) !== undefined ? { sourceStrength: next.sourceStrength ?? inputs?.sourceStrength } : {}) } : {}), ...(r.length ? { refs: r.map(fromRef) } : {}) });
+    onChange({ ...(pick('first') ? { first: pick('first')! } : {}), ...(pick('last') ? { last: pick('last')! } : {}), ...(pick('source') ? { source: pick('source')!, ...((next.sourceStrength ?? inputs?.sourceStrength) !== undefined ? { sourceStrength: next.sourceStrength ?? inputs?.sourceStrength } : {}) } : {}), ...(r.length ? { refs: r.map(fromRef) } : {}), ...(!ltx && rows.length ? { refmods: rows } : {}) });
   };
-  const state = (count = refs.length) => ({ first: !!inputs?.first, last: !!inputs?.last, source: !!inputs?.source, references: count });
+  const state = (count = refs.length) => ({ first: !!inputs?.first, last: !!inputs?.last, source: !!inputs?.source, references: count + mods.length });
   const refBlock = (item: MediaItem, next = refs) => {
     const why = videoRoleBlock(caps, 'reference', item, state(next.length));
     if (why) return why;
@@ -77,8 +85,8 @@ export function SceneInputs({ family, title, inputs, seconds, roots, endpoint, r
   };
   // A keyframe starts where no other picture is: at the beginning, else at the end, else in the middle between the frames.
   const keySecond = (next: VideoRef[]) => !next.length && !inputs?.first ? 0 : !inputs?.last && !next.some(r => r.second === seconds) ? seconds : Math.round(seconds) / 2;
-  const add = (adds: RefAdd[]) => {
-    let next = refs; const refused: string[] = [];
+  const add = (adds: RefAdd[], refmods?: RefMod[], replace = false) => {
+    let next = replace ? [] : refs; const refused: string[] = [];
     for (const { item, ...rest } of adds) {
       if (!item.path) continue;
       const why = refBlock(item, next);
@@ -86,7 +94,7 @@ export function SceneInputs({ family, title, inputs, seconds, roots, endpoint, r
       else next = [...next, { item, second: ltx ? keySecond(next) : 0, strength: 1, mediaMode: 'video', ...rest, uiKey: crypto.randomUUID() }];
     }
     setError(refused.join(' · '));
-    if (next !== refs) emit({ refs: next });
+    if (next !== refs || refmods) emit({ refs: next, ...(refmods ? { refmods } : {}) });
     return !refused.length;
   };
   const assign = (role: VideoRole, item: MediaItem) => {
@@ -115,6 +123,9 @@ export function SceneInputs({ family, title, inputs, seconds, roots, endpoint, r
     <ReferencesPanel manager={!ltx} frames={{ ...frames, onRemove: role => emit({ [role]: null }) }}
       assignment={ltx ? undefined : roleBar}
       endpoint={endpoint} root={root} refs={refs} onChange={next => emit({ refs: next })} family={family} seconds={seconds}
-      label={(r, i) => family === 'ltx-2' ? t('studio.run.video.mark.at', { second: String(r.second) }) : tags[i]} onAdd={add} onInsert={onInsert} inputRoot={roots?.input} outputRoot={roots?.output}/>
+      label={(r, i) => family === 'ltx-2' ? t('studio.run.video.mark.at', { second: String(r.second) }) : tags[i]} onAdd={adds => add(adds)} onInsert={onInsert} inputRoot={roots?.input} outputRoot={roots?.output}
+      refmods={ltx ? undefined : mods} library={library} refmodCreate={ltx ? undefined : refmodCreate}
+      onPack={ltx ? undefined : (adds, packMods, replace) => { if (packMods.length && (inputs?.first || inputs?.last)) { setError(t('studio.run.video.roles.mixing')); return false; } return add(adds, packMods, replace); }}
+      onRefmods={ltx ? undefined : next => { if (next.length && (inputs?.first || inputs?.last)) { setError(t('studio.run.video.roles.mixing')); return; } setError(''); emit({ refmods: next }); }}/>
   </ReferencesOverlay>;
 }

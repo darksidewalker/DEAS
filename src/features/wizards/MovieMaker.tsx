@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
-import { LORA_STRENGTH, SCENE_FAMILIES, followMusic, type MixMode, type MusicMade, musicPerScene, songMode, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
+import { LORA_STRENGTH, SCENE_FAMILIES, sceneDials, setFileSeconds, setMovieDials, setMovieRefmods, setSceneDials, followMusic, type MixMode, type MusicMade, musicPerScene, songMode, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
 import { cancelLlm, llmCancelled, type LlmModel } from '../../lib/llm';
 import { applyMusic, applyPlan, inputsLine, actualSeconds, withoutPlanPlacements, planWithPaths, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
 import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestRevision, requestScene } from '../../lib/movieStoryRun';
 import { REWRITE_REASONS, fingerprint, placedBasis, sceneBasis, staleScenes, type SceneBasis } from '../../lib/movieOutlineRewrite';
-import { CONTEXT_CHOICES, DEFAULT_CONTEXT, WANTED_FIT_KEYS, wantedFit, wantedFor, composePlan, existingSceneContext, outlineMusicRequest, outlineRequest, outlineSceneContext, reviewWindows, type ContinuityIssue, type Outline, type WrittenScene } from '../../lib/moviePlanSteps';
+import { CONTEXT_CHOICES, DEFAULT_CONTEXT, WANTED_FIT_KEYS, wantedFit, wantedFor, autoScenes, fitMovieToTrack, fitsTrack, trackGap, composePlan, existingSceneContext, outlineMusicRequest, outlineRequest, outlineSceneContext, reviewWindows, type ContinuityIssue, type Outline, type WrittenScene } from '../../lib/moviePlanSteps';
 import { finishOutline, followOrder, followOutlineWarnings, orderProblem, outlineGaps, sameOrder, withMovieTimes } from '../../lib/movieOutlineEdit';
 import { INSTRUCTION_MAX, outlineDiff, reviseRequest, type OutlineRevision } from '../../lib/movieOutlineRevise';
 import { recordShotRun, shotHandoff, type ShotEnv } from '../../lib/movieSegments';
@@ -19,7 +19,14 @@ import { aceLanguages } from '../../lib/musicIntent';
 import { forgetPref, isString, rawPref, readPref, usePref, writePref } from '../../lib/preferences';
 import { cancelForge, forgeError, forgeModels, nativeForgeCancel, type ForgeModels } from '../../lib/forge';
 import { forgeMusic, musicWriterApplies } from '../../lib/movieMusicForge';
-import { plainLines, singsIn, songSpan, sungIn } from '../../lib/movieSong';
+import { addSongScene, fitSong, plainLines, removeSongScene, setSongSceneSeconds, singsIn, songSpan, sungIn } from '../../lib/movieSong';
+import { chainPlan, firstTakeFrames } from '../../lib/movieChains';
+import { dialTimeline } from '../../lib/dialCurve';
+import { componentFiles, type ComponentFamily } from '../../lib/modelComponents';
+import { readRefMods, uploadInput } from '../../lib/jobs';
+import type { LocalModel } from '../../lib/models';
+import { MovieRefMods } from './MovieReferences';
+import { SceneDials, dialSummary } from './SceneDials';
 import { modelFolders } from '../../lib/analysis';
 import { MovieSong } from './MovieSong';
 import { forgeCanvas, sceneForgeJob, type SceneForgeSettings } from '../../lib/movieForge';
@@ -173,6 +180,8 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
   const [bulkNote, setBulkNote] = useState('');
   const [refused, setRefused] = useState<string[]>([]);
   const [inputsOpen, setInputsOpen] = useState('');
+  // The Dial Rack that is open: a scene's id, `movie` for the rack of every scene, '' for none.
+  const [dialsOpen, setDialsOpen] = useState('');
   // How many scenes had no room left when a medium was marked *in every scene* (MiniMax H3 takes at most 12 references).
   const [everywhereNote, setEverywhereNote] = useState<{ path: string; scenes: number } | undefined>();
   const [keptPlan] = useState<KeptPlan | null>(() => { const k = readPref<KeptPlan | null>(CHECK_KEY, null, isKeptPlan); return k && restored.current && k.movieId === restored.current.movie.id ? { ...k, check: { ...k.check, plan: planWithPaths(k.check.plan!, restored.current.movie) } } : null; });
@@ -263,6 +272,14 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
     hasLora: (name, family) => all.some(x => x.category === 'loras' && x.name === name && x.family === (family ? loraFamilyOf(family) : PLAN_FAMILY)),
   });
   const env = envOf(models ?? []);
+  // MiniMax H3's saved references: the library, and what making or opening one from a scene's Inputs needs.
+  const refmodLibrary = native && endpoint?.trim() ? () => readRefMods(endpoint) : undefined;
+  const refmodBackend = useMemo(() => {
+    const family = familyData(PLAN_FAMILY) as ComponentFamily | undefined;
+    if (!native || !endpoint?.trim() || !models || !family) return undefined;
+    const vaes = componentFiles(models as LocalModel[], family, 'vaes'), audioVaes = componentFiles(models as LocalModel[], family, 'audioVaes');
+    return { vae: vaes[0] ?? '', audioVae: audioVaes[0] ?? '', vaes, audioVaes, modelsDir: folders.models, upload: (path: string) => uploadInput(endpoint, path) };
+  }, [native, endpoint, models, folders.models]);
   // With only LTX installed a movie that has no scenes and no chosen model yet is an LTX movie from the start.
   const onlyLtx = !!models && !h3Models.length ? ltxModels[0] : undefined;
   useEffect(() => {
@@ -765,11 +782,17 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
   useEffect(() => {
     updateTrackInfo(null);
     const path = music?.file;
-    if (!native || !path || !musicOn(movie) || !score?.mix || score.mix.mode === 'mix') return;
+    if (!native || !path || !musicOn(movie)) return;
     let alive = true;
-    musicInfo(path).then(r => { if (alive) updateTrackInfo({ path, seconds: r.seconds }); }, () => undefined);
+    musicInfo(path).then(r => {
+      if (!alive || !(r?.seconds > 0)) return;
+      updateTrackInfo({ path, seconds: r.seconds });
+      // Kept with the movie: the planning is fitted to it.
+      const next = setFileSeconds(movieRef.current, path, r.seconds);
+      if (next !== movieRef.current) updateMovie(next, latest.current.dirty);
+    }, () => undefined);
     return () => { alive = false; };
-  }, [native, music?.file, score?.mix?.mode, musicOn(movie)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [native, music?.file, musicOn(movie), movie.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const track = referenceMode && music?.file && trackInfo?.path === music.file && trackInfo.seconds ? trackInfo : undefined;
   const musicModels = models ? modelsForFamilies(MUSIC_FAMILIES, models) : [];
   const [musicPath, setMusicPath] = useState('');
@@ -924,6 +947,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
     setDescribing(false);
     if (failed) setError(t('wizards.movie.media.describeFailed', { error: failed }));
   };
+  const gap = trackGap(movie);
   const newSceneSeconds = limits ? Math.min(limits.max, Math.max(limits.min, 5)) : 5;
   const save = async () => {
     setError(''); setNote('');
@@ -1077,6 +1101,14 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
         onMove={(path, to) => change(m => moveMedia(m, path, to))}
         onDescribe={native && root && llmModel ? () => describeAll() : null}
         selected={pickedMedia} onSelect={paths => { setMediaSel(paths); setBulkNote(''); }} onBulk={bulk} bulkNote={bulkNote} family={allLtx ? 'ltx-2' : 'minimax-h3'}/>
+      {!allLtx && <div className="movie-music-brief" data-movie-references>
+        <MovieRefMods value={movie.refmods ?? []} library={refmodLibrary} onChange={list => change(m => setMovieRefmods(m, list))}/>
+        <div className="wizards-row">
+          <strong className="movie-subtitle">{t('studio.run.dock.dials')}</strong>
+          <span className="forge-note" data-movie-dials-now>{dialSummary(movie.render?.dials ?? []) || t('wizards.movie.dials.none')}</span>
+          <button type="button" className="forge-ghost" data-movie-dials-open aria-haspopup="dialog" onClick={() => setDialsOpen('movie')}>{t('wizards.movie.dials.open')}</button>
+        </div>
+      </div>}
       <MovieSong movie={movie} native={native} root={root} folders={modelFolders(folders.models, folders.extraModels, root)} limits={limits} busy={busy || planning || !!writing} onChange={change} onPick={() => void chooseMusic()}
         languages={aceLanguages.filter(l => l !== 'unknown').map(l => ({ code: l, label: languageLabel(l, locale) }))}/>
       <div className="movie-music-brief" data-movie-music-brief>
@@ -1169,7 +1201,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
           <input type="number" data-movie-wanted-seconds min={limits?.min ?? 1} max={WANTED_LIMITS.seconds} step={limits?.step ?? 0.5} value={movie.wanted?.seconds ?? ''} placeholder={String(wanted.seconds)} title={t('wizards.movie.plan.wantedSecondsHint')} disabled={planning || !!writing}
             onChange={e => { const v = Number(e.target.value); change(m => setWanted(m, { seconds: e.target.value === '' || !(v > 0) ? undefined : Math.min(WANTED_LIMITS.seconds, v) })); }}/></label>
         <label className="forge-field movie-num"><span>{t('wizards.movie.plan.wantedScenes')}</span>
-          <input type="number" data-movie-wanted-scenes min={1} max={WANTED_LIMITS.scenes} step={1} value={movie.wanted?.scenes ?? ''} placeholder={t('wizards.movie.plan.scenesAuto')} title={t('wizards.movie.plan.wantedScenesHint')} disabled={planning || !!writing}
+          <input type="number" data-movie-wanted-scenes min={1} max={WANTED_LIMITS.scenes} step={1} value={movie.wanted?.scenes ?? ''} placeholder={limits ? `${t('wizards.movie.plan.scenesAuto')} (${autoScenes(movie, wanted.seconds, limits)})` : t('wizards.movie.plan.scenesAuto')} title={t('wizards.movie.plan.wantedScenesHint', { max: String(limits?.max ?? 15) })} disabled={planning || !!writing}
             onChange={e => { const v = Math.round(Number(e.target.value)); change(m => setWanted(m, { scenes: e.target.value === '' || !(v >= 1) ? undefined : Math.min(WANTED_LIMITS.scenes, v) })); }}/></label>
         </div>
         <p className="forge-note">{t('wizards.movie.plan.wantedHint')}</p>
@@ -1287,6 +1319,10 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
         <span className="forge-note" data-movie-length>{t('wizards.movie.scenesLength', { seconds: String(scenesSeconds(movie)), actual: String(Math.round(segments.reduce((a, g, n) => a + actualSeconds(movie, g, !!g.continuous && n > 0), 0) * 100) / 100) })}</span>
       </div>
       <p className="forge-note">{t('wizards.movie.scenesHint')}</p>
+      {gap !== undefined && limits && !fitsTrack(movie) && <div className="wizards-row" data-movie-track-gap>
+        <span className="forge-note" role="status">{t(gap < 0 ? 'wizards.movie.fit.short' : 'wizards.movie.fit.long', { seconds: String(Math.round(Math.abs(gap) * 10) / 10) })}</span>
+        <button type="button" className="forge-ghost" data-movie-track-fit disabled={busy || autoRun} onClick={() => change(m => songMode(m) ? fitSong(m, limits) : fitMovieToTrack(m, music!.fileSeconds!, limits))}>{t('wizards.movie.fit.run')}</button>
+      </div>}
       {!!segments.length && !videoModel && <p className="forge-note" data-movie-shot-nomodel>{t(h3Models.length + ltxModels.length ? 'wizards.movie.shot.modelGone' : 'wizards.movie.shot.noModel')}</p>}
       {(h3Models.length + ltxModels.length > 1 || (!videoModel && h3Models.length + ltxModels.length > 0)) && !!segments.length && <label className="forge-field"><span>{t('wizards.movie.shot.model')}</span>
         <select data-movie-shot-model value={videoModel?.name ?? ''} disabled={busy || autoRun} onChange={e => pickMovieModel(e.target.value)}>
@@ -1308,13 +1344,13 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
         onRename={(id, title) => change(m => setItemTitle(m, id, title))}
         onRemake={(id, on) => change(m => setRemake(m, id, on))}
         onTransition={(id, kind, seconds) => { change(m => setTransition(m, id, kind, seconds)); if (!autoRunRef.current && !(sent.current?.kind === 'scene' && sent.current.origin === 'auto' && sent.current.draft === draftRef.current)) setRestitch(true); }}
-        onAdd={() => { const next = addScene(movie, newSceneSeconds, scene?.id); change(() => next); const id = next.items.filter(i => i.kind === 'segment')[sceneIndex + 1]?.id; if (id) setPanel({ kind: 'scene', id }); }}
+        onAdd={() => { const next = (songMode(movie) && limits ? addSongScene(movie, scene?.id, limits) : undefined) ?? addScene(movie, newSceneSeconds, scene?.id); change(() => next); const id = next.items.filter(i => i.kind === 'segment')[sceneIndex + 1]?.id; if (id) setPanel({ kind: 'scene', id }); }}
         onRemove={id => {
           // A made scene holds a finished clip: ask first (the file itself stays where it is). The open panel moves to a neighbour.
           if (segments.length <= 1 && (!!joining || mixing)) return;
           const at = segments.findIndex(g => g.id === id), g = segments[at];
           if (!g || (g.state === 'done' && !window.confirm(t('wizards.movie.scene.removeMade', { name: g.title.trim() || t('wizards.movie.scene.untitled', { n: String(at + 1) }) })))) return;
-          change(m => removeScene(m, id));
+          change(m => songMode(m) && limits ? removeSongScene(m, id, limits) : removeScene(m, id));
           setSceneProposal(p => p?.id === id ? null : p);
           if (panel?.kind === 'scene' && panel.id === id) { const next = segments[at + 1]?.id ?? segments[at - 1]?.id; setPanel(next ? { kind: 'scene', id: next } : null); }
         }}/>
@@ -1344,9 +1380,12 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
     {panelScene && (() => { const g = panelScene, n = segments.indexOf(g); return <MoviePanel kind="scene" title={g.title.trim() || t('wizards.movie.scene.untitled', { n: String(n + 1) })} onClose={() => setPanel(null)}>
       <div className="wizards-step movie-scene-editor" key={g.id} data-movie-segment={g.id}>
           <div className="wizards-row">
-                        <label className="forge-note">{t('wizards.movie.plan.segSeconds')} <input type="number" data-movie-seg-seconds min={limits?.min ?? 1} max={limits?.max ?? 15} step={songMode(movie) ? 'any' : limits?.step ?? 0.5} value={Math.round((g.seconds ?? 0) * 1000) / 1000} disabled={!!g.locked}
+            {songMode(movie) && limits ? <label className="forge-note" title={t('wizards.movie.song.lengthHint')}>{t('wizards.movie.plan.segSeconds')} <input type="number" key={g.seconds} data-movie-seg-seconds min={limits.min} max={limits.max} step="any" defaultValue={Math.round((g.seconds ?? 0) * 1000) / 1000} disabled={!!g.locked}
+              onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+              onBlur={e => { const box = e.currentTarget, v = Number(box.value), now = Math.round((g.seconds ?? 0) * 1000) / 1000; if (box.value !== '' && v > 0 && v !== now) { const next = setSongSceneSeconds(movieRef.current, g.id, v, limits); if (next.items.find(i => i.id === g.id)?.seconds !== g.seconds) { change(() => next); return; } } box.value = String(now); }}/></label>
+            : <label className="forge-note">{t('wizards.movie.plan.segSeconds')} <input type="number" data-movie-seg-seconds min={limits?.min ?? 1} max={limits?.max ?? 15} step={limits?.step ?? 0.5} value={Math.round((g.seconds ?? 0) * 1000) / 1000} disabled={!!g.locked}
               onFocus={() => { lengthFrom.current = movieRef.current; }} onBlur={() => { lengthFrom.current = null; }}
-              onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) change(m => setSceneSeconds(m, g.id, v, lengthFrom.current ?? m)); }}/></label>
+              onChange={e => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) change(m => setSceneSeconds(m, g.id, v, lengthFrom.current ?? m)); }}/></label>}
           </div>
           {songMode(movie) && (() => { const span = songSpan(movie, g.id), words = sungIn(movie, g.id); return <div data-movie-scene-song>
             <p className="forge-note">{t(words ? 'wizards.movie.song.sceneWords' : words === '' ? 'wizards.movie.song.sceneQuiet' : 'wizards.movie.song.sceneUnknown', { from: (span?.from ?? 0).toFixed(1), to: (span?.to ?? 0).toFixed(1), words: words ?? '' })}</p>
@@ -1373,6 +1412,11 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
             <SceneInputMarks inputs={g.inputs} toSrc={convertFileSrc}/>
             <button type="button" className="forge-ghost" data-movie-scene-inputs-open disabled={!!g.locked} onClick={() => setInputsOpen(g.id)}>{t('wizards.movie.scene.inputs')}</button>
           </div>
+          {!familyOf(g) && !continued(g.id) && <div className="wizards-row" data-movie-scene-dials={g.id}>
+            <span className="forge-note" data-movie-scene-dials-now>{dialSummary(sceneDials(movie, g)) || t('wizards.movie.dials.none')}{!g.dials && !!movie.render?.dials?.length ? ` · ${t('wizards.movie.dials.fromMovie')}` : ''}</span>
+            <button type="button" className="forge-ghost" data-movie-scene-dials-open aria-haspopup="dialog" disabled={!!g.locked} onClick={() => setDialsOpen(g.id)}>{t('wizards.movie.dials.open')}</button>
+            {g.dials && <button type="button" className="forge-ghost" data-movie-scene-dials-reset disabled={!!g.locked} onClick={() => change(m => setSceneDials(m, g.id, undefined))}>{t('wizards.movie.dials.useMovie')}</button>}
+          </div>}
           <details data-movie-shot-settings={g.id}>
             <summary className="forge-note">{t('wizards.movie.shot.settings', { count: String(g.loras?.length ?? 0) })}</summary>
             {continued(g.id) ? <p className="forge-note" data-movie-shot-inherits>{t('wizards.movie.shot.inherits')}</p> : <>
@@ -1498,7 +1542,15 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
       </div>
     </MoviePanel>}
       {inputsOpen && (() => { const g = segments.find(i => i.id === inputsOpen); return g ? <SceneInputs family={familyOf(g) ? 'ltx-2' : 'minimax-h3'} title={g.title || t('wizards.movie.scene.untitled', { n: String(segments.indexOf(g) + 1) })} inputs={g.inputs} seconds={g.seconds ?? 5} roots={mediaRoots} endpoint={endpoint} root={root} toSrc={convertFileSrc}
-        onChange={inputs => change(m => setSceneInputs(m, g.id, inputs))} onInsert={tag => change(m => editItem(m, g.id, `${m.items.find(i => i.id === g.id)?.text.trimEnd() ?? ''} ${tag}`.trim()))} onClose={() => setInputsOpen('')}/> : null; })()}
+        onChange={inputs => change(m => setSceneInputs(m, g.id, inputs))} onInsert={tag => change(m => editItem(m, g.id, `${m.items.find(i => i.id === g.id)?.text.trimEnd() ?? ''} ${tag}`.trim()))} library={refmodLibrary} refmodCreate={refmodBackend} onClose={() => setInputsOpen('')}/> : null; })()}
+      {dialsOpen && (() => {
+        const shared = { endpoint, installed: (models ?? []).filter(x => x.category === 'loras').map(x => x.name), modelsDir: folders.models, onClose: () => setDialsOpen('') };
+        if (dialsOpen === 'movie') return <SceneDials {...shared} title={t('wizards.movie.dials.movieTitle')} value={movie.render?.dials ?? []} steps={movieSampling?.steps ?? 30} onChange={rows => change(m => setMovieDials(m, rows))}/>;
+        const g = segments.find(i => i.id === dialsOpen);
+        if (!g) return null;
+        const found = chainOf(movie, g.id), plan = found && found.chain.ids.length > 1 ? chainPlan(movie, found.chain, 'dials').plan : null;
+        return <SceneDials {...shared} key={g.id} title={`${t('studio.run.dock.dials')} · ${sceneName(g.id)}`} value={sceneDials(movie, g)} steps={startFor(g)?.steps ?? 30} timeline={dialTimeline(firstTakeFrames(g.seconds ?? 5), plan, true)} onChange={rows => change(m => setSceneDials(m, g.id, rows))}/>;
+      })()}
     <div className="wizards-step" data-movie-saved>
       <span className="forge-note">{t('wizards.movie.open')}</span>
       {saved && !saved.movies.length && <p className="forge-note" data-movie-none>{t('wizards.movie.none')}</p>}

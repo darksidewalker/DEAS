@@ -320,7 +320,7 @@ async function videoWorkbench(beginner = false, extra: { category: string; name:
   const ms = [...ltxModels, ...h3Set, ...extra];
   vi.mocked(scanModels).mockResolvedValue(ms as never);
   vi.mocked(checkRecipePrerequisites).mockResolvedValue({ ...videoEvidence, allowlist: { ...videoEvidence.allowlist, nodes: [...videoEvidence.allowlist.nodes, 'UNETLoader', 'CLIPLoader', 'DualCLIPLoader', 'VAELoader', ...nodes],
-    checkpoints: [...videoEvidence.allowlist.checkpoints, ...extra.filter(m => m.category === 'checkpoints').map(m => m.name)],
+    checkpoints: [...videoEvidence.allowlist.checkpoints, ...extra.filter(m => m.category === 'checkpoints').map(m => m.name)], loras: [...videoEvidence.allowlist.loras, ...extra.filter(m => m.category === 'loras').map(m => m.name)],
     diffusionModels: ms.filter(m => 'family' in m && m.family).map(m => m.name), textEncoders: ms.filter(m => m.category === 'text_encoders').map(m => m.name), vaes: ms.filter(m => m.category === 'vae').map(m => m.name), clipTypes: ['ltxv', 'minimax'] } });
   vi.mocked(uploadInput).mockImplementation(async (_base, path) => `deas-inputs/${path.split('/').at(-1)}`);
   vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => ({ ...heldJob('wizard-video', 'running', base), intent }));
@@ -449,6 +449,25 @@ test('a Movie Maker scene with references runs H3 REF2VA with exactly those refe
   expect(intent).toMatchObject({ family: 'minimax-h3', positivePrompt: 'Anna runs' });
   expect(intent.h3.mode).toBe('REF2VA');
   expect(intent.h3.media.filter((m: { type: string }) => m.type === 'image')).toHaveLength(2);
+});
+
+test.each([[false], [true]])('a Movie Maker scene brings its own RefMods and dials (Beginner: %s); the rack set in Generate never steers it', async beginner => {
+  const mine = [{ dial: 'dials/mine.safetensors', strength: 2, on: true }], aura = 'dials/aura.safetensors';
+  localStorage.setItem('deas.pref.studio.run.dials', JSON.stringify(mine));
+  const { applied, props, view } = await videoWorkbench(beginner, [{ category: 'loras', name: aura, path: `/m/loras/${aura}`, size: 1, info: null }], ['MAIDialRack']);
+  const run = async (handoff: WizardHandoff) => {
+    view.rerender(<I18nProvider><Workbench {...props} wizard={handoff}/></I18nProvider>);
+    await waitFor(() => expect(applied).toHaveBeenCalledWith(handoff.n, undefined, expect.objectContaining({ state: 'running' })), { timeout: 5000 });
+    return vi.mocked(runWorkbenchJob).mock.calls.at(-1)![1] as unknown as Record<string, any>;
+  };
+  const scene: WizardHandoff = { n: 61, wizard: 'movie', strategy: 'seg-1', pipeline: 'ref2v', source: 'movie', model: { name: 'h3.safetensors', path: '/m/h3' }, seconds: 5, size: { width: 1216, height: 672 }, positive: '<RefMod 1> sings', run: true,
+    refmods: [{ name: 'Tria', strength: 0.8, description: 'a singer', kinds: ['image'] }], dials: [{ dial: aura, strength: 1.5, on: true }] };
+  const intent = await run(scene);
+  expect(intent.dials).toEqual([{ dial: aura, strength: 1.5 }]);
+  expect(intent.h3).toMatchObject({ mode: 'REF2VA', refmods: [{ slot: 1, name: 'Tria', strength: 0.8, description: 'a singer' }] });
+  if (beginner) { expect(document.querySelector('[data-beginner-scene-dials]')?.textContent).toContain('aura'); fireEvent.click(document.querySelector('[data-beginner-scene-dials-clear]')!); expect(document.querySelector('[data-beginner-scene-dials]')).toBeNull(); return; }
+  // Generate's own rows are still there, switched off.
+  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.dials')!)).toEqual([scene.dials![0], { ...mine[0], on: false }]);
 });
 
 test('a Movie Maker scene with first and last frame runs H3 FL2VA with those frames and no references', async () => {

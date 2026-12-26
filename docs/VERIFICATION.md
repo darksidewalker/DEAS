@@ -1,5 +1,17 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Movie Maker: references, dials and automatic scene lengths (UX-22d8b, 0.4.35, 2026-12-26)
+
+**Not checked: a real MiniMax H3 run** with a RefMod singer, a song and dials together; a real planner's answer to *exactly N scenes*; native clicks (the dial rack and Inputs dialogs inside Movie Maker), Windows.
+
+- **Hand-over**: scene → Generate → intent tested in Advanced and Beginner: `h3.refmods` and `dials` arrive as set in the movie, Generate's own rack does not, and its rows stay, switched off. A chain shares one numbered RefMod list.
+- **Graph**: REF2VA with a RefMod, a 5 s slice of a song, no picture, and two dials (one with a time curve) compiled by `jobs::compile` and accepted by ComfyUI's own validation with the installed node packs and model names (CPU, nothing sampled).
+- **Fewest scenes**: 141 song lengths from 2 to 900 s: always `ceil(length / 15 s)` scenes, each 2 to 15 s, together exactly the song's frames. Changing a length, adding, removing and fitting keep that sum in the tested cases.
+- **Own track**: planned films of 7.3 to 214.2 s end 0 to 0.75 s after the track as H3 makes them; the last clip is cut by that much when joined. A real FFmpeg join with a crossfade and trims has the planned length within 0.05 s.
+- **Found on the way**: a 15 s scene could ask for 15.000000000000002 s of the song, which the compiler refuses; all lengths from 2 to 15 s are tested now.
+- **PR #130** merged; its Rust tests (114) pass here with FFmpeg 9.1.
+- **Gates**: typecheck, core (408), layout, Clippy (Linux). Full Rust run: 2,863 passed, two backend shutdown tests failed beside the UI build and passed alone. Full UI run: 3,315 passed, 15 failed; 13 of them from a search entry with a missing text (already on main, fixed). Of the other two, the regions test passed alone; *a stored mode i2i* (`Workbench.part5`) also fails without this change, in two of four runs there. Its cause is not known.
+
 ## Music video from a song (UX-22d8, 0.4.35, 2026-12-25)
 
 **Not checked yet: a real MiniMax H3 run.** Lip-sync per scene, the join of several sung scenes and the Director's prompts with a song are untested; native clicks and Windows too.

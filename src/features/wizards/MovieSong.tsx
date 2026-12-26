@@ -26,7 +26,7 @@ export function MovieSong({ movie, native, root, folders, limits, languages, bus
   const music = movie.items.find(i => i.kind === 'music'), path = music?.file, timed = music?.timed ?? '';
   const [open, setOpen] = usePref<boolean>('wizards.movie.song.open', false, (v): v is boolean => typeof v === 'boolean');
   const shown = open || songMode(movie);
-  const [pace, setPace] = usePref<SongPace>('wizards.movie.song.pace', 'medium', isPace);
+  const [pace, setPace] = usePref<SongPace>('wizards.movie.song.pace', 'auto', isPace);
   const [language, setLanguage] = useState('');
   const [status, setStatus] = useState<WordsStatus | null>(null);
   const [working, setWorking] = useState<'' | 'words' | 'cut'>('');
@@ -81,7 +81,9 @@ export function MovieSong({ movie, native, root, folders, limits, languages, bus
     try {
       const map = await songMap(path);
       if (!same(id, path)) return;
-      const cur = latest.current, frames = cutSong(map, SONG_PACES[pace], limits, parseTimed(cur.items.find(i => i.kind === 'music')?.timed));
+      const cur = latest.current, file = cur.items.find(i => i.kind === 'music')?.fileSeconds;
+      // What the file says and what was decoded can differ by a few frames: the scenes may only use what both have.
+      const frames = cutSong({ ...map, seconds: Math.min(map.seconds, file ?? map.seconds) }, SONG_PACES[pace], limits, parseTimed(cur.items.find(i => i.kind === 'music')?.timed));
       const r = applySongCut(cur, frames);
       if ('refused' in r) { setError(t(r.refused === 'locked' ? 'wizards.movie.song.locked' : 'wizards.movie.song.error.MOVIE_SONG_SHORT')); return; }
       onChange(() => setWanted(r.movie, { seconds: undefined, scenes: undefined }));
@@ -89,7 +91,7 @@ export function MovieSong({ movie, native, root, folders, limits, languages, bus
     } catch (e) { if (same(id, path)) fail(e); }
     finally { if (alive.current) setWorking(''); }
   };
-  const times = parseTimed(timed).length, noPicture = !(movie.media ?? []).some(x => x.media === 'image');
+  const times = parseTimed(timed).length, noPicture = !(movie.media ?? []).some(x => x.media === 'image') && !movie.refmods?.some(r => !r.kinds?.length || r.kinds.some(k => k !== 'audio'));
   return <details className="movie-music-brief" data-movie-song open={shown} onToggle={e => setOpen(e.currentTarget.open)}>
     <summary><strong>{t('wizards.movie.song.title')}</strong></summary>
     <p className="forge-note">{t('wizards.movie.song.intro')}</p>
@@ -112,7 +114,7 @@ export function MovieSong({ movie, native, root, folders, limits, languages, bus
       {status && !status.model && !loading && <p className="forge-note" data-movie-song-whisper-note>{t('wizards.movie.song.whisperNote')}</p>}
       <div className="wizards-row movie-button-group">
         <label className="forge-note">{t('wizards.movie.song.pace')} <select data-movie-song-pace value={pace} disabled={!!working} onChange={e => { if (isPace(e.target.value)) setPace(e.target.value); }}>
-          {(Object.keys(SONG_PACES) as SongPace[]).map(p => <option key={p} value={p}>{t(`wizards.movie.song.pace.${p}`, { seconds: String(SONG_PACES[p]) })}</option>)}</select></label>
+          {(Object.keys(SONG_PACES) as SongPace[]).map(p => <option key={p} value={p}>{t(`wizards.movie.song.pace.${p}`, { seconds: String(p === 'auto' ? limits?.max ?? 15 : SONG_PACES[p]) })}</option>)}</select></label>
         <button type="button" className={times || songMode(movie) ? 'action-button' : 'forge-ghost'} data-movie-song-cut disabled={!native || !limits || busy || !!working} onClick={() => void cut()}>{t(working === 'cut' ? 'wizards.movie.song.cutting' : songMode(movie) ? 'wizards.movie.song.cutAgain' : 'wizards.movie.song.cut')}</button>
       </div>
       {noPicture && <p className="forge-note" data-movie-song-picture>{t('wizards.movie.song.needPicture')}</p>}

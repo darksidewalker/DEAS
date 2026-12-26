@@ -36,17 +36,22 @@ export function plannerPayload(m: MovieManifest, limits: SegmentLimits, mode: Pl
   const r = plannerRequest(m, limits, mode);
   return { ...r, chars: r.system.length + r.user.length };
 }
+const tooMany = (w: string) => w.startsWith('The planner made ');
 /** Step 1 of the stepped planner: the outline (bible, cast sheet, one beat per scene), sized for `context`. */
 export async function requestOutline(root: string, model: LlmModelRef, m: MovieManifest, limits: SegmentLimits, mode: PlanMode, context: number, requestId?: string): Promise<OutlineCheck> {
   const r = outlineRequest(m, limits, mode);
   let check: OutlineCheck = { errors: [], warnings: [] };
-  // An unusable outline is asked once more with what was wrong (small models sometimes break the JSON or a rule).
+  // An unusable outline is asked once more with what was wrong (small models sometimes break the JSON or a rule), and so is one with more
+  // scenes than the length needs; that one is kept in case the second answer is no better.
+  let kept: OutlineCheck | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const prompt = attempt === 0 ? r.user : `${r.user}\n\nYour previous answer could not be used: ${check.errors.slice(0, 6).join(' ')} Answer again with the JSON object only.`;
+    const prompt = attempt === 0 ? r.user : `${r.user}\n\nYour previous answer could not be used: ${kept ? kept.warnings.find(tooMany) : check.errors.slice(0, 6).join(' ')} Answer again with the JSON object only.`;
     const text = await ask(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt, maxTokens: answerTokens(context, OUTLINE_TOKENS), temperature: 0.4, contextTokens: context, json: true }, requestId);
     check = parseOutline(text, m, limits, mode);
-    if (check.outline) return check;
+    if (check.outline && (attempt > 0 || !check.warnings.some(tooMany))) return check;
+    if (check.outline) kept = check;
   }
+  if (kept) return kept;
   note('plan-invalid');
   return check;
 }

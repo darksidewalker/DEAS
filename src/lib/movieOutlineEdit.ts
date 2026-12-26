@@ -170,7 +170,7 @@ export function followOutlineWarnings(warnings: readonly string[], before: Outli
   const resized = counted || outlineSeconds(after) !== outlineSeconds(before);
   const added = !!from?.includes(null);
   return warnings.flatMap(w => {
-    if (resized && /^(Scene lengths adjusted to |The scenes make )/.test(w)) return [];
+    if (resized && /^(Scene lengths (adjusted|fitted) to |The scenes make |The film would be |The planner made )/.test(w)) return [];
     if (from && w.startsWith('Continuity review of scenes ')) return [];
     if (counted && /^The plan has \d+ scenes but /.test(w)) return [];
     if (added && /^(The plan did not say where |Not placed in any scene: )/.test(w)) return [];

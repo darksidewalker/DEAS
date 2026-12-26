@@ -222,7 +222,9 @@ it('plans locally, shows the diff, applies it and shows the real H3 durations wi
   // Step 1, the outline: one request with the idea; it is shown for approval before any scene is written.
   await waitFor(() => expect(q('[data-movie-outline]')).toBeTruthy());
   expect(q('[data-movie-remote]')).toBeNull();
-  expect(generated).toHaveLength(1);
+  // More scenes than the length needs: asked once more, then kept.
+  expect(generated).toHaveLength(2);
+  expect(generated[1].request.prompt).toContain('would be enough');
   expect(generated[0].request.model).toEqual({ id: 'qwen.gguf', provider: 'local' });
   expect(generated[0].request.prompt).toContain('Story:\nAnna runs.');
   expect(generated[0].request.system).toContain('"beat"');
@@ -237,7 +239,8 @@ it('plans locally, shows the diff, applies it and shows the real H3 durations wi
   fireEvent.click(q('[data-movie-outline-write]'));
   await waitFor(() => expect(q('[data-movie-plan-diff]')).toBeTruthy());
   const step = (g: Record<string, any>) => /THIS SCENE (\d+) of/.exec(g.request.prompt)?.[1] ?? (g.request.system.includes('composer') ? 'music' : g.request.system.includes('continuity supervisor') ? 'review' : 'outline');
-  expect(generated.map(step)).toEqual(['outline', '1', '2', 'review', 'music']);
+  expect(generated.map(step)).toEqual(['outline', 'outline', '1', '2', 'review', 'music']);
+  generated = generated.slice(1);
   expect(generated[1].request.system).toContain('which makes picture and sound');
   expect(generated[1].request.system).toContain('one ongoing cinematic story');
   expect(generated[1].request.prompt).toContain('This is the opening shot');
@@ -2176,7 +2179,7 @@ it('outline warnings follow added, removed, moved and resized scenes: no wrong s
   fireEvent.change(q('[data-movie-wanted-seconds]'), { target: { value: '18' } });
   fireEvent.click(q('[data-movie-plan-run]'));
   await waitFor(() => expect(q('[data-movie-outline-edit]')).toBeTruthy());
-  const warnings = () => [...document.querySelectorAll('[data-movie-plan-warning]')].map(x => x.textContent!).filter(w => !w.startsWith('Prompt Forge'));
+  const warnings = () => [...document.querySelectorAll('[data-movie-plan-warning]')].map(x => x.textContent!).filter(w => !w.startsWith('Prompt Forge') && !w.startsWith('The planner made 3'));
   const clip = (n: number) => `Segment ${n}: run.mp4 is not a picture, so it is used as a reference instead of a frame.`;
   const fitted = 'Scene lengths adjusted to 18 s in total (the planner gave 15 s).';
   expect(warnings()).toEqual([clip(2), fitted]);
@@ -2671,7 +2674,7 @@ it('the outline chooses each transition, the continuity review has a broken scen
   expect(q('[data-movie-plan-continuity] summary').textContent).toBe('Continuity review: 1 scene(s) rewritten, 0 still with a problem');
   expect(q('[data-movie-plan-continuity] li').textContent).toBe('Scene 3 rewritten: Anna wears a blue coat here but a red coat in scene 2.');
   // Without a running backend Prompt Forge cannot write the prompts, and the proposal says so (the planner's text is used).
-  expect([...document.querySelectorAll('[data-movie-plan-warning]')].map(x => x.textContent)).toEqual(["Prompt Forge did not write the scene prompts: Prompt Forge needs the desktop app and a running backend. The scene prompts are the planner's text."]);
+  expect([...document.querySelectorAll('[data-movie-plan-warning]')].map(x => x.textContent)).toEqual(['The planner made 3 scenes; 1 would be enough for 14 s.', "Prompt Forge did not write the scene prompts: Prompt Forge needs the desktop app and a running backend. The scene prompts are the planner's text."]);
   fireEvent.click(q('[data-movie-plan-apply]'));
   expect((q('[data-movie-transition="seg-2"]') as HTMLSelectElement).value).toBe('blend:1');
   expect((q('[data-movie-transition="seg-3"]') as HTMLSelectElement).value).toBe('seamless');
@@ -2773,7 +2776,7 @@ it('film length and scene count steer Suggest the plan; a count that cannot fit 
   planMock([{ id: 'q', provider: 'local', name: 'q' }]);
   await prepare();
   expect((q('[data-movie-wanted-seconds]') as HTMLInputElement).placeholder).toBe('30');
-  expect((q('[data-movie-wanted-scenes]') as HTMLInputElement).placeholder).toBe('Auto');
+  expect((q('[data-movie-wanted-scenes]') as HTMLInputElement).placeholder).toBe('Auto (2)');
   fireEvent.change(q('[data-movie-wanted-seconds]'), { target: { value: '40' } });
   fireEvent.change(q('[data-movie-wanted-scenes]'), { target: { value: '2' } });
   expect(q('[data-movie-plan-blocked]').textContent).toBe('That many scenes make at most 30 s: add scenes or shorten the film.');
@@ -3012,4 +3015,36 @@ it('typing a scene length over another value does not outdate the later scenes w
   expect(stateOf('seg-2')).not.toBe(made);
   fireEvent.change(field, { target: { value: '10' } });
   expect(stateOf('seg-2')).toBe(made);
+});
+
+it('scenes take RefMods and dials of the movie or their own, and hand them to Generate', async () => {
+  let m = addScene(addScene(newMovie('mm-refs', 'Refs'), 5), 5);
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: m, dirty: false }));
+  const previous = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_h3_refmods' ? [{ name: 'Tria', kinds: ['image'], description: 'a red-haired woman' }] : previous(command, args));
+  const sent = vi.fn(), models = [{ category: 'diffusion_models', name: 'h3.safetensors', path: '/m/h3', family: 'minimax-h3' }, ...['dials/h3_aura.safetensors', 'style.safetensors'].map(name => ({ category: 'loras', name, path: `/m/${name}`, family: 'minimax-h3' }))];
+  render(<I18nProvider><MovieMaker endpoint="http://b" onPrepare={sent} models={models}/></I18nProvider>);
+  fireEvent.click(q('[data-movie-refmods-read]'));
+  await waitFor(() => expect(q('[data-movie-refmod-add]')).toBeTruthy());
+  fireEvent.change(q('[data-movie-refmod-add]'), { target: { value: 'Tria' } });
+  fireEvent.change(q('[data-movie-refmod-strength]'), { target: { value: '0.8' } });
+  fireEvent.click(q('[data-movie-dials-open]'));
+  await waitFor(() => expect((q('[data-dial-add]') as unknown as HTMLSelectElement).options.length).toBe(2)); // the ordinary LoRA is not offered
+  expect(q('[data-dial-rack-open]')).toBeNull(); // time curves belong to one scene
+  fireEvent.change(q('[data-dial-add]'), { target: { value: 'dials/h3_aura.safetensors' } });
+  fireEvent.click(q('[data-scene-dials-close]'));
+  expect(q('[data-movie-dials-now]').textContent).toContain('h3_aura');
+  const open = (id: string) => fireEvent.click(q(`[data-movie-scene-card="${id}"] [data-movie-scene-open]`) ?? q(`[data-movie-scene-card="${id}"]`));
+  open('seg-2');
+  await waitFor(() => expect(q('[data-movie-scene-dials="seg-2"]')).toBeTruthy());
+  expect(q('[data-movie-scene-dials-now]').textContent).toContain('as every scene');
+  fireEvent.click(q('[data-movie-scene-dials-open]'));
+  await waitFor(() => expect(q('[data-dial-rack-open]')).toBeTruthy());
+  fireEvent.click(q('[data-scene-dials] [data-dial="remove"]'));
+  fireEvent.click(q('[data-scene-dials-close]'));
+  fireEvent.click(q('[data-movie-shot-prepare]'));
+  expect(sent.mock.calls.at(-1)![0]).toMatchObject({ pipeline: 'ref2v', dials: [], refmods: [{ name: 'Tria', strength: 0.8 }] });
+  fireEvent.click(q('[data-movie-scene-dials-reset]'));
+  fireEvent.click(q('[data-movie-shot-prepare]'));
+  expect(sent.mock.calls.at(-1)![0].dials).toMatchObject([{ dial: 'dials/h3_aura.safetensors' }]);
 });

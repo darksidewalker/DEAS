@@ -89,10 +89,6 @@ pub fn plan(req: &StitchRequest) -> Result<Plan, String> {
     if !req.trims.is_empty() && req.trims.len() != req.clips.len() {
         return Err(fail("MOVIE_STITCH_PLAN"));
     }
-    // A crossfade shortens the film, which would move every later scene away from its place in the song.
-    if !req.trims.is_empty() && req.blends.iter().any(Option::is_some) {
-        return Err(fail("MOVIE_STITCH_BLEND"));
-    }
     let mut clips = Vec::with_capacity(req.clips.len());
     let (mut width, mut height) = (0, 0);
     for (n, raw) in req.clips.iter().enumerate() {

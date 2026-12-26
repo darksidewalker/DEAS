@@ -7,8 +7,8 @@
  * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
  */
 import { plainLines, singsIn, sungIn } from './movieSong.ts';
-import { familyAt, sceneFamily, songMode, MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
-import { fitPlan, checkPlan, extractJson, fileName, goneMedia, mediumAt, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
+import { addScene, familyAt, ownTrackSeconds, sceneFamily, setSceneSeconds, songMode, MOVIE_LIMITS, WANTED_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SceneFamily, type SegmentLimits } from './movieManifest.ts';
+import { fitPlan, checkPlan, extractJson, fileName, goneMedia, mediumAt, musicSchema, musicInstructions, promptLimit, refmodWord, sceneActualSeconds, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
 
 /** Context windows the planner can ask for (the native side accepts exactly these). */
 export const CONTEXT_CHOICES = [4096, 8192, 16384, 32768] as const;
@@ -76,11 +76,67 @@ const TRANSITION_OUT: Record<Exclude<Transition, 'first'>, string> = {
 
 // --- what the film should be: length and number of scenes ---------------------------------------------------------------------------
 
-/** The length and scene count a suggested plan aims for: what the user set, else the scenes' current total (30 s for none), scenes automatic. */
+/** The length and scene count a suggested plan aims for: what the user set, else the length of the user's own track, else the scenes' current total (30 s for none), scenes automatic. */
 export function wantedFor(m: MovieManifest): { seconds: number; scenes?: number } {
   const sum = Math.round(segs(m).reduce((a, i) => a + (i.seconds ?? 0), 0) * 1000) / 1000;
-  return { seconds: m.wanted?.seconds ?? (sum > 0 ? sum : 30), ...(m.wanted?.scenes ? { scenes: m.wanted.scenes } : {}) };
+  return { seconds: m.wanted?.seconds ?? (songMode(m) ? undefined : ownTrackSeconds(m)) ?? (sum > 0 ? sum : 30), ...(m.wanted?.scenes ? { scenes: m.wanted.scenes } : {}) };
 }
+/** *Auto*: the fewest scenes that make the length (each as long as the model takes). Scenes that keep their length or hold the user's inputs count too. */
+export function autoScenes(m: MovieManifest, seconds: number, limits: SegmentLimits): number {
+  const old = segs(m), set = old.filter(i => i.locked || i.state === 'done'), rest = seconds - set.reduce((a, i) => a + (i.seconds ?? 0), 0);
+  return Math.min(WANTED_LIMITS.scenes, Math.max(1, set.length + Math.max(old.filter(i => !set.includes(i) && i.inputs).length, Math.ceil(Math.max(0, rest) / limits.max - 1e-6))));
+}
+type Timed = Pick<PlannedSegment, 'continuous' | 'blend'> & { family?: SceneFamily };
+/** Length of a film of these scenes as the models really make them, less its crossfades. */
+export const filmLength = (scenes: readonly Timed[], seconds: readonly number[]): number =>
+  scenes.reduce((a, s, n) => a + sceneActualSeconds({ seconds: seconds[n], family: s.family }, n > 0 && !!s.continuous) - (n > 0 && !s.continuous ? s.blend ?? 0 : 0), 0);
+/** How much longer than its track a film may come out of the scenes: that much is cut off the last one when they are joined. */
+export const TRACK_OVER = 1;
+/**
+ * Scene lengths for a film to a track: the shortest film that is not shorter than the track, from the lengths the planner gave (the model
+ * makes whole steps only; what is too much is cut off the last scene when the film is joined). Fixed scenes keep their length.
+ */
+export function fitToTrack(scenes: readonly Timed[], given: readonly number[], track: number, limits: SegmentLimits, fixed: readonly (number | undefined)[] = []): number[] {
+  const step = limits.step ?? 0.1, round = (v: number) => Math.round(v * 1000) / 1000;
+  const lost = scenes.reduce((a, s, n) => a + (n > 0 && !s.continuous ? s.blend ?? 0 : 0), 0);
+  let out = fitLengths(given, track + lost, limits, fixed);
+  const length = (x: readonly number[]) => filmLength(scenes, x);
+  const moved = (by: number) => out.flatMap((v, n) => fixed[n] !== undefined || v + by < limits.min - 1e-9 || v + by > limits.max + 1e-9 ? [] : [out.map((x, k) => k === n ? round(x + by) : x)]);
+  for (let turn = 0; turn < 2000 && length(out) < track - 1e-6; turn++) {
+    const next = moved(step).sort((a, b) => length(b) - length(a) || Math.max(...a) - Math.max(...b))[0];
+    if (!next) break;
+    out = next;
+  }
+  // Shorter again wherever the film still reaches the end of the track; a step may change nothing yet, so larger ones are tried too.
+  for (let turn = 0; turn < 2000; turn++) {
+    const now = length(out), next = [1, 2, 3].flatMap(k => moved(-k * step)).filter(x => length(x) >= track - 1e-6 && length(x) < now - 1e-6).sort((a, b) => length(a) - length(b))[0];
+    if (!next) break;
+    out = next;
+  }
+  return out;
+}
+/**
+ * The movie with its scenes fitted to the length of its track: lengths are shared out in proportion, empty scenes are added at the end only
+ * when the existing ones cannot be long enough. Made and locked scenes keep their length.
+ */
+export function fitMovieToTrack(m: MovieManifest, track: number, limits: SegmentLimits): MovieManifest {
+  const set = (x: MovieManifest) => segs(x).map(i => i.locked || i.state === 'done' ? i.seconds : undefined);
+  const timed = (x: MovieManifest) => segs(x).map((i, n): Timed => ({ continuous: !!i.continuous && n > 0, ...(i.blend ? { blend: i.blend } : {}), family: sceneFamily(x, i) }));
+  let next = m;
+  while (segs(next).length < WANTED_LIMITS.scenes && filmLength(timed(next), segs(next).map((_, n) => set(next)[n] ?? limits.max)) < track - 1e-6) next = addScene(next, limits.min);
+  const seconds = fitToTrack(timed(next), segs(next).map(i => i.seconds ?? limits.min), track, limits, set(next));
+  segs(next).forEach((s, n) => { if (s.seconds !== seconds[n]) next = setSceneSeconds(next, s.id, seconds[n], m); });
+  return next;
+}
+/** How far a film to the user's own track is from the track's end: positive = too long. `undefined` when it does not have to fit. */
+export function trackGap(m: MovieManifest): number | undefined {
+  const track = songMode(m) ? m.items.find(i => i.kind === 'music')?.fileSeconds : ownTrackSeconds(m), scenes = segs(m);
+  if (!track || !scenes.length) return undefined;
+  if (songMode(m)) { const gap = Math.round(scenes.reduce((a, i) => a + (i.seconds ?? 0), 0) * 24) - Math.floor(track * 24 + 1e-6); return gap / 24; }
+  return filmLength(scenes.map((i, n) => ({ continuous: !!i.continuous && n > 0, ...(i.blend ? { blend: i.blend } : {}), family: sceneFamily(m, i) })), scenes.map(i => i.seconds ?? 0)) - track;
+}
+/** Whether scenes and track end together (the last frames too much are cut off when the film is joined). */
+export const fitsTrack = (m: MovieManifest): boolean => { const gap = trackGap(m); return gap === undefined || (songMode(m) ? Math.abs(gap) < 1e-6 : gap > -1e-3 && gap <= TRACK_OVER); };
 /** Why a length/count cannot be planned with this model's scene limits (each scene min–max s, at most 60 scenes), or undefined. */
 export function wantedFit(w: { seconds: number; scenes?: number }, limits: SegmentLimits): { why: 'short' | 'long' | 'fewScenes' | 'manyScenes'; min: number; max: number } | undefined {
   const lo = (w.scenes ?? 1) * limits.min, hi = (w.scenes ?? 60) * limits.max;
@@ -147,15 +203,16 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
     ...(songMode(m) ? [`${SONG_RULES} A music video needs no plot; the scenes may move between places and images as the song does.`] : []),
     mode === 'write'
       ? `Plan exactly ${scenes.length} segments, one per given scene, in the given order, keeping what each scene is about and fitting each scene to the transition it already has (seamless = the same take continues in the same place and moment; hard cut = a new camera setup; crossfade = a passage of time or a change of place).`
-      : `Choose each segment's "transition" deliberately: "seamless" when the camera keeps rolling in the same place and moment (one continuous take split into parts, good for an ongoing action or movement), "cut" for a new camera setup — another angle, framing or a short jump within the action, "blend" for a crossfade that shows a passage of time, a change of place or a memory. The first segment's transition is ignored. Each segment is ${limits.min}-${limits.max} seconds in steps of ${limits.step ?? 0.1}; the segments' seconds must add up to the film's length given below${wantedFor(m).scenes ? `, in exactly ${wantedFor(m).scenes} segments` : ''}. Keep the given scenes that have inputs, in order.${pool.length ? ' Every listed medium must appear in "inputs" of the scene(s) it belongs to (its id like "m1"; "reference" for people, places, objects, style, clips and sound; "first"/"last" only for a picture that is the exact opening/closing frame; a scene takes either references or frames, not both). The media are listed in the order the user wants them in the story: unless the story needs otherwise, earlier media belong to earlier scenes.' : ''}${pool.some(x => x.everywhere) ? ' A medium marked IN EVERY SCENE is in every scene as a reference, so no scene uses "first"/"last" frames.' : ''}`,
+      : `Choose each segment's "transition" deliberately: "seamless" when the camera keeps rolling in the same place and moment (one continuous take split into parts, good for an ongoing action or movement), "cut" for a new camera setup — another angle, framing or a short jump within the action, "blend" for a crossfade that shows a passage of time, a change of place or a memory. The first segment's transition is ignored. Each segment is ${limits.min}-${limits.max} seconds in steps of ${limits.step ?? 0.1}; the segments' seconds must add up to the film's length given below${`, in exactly ${wantedFor(m).scenes ?? autoScenes(m, wantedFor(m).seconds, limits)} segments`}. Keep the given scenes that have inputs, in order.${pool.length ? ' Every listed medium must appear in "inputs" of the scene(s) it belongs to (its id like "m1"; "reference" for people, places, objects, style, clips and sound; "first"/"last" only for a picture that is the exact opening/closing frame; a scene takes either references or frames, not both). The media are listed in the order the user wants them in the story: unless the story needs otherwise, earlier media belong to earlier scenes.' : ''}${pool.some(x => x.everywhere) ? ' A medium marked IN EVERY SCENE is in every scene as a reference, so no scene uses "first"/"last" frames.' : ''}`,
     ...(mode === 'suggest' && m.render?.family ? ['This film is made with the LTX video model: use only "cut" and "blend" transitions, never "seamless". A picture placed in a scene is shown in it, so place pictures only as "first" or "last" frame, never as "reference".'] : []),
   ].join('\n');
   const user = [
-    `Title: ${m.title}`, `Aspect: ${m.aspect}`, ...(mode === 'suggest' ? (() => { const w = wantedFor(m); return [`Film length: ${w.seconds} s in total`, w.scenes ? `Scenes: exactly ${w.scenes}` : `Scenes: as many as the story needs (each ${limits.min}–${limits.max} s; about ${Math.max(1, Math.round(w.seconds / 6))} for ${w.seconds} s)`]; })() : []), '', 'Story:', brief?.text ?? '',
+    `Title: ${m.title}`, `Aspect: ${m.aspect}`, ...(mode === 'suggest' ? (() => { const w = wantedFor(m); return [`Film length: ${w.seconds} s in total`, w.scenes ? `Scenes: exactly ${w.scenes}` : `Scenes: exactly ${autoScenes(m, w.seconds, limits)} (as few as possible, each up to ${limits.max} s)`]; })() : []), '', 'Story:', brief?.text ?? '',
     ...(mode === 'suggest' && pool.length ? ['', 'Media:', ...pool.map((x, n) => {
       const used = scenes.map((s, k) => (s.inputs && [s.inputs.first?.path, s.inputs.last?.path, s.inputs.source?.path, ...(s.inputs.refs ?? []).map(r => r.path)].includes(x.path) ? k + 1 : 0)).filter(Boolean);
       return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)}${x.note?.trim() ? ` — ${clip(x.note.trim(), NOTE_CHARS)}` : ' (no description)'}${x.everywhere ? ' (IN EVERY SCENE: the user keeps it in every scene as the main reference; do not place it, and write every scene so it is in it)' : used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`;
     })] : []),
+    ...(m.refmods?.length ? ['', 'In every scene (saved references; write every scene so they are in it):', ...m.refmods.map(r => `- ${refmodWord(r)}`)] : []),
     ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''}${sceneFamily(m, i) ? ', LTX video model: never seamless with its neighbours, pictures only as first or last frame' : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${songMode(m) ? ` — ${songNote(m, i)}` : ''}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
     ...(songMode(m) && !scenes.some(i => sungIn(m, i.id) !== undefined) ? (() => { const all = plainLines(m.items.find(i => i.kind === 'music')?.timed); return all.length ? ['', 'Lyrics of the song (times not known):', clip(all.join(' / '), 3000)] : []; })() : []),
   ].join('\n');
@@ -190,10 +247,17 @@ export function checkOutline(raw: unknown, m: MovieManifest, limits: SegmentLimi
     if (w.scenes && plan.segments.length !== w.scenes) return { errors: [`The outline has ${plan.segments.length} segments; exactly ${w.scenes} were asked for.`], warnings: check.warnings };
     const old = segs(m), fixed = plan.segments.map((_, n) => old[n] && (old[n].locked || old[n].state === 'done') ? old[n].seconds : undefined);
     const given = plan.segments.map(x => x.seconds), sum = given.reduce((a, v) => a + v, 0);
-    const fitted = fitLengths(given, w.seconds, limits, fixed), now = Math.round(fitted.reduce((a, v) => a + v, 0) * 1000) / 1000;
+    // To a track of the user's own the film is fitted as it really comes out, so that both end together.
+    const track = m.wanted?.seconds === undefined ? ownTrackSeconds(m) : undefined, few = w.scenes ? 0 : autoScenes(m, w.seconds, limits);
+    if (few && plan.segments.length > few) warnings.push(`The planner made ${plan.segments.length} scenes; ${few} would be enough for ${w.seconds} s.`);
+    const fitted = track ? fitToTrack(fitPlan(m, plan).segments.map((x, n) => ({ ...x, family: familyAt(m, n) })), given, track, limits, fixed) : fitLengths(given, w.seconds, limits, fixed), now = Math.round(fitted.reduce((a, v) => a + v, 0) * 1000) / 1000;
     const changed = fitted.some((v, n) => Math.abs(v - given[n]) > 1e-9);
     if (changed) plan = { ...plan, segments: plan.segments.map((x, n) => ({ ...x, seconds: fitted[n] })) };
-    if (!changed && Math.abs(now - w.seconds) > 1e-6) warnings.push(`The scenes make ${now} s; ${w.seconds} s cannot be reached with ${plan.segments.length} scene(s) of ${limits.min}–${limits.max} s.`);
+    if (track) {
+      const over = filmLength(fitPlan(m, plan).segments.map((x, n) => ({ ...x, family: familyAt(m, n) })), fitted) - track;
+      if (over < -1e-3 || over > TRACK_OVER) warnings.push(`The film would be ${Math.round(Math.abs(over) * 10) / 10} s ${over < 0 ? 'shorter' : 'longer'} than the music; change the scenes' lengths or their number.`);
+      else if (changed) warnings.push(`Scene lengths fitted to the music (${Math.round(track * 100) / 100} s).`);
+    } else if (!changed && Math.abs(now - w.seconds) > 1e-6) warnings.push(`The scenes make ${now} s; ${w.seconds} s cannot be reached with ${plan.segments.length} scene(s) of ${limits.min}–${limits.max} s.`);
     else if (changed) {
       warnings.push(Math.abs(now - w.seconds) < 1e-6 ? `Scene lengths adjusted to ${w.seconds} s in total (the planner gave ${Math.round(sum * 1000) / 1000} s).`
         : `Scene lengths adjusted to ${now} s in total, as close to ${w.seconds} s as the scene limits allow (the planner gave ${Math.round(sum * 1000) / 1000} s).`);
@@ -334,6 +398,7 @@ function plannedInputsLine(m: MovieManifest, list: readonly PlannedInput[] | und
     return i.role === 'reference' ? `reference ${mediaWord(x.media)}${note}` : `${i.role} frame: a picture${note}`;
   });
   if (own) parts.unshift(own);
+  if (m.refmods?.length) parts.push(...m.refmods.map(r => `in every scene: ${refmodWord(r)}`));
   return parts.join('; ') || 'none (text only)';
 }
 /**

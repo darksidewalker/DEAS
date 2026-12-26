@@ -4,6 +4,13 @@
 
 - **Added: music video from a song (Movie Maker).** Choose a song and get a film for all of it. DEAS finds the beat and cuts the film there, reads the lyrics with their times, writes every scene to the words sung in it, and gives MiniMax H3 exactly that part of the song so the singer sings it in sync. The film's sound is your song itself, unchanged. Up to 15 minutes. See [Music video from a song](DARK-WIZARDS.md#music-video-from-a-song).
 - **Added: lyrics from a song.** Whisper large-v3 turbo (1.6 GB, only fetched when you press the button) runs on the processor of your PC; the song is not sent anywhere. If you paste the lyrics, or the file carries them, your words are kept and only their times are heard, so names stay right.
+- **Added: RefMods in Movie Maker** for MiniMax H3 scenes: for one scene in its **Inputs…**, or for every scene in step 1. The planner and Prompt Forge know what each one is, and a RefMod of the singer is enough for a music video: no picture needed. See [Dark Wizards → Movie Maker](DARK-WIZARDS.md#movie-maker).
+- **Added: Dials in Movie Maker**: a rack for every scene in step 1, and one per scene with time curves and presets.
+- **Added: as few scenes as possible.** *Suggest the plan* and the cut of a music video now make the fewest scenes, each up to 15 seconds, unless you choose otherwise. The planner is asked once more when it makes too many.
+- **Added: film and music end together.** With your own music the plan is fitted to its length. In a music video you can change every scene's length, add or remove scenes, and the others make up for it. **Fit to the music** corrects the rest.
+- **Fixed: dials set in Generate silently steered Movie Maker's scenes.** Scenes now use only the movie's dials.
+- **Fixed: global search failed** because one Movie Maker entry pointed to a missing text (only in this unreleased version).
+- **Fixed: a clip as reference was not accepted as something to look at** when a scene gets its part of the music.
 - **Fixed: a Finish export could fill the whole memory or never end** when the chosen part of a clip has no sound left, as in a download or recording that broke off. Clips whose sound ends early or starts late can now be joined too; until now that failed. A part without any picture is refused.
 - **Fixed: a blend in Movie Maker never ended** when a clip broke off before its first sound and FFmpeg is 6.1.
 - **Fixed: the TVE queue took the length of a longer sound as the length of a WebM or MKV clip**, so its last part had no picture.

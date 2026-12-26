@@ -66,9 +66,17 @@ fn scene_inputs_problem(v: &Value) -> Option<&'static str> {
     let Some(o) = v.as_object() else {
         return Some("bad scene inputs");
     };
-    if o.keys()
-        .any(|k| !["first", "last", "source", "sourceStrength", "refs"].contains(&k.as_str()))
-    {
+    if o.keys().any(|k| {
+        ![
+            "first",
+            "last",
+            "source",
+            "sourceStrength",
+            "refs",
+            "refmods",
+        ]
+        .contains(&k.as_str())
+    }) {
         return Some("bad scene inputs");
     }
     for k in ["first", "last", "source"] {
@@ -82,6 +90,16 @@ fn scene_inputs_problem(v: &Value) -> Option<&'static str> {
     if o.get("sourceStrength")
         .is_some_and(|s| !in_range(s, 0.0, 1.0) || !o.contains_key("source"))
     {
+        return Some("bad scene inputs");
+    }
+    // RefMods stand beside references, never beside a frame.
+    if o.get("refmods").is_some_and(|r| {
+        !refmods_ok(r)
+            || (r.as_array().is_some_and(|a| !a.is_empty())
+                && ["first", "last", "source"]
+                    .iter()
+                    .any(|k| o.contains_key(*k)))
+    }) {
         return Some("bad scene inputs");
     }
     let refs = o.get("refs")?;
@@ -121,6 +139,43 @@ fn scene_inputs_problem(v: &Value) -> Option<&'static str> {
     None
 }
 
+/// Same rules as `movieManifest.ts::refmodsOk`: up to eight different names, strength in (0, 1], a bounded description, known kinds.
+fn refmods_ok(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| {
+        let names: HashSet<&str> = a.iter().filter_map(|r| r["name"].as_str()).collect();
+        a.len() <= 8
+            && names.len() == a.len()
+            && a.iter().all(|r| {
+                r.as_object().is_some_and(|o| {
+                    o.keys()
+                        .all(|k| ["name", "strength", "description", "kinds"].contains(&k.as_str()))
+                }) && r["name"]
+                    .as_str()
+                    .is_some_and(|n| (1..=300).contains(&n.chars().count()) && !n.contains('\0'))
+                    && r["strength"].as_f64().is_some_and(|s| s > 0.0 && s <= 1.0)
+                    && r["description"]
+                        .as_str()
+                        .is_some_and(|d| d.encode_utf16().count() <= 2000)
+                    && r.get("kinds").is_none_or(|k| {
+                        k.as_array().is_some_and(|k| {
+                            k.len() <= 3
+                                && k.iter().all(|k| {
+                                    matches!(k.as_str(), Some("image" | "video" | "audio"))
+                                })
+                        })
+                    })
+            })
+    })
+}
+/// A Dial Rack: at most eight rows the video compiler accepts.
+fn dials_ok(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| {
+        a.len() <= 8
+            && a.iter()
+                .all(|r| crate::jobs_video::validate_dial_row(r).is_ok())
+    })
+}
+
 /// Director people of a reference or a pool medium: characters 1–32 (`who`), their order axis and per-person boxes.
 fn people_ok(o: &serde_json::Map<String, Value>) -> bool {
     o.get("who").is_none_or(|w| {
@@ -157,7 +212,8 @@ fn sampling_ok(v: &Value, extra: &[&str]) -> bool {
 }
 /// Same rules as `movieManifest.ts::renderProblem`.
 fn render_ok(v: &Value) -> bool {
-    sampling_ok(v, &["source", "model", "family", "resolution"])
+    sampling_ok(v, &["source", "model", "family", "resolution", "dials"])
+        && v.get("dials").is_none_or(dials_ok)
         && v["source"]
             .as_str()
             .is_some_and(|s| s == "movie" || s == "generate")
@@ -185,6 +241,7 @@ fn music_settings_ok(i: &Value) -> bool {
     opt_text(i.get("lyrics"), 4000)
         // The words of the chosen song with their times (`[mm:ss.xx] words` per line).
         && opt_text(i.get("timed"), 20_000)
+        && i.get("fileSeconds").is_none_or(|s| in_range(s, 0.0, 86_400.0))
         && i.get("bpm")
             .is_none_or(|b| b.as_u64().is_some_and(|b| (10..=300).contains(&b)))
         && i.get("language").is_none_or(|l| lower(l, 2, 8, false))
@@ -270,6 +327,9 @@ pub fn problem(m: &Value) -> Option<&'static str> {
         if !ok {
             return Some("bad media pool");
         }
+    }
+    if o.get("refmods").is_some_and(|r| !refmods_ok(r)) {
+        return Some("bad RefMods");
     }
     if o.get("render").is_some_and(|r| !render_ok(r)) {
         return Some("bad render settings");
@@ -395,6 +455,7 @@ pub fn problem(m: &Value) -> Option<&'static str> {
         let music_keys = [
             "lyrics",
             "timed",
+            "fileSeconds",
             "bpm",
             "language",
             "preset",
@@ -406,6 +467,11 @@ pub fn problem(m: &Value) -> Option<&'static str> {
         .any(|k| i.get(*k).is_some());
         if music_keys && (kind != "music" || !music_settings_ok(i)) {
             return Some("bad music settings");
+        }
+        if i.get("dials")
+            .is_some_and(|d| kind != "segment" || !dials_ok(d))
+        {
+            return Some("bad dials");
         }
         if let Some(inputs) = i.get("inputs") {
             if kind != "segment" {

@@ -4,7 +4,7 @@
  * manual content is never overwritten, every change is a revision, and stale/rerun bookkeeping reuses the manifest core. Nothing here
  * sends anything: `plannerRequest` only builds the text and states what it contains so the caller can disclose the transfer first.
  */
-import { songMode, staleMovedScenes, BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, arrangeScenes, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SceneOrder, type SegmentLimits } from './movieManifest.ts';
+import { songMode, staleMovedScenes, BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, arrangeScenes, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, cutForeignSeams, familyAt, sceneFamily, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SceneOrder, type SceneRef, type SceneRefMod, type SegmentLimits } from './movieManifest.ts';
 
 /**
  * Where the planner puts a pool file, as a reference or a frame. `media` is the file's path, which is unique in `MovieManifest.media`: a
@@ -49,8 +49,11 @@ export function inputsLine(i: MovieItem, ltx = !!i.family): string {
     const note = [r.label, r.description, r.instructions].filter(Boolean).join(' — ');
     parts.push(`${ltx ? `keyframe at ${r.second} s, a` : 'reference'} ${what}${note ? ` (${note})` : ''}`);
   }
+  for (const r of v.refmods ?? []) parts.push(refmodWord(r));
   return parts.join('; ');
 }
+/** A RefMod as the planner is told about it: what it holds and the user's words, never its file name. */
+export const refmodWord = (r: SceneRefMod): string => `saved reference${r.kinds?.length ? ` (${r.kinds.join(' and ')})` : ''}${r.description.trim() ? `: ${r.description.trim().slice(0, 400)}` : ''}`;
 
 const musicItem = (m: MovieManifest) => m.items.find(i => i.kind === 'music');
 /** Seconds the music has to fill (the track is always as long as the film): the planned scenes, else the film length asked for, else the movie's target. */
@@ -199,7 +202,7 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
         warnings.push(`${at}: LTX shows a placed picture instead of taking a likeness from it, so ${inputs.filter(i => i.role === 'reference').map(i => fileName(i.media)).join(', ')} is not used as a reference; set keyframes in the scene's Inputs.`);
         inputs.splice(0, inputs.length, ...inputs.filter(i => i.role !== 'reference'));
       }
-      if (!ltx && (m.media ?? []).some(x => x.everywhere)) for (const i of inputs) i.role = 'reference';
+      if (!ltx && ((m.media ?? []).some(x => x.everywhere) || m.refmods?.length)) for (const i of inputs) i.role = 'reference';
       if (inputs.some(i => i.role === 'reference') && inputs.some(i => i.role !== 'reference')) {
         warnings.push(`${at}: references and frames cannot be combined on MiniMax H3; the frames are used as references.`);
         for (const i of inputs) i.role = 'reference';
@@ -336,9 +339,12 @@ export function plannedInputs(m: MovieManifest, list: readonly PlannedInput[] | 
 function mergeInputs(own: SceneInputs | undefined, placed: SceneInputs | undefined): SceneInputs | undefined {
   if (!placed) return own;
   if (!own) return placed;
-  if (own.first || own.last || !placed.refs?.length) return own;
+  if (own.first || own.last) return own;
+  // Frames cannot stand beside RefMods: there a placed frame becomes a reference.
+  const more: SceneRef[] = placed.refs ?? (own.refmods?.length ? [placed.first, placed.last].flatMap(f => f ? [{ path: f.path, media: f.media, mediaMode: 'video' as const, second: 0, strength: 1 }] : []) : []);
+  if (!more.length) return own;
   const refs = [...(own.refs ?? [])];
-  for (const r of placed.refs) if (!refs.some(x => x.path === r.path) && withinH3References([...refs, r].map(x => x.media))) refs.push(r);
+  for (const r of more) if (!refs.some(x => x.path === r.path) && withinH3References([...refs, r].map(x => x.media))) refs.push(r);
   return { ...own, refs };
 }
 const segmentPatch = (s: PlannedSegment, storyId: string) => ({
@@ -359,7 +365,7 @@ function strippedInputs(m: MovieManifest, i: MovieItem, o: ApplyOptions): SceneI
   if (!planned.size) return i.inputs;
   const v = i.inputs, keep = (p?: { path: string }) => !!p && !planned.has(p.path);
   const refs = (v.refs ?? []).filter(r => !!sceneFamily(m, i) || !planned.has(r.path)); // LTX keyframes are only ever the user's
-  const inputs: SceneInputs = { ...(keep(v.first) ? { first: v.first } : {}), ...(keep(v.last) ? { last: v.last } : {}), ...(keep(v.source) ? { source: v.source, ...(v.sourceStrength !== undefined ? { sourceStrength: v.sourceStrength } : {}) } : {}), ...(refs.length ? { refs } : {}) };
+  const inputs: SceneInputs = { ...(keep(v.first) ? { first: v.first } : {}), ...(keep(v.last) ? { last: v.last } : {}), ...(keep(v.source) ? { source: v.source, ...(v.sourceStrength !== undefined ? { sourceStrength: v.sourceStrength } : {}) } : {}), ...(refs.length ? { refs } : {}), ...(v.refmods?.length ? { refmods: v.refmods } : {}) };
   return Object.keys(inputs).length ? inputs : undefined;
 }
 /** The movie as a suggested plan sees it: its scenes in the plan's order, the placements it may redo taken out (what the planner reads and is checked against). */

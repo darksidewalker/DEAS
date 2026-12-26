@@ -1,6 +1,7 @@
 import type { MediaItem } from '../../lib/media';
 import type { WizardHandoff, WizardPicture } from '../../lib/wizards';
-import type { VideoRef } from './ReferencesPanel';
+import type { DialRow } from '../../lib/dials';
+import type { RefMod, VideoRef } from './ReferencesPanel';
 import { isMaskBlur, isUnit } from './studioGuards';
 
 /**
@@ -17,6 +18,9 @@ export interface WizardDraft {
   wizardPicture: { path: string; name: string } | null;
   /** Video drafts: multi-reference slots (REF2VA) and the clip kept as a guide; both are reset for every video hand-over. */
   video?: { refs: VideoRef[]; sourceVideo: MediaItem | null; sourceStrength?: number; /** Movie Maker scene: its last frame (with no first frame it is a last-frame-only take). */ lastFrame?: MediaItem | null };
+  /** Movie Maker scene: its RefMods and Dial Rack (undefined = the hand-over names none, Generate's rack is left alone). */
+  refmods?: RefMod[];
+  dials?: DialRow[];
   seconds?: number;
   fps?: number;
   edit?: 'resample' | 'inpaint';
@@ -53,7 +57,8 @@ export function wizardDraft(wizard: WizardHandoff, comfyName: (item: MediaItem) 
     if (ar && wizard.pipeline === 'ref2v') refs.push({ item: { name: ar.name, path: ar.path, src: ar.src, media: 'audio' }, second: 0, strength: 1, mediaMode: 'audio', trimStart: ar.trimStart, trimEnd: ar.trimEnd, uiKey: uiKey() });
     const f = wizard.pipeline === 'ref2v' && !wizard.mixed ? undefined : wizard.frames;
     const sv = wizard.pipeline === 'v2v' ? wizard.sourceVideo : undefined;
-    return { imageRefs: [], media: f?.first ? asImage(f.first) : f?.last ? asImage(f.last) : null, wizardPicture: null,
+    return { ...(wizard.refmods ? { refmods: wizard.pipeline === 'ref2v' ? wizard.refmods.map(r => ({ ...r })) : [] } : {}), ...(wizard.dials ? { dials: wizard.dials.map(r => ({ ...r })) } : {}),
+      imageRefs: [], media: f?.first ? asImage(f.first) : f?.last ? asImage(f.last) : null, wizardPicture: null,
       video: { refs, sourceVideo: sv ? { name: sv.name, path: sv.path, src: sv.src, media: 'video' } : null, lastFrame: f?.last ? asImage(f.last) : null, ...(sv && wizard.sourceStrength !== undefined && isUnit(wizard.sourceStrength) ? { sourceStrength: wizard.sourceStrength } : {}) }, ...seconds, ...(wizard.fps ? { fps: wizard.fps } : {}),
       ...(wizard.loras?.length ? { loras: wizard.loras.map(l => ({ name: l.name, strength: l.strength })) } : {}) };
   }

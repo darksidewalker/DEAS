@@ -3,8 +3,10 @@
  * results — plus the pure rules on it: validation, downstream staleness with a bounded rerun plan, revisions that keep old results,
  * and exact segment-duration arithmetic. No UI, no persistence and no generation live here; a stage later becomes an ordinary intent.
  */
+import { isDialRows, DIAL_ROWS, type DialRow } from './dials.ts';
+
 export const MOVIE_MANIFEST_VERSION = 1;
-export const MOVIE_LIMITS = { items: 400, deps: 64, revisions: 20, text: 20000, id: 80, sceneRefs: 16, dialogue: 32, loras: 1024, media: 32, note: 2000 } as const;
+export const MOVIE_LIMITS = { items: 400, deps: 64, revisions: 20, text: 20000, id: 80, sceneRefs: 16, dialogue: 32, loras: 1024, media: 32, note: 2000, refmods: 8, refmodText: 2000 } as const;
 export const LORA_STRENGTH = [-4, 4] as const;
 /** Crossfade length of a *Blend* transition, seconds. */
 export const BLEND_LIMITS = [0.25, 3] as const;
@@ -56,6 +58,8 @@ export interface MovieItem {
   /** Segments only: the family of `model` when it is not MiniMax H3 (always set together with it). An LTX scene is a take of its own: never `continuous`, and never continued. */
   family?: SceneFamily;
   loras?: MovieLora[];
+  /** Segments only: this scene's own Dial Rack (MiniMax H3); unset = the movie's dials (`render.dials`), an empty list = none. A continued shot inherits its chain's first. */
+  dials?: DialRow[];
   /** Segments only: this shot's own Steps/CFG (unset = the movie's values for the default model, or its own model's starting values). */
   sampling?: ShotSampling;
   /** Segments only: a made scene the user wants made again (the *Keep / Remake* switch under its card). It stays made — its clip is
@@ -72,6 +76,8 @@ export interface MovieItem {
   lyrics?: string;
   /** The words of the chosen track with their times, `[mm:ss.xx] words` per line (a music video's scenes follow them). */
   timed?: string;
+  /** Length of `file` in seconds, once it was read: a film with a track of the user's own is planned to it. */
+  fileSeconds?: number;
   bpm?: number;
   language?: string;
   preset?: string;
@@ -92,7 +98,7 @@ export const MIX_LIMITS = { levelDb: [-40, 6], duckDb: [0, 30], fadeSeconds: [0,
 export interface MovieLora { name: string; strength: number }
 export interface ShotSampling { steps?: number; cfg?: number }
 /** Generation settings for the whole movie: `movie` = the movie's own (resolution choice, Steps/CFG of the default model, unset = that model's starting values); `generate` = Generate's own settings for the model. `model` is the default video model's file name. */
-export interface MovieRender { source: 'movie' | 'generate'; model?: string; /** The family of the default `model` when it is not MiniMax H3 (always set together with it). */ family?: SceneFamily; resolution?: string; steps?: number; cfg?: number }
+export interface MovieRender { source: 'movie' | 'generate'; model?: string; /** The family of the default `model` when it is not MiniMax H3 (always set together with it). */ family?: SceneFamily; resolution?: string; steps?: number; cfg?: number; /** Dials every MiniMax H3 scene without its own list is made with. */ dials?: DialRow[] }
 /** Generate's own bounds for Steps and CFG (Workbench `stepsField`/`cfgField`). */
 export const SAMPLING_LIMITS = { steps: [1, 150], cfg: [0, 30] } as const;
 export const MUSIC_TEXT_LIMITS = { lyrics: 4000, timed: 20000, language: 16, preset: 60, bpm: [10, 300], seconds: [1, 600] } as const;
@@ -110,7 +116,9 @@ export interface SceneRef extends SceneMedia {
   keep?: string; drop?: string; description?: string;
 }
 /** A scene's inputs, assigned like Generate assigns them (`videoRoles.ts`): frames, an optional source clip, references. */
-export interface SceneInputs { first?: SceneMedia; last?: SceneMedia; source?: SceneMedia; /** LTX: how closely the scene follows its source clip, 0–1 (unset = 1). */ sourceStrength?: number; refs?: SceneRef[] }
+/** A saved MiniMax H3 reference (`models/refmods`), as Generate's RefMods row holds it. `kinds`: what it holds, once the library was read. */
+export interface SceneRefMod { name: string; strength: number; description: string; kinds?: string[] }
+export interface SceneInputs { first?: SceneMedia; last?: SceneMedia; source?: SceneMedia; /** LTX: how closely the scene follows its source clip, 0–1 (unset = 1). */ sourceStrength?: number; refs?: SceneRef[]; /** MiniMax H3 only, never beside frames: saved references; `<RefMod n>` in the text counts this list. */ refmods?: SceneRefMod[] }
 /** A file thrown into the movie before it is planned: the planner places it into scenes. `note` is the user's or the picture description's words. */
 /** `role`/`label`: how the medium is used when it is put into scenes (reference by default; a Director label for reference pictures). Where it is used is read from the scenes' inputs. */
 /** `placedBy: 'plan'`: the planner put it into its scenes, so a new suggested plan may place it again; without it, scenes holding it are the user's binding choice. */
@@ -167,6 +175,8 @@ export interface MovieManifest {
   aspect: string;
   /** The movie's media pool (the story's pictures, clips and sound, not yet placed); scenes hold their own inputs. */
   media?: MovieMedia[];
+  /** RefMods every MiniMax H3 scene gets behind its own (a scene with a first or last frame cannot take one). */
+  refmods?: SceneRefMod[];
   /** Canvas and sampling for every shot (absent = the movie's own settings at the model's starting values). */
   render?: MovieRender;
   /** What *Suggest the plan* is asked for: total seconds and/or the number of scenes (absent = automatic). Only the user sets it. */
@@ -199,8 +209,9 @@ function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
     const x = v.mix, ok = (n: unknown, [lo, hi]: readonly [number, number]) => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
     if (v.kind !== 'score' || !x || !['mix', 'h3-reference', 'song'].includes(x.mode) || !ok(x.levelDb, MIX_LIMITS.levelDb) || !ok(x.duckDb, MIX_LIMITS.duckDb) || !ok(x.fadeSeconds, MIX_LIMITS.fadeSeconds)) return `${at}: bad mix settings`;
   }
+  if (v.dials !== undefined && (v.kind !== 'segment' || !isDialRows(v.dials))) return `${at}: bad dials`;
   if (v.sampling !== undefined && (v.kind !== 'segment' || samplingProblem(v.sampling))) return `${at}: bad shot sampling`;
-  if ([v.lyrics, v.timed, v.bpm, v.language, v.preset, v.vocals, v.trackSeconds, v.enabled].some(x => x !== undefined) && (v.kind !== 'music' || !optText(v.lyrics, MUSIC_TEXT_LIMITS.lyrics) || !optText(v.timed, MUSIC_TEXT_LIMITS.timed)
+  if ([v.lyrics, v.timed, v.fileSeconds, v.bpm, v.language, v.preset, v.vocals, v.trackSeconds, v.enabled].some(x => x !== undefined) && (v.kind !== 'music' || !optText(v.lyrics, MUSIC_TEXT_LIMITS.lyrics) || !optText(v.timed, MUSIC_TEXT_LIMITS.timed) || (v.fileSeconds !== undefined && !num(v.fileSeconds, 0, 86400))
     || (v.bpm !== undefined && (!Number.isInteger(v.bpm) || !num(v.bpm, MUSIC_TEXT_LIMITS.bpm[0], MUSIC_TEXT_LIMITS.bpm[1])))
     || (v.language !== undefined && (typeof v.language !== 'string' || !/^[a-z]{2,8}$/.test(v.language)))
     || (v.preset !== undefined && (typeof v.preset !== 'string' || !/^[a-z0-9-]{1,60}$/.test(v.preset)))
@@ -233,6 +244,7 @@ export function manifestProblem(m: unknown): string | undefined {
   if (v.media !== undefined && (!Array.isArray(v.media) || v.media.length > MOVIE_LIMITS.media || new Set(v.media.map(x => x?.path)).size !== v.media.length
     || v.media.some(x => !mediaOk({ path: x?.path, media: x?.media }) || Object.keys(x).some(k => !['path', 'media', 'note', 'role', 'label', 'placedBy', 'everywhere', 'instructions', 'who', 'whoAxis', 'boxes'].includes(k)) || !!peopleProblem(x) || !optText(x.instructions, 4000) || (x.placedBy !== undefined && x.placedBy !== 'plan') || (x.everywhere !== undefined && x.everywhere !== true) || !optText(x.note, MOVIE_LIMITS.note)
       || (x.role !== undefined && !MEDIA_ROLES.includes(x.role)) || !optText(x.label, 40)))) return 'bad media pool';
+  if (v.refmods !== undefined && !refmodsOk(v.refmods)) return 'bad RefMods';
   if (v.render !== undefined && renderProblem(v.render)) return 'bad render settings';
   if (v.wanted !== undefined && wantedProblem(v.wanted)) return 'bad wanted length';
   if (!Array.isArray(v.items) || v.items.length > MOVIE_LIMITS.items) return 'bad item list';
@@ -264,11 +276,12 @@ export function samplingProblem(x: unknown): string | undefined {
 export function renderProblem(x: unknown): string | undefined {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return 'not an object';
   const v = x as MovieRender;
-  if (Object.keys(v).some(k => !['source', 'model', 'family', 'resolution', 'steps', 'cfg'].includes(k))) return 'unknown field';
+  if (Object.keys(v).some(k => !['source', 'model', 'family', 'resolution', 'steps', 'cfg', 'dials'].includes(k))) return 'unknown field';
   if (v.source !== 'movie' && v.source !== 'generate') return 'bad source';
   if (v.model !== undefined && (typeof v.model !== 'string' || v.model.length < 1 || v.model.length > 300 || v.model.includes('\0'))) return 'bad model';
   if (v.family !== undefined && (!isSceneFamily(v.family) || v.model === undefined)) return 'bad model family';
   if (v.resolution !== undefined && (typeof v.resolution !== 'string' || v.resolution.length < 1 || v.resolution.length > 20)) return 'bad resolution';
+  if (v.dials !== undefined && !isDialRows(v.dials)) return 'bad dials';
   return samplingOk(v) ? undefined : 'bad sampling';
 }
 /** Parses stored text; throws a readable error instead of half-loading a damaged or newer manifest. */
@@ -300,13 +313,18 @@ const mediaOk = (x: unknown): boolean => !!x && typeof x === 'object' && pathOk(
 const num = (x: unknown, lo: number, hi: number) => typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi;
 const optText = (x: unknown, max: number) => x === undefined || (typeof x === 'string' && x.length <= max);
 const REF_KEYS = new Set(['path', 'media', 'mediaMode', 'second', 'strength', 'trimStart', 'trimEnd', 'sourceDuration', 'videoRole', 'label', 'instructions', 'who', 'whoAxis', 'boxes', 'keep', 'drop', 'description']);
+/** Up to eight different RefMods, strength above 0 and at most 1 (`jobs_video.rs::validate_refmods`). Mirrored by `movie_store.rs`. */
+const refmodsOk = (x: unknown): x is SceneRefMod[] => Array.isArray(x) && x.length <= MOVIE_LIMITS.refmods && new Set(x.map(r => r?.name)).size === x.length
+  && x.every(r => !!r && typeof r === 'object' && Object.keys(r).every(k => ['name', 'strength', 'description', 'kinds'].includes(k)) && typeof r.name === 'string' && r.name.length >= 1 && r.name.length <= 300 && !r.name.includes('\0')
+    && num(r.strength, Number.MIN_VALUE, 1) && typeof r.description === 'string' && r.description.length <= MOVIE_LIMITS.refmodText && (r.kinds === undefined || (Array.isArray(r.kinds) && r.kinds.length <= 3 && r.kinds.every((k: unknown) => KINDS.includes(k as SceneMediaKind)))));
 /** The first problem of a scene's inputs (bounded, typed, no unknown keys), or undefined. Mirrored by `movie_store.rs`. */
 export function sceneInputsProblem(x: unknown): string | undefined {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return 'not an object';
   const v = x as SceneInputs;
-  if (Object.keys(v).some(k => !['first', 'last', 'source', 'sourceStrength', 'refs'].includes(k))) return 'unknown field';
+  if (Object.keys(v).some(k => !['first', 'last', 'source', 'sourceStrength', 'refs', 'refmods'].includes(k))) return 'unknown field';
   for (const k of ['first', 'last', 'source'] as const) if (v[k] !== undefined && (!mediaOk(v[k]) || Object.keys(v[k]!).length !== 2)) return `bad ${k}`;
   if (v.sourceStrength !== undefined && (!v.source || !num(v.sourceStrength, 0, 1))) return 'bad source strength';
+  if (v.refmods !== undefined && (!refmodsOk(v.refmods) || (v.refmods.length > 0 && !!(v.first || v.last || v.source)))) return 'bad RefMods';
   if (v.refs === undefined) return undefined;
   if (!Array.isArray(v.refs) || v.refs.length > MOVIE_LIMITS.sceneRefs) return 'bad references';
   for (const r of v.refs) {
@@ -366,11 +384,11 @@ export function assignMedia(m: MovieManifest, path: string, scenes: readonly str
     const v = scene.inputs ?? {};
     const without: SceneInputs = {
       ...(v.first && v.first.path !== path ? { first: v.first } : {}), ...(v.last && v.last.path !== path ? { last: v.last } : {}),
-      ...(v.source && v.source.path !== path ? { source: v.source, ...(v.sourceStrength !== undefined ? { sourceStrength: v.sourceStrength } : {}) } : {}), ...((v.refs ?? []).some(r => r.path !== path) ? { refs: (v.refs ?? []).filter(r => r.path !== path) } : {}),
+      ...(v.source && v.source.path !== path ? { source: v.source, ...(v.sourceStrength !== undefined ? { sourceStrength: v.sourceStrength } : {}) } : {}), ...((v.refs ?? []).some(r => r.path !== path) ? { refs: (v.refs ?? []).filter(r => r.path !== path) } : {}), ...(v.refmods?.length ? { refmods: v.refmods } : {}),
     };
     let inputs = without;
     if (want.has(scene.id)) {
-      const frames = !!(without.first || without.last), refs = !!without.refs?.length;
+      const frames = !!(without.first || without.last), refs = !!without.refs?.length || !!without.refmods?.length;
       // An LTX scene's keyframes are set in its own Inputs (they need a time); one already there stays exactly as it is.
       const ltx = !!sceneFamily(next, scene);
       if (ltx && role === 'reference') { inputs = v; if (!(v.refs ?? []).some(r => r.path === path)) refused.push(scene.id); }
@@ -415,7 +433,7 @@ export function ensureEverywhere(m: MovieManifest, only?: (scene: MovieItem) => 
       if (kinds.length > 12 || n('image') > 9 || n('video') > 3 || n('audio') > 3 || refs.length >= MOVIE_LIMITS.sceneRefs) { skipped.push({ scene: scene.id, path: x.path }); continue; }
       refs.unshift(asRef(x));
     }
-    next = setSceneInputs(next, scene.id, { ...(v.source ? { source: v.source } : {}), refs });
+    next = setSceneInputs(next, scene.id, { ...(v.source ? { source: v.source } : {}), refs, ...(v.refmods?.length ? { refmods: v.refmods } : {}) });
   }
   return { movie: next, skipped };
 }
@@ -644,7 +662,7 @@ export function arrangeScenes(m: MovieManifest, o: SceneOrder): MovieManifest {
 /** Replaces a scene's inputs (empty parts dropped); a change is a new revision and stales what was built from the scene. */
 export function setSceneInputs(m: MovieManifest, id: string, inputs: SceneInputs): MovieManifest {
   if (!m.items.some(i => i.id === id && i.kind === 'segment')) throw new Error(`Unknown scene ${id}.`);
-  const clean: SceneInputs = { ...(inputs.first ? { first: inputs.first } : {}), ...(inputs.last ? { last: inputs.last } : {}), ...(inputs.source ? { source: inputs.source, ...(inputs.sourceStrength !== undefined ? { sourceStrength: inputs.sourceStrength } : {}) } : {}), ...(inputs.refs?.length ? { refs: inputs.refs } : {}) };
+  const clean: SceneInputs = { ...(inputs.first ? { first: inputs.first } : {}), ...(inputs.last ? { last: inputs.last } : {}), ...(inputs.source ? { source: inputs.source, ...(inputs.sourceStrength !== undefined ? { sourceStrength: inputs.sourceStrength } : {}) } : {}), ...(inputs.refs?.length ? { refs: inputs.refs } : {}), ...(inputs.refmods?.length ? { refmods: inputs.refmods } : {}) };
   const p = sceneInputsProblem(clean);
   if (p) throw new Error(`These scene inputs cannot be kept: ${p}.`);
   return reviseItem(m, id, { inputs: Object.keys(clean).length ? clean : undefined });
@@ -776,7 +794,7 @@ export function setShotModel(m: MovieManifest, id: string, model: string | null,
   if (!cur) throw new Error(`Unknown shot ${id}.`);
   const was = sceneFamily(m, cur), own = model ? family : undefined, now = model ? family : m.render?.family;
   const { first, last } = cur.inputs ?? {}, frames = first || last ? { ...(first ? { first } : {}), ...(last ? { last } : {}) } : undefined;
-  const changed = cutForeignSeams(reviseItem(m, id, { model: model ?? undefined, family: own, ...(now !== was ? { sampling: undefined } : {}), ...(!now !== !was ? { loras: undefined, inputs: frames } : {}) }));
+  const changed = cutForeignSeams(reviseItem(m, id, { model: model ?? undefined, family: own, ...(now !== was ? { sampling: undefined } : {}), ...(!now !== !was ? { loras: undefined, dials: undefined, inputs: frames } : {}) }));
   // Back to H3, the media kept in every scene return to this one.
   return was && !now ? ensureEverywhere(changed, i => i.id === id).movie : changed;
 }
@@ -795,7 +813,7 @@ export function setMovieModel(m: MovieManifest, model: string, family?: SceneFam
   const changed = m.items.filter(i => follows.has(i.id) && !kept(i)).map(i => i.id);
   for (const id of changed) {
     const { first, last } = out.items.find(i => i.id === id)!.inputs ?? {};
-    out = reviseItem(out, id, { sampling: undefined, ...(!family !== !old ? { loras: undefined, inputs: first || last ? { ...(first ? { first } : {}), ...(last ? { last } : {}) } : undefined } : {}) }, true);
+    out = reviseItem(out, id, { sampling: undefined, ...(!family !== !old ? { loras: undefined, dials: undefined, inputs: first || last ? { ...(first ? { first } : {}), ...(last ? { last } : {}) } : undefined } : {}) }, true);
   }
   out = cutForeignSeams(out);
   return old && !family ? ensureEverywhere(out, i => changed.includes(i.id)).movie : out;
@@ -805,6 +823,31 @@ export function cutForeignSeams(m: MovieManifest): MovieManifest {
   const scenes = m.items.filter(i => i.kind === 'segment');
   return scenes.reduce((out, s, n) => s.continuous && (sceneFamily(m, s) || (n > 0 && familyAt(m, n - 1))) ? reviseItem(out, s.id, { continuous: false }, true) : out, m);
 }
+/** A list without what the manifest cannot hold (unknown keys, more than eight, a name twice). */
+const cleanRefmods = (list: readonly SceneRefMod[]): SceneRefMod[] => list.filter((r, n) => list.findIndex(x => x.name === r.name) === n).slice(0, MOVIE_LIMITS.refmods)
+  .map(r => ({ name: r.name, strength: Math.min(1, Math.max(0.01, Number.isFinite(r.strength) ? r.strength : 1)), description: r.description.slice(0, MOVIE_LIMITS.refmodText), ...(r.kinds?.length ? { kinds: r.kinds } : {}) }));
+/** The RefMods of every scene. Like the other movie-wide settings they count for scenes made from now on: made scenes stay made. */
+export function setMovieRefmods(m: MovieManifest, list: readonly SceneRefMod[]): MovieManifest {
+  const { refmods: _old, ...rest } = m, refmods = cleanRefmods(list);
+  return refmods.length ? { ...rest, refmods } : rest;
+}
+/** A scene's own RefMods, beside its references. A scene with frames refuses them, as in Generate. */
+export const setSceneRefmods = (m: MovieManifest, id: string, list: readonly SceneRefMod[]): MovieManifest =>
+  setSceneInputs(m, id, { ...m.items.find(i => i.id === id)?.inputs, refmods: cleanRefmods(list) });
+/** The dials of every MiniMax H3 scene without its own list. */
+export const setMovieDials = (m: MovieManifest, dials: readonly DialRow[]): MovieManifest => setRender(m, { dials: dials.length ? dials.slice(0, DIAL_ROWS) : undefined });
+/** A scene's own dials (`undefined` = the movie's again, an empty list = none); a revision, so a made scene goes outdated. */
+export function setSceneDials(m: MovieManifest, id: string, dials: readonly DialRow[] | undefined): MovieManifest {
+  if (!m.items.some(i => i.id === id && i.kind === 'segment')) throw new Error(`Unknown shot ${id}.`);
+  return reviseItem(m, id, { dials: dials?.slice(0, DIAL_ROWS) });
+}
+/** The dials a scene is made with: its own list, else the movie's; LTX has none. */
+export const sceneDials = (m: MovieManifest, scene: Pick<MovieItem, 'model' | 'family' | 'dials'>): DialRow[] => sceneFamily(m, scene) ? [] : scene.dials ?? m.render?.dials ?? [];
+/** Remembers how long the chosen track is (nothing goes stale: it only steers the planning). */
+export const setFileSeconds = (m: MovieManifest, path: string, seconds: number): MovieManifest =>
+  !(seconds > 0) || !m.items.some(i => i.kind === 'music' && i.file === path && i.fileSeconds !== seconds) ? m : { ...m, items: m.items.map(i => i.kind === 'music' ? { ...i, fileSeconds: seconds } : i) };
+/** Length of a track the user brought themselves (a generated one follows the film instead), while the film gets music. */
+export const ownTrackSeconds = (m: MovieManifest): number | undefined => { const mu = hasKind(m, 'music'); return musicOn(m) && mu?.file && !generatedTrack(mu) ? mu.fileSeconds : undefined; };
 /** Replaces a shot's or the music item's LoRAs (no repeats, strength clamped to the limits); an empty list clears them. */
 export function setShotLoras(m: MovieManifest, id: string, loras: readonly MovieLora[]): MovieManifest {
   if (!m.items.some(i => i.id === id && (i.kind === 'segment' || i.kind === 'music'))) throw new Error(`Unknown shot ${id}.`);
@@ -833,7 +876,7 @@ export function setMusicFile(m: MovieManifest, path: string | null): MovieManife
   let next = m;
   if (!hasKind(next, 'music')) next = { ...next, items: [...next.items, newItem('music', 'music', 'Music', ['brief'])] };
   // Choosing a track is asking for music: the film gets it (switched on); removing it leaves the switch as it is.
-  next = reviseItem(next, hasKind(next, 'music')!.id, { file: path ?? undefined, ...(path !== hasKind(next, 'music')!.file ? { timed: undefined } : {}), ...(path ? { enabled: true as const } : {}) }, true);
+  next = reviseItem(next, hasKind(next, 'music')!.id, { file: path ?? undefined, ...(path !== hasKind(next, 'music')!.file ? { timed: undefined, fileSeconds: undefined } : {}), ...(path ? { enabled: true as const } : {}) }, true);
   return staleMusicScenes(m, ensureScore(next));
 }
 /** Changes mix settings (clamped to the limits); the scored film becomes outdated. Needs the score item. */

@@ -4,9 +4,9 @@
  * This builds the hand-over only; nothing runs here.
  */
 import { chainPlan, chains, chainSession, type Chain } from './movieChains.ts';
-import { SHOT_FAMILY, movieCanvas, sceneParts, shotPrompt, shotSettings, type ShotEnv } from './movieSegments.ts';
+import { SHOT_FAMILY, movieCanvas, sceneParts, shotPrompt, shotSettings, strayRefmodTag, takeRefmods, type ShotEnv } from './movieSegments.ts';
 import { renderSampling } from './movieRender.ts';
-import { sceneFamily, type MovieManifest } from './movieManifest.ts';
+import { sceneDials, sceneFamily, type MovieManifest } from './movieManifest.ts';
 import type { WizardHandoff } from './wizards.ts';
 
 export type ChainHandoff = { handoff: Omit<WizardHandoff, 'n'>; skipped: number; actualSeconds: number[] } | { blocked: string; detail?: string };
@@ -32,8 +32,10 @@ export function chainHandoff(m: MovieManifest, chain: Chain, index: number, defa
   const { model, loras } = settings;
   const planned = chainPlan(m, chain, chainSession(m.id, index));
   if (planned.problems.length) return { blocked: 'wizards.movie.shot.chainProblem', detail: planned.problems[0] };
-  const parts = sceneParts(shots, toSrc);
+  const refmods = takeRefmods(m, shots), parts = sceneParts(shots, toSrc, refmods);
   if ('blocked' in parts) return parts;
+  const stray = shots.map(s => strayRefmodTag(m, s)).find(Boolean);
+  if (stray) return { blocked: 'wizards.movie.shot.refmodTag', detail: stray };
   if (parts.pipeline === 'v2v') return { blocked: 'wizards.movie.shot.chainSource' };
   const canvas = movieCanvas(m);
   const first = shots[0];
@@ -42,7 +44,7 @@ export function chainHandoff(m: MovieManifest, chain: Chain, index: number, defa
     handoff: {
       wizard: 'movie', strategy: first.id, pipeline: parts.pipeline, source: 'movie', model,
       ...(parts.frames ? { frames: parts.frames } : {}), ...(parts.videoRefs ? { videoRefs: parts.videoRefs } : {}),
-      positive: shotPrompt(m, first), ...canvas, ...renderSampling(m, first, SHOT_FAMILY, model.name, defaultModel.name), seconds: first.seconds, run, ...(loras.length ? { loras } : {}),
+      positive: shotPrompt(m, first, shots), dials: sceneDials(m, first), refmods, ...canvas, ...renderSampling(m, first, SHOT_FAMILY, model.name, defaultModel.name), seconds: first.seconds, run, ...(loras.length ? { loras } : {}),
       continuity: { plan: planned.plan, shotIds: chain.ids },
     },
   };

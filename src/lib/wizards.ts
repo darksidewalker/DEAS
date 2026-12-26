@@ -108,6 +108,8 @@ export interface WizardHandoff {
   videoRefs?: WizardVideoRef[];
   /** Movie Maker shot: this shot's LoRAs for its model (installed names, strengths); Generate's LoRA list is replaced by them. */
   loras?: { name: string; strength: number }[];
+  /** Movie Maker scene (MiniMax H3): its Dial Rack and RefMods. They replace Generate's, also when empty. */
+  dials?: import('./dials').DialRow[]; refmods?: import('./movieManifest').SceneRefMod[];
   /**
    * Grid wizard (`source: 'grid'`): `cell` runs Generate's current draft with this cell's overrides (Generate keeps the draft as it was
    * before the first cell and starts every cell from it); `restore` puts that draft back and runs nothing.
