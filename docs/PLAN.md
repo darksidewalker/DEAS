@@ -628,7 +628,7 @@ Acceptance (bigger than one turn — split into slices at implementation; sugges
 
 **Type:** SLICE + ACCEPT · **Needs:** CPU, GPU · Pictures, generated videos and Movie Maker scenes landed in 0.4.35 (evidence in [VERIFICATION.md](VERIFICATION.md)): exact entries in *Resolution*, the intent's `exactSize` beside the rendered canvas, `exact_size.rs` hands it to the savers after the graph is final. Owner decision 2026-12-26: the savers are **not** merged into one while there is no real benefit; they already share the code that writes the file, and the cut is made there.
 
-- [ ] **Acceptance (GPU):** real runs of H3 (with Regenerate and with memory-saving export), LTX and one picture family at *1080p exact*, a two-scene film; exact size of every file by FFprobe, also with NVENC; no visible edge.
+- [ ] **Acceptance (GPU, postponed by the owner 2026-12-26; ask before running):** real runs of H3 (with Regenerate and with memory-saving export), LTX and one picture family at *1080p exact*, a two-scene film; exact size of every file by FFprobe, also with NVENC; no visible edge.
 - [ ] **Working on a saved exact file** (Refine faces, De-rope, video to video, picture edits): 1080 lines are off the grid, so the source is scaled or loses rows. Pad to the grid and cut the same rows afterwards, so that the result lies exactly on the source.
 - [ ] **Paths that still save the rendered size:** Grid wizard cells, *Finish* for a saved H3 clip (`h3-clip-refine`), projects (their draft stores one size), Agent API (`exactSize` is not a control yet).
 
