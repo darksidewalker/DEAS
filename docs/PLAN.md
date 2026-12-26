@@ -149,7 +149,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [UX-29](#ux-29--studio-lora-inventory-fix) | Studio LoRA inventory fix | ACCEPT | NATIVE, OWNER | §4.6 |
 | [UX-30](#ux-30--studio-refocus-fix) | Studio refocus fix | ACCEPT | NATIVE, OWNER | §4.6 |
 | [UX-32](#ux-32--my-wildcards--imported-wildcard-packs-and-inline-ab-choices) | My wildcards — imported wildcard packs and inline `{a|b}` choices | ACCEPT | WIN, NATIVE, GPU, OWNER | §4.6 |
-| [UX-34](#ux-34--lightspeed-the-fastest-setup-for-a-model) | Lightspeed: the fastest setup for a model | RESEARCH + FEATURE | GPU, OWNER, PRIORITY | §4.6 |
+| [UX-34](#ux-34--overdrive-the-fastest-setup-for-a-model) | Overdrive: the fastest setup for a model | RESEARCH + FEATURE | GPU, OWNER, PRIORITY | §4.6 |
 | [L-01](#l-01--library-catalog--pr-38--h3-reference-generation-gate) | Library Catalog / PR #38 — H3 reference generation gate | ACCEPT | GPU | §4.7 |
 | [L-02](#l-02--librarystudio-quality-of-life-pr-37) | Library/Studio quality-of-life (PR #37) | ACCEPT | NATIVE, WIN | §4.7 |
 | [L-03](#l-03--native-model-browser-proposal) | Native model browser proposal | ACCEPT | NATIVE, OWNER | §4.7 |
@@ -1365,9 +1365,9 @@ with the user; no live generation is started.
 
 Contributor PRs #55 (My wildcards dock tab: import UTF-8 TXT/YAML wildcard folders into an app-local SQLite catalogue, browse nested folders/YAML groups, insert `__name__` tokens, preview the expansion with its own Fixed/Random/Reroll seed, inline `{a|b}` choices without any pack, Windows folder chooser that leaves the working directory alone) and #56 (a short `__name__` inside a list falls back to the calling list's folder) landed in 0.3.50 with owner follow-ups: unknown `__name__` tokens stop Run even with no pack imported, re-choosing a folder of an already imported name replaces that pack, the run records the expansion seed (`wildcardSeed` in the intent), and the unused legacy `studio.wildcardPacks` migration was removed. Evidence: [verification](VERIFICATION.md#wildcard-follow-ups-after-pr-55-and-pr-56-2026-11-28-0350). Open: the `windows`-only folder chooser (`src-tauri/src/directory/windows_picker.rs`) is never compiled or tested on Linux; a real folder import plus a real generation with an expanded prompt; native WebKitGTK/WebView2 click-through of the new pane.
 
-#### UX-34 · Lightspeed: the fastest setup for a model
+#### UX-34 · Overdrive: the fastest setup for a model
 
-**Type:** RESEARCH + FEATURE · **Needs:** GPU, OWNER, PRIORITY · Owner idea 2026-12-26: one switch that uses every speed-up a model has, also slightly lossy ones, in the way of the Tela engine but for every family and for the owner's INT8, W6A8 and W4A8 checkpoints. Not started; measuring comes first.
+**Type:** RESEARCH + FEATURE · **Needs:** GPU, OWNER, PRIORITY · Owner idea 2026-12-26 (name chosen by the owner, the same in all languages): one switch that uses every speed-up a model has, also slightly lossy ones, in the way of the Tela engine but for every family and for the owner's INT8, W6A8 and W4A8 checkpoints. Not started; measuring comes first.
 
 **What is known** (own bench: `dasiwa-bench`, h3-v6; others named):
 
@@ -1386,9 +1386,9 @@ Contributor PRs #55 (My wildcards dock tab: import UTF-8 TXT/YAML wildcard folde
 **Tela** (github.com/sfumato-ai/tela, 0.6.1, beta): separate C++/CUDA engine for H3 and Ideogram 4.6, NVIDIA only, BUSL-1.1 (free below 1 million USD; bundling needs a licence check). Reads `int8_convrot`; W6A8 is not mentioned, its W4A8 is its own format. It would need its own paths for Continuity, previews, post-processing and metadata. Not part of the first version.
 
 - [ ] **34a Measure (GPU, owner's go-ahead):** H3 v6 GXS3 turbo INT8, two scenes (movement; singing with the anchored song), same seeds, one lever added at a time: today's setup, Spark, Sol, Sol VAE INT8, 6 and 4 steps, H3 Cache; then W6A8 and W4A8 with the winner. Record sampling, decoding and total time, peak VRAM, sound offset, LPIPS, and the owner's eye. A lever that does not help is left out.
-- [ ] **34b Data:** a `lightspeed` block per family (and per variant), only with measured values and their evidence; a family without one says so instead of guessing.
+- [ ] **34b Data:** a `overdrive` block per family (and per variant), only with measured values and their evidence; a family without one says so instead of guessing.
 - [ ] **34c Choice of the quant:** the largest of INT8, W6A8, W4A8 of the *same* model that fits the free VRAM; NVFP4 only on cards with hardware for it. Never another model without saying so.
-- [ ] **34d Switch:** *Off*, *Fast* (keeps the look), *Lightspeed* (may change it), in Generate, Beginner and Movie Maker. Hand-set values win. The Run Plan lists every lever in use and what was left out and why; metadata and *Use these settings* carry it.
+- [ ] **34d Switch:** *Off*, *Fast* (keeps the look), *Overdrive* (may change it), in Generate, Beginner and Movie Maker. Hand-set values win. The Run Plan lists every lever in use and what was left out and why; metadata and *Use these settings* carry it.
 - [ ] **34e Other families** after H3: LTX, Wan, then pictures, where long schedules (20 to 50 steps) gain most from turbo LoRAs and a cache.
 - [ ] **34f Tela as an optional engine:** decide only after 34a, on the same scenes.
 
