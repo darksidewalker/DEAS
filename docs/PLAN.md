@@ -149,6 +149,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [UX-29](#ux-29--studio-lora-inventory-fix) | Studio LoRA inventory fix | ACCEPT | NATIVE, OWNER | §4.6 |
 | [UX-30](#ux-30--studio-refocus-fix) | Studio refocus fix | ACCEPT | NATIVE, OWNER | §4.6 |
 | [UX-32](#ux-32--my-wildcards--imported-wildcard-packs-and-inline-ab-choices) | My wildcards — imported wildcard packs and inline `{a|b}` choices | ACCEPT | WIN, NATIVE, GPU, OWNER | §4.6 |
+| [UX-33](#ux-33--aspect-ratio-list-out-of-order) | Aspect ratio list out of order | DEFECT | CPU | §4.6 |
 | [L-01](#l-01--library-catalog--pr-38--h3-reference-generation-gate) | Library Catalog / PR #38 — H3 reference generation gate | ACCEPT | GPU | §4.7 |
 | [L-02](#l-02--librarystudio-quality-of-life-pr-37) | Library/Studio quality-of-life (PR #37) | ACCEPT | NATIVE, WIN | §4.7 |
 | [L-03](#l-03--native-model-browser-proposal) | Native model browser proposal | ACCEPT | NATIVE, OWNER | §4.7 |
@@ -1384,6 +1385,17 @@ with the user; no live generation is started.
 **Type:** ACCEPT · **Needs:** WIN, NATIVE, GPU, OWNER
 
 Contributor PRs #55 (My wildcards dock tab: import UTF-8 TXT/YAML wildcard folders into an app-local SQLite catalogue, browse nested folders/YAML groups, insert `__name__` tokens, preview the expansion with its own Fixed/Random/Reroll seed, inline `{a|b}` choices without any pack, Windows folder chooser that leaves the working directory alone) and #56 (a short `__name__` inside a list falls back to the calling list's folder) landed in 0.3.50 with owner follow-ups: unknown `__name__` tokens stop Run even with no pack imported, re-choosing a folder of an already imported name replaces that pack, the run records the expansion seed (`wildcardSeed` in the intent), and the unused legacy `studio.wildcardPacks` migration was removed. Evidence: [verification](VERIFICATION.md#wildcard-follow-ups-after-pr-55-and-pr-56-2026-11-28-0350). Open: the `windows`-only folder chooser (`src-tauri/src/directory/windows_picker.rs`) is never compiled or tested on Linux; a real folder import plus a real generation with an expanded prompt; native WebKitGTK/WebView2 click-through of the new pane.
+
+#### UX-33 · Aspect ratio list out of order
+
+**Type:** DEFECT · **Needs:** CPU · Owner report 2026-12-26: *9:7* comes after *Custom* in Studio's aspect ratio selection.
+
+**Cause:** the menu shows `aspects` in `src/lib/resolution.ts` as written. *7:9* and *9:7* were added at its end in 0.2.37, behind *Custom*. The rest has no clear order either: most pairs start with landscape, *4:5 / 5:4* and *7:9 / 9:7* with portrait. The same list feeds Generate, Beginner and Movie Maker (`AspectPicker`).
+
+- [ ] *Auto* first, *Custom* last, the ratios between them in one clear order. Suggested: *1:1*, then pairs from nearly square to wide, landscape first: 9:7 / 7:9, 5:4 / 4:5, 4:3 / 3:4, 3:2 / 2:3, 5:3 / 3:5, 7:4 / 4:7, 16:9 / 9:16, 2:1 / 1:2, 21:9 / 9:21, 32:9 / 9:32.
+- [ ] Only the order changes: saved choices, presets, projects and Movie Maker films keep their ratio, because they store its name.
+- [ ] A test holds the rule (*Custom* last, sorted by width to height), so that a ratio added later cannot end up behind it again.
+- [ ] Look at the other ratio lists too (Prompt Forge, Chat) and give them the same order where they are DEAS's own.
 
 ### 4.7 Library and downloads backlog
 
