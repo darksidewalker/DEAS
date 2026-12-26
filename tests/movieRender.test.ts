@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { completeItem, manifestProblem, newMovie, setBrief, setRender, setShotModel, setShotSampling } from '../src/lib/movieManifest.ts';
 import { applyPlan, type StoryPlan } from '../src/lib/movieStory.ts';
-import { MOVIE_RESOLUTIONS, modelVariant, movieRender, movieSize, renderCanvas, renderSampling, shotSampling, startingSampling } from '../src/lib/movieRender.ts';
+import { MOVIE_RESOLUTIONS, modelVariant, movieExact, movieRender, movieSize, renderCanvas, renderSampling, shotSampling, startingSampling } from '../src/lib/movieRender.ts';
 import { shotHandoff } from '../src/lib/movieSegments.ts';
 import { chainHandoff, chainOf } from '../src/lib/movieChainRun.ts';
 
@@ -46,6 +46,10 @@ test('canvas: the movie\'s resolution choice on its aspect, exactly as Generate 
   assert.deepEqual(renderCanvas(m, 'minimax-h3'), { size: { width: 1152, height: 672 } });
   assert.deepEqual(renderCanvas(setRender(m, { resolution: '720p' }), 'minimax-h3'), { size: { width: 1248, height: 736 } });
   assert.deepEqual(movieSize('9:16', '1080p', 'minimax-h3'), { width: 1088, height: 1888 });
+  // An exact size stays a choice of Generate's, which saves 1920×1080 of the 1920×1088 it renders.
+  assert.deepEqual(renderCanvas(setRender(m, { resolution: 'exact 1080p' }), 'minimax-h3'), { aspect: '16:9', resolution: 'exact 1080p' });
+  assert.deepEqual(movieExact('16:9', 'exact 1080p'), { width: 1920, height: 1080 });
+  assert.equal(movieExact('16:9', '1080p'), undefined);
   assert.deepEqual(renderCanvas(setBrief(setRender(m, { resolution: '720p' }), { aspect: 'auto' }), 'minimax-h3'), { aspect: 'auto', resolution: '720p' });
   // Since 0.3.58 resolution, Steps and CFG are always the movie's own: an older movie saved with Generate's settings uses them too.
   assert.deepEqual(renderCanvas(setRender(m, { source: 'generate', resolution: '720p' }), 'minimax-h3'), { size: { width: 1248, height: 736 } });

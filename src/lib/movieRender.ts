@@ -8,14 +8,14 @@
  * Pure: no React, no IPC.
  */
 import families from '../families/builtin.json' with { type: 'json' };
-import { canvasSize, resolutions, validCanvas, type Size } from './resolution.ts';
+import { canvasSize, exactTarget, namedResolutions, validCanvas, type Size } from './resolution.ts';
 import type { MovieItem, MovieManifest, MovieRender } from './movieManifest.ts';
 
 export interface Sampling { steps: number; cfg: number; sampler: string; scheduler: string }
 type FamilyData = { id: string; multiple?: number; defaults?: { width?: number; height?: number; steps: number; cfg: number; sampler: string; scheduler: string }; variants?: { id: string; fileMatch: string[]; defaults: Partial<Sampling>; evidence?: string }[] };
 const familyData = (id: string) => (families as FamilyData[]).find(f => f.id === id);
 /** Generate's resolution choices a movie can use (no fixed size, no custom megapixels). */
-export const MOVIE_RESOLUTIONS: readonly string[] = ['model', ...Object.keys(resolutions)];
+export const MOVIE_RESOLUTIONS: readonly string[] = ['model', ...namedResolutions];
 export const RENDER_DEFAULT: Required<Pick<MovieRender, 'source' | 'resolution'>> = { source: 'movie', resolution: 'model' };
 /**
  * The movie's render settings. Since 0.3.58 a movie always uses its own resolution, Steps and CFG (always shown in step 1): a saved
@@ -54,6 +54,9 @@ export function movieSize(aspect: string, resolution: string, familyId: string):
   const size = canvasSize(aspect, resolution, { width: 1, height: 1 }, 1, { width: 0, height: 0 }, { width: d.width, height: d.height }, undefined, grid);
   return validCanvas(size) && size.width % grid === 0 && size.height % grid === 0 ? size : undefined;
 }
+/** The size the scenes are saved at when an exact one is chosen. */
+export const movieExact = (aspect: string, resolution: string): Size | undefined =>
+  aspect === 'auto' ? undefined : exactTarget(aspect, resolution, { width: 1, height: 1 }, { width: 0, height: 0 });
 /**
  * What a shot hands over for its canvas: a fixed size (fixed aspect), or Generate's auto aspect with the movie's resolution choice (auto).
  */
@@ -61,6 +64,8 @@ export function renderCanvas(m: MovieManifest, familyId: string): { size: Size }
   const r = movieRender(m);
   if (m.aspect === 'auto') return { aspect: 'auto', resolution: r.resolution };
   const size = movieSize(m.aspect, r.resolution, familyId);
+  // An exact size is Generate's own choice: it renders the canvas and saves the exact part.
+  if (size && movieExact(m.aspect, r.resolution)) return { aspect: m.aspect, resolution: r.resolution };
   return size ? { size } : {};
 }
 /** The sampling a shot hands over: the movie's Steps/CFG (or the shot's own) with the model's sampler and scheduler. */

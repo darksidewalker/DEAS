@@ -1087,6 +1087,7 @@ def _saver_schema():
     for name in ("images", "pingpong", "pass_frames", "frame_rate"):
         schema["required"].pop(name)
     schema["optional"].pop("audio", None)
+    schema["optional"]["exact_size"] = ("STRING", {"default": ""})
     return schema
 
 
@@ -1100,7 +1101,8 @@ def _publish(stream, house, decode, shape, audio, depth, rate, saver, check, tag
                           save_first_frame=saver.get("save_first_frame", False),
                           save_last_frame=saver.get("save_last_frame", False), seed=saver.get("seed"),
                           prompt=saver.get("prompt"), extra_pnginfo=saver.get("extra_pnginfo"),
-                          interrupt=check, log_tag=tag, working_memory=working_memory)
+                          interrupt=check, log_tag=tag, working_memory=working_memory,
+                          exact_size=saver.get("exact_size", ""))
 
 
 def refine_windows(width, height, total, max_objects, tag):
@@ -1207,7 +1209,7 @@ def stream_source_save(video, start_seconds, duration_seconds, max_objects, save
 
 SAVER_KEYS = ("codec", "container", "bit_depth", "quality", "save_metadata", "filename_prefix", "save_output",
               "crop_to_audio", "audio_codec", "audio_bitrate", "log_level", "save_first_frame",
-              "save_last_frame", "seed", "prompt", "extra_pnginfo", "free_memory_if_needed")
+              "save_last_frame", "seed", "prompt", "extra_pnginfo", "free_memory_if_needed", "exact_size")
 
 
 class SourceVideoStreamSave:

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aspects, resolutions, canvasSize, scaleInput, validCanvas } from '../src/lib/resolution.ts';
+import { aspects, resolutions, canvasSize, exactResolutions, exactTarget, namedResolutions, savedSize, scaleInput, validCanvas } from '../src/lib/resolution.ts';
 const square={width:1024,height:1024},wide={width:1920,height:1080};
 test('Director ratios, added ultrawide/portrait ratios and every resolution snap to a bounded canvas',()=>{
- for(const aspect of aspects.filter(a=>a!=='custom'))for(const resolution of ['model',...Object.keys(resolutions)]){
+ for(const aspect of aspects.filter(a=>a!=='custom'))for(const resolution of ['model',...namedResolutions]){
   const size=canvasSize(aspect,resolution,wide,1,square,square,wide);
   assert.ok(validCanvas(size),`${aspect} ${resolution}: ${JSON.stringify(size)}`);
  }
@@ -70,4 +70,33 @@ test('The aspect menu runs Auto, square, then wider pairs with landscape first, 
   assert.ok(w>h,`${w}:${h} is landscape`);assert.deepEqual(pairs[i+1],[h,w]);
   if(i)assert.ok(w/h>pairs[i-2][0]/pairs[i-2][1],`${w}:${h} is wider than the pair before it`);
  }
+});
+test('Exact sizes save the wanted lines and render the next larger canvas of the grid',()=>{
+ const at=(aspect:string,resolution:string,grid:number,fixed=square,source?:typeof wide)=>[exactTarget(aspect,resolution,wide,fixed,source),canvasSize(aspect,resolution,wide,1,fixed,square,source,grid)];
+ const size=(width:number,height:number)=>({width,height});
+ assert.deepEqual(at('16:9','exact 720p',16),[size(1280,720),size(1280,720)]);
+ assert.deepEqual(at('16:9','exact 720p',32),[size(1280,720),size(1280,736)]);
+ for(const grid of [16,32,64])assert.deepEqual(at('16:9','exact 1080p',grid),[size(1920,1080),size(1920,1088)]);
+ assert.deepEqual(at('9:16','exact 1080p',32),[size(1080,1920),size(1088,1920)]);
+ assert.deepEqual(at('16:9','exact 1440p',32),[size(2560,1440),size(2560,1440)]);
+ assert.deepEqual(at('16:9','exact 4K',32),[size(3840,2160),size(3840,2176)]);
+ assert.deepEqual(at('1:1','exact',32,size(1000,601)),[size(1000,602),size(1024,608)]);
+ assert.deepEqual(at('auto','exact 1080p',32,square,size(1920,1088)),[size(1920,1080),size(1920,1088)],'a rendered source means its own ratio');
+ assert.equal(exactTarget('16:9','1080p',wide,square),undefined);
+ for(const resolution of exactResolutions)for(const aspect of aspects.filter(a=>a!=='auto'&&a!=='custom'))for(const grid of [8,16,32,64]){
+  const [saved,canvas]=at(aspect,resolution,grid);
+  assert.ok(saved!.width%2===0&&saved!.height%2===0&&canvas!.width%grid===0&&canvas!.height%grid===0,`${aspect} ${resolution}`);
+  assert.ok(canvas!.width-saved!.width>=0&&canvas!.width-saved!.width<grid&&canvas!.height-saved!.height>=0&&canvas!.height-saved!.height<grid,`${aspect} ${resolution}`);
+ }
+});
+test('Later stages keep the exact size',()=>{
+ // The same cases are in exact_size.rs and test_h3_stream_video.py.
+ for(const [exact,canvas,actual,wanted] of [
+  [[1920,1080],[1920,1088],[1920,1088],[1920,1080]],[[1920,1080],[1920,1088],[3840,2176],[3840,2160]],[[1920,1080],[1920,1088],[2880,1632],[2880,1620]],
+  [[1280,720],[1280,736],[1920,1088],[1920,1080]],[[1280,720],[1280,736],[3840,2176],[3840,2160]],[[1080,1920],[1088,1920],[1088,1920],[1080,1920]],
+  [[1890,1080],[1904,1088],[1904,1088],[1890,1080]],[[1000,600],[1024,608],[1536,912],[1500,900]]]){
+  const size=([width,height]:number[])=>({width,height});
+  assert.deepEqual(savedSize(size(exact),size(canvas),size(actual)),size(wanted));
+ }
+ assert.deepEqual(savedSize(undefined,square,wide),wide);
 });

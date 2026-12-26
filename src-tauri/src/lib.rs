@@ -54,6 +54,7 @@ pub use recipe_profiles::{
 };
 pub mod api;
 pub use api::native_negotiate_api;
+mod exact_size;
 pub(crate) mod host_memory;
 pub mod jobs;
 pub mod jobs_clip_refine;

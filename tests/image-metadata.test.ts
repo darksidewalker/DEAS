@@ -46,6 +46,9 @@ test('LTX video API graph recovers linked CFG/sampling and literal conditioning 
   '5':{class_type:'SamplerCustomAdvanced',inputs:{noise:['N',0],guider:['GU',0],sampler:['Q',0],sigmas:['Z',0],latent_image:['CAT',0]}},
  };
  assert.deepEqual(generationSettings(metadata(graph)),{media:'video',positive:'walk',negative:'',checkpoint:'ltx.gguf',seed:9,steps:20,cfg:3,sampler:'euler',scheduler:'simple',width:768,height:512,frames:97,frameRate:24,loras:[],skipped:['video.intent']});
+ // The savers carry the exact output size, in a node of its own or in a streaming saver.
+ for(const cut of [{XS7:{class_type:'DEAS_ExactSize',inputs:{image:['6',0],exact_size:'760x500@768x512'}}},{'7':{class_type:'DEAS_LTXStreamVideoSave',inputs:{exact_size:'760x500@768x512'}}}])
+  assert.deepEqual(generationSettings(metadata({...graph,...cut}))?.exactSize,{width:760,height:500});
 });
 
 test('malformed links, conditioning cycles and missing strengths do not fabricate settings or hang',()=>{

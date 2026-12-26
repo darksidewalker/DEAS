@@ -1,3 +1,4 @@
+import { savedSize } from '../../lib/resolution';
 import type { ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isImageIntent, type JobIntent } from '../../lib/jobs';
@@ -22,6 +23,7 @@ export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{inte
  const unknown=t('studio.plan.unresolved');
  const row=(label:string,value:ReactNode)=><div key={label}><dt>{t(label)}</dt><dd>{value===undefined||value===null||value===''?unknown:value}</dd></div>;
  const size=(s:{width:number;height:number})=>`${s.width} × ${s.height}`;
+ const exact=intent&&'exactSize' in intent?intent.exactSize:undefined;
  const data=(v:unknown)=><details><summary>{t('studio.plan.details')}</summary><pre>{JSON.stringify(v,null,2)}</pre></details>;
  const yesNo=(v:boolean)=>t(v?'studio.plan.yes':'studio.plan.no');
  const optionRows=(o:NonNullable<JobIntent['options']>)=><>
@@ -111,7 +113,7 @@ export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{inte
    {(image?.faceRefine||video?.faceRefine)&&stage('refine',<>{row('studio.samVideo.title',data(image?.faceRefine??video?.faceRefine))}<dd>{t(image?'studio.faceRefine.stillHint':'studio.faceRefine.autoHint')}</dd></>)}
    {video?.videoPost&&stage('tve',<>{row('studio.tve.post.title',describeVideoPost(video.videoPost))}{row('studio.tve.fps',`${video.frameRate} → ${videoPostFrameRate(video.frameRate,video.videoPost)}`)}<dd>{t('studio.tve.post.baselineHint')}</dd></>)}
    {video?.audioEnhance&&stage('audioEnhance',<>{row('studio.audioEnhance.mode',t(`studio.audioEnhance.${video.audioEnhance.mode}`))}{row('studio.audioEnhance.profile',t(`studio.audioEnhance.${video.audioEnhance.profile}`))}{video.audioEnhance.mode==='stems'&&row('studio.audioEnhance.device',t(`studio.audioEnhance.device.${video.audioEnhance.device??'auto'}`))}<dd>{t('studio.audioEnhance.automatic')}</dd></>)}
-   {stage('output',<>{row('studio.run.resolution.title',size(latentOut??video??image?.refine??intent))}{row('settings.output',outputRoot)}{row('studio.run.opt.outputNaming',intent.outputPrefix)}
+   {stage('output',<>{row('studio.run.resolution.title',size(savedSize(exact,intent,latentOut??video??image?.refine??intent)))}{row('settings.output',outputRoot)}{row('studio.run.opt.outputNaming',intent.outputPrefix)}
     {video?<>{(['codec','container','bitDepth','quality','audioCodec','audioBitrate','saveFirstFrame','saveLastFrame'] as const).map(k=>row(`studio.run.opt.output.${k}`,typeof video.output[k]==='boolean'?yesNo(video.output[k] as boolean):video.output[k]==='Auto'?`${t('studio.run.opt.output.auto')} · ${unknown}`:video.output[k]))}</>:<>{image?.previewOnly&&row('studio.run.opt.previewOnly',t('studio.run.opt.previewOnly.plan'))}{row('studio.run.opt.output.imageFormat',image?.imageFormat??'png')}{row('studio.run.opt.output.imageCompression',image?.imageCompression??44)}</>}
     <dd>{t('studio.plan.outputPending')}</dd>
    </>)}

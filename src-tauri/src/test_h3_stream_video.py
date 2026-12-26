@@ -528,6 +528,42 @@ class ExportTests(unittest.TestCase):
                     self.assertGreaterEqual(active.call_count, 2)
                     unused.assert_not_called()
 
+    def test_exact_size_writes_the_middle_of_every_frame_at_the_wanted_size(self):
+        import torch
+        from PIL import Image
+        module = owned()
+        # The rows and columns outside the cut are white, everything inside is dark.
+        shape = (1, 3, 6, 1088, 1920)
+        def decode(sink):
+            frames = torch.ones(shape)
+            frames[:, :, :, 4:1084] = .1
+            sink.copy_(frames)
+        for container, encoder, depth in [('MP4', 'libx264', 8), ('MP4', 'libx265', 10)]:
+            with self.subTest(encoder=encoder), tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as directory:
+                path = Path(directory) / 'exact.mp4'
+                window = module.exact_window('1920x1080@1920x1088', 1920, 1088)
+                self.assertEqual(window, (4, 0, 1080, 1920))
+                ends = module.encode_stream(decode, shape, path, self.helper, container_name=container, encoder=encoder,
+                    frame_rate=24, bit_depth=depth, quality=10, save_first_frame=True, window=window)
+                with self.av.open(str(path)) as media:
+                    frames = [f.to_ndarray(format='rgb24') for f in media.decode(video=0)]
+                self.assertEqual({f.shape for f in frames}, {(1080, 1920, 3)})
+                self.assertLess(max(int(f.max()) for f in frames), 60, 'a row outside the cut was written')
+                with Image.open(ends[0]) as picture:
+                    self.assertEqual(picture.size, (1920, 1080))
+
+    def test_every_model_saver_offers_the_exact_size(self):
+        import inspect
+        from unittest.mock import patch
+        module = owned()
+        house = types.SimpleNamespace(DaSiWa_EnhancedVideoCombine=types.SimpleNamespace(INPUT_TYPES=lambda: {
+            'required': {k: ('X',) for k in ('images', 'pingpong', 'pass_frames')}, 'optional': {'audio': ('AUDIO',)}}))
+        with patch.object(module, '_pack', return_value=house):
+            for name in ('H3', 'LTX', 'LTX25', 'Wan'):
+                node = getattr(module, f'DEAS_{name}StreamVideoSave')
+                self.assertEqual(node.INPUT_TYPES()['optional']['exact_size'], ('STRING', {'default': ''}))
+                self.assertIn('exact_size=exact_size', inspect.getsource(node.combine))
+
     def test_real_cpu_codec_audio_metadata_and_endpoints(self):
         self.assertTrue(hasattr(owned(), 'encode_stream'), 'fused writer is not implemented')
         with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as directory:
@@ -802,6 +838,27 @@ class PackLookupTests(unittest.TestCase):
         self.assertIs(again, hit)
         self.assertLessEqual(len(resolves), 10, 'the found module is reused, not rescanned')
         module._PACK_CACHE = None
+
+
+class ExactSizeTests(unittest.TestCase):
+    # The same cases are in exact_size.rs and tests/resolution.test.ts.
+    CASES = [('1920x1080@1920x1088', 1920, 1088, (1920, 1080)), ('1920x1080@1920x1088', 3840, 2176, (3840, 2160)),
+             ('1920x1080@1920x1088', 2880, 1632, (2880, 1620)), ('1280x720@1280x736', 1920, 1088, (1920, 1080)),
+             ('1280x720@1280x736', 3840, 2176, (3840, 2160)), ('1080x1920@1088x1920', 1088, 1920, (1080, 1920)),
+             ('1890x1080@1904x1088', 1904, 1088, (1890, 1080)), ('1000x600@1024x608', 1536, 912, (1500, 900))]
+
+    def test_sizes(self):
+        for text, width, height, wanted in self.CASES:
+            with self.subTest(text=text, width=width):
+                self.assertEqual(owned().exact_size(text, width, height), wanted)
+
+    @unittest.skipUnless(HAS_TORCH, 'optional torch absent')
+    def test_picture_cut_is_a_view_of_the_middle(self):
+        import torch
+        picture = torch.arange(2 * 1088 * 8 * 3, dtype=torch.float32).reshape(2, 1088, 8, 3)
+        cut, = owned().ExactSize().cut(picture, '8x1080@8x1088')
+        self.assertTrue(torch.equal(cut, picture[:, 4:1084]))
+        self.assertEqual(cut.untyped_storage().data_ptr(), picture.untyped_storage().data_ptr())
 
 
 if __name__ == '__main__':

@@ -1073,6 +1073,13 @@ pub(crate) const H3_REF2IMG_AUDIO_ORPHAN_LAW: &str = "Invalid h3Edit.audioVae: i
 pub(crate) const H3_REF2IMG_ROWS_SHAPE_LAW: &str = "Invalid h3Edit.refmods: is an array of {slot, name, strength, description?} rows, or absent entirely";
 
 pub(crate) fn compile(i: &Value) -> Result<Value, String> {
+    if i.get("exactSize").is_some() {
+        // The savers get it in `prepare`; every stage before them works on the whole canvas.
+        crate::exact_size::validate(i)?;
+        let mut recipe = i.clone();
+        recipe.as_object_mut().unwrap().remove("exactSize");
+        return compile(&recipe);
+    }
     if let Some(overrides) = i.get("componentOverrides") {
         let slots = ["textEncoders", "vaes", "audioVaes", "textProjections"];
         if overrides.as_object().is_none_or(|o| o.len() != slots.len())
@@ -3874,6 +3881,12 @@ impl Jobs {
                     && !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!("DEAS_ImagePostprocessGate")))
                 {
                     return Err("Refine and Multi-pass require the DEAS baseline-first lazy gate and a compatible post-save saver output. Update/reopen the owned backend or disable post-processing; unsupported external backends cannot run it".into());
+                }
+            }
+            if intent.get("exactSize").is_some() {
+                crate::exact_size::apply(&mut graph, &intent);
+                if !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!(crate::exact_size::NODE))) {
+                    return Err("Exact output size needs the updated DEAS savers. Restart the backend once to install them, or turn Exact size off".into());
                 }
             }
             // Video recipes name their models/encoders/VAEs/images per family; image recipes below.

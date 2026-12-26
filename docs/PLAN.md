@@ -97,7 +97,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [P-07](#p-07--relayvsr-video-upscale) | RelayVSR video upscale | ACCEPT | GPU, OWNER | §4.2 |
 | [P-08](#p-08--tve-tab-honours-the-shared-viewport-contract) | TVE tab honours the shared viewport contract | DEFECT | CPU, NATIVE | §4.2 |
 | [P-09](#p-09--tve-consolidated-per-item-processing-queue) | TVE consolidated per-item processing queue | ACCEPT | NATIVE, GPU | §4.2 |
-| [P-10](#p-10--exact-output-size-real-1080p) | Exact output size (real 1080p) | FEATURE | CPU, GPU, UPSTREAM, PRIORITY | §4.2 |
+| [P-10](#p-10--exact-output-size-real-1080p) | Exact output size (real 1080p) | SLICE + ACCEPT | CPU, GPU | §4.2 |
 | [M-01](#m-01--yue2-and-ace-step-remaining-work) | YuE2 and ACE-Step remaining work | ACCEPT | GPU, NATIVE, WIN | §4.3 |
 | [M-03](#m-03--ace-music-v1-flash-official-comfyui-core-nodes) | ACE Music V1 Flash (official ComfyUI core nodes) | ACCEPT | NATIVE, WIN, OWNER | §4.3 |
 | [I-01](#i-01--inpaint-colour-pipette--screen-eyedropper) | Inpaint colour pipette / screen eyedropper | ACCEPT | NATIVE, WIN | §4.4 |
@@ -626,32 +626,11 @@ Acceptance (bigger than one turn — split into slices at implementation; sugges
 
 #### P-10 · Exact output size (real 1080p)
 
-**Type:** FEATURE · **Needs:** CPU, GPU, UPSTREAM, PRIORITY · Owner idea 2026-12-24, agreed in principle (*crop in the save part, so that it is always last*); planned, not started. The first requests to write it down were lost to a rate limit.
+**Type:** SLICE + ACCEPT · **Needs:** CPU, GPU · Pictures, generated videos and Movie Maker scenes landed in 0.4.35 (evidence in [VERIFICATION.md](VERIFICATION.md)): exact entries in *Resolution*, the intent's `exactSize` beside the rendered canvas, `exact_size.rs` hands it to the savers after the graph is final. Owner decision 2026-12-26: the savers are **not** merged into one while there is no real benefit; they already share the code that writes the file, and the cut is made there.
 
-**Today.** Resolution choices are pixel counts rounded to the model's grid, so *1080p* is 1888×1088 at 16:9 on grids 16 and 32, and 1920×1088 on 64. H3 Hi-Res Regenerate gives 1920×1088 and 3840×2176. 1080 lines cannot be sampled: 1080 divides by neither 16, 32 nor 64.
-
-**Wanted.** A switch *Exact output size* (off by default) with 720p, 1080p, 1440p, 4K and custom, both orientations. The model renders on the next larger size of its grid, and the **saver** cuts the few rows or columns too many, half on each side. No rescaling, so nothing gets softer.
-
-| Saved | Rendered on grid 16 | on grid 32 | Cut |
-|---|---|---|---|
-| 1280×720 | 1280×720 | 1280×736 | none / 8 px top and bottom |
-| 1920×1080 | 1920×1088 | 1920×1088 | 4 px top and bottom |
-| 2560×1440 | 2560×1440 | 2560×1440 | none |
-| 3840×2160 | 3840×2160 | 3840×2176 | none / 8 px top and bottom |
-
-**Where: in the savers.** That is behind every stage by construction (latent upscale, Regenerate, face refine, De-rope, RelayVSR, RTX, frame generation), and the switch only hands them a target size. A crop node in front of them is not enough: the streamed savers decode and encode in one step.
-
-- [ ] **Intent and data:** one field with the exact width and height; the rendered canvas follows from the family grid in one place (TypeScript and `jobs.rs`/`jobs_video.rs`); video sizes even (4:2:0). Grid 64 (SDXL) needs its own check of how much is cut.
-- [ ] **Images:** `SaveImage` and `DaSiWa_MetadataImageSaver` paths; Original and Processed each at their own exact size (with 2× upscale 1920×1088 → 3840×2176 → 3840×2160).
-- [ ] **Videos, eager:** `DaSiWa_EnhancedVideoCombine` belongs to the node pack: either an input there (UPSTREAM) or a DEAS node directly in front of it. Only what is written is cut; frames passed on to a later stage stay whole.
-- [ ] **Videos, streamed:** `DEAS_H3StreamVideoSave`, `DEAS_LTXStreamVideoSave`, `DEAS_LTX25StreamVideoSave`, `DEAS_WanStreamVideoSave`, `DEAS_H3FaceRefineSave`, `DEAS_H3FaceRefineStreamSave`, `DEAS_SourceVideoStreamSave`, `DEAS_VideoPostStreamSave`, `DEAS_VideoEnhanceStreamSave`; first and last frame PNGs and the native size checks (P-01) with them.
-- [ ] **Continuity:** saved latents stay whole; all parts of one piece are cut alike, or the joins refuse them. A next step continues from the latent, never from the cut file.
-- [ ] **Working on a saved exact file later** (Refine faces, De-rope, upscale, video to video, image edit): 1080 lines are off the grid again. Pad to the grid and cut the same rows afterwards, so the result lies exactly on the source. Without it a 1920×1080 input loses rows before the model sees it.
-- [ ] **Movie Maker:** the same choice for the whole film; every scene (H3 and LTX) and the joined film at the exact size.
-- [ ] **Interface:** the Run Plan says *renders 1920×1088 → saves 1920×1080*; search entry, all locales, history, presets, projects, *Use these settings*, Agent API. A path that cannot do it yet refuses with a reason instead of saving 1088 lines.
-- [ ] **Acceptance:** real runs of H3, LTX, Wan and one image family; exact size of every file by FFprobe, also with NVENC; no visible edge.
-
-Evidence so far: frames of 1088 lines cut to 1080 were encoded and decoded as exactly 1920×1080 in H.264, H.265 10 bit and AV1 10 bit on the CPU (2026-12-24, no DEAS run, NVENC not tried). Suggested order: images and eager video, then the streamed savers and Continuity, then padding of exact inputs.
+- [ ] **Acceptance (GPU):** real runs of H3 (with Regenerate and with memory-saving export), LTX and one picture family at *1080p exact*, a two-scene film; exact size of every file by FFprobe, also with NVENC; no visible edge.
+- [ ] **Working on a saved exact file** (Refine faces, De-rope, video to video, picture edits): 1080 lines are off the grid, so the source is scaled or loses rows. Pad to the grid and cut the same rows afterwards, so that the result lies exactly on the source.
+- [ ] **Paths that still save the rendered size:** Grid wizard cells, *Finish* for a saved H3 clip (`h3-clip-refine`), projects (their draft stores one size), Agent API (`exactSize` is not a control yet).
 
 ### 4.3 Music (YuE2, ACE-Step and ACE Music Flash)
 

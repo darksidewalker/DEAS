@@ -13,7 +13,7 @@ import { recordShotRun, shotHandoff, type ShotEnv } from '../../lib/movieSegment
 import { chainHandoff, chainOf } from '../../lib/movieChainRun';
 import { MUSIC_FAMILIES, isRestrictedMusicFamily, lyricsFit, mixMusic, musicInfo, mixPlan, musicHandoff, musicSeconds, pickMusic, recordGeneratedMusic, recordScore, setMusicFields, setMusicLoras, setMusicOn, setMusicPrompt, styleText } from '../../lib/movieMusic';
 import { MUSIC_BPM, MUSIC_PRESETS, musicPreset, presetDialect, presetName, styleFor } from '../../lib/musicPresets';
-import { MOVIE_RESOLUTIONS, modelVariant, movieRender, movieSize, shotSampling } from '../../lib/movieRender';
+import { MOVIE_RESOLUTIONS, modelVariant, movieExact, movieRender, movieSize, shotSampling } from '../../lib/movieRender';
 import { SHOT_FAMILY } from '../../lib/movieSegments';
 import { aceLanguages } from '../../lib/musicIntent';
 import { forgetPref, isString, rawPref, readPref, usePref, writePref } from '../../lib/preferences';
@@ -34,7 +34,7 @@ import { AssemblyError, assemblyPlan, assembleMovie, recordFilm } from '../../li
 import { realAssembleDeps, stopAssemblyJob } from '../../lib/movieAssembleRun';
 import { advanceItemEpochs, canApplyMusicGeneration, canApplySceneStep, canCompleteFilm, canCompleteMix, captureFilmSubmission, captureMixSubmission, captureMusicSubmission, captureSceneSubmission, needsStitch, nextMovieStep, pendingTargetShot, recordCompletedChainShot, shouldRestitchAfterShot, type PendingGeneration, type SceneInputContext, type ShotOrigin, type SubmittedFilm, type SubmittedMix } from '../../lib/movieRun';
 import type { JobStatus } from '../../lib/jobs';
-import { AspectPicker } from '../studio/AspectPicker';
+import { AspectPicker, resolutionLabel } from '../studio/AspectPicker';
 import type { MediaRoots } from '../media/MediaLibrary';
 import { SceneInputMarks, SceneInputs } from './SceneInputs';
 import { MovieTimeline, sceneState, type MoviePanelTarget } from './MovieTimeline';
@@ -241,7 +241,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
   const startFor = (shot?: MovieItem) => shotSampling(movie, shot, shot ? familyOf(shot) ?? SHOT_FAMILY : defaultFamily, shot?.model || videoModel?.name || '', videoModel?.name ?? '');
   const movieSampling = startFor();
   const variant = videoModel ? modelVariant(defaultFamily, videoModel.name) : undefined;
-  const fixedSize = movieSize(movie.aspect, render.resolution, defaultFamily);
+  const fixedSize = movieSize(movie.aspect, render.resolution, defaultFamily) && (movieExact(movie.aspect, render.resolution) ?? movieSize(movie.aspect, render.resolution, defaultFamily));
   // The shot/chain/music Generate is making for us: active job ownership is global across drafts and released only when settled,
   // while permission to publish a result is checked separately against the current draft, revisions and effective submitted inputs.
   const sent = useRef<PendingGeneration | null>(null);
@@ -1114,7 +1114,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
         <>
           <label className="forge-field"><span>{t('studio.run.resolution.title')}</span>
             <select data-movie-render-resolution value={render.resolution} onChange={e => change(m => setRender(m, { resolution: e.target.value }))}>
-              {MOVIE_RESOLUTIONS.map(r => <option key={r} value={r}>{r === 'model' ? t('studio.run.resolution.model') : r}</option>)}
+              {MOVIE_RESOLUTIONS.map(r => <option key={r} value={r}>{resolutionLabel(r, t)}</option>)}
             </select></label>
           <label className="forge-field movie-num"><span>{t('studio.run.steps')}</span>
             <input type="number" data-movie-render-steps min={SAMPLING_LIMITS.steps[0]} max={SAMPLING_LIMITS.steps[1]} step={1} value={movieSampling?.steps ?? ''}

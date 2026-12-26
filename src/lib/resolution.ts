@@ -4,6 +4,12 @@ export const resolutions:Record<string,number>={
  '144p':.0352,'240p':.0977,'360p':.22,'480p':.391,'540p':.494,'576p':.5625,'720p':.879,'900p':1.373,'1024p':1,'1080p':1.978,'1152p':2.25,'1440p':3.516,'2160p':7.91,'2K':3.906,'4K':7.91,
  ...Object.fromEntries([.26,.36,.52,.65,.83,1,1.05,1.2,1.35,1.55,1.65,1.75,2.1,3.3,4.75,6.5,8.3].map(n=>[`${n.toFixed(2)} MP`,n])),
 };
+/** Saved lines (the shorter edge) of the exact sizes. The model renders the next larger canvas on its grid and the savers write its middle. */
+const exactLines:Record<string,number>={'exact 720p':720,'exact 1080p':1080,'exact 1440p':1440,'exact 4K':2160};
+/** `exact` = the typed width × height, exactly. */
+export const exactResolutions:readonly string[]=[...Object.keys(exactLines),'exact'];
+/** The choices that do not follow the family's native size, a typed size or typed megapixels. */
+export const namedResolutions:readonly string[]=[...Object.keys(resolutions),...Object.keys(exactLines)];
 export const scalingModes=['off','auto','target','fit','crop','pad'] as const;
 export type ScalingMode=typeof scalingModes[number];
 export type Size={width:number;height:number};
@@ -20,8 +26,35 @@ export function aspectOf(width:number,height:number):{aspect:(typeof aspects)[nu
  const k=Math.max(w,h)>100?100/Math.max(w,h):1,round=(n:number)=>Math.max(1,Math.round(n*k*10)/10);
  return {aspect:'custom',custom:{width:round(w),height:round(h)}};
 }
+const even=(n:number)=>Math.max(16,Math.round(n/2)*2);
+/** The size an exact resolution choice saves; undefined for the other choices. */
+export function exactTarget(aspect:string,resolution:string,customAspect:Size,fixed:Size,source?:Size):Size|undefined{
+ if(resolution==='exact')return {width:even(fixed.width),height:even(fixed.height)};
+ const lines=exactLines[resolution];
+ if(!lines)return undefined;
+ const own=aspect==='auto'?source:aspect==='custom'?customAspect:undefined;
+ let r=own?own.width/own.height:aspect.includes(':')?Number(aspect.split(':')[0])/Number(aspect.split(':')[1]):1;
+ if(!Number.isFinite(r)||r<=0)return undefined;
+ // A source of a rendered size (1920×1088) means the ratio it was rendered for.
+ if(aspect==='auto'){
+  const off=(p:number)=>Math.abs(p/r-1),near=aspects.map(a=>Number(a.split(':')[0])/Number(a.split(':')[1])).filter(Number.isFinite).sort((a,b)=>off(a)-off(b))[0];
+  if(off(near)<=.01)r=near;
+ }
+ return r>=1?{width:even(lines*r),height:lines}:{width:lines,height:even(lines/r)};
+}
+/** The saved size of a stage's picture: mirrors `exact_size.rs` and `exact_size` in h3_stream_video.py. */
+export function savedSize(exact:Size|undefined,canvas:Size,actual:Size=canvas):Size{
+ if(!exact)return actual;
+ const {width:w,height:h}=actual;
+ const [sw,sh]=w*canvas.height===h*canvas.width?[exact.width*w/canvas.width,exact.height*w/canvas.width]
+  :w*exact.height<=h*exact.width?[w,w*exact.height/exact.width]:[h*exact.width/exact.height,h];
+ const down=(n:number)=>Math.max(2,Math.floor(Math.floor(n)/2)*2);
+ return {width:down(sw),height:down(sh)};
+}
 export function canvasSize(aspect:string,resolution:string,customAspect:Size,mp:number,fixed:Size,model:Size,source?:Size,grid=16):Size{
  if(resolution==='fixed')return fixed;
+ const exact=exactTarget(aspect,resolution,customAspect,fixed,source??model);
+ if(exact)return {width:Math.ceil(exact.width/grid)*grid,height:Math.ceil(exact.height/grid)*grid};
  const ratio=aspect==='auto'?(source??model):aspect==='custom'?customAspect:(()=>{const [width,height]=aspect.split(':').map(Number);return {width,height};})();
  const r=ratio.width/ratio.height;
  if(!Number.isFinite(r)||r<=0)return {width:0,height:0};

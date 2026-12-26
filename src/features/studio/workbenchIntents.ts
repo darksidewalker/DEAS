@@ -27,6 +27,7 @@ type Prompts = { positive: string; negative: string };
 interface SharedSettings {
  activeLoras:Lora[]; componentOverrides:Record<ComponentSlot,boolean>; checkpoint:string; seed:number; steps:number; cfg:number; sampler:string; scheduler:string;
  family?:Family; pipeline:Pipeline; textEncoder:string; vae:string;
+ /** Set only when the saved size differs from `outputSize`, the rendered canvas. */ exactSize?:Size;
  /** Set only while Multi-pass is on and the family takes it. */ multiPass?:MultiPassBlock;
 }
 export interface ImageSettings extends SharedSettings {
@@ -96,7 +97,7 @@ export function imageIntent(s:ImageSettings,naming:string,out:VideoOutput,only?:
  // refuses `rtxPost` beside refine / inputResize / inpaintCrop / a reshaping latentUpscale, so a composed
  // run strips the stage exactly like the `only` arm and AutoRefine drop it. The inpaint crop leg rides the
  // run row (it needs the editor's mask bounds), where `run` re-checks the composed row with the same mirror.
- const row={...common,...(h3Image&&includeFaceRefine&&faceRefine?{faceRefine:{...faceRefine}}:{}),width:outputSize.width,height:outputSize.height,steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(regions.length&&pipeline!=='i2i'?{regions}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),...(multiPass?{multiPass}:{}),...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})} as DiagnosticImageIntentV1;
+ const row={...common,...(h3Image&&includeFaceRefine&&faceRefine?{faceRefine:{...faceRefine}}:{}),width:outputSize.width,height:outputSize.height,...(s.exactSize?{exactSize:s.exactSize}:{}),steps:sigmas?sigmas.length-1:steps,...(sigmas?{sigmas}:{}),...(regions.length&&pipeline!=='i2i'?{regions}:{}),...(pipeline==='i2i'?{inputImage,denoise:h3Image?(denoisePinned?1:h3Denoise):strength,...(!h3Director&&scaled?.resize?{inputResize:scaled.resize}:{}) /* the Director composes no resize leg: its timeline places the picture on the canvas (door and compile refuse `inputResize` beside `ref2img`), so the forced 'target' sizing chooses the canvas but never a resize */,...(inputLayers.length?{inputLayers}:{})}:{}),...(multiPass?{multiPass}:{}),...(refinePass?{refine:{...target,denoise:refineDenoise,...(upscaleModel?{upscaleModel}:{}),...(refineSigmas?{sigmas:refineSigmas}:{}),...(tiled?{tiled}:{})}}:{})} as DiagnosticImageIntentV1;
  return Object.freeze(rtxStill&&!rtxPostRefusedLeg(row)?{...row,rtxPost:rtxStill}:row);
 }
 /** Music intent from the independent music state only (no image `common` spread); `sourceAudio` is the uploaded name for covers. */
@@ -117,7 +118,7 @@ export function videoIntent(s:VideoSettings,vf:VideoFamily,naming:string,out:Vid
  const ltxOverlap=plan.ltxOverlapFrames??25,ltxContinues=vf==='ltx-2'&&!!cont?.continuity.sourceId,windowFrames=ltxContinues?count-1+ltxOverlap:count;
  const chunks=chunkHeadroom?chunkCount(windowFrames,outputSize.width,outputSize.height,chunkHeadroom):undefined;
  const {imageFormat,imageCompression,...output}=out;void imageFormat;void imageCompression;
- const base={recipeId:'video-generation',version:1,...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),positivePrompt:submittedPrompts.positive,negativePrompt:submittedPrompts.negative,...(wildcardSeed!==undefined?{wildcardSeed}:{}),model:checkpoint,textEncoder,vae,seed,width:outputSize.width,height:outputSize.height,frames:windowFrames,frameRate:fps,steps,cfg,sampler,scheduler,outputPrefix:naming,output,
+ const base={recipeId:'video-generation',version:1,...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),positivePrompt:submittedPrompts.positive,negativePrompt:submittedPrompts.negative,...(wildcardSeed!==undefined?{wildcardSeed}:{}),model:checkpoint,textEncoder,vae,seed,width:outputSize.width,height:outputSize.height,...(s.exactSize?{exactSize:s.exactSize}:{}),frames:windowFrames,frameRate:fps,steps,cfg,sampler,scheduler,outputPrefix:naming,output,
   ...(activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(chunks?{chunks}:{}),...(enhancedPreview?{enhancedPreview}:{}),...(videoPost?{videoPost}:{}),...(vf!=='wan'&&audioEnhance?{audioEnhance}:{})} as const;
   let intent:VideoIntentV1;
   // The Director's default canvas fit for DEAS stays implicit, so unchanged intents stay byte-identical.

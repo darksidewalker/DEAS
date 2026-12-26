@@ -141,6 +141,23 @@ fn h3_image_face_refine_pngs_keep_roles_and_exact_base_or_upscaled_sizes() {
     }
 }
 
+#[test]
+fn an_exact_picture_is_expected_at_its_saved_size() {
+    let jobs = completed("http://127.0.0.1:9/");
+    let mut session = jobs.lock().unwrap();
+    let job = session.job.as_mut().unwrap();
+    job.plan.intent["width"] = json!(320);
+    job.plan.intent["height"] = json!(192);
+    job.plan.intent["exactSize"] = json!({"width":320,"height":180});
+    let output = json!({"filename":"exact.png"});
+    assert!(jobs
+        .validate_png(job, &output, &png_bytes(320, 180))
+        .is_ok());
+    assert!(jobs
+        .validate_png(job, &output, &png_bytes(320, 192))
+        .is_err());
+}
+
 /// `ftyp` + `moov` with one video track header of this size: all the size probe reads.
 fn mp4_header(width: u32, height: u32) -> Vec<u8> {
     let boxed = |kind: &[u8; 4], body: &[u8]| {

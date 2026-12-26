@@ -10,7 +10,7 @@ import { h3LatentDefaults } from '../../lib/videoIntent';
 import { faceRefineNodes, sam3VideoNodes } from '../../lib/sam3';
 import { normalizeAceDuration, defaultAceSettings } from '../../lib/musicIntent';
 import { captureStudioSettings } from '../../lib/preferences';
-import { aspects, resolutions } from '../../lib/resolution';
+import { aspects, namedResolutions } from '../../lib/resolution';
 import type { ForgeCanvasContext } from '../../lib/forgeCanvas';
 import { revealTarget } from '../../lib/search';
 import type { LocalModel } from '../../lib/models';
@@ -1496,7 +1496,7 @@ test('beginner format and quality reuse the shared aspect and resolution options
  const resolution=document.querySelector('[data-beginner-resolution]')! as HTMLSelectElement;
  // same shared option sets as the advanced panel, no beginner-specific values
  expect(Array.from(aspect.options).map(o=>o.value)).toEqual(aspects.filter(a=>a!=='custom'&&a!=='auto'));
- expect(Array.from(resolution.options).map(o=>o.value)).toEqual(['model',...Object.keys(resolutions)]);
+ expect(Array.from(resolution.options).map(o=>o.value)).toEqual(['model',...namedResolutions]);
  fireEvent.change(aspect,{target:{value:'3:4'}});fireEvent.change(resolution,{target:{value:'1024p'}});
  expect(captureStudioSettings()['studio.run.aspect']).toBe('3:4');expect(captureStudioSettings()['studio.run.resolution']).toBe('1024p');
  fireEvent.change(document.querySelector('[data-run-positive]')!,{target:{value:'A house by a lake'}});

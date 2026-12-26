@@ -97,6 +97,8 @@ export interface DiagnosticImageIntentV1 {
   readonly previewOnly?: true;
   readonly imageFormat?: 'png' | 'webp';
   readonly imageCompression?: number;
+  /** The saved size when it is not on the model's grid: `width`/`height` is the rendered canvas, the savers write its middle. */
+  readonly exactSize?: { readonly width: number; readonly height: number };
 }
 /** Native conditioning node shared by recipe emission and Studio prerequisite checks. */
 export const nativeImageReferenceEncoders = Object.freeze({
@@ -253,7 +255,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       .find(f => f.id === id)?.multiple ?? 8;
   })();
   for (const key of Object.keys(input)) {
-    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'multiPass', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions', 'dials'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
+    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'multiPass', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions', 'dials', 'exactSize'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
   }
   if (Object.hasOwn(input,'animaLoraRemap')&&typeof input.animaLoraRemap!=='boolean') invalid('animaLoraRemap','Expected a boolean.','Turn Anima LoRA compatibility on or off.');
   if (Object.hasOwn(input,'lyingSigma')&&!isLyingSigma(input.lyingSigma)) invalid('lyingSigma','Invalid Lying Sigma settings.','Use factor -0.999..1 and 0 <= startPercent < endPercent <= 1.');
@@ -381,6 +383,14 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   if (Object.hasOwn(input, 'previewOnly') && input.previewOnly !== true) invalid('previewOnly', 'Invalid preview-only flag.', 'Use true or omit the field.');
   if (Object.hasOwn(input, 'imageFormat') && !['png', 'webp'].includes(input.imageFormat as string)) invalid('imageFormat', 'Invalid image format.', 'Use png or webp.');
   if (Object.hasOwn(input, 'imageCompression') && !(Number.isInteger(input.imageCompression) && (input.imageCompression as number) >= 0 && (input.imageCompression as number) <= 100)) invalid('imageCompression', 'Invalid image compression.', 'Use an integer from 0 to 100.');
+  if (Object.hasOwn(input, 'exactSize')) {
+    const e = input.exactSize as { width?: unknown; height?: unknown } | null;
+    const fits = (edge: unknown, canvas: unknown) => Number.isInteger(edge) && (edge as number) >= 16 && (edge as number) % 2 === 0
+      && (canvas as number) >= (edge as number) && (canvas as number) - (edge as number) < 64;
+    if (!e || typeof e !== 'object' || Object.keys(e).length !== 2 || !fits(e.width, input.width) || !fits(e.height, input.height)) {
+      invalid('exactSize', 'Invalid exact output size.', 'Use an even width and height, less than 64 pixels below the rendered size.');
+    }
+  }
   if (Object.hasOwn(input, 'upscaleModel') && (!Object.hasOwn(input, 'inputResize') || !safeComfyModel(input.upscaleModel))) invalid('upscaleModel', 'Invalid upscale model.', 'Use a listed upscale model together with inputResize.');
   if (Object.hasOwn(input, 'refine')) {
     const r = input.refine;

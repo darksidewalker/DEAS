@@ -112,8 +112,8 @@ import { useQueueObserver, useRunQueue } from './useRunQueue';
 import { useMovieChain, useMovieChainObserver } from './useMovieChain';
 import { useContinuityRunner } from './useContinuityRunner';
 import { imageIntent, musicIntent, videoIntent } from './workbenchIntents';
-import { AspectPicker } from './AspectPicker';
-import { aspects, aspectOf, resolutions, scalingModes, canvasSize, scaleInput, validCanvas, type Size, type ScalingMode } from '../../lib/resolution';
+import { AspectPicker, resolutionLabel } from './AspectPicker';
+import { aspects, aspectOf, exactResolutions, exactTarget, namedResolutions, scalingModes, canvasSize, scaleInput, validCanvas, type Size, type ScalingMode } from '../../lib/resolution';
 import { Sam3Controls, samTargets } from './Sam3Controls';
 import { FaceRefineControls, Sam3VideoControls, type FaceRefineSettings } from './Sam3VideoControls';
 import { isSam3VideoIntent, sam3VideoNodes, type Sam3VideoMaskIntentV1, isSam3Intent, type Sam3MaskIntentV1, faceRefineNodes, faceRefineStillNodes, faceRefineStreamNodes, isFaceRefineBlock, type H3FaceRefineBlock, type H3FaceRefineIntentV1 } from '../../lib/sam3';
@@ -299,7 +299,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [width,setWidth]=usePref('studio.run.width',1024,isNumber);
  const [height,setHeight]=usePref('studio.run.height',1024,isNumber);
  const [aspectPref,setAspect]=usePref('studio.run.aspect','auto',oneOf(...aspects));
- const [resolutionPref,setResolution]=usePref('studio.run.resolution',readPref('studio.run.resolution','',isString)==='auto'?'model':readPref('studio.run.width',0,isNumber)?'fixed':'model',oneOf('fixed','model','custom',...Object.keys(resolutions)));
+ const [resolutionPref,setResolution]=usePref('studio.run.resolution',readPref('studio.run.resolution','',isString)==='auto'?'model':readPref('studio.run.width',0,isNumber)?'fixed':'model',oneOf('fixed','model','custom','exact',...namedResolutions));
  const [aspectWidth,setAspectWidth]=usePref('studio.run.aspectWidth',16,isNumber);
  const [aspectHeight,setAspectHeight]=usePref('studio.run.aspectHeight',9,isNumber);
  const [megapixels,setMegapixels]=usePref('studio.run.megapixels',1,isNumber);
@@ -592,6 +592,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const inputPreview=media??(isVideo?videoSource:null);
  const mediaBlob=useBlobSrc(inputPreview?.src,native&&inputPreview?.media!=='image'&&!linuxVideo);
  const resolution=resolutionPref==='model'&&!family?.defaults?'fixed':resolutionPref;
+ /** Width and height are typed, not derived from the aspect. */
+ const sized=resolution==='fixed'||resolution==='exact';
  const aceProfile=isMusic?aceMusicProfile(family?.id):undefined;
  const flashFamily=family?.id==='ace-music-flash';
  const aceSplit=!!aceProfile&&model?.category!=='checkpoints';
@@ -1059,6 +1061,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // Video snaps the canvas to the family multiple like images; a video source only drives Auto aspect.
  const editableSource=media?.media==='image'&&source&&validCanvas(source)?source:null;
  const outputSize=(inpaint||(moss&&pipeline==='i2i'&&!scaled?.resize))&&source?source:(scaled?.size??canvas);
+ /** The size the savers write when it is not the rendered canvas. An edit that keeps its source's size has none. */
+ const exactWanted=exactTarget(aspect,resolution,{width:aspectWidth,height:aspectHeight},{width,height},(mediaPipeline?autoSource:undefined)??modelSize);
+ const exactSize=exactWanted&&!isMusic&&outputSize.width===canvas.width&&outputSize.height===canvas.height&&(exactWanted.width!==canvas.width||exactWanted.height!==canvas.height)?exactWanted:undefined;
  const latentSize=latentEnabled&&videoFamily?latentUpscaleSize(videoFamily,outputSize,latentPref.scale):outputSize;
  if(latentEnabled&&!validCanvas(latentSize))unavailable.push(t('studio.run.resolution.invalid'));
  const regenerateCanvas=regenerateSize(outputSize.width,outputSize.height,regeneratePref.target);
@@ -1083,8 +1088,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   :needsInput&&!continuing?needsInput
   :moss&&pipeline==='i2i'&&source&&!scaled?.resize&&(source.width%grid!==0||source.height%grid!==0)?'studio.run.moss.resize'
   :(!validCanvas(outputSize)||(outputSize.width%requiredCanvasGrid!==0||outputSize.height%requiredCanvasGrid!==0))?'studio.run.resolution.invalid'
-  :(pipeline==='i2i'||pipeline==='i2v'||pipeline==='v2v')&&!source&&!(isVideo&&resolution==='fixed')&&!(continuing&&resolution==='fixed')?'studio.run.resolution.waiting'
-  :mediaPipeline&&aspect==='auto'&&resolution!=='fixed'&&(firstRef||(pipeline!=='ref2v'&&inputPreview&&inputPreview.media!=='audio'))&&!autoSource?'studio.run.resolution.waiting':'';
+  :(pipeline==='i2i'||pipeline==='i2v'||pipeline==='v2v')&&!source&&!(isVideo&&sized)&&!(continuing&&sized)?'studio.run.resolution.waiting'
+  :mediaPipeline&&aspect==='auto'&&!sized&&(firstRef||(pipeline!=='ref2v'&&inputPreview&&inputPreview.media!=='audio'))&&!autoSource?'studio.run.resolution.waiting':'';
  const sizeError=sizeErrorFor();
  const continuitySizeError=sizeErrorFor(continuationWithoutReferences);
  const historyProblems=historyDraft?[
@@ -1122,7 +1127,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   if(isMusic){setError(t('studio.music.handoffBlocked'));return;}
   if(incoming.canvas&&(incoming.canvas.contextKey!==forgeCanvasKey||!acceptsForgeCanvas(incoming.canvas.canvas))){setError(t('forge.canvas.handoffBlocked'));return;}
   setPositive(incoming.positive);if(incoming.negative.trim())setNegative(incoming.negative);
-  if(incoming.canvas){setWidth(incoming.canvas.canvas.width);setHeight(incoming.canvas.canvas.height);setResolution('fixed');}
+  if(incoming.canvas&&(incoming.canvas.canvas.width!==canvas.width||incoming.canvas.canvas.height!==canvas.height)){setWidth(incoming.canvas.canvas.width);setHeight(incoming.canvas.canvas.height);setResolution('fixed');}
  },[incoming?.n]); // eslint-disable-line react-hooks/exhaustive-deps
  // Chat: what it can draw with right now, and drawing what it asks for with Generate's own settings.
  const chatDialect=family?dialectOf(family.id):undefined;
@@ -1154,7 +1159,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const readMediaSize=(width:number,height:number)=>{if(inputPreview&&width>0&&height>0){const size={src:inputPreview.src,width,height};if(media)setMediaSize(size);if(inputPreview.src===videoSource?.src)setSourceVideoSize(size);}};
  function buildImageIntent(naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
   return imageIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,positive,negative,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,wildcard,wildcardEnabled,variables:wildcardVars.lib,
-   split:!!split,dualClip,textEncoder2,audioVae,outputSize,up,upscaleModel,sigmas,refineTail:tail(refineDenoise),refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,
+   split:!!split,dualClip,textEncoder2,audioVae,outputSize,exactSize,up,upscaleModel,sigmas,refineTail:tail(refineDenoise),refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,
    ...(only?{up:upWithin}:{}),h3Image,h3Director,h3Denoise,denoisePinned,video,multiPass:multiPassOn?multiPassSetting:undefined,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
  }
  /** The pixel size of a picture, read from the file itself. */
@@ -1347,7 +1352,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   finally{finishRun(ticket,admitted);}
  }
  function buildVideoIntent(vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
-  return videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,fps,video,plan,
+  return videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,exactSize,fps,video,plan,
    multiPass:multiPassOn?multiPassSetting:undefined,options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs:!choices||choices.nodes.includes('MiniMaxH3AddGuide')?refs:refs.map(({soundtrack:_s,...r})=>r) /* an older ComfyUI cannot anchor a song; it stays a reference */,refmods,
    latentUpscale:latentEnabled?learnedUpscale():regenerateEnabled?regenerateUpscale():undefined,ltxLatentModel:latentEnabled?latentModel:undefined,faceRefine:faceRefine.auto?faceRefineBlock:undefined,streamDecode,dials,dialSpan},vf,naming,out,nameOf,cont);
  }
@@ -2265,7 +2270,7 @@ const promptTools=forgeContext&&<>
   else if(wizard.aspect&&wizard.aspect!=='custom'&&(aspects as readonly string[]).includes(wizard.aspect)){
    // Movie Maker without a fixed size: the movie's aspect, and its resolution choice when it brings one (else Generate keeps its own).
    setAspect(wizard.aspect as typeof aspect);
-   if(wizard.resolution&&(wizard.resolution==='model'||Object.hasOwn(resolutions,wizard.resolution)))setResolution(wizard.resolution);else if(resolution==='fixed')setResolution('model');
+   if(wizard.resolution&&(wizard.resolution==='model'||namedResolutions.includes(wizard.resolution)))setResolution(wizard.resolution);else if(sized)setResolution('model');
   }
   // The strategy's measured CFG for this family (set after switchDraft's starting values; Beginner reapplies it below after its model reset).
   if(wizard.cfg!==undefined&&Number.isFinite(wizard.cfg))setCfg(wizard.cfg);
@@ -2384,10 +2389,10 @@ const promptTools=forgeContext&&<>
    for(const key of beginnerMusicEdited.current)advancedSettings.current[key]=authored[key];
    applyStudioSettings(advancedSettings.current);advancedSettings.current=null;const saved=advancedReferences.current;if(saved){setImageRefs(saved.imageRefs);setRefs(saved.refs);setRefmods(saved.refmods);setLastFrame(saved.lastFrame);setLastOnlySrc(saved.lastOnlySrc);setFramePeople(saved.framePeople);setSourceVideo(saved.sourceVideo);setUserPlan(saved.plan);setLtxPlan(saved.ltxPlan);/* Only the switch Beginner turned off: the held chain may be another one by now, or have pinned clips since. */if(saved.movie&&moviePlan?.n===saved.movie.n){const{enabled}=saved.movie;setPlan(p=>({...p,enabled}));}advancedReferences.current=null;}}
  },[beginner]);
- useEffect(()=>{if(!beginner||!model)return;const sameModel=beginnerModelKey.current===identity(model);beginnerModelKey.current=identity(model);const draft=beginnerLoraDraft.current;const allowed=new Set(beginnerLoraModels.map(m=>m.name));setLoras(!isGguf(model.name)&&draft?.model===identity(model)?draft.loras.filter(l=>allowed.has(l.name)):[]);if(!isMusic){startingSettings(model);if(sameModel){setSteps(steps);setCfg(cfg);}}const fromWizard=wizardBeginnerSize.current;if(fromWizard?.model===identity(model)){wizardBeginnerSize.current=null;if(fromWizard.size||fromWizard.resolution)beginnerSizeEdited.current=true;if(fromWizard.size){setWidth(fromWizard.size.width);setHeight(fromWizard.size.height);setResolution('fixed');}if(fromWizard.cfg!==undefined)setCfg(fromWizard.cfg);if(fromWizard.sampling)applySampling(fromWizard.sampling);if(fromWizard.resolution&&(fromWizard.resolution==='model'||Object.hasOwn(resolutions,fromWizard.resolution)))setResolution(fromWizard.resolution);}const wizardSeconds=fromWizard?.model===identity(model)?fromWizard.seconds:undefined;const videoDefaults=familyOf(model)?.video;setVideo({...defaultVideo,...(videoDefaults?{seconds:videoDefaults.seconds,fps:videoDefaults.fps}:{}),...(wizardSeconds?{seconds:wizardSeconds}:{})});},[beginner,model?.path,model?.name,model?.family]);
+ useEffect(()=>{if(!beginner||!model)return;const sameModel=beginnerModelKey.current===identity(model);beginnerModelKey.current=identity(model);const draft=beginnerLoraDraft.current;const allowed=new Set(beginnerLoraModels.map(m=>m.name));setLoras(!isGguf(model.name)&&draft?.model===identity(model)?draft.loras.filter(l=>allowed.has(l.name)):[]);if(!isMusic){startingSettings(model);if(sameModel){setSteps(steps);setCfg(cfg);}}const fromWizard=wizardBeginnerSize.current;if(fromWizard?.model===identity(model)){wizardBeginnerSize.current=null;if(fromWizard.size||fromWizard.resolution)beginnerSizeEdited.current=true;if(fromWizard.size){setWidth(fromWizard.size.width);setHeight(fromWizard.size.height);setResolution('fixed');}if(fromWizard.cfg!==undefined)setCfg(fromWizard.cfg);if(fromWizard.sampling)applySampling(fromWizard.sampling);if(fromWizard.resolution&&(fromWizard.resolution==='model'||namedResolutions.includes(fromWizard.resolution)))setResolution(fromWizard.resolution);}const wizardSeconds=fromWizard?.model===identity(model)?fromWizard.seconds:undefined;const videoDefaults=familyOf(model)?.video;setVideo({...defaultVideo,...(videoDefaults?{seconds:videoDefaults.seconds,fps:videoDefaults.fps}:{}),...(wizardSeconds?{seconds:wizardSeconds}:{})});},[beginner,model?.path,model?.name,model?.family]);
  // Only authored intent is shared across restarts. Automatic beginner settings must
  // never overwrite the user's persisted advanced technical defaults.
- useEffect(()=>{if(!beginner||project)return;writePref('studio.run.positive',positive);writePref('studio.run.checkpoint',checkpointPref);writePref('studio.run.pipeline',pipeline);writePref('studio.run.aspect',aspectPref);if(resolutionPref!=='fixed')writePref('studio.run.resolution',resolutionPref);writePref(musicPromptPreferenceKeys[0],musicStyle);writePref(musicPromptPreferenceKeys[1],musicLyrics);},[beginner,project,positive,checkpointPref,pipeline,aspectPref,resolutionPref,musicStyle,musicLyrics]);
+ useEffect(()=>{if(!beginner||project)return;writePref('studio.run.positive',positive);writePref('studio.run.checkpoint',checkpointPref);writePref('studio.run.pipeline',pipeline);writePref('studio.run.aspect',aspectPref);if(resolutionPref!=='fixed'&&resolutionPref!=='exact')writePref('studio.run.resolution',resolutionPref);writePref(musicPromptPreferenceKeys[0],musicStyle);writePref(musicPromptPreferenceKeys[1],musicLyrics);},[beginner,project,positive,checkpointPref,pipeline,aspectPref,resolutionPref,musicStyle,musicLyrics]);
  const pickPipeline=(wanted:Pipeline,keepSource=false)=>{
   if(isImagePipe(wanted)&&isImagePipe(pipeline)||videoPipelines.includes(wanted)&&isVideo||isMusicPipeline(wanted)&&isMusic)return; // already the Image pipeline; the picture to edit picks the mode
   const no=(m:LocalModel)=>modeBlocked(m,wanted);
@@ -2453,11 +2458,16 @@ const promptTools=forgeContext&&<>
  const openAll=(open:Partial<Record<ComponentSlot,boolean>>)=>{if(Object.keys(open).length)setComponentOverrides(v=>({...v,...open}));};
  // The current resolution mode/aspect stay when they already yield the restored size; else only the aspect
  // moves when that suffices; a size neither reaches is pinned as before.
- const restoreCanvas=(w:number,h:number,f:Family|undefined)=>{
+ const restoreCanvas=(w:number,h:number,f:Family|undefined,exact?:Size)=>{
+  if(exact){
+   const now=exactTarget(aspect,resolutionPref,{width:aspectWidth,height:aspectHeight},{width,height});
+   if(aspect!=='auto'&&now?.width===exact.width&&now.height===exact.height)return;
+   setWidth(exact.width);setHeight(exact.height);setResolution('exact');restoreAspect(exact.width,exact.height);return;
+  }
   const model=f?.defaults??{width:1024,height:1024},g=f?.multiple??16;
   // The mode as the restored family sees it (Model size needs family defaults, like `resolution` above).
   const mode=resolutionPref==='model'&&!f?.defaults?'fixed':resolutionPref;
-  const yields=(a:string,custom:Size)=>{const s=canvasSize(a,mode,custom,megapixels,{width,height},model,undefined,g);return s.width===w&&s.height===h;};
+  const yields=(a:string,custom:Size)=>{if(exactResolutions.includes(mode))return false;const s=canvasSize(a,mode,custom,megapixels,{width,height},model,undefined,g);return s.width===w&&s.height===h;};
   if(mode==='fixed'?width===w&&height===h:aspect!=='auto'&&yields(aspect,{width:aspectWidth,height:aspectHeight}))return;
   const a=aspectOf(w,h);
   if(mode!=='fixed'&&yields(a.aspect,a.custom??{width:aspectWidth,height:aspectHeight})){setAspect(a.aspect);if(a.custom){setAspectWidth(a.custom.width);setAspectHeight(a.custom.height);}return;}
@@ -2535,7 +2545,7 @@ const promptTools=forgeContext&&<>
    if(!value)continue;if(list&&!list.includes(value))skipped.push(`${t(key==='sampler'?'studio.recipe.sampler':'studio.recipe.scheduler')}: ${value}`);else set(value);
   }
   const settingsFamily=restoredModel?restoredFamily:family;
-  if(s.width&&s.height)restoreCanvas(s.width,s.height,settingsFamily);
+  if(s.width&&s.height)restoreCanvas(s.width,s.height,settingsFamily,s.exactSize);
   if(s.textEncoder!==undefined||s.vae!==undefined){const open={};setTextEncoder(keepAuto(settingsFamily,'textEncoders',s.textEncoder,open));setTextEncoder2(keepAuto(settingsFamily,'textEncoders',s.textEncoder2,open,true));if(s.vae!==undefined)setVae(keepAuto(settingsFamily,'vaes',s.vae,open));openAll(open);}
   if(s.video){
    // Undefined = the file does not say; null = its graph shows that the stage was off.
@@ -2661,8 +2671,8 @@ const promptTools=forgeContext&&<>
   setMossSkip(isImageIntent(intent)?intent.skipLayers??'':'');
   const historyFamily=matching.length===1?familyOf(matching[0]):family;
   // A source pipeline's canvas follows its (not yet chosen) source, so the size is pinned with aspect Auto as before.
-  if(['i2i','i2v','v2v','ref2v'].includes(value.pipeline)){setWidth(intent.width);setHeight(intent.height);setResolution('fixed');setAspect('auto');}
-  else restoreCanvas(intent.width,intent.height,historyFamily);
+  if(['i2i','i2v','v2v','ref2v'].includes(value.pipeline)){const size=intent.exactSize??intent;setWidth(size.width);setHeight(size.height);setResolution(intent.exactSize?'exact':'fixed');setAspect('auto');}
+  else restoreCanvas(intent.width,intent.height,historyFamily,intent.exactSize);
   setLoras((intent.loras??[]).map(l=>({...l,enabled:true})));setOptions({...value.options,outputNaming:outputNamingTemplate(optionsPref.outputNaming)});
   setDialRows(fromDials(isVideoIntent(intent)&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?intent.dials:undefined));
   if(isImageIntent(intent)){
@@ -2764,7 +2774,7 @@ const promptTools=forgeContext&&<>
   setLyingSigma({...defaultLyingSigma});
   onProject(next);setPositive(d.positivePrompt);setNegative(d.negativePrompt);setCheckpoint(d.checkpoint);setWidth(d.width);setHeight(d.height);setSteps(d.steps);setCfg(d.cfg);setSampler(d.sampler);setScheduler(d.scheduler);setSeed(d.seed);setDenoise(d.denoise);setPipeline(d.pipeline);
   setSeedMode(next?'fixed':readPref('studio.run.seedMode','random',oneOf('random','fixed')));
-  setResolution(next?'fixed':readPref('studio.run.resolution','fixed',oneOf('fixed','model','custom',...Object.keys(resolutions))));
+  setResolution(next?'fixed':readPref('studio.run.resolution','fixed',oneOf('fixed','model','custom','exact',...namedResolutions)));
   // A project's fixed canvas shows its own aspect; `auto` would read as 1:1 outside the media pipelines.
   if(next&&!['i2i','i2v','v2v','ref2v'].includes(d.pipeline))restoreAspect(d.width,d.height);else setAspect(next?'auto':readPref('studio.run.aspect','auto',oneOf(...aspects)));
   // This first project schema stores baseline image controls, not optional processing/editor state.
@@ -2962,8 +2972,8 @@ const promptTools=forgeContext&&<>
   {beginner&&misplacedAio&&<div className="beginner-input" data-beginner-misplaced-aio><p>{misplacedAioNote}</p><button type="button" disabled={scanning} onClick={()=>void load()}>{t('studio.music.aceRescan')}</button></div>}
   {aceMissing.length>0&&<div className="beginner-input" data-beginner-components><p>{t('beginner.aceComponents')}</p>{(['text_encoders','vae'] as const).map(target=>{const files=aceMissing.filter(m=>m.target===target).map(m=>m.file);return files.length?<BeginnerModelDownload key={target+files.join()} guide={{name:family!.name,repo:'Comfy-Org/ace_step_1.5_ComfyUI_files',files,target}} root={root} modelsDir={modelsDir} onStatus={s=>{if(s.state==='succeeded'){void load();void refreshChoices(false);}}}/>:null;})}</div>}
   {isMusic?<div className="wb-controls">{musicSettings}</div>:<div className="beginner-size-picker">
-   <label className="beginner-control-label" htmlFor="beginner-aspect">{t('studio.run.resolution.aspect')}<select id="beginner-aspect" data-beginner-aspect value={aspect} onChange={e=>{beginnerSizeEdited.current=true;setAspect(e.target.value as typeof aspect);if(resolution==='fixed')setResolution('model');}}>{aspects.filter(a=>a!=='custom'&&(a!=='auto'||mediaPipeline)).map(a=><option key={a} value={a}>{a==='auto'?t('studio.run.resolution.auto'):a}</option>)}</select></label>
-   <label className="beginner-control-label" htmlFor="beginner-resolution">{t('studio.run.resolution.title')}<select id="beginner-resolution" data-beginner-resolution value={resolution} onChange={e=>{beginnerSizeEdited.current=true;setResolution(e.target.value);}}>{['model',...Object.keys(resolutions),...(resolutionPref==='fixed'?['fixed']:[])].map(r=><option key={r} value={r} disabled={r==='model'&&!family?.defaults}>{r in resolutions?r:r==='fixed'?t('beginner.wizard.size',{size:`${width}×${height}`}):t(`studio.run.resolution.${r}`)}</option>)}</select></label>
+   <label className="beginner-control-label" htmlFor="beginner-aspect">{t('studio.run.resolution.aspect')}<select id="beginner-aspect" data-beginner-aspect value={aspect} onChange={e=>{beginnerSizeEdited.current=true;setAspect(e.target.value as typeof aspect);if(sized)setResolution('model');}}>{aspects.filter(a=>a!=='custom'&&(a!=='auto'||mediaPipeline)).map(a=><option key={a} value={a}>{a==='auto'?t('studio.run.resolution.auto'):a}</option>)}</select></label>
+   <label className="beginner-control-label" htmlFor="beginner-resolution">{t('studio.run.resolution.title')}<select id="beginner-resolution" data-beginner-resolution value={resolution} onChange={e=>{beginnerSizeEdited.current=true;setResolution(e.target.value);}}>{['model',...namedResolutions,...(resolutionPref==='fixed'||resolutionPref==='exact'?[resolutionPref]:[])].map(r=><option key={r} value={r} disabled={r==='model'&&!family?.defaults}>{r==='fixed'||r==='exact'?t('beginner.wizard.size',{size:`${width}×${height}`}):resolutionLabel(r,t)}</option>)}</select></label>
   </div>
   }
   {(!isMusic||aceProfile)&&<div className="beginner-size-picker beginner-sampling">{samplingFields}{aceProfile&&samplerField}</div>}
@@ -2991,11 +3001,11 @@ const promptTools=forgeContext&&<>
      <div className="wb-controls">
      {isMusic?musicSettings
      :inpaint?<p className="wb-resolution-hint">{t('studio.run.edit.size',{width:String(outputSize.width),height:String(outputSize.height)})}</p>:<>
-      <label className="wb-field"><span>{t('studio.run.resolution.aspect')}</span><AspectPicker data-aspect value={aspect} ratio={swatchRatio} omit={mediaPipeline?[]:['auto']} onChange={a=>{setAspect(a);if(resolution==='fixed')setResolution('model');}}/></label>
-      <label className="wb-field"><span>{t('studio.run.resolution.title')}</span><select data-resolution value={resolution} onChange={e=>setResolution(e.target.value)}>{['fixed','model',...Object.keys(resolutions),'custom'].map(r=><option key={r} value={r} disabled={r==='model'&&!family?.defaults}>{r in resolutions?r:t(`studio.run.resolution.${r}`)}</option>)}</select></label>
+      <label className="wb-field"><span>{t('studio.run.resolution.aspect')}</span><AspectPicker data-aspect value={aspect} ratio={swatchRatio} omit={mediaPipeline?[]:['auto']} onChange={a=>{setAspect(a);if(sized)setResolution('model');}}/></label>
+      <label className="wb-field"><span>{t('studio.run.resolution.title')}</span><select data-resolution value={resolution} onChange={e=>setResolution(e.target.value)}>{['fixed','exact','model',...namedResolutions,'custom'].map(r=><option key={r} value={r} disabled={r==='model'&&!family?.defaults}>{resolutionLabel(r,t)}</option>)}</select></label>
       {aspect==='custom'&&<>{num('resolution.aspectWidth',aspectWidth,setAspectWidth,1,100,0.1)}{num('resolution.aspectHeight',aspectHeight,setAspectHeight,1,100,0.1)}</>}
       {resolution==='custom'&&num('resolution.megapixels',megapixels,setMegapixels,0.01,16,0.05)}
-      {num('width',canvas.width,n=>{setWidth(n);setHeight(canvas.height);setResolution('fixed');},64,8192,8)}{num('height',canvas.height,n=>{setHeight(n);setWidth(canvas.width);setResolution('fixed');},64,8192,8)}{family?.id==='moss-image'&&<><label className="wb-field"><span>{t('studio.run.moss.skipLayers')}</span><input data-moss-skip-layers value={mossSkip} onChange={e=>setMossSkip(e.target.value)}/></label><p className="wb-resolution-hint">{t('studio.run.moss.skipLayersHint')}</p></>}</>}
+      {num('width',(exactWanted??canvas).width,n=>{setWidth(n);setHeight((exactWanted??canvas).height);setResolution(exactWanted?'exact':'fixed');},64,8192,exactWanted?2:8)}{num('height',(exactWanted??canvas).height,n=>{setHeight(n);setWidth((exactWanted??canvas).width);setResolution(exactWanted?'exact':'fixed');},64,8192,exactWanted?2:8)}{exactSize&&<p className="wb-resolution-hint wb-wide" data-exact-size>{t('studio.run.resolution.exactHint',{render:`${canvas.width} × ${canvas.height}`,save:`${exactSize.width} × ${exactSize.height}`})}</p>}{family?.id==='moss-image'&&<><label className="wb-field"><span>{t('studio.run.moss.skipLayers')}</span><input data-moss-skip-layers value={mossSkip} onChange={e=>setMossSkip(e.target.value)}/></label><p className="wb-resolution-hint">{t('studio.run.moss.skipLayersHint')}</p></>}</>}
       {isVideo&&family?.video&&split&&<>
        {num('video.seconds',video.seconds,n=>setVideo({...video,seconds:clamp(n,0.5,15)}),0.5,15,0.5)}{num('video.fps',fps,n=>setVideo({...video,fps:clamp(n,1,120)}),1,120,1,family.video.fixedFps?t('studio.run.video.fixedFps',{fps:String(family.video.fps)}):undefined)}
        <p className="wb-resolution-hint wb-wide">{t('studio.run.video.length',{frames:String(frames),seconds:((frames-1)/fps).toFixed(2)})}</p>

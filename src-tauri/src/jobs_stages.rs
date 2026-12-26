@@ -303,6 +303,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         | "DEAS_SourceVideoStreamSave"
         | "DEAS_VideoPostStreamSave"
         | "DaSiWa_EnhancedVideoCombine"
+        | "DEAS_ExactSize"
         | "SaveAudioAdvanced" => "save",
         "YuE2GenerateMusic" => "music-tokens",
         "YuE2GenerateABC" | "SheetSage2AudioToABC" => "music-score",

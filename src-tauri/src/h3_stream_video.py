@@ -221,17 +221,59 @@ def _validate_video(path, shape, count, rate, audio, audio_encoder, metadata, in
     return problems
 
 
+def exact_size(text, width, height):
+    """The saved size of a `width`x`height` picture for "1920x1080@1920x1088" (saved size @ rendered canvas).
+
+    A stage that enlarged the canvas evenly enlarges the saved size with it; one with a size of its own
+    (H3 Regenerate) keeps the largest cut of the same shape. Mirrored by `exact_size.rs` and `resolution.ts`.
+    """
+    saved, canvas = (tuple(int(n) for n in part.split("x")) for part in text.split("@"))
+    if width * canvas[1] == height * canvas[0]:
+        size = tuple(edge * width // canvas[0] for edge in saved)
+    elif width * saved[1] <= height * saved[0]:
+        size = (width, width * saved[1] // saved[0])
+    else:
+        size = (height * saved[0] // saved[1], height)
+    return tuple(max(2, edge - edge % 2) for edge in size)
+
+
+def exact_window(text, width, height):
+    """(top, left, height, width) of the centred cut."""
+    w, h = exact_size(text, width, height)
+    if w > width or h > height:
+        raise ValueError(f"Exact output size {w}x{h} is larger than the {width}x{height} picture")
+    return (height - h) // 2, (width - w) // 2, h, w
+
+
+class ExactSize:
+    """Cuts finished pictures to the exact output size, directly in front of a saver. A view: no copy, no rescaling."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"image": ("IMAGE",), "exact_size": ("STRING", {"default": ""})}}
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "cut"
+    CATEGORY = "DEAS/internal"
+
+    def cut(self, image, exact_size):
+        top, left, height, width = exact_window(exact_size, image.shape[2], image.shape[1])
+        return (image[:, top:top + height, left:left + width, :],)
+
+
 def encode_stream(decode, shape, output_path, helper, *, container_name, encoder,
                   frame_rate, bit_depth, quality, audio=None, audio_encoder=None,
                   audio_bitrate='192k', metadata=None, interrupt=lambda: None,
                   crop_to_audio=False, save_first_frame=False, save_last_frame=False,
-                  metadata_strict=True, on_warning=None, working_memory=0):
+                  metadata_strict=True, on_warning=None, working_memory=0, window=None):
     """Decode anew for this attempt; publish only validated output, never overwrite.
 
     With metadata_strict False a metadata-tag round-trip problem is reported through
     on_warning and the file is still published; every other check stays fatal. Set
     DEAS_H3_KEEP_FAILED=1 to keep a rejected stage file next to the intended output for
     diagnosis (off by default: that file can be gigabytes).
+
+    `window` (exact_window) is the part of every decoded frame that is written; None writes all of it.
     """
     import av
     import torch
@@ -241,6 +283,8 @@ def encode_stream(decode, shape, output_path, helper, *, container_name, encoder
         raise FileExistsError(target)
     shape = tuple(shape)
     FrameSink(shape, lambda frame: None, interrupt)
+    top, left, height, width = window or (0, 0, shape[3], shape[4])
+    written = (*shape[:3], height, width)
     rate = helper._rate(frame_rate)
     if rate <= 0 or bit_depth not in (8, 10):
         raise ValueError('Invalid video rate or bit depth')
@@ -261,7 +305,7 @@ def encode_stream(decode, shape, output_path, helper, *, container_name, encoder
             options = {'movflags': '+faststart+use_metadata_tags', 'movie_timescale': '48000'} if container_name == 'MP4' else {'loop': '0'} if container_name == 'Animated WebP' else {}
             output = _codec(av.open, str(stage), 'w', format=helper.FORMAT_NAMES[container_name], options=options)
             helper._metadata(output, _container_tags(container_name, metadata))
-            video = _codec(helper._configure_video_stream, output, encoder, shape[4], shape[3], frame_rate, bit_depth, quality, configuration=True)
+            video = _codec(helper._configure_video_stream, output, encoder, width, height, frame_rate, bit_depth, quality, configuration=True)
             video.codec_context.thread_count = 1
             audio_stream = None
             if audio is not None and audio_encoder:
@@ -272,6 +316,7 @@ def encode_stream(decode, shape, output_path, helper, *, container_name, encoder
                 interrupt()
                 if encoded >= count:
                     return
+                frame = frame[top:top + height, left:left + width]
                 if shutil.disk_usage(directory).free <= frame.numel() * 4:
                     raise OSError(errno.ENOSPC, 'Disk exhausted during H3 export')
                 if bit_depth == 10:
@@ -302,7 +347,7 @@ def encode_stream(decode, shape, output_path, helper, *, container_name, encoder
             _codec(output.close)
             output = None
             try:
-                problems = _validate_video(stage, shape, count, rate, audio, audio_encoder,
+                problems = _validate_video(stage, written, count, rate, audio, audio_encoder,
                                           metadata, interrupt, metadata_strict=metadata_strict,
                                           container_name=container_name)
             except ValidationFailure as error:
@@ -726,7 +771,7 @@ def decode_wan_stream(model, latent, sink, interrupt, count_cache):
 def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate, quality,
             save_metadata, filename_prefix, save_output, crop_to_audio, audio_codec, audio_bitrate,
             save_first_frame, save_last_frame, seed, prompt, extra_pnginfo, interrupt,
-            log_tag='DEAS H3 Streaming Video Save', working_memory=0):
+            log_tag='DEAS H3 Streaming Video Save', working_memory=0, exact_size=''):
     """Encode `decode(sink)` with the house codec/container candidates and publish the first
     validated file under the house naming; returns the node result (empty IMAGE, filename).
 
@@ -735,7 +780,9 @@ def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate,
     import folder_paths
     output_dir = folder_paths.get_output_directory() if save_output else folder_paths.get_temp_directory()
     prefix = house._format_filename_prefix(filename_prefix, seed=seed)
-    directory, name, counter, subfolder, _ = folder_paths.get_save_image_path(prefix, output_dir, shape[4], shape[3])
+    window = exact_window(exact_size, shape[4], shape[3]) if exact_size else (0, 0, shape[3], shape[4])
+    height, width = window[2:]
+    directory, name, counter, subfolder, _ = folder_paths.get_save_image_path(prefix, output_dir, width, height)
     metadata = house._metadata_file(prompt, extra_pnginfo) if save_metadata else None
     available = house._available_encoders()
     errors, refused = [], None
@@ -773,7 +820,7 @@ def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate,
                 crop_to_audio=False if animated else crop_to_audio,
                 save_first_frame=save_first_frame, save_last_frame=save_last_frame,
                 metadata_strict=not lenient_metadata or bool(animated),
-                working_memory=working_memory,
+                working_memory=working_memory, window=window,
                 on_warning=lambda note: print(f'[{log_tag}] WARN published '
                                               f'without full container provenance: {note}',
                                               flush=True))
@@ -797,15 +844,15 @@ def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate,
         mime = animated[2] if animated else {'MP4': 'video/mp4', 'WebM': 'video/webm', 'MKV': 'video/x-matroska'}[target]
         asset = {'filename': path.name, 'subfolder': subfolder, 'type': output_type,
                  'format': mime, 'codec': selected, 'bit_depth': active_depth,
-                 'container': target, 'width': shape[4], 'height': shape[3], 'fps': frame_rate}
+                 'container': target, 'width': width, 'height': height, 'fps': frame_rate}
         ui = {'images': [{'filename': Path(endpoint).name, 'subfolder': subfolder,
-              'type': output_type, 'format': 'image/png', 'width': shape[4], 'height': shape[3]}
+              'type': output_type, 'format': 'image/png', 'width': width, 'height': height}
               for endpoint in exports]}
         if animated:
             ui['images'].insert(0, asset)
         else:
             ui['gifs'] = [asset]
-        return {'ui': ui, 'result': (torch.empty((0, shape[3], shape[4], 3)), str(path))}
+        return {'ui': ui, 'result': (torch.empty((0, height, width, 3)), str(path))}
     if refused is not None:
         raise MemoryError(f'No encoder fits in free RAM. The lightest: {refused}. Choose a smaller output '
                           'size or close other programs. Tried: ' + ' | '.join(errors)) from refused
@@ -822,6 +869,7 @@ class DEAS_H3StreamVideoSave:
             required.pop(name)
         schema['required'] = {'samples': ('LATENT', {'lazy': True}), 'vae': ('VAE',), 'audio_vae': ('VAE',), **required}
         schema['optional'].pop('audio')
+        schema['optional']['exact_size'] = ('STRING', {'default': ''})
         schema['optional']['baseline'] = ('STRING', {'default': '', 'forceInput': True})
         return schema
 
@@ -842,7 +890,7 @@ class DEAS_H3StreamVideoSave:
                 quality, save_metadata, filename_prefix, save_output, crop_to_audio=False,
                 audio_codec='Auto', audio_bitrate='192k', log_level='Standard',
                 save_first_frame=False, save_last_frame=False, seed=None, prompt=None,
-                extra_pnginfo=None, free_memory_if_needed=False, baseline=''):
+                extra_pnginfo=None, free_memory_if_needed=False, baseline='', exact_size=''):
         import torch
         import folder_paths
         import comfy.model_management as mm
@@ -915,7 +963,7 @@ class DEAS_H3StreamVideoSave:
                        crop_to_audio=crop_to_audio, audio_codec=audio_codec,
                        audio_bitrate=audio_bitrate, save_first_frame=save_first_frame,
                        save_last_frame=save_last_frame, seed=seed, prompt=prompt,
-                       extra_pnginfo=extra_pnginfo, interrupt=check_export)
+                       extra_pnginfo=extra_pnginfo, interrupt=check_export, exact_size=exact_size)
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
@@ -1107,6 +1155,7 @@ class DEAS_LTXStreamVideoSave:
             required.pop(name)
         schema['required'] = {'samples': ('LATENT', {'lazy': True}), 'vae': ('VAE',), 'audio_vae': ('VAE',), **required}
         schema['optional'].pop('audio')
+        schema['optional']['exact_size'] = ('STRING', {'default': ''})
         schema['optional']['baseline'] = ('STRING', {'default': '', 'forceInput': True})
         schema['optional']['source_audio'] = ('AUDIO',)
         return schema
@@ -1147,7 +1196,7 @@ class DEAS_LTXStreamVideoSave:
                 quality, save_metadata, filename_prefix, save_output, crop_to_audio=False,
                 audio_codec='Auto', audio_bitrate='192k', log_level='Standard',
                 save_first_frame=False, save_last_frame=False, seed=None, prompt=None,
-                extra_pnginfo=None, free_memory_if_needed=False, baseline='', source_audio=None):
+                extra_pnginfo=None, free_memory_if_needed=False, baseline='', source_audio=None, exact_size=''):
         import torch
         import folder_paths
         import comfy.model_management as mm
@@ -1221,7 +1270,7 @@ class DEAS_LTXStreamVideoSave:
                        audio_bitrate=audio_bitrate, save_first_frame=save_first_frame,
                        save_last_frame=save_last_frame, seed=seed, prompt=prompt,
                        extra_pnginfo=extra_pnginfo, interrupt=check_export,
-                       working_memory=self._working_memory(shape))
+                       working_memory=self._working_memory(shape), exact_size=exact_size)
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
@@ -1258,6 +1307,7 @@ class DEAS_WanStreamVideoSave:
         schema['required'] = {'samples': ('LATENT', {'lazy': True}), 'vae': ('VAE',), **required}
         # Wan rows are video-only: no audio lane exists, so neither audio_vae nor an audio input rides.
         schema['optional'].pop('audio')
+        schema['optional']['exact_size'] = ('STRING', {'default': ''})
         return schema
 
     RETURN_TYPES = ('IMAGE', 'STRING')
@@ -1273,7 +1323,7 @@ class DEAS_WanStreamVideoSave:
                 quality, save_metadata, filename_prefix, save_output, crop_to_audio=False,
                 audio_codec='Auto', audio_bitrate='192k', log_level='Standard',
                 save_first_frame=False, save_last_frame=False, seed=None, prompt=None,
-                extra_pnginfo=None, free_memory_if_needed=False):
+                extra_pnginfo=None, free_memory_if_needed=False, exact_size=''):
         import torch
         import folder_paths
         import comfy.model_management as mm
@@ -1338,15 +1388,15 @@ class DEAS_WanStreamVideoSave:
                        crop_to_audio=crop_to_audio, audio_codec=audio_codec,
                        audio_bitrate=audio_bitrate, save_first_frame=save_first_frame,
                        save_last_frame=save_last_frame, seed=seed, prompt=prompt,
-                       extra_pnginfo=extra_pnginfo, interrupt=check_export)
+                       extra_pnginfo=extra_pnginfo, interrupt=check_export, exact_size=exact_size)
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
         return float('nan')
 
 
-NODE_CLASS_MAPPINGS = {'DEAS_LTXSourceVideo': DEAS_LTXSourceVideo, 'DEAS_LTXSourceSound': DEAS_LTXSourceSound, 'DEAS_LTXRelayWindow': DEAS_LTXRelayWindow, 'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_LTX25StreamVideoSave': DEAS_LTX25StreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
-NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_LTXSourceVideo': 'DEAS LTX Source Clip', 'DEAS_LTXSourceSound': 'DEAS LTX Keep Source Sound', 'DEAS_LTXRelayWindow': 'DEAS LTX Relay Window', 'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_LTX25StreamVideoSave': 'DEAS LTX 2.5 Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
+NODE_CLASS_MAPPINGS = {'DEAS_ExactSize': ExactSize, 'DEAS_LTXSourceVideo': DEAS_LTXSourceVideo, 'DEAS_LTXSourceSound': DEAS_LTXSourceSound, 'DEAS_LTXRelayWindow': DEAS_LTXRelayWindow, 'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_LTX25StreamVideoSave': DEAS_LTX25StreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
+NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_ExactSize': 'DEAS Exact Output Size', 'DEAS_LTXSourceVideo': 'DEAS LTX Source Clip', 'DEAS_LTXSourceSound': 'DEAS LTX Keep Source Sound', 'DEAS_LTXRelayWindow': 'DEAS LTX Relay Window', 'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_LTX25StreamVideoSave': 'DEAS LTX 2.5 Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
 
 
 class FrameSink:

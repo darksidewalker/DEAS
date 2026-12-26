@@ -545,7 +545,10 @@ impl Jobs {
             let own = (u64::from(width), u64::from(height));
             let known = match sibling_video_size(job, image) {
                 Some(size) => vec![size],
-                None => crate::jobs_video_post::processed_sizes(&job.plan.intent),
+                None => crate::jobs_video_post::processed_sizes(&job.plan.intent)
+                    .into_iter()
+                    .map(|size| crate::exact_size::saved(&job.plan.intent, size))
+                    .collect(),
             };
             match known.first() {
                 Some(first) if !known.contains(&own) => (Some(first.0), Some(first.1)),
@@ -577,6 +580,15 @@ impl Jobs {
                 job.plan.intent["width"].as_u64(),
                 job.plan.intent["height"].as_u64(),
             )
+        };
+        // The cut is the saver's; a clip's own first/last frame above was measured on its saved file.
+        let measured = job.plan.intent.get("videoPost").is_some() && image["role"] != "original";
+        let (expected_width, expected_height) = match (expected_width, expected_height) {
+            (Some(w), Some(h)) if !measured => {
+                let (w, h) = crate::exact_size::saved(&job.plan.intent, (w, h));
+                (Some(w), Some(h))
+            }
+            other => other,
         };
         if width == 0
             || height == 0

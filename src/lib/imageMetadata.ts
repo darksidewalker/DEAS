@@ -82,7 +82,7 @@ export interface GenerationSettings {
  media?:'video';frames?:number;frameRate?:number;sigmas?:number[];
  /** What the graph's own wiring says about the other video settings and the stages after sampling. */
  video?:VideoStages;
- positive?:string;negative?:string;checkpoint?:string;seed?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;width?:number;height?:number;
+ positive?:string;negative?:string;checkpoint?:string;seed?:number;steps?:number;cfg?:number;sampler?:string;scheduler?:string;width?:number;height?:number;/** The saved size when the savers cut the rendered picture to it. */ exactSize?:{width:number;height:number};
  loras?:{name:string;strength:number}[];
  /** Split-loader components read from the literal CLIP/VAE loaders feeding the sampler. */
  textEncoder?:string;textEncoder2?:string;vae?:string;
@@ -334,13 +334,14 @@ function comfy(graph:Record<string,unknown>):GenerationSettings|null {
    if(isWildcardRules(candidate))wildcard=candidate;else wildcardSkipped.push('wildcard');
   }
  }
+ const cut=nodes.map(n=>/^(\d+)x(\d+)@\d+x\d+$/.exec(String(inputs(n).exact_size??''))).find(Boolean),exactSize=cut?{width:Number(cut[1]),height:Number(cut[2])}:undefined;
  const skipped=[...lyingSigmaSkipped,...slgSkipped,...dialSkipped,...regionSkipped,...wildcardSkipped,...stageSkipped];
  return {positive:textOf(positive),negative:textOf(negative),checkpoint,skipLayers:checkpoint?skipLayers:undefined,
   seed:num(custom?inputs(node(i.noise)).noise_seed:i.seed??i.noise_seed),
   steps:custom?(sigmas?sigmas.length-1:['BasicScheduler','Flux2Scheduler'].includes(String(kind(schedule)))?num(z.steps):undefined):num(i.steps),
   cfg:custom?(kind(guider)==='CFGGuider'?num(g.cfg):undefined):num(i.cfg),
   sampler:str(custom?inputs(samplerNode).sampler_name:i.sampler_name),scheduler:str(custom?kind(schedule)==='BasicScheduler'?z.scheduler:undefined:i.scheduler),sigmas,lyingSigma,multiPass,
-  width:num(resized?.width??latent.width??director.width),height:num(resized?.height??latent.height??director.height),loras:checkpoint&&completeLoras?loras:undefined,
+  width:num(resized?.width??latent.width??director.width),height:num(resized?.height??latent.height??director.height),...(exactSize?{exactSize}:{}),loras:checkpoint&&completeLoras?loras:undefined,
   textEncoder,textEncoder2,vae,dials,dialStart,regions,wildcard,inputImage,denoise:inputImage?num(i.denoise):undefined,upscaleModel,
   ...(video?{media:'video' as const,frames:num(latent.length)??h3Frames,frameRate,...(stages&&Object.keys(stages).length?{video:stages}:{}),skipped:['video.intent',...skipped]}:skipped.length?{skipped}:{}),
  };

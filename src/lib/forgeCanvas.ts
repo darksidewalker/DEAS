@@ -73,7 +73,7 @@ export function resolveForgeCanvas(
     return { choice, error: 'forge.canvas.invalid' };
   }
   // A fixed Settings canvas supplies the pixel budget, not a ratio override.
-  const fixed = context.resolution === 'fixed';
+  const fixed = context.resolution === 'fixed' || context.resolution === 'exact';
   const canvas = canonical === 'auto'
     ? { width: effective.width, height: effective.height }
     : canvasSize(canonical, fixed ? 'custom' : context.resolution, custom,

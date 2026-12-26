@@ -13,6 +13,7 @@
 - **Fixed: a song of ACE Music V1 Flash could not be made again from Recent generation history**: Run stayed blocked with *music intent* until something was changed.
 - **Added: as few scenes as possible.** *Suggest the plan* and the cut of a music video now make the fewest scenes, each up to 15 seconds, unless you choose otherwise. The planner is asked once more when it makes too many.
 - **Added: film and music end together.** With your own music the plan is fitted to its length. In a music video you can change every scene's length, add or remove scenes, and the others make up for it. **Fit to the music** corrects the rest.
+- **Added: exact output sizes** for pictures, videos and Movie Maker: *720p*, *1080p*, *1440p* and *4K exact* in **Resolution**, or any even width × height. The model renders the next larger size it can, and the few pixels too many are cut off when saving, without rescaling: real 1920×1080 instead of 1920×1088. Restart the backend once. See [Studio](STUDIO.md).
 - **Fixed: the aspect ratio list was out of order**, with 7:9 and 9:7 behind *Custom*. It now goes from square to wide, landscape before portrait, and *Custom* is last. Saved choices stay as they are.
 - **Fixed: dials set in Generate silently steered Movie Maker's scenes.** Scenes now use only the movie's dials.
 - **Fixed: global search failed** because one Movie Maker entry pointed to a missing text (only in this unreleased version).

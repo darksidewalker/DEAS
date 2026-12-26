@@ -9998,3 +9998,43 @@ fn refine_on_a_family_scheduler_runs_only_the_tail_its_denoise_asks_for() {
         assert!(compile(&i).unwrap_err().contains("refine steps"));
     }
 }
+
+#[tokio::test]
+async fn an_exact_size_reaches_the_savers_and_needs_the_updated_backend() {
+    let mut video = crate::jobs_video::tests::h3();
+    video["width"] = json!(1920);
+    video["height"] = json!(1088);
+    let mut i = intent();
+    i["width"] = json!(1920);
+    i["height"] = json!(1088);
+    let plain = compile(&i).unwrap();
+    for row in [&mut i, &mut video] {
+        let before = compile(row).unwrap();
+        row["exactSize"] = json!({"width":1920,"height":1080});
+        // Every stage works on the whole canvas; only the savers learn the size.
+        assert_eq!(compile(row).unwrap(), before);
+    }
+    for installed in [true, false] {
+        let mut info = nodes();
+        if installed {
+            info["DEAS_ExactSize"] = json!({});
+        }
+        let (base, task) = server(move |_, _| (200, info.to_string())).await;
+        let result = Jobs::default().prepare(base, i.clone()).await;
+        if installed {
+            let plan = result.unwrap();
+            assert_eq!(plan["intent"]["exactSize"]["height"], 1080);
+            assert_eq!(plan["graph"]["7"]["inputs"]["images"], json!(["XS7", 0]));
+            assert_eq!(
+                plan["graph"]["XS7"],
+                json!({"class_type":"DEAS_ExactSize","inputs":{
+                    "image":plain["7"]["inputs"]["images"],"exact_size":"1920x1080@1920x1088"}})
+            );
+        } else {
+            assert!(result.unwrap_err().contains("Restart the backend once"));
+        }
+        task.abort();
+    }
+    i["exactSize"]["height"] = json!(1000);
+    assert!(compile(&i).unwrap_err().contains("exactSize"));
+}

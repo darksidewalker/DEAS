@@ -1,5 +1,13 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Exact output sizes (P-10, 0.4.35, 2026-12-26)
+
+- **Real savers, throwaway ComfyUI on the CPU** (owned Core, node pack, the three DEAS adapters; no GPU): 1920×1088 pictures through `DEAS_ExactSize` gave 1920×1080 from `SaveImage` and from `DaSiWa_EnhancedVideoCombine` in H.264 8 bit and H.265 10 bit, with first and last frame pictures. 320×192 saved as 320×180: the Original; 640×360 from `DEAS_VideoPostStreamSave` with a real 2× upscale model; 320×180 from `DEAS_WanStreamVideoSave` with the real Wan 2.1 VAE. Sizes and frame counts by FFprobe.
+- **Writer:** in H.264 8 bit and H.265 10 bit no row outside the cut reaches the file (white border rows, decoded back). The other DEAS savers use the same writer; their input is tested, not run with a model.
+- **Same eight size cases** in Python, Rust and TypeScript, among them 1280×720 → Regenerate 1920×1080.
+- **Gates**: Python adapter suites, typecheck, core, Rust 2,877 passed, Clippy (Linux), full UI run 3,354 passed in two of three runs; one or two changing, unrelated tests fail now and then, also without this change.
+- **Not checked:** a real generation on the graphics card, NVENC, Windows, native clicks.
+
 ## Music video: lips in time with the song (0.4.35, 2026-12-26)
 
 The owner saw that the first test film was a bit off. Measured: the sound MiniMax H3 made with the picture against the same seconds of the song, in windows of 3 s (cross-correlation; 40 s of one song, RefMod singer, 832x480, 8 steps, v6 GXS3 turbo int8, one 32 GB graphics card).
