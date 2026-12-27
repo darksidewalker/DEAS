@@ -197,6 +197,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [D-14](#d-14--windows-output-publication-fix) | Windows output publication fix | ACCEPT | WIN, OWNER | §4.11 |
 | [D-15](#d-15--canvas-law-the-family-grid-as-the-wall) | Canvas law: the family grid as the wall | SLICE | GPU | §4.11 |
 | [D-16](#d-16--native-llm-transport-sends-fields-xai-grok-rejects) | Native LLM transport sends fields xAI Grok rejects | DEFECT | OWNER | §4.11 |
+| [D-17](#d-17--upstream-watch-qwen-image-21-prefix-cache-119) | Upstream watch: Qwen Image 2.1 prefix cache (#119) | DEFECT | UPSTREAM, OWNER | §4.11 |
 | [A-01](#a-01--automatic-audio-enhanced-output-naming) | Automatic audio-enhanced output naming | ACCEPT | NATIVE, WIN | §4.12 |
 | [A-02](#a-02--audio-modelengine-install-freeze) | Audio model/engine Install freeze | DEFECT | NATIVE, WIN, OWNER | §4.12 |
 | [A-03](#a-03--audio-enhancement-for-studio-post-processing-and-tve) | Audio enhancement for Studio post-processing and TVE | ACCEPT | GPU, OWNER, WIN | §4.12 |
@@ -2008,6 +2009,29 @@ no exFAT volume (D: is FAT32, 4 GiB per-file limit). [verification](VERIFICATION
 Acceptance:
 
 - [ ] Owner run against a real xAI key: Chat, Prompt Forge and Describe with a positive presence penalty.
+
+#### D-17 · Upstream watch: Qwen Image 2.1 prefix cache (#119)
+
+**Type:** DEFECT · **Needs:** UPSTREAM, OWNER
+
+**Status: avoided in DEAS since 0.4.31; the fault itself is in ComfyUI and open there (checked 2026-12-27).** [#119](https://github.com/darksidewalker/DEAS/issues/119): damaged Qwen Image 2.1 pictures above about 1 MP, without an error, with ComfyUI 0.49 and 0.50.
+
+Cause, measured upstream ([ComfyUI#18685](https://github.com/Comfy-Org/ComfyUI/issues/18685)): with the cache on *auto* and dynamic VRAM, `PrefixCache.layer` in `comfy/ldm/qwen_image21/model.py` drops the offload stream that `pin_modules()` returns, so a page can be overwritten while the card still reads it. Proposed fix: [ComfyUI#18686](https://github.com/Comfy-Org/ComfyUI/pull/18686). Earlier report: [ComfyUI#18469](https://github.com/Comfy-Org/ComfyUI/issues/18469).
+
+`jobs.rs::qwen21_cache` sets the cache to `gpu`, or `cpu` below 24 GB, for every Qwen Image 2.1 picture DEAS makes. Workflows run in the Comfy tab still use *auto* unless they contain the **Qwen Image 2.1 Cache** node.
+
+**Check back at every DEAS session until it is fixed:**
+
+```
+gh pr view 18686 --repo Comfy-Org/ComfyUI --json state,mergedAt; gh issue view 18685 --repo Comfy-Org/ComfyUI --json state,closedAt
+```
+
+Another pull request may bring the fix, so a closed issue counts too. Then:
+
+- [ ] UPSTREAM: the fix is merged; note the commit and the first ComfyUI version that has it.
+- [ ] Tell the reporter on #119 which version that is.
+- [ ] OWNER: keep or remove the workaround. Remove it only when older ComfyUI versions no longer matter (**Back to previous ComfyUI** still leads to 0.49 and 0.50), or apply it to the affected versions only.
+- [ ] The reporter confirms clean pictures above 1024×1024 with DEAS 0.4.32 or newer. Open point: he saw no change with dynamic VRAM off, which did help upstream.
 
 ### 4.12 Audio enhance across audio pipelines
 
