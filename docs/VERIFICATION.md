@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.4.37 (published)
+
+GitHub release `v0.4.37` (Latest), source commit `c94dc4032086cfed5648cdfd231e9d3f49d26699`, built locally with `build-linux.sh --release`, unsigned, without hosted CI. Glibc floor 2.39. The published files were downloaded again and match `SHA256SUMS`.
+
+- `deas-linux-amd64` `17d9c34a9a49048f17415b38b06ad8021063debe31753b8583739d409cbad74a`
+- `deas.exe` `801d2bc8603b556020a41ce57ece257c022b67c1443127fefe7b6292f5198be4`
+- `deas-linux-amd64.tar.gz` `2e2a41982f6d8c20e73f4059de12313ca92dab7f71014badcf0847fb6c777683`
+- `deas-windows-amd64.7z` `e3851609e4dc565cd64b6d4b6d5c5a5036fec5db1df0d3f3ec1bb8f52fcc1a3e`
+- `BUILD-MANIFEST.json` `f54877bb7ccc7e56d2fb5789047b64d2bb91d2b13ea17349e2b37a146af3debf`
+- `SHA256SUMS` `e4b181488ca435a6e51fcb0c7d215115f03b315dffbf27c6776e15ddb6c49517`
+
+**Launched before publishing:** Linux with an empty profile, main window with content. **Windows was not launched:** the test PC was not reachable. Open for it: start, the Comfy tab behind the request guard, video playback and the video start choice.
+
+**Gates:** Rust serial 2,897 passed on the native source of `9abddfdf` (no native change after it); interface 3,395 of 3,396 on the source of `b0051b51`, the one failure (`Workbench.regions`) passed alone; core 416; typecheck; Clippy for Linux and for the Windows target. After that only release documents changed. The owner used the Comfy tab and played videos in the real Linux app with an earlier 0.4.37 build.
+
 ## Finished-video start and local model reasons (0.4.37, 2026-12-27)
 
 User report: a Gemma 4 GGUF in `llm` was not recognised, and finished videos start with sound.
