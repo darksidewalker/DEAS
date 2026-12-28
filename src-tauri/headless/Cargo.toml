@@ -1,0 +1,13 @@
+[package]
+name = "deas-headless"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+description = "The part of Tauri's API the DEAS services use, without a window"
+edition = "2021"
+publish = false
+
+[dependencies]
+deas-headless-macros = { path = "macros" }
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }

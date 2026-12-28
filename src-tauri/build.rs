@@ -1,4 +1,11 @@
 fn main() {
+    // The server build has no window, no bundled interface and no Tauri permissions.
+    #[cfg(feature = "desktop")]
+    desktop();
+}
+
+#[cfg(feature = "desktop")]
+fn desktop() {
     // On Windows MSVC hosts, embed the Common Controls v6 manifest via the linker
     // so `--lib` test executables also receive it (`rfd` imports
     // `comctl32.dll!TaskDialogIndirect`, which requires ComCtl32 v6), while

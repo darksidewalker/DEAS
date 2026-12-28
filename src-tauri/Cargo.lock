@@ -867,6 +867,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "claxon",
+ "deas-headless",
  "dunce",
  "flate2",
  "futures-util",
@@ -899,6 +900,20 @@ dependencies = [
  "windows-sys 0.59.0",
  "zip",
 ]
+
+[[package]]
+name = "deas-headless"
+version = "0.1.0"
+dependencies = [
+ "deas-headless-macros",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "deas-headless-macros"
+version = "0.1.0"
 
 [[package]]
 name = "defmt"

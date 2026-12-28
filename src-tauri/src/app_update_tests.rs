@@ -1,7 +1,7 @@
 use super::*;
 use std::io::Write;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 #[test]
 fn tauri_restart_launches_atomically_replaced_scratch_executable() {
     use std::{

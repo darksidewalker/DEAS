@@ -6,7 +6,8 @@
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
     "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build"
+    "beforeBuildCommand": "npm run build",
+    "features": ["desktop"]
   },
   "app": {
     "windows": [{"label":"main","create":false,"title":"DEAS — Dark Engine AI Studio","width":1440,"height":960,"minWidth":960,"minHeight":640}],

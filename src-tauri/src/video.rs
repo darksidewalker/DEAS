@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tauri::Manager;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 #[path = "video_linux.rs"]
 mod linux;
 #[path = "video_pair.rs"]
@@ -120,7 +120,7 @@ impl Action {
         }
     }
 }
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(all(target_os = "linux", feature = "desktop"), test))]
 fn output_url(
     base: &str,
     filename: &str,
@@ -146,7 +146,7 @@ fn output_url(
         .append_pair("type", kind);
     Ok(url)
 }
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(all(target_os = "linux", feature = "desktop"), test))]
 fn local_path(path: &str) -> Result<std::path::PathBuf, String> {
     let p = std::path::Path::new(path);
     if !p.is_absolute() || !matches!(crate::media::media_kind(path), Some("video" | "audio")) {
@@ -160,7 +160,7 @@ fn local_path(path: &str) -> Result<std::path::PathBuf, String> {
     }
     Ok(p)
 }
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 async fn on_main<T: Send + 'static>(
     _app: &tauri::AppHandle,
     f: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -187,7 +187,7 @@ pub async fn native_video_open(
     // A second local video shown against `source` (A) as B, on the same clock.
     compare: Option<String>,
 ) -> Result<Value, String> {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", feature = "desktop")))]
     if let Source::Preview {
         ref job_id,
         revision,
@@ -243,12 +243,12 @@ async fn open_inner(
     if window.label() != "main" || uuid::Uuid::parse_str(&id).is_err() {
         return Err("Invalid video owner".into());
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", feature = "desktop")))]
     {
         let _ = (source, auto_play, repeat, muted, compare);
         Err("Native video is Linux-only".into())
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     {
         let pending = Pending::start(&id)?;
         let mut cancelled = pending.cancelled.clone();
@@ -259,7 +259,7 @@ async fn open_inner(
     }
 }
 /// A local file the page may show.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 fn scoped_path(app: &tauri::AppHandle, path: &str) -> Result<std::path::PathBuf, String> {
     let path = local_path(path)?;
     if !app.asset_protocol_scope().is_allowed(&path) {
@@ -268,7 +268,7 @@ fn scoped_path(app: &tauri::AppHandle, path: &str) -> Result<std::path::PathBuf,
     Ok(path)
 }
 /// Inspects both videos of a comparison off the UI thread.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 async fn prepare_pair(a: std::path::PathBuf, b: std::path::PathBuf) -> Result<pair::Pair, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let read = |p: &std::path::Path| {
@@ -283,7 +283,7 @@ async fn prepare_pair(a: std::path::PathBuf, b: std::path::PathBuf) -> Result<pa
     .await
     .map_err(|_| "Video inspection stopped".to_string())?
 }
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 #[allow(clippy::too_many_arguments)]
 async fn prepare_video(
     window: &tauri::WebviewWindow,
@@ -403,42 +403,42 @@ async fn update_inner(
         notice(&id, "temporal-preview", true);
         return Ok(Value::Null);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     if matches!(action, Action::Close) {
         Pending::cancel(&id);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     {
         on_main(window.app_handle(), move || linux::update(&id, action)).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", feature = "desktop")))]
     {
         let _ = (window, id);
         Err("Native video is Linux-only".into())
     }
 }
 pub fn install(app: &tauri::AppHandle) {
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     if linux::install(app).is_err() {
         notice("shell", "install", true);
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(all(target_os = "linux", feature = "desktop")))]
     let _ = app;
 }
 pub fn shutdown() {
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     linux::shutdown();
 }
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 static PENDING: std::sync::Mutex<
     std::collections::BTreeMap<String, tokio::sync::watch::Sender<bool>>,
 > = std::sync::Mutex::new(std::collections::BTreeMap::new());
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 struct Pending {
     id: String,
     cancelled: tokio::sync::watch::Receiver<bool>,
 }
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 impl Pending {
     fn start(id: &str) -> Result<Self, String> {
         let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -458,7 +458,7 @@ impl Pending {
         }
     }
 }
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 impl Drop for Pending {
     fn drop(&mut self) {
         PENDING
@@ -467,7 +467,7 @@ impl Drop for Pending {
             .remove(&self.id);
     }
 }
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(all(target_os = "linux", feature = "desktop"), test))]
 fn check_signature(path: &std::path::Path) -> Result<(), String> {
     use std::io::Read;
     let mut header = [0; 64];
@@ -550,7 +550,7 @@ mod tests {
         assert!(check_signature(file.path()).is_ok());
         assert!(local_path(file.path().to_str().unwrap()).is_ok());
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     #[test]
     fn cancelling_a_pending_open_is_scoped_and_releases_its_slot() {
         let id = uuid::Uuid::new_v4().to_string();

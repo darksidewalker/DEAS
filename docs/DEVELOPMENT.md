@@ -120,3 +120,19 @@ Development does not install models, alter existing ComfyUI environments or stop
 ## Contributor contracts
 
 Read [project rules](PROJECT-RULES.md), [ComfyUI rules](COMFYUI-RULES.md), [the plan](PLAN.md), [changelog](CHANGELOG.md) and [credits](CREDITS.md). Native changes need Cargo tests/fmt/strict Clippy/build alongside frontend gates. Browser fixtures are not native acceptance; costly model runs require explicit scope and must never restart user services.
+
+## Server build without a window (in development)
+
+`deas-server` runs the same Rust services as the desktop app without a display, GTK or WebView ([plan B-01](PLAN.md#b-01--host-owned-remote-browser-interface-and-deas-api)). It has no browser interface yet and opens no public port; the Agent API listens on loopback when its settings enable it.
+
+```bash
+cd src-tauri
+cargo build --no-default-features --features server --bin deas-server
+cargo test --no-default-features --features server
+```
+
+- The features `desktop` (default) and `server` exclude each other. Run the tests of both after a change in shared Rust code.
+- In the server build, `src-tauri/headless` takes the place of the `tauri` crate and offers only what the services use. Services keep writing `tauri::AppHandle`, `tauri::State` and `#[tauri::command]`. Put desktop-only code behind `#[cfg(feature = "desktop")]`.
+- Add shared state and start or stop steps in `src/host.rs`, so that both hosts get them.
+- On Linux the program needs `libdbus-1` (for the keyring). Without a keyring service, saved keys are reported as unavailable.
+- The settings tests refuse a world-writable temporary folder; set `TMPDIR` to a private one if they name `/tmp`.

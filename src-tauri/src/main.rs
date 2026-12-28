@@ -12,36 +12,11 @@ fn main() {
     #[cfg(target_os = "linux")]
     linux_startup::provide_gstreamer_plugins();
 
-    tauri::Builder::default()
+    deas::manage_services!(tauri::Builder::default())
         .setup(|app| {
             use tauri::Manager;
-            // The shared Engine Arc is the only authority admissions may consult for owned
-            // backends and environments.
-            deas::bind_resource_authority(app.state::<deas::install::Engine>().inner().clone());
             deas::cleanup_previous_update();
-            match app.path().app_data_dir() {
-                Ok(path) => {
-                    // Central Logs survive a restart: read the previous session's tail back, then
-                    // mirror every entry into <app data>/deas-log.jsonl (issue #69).
-                    deas::logs::attach_data_dir(&path);
-                    deas::media_index::attach(&path);
-                    deas::logs::push(
-                        deas::logs::Source::Deas,
-                        "INFO: Logs session start; the log file in the DEAS data folder is read back and appended, so a restart keeps earlier diagnostics",
-                    );
-                    app.state::<deas::jobs::Jobs>().initialize_history(&path);
-                    app.state::<deas::downloads::DownloadEngine>().attach(&path);
-                    // The in-app VRAM free toggle seeds from the guard file at boot —
-                    // the same file the panel writes and the runtime seam flips; an
-                    // absent or refused file leaves the shipped default (off).
-                    deas::agent_api::init_free_on_render(&path);
-                    deas::agent_api::start_if_enabled(app.handle(), &path);
-                }
-                Err(_) => app
-                    .state::<deas::jobs::Jobs>()
-                    .initialize_history_unavailable(),
-            }
-            deas::monitoring::spawn_job_sampler(app.state::<deas::jobs::Jobs>().inner().clone());
+            deas::host::start(app.handle(), app.path().app_data_dir().ok().as_deref());
             let config = app.config().app.windows[0].clone();
             let mut bridge = String::new();
             #[cfg(debug_assertions)]
@@ -85,13 +60,6 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .manage(deas::install::Engine::default())
-        .manage(deas::FolderOperations::default())
-        .manage(deas::jobs::Jobs::default())
-        .manage(deas::projects::Projects::default())
-        .manage(deas::auth::AuthState::default().restore_saved())
-        .manage(deas::downloads::DownloadEngine::default())
-        .manage(deas::ModelScanEngine::default())
         .invoke_handler(tauri::generate_handler![
             deas::spellcheck::native_spellcheck_status,
             deas::spellcheck::native_spellcheck_install,
@@ -402,11 +370,7 @@ fn main() {
                 event,
                 tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
             ) {
-                app.state::<deas::jobs::Jobs>().cancel_audio_stages();
-                deas::native_audio_enhance_install_cancel();
-                deas::audio_enhance::shutdown();
-                app.state::<deas::install::Engine>().shutdown_backend();
-                let _ = app.state::<deas::downloads::DownloadEngine>().cancel();
+                deas::host::stop(app);
             }
         });
 }

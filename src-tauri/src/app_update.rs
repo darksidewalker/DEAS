@@ -868,6 +868,7 @@ fn unsupported(newer: Option<String>) -> Result<bool, String> {
 }
 
 /// `true`: replaced, restart authorized after pending work completes. `false`: no newer release.
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub async fn native_app_update(
     app: tauri::AppHandle,
@@ -1205,6 +1206,7 @@ fn prune_docs(docs: &std::path::Path, written: &HashSet<String>) -> Result<(), S
 }
 
 /// Only a successful, confirmed replacement authorizes restarting this process.
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub fn native_app_restart(
     app: tauri::AppHandle,

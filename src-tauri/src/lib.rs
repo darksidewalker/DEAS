@@ -1,3 +1,13 @@
+#[cfg(all(feature = "desktop", feature = "server"))]
+compile_error!("choose one host: build the server with --no-default-features --features server");
+#[cfg(not(any(feature = "desktop", feature = "server")))]
+compile_error!("choose a host: the feature `desktop` or `server`");
+
+// The server build binds a small stand-in under the name the services already use, so there is
+// one source for both hosts (PLAN B-01).
+#[cfg(all(feature = "server", not(feature = "desktop")))]
+extern crate deas_headless as tauri;
+
 pub mod agent_api;
 pub(crate) mod amd;
 pub mod analysis;
@@ -122,6 +132,7 @@ pub use backend::{
     native_backend_stop, native_backend_test, native_free_memory,
 };
 pub mod hardware;
+pub mod host;
 pub use hardware::native_detect_hardware;
 pub mod monitoring;
 pub use monitoring::native_monitoring_sample;
@@ -165,11 +176,14 @@ pub use token_page::{
     native_open_civitai_creator, native_open_civitai_model, native_open_token_page,
     native_open_web_page,
 };
+// A server is updated from outside; it keeps only the version readout and the documentation refresh.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 pub mod app_update;
-pub use app_update::{
-    cleanup_previous_update, native_app_restart, native_app_update, native_installed_app_version,
-    native_update_docs,
-};
+pub use app_update::{cleanup_previous_update, native_installed_app_version, native_update_docs};
+#[cfg(feature = "desktop")]
+pub use app_update::{native_app_restart, native_app_update};
+// Seen by clippy only in the server build; Tauri's command macro hides it in the desktop one.
+#[allow(clippy::items_after_test_module)]
 pub mod repo;
 pub use repo::{
     native_open_releases, native_open_repo, native_repo_star, native_repo_stars,
@@ -183,6 +197,7 @@ pub mod settings;
 pub use folder_operations::{native_settings_move, FolderOperations};
 pub use presets::{native_presets_invalid, native_presets_read, native_presets_write};
 pub use settings::{native_files_present, native_settings_read, native_settings_write};
+#[cfg(feature = "desktop")]
 pub mod splash;
 pub mod startup;
 pub use startup::{native_startup_read, native_startup_write};
