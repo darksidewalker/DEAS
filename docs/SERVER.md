@@ -71,11 +71,21 @@ docker run -d --name deas --gpus all -p 127.0.0.1:8791:8791 -v deas-data:/data \
 | --- | --- |
 | `DEAS_PUBLIC_ORIGIN` | The exact `https://` address in the browser |
 | `DEAS_PASSWORD` | At least 12 characters. Without it the first start makes one and shows it once in the log |
+| `HF_TOKEN`, `CIVITAI_TOKEN`, `GITHUB_TOKEN` | API keys, all optional |
 | `DEAS_FOLDERS` | More folders the browser may use, separated by colons, for example `/models`. Choose them as model folder under **Backend** |
 | `DEAS_DATA` | Where everything is kept; `/data`, on RunPod `/workspace/deas` |
 | `DEAS_TLS_CERT`, `DEAS_TLS_KEY` | PEM files when DEAS itself does HTTPS instead of a proxy |
 
-Files `huggingface`, `civitai` and `github` in `/run/secrets` are used as API keys and cannot be changed in the browser.
+Keep the password and keys out of your shell history with secrets. With Podman:
+
+```bash
+read -rs P && printf %s "$P" | podman secret create deas_password -
+read -rs K && printf %s "$K" | podman secret create huggingface -
+podman run -d --name deas --device nvidia.com/gpu=all --network host -v deas-data:/data \
+  --secret deas_password,type=env,target=DEAS_PASSWORD --secret huggingface deas-server
+```
+
+API keys can be given as files (`--secret huggingface`, `civitai`, `github`, found in `/run/secrets`) or as the variables above (`--secret NAME,type=env,target=HF_TOKEN`); files win. On RunPod use variables such as `HF_TOKEN` = `{{ RUNPOD_SECRET_hf }}`. Keys given this way are not saved on the volume and cannot be changed in the browser. After changing a secret, create the container again.
 
 To update, build the new image, remove the container and start it again with the same volume. The container starts as root only to hand the volume to the user `deas` (1000); DEAS and ComfyUI never run as root.
 

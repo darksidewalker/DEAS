@@ -3,6 +3,8 @@
 #   DEAS_PUBLIC_ORIGIN  https:// address in the browser; on RunPod it is found out
 #   DEAS_TLS_CERT, DEAS_TLS_KEY  PEM files when DEAS itself does HTTPS instead of a proxy
 #   DEAS_PASSWORD       at least 12 characters; without it the first start shows one
+#   HF_TOKEN, CIVITAI_TOKEN, GITHUB_TOKEN  API keys; or files huggingface, civitai, github
+#                       in /run/secrets, which win
 #   DEAS_DATA           default /data; on RunPod the volume at /workspace
 #   DEAS_FOLDERS        further approved folders, separated by colons
 # Arguments are passed on to deas-server.
@@ -47,7 +49,17 @@ for folder in ${DEAS_FOLDERS:-}; do
 done
 IFS=$old; set +f
 
-[ ! -d /run/secrets ] || set -- --secrets /run/secrets "$@"
+# API keys go into files only this user can read, outside the volume, and out of the environment.
+keys=$(mktemp -d)
+key() {
+  if [ -r "/run/secrets/$1" ]; then (umask 077; cat "/run/secrets/$1" > "$keys/$1")
+  elif [ -n "$2" ]; then (umask 077; printf %s "$2" > "$keys/$1"); fi
+}
+key huggingface "${HF_TOKEN:-}"
+key civitai "${CIVITAI_TOKEN:-}"
+key github "${GITHUB_TOKEN:-}"
+unset HF_TOKEN CIVITAI_TOKEN GITHUB_TOKEN
+set -- --secrets "$keys" "$@"
 if [ -n "${DEAS_TLS_CERT:-}" ]; then
   set -- --listen "0.0.0.0:$port" --public-origin "$origin" --tls-cert "$DEAS_TLS_CERT" --tls-key "${DEAS_TLS_KEY:-}" "$@"
 elif [ -n "$origin" ]; then
