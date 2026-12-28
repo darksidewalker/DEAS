@@ -133,6 +133,8 @@ pub use backend::{
 };
 pub mod hardware;
 pub mod host;
+#[cfg(all(feature = "server", not(feature = "desktop")))]
+pub mod server;
 pub use hardware::native_detect_hardware;
 pub mod monitoring;
 pub use monitoring::native_monitoring_sample;

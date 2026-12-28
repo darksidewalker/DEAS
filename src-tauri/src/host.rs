@@ -3,15 +3,16 @@ use std::path::Path;
 use tauri::Manager;
 
 /// Adds every shared service to a host's builder. A service missing here is missing in both.
+/// The hosts differ only in where saved provider keys are kept.
 #[macro_export]
 macro_rules! manage_services {
-    ($builder:expr) => {
+    ($builder:expr, $auth:expr) => {
         $builder
             .manage($crate::install::Engine::default())
             .manage($crate::FolderOperations::default())
             .manage($crate::jobs::Jobs::default())
             .manage($crate::projects::Projects::default())
-            .manage($crate::auth::AuthState::default().restore_saved())
+            .manage($auth.restore_saved())
             .manage($crate::downloads::DownloadEngine::default())
             .manage($crate::ModelScanEngine::default())
     };
@@ -25,6 +26,8 @@ pub fn start(app: &tauri::AppHandle, data: Option<&Path>) {
     crate::bind_resource_authority(app.state::<crate::install::Engine>().inner().clone());
     match data {
         Some(path) => {
+            // On the very first start nothing has made the folder yet, and the log would stay unsaved.
+            let _ = std::fs::create_dir_all(path);
             // Central Logs survive a restart: read the previous session's tail back, then
             // mirror every entry into <app data>/deas-log.jsonl (issue #69).
             crate::logs::attach_data_dir(path);

@@ -1,43 +1,83 @@
-//! DEAS without a window (PLAN B-01). So far it only starts the shared services: it opens no
-//! network port of its own, and the Agent API stays on loopback when its settings enable it.
+//! DEAS without a window: the shared services behind a login (PLAN B-01, project rules §11).
+use deas::server::{self, login::Login, setup};
 use deas_headless::{async_runtime, Builder};
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "DEAS server (in development)
+const HELP: &str = "DEAS server (in development: no browser interface yet)
 
-Usage: deas-server [--data FOLDER]
+Usage: deas-server [options]
 
-  --data FOLDER  where DEAS keeps its settings, logs and history
-                 (default: deas-server in the user's data folder)
-  --version      print the version
-  --help         print this help
+  --data FOLDER          settings, logs, history and login
+                         (default: deas-server in the user's data folder)
+  --listen IP:PORT       default 127.0.0.1:8791, reachable from this machine only
+  --public-origin URL    the exact address in the browser, https:// only;
+                         needed with one of:
+  --tls-cert FILE --tls-key FILE   HTTPS by DEAS itself (PEM files)
+  --behind-proxy                   HTTPS by a reverse proxy in front
+  --password-file FILE   sets the password (at least 12 characters)
+  --secrets FOLDER       read-only files huggingface, civitai, github with API keys
+  --version, --help
 
-It has no browser interface yet and opens no public port.";
+The password can also come from DEAS_PASSWORD. Without either, the first start makes
+one and shows it once. To set a new one later, start once with a new password.";
 
+#[derive(Debug, Default, PartialEq)]
+struct Arguments {
+    data: Option<PathBuf>,
+    password_file: Option<PathBuf>,
+    secrets: Option<PathBuf>,
+    certificate: Option<PathBuf>,
+    key: Option<PathBuf>,
+    network: setup::Options,
+}
 #[derive(Debug, PartialEq)]
 enum Command {
-    Run(Option<PathBuf>),
+    Run(Box<Arguments>),
     Print(String),
 }
 
-fn parse(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Command, String> {
-    let mut data = None;
+fn parse(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Command, String> {
+    let mut out = Arguments::default();
+    let mut args = args;
+    let mut seen = std::collections::HashSet::new();
     while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--help" | "-h") => return Ok(Command::Print(HELP.into())),
-            Some("--version" | "-V") => {
+        let name = arg
+            .to_str()
+            .ok_or("An option is not readable text")?
+            .to_owned();
+        if !seen.insert(name.clone()) {
+            return Err(format!("{name} is given twice"));
+        }
+        let mut value = || args.next().ok_or(format!("{name} needs a value"));
+        let text = |value: std::ffi::OsString| {
+            value
+                .into_string()
+                .map_err(|_| "A value is not readable text".to_owned())
+        };
+        match name.as_str() {
+            "--help" | "-h" => return Ok(Command::Print(HELP.into())),
+            "--version" | "-V" => {
                 return Ok(Command::Print(format!(
                     "deas-server {}",
                     env!("CARGO_PKG_VERSION")
                 )))
             }
-            Some("--data") if data.is_none() => {
-                data = Some(PathBuf::from(args.next().ok_or("--data needs a folder")?));
-            }
-            _ => return Err(format!("Unknown or repeated option: {}", arg.display())),
+            "--data" => out.data = Some(value()?.into()),
+            "--listen" => out.network.listen = Some(text(value()?)?),
+            "--public-origin" => out.network.public_origin = Some(text(value()?)?),
+            "--tls-cert" => out.certificate = Some(value()?.into()),
+            "--tls-key" => out.key = Some(value()?.into()),
+            "--behind-proxy" => out.network.behind_proxy = true,
+            "--password-file" => out.password_file = Some(value()?.into()),
+            "--secrets" => out.secrets = Some(value()?.into()),
+            _ => return Err(format!("Unknown option {name}; see --help")),
         }
     }
-    Ok(Command::Run(data))
+    if out.certificate.is_some() != out.key.is_some() {
+        return Err("--tls-cert and --tls-key belong together".into());
+    }
+    out.network.tls = out.certificate.is_some();
+    Ok(Command::Run(Box::new(out)))
 }
 
 /// Never the desktop app's folder: both may run at the same time.
@@ -79,27 +119,87 @@ async fn stop_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
 }
 
-fn run() -> Result<(), String> {
-    let data = match parse(std::env::args_os().skip(1))? {
+/// Tightens a folder that existed before, as far as its owner allows it.
+fn check_private(folder: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |folder: &Path| std::fs::metadata(folder).map(|m| m.permissions().mode());
+        if mode(folder).is_ok_and(|mode| mode & 0o077 != 0) {
+            let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700));
+        }
+        // Some volumes ignore modes. Others who can write here could replace the login.
+        if mode(folder).is_ok_and(|mode| mode & 0o022 != 0) {
+            return Err(format!(
+                "{} can be written by other users; use a folder of your own",
+                folder.display()
+            ));
+        }
+    }
+    let _ = folder;
+    Ok(())
+}
+
+fn password(file: Option<&Path>, variable: Option<String>) -> Result<Option<String>, String> {
+    match (file, variable) {
+        (Some(_), Some(_)) => Err("Choose --password-file or DEAS_PASSWORD, not both".into()),
+        (Some(file), None) => std::fs::read_to_string(file)
+            .map(|text| Some(text.trim_end_matches(['\r', '\n']).to_owned()))
+            .map_err(|error| format!("Cannot read {}: {error}", file.display())),
+        (None, variable) => Ok(variable),
+    }
+}
+
+fn run(variable: Option<String>) -> Result<(), String> {
+    let arguments = match parse(std::env::args_os().skip(1))? {
         Command::Print(text) => {
             println!("{text}");
             return Ok(());
         }
-        Command::Run(data) => data
-            .or_else(default_data)
-            .ok_or("Cannot locate a data folder; pass --data FOLDER")?,
+        Command::Run(arguments) => *arguments,
     };
+    // Everything that can refuse the start comes before the services do.
+    let (address, site) = setup::check(&arguments.network)?;
+    let tls = match (&arguments.certificate, &arguments.key) {
+        (Some(certificate), Some(key)) => Some(server::tls(certificate, key)?),
+        _ => None,
+    };
+    let data = arguments
+        .data
+        .or_else(default_data)
+        .ok_or("Cannot locate a data folder; pass --data FOLDER")?;
     let data = std::path::absolute(&data)
         .map_err(|error| format!("Cannot use the data folder: {error}"))?;
     create_private(&data).map_err(|error| format!("Cannot create {}: {error}", data.display()))?;
-    let app =
-        deas::manage_services!(Builder::new(data.clone()).map_err(|e| e.to_string())?).build();
+    check_private(&data)?;
+    let supplied = password(arguments.password_file.as_deref(), variable)?;
+    let (login, generated) = Login::open(&data, supplied)?;
+    let listener = async_runtime::block_on(tokio::net::TcpListener::bind(address))
+        .map_err(|error| format!("Cannot listen on {address}: {error}"))?;
+
+    let auth = deas::auth::AuthState::on_server(&data, arguments.secrets.clone());
+    let app = deas::manage_services!(Builder::new(data.clone()).map_err(|e| e.to_string())?, auth)
+        .build();
     deas::host::start(&app, Some(&data));
-    println!(
-        "DEAS server {} started; data: {}",
-        env!("CARGO_PKG_VERSION"),
-        data.display()
-    );
+    println!("DEAS server {} started", env!("CARGO_PKG_VERSION"));
+    println!("Data folder: {}", data.display());
+    match &arguments.secrets {
+        Some(folder) => println!(
+            "API keys: read from {}, others from the data folder",
+            folder.display()
+        ),
+        None => println!("API keys: kept in the data folder, readable by this user only"),
+    }
+    match &site {
+        setup::Site::Loopback => println!("Address: http://{address} (this machine only)"),
+        setup::Site::Public { origin, .. } => {
+            println!("Address: {origin} (listening on {address})")
+        }
+    }
+    if let Some(password) = generated {
+        println!("Password, shown only this once: {password}");
+    }
+    async_runtime::spawn(server::serve(app.clone(), listener, tls, site, login));
     let stopped = async_runtime::block_on(stop_signal());
     println!("DEAS server is stopping");
     {
@@ -111,7 +211,10 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> std::process::ExitCode {
-    match run() {
+    // Taken out before any thread or program starts, so ComfyUI and its nodes do not inherit it.
+    let variable = std::env::var("DEAS_PASSWORD").ok();
+    std::env::remove_var("DEAS_PASSWORD");
+    match run(variable) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("deas-server: {error}");
@@ -130,13 +233,27 @@ mod tests {
 
     #[test]
     fn options_are_read_and_unknown_ones_refused() {
-        assert_eq!(args(&[]), Ok(Command::Run(None)));
-        assert_eq!(args(&["--data", "/d"]), Ok(Command::Run(Some("/d".into()))));
+        assert_eq!(args(&[]), Ok(Command::Run(Box::default())));
+        let Ok(Command::Run(read)) = args(&[
+            "--data",
+            "/d",
+            "--listen",
+            "0.0.0.0:1",
+            "--public-origin",
+            "https://a.example",
+            "--behind-proxy",
+        ]) else {
+            panic!("refused")
+        };
+        assert_eq!(read.data, Some("/d".into()));
+        assert!(setup::check(&read.network).is_ok());
         assert!(matches!(args(&["--help"]), Ok(Command::Print(_))));
         for bad in [
             &["--data"][..],
             &["--data", "a", "--data", "b"],
-            &["--listen"],
+            &["--insecure"],
+            &["--tls-cert", "a"],
+            &["--password", "x"],
         ] {
             assert!(args(bad).is_err(), "{bad:?}");
         }

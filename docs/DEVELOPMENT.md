@@ -123,7 +123,7 @@ Read [project rules](PROJECT-RULES.md), [ComfyUI rules](COMFYUI-RULES.md), [the 
 
 ## Server build without a window (in development)
 
-`deas-server` runs the same Rust services as the desktop app without a display, GTK or WebView ([plan B-01](PLAN.md#b-01--host-owned-remote-browser-interface-and-deas-api)). It has no browser interface yet and opens no public port; the Agent API listens on loopback when its settings enable it.
+`deas-server` runs the same Rust services as the desktop app without a display, GTK or WebView ([plan B-01](PLAN.md#b-01--host-owned-remote-browser-interface-and-deas-api)). It has a login and answers commands over HTTP, but no browser interface yet.
 
 ```bash
 cd src-tauri
@@ -134,5 +134,32 @@ cargo test --no-default-features --features server
 - The features `desktop` (default) and `server` exclude each other. Run the tests of both after a change in shared Rust code.
 - In the server build, `src-tauri/headless` takes the place of the `tauri` crate and offers only what the services use. Services keep writing `tauri::AppHandle`, `tauri::State` and `#[tauri::command]`. Put desktop-only code behind `#[cfg(feature = "desktop")]`.
 - Add shared state and start or stop steps in `src/host.rs`, so that both hosts get them.
-- On Linux the program needs `libdbus-1` (for the keyring). Without a keyring service, saved keys are reported as unavailable.
+- Classify every new `#[tauri::command]` in `src/server/commands.rs`; a test fails until you do. Only `read`, `change` and `host` can be called from a browser. Check each argument first: nothing confines paths or outside addresses yet, so commands taking them stay refused.
+- On Linux the program needs `libdbus-1`, which the shared keyring code links. The server does not use a keyring.
 - The settings tests refuse a world-writable temporary folder; set `TMPDIR` to a private one if they name `/tmp`.
+
+### Starting it
+
+```bash
+deas-server --data /srv/deas                    # http://127.0.0.1:8791, this machine only
+ssh -L 8791:127.0.0.1:8791 user@host            # the safest way in from outside
+deas-server --data /srv/deas --listen 0.0.0.0:8791 --public-origin https://deas.example.com --behind-proxy
+deas-server --data /srv/deas --listen 0.0.0.0:443 --public-origin https://deas.example.com --tls-cert chain.pem --tls-key key.pem
+```
+
+- The first start shows a generated password once. `--password-file` or the variable `DEAS_PASSWORD` sets your own (at least 12 characters). The variable is removed before other programs start.
+- Without HTTPS it listens on this machine only; other setups do not start. `--behind-proxy` is your statement that an HTTPS proxy is in front: DEAS cannot check it, so do not make the port reachable past the proxy.
+- `--secrets` names a folder with read-only files `huggingface`, `civitai` and `github`. Other provider keys are kept in the data folder, unencrypted, readable by the server's user only. ComfyUI and its nodes run as the same user and can read them.
+- After five wrong passwords each further attempt waits, up to a minute. A browser that logged in before has its own count, so strangers cannot lock it out. Behind a proxy all unknown browsers share one count.
+- A session ends after 12 hours without use, after 7 days, or when the server restarts. Installing, backend control and changing keys need the password again after 10 minutes.
+
+### HTTP interface
+
+Internal, for the coming browser interface; scripts should use the [Agent API](AGENT-API.md). Every request needs the right `Host`, every change the right `Origin`, and everything except `/login` and `/health` a session.
+
+| Request | Answer |
+| --- | --- |
+| `POST /api/command/<name>` with the arguments as a JSON object | `200 {call, value}`; `422 {call, error, detail}` when the command failed; `202 {call}` after 25 seconds |
+| `POST /api/call/<call>` | The same answer again, or a further `202`. The command never runs twice |
+| `GET /api/events` | Server-sent events `{event, payload}`; `ready` at the start, `missed` after a gap |
+| `GET /api/session`, `POST /api/confirm`, `/api/logout`, `/api/logout-all` | State, repeated password, end this or all sessions |

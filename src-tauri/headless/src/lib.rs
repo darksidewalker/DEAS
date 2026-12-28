@@ -16,6 +16,7 @@ use std::sync::{Arc, RwLock};
 pub use deas_headless_macros::command;
 
 pub mod async_runtime;
+pub mod call;
 pub mod ipc;
 pub mod path;
 
@@ -153,6 +154,9 @@ impl Emitter for AppHandle {
     }
 }
 
+#[cfg(test)]
+extern crate self as deas_headless;
+
 /// The one interface a server has. Services only ask it for its name and its app.
 #[derive(Clone)]
 pub struct WebviewWindow(AppHandle);
@@ -216,6 +220,53 @@ mod tests {
         }
         app.emit("progress", 3).unwrap();
         assert_eq!(*seen.lock().unwrap(), ["progress 3", "progress 3"]);
+    }
+
+    #[command]
+    fn native_sync(state: State<'_, Mutex<i32>>, step_size: i32, note: Option<String>) -> String {
+        let mut value = state.lock().unwrap();
+        *value += step_size;
+        format!("{value} {note:?}")
+    }
+    #[command]
+    async fn native_stream(
+        state: State<'_, Mutex<i32>>,
+        on_event: ipc::Channel<i32>,
+    ) -> Result<(), String> {
+        let value = *state.lock().unwrap();
+        on_event.send(value).map_err(|e| e.to_string())?;
+        Err("refused".into())
+    }
+
+    #[test]
+    fn a_generated_caller_reads_arguments_and_streams_parts() {
+        let parts = Arc::new(Mutex::new(Vec::new()));
+        let app = Builder::new(root()).unwrap().manage(Mutex::new(1)).build();
+        let call = |args: serde_json::Value| call::Call {
+            app: app.clone(),
+            args: args.as_object().unwrap().clone(),
+            parts: {
+                let parts = Arc::clone(&parts);
+                Arc::new(move |id, part| {
+                    parts.lock().unwrap().push(format!("{id} {part}"));
+                    Ok(())
+                })
+            },
+        };
+        let run = |reply| async_runtime::block_on(reply);
+        assert_eq!(native_sync::ARGS, ["stepSize", "note"]);
+        assert_eq!(
+            run(native_sync::run(call(serde_json::json!({"stepSize": 2})))).unwrap(),
+            "3 None"
+        );
+        for bad in [serde_json::json!({}), serde_json::json!({"stepSize": "2"})] {
+            assert!(run(native_sync::run(call(bad))).is_err());
+        }
+        assert_eq!(
+            run(native_stream::run(call(serde_json::json!({"onEvent": "c1"})))),
+            Err("refused".into())
+        );
+        assert_eq!(*parts.lock().unwrap(), ["c1 3"]);
     }
 
     #[test]

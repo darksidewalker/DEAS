@@ -97,6 +97,16 @@ impl Default for AuthState {
         Self::with_store(Box::new(OsCredentialStore))
     }
 }
+#[cfg(all(feature = "server", not(feature = "desktop")))]
+#[path = "auth_server_store.rs"]
+mod server_store;
+#[cfg(all(feature = "server", not(feature = "desktop")))]
+impl AuthState {
+    /// `mounted` is a folder of secret files, such as a container's `/run/secrets`.
+    pub fn on_server(data: &std::path::Path, mounted: Option<std::path::PathBuf>) -> Self {
+        Self::with_store(Box::new(server_store::ServerStore::new(data, mounted)))
+    }
+}
 fn account(id: &str, origin: &str) -> String {
     format!("{id}|{origin}")
 }

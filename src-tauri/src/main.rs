@@ -12,7 +12,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     linux_startup::provide_gstreamer_plugins();
 
-    deas::manage_services!(tauri::Builder::default())
+    deas::manage_services!(tauri::Builder::default(), deas::auth::AuthState::default())
         .setup(|app| {
             use tauri::Manager;
             deas::cleanup_previous_update();
