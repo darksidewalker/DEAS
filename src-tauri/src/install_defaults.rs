@@ -13,6 +13,12 @@ pub struct InstallDefaults {
     pub warnings: Vec<String>,
 }
 
+/// The server keeps environments in one approved folder instead of beside the program.
+static ENVIRONMENTS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+pub fn keep_environments_in(folder: &Path) {
+    let _ = ENVIRONMENTS.set(folder.to_owned());
+}
+
 fn recommend(
     executable: &Path,
     probe: Result<Vec<Gpu>, String>,
@@ -22,7 +28,10 @@ fn recommend(
         .parent()
         .filter(|path| path.is_absolute())
         .ok_or("Cannot determine executable directory")?;
-    let target = parent.join("deas-environment");
+    let target = match ENVIRONMENTS.get() {
+        Some(folder) => folder.join("deas-environment"),
+        None => parent.join("deas-environment"),
+    };
     let mut warnings = Vec::new();
     let (backend, hardware) = match probe {
         Ok(gpus) if gpus.len() == 1 => {

@@ -2,7 +2,9 @@
 use super::{
     commands::{self, Class},
     events::Events,
+    files,
     login::{Key, Login, Refusal},
+    paths::{root_is_environment, Approved},
     setup::Site,
 };
 use axum::{
@@ -50,6 +52,7 @@ pub struct Server {
     pub site: Site,
     pub login: Login,
     pub events: Events,
+    pub approved: Approved,
     calls: Arc<Mutex<HashMap<String, Pending>>>,
     wait: Duration,
 }
@@ -58,7 +61,7 @@ pub struct Server {
 struct Session(Key);
 
 impl Server {
-    pub fn new(app: AppHandle, site: Site, login: Login) -> Self {
+    pub fn new(app: AppHandle, site: Site, login: Login, approved: Approved) -> Self {
         let events = Events::new();
         let all = events.clone();
         app.on_event(move |name, payload| all.send_all(name, payload));
@@ -67,6 +70,7 @@ impl Server {
             site,
             login,
             events,
+            approved,
             calls: Arc::default(),
             wait: WAIT,
         }
@@ -84,6 +88,9 @@ impl Server {
             .route("/api/command/{name}", post(command))
             .route("/api/call/{id}", post(call_result))
             .route("/api/events", get(events))
+            .route("/api/file", get(files::view))
+            .route("/api/upload/{name}", post(files::upload))
+            .route("/api/folders", post(files::folders))
             .fallback(|| async { problem(StatusCode::NOT_FOUND, "notFound") })
             .layer(axum::middleware::from_fn_with_state(self.clone(), guard))
             .with_state(self)
@@ -115,7 +122,7 @@ impl Server {
 fn log(text: &str) {
     crate::logs::push(crate::logs::Source::Deas, text);
 }
-fn problem(status: StatusCode, word: &str) -> Response {
+pub(super) fn problem(status: StatusCode, word: &str) -> Response {
     (status, Json(json!({ "error": word }))).into_response()
 }
 fn text_header<'a>(headers: &'a HeaderMap, name: &header::HeaderName) -> Option<&'a str> {
@@ -375,10 +382,34 @@ async fn confirm(
     }
 }
 
+async fn arguments_belong_here(
+    server: &Server,
+    command: &'static str,
+    args: &Map<String, Value>,
+) -> Result<(), &'static str> {
+    let engine = server.app.state::<crate::install::Engine>().inner().clone();
+    own_places(&engine, command, args)?;
+    let (approved, args) = (server.approved.clone(), args.clone());
+    // Looks at the disk, so not on a network thread.
+    tokio::task::spawn_blocking(move || {
+        approved
+            .check_arguments(&engine, command, &args)
+            .map_err(|outside| outside.word())
+    })
+    .await
+    .unwrap_or(Err("path"))
+}
+
 /// `root` and `baseUrl` name what DEAS itself opened and started, never something else.
-fn arguments_belong_here(app: &AppHandle, args: &Map<String, Value>) -> Result<(), &'static str> {
-    let engine = app.state::<crate::install::Engine>();
-    if let Some(root) = args.get("root").filter(|root| !root.is_null()) {
+fn own_places(
+    engine: &crate::install::Engine,
+    command: &str,
+    args: &Map<String, Value>,
+) -> Result<(), &'static str> {
+    let root = args
+        .get("root")
+        .filter(|root| !root.is_null() && root_is_environment(command));
+    if let Some(root) = root {
         let own = engine.environment_root().map_err(|_| "environment")?;
         if root
             .as_str()
@@ -424,7 +455,8 @@ async fn command(
         Ok(Value::Object(args)) => args,
         _ => return problem(StatusCode::BAD_REQUEST, "arguments"),
     };
-    if let Err(word) = arguments_belong_here(&server.app, &args) {
+    if let Err(word) = arguments_belong_here(&server, command.name, &args).await {
+        log(&format!("WARN server refused {}: {word}", command.name));
         return problem(StatusCode::FORBIDDEN, word);
     }
     let Ok(id) = super::login::random_token() else {
@@ -541,7 +573,8 @@ mod tests {
         )
         .build();
         let (login, _) = Login::open(data.path(), Some("a long fixture password".into())).unwrap();
-        (data, Server::new(app, Site::Loopback, login))
+        let approved = Approved::new(data.path(), &[], None).unwrap();
+        (data, Server::new(app, Site::Loopback, login, approved))
     }
     async fn session(server: &Server) -> Key {
         let entry = server

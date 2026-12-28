@@ -134,7 +134,7 @@ cargo test --no-default-features --features server
 - The features `desktop` (default) and `server` exclude each other. Run the tests of both after a change in shared Rust code.
 - In the server build, `src-tauri/headless` takes the place of the `tauri` crate and offers only what the services use. Services keep writing `tauri::AppHandle`, `tauri::State` and `#[tauri::command]`. Put desktop-only code behind `#[cfg(feature = "desktop")]`.
 - Add shared state and start or stop steps in `src/host.rs`, so that both hosts get them.
-- Classify every new `#[tauri::command]` in `src/server/commands.rs`; a test fails until you do. Only `read`, `change` and `host` can be called from a browser. Check each argument first: nothing confines paths or outside addresses yet, so commands taking them stay refused.
+- Classify every new `#[tauri::command]` in `src/server/commands.rs`; a test fails until you do. Only `read`, `change` and `host` can be called from a browser. `src/server/paths.rs` refuses paths and addresses outside the approved folders in every argument. Check yourself what it cannot see: a name that the command turns into a path, an address DEAS stored earlier, text that a program runs. If `root` means a model folder instead of the environment, add the command to `MODEL_ROOT`.
 - On Linux the program needs `libdbus-1`, which the shared keyring code links. The server does not use a keyring.
 - The settings tests refuse a world-writable temporary folder; set `TMPDIR` to a private one if they name `/tmp`.
 
@@ -149,9 +149,27 @@ deas-server --data /srv/deas --listen 0.0.0.0:443 --public-origin https://deas.e
 
 - The first start shows a generated password once. `--password-file` or the variable `DEAS_PASSWORD` sets your own (at least 12 characters). The variable is removed before other programs start.
 - Without HTTPS it listens on this machine only; other setups do not start. `--behind-proxy` is your statement that an HTTPS proxy is in front: DEAS cannot check it, so do not make the port reachable past the proxy.
-- `--secrets` names a folder with read-only files `huggingface`, `civitai` and `github`. Other provider keys are kept in the data folder, unencrypted, readable by the server's user only. ComfyUI and its nodes run as the same user and can read them.
+- `--secrets` names a folder with read-only files `huggingface`, `civitai` and `github`. Other provider keys are kept in the data folder, unencrypted, readable by the server's user only.
 - After five wrong passwords each further attempt waits, up to a minute. A browser that logged in before has its own count, so strangers cannot lock it out. Behind a proxy all unknown browsers share one count.
 - A session ends after 12 hours without use, after 7 days, or when the server restarts. Installing, backend control and changing keys need the password again after 10 minutes.
+
+### Folders
+
+The browser reaches only these folders, links followed:
+
+- Input, Output, Temp and the model folders of the open environment, as saved in its settings;
+- folders given with `--folder` (repeatable), for models or media on another volume. They must not contain the data folder;
+- uploads and previews in the data folder. Uploads are removed after a day and at the next start.
+
+New environments go into `environments` in the data folder, or into the folder given with `--environments`. Programs, settings files, the login and the keys are never readable. Prompts, lyrics, notes and similar text fields are not searched for paths; other fields that begin with `/` or contain `..` are refused.
+
+### Your keys
+
+Hugging Face, CivitAI and GitHub keys are optional. The browser can set and delete them, but never read them. Node packs run as the same user as DEAS, here as in any ComfyUI, and could read them:
+
+- use separate keys for the server, with read access only;
+- set a spending limit on keys that cost money;
+- install only node packs you trust.
 
 ### HTTP interface
 
@@ -162,4 +180,7 @@ Internal, for the coming browser interface; scripts should use the [Agent API](A
 | `POST /api/command/<name>` with the arguments as a JSON object | `200 {call, value}`; `422 {call, error, detail}` when the command failed; `202 {call}` after 25 seconds |
 | `POST /api/call/<call>` | The same answer again, or a further `202`. The command never runs twice |
 | `GET /api/events` | Server-sent events `{event, payload}`; `ready` at the start, `missed` after a gap |
+| `POST /api/upload/<name>` with the file as the body, up to 8 GiB | `{path, size}`; the path goes into commands |
+| `GET /api/file?path=…`, optional `&download=true` | The file, with ranges. Only pictures, video and sound are shown; everything else, such as SVG and HTML, is a download |
+| `POST /api/folders` with `{}` or `{path}` | The approved folders, or what is in one |
 | `GET /api/session`, `POST /api/confirm`, `/api/logout`, `/api/logout-all` | State, repeated password, end this or all sessions |

@@ -2,8 +2,10 @@
 //! `deas-server`; the desktop build does not contain it.
 mod commands;
 mod events;
+mod files;
 mod http;
 pub mod login;
+pub mod paths;
 pub mod setup;
 
 use http::{Peer, Server};
@@ -35,6 +37,11 @@ pub fn tls(certificate: &Path, key: &Path) -> Result<TlsAcceptor, String> {
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
+/// Removes what earlier runs left behind.
+pub fn clean_uploads(approved: &paths::Approved) {
+    files::clean(&approved.uploads(), Duration::ZERO);
+}
+
 /// Serves until the process ends.
 pub async fn serve(
     app: deas_headless::AppHandle,
@@ -42,8 +49,9 @@ pub async fn serve(
     tls: Option<TlsAcceptor>,
     site: setup::Site,
     login: login::Login,
+    approved: paths::Approved,
 ) {
-    let router = Server::new(app, site, login).router();
+    let router = Server::new(app, site, login, approved).router();
     let connections = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let (stream, peer) = match listener.accept().await {

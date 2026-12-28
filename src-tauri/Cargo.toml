@@ -84,7 +84,7 @@ default = ["custom-protocol", "desktop"]
 custom-protocol = ["tauri?/custom-protocol"]
 # Exactly one host: the desktop shell, or the server without display, GTK and WebView.
 desktop = ["dep:tauri", "dep:tauri-build", "dep:gtk", "dep:libloading"]
-server = ["dep:deas-headless", "dep:argon2", "dep:getrandom", "dep:hyper", "dep:hyper-util", "dep:tokio-rustls", "tokio/signal"]
+server = ["dep:deas-headless", "dep:argon2", "dep:getrandom", "dep:hyper", "dep:hyper-util", "dep:tokio-rustls", "tokio/fs", "tokio/signal"]
 
 # Debug/test artifacts dominate the build cache; line tables keep panic backtraces
 # readable while dropping the per-variable debuginfo that doubles artifact sizes.

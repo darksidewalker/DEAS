@@ -1,6 +1,7 @@
 use super::{
     http::{Peer, Server},
     login::Login,
+    paths::Approved,
     setup::Site,
 };
 use axum::{
@@ -29,9 +30,14 @@ fn server(site: Site) -> (tempfile::TempDir, Router) {
     )
     .build();
     let (login, _) = Login::open(data.path(), Some(PASSWORD.into())).unwrap();
-    let router = Server::new(app, site, login)
-        .router()
-        .layer(axum::Extension(Peer([192, 0, 2, 1].into())));
+    let router = Server::new(
+        app,
+        site,
+        login,
+        Approved::new(data.path(), &[], None).unwrap(),
+    )
+    .router()
+    .layer(axum::Extension(Peer([192, 0, 2, 1].into())));
     (data, router)
 }
 
@@ -590,7 +596,6 @@ async fn the_command_table_names_unknown_and_refused_commands() {
         assert_eq!(body_of(response).await["error"], "unknownCommand");
     }
     for (name, reason) in [
-        ("native_media_list", "pathsNotConfined"),
         ("native_pick_directory", "desktopOnly"),
         ("native_llm_read", "containsSecret"),
         ("native_download_browse", "addressNotChecked"),
@@ -808,4 +813,440 @@ async fn a_login_body_over_the_limit_is_too_large() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+/// The percent-encoded query for `/api/file` naming `path`.
+fn file_query(path: &str) -> String {
+    let url = reqwest::Url::parse_with_params("http://x/api/file", &[("path", path)]).unwrap();
+    format!("{}?{}", url.path(), url.query().unwrap())
+}
+
+#[tokio::test]
+async fn the_file_routes_need_a_session() {
+    let (_data, router) = server(Site::Loopback);
+    for request in [
+        request(
+            Method::GET,
+            &file_query("/etc/passwd"),
+            LOOPBACK_HOST,
+            None,
+            None,
+            b"",
+        ),
+        request(
+            Method::POST,
+            "/api/upload/a.png",
+            LOOPBACK_HOST,
+            Some(LOOPBACK_ORIGIN),
+            None,
+            b"x",
+        ),
+        request(
+            Method::POST,
+            "/api/folders",
+            LOOPBACK_HOST,
+            Some(LOOPBACK_ORIGIN),
+            None,
+            b"{}",
+        ),
+    ] {
+        let response = send(&router, request).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn an_upload_stores_the_body_and_reads_back() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let uploads = std::fs::canonicalize(data.path().join("uploads")).unwrap();
+    let uploaded = send(
+        &router,
+        request(
+            Method::POST,
+            "/api/upload/My%20clip.PNG",
+            LOOPBACK_HOST,
+            Some(LOOPBACK_ORIGIN),
+            Some(("deas-local", &cookie)),
+            b"0123456789",
+        ),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::OK);
+    let answer = body_of(uploaded).await;
+    assert_eq!(answer["size"], 10);
+    let path = answer["path"].as_str().unwrap();
+    let stored = std::path::Path::new(path);
+    assert!(stored.starts_with(&uploads), "{path}");
+    assert_eq!(stored.file_name().unwrap(), "My clip.png");
+    assert_eq!(std::fs::read(stored).unwrap(), b"0123456789");
+    let viewed = send(
+        &router,
+        request(
+            Method::GET,
+            &file_query(path),
+            LOOPBACK_HOST,
+            None,
+            Some(("deas-local", &cookie)),
+            b"",
+        ),
+    )
+    .await;
+    assert_eq!(viewed.status(), StatusCode::OK);
+    let headers = viewed.headers();
+    assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/png");
+    assert_eq!(headers.get(header::CONTENT_LENGTH).unwrap(), "10");
+    assert_eq!(headers.get(header::ACCEPT_RANGES).unwrap(), "bytes");
+    let bytes = axum::body::to_bytes(viewed.into_body(), 64 << 20)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"0123456789");
+}
+
+#[tokio::test]
+async fn an_upload_without_an_origin_is_refused() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let uploads = std::fs::canonicalize(data.path().join("uploads")).unwrap();
+    let refused = send(
+        &router,
+        request(
+            Method::POST,
+            "/api/upload/a.png",
+            LOOPBACK_HOST,
+            None,
+            Some(("deas-local", &cookie)),
+            b"0123456789",
+        ),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(std::fs::read_dir(uploads).unwrap().next().is_none());
+}
+
+#[tokio::test]
+async fn an_upload_name_cannot_leave_the_uploads_folder() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let uploads = std::fs::canonicalize(data.path().join("uploads")).unwrap();
+    let uploaded = send(
+        &router,
+        request(
+            Method::POST,
+            "/api/upload/..%2F..%2Fevil.sh",
+            LOOPBACK_HOST,
+            Some(LOOPBACK_ORIGIN),
+            Some(("deas-local", &cookie)),
+            b"x",
+        ),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::OK);
+    let answer = body_of(uploaded).await;
+    let path = answer["path"].as_str().unwrap();
+    assert!(std::path::Path::new(path).starts_with(&uploads), "{path}");
+    assert!(!data.path().join("evil.sh").exists());
+}
+
+#[tokio::test]
+async fn a_range_cuts_a_file_and_a_bad_range_is_refused() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let cache = std::fs::canonicalize(data.path().join("cache")).unwrap();
+    std::fs::write(cache.join("ranged.bin"), b"0123456789").unwrap();
+    let path = cache.join("ranged.bin");
+    let asked = |range: &str| {
+        let mut request = request(
+            Method::GET,
+            &file_query(path.to_str().unwrap()),
+            LOOPBACK_HOST,
+            None,
+            Some(("deas-local", &cookie)),
+            b"",
+        );
+        request
+            .headers_mut()
+            .insert(header::RANGE, HeaderValue::from_str(range).unwrap());
+        request
+    };
+    let part = send(&router, asked("bytes=2-4")).await;
+    assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        part.headers().get(header::CONTENT_RANGE).unwrap(),
+        "bytes 2-4/10"
+    );
+    assert_eq!(part.headers().get(header::CONTENT_LENGTH).unwrap(), "3");
+    let bytes = axum::body::to_bytes(part.into_body(), 64 << 20)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"234");
+    let tail = send(&router, asked("bytes=-3")).await;
+    assert_eq!(tail.status(), StatusCode::PARTIAL_CONTENT);
+    let bytes = axum::body::to_bytes(tail.into_body(), 64 << 20)
+        .await
+        .unwrap();
+    assert_eq!(&bytes[..], b"789");
+    let beyond = send(&router, asked("bytes=20-")).await;
+    assert_eq!(beyond.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        beyond.headers().get(header::CONTENT_RANGE).unwrap(),
+        "bytes */10"
+    );
+}
+
+#[tokio::test]
+async fn active_content_is_only_downloaded() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let cache = std::fs::canonicalize(data.path().join("cache")).unwrap();
+    for name in ["a.svg", "a.html", "a.png"] {
+        std::fs::write(cache.join(name), b"x").unwrap();
+    }
+    for name in ["a.svg", "a.html"] {
+        let path = cache.join(name);
+        let answer = send(
+            &router,
+            request(
+                Method::GET,
+                &file_query(path.to_str().unwrap()),
+                LOOPBACK_HOST,
+                None,
+                Some(("deas-local", &cookie)),
+                b"",
+            ),
+        )
+        .await;
+        assert_eq!(answer.status(), StatusCode::OK, "{name}");
+        assert_eq!(
+            answer.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/octet-stream"
+        );
+        assert!(
+            answer
+                .headers()
+                .get(header::CONTENT_DISPOSITION)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("attachment"),
+            "{name}"
+        );
+    }
+    let png = cache.join("a.png");
+    let shown = send(
+        &router,
+        request(
+            Method::GET,
+            &file_query(png.to_str().unwrap()),
+            LOOPBACK_HOST,
+            None,
+            Some(("deas-local", &cookie)),
+            b"",
+        ),
+    )
+    .await;
+    assert_eq!(shown.status(), StatusCode::OK);
+    assert_eq!(
+        shown.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/png"
+    );
+    assert!(shown.headers().get(header::CONTENT_DISPOSITION).is_none());
+    let url = reqwest::Url::parse_with_params(
+        "http://x/api/file",
+        &[("path", png.to_str().unwrap()), ("download", "true")],
+    )
+    .unwrap();
+    let forced = send(
+        &router,
+        request(
+            Method::GET,
+            &format!("{}?{}", url.path(), url.query().unwrap()),
+            LOOPBACK_HOST,
+            None,
+            Some(("deas-local", &cookie)),
+            b"",
+        ),
+    )
+    .await;
+    assert_eq!(forced.status(), StatusCode::OK);
+    assert_eq!(
+        forced.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/octet-stream"
+    );
+    assert!(forced
+        .headers()
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .starts_with("attachment"));
+}
+
+#[tokio::test]
+async fn only_approved_files_are_viewable() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let data = std::fs::canonicalize(data.path()).unwrap();
+    let cache = data.join("cache");
+    for path in [
+        data.join("server-login.json").to_str().unwrap().to_owned(),
+        "/etc/passwd".to_owned(),
+        cache
+            .join("../server-login.json")
+            .to_str()
+            .unwrap()
+            .to_owned(),
+        "server-login.json".to_owned(),
+    ] {
+        let refused = send(
+            &router,
+            request(
+                Method::GET,
+                &file_query(&path),
+                LOOPBACK_HOST,
+                None,
+                Some(("deas-local", &cookie)),
+                b"",
+            ),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(body_of(refused).await["error"], "path", "{path}");
+    }
+    let missing = cache.join("no-such-file.png");
+    let gone = send(
+        &router,
+        request(
+            Method::GET,
+            &file_query(missing.to_str().unwrap()),
+            LOOPBACK_HOST,
+            None,
+            Some(("deas-local", &cookie)),
+            b"",
+        ),
+    )
+    .await;
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_of(gone).await["error"], "file");
+    let folder = send(
+        &router,
+        request(
+            Method::GET,
+            &file_query(cache.to_str().unwrap()),
+            LOOPBACK_HOST,
+            None,
+            Some(("deas-local", &cookie)),
+            b"",
+        ),
+    )
+    .await;
+    assert_eq!(folder.status(), StatusCode::NOT_FOUND);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_out_of_the_approved_folder_is_refused() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let data = std::fs::canonicalize(data.path()).unwrap();
+    std::os::unix::fs::symlink(data.join("server-login.json"), data.join("cache/link.png"))
+        .unwrap();
+    let refused = send(
+        &router,
+        request(
+            Method::GET,
+            &file_query(data.join("cache/link.png").to_str().unwrap()),
+            LOOPBACK_HOST,
+            None,
+            Some(("deas-local", &cookie)),
+            b"",
+        ),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_of(refused).await["error"], "path");
+}
+
+#[tokio::test]
+async fn the_folder_list_reports_approved_places() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let data = std::fs::canonicalize(data.path()).unwrap();
+    let post = |body: &str| {
+        request(
+            Method::POST,
+            "/api/folders",
+            LOOPBACK_HOST,
+            Some(LOOPBACK_ORIGIN),
+            Some(("deas-local", &cookie)),
+            body.as_bytes(),
+        )
+    };
+    let bare = send(&router, post("{}")).await;
+    assert_eq!(bare.status(), StatusCode::OK);
+    let bare = body_of(bare).await;
+    assert!(bare["folders"].is_array());
+    assert!(bare["environments"]
+        .as_str()
+        .unwrap()
+        .ends_with("environments"));
+    let cache = data.join("cache");
+    std::fs::create_dir(cache.join("b")).unwrap();
+    std::fs::write(cache.join("a.png"), b"x").unwrap();
+    let listed = send(
+        &router,
+        post(&format!(r#"{{"path":"{}"}}"#, cache.display())),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed = body_of(listed).await;
+    let entries = listed["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["name"], "b");
+    assert_eq!(entries[0]["folder"], true);
+    assert_eq!(entries[1]["name"], "a.png");
+    assert_eq!(entries[1]["folder"], false);
+    for outside in ["/etc", data.to_str().unwrap()] {
+        let refused = send(&router, post(&format!(r#"{{"path":"{}"}}"#, outside))).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{outside}");
+        assert_eq!(body_of(refused).await["error"], "path", "{outside}");
+    }
+    let wrong = send(&router, post(r#"{"other":1}"#)).await;
+    assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn commands_check_their_paths() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let cache = std::fs::canonicalize(data.path().join("cache")).unwrap();
+    std::fs::write(cache.join("a.png"), b"x").unwrap();
+    let refused = send(
+        &router,
+        request(
+            Method::POST,
+            "/api/command/native_media_metadata",
+            LOOPBACK_HOST,
+            Some(LOOPBACK_ORIGIN),
+            Some(("deas-local", &cookie)),
+            br#"{"path":"/etc/passwd"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_of(refused).await["error"], "path");
+    let present = send(
+        &router,
+        request(
+            Method::POST,
+            "/api/command/native_files_present",
+            LOOPBACK_HOST,
+            Some(LOOPBACK_ORIGIN),
+            Some(("deas-local", &cookie)),
+            format!(r#"{{"paths":["{}"]}}"#, cache.join("a.png").display()).as_bytes(),
+        ),
+    )
+    .await;
+    assert_eq!(present.status(), StatusCode::OK);
+    assert_eq!(body_of(present).await["value"], serde_json::json!([true]));
 }

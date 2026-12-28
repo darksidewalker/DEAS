@@ -1,5 +1,5 @@
 //! DEAS without a window: the shared services behind a login (PLAN B-01, project rules §11).
-use deas::server::{self, login::Login, setup};
+use deas::server::{self, login::Login, paths::Approved, setup};
 use deas_headless::{async_runtime, Builder};
 use std::path::{Path, PathBuf};
 
@@ -9,6 +9,9 @@ Usage: deas-server [options]
 
   --data FOLDER          settings, logs, history and login
                          (default: deas-server in the user's data folder)
+  --folder FOLDER        a folder the browser may use, for models or media outside an
+                         environment; can be given several times
+  --environments FOLDER  where environments are (default: environments in the data folder)
   --listen IP:PORT       default 127.0.0.1:8791, reachable from this machine only
   --public-origin URL    the exact address in the browser, https:// only;
                          needed with one of:
@@ -24,6 +27,8 @@ one and shows it once. To set a new one later, start once with a new password.";
 #[derive(Debug, Default, PartialEq)]
 struct Arguments {
     data: Option<PathBuf>,
+    folders: Vec<PathBuf>,
+    environments: Option<PathBuf>,
     password_file: Option<PathBuf>,
     secrets: Option<PathBuf>,
     certificate: Option<PathBuf>,
@@ -45,7 +50,7 @@ fn parse(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Command, Stri
             .to_str()
             .ok_or("An option is not readable text")?
             .to_owned();
-        if !seen.insert(name.clone()) {
+        if !seen.insert(name.clone()) && name != "--folder" {
             return Err(format!("{name} is given twice"));
         }
         let mut value = || args.next().ok_or(format!("{name} needs a value"));
@@ -63,6 +68,8 @@ fn parse(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Command, Stri
                 )))
             }
             "--data" => out.data = Some(value()?.into()),
+            "--folder" => out.folders.push(value()?.into()),
+            "--environments" => out.environments = Some(value()?.into()),
             "--listen" => out.network.listen = Some(text(value()?)?),
             "--public-origin" => out.network.public_origin = Some(text(value()?)?),
             "--tls-cert" => out.certificate = Some(value()?.into()),
@@ -140,6 +147,24 @@ fn check_private(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A path without a leading slash must not find anything, and what DEAS installs for itself
+/// belongs on the data volume.
+fn prepare_process(data: &Path) -> Result<(), String> {
+    let empty = data.join("empty");
+    create_private(&empty)
+        .and_then(|()| std::env::set_current_dir(&empty))
+        .map_err(|error| format!("Cannot use {}: {error}", empty.display()))?;
+    for (name, folder) in [
+        ("DEAS_ANALYSIS_RUNTIME_DIR", "analysis-runtime"),
+        ("DEAS_AUDIO_RUNTIME_DIR", "audio-runtime"),
+    ] {
+        if std::env::var_os(name).is_none() {
+            std::env::set_var(name, data.join(folder));
+        }
+    }
+    Ok(())
+}
+
 fn password(file: Option<&Path>, variable: Option<String>) -> Result<Option<String>, String> {
     match (file, variable) {
         (Some(_), Some(_)) => Err("Choose --password-file or DEAS_PASSWORD, not both".into()),
@@ -172,18 +197,29 @@ fn run(variable: Option<String>) -> Result<(), String> {
         .map_err(|error| format!("Cannot use the data folder: {error}"))?;
     create_private(&data).map_err(|error| format!("Cannot create {}: {error}", data.display()))?;
     check_private(&data)?;
+    let approved = Approved::new(&data, &arguments.folders, arguments.environments)?;
     let supplied = password(arguments.password_file.as_deref(), variable)?;
     let (login, generated) = Login::open(&data, supplied)?;
+    let secrets = arguments
+        .secrets
+        .map(std::path::absolute)
+        .transpose()
+        .map_err(|error| format!("Cannot use the secrets folder: {error}"))?;
+    // Before the first use of the runtime, while there is only this thread.
+    prepare_process(&data)?;
+    deas::install_defaults::keep_environments_in(approved.environments());
     let listener = async_runtime::block_on(tokio::net::TcpListener::bind(address))
         .map_err(|error| format!("Cannot listen on {address}: {error}"))?;
 
-    let auth = deas::auth::AuthState::on_server(&data, arguments.secrets.clone());
+    // Only now is it certain that no other server has this address.
+    server::clean_uploads(&approved);
+    let auth = deas::auth::AuthState::on_server(&data, secrets.clone());
     let app = deas::manage_services!(Builder::new(data.clone()).map_err(|e| e.to_string())?, auth)
         .build();
     deas::host::start(&app, Some(&data));
     println!("DEAS server {} started", env!("CARGO_PKG_VERSION"));
     println!("Data folder: {}", data.display());
-    match &arguments.secrets {
+    match &secrets {
         Some(folder) => println!(
             "API keys: read from {}, others from the data folder",
             folder.display()
@@ -199,7 +235,14 @@ fn run(variable: Option<String>) -> Result<(), String> {
     if let Some(password) = generated {
         println!("Password, shown only this once: {password}");
     }
-    async_runtime::spawn(server::serve(app.clone(), listener, tls, site, login));
+    async_runtime::spawn(server::serve(
+        app.clone(),
+        listener,
+        tls,
+        site,
+        login,
+        approved,
+    ));
     let stopped = async_runtime::block_on(stop_signal());
     println!("DEAS server is stopping");
     {
