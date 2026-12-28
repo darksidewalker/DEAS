@@ -8,7 +8,7 @@ use axum::{
 };
 use deas_headless::Manager;
 use futures_util::StreamExt;
-use std::{path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, sync::Mutex, time::Duration};
 
 /// As in the desktop window, without its private addresses and without ComfyUI's editor.
 const POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.civitai.com; media-src 'self' data: blob: https://image.civitai.com https://images.civitai.com https://blobs-b2.civitai.com; font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'; frame-ancestors 'none'";
@@ -39,7 +39,47 @@ fn kind(path: &str) -> Option<&'static str> {
     })
 }
 
-pub async fn page(State(server): State<Server>, uri: Uri) -> Response {
+/// Text shrinks to about a third, which matters over the internet. Each built file is compressed
+/// once; its name changes with its content.
+async fn compressed(name: &str, bytes: Vec<u8>) -> Result<Bytes, Vec<u8>> {
+    static KEPT: Mutex<BTreeMap<String, Bytes>> = Mutex::new(BTreeMap::new());
+    let kept = || KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(found) = kept().get(name) {
+        return Ok(found.clone());
+    }
+    let (packed, bytes) = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let mut pack = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let packed = pack.write_all(&bytes).and_then(|()| pack.finish());
+        (packed, bytes)
+    })
+    .await
+    .map_err(|_| Vec::new())?;
+    let Ok(packed) = packed else {
+        return Err(bytes);
+    };
+    let packed = Bytes::from(packed);
+    kept().insert(name.to_owned(), packed.clone());
+    Ok(packed)
+}
+/// Whether the browser takes gzip; `gzip;q=0` says no.
+fn takes_gzip(headers: &HeaderMap) -> bool {
+    let accepted = headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    accepted.split(',').any(|entry| {
+        let mut parts = entry.split(';').map(str::trim);
+        parts.next() == Some("gzip")
+            && !parts.any(|part| {
+                part.strip_prefix("q=")
+                    .and_then(|q| q.parse::<f32>().ok())
+                    .is_some_and(|q| q <= 0.0)
+            })
+    })
+}
+
+pub async fn page(State(server): State<Server>, headers: HeaderMap, uri: Uri) -> Response {
     let Some(web) = &server.web else {
         return match uri.path() {
             "/" => super::http::without_interface(),
@@ -70,15 +110,22 @@ pub async fn page(State(server): State<Server>, uri: Uri) -> Response {
     } else {
         "no-store"
     };
-    (
-        [
-            (header::CONTENT_TYPE, kind),
-            (header::CONTENT_SECURITY_POLICY, POLICY),
-            (header::CACHE_CONTROL, keep),
-        ],
-        bytes,
-    )
-        .into_response()
+    let head = [
+        (header::CONTENT_TYPE, kind),
+        (header::CONTENT_SECURITY_POLICY, POLICY),
+        (header::CACHE_CONTROL, keep),
+        (header::VARY, "accept-encoding"),
+    ];
+    // Pictures and fonts are packed already.
+    let text = kind.starts_with("text/") || kind == "application/json" || kind.ends_with("+xml");
+    if text && name.starts_with("assets/") && bytes.len() > 1024 && takes_gzip(&headers) {
+        return match compressed(name, bytes).await {
+            Ok(packed) => (head, [(header::CONTENT_ENCODING, "gzip")], packed).into_response(),
+            Err(bytes) if bytes.is_empty() => problem(StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+            Err(bytes) => (head, bytes).into_response(),
+        };
+    }
+    (head, bytes).into_response()
 }
 
 fn backend(server: &Server) -> Option<reqwest::Url> {
@@ -187,5 +234,26 @@ pub async fn join_check(State(server): State<Server>, body: Bytes) -> Response {
         )
             .into_response(),
         _ => problem(StatusCode::BAD_GATEWAY, "backend"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gzip_is_sent_only_to_browsers_that_take_it() {
+        let takes = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(value));
+            takes_gzip(&headers)
+        };
+        for good in ["gzip", "br, gzip;q=0.8", "deflate,gzip"] {
+            assert!(takes(good), "{good}");
+        }
+        for bad in ["", "br", "gzip;q=0", "gzip; q=0.0", "x-gzip2"] {
+            assert!(!takes(bad), "{bad}");
+        }
+        assert!(!takes_gzip(&HeaderMap::new()));
     }
 }

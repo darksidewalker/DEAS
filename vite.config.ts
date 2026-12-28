@@ -35,7 +35,9 @@ export default defineConfig(({ mode }) => ({
   plugins: [react(), singleReact(), ...(mode === "server" ? [webHost.entry()] : [])],
   resolve: { dedupe: ["react", "react-dom"], ...(mode === "server" ? { alias: webHost.alias } : {}) },
   define: { __APP_VERSION__: JSON.stringify(version), __WEB_HOST__: JSON.stringify(mode === "server") },
-  ...(mode === "server" ? { build: { outDir: "dist-web" } } : {}),
+  // One file on purpose: the desktop reads it from its own binary, the server compresses it and the
+  // browser keeps it. Splitting would only add requests. The limit still reports sudden growth.
+  build: { chunkSizeWarningLimit: 7000, ...(mode === "server" ? { outDir: "dist-web" } : {}) },
   server: { port: 1420, strictPort: true, host: "127.0.0.1", watch: { ignored: ["**/src-tauri/**", "**/.target/**"] } },
   clearScreen: false,
   test: {
