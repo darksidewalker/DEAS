@@ -1,3 +1,4 @@
+import { webHost } from '../../lib/host';
 import { useEffect, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -430,7 +431,7 @@ export function GridWizard({ base: reported, onPrepare, outcome, handoff, onOpen
       {live?.preview && <img className="wizards-preview grid-live" src={live.preview} alt=""/>}
       {exported.busy && <p className="forge-note" data-grid-exporting>{exported.busy}</p>}
       {exported.folder && !exported.busy && <div className="wizards-row" data-grid-exported><span className="forge-note" title={exported.folder}>{t('grid.export.done', { folder: exported.folder })}</span>
-        <button type="button" className="forge-ghost" data-grid-reveal onClick={() => void invoke('native_media_reveal', { path: exported.folder }).catch(e => setError(String(e)))}>{t('grid.export.open')}</button></div>}
+        {!webHost && <button type="button" className="forge-ghost" data-grid-reveal onClick={() => void invoke('native_media_reveal', { path: exported.folder }).catch(e => setError(String(e)))}>{t('grid.export.open')}</button>}</div>}
       {exported.videos && <p className="forge-note" data-grid-videos>{exported.videos}</p>}
       {exported.error && <p className="error-message" role="alert" data-grid-export-error>{exported.error}</p>}
       {view && view.axes.length > 2 && <div className="wizards-row" data-grid-pages>{view.axes.slice(2).map((a, i) => <label key={a.line.id} className="forge-field"><span>{axisRole(i + 2)}</span>

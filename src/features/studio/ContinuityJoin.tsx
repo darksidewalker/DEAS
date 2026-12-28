@@ -1,3 +1,4 @@
+import { joinCheckUrl } from '../../lib/host';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { readCurrentWorkbench, readH3Session, readLtxSession, runWorkbenchJob, waitForWorkbenchJob, stopWorkbenchJob, type JobStatus, type H3Clip } from '../../lib/jobs';
@@ -150,7 +151,7 @@ export function ContinuityJoin({ family = 'h3', outputRoot, endpoint, session, r
     const preflightId = ++preflightRequest.current;
     setPreflight(null); setError(null);
     try {
-      const reply = await fetch(`${endpoint}/df_h3_continuity/assembly/preflight`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: 1, rows: rows(), repair_transitions: false, audio_policy: smoothAudioSeams ? 'smooth-seams' : 'preserve', copy_video: copy }) });
+      const reply = await fetch(joinCheckUrl(endpoint ?? ''), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: 1, rows: rows(), repair_transitions: false, audio_policy: smoothAudioSeams ? 'smooth-seams' : 'preserve', copy_video: copy }) });
       const value = await reply.json();
       if (request.current !== id || preflightRequest.current !== preflightId) return;
       if (value.ok !== true) logNotice('preflight-blocked');

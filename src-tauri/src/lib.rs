@@ -7,6 +7,9 @@ compile_error!("choose a host: the feature `desktop` or `server`");
 // one source for both hosts (PLAN B-01).
 #[cfg(all(feature = "server", not(feature = "desktop")))]
 extern crate deas_headless as tauri;
+// File dialogs go to the browser.
+#[cfg(all(feature = "server", not(feature = "desktop")))]
+extern crate deas_headless as rfd;
 
 pub mod agent_api;
 pub(crate) mod amd;
@@ -133,6 +136,7 @@ pub use backend::{
 };
 pub mod hardware;
 pub mod host;
+mod outbound;
 #[cfg(all(feature = "server", not(feature = "desktop")))]
 pub mod server;
 pub use hardware::native_detect_hardware;

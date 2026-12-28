@@ -1,3 +1,4 @@
+import { revealLabel } from '../../lib/host';
 import { useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
@@ -178,7 +179,7 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
     {path&&isTauri()&&<div className="library-media-actions" role="group" aria-label={t('library.media.actions')}>
      {owned&&<StarMediaButton item={selected} onMoved={setSelected}/>}
      {actions(selected).map(a=><button key={a.label} type="button" className="wb-dock-action" data-media-action disabled={!!a.blocked} title={a.blocked||a.hint} onClick={a.onClick}>{a.label}</button>)}
-     <button type="button" className="wb-dock-action" data-library-media-reveal onClick={reveal}>{t('media.reveal')}</button>
+     <button type="button" className="wb-dock-action" data-library-media-reveal onClick={reveal}>{revealLabel(t('media.reveal'))}</button>
      <button type="button" className="wb-dock-action" data-library-media-export disabled={!owned||exporting} title={owned?t('studio.run.exportClean.hint'):t('library.media.exportOwned')} onClick={()=>void exportClean()}>{t('studio.run.exportClean.label')}</button>
     </div>}
     {status&&<p className={status.error?'media-error':'media-help'} role={status.error?'alert':'status'}>{status.text}</p>}

@@ -1,11 +1,15 @@
 //! The network side of the server: every request passes `guard` before anything reads it.
 use super::{
     commands::{self, Class},
+    dialogs::{Asking, Downloads, Waiting},
     events::Events,
     files,
     login::{Key, Login, Refusal},
     paths::{root_is_environment, Approved},
+    secrets,
     setup::Site,
+    shared::Shared,
+    web,
 };
 use axum::{
     body::Body,
@@ -30,6 +34,8 @@ const WAIT: Duration = Duration::from_secs(25);
 /// How long an answer nobody fetched is kept.
 const KEEP: Duration = Duration::from_secs(10 * 60);
 const MAX_CALLS: usize = 128;
+/// Running ones and answers that wait to be fetched.
+const MAX_KEPT: usize = 1024;
 const MAX_LOGIN_BODY: usize = 8 * 1024;
 const MAX_CALL_BODY: usize = 32 * 1024 * 1024;
 const BODY_TIME: Duration = Duration::from_secs(120);
@@ -53,15 +59,49 @@ pub struct Server {
     pub login: Login,
     pub events: Events,
     pub approved: Approved,
+    pub dialogs: Waiting,
+    pub shared: Shared,
+    /// The built interface, when there is one.
+    pub web: Option<Arc<std::path::PathBuf>>,
     calls: Arc<Mutex<HashMap<String, Pending>>>,
     wait: Duration,
 }
 
 #[derive(Clone, Copy)]
-struct Session(Key);
+pub struct Session(pub Key);
+
+/// One open page, by a name it made up: tabs share the session, but not dialogs and answers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page(pub String);
+impl Page {
+    const HEADER: &'static str = "x-deas-page";
+    fn of(request: &Request) -> Self {
+        let header = request.headers().get(Self::HEADER);
+        // An event stream cannot send headers.
+        let query = request
+            .uri()
+            .query()
+            .and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("page=")));
+        let name = header.and_then(|name| name.to_str().ok()).or(query);
+        Self(
+            name.unwrap_or_default()
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .take(64)
+                .collect(),
+        )
+    }
+}
 
 impl Server {
-    pub fn new(app: AppHandle, site: Site, login: Login, approved: Approved) -> Self {
+    pub fn new(
+        app: AppHandle,
+        site: Site,
+        login: Login,
+        approved: Approved,
+        shared: Shared,
+        web: Option<std::path::PathBuf>,
+    ) -> Self {
         let events = Events::new();
         let all = events.clone();
         app.on_event(move |name, payload| all.send_all(name, payload));
@@ -71,6 +111,9 @@ impl Server {
             login,
             events,
             approved,
+            dialogs: Waiting::default(),
+            shared,
+            web: web.map(Arc::new),
             calls: Arc::default(),
             wait: WAIT,
         }
@@ -80,7 +123,7 @@ impl Server {
             .route("/health", get(|| async { "ok" }))
             .route("/login", get(login_page).post(log_in))
             .route("/login.css", get(login_style))
-            .route("/", get(home))
+            .route("/", get(web::page))
             .route("/api/session", get(session_state))
             .route("/api/logout", post(log_out))
             .route("/api/logout-all", post(log_out_all))
@@ -91,7 +134,15 @@ impl Server {
             .route("/api/file", get(files::view))
             .route("/api/upload/{name}", post(files::upload))
             .route("/api/folders", post(files::folders))
-            .fallback(|| async { problem(StatusCode::NOT_FOUND, "notFound") })
+            .route("/api/dialogs", get(super::dialogs::open))
+            .route("/api/dialog/{id}", post(super::dialogs::answer))
+            .route(
+                "/api/shared",
+                get(super::shared::read).post(super::shared::write),
+            )
+            .route("/api/backend/view", get(web::result))
+            .route("/api/backend/join-check", post(web::join_check))
+            .fallback(get(web::page))
             .layer(axum::middleware::from_fn_with_state(self.clone(), guard))
             .with_state(self)
     }
@@ -162,10 +213,12 @@ async fn guard(State(server): State<Server>, mut request: Request, next: Next) -
         ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::X_FRAME_OPTIONS, "DENY"),
-        (header::REFERRER_POLICY, "no-referrer"),
+        // Not `no-referrer`: with it browsers send the login form as `Origin: null`.
+        (header::REFERRER_POLICY, "same-origin"),
         (header::CACHE_CONTROL, "no-store"),
     ] {
-        headers.insert(name, HeaderValue::from_static(value));
+        // The interface brings its own policy, and its files may be kept.
+        headers.entry(name).or_insert(HeaderValue::from_static(value));
     }
     headers.insert(
         "cross-origin-resource-policy",
@@ -203,7 +256,9 @@ fn admit(server: &Server, request: &mut Request) -> Result<(), Box<Response>> {
         cookie(headers, server.session_cookie()).and_then(|token| server.login.session(token));
     match session {
         Some(key) => {
+            let page = Page::of(request);
             request.extensions_mut().insert(Session(key));
+            request.extensions_mut().insert(page);
             Ok(())
         }
         None if reading && request.uri().path() == "/" => Err(Box::new(
@@ -249,10 +304,10 @@ async fn login_style() -> Response {
     )
         .into_response()
 }
-async fn home() -> Response {
+pub(super) fn without_interface() -> Response {
     page(
         StatusCode::OK,
-        "<p>The server is running and you are logged in. The browser interface is not part of this version yet.</p>",
+        "<p>The server is running and you are logged in. The files of the browser interface are missing: they belong in the folder web beside the program.</p>",
     )
 }
 
@@ -388,7 +443,7 @@ async fn arguments_belong_here(
     args: &Map<String, Value>,
 ) -> Result<(), &'static str> {
     let engine = server.app.state::<crate::install::Engine>().inner().clone();
-    own_places(&engine, command, args)?;
+    own_places(&server.approved, &engine, command, args)?;
     let (approved, args) = (server.approved.clone(), args.clone());
     // Looks at the disk, so not on a network thread.
     tokio::task::spawn_blocking(move || {
@@ -402,6 +457,7 @@ async fn arguments_belong_here(
 
 /// `root` and `baseUrl` name what DEAS itself opened and started, never something else.
 fn own_places(
+    approved: &Approved,
     engine: &crate::install::Engine,
     command: &str,
     args: &Map<String, Value>,
@@ -410,11 +466,12 @@ fn own_places(
         .get("root")
         .filter(|root| !root.is_null() && root_is_environment(command));
     if let Some(root) = root {
-        let own = engine.environment_root().map_err(|_| "environment")?;
-        if root
-            .as_str()
-            .is_none_or(|root| std::path::Path::new(root) != own)
-        {
+        // One in the environments folder may be read before it is opened.
+        let own = engine.environment_root().ok();
+        let known = |root: &str| {
+            own.as_deref() == Some(std::path::Path::new(root)) || approved.is_environment(root)
+        };
+        if !root.as_str().is_some_and(known) {
             return Err("environment");
         }
     }
@@ -432,6 +489,7 @@ fn own_places(
 async fn command(
     State(server): State<Server>,
     Extension(Session(key)): Extension<Session>,
+    Extension(page): Extension<Page>,
     Path(name): Path<String>,
     body: Body,
 ) -> Response {
@@ -450,15 +508,21 @@ async fn command(
         Ok(bytes) => bytes,
         Err(refusal) => return refusal,
     };
-    let args = match serde_json::from_slice::<Value>(if bytes.is_empty() { b"{}" } else { &bytes })
-    {
-        Ok(Value::Object(args)) => args,
-        _ => return problem(StatusCode::BAD_REQUEST, "arguments"),
-    };
+    let mut args =
+        match serde_json::from_slice::<Value>(if bytes.is_empty() { b"{}" } else { &bytes }) {
+            Ok(Value::Object(args)) => args,
+            _ => return problem(StatusCode::BAD_REQUEST, "arguments"),
+        };
+    let engine = server.app.state::<crate::install::Engine>().inner().clone();
+    server.approved.fill_in(&engine, command.name, &mut args);
     if let Err(word) = arguments_belong_here(&server, command.name, &args).await {
         log(&format!("WARN server refused {}: {word}", command.name));
         return problem(StatusCode::FORBIDDEN, word);
     }
+    if let Err(word) = secrets::restore(command.name, &mut args) {
+        return problem(StatusCode::FORBIDDEN, word);
+    }
+    let keys = secrets::known(&server.app, command.name, &args);
     let Ok(id) = super::login::random_token() else {
         return problem(StatusCode::INTERNAL_SERVER_ERROR, "failed");
     };
@@ -472,7 +536,8 @@ async fn command(
             }
             call.finished.is_none_or(|at| now - at < KEEP)
         });
-        if calls.len() >= MAX_CALLS {
+        let running = calls.values().filter(|call| call.finished.is_none());
+        if running.count() >= MAX_CALLS || calls.len() >= MAX_KEPT {
             return problem(StatusCode::SERVICE_UNAVAILABLE, "busy");
         }
         calls.insert(
@@ -487,24 +552,57 @@ async fn command(
     if command.class == Class::Host {
         log(&format!("INFO: server host control: {}", command.name));
     }
-    let events = server.events.clone();
+    let downloads = Downloads::default();
+    let asking = Arc::new(Asking {
+        waiting: server.dialogs.clone(),
+        events: server.events.clone(),
+        session: key,
+        page: page.clone(),
+        command: command.name,
+        downloads: Arc::clone(&downloads),
+    });
+    let (parts, own) = (server.events.clone(), page.clone());
     let reply = run(Call {
         app: server.app.clone(),
         args,
         parts: Arc::new(move |channel, part| {
-            events.send_one(key, "channel", &json!({ "id": channel, "part": part }));
+            parts.send_one(
+                key,
+                &own,
+                "channel",
+                &json!({ "id": channel, "part": part }),
+            );
             Ok(())
         }),
     });
     // On its own, as in the desktop app: a lost connection never stops a started command.
-    let work = tokio::spawn(reply);
+    let work = tokio::spawn(deas_headless::dialog::with(asking, reply));
+    let approved = server.approved.clone();
+    let events = server.events.clone();
     tokio::spawn(async move {
-        let result = work
+        let mut result = work
             .await
             .unwrap_or_else(|_| Err("The command stopped unexpectedly".into()));
+        match &mut result {
+            Ok(value) | Err(value) => secrets::hide(value, &keys),
+        }
+        if let Ok(value) = &mut result {
+            approved.trim_answer(&engine, command.name, value);
+        }
+        let written = std::mem::take(&mut *downloads.lock().unwrap_or_else(|e| e.into_inner()));
+        for path in written.into_iter().filter(|path| path.is_file()) {
+            events.send_one(key, &page, "download", &json!({ "path": path }));
+        }
         sender.send_replace(Some(result));
     });
-    wait_for(&server, id, key).await
+    let response = wait_for(&server, id.clone(), key).await;
+    // Only a page that was told to come back asks again. The interface polls all the time, and
+    // its many small answers would pile up otherwise.
+    if response.status() != StatusCode::ACCEPTED {
+        let mut calls = server.calls.lock().unwrap_or_else(|e| e.into_inner());
+        calls.remove(&id);
+    }
+    response
 }
 fn refused(reason: &str) -> Response {
     (
@@ -555,9 +653,12 @@ async fn wait_for(server: &Server, id: String, key: Key) -> Response {
 async fn events(
     State(server): State<Server>,
     Extension(Session(key)): Extension<Session>,
+    Extension(page): Extension<Page>,
 ) -> Response {
     let login = server.login.clone();
-    server.events.stream(key, move || login.is_alive(&key))
+    server
+        .events
+        .stream(key, page, move || login.is_alive(&key))
 }
 
 #[cfg(test)]
@@ -574,7 +675,9 @@ mod tests {
         .build();
         let (login, _) = Login::open(data.path(), Some("a long fixture password".into())).unwrap();
         let approved = Approved::new(data.path(), &[], None).unwrap();
-        (data, Server::new(app, Site::Loopback, login, approved))
+        let shared = Shared::open(data.path()).unwrap();
+        let server = Server::new(app, Site::Loopback, login, approved, shared, None);
+        (data, server)
     }
     async fn session(server: &Server) -> Key {
         let entry = server
@@ -592,6 +695,7 @@ mod tests {
         let response = command(
             State(server.clone()),
             Extension(Session(key)),
+            Extension(Page("one".into())),
             Path(name.into()),
             Body::from(body.to_owned()),
         )
@@ -622,6 +726,92 @@ mod tests {
             call(&server, key, "native_logs", "{\"after\":0}").await.0,
             StatusCode::OK
         );
+    }
+
+    /// Reads events until one of that name.
+    async fn next_event(stream: &mut axum::body::BodyDataStream, name: &str) -> Value {
+        use futures_util::StreamExt;
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(10), stream.next());
+            let part = next.await.unwrap().unwrap().unwrap();
+            let text = String::from_utf8_lossy(&part);
+            let Some(json) = text.strip_prefix("data: ") else {
+                continue;
+            };
+            let event: Value = serde_json::from_str(json).unwrap();
+            if event["event"] == name {
+                return event["payload"].clone();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_dialog_is_answered_by_the_page_and_ends_in_a_download() {
+        let (_data, server) = server();
+        let (mine, other) = (session(&server).await, session(&server).await);
+        let stream = server.events.stream(mine, Page("one".into()), || true);
+        let mut stream = stream.into_body().into_data_stream();
+        let running = {
+            let server = server.clone();
+            let args = json!({"title": "Save", "name": "a.json", "text": "{}"}).to_string();
+            tokio::spawn(async move { call(&server, mine, "native_json_save", &args).await })
+        };
+        let asked = next_event(&mut stream, "dialog").await;
+        assert_eq!(asked["question"]["kind"], "save");
+        let reply = |session, body: &'static str| {
+            super::super::dialogs::answer(
+                State(server.clone()),
+                Extension(Session(session)),
+                Path(asked["id"].as_str().unwrap().to_owned()),
+                axum::body::Bytes::from_static(body.as_bytes()),
+            )
+        };
+        let good = r#"{"download":{"name":"mine.json"}}"#;
+        assert_eq!(reply(other, good).await.status(), StatusCode::NOT_FOUND);
+        // A refused answer leaves the question open.
+        let outside = r#"{"save":{"folder":"/etc","name":"a.json"}}"#;
+        assert_eq!(reply(mine, outside).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(reply(mine, good).await.status(), StatusCode::NO_CONTENT);
+        assert_eq!(reply(mine, good).await.status(), StatusCode::NOT_FOUND);
+        let sent = next_event(&mut stream, "download").await;
+        let path = sent["path"].as_str().unwrap();
+        assert!(path.ends_with("mine.json"));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "{}");
+        let (status, body) = running.await.unwrap();
+        assert_eq!((status, &body["value"]), (StatusCode::OK, &json!(true)));
+    }
+
+    #[tokio::test]
+    async fn a_saved_agent_key_is_never_shown_and_survives_an_edit() {
+        let (data, server) = server();
+        let key = session(&server).await;
+        let write = |patch: Value| {
+            let args = json!({"patch": patch, "confirm": true}).to_string();
+            let server = server.clone();
+            async move { call(&server, key, "native_agent_settings_write", &args).await }
+        };
+        let file = data.path().join("deas-agent-settings.json");
+        let saved = || std::fs::read_to_string(&file).unwrap();
+        let (status, body) = write(json!({"standingKey": "very-secret-fixture"})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(!body.to_string().contains("very-secret-fixture"));
+        assert!(saved().contains("very-secret-fixture"));
+        let (_, body) = call(&server, key, "native_agent_settings_read", "{}").await;
+        assert_eq!(body["value"]["standingKey"], secrets::SAVED);
+        let (status, _) = write(json!({"standingKey": secrets::SAVED, "port": 9123})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(saved().contains("very-secret-fixture") && saved().contains("9123"));
+    }
+
+    #[tokio::test]
+    async fn constant_polling_never_makes_the_server_busy() {
+        let (_data, server) = server();
+        let key = session(&server).await;
+        for _ in 0..MAX_CALLS + 10 {
+            let (status, _) = call(&server, key, "native_download_status", "{}").await;
+            assert_eq!(status, StatusCode::OK);
+        }
+        assert!(server.calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -655,16 +845,23 @@ mod tests {
         let (mine, other) = (session(&server).await, session(&server).await);
         let mut stream = server
             .events
-            .stream(mine, || true)
+            .stream(mine, Page("one".into()), || true)
             .into_body()
             .into_data_stream();
         assert!(String::from_utf8_lossy(&stream.next().await.unwrap().unwrap()).contains("ready"));
         server
             .events
-            .send_one(other, "channel", &json!("not for you"));
+            .send_one(other, &Page("one".into()), "channel", &json!("not for you"));
+        // Another tab of the same person.
         server
             .events
-            .send_one(mine, "channel", &json!("for you\nonly"));
+            .send_one(mine, &Page("two".into()), "channel", &json!("not here"));
+        server.events.send_one(
+            mine,
+            &Page("one".into()),
+            "channel",
+            &json!("for you\nonly"),
+        );
         let part = stream.next().await.unwrap().unwrap();
         assert_eq!(
             &part[..],

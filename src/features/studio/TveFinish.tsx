@@ -1,3 +1,4 @@
+import { revealLabel } from '../../lib/host';
 import { useEffect, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -148,7 +149,7 @@ export function FinishOutput({clips,previewIndex=0,onRunning,onWatermark}:{clips
    {job.state==='running'?t('studio.tve.finish.running',{percent:Math.round(job.progress*100)})
     :job.state==='succeeded'?t('studio.tve.finish.done',{path:job.path??''})
     :job.state==='cancelled'?t('studio.tve.finish.cancelled'):t('studio.tve.finish.failed',{error:say(job.error??'')})}
-   {job.state==='succeeded'&&job.path&&<> <button type="button" className="wb-dock-action" onClick={()=>void invoke('native_media_reveal',{path:job.path}).catch(e=>setError(say(e)))}>{t('media.reveal')}</button> <button type="button" className="wb-dock-action" data-tve-finish-release title={t('studio.tve.finish.recordReleaseHint')} onClick={()=>openRelease(job.path!)}>{t('studio.tve.finish.recordRelease')}</button></>}
+   {job.state==='succeeded'&&job.path&&<> <button type="button" className="wb-dock-action" onClick={()=>void invoke('native_media_reveal',{path:job.path}).catch(e=>setError(say(e)))}>{revealLabel(t('media.reveal'))}</button> <button type="button" className="wb-dock-action" data-tve-finish-release title={t('studio.tve.finish.recordReleaseHint')} onClick={()=>openRelease(job.path!)}>{t('studio.tve.finish.recordRelease')}</button></>}
   </p>}
   {error&&<p className="error-message" role="alert">{error}</p>}
  </>;

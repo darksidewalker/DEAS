@@ -173,13 +173,15 @@ async fn post(
     body: &Value,
     timeout: Duration,
 ) -> Result<reqwest::Response, String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(timeout)
-        .build()
-        .map_err(|_| "Cannot create LLM HTTP client")?;
+    let client = crate::outbound::guard(
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(timeout),
+    )
+    .build()
+    .map_err(|_| "Cannot create LLM HTTP client")?;
     let mut builder = client.post(url).json(body);
     // OpenAI-compatible servers need the saved key; Ollama and an empty key stay unauthenticated.
     if config.provider == Provider::Openai && !config.api_key.is_empty() {

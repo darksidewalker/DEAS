@@ -1,3 +1,4 @@
+import { joinCheckUrl } from './host';
 import { invoke } from '@tauri-apps/api/core';
 import { readCurrentWorkbench, runWorkbenchJob, stopWorkbenchJob, waitForWorkbenchJob, type JobStatus } from './jobs';
 import { inspectVideoPostPath, joinBlockersOf, uploadVideoPostSource } from './videoPost';
@@ -9,7 +10,7 @@ export function realAssembleDeps(endpoint: string, onJob: (job: JobStatus) => vo
     inspect: async path => { const v = await inspectVideoPostPath(path); return v ? { sourceId: v.sourceId, blockers: joinBlockersOf(v), durationSeconds: v.durationSeconds } : null; },
     upload: sourceId => uploadVideoPostSource(endpoint, sourceId),
     preflight: async names => {
-      const reply = await fetch(`${endpoint}/df_h3_continuity/assembly/preflight`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      const reply = await fetch(joinCheckUrl(endpoint), { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ version: 1, rows: names.map(filename => ({ kind: 'media', filename, trim_start: 0, trim_end: null })), repair_transitions: false, audio_policy: 'smooth-seams', copy_video: false }) });
       const value = await reply.json();
       return { ok: value.ok === true, issues: Array.isArray(value.issues) ? value.issues.map(String) : [], seconds: Number(value.seconds) };

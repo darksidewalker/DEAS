@@ -1,6 +1,7 @@
 artifacts/
 node_modules/
 dist/
+dist-web/
 src-tauri/target/
 .target/
 .target-win/

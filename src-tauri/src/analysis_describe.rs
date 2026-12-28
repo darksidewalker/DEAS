@@ -377,11 +377,12 @@ async fn ollama_cannot_see(config: &crate::llm::LlmConfig, model: &str) -> bool 
     let Ok(url) = crate::llm::endpoint(config, "api/show") else {
         return false;
     };
-    let Ok(client) = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(15))
-        .build()
-    else {
+    let Ok(client) = crate::outbound::guard_following(
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(15)),
+    )
+    .build() else {
         return false;
     };
     let Ok(response) = client

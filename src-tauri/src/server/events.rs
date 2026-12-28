@@ -1,5 +1,5 @@
 //! Live updates to the browser as server-sent events.
-use super::login::Key;
+use super::{http::Page, login::Key};
 use axum::{
     body::{Body, Bytes},
     http::header,
@@ -14,8 +14,8 @@ const WAITING: usize = 1024;
 const PULSE: Duration = Duration::from_secs(15);
 
 struct Event {
-    /// Only for this session; none is for all.
-    to: Option<Key>,
+    /// Only for this page of this session; none is for all.
+    to: Option<(Key, Page)>,
     text: Bytes,
 }
 #[derive(Clone)]
@@ -28,10 +28,10 @@ impl Events {
     pub fn send_all(&self, name: &str, payload: &Value) {
         self.send(None, name, payload);
     }
-    pub fn send_one(&self, to: Key, name: &str, payload: &Value) {
-        self.send(Some(to), name, payload);
+    pub fn send_one(&self, session: Key, page: &Page, name: &str, payload: &Value) {
+        self.send(Some((session, page.clone())), name, payload);
     }
-    fn send(&self, to: Option<Key>, name: &str, payload: &Value) {
+    fn send(&self, to: Option<(Key, Page)>, name: &str, payload: &Value) {
         // JSON has no raw line breaks, so one data line is enough.
         let text = json!({ "event": name, "payload": payload }).to_string();
         let _ = self.0.send(Arc::new(Event {
@@ -40,14 +40,19 @@ impl Events {
         }));
     }
     /// Starts with `ready`. `missed` tells the page to read its state again, after a gap.
-    pub fn stream(&self, key: Key, alive: impl Fn() -> bool + Send + 'static) -> Response {
+    pub fn stream(
+        &self,
+        key: Key,
+        page: Page,
+        alive: impl Fn() -> bool + Send + 'static,
+    ) -> Response {
         let receiver = self.0.subscribe();
         let start = Bytes::from_static(b"data: {\"event\":\"ready\",\"payload\":null}\n\n");
         let stream = futures_util::stream::unfold(
-            (receiver, alive, Some(start)),
-            move |(mut receiver, alive, mut start)| async move {
+            (receiver, alive, Some(start), (key, page)),
+            |(mut receiver, alive, mut start, own)| async move {
                 if let Some(start) = start.take() {
-                    return Some((Ok::<_, Infallible>(start), (receiver, alive, None)));
+                    return Some((Ok::<_, Infallible>(start), (receiver, alive, None, own)));
                 }
                 let pulse = tokio::time::Instant::now() + PULSE;
                 let part = loop {
@@ -57,7 +62,7 @@ impl Events {
                     }
                     match next {
                         Err(_) => break Bytes::from_static(b": pulse\n\n"),
-                        Ok(Ok(event)) if event.to.is_none_or(|to| to == key) => {
+                        Ok(Ok(event)) if event.to.as_ref().is_none_or(|to| *to == own) => {
                             break event.text.clone()
                         }
                         Ok(Ok(_)) => {}
@@ -69,7 +74,7 @@ impl Events {
                         Ok(Err(RecvError::Closed)) => return None,
                     }
                 };
-                Some((Ok(part), (receiver, alive, None)))
+                Some((Ok(part), (receiver, alive, None, own)))
             },
         );
         (

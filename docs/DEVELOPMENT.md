@@ -123,7 +123,7 @@ Read [project rules](PROJECT-RULES.md), [ComfyUI rules](COMFYUI-RULES.md), [the 
 
 ## Server build without a window (in development)
 
-`deas-server` runs the same Rust services as the desktop app without a display, GTK or WebView ([plan B-01](PLAN.md#b-01--host-owned-remote-browser-interface-and-deas-api)). It has a login and answers commands over HTTP, but no browser interface yet.
+`deas-server` runs the same Rust services as the desktop app without a display, GTK or WebView ([plan B-01](PLAN.md#b-01--host-owned-remote-browser-interface-and-deas-api)). It has a login and shows the same interface in the browser.
 
 ```bash
 cd src-tauri
@@ -131,6 +131,10 @@ cargo build --no-default-features --features server --bin deas-server
 cargo test --no-default-features --features server
 ```
 
+- `npm run build:web` builds the interface for it into `dist-web`. Start the server with `--web dist-web`, or put the content into a folder `web` beside the program.
+- In that build the modules in `src/web` take the place of `@tauri-apps/api`. Components keep calling `invoke`, `listen` and `convertFileSrc`. Use `webHost` from `src/lib/host.ts` only to leave out what a browser cannot do.
+- File dialogs work unchanged: `rfd` is replaced too and asks the page that started the command. A command whose file is written after it returned belongs in `WRITES_LATER` in `src/server/dialogs.rs`.
+- A command that chooses a place itself when an argument is empty (home folder, working folder) escapes the check of the arguments. Fill the argument in `fill_in` in `src/server/paths.rs`.
 - The features `desktop` (default) and `server` exclude each other. Run the tests of both after a change in shared Rust code.
 - In the server build, `src-tauri/headless` takes the place of the `tauri` crate and offers only what the services use. Services keep writing `tauri::AppHandle`, `tauri::State` and `#[tauri::command]`. Put desktop-only code behind `#[cfg(feature = "desktop")]`.
 - Add shared state and start or stop steps in `src/host.rs`, so that both hosts get them.
@@ -159,7 +163,7 @@ The browser reaches only these folders, links followed:
 
 - Input, Output, Temp and the model folders of the open environment, as saved in its settings;
 - folders given with `--folder` (repeatable), for models or media on another volume. They must not contain the data folder;
-- uploads and previews in the data folder. Uploads are removed after a day and at the next start.
+- `projects`, uploads and previews in the data folder. Uploads are removed after a day and at the next start.
 
 New environments go into `environments` in the data folder, or into the folder given with `--environments`. Programs, settings files, the login and the keys are never readable. Prompts, lyrics, notes and similar text fields are not searched for paths; other fields that begin with `/` or contain `..` are refused.
 
@@ -171,6 +175,16 @@ Hugging Face, CivitAI and GitHub keys are optional. The browser can set and dele
 - set a spending limit on keys that cost money;
 - install only node packs you trust.
 
+### Settings and drafts
+
+What the desktop app keeps in its window storage (`deas.*` in `localStorage`) is kept in `server-interface.json`, so every browser of the owner shows the same. If two open windows change the same entry, the slower one asks whether to reload or to keep its own.
+
+Saved keys of the language model and the Agent API are shown as `********`. Sending that back keeps the key; with another address it has to be typed again. Language model and web search may use the own network, but not link-local addresses, where cloud hosts keep credentials.
+
+### Not in the browser
+
+The Comfy tab, the theme editor, the start window, app updates, the commands of the VRAM guard, own download catalogs and "show in folder" (it downloads the file instead).
+
 ### HTTP interface
 
 Internal, for the coming browser interface; scripts should use the [Agent API](AGENT-API.md). Every request needs the right `Host`, every change the right `Origin`, and everything except `/login` and `/health` a session.
@@ -179,7 +193,10 @@ Internal, for the coming browser interface; scripts should use the [Agent API](A
 | --- | --- |
 | `POST /api/command/<name>` with the arguments as a JSON object | `200 {call, value}`; `422 {call, error, detail}` when the command failed; `202 {call}` after 25 seconds |
 | `POST /api/call/<call>` | The same answer again, or a further `202`. The command never runs twice |
-| `GET /api/events` | Server-sent events `{event, payload}`; `ready` at the start, `missed` after a gap |
+| `GET /api/events` | Server-sent events `{event, payload}`; `ready` at the start, `missed` after a gap, `dialog` and `download` for the page that started a command |
+| `GET /api/dialogs`, `POST /api/dialog/<id>` | Open questions of this page, and the answer |
+| `GET`/`POST /api/shared` | Settings and drafts with their numbers |
+| `GET /api/backend/view`, `POST /api/backend/join-check` | The only two requests passed on to ComfyUI |
 | `POST /api/upload/<name>` with the file as the body, up to 8 GiB | `{path, size}`; the path goes into commands |
 | `GET /api/file?path=…`, optional `&download=true` | The file, with ranges. Only pictures, video and sound are shown; everything else, such as SVG and HTML, is a download |
 | `POST /api/folders` with `{}` or `{path}` | The approved folders, or what is in one |

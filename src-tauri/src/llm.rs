@@ -784,13 +784,15 @@ async fn http_json(
     timeout: Duration,
 ) -> Result<Value, String> {
     let work = async {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(timeout)
-            .build()
-            .map_err(|_| "Cannot create LLM HTTP client")?;
+        let client = crate::outbound::guard(
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(timeout),
+        )
+        .build()
+        .map_err(|_| "Cannot create LLM HTTP client")?;
         let url = endpoint(config, route)?;
         let mut builder = if let Some(body) = body {
             client.post(url).json(&body)
@@ -1690,13 +1692,15 @@ pub(crate) async fn forge(
         }
     }
     // A local 27B can take minutes to load and write; the node pack's own limit is 600 s.
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(900))
-        .build()
-        .map_err(|_| "Cannot create Prompt Forge HTTP client")?;
+    let client = crate::outbound::guard(
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(900)),
+    )
+    .build()
+    .map_err(|_| "Cannot create Prompt Forge HTTP client")?;
     let mut response = match client.post(url).json(&body).send().await {
         Ok(response) => response,
         Err(_) => return Err(forge_failure(base_url, "Prompt Forge request failed").await),

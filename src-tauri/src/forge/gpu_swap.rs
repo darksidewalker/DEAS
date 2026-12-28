@@ -78,11 +78,13 @@ fn remote(base: &str) -> bool {
 }
 
 pub(super) fn client() -> Result<Client, String> {
-    Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())
+    crate::outbound::guard_following(
+        Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10)),
+    )
+    .build()
+    .map_err(|e| e.to_string())
 }
 
 /// A model name as one path of llama-swap's (its slashes stay).

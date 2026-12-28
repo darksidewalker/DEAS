@@ -228,10 +228,10 @@ async fn fetch(
     url: reqwest::Url,
     accept_json: bool,
 ) -> Result<(reqwest::StatusCode, Vec<u8>), String> {
-    let client = reqwest::Client::builder()
+    let client = crate::outbound::guard_following(reqwest::Client::builder()
         .timeout(TIMEOUT)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
-        .build()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"))
+.build()
         .map_err(|_| "Cannot create the search client")?;
     let mut res = client
         .get(url)

@@ -17,10 +17,25 @@ const singleReact = () => ({
   },
 });
 
-export default defineConfig({
-  plugins: [react(), singleReact()],
-  resolve: { dedupe: ["react", "react-dom"] },
-  define: { __APP_VERSION__: JSON.stringify(version) },
+/** The page of `deas-server`: the modules in `src/web` take the place of Tauri's (PLAN B-01c). */
+const webHost = {
+  alias: ["core", "event", "webview", "window"].map(name => ({ find: `@tauri-apps/api/${name}`, replacement: decodeURIComponent(new URL(`./src/web/${name}.ts`, import.meta.url).pathname) })),
+  entry: () => ({
+    name: "deas-web-entry",
+    transformIndexHtml: { order: "pre" as const, handler: (html: string) => html.replace("/src/main.tsx", "/src/web/main.ts") },
+    // The interface must not reach for Tauri behind the replacements' back.
+    generateBundle(this: { getModuleIds(): Iterable<string>; error(message: string): never }) {
+      const left = [...this.getModuleIds()].filter(id => id.includes("/@tauri-apps/"));
+      if (left.length) this.error(`Tauri modules in the browser build:\n${left.join("\n")}`);
+    },
+  }),
+};
+
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), singleReact(), ...(mode === "server" ? [webHost.entry()] : [])],
+  resolve: { dedupe: ["react", "react-dom"], ...(mode === "server" ? { alias: webHost.alias } : {}) },
+  define: { __APP_VERSION__: JSON.stringify(version), __WEB_HOST__: JSON.stringify(mode === "server") },
+  ...(mode === "server" ? { build: { outDir: "dist-web" } } : {}),
   server: { port: 1420, strictPort: true, host: "127.0.0.1", watch: { ignored: ["**/src-tauri/**", "**/.target/**"] } },
   clearScreen: false,
   test: {
@@ -32,4 +47,4 @@ export default defineConfig({
     testTimeout: 20_000,
     hookTimeout: 20_000,
   },
-});
+}));

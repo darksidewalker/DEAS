@@ -1,0 +1,18 @@
+.web-dialog h3 { margin: 0 0 .8rem; }
+.web-dialog label { display: grid; gap: .3rem; margin-bottom: .8rem; }
+.web-dialog form p { margin-bottom: .8rem; }
+.web-dialog .confirm-actions { flex-wrap: wrap; }
+.web-main { border-color: var(--blue); }
+.web-problem { color: var(--danger-text); min-height: 1.3em; }
+.web-place { overflow-wrap: anywhere; color: var(--muted); font-size: .85em; }
+.web-entries { list-style: none; margin: .5rem 0; padding: 0; height: min(22rem, 45dvh); overflow: auto; border: 1px solid var(--line); border-radius: .4rem; }
+.web-dialog .web-entries button { width: 100%; border-radius: 0; display: flex; justify-content: space-between; gap: 1rem; padding: .5rem .7rem; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.web-dialog .web-entries button:hover, .web-dialog .web-entries button:focus-visible { background: var(--raised); }
+.web-dialog .web-entries button[aria-pressed='true'] { background: var(--blue-deep); }
+.web-entries button span { overflow-wrap: anywhere; min-width: 40%; }
+.web-entries button[data-kind='folder'] span { font-weight: 600; }
+.web-entries button small { color: var(--muted); overflow-wrap: anywhere; text-align: end; }
+.web-empty { padding: .7rem; color: var(--muted); }
+.web-notices { position: fixed; inset-block-end: 1rem; inset-inline-end: 1rem; z-index: 9999; display: grid; gap: .5rem; pointer-events: none; }
+.web-notices p { margin: 0; padding: .6rem 1rem; background: var(--raised); border: 1px solid var(--line-strong); border-radius: .4rem; }
+.web-start-error { padding: 2rem; }

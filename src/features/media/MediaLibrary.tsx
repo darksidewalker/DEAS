@@ -1,3 +1,4 @@
+import { revealLabel } from '../../lib/host';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -515,7 +516,7 @@ export function MediaLibrary({selected,onSelect,roots={},outputRevision=0,filter
   }}>{native&&(entry.media==='image'||entry.media==='video')?<Thumb key={thumbKey(entry)} entry={entry}/>:native&&entry.media==='audio'?<AudioWave key={thumbKey(entry)} entry={entry}/>:thumb(entry.media,null)}<span className="media-name">{entry.name}{entry.symlink&&<span className="media-symlink" aria-label={t('media.symlink')}> ⤳</span>}</span></button>{native&&canDelete(itemFromEntry(entry)!)&&<input className="media-pick" type="checkbox" aria-label={t('media.select.file',{name:entry.name})} checked={picked.has(entry.path)} disabled={busy} onChange={()=>togglePicked(entry.path)} onClick={e=>e.stopPropagation()}/>}{badge(entry.path)}{!selectMode&&canStar(itemFromEntry(entry)!)&&<StarMediaButton key={`${entry.path}:${outputRevision}`} item={itemFromEntry(entry)!}/>}</li>}/>}
   {menu&&<div className="media-menu" role="menu" aria-label={menu.item.name} style={{left:Math.min(menu.x,window.innerWidth-200),top:Math.min(menu.y,window.innerHeight-48*(2+menu.actions.length))}}>
    {menu.actions.map((a,i)=><button key={a.label} type="button" role="menuitem" autoFocus={i===0} disabled={!!a.blocked} title={a.blocked?undefined:a.hint} onClick={()=>{setMenu(null);a.onClick();}}>{a.label}{a.blocked&&<small>{a.blocked}</small>}</button>)}
-   {native&&menu.item.path&&<button type="button" role="menuitem" autoFocus={!menu.actions.length} onClick={()=>reveal(menu.item.path!)}>{t('media.reveal')}</button>}
+   {native&&menu.item.path&&<button type="button" role="menuitem" autoFocus={!menu.actions.length} onClick={()=>reveal(menu.item.path!)}>{revealLabel(t('media.reveal'))}</button>}
    {native&&menu.item.path&&<button type="button" role="menuitem" disabled={deleting||!canDelete(menu.item)} title={!canDelete(menu.item)?t('media.delete.owned'):undefined} onClick={()=>{setConfirmDelete([menu.item]);setMenu(null);}}>{t('media.delete.one')}</button>}</div>}
   {folderMenu&&<div className="media-menu" role="menu" aria-label={t('media.folder.menu',{name:folderMenu.name})} style={{left:Math.min(folderMenu.x,window.innerWidth-200),top:Math.min(folderMenu.y,window.innerHeight-120)}}>
    <button type="button" role="menuitem" autoFocus disabled={busy} onClick={()=>{setFolderAsk({kind:'new',path:folderMenu.path,name:folderMenu.name});setFolderMenu(null);}}>{t('media.folder.new')}</button>

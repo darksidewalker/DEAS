@@ -1,3 +1,4 @@
+import { webHost } from '../../lib/host';
 import { useEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -132,7 +133,7 @@ export function AgentApiPanel(){
    <p className="aio-help">{t('agentApi.restartNote')}</p>
    <div className="aio-actions"><button type="button" className="aio-confirm-button" data-agentapi-apply="settings" disabled={busy||Object.keys(settingsPatch()).length===0} onClick={()=>apply('native_agent_settings_write',{patch:settingsPatch()})}>{t('agentApi.apply')}</button></div>
   </fieldset>}
-  {guard&&gdraft&&<fieldset className="startup-group" data-agentapi-section="guard"><legend>{t('agentApi.guard')}</legend>
+  {!webHost&&guard&&gdraft&&<fieldset className="startup-group" data-agentapi-section="guard"><legend>{t('agentApi.guard')}</legend>
    {addRow(t('agentApi.unloadCommand'),<textarea rows={2} value={gdraft.unloadCommand} onChange={e=>setGdraft({...gdraft,unloadCommand:e.target.value})}/>,'unloadCommand')}
    {addRow(t('agentApi.restoreCommand'),<textarea rows={2} value={gdraft.restoreCommand} onChange={e=>setGdraft({...gdraft,restoreCommand:e.target.value})}/>,'restoreCommand')}
    {addRow(t('agentApi.readyUrl'),<textarea rows={1} value={gdraft.readyUrl} onChange={e=>setGdraft({...gdraft,readyUrl:e.target.value})}/>,'readyUrl')}

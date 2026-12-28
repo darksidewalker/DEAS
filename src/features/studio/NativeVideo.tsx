@@ -2,11 +2,12 @@ import { useEffect, useImperativeHandle, useRef, useState, type RefObject, type 
 import { createPortal } from 'react-dom';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
+import { webHost } from '../../lib/host';
 import { useFrameStepKeys } from '../../lib/frameStep';
 import { FrameStepButtons } from './WebFrameVideo';
 import './nativeVideo.css';
 
-export const nativeVideo = () => isTauri() && /Linux/.test(navigator.userAgent);
+export const nativeVideo = () => !webHost && isTauri() && /Linux/.test(navigator.userAgent);
 export type VideoSource = {previewJobId:string;previewRevision:number} | {path:string} | {baseUrl:string;filename:string;subfolder:string;type:string};
 export type NativeVideoStatus = {position:number;duration:number;width:number;height:number;paused:boolean;muted:boolean;volume:number;ended?:boolean;error?:string;
  /** Comparison only: the divider/mix as last changed (also by dragging on the picture) and the zoom. */

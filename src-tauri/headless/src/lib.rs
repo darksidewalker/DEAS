@@ -14,9 +14,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 pub use deas_headless_macros::command;
+// `deas` binds this crate as `rfd` too.
+pub use dialog::{
+    AsyncFileDialog, AsyncMessageDialog, FileHandle, MessageButtons, MessageDialogResult, MessageLevel,
+};
 
 pub mod async_runtime;
 pub mod call;
+pub mod dialog;
 pub mod ipc;
 pub mod path;
 

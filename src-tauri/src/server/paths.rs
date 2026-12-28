@@ -106,7 +106,12 @@ impl Approved {
                 .ok_or(format!("{} is not an existing folder", path.display()))
         };
         let environments = environments.unwrap_or_else(|| data.join("environments"));
-        for own in [&environments, &data.join("uploads"), &data.join("cache")] {
+        for own in [
+            &environments,
+            &data.join("uploads"),
+            &data.join("cache"),
+            &data.join("projects"),
+        ] {
             std::fs::create_dir_all(own)
                 .map_err(|error| format!("Cannot create {}: {error}", own.display()))?;
         }
@@ -165,6 +170,7 @@ impl Approved {
                 );
             }
         }
+        out.push(("projects", self.data.join("projects")));
         out.extend(self.folders.iter().map(|path| ("folder", path.clone())));
         out
     }
@@ -190,16 +196,65 @@ impl Approved {
         let approved = roots.iter().any(|root| path.starts_with(root));
         // Whatever a settings file or a link says: the login and the keys stay closed.
         let private = path.starts_with(&self.data)
-            && !["uploads", "cache", "environments"]
+            && !["uploads", "cache", "environments", "projects"]
                 .iter()
                 .any(|open| path.starts_with(self.data.join(open)));
         (approved && !private).then_some(path)
     }
 
+    /// The environments folder or one environment: may be named as a place, not looked into.
+    pub fn holds_environments(&self, path: &Path) -> bool {
+        resolve(path).is_some_and(|path| {
+            path == self.environments || path.parent() == Some(&self.environments)
+        })
+    }
+    pub fn lists_environments(&self, path: &Path) -> bool {
+        resolve(path).is_some_and(|path| path == self.environments)
+    }
+
     /// A new or existing environment: directly in the environments folder.
-    fn is_environment(&self, path: &str) -> bool {
+    /// The file that marks an installed environment. Only its presence is told.
+    fn is_marker(&self, path: &str) -> bool {
+        let path = Path::new(path);
+        path.file_name()
+            .is_some_and(|name| name == "deas-install.json")
+            && path
+                .parent()
+                .and_then(Path::to_str)
+                .is_some_and(|folder| self.is_environment(folder))
+    }
+    pub fn is_environment(&self, path: &str) -> bool {
         let path = Path::new(path);
         resolve(path).is_some_and(|path| path.parent() == Some(&self.environments))
+    }
+
+    /// Fills in what a command would otherwise choose itself, outside the approved folders: an
+    /// empty media path means the home folder there. The check of the arguments cannot see that.
+    pub fn fill_in(&self, engine: &Engine, command: &str, args: &mut Map<String, Value>) {
+        let empty = |value: Option<&Value>| {
+            value
+                .and_then(Value::as_str)
+                .is_none_or(|path| path.trim().is_empty())
+        };
+        if command == "native_media_list" && empty(args.get("path")) {
+            let places = self.named(engine);
+            let wanted = ["output", "folder", "projects"];
+            let place = wanted
+                .iter()
+                .find_map(|kind| places.iter().find(|(own, _)| own == kind));
+            if let Some((_, path)) = place {
+                args.insert("path".into(), path.to_string_lossy().into());
+            }
+        }
+    }
+    /// The way up ends at the approved folders.
+    pub fn trim_answer(&self, engine: &Engine, command: &str, answer: &mut Value) {
+        if command == "native_media_list" {
+            let parent = answer["parent"].as_str().map(Path::new);
+            if parent.is_some_and(|parent| self.check(engine, parent).is_none()) {
+                answer["parent"] = Value::Null;
+            }
+        }
     }
 
     /// `root` and `baseUrl` name what DEAS itself opened and started and are checked before.
@@ -222,6 +277,28 @@ impl Approved {
                     for (name, value) in value.as_object().into_iter().flatten() {
                         if name != "storagePath" {
                             self.scan(&roots, name, value, 0)?;
+                        }
+                    }
+                }
+                // Often on the own network, so only the machine's own services are refused.
+                ("native_llm_write", "config") | ("native_chat_settings_write", "settings") => {
+                    for (name, value) in value.as_object().into_iter().flatten() {
+                        match value.as_str().and_then(as_address) {
+                            Some(address) => {
+                                let url = reqwest::Url::parse(&address);
+                                if !url.is_ok_and(|url| crate::outbound::check(&url).is_ok()) {
+                                    return Err(Outside::Address);
+                                }
+                            }
+                            None => self.scan(&roots, name, value, 0)?,
+                        }
+                    }
+                }
+                // Whether an environment is installed, before it is opened.
+                ("native_files_present", "paths") => {
+                    for path in value.as_array().into_iter().flatten() {
+                        if !path.as_str().is_some_and(|path| self.is_marker(path)) {
+                            self.scan(&roots, name, path, 0)?;
                         }
                     }
                 }
@@ -500,6 +577,55 @@ mod tests {
     }
 
     #[test]
+    fn a_language_model_may_be_on_the_own_network_but_not_a_metadata_service() {
+        let p = place();
+        let write = |url: &str| {
+            p.args(
+                "native_llm_write",
+                json!({"config": {"provider": "openai", "baseUrl": url}}),
+            )
+        };
+        for good in [
+            "http://127.0.0.1:11434",
+            "http://nas.lan:8080/v1",
+            "https://api.example.com",
+        ] {
+            assert_eq!(write(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "http://169.254.169.254/v1",
+            "http://[fe80::1]/",
+            "/etc/passwd",
+        ] {
+            assert!(write(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_empty_media_path_never_means_the_home_folder() {
+        let p = place();
+        let engine = Engine::default();
+        for empty in [
+            json!({}),
+            json!({"path": ""}),
+            json!({"path": "  "}),
+            json!({"path": null}),
+        ] {
+            let mut args = empty.as_object().unwrap().clone();
+            p.approved.fill_in(&engine, "native_media_list", &mut args);
+            assert_eq!(args["path"], p.text("media"));
+        }
+        let mut answer = json!({"path": p.text("media"), "parent": p.text("")});
+        p.approved
+            .trim_answer(&engine, "native_media_list", &mut answer);
+        assert_eq!(answer["parent"], Value::Null);
+        let mut answer = json!({"parent": p.text("media")});
+        p.approved
+            .trim_answer(&engine, "native_media_list", &mut answer);
+        assert_eq!(answer["parent"], p.text("media"));
+    }
+
+    #[test]
     fn environments_lie_directly_in_their_folder() {
         let p = place();
         let plan = |path: String, folders: Value| {
@@ -535,6 +661,20 @@ mod tests {
                 json!({"target": p.text("media/x")})
             )
             .is_err());
+    }
+
+    #[test]
+    fn an_installed_environment_can_be_recognised_and_nothing_else() {
+        let p = place();
+        let present = |path: &str| p.args("native_files_present", json!({"paths": [p.text(path)]}));
+        assert_eq!(present("data/environments/one/deas-install.json"), Ok(()));
+        for bad in [
+            "data/environments/one/x.json",
+            "data/deas-install.json",
+            "private/deas-install.json",
+        ] {
+            assert!(present(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

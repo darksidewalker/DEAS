@@ -1,3 +1,4 @@
+import { webHost } from '../../lib/host';
 import { useContext, useEffect, useRef, useState, type DragEvent } from 'react';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -314,7 +315,7 @@ export function Analysis({ active = true, endpoint = '', roots, root, incoming, 
         onClick={() => { const v = picture.fromVideo!; load({ path: v.path, src: v.src, name: v.name, media: 'video', start: v.frame }); }}>
         {t('analysis.frames.back', { name: picture.fromVideo.name, frame: String(picture.fromVideo.frame + 1) })}</button>}
       {picture?.media === 'image' && made && <div className="analysis-made-head">
-        <button type="button" className="forge-ghost" data-analysis-open-comfy disabled={!!comfyBlocked || opening} title={comfyBlocked || t('analysis.openComfyHelp')} onClick={() => void openInComfy()}>{t(opening ? 'analysis.openingComfy' : 'analysis.openComfy')}</button>
+        {!webHost && <button type="button" className="forge-ghost" data-analysis-open-comfy disabled={!!comfyBlocked || opening} title={comfyBlocked || t('analysis.openComfyHelp')} onClick={() => void openInComfy()}>{t(opening ? 'analysis.openingComfy' : 'analysis.openComfy')}</button>}
         {comfyBlocked && <span className="forge-note" data-analysis-comfy-reason>{comfyBlocked}</span>}
         {openError && <span className="error-message" role="alert">{openError}</span>}
       </div>}

@@ -1,3 +1,4 @@
+import { webHost } from '../../lib/host';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
 import { availableSchemes, useScheme, useThemeCatalog,refreshThemePacks } from '../../lib/theme';
@@ -97,7 +98,7 @@ export function QuickSettings({root,experience='advanced',onExperience,experienc
    <div className="theme-pack-actions">
     {!root&&<small>{t('theme.ui.chooseEnvironment')}</small>}
     <button type="button" data-theme-action="refresh" disabled={!root||!isTauri()||themes.loading} onClick={()=>void refreshThemePacks(root)}>{t(themes.loading?'theme.ui.loading':'theme.ui.refresh')}</button>
-    <button type="button" data-theme-action="edit" disabled={!root||!isTauri()} onClick={()=>{setFolderError(false);void invoke<string>('native_theme_editor',{root}).then(path=>{setEditor(path);setEditorOpen(true);}).catch(()=>setFolderError(true));}}>{t('theme.ui.editThemes')}</button>
+    {!webHost&&<button type="button" data-theme-action="edit" disabled={!root||!isTauri()} onClick={()=>{setFolderError(false);void invoke<string>('native_theme_editor',{root}).then(path=>{setEditor(path);setEditorOpen(true);}).catch(()=>setFolderError(true));}}>{t('theme.ui.editThemes')}</button>}
     {folderError&&<p role="status">{t('theme.ui.folderFailed')}</p>}
     {(themes.error||themes.warnings.length>0)&&<p role="status">{t('theme.ui.someThemePacksCouldNotBeLoadedBuilt')}</p>}
     {!availableSchemes().some(s=>s.id===scheme)&&<p role="status">{t('theme.ui.theSavedThemeIsUnavailableDefaultIsShown')}</p>}

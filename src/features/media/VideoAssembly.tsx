@@ -1,3 +1,4 @@
+import { revealLabel } from '../../lib/host';
 import { useEffect, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -169,7 +170,7 @@ export function VideoAssembly({ items, onClose }: { items: MediaItem[]; onClose:
             : job.state === 'succeeded' ? t('videoAssembly.done', { path: job.path ?? '', encoder: job.encoder ?? 'AV1' })
               : job.state === 'cancelled' ? t('studio.tve.finish.cancelled') : t('studio.tve.finish.failed', { error: say(job.error ?? '') })}</p>}
         {job?.state === 'succeeded' && job.path && <div className="video-tool-row">
-          <button type="button" className="wb-dock-action" data-assembly-reveal onClick={() => void invoke('native_media_reveal', { path: job.path }).catch(e => setError(say(e)))}>{t('media.reveal')}</button>
+          <button type="button" className="wb-dock-action" data-assembly-reveal onClick={() => void invoke('native_media_reveal', { path: job.path }).catch(e => setError(say(e)))}>{revealLabel(t('media.reveal'))}</button>
           <button type="button" className="wb-dock-action" onClick={() => openVideoTool('compare', [videoItem(job.path!)])}>{t('videoCompare.open')}</button></div>}
         {still && <img className="video-assembly-still" src={still} alt={t('videoAssembly.previewAlt')}/>}
       </section>

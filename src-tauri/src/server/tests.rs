@@ -3,6 +3,7 @@ use super::{
     login::Login,
     paths::Approved,
     setup::Site,
+    shared::Shared,
 };
 use axum::{
     body::Body,
@@ -35,6 +36,8 @@ fn server(site: Site) -> (tempfile::TempDir, Router) {
         site,
         login,
         Approved::new(data.path(), &[], None).unwrap(),
+        Shared::open(data.path()).unwrap(),
+        None,
     )
     .router()
     .layer(axum::Extension(Peer([192, 0, 2, 1].into())));
@@ -596,9 +599,8 @@ async fn the_command_table_names_unknown_and_refused_commands() {
         assert_eq!(body_of(response).await["error"], "unknownCommand");
     }
     for (name, reason) in [
-        ("native_pick_directory", "desktopOnly"),
-        ("native_llm_read", "containsSecret"),
-        ("native_download_browse", "addressNotChecked"),
+        ("native_media_reveal", "desktopOnly"),
+        ("native_download_import_catalog", "addressNotChecked"),
         ("native_agent_guard_write", "hostCommands"),
     ] {
         let response = send(
@@ -750,7 +752,7 @@ async fn a_repeated_password_entry_is_checked() {
 }
 
 #[tokio::test]
-async fn a_call_id_belongs_to_one_session() {
+async fn an_answer_given_at_once_is_not_kept() {
     let (_data, router) = server(Site::Loopback);
     let first = loopback_session(&router).await;
     let second = loopback_session(&router).await;
@@ -780,7 +782,7 @@ async fn a_call_id_belongs_to_one_session() {
         ),
     )
     .await;
-    assert_eq!(own.status(), StatusCode::OK);
+    assert_eq!(own.status(), StatusCode::NOT_FOUND);
     let foreign = send(
         &router,
         request(

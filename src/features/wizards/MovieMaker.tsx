@@ -1,3 +1,4 @@
+import { revealLabel } from '../../lib/host';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -1294,7 +1295,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
     if (job?.revision) return { id: 'wait', label: t('wizards.movie.guide.continue'), disabled: true, head: t('wizards.movie.guide.revisionHead'), warn: true };
     if (job) { const gaps = outlineGaps(job.outline); return gaps.length ? { id: 'wait', label: t('wizards.movie.guide.continue'), disabled: true, head: t('wizards.movie.plan.outlineGaps', { scenes: gaps.join(', ') }), warn: true }
       : { id: 'continue', label: t('wizards.movie.guide.continue'), run: () => void startGuide('plan'), disabled: !llmModel, head: t('wizards.movie.guide.outlineHead'), note: t('wizards.movie.plan.outlineProgress', { done: String(job.written.filter(Boolean).length), total: String(job.written.length) }) }; }
-    if (filmReady && !toMake) return { id: 'reveal', label: t('wizards.movie.result.reveal'), title: t('wizards.movie.result.revealHint'), disabled: !native, head: t('wizards.movie.guide.filmHead'), note: t('wizards.movie.guide.filmNote'), run: () => { void invoke('native_media_reveal', { path: finalClip }).catch(e => setError(String(e))); } };
+    if (filmReady && !toMake) return { id: 'reveal', label: revealLabel(t('wizards.movie.result.reveal')), title: t('wizards.movie.result.revealHint'), disabled: !native, head: t('wizards.movie.guide.filmHead'), note: t('wizards.movie.guide.filmNote'), run: () => { void invoke('native_media_reveal', { path: finalClip }).catch(e => setError(String(e))); } };
     if (planReady(movie)) {
       const off = ffmpeg?.ok === false ? needText('ffmpeg', 'need') : !native || !onPrepare ? t('wizards.movie.plan.native') : busyReason || (!videoModel ? needText('video', models ? 'need' : 'wait') : ''), failed = step.kind === 'blocked' && step.why === 'failed' && !!step.id;
       return { id: 'run', label: failed ? t('wizards.movie.guide.again') : toMake && toMake < count ? t('wizards.movie.run.startCount', { count: String(toMake) }) : t('wizards.movie.run.start'), run: failed ? () => void startGuide('film') : startRun, disabled: !!off, title: off || undefined, warn: !!off || failed,

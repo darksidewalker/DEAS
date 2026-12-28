@@ -184,7 +184,7 @@ fn encoded(name: &str) -> String {
 }
 
 /// The person's name for the file, without anything that means something in a path.
-fn safe_name(name: &str) -> Option<String> {
+pub(super) fn safe_name(name: &str) -> Option<String> {
     let path = Path::new(name);
     let stem = crate::media::intake::clean_stem(path.file_stem()?.to_str()?);
     let ending: String = path
@@ -312,7 +312,13 @@ pub async fn folders(State(server): State<Server>, body: axum::body::Bytes) -> R
                 "environments": approved.environments(),
             }));
         };
-        let real = approved.check(&engine, Path::new(&path)).ok_or("path")?;
+        let place = Path::new(&path);
+        let real = match approved.check(&engine, place) {
+            Some(real) => real,
+            // Only the names of the environments.
+            None if approved.lists_environments(place) => approved.environments().to_owned(),
+            None => return Err("path"),
+        };
         let mut entries = Vec::new();
         let mut more = false;
         for entry in std::fs::read_dir(real).map_err(|_| "file")?.flatten() {

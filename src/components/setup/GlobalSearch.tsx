@@ -1,3 +1,4 @@
+import { webHost } from '../../lib/host';
 import { useEffect, useRef, useState } from 'react';
 import { bundledCatalog, useI18n } from '../../i18n/I18nProvider';
 import { translate } from '../../lib/i18n';
@@ -5,6 +6,9 @@ import { matchEntries, revealTarget, searchIndex, type SearchEntry } from '../..
 import './search.css';
 
 /** Magnifier entry for every tab: Ctrl+K opens it; a hit switches tab, reveals and flashes the control. */
+/** Places the browser does not have are not found there either. */
+const entries = webHost ? searchIndex.filter(entry => entry.view !== 'comfy' && !/theme-action="edit"|agentapi-section="guard"|data-window-start-mode|data-agentapi-(field="(windowSec|util|vram|grace|unload|restore|ready|cap)|check="(guard|auto))/.test(entry.target)) : searchIndex;
+
 export function GlobalSearch({ onNavigate }: { onNavigate: (entry: SearchEntry) => void }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -14,7 +18,7 @@ export function GlobalSearch({ onNavigate }: { onNavigate: (entry: SearchEntry) 
   const button = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const english = (key: string) => translate(bundledCatalog, 'en', key);
-  const results = matchEntries(searchIndex, query, (key) => `${t(key)} ${english(key)}`);
+  const results = matchEntries(entries, query, (key) => `${t(key)} ${english(key)}`);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {

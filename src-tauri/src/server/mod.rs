@@ -1,14 +1,19 @@
 //! DEAS over the network (PLAN B-01b, project rules §11). Off unless someone starts
 //! `deas-server`; the desktop build does not contain it.
 mod commands;
+mod dialogs;
 mod events;
 mod files;
 mod http;
 pub mod login;
 pub mod paths;
+mod secrets;
 pub mod setup;
+pub mod shared;
+pub mod web;
 
-use http::{Peer, Server};
+use http::Peer;
+pub use http::Server;
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
@@ -43,15 +48,8 @@ pub fn clean_uploads(approved: &paths::Approved) {
 }
 
 /// Serves until the process ends.
-pub async fn serve(
-    app: deas_headless::AppHandle,
-    listener: TcpListener,
-    tls: Option<TlsAcceptor>,
-    site: setup::Site,
-    login: login::Login,
-    approved: paths::Approved,
-) {
-    let router = Server::new(app, site, login, approved).router();
+pub async fn serve(server: Server, listener: TcpListener, tls: Option<TlsAcceptor>) {
+    let router = server.router();
     let connections = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let (stream, peer) = match listener.accept().await {

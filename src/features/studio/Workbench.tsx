@@ -22,6 +22,7 @@ import { type DownloadStatus } from '../../lib/downloads';
 import { isStudioCollection } from '../../lib/preferences';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { backendView } from '../../lib/host';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, maxRunLoras, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
 import { deleteH3Draft, autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readLtxSession, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus } from '../../lib/jobs';
@@ -1616,7 +1617,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const videoStart=useVideoStart();
  const audioPlayer=(item:MediaItem,src:string|undefined,active=true,output=false)=>linuxVideo&&item.path?<NativeVideo key={item.path} source={{path:item.path}} label={item.name} active={active} audioOnly/>
   :<audio key={item.src} data-output-audio={output||undefined} src={src} controls aria-label={item.name} onError={fault.onError}/>;
- const videoSrc=(job:JobStatus,o:JobStatus['outputs'][number])=>fileSrc(job,o)??`${job.baseUrl}view?${new URLSearchParams({filename:o.filename,subfolder:o.subfolder,type:o.type})}`;
+ const videoSrc=(job:JobStatus,o:JobStatus['outputs'][number])=>fileSrc(job,o)??backendView(job.baseUrl,new URLSearchParams({filename:o.filename,subfolder:o.subfolder,type:o.type}));
  const num=(id:string,value:number,set:(n:number)=>void,min:number,max:number,step:number,fixed?:string,slider=false)=><label key={id} className="wb-field"><span>{t(`studio.run.${id}`)}</span><NumberField data-num={id} inputMode="numeric" text={String(value)} onCommit={set} reject={false} min={min} max={max} step={step} disabled={!!fixed} title={fixed}/>
   {/* Pointer shortcut for the number field above, which stays the labelled, keyboard-reachable control. */}
   {slider&&<input type="range" className="wb-slider" aria-hidden="true" tabIndex={-1} value={value} min={min} max={max} step={step} disabled={!!fixed} onChange={e=>set(Number(e.target.value))}/>}</label>;

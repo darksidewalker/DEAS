@@ -1,9 +1,9 @@
 //! DEAS without a window: the shared services behind a login (PLAN B-01, project rules §11).
-use deas::server::{self, login::Login, paths::Approved, setup};
+use deas::server::{self, login::Login, paths::Approved, setup, shared::Shared, web};
 use deas_headless::{async_runtime, Builder};
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "DEAS server (in development: no browser interface yet)
+const HELP: &str = "DEAS server (in development)
 
 Usage: deas-server [options]
 
@@ -17,6 +17,7 @@ Usage: deas-server [options]
                          needed with one of:
   --tls-cert FILE --tls-key FILE   HTTPS by DEAS itself (PEM files)
   --behind-proxy                   HTTPS by a reverse proxy in front
+  --web FOLDER           the built browser interface (default: web beside the program)
   --password-file FILE   sets the password (at least 12 characters)
   --secrets FOLDER       read-only files huggingface, civitai, github with API keys
   --version, --help
@@ -30,6 +31,7 @@ struct Arguments {
     folders: Vec<PathBuf>,
     environments: Option<PathBuf>,
     password_file: Option<PathBuf>,
+    web: Option<PathBuf>,
     secrets: Option<PathBuf>,
     certificate: Option<PathBuf>,
     key: Option<PathBuf>,
@@ -75,6 +77,7 @@ fn parse(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Command, Stri
             "--tls-cert" => out.certificate = Some(value()?.into()),
             "--tls-key" => out.key = Some(value()?.into()),
             "--behind-proxy" => out.network.behind_proxy = true,
+            "--web" => out.web = Some(value()?.into()),
             "--password-file" => out.password_file = Some(value()?.into()),
             "--secrets" => out.secrets = Some(value()?.into()),
             _ => return Err(format!("Unknown option {name}; see --help")),
@@ -198,6 +201,17 @@ fn run(variable: Option<String>) -> Result<(), String> {
     create_private(&data).map_err(|error| format!("Cannot create {}: {error}", data.display()))?;
     check_private(&data)?;
     let approved = Approved::new(&data, &arguments.folders, arguments.environments)?;
+    let shared = Shared::open(&data)?;
+    let given = arguments
+        .web
+        .map(std::path::absolute)
+        .transpose()
+        .map_err(|error| format!("Cannot use --web: {error}"))?;
+    let named = given.is_some();
+    let interface = web::folder(given);
+    if named && interface.is_none() {
+        return Err("--web holds no built interface (index.html is missing)".into());
+    }
     let supplied = password(arguments.password_file.as_deref(), variable)?;
     let (login, generated) = Login::open(&data, supplied)?;
     let secrets = arguments
@@ -235,14 +249,8 @@ fn run(variable: Option<String>) -> Result<(), String> {
     if let Some(password) = generated {
         println!("Password, shown only this once: {password}");
     }
-    async_runtime::spawn(server::serve(
-        app.clone(),
-        listener,
-        tls,
-        site,
-        login,
-        approved,
-    ));
+    let server = server::Server::new(app.clone(), site, login, approved, shared, interface);
+    async_runtime::spawn(server::serve(server, listener, tls));
     let stopped = async_runtime::block_on(stop_signal());
     println!("DEAS server is stopping");
     {
