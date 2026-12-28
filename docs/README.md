@@ -25,6 +25,7 @@ Top-level tabs: Studio · Library · Prompt Forge · Chat · TVE · Comfy on the
 | Clean/Deep/Smule audio enhancement, automatic post-processing and TVE audio-only | [Audio enhancement](AUDIO-ENHANCEMENT.md) |
 | Installation, Windows/Linux build, launch and first setup | [Getting started](GETTING-STARTED.md) |
 | Backend tab: install review, foreign-installation takeover, lifecycle, startup settings, folders and language | [Backend and settings](BACKEND.md) |
+| DEAS as a server: in the browser, in a container, on a rented GPU (experimental) | [Server](SERVER.md) |
 | Confirmed application-binary updates, manual restart and platform limitations | [Application updates](APP-UPDATES.md) |
 | Studio → Generate, model/LoRA docks, Options, image editing, post-processing, metadata and H3 Continuity | [Studio](STUDIO.md) |
 | Image prompt references (SDXL ReVision, Qwen, Krea/MOSS) | [Image references](STUDIO.md#image-references) |

@@ -906,6 +906,47 @@ async fn an_upload_stores_the_body_and_reads_back() {
 }
 
 #[tokio::test]
+async fn a_large_file_arrives_in_parts_and_only_in_order() {
+    let (data, router) = server(Site::Loopback);
+    let cookie = loopback_session(&router).await;
+    let part = |query: String, body: &'static [u8]| {
+        send(
+            &router,
+            request(
+                Method::POST,
+                &format!("/api/upload/a.bin{query}"),
+                LOOPBACK_HOST,
+                Some(LOOPBACK_ORIGIN),
+                Some(("deas-local", &cookie)),
+                body,
+            ),
+        )
+    };
+    let first = part(String::new(), b"0123").await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let first = body_of(first).await;
+    let to = first["to"].as_str().unwrap();
+    let next = part(format!("?to={to}&at=4"), b"4567").await;
+    assert_eq!(body_of(next).await["size"], 8);
+    // Sent twice, too far ahead, or into something that is no upload.
+    for bad in [format!("?to={to}&at=4"), format!("?to={to}&at=9")] {
+        assert_eq!(part(bad, b"x").await.status(), StatusCode::CONFLICT);
+    }
+    let unknown = "?to=00000000-0000-4000-8000-000000000000&at=0".to_owned();
+    assert_eq!(part(unknown, b"x").await.status(), StatusCode::CONFLICT);
+    for bad in ["?at=4", "?to=../../x&at=0", "?to=x"] {
+        assert_eq!(
+            part(bad.into(), b"x").await.status(),
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+    let path = first["path"].as_str().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"01234567");
+    assert!(data.path().join("server-login.json").exists());
+}
+
+#[tokio::test]
 async fn an_upload_without_an_origin_is_refused() {
     let (data, router) = server(Site::Loopback);
     let cookie = loopback_session(&router).await;

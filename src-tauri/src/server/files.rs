@@ -220,10 +220,22 @@ pub fn clean(uploads: &Path, age: Duration) {
     }
 }
 
+/// Which part of a file this is. Proxies limit the size of one request, so large files come in
+/// several; `to` is the folder the first answer named.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    #[serde(default)]
+    to: Option<uuid::Uuid>,
+    #[serde(default)]
+    at: u64,
+}
+
 /// Stores the body as it arrives and answers with its path, which commands then take.
 pub async fn upload(
     State(server): State<Server>,
     Name(name): Name<String>,
+    Query(part): Query<Part>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
@@ -233,26 +245,55 @@ pub async fn upload(
     };
     let announced = headers
         .get(header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
+        .unwrap_or(0);
     let free = crate::monitoring::free_bytes(&uploads);
-    if announced.is_some_and(|size| size > MAX_UPLOAD)
-        || free.is_some_and(|free| free < announced.unwrap_or(0).saturating_add(RESERVE))
+    if part.at.saturating_add(announced) > MAX_UPLOAD
+        || free.is_some_and(|free| free < announced.saturating_add(RESERVE))
     {
         return problem(StatusCode::PAYLOAD_TOO_LARGE, "space");
     }
-    let folder = uploads.join(uuid::Uuid::new_v4().to_string());
-    let old = uploads.clone();
-    let _ = tokio::task::spawn_blocking(move || clean(&old, KEEP_UPLOADS)).await;
-    if tokio::fs::create_dir(&folder).await.is_err() {
-        return problem(StatusCode::INTERNAL_SERVER_ERROR, "write");
-    }
-    // Also removes a half upload when the browser goes away in the middle.
-    let mut unfinished = Unfinished(Some(folder.clone()));
+    let id = match part.to {
+        Some(id) => id,
+        None if part.at != 0 => return problem(StatusCode::BAD_REQUEST, "part"),
+        None => {
+            let old = uploads.clone();
+            let _ = tokio::task::spawn_blocking(move || clean(&old, KEEP_UPLOADS)).await;
+            let id = uuid::Uuid::new_v4();
+            if tokio::fs::create_dir(uploads.join(id.to_string()))
+                .await
+                .is_err()
+            {
+                return problem(StatusCode::INTERNAL_SERVER_ERROR, "write");
+            }
+            id
+        }
+    };
+    let folder = uploads.join(id.to_string());
     let path = folder.join(name);
-    match store(&path, body).await {
+    // Also removes a half upload when the browser goes away in the middle.
+    let mut unfinished = Unfinished(Some(folder));
+    let opened = match part.to {
+        None => tokio::fs::File::create_new(&path).await.ok(),
+        // Appends only at its end: a part that was sent twice or lost is noticed.
+        Some(_) => match tokio::fs::metadata(&path).await {
+            Ok(about) if about.is_file() && about.len() == part.at => {
+                let mut options = tokio::fs::OpenOptions::new();
+                options.append(true).open(&path).await.ok()
+            }
+            _ => {
+                unfinished.0 = None;
+                return problem(StatusCode::CONFLICT, "part");
+            }
+        },
+    };
+    let Some(file) = opened else {
+        return problem(StatusCode::INTERNAL_SERVER_ERROR, "write");
+    };
+    match store(file, part.at, body).await {
         Ok(size) => {
             unfinished.0 = None;
-            Json(json!({ "path": path, "size": size })).into_response()
+            Json(json!({ "path": path, "size": size, "to": id })).into_response()
         }
         Err((status, word)) => problem(status, word),
     }
@@ -265,11 +306,13 @@ impl Drop for Unfinished {
         }
     }
 }
-async fn store(path: &Path, body: Body) -> Result<u64, (StatusCode, &'static str)> {
+async fn store(
+    mut file: tokio::fs::File,
+    mut size: u64,
+    body: Body,
+) -> Result<u64, (StatusCode, &'static str)> {
     let write = |_| (StatusCode::INTERNAL_SERVER_ERROR, "write");
-    let mut file = tokio::fs::File::create_new(path).await.map_err(write)?;
     let mut stream = body.into_data_stream();
-    let mut size = 0u64;
     loop {
         let piece = match tokio::time::timeout(UPLOAD_PAUSE, stream.next()).await {
             Err(_) => return Err((StatusCode::REQUEST_TIMEOUT, "body")),

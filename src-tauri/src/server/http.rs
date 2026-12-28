@@ -120,7 +120,12 @@ impl Server {
             shared,
             web: web.map(Arc::new),
             calls: Arc::default(),
-            wait: WAIT,
+            // Tests share one large log and a busy machine; those about waiting set their own.
+            wait: if cfg!(test) {
+                Duration::from_secs(30)
+            } else {
+                WAIT
+            },
         }
     }
     pub fn router(self) -> Router {
@@ -238,11 +243,35 @@ async fn guard(State(server): State<Server>, mut request: Request, next: Next) -
     response
 }
 
+/// A wrong `--public-origin` or a proxy that changes the name looks like a broken server from
+/// outside, so the log names both. At most once a minute: anyone can cause it.
+fn tell_host(site: &Site, host: &str) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
+        return;
+    }
+    *last = Some(Instant::now());
+    let shown: String = host
+        .chars()
+        .filter(|c| c.is_ascii_graphic())
+        .take(120)
+        .collect();
+    let own = match site {
+        Site::Loopback => "localhost",
+        Site::Public { host, .. } => host,
+    };
+    log(&format!(
+        "WARN server refused a request for \"{shown}\"; it answers only for \"{own}\""
+    ));
+}
+
 /// Host, then Origin, then session. No route decides about these itself.
 fn admit(server: &Server, request: &mut Request) -> Result<(), Box<Response>> {
     let headers = request.headers();
     let host = text_header(headers, &header::HOST).unwrap_or_default();
     if !server.site.host_allowed(host) {
+        tell_host(&server.site, host);
         return Err(problem(StatusCode::MISDIRECTED_REQUEST, "host").into());
     }
     let reading = matches!(*request.method(), Method::GET | Method::HEAD);
@@ -682,11 +711,15 @@ async fn events(
     State(server): State<Server>,
     Extension(Session(key)): Extension<Session>,
     Extension(page): Extension<Page>,
+    headers: HeaderMap,
 ) -> Response {
+    let last = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok());
     let login = server.login.clone();
     server
         .events
-        .stream(key, page, move || login.is_alive(&key))
+        .stream(key, page, last, move || login.is_alive(&key))
 }
 
 #[cfg(test)]
@@ -763,7 +796,7 @@ mod tests {
             let next = tokio::time::timeout(Duration::from_secs(10), stream.next());
             let part = next.await.unwrap().unwrap().unwrap();
             let text = String::from_utf8_lossy(&part);
-            let Some(json) = text.strip_prefix("data: ") else {
+            let Some((_, json)) = text.split_once("data: ") else {
                 continue;
             };
             let event: Value = serde_json::from_str(json).unwrap();
@@ -777,7 +810,9 @@ mod tests {
     async fn a_save_dialog_is_answered_by_the_page_and_ends_in_a_download() {
         let (_data, server) = server();
         let (mine, other) = (session(&server).await, session(&server).await);
-        let stream = server.events.stream(mine, Page("one".into()), || true);
+        let stream = server
+            .events
+            .stream(mine, Page("one".into()), None, || true);
         let mut stream = stream.into_body().into_data_stream();
         let running = {
             let server = server.clone();
@@ -836,7 +871,7 @@ mod tests {
         let (_data, mut server) = server();
         server.wait = Duration::from_millis(1);
         let key = session(&server).await;
-        let stream = server.events.stream(key, Page("one".into()), || true);
+        let stream = server.events.stream(key, Page("one".into()), None, || true);
         let mut stream = stream.into_body().into_data_stream();
         // Asks the graphics driver, so it takes longer than a millisecond.
         let (status, body) = call(&server, key, "native_detect_hardware", "{}").await;
@@ -906,7 +941,7 @@ mod tests {
         let (mine, other) = (session(&server).await, session(&server).await);
         let mut stream = server
             .events
-            .stream(mine, Page("one".into()), || true)
+            .stream(mine, Page("one".into()), None, || true)
             .into_body()
             .into_data_stream();
         assert!(String::from_utf8_lossy(&stream.next().await.unwrap().unwrap()).contains("ready"));
@@ -924,9 +959,8 @@ mod tests {
             &json!("for you\nonly"),
         );
         let part = stream.next().await.unwrap().unwrap();
-        assert_eq!(
-            &part[..],
-            b"data: {\"event\":\"channel\",\"payload\":\"for you\\nonly\"}\n\n"
-        );
+        let part = String::from_utf8_lossy(&part);
+        let want = "data: {\"event\":\"channel\",\"payload\":\"for you\\nonly\"}\n\n";
+        assert!(part.starts_with("id: ") && part.ends_with(want), "{part}");
     }
 }

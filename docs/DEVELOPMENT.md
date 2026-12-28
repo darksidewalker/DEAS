@@ -121,7 +121,7 @@ Development does not install models, alter existing ComfyUI environments or stop
 
 Read [project rules](PROJECT-RULES.md), [ComfyUI rules](COMFYUI-RULES.md), [the plan](PLAN.md), [changelog](CHANGELOG.md) and [credits](CREDITS.md). Native changes need Cargo tests/fmt/strict Clippy/build alongside frontend gates. Browser fixtures are not native acceptance; costly model runs require explicit scope and must never restart user services.
 
-## Server build without a window (in development)
+## Server build without a window
 
 `deas-server` runs the same Rust services as the desktop app without a display, GTK or WebView ([plan B-01](PLAN.md#b-01--host-owned-remote-browser-interface-and-deas-api)). It has a login and shows the same interface in the browser.
 
@@ -143,48 +143,7 @@ cargo test --no-default-features --features server
 - On Linux the program needs `libdbus-1`, which the shared keyring code links. The server does not use a keyring.
 - The settings tests refuse a world-writable temporary folder; set `TMPDIR` to a private one if they name `/tmp`.
 
-### Starting it
-
-```bash
-deas-server --data /srv/deas                    # http://127.0.0.1:8791, this machine only
-ssh -L 8791:127.0.0.1:8791 user@host            # the safest way in from outside
-deas-server --data /srv/deas --listen 0.0.0.0:8791 --public-origin https://deas.example.com --behind-proxy
-deas-server --data /srv/deas --listen 0.0.0.0:443 --public-origin https://deas.example.com --tls-cert chain.pem --tls-key key.pem
-```
-
-- The first start shows a generated password once. `--password-file` or the variable `DEAS_PASSWORD` sets your own (at least 12 characters). The variable is removed before other programs start.
-- Without HTTPS it listens on this machine only; other setups do not start. `--behind-proxy` is your statement that an HTTPS proxy is in front: DEAS cannot check it, so do not make the port reachable past the proxy.
-- `--secrets` names a folder with read-only files `huggingface`, `civitai` and `github`. Other provider keys are kept in the data folder, unencrypted, readable by the server's user only.
-- After five wrong passwords each further attempt waits, up to a minute. A browser that logged in before has its own count, so strangers cannot lock it out. Behind a proxy all unknown browsers share one count.
-- A session ends after 12 hours without use, after 7 days, or when the server restarts. Installing, backend control and changing keys need the password again after 10 minutes.
-
-### Folders
-
-The browser reaches only these folders, links followed:
-
-- Input, Output, Temp and the model folders of the open environment, as saved in its settings;
-- folders given with `--folder` (repeatable), for models or media on another volume. They must not contain the data folder;
-- `projects`, uploads and previews in the data folder. Uploads are removed after a day and at the next start.
-
-New environments go into `environments` in the data folder, or into the folder given with `--environments`. To use an environment of the desktop app, name the folder that holds it, not the environment itself, close the desktop app, and choose **Use existing environment** under Backend. Its saved model, input and output folders come with it, so they need no `--folder`. `--folder` only allows a folder; it does not add models by itself. Programs, settings files, the login and the keys are never readable. Prompts, lyrics, notes and similar text fields are not searched for paths; other fields that begin with `/` or contain `..` are refused.
-
-### Your keys
-
-Hugging Face, CivitAI and GitHub keys are optional. The browser can set and delete them, but never read them. Node packs run as the same user as DEAS, here as in any ComfyUI, and could read them:
-
-- use separate keys for the server, with read access only;
-- set a spending limit on keys that cost money;
-- install only node packs you trust.
-
-### Settings and drafts
-
-What the desktop app keeps in its window storage (`deas.*` in `localStorage`) is kept in `server-interface.json`, so every browser of the owner shows the same. If two open windows change the same entry, the slower one asks whether to reload or to keep its own.
-
-Saved keys of the language model and the Agent API are shown as `********`. Sending that back keeps the key; with another address it has to be typed again. Language model and web search may use the own network, but not link-local addresses, where cloud hosts keep credentials.
-
-### Not in the browser
-
-The Comfy tab, the theme editor, the start window, app updates, the commands of the VRAM guard, own download catalogs and "show in folder" (it downloads the file instead).
+How to run and secure it: [Server](SERVER.md). The container image is built with `docker build -f container/Dockerfile -t deas-server .`; renew the pinned base images there from time to time.
 
 ### HTTP interface
 
@@ -194,11 +153,11 @@ Internal, for the coming browser interface; scripts should use the [Agent API](A
 | --- | --- |
 | `POST /api/command/<name>` with the arguments as a JSON object | `200 {call, value}`; `422 {call, error, detail}` when the command failed; `202 {call}` after 40 ms, then the event `answered` when it is done |
 | `POST /api/call/<call>` | The same answer again, or a further `202`. The command never runs twice |
-| `GET /api/events` | Server-sent events `{event, payload}`; `ready` at the start, `missed` after a gap, `dialog` and `download` for the page that started a command |
+| `GET /api/events` | Server-sent events `{event, payload}`; `ready` at the start, `missed` when something is gone for good (a lost connection gets its events again by `Last-Event-ID`), `dialog` and `download` for the page that started a command |
 | `GET /api/dialogs`, `POST /api/dialog/<id>` | Open questions of this page, and the answer |
 | `GET`/`POST /api/shared` | Settings and drafts with their numbers |
 | `GET /api/backend/view`, `POST /api/backend/join-check` | The only two requests passed on to ComfyUI |
-| `POST /api/upload/<name>` with the file as the body, up to 8 GiB | `{path, size}`; the path goes into commands |
+| `POST /api/upload/<name>` with the file as the body, up to 8 GiB | `{path, size, to}`; the path goes into commands. Further parts of a large file: `?to=<to>&at=<bytes so far>` |
 | `GET /api/file?path=…`, optional `&download=true` | The file, with ranges. Only pictures, video and sound are shown; everything else, such as SVG and HTML, is a download |
 | `POST /api/folders` with `{}` or `{path}` | The approved folders, or what is in one |
 | `GET /api/session`, `POST /api/confirm`, `/api/logout`, `/api/logout-all` | State, repeated password, end this or all sessions |

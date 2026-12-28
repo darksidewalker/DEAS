@@ -56,21 +56,35 @@ export function download(path: string) {
   document.body.append(link); link.click(); link.remove();
 }
 
-/** Sends a file of this device and answers with its path on the server. */
-export function upload(file: File, progress?: (part: number) => void, signal?: AbortSignal): Promise<string> {
+/** Proxies such as Cloudflare refuse requests above 100 MB. */
+export const PIECE = 32 << 20;
+
+function send(address: string, body: Blob, progress: (sent: number) => void, signal?: AbortSignal): Promise<Payload> {
   return new Promise((resolve, reject) => {
-    const send = new XMLHttpRequest();
-    send.open('POST', `/api/upload/${encodeURIComponent(file.name || 'file')}`);
-    send.setRequestHeader('x-deas-page', page);
-    send.upload.onprogress = event => { if (event.lengthComputable) progress?.(event.loaded / event.total); };
-    send.onload = () => {
-      const body = (() => { try { return JSON.parse(send.responseText) as Payload; } catch { return {}; } })();
-      if (send.status === 200) resolve(String(body.path));
-      else { if (send.status === 401) toLogin(); reject(new Refused(send.status, String(body.error ?? send.status), body)); }
+    const request = new XMLHttpRequest();
+    request.open('POST', address);
+    request.setRequestHeader('x-deas-page', page);
+    request.upload.onprogress = event => progress(event.loaded);
+    request.onload = () => {
+      const answer = (() => { try { return JSON.parse(request.responseText) as Payload; } catch { return {}; } })();
+      if (request.status === 200) resolve(answer);
+      else { if (request.status === 401) toLogin(); reject(new Refused(request.status, String(answer.error ?? request.status), answer)); }
     };
-    send.onerror = () => reject(new Error('network'));
-    send.onabort = () => reject(new DOMException('cancelled', 'AbortError'));
-    signal?.addEventListener('abort', () => send.abort());
-    send.send(file);
+    request.onerror = () => reject(new Error('network'));
+    request.onabort = () => reject(new DOMException('cancelled', 'AbortError'));
+    signal?.addEventListener('abort', () => request.abort());
+    request.send(body);
   });
+}
+/** Sends a file of this device, large ones in pieces, and answers with its path on the server. */
+export async function upload(file: File, progress?: (part: number) => void, signal?: AbortSignal): Promise<string> {
+  const address = `/api/upload/${encodeURIComponent(file.name || 'file')}`;
+  let at = 0, to = '', path = '';
+  do {
+    signal?.throwIfAborted();
+    const start = at, piece = file.slice(at, at + PIECE);
+    const answer = await send(to ? `${address}?to=${to}&at=${at}` : address, piece, sent => progress?.(Math.min(1, (start + sent) / (file.size || 1))), signal);
+    at += piece.size; to = String(answer.to); path = String(answer.path);
+  } while (at < file.size);
+  return path;
 }

@@ -177,6 +177,16 @@ describe('shared settings', () => {
 });
 
 describe('the rest of the host', () => {
+  it('sends a large file in pieces, each after the other', async () => {
+    const sent: [string, number][] = [];
+    class Request { upload = {}; status = 200; responseText = ''; onload?: () => void; address = ''; open(_: string, address: string) { this.address = address; } setRequestHeader() {} send(body: Blob) { sent.push([this.address, body.size]); this.responseText = '{"path":"/u/a.mp4","to":"id"}'; queueMicrotask(() => this.onload?.()); } }
+    vi.stubGlobal('XMLHttpRequest', Request);
+    const { PIECE, upload } = await import('./transport');
+    const file = (size: number) => ({ name: 'a.mp4', size, slice: (from: number, to: number) => ({ size: Math.min(size, to) - from }) }) as unknown as File;
+    expect(await upload(file(PIECE * 2 + 5))).toBe('/u/a.mp4');
+    expect(sent).toEqual([['/api/upload/a.mp4', PIECE], [`/api/upload/a.mp4?to=id&at=${PIECE}`, PIECE], [`/api/upload/a.mp4?to=id&at=${PIECE * 2}`, 5]]);
+    sent.length = 0; await upload(file(0)); expect(sent).toEqual([['/api/upload/a.mp4', 0]]);
+  });
   it('has every text in every language', () => {
     for (const [name, own] of Object.entries(texts)) {
       expect(Object.keys(own), name).toEqual(Object.keys(texts.en));

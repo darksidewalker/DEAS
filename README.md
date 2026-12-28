@@ -73,6 +73,7 @@ In the app, open **Backend**, review the installation, choose a **new writable e
 | Browse/download resources and authorize providers | [Library](docs/LIBRARY.md) |
 | Manage the owned backend, startup settings, folders and language | [Backend](docs/BACKEND.md) |
 | Update the DEAS application | [App updates](docs/APP-UPDATES.md) |
+| Run DEAS as a server and use it in the browser (experimental) | [Server](docs/SERVER.md) |
 | Use the original workflow editor or import embedded workflows | [Comfy](docs/COMFY.md) |
 | Inspect/export diagnostic logs | [Logs](docs/LOGS.md) |
 | Develop or extend DEAS | [Project rules](docs/PROJECT-RULES.md), [ComfyUI rules](docs/COMFYUI-RULES.md), [development](docs/DEVELOPMENT.md) |
