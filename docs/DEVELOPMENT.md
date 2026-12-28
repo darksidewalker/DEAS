@@ -165,7 +165,7 @@ The browser reaches only these folders, links followed:
 - folders given with `--folder` (repeatable), for models or media on another volume. They must not contain the data folder;
 - `projects`, uploads and previews in the data folder. Uploads are removed after a day and at the next start.
 
-New environments go into `environments` in the data folder, or into the folder given with `--environments`. Programs, settings files, the login and the keys are never readable. Prompts, lyrics, notes and similar text fields are not searched for paths; other fields that begin with `/` or contain `..` are refused.
+New environments go into `environments` in the data folder, or into the folder given with `--environments`. To use an environment of the desktop app, name the folder that holds it, not the environment itself, close the desktop app, and choose **Use existing environment** under Backend. Its saved model, input and output folders come with it, so they need no `--folder`. `--folder` only allows a folder; it does not add models by itself. Programs, settings files, the login and the keys are never readable. Prompts, lyrics, notes and similar text fields are not searched for paths; other fields that begin with `/` or contain `..` are refused.
 
 ### Your keys
 

@@ -145,6 +145,14 @@ impl Approved {
     pub fn uploads(&self) -> PathBuf {
         self.data.join("uploads")
     }
+    /// Whether there is anything a backend could be started from.
+    pub fn has_environment(&self) -> bool {
+        std::fs::read_dir(&self.environments)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| entry.path().join("deas-install.json").is_file())
+    }
     pub fn environments(&self) -> &Path {
         &self.environments
     }

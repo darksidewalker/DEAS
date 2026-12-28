@@ -10,8 +10,10 @@ Usage: deas-server [options]
   --data FOLDER          settings, logs, history and login
                          (default: deas-server in the user's data folder)
   --folder FOLDER        a folder the browser may use, for models or media outside an
-                         environment; can be given several times
-  --environments FOLDER  where environments are (default: environments in the data folder)
+                         environment; can be given several times. This only allows it:
+                         choose it as the model folder under Backend
+  --environments FOLDER  the folder that holds the environments, not one itself
+                         (default: environments in the data folder)
   --listen IP:PORT       default 127.0.0.1:8791, reachable from this machine only
   --public-origin URL    the exact address in the browser, https:// only;
                          needed with one of:
@@ -245,6 +247,16 @@ fn run(variable: Option<String>) -> Result<(), String> {
         setup::Site::Public { origin, .. } => {
             println!("Address: {origin} (listening on {address})")
         }
+    }
+    if !approved.has_environment() {
+        println!(
+            "No environment in {} yet, so there is no backend to start.",
+            approved.environments().display()
+        );
+        println!(
+            "  Install one in the browser under Backend, or stop the server and name the folder"
+        );
+        println!("  that holds your existing one: --environments FOLDER");
     }
     if let Some(password) = generated {
         println!("Password, shown only this once: {password}");

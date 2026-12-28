@@ -516,7 +516,10 @@ async fn command(
     let engine = server.app.state::<crate::install::Engine>().inner().clone();
     server.approved.fill_in(&engine, command.name, &mut args);
     if let Err(word) = arguments_belong_here(&server, command.name, &args).await {
-        log(&format!("WARN server refused {}: {word}", command.name));
+        // The interface asks every few seconds while no backend runs; that is no incident.
+        if word != "backend" {
+            log(&format!("WARN server refused {}: {word}", command.name));
+        }
         return problem(StatusCode::FORBIDDEN, word);
     }
     if let Err(word) = secrets::restore(command.name, &mut args) {
