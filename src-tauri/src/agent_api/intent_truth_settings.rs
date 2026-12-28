@@ -680,6 +680,19 @@ async fn p2_the_image_family_grid_law_refuses_both_walls_per_family() {
     ]))
     .expect_err("stock refuses the same off-grid SDXL canvas");
     assert!(stock.contains("64-pixel canvas grid"), "{stock}");
+    // A masked edit with a crop names the source picture's size, which may be any.
+    let mut body = image_body(
+        "inpaint",
+        "sdxl",
+        json!({"width": 1365, "height": 767, "denoise": 0.6}),
+    );
+    body["inputImage"] = json!("deas-inputs/in.png");
+    body["inputMask"] = json!("deas-masks/2f1e9d4c-7b3a-4e5f-9c8d-1a2b3c4d5e6f.png");
+    door_refusal(&kit, &body, ErrorKind::BodyInvalid, "aligned to 8").await;
+    body["inpaintCrop"] = json!({"x": 0, "y": 0, "width": 1365, "height": 767, "targetWidth": 1408, "targetHeight": 768});
+    let graph = stock_compile(&fill_intent(&kit, &body).await);
+    assert_eq!(graph["IS"]["inputs"]["width"], 1408);
+    assert_eq!(graph["IR"]["inputs"]["width"], 1365);
     // sd15 /8 keeps the low canvas: the family grid, never a generic 64, bounds an edge.
     let body = image_body("t2i", "sd15", json!({"width": 56, "height": 56}));
     let graph = stock_compile(&fill_intent(&kit, &body).await);

@@ -70,6 +70,14 @@ export function canvasSize(aspect:string,resolution:string,customAspect:Size,mp:
 // refuse off-grid edges naming the family grid. The floor used to be 64, which was one
 // family's grid mistaken for a universal law.
 export const validCanvas=({width,height}:Size)=>[width,height].every(n=>Number.isInteger(n)&&n>=8&&n<=8192&&n%8===0)&&width*height<=16_777_216;
+/** A picture Inpaint can work on: any size within the limits, on a grid or not. */
+export const validSource=({width,height}:Size)=>[width,height].every(n=>Number.isInteger(n)&&n>=8&&n<=8192)&&width*height<=16_777_216;
+/** The canvas a whole picture is inpainted at: the next size on the model's grid, or the one below where that would pass the limits. */
+export function inpaintCanvas(source:Size,grid:number):Size{
+ const to=(round:(n:number)=>number)=>({width:Math.max(grid,round(source.width/grid)*grid),height:Math.max(grid,round(source.height/grid)*grid)});
+ const above=to(Math.ceil);
+ return validCanvas(above)?above:to(Math.floor);
+}
 /** Fit can produce a smaller canvas; crop/pad fill it. Auto only downsizes inputs over the 2048px short-edge cap. Sizes snap down to the model grid. */
 export function scaleInput(mode:ScalingMode,source:Size,target:Size,grid=16):{size:Size;resize?:InputResize}{
  const down=(n:number)=>Math.max(grid,Math.floor(n/grid)*grid);

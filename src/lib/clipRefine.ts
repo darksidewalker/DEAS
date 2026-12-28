@@ -14,6 +14,7 @@ export interface H3ClipRefineIntentV1 {
   session: string; clipId: string;
   /** The chosen clip's own size and cumulative length: the backend refuses a checkpoint that is not exactly this. */
   width: number; height: number; frames: number;
+  /** The saved size when Generate's exact size belongs to this clip's canvas. */ exactSize?: { width: number; height: number };
   prompt: string;
   seed: number; steps: number; sampler: string; scheduler: string; shiftVideo: number; shiftAudio: number;
   /** At least one of these three. */

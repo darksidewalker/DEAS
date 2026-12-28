@@ -72,7 +72,7 @@
   "grid.value.sampler": "バックエンドはサンプラー「{value}」を提供していません。",
   "grid.value.scheduler": "バックエンドはスケジューラー「{value}」を提供していません。",
   "grid.value.size": "サイズは 幅 x 高さ で書きます（例: 1024x768）。",
-  "grid.value.multiple": "このモデルのサイズは {value} px の倍数が必要です。",
+  "grid.value.even": "幅と高さは偶数にしてください。",
   "grid.wildcard.fill": "ワイルドカードから入力",
   "grid.wildcard.hint": "このワイルドカードリストのすべての選択肢（先頭 100 件）で値を置き換えます。",
   "grid.wildcard.empty": "ワイルドカードリスト「{name}」に選択肢がありません。",

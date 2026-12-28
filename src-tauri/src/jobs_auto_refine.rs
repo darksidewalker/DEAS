@@ -228,8 +228,10 @@ fn preflight(intent: &Value, size: (u32, u32)) -> Result<Value, String> {
     ] {
         object.remove(key);
     }
-    object.insert("width".into(), json!(size.0));
-    object.insert("height".into(), json!(size.1));
+    // The passes render crops on the model's grid, so the picture itself may be any size.
+    let grid = model_canvas(intent).1 as u32;
+    object.insert("width".into(), json!(size.0.next_multiple_of(grid)));
+    object.insert("height".into(), json!(size.1.next_multiple_of(grid)));
     Ok(check)
 }
 

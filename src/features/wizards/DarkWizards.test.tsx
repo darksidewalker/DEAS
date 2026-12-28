@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
+import { matchEntries, revealTarget, searchIndex } from '../../lib/search';
 import { librarySearchEvent } from '../../lib/wizards';
 import { DarkWizards } from './DarkWizards';
 import type { JobStatus } from '../../lib/jobs';
@@ -260,45 +261,6 @@ it('uses an object picture A inside picture B: reference edit and masked edit on
   expect(onPrepare.mock.calls[2][0].references).toBeUndefined();
   fireEvent.click(document.querySelector('[data-wizard-remove="object"]')!);
   expect(screen.queryByRole('img', { name: 'dog.png' })).toBeNull(); expect(screen.queryByText(/This model uses only the text/)).toBeNull();
-});
-
-it('crops an off-grid picture for a masked method onto the model grid as a new Input file and uses that copy', async () => {
-  models = [sdxl];
-  const drawn: unknown[][] = [];
-  const restore = [vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({ drawImage: (...a: unknown[]) => drawn.push(a) }) as never),
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, done: BlobCallback) { done({ arrayBuffer: async () => new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer } as Blob); /* jsdom Blob has no arrayBuffer */ })];
-  const bitmap = { close: vi.fn() };
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => new Blob(['x']) })));
-  vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap));
-  const base = vi.mocked(invoke).getMockImplementation()!;
-  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_media_save_derived' ? '/in/street-grid-960x576.png' : base(command, args));
-  try {
-    const { onPrepare } = ui();
-    await choosePicture(1000, 600);
-    expect(screen.getByText(/This picture is 1000×600\. Inpaint with this model needs both sides on a multiple of 64 px/)).toBeTruthy();
-    expect(screen.getByText(/Saves a centred 960×576 crop as a new picture in the Input folder/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Crop to 960×576' }));
-    const img = await screen.findByRole('img', { name: 'street-grid-960x576.png' });
-    // Centred: 40 px and 24 px trimmed, split evenly between both edges; nothing is scaled.
-    expect(drawn).toEqual([[bitmap, 20, 12, 960, 576, 0, 0, 960, 576]]);
-    expect(bitmap.close).toHaveBeenCalled();
-    const saved = calls('native_media_save_derived');
-    expect(saved).toHaveLength(1); expect(saved[0].name).toBe('street-grid-960x576'); expect(saved[0].bytes).toEqual([0x89, 0x50, 0x4e, 0x47]);
-    Object.defineProperties(img, { naturalWidth: { value: 960 }, naturalHeight: { value: 576 } });
-    fireEvent.load(img);
-    await waitFor(() => expect(document.querySelector('[data-wizard-off-grid]')).toBeNull());
-    type('With what', 'a cat');
-    fireEvent.click(screen.getByRole('button', { name: 'Prepare in Generate' }));
-    expect(onPrepare.mock.calls[0][0].picture).toMatchObject({ name: 'street-grid-960x576.png', path: '/in/street-grid-960x576.png' });
-  } finally { restore.forEach(r => r.mockRestore()); vi.unstubAllGlobals(); }
-});
-
-it('says when an off-grid picture is too small to crop onto the grid', async () => {
-  models = [sdxl];
-  ui();
-  await choosePicture(60, 900);
-  expect(screen.getByText(/too small to crop onto the grid/)).toBeTruthy();
-  expect(document.querySelector('[data-wizard-grid-copy]')).toBeNull();
 });
 
 it('says that several targets share the one replacement instead of splitting them', async () => {
@@ -591,8 +553,6 @@ it('Mood without a Qwen model redraws lightly on the model grid at the look\'s o
   expect(document.querySelector('[data-wizard-subject-missing]')?.textContent).toMatch(/may replace the people or objects/);
   type('What is in the picture (optional)', 'an old lighthouse');
   expect(document.querySelector('[data-wizard-subject-missing]')).toBeNull();
-  // The picture is scaled to the model's size, so the inpaint grid notice has no place here.
-  expect(document.querySelector('[data-wizard-off-grid]')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Prepare and run' }));
   const handoff = onPrepare.mock.calls[0][0];
   expect(handoff).toMatchObject({ strategy: 'resample', pipeline: 'i2i', source: 'edit', edit: 'resample', denoise: 0.4, pictureSize: { width: 4000, height: 3000 }, run: true });
@@ -716,4 +676,27 @@ it('Make the movie keeps the other wizards closed until it is done, and no busy 
   fireEvent.click(document.querySelector('[data-movie-run-stop]')!);
   view.rerender(at({ handoff: 1, outcome: { n: 1 } })); // and Generate is free
   expect(closed()[0]).toBe(false);
+});
+
+it('a search hit for Mimic or Grid opens the wizard and lands on the control, or says what is needed first', () => {
+  ui();
+  const shown = (name: string) => !document.querySelector(`[data-wizard="${name}"][aria-pressed="false"]`);
+  const hit = (label: string) => searchIndex.find(e => e.label === label)!;
+  expect(shown('mimic')).toBe(false);
+  for (const label of ['mimic.name', 'mimic.style.all', 'mimic.style.clay', 'mimic.style.body', 'mimic.detail']) {
+    fireEvent.click(document.querySelector('[data-wizard="grid"]')!);
+    expect(revealTarget(hit(label).target).state, label).toBe('revealed');
+    expect(shown('mimic'), label).toBe(true);
+  }
+  // Everything needs no people; the rest needs a video or the figures. Each says so.
+  const later = searchIndex.filter(e => e.section === 'mimic.name' && e.reason);
+  expect(later.map(e => e.label).sort()).toEqual(['mimic.all.title', 'mimic.describe.run', 'mimic.keep', 'mimic.mark.title', 'mimic.part.seconds', 'mimic.people', 'mimic.save.movement', 'mimic.save.size', 'mimic.use']);
+  for (const e of later) { expect(revealTarget(e.target).state, e.label).toBe('missing'); expect(shown('mimic')).toBe(true); }
+  fireEvent.click(document.querySelector('[data-mimic-style="clay"]')!);
+  expect(revealTarget(hit('mimic.people').target).state).toBe('revealed');
+  revealTarget(hit('grid.lines.new').target);
+  expect(shown('grid')).toBe(true);
+  // Ordinary words lead there.
+  for (const [word, label] of [['remove background', 'mimic.style.all'], ['leave out', 'mimic.all.title'], ['caption', 'mimic.describe.run'], ['birefnet', 'mimic.style.all'], ['mocap', 'mimic.name']])
+    expect(matchEntries(searchIndex, word, k => k).map(e => e.label), word).toContain(label);
 });

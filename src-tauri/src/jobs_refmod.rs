@@ -11,7 +11,11 @@ pub use decode::{
     native_h3_refmod_keep,
 };
 
-const CONCEPTS: [&str; 5] = ["generic", "identity", "style", "motion", "audio"];
+#[path = "jobs_mimic.rs"]
+mod mimic;
+pub use mimic::{native_mimic_check, native_mimic_figures, native_mimic_marks, native_mimic_save};
+
+pub(super) const CONCEPTS: [&str; 5] = ["generic", "identity", "style", "motion", "audio"];
 const OUTPUT: &str = "refmod";
 
 /// Empty = the node picks a unique `director-<uuid>` name. Stricter than the node's own check on purpose.
@@ -610,8 +614,11 @@ async fn observe(
     finished: fn(&Value) -> Option<Value>,
 ) -> Result<Value, String> {
     submitted(base, prompt_id)?;
-    let history = get(&client()?, base, &format!("history/{prompt_id}")).await?;
-    if let Some(state) = history.get(prompt_id).and_then(finished) {
+    let ended = || async {
+        let history = get(&client()?, base, &format!("history/{prompt_id}")).await?;
+        Ok::<_, String>(history.get(prompt_id).and_then(finished))
+    };
+    if let Some(state) = ended().await? {
         release_media(base, prompt_id);
         return Ok(state);
     }
@@ -623,10 +630,12 @@ async fn observe(
     }) {
         return Err("Invalid RefMod queue reply; media ownership remains active".into());
     }
-    let state = queued_state(&queue, prompt_id).unwrap_or("missing");
-    if state == "missing" {
+    let Some(state) = queued_state(&queue, prompt_id) else {
+        // A short job can end between the two questions: it is missing only when the history does not know it now either.
+        let ended = ended().await?;
         release_media(base, prompt_id);
-    }
+        return Ok(ended.unwrap_or_else(|| json!({"state":"missing"})));
+    };
     Ok(json!({"state":state}))
 }
 

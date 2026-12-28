@@ -43,7 +43,8 @@ mod stop;
 pub use refmod::{
     native_h3_refmod_cancel, native_h3_refmod_contents, native_h3_refmod_decode,
     native_h3_refmod_decode_status, native_h3_refmod_keep, native_h3_refmod_status,
-    native_h3_refmod_submit, refmod_submit_inner,
+    native_h3_refmod_submit, native_mimic_check, native_mimic_figures, native_mimic_marks,
+    native_mimic_save, refmod_submit_inner,
 };
 #[path = "jobs_workbench.rs"]
 mod workbench;
@@ -1182,6 +1183,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     }) {
         return Err("Invalid inpaintCrop: bounded source rectangle and model-aligned target dimensions with inputMask".into());
     }
+    let (canvas_w, canvas_h) = conditioning_canvas(i);
     // `inputLayers` paste up to 4 extra images (input or `[output]` files) onto the source, in source pixels, before encoding.
     let layers = object.get("inputLayers");
     if layers.is_some_and(|l| {
@@ -1443,9 +1445,9 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     if diffusion.is_some_and(|d| d["clipType"] == "moss_image") {
         let multiple =
             crate::model_families::image_multiple("moss_image").expect("MOSS canvas grid");
-        if ["width", "height"]
+        if [&canvas_w, &canvas_h]
             .iter()
-            .any(|k| i[*k].as_u64().is_none_or(|n| n % multiple != 0))
+            .any(|n| n.as_u64().is_none_or(|n| n % multiple != 0))
         {
             return Err(format!(
                 "MOSS-Image dimensions must be multiples of {multiple}"
@@ -1883,16 +1885,18 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                     && v.iter().all(|e| e.as_str().is_some_and(model_name))
             })
             || (r["method"] == "qwen-image-2.1"
-                && ["width", "height"]
+                && [&canvas_w, &canvas_h]
                     .iter()
-                    .any(|k| i[*k].as_u64().is_none_or(|n| n % 32 != 0)))
+                    .any(|n| n.as_u64().is_none_or(|n| n % 32 != 0)))
     }) {
         return Err("Invalid nativeImageReference: ordered 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3), method matching qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax; Qwen dimensions aligned to 32; optional integer resolution 0..4096 only on qwen-image-2.1 rows".into());
     }
+    // Beside a crop, width and height only name the source picture; the model works on the crop's target.
+    let edge_step = if crop.is_some() { 1.0 } else { 8.0 };
     for (field, min, max, integer, alignment) in [
         ("seed", 0.0, 9_007_199_254_740_991.0, true, 1.0),
-        ("width", 8.0, 8192.0, true, 8.0),
-        ("height", 8.0, 8192.0, true, 8.0),
+        ("width", 8.0, 8192.0, true, edge_step),
+        ("height", 8.0, 8192.0, true, edge_step),
         ("steps", 1.0, 150.0, true, 1.0),
         ("cfg", 0.0, 30.0, false, 1.0),
     ] {
@@ -2079,14 +2083,14 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         "1":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":i["checkpoint"]}},
         "2":{"class_type":"CLIPTextEncode","inputs":{"text":i["positivePrompt"],"clip":["1",1]}},
         "3":{"class_type":"CLIPTextEncode","inputs":{"text":i["negativePrompt"],"clip":["1",1]}},
-        "4":{"class_type":recipe.latent.unwrap_or("EmptyLatentImage"),"inputs":{"width":i["width"],"height":i["height"],"batch_size":1}},
+        "4":{"class_type":recipe.latent.unwrap_or("EmptyLatentImage"),"inputs":{"width":canvas_w,"height":canvas_h,"batch_size":1}},
         "5":{"class_type":"KSampler","inputs":{"model":["1",0],"positive":["2",0],"negative":["3",0],"latent_image":["4",0],"seed":i["seed"],"steps":i["steps"],"cfg":i["cfg"],"sampler_name":i["sampler"],"scheduler":i["scheduler"],"denoise":1}},
         "6":{"class_type":"VAEDecode","inputs":{"samples":["5",0],"vae":["1",2]}},
         "7":{"class_type":"SaveImage","inputs":{"images":["6",0],"filename_prefix":i["outputPrefix"]}}
     });
     // Mage-Flow encodes prompt, negative and latent in one node (outputs positive/negative/latent).
     if let Some(enc) = recipe.encode_node {
-        graph["2"] = json!({"class_type":enc,"inputs":{"clip":["1",1],"prompt":i["positivePrompt"],"negative_prompt":i["negativePrompt"],"width":i["width"],"height":i["height"],"batch_size":1}});
+        graph["2"] = json!({"class_type":enc,"inputs":{"clip":["1",1],"prompt":i["positivePrompt"],"negative_prompt":i["negativePrompt"],"width":canvas_w,"height":canvas_h,"batch_size":1}});
         if let Some(object) = graph.as_object_mut() {
             object.remove("3");
             object.remove("4");
@@ -2098,7 +2102,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     // beside the positive (outputs positive/latent); node 4 is dropped and the negative stays the
     // family-declared ConditioningZeroOut (node 3, `negative: "zero"`).
     if let Some((node, latent_out)) = recipe.cond_node {
-        graph["2"] = json!({"class_type":node,"inputs":{"clip":["1",1],"prompt":i["positivePrompt"],"width":i["width"],"height":i["height"]}});
+        graph["2"] = json!({"class_type":node,"inputs":{"clip":["1",1],"prompt":i["positivePrompt"],"width":canvas_w,"height":canvas_h}});
         if let Some(object) = graph.as_object_mut() {
             object.remove("4");
         }
@@ -2694,7 +2698,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         }
         // The first Qwen reference fixes output geometry; remaining references use the node's native /32 rounding.
         if qwen && qwen_res == 0 {
-            graph["QR"] = json!({"class_type":"ImageScale","inputs":{"image":["RI0",0],"upscale_method":"lanczos","width":i["width"],"height":i["height"],"crop":"center"}});
+            graph["QR"] = json!({"class_type":"ImageScale","inputs":{"image":["RI0",0],"upscale_method":"lanczos","width":canvas_w,"height":canvas_h,"crop":"center"}});
         }
         graph["QI"] = json!({"class_type":if qwen {"TextEncodeQwenImage21"} else {"DEAS_ImagePromptEncode"},"inputs":inputs});
         let g = graph.as_object_mut().unwrap();
@@ -5208,11 +5212,43 @@ pub(crate) fn family_grid_refusal(
     })
 }
 
+/// The canvas named to the model's conditioning nodes: the row's own size, or beside an
+/// `inpaintCrop` the source size rounded up to the grid (the source itself may be any size).
+fn conditioning_canvas(i: &Value) -> (Value, Value) {
+    if i.get("inpaintCrop").is_none() {
+        return (i["width"].clone(), i["height"].clone());
+    }
+    let family = i["family"]
+        .as_str()
+        .or_else(|| i["diffusion"]["family"].as_str());
+    let mut grid = crate::model_families::canvas_grid(family);
+    if i["diffusion"]["clipType"] == "moss_image" {
+        grid = grid.max(crate::model_families::image_multiple("moss_image").unwrap_or(LATENT_GRID));
+    }
+    if i["nativeImageReference"]["method"] == "qwen-image-2.1" {
+        grid = grid.max(32);
+    }
+    let up = |key: &str| {
+        i[key]
+            .as_u64()
+            .filter(|n| *n <= MAX_CANVAS_EDGE)
+            .map_or_else(|| i[key].clone(), |n| json!(n.next_multiple_of(grid)))
+    };
+    (up("width"), up("height"))
+}
+
 /// Every value an intent turns into a picture canvas, so both walls walk the SAME set:
 /// the latent itself, the refine pass's own canvas, an explicit input resize (the dims
-/// `VAEEncode` will encode), and an inpaint crop target.
+/// `VAEEncode` will encode), and an inpaint crop target. Beside a crop, `width`/`height` are the
+/// source picture's own size: nothing is rendered at them, so they are no canvas.
 pub(crate) fn canvas_fields(object: &Value) -> [(&'static str, Option<u64>); 8] {
-    let edge = |key: &str| object[key].as_u64();
+    let edge = |key: &str| {
+        object
+            .get("inpaintCrop")
+            .is_none()
+            .then(|| object[key].as_u64())
+            .flatten()
+    };
     [
         ("width", edge("width")),
         ("height", edge("height")),
@@ -5956,7 +5992,8 @@ fn refmod_entries(v: &Value) -> Value {
                     .chars()
                     .take(2000)
                     .collect();
-                json!({"name":e["name"],"kinds":members,"description":description})
+                let concept = e["concept"].as_str().filter(|c| refmod::CONCEPTS.contains(c));
+                json!({"name":e["name"],"kinds":members,"description":description,"concept":concept.unwrap_or("generic")})
             })
         })
         .collect()

@@ -1,6 +1,13 @@
 //! Persistent image settings and managed PNG input; no execution or job ownership.
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ExactSize {
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageDraft {
@@ -9,6 +16,9 @@ pub struct ImageDraft {
     pub checkpoint: String,
     pub width: u32,
     pub height: u32,
+    /// The saved size when it is cut from the rendered canvas; absent in projects from before 0.4.38.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_size: Option<ExactSize>,
     pub steps: u32,
     pub cfg: f64,
     pub sampler: String,
@@ -25,6 +35,7 @@ impl Default for ImageDraft {
             checkpoint: String::new(),
             width: 1024,
             height: 1024,
+            exact_size: None,
             steps: 20,
             cfg: 5.0,
             sampler: "euler".into(),
@@ -45,6 +56,13 @@ impl ImageDraft {
                 .iter()
                 .all(|n| (64..=8192).contains(n) && n % 8 == 0)
             || u64::from(self.width) * u64::from(self.height) > 16_777_216
+            || self.exact_size.is_some_and(|e| {
+                crate::exact_size::cut_fits(
+                    (e.width.into(), e.height.into()),
+                    (self.width.into(), self.height.into()),
+                )
+                .is_err()
+            })
             || !(1..=150).contains(&self.steps)
             || !self.cfg.is_finite()
             || !(0.0..=30.0).contains(&self.cfg)

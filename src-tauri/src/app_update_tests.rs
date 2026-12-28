@@ -612,6 +612,90 @@ async fn streamed_transfer_checks_size_digest_status_and_redirects() {
     .is_err());
 }
 
+#[test]
+fn documentation_archive_uses_its_own_accept_type_and_host() {
+    let codeload =
+        Url::parse("https://codeload.github.com/darksidewalker/DEAS/legacy.tar.gz/refs/heads/main")
+            .unwrap();
+    assert_eq!(Payload::Archive.accept(), "application/vnd.github+json");
+    assert_eq!(Payload::Asset.accept(), "application/octet-stream");
+    assert!(Payload::Archive.may_redirect_to(&codeload));
+    // The archive host never becomes a source of executables.
+    assert!(!Payload::Asset.may_redirect_to(&codeload));
+    assert!(!Payload::Metadata.may_redirect_to(&codeload));
+    for bad in [
+        "http://codeload.github.com/x",
+        "https://codeload.github.com:444/x",
+        "https://user@codeload.github.com/x",
+        "https://codeload.github.com.example.invalid/x",
+    ] {
+        assert!(
+            !Payload::Archive.may_redirect_to(&Url::parse(bad).unwrap()),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn docs_refresh_reads_the_commit_past_githubs_global_header() {
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::fast(),
+    ));
+    for (kind, name, body) in [
+        (
+            tar::EntryType::XGlobalHeader,
+            "pax_global_header",
+            b"17 comment=abcdef\n".as_slice(),
+        ),
+        (
+            tar::EntryType::Regular,
+            "o-r-abc1234/docs/README.md",
+            b"# One".as_slice(),
+        ),
+    ] {
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(kind);
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        builder.append_data(&mut header, name, body).unwrap();
+    }
+    let bytes = builder.into_inner().unwrap().finish().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (files, commit) = extract_docs(&bytes, &dir.path().join("docs")).unwrap();
+    assert_eq!((files, commit.as_str()), (1, "abc1234"));
+}
+
+#[test]
+fn refusals_mention_a_token_only_where_it_matters() {
+    use reqwest::StatusCode;
+    assert!(refused(StatusCode::UNAUTHORIZED).contains("rejected the saved token"));
+    assert!(refused(StatusCode::FORBIDDEN).contains("limiting requests"));
+    for status in [
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        StatusCode::NOT_FOUND,
+        StatusCode::BAD_GATEWAY,
+    ] {
+        assert!(!refused(status).contains("token"), "{status}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "Downloads the actual public repository archive, without a token, into scratch"]
+async fn live_documentation_refresh_works_without_a_token() {
+    let auth = crate::auth::AuthState::default();
+    let bytes = docs_tarball(&client().unwrap(), &auth).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let docs = dir.path().join("docs");
+    let (files, commit) = extract_docs(&bytes, &docs).unwrap();
+    assert!(docs.join("README.md").is_file());
+    assert!(
+        commit.len() >= 7 && commit.chars().all(|c| c.is_ascii_hexdigit()),
+        "{commit}"
+    );
+    eprintln!("{files} documentation files at {commit}");
+}
+
 #[tokio::test]
 async fn credentials_are_rejected_before_any_foreign_request() {
     let result = response(
@@ -621,7 +705,7 @@ async fn credentials_are_rejected_before_any_foreign_request() {
         Some(reqwest::header::HeaderValue::from_static(
             "Bearer fixture-secret",
         )),
-        true,
+        Payload::Asset,
     )
     .await;
     let error = result.unwrap_err();

@@ -833,7 +833,7 @@
   "studio.editor.resize": "Изменить размер {name}",
   "studio.editor.canvasError": "Холст маски недоступен. Откройте эту картинку заново.",
   "studio.editor.emptyMask": "Нарисуйте видимую маску перед запуском.",
-  "studio.editor.sourceSize": "Пересэмплируйте эту картинку в сетку разрешений выбранной модели перед Inpaint.",
+  "studio.editor.sourceSize": "Inpaint принимает картинки со стороной от 8 до 8192 px и не больше 16,7 мегапикселя. Сначала измените размер этой картинки.",
   "studio.editor.insertFailed": "Эту картинку не удалось загрузить для вставки.",
   "studio.editor.returnDraft": "Вернуться к черновику редактирования",
   "studio.run.metadata.workflow": "Открыть в Comfy",

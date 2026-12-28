@@ -454,6 +454,23 @@ mod tests {
     }
 
     #[test]
+    fn an_exact_size_cuts_the_result_and_the_original() {
+        let mut i = intent();
+        i["width"] = json!(1920);
+        i["height"] = json!(1088);
+        i.as_object_mut().unwrap().remove("latentUpscale");
+        i["videoPost"] = json!({"upscaleModel":"2x.safetensors"});
+        let mut g = crate::jobs::compile(&i).unwrap();
+        i["exactSize"] = json!({"width":1920,"height":1080});
+        assert_eq!(crate::jobs::compile(&i).unwrap(), g);
+        crate::exact_size::apply(&mut g, &i);
+        assert_eq!(g["B7"]["inputs"]["exact_size"], "1920x1080@1920x1088");
+        assert!(g.get("XS7").is_some() || g["7"]["inputs"]["exact_size"] == "1920x1080@1920x1088");
+        i["exactSize"]["height"] = json!(1000);
+        assert!(crate::jobs::compile(&i).unwrap_err().contains("exactSize"));
+    }
+
+    #[test]
     fn regenerate_refines_the_saved_latent_without_any_sampler() {
         let g = compile(&intent()).unwrap();
         assert_eq!(

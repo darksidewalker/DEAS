@@ -4,12 +4,14 @@
  */
 import { assemblyPlan } from './movieAssemble.ts';
 import { chainHandoff, chainOf } from './movieChainRun.ts';
-import { chains } from './movieChains.ts';
+import { chains, type Chain } from './movieChains.ts';
+import type { ChainResume } from './movieChainResume.ts';
 import { generatedTrack, musicOn, musicPerScene, sungLyrics, type MovieItemState, type MovieManifest, type MovieMix } from './movieManifest.ts';
 import { shotHandoff, type ShotEnv } from './movieSegments.ts';
 
 export type MovieStep =
-  | { kind: 'scene'; id: string; chain: boolean }
+  /** `from`: a chain goes on at this position, the scenes before it keep their clips (absent = the whole chain is made). */
+  | { kind: 'scene'; id: string; chain: boolean; from?: number }
   | { kind: 'film' }
   | { kind: 'music' }
   | { kind: 'mix' }
@@ -21,6 +23,8 @@ export interface MovieRunCaps {
   musicModel: boolean;
   /** The film can be stitched (desktop app with a backend, or FFmpeg for blends). */
   canStitch: boolean;
+  /** Where a chain with finished scenes at its start can go on (`movieChainResume.ts`); without it every chain is made from its first scene. */
+  resume?: (m: MovieManifest, chain: Chain, index: number) => ChainResume | undefined;
 }
 const VIDEO = /\.(mp4|webm|mkv|mov)$/i;
 
@@ -38,8 +42,9 @@ export function nextMovieStep(m: MovieManifest, caps: MovieRunCaps): MovieStep {
   // Not made, outdated, or a made scene switched to *Remake*.
   const todo = scenes.find(s => s.state !== 'done' || s.remake);
   if (todo) {
-    const chain = chains(m).find(c => c.ids.includes(todo.id));
-    return { kind: 'scene', id: chain?.ids[0] ?? todo.id, chain: !!chain && chain.ids.length > 1 };
+    const all = chains(m), index = all.findIndex(c => c.ids.includes(todo.id)), chain = all[index];
+    const from = chain?.ids.length > 1 ? caps.resume?.(m, chain, index)?.from : undefined;
+    return { kind: 'scene', id: chain?.ids[0] ?? todo.id, chain: !!chain && chain.ids.length > 1, ...(from ? { from } : {}) };
   }
   const film = m.items.find(i => i.id === 'final');
   if (film?.state !== 'done') {
@@ -113,6 +118,8 @@ export type PendingGeneration =
       origin: ShotOrigin;
       shots: SubmittedScene[];
       chain: boolean;
+      /** The Continuity session the chain's checkpoints go to. */
+      session?: string;
       sharedSignature: string;
       completedIds: readonly string[];
     }
@@ -156,11 +163,14 @@ function computeSceneSharedInputs(
   return { sharedSignature: JSON.stringify({ kind: 'shot', handoff: r.handoff }) };
 }
 
-/** Captures the originating draft, exact scene/chain revisions and effective shared Generate inputs at hand-over time. */
+/**
+ * Captures the originating draft, exact scene/chain revisions and effective shared Generate inputs at hand-over time. The first `kept`
+ * scenes of a chain that goes on are complete already; a change to one of them still makes the later results stale.
+ */
 export function captureSceneSubmission(
   n: number, draft: number, m: MovieManifest, epochs: ItemEpochs,
   ids: readonly string[], actualSeconds: readonly (number | undefined)[],
-  run: boolean, origin: ShotOrigin, chain: boolean, ctx: SceneInputContext,
+  run: boolean, origin: ShotOrigin, chain: boolean, ctx: SceneInputContext, session?: string, kept = 0,
 ): Extract<PendingGeneration, { kind: 'scene' }> | null {
   if (!ids.length) return null;
   const eff = computeSceneSharedInputs(m, ids[0], chain, run, ctx);
@@ -178,7 +188,7 @@ export function captureSceneSubmission(
       continuous: at > 0 && !!s.continuous, seconds: step ? step.seconds : s.seconds, action: step ? step.action : s.text,
     });
   }
-  return { kind: 'scene', n, draft, movieId: m.id, run, origin, shots, chain, sharedSignature: eff.sharedSignature, completedIds: [] };
+  return { kind: 'scene', n, draft, movieId: m.id, run, origin, shots, chain, ...(session ? { session } : {}), sharedSignature: eff.sharedSignature, completedIds: ids.slice(0, kept) };
 }
 
 /** Records that an intermediate Continuity chain shot completed, so a subsequent chain abort preserves it and targets the blocked next shot. */

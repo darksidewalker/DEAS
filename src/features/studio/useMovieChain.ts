@@ -42,7 +42,11 @@ export function useMovieChain(queue:RunQueue,{t,onWizardApplied}:MovieChainHost)
  const release=()=>{chain.current=null;moviePlanRef.current=null;setMoviePlan(null);};
  /** A new hand-over forgets the previous chain and a notice not yet sent. */
  const reset=()=>{chain.current=null;setAbortNotice(null);};
- const start=(n:number,shotIds:readonly string[])=>{chain.current={n,shotIds:[...shotIds],completed:0};queue.setAutoPlan(true);onWizardApplied?.(n,undefined,{state:'queued',step:{index:0,shotId:shotIds[0]??'',total:shotIds.length}});};
+ /** Starts the held chain at its first shot without a clip: a chain that goes on brings the clips of the shots before it. */
+ const start=(n:number,shotIds:readonly string[])=>{
+  const from=Math.max(0,moviePlanRef.current?.plan.steps.findIndex(s=>!s.clipId)??0);
+  chain.current={n,shotIds:[...shotIds],completed:from};queue.setAutoPlan(true);onWizardApplied?.(n,undefined,{state:'queued',step:{index:from,shotId:shotIds[from]??'',total:shotIds.length}});
+ };
  /** The running chain, if the held plan is its own. Reads refs, so it is current after an await. */
  const activeChain=()=>chain.current&&moviePlanRef.current?.n===chain.current.n?chain.current:null;
  const owns=(n:number)=>chain.current?.n===n;

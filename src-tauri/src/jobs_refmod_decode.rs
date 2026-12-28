@@ -180,7 +180,10 @@ async fn decode_inner(
     enqueue(base, graph, "decode").await
 }
 
-fn temp_root(engine: &crate::install::Engine, base: &reqwest::Url) -> Result<PathBuf, String> {
+pub(super) fn temp_root(
+    engine: &crate::install::Engine,
+    base: &reqwest::Url,
+) -> Result<PathBuf, String> {
     MediaRoot::for_intent(engine, base.as_str(), &json!({"previewOnly":true}))
         .and_then(|root| root.current_path().map(Path::to_path_buf))
         .ok_or_else(|| OWNED.into())
@@ -200,7 +203,7 @@ pub async fn native_h3_refmod_decode(
     decode_inner(&base, request, models_dir.as_deref().map(Path::new)).await
 }
 
-fn decoded_state(entry: &Value) -> Option<Value> {
+pub(super) fn decoded_state(entry: &Value) -> Option<Value> {
     if let Some(state) = failure_state(entry, "RefMod decode failed") {
         return Some(state);
     }
@@ -263,7 +266,12 @@ fn output_segment(s: &str) -> bool {
 }
 
 /// Remembers a decode's verified files and returns what the dialog shows; a second poll reuses the record.
-fn record(root: &Path, prompt_id: &str, graph: &Value, files: &[Value]) -> Result<Value, String> {
+pub(super) fn record(
+    root: &Path,
+    prompt_id: &str,
+    graph: &Value,
+    files: &[Value],
+) -> Result<Value, String> {
     let mut held = DECODED.lock().unwrap_or_else(|e| e.into_inner());
     if !held.iter().any(|d| d.prompt_id == prompt_id) {
         let inputs = &graph["member"]["inputs"];
@@ -346,8 +354,27 @@ pub async fn native_h3_refmod_decode_status(
     Ok(state)
 }
 
-/// Copies one decoded file into `<output>/raw/refmods` under a free name; the preview stays.
-fn keep(output: &Path, prompt_id: &str, index: usize) -> Result<PathBuf, String> {
+/// The unchanged video of a finished preview.
+pub(super) fn held_video(prompt_id: &str) -> Option<String> {
+    let held = DECODED.lock().unwrap_or_else(|e| e.into_inner());
+    let file = held
+        .iter()
+        .find(|d| d.prompt_id == prompt_id)?
+        .files
+        .iter()
+        .find(|f| f.media == "video")?;
+    let meta = std::fs::symlink_metadata(&file.path).ok()?;
+    (meta.is_file() && meta.len() == file.size && meta.modified().ok() == Some(file.modified))
+        .then(|| file.path.to_str().map(str::to_owned))?
+}
+
+/// Copies one decoded file into `<output>/raw/refmods` under a free name (`name` or the member's own); the preview stays.
+fn keep(
+    output: &Path,
+    prompt_id: &str,
+    index: usize,
+    name: Option<&str>,
+) -> Result<PathBuf, String> {
     use crate::downloads::fs::Anchor;
     let file = DECODED
         .lock()
@@ -372,7 +399,8 @@ fn keep(output: &Path, prompt_id: &str, index: usize) -> Result<PathBuf, String>
             parent.create(name)?;
         }
     }
-    crate::media::intake::publish_from(&folder, &file.stem, file.ext, &mut source)
+    let stem = name.map_or(file.stem, crate::media::intake::clean_stem);
+    crate::media::intake::publish_from(&folder, &stem, file.ext, &mut source)
 }
 
 /// Save to Media: a normal file in the output folder; returns its path.
@@ -382,12 +410,14 @@ pub fn native_h3_refmod_keep(
     operations: tauri::State<'_, crate::FolderOperations>,
     prompt_id: String,
     index: usize,
+    name: Option<String>,
 ) -> Result<String, String> {
     let result = operations.enter().and_then(|_guard| {
         keep(
             &crate::media::star::output_root(&engine)?,
             &prompt_id,
             index,
+            name.as_deref(),
         )
     });
     log(&match &result {

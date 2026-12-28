@@ -20,6 +20,7 @@ pub mod analysis_frames;
 pub mod analysis_taggers;
 pub mod audio_enhance;
 mod audio_runtime;
+pub mod mimic_describe;
 mod resources;
 pub use audio_enhance::{
     native_audio_enhance_cancel, native_audio_enhance_capabilities, native_audio_enhance_export,
@@ -90,7 +91,8 @@ pub use jobs::{
     native_h3_video_upload, native_input_upload, native_job_current, native_job_export,
     native_job_output, native_job_prepare, native_job_status, native_job_submit,
     native_jobs_history, native_jobs_history_outputs, native_logs_history_error,
-    native_ltx_session, native_mask_upload, native_workbench_cancel_pending,
+    native_ltx_session, native_mask_upload, native_mimic_check, native_mimic_figures,
+    native_mimic_marks, native_mimic_save, native_workbench_cancel_pending,
     native_workbench_current, native_workbench_interrupt_running, native_workbench_poll,
     native_workbench_run, native_workbench_stop, native_workbench_withdraw,
 };
@@ -170,8 +172,8 @@ mod media_reference;
 pub use media::{
     native_media_copy_in, native_media_describe, native_media_folder_create,
     native_media_folder_rename, native_media_list, native_media_move, native_media_paste,
-    native_media_reveal, native_media_save_derived, native_media_star, native_media_star_notice,
-    native_media_star_status, native_media_thumbnail, native_media_unstar,
+    native_media_reveal, native_media_star, native_media_star_notice, native_media_star_status,
+    native_media_thumbnail, native_media_unstar,
 };
 pub use media_metadata::native_media_metadata;
 pub use media_reference::{

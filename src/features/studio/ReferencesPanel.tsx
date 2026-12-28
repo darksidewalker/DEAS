@@ -8,6 +8,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { describeMedia, dropCssPoint, draggedItem, itemFromEntry, MEDIA_DRAG, normalizedMediaPath, pastedPictures, pasteToInput, relativeMediaPath, sameMediaPath, type MediaItem } from '../../lib/media';
 import type { RefModEntry } from '../../lib/jobs';
+import { isMotionRefMod, mimicTitle } from '../../lib/h3Prompt';
 import { labelCharacters, readPeopleBoxes, type PeopleBox, type H3Reference } from '../../lib/forge';
 import type { H3Context } from '../forge/ForgeButton';
 import {PeopleBoxes} from './PeopleBoxes';
@@ -67,13 +68,14 @@ export function forgeReferences(refs:VideoRef[],mode:string,inputRoot?:string,ou
 }
 /** What the Director Forge gets for a MiniMax H3 video run: the mode and references the intent will carry (REF2VA for
  * Video → Video and Multi-reference, else the first/last-frame mode), the duration and the exact output canvas. */
-export function h3ForgeContext(o:{pipeline:string;media:MediaItem|null;lastFrame:MediaItem|null;refs:VideoRef[];sourceAudio:boolean;seconds:number;canvas:{width:number;height:number};inputRoot?:string;outputRoot?:string;framePeople?:Record<string,FramePeople>}):H3Context{
+export function h3ForgeContext(o:{pipeline:string;media:MediaItem|null;lastFrame:MediaItem|null;refs:VideoRef[];/** Only saved movements are told to the writer. */refmods?:RefMod[];sourceAudio:boolean;seconds:number;canvas:{width:number;height:number};inputRoot?:string;outputRoot?:string;framePeople?:Record<string,FramePeople>}):H3Context{
  const ref=(item:MediaItem,mediaMode:VideoRef['mediaMode']='video'):VideoRef=>({item,second:0,strength:1,mediaMode});
  const base={duration:o.seconds,canvas:{width:o.canvas.width,height:o.canvas.height}};
  if(o.pipeline==='v2v'||o.pipeline==='ref2v'){
   const picks=o.pipeline==='v2v'?(o.media?.media==='video'?[ref(o.media,o.sourceAudio?'video_audio':'video')]:[]):o.refs;
   // Picture labels (the Director's easy mode) apply when every reference is a labelled picture.
-  return {...base,mode:'REF2VA',references:forgeReferences(picks,'REF2VA',o.inputRoot,o.outputRoot),easy:picks.length>0&&picks.every(r=>r.item.media==='image')};
+  const movements=o.pipeline==='ref2v'?(o.refmods??[]).filter(r=>r.forgeRole==='motion').map((r):H3Reference=>({kind:'video',role:'motion',stream:'video',saved_reference:true,...(r.description.trim()?{instructions:r.description.trim()}:{})})):[];
+  return {...base,mode:'REF2VA',references:[...forgeReferences(picks,'REF2VA',o.inputRoot,o.outputRoot),...movements],easy:!movements.length&&picks.length>0&&picks.every(r=>r.item.media==='image')};
  }
  const first=o.pipeline==='i2v'&&o.media?.media==='image'?o.media:null;
  const frames=[first,o.lastFrame].flatMap(i=>i?[{...ref(i),...o.framePeople?.[i.src]}]:[]);
@@ -103,6 +105,11 @@ export const refsProblem=(refs:VideoRef[])=>{
 };
 /** A RefMod row (saved REF2VA reference in `models/refmods`); its Director slot is its position + 1. */
 export interface RefMod { name:string; strength:number; description:string; /** Director *Role in Prompt Forge* and its Subject number (node pack 0.5.95): kept through packs, not used by DEAS itself. */ forgeRole?:'subject'|'motion'|'custom'; forgeWho?:string; /** Library media kinds; unknown for rows loaded from a pack until the library is read. */ kinds?:string[] }
+/** The library as options: saved movements in a group of their own, once there are any. */
+const refModOptions=(entries:RefModEntry[],title:string)=>{
+ const option=(e:RefModEntry)=><option key={e.name} value={e.name}>{mimicTitle(e.name)} ({e.kinds.join(' + ')})</option>;const movements=entries.filter(isMotionRefMod);
+ return movements.length?<><optgroup label={title}>{movements.map(option)}</optgroup>{entries.filter(e=>!isMotionRefMod(e)).map(option)}</>:entries.map(option);
+};
 /** A reference to add; omitted fields take the defaults (picture-only video, untrimmed). */
 export type RefAdd={item:MediaItem}&Partial<Pick<VideoRef,'mediaMode'|'trimStart'|'trimEnd'|'label'|'instructions'|'keep'|'drop'|'who'|'whoAxis'|'boxes'|'description'>>;
 const PACK='dasiwa_minimax_h3_reference_pack';
@@ -312,7 +319,7 @@ export function ReferencesPanel({manager=false,assignment,frames,endpoint='',roo
  const mod=editingMod&&refmods[editingMod.slot]?.name===editingMod.name?refmods[editingMod.slot]:null;
  const managerMods=<section className="reference-manager-pane reference-manager-mods" data-refmods aria-label={t('studio.run.video.refmods')}>
   <header className="reference-pane-heading"><h3>{t('studio.run.video.refmods')}</h3><span className="reference-count">{`${refmods.length} / 8`}</span></header>
-  <div className="reference-mod-tools"><div>{entries===null?<button type="button" className="wb-dock-action" disabled={!library} onClick={()=>readLibrary()}>{t('studio.run.video.refmodsRead')}</button>:entries.length===0?<span>{t('studio.run.video.refmodsNone')}</span>:<><select aria-label={t('studio.run.video.refmods')} value={pick} onChange={e=>setPick(e.target.value)}>{entries.map(e=><option key={e.name} value={e.name}>{e.name} ({e.kinds.join(' + ')})</option>)}</select><button type="button" className="wb-dock-action" disabled={!pick||refmods.length>=8} onClick={()=>onRefmods?.([...refmods,{name:pick,strength:1,description:entries.find(e=>e.name===pick)?.description??'',kinds:entries.find(e=>e.name===pick)?.kinds}])}>{t('studio.run.video.refmodAdd')}</button><ReferenceActionButton kind="preview" data-refmod-contents disabled={!pick||!refmodCreate||!endpoint} label={t('studio.run.video.refmodContentOf',{name:pick})} onClick={()=>setShowing(pick)}/></>}</div>
+  <div className="reference-mod-tools"><div>{entries===null?<button type="button" className="wb-dock-action" disabled={!library} onClick={()=>readLibrary()}>{t('studio.run.video.refmodsRead')}</button>:entries.length===0?<span>{t('studio.run.video.refmodsNone')}</span>:<><select aria-label={t('studio.run.video.refmods')} value={pick} onChange={e=>setPick(e.target.value)}>{refModOptions(entries,t('mimic.shelf'))}</select><button type="button" className="wb-dock-action" disabled={!pick||refmods.length>=8} onClick={()=>onRefmods?.([...refmods,{name:pick,strength:1,description:entries.find(e=>e.name===pick)?.description??'',kinds:entries.find(e=>e.name===pick)?.kinds,...(isMotionRefMod(entries.find(e=>e.name===pick))?{forgeRole:'motion' as const}:{})}])}>{t('studio.run.video.refmodAdd')}</button><ReferenceActionButton kind="preview" data-refmod-contents disabled={!pick||!refmodCreate||!endpoint} label={t('studio.run.video.refmodContentOf',{name:pick})} onClick={()=>setShowing(pick)}/></>}</div>
    {refmodCreate&&endpoint&&<button type="button" className="wb-dock-action" data-refmod-create disabled={!refs.length&&!refmods.length} onClick={()=>setCreating(true)}>{t('studio.run.video.refmodCreate')}</button>}</div>
   <ul className="reference-pane-list">{!refmods.length&&<li className="reference-empty">{t('studio.run.video.referencesEmpty')}</li>}{refmods.map((r,n)=><li key={n} className="wb-ref reference-manager-mod" data-refmod={r.name}>
    <strong title={r.name}><span className="media-mark">{`<RefMod ${n+1}>`}</span><span>{r.name}</span></strong>
@@ -367,8 +374,8 @@ export function ReferencesPanel({manager=false,assignment,frames,endpoint='',roo
    <h4>{t('studio.run.video.refmods')} · {`${refmods.length}/8`}</h4>
    <div className="wb-ref-toolbar">{entries===null?<button type="button" className="wb-dock-action" disabled={!library} onClick={()=>readLibrary()}>{t('studio.run.video.refmodsRead')}</button>
     :entries.length===0?<span>{t('studio.run.video.refmodsNone')}</span>
-    :<><select aria-label={t('studio.run.video.refmods')} value={pick} onChange={e=>setPick(e.target.value)}>{entries.map(e=><option key={e.name} value={e.name}>{e.name} ({e.kinds.join(' + ')})</option>)}</select>
-     <button type="button" className="wb-dock-action" disabled={!pick||refmods.length>=8} onClick={()=>onRefmods([...refmods,{name:pick,strength:1,description:entries.find(e=>e.name===pick)?.description??'',kinds:entries.find(e=>e.name===pick)?.kinds}])}>{t('studio.run.video.refmodAdd')}</button></>}
+    :<><select aria-label={t('studio.run.video.refmods')} value={pick} onChange={e=>setPick(e.target.value)}>{refModOptions(entries,t('mimic.shelf'))}</select>
+     <button type="button" className="wb-dock-action" disabled={!pick||refmods.length>=8} onClick={()=>onRefmods([...refmods,{name:pick,strength:1,description:entries.find(e=>e.name===pick)?.description??'',kinds:entries.find(e=>e.name===pick)?.kinds,...(isMotionRefMod(entries.find(e=>e.name===pick))?{forgeRole:'motion' as const}:{})}])}>{t('studio.run.video.refmodAdd')}</button></>}
     {refmodCreate&&endpoint&&<button type="button" className="wb-dock-action" data-refmod-create disabled={!refs.length&&!refmods.length} onClick={()=>setCreating(true)}>{t('studio.run.video.refmodCreate')}</button>}</div>
    <ul>{refmods.map((r,n)=><li key={n} className="wb-ref" data-refmod={r.name}>
     <strong title={r.name}><span className="media-mark">{`<RefMod ${n+1}>`}</span> {r.name}</strong>

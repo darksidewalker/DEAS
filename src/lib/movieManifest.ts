@@ -19,7 +19,7 @@ export const MOVIE_ITEM_KINDS: readonly MovieItemKind[] = ['brief', 'story', 'vo
 const states: readonly MovieItemState[] = ['planned', 'done', 'stale', 'failed'];
 
 /** A finished result of one revision. `outputId` is the output identity the shared job path reported; the file itself is not copied here. */
-export interface MovieResult { outputId: string; jobId?: string; seconds?: number }
+export interface MovieResult { outputId: string; jobId?: string; seconds?: number; /** Scenes of a seamless chain: the Continuity session that holds the clip's checkpoint. */ session?: string }
 export interface MovieRevision { n: number; text: string; result?: MovieResult }
 /** Scene model families besides MiniMax H3 (the default, stored as absence). */
 export const SCENE_FAMILIES = ['ltx-2', 'ltx-2.5'] as const;
@@ -208,7 +208,7 @@ function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
   if (new Set(v.deps).size !== v.deps.length) return `${at}: duplicate dependency`;
   if (!Number.isSafeInteger(v.revision) || (v.revision as number) < 1) return `${at}: bad revision`;
   if (!Array.isArray(v.revisions) || v.revisions.length > MOVIE_LIMITS.revisions) return `${at}: bad revisions`;
-  if (v.revisions.some(r => !r || !Number.isSafeInteger(r.n) || !textOk(r.text) || (r.result !== undefined && (typeof r.result.outputId !== 'string' || r.result.outputId.length < 1 || r.result.outputId.length > 500)))) return `${at}: bad revision entry`;
+  if (v.revisions.some(r => !r || !Number.isSafeInteger(r.n) || !textOk(r.text) || (r.result !== undefined && (typeof r.result.outputId !== 'string' || r.result.outputId.length < 1 || r.result.outputId.length > 500 || (r.result.session !== undefined && !idOk(r.result.session)))))) return `${at}: bad revision entry`;
   if (v.locked !== undefined && typeof v.locked !== 'boolean') return `${at}: bad lock`;
   if (v.remake !== undefined && (v.kind !== 'segment' || v.remake !== true)) return `${at}: bad remake mark`;
   if (v.sings !== undefined && (v.kind !== 'segment' || v.sings !== false)) return `${at}: bad singing mark`;

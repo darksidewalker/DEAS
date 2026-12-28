@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "deas-settings.json";
-pub(crate) const MODEL_FOLDERS: [&str; 18] = [
+pub(crate) const MODEL_FOLDERS: [&str; 21] = [
     "checkpoints",
     "diffusion_models",
     "loras",
@@ -24,6 +24,10 @@ pub(crate) const MODEL_FOLDERS: [&str; 18] = [
     "style_models",
     "gligen",
     "hypernetworks",
+    // Mimics: SAM 3D Body, MoGe and BiRefNet.
+    "detection",
+    "geometry_estimation",
+    "background_removal",
 ];
 
 /// Disk folder names and backend namespaces are separate (SwarmUI uses two aliases).

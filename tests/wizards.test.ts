@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { builtinWizards, editGrid, lookDenoise, lookGroups, lookText, toggleLook, preferredChoice, strategyCfg, strategyPrompt, videoPrompt, quickVariant, videoSeconds, wizardVideoChoices, usesObject, validWizard, wizardCanvas, wizardChoices, wizardPrompt, wizardReady, type WizardModel } from '../src/lib/wizards.ts';
+import { builtinWizards, lookDenoise, lookGroups, lookText, toggleLook, preferredChoice, strategyCfg, strategyPrompt, videoPrompt, quickVariant, videoSeconds, wizardVideoChoices, usesObject, validWizard, wizardCanvas, wizardChoices, wizardPrompt, wizardReady, type WizardModel } from '../src/lib/wizards.ts';
 
 const replace = builtinWizards.find(w => w.id === 'replace')!;
 const model = (name: string, family: string | null, category = 'diffusion_models'): WizardModel => ({ name, family, category, path: `/m/${name}` });
@@ -104,13 +104,6 @@ test('the object picture is used only by models whose encoder takes references, 
   assert.equal(wizardReady(reference, { target: 'the red car' }, true), true); // replacement has a fallback with an object picture
   assert.equal(wizardReady(reference, { target: 'the red car' }, false), false);
   assert.equal(strategyPrompt(inpaint, { replacement: 'a cat' }, false), 'a cat');
-});
-
-test('inpaint grid mirrors Generate: Qwen with references 32, otherwise the family grid', () => {
-  assert.equal(editGrid('qwen-image-2.1', true), 32);
-  assert.equal(editGrid('qwen-image-2.1', false), 16);
-  assert.equal(editGrid('sdxl', true), 64);
-  assert.equal(editGrid('unknown', false), 16);
 });
 
 test('Replace offers both measured video methods (owner decision): LTX edit at guide 0.2, H3 re-animate', () => {

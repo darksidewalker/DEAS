@@ -828,7 +828,7 @@
   "studio.editor.resize": "Größe von {name} ändern",
   "studio.editor.canvasError": "Die Maskenfläche ist nicht verfügbar. Öffne dieses Bild erneut.",
   "studio.editor.emptyMask": "Male vor dem Start eine sichtbare Maske.",
-  "studio.editor.sourceSize": "Passe das Bild vor dem Inpainting an das Auflösungsraster des gewählten Modells an.",
+  "studio.editor.sourceSize": "Inpaint nimmt Bilder mit 8 bis 8192 px je Seite und höchstens 16,7 Megapixeln. Ändere zuerst die Größe dieses Bildes.",
   "studio.editor.insertFailed": "Dieses Bild konnte nicht zum Einfügen geladen werden.",
   "studio.editor.returnDraft": "Zum Bearbeitungsentwurf",
   "studio.run.metadata.workflow": "In Comfy öffnen",

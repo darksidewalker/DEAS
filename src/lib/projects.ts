@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 export interface ImageDraft {
  positivePrompt: string; negativePrompt: string; checkpoint: string;
- width: number; height: number; steps: number; cfg: number;
+ width: number; height: number; /** The saved size when it is cut from the rendered `width` × `height`. */ exactSize?: { width: number; height: number }; steps: number; cfg: number;
  sampler: string; scheduler: string; seed: number; denoise: number; pipeline: 't2i' | 'i2i';
 }
 export interface ProjectInput { id: string; path: string; sha256: string; width: number; height: number }

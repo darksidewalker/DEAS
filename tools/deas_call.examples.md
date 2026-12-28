@@ -1724,9 +1724,9 @@ python tools/deas_call.py queue @rows/h3-t2v-full.json && python tools/deas_call
 
 **Walls:** `imageCompression` (even written `null`) refuses on a video row AT THE QUEUE —
 `'imageCompression' is not an intent key the 't2v' door accepts; the closed set is the
-video recipe's optional keys dials, streamDecode, faceRefine, enhancedPreview,
+video recipe's optional keys multiPass, dials, streamDecode, faceRefine, enhancedPreview,
 latentUpscale, videoPost, sourceVideo, output, loras, options, firstFrame, lastFrame,
-chunks, audioEnhance, the slots [...], the control keys seed/frames/frameRate, the
+chunks, audioEnhance, exactSize, the slots [...], the control keys seed/frames/frameRate, the
 reference arrays images/videos/audio, the 'refmods' bag and the 'h3' block`. The encode
 seat on a video row is `output.quality` (or the sheet's `videoCompression`). `rtxPost`
 refuses for the same closed-set reason — the video seat is `videoPost.rtx`. `images`/

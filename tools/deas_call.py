@@ -940,10 +940,10 @@ def input_resize_problems(block) -> list[str]:
 
 # 4. video closed-key set (fill_plane.rs:1965's refusal; the 14 optional keys are
 #    VIDEO_PASSTHROUGH_KEYS at :92; PR3 D4 measured the sentence verbatim).
-VIDEO_PASSTHROUGH_KEYS = ("dials", "streamDecode", "faceRefine", "enhancedPreview",
+VIDEO_PASSTHROUGH_KEYS = ("multiPass", "dials", "streamDecode", "faceRefine", "enhancedPreview",
                           "latentUpscale", "videoPost", "sourceVideo", "output",
                           "loras", "options", "firstFrame", "lastFrame", "chunks",
-                          "audioEnhance")
+                          "audioEnhance", "exactSize")
 VIDEO_MODES = ("t2v", "i2v", "v2v", "video", "ref2va")
 # the request fields, slots, control keys, reference arrays, bags and family
 # blocks the video arm's own match consumes (fill_plane.rs:1934-1958); ltx/wan
@@ -955,10 +955,10 @@ VIDEO_ROW_KEYS = frozenset((
     "images", "videos", "audio", "refmods", "h3", "ltx", "wan",
 )) | frozenset(VIDEO_PASSTHROUGH_KEYS)
 VIDEO_CLOSED_SENTENCE = ("'{key}' is not an intent key the '{mode}' door accepts; the "
-                         'closed set is the video recipe\'s optional keys dials, '
+                         'closed set is the video recipe\'s optional keys multiPass, dials, '
                          'streamDecode, faceRefine, enhancedPreview, latentUpscale, '
                          'videoPost, sourceVideo, output, loras, options, firstFrame, '
-                         'lastFrame, chunks, audioEnhance, the slots ["checkpoint", '
+                         'lastFrame, chunks, audioEnhance, exactSize, the slots ["checkpoint", '
                          '"positivePrompt", "outputPrefix", "diffusion"], the control '
                          'keys seed/frames/frameRate, the reference arrays '
                          "images/videos/audio, the 'refmods' bag and the 'h3' block")

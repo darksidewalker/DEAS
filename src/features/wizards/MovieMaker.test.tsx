@@ -3,8 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { MovieMaker } from './MovieMaker';
-import { addMedia, addScene, completeItem, newMovie, setBrief, setMix, setMusicFile, setSceneInputs } from '../../lib/movieManifest';
+import { addMedia, addScene, completeItem, failItem, newMovie, setRemake, setBrief, setMix, setMusicFile, setSceneInputs } from '../../lib/movieManifest';
 import { setMusicOn, setMusicPrompt } from '../../lib/movieMusic';
+import { movieSize } from '../../lib/movieRender';
 import { applyPlan } from '../../lib/movieStory';
 import * as assembleRun from '../../lib/movieAssembleRun';
 import { revealTarget } from '../../lib/search';
@@ -3247,6 +3248,74 @@ it('a failed scene is offered again, and one that is not liked is made on its ow
   fireEvent.click(mainButton());
   await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
   expect(onPrepare.mock.calls[0][0]).toMatchObject({ strategy: 'seg-1', run: true });
+});
+
+/** Three finished seamless scenes with their checkpoints on the backend; `change` alters the movie, `clips` the session listing. */
+const chainFilm = async (change: (m: ReturnType<typeof newMovie>) => ReturnType<typeof newMovie>, clips = 3) => {
+  let m = applyPlan(setBrief(newMovie('movie-chain', 'Film'), { story: 's' }), { lore: 'L', segments: ['A', 'B', 'C'].map((title, n) => ({ title, prompt: title, seconds: 5, continuous: n > 0, dialogue: [] })) });
+  for (const n of [1, 2, 3]) m = completeItem(m, `seg-${n}`, { outputId: `/out/raw/s${n}.mp4`, seconds: 5, session: 'mm-movie-chain-c1' });
+  localStorage.setItem('deas.pref.wizards.movie.draft', JSON.stringify({ movie: change(m), dirty: true }));
+  llmReply = answer; planMock([{ id: 'q', provider: 'local', name: 'q' }]);
+  const rest = vi.mocked(invoke).getMockImplementation()!;
+  const size = movieSize('16:9', 'model', 'minimax-h3')!;
+  const store = { clips };
+  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_h3_session'
+    ? { latestId: null, clips: [1, 2, 3].slice(0, store.clips).map(n => ({ clipId: `c${n}`, parent: n > 1 ? `c${n - 1}` : null, frames: 124, completed: n, modeFamily: 'fl2va', ...size, export: { filename: `s${n}.mp4`, subfolder: 'raw', type: 'output' } })) }
+    : rest(command, args));
+  const onPrepare = vi.fn();
+  render(<I18nProvider><MovieMaker root="/env" endpoint="http://backend" models={[h3] as any} onPrepare={onPrepare}/></I18nProvider>);
+  await waitFor(() => expect(calls('native_h3_session')).toContainEqual({ baseUrl: 'http://backend', session: 'mm-movie-chain-c1' }));
+  return { onPrepare, store };
+};
+const pinned = (h: any) => h.continuity.plan.steps.map((s: { clipId?: string }) => s.clipId ?? null);
+
+it('Make the movie goes on with a chain at its first changed scene and says beforehand that the others stay', async () => {
+  const { onPrepare } = await chainFilm(m => setRemake(m, 'seg-2', true));
+  await waitFor(() => expect(q('[data-movie-run-preview]').textContent).toContain('1 finished scene(s) before it stay as they are'));
+  fireEvent.click(mainButton());
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
+  expect(onPrepare.mock.calls[0][0]).toMatchObject({ run: true, continuity: { shotIds: ['seg-1', 'seg-2', 'seg-3'], plan: { session: 'mm-movie-chain-c1' } } });
+  expect(pinned(onPrepare.mock.calls[0][0])).toEqual(['c1', null, null]);
+  expect([stateOf('seg-1'), stateOf('seg-2')]).toEqual(['made', 'making …']);
+});
+
+it('without the checkpoint the whole chain is made again, as the preview says', async () => {
+  const { onPrepare } = await chainFilm(m => setRemake(m, 'seg-2', true), 0);
+  await waitFor(() => expect(q('[data-movie-run-preview]').textContent).toContain('2 finished scene(s) made again with it'));
+  fireEvent.click(mainButton());
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
+  expect(pinned(onPrepare.mock.calls[0][0])).toEqual([null, null, null]);
+});
+
+it('a continued scene is made from the clip before it on its own button; its first scene still makes the whole chain', async () => {
+  const { onPrepare, store } = await chainFilm(m => m);
+  const make = (id: string) => inScene(id, '[data-movie-shot-make]');
+  await waitFor(() => expect(make('seg-2').disabled).toBe(false));
+  expect([make('seg-1').textContent, make('seg-2').textContent, make('seg-3').textContent]).toEqual(['Make the chain again now (3 shots)', 'Make from here (2 scene(s))', 'Make from here (1 scene(s))']);
+  // The checkpoint went away after the button was drawn: nothing else is made in its place.
+  store.clips = 1;
+  fireEvent.click(make('seg-3'));
+  await waitFor(() => expect(document.body.textContent).toContain('can no longer be continued'));
+  expect(onPrepare).not.toHaveBeenCalled();
+  store.clips = 3;
+  fireEvent.click(make('seg-3'));
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
+  expect(pinned(onPrepare.mock.calls[0][0])).toEqual(['c1', 'c2', null]);
+});
+
+it('Try again on a failed continued scene goes on from the clip before it', async () => {
+  const { onPrepare } = await chainFilm(m => failItem(m, 'seg-2'));
+  expect(mainButton().textContent).toBe('Try again');
+  fireEvent.click(mainButton());
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
+  expect(pinned(onPrepare.mock.calls[0][0])).toEqual(['c1', null, null]);
+});
+
+it('Try again makes the whole chain when the clip before the failed scene cannot be continued', async () => {
+  const { onPrepare } = await chainFilm(m => failItem(m, 'seg-2'), 0);
+  fireEvent.click(mainButton());
+  await waitFor(() => expect(onPrepare).toHaveBeenCalledTimes(1));
+  expect(pinned(onPrepare.mock.calls[0][0])).toEqual([null, null, null]);
 });
 
 it('the app search opens the way to a control behind the first question, in a closed step or folded away', async () => {

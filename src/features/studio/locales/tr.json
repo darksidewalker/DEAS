@@ -828,7 +828,7 @@
   "studio.editor.resize": "{name} boyutlandır",
   "studio.editor.canvasError": "Maske kullanılamıyor. Görseli yeniden açın.",
   "studio.editor.emptyMask": "Çalıştırmadan önce görünür bir maske boyayın.",
-  "studio.editor.sourceSize": "Inpaint öncesinde görseli seçili modelin çözünürlük ızgarasına uyarlayın.",
+  "studio.editor.sourceSize": "Inpaint, kenarları 8–8192 px ve en fazla 16,7 megapiksel olan görselleri kabul eder. Önce bu görseli yeniden boyutlandırın.",
   "studio.editor.insertFailed": "Eklenecek görsel yüklenemedi.",
   "studio.editor.returnDraft": "Düzenleme taslağına dön",
   "studio.run.metadata.workflow": "Comfy’de aç",

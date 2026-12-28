@@ -40,18 +40,27 @@ pub(crate) fn validate(intent: &Value) -> Result<(), String> {
     let Some(exact) = intent.get("exactSize") else {
         return Ok(());
     };
-    if !["checkpoint-text-to-image-diagnostic", "video-generation"]
-        .iter()
-        .any(|id| intent["recipeId"] == *id)
+    if ![
+        "checkpoint-text-to-image-diagnostic",
+        "video-generation",
+        "h3-clip-refine",
+    ]
+    .iter()
+    .any(|id| intent["recipeId"] == *id)
     {
         return Err("exactSize is for pictures and generated videos".into());
     }
     if exact.as_object().is_none_or(|o| o.len() != 2) {
         return Err("Invalid exactSize: width and height required".into());
     }
-    let Some(((w, h), (cw, ch))) = sizes(intent) else {
+    let Some((saved, canvas)) = sizes(intent) else {
         return Err("Invalid exactSize: width and height required".into());
     };
+    cut_fits(saved, canvas)
+}
+
+/// The saved size is even and less than one grid cell smaller than the canvas it is cut from.
+pub(crate) fn cut_fits((w, h): Size, (cw, ch): Size) -> Result<(), String> {
     let fits = |edge: u64, canvas: u64| {
         edge >= 16 && edge.is_multiple_of(2) && edge <= canvas && canvas - edge < GRID_MAX
     };

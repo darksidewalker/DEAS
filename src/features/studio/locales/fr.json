@@ -828,7 +828,7 @@
   "studio.editor.resize": "Redimensionner {name}",
   "studio.editor.canvasError": "Le masque est indisponible. Rouvrez cette image.",
   "studio.editor.emptyMask": "Peignez un masque visible avant de lancer.",
-  "studio.editor.sourceSize": "Rééchantillonnez l’image selon la grille du modèle avant l’inpainting.",
+  "studio.editor.sourceSize": "L’inpaint accepte des images de 8 à 8192 px par côté et de 16,7 mégapixels au plus. Redimensionnez d’abord celle-ci.",
   "studio.editor.insertFailed": "Impossible de charger cette image pour l’insérer.",
   "studio.editor.returnDraft": "Revenir au brouillon",
   "studio.run.metadata.workflow": "Ouvrir dans Comfy",

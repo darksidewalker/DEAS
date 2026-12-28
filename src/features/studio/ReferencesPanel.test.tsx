@@ -709,3 +709,20 @@ test('a RefMod keeps its Director role in Prompt Forge through a pack',()=>{
  const odd={...pack,refmods:[{slot:1,name:'a',forge_role:'boss',forge_who:'2'},{slot:2,name:'b',forge_role:'subject',forge_who:'99'}]};
  expect(fromPack(JSON.parse(JSON.stringify(odd)),'/env/in')?.refmods).toEqual([{name:'a',strength:1,description:''},{name:'b',strength:1,description:'',forgeRole:'subject'}]);
 });
+
+test('saved movements have a group of their own in the library, get the role Motion and reach the writer; other RefMods stay as they were',async()=>{
+ const onRefmods=vi.fn(),library=async()=>[{name:'hero',kinds:['image' as const],description:'her',concept:'identity' as const},{name:'dance_mimic_clay_refmod',kinds:['video' as const],description:'a dance',concept:'motion' as const}];
+ render(<I18nProvider><ReferencesPanel family="minimax-h3" manager endpoint="http://b" seconds={5} label={()=>''} refs={[]} onChange={vi.fn()} onAdd={vi.fn()} onInsert={vi.fn()} refmods={[]} onRefmods={onRefmods} library={library}/></I18nProvider>);
+ fireEvent.click(screen.getByRole('button',{name:'Read RefMod library'}));
+ const group=await waitFor(()=>{const g=document.querySelector('optgroup');expect(g?.label).toBe('Mimics (movements)');return g!;});
+ expect([...group.children].map(o=>o.textContent)).toEqual(['dance · clay (video)']);
+ const list=group.closest('select')!;
+ for(const [name,row] of [['dance_mimic_clay_refmod',{forgeRole:'motion'}],['hero',{}]] as const){
+  fireEvent.change(list,{target:{value:name}});fireEvent.click(screen.getByRole('button',{name:'Add RefMod'}));
+  const added=onRefmods.mock.calls.at(-1)![0][0];expect(added).toMatchObject({name,...row});expect('forgeRole' in added).toBe('forgeRole' in row);
+ }
+ const base={pipeline:'ref2v',media:null,lastFrame:null,refs:[],sourceAudio:false,seconds:5,canvas:{width:640,height:352}};
+ const [hero,dance]=[{name:'hero',strength:1,description:'her'},{name:'dance_mimic_clay_refmod',strength:1,description:'a dance',forgeRole:'motion' as const}];
+ expect(h3ForgeContext({...base,refmods:[hero]})).toEqual(h3ForgeContext(base));
+ expect(h3ForgeContext({...base,refmods:[hero,dance]}).references).toEqual([{kind:'video',role:'motion',stream:'video',saved_reference:true,instructions:'a dance'}]);
+});

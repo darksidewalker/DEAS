@@ -263,15 +263,24 @@ fn only_verified_temp_files_are_shown_and_a_keep_never_overwrites() {
     let shown = record(&temp, &id, &graph, &files).unwrap();
     assert_eq!(shown["files"][1]["name"], "Hero_ red-3-002.png");
     assert_eq!(record(&temp, &id, &graph, &files).unwrap(), shown);
-    let first = keep(&output, &id, 0).unwrap();
-    let again = keep(&output, &id, 0).unwrap();
+    let first = keep(&output, &id, 0, None).unwrap();
+    let again = keep(&output, &id, 0, None).unwrap();
+    // A given name is cleaned and stays inside the folder.
+    let named = keep(&output, &id, 0, Some("../my dance_clay_figures")).unwrap();
+    assert_eq!(named.parent(), first.parent());
+    assert!(named
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .contains("dance_clay_figures"));
+    std::fs::remove_file(named).unwrap();
     assert_eq!(first, output.join("raw/refmods/Hero_ red-3-001.png"));
     assert_eq!(again, output.join("raw/refmods/Hero_ red-3-001-2.png"));
     assert_eq!(std::fs::read(&first).unwrap(), PNG);
     assert!(temp.join("a.png").is_file());
-    assert!(keep(&output, &id, 9).is_err() && keep(&output, "unknown", 0).is_err());
+    assert!(keep(&output, &id, 9, None).is_err() && keep(&output, "unknown", 0, None).is_err());
     std::fs::write(temp.join("b.png"), b"\x89PNG\r\n\x1a\n replaced afterwards").unwrap();
-    assert!(keep(&output, &id, 1).unwrap_err().contains("changed"));
+    assert!(keep(&output, &id, 1, None).unwrap_err().contains("changed"));
 }
 
 #[test]

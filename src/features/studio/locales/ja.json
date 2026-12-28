@@ -828,7 +828,7 @@
   "studio.editor.resize": "{name} のサイズを変更",
   "studio.editor.canvasError": "マスクを利用できません。画像を開き直してください。",
   "studio.editor.emptyMask": "実行前に表示中のマスクを描画してください。",
-  "studio.editor.sourceSize": "インペイント前に選択モデルの解像度単位に画像を合わせてください。",
+  "studio.editor.sourceSize": "インペイントできる画像は各辺 8～8192 px、最大 16.7 メガピクセルです。先にこの画像のサイズを変更してください。",
   "studio.editor.insertFailed": "挿入する画像を読み込めませんでした。",
   "studio.editor.returnDraft": "編集に戻る",
   "studio.run.metadata.workflow": "Comfyで開く",

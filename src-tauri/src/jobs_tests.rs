@@ -7412,6 +7412,12 @@ fn h3_refmod_library_keeps_safe_names_known_kinds_and_bounded_descriptions() {
     assert_eq!(listed[0]["kinds"], json!(["image", "audio"]));
     assert_eq!(listed[0]["description"].as_str().unwrap().len(), 2000);
     assert!(listed[0].get("tokens").is_none());
+    // What it was saved for: a known word, else generic.
+    assert_eq!(listed[0]["concept"], "generic");
+    for (given, read) in [("motion", "motion"), ("spell", "generic")] {
+        let one = refmod_entries(&json!([{"name":"walk.mimic","kinds":["video"],"concept":given}]));
+        assert_eq!(one[0]["concept"], read);
+    }
     assert_eq!(refmod_entries(&json!({"error":"x"})), json!([]));
 }
 
@@ -7955,6 +7961,24 @@ fn native_reference_graphs_match_typescript_compiler_end_to_end() {
                 expected.push(g);
             }
         }
+    }
+    // A source picture of any size beside a crop: only the conditioning canvas is rounded up.
+    for (references, w, h) in [(false, 1920, 1080), (true, 1920, 1080), (true, 1365, 767)] {
+        let mut i = qwen_intent();
+        if !references {
+            i.as_object_mut().unwrap().remove("nativeImageReference");
+        }
+        let (tw, th) = (u64::next_multiple_of(w, 32), u64::next_multiple_of(h, 32));
+        i["width"] = json!(w);
+        i["height"] = json!(h);
+        i["inputImage"] = json!("first.png");
+        i["denoise"] = json!(0.5);
+        i["inputMask"] = json!("deas-masks/00000000-0000-0000-0000-000000000001.png");
+        i["inpaintCrop"] =
+            json!({"x":0,"y":0,"width":w,"height":h,"targetWidth":tw,"targetHeight":th});
+        let g = compile(&i).unwrap();
+        cases.push(i);
+        expected.push(g);
     }
     let script = r#"
         import fs from 'node:fs';
@@ -9144,6 +9168,25 @@ fn the_family_grid_refuses_an_off_grid_canvas_and_names_the_family_grid() {
         problem.contains("Invalid inpaintCrop.targetWidth 1000"),
         "{problem}"
     );
+
+    // Beside a crop the pair is the source picture's own size: sampled at the target, saved at any size.
+    for (w, h) in [(1920, 1080), (1365, 767)] {
+        let (tw, th) = (u64::next_multiple_of(w, 16), u64::next_multiple_of(h, 16));
+        anima["width"] = json!(w);
+        anima["height"] = json!(h);
+        anima["inpaintCrop"] =
+            json!({"x":0,"y":0,"width":w,"height":h,"targetWidth":tw,"targetHeight":th});
+        let g = compile(&anima).unwrap();
+        assert_eq!(g["9"]["inputs"]["pixels"], json!(["IS", 0]));
+        assert_eq!(g["IS"]["inputs"]["width"], tw);
+        assert_eq!(g["IS"]["inputs"]["height"], th);
+        assert_eq!(g["IR"]["inputs"]["width"], w);
+        assert_eq!(g["IR"]["inputs"]["height"], h);
+        assert_eq!(g["Y"]["inputs"]["destination"], json!(["8", 0]));
+        assert_eq!(g["7"]["inputs"]["images"], json!(["Y", 0]));
+    }
+    anima.as_object_mut().unwrap().remove("inpaintCrop");
+    compile(&anima).expect_err("without a crop the picture is the canvas");
 
     // SDXL's grid is 64: a size that clears %8 and even %16 is still off its buckets.
     let mut xl = intent();

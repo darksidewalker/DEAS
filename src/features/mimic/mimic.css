@@ -1,0 +1,27 @@
+/* Layout only; cards, buttons, fields and notes use the shared forge/wizard skins. */
+.mimic { overflow-y: auto; }
+.mimic-step-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; }
+.mimic-step-title span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(var(--blue-rgb) / 0.2); font-size: 12px; }
+.mimic-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.mimic-fields input, .mimic-fields select, .mimic textarea { width: 100%; box-sizing: border-box; }
+.mimic-drop { min-height: 140px; }
+.mimic .movie-player :is(img, video, .native-video-surface) { max-height: 34vh; }
+.mimic-marks { display: grid; gap: 8px; min-width: 0; }
+.mimic-marks-picture { position: relative; width: fit-content; max-width: 100%; cursor: crosshair; line-height: 0; }
+.mimic-marks-picture.is-minus { cursor: not-allowed; }
+.mimic-marks-picture > img { width: auto; max-width: 100%; max-height: 56vh; user-select: none; }
+.mimic-dot { position: absolute; transform: translate(-50%, -50%); width: 20px; height: 20px; min-width: 0; min-height: 0; padding: 0; border: 2px solid #fff; border-radius: 50%; color: #000; font-size: 11px; line-height: 1; cursor: pointer; box-shadow: 0 0 4px #000; }
+.mimic-dot.is-minus { border-color: #000; border-style: dashed; }
+.mimic-mark-row { display: grid; grid-template-columns: 28px minmax(90px, auto) minmax(0, 1fr) 28px auto; gap: 8px; align-items: center; max-width: 560px; padding: 4px; border-radius: 8px; border: 1px solid transparent; }
+.mimic-mark-row.is-plain { grid-template-columns: 28px minmax(0, 1fr) auto; }
+.mimic-mark-row.is-active { border-color: var(--blue); }
+.mimic-mark-grey { display: grid; place-items: center; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid rgb(var(--ink-rgb) / 0.4); color: #000; font-size: 12px; }
+.mimic-mark-row input, .mimic-mark-row select { width: 100%; box-sizing: border-box; }
+.mimic-describe { display: grid; gap: 8px; }
+.mimic-describe select { flex: 1 1 180px; min-width: 0; max-width: 360px; }
+.mimic-mover { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 8px 0; border-top: 1px solid rgb(var(--ink-rgb) / 0.15); }
+.mimic-mover > strong, .mimic-mover > .mimic-mover-parts, .mimic-mover > p { grid-column: 1; margin: 0; }
+.mimic-mover > .mimic-mover-parts { opacity: 0.75; }
+.mimic-mover > button { grid-column: 2; grid-row: 1 / span 3; }
+.mimic-describe .field-help { margin: 0; font-size: 12px; }
+.mimic-mover { font-size: 13px; }

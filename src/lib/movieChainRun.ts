@@ -7,6 +7,7 @@ import { chainPlan, chains, chainSession, type Chain } from './movieChains.ts';
 import { withTriggers, SHOT_FAMILY, movieCanvas, sceneParts, shotPrompt, shotSettings, strayRefmodTag, takeRefmods, type ShotEnv } from './movieSegments.ts';
 import { renderSampling } from './movieRender.ts';
 import { sceneDials, sceneFamily, sceneLoras, type MovieManifest } from './movieManifest.ts';
+import type { ChainResume } from './movieChainResume.ts';
 import type { WizardHandoff } from './wizards.ts';
 
 export type ChainHandoff = { handoff: Omit<WizardHandoff, 'n'>; skipped: number; actualSeconds: number[] } | { blocked: string; detail?: string };
@@ -18,9 +19,10 @@ export function chainOf(m: MovieManifest, shotId: string): { chain: Chain; index
 /**
  * The hand-over for a whole chain. The references of every scene in the chain are the REF2VA references of all its steps (the plan keeps
  * them for the continuations), so a person who only appears in a later scene is still available; the first scene's frames start the take.
+ * With `resume` the scenes before `resume.from` keep their clips: their steps are pinned to them, so Generate goes on with the next one.
  * `blocked` is an i18n key; `detail` carries the first refusal of the family rules for display.
  */
-export function chainHandoff(m: MovieManifest, chain: Chain, index: number, defaultModel: { name: string; path: string }, run: boolean, toSrc: (path: string) => string, env?: ShotEnv, referenceMode = false): ChainHandoff {
+export function chainHandoff(m: MovieManifest, chain: Chain, index: number, defaultModel: { name: string; path: string }, run: boolean, toSrc: (path: string) => string, env?: ShotEnv, referenceMode = false, resume?: ChainResume): ChainHandoff {
   if (referenceMode && chain.ids.length > 1) return { blocked: 'wizards.movie.shot.audioNoChain' };
   const shots = chain.ids.map(id => m.items.find(i => i.id === id && i.kind === 'segment')!);
   if (shots.some(s => !s)) return { blocked: 'wizards.movie.shot.unknown' };
@@ -38,7 +40,7 @@ export function chainHandoff(m: MovieManifest, chain: Chain, index: number, defa
   if (stray) return { blocked: 'wizards.movie.shot.refmodTag', detail: stray };
   if (parts.pipeline === 'v2v') return { blocked: 'wizards.movie.shot.chainSource' };
   const canvas = movieCanvas(m), own = sceneLoras(m, shots[0]);
-  const plan = { ...planned.plan, steps: planned.plan.steps.map(s => ({ ...s, action: withTriggers(s.action, own) })) };
+  const plan = { ...planned.plan, ...(resume ? { session: resume.session } : {}), steps: planned.plan.steps.map((s, n) => ({ ...s, action: withTriggers(s.action, own), ...resume?.kept[n] })) };
   const first = shots[0];
   return {
     skipped: 0, actualSeconds: planned.seconds,

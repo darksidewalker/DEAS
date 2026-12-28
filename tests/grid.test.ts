@@ -40,9 +40,11 @@ test('values are checked against what Generate offers: models of this pipeline, 
   assert.equal(plan.cells[0].error, undefined);
   assert.deepEqual([plan.cells[1].error, plan.cells[1].param], ['grid.value.model', 'unknown_model']);
   assert.deepEqual([plan.cells[2].error, plan.cells[2].param], ['grid.value.sampler', 'dpmpp_9m']);
-  const sizes = planGrid(base, [line('size', '1024x768, 1000x768')]);
-  assert.equal(sizes.cells[0].error, undefined);
-  assert.deepEqual([sizes.cells[1].error, sizes.cells[1].param], ['grid.value.multiple', '32']);
+  // A size off the model's grid is saved exactly; only odd edges are refused.
+  const sizes = planGrid(base, [line('size', '1024x768, 1920x1080, 1001x768')]);
+  assert.deepEqual(sizes.cells.map(c => c.error), [undefined, undefined, 'grid.value.even']);
+  assert.equal(sizes.cells[0].handoff.exact, undefined);
+  assert.deepEqual([sizes.cells[1].handoff.width, sizes.cells[1].handoff.height, sizes.cells[1].handoff.exact], [1920, 1080, true]);
   assert.equal(planGrid(base, [line('lora', 'missing:0.5')]).cells[0].error, 'grid.value.lora');
 });
 
@@ -109,6 +111,9 @@ test('cell signatures change with the cell and with the draft values the grid se
   assert.equal(cellSignature(base, a.cells[1]), cellSignature(base, b.cells[0]));
   assert.notEqual(cellSignature(base, a.cells[0]), cellSignature(base, a.cells[1]));
   assert.notEqual(cellSignature(base, a.cells[0]), cellSignature({ ...base, cfg: 2 }, a.cells[0]));
+  // The same canvas saved at 1080 lines is another file; grids from before the exact size keep their signature.
+  assert.notEqual(cellSignature(base, a.cells[0]), cellSignature({ ...base, exactSize: { width: 1920, height: 1080 } }, a.cells[0]));
+  assert.ok(!cellSignature(base, a.cells[0]).includes('exactSize'));
 });
 
 test('comparison videos: at most 16 places each, whole rows when X fits, 4x4 tiles otherwise, empty places kept, pages numbered', () => {

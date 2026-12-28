@@ -72,7 +72,7 @@
   "grid.value.sampler": "后端不提供采样器“{value}”。",
   "grid.value.scheduler": "后端不提供调度器“{value}”。",
   "grid.value.size": "尺寸写作 宽 x 高，例如 1024x768。",
-  "grid.value.multiple": "此模型的尺寸必须是 {value} px 的倍数。",
+  "grid.value.even": "宽度和高度必须是偶数。",
   "grid.wildcard.fill": "从通配符填充",
   "grid.wildcard.hint": "用此通配符列表的每个选项（前 100 个）替换这些值。",
   "grid.wildcard.empty": "通配符列表“{name}”没有选项。",

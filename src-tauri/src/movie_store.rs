@@ -434,6 +434,10 @@ pub fn problem(m: &Value) -> Option<&'static str> {
                     x.get("outputId")
                         .and_then(Value::as_str)
                         .is_some_and(|s| (1..=500).contains(&s.len()))
+                        // The Continuity session of a chain's clip: it is sent back to the backend as a path part.
+                        && x.get("session").is_none_or(|s| {
+                            s.as_str().is_some_and(crate::jobs_video::continuity_id)
+                        })
                 })
         };
         if !revs.iter().all(rev_ok) {

@@ -828,7 +828,7 @@
   "studio.editor.resize": "调整 {name} 大小",
   "studio.editor.canvasError": "蒙版画布不可用。请重新打开此图像。",
   "studio.editor.emptyMask": "运行前请绘制可见蒙版。",
-  "studio.editor.sourceSize": "局部重绘前，请将图像重采样到所选模型的分辨率网格。",
+  "studio.editor.sourceSize": "局部重绘支持每边 8 至 8192 px、最多 1670 万像素的图片。请先调整这张图片的大小。",
   "studio.editor.insertFailed": "无法加载要插入的图像。",
   "studio.editor.returnDraft": "返回编辑草稿",
   "studio.run.metadata.workflow": "在Comfy中打开",

@@ -461,7 +461,8 @@ test('IPC fixture: Post-process upscales the shown image alone, then the render;
  expect(vi.mocked(runWorkbenchJob).mock.calls[3][1].refine).toEqual({width:2048,height:2048,denoise:0.25,tiled:{tileWidth:1024,tileHeight:1024,overlap:128}});
 });
 
-test.each([{cropped:false,paintBase:false,delayed:false,paintLayer:false},{cropped:true,paintBase:false,delayed:false,paintLayer:false},{cropped:false,paintBase:true,delayed:false,paintLayer:false},{cropped:true,paintBase:false,delayed:true,paintLayer:true}])('IPC fixture: Inpaint preserves draft and submits edited base ($cropped, $paintBase)',async({cropped,paintBase,delayed,paintLayer})=>{
+test.each([{cropped:false,paintBase:false,delayed:false,paintLayer:false},{cropped:false,paintBase:false,delayed:false,paintLayer:false,source:[1000,600]},{cropped:true,paintBase:false,delayed:false,paintLayer:false},{cropped:false,paintBase:true,delayed:false,paintLayer:false},{cropped:true,paintBase:false,delayed:true,paintLayer:true}])('IPC fixture: Inpaint preserves draft and submits edited base ($cropped, $paintBase)',async({cropped,paintBase,delayed,paintLayer,source=[1024,640]}:{cropped:boolean;paintBase:boolean;delayed:boolean;paintLayer:boolean;source?:number[]})=>{
+ const [sourceWidth,sourceHeight]=source,offGrid=sourceWidth%64!==0;
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
  vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',path:'/m/checkpoints/a.safetensors',size:1,info:null,family:'sdxl'}]);
  const entry=(name:string)=>({name,path:`/env/ComfyUI/output/${name}`,kind:'file',symlink:false,media:'image',size:1,modified:1});
@@ -479,7 +480,7 @@ test.each([{cropped:false,paintBase:false,delayed:false,paintLayer:false},{cropp
  render(<I18nProvider><Workbench endpoint="http://127.0.0.1:7801" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}}/></I18nProvider>);
  fireEvent.click(await screen.findByRole('button',{name:'out.png'}));adopt();
  const img=screen.getByRole('img',{name:'out.png'});
- Object.defineProperties(img,{naturalWidth:{value:1024},naturalHeight:{value:640}});fireEvent.load(img);
+ Object.defineProperties(img,{naturalWidth:{value:sourceWidth},naturalHeight:{value:sourceHeight}});fireEvent.load(img);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Inpaint'}).hasAttribute('disabled')).toBe(false));
  expect(screen.queryByRole('checkbox',{name:'Inpaint only masked'})).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'Inpaint'}));
@@ -489,10 +490,10 @@ test.each([{cropped:false,paintBase:false,delayed:false,paintLayer:false},{cropp
  const mask=screen.getByLabelText('Inpaint mask',{selector:'canvas'}) as HTMLCanvasElement;
  const viewport=document.querySelector<HTMLElement>('[data-editor-viewport]')!;
  viewport.setPointerCapture=vi.fn();
- expect([mask.width,mask.height]).toEqual([1024,640]);
+ expect([mask.width,mask.height]).toEqual(source);
  fireEvent(viewport,new MouseEvent('pointerdown',{clientX:256,clientY:160,buttons:1,bubbles:true}));
  fireEvent(viewport,new MouseEvent('pointerup',{clientX:256,clientY:160,bubbles:true}));
- expect(ctx.arc).toHaveBeenCalledWith(512,320,24,0,Math.PI*2);
+ expect(ctx.arc).toHaveBeenCalledWith(sourceWidth/2,sourceHeight/2,24,0,Math.PI*2);
  fireEvent.click(screen.getByRole('button',{name:'Image to Image'}));
  fireEvent.click(screen.getByRole('button',{name:'Inpaint'}));
  expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(false);
@@ -532,12 +533,13 @@ test.each([{cropped:false,paintBase:false,delayed:false,paintLayer:false},{cropp
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalled());
  expect(uploadMask).toHaveBeenCalledWith('http://127.0.0.1:7801',new Uint8Array([137,80,78,71]));
  const intent=vi.mocked(runWorkbenchJob).mock.calls[0][1];
- expect(intent).toMatchObject({inputImage:paintBase?'deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png':'out.png [output]',inputMask:'deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png',denoise:0.8,width:1024,height:640});
+ expect(intent).toMatchObject({inputImage:paintBase?'deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png':'out.png [output]',inputMask:'deas-masks/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d.png',denoise:0.8,width:sourceWidth,height:sourceHeight});
  expect(intent.inputResize).toBeUndefined();
  if(cropped){expect(intent.maskBlur).toBe(8);expect(intent.inpaintCrop).toEqual({x:0,y:0,width:41,height:41,targetWidth:1024,targetHeight:1024});}
- else{expect(intent.maskBlur).toBe(4);expect(intent.inpaintCrop).toBeUndefined();}
+ // Off the grid the whole picture is sampled on the next grid size and comes back at its own.
+ else{expect(intent.maskBlur).toBe(4);expect(intent.inpaintCrop).toEqual(offGrid?{x:0,y:0,width:1000,height:600,targetWidth:1024,targetHeight:640}:undefined);}
  if(paintBase){expect(intent.inputLayers).toBeUndefined();expect(uploadMask).toHaveBeenCalledTimes(2);}
- else expect(intent.inputLayers).toEqual([{image:paintLayer?uploadedMask:'cat.png [output]',x:420,y:270,width:200,height:100}]); // original size, centred then moved
+ else expect(intent.inputLayers).toEqual([{image:paintLayer?uploadedMask:'cat.png [output]',x:sourceWidth/2-100+8,y:sourceHeight/2-50,width:200,height:100}]); // original size, centred then moved
  // The edit job opens side by side: the same editor stays live on the left, no return needed.
  expect(screen.queryByRole('button',{name:'Return to edit draft'})).toBeNull();
  expect(document.querySelector('.wb-editor-host')?.hasAttribute('hidden')).toBe(false);
@@ -548,7 +550,7 @@ test.each([{cropped:false,paintBase:false,delayed:false,paintLayer:false},{cropp
  await waitFor(()=>expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(false));
  fireEvent.click(screen.getByRole('button',{name:'cat.png'}));adopt();
  const next=screen.getByRole('img',{name:'cat.png'});
- Object.defineProperties(next,{naturalWidth:{value:1024},naturalHeight:{value:640}});fireEvent.load(next);
+ Object.defineProperties(next,{naturalWidth:{value:sourceWidth},naturalHeight:{value:sourceHeight}});fireEvent.load(next);
  expect(screen.queryByRole('group',{name:'Inserted image cat.png [output]'})).toBeNull();
  expect(screen.getByLabelText('Inpaint mask',{selector:'canvas'})).not.toBe(mask);
  expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(true);
@@ -867,17 +869,20 @@ test('automatic aspect is confined to media pipelines and text pipelines ignore 
  expect((screen.getByLabelText('Resolution') as HTMLSelectElement).value).toBe('fixed');
 });
 
-test('Inpaint rejects a source outside the model grid instead of silently rounding its pixels',async()=>{
+test('Inpaint names a picture beyond the size limits and opens one of any other size',async()=>{
  vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',path:'/m/a',size:1,info:null,family:'sdxl'}]);
  vi.mocked(invoke).mockImplementation(async(_c,args)=>({path:(args as {path:string}).path,parent:'/env',entries:[{name:'odd.png',path:'/env/out/odd.png',kind:'file',symlink:false,media:'image',size:1,modified:1}],truncated:false}));
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',output:'/env/out'}}/></I18nProvider>);
  fireEvent.click(await screen.findByRole('button',{name:'odd.png'}));adopt();
  const img=screen.getByRole('img',{name:'odd.png'});
- Object.defineProperties(img,{naturalWidth:{value:1000},naturalHeight:{value:600}});fireEvent.load(img);
+ Object.defineProperties(img,{naturalWidth:{value:8200,configurable:true},naturalHeight:{value:600,configurable:true}});fireEvent.load(img);
  fireEvent.click(screen.getByRole('button',{name:'Inpaint'}));
- expect(screen.getByText('Resample this image to the selected model’s resolution grid before inpainting.')).toBeTruthy();
+ expect(screen.getByText('Inpaint takes pictures from 8 to 8192 px per side and up to 16.7 megapixels. Resize this one first.')).toBeTruthy();
  expect(screen.getByRole('button',{name:'Run'}).hasAttribute('disabled')).toBe(true);
  expect(uploadMask).not.toHaveBeenCalled();
+ Object.defineProperties(img,{naturalWidth:{value:1365},naturalHeight:{value:767}});fireEvent.load(img);
+ await waitFor(()=>expect(document.querySelector('[data-editor-viewport]')).not.toBeNull());
+ expect(screen.queryByText(/Resize this one first/)).toBeNull();
 });
 
 test.each(['late','error'])('Dropped tile %s loading cannot create a guessed or stale image layer',async(mode)=>{

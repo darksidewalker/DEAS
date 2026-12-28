@@ -33,7 +33,8 @@ export interface GridBase {
   positive: string; negative: string;
   seed: number; wildcardSeed: number;
   steps: number; cfg: number; sampler: string; scheduler: string;
-  width: number; height: number;
+  /** The rendered canvas. */ width: number; height: number;
+  /** The draft's saved size when the savers cut it from the canvas (*1080p exact*). */ exactSize?: { width: number; height: number };
   seconds?: number; denoise?: number;
   loras: GridLora[];
   /** The backend's sampler/scheduler lists (empty while unknown). */
@@ -69,6 +70,7 @@ export interface GridCellHandoff {
   /** Applied on the draft before the model and the other overrides: only the keys the preset stores. */
   preset?: GridPreset;
   steps?: number; cfg?: number; sampler?: string; scheduler?: string; width?: number; height?: number;
+  /** The size is not on the model's grid: Generate renders the next larger canvas and saves exactly this. */ exact?: true;
   /** Pinned like the seed, so every cell expands the wildcards the same way unless a line varies it. */
   wildcardSeed: number; seconds?: number; denoise?: number;
 }
@@ -227,7 +229,8 @@ export function planGrid(base: GridBase, lines: GridLine[]): GridPlan {
     const model = set.model ?? base.model;
     const otherFamily = !!set.model && (set.model.family ?? null) !== (base.model.family ?? null);
     const width = set.width, height = set.height, multiple = familyMultiple(model.family);
-    if (!error && width !== undefined && height !== undefined && (width % multiple || height % multiple)) { error = 'grid.value.multiple'; param = String(multiple); }
+    const exact = width !== undefined && height !== undefined && (width % multiple !== 0 || height % multiple !== 0);
+    if (!error && exact && (width % 2 || height % 2)) error = 'grid.value.even';
     const handoff: GridCellHandoff = {
       model, loras: mergeLoras(otherFamily ? [] : base.loras, set.loras),
       positive: replaceAll(base.positive, set.positive), negative: replaceAll(base.negative, set.negative),
@@ -235,7 +238,7 @@ export function planGrid(base: GridBase, lines: GridLine[]): GridPlan {
       ...(set.preset ? { preset: set.preset } : {}),
       ...(set.steps !== undefined ? { steps: set.steps } : {}), ...(set.cfg !== undefined ? { cfg: set.cfg } : {}),
       ...(set.sampler !== undefined ? { sampler: set.sampler } : {}), ...(set.scheduler !== undefined ? { scheduler: set.scheduler } : {}),
-      ...(width !== undefined && height !== undefined ? { width, height } : {}),
+      ...(width !== undefined && height !== undefined ? { width, height, ...(exact ? { exact: true as const } : {}) } : {}),
       wildcardSeed: set.wildcardSeed ?? base.wildcardSeed,
       ...(set.seconds !== undefined ? { seconds: set.seconds } : {}), ...(set.denoise !== undefined ? { denoise: set.denoise } : {}),
     };
@@ -265,6 +268,6 @@ export const gridFolderName = (name: string) => (name.normalize('NFKD').replace(
  * (input media, references, post-processing) are not part of it.
  */
 export function cellSignature(base: GridBase, cell: GridCell): string {
-  const { model, steps, cfg, sampler, scheduler, width, height, seconds, denoise, pipeline, media } = base;
-  return JSON.stringify({ v: 1, pipeline, media, base: { model: model?.path || model?.name, steps, cfg, sampler, scheduler, width, height, seconds, denoise }, cell: cell.handoff });
+  const { model, steps, cfg, sampler, scheduler, width, height, exactSize, seconds, denoise, pipeline, media } = base;
+  return JSON.stringify({ v: 1, pipeline, media, base: { model: model?.path || model?.name, steps, cfg, sampler, scheduler, width, height, ...(exactSize ? { exactSize } : {}), seconds, denoise }, cell: cell.handoff });
 }

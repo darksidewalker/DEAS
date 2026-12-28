@@ -1,3 +1,4 @@
+import { mimicHandoff } from '../../lib/mimic';
 import { evidence, heldJob, ltxModels, referenceModels, referenceNodes, refsEvidence, collection, videoEvidence, mountAce, choosePipe, aceModel, aceNodes } from './Workbench.testHarness';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
@@ -176,7 +177,7 @@ test('Beginner takes a masked hand-over into its own Inpaint editor and labels i
   expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
 
-test('a masked Qwen hand-over keeps one model: picture to edit plus image 1/image 2 prompt references, and the grid gate stays visible', async () => {
+test('a masked Qwen hand-over keeps one model: picture to edit plus image 1/image 2 prompt references', async () => {
   vi.mocked(scanModels).mockResolvedValue(referenceModels('qwen-image-2.1-turbo'));
   vi.mocked(checkRecipePrerequisites).mockResolvedValue(qwenEvidence());
   const object = { name: 'dog.png', path: '/pics/dog.png', src: 'asset://localhost//pics/dog.png' };
@@ -190,7 +191,6 @@ test('a masked Qwen hand-over keeps one model: picture to edit plus image 1/imag
   const load = (width: number, height: number) => { for (const img of screen.getAllByRole('img', { name: 'street.png' })) { Object.defineProperties(img, { naturalWidth: { value: width, configurable: true }, naturalHeight: { value: height, configurable: true } }); fireEvent.load(img); } };
   load(1024, 576);
   await waitFor(() => expect(document.querySelector('.wb-editor-host')).not.toBeNull());
-  expect(screen.queryByText(/Resample this image to the selected model’s resolution grid/)).toBeNull();
   expect(screen.getByRole('button', { name: 'Mask 1' })).toBeTruthy();
   view.rerender(<I18nProvider><Workbench {...props} wizard={handoff} planVisible/></I18nProvider>);
   const plan = JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!);
@@ -198,7 +198,7 @@ test('a masked Qwen hand-over keeps one model: picture to edit plus image 1/imag
   expect(runWorkbenchJob).not.toHaveBeenCalled(); expect(uploadInput).not.toHaveBeenCalled();
 });
 
-test('a masked Qwen hand-over of a picture off the 32 px grid shows Generate\'s resample gate instead of running', async () => {
+test('a masked Qwen hand-over of a picture off the 32 px grid opens for masking', async () => {
   vi.mocked(scanModels).mockResolvedValue(referenceModels('qwen-image-2.1-turbo'));
   vi.mocked(checkRecipePrerequisites).mockResolvedValue(qwenEvidence());
   const applied = vi.fn(), props = { endpoint: evidence.baseUrl, roots: { models: '/m' }, onWizardApplied: applied };
@@ -207,7 +207,8 @@ test('a masked Qwen hand-over of a picture off the 32 px grid shows Generate\'s 
   view.rerender(<I18nProvider><Workbench {...props} wizard={{ ...inpaint, model: { name: 'qwen.safetensors', path: '/m/q' }, references: [picture, { ...picture, name: 'dog.png', path: '/pics/dog.png' }] }}/></I18nProvider>);
   await waitFor(() => expect(applied).toHaveBeenCalledWith(1));
   for (const img of screen.getAllByRole('img', { name: 'street.png' })) { Object.defineProperties(img, { naturalWidth: { value: 1000 }, naturalHeight: { value: 600 } }); fireEvent.load(img); }
-  expect(await screen.findByText(/Resample this image to the selected model’s resolution grid/)).toBeTruthy();
+  await waitFor(() => expect(document.querySelector('.wb-editor-host')).not.toBeNull());
+  expect(screen.queryByText(/Resize this one first/)).toBeNull();
   expect(document.querySelector<HTMLButtonElement>('[data-run]')!.disabled).toBe(true);
   expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
@@ -537,6 +538,17 @@ test('Run all on a movie chain captures the first take, pins its clip, then cont
   expect(second.frames).toBeGreaterThan(0);
   expect(readH3Session).toHaveBeenCalledWith(expect.any(String), 'mm-movie-x-c1');
   expect(localStorage.getItem('deas.pref.studio.run.continuity')).not.toContain('mm-movie-x-c1');
+});
+
+test('a chain that goes on starts at its first shot without a clip and continues the kept one', async () => {
+  const { applied, props, view } = await videoWorkbench();
+  vi.mocked(runWorkbenchJob).mockImplementation(async (base, intent) => ({ ...heldJob('chain-go-on', 'queued', base), intent }));
+  const goesOn: WizardHandoff = { ...chain, n: 43, run: true, continuity: { ...chain.continuity!, plan: { ...chain.continuity!.plan, steps: chain.continuity!.plan.steps.map((s, n) => n ? s : { ...s, clipId: 'take1', modeFamily: 'fl2va' as const }) } } };
+  view.rerender(<I18nProvider><Workbench {...props} wizard={goesOn}/></I18nProvider>);
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  expect(applied).toHaveBeenCalledWith(43, undefined, { state: 'queued', step: { index: 1, shotId: 'seg-2', total: 2 } });
+  const intent = vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as { h3: { mode: string; continuity: Record<string, unknown> } };
+  expect(intent.h3.continuity).toMatchObject({ session: 'mm-movie-x-c1', sourceId: 'take1', capture: true, action: 'Anna stops', outputMode: 'segment', overlapFrames: 22 });
 });
 
 test('a Movie Maker chain hand-over that asks to run starts Run all by itself and reports every shot with its own clip', async () => {
@@ -1295,3 +1307,19 @@ test.each([['a single scene', nextShot, 'video-generation'], ['the music track',
   await new Promise(resolve => setTimeout(resolve, 100));
   expect(runWorkbenchJob).toHaveBeenCalledTimes(3);
 }, 30000);
+
+test('a Mimic fills Generate as the only reference, and its movement is told to Prompt Forge without the look', async () => {
+  const { props, view } = await videoWorkbench();
+  const h3 = h3Set[0], draft = mimicHandoff('dance.mimic', 'Motion reference, dance. Copy only this movement.', 4.458, h3);
+  view.rerender(<I18nProvider><Workbench {...props} wizard={{ ...draft, n: 71 }}/></I18nProvider>);
+  await waitFor(() => expect((screen.getByLabelText('Prompt') as HTMLTextAreaElement).value).toContain('<Video 1> is a motion reference (RefMod 1)'));
+  // It prepares only; the user still describes the scene.
+  expect(runWorkbenchJob).not.toHaveBeenCalled();
+  const run = screen.getByRole('button', { name: 'Run' });
+  await waitFor(() => expect(run).toHaveProperty('disabled', false));
+  fireEvent.click(run);
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  const intent = vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as { h3: { mode: string; refmods: object[] } };
+  expect(intent.h3.mode).toBe('REF2VA');
+  expect(intent.h3.refmods).toEqual([{ slot: 1, name: 'dance.mimic', strength: 1, description: 'Motion reference, dance. Copy only this movement.' }]);
+});

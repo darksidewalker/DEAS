@@ -365,12 +365,39 @@ pub fn read_answer(
 
 // ── the call ────────────────────────────────────────────────────────────────
 
+/// A running question that `native_analysis_describe_cancel` can stop by its id; forgotten when it ends.
+pub(crate) struct Request(String, Arc<AtomicBool>);
+impl Request {
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.1
+    }
+}
+impl Drop for Request {
+    fn drop(&mut self) {
+        stop_flags()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+pub(crate) fn open_request(id: &str) -> Result<Request, String> {
+    if id.is_empty() || id.len() > 64 {
+        return Err("ANALYSIS_DESCRIBE: Invalid request".into());
+    }
+    let flag = Arc::new(AtomicBool::new(false));
+    stop_flags()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id.to_owned(), flag.clone());
+    Ok(Request(id.to_owned(), flag))
+}
+
 fn stop_flags() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
     static FLAGS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
     FLAGS.get_or_init(Default::default)
 }
 
-const NO_VISION: &str = "cannot see pictures. Pick a model that can (a vision model) in the Model list, or set one up under Backend → LLM.";
+pub(crate) const NO_VISION: &str = "cannot see pictures. Pick a model that can (a vision model) in the Model list, or set one up under Backend → LLM.";
 
 /// Ollama says what a model can do; other servers are only found out by asking.
 async fn ollama_cannot_see(config: &crate::llm::LlmConfig, model: &str) -> bool {
@@ -402,7 +429,7 @@ async fn ollama_cannot_see(config: &crate::llm::LlmConfig, model: &str) -> bool 
 }
 
 /// A server's refusal of the picture, in plain words.
-fn vision_error(model: &str, e: String) -> String {
+pub(crate) fn vision_error(model: &str, e: String) -> String {
     let lower = e.to_ascii_lowercase();
     if [
         "image input is not supported",
@@ -672,14 +699,7 @@ pub async fn native_analysis_describe(
     if !root.is_dir() {
         return Err("ANALYSIS_DESCRIBE: Open a DEAS environment first.".into());
     }
-    if request_id.len() > 64 || request_id.is_empty() {
-        return Err("ANALYSIS_DESCRIBE: Invalid request".into());
-    }
-    let flag = Arc::new(AtomicBool::new(false));
-    stop_flags()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(request_id.clone(), flag.clone());
+    let request = open_request(&request_id)?;
     let mut emit = |e: DescribeEvent| {
         let _ = on_event.send(e);
     };
@@ -690,15 +710,11 @@ pub async fn native_analysis_describe(
         &image,
         tags,
         sampling,
-        &flag,
+        request.flag(),
         &mut emit,
         brief.unwrap_or(false),
     )
     .await;
-    stop_flags()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&request_id);
     out.inspect_err(|e| {
         crate::logs::push(
             crate::logs::Source::Deas,

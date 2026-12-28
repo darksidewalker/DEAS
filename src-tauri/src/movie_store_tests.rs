@@ -604,3 +604,14 @@ fn the_whole_movie_can_have_loras() {
         assert!(problem(&m).is_some());
     }
 }
+
+#[test]
+fn a_result_names_its_continuity_session_only_by_a_plain_id() {
+    let mut m = movie("session");
+    m["items"][1]["revisions"] = json!([{ "n": 1, "text": "t", "result": { "outputId": "/out/a.mp4", "session": "mm-movie-1-c1" } }]);
+    assert_eq!(problem(&m), None);
+    for bad in [json!("../x"), json!(""), json!(7), json!("a".repeat(81))] {
+        m["items"][1]["revisions"][0]["result"]["session"] = bad;
+        assert_eq!(problem(&m), Some("bad revision entry"));
+    }
+}

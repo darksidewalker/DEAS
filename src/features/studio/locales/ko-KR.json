@@ -828,7 +828,7 @@
   "studio.editor.resize": "{name} 크기 조정",
   "studio.editor.canvasError": "마스크 캔버스를 사용할 수 없습니다. 이 이미지를 다시 엽니다.",
   "studio.editor.emptyMask": "실행하기 전에 마스크 영역을 칠하세요.",
-  "studio.editor.sourceSize": "인페인팅하기 전에 이 이미지를 선택한 모델의 해상도 그리드로 리샘플링하세요.",
+  "studio.editor.sourceSize": "인페인팅은 한 변이 8~8192 px이고 최대 16.7 메가픽셀인 이미지에 사용할 수 있습니다. 먼저 이 이미지의 크기를 조정하세요.",
   "studio.editor.insertFailed": "이 이미지를 로드하여 삽입할 수 없습니다.",
   "studio.editor.returnDraft": "초안 수정으로 돌아가기",
   "studio.run.metadata.workflow": "Comfy에서 열기",

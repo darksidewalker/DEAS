@@ -12,6 +12,7 @@ import { finishOutline, followOrder, followOutlineWarnings, orderProblem, outlin
 import { INSTRUCTION_MAX, outlineDiff, reviseRequest, type OutlineRevision } from '../../lib/movieOutlineRevise';
 import { recordShotRun, shotHandoff, type ShotEnv } from '../../lib/movieSegments';
 import { chainHandoff, chainOf } from '../../lib/movieChainRun';
+import { chainResume, resumeSessions, type ChainClips, type ChainResume } from '../../lib/movieChainResume';
 import { MUSIC_FAMILIES, isRestrictedMusicFamily, lyricsFit, mixMusic, musicInfo, mixPlan, musicHandoff, musicSeconds, pickMusic, recordGeneratedMusic, recordScore, setMusicFields, setMusicLoras, setMusicOn, setMusicPrompt, styleText } from '../../lib/movieMusic';
 import { MUSIC_BPM, MUSIC_PRESETS, musicPreset, presetDialect, presetName, styleFor } from '../../lib/musicPresets';
 import { speedOf, speeds, type Speed } from '../../lib/overdrive';
@@ -26,7 +27,7 @@ import { addSongScene, fitSong, parseTimed, plainLines, removeSongScene, setSong
 import { chainPlan, firstTakeFrames } from '../../lib/movieChains';
 import { dialTimeline } from '../../lib/dialCurve';
 import { componentFiles, type ComponentFamily } from '../../lib/modelComponents';
-import { readRefMods, uploadInput } from '../../lib/jobs';
+import { readH3Session, readRefMods, uploadInput } from '../../lib/jobs';
 import type { LocalModel } from '../../lib/models';
 import { MovieRefMods } from './MovieReferences';
 import { MovieLoras } from './MovieLoras';
@@ -36,7 +37,7 @@ import { MovieSong } from './MovieSong';
 import { forgeCanvas, forgedPatch, needsForge, sceneForgeJob, type SceneForgeSettings } from '../../lib/movieForge';
 import { AssemblyError, assemblyPlan, assembleMovie, recordFilm } from '../../lib/movieAssemble';
 import { realAssembleDeps, stopAssemblyJob } from '../../lib/movieAssembleRun';
-import { advanceItemEpochs, canApplyMusicGeneration, canApplySceneStep, canCompleteFilm, canCompleteMix, captureFilmSubmission, captureMixSubmission, captureMusicSubmission, captureSceneSubmission, needsStitch, nextMovieStep, pendingTargetShot, recordCompletedChainShot, shouldRestitchAfterShot, type PendingGeneration, type SceneInputContext, type ShotOrigin, type SubmittedFilm, type SubmittedMix } from '../../lib/movieRun';
+import { advanceItemEpochs, canApplyMusicGeneration, canApplySceneStep, canCompleteFilm, canCompleteMix, captureFilmSubmission, captureMixSubmission, captureMusicSubmission, captureSceneSubmission, needsStitch, nextMovieStep, type MovieRunCaps, pendingTargetShot, recordCompletedChainShot, shouldRestitchAfterShot, type PendingGeneration, type SceneInputContext, type ShotOrigin, type SubmittedFilm, type SubmittedMix } from '../../lib/movieRun';
 import type { JobStatus } from '../../lib/jobs';
 import { AspectPicker, resolutionLabel } from '../studio/AspectPicker';
 import type { MediaRoots } from '../media/MediaLibrary';
@@ -340,16 +341,17 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
     return true;
   };
   // A chain reports one shot after the other (`run.step`); a lone shot reports once. The chain is busy until its last shot ends or one fails.
-  const makeChain = (id: string, run: boolean, origin: ShotOrigin = 'manual'): boolean => {
+  // With `resume` it goes on after the scenes that keep their clips.
+  const makeChain = (id: string, run: boolean, origin: ShotOrigin = 'manual', resume?: ChainResume): boolean => {
     const cur = movieRef.current;
     const found = chainOf(cur, id);
     if (isGenBusy() || !onPrepare || !videoModel || !found) return false;
-    const r = chainHandoff(cur, found.chain, found.index, { name: videoModel.name, path: videoModel.path }, run, convertFileSrc, env, referenceMode);
+    const r = chainHandoff(cur, found.chain, found.index, { name: videoModel.name, path: videoModel.path }, run, convertFileSrc, env, referenceMode, resume);
     if ('blocked' in r) { setError(r.detail ? `${t(r.blocked)} ${r.detail}` : t(r.blocked)); return false; }
-    const sub = captureSceneSubmission((handoff ?? 0) + 1, draftRef.current, cur, epochsRef.current, found.chain.ids, r.actualSeconds, run, origin, true, sceneCtxFor(cur));
+    const sub = captureSceneSubmission((handoff ?? 0) + 1, draftRef.current, cur, epochsRef.current, found.chain.ids, r.actualSeconds, run, origin, true, sceneCtxFor(cur), r.handoff.continuity?.plan.session, resume?.from);
     if (!sub) { setError(t('wizards.movie.staleSubmission')); logMovieNotice('submission-stale'); return false; }
     setError(''); setNote(r.skipped ? t('wizards.movie.shot.skipped', { count: String(r.skipped) }) : forgeNote.current); forgeNote.current = '';
-    setPending(sub); setChainActive(run); setShotState(run ? { draft: sub.draft, id, state: 'queued' } : null);
+    setPending(sub); setChainActive(run); setShotState(run ? { draft: sub.draft, id: found.chain.ids[resume?.from ?? 0], state: 'queued' } : null);
     onPrepare(r.handoff);
     return true;
   };
@@ -418,7 +420,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
     setShotState({ draft: s.draft, id, state: r.state, ...(r.error ? { error: r.error } : {}) });
     if (!shotOk && r.state === 'unknown' && r.error) setError(r.error);
     if (shotOk || !s.completedIds.includes(id)) {
-      const next = recordShotRun(cur, id, r, matched.actualSeconds);
+      const next = recordShotRun(cur, id, r, matched.actualSeconds, s.session);
       if (next !== cur) updateMovie(next, true);
     }
     // A scene (re)made intentionally on its own: the film is stitched again once every scene is made.
@@ -736,9 +738,10 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
   const [forging, setForging] = useState('');
   const forgeTried = useRef(new Set<string>());
   const triedKey = (id: string) => `${id}:${movieRef.current.items.find(i => i.id === id)?.revision}`;
-  const toForge = (id: string, chain: boolean): string[] => {
+  const toForge = (id: string, chain: boolean, from = 0): string[] => {
     if (forgeBlocked) return [];
-    const ids = chain ? chainOf(movieRef.current, id)?.chain.ids ?? [id] : [id];
+    // A scene that keeps its clip keeps its prompt too: a new one would outdate the clip.
+    const ids = chain ? (chainOf(movieRef.current, id)?.chain.ids ?? [id]).slice(from) : [id];
     return ids.filter(x => needsForge(movieRef.current, x) && !forgeTried.current.has(triedKey(x)));
   };
   /** Writes these scenes' prompts; false when it was stopped or the movie is another one now. */
@@ -763,11 +766,23 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
       return true;
     } finally { forgeRequest.current = ''; if (draftRef.current === startDraft) setForging(''); }
   };
-  /** Prepare, Make and Make again of one scene or chain. */
-  const makeNow = async (id: string, run: boolean) => {
-    const chain = chainLen(id) > 1, ids = toForge(id, chain);
+  /**
+   * Prepare, Make and Make again of one scene or chain. A continued scene is made from the clip before it, with the scenes after it; when that
+   * checkpoint cannot be used, `whole` makes the chain from its first scene (*Try again*), else the reason is shown.
+   */
+  const makeNow = async (id: string, run: boolean, whole = false) => {
+    const found = chainOf(movieRef.current, id), chain = !!found && found.chain.ids.length > 1, at = found ? found.chain.ids.indexOf(id) : 0;
+    let resume: ChainResume | undefined;
+    if (chain && at > 0) {
+      const startDraft = draftRef.current, clips = await readChainClips(movieRef.current);
+      if (draftRef.current !== startDraft || isGenBusy()) return;
+      const now = chainOf(movieRef.current, id);
+      resume = now && chainResume(movieRef.current, now.chain, now.index, clips, now.chain.ids.indexOf(id));
+      if (!resume && !whole) { setError(t('wizards.movie.shot.resumeGone')); return; }
+    }
+    const ids = toForge(id, chain, resume?.from);
     if (ids.length) { if (forging || isGenBusy()) return; setError(''); setNote(''); if (!await forgeFirst(ids)) return; }
-    if (chain) makeChain(id, run); else makeShot(id, run);
+    if (chain) makeChain(id, run, 'manual', resume); else makeShot(id, run);
   };
   const stopForge = () => { const id = forgeRequest.current; forgeRequest.current = ''; if (id && endpoint && root) void cancelForge(endpoint, root, id).catch(() => undefined); };
   // *Rewrite with the planner* on one scene: its story, neighbours and inputs; the answer is shown before it replaces anything.
@@ -945,16 +960,30 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
   const lastStep = useRef('');
   const busy = making || !!joining || mixing || !!forging;
   const isStageBusy = () => isGenBusy() || !!owned.current || !!mixRef.current;
-  const caps = { musicModel: !!musicModel, canStitch: native && !!endpoint };
+  // The checkpoints of finished scenes in seamless chains, so that a chain can go on from its first changed scene. Read when the scenes'
+  // results change; what cannot be read counts as gone (native logs why), and that chain is made from its start.
+  const readChainClips = async (m: MovieManifest): Promise<ChainClips> => new Map(await Promise.all((native && endpoint ? resumeSessions(m) : []).map(async session =>
+    [session, await readH3Session(endpoint!, session).then(x => x?.clips ?? [], () => [])] as const)));
+  const chainSessions = native && endpoint ? resumeSessions(movie) : [];
+  const clipsKey = chainSessions.length ? JSON.stringify([endpoint, chainSessions, segments.map(g => g.revisions.find(x => x.n === g.revision)?.result?.outputId)]) : '';
+  const [chainClips, setChainClips] = useState<{ key: string; clips: ChainClips }>({ key: '', clips: new Map() });
+  useEffect(() => {
+    if (!clipsKey) return;
+    let alive = true;
+    void readChainClips(movieRef.current).then(clips => { if (alive) setChainClips({ key: clipsKey, clips }); });
+    return () => { alive = false; };
+  }, [clipsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const clipsPending = !!clipsKey && chainClips.key !== clipsKey;
+  const caps: MovieRunCaps = { musicModel: !!musicModel, canStitch: native && !!endpoint, resume: (m, chain, index) => chainResume(m, chain, index, chainClips.clips) };
   const step = nextMovieStep(movie, caps);
   useEffect(() => {
-    if (!autoRun || busy) return;
-    if (step.kind === 'scene') { const ids = toForge(step.id, step.chain); if (ids.length) { void forgeFirst(ids).then(ok => { if (!ok) { autoRunRef.current = false; setAutoRun(false); } }); return; } }
-    const key = step.kind === 'scene' ? `scene:${step.id}:${movie.items.find(i => i.id === step.id)?.revision}` : step.kind;
+    if (!autoRun || busy || clipsPending) return;
+    if (step.kind === 'scene') { const ids = toForge(step.id, step.chain, step.from); if (ids.length) { void forgeFirst(ids).then(ok => { if (!ok) { autoRunRef.current = false; setAutoRun(false); } }); return; } }
+    const key = step.kind === 'scene' ? `scene:${step.id}:${movie.items.find(i => i.id === step.id)?.revision}:${step.from ?? 0}` : step.kind;
     // The same step twice without progress means it could not start (the reason is on screen): stop instead of looping.
     if (key === lastStep.current && step.kind !== 'done') { autoRunRef.current = false; setAutoRun(false); return; }
     lastStep.current = key;
-    const started = step.kind === 'scene' ? (step.chain ? makeChain(step.id, true, 'auto') : makeShot(step.id, true, 'auto'))
+    const started = step.kind === 'scene' ? (step.chain ? makeChain(step.id, true, 'auto', step.from ? (() => { const f = chainOf(movie, step.id); return f && caps.resume?.(movie, f.chain, f.index); })() : undefined) : makeShot(step.id, true, 'auto'))
       : step.kind === 'film' ? (joinBlocked ? (setError(joinBlocked), false) : (void join(), true))
       : step.kind === 'music' ? makeMusic(true)
       : step.kind === 'mix' ? (musicPlan.ok ? (void mixIt(), true) : false)
@@ -964,7 +993,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
       autoRunRef.current = false; setAutoRun(false);
       if (step.kind === 'done') setNote(t('wizards.movie.run.done')); else if (step.kind === 'blocked') setError(t(`wizards.movie.run.blocked.${step.why}`));
     }
-  }, [autoRun, busy, step.kind, step.kind === 'scene' ? step.id : '', movie]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [autoRun, busy, step.kind, step.kind === 'scene' ? step.id : '', movie, clipsPending]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!restitch || autoRun || busy) return;
     setRestitch(false);
@@ -980,6 +1009,8 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
   // The chain a shot belongs to: the first shot makes the whole chain; a continued shot is made together with it.
   const chainLen = (id: string) => { const f = chainOf(movie, id); return f && f.chain.ids[0] === id ? f.chain.ids.length : 1; };
   const continued = (id: string) => { const f = chainOf(movie, id); return !!f && f.chain.ids[0] !== id; };
+  /** How many scenes are made when a continued scene is made again from the clip before it; 0 when it cannot be. */
+  const fromHere = (id: string) => { const f = chainOf(movie, id), at = f ? f.chain.ids.indexOf(id) : 0; return f && at > 0 && chainResume(movie, f.chain, f.index, chainClips.clips, at) ? f.chain.ids.length - at : 0; };
   const shotBlock = (g: { id: string }, _n: number) => !videoModel ? t('wizards.movie.shot.noModel') : continued(g.id) ? t('wizards.movie.shot.withChain') : undefined;
   /** The movie as it was when a scene's length field got the focus (its values in between do not count). */
   const lengthFrom = useRef<MovieManifest | null>(null);
@@ -1234,7 +1265,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
       else if (a === 'plan') { if (planBlocked) setError(planBlocked); else await begin(songMode(movie) || segments.length ? 'write' : 'suggest', true); }
       else if (a === 'write') await writeScenes();
       else if (a === 'apply') applyCheck();
-      else if (a === 'retry') { if (step.kind === 'blocked' && step.id) { if (segments.some(g => g.id === step.id)) await makeNow(step.id, true); else makeMusic(true); } }
+      else if (a === 'retry') { if (step.kind === 'blocked' && step.id) { if (segments.some(g => g.id === step.id)) await makeNow(step.id, true, true); else makeMusic(true); } }
       else if (busyReason) { setError(busyReason); setGuide(null); }
       else { setGuide(null); startRun(); }
     };
@@ -1753,8 +1784,9 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
           <div className="wizards-row movie-button-group" data-movie-shot={g.id}>
             <span className="forge-note" data-movie-shot-state>{t(`wizards.movie.shot.state.${sceneState(g, isSceneRunning(g.id))}`)}</span>
             <button type="button" className="forge-ghost" data-movie-shot-prepare disabled={!native || !onPrepare || !videoModel || making || !!forging || !!busyReason || continued(g.id)} title={busyReason || shotBlock(g, n)} onClick={() => void makeNow(g.id, false)}>{t(chainLen(g.id) > 1 ? 'wizards.movie.shot.prepareChain' : 'wizards.movie.shot.prepare')}</button>
-            <button type="button" className="action-button" data-movie-shot-make disabled={!native || !onPrepare || !videoModel || making || !!forging || !!busyReason || continued(g.id)} title={busyReason || (shotBlock(g, n) ?? (g.state === 'done' ? t('wizards.movie.shot.againHint') : undefined))} onClick={() => void makeNow(g.id, true)}>{chainLen(g.id) > 1 ? t(g.state === 'done' ? 'wizards.movie.shot.chainAgain' : 'wizards.movie.shot.makeChain', { count: String(chainLen(g.id)) }) : t(g.state === 'done' ? 'wizards.movie.shot.again' : 'wizards.movie.shot.make')}</button>
+            <button type="button" className="action-button" data-movie-shot-make disabled={!native || !onPrepare || !videoModel || making || !!forging || !!busyReason || (continued(g.id) && !fromHere(g.id))} title={busyReason || (fromHere(g.id) ? t('wizards.movie.shot.makeFromHint') : shotBlock(g, n) ?? (g.state === 'done' ? t('wizards.movie.shot.againHint') : undefined))} onClick={() => void makeNow(g.id, true)}>{fromHere(g.id) ? t('wizards.movie.shot.makeFrom', { count: String(fromHere(g.id)) }) : chainLen(g.id) > 1 ? t(g.state === 'done' ? 'wizards.movie.shot.chainAgain' : 'wizards.movie.shot.makeChain', { count: String(chainLen(g.id)) }) : t(g.state === 'done' ? 'wizards.movie.shot.again' : 'wizards.movie.shot.make')}</button>
           </div>
+          {!!fromHere(g.id) && <p className="forge-note" data-movie-shot-from-note>{t('wizards.movie.shot.makeFromHint')}</p>}
           {g.state === 'done' && !continued(g.id) && <p className="forge-note" data-movie-shot-again-note>{t('wizards.movie.shot.againHint')}</p>}
           {currentShotState?.id === g.id && currentShotState.error && <p className="error-message" role="alert" data-movie-shot-error>{currentShotState.error}</p>}
           <p className="forge-note" data-movie-seg-actual>{t('wizards.movie.plan.actual', { seconds: (Math.round(actualSeconds(movie, g, !!g.continuous) * 100) / 100).toString() })}</p>

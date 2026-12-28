@@ -9,8 +9,8 @@ import { nextMovieStep, type MovieRunCaps, type MovieStep } from './movieRun.ts'
 import { actualSeconds } from './movieStory.ts';
 
 export type RunPreviewStep =
-  /** One scene, or a seamless chain made together. `again`: finished scenes of the chain that are made again with it. */
-  | { kind: 'scene'; ids: string[]; seconds: number; again: number }
+  /** One scene, or the scenes of a seamless chain that are made together. `again`: finished ones that are made again with it; `kept`: finished ones before them that keep their clips. */
+  | { kind: 'scene'; ids: string[]; seconds: number; again: number; kept?: number }
   | { kind: 'film'; clips: number; seconds?: number }
   | { kind: 'music'; seconds: number }
   | { kind: 'mix'; seconds?: number };
@@ -38,11 +38,11 @@ export function previewMovieRun(movie: MovieManifest, env: RunPreviewEnv): RunPr
     const refused = step.kind === 'scene' || step.kind === 'music' ? env.refusal?.(step, m) : undefined;
     const path = (id: string, ext = 'mp4') => `preview-${n}-${id}.${ext}`;
     if (step.kind === 'scene') {
-      const ids = (step.chain ? chains(m).find(c => c.ids[0] === step.id)?.ids : undefined) ?? [step.id];
+      const kept = step.from ?? 0, ids = ((step.chain ? chains(m).find(c => c.ids[0] === step.id)?.ids : undefined) ?? [step.id]).slice(kept);
       if (refused) return { steps, end: { kind: 'refused', ids, ...refused } };
       const items = ids.map(id => m.items.find(i => i.id === id)!);
-      const lengths = items.map((i, k) => actualSeconds(m, i, k > 0));
-      steps.push({ kind: 'scene', ids, seconds: round(lengths.reduce((a, s) => a + s, 0)), again: items.filter(i => i.state === 'done' && !i.remake).length });
+      const lengths = items.map((i, k) => actualSeconds(m, i, k + kept > 0));
+      steps.push({ kind: 'scene', ids, seconds: round(lengths.reduce((a, s) => a + s, 0)), again: items.filter(i => i.state === 'done' && !i.remake).length, ...(kept ? { kept } : {}) });
       ids.forEach((id, k) => { m = completeItem(m, id, { outputId: path(id), seconds: lengths[k] }); });
     } else if (step.kind === 'film') {
       const plan = assemblyPlan(m);

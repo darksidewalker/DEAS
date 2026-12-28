@@ -72,7 +72,7 @@
   "grid.value.sampler": "Arka uç “{value}” örnekleyicisini sunmuyor.",
   "grid.value.scheduler": "Arka uç “{value}” zamanlayıcısını sunmuyor.",
   "grid.value.size": "Boyutları genişlik x yükseklik olarak yazın, örneğin 1024x768.",
-  "grid.value.multiple": "Bu model {value} px katlarında boyutlar ister.",
+  "grid.value.even": "Genişlik ve yükseklik çift sayı olmalıdır.",
   "grid.wildcard.fill": "Joker karakterden doldur",
   "grid.wildcard.hint": "Değerleri bu joker karakter listesinin her seçeneğiyle değiştir (ilk 100).",
   "grid.wildcard.empty": "“{name}” joker karakter listesinde seçenek yok.",

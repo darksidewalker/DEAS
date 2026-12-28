@@ -13,6 +13,7 @@ export function MovieRunPreview({ preview, size, sceneName }: { preview: RunPrev
   const facts = (s: RunPreviewStep) => [
     s.kind === 'scene' ? size ? `${size.width} × ${size.height}` : t('wizards.movie.run.preview.autoSize') : '',
     s.seconds !== undefined ? seconds(s.seconds) : '',
+    s.kind === 'scene' && s.kept ? t('wizards.movie.run.preview.kept', { count: String(s.kept) }) : '',
     s.kind === 'scene' && s.again ? t('wizards.movie.run.preview.again', { count: String(s.again) }) : '',
   ].filter(Boolean).join(' · ');
   const stop = end.kind === 'refused' ? [end.ids.map(sceneName).join(', '), `${t(end.key)}${end.detail ? ` ${end.detail}` : ''}`].filter(Boolean).join(': ')

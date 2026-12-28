@@ -3,13 +3,14 @@ import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { clipFrame, openClip, pickMedia } from '../../lib/analysis';
-import { describeMedia, dropCssPoint, itemFromEntry, pastedPaths, pastedPictures, pasteToInput, saveDerived } from '../../lib/media';
+import { describeMedia, dropCssPoint, itemFromEntry, pastedPaths, pastedPictures, pasteToInput } from '../../lib/media';
 import { stopWorkbenchJob } from '../../lib/jobs';
 import { scanModels } from '../../lib/models';
-import { builtinWizards, editGrid, findInLibrary, gridCopyName, gridCrop, lookDenoise, lookGroups, lookText, preferredChoice, toggleLook, strategyCfg, wizardTargets, strategyPrompt, usesObject, videoPrompt, videoSeconds, wizardCanvas, wizardChoices, wizardReady, wizardVideoChoices, type WizardBusy, type WizardField, type WizardHandoff, type WizardModel, type WizardPicture, type WizardRun } from '../../lib/wizards';
+import { builtinWizards, findInLibrary, lookDenoise, lookGroups, lookText, preferredChoice, toggleLook, strategyCfg, wizardTargets, strategyPrompt, usesObject, videoPrompt, videoSeconds, wizardCanvas, wizardChoices, wizardReady, wizardVideoChoices, type WizardBusy, type WizardField, type WizardHandoff, type WizardModel, type WizardPicture, type WizardRun } from '../../lib/wizards';
 import { usePref } from '../../lib/preferences';
 import { MovieMaker } from './MovieMaker';
 import { GridWizard } from '../grid/GridWizard';
+import { MimicWizard } from '../mimic/MimicWizard';
 import type { GridBase } from '../../lib/grid';
 import { MoviePlayer } from './MoviePlayer';
 import { CompareView } from '../studio/CompareView';
@@ -19,16 +20,6 @@ const IMAGE = /\.(png|jpe?g|webp)$/i;
 const VIDEO = /\.(mp4|mov|webm|mkv)$/i;
 /** A clip as the picture to change: its first frame is what the image step edits. */
 type WizardClip = WizardPicture & { width: number; height: number; seconds: number };
-/** PNG of a rectangle of the picture; read through a blob so the asset protocol never taints the canvas. */
-async function cropPicture(src: string, r: { x: number; y: number; width: number; height: number }): Promise<Blob> {
-  const response = await fetch(src); if (!response.ok) throw new Error(`Image load failed: ${response.status}`);
-  const bitmap = await createImageBitmap(await response.blob());
-  const c = document.createElement('canvas'); c.width = r.width; c.height = r.height;
-  const ctx = c.getContext('2d'); if (!ctx) { bitmap.close(); throw new Error('canvas'); }
-  try { ctx.drawImage(bitmap, r.x, r.y, r.width, r.height, 0, 0, r.width, r.height); } finally { bitmap.close(); }
-  const blob = await new Promise<Blob | null>(done => c.toBlob(done, 'image/png')); if (!blob) throw new Error('canvas');
-  return blob;
-}
 type VideoPick = { method: string; models: Record<string, string> };
 const isVideoPick = (v: unknown): v is VideoPick => { const p = v as VideoPick; return !!p && typeof p.method === 'string' && !!p.models && typeof p.models === 'object' && Object.values(p.models).every(x => typeof x === 'string'); };
 const busyReasons = { movie: 'wizards.movie.run.running', plan: 'wizards.busy.plan', grid: 'wizards.busy.grid', wizard: 'wizards.busy.wizard' } as const;
@@ -75,6 +66,10 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const [gridOpen, setGrid] = useState(false);
   const [gridWorking, setGridWorking] = useState('');
   const gridOpened = useRef(false); if (gridOpen) gridOpened.current = true;
+  // Mimic too: its figures and running job stay when another wizard is opened.
+  const [mimicOpen, setMimic] = useState(false);
+  const [mimicWorking, setMimicWorking] = useState('');
+  const mimicOpened = useRef(false); if (mimicOpen) mimicOpened.current = true;
   const wizard = builtinWizards.find(w => w.id === wizardId) ?? builtinWizards[0];
   const [models, setModels] = useState<WizardModel[] | null>(null);
   const [scanError, setScanError] = useState('');
@@ -89,7 +84,6 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const [modelPath, setModelPath] = useState('');
   const [error, setError] = useState('');
   const [over, setOver] = useState<Slot | null>(null);
-  const [cropping, setCropping] = useState(false);
   // Video Replace (UX-22c2): the clip, its edited first frame, the chosen video method and the frame run that should continue into the video step.
   const [heldClip, setClip] = useState<WizardClip | null>(null);
   // Only a wizard with video methods works on the clip; for the others its first frame is an ordinary picture.
@@ -143,10 +137,6 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const maskTarget = strategy?.needsMask ? fields.target?.replace(/\s+/g, ' ').trim() ?? '' : '';
   const runBlocked = !native ? t('wizards.run.native') : !strategy?.needsMask ? '' : !maskTarget ? t('wizards.run.maskTarget') : sam ?? t('studio.sam.checking');
   const runnable = !runBlocked;
-  // Inpaint keeps the source size, so a picture off the model's grid is first resampled in Generate; say so before the hand-over.
-  const grid = strategy?.edit === 'inpaint' && model?.family ? editGrid(model.family, withObject) : 0;
-  const offGrid = !!grid && !!pictureSize && (pictureSize.width % grid !== 0 || pictureSize.height % grid !== 0);
-  const crop = offGrid && pictureSize ? gridCrop(pictureSize, grid) : undefined;
   // Owner decision: several targets share the one replacement (their grown masks merge); say so instead of splitting.
   const targets = wizard?.fields.includes('target') ? wizardTargets(fields.target ?? '') : [];
   const replacement = fields.replacement?.replace(/\s+/g, ' ').trim() || (withObject ? t('wizards.replace.multiObject') : '');
@@ -164,8 +154,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     // After the picture to change, the next paste or drop-free Choose goes to the empty object slot.
     if (value && into === 'target' && wizard?.object && !pictures.object) setSlot('object'); else setSlot(into);
   };
-  /** `keepClip`: the picture replaces the clip's first frame (a grid crop of it), not the clip itself. */
-  const fromPath = async (path: string, into: Slot, keepClip = false) => {
+  const fromPath = async (path: string, into: Slot) => {
     setError('');
     const mine = ++asked.current;
     try {
@@ -173,7 +162,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
       if (mine < picked.current[into]) return;
       // A refused file is no choice: what is still being read goes on.
       if (item?.path && (item.media === 'image' || item.media === 'video' && into === 'target' && wizard?.video)) picked.current[into] = mine;
-      if (item?.media === 'image' && item.path) { if (into === 'target' && !keepClip) { setClip(null); setEditedFrame(null); setClipBusy(false); } place(into, { name: item.name, path: item.path, src: item.src }); }
+      if (item?.media === 'image' && item.path) { if (into === 'target') { setClip(null); setEditedFrame(null); setClipBusy(false); } place(into, { name: item.name, path: item.path, src: item.src }); }
       else if (item?.media === 'video' && item.path && into === 'target' && wizard?.video) await fromClip({ name: item.name, path: item.path, src: item.src }, mine);
       else setError(t(!wizard?.video ? 'wizards.picture.imageOnly' : item?.media === 'video' && into === 'object' ? 'wizards.picture.videoObject' : 'wizards.picture.unsupported'));
     } catch (e) { if (mine >= picked.current[into]) setError(e instanceof Error ? e.message : String(e)); }
@@ -196,22 +185,13 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     try { const path = await pickMedia(t('wizards.picture.chooseTitle')); if (path) await fromPath(path, into); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  // Off-grid picture for a masked method: save a centred grid-aligned crop as a new Input file and use that instead.
-  const cropToGrid = async () => {
-    if (!picture || !crop || cropping) return;
-    setError(''); setCropping(true);
-    const from = picked.current.target;
-    try { const path = await saveDerived(await cropPicture(picture.src, crop), gridCopyName(picture.name, crop)); if (from === picked.current.target) await fromPath(path, 'target', true); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setCropping(false); }
-  };
   const live = useRef({ fromPath, slot, video: true }); live.current = { fromPath, slot, video: !!wizard?.video };
   // Ctrl+V on the visible tab fills the highlighted slot: a copied file by its path, copied picture data saved to the Input folder first. Text fields keep their paste.
   useEffect(() => {
     if (!native) return;
     const paste = (e: ClipboardEvent) => {
       const el = tab.current, target = e.target;
-      if (e.defaultPrevented || !el || el.closest('[hidden]') || el.querySelector('[data-movie-host]:not([hidden]), [data-grid-host]:not([hidden])')) return;
+      if (e.defaultPrevented || !el || el.closest('[hidden]') || el.querySelector('[data-movie-host]:not([hidden]), [data-grid-host]:not([hidden]), [data-mimic-host]:not([hidden])')) return;
       if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')) return;
       const modal = document.querySelector('dialog[open], [aria-modal="true"]');
       if (modal && !modal.contains(el)) return;
@@ -323,21 +303,26 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     <nav className="forge-card wizards-list" aria-label={t('wizards.list')}>
       <h2 className="forge-card-title">{t('wizards.title')}</h2>
       <p className="forge-note">{t('wizards.intro')}</p>
-      {builtinWizards.map(w => <button type="button" key={w.id} className="forge-ghost wizards-pick" data-wizard={w.id} aria-pressed={!movie && !gridOpen && w.id === wizard.id} onClick={() => { setWizardId(w.id); if (!w.object) setSlot('target'); setMovie(false); setGrid(false); }}>
+      {builtinWizards.map(w => <button type="button" key={w.id} className="forge-ghost wizards-pick" data-wizard={w.id} aria-pressed={!movie && !gridOpen && !mimicOpen && w.id === wizard.id} onClick={() => { setWizardId(w.id); if (!w.object) setSlot('target'); setMovie(false); setGrid(false); setMimic(false); }}>
         <strong>{t(`wizards.${w.id}.name`)}</strong><span>{t(`wizards.${w.id}.summary`)}</span>
       </button>)}
-      <button type="button" className="forge-ghost wizards-pick" data-wizard="movie" aria-pressed={movie} onClick={() => { setMovie(true); setGrid(false); }}>
+      <button type="button" className="forge-ghost wizards-pick" data-wizard="movie" aria-pressed={movie} onClick={() => { setMovie(true); setGrid(false); setMimic(false); }}>
         <strong>{t('wizards.movie.name')}</strong><span>{t('wizards.movie.summary')}</span>
         {movieWorking && <span className="movie-working" data-movie-working-pick><span className="movie-working-dot" aria-hidden="true"/>{movieWorking}</span>}
       </button>
-      <button type="button" className="forge-ghost wizards-pick" data-wizard="grid" aria-pressed={gridOpen} onClick={() => { setGrid(true); setMovie(false); }}>
+      <button type="button" className="forge-ghost wizards-pick" data-wizard="grid" aria-pressed={gridOpen} onClick={() => { setGrid(true); setMovie(false); setMimic(false); }}>
         <strong>{t('grid.name')}</strong><span>{t('grid.summary')}</span>
         {gridWorking && <span className="movie-working" data-grid-working-pick><span className="movie-working-dot" aria-hidden="true"/>{gridWorking}</span>}
+      </button>
+      <button type="button" className="forge-ghost wizards-pick" data-wizard="mimic" aria-pressed={mimicOpen} onClick={() => { setMimic(true); setMovie(false); setGrid(false); }}>
+        <strong>{t('mimic.name')}</strong><span>{t('mimic.summary')}</span>
+        {mimicWorking && <span className="movie-working" data-mimic-working-pick><span className="movie-working-dot" aria-hidden="true"/>{mimicWorking}</span>}
       </button>
     </nav>
     {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} folders={roots} endpoint={endpoint} models={models} onPrepare={draft => send('movie', draft)} outcome={outcome} handoff={handoff} onWorking={setMovieWorking} onRunning={setMovieRunning} busyReason={generateBusy}/></div>}
     {gridOpened.current && <div className="wizards-movie-host" hidden={!gridOpen} data-grid-host><GridWizard base={gridBase} onPrepare={draft => send('grid', draft)} outcome={outcome} handoff={handoff} onOpenGenerate={onOpenGenerate} onWorking={setGridWorking} busyReason={planBusy}/></div>}
-    {!movie && !gridOpen && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
+    {mimicOpened.current && <div className="wizards-movie-host" hidden={!mimicOpen} data-mimic-host><MimicWizard active={active && mimicOpen} endpoint={endpoint} roots={roots} root={root} models={models} onPrepare={draft => send('mimic', draft)} onOpenGenerate={onOpenGenerate} onWorking={setMimicWorking} busyReason={planBusy}/></div>}
+    {!movie && !gridOpen && !mimicOpen && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
       <div className="forge-card-head"><h3 className="forge-card-title">{t(`wizards.${wizard.id}.name`)}</h3></div>
       <div className={`wizards-pictures${slots.length > 1 ? ' is-pair' : ''}`}>{slots.map(zone)}</div>
       {wizard.looks && <div className="wizards-step" data-wizard-looks role="group" aria-label={t(`wizards.${wizard.id}.looks`)}>
@@ -372,15 +357,6 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
             {wizard.looks && chosen.strategy.edit === 'resample' && !fields.subject?.trim() && <p className="forge-note" data-wizard-subject-missing>{t(`wizards.${wizard.id}.subjectMissing`)}</p>}
             {targets.length > 1 && replacement && <p className="forge-note" data-wizard-multi-target>{t('wizards.replace.multiTarget', { count: String(targets.length), targets: targets.join(', '), replacement })}</p>}
             {object && !withObject && <p className="forge-note" data-wizard-object-unused>{t('wizards.picture.objectUnused')}</p>}
-            {offGrid && pictureSize && <div className="wizards-grid" data-wizard-off-grid>
-              <p className="forge-note">{t('wizards.picture.offGrid', { size: `${pictureSize.width}×${pictureSize.height}`, grid: String(grid) })}</p>
-              {crop ? <div className="wizards-row">
-                <button type="button" className="forge-ghost" data-wizard-grid-copy disabled={!native || !roots?.input || cropping || pending || running}
-                  title={!roots?.input ? t('wizards.picture.noInput') : undefined} aria-describedby="wizards-grid-copy-hint" onClick={() => void cropToGrid()}>
-                  {t(cropping ? 'wizards.picture.gridCopyBusy' : 'wizards.picture.gridCopy', { size: `${crop.width}×${crop.height}` })}</button>
-                <span id="wizards-grid-copy-hint" className="forge-note">{t('wizards.picture.gridCopyHint', { size: `${crop.width}×${crop.height}` })}</span>
-              </div> : <p className="forge-note" data-wizard-grid-small>{t('wizards.picture.gridCopySmall')}</p>}
-            </div>}
           </>}
           {!chosen && <div className="wizards-missing" data-wizard-missing>
             <p className="forge-note">{t('wizards.models.missing', { name: wizard.library })}</p>

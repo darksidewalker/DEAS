@@ -849,6 +849,17 @@ fn draft_bounds_match_the_image_recipe_without_requiring_a_selected_model() {
         let draft: ImageDraft = serde_json::from_value(value_with_bad).unwrap();
         assert!(draft.validate().is_err(), "accepted {key}");
     }
+    // An exact size survives a round trip; one that does not fit its canvas is refused.
+    assert!(base.get("exactSize").is_none());
+    for (height, ok) in [(1080, true), (1000, false), (1081, false)] {
+        let mut exact = base.clone();
+        exact["width"] = serde_json::json!(1920);
+        exact["height"] = serde_json::json!(1088);
+        exact["exactSize"] = serde_json::json!({"width":1920,"height":height});
+        let draft: ImageDraft = serde_json::from_value(exact.clone()).unwrap();
+        assert_eq!(draft.validate().is_ok(), ok, "{height}");
+        assert_eq!(serde_json::to_value(&draft).unwrap(), exact);
+    }
     let mut big = ImageDraft {
         width: 8192,
         height: 8192,

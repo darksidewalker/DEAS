@@ -116,7 +116,7 @@ import { useContinuityRunner } from './useContinuityRunner';
 import { imageIntent, musicIntent, videoIntent } from './workbenchIntents';
 import { isSpeed, speedFamilies, speedNodes, speedOf, speedPlan, speedText, speeds } from '../../lib/overdrive';
 import { AspectPicker, resolutionLabel } from './AspectPicker';
-import { aspects, aspectOf, exactResolutions, exactTarget, namedResolutions, scalingModes, canvasSize, scaleInput, validCanvas, type Size, type ScalingMode } from '../../lib/resolution';
+import { aspects, aspectOf, exactResolutions, exactTarget, namedResolutions, savedSize, scalingModes, canvasSize, scaleInput, inpaintCanvas, validCanvas, validSource, type Size, type ScalingMode } from '../../lib/resolution';
 import { Sam3Controls, samTargets } from './Sam3Controls';
 import { FaceRefineControls, Sam3VideoControls, type FaceRefineSettings } from './Sam3VideoControls';
 import { isSam3VideoIntent, sam3VideoNodes, type Sam3VideoMaskIntentV1, isSam3Intent, type Sam3MaskIntentV1, faceRefineNodes, faceRefineStillNodes, faceRefineStreamNodes, isFaceRefineBlock, type H3FaceRefineBlock, type H3FaceRefineIntentV1 } from '../../lib/sam3';
@@ -1063,7 +1063,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   unavailable.push(...(!choices?[]:[...required.filter(n=>!choices.nodes.includes(n)),...(!(isGguf(textEncoder)?choices.ggufClipTypes:choices.clipTypes)?.includes('moss_image')?[`${clipLoaderName(textEncoder)}: moss_image`]:[])]));
  }
  // Video snaps the canvas to the family multiple like images; a video source only drives Auto aspect.
- const editableSource=media?.media==='image'&&source&&validCanvas(source)?source:null;
+ const editableSource=media?.media==='image'&&source&&(inpaint?validSource:validCanvas)(source)?source:null;
  const outputSize=(inpaint||(moss&&pipeline==='i2i'&&!scaled?.resize))&&source?source:(scaled?.size??canvas);
  /** The size the savers write when it is not the rendered canvas. An edit that keeps its source's size has none. */
  const exactWanted=exactTarget(aspect,resolution,{width:aspectWidth,height:aspectHeight},{width,height},(mediaPipeline?autoSource:undefined)??modelSize);
@@ -1088,8 +1088,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  unavailable.push(...regenerateProblems);
  const recipeProfiles=useRecipeProfiles({native,endpoint,models:models??[],jobs,ready:!!choices&&!!model&&!scanning&&!unavailable.length,
   selection:{family:family?.id,model,files:{textEncoders:textEncoder,textEncoders2:textEncoder2,vaes:vae,audioVaes:audioVae,textProjections:textProjection,low:lowModel}}});
- const sizeErrorFor=(continuing=false)=>isMusic?needsInput:inpaint&&source&&(!validCanvas(source)||source.width%grid!==0||source.height%grid!==0)?'studio.editor.sourceSize'
+ const sizeErrorFor=(continuing=false)=>isMusic?needsInput:inpaint&&source&&!validSource(source)?'studio.editor.sourceSize'
   :needsInput&&!continuing?needsInput
+  :inpaint&&source?''
   :moss&&pipeline==='i2i'&&source&&!scaled?.resize&&(source.width%grid!==0||source.height%grid!==0)?'studio.run.moss.resize'
   :(!validCanvas(outputSize)||(outputSize.width%requiredCanvasGrid!==0||outputSize.height%requiredCanvasGrid!==0))?'studio.run.resolution.invalid'
   :(pipeline==='i2i'||pipeline==='i2v'||pipeline==='v2v')&&!source&&!(isVideo&&sized)&&!(continuing&&sized)?'studio.run.resolution.waiting'
@@ -1226,8 +1227,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     context.drawImage(layer.paint,0,0);layer.paint=paint;
    }
    // Capture geometry and PNG before any async upload; subsequent edits belong to the next job.
-   const bounds=editing&&inpaintOnlyMasked?editorRef.current?.maskBounds(maskGrow+maskBlur):null;
-   const target=bounds?canvasSize('auto','model',bounds,1,bounds,modelSize,bounds,grid):null;
+   const masked=editing&&inpaintOnlyMasked?editorRef.current?.maskBounds(maskGrow+maskBlur):null;
+   // A picture off the model's grid is sampled on the next grid size and put back at its own size.
+   const offGrid=editing&&(outputSize.width%grid!==0||outputSize.height%grid!==0);
+   const bounds=masked??(offGrid?{x:0,y:0,width:outputSize.width,height:outputSize.height}:null);
+   const target=masked?canvasSize('auto','model',masked,1,masked,modelSize,masked,grid):offGrid?inpaintCanvas(outputSize,grid):null;
    if(target&&!validCanvas(target))throw new Error(t('studio.run.resolution.invalid'));
    const inpaintCrop=bounds&&target?{...bounds,targetWidth:target.width,targetHeight:target.height}:null;
    const maskSnapshot=editing?editorRef.current?.maskPng():null;
@@ -1799,7 +1803,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   // generation's order; with none on, Hi-Res Regenerate with its current settings. Nothing of the plan, the prompt box or the switches changes.
   const clipFaces=faceRefine.auto,clipUpscales=latentEnabled||regenerateEnabled||!(clipFaces||videoPost);
   const clipUpscale=():H3LatentUpscale|H3RegenerateUpscale=>latentEnabled?learnedUpscale():regenerateUpscale();
-  const clipSize=(width:number,height:number)=>!clipUpscales?{width,height}:latentEnabled?latentUpscaleSize('minimax-h3',{width,height},latentPref.scale):regenerateSize(width,height,regeneratePref.target);
+  const clipCanvas=(width:number,height:number)=>!clipUpscales?{width,height}:latentEnabled?latentUpscaleSize('minimax-h3',{width,height},latentPref.scale):regenerateSize(width,height,regeneratePref.target);
+  // An exact size chosen in Generate also cuts a saved clip of the same canvas; a clip of another size keeps its own.
+  const clipExact=(size:Size)=>exactSize&&size.width===canvas.width&&size.height===canvas.height?exactSize:undefined;
+  const clipSize=(width:number,height:number)=>savedSize(clipExact({width,height}),{width,height},clipCanvas(width,height));
   const clipPictures=refs.filter(r=>r.item.media==='image'&&r.item.path).slice(0,9);
   const refinableHere=isVideo&&videoFamily==='minimax-h3';
   const clipRefine=(session:string):ClipRefineSetup=>({
@@ -1818,7 +1825,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     const gaps=[...postSetupGaps,...postMissing];
     if(gaps.length)return gaps.join(' · ');
     if(!clipUpscales)return '';
-    const size=clipSize(clip.width,clip.height);
+    const size=clipCanvas(clip.width,clip.height);
     return (latentEnabled?[...(latentProblems),...(validCanvas(size)?[]:[t('studio.run.resolution.invalid')])]:regenerateGaps(['DaSiWaH3HiResRegenerate'],size))[0]??'';
    },
    run:async(clip,prompt,useReferences)=>{
@@ -1828,7 +1835,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     // The clip's own prompt steers its faces too, unless Face-Refiner has one.
     const faces=clipFaces?{faceRefine:{...faceRefineBlock,prompt:faceRefine.prompt.trim()||prompt}}:{};
     const draft:H3ClipRefineIntentV1=Object.freeze({recipeId:'h3-clip-refine',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,session,clipId:clip.clipId,
-     width:clip.width,height:clip.height,frames:clip.frames,prompt,seed:seedMode==='random'?rollSeed():seed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,
+     width:clip.width,height:clip.height,...(clipExact(clip)?{exactSize:clipExact(clip)}:{}),frames:clip.frames,prompt,seed:seedMode==='random'?rollSeed():seed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,
      ...(clipUpscales?{latentUpscale:clipUpscale()}:{}),...faces,...(videoPost?{videoPost}:{}),...((latentEnabled||clipFaces||videoPost?.derope)&&activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(output?{output}:{}),outputPrefix:'raw/video/DEAS_clip_refine'});
     const ticket=beginRun();let admitted=false;
     try{
@@ -1999,14 +2006,14 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  useEffect(()=>{onFrameActions?.(inputActions);});
  const stageMark=media?.path&&marks.get(media.path);
  // MiniMax H3 video: the hammer is the Director's Prompt Forge for this run (same mode/references the intent gets).
- const forgeContext=isH3Video(videoFamily)&&isVideo?h3ForgeContext({pipeline,media:lastOnly?null:media,lastFrame,refs,framePeople,sourceAudio,seconds:video.seconds,canvas:outputSize,inputRoot:roots.input,outputRoot:outputDir}):undefined;
+ const forgeContext=isH3Video(videoFamily)&&isVideo?h3ForgeContext({pipeline,media:lastOnly?null:media,lastFrame,refs,refmods,framePeople,sourceAudio,seconds:video.seconds,canvas:outputSize,inputRoot:roots.input,outputRoot:outputDir}):undefined;
  useEffect(()=>{onH3ForgeAvailable?.(!!forgeContext);},[!!forgeContext,onH3ForgeAvailable]);
  // Insert at the cursor of the positive prompt (else append), like the node's toolbar.
  const insertPrompt=(text:string)=>{const el=document.getElementById('run-positive') as HTMLTextAreaElement|null;const at=el&&document.activeElement===el?el.selectionStart:positive.length;setPositive(positive.slice(0,at)+text+positive.slice(at));};
  const prefill=()=>{
   if(refmods.some(r=>!r.kinds?.length)){setError(t('studio.run.prompt.prefillKinds'));return;}
   const picks=pipeline==='v2v'?(media?.media==='video'?[{type:'video' as const,slot:0,mediaMode:sourceAudio?'video_audio' as const:'video' as const}]:[]):prefillItems(refs);
-  const fields=refPrefill(picks,pipeline==='ref2v'?refmods.map((r,i)=>({slot:i+1,kinds:r.kinds!,description:r.description})):[]);
+  const fields=refPrefill(picks,pipeline==='ref2v'?refmods.map((r,i)=>({slot:i+1,kinds:r.kinds!,description:r.description,motion:r.forgeRole==='motion'})):[]);
   if(!fields){setError(t('studio.run.prompt.prefillEmpty'));return;}
   setPositive(applyRefPrefill(positive,fields));
 };
@@ -2196,15 +2203,15 @@ const promptTools=forgeContext&&<>
   if(cell.cfg!==undefined)setCfg(cell.cfg);
   if(cell.sampler)setSampler(cell.sampler);
   if(cell.scheduler)setScheduler(cell.scheduler);
-  if(cell.width&&cell.height){setWidth(cell.width);setHeight(cell.height);setResolution('fixed');}
+  if(cell.width&&cell.height){setWidth(cell.width);setHeight(cell.height);setResolution(cell.exact?'exact':'fixed');}
   if(cell.seconds!==undefined){const seconds=cell.seconds;setVideo(v=>({...v,seconds}));}
   if(cell.denoise!==undefined)setDenoise(cell.denoise);
   setError('');setWizardStart(w.n);setHeldRun({n:w.n,kind:'grid'});
  };
- const submittedSettings=(i:DiagnosticImageIntentV1|VideoIntentV1)=>({model:'checkpoint' in i?i.checkpoint:i.model,positive:i.positivePrompt,negative:i.negativePrompt,seed:i.seed,steps:i.steps,cfg:i.cfg,sampler:i.sampler,scheduler:i.scheduler,width:i.width,height:i.height,loras:(i.loras??[]).map(l=>({name:l.name,strength:l.strength})),...('frames' in i?{frames:i.frames,frameRate:i.frameRate}:{}),...('denoise' in i&&i.denoise!==undefined?{denoise:i.denoise}:{})});
+ const submittedSettings=(i:DiagnosticImageIntentV1|VideoIntentV1)=>({model:'checkpoint' in i?i.checkpoint:i.model,positive:i.positivePrompt,negative:i.negativePrompt,seed:i.seed,steps:i.steps,cfg:i.cfg,sampler:i.sampler,scheduler:i.scheduler,width:(i.exactSize??i).width,height:(i.exactSize??i).height,loras:(i.loras??[]).map(l=>({name:l.name,strength:l.strength})),...('frames' in i?{frames:i.frames,frameRate:i.frameRate}:{}),...('denoise' in i&&i.denoise!==undefined?{denoise:i.denoise}:{})});
  const gridBase:GridBase={pipeline,media:isImagePipe(pipeline)?'image':isVideo?'video':null,
   model:model?{name:model.name,path:model.path,family:model.family??null}:null,models:usable.map(m=>({name:m.name,path:m.path,family:m.family??null})),
-  positive,negative,seed,wildcardSeed:wildcardPackSeed,steps,cfg,sampler,scheduler,width:outputSize.width,height:outputSize.height,
+  positive,negative,seed,wildcardSeed:wildcardPackSeed,steps,cfg,sampler,scheduler,width:outputSize.width,height:outputSize.height,...(exactSize?{exactSize}:{}),
   ...(isVideo?{seconds:video.seconds}:{}),...(pipeline==='i2i'?{denoise}:{}),loras:activeLoras,
   samplers:[...(choices?.samplers??[])],schedulers:[...(choices?.schedulers??[])],loraNames:(models??[]).filter(m=>m.category==='loras').map(m=>m.name),
   ...(beginner?{blocked:'grid.run.beginner'}:{})};
@@ -2322,7 +2329,7 @@ const promptTools=forgeContext&&<>
   if(!inpaint||!editableSource||!editorRef.current||samBusy||serialBlocked||admissionBlocked)return;
   setWizardMask(undefined);
   const n=pending.n,report=(error:string)=>{runEnded(n);onWizardApplied?.(n,undefined,{state:'unknown',error});};
-  // An off-grid picture would block Run after the SAM pass anyway; say so before spending it.
+  // A picture Run refuses is refused after the SAM pass anyway; say so before spending it.
   if(sizeError){report(t(sizeError,{multiple:String(grid)}));return;}
   if(sam.unavailable){report(sam.unavailable);return;}
   lastError.current='';
@@ -2764,10 +2771,10 @@ const promptTools=forgeContext&&<>
  },[native]);
  const planNotices=[t('studio.plan.validation'),...(multiPref.enabled&&multiPassNone&&!beginner?[multiPassNone]:[]),...(!isMusic&&wildcardPacks.pending?[t('wildpacks.resolving')]:[]),...(historyProblems.length?[t('studio.history.blocked',{items:historyProblems.join(' · ')})]:[]),...(backendPending?[t('studio.run.backendPending')]:[]),...(unavailable.length?[t('studio.quick.unavailable',{names:unavailable.join(', ')})]:[]),...(musicNeedsStyle?[t('studio.music.needsStyle')]:[]),...(!checkpoint?[t('studio.run.noModels')]:[]),...(sizeError?[t(sizeError,{multiple:String(grid)})]:[]),...(inpaint&&!masked?[t('studio.run.edit.needsMask')]:[]),...(naming===null?[t('studio.run.opt.outputNaming.invalid')]:[]),...(!choices?[]:[]),...((isVideo&&(post||wildcardEnabled||optionsPref.sigmas?.trim()))||(h3Image&&post)?[t('studio.plan.imageOnly')]:[]),...(h3Image&&imageRefs.length&&outputSize.width*outputSize.height<2_000_000?[t('studio.run.reference.h3Area')]:[]),...(isMusic&&(post||wildcardEnabled||optionsPref.sigmas?.trim()||(!aceProfile&&activeLoras.length))?[t('studio.plan.imageOnly')]:[])];
  const inputNotes=[...(inpaint?[t('studio.plan.mask',{blur:String(maskBlur),grow:String(maskGrow),crop:t(inpaintOnlyMasked?'studio.plan.yes':'studio.plan.no')})]:[]),...(pipeline==='i2i'&&layers.some(l=>l.visible)?[t('studio.plan.layersPending')]:[]),...(isVideo||imageRefs.length||pipeline==='cover'?[t('studio.plan.uploadPending')]:[])];
- const liveProjectDraft:ImageDraft={positivePrompt:positive,negativePrompt:negative,checkpoint:project?checkpointPref:checkpoint,width:project&&!model?width:outputSize.width,height:project&&!model?height:outputSize.height,steps,cfg,sampler,scheduler,seed,denoise,pipeline:pipeline==='i2i'?'i2i':'t2i'};
+ const liveProjectDraft:ImageDraft={positivePrompt:positive,negativePrompt:negative,checkpoint:project?checkpointPref:checkpoint,width:project&&!model?width:outputSize.width,height:project&&!model?height:outputSize.height,...(exactSize?{exactSize}:project&&!model&&project.draft.exactSize?{exactSize:project.draft.exactSize}:{}),steps,cfg,sampler,scheduler,seed,denoise,pipeline:pipeline==='i2i'?'i2i':'t2i'};
  // Beginner replaces the technical controls with its own; the open project keeps the Advanced ones and follows only what both modes share.
  const heldProjectDraft=useRef(liveProjectDraft);if(!beginner)heldProjectDraft.current=liveProjectDraft;
- const projectDraft:ImageDraft=beginner?{...heldProjectDraft.current,positivePrompt:positive,checkpoint:liveProjectDraft.checkpoint,pipeline:liveProjectDraft.pipeline,...(beginnerSamplingEdited.current?{steps,cfg}:{}),...(beginnerSizeEdited.current?{width:liveProjectDraft.width,height:liveProjectDraft.height}:{})}:liveProjectDraft;
+ const projectDraft:ImageDraft=beginner?{...heldProjectDraft.current,positivePrompt:positive,checkpoint:liveProjectDraft.checkpoint,pipeline:liveProjectDraft.pipeline,...(beginnerSamplingEdited.current?{steps,cfg}:{}),...(beginnerSizeEdited.current?{width:liveProjectDraft.width,height:liveProjectDraft.height,exactSize:liveProjectDraft.exactSize}:{})}:liveProjectDraft;
  const showProjectInput=(input:ProjectSnapshot['input']|undefined)=>{
   sourceEpoch.current++;setEditorSnapshot(undefined);setLayers([]);setMasked(false);setBrowsed(null);setSelectedJob('');
   setMedia(input?{name:input.id+'.png',path:input.path,src:convertFileSrc(input.path),media:'image'}:null);
@@ -2779,13 +2786,14 @@ const promptTools=forgeContext&&<>
   if(change==='open')holdReferences();else if(change==='close')returnReferences();
   rememberDraft();outgoingDraft.current=null;explicitScopeRestore.current=true;draftEpoch.current++;setModelIdentity('');setEditorSnapshot(undefined);
   setHistoryDraft(null);
+  const exact=next?.draft.exactSize;
   const d=next?.draft??{positivePrompt:readPref('studio.run.positive','',isString),negativePrompt:readPref('studio.run.negative','',isString),checkpoint:readPref('studio.run.checkpoint','',isString),width:readPref('studio.run.width',1024,isNumber),height:readPref('studio.run.height',1024,isNumber),steps:readPref('studio.run.steps',20,isNumber),cfg:readPref('studio.run.cfg',5,isNumber),sampler:readPref('studio.run.sampler','euler',isString),scheduler:readPref('studio.run.scheduler','normal',isString),seed:readPref('studio.run.seed',0,isSeed),denoise:readPref('studio.run.denoise',0.6,isNumber),pipeline:readPref('studio.run.pipeline','t2i',oneOf(...pipelines))};
   setLyingSigma({...defaultLyingSigma});
-  onProject(next);setPositive(d.positivePrompt);setNegative(d.negativePrompt);setCheckpoint(d.checkpoint);setWidth(d.width);setHeight(d.height);setSteps(d.steps);setCfg(d.cfg);setSampler(d.sampler);setScheduler(d.scheduler);setSeed(d.seed);setDenoise(d.denoise);setPipeline(d.pipeline);
+  onProject(next);setPositive(d.positivePrompt);setNegative(d.negativePrompt);setCheckpoint(d.checkpoint);setWidth((exact??d).width);setHeight((exact??d).height);setSteps(d.steps);setCfg(d.cfg);setSampler(d.sampler);setScheduler(d.scheduler);setSeed(d.seed);setDenoise(d.denoise);setPipeline(d.pipeline);
   setSeedMode(next?'fixed':readPref('studio.run.seedMode','random',oneOf('random','fixed')));
-  setResolution(next?'fixed':readPref('studio.run.resolution','fixed',oneOf('fixed','model','custom','exact',...namedResolutions)));
+  setResolution(exact?'exact':next?'fixed':readPref('studio.run.resolution','fixed',oneOf('fixed','model','custom','exact',...namedResolutions)));
   // A project's fixed canvas shows its own aspect; `auto` would read as 1:1 outside the media pipelines.
-  if(next&&!['i2i','i2v','v2v','ref2v'].includes(d.pipeline))restoreAspect(d.width,d.height);else setAspect(next?'auto':readPref('studio.run.aspect','auto',oneOf(...aspects)));
+  if(next&&!['i2i','i2v','v2v','ref2v'].includes(d.pipeline))restoreAspect((exact??d).width,(exact??d).height);else setAspect(next?'auto':readPref('studio.run.aspect','auto',oneOf(...aspects)));
   // This first project schema stores baseline image controls, not optional processing/editor state.
   setLoras(next?[]:readPref('studio.run.loras',[],isLoras));setPost(next?false:readPref('studio.run.post',false,isBoolean));setOptions(next?defaultOptions:readPref('studio.run.options',defaultOptions,isOptionsPref));
   setTextEncoder(next?'':readPref('studio.run.textEncoder','',isString));setVae(next?'':readPref('studio.run.vae','',isString));

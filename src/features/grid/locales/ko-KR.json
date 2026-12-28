@@ -72,7 +72,7 @@
   "grid.value.sampler": "백엔드는 샘플러 \" {value} \"를 제공하지 않습니다.",
   "grid.value.scheduler": "백엔드는 스케줄러 \" {value} \"를 제공하지 않습니다.",
   "grid.value.size": "크기를 너비 x 높이로 작성합니다(예: 1024x768).",
-  "grid.value.multiple": "이 모델에는 {value} px 배수의 크기가 필요합니다.",
+  "grid.value.even": "너비와 높이는 짝수여야 합니다.",
   "grid.wildcard.fill": "와일드카드로 채우기",
   "grid.wildcard.hint": "이 와일드카드 목록의 모든 선택 항목(처음 100개)으로 값을 바꿉니다.",
   "grid.wildcard.empty": "와일드카드 목록 \" {name} \"에는 선택 사항이 없습니다.",

@@ -89,7 +89,7 @@ pub(crate) const VIDEO_REQUIRED_FIELDS: [&str; 17] = [
 /// before dispatch, while the enhancement itself is a native post-render stage
 /// off the job machinery (jobs_audio_post.rs; jobs.rs:2387): the compiled graph
 /// never carries it. The door arm calls the stock `settings` validator itself.
-static VIDEO_PASSTHROUGH_KEYS: [&str; 15] = [
+static VIDEO_PASSTHROUGH_KEYS: [&str; 16] = [
     "multiPass",
     "dials",
     "streamDecode",
@@ -105,6 +105,7 @@ static VIDEO_PASSTHROUGH_KEYS: [&str; 15] = [
     "lastFrame",
     "chunks",
     "audioEnhance",
+    "exactSize",
 ];
 
 /// The pinned H3 mode vocabulary for the `video` mode arm (REF2VA belongs to the
@@ -449,7 +450,7 @@ pub(crate) const REQUIRED_FIELDS: [&str; 13] = [
 ];
 
 /// compile's optional intent keys that this plane passes through for compile to validate.
-static PASSTHROUGH_KEYS: [&str; 22] = [
+static PASSTHROUGH_KEYS: [&str; 23] = [
     "multiPass",
     "inputImage",
     "inputMask",
@@ -472,6 +473,7 @@ static PASSTHROUGH_KEYS: [&str; 22] = [
     "rtxPost",
     "componentOverrides",
     "regions",
+    "exactSize",
 ];
 
 /// Resolver-owned slots: left open here, named by [`IntentPlan::missing_slots`].
@@ -1700,6 +1702,7 @@ pub(crate) fn fill_at(
         key_law: KeyLaw::Image,
     };
     check_image_canvas(&plan)?;
+    check_exact_size(&plan.fields, &plan.extras)?;
     check_pairing_laws(&plan, input_root)?;
     // PR13 stage 2 leg B — the invoke-style wall at the door, widened (the compile mirror is
     // `jobs::compile`'s own check): style:"invoke" regions compile to the DaSiWa pack's
@@ -2211,6 +2214,7 @@ fn fill_video(
         }
     }
     check_video_ranges(family, &fields)?;
+    check_exact_size(&fields, &extras)?;
     check_latent_upscale_canvas(family, &fields, &extras)?;
 
     // The family block: ltx/wan ride the request verbatim (their value laws are the
@@ -2777,6 +2781,8 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
                 ));
             }
         }
+        // Its law needs the row's canvas: `check_exact_size`.
+        "exactSize" => {}
         other => unreachable!("VIDEO_PASSTHROUGH_KEYS holds only gated keys: {other}"),
     }
     Ok(())
@@ -5288,13 +5294,15 @@ fn check_image_canvas(plan: &IntentPlan) -> Result<(), ApiError> {
                 }
             })
     });
+    // Beside `inpaintCrop` the pair is the source picture's own size (any), not a render canvas.
+    let cropped = plan.extras.contains_key("inpaintCrop");
     for (index, field) in ["width", "height"].into_iter().enumerate() {
         let Some(edge) = edges[index] else {
             return Err(invalid(format!(
                 "{field} must be an integer 8..=8192 aligned to 8; supply it in the dials block or the sheet"
             )));
         };
-        if !(8..=8192).contains(&edge) || edge % 8 != 0 {
+        if !(8..=8192).contains(&edge) || (!cropped && edge % 8 != 0) {
             return Err(invalid(format!(
                 "{field} {edge} must be an integer 8..=8192 aligned to 8 (the stock canvas law)"
             )));
@@ -5305,7 +5313,7 @@ fn check_image_canvas(plan: &IntentPlan) -> Result<(), ApiError> {
     // clears the 8-cell alignment and would be padded inside the model at the drain, so
     // the door refuses it here — the row never reaches the spool.
     let grid = crate::model_families::canvas_grid(Some(plan.family.as_str()));
-    if grid > crate::jobs::LATENT_GRID {
+    if !cropped && grid > crate::jobs::LATENT_GRID {
         for (index, field) in ["width", "height"].into_iter().enumerate() {
             if let Some(problem) = edges[index]
                 .and_then(|edge| crate::jobs::family_grid_refusal(field, edge, grid, &plan.family))
@@ -5379,6 +5387,21 @@ fn check_latent_upscale_canvas(
         )));
     }
     Ok(())
+}
+
+/// The door mirror of `exact_size::validate`: the saved size is cut from the row's own canvas.
+fn check_exact_size(fields: &[ResolvedField], extras: &Map<String, Value>) -> Result<(), ApiError> {
+    let Some(exact) = extras.get("exactSize") else {
+        return Ok(());
+    };
+    let probe = json!({
+        "recipeId": VIDEO_RECIPE_ID,
+        "width": dial_value(fields, "width").unwrap_or(Value::Null),
+        "height": dial_value(fields, "height").unwrap_or(Value::Null),
+        "exactSize": exact,
+    });
+    crate::exact_size::validate(&probe)
+        .map_err(|law| ApiError::new(ErrorKind::BodyInvalid).with_hint(law))
 }
 
 /// The door mirror of the family canvas grid (PLAN D-15): the same eight canvas fields
@@ -9486,6 +9509,35 @@ mod tests {
     }
 
     #[test]
+    fn the_exact_size_door_cuts_from_the_rows_own_canvas() {
+        // P-10: the row names the canvas on the family grid and the size its file gets.
+        let film = |height: u64| {
+            let mut request = h3_slots("minimax_h3");
+            request["h3"]["mode"] = json!("T2VA");
+            request.insert(
+                "exactSize".to_owned(),
+                json!({"width":1920,"height":height}),
+            );
+            let dials: Dials = serde_json::from_value(json!({"width":1920,"height":1088})).unwrap();
+            fill(
+                "minimax-h3",
+                "t2v",
+                Some(&dials),
+                &sheet("{}"),
+                Some(&request),
+            )
+        };
+        assert_eq!(
+            film(1080).unwrap().plan().extras["exactSize"]["height"],
+            1080
+        );
+        for refused in [1000, 1081, 1090] {
+            let error = film(refused).expect_err("does not fit the canvas");
+            assert!(hint_names(&body(error), "exactSize"), "{refused}");
+        }
+    }
+
+    #[test]
     fn the_stream_decode_door_names_the_families_with_a_leg() {
         // P-02b2/P-02c2: LTX and Wan rows admit the explicit control at the door (the stock
         // compile owns the scope law); an image family has no stream leg and the door refuses
@@ -9956,7 +10008,8 @@ mod tests {
     /// (jobs.rs:448-451; jobs_audio_post.rs:13-32). LEG M15: the door emits it
     /// for video intents, so the whitelist mirror carries it with its own
     /// source home cited — a third stock array, not a fudge of the second.
-    const STOCK_VIDEO_WRAPPER_KEYS: [&str; 1] = ["audioEnhance"];
+    /// `exactSize` is stripped the same way (`exact_size.rs`): only the savers read it.
+    const STOCK_VIDEO_WRAPPER_KEYS: [&str; 2] = ["audioEnhance", "exactSize"];
 
     /// Complete h3 video slots: the resolver answers checkpoint + the split-loader
     /// recipe for `loader: "diffusion"` families; the door maps them onto the

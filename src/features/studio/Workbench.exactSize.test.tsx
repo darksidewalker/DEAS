@@ -8,19 +8,21 @@ import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels } from '../../lib/models';
 import { runWorkbenchJob } from '../../lib/jobs';
 import { captureStudioSettings } from '../../lib/preferences';
+import type { GridBase } from '../../lib/grid';
+import type { WizardHandoff } from '../../lib/wizards';
 
 const pref = (key: string, value: unknown) => localStorage.setItem(`deas.pref.studio.run.${key}`, JSON.stringify(value));
 const props = { endpoint: evidence.baseUrl, roots: { models: '/m', input: '/env/ComfyUI/input', output: '/env/ComfyUI/output' } };
 const planned = () => JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!);
 const field = (name: string) => document.querySelector<HTMLInputElement>(`[data-num="${name}"]`)!;
 const resolution = () => document.querySelector<HTMLSelectElement>('[data-resolution]')!;
-async function mount(video = false) {
+async function mount(video = false, onGridBase?: (base: GridBase) => void) {
   pref('positive', 'a forest'); pref('aspect', '16:9');
   if (video) pref('pipeline', 't2v');
   vi.mocked(scanModels).mockResolvedValue(video ? h3VideoFiles() : [{ category: 'checkpoints', name: 'a.safetensors', family: 'sdxl', path: '/m/a', size: 1, info: null }]);
   vi.mocked(checkRecipePrerequisites).mockResolvedValue(video ? videoEvidence : evidence);
   vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('exact', 'queued', evidence.baseUrl));
-  const view = render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+  const view = render(<I18nProvider><Workbench {...props} onGridBase={onGridBase}/></I18nProvider>);
   await waitFor(() => expect(resolution()).not.toBeNull());
   return view;
 }
@@ -72,4 +74,35 @@ test.each([true, false])('Recent generations bring the size back as it was made 
   await act(async () => { fireEvent.click(document.querySelector('[data-history-apply]')!); });
   await waitFor(() => expect(resolution().value).toBe(exact ? 'exact' : 'fixed'));
   expect([field('width').value, field('height').value]).toEqual(['1920', exact ? '1080' : '1088']);
+});
+
+test('a grid cell with a size off the model grid saves exactly that size, and the grid knows the exact size of the draft', async () => {
+  const model = { name: 'a.safetensors', path: '/m/a' }, base = vi.fn<(b: GridBase) => void>();
+  const view = await mount(false, base);
+  fireEvent.change(resolution(), { target: { value: 'exact 1080p' } });
+  const cell = (n: number, size: object): WizardHandoff => ({ n, wizard: 'grid', strategy: 'grid', pipeline: 't2i', source: 'grid', model, positive: 'a forest',
+    grid: { cell: { model, loras: [], positive: 'a forest', negative: '', seed: 7, wildcardSeed: 3, ...size } }, run: true });
+  const at = (wizard: WizardHandoff) => <I18nProvider><Workbench {...props} onGridBase={base} wizard={wizard}/></I18nProvider>;
+  await waitFor(() => expect(base.mock.calls.at(-1)?.[0]).toMatchObject({ width: 1920, height: 1088, exactSize: { width: 1920, height: 1080 } }));
+  view.rerender(at(cell(1, { width: 1280, height: 720, exact: true })));
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1), { timeout: 8000 });
+  const sent = vi.mocked(runWorkbenchJob).mock.calls[0][1] as { width: number; height: number; exactSize?: object };
+  expect(sent.exactSize).toEqual(sent.height === 720 ? undefined : { width: 1280, height: 720 });
+  expect(sent.height).toBeGreaterThan(719);
+});
+
+test('a project keeps the exact size', async () => {
+  pref('resolution', 'model');
+  const draft = { positivePrompt: 'a forest', negativePrompt: '', checkpoint: 'a.safetensors', width: 1920, height: 1088, exactSize: { width: 1920, height: 1080 }, steps: 20, cfg: 5, sampler: 'euler', scheduler: 'normal', seed: 4, denoise: .6, pipeline: 't2i' };
+  vi.mocked(invoke).mockImplementation(async command => command === 'native_project_open' ? { id: 'p1', root: '/p', revision: 1, draft, input: null } : command === 'native_project_save' ? { id: 'p1', root: '/p', revision: 2, draft, input: null } : { path: '/', parent: '/', entries: [], truncated: false });
+  await mount();
+  const open = screen.getByRole('button', { name: 'Open project' });
+  await waitFor(() => expect(open).toHaveProperty('disabled', false));
+  fireEvent.click(open);
+  await waitFor(() => expect(resolution().value).toBe('exact'));
+  expect([field('width').value, field('height').value]).toEqual(['1920', '1080']);
+  // Opening alone changes nothing; the next edit is saved with the exact size.
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'native_project_save')).toBe(false);
+  fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'a wood' } });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('native_project_save', expect.objectContaining({ draft: expect.objectContaining({ positivePrompt: 'a wood', width: 1920, height: 1088, exactSize: { width: 1920, height: 1080 } }) })), { timeout: 5000 });
 });

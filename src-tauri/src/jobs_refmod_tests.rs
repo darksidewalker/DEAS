@@ -573,6 +573,10 @@ fn commands_are_registered_and_permitted() {
         "native_h3_refmod_decode",
         "native_h3_refmod_decode_status",
         "native_h3_refmod_keep",
+        "native_mimic_check",
+        "native_mimic_figures",
+        "native_mimic_marks",
+        "native_mimic_save",
     ] {
         assert!(main.contains(&format!("deas::{command},")), "{command}");
         assert!(
@@ -624,4 +628,38 @@ async fn live_refmod_export() {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+/// A job of a few milliseconds ends between the history and the queue question; its error must not get lost as "missing".
+#[tokio::test]
+async fn a_job_that_ends_between_the_two_questions_is_not_missing() {
+    const ID: &str = "7a1c3c39-3a37-4c39-9d0d-2bb0e4d4f8a2";
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (base, task) = crate::jobs::tests::server(move |path, _| {
+        let body = if path.starts_with("POST /comfy/prompt ") {
+            json!({"prompt_id":ID})
+        } else if path.contains("/history/") {
+            if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                json!({})
+            } else {
+                json!({(ID):{"status":{"messages":[["execution_error",{"exception_message":"already exists"}]]}}})
+            }
+        } else {
+            json!({"queue_running":[],"queue_pending":[]})
+        };
+        (200, body.to_string())
+    })
+    .await;
+    refmod_submit_inner(base.clone(), request(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        native_h3_refmod_status(base.clone(), ID.into())
+            .await
+            .unwrap(),
+        json!({"state":"failed","error":"already exists"})
+    );
+    let url = crate::validate_base_url(&base).unwrap();
+    SUBMITTED.lock().unwrap().retain(|entry| entry.base != url);
+    task.abort();
 }

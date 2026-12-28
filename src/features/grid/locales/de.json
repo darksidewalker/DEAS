@@ -72,7 +72,7 @@
   "grid.value.sampler": "Das Backend bietet den Sampler „{value}“ nicht an.",
   "grid.value.scheduler": "Das Backend bietet den Scheduler „{value}“ nicht an.",
   "grid.value.size": "Größen als Breite x Höhe schreiben, zum Beispiel 1024x768.",
-  "grid.value.multiple": "Dieses Modell braucht Größen in Vielfachen von {value} px.",
+  "grid.value.even": "Größen brauchen eine gerade Breite und Höhe.",
   "grid.wildcard.fill": "Aus Wildcard füllen",
   "grid.wildcard.hint": "Ersetzt die Werte durch jede Auswahl dieser Wildcard-Liste (die ersten 100).",
   "grid.wildcard.empty": "Die Wildcard-Liste „{name}“ hat keine Einträge.",

@@ -277,6 +277,65 @@ fn allowed_url(url: &Url) -> bool {
     all(target_os = "linux", target_arch = "x86_64"),
     all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
 ))]
+#[derive(Clone, Copy, PartialEq)]
+enum Payload {
+    /// Release JSON; never redirects.
+    Metadata,
+    /// A release asset, redirected to a release host.
+    Asset,
+    /// A repository tarball. GitHub answers 415 to the asset `Accept` type here
+    /// and redirects to its archive host.
+    Archive,
+}
+
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+impl Payload {
+    fn accept(self) -> &'static str {
+        match self {
+            Payload::Asset => "application/octet-stream",
+            Payload::Metadata | Payload::Archive => "application/vnd.github+json",
+        }
+    }
+
+    fn may_redirect_to(self, url: &Url) -> bool {
+        match self {
+            Payload::Metadata => false,
+            Payload::Asset => allowed_url(url),
+            Payload::Archive => {
+                url.origin().ascii_serialization() == "https://codeload.github.com"
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+            }
+        }
+    }
+}
+
+/// The error for an answer other than 200. The repository is public, so a token is
+/// only mentioned where it is the likely cause or helps.
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+fn refused(status: reqwest::StatusCode) -> String {
+    let hint = match status.as_u16() {
+        401 => " (GitHub rejected the saved token; renew or remove it)",
+        403 | 429 => " (GitHub may be limiting requests; try again later or save a GitHub token)",
+        _ => "",
+    };
+    format!("Update server answered {status}{hint}")
+}
+
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .no_proxy()
@@ -298,21 +357,16 @@ async fn response(
     url: &str,
     limit: u64,
     mut authorization: Option<reqwest::header::HeaderValue>,
-    binary: bool,
+    payload: Payload,
 ) -> Result<reqwest::Response, String> {
     let mut url = Url::parse(url).map_err(|_| "Invalid update URL")?;
     if authorization.is_some() && url.origin().ascii_serialization() != "https://api.github.com" {
         return Err("Update credentials require the exact GitHub API origin".into());
     }
     for redirects in 0..=5 {
-        let mut request = client.get(url.clone()).header(
-            reqwest::header::ACCEPT,
-            if binary {
-                "application/octet-stream"
-            } else {
-                "application/vnd.github+json"
-            },
-        );
+        let mut request = client
+            .get(url.clone())
+            .header(reqwest::header::ACCEPT, payload.accept());
         if let Some(value) = authorization.take() {
             request = request.header(reqwest::header::AUTHORIZATION, value);
         }
@@ -321,7 +375,7 @@ async fn response(
             .await
             .map_err(|_| "Update download transport failed")?;
         if response.status().is_redirection() {
-            if !binary || redirects == 5 {
+            if payload == Payload::Metadata || redirects == 5 {
                 return Err("Unexpected or excessive update redirects".into());
             }
             let location = response
@@ -332,7 +386,7 @@ async fn response(
             let destination = url
                 .join(location)
                 .map_err(|_| "Invalid update redirect destination")?;
-            if !allowed_url(&destination) {
+            if !payload.may_redirect_to(&destination) {
                 return Err("Untrusted update redirect destination".into());
             }
             // Never forward API credentials to release hosts, even on same-origin redirects.
@@ -340,10 +394,7 @@ async fn response(
             continue;
         }
         if response.status() != reqwest::StatusCode::OK {
-            return Err(format!(
-                "Update server answered {} (private releases require a saved GitHub token)",
-                response.status()
-            ));
+            return Err(refused(response.status()));
         }
         if response.content_length().is_some_and(|size| size > limit) {
             return Err("Update response exceeds size limit".into());
@@ -367,7 +418,7 @@ async fn latest(
         API,
         MAX_METADATA,
         auth.authorization("github", &Url::parse(API).unwrap())?,
-        false,
+        Payload::Metadata,
     )
     .await?;
     // The API must not redirect into the asset CDN or another API.
@@ -567,7 +618,7 @@ async fn download_as(
             "github",
             &Url::parse(&asset.url).map_err(|_| "Invalid asset API URL")?,
         )?,
-        true,
+        Payload::Asset,
     )
     .await?;
     let mut size = 0u64;
@@ -1031,20 +1082,47 @@ async fn refresh_docs(
 ) -> Result<DocsUpdate, String> {
     let root = app.state::<crate::install::Engine>().environment_root()?;
     let docs = root.join("docs");
-    let client = client()?;
-    let url = Url::parse(DOCS_TARBALL).map_err(|_| "Invalid documentation URL")?;
-    let authorization = auth.authorization("github", &url)?;
-    let response = response(&client, DOCS_TARBALL, MAX_BINARY, authorization, true).await?;
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| "Documentation download transport failed")?;
+    let bytes = docs_tarball(&client()?, &auth).await?;
     let (files, commit) = extract_docs(&bytes, &docs)?;
     Ok(DocsUpdate {
         files,
         commit,
         path: docs.display().to_string(),
     })
+}
+
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(windows, any(target_arch = "x86_64", target_arch = "aarch64"))
+))]
+async fn docs_tarball(
+    client: &reqwest::Client,
+    auth: &crate::auth::AuthState,
+) -> Result<Vec<u8>, String> {
+    let url = Url::parse(DOCS_TARBALL).map_err(|_| "Invalid documentation URL")?;
+    let authorization = auth.authorization("github", &url)?;
+    let mut response = response(
+        client,
+        DOCS_TARBALL,
+        MAX_BINARY,
+        authorization,
+        Payload::Archive,
+    )
+    .await?;
+    let mut bytes = Vec::new();
+    // The archive host sends no length, so the limit is checked while reading.
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Documentation download transport failed")?
+    {
+        if bytes.len() as u64 + chunk.len() as u64 > MAX_BINARY {
+            return Err("Documentation archive exceeds size limit".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 /// Extract the `docs/` tree from a repository tarball into `docs`, replacing its
@@ -1070,6 +1148,10 @@ fn extract_docs(tarball: &[u8], docs: &std::path::Path) -> Result<(usize, String
         .map_err(|_| "Documentation archive is unreadable")?
     {
         let mut entry = entry.map_err(|_| "Documentation archive entry failed")?;
+        // GitHub puts a `pax_global_header` entry before the repository folder.
+        if entry.header().entry_type().is_pax_global_extensions() {
+            continue;
+        }
         let path = entry
             .path()
             .map_err(|_| "Documentation archive path failed")?

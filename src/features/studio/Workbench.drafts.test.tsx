@@ -130,6 +130,27 @@ test('a plain Run keeps a draft only when asked to, and a draft is finished with
  expect(deleteH3Draft).not.toHaveBeenCalled();
 },20000);
 
+test('a saved clip of the canvas Generate renders for an exact size is finished at that size; another one keeps its own',async()=>{
+ vi.mocked(readH3Session).mockImplementation(async(_url,session)=>({latestId:null,clips:session==='deas-drafts'?[[ 'd1',1920,1088],['d2',1152,672]].map(([clipId,width,height])=>({clipId:clipId as string,parent:null,frames:124,completed:1,export:null,width:width as number,height:height as number,prompt:'two friends',bytes:9e7})):[]}));
+ for(const [key,value] of [['resolution','exact 1080p'],['aspect','16:9']])localStorage.setItem(`deas.pref.studio.run.${key}`,JSON.stringify(value));
+ await mount();
+ card('face-analysis');fireEvent.click(document.querySelector('[data-face-refine="auto"]')!);
+ card('drafts');fireEvent.click(document.querySelector('[data-cont-refine-open]')!);
+ await waitFor(()=>expect(document.querySelector('[data-cont-refine-clip] option[value="d1"]')).toBeTruthy());
+ for(const [n,id,size] of [[1,'d1','1920 × 1080'],[2,'d2','1152 × 672']] as const){
+  fireEvent.change(document.querySelector('[data-cont-refine-clip]')!,{target:{value:id}});
+  expect(document.querySelector('[data-cont-refine-finish]')?.textContent).toBe(`H3 Face-Refiner: result ${size}`);
+  const refine=document.querySelector<HTMLButtonElement>('[data-cont-refine-run]')!;
+  await waitFor(()=>expect(refine.disabled).toBe(false),{timeout:8000});
+  await act(async()=>{fireEvent.click(refine);});
+  await waitFor(()=>expect(intents('h3-clip-refine')).toHaveLength(n));
+  queue=[video];
+ }
+ const [first,second]=intents('h3-clip-refine');
+ expect(first).toMatchObject({width:1920,height:1088,exactSize:{width:1920,height:1080}});
+ expect(second).not.toHaveProperty('exactSize');
+},20000);
+
 test('Use these settings on a clip without history brings its shifts, length and post stages back, and switches off what it did not run',async()=>{
  const stages=stageFixture as unknown as Record<string,{intent:any;graph:unknown}>;
  await mount();

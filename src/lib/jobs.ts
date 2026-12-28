@@ -164,7 +164,7 @@ export const prepareH3Video=(baseUrl:string,filename:string):Promise<H3PreparedV
 export interface H3Clip { importedVideo?:H3ImportedVideo; clipId: string; parent: string | null; frames: number | null; completed: number; /** The checkpoint's own continuity family (`mode_family` in the node pack's clip metadata). */ modeFamily?: 'fl2va' | 'ref2va'; /** Draft size and the text it was made with. */ width?: number; height?: number; prompt?: string; /** Size of the saved draft on disk. */ bytes?: number; /** `startFrame`/`frames`: which part of the clip's timeline the file holds (a *New segment only* export is just what was added). */ export: { filename: string; subfolder: string; type: string; startFrame?: number; frames?: number } | null }
 /** Read-only DaSiWa continuity session listing (clips newest first). */
 /** One DaSiWa RefMod library entry (`models/refmods`), read-only. */
-export interface RefModEntry { name: string; kinds: ('image' | 'video' | 'audio')[]; description: string }
+export interface RefModEntry { name: string; kinds: ('image' | 'video' | 'audio')[]; description: string; /** What it was saved for; a *motion* video is a movement (a Mimic, for example). */ concept?: RefModConcept }
 export const readRefMods = (baseUrl: string): Promise<RefModEntry[]> => native('native_h3_refmods', { baseUrl });
 /** Director *Create RefMod*: an isolated `DaSiWaH3RefModExport` prompt, not a Workbench job. Files are this app's uploads (`deas-inputs/…`). */
 export type RefModConcept = 'generic' | 'identity' | 'style' | 'motion' | 'audio';
@@ -182,7 +182,7 @@ export const readRefModContents = (baseUrl: string, name: string): Promise<RefMo
 export const decodeRefMod = (baseUrl: string, request: { name: string; identity: string; member: number; vae?: string; audioVae?: string }, modelsDir?: string): Promise<{ promptId: string }> => native('native_h3_refmod_decode', { baseUrl, request, modelsDir });
 export const refModDecodeStatus = (baseUrl: string, promptId: string): Promise<RefModDecodeState> => native('native_h3_refmod_decode_status', { baseUrl, promptId });
 /** Copies one decoded file into the output folder (never overwriting); returns its path. */
-export const keepRefModFile = (promptId: string, index: number): Promise<string> => native('native_h3_refmod_keep', { promptId, index });
+export const keepRefModFile = (promptId: string, index: number, name?: string): Promise<string> => native('native_h3_refmod_keep', { promptId, index, ...(name ? { name } : {}) });
 export const cancelRefMod = (baseUrl: string, promptId: string): Promise<{ cancelled: 'queued' | 'running' | 'none' }> => native('native_h3_refmod_cancel', { baseUrl, promptId });
 
 /** One dial-creation request (owner minimal set: the maker node's user-facing inputs). */

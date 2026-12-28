@@ -233,6 +233,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Bounds are diagnostic resource guards, not a claim of available GPU memory. */
+/** The canvas grid the family plugin names; the 8-px latent cell without one. */
+function canvasGrid(input: Record<string, unknown>): number {
+  const id = typeof input.family === 'string'
+    ? input.family
+    : isRecord(input.diffusion) && typeof input.diffusion.family === 'string'
+      ? input.diffusion.family
+      : undefined;
+  return (families as { id?: string; multiple?: number }[]).find(f => f.id === id)?.multiple ?? 8;
+}
+
+/** Mirror of `jobs::conditioning_canvas`: the row's own size, or beside an `inpaintCrop` the source size rounded up to the grid. */
+function conditioningCanvas(input: Record<string, unknown>): { width: number; height: number } {
+  const width = input.width as number, height = input.height as number;
+  if (input.inpaintCrop === undefined) return { width, height };
+  const d = input.diffusion, r = input.nativeImageReference;
+  const grid = Math.max(canvasGrid(input),
+    isRecord(d) && d.clipType === 'moss_image' ? families.find(f => f.id === 'moss-image')!.multiple! : 8,
+    isRecord(r) && r.method === 'qwen-image-2.1' ? 32 : 8);
+  return { width: Math.ceil(width / grid) * grid, height: Math.ceil(height / grid) * grid };
+}
+
 function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   if (!isRecord(input)) throw new RecipeCompileError('INVALID_INTENT', 'intent', 'Expected a domain intent object.', 'Provide the explicit versioned diagnostic text-to-image intent.');
   if (input.recipeId !== 'checkpoint-text-to-image-diagnostic') throw new RecipeCompileError('UNKNOWN_RECIPE', 'recipeId', 'Unknown recipe identity.', 'Use checkpoint-text-to-image-diagnostic; Director/video recipes are not implemented.');
@@ -247,15 +268,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   // Only an EXPLICIT family id resolves it (families share CLIP types whose grids differ),
   // and an unnamed, unknown or grid-less family keeps the 8-cell latent floor: the native
   // law invents no constraint, so neither does this one.
-  const familyGrid = (() => {
-    const id = typeof input.family === 'string'
-      ? input.family
-      : isRecord(input.diffusion) && typeof input.diffusion.family === 'string'
-        ? input.diffusion.family
-        : undefined;
-    return (families as { id?: string; multiple?: number }[])
-      .find(f => f.id === id)?.multiple ?? 8;
-  })();
+  const familyGrid = canvasGrid(input);
   for (const key of Object.keys(input)) {
     if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'multiPass', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions', 'dials', 'exactSize'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
   }
@@ -281,6 +294,9 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       || (c.x as number)+(c.width as number)>(input.width as number) || (c.y as number)+(c.height as number)>(input.height as number)
       || !['targetWidth','targetHeight'].every(k=>(c[k] as number)>=8 && (c[k] as number)%familyGrid===0) || (c.targetWidth as number)*(c.targetHeight as number)>16_777_216) invalid('inpaintCrop','Invalid inpaint crop.','Use a bounded source rectangle and a target on the model family\'s canvas grid, with inputMask.');
   }
+  // Beside a crop, width and height only name the source picture; the model works on the crop's target.
+  const edgeStep=input.inpaintCrop===undefined?8:1;
+  const canvas=conditioningCanvas(input);
   const layers = input.inputLayers;
   if (Object.hasOwn(input, 'inputLayers') && (!Object.hasOwn(input, 'inputImage') || !Array.isArray(layers) || layers.length < 1 || layers.length > 4
     || !layers.every(l => isRecord(l) && Object.keys(l).length === 5 && safeModel(l.image) && ['x', 'y', 'width', 'height'].every(k =>
@@ -296,7 +312,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   // grid wearing a generic number; the family's own grid is applied below.
   for (const [field, min, max, integer, alignment] of [
     ['seed', 0, Number.MAX_SAFE_INTEGER, true, 1],
-    ['width', 8, 8192, true, 8], ['height', 8, 8192, true, 8],
+    ['width', 8, 8192, true, edgeStep], ['height', 8, 8192, true, edgeStep],
     ['steps', 1, 150, true, 1], ['cfg', 0, 30, false, 1],
   ] as const) {
     const value = input[field];
@@ -308,7 +324,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   if ((input.width as number) * (input.height as number) > 16_777_216) invalid('width', 'Pixel limit exceeded.', 'Use at most 16,777,216 output pixels.');
   for (const field of ['width', 'height'] as const) {
     const value = input[field] as number;
-    if (familyGrid > 8 && Number.isSafeInteger(value) && value % familyGrid !== 0) invalid(field, 'Canvas edge is off the model family grid.', `Supply a multiple of ${familyGrid} for this family: ${value} would be padded inside the model.`);
+    if (edgeStep > 1 && familyGrid > 8 && Number.isSafeInteger(value) && value % familyGrid !== 0) invalid(field, 'Canvas edge is off the model family grid.', `Supply a multiple of ${familyGrid} for this family: ${value} would be padded inside the model.`);
   }
   if (Object.hasOwn(input, 'inputResize')) {
     const r = input.inputResize;
@@ -343,7 +359,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   if (input.family !== undefined && !safeChoice(input.family)) invalid('family', 'Unsafe family id.', 'Pass the bundled family id exactly (e.g. lumina2).');
   if (isRecord(d) && d.clipType === 'moss_image') {
     const multiple = families.find(f => f.id === 'moss-image')!.multiple!;
-    if ((input.width as number) % multiple !== 0 || (input.height as number) % multiple !== 0) invalid('dimensions', `MOSS-Image dimensions must be multiples of ${multiple}.`, 'Use the MOSS-Image canvas grid.');
+    if (canvas.width % multiple !== 0 || canvas.height % multiple !== 0) invalid('dimensions', `MOSS-Image dimensions must be multiples of ${multiple}.`, 'Use the MOSS-Image canvas grid.');
     if (['inputLayers', 'sigmas'].some(k => Object.hasOwn(input, k))
       || (isRecord(input.options) && Object.keys(input.options).length > 0)
       || (isRecord(input.inputResize) && Object.hasOwn(input.inputResize, 'pad'))) {
@@ -528,7 +544,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       || !((r.method === 'qwen-image-2.1' && d.clipType === 'qwen_image')
         || (r.method === 'krea-2' && d.clipType === 'krea2') || (r.method === 'moss-image' && d.clipType === 'moss_image') || (r.method === 'minimax-h3' && d.clipType === 'minimax'))
       || !Array.isArray(r.images) || r.images.length < 1 || r.images.length > nativeImageReferenceLimit(r.method as string) || !Array.from(r.images).every(safeModel)
-      || (r.method === 'qwen-image-2.1' && ((input.width as number) % 32 !== 0 || (input.height as number) % 32 !== 0))) {
+      || (r.method === 'qwen-image-2.1' && (canvas.width % 32 !== 0 || canvas.height % 32 !== 0))) {
       invalid('nativeImageReference', 'Invalid native image reference.', 'Use 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3) and a method matching the diffusion encoder: qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax. Qwen dimensions must be aligned to 32. An optional integer resolution 0..4096 rides qwen-image-2.1 rows only.');
     }
   }
@@ -540,6 +556,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
 /** Pure compilation only: allowlists must be verified by the caller, not user declarations. */
 export function compileRecipe(input: unknown, verified: unknown, models:readonly LocalModel[]=[]): CompiledRecipe {
   const intent = validateIntent(input);
+  const canvas = conditioningCanvas(input as Record<string, unknown>);
   if(intent.componentOverrides!==undefined&&!isComponentOverrides(intent.componentOverrides))throw new RecipeCompileError('INVALID_INTENT','componentOverrides','Invalid component override flags.','Supply the four boolean slot flags.');
   if (!isRecord(verified) || ['faceRefineStill','deropeKeepBackground','h3LatentSharpness','h3LowVramTiling','h3RegenerateOriginal','h3RegenerateTuning','h3RegenerateTemporal','h3RegenerateStart','rtxDiskOutput'].some(k=>verified[k]!==undefined&&typeof verified[k]!=='boolean') || !['nodes', 'checkpoints', 'samplers', 'schedulers'].every(key =>
     Object.hasOwn(verified, key) && Array.isArray(verified[key]) && Array.from(verified[key]).every((v: unknown) => typeof v === 'string' && v.length > 0))) {
@@ -631,9 +648,9 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
     graph: {
       '1': d ? { class_type: isGguf(intent.checkpoint) ? 'UnetLoaderGGUF' : 'UNETLoader', inputs: { unet_name: intent.checkpoint, ...(!isGguf(intent.checkpoint) ? { weight_dtype: 'default' } : {}) } } : { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: intent.checkpoint } },
       '2': enc
-        ? { class_type: enc, inputs: { clip, prompt: intent.positivePrompt, negative_prompt: intent.negativePrompt, width: intent.width, height: intent.height, batch_size: 1 } }
+        ? { class_type: enc, inputs: { clip, prompt: intent.positivePrompt, negative_prompt: intent.negativePrompt, width: canvas.width, height: canvas.height, batch_size: 1 } }
         : cond
-          ? { class_type: cond.node, inputs: { clip, vae, prompt: intent.positivePrompt, width: intent.width, height: intent.height } }
+          ? { class_type: cond.node, inputs: { clip, vae, prompt: intent.positivePrompt, width: canvas.width, height: canvas.height } }
           : { class_type: 'CLIPTextEncode', inputs: { text: intent.positivePrompt, clip } },
       ...(enc ? {} : {
         '3': recipe?.negative === 'zero'
@@ -641,7 +658,7 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
           : { class_type: 'CLIPTextEncode', inputs: { text: intent.negativePrompt, clip } },
       }),
       ...(enc || cond ? {} : {
-        '4': { class_type: recipe?.latent ?? 'EmptyLatentImage', inputs: { width: intent.width, height: intent.height, batch_size: 1 } },
+        '4': { class_type: recipe?.latent ?? 'EmptyLatentImage', inputs: { width: canvas.width, height: canvas.height, batch_size: 1 } },
       }),
       '5': { class_type: 'KSampler', inputs: { model, positive: ['2', 0], negative, latent_image: latent, seed: intent.seed, steps: intent.steps, cfg: intent.cfg, sampler_name: intent.sampler, scheduler: intent.scheduler, denoise: 1 } },
       '6': { class_type: tiled ? 'VAEDecodeTiled' : 'VAEDecode', inputs: { samples: ['5', 0], vae, ...tiles } },
@@ -973,7 +990,7 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
       inputs[`${qwen ? 'images.' : ''}image_${n + 1}`] = [qwen && n === 0 && qwenRes === 0 ? 'QR' : `RI${n}`, 0];
     });
     // The first Qwen reference fixes output geometry; remaining references use the node's native /32 rounding.
-    if (qwen && qwenRes === 0) graph.QR = { class_type: 'ImageScale', inputs: { image: ['RI0', 0], upscale_method: 'lanczos', width: intent.width, height: intent.height, crop: 'center' } };
+    if (qwen && qwenRes === 0) graph.QR = { class_type: 'ImageScale', inputs: { image: ['RI0', 0], upscale_method: 'lanczos', width: canvas.width, height: canvas.height, crop: 'center' } };
     graph.QI = { class_type: nativeImageReferenceEncoders[intent.nativeImageReference.method], inputs };
     if (graph.M) graph.M = { ...graph.M, inputs: { ...graph.M.inputs, text_positive: inputs.prompt, text_negative: inputs.negative_prompt } };
     delete graph['2']; delete graph['3']; if (qwen) delete graph['4'];
