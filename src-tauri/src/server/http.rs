@@ -29,10 +29,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Proxies end a request after about 100 seconds; an answer that takes longer is fetched later.
-const WAIT: Duration = Duration::from_secs(25);
+/// A slower answer is announced in the event stream and fetched then. Browsers open only six
+/// connections to one server: requests that wait would block everything else, such as the question
+/// whether the backend runs. Proxies end long requests, too.
+const WAIT: Duration = Duration::from_millis(40);
 /// How long an answer nobody fetched is kept.
 const KEEP: Duration = Duration::from_secs(10 * 60);
+/// How long one that was fetched stays, in case it got lost on the way.
+const KEEP_FETCHED: Duration = Duration::from_secs(30);
 const MAX_CALLS: usize = 128;
 /// Running ones and answers that wait to be fetched.
 const MAX_KEPT: usize = 1024;
@@ -50,6 +54,7 @@ struct Pending {
     session: Key,
     done: tokio::sync::watch::Receiver<Outcome>,
     finished: Option<Instant>,
+    fetched: Option<Instant>,
 }
 
 #[derive(Clone)]
@@ -538,7 +543,11 @@ async fn command(
                 call.finished = Some(now);
             }
             call.finished.is_none_or(|at| now - at < KEEP)
+                && call.fetched.is_none_or(|at| now - at < KEEP_FETCHED)
         });
+        if calls.len() >= MAX_KEPT {
+            calls.retain(|_, call| call.fetched.is_none());
+        }
         let running = calls.values().filter(|call| call.finished.is_none());
         if running.count() >= MAX_CALLS || calls.len() >= MAX_KEPT {
             return problem(StatusCode::SERVICE_UNAVAILABLE, "busy");
@@ -549,6 +558,7 @@ async fn command(
                 session: key,
                 done: receiver,
                 finished: None,
+                fetched: None,
             },
         );
     }
@@ -582,6 +592,7 @@ async fn command(
     let work = tokio::spawn(deas_headless::dialog::with(asking, reply));
     let approved = server.approved.clone();
     let events = server.events.clone();
+    let (started, wait, call) = (Instant::now(), server.wait, id.clone());
     tokio::spawn(async move {
         let mut result = work
             .await
@@ -597,8 +608,12 @@ async fn command(
             events.send_one(key, &page, "download", &json!({ "path": path }));
         }
         sender.send_replace(Some(result));
+        // Early rather than late: the page remembers one it does not wait for yet.
+        if started.elapsed() * 2 >= wait {
+            events.send_one(key, &page, "answered", &json!({ "call": call }));
+        }
     });
-    let response = wait_for(&server, id.clone(), key).await;
+    let response = wait_for(&server, id.clone(), key, server.wait).await;
     // Only a page that was told to come back asks again. The interface polls all the time, and
     // its many small answers would pile up otherwise.
     if response.status() != StatusCode::ACCEPTED {
@@ -620,13 +635,23 @@ async fn call_result(
     Extension(Session(key)): Extension<Session>,
     Path(id): Path<String>,
 ) -> Response {
-    wait_for(&server, id, key).await
+    let response = wait_for(&server, id.clone(), key, Duration::ZERO).await;
+    if !matches!(
+        response.status(),
+        StatusCode::ACCEPTED | StatusCode::NOT_FOUND
+    ) {
+        let mut calls = server.calls.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(call) = calls.get_mut(&id) {
+            call.fetched.get_or_insert_with(Instant::now);
+        }
+    }
+    response
 }
 
 /// 200 with the value, 422 with the command's own error, or 202 with the id to ask again. An
 /// answer stays for a while, so one lost on the way can be asked for once more; the command
 /// itself never runs twice.
-async fn wait_for(server: &Server, id: String, key: Key) -> Response {
+async fn wait_for(server: &Server, id: String, key: Key, wait: Duration) -> Response {
     let receiver = {
         let calls = server.calls.lock().unwrap_or_else(|e| e.into_inner());
         calls
@@ -637,7 +662,7 @@ async fn wait_for(server: &Server, id: String, key: Key) -> Response {
     let Some(mut receiver) = receiver else {
         return problem(StatusCode::NOT_FOUND, "call");
     };
-    let outcome = tokio::time::timeout(server.wait, receiver.wait_for(Option::is_some)).await;
+    let outcome = tokio::time::timeout(wait, receiver.wait_for(Option::is_some)).await;
     let outcome = match outcome {
         Err(_) => return (StatusCode::ACCEPTED, Json(json!({ "call": id }))).into_response(),
         Ok(outcome) => outcome.ok().and_then(|value| value.clone()),
@@ -807,6 +832,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_slow_command_frees_its_connection_and_is_announced() {
+        let (_data, mut server) = server();
+        server.wait = Duration::from_millis(1);
+        let key = session(&server).await;
+        let stream = server.events.stream(key, Page("one".into()), || true);
+        let mut stream = stream.into_body().into_data_stream();
+        // Asks the graphics driver, so it takes longer than a millisecond.
+        let (status, body) = call(&server, key, "native_detect_hardware", "{}").await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(
+            next_event(&mut stream, "answered").await["call"],
+            body["call"]
+        );
+        let fetch = || {
+            call_result(
+                State(server.clone()),
+                Extension(Session(key)),
+                Path(body["call"].as_str().unwrap().to_owned()),
+            )
+        };
+        for _ in 0..2 {
+            assert_eq!(fetch().await.status(), StatusCode::OK);
+        }
+        assert!(server
+            .calls
+            .lock()
+            .unwrap()
+            .values()
+            .all(|call| call.fetched.is_some()));
+    }
+
+    #[tokio::test]
     async fn constant_polling_never_makes_the_server_busy() {
         let (_data, server) = server();
         let key = session(&server).await;
@@ -829,9 +886,10 @@ mod tests {
                 session: mine,
                 done: receiver,
                 finished: None,
+                fetched: None,
             },
         );
-        let ask = |key| wait_for(&server, "id".into(), key);
+        let ask = |key| wait_for(&server, "id".into(), key, server.wait);
         assert_eq!(ask(mine).await.status(), StatusCode::ACCEPTED);
         assert_eq!(ask(other).await.status(), StatusCode::NOT_FOUND);
         sender.send_replace(Some(Ok(json!(7))));

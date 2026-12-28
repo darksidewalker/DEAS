@@ -44,11 +44,47 @@ describe('commands', () => {
     expect(await invoke('native_x', { path: '/a' })).toEqual([1]);
     expect(calls).toEqual([{ path: '/api/command/native_x', body: { path: '/a' }, page: expect.stringMatching(/^[a-z0-9]+$/) }]);
   });
-  it('fetches a slow answer later without sending the command again', async () => {
-    server([202, { call: 'c1' }], [202, { call: 'c1' }], [200, { value: 'done' }]);
+  it('fetches a slow answer once it is announced, without sending the command again', async () => {
+    server([202, { call: 'c1' }], [200, { value: 'done' }], [202, { call: 'c2' }], [200, { value: 'early' }]);
     const { invoke } = await import('./core');
-    expect(await invoke('native_x')).toBe('done');
-    expect(calls.map(c => c.path)).toEqual(['/api/command/native_x', '/api/call/c1', '/api/call/c1']);
+    const running = invoke('native_x');
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await new Promise(done => setTimeout(done, 50));
+    expect(calls).toHaveLength(1);
+    Source.last.send('answered', { call: 'c1' });
+    expect(await running).toBe('done');
+    // The announcement may even be faster than the first answer.
+    Source.last.send('answered', { call: 'c2' });
+    expect(await invoke('native_y')).toBe('early');
+    expect(calls.map(c => c.path)).toEqual(['/api/command/native_x', '/api/call/c1', '/api/command/native_y', '/api/call/c2']);
+  });
+  it('lets previews take turns without holding up anything else', async () => {
+    let open = 0, most = 0; const finish: (() => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.endsWith('thumbnail')) { most = Math.max(most, ++open); await new Promise<void>(done => finish.push(done)); open--; }
+      return new Response('{"value":1}');
+    }));
+    const { invoke } = await import('./core');
+    const all = Array.from({ length: 20 }, () => invoke('native_media_thumbnail', { path: '/a' }));
+    await vi.waitFor(() => expect(open).toBe(6));
+    expect(await invoke('native_backend_status')).toBe(1);
+    const ending = setInterval(() => finish.shift()?.(), 1);
+    expect(await Promise.all(all)).toHaveLength(20); clearInterval(ending);
+    expect(most).toBe(6);
+  });
+  it('tries again when the server was busy, but not for other refusals', async () => {
+    server([503, { error: 'busy' }], [200, { value: 3 }]);
+    const { invoke } = await import('./core');
+    expect(await invoke('native_x')).toBe(3);
+    expect(calls).toHaveLength(2);
+  });
+  it('asks by itself when the announcement got lost', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    server([202, { call: 'c1' }], [200, { value: 1 }]);
+    const { invoke } = await import('./core');
+    const running = invoke('native_x');
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(await running).toBe(1);
   });
   it('passes on the error of a command unchanged and explains a refusal', async () => {
     const { invoke } = await import('./core');

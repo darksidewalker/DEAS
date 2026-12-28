@@ -34,22 +34,45 @@ const here: Record<string, (args: Payload) => Promise<unknown>> = {
   native_media_reveal: args => { download(String(args.path)); return Promise.resolve(null); },
 };
 
-const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
-/** An answer that takes longer is fetched in several requests. The command itself is sent once. */
+/** Calls the server announced as done. Usually the page waits already; an early one is remembered. */
+const done = new Set<string>(), waiting = new Map<string, () => void>();
+on('answered', payload => {
+  const { call } = payload as { call: string };
+  const go = waiting.get(call);
+  if (go) go(); else { done.add(call); if (done.size > 500) done.delete(done.values().next().value!); }
+});
+/** Until the call is announced. The announcement can get lost with the connection, so ask now and then anyway. */
+const announced = (call: string, patience: number) => done.delete(call) ? Promise.resolve() : new Promise<void>(resolve => {
+  const go = () => { clearTimeout(timer); waiting.delete(call); resolve(); };
+  const timer = setTimeout(go, patience);
+  waiting.set(call, go);
+});
+/** A slower answer is fetched later, so that it does not occupy one of the browser's six connections. The command itself is sent once. */
 async function answer(first: Response): Promise<unknown> {
   let body = await first.json() as Payload;
   let status = first.status, misses = 0;
   while (status === 202) {
+    const call = String(body.call);
+    await announced(call, 3000);
     try {
-      const next = await request(`/api/call/${String(body.call)}`, { method: 'POST' });
+      const next = await request(`/api/call/${call}`, { method: 'POST' });
       status = next.status; body = await next.json() as Payload; misses = 0;
-    } catch (error) {
-      if (error instanceof Refused || ++misses > 30) throw error;
-      await pause(Math.min(1000 * misses, 5000));
-    }
+    } catch (error) { if (error instanceof Refused || ++misses > 60) throw error; }
   }
   return body.value;
 }
+
+/** A folder full of pictures asks for hundreds of previews at once. They take turns; all other commands go right away. */
+const PREVIEWS = new Set(['native_media_thumbnail', 'native_media_reference_thumbnail', 'native_media_filmstrip', 'native_media_audio_peaks', 'native_media_metadata']);
+const LANE = 6;
+let running = 0;
+const queue: (() => void)[] = [];
+async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  if (running >= LANE) await new Promise<void>(go => queue.push(go)); else running++;
+  // The place is handed on, not given back, so nobody can slip in between.
+  try { return await work(); } finally { const next = queue.shift(); if (next) next(); else running--; }
+}
+const pause = (ms: number) => new Promise(go => setTimeout(go, ms));
 
 function refusal(error: unknown): unknown {
   if (!(error instanceof Refused)) return text('offline');
@@ -72,9 +95,12 @@ export async function invoke<T = unknown>(command: string, args: Payload = {}): 
   }));
   try {
     await connected();
-    for (;;) {
-      try { return await answer(await post(`/api/command/${command}`, sent)) as T; }
+    for (let busy = 0; ;) {
+      const send = async () => answer(await post(`/api/command/${command}`, sent));
+      try { return await (PREVIEWS.has(command) ? inTurn(send) : send()) as T; }
       catch (error) {
+        // Refused before it began, so it may be sent again.
+        if (error instanceof Refused && error.word === 'busy' && ++busy <= 5) { await pause(500 * busy); continue; }
         if (!(error instanceof Refused) || error.word !== 'confirm') throw refusal(error);
         if (!await askPassword()) throw text('cancelled');
       }

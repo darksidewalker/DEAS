@@ -131,6 +131,7 @@ cargo build --no-default-features --features server --bin deas-server
 cargo test --no-default-features --features server
 ```
 
+- For use, add `--profile local` to `cargo build` or `cargo run`: a debug build makes thumbnails and reads models many times slower.
 - `npm run build:web` builds the interface for it into `dist-web`. Start the server with `--web dist-web`, or put the content into a folder `web` beside the program.
 - In that build the modules in `src/web` take the place of `@tauri-apps/api`. Components keep calling `invoke`, `listen` and `convertFileSrc`. Use `webHost` from `src/lib/host.ts` only to leave out what a browser cannot do.
 - File dialogs work unchanged: `rfd` is replaced too and asks the page that started the command. A command whose file is written after it returned belongs in `WRITES_LATER` in `src/server/dialogs.rs`.
@@ -191,7 +192,7 @@ Internal, for the coming browser interface; scripts should use the [Agent API](A
 
 | Request | Answer |
 | --- | --- |
-| `POST /api/command/<name>` with the arguments as a JSON object | `200 {call, value}`; `422 {call, error, detail}` when the command failed; `202 {call}` after 25 seconds |
+| `POST /api/command/<name>` with the arguments as a JSON object | `200 {call, value}`; `422 {call, error, detail}` when the command failed; `202 {call}` after 40 ms, then the event `answered` when it is done |
 | `POST /api/call/<call>` | The same answer again, or a further `202`. The command never runs twice |
 | `GET /api/events` | Server-sent events `{event, payload}`; `ready` at the start, `missed` after a gap, `dialog` and `download` for the page that started a command |
 | `GET /api/dialogs`, `POST /api/dialog/<id>` | Open questions of this page, and the answer |
