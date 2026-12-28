@@ -24,7 +24,7 @@ After a successful Linux replacement, **DEAS closes and reopens automatically** 
 
 ## GitHub access
 
-At implementation time the GitHub repository is **private**: anonymous release API and browser asset requests return 404. Configure a GitHub token with repository read access through DEAS Provider authorization. The updater reuses native origin-bound `AuthState` credentials only for `https://api.github.com`, including the fixed release-asset API with `Accept: application/octet-stream`; it manually follows validated asset redirects **without any Authorization header**. Public releases can be accessed anonymously. No token is accepted in this updater IPC or logged.
+The GitHub repository is public: app updates and **Update documentation** need no token. A GitHub token saved in DEAS Provider authorization is used when present and only raises GitHub's request limit. The updater reuses native origin-bound `AuthState` credentials only for `https://api.github.com`, including the fixed release-asset API with `Accept: application/octet-stream`; it manually follows validated asset redirects **without any Authorization header**. The documentation archive comes from `codeload.github.com`; that host is accepted for the documentation only, never for an executable. No token is accepted in this updater IPC or logged.
 
 ## Release trust and bounded validation
 

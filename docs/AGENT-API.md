@@ -200,8 +200,11 @@ pixart, hunyuan-dit; 16 — anima, moss-image and 22 more; 32 — minimax-h3, lt
 must divide every canvas edge. A 24×24 picture on anima clears the generic wall and would be
 padded inside the model, so it is refused naming that grid (`Invalid width 24: anima pictures
 sit on a 16-pixel canvas grid…`). The same grid gates `refine`, `inputResize` and `inpaintCrop`
-targets. On minimax-h3's 32-grid, 1280×720 is refused (720 is not 32-aligned); 1280×704
-passes. A family declaring no grid (music, SAM) has no picture canvas, so only the generic
+targets. Beside `inpaintCrop`, `width`/`height` are the source picture's own size and may be any
+8..=8192: only the crop's target is rendered. On minimax-h3's 32-grid, 1280×720 is refused (720 is not 32-aligned); 1280×704
+passes. To get a file of a size off the grid, render the next larger canvas and add `exactSize`:
+`width: 1920, height: 1088, exactSize: {"width": 1920, "height": 1080}` saves exactly 1920×1080
+(half of the surplus is cut on each side). A family declaring no grid (music, SAM) has no picture canvas, so only the generic
 wall applies to it. The law guards every path —
 uploads are measured (PNG/WebP headers) and refused oversize at the upload door; `i2i`
 whose INPUT breaks it is refused at the queue door naming the input dims; `refine`,
@@ -630,7 +633,7 @@ refused BY NAME — the closed set is the one below.
 "tiny" }` — fast decode preview.
 ⚠ HAZARD: the video row's top-level key set is CLOSED (`dials, streamDecode, faceRefine,
 enhancedPreview, latentUpscale, videoPost, sourceVideo, output, loras, options,
-firstFrame, lastFrame, chunks, audioEnhance, multiPass` + reference arrays + `h3` + `frames`/
+firstFrame, lastFrame, chunks, audioEnhance, multiPass, exactSize` + reference arrays + `h3` + `frames`/
 `frameRate` + slots/seed). Sending a key from outside it is refused BY NAME — that is why
 `h3Edit` on a video row says `"…not an intent key the 'i2v' door accepts"`.
 
@@ -1335,6 +1338,7 @@ queue clear` refuses without `--yes`/`--confirm`). Operator/debug doors exist (`
 | `sourceVideo` | [LTX-2 VID] | top-level | the LTX-2 source-video key ONLY — refused BY NAME on every other family |
 | `firstFrame`,`lastFrame` | [VID] | top-level | uploaded input image names; NO family gate at the door |
 | `chunks`,`audioEnhance` | [VID] | top-level | `chunks` an integer 2..=16; `audioEnhance` the stock audio wrapper block |
+| `exactSize` | [IMG, VID] | top-level | `{width, height}`: the size of the saved file, cut from the middle of the rendered canvas. Even numbers, each less than 64 below the row's own `width`/`height`; anything else is refused at the queue naming `exactSize`. The backend needs DEAS's own savers, else the row is refused at prepare |
 | `streamDecode` | [H3 VID, LTX VID, WAN VID] | top-level | `true` only; H3 REQUIRES latent upscale, LTX and WAN admit any full-timeline row — refused BY NAME on other families (e.g. image families: the closed key-set wall). ⚠ the H3 pairing is a PREPARE-side law, not a queue wall: an H3 row that rides `streamDecode` with NO `latentUpscale` queues fine and dies at prepare (the bounded path has no latent to stream without the upscale leg) |
 | `enhancedPreview` | [VID] | top-level | `{model,decoder:"tiny"}` |
 

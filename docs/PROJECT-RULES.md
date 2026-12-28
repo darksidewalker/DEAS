@@ -138,3 +138,39 @@ For changed executable behavior: focused regression tests, relevant full suites,
 Performance is a release gate: measure a reproducible before/after workload where behavior changes, recording hardware/OS/driver, model/runtime versions, settings, warm/cold conditions, latency/throughput and peak RAM/VRAM as applicable. UI/shared-service changes also check idle CPU/memory and responsiveness. A benchmark not run remains unverified; neither unit-test speed nor upstream marketing establishes inference performance.
 
 Record evidence in VERIFICATION.md and update [PLAN.md](PLAN.md): remove delivered items and keep only what is still open. Keep implementation, static validation, fixtures, native interaction, real model quality/performance and Windows/Linux acceptance separate. Documentation-only changes require link/content/diff checks, not costly model runs or a version bump. Commit/push/release only when requested.
+
+## 11. Server mode security
+
+Binding for everything reachable over the network in server mode ([decisions Q27–Q30](PRODUCT-DECISIONS.md#server-mode), [plan B-01](PLAN.md#b-01--host-owned-remote-browser-interface-and-deas-api)). An attacker who gets past the login can start processes and use the GPU, so these are requirements, not recommendations. Implemented; the independent review is open (B-01f).
+
+**Start and transport**
+
+- The server MUST bind `127.0.0.1` by default. Any other address MUST be set explicitly and MUST NOT start without a configured login.
+- Outside loopback, the browser connection MUST be HTTPS: either DEAS's own certificate or a reverse proxy declared together with its exact public origin. Forwarded headers count only from a declared proxy. There is no switch that allows plain HTTP on a public address.
+- No default password. The first start uses a supplied secret or generates a strong one and shows it once. Store only an Argon2id hash.
+
+**Login and requests**
+
+- Sessions are random server-side identifiers in a `__Host-` cookie with `HttpOnly`, `Secure` and `SameSite=Strict`, with expiry, logout and "end all sessions". No secret or session in a URL. Plain loopback use may drop only what HTTP makes impossible.
+- Without a session, only the login page, its assets and a health check without details are reachable. Limit login attempts in a way that does not let a stranger lock the owner out.
+- Every request MUST pass a Host check, and every change and every WebSocket connection an exact Origin check. No CORS opening.
+- Scripts use separate revocable keys, never the browser session. The Agent API stays loopback-only until it meets this section.
+- Bound body sizes, connections, queues and time. Work longer than a proxy's request limit runs as a job with progress, not as one long request.
+
+**Commands, files and network**
+
+- Every native command MUST be classified: *read*, *change*, *host control* (installs, backend lifecycle, credentials) or *desktop only*. An unclassified command is refused, and a test MUST fail when a registered command has no class. *Host control* requires a recent password entry.
+- Paths from the browser are untrusted. Resolve them on the server and confine them to approved roots, including symlinks and the time between check and use. The Tauri asset scope `**` MUST NOT be carried over. Serve files only after this check, with a session, range support and a fixed content type, never as active content on the interface's origin.
+- Credentials can be set, replaced and deleted, but never read back by the browser. Without an OS keyring, they come from mounted secret files or the environment, or from an owner-only file; say which one is in use. Never log them.
+- Requests DEAS makes to a user-supplied address MUST refuse link-local and cloud metadata addresses, after name resolution and on every redirect.
+- ComfyUI stays on loopback and is never published. The first server release has no Comfy tab, because its editor can run whatever the installed nodes allow. If it is offered later, it is off by default and goes through the DEAS login on its own origin.
+
+**Container**
+
+- DEAS and ComfyUI run as a non-root user without capabilities, host mounts or the Docker socket. A start script may run as root only to hand the volume to that user, and drops the rights before DEAS starts. Keys to the hosting account, such as `RUNPOD_API_KEY`, are removed from the environment first. Models, the environment and user data live on volumes; no secrets or model weights in the image.
+- The image is replaced to update DEAS; the in-app self-update is off there. Pin base images by digest.
+
+**Evidence**
+
+- Each rule needs a negative test: the forbidden request is sent and refused. Cover foreign Origin and Host, missing and expired sessions, path traversal and symlinks, unlisted commands, metadata addresses and unsafe start settings.
+- A separate security review of the finished slice comes before documentation calls public exposure supported. Until then it is experimental.

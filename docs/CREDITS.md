@@ -42,6 +42,10 @@ this patch. The implementation uses DEAS's native model, download and metadata s
 | Project | Role | Source / notices |
 | --- | --- | --- |
 | Tauri and Rust ecosystem | Native shell, IPC and native services | [Tauri](https://tauri.app/), [Rust](https://www.rust-lang.org/), exact crates in `src-tauri/Cargo.lock` |
+| argon2, getrandom | Password hashing (Argon2id) and randomness, server build only | [argon2 0.6.0](https://crates.io/crates/argon2), [getrandom 0.4.3](https://crates.io/crates/getrandom); exact versions in `src-tauri/Cargo.lock` |
+| hyper, hyper-util, tokio-rustls | HTTP server and TLS for `deas-server` (B-01), server build only | [hyper 1.12.0](https://crates.io/crates/hyper), [hyper-util 0.1.21](https://crates.io/crates/hyper-util), [tokio-rustls 0.26.6](https://crates.io/crates/tokio-rustls); exact versions in `src-tauri/Cargo.lock` |
+| Debian, Node, Rust base images | Container stages for `deas-server`, pinned by digest | `node:22-trixie-slim`, `rust:1.97-trixie`, `debian:trixie-slim` in [`container/Dockerfile`](../container/Dockerfile) |
+| Caddy | Example HTTPS proxy in front of the server (not bundled, not required) | [Caddy](https://caddyserver.com); see [Server](SERVER.md) |
 | zip-rs (`zip`) | Bounded native draft ZIP import/export; Stored/Deflate only | [zip-rs](https://github.com/zip-rs/zip2), MIT; exact dependency in `src-tauri/Cargo.lock` |
 | rusqlite (bundled SQLite) | Read-only access to Prompt Forge's tag and character databases | [rusqlite](https://github.com/rusqlite/rusqlite), MIT; [SQLite](https://sqlite.org/) is public domain |
 | PromptForge | The native image-model Prompt Forge: prompt files, tool definitions and guidance documents (exported verbatim into `forge-data/forge-pack.json`, which records the source commit) the ported canon, tool-loop, revision, randomizer and clean-up logic in `src-tauri/src/forge/`, and the builder's layout and camera/light tile drawings in `src/features/forge/`; the Randomizer vocabulary (`forge-data/randomizer.json`) comes from the owner's Total Chaos Randomizer workflow via PromptForge | [PromptForge-Public](https://github.com/yoimtrashgaming-prog/PromptForge-Public) |

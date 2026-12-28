@@ -22,7 +22,10 @@ repaint.
 `maskBlur` (top-level, int 0..31) softens the edge.
 `inpaintCrop` (top-level) is a crop OBJECT
 `{"x":…,"y":…,"width":…,"height":…,"targetWidth":…,"targetHeight":…}` — a boolean is
-refused naming those six keys; canvas-gated. Tested:
+refused naming those six keys; the target is canvas-gated. A source off the model's grid (1920×1080
+on a 16-grid) needs it: crop the whole picture with the next grid size as target
+(`x:0, y:0, width:1920, height:1080, targetWidth:1920, targetHeight:1088`) and keep the source's own
+size in `dials`. The result is saved at 1920×1080. Tested:
 
 ```json
 POST /v1/queue

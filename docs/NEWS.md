@@ -1,5 +1,14 @@
 # News
 
+## 0.4.38 (unreleased)
+
+- **DEAS as a server, experimental.** The same interface in your browser, without a desktop window — also as a container, prepared for RunPod. One password, one person. The security review is still open, so keep it behind an SSH tunnel for now. See [Server](SERVER.md).
+- **Mimics.** Throw a video in, get its movement out: your own characters move the same way, without copying the person, clothes or room. Nothing is trained. Needs node pack 0.5.96 (**Backend → Upgrade**).
+- **Inpaint takes any picture size**, for example 1920×1080. The saved picture keeps exactly its size.
+- **Seamless chains go on from the first changed scene** instead of starting over, and *Make from here* makes a scene and the ones after it.
+- **Exact sizes in more places:** the Grid wizard, saved clips, projects and the Agent API.
+- **Update documentation works again** and needs no GitHub token.
+
 ## 0.4.37
 
 - **Security fix, please update.** A website open in your browser could send commands to the DEAS backend, for example start jobs or overwrite input files. Now only DEAS itself is accepted. Restart the backend once and update the node pack with **Backend → Upgrade**.

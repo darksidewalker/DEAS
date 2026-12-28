@@ -2,6 +2,17 @@
 
 Tauri 2 embeds the React production output from `../dist` in a native binary named `deas`. Rust owns the native provisioning orchestration directly; no Go installer sidecar is launched. Existing ComfyUI connections remain read-only. The native installer is a limited Linux/Windows x86_64 CPU/NVIDIA baseline and a Windows ARM64 NVIDIA-only baseline (Windows runtime installation not yet accepted), not full Go-installer parity.
 
+## Server host (B-01)
+
+The same Rust services also run without a window as `deas-server` (`src/server_main.rs`), with the same interface in the browser (`src/web/`, built by `npm run build:web` into `dist-web`). The Cargo features `desktop` (default) and `server` exclude each other; in the server build `headless/` takes the place of the `tauri` crate and offers only what the services use, so shared code keeps writing `tauri::AppHandle`, `tauri::State` and `#[tauri::command]`. Shared start/stop lives in `src/host.rs` (`manage_services!`, `start`, `stop`) so both hosts get it; the server-only code is in `src/server/` (HTTP, login, command classification in `commands.rs`, path checks in `paths.rs`, dialogs, events). Build/test it with:
+
+```sh
+cargo build --no-default-features --features server --bin deas-server
+cargo test --no-default-features --features server
+```
+
+Every new `#[tauri::command]` must be classified in `src/server/commands.rs` (a test enforces it). See [Server](../docs/SERVER.md) and [Development: server build](../docs/DEVELOPMENT.md#server-build-without-a-window).
+
 ## Verify and build
 
 From the repository root, build the frontend first with `npm run build`. Then:

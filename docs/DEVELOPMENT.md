@@ -143,7 +143,7 @@ cargo test --no-default-features --features server
 - On Linux the program needs `libdbus-1`, which the shared keyring code links. The server does not use a keyring.
 - The settings tests refuse a world-writable temporary folder; set `TMPDIR` to a private one if they name `/tmp`.
 
-How to run and secure it: [Server](SERVER.md). The container image is built with `docker build -f container/Dockerfile -t deas-server .`; renew the pinned base images there from time to time.
+How to run and secure it: [Server](SERVER.md). The container image is built with `docker build -f container/Dockerfile -t deas-server .`; renew the pinned base images there from time to time. Built text files over 1 KiB are served gzip-compressed when the browser accepts it (`src/server/web.rs`); the uncompressed file is the fallback.
 
 ### HTTP interface
 

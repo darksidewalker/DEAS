@@ -6,6 +6,8 @@ Read [the accepted product/architecture decisions](docs/PRODUCT-DECISIONS.md) fo
 
 Anonymization and secret policy is binding for every commit, branch, tag and release note: no real machine names, accounts, LAN/WAN addresses, personal paths, contributor e-mails, hardware product identities or credentials — public history uses fixed pseudonyms. Read [the anonymization and secret policy](docs/ANONYMIZATION.md) and run `scripts/anonymization_gate.sh` (pre-push hook) before publishing; the owner's deny list lives outside this repository by design.
 
+For anything reachable over the network in server mode, follow the [server mode security rules](docs/PROJECT-RULES.md#11-server-mode-security).
+
 For any ComfyUI integration, also follow [the project-local ComfyUI rules](docs/COMFYUI-RULES.md) and [execution ownership](docs/EXECUTION-CONTRACT.md).
 
 Every feature/plugin/tab requires maintained user documentation in repository-root `docs/`, updated with its implementation. Use English for authored repository prose, source comments, documentation and test reports, including ignored artifact reports; preserve the intended languages of localized UI resources and verbatim captured user/runtime evidence. Keep changelog, news and credits in dedicated documents there. The README is only a brief overview, essential installation/start instructions, representative assets and links to the detailed docs; follow the documentation section of the project rules.
