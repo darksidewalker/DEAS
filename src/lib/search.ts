@@ -236,6 +236,7 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: studio, studioTab: 'forge', tab: 'studio.tab.forge', section: 'studio.tab.forge', label: 'forge.negative', target: '[data-forge-negative]', aliases: ['prompt'] },
   { view: studio, studioTab: 'forge', tab: 'studio.tab.forge', section: 'studio.tab.forge', label: 'forge.creativity', target: '[data-forge-ladder="creativity"]', aliases: ['temperature', 'level'] },
   { view: studio, studioTab: 'forge', tab: 'studio.tab.forge', section: 'studio.tab.forge', label: 'forge.detail', target: '[data-forge-ladder="detail"]', aliases: ['length', 'level'] },
+  { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.tab.forge', label: 'forge.button', target: '[data-forge-open-negative]', aliases: ['prompt forge', 'hammer', 'rewrite negative'] },
   // Chat
   { view: studio, studioTab: 'chat', tab: 'studio.tab.chat', section: 'studio.tab.chat', label: 'chat.message', target: '[data-chat-input]', aliases: ['prompt', 'ask'] },
   { view: studio, studioTab: 'chat', tab: 'studio.tab.chat', section: 'studio.tab.chat', label: 'chat.retry', target: '[data-chat-retry]', aliases: ['regenerate', 'again', 'redo', 'reroll', 'wrong answer'], reason: 'chat.retryReason' },

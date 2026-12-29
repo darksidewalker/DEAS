@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { expect, test, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { Workbench } from './Workbench';
+import type { ForgeFieldRequest } from '../forge/ForgeButton';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels,writeModelFamilies } from '../../lib/models';
@@ -1255,4 +1256,26 @@ test('bulk select all includes mislabeled SD LoRAs under an Anima checkpoint eve
  const tools=screen.getByRole('button',{name:'Done selecting'}).closest('.media-toolbar')!;expect(within(tools as HTMLElement).getByRole('button',{name:'Select matching label'})).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'Done selecting'}));expect(screen.getByLabelText('Hide other families')).toHaveProperty('checked',true);expect(screen.queryByRole('button',{name:wrong[0].name})).toBeNull();
  expect(scanModels).toHaveBeenCalledTimes(1);expect(writeModelFamilies).not.toHaveBeenCalled();expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
+test('the prompt hammer always links to the Prompt Forge tab, also for families without an H3 context',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'sdxl/base.safetensors',path:'/m/checkpoints/sdxl/base.safetensors',size:1,info:null,family:'sdxl'}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ const requests:ForgeFieldRequest[]=[];
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}} onOpenPromptForge={request=>{requests.push(request!);}}/></I18nProvider>);
+ const hammer=document.querySelector('.wb-prompt-actions [data-forge-open]')!;
+ expect(hammer.classList.contains('forge-link')).toBe(true);
+ expect(document.querySelector('.forge-pop')).toBeNull();
+ fireEvent.click(hammer);
+ expect(requests.map(r=>r.field)).toEqual(['positive']);
+ expect(document.querySelector('.forge-pop')).toBeNull();
+ // The negative field carries its own hammer, requesting the negative field.
+ const negative=document.querySelector('[data-forge-open-negative]')!;
+ expect(negative.classList.contains('forge-link')).toBe(true);
+ fireEvent.click(negative);
+ expect(requests.map(r=>r.field)).toEqual(['positive','negative']);
+ // The detached prompt window carries the same link, not a second popover.
+ fireEvent.click(screen.getByRole('button',{name:'Expand Prompt into a floating editor'}));
+ expect(document.querySelectorAll('.forge-hammer.forge-link')).toHaveLength(3);
+ expect(document.querySelector('.forge-pop')).toBeNull();
 });

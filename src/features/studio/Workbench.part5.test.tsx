@@ -1,5 +1,7 @@
 import { aceControl, aceModel, aceNodes, aceVariants, adopt, askConfirm, askDialog, assignRole, beginnerView, changeAceModel, choosePipe, clickMedia, closeRoles, collection, dock, dropHistoryReference, evidence, heldJob, historicalImage, imageModels, ltxModels, markOf, mediaEntries, menuOf, mountAce, mountMusic, music, musicEvidence, musicJob, musicNodes, navJobs, openHistoryRecord, pipe, projectFixture, recentHistoryRecord, referenceModels, referenceNodes, refsEvidence, roleFile, roleVideoFixture, sessionModel, sessionModels, sessionSettings, settingsDrop, stopAll, videoEvidence, yue2Models } from './Workbench.testHarness';
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ForgeFieldRequest } from '../forge/ForgeButton';
 import { expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Workbench } from './Workbench';
@@ -2299,4 +2301,28 @@ test('a song file shows its settings and brings them back ready to run, also ACE
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalled());
  const {outputPrefix:_a,...same}=intent,{outputPrefix:_b,...sent}=vi.mocked(runWorkbenchJob).mock.calls.at(-1)![1] as unknown as Record<string,unknown>;
  expect(sent).toEqual(same);
+});
+
+test('the music hammers link to the Prompt Forge tab and send their result back to Style and Lyrics',async()=>{
+ const view=await mountMusic('Music (Text to Music)');
+ vi.mocked(invoke).mockImplementation(async(command,args)=>command==='native_forge'?(args as {route:string}).route==='models'?{models:[{id:'m',label:'M'}],errors:{},creativity:[],shot_counts:[],default_shots:'Auto'}:{prompt:'ambient piano, slow',saw_images:0}:command==='native_llm_read'?{provider:'ollama',baseUrl:'http://127.0.0.1:11434'}:command==='native_forge_write'?{segments:[{label:'Positive prompt',body:'ambient piano, slow'}],refused:false,prompt:'ambient piano, slow',negative:null,characters:[],tools:[],rounds:0,warnings:[],fixes:[]}:command==='native_media_star_status'?{starred:false,unavailable:null}:command==='native_jobs_history'?{schemaVersion:1,records:[],readOnly:false,error:null}:{path:(args as {path?:string})?.path??'/env/ComfyUI/input',parent:'/env',entries:mediaEntries,truncated:false});
+ const requests:ForgeFieldRequest[]=[];
+ const Harness=()=>{
+  const [host,setHost]=useState<HTMLDivElement|null>(null);
+  const [request,setRequest]=useState<ForgeFieldRequest|null>(null);
+  return <><Workbench endpoint="http://127.0.0.1:7801" root="/env" roots={{models:'/m',input:'/env/ComfyUI/input',output:'/env/ComfyUI/output'}} forgeHost={host} forgeActive onOpenPromptForge={r=>{requests.push(r!);setRequest(r??null);}} forgeRequest={request}/><div ref={setHost}/></>;
+ };
+ view.rerender(<I18nProvider><Harness/></I18nProvider>);
+ fireEvent.change(music().style,{target:{value:'old style'}});
+ fireEvent.click(document.querySelector('[data-music-field="style"] [data-forge-open]')!);
+ expect(requests[requests.length-1]).toMatchObject({field:'style',brief:'old style'});
+ await screen.findByRole('textbox',{name:'Idea or prompt to enhance'});
+ expect(screen.getByRole('textbox',{name:'Idea or prompt to enhance'})).toHaveProperty('value','old style');
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Write'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Write'}));
+ await screen.findByRole('textbox',{name:'Result'});
+ fireEvent.click(screen.getByRole('button',{name:'Use new prompt'}));
+ await waitFor(()=>expect(captureStudioSettings()['studio.run.music.style']).toBe('ambient piano, slow'));
+ fireEvent.click(document.querySelector('[data-music-field="lyrics"] [data-forge-open]')!);
+ expect(requests[requests.length-1]).toMatchObject({field:'lyrics'});
 });

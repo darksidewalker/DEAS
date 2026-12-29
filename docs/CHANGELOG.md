@@ -2,6 +2,9 @@
 
 ## 0.4.38 (unreleased)
 
+- **Fixed: the prompt hammer no longer behaves differently per model family.** It opened its own small write window for images and the other families, and jumped to the Prompt Forge tab only for MiniMax H3 video. It now always opens the Prompt Forge tab — the H3 Director forge for video, the standalone writer otherwise — both from the prompt field and from the detached prompt window.
+- **Changed: the Prompt Forge tab sends its result back to the field the hammer was clicked on.** Positive and negative prompts, the music Style and Lyrics fields (with the ACE-Step Caption/Lyrics segments and their Metadata) and the continuity planner's steps each carry their own hammer link; the tab hosts that field's writer seeded with the field's text, and *Apply* puts the result back where it came from. The negative prompt gets a hammer for the first time.
+
 - **Fixed: making the figures again no longer throws the unsaved Mimic away.** The figures already shown stay visible, with their name and movement, while the new ones work; they are only replaced when the new ones are done, so a failed or stopped redraw can still be finished and saved.
 
 - **Fixed: the Speed choice no longer flips from Fast to Normal when a past run is reused or the checkpoint or pipeline is changed.** A run that used the default Fast recorded no Speed in its history, and restoring that run forced Normal over the live choice. A record without a Speed now leaves the current choice and the family default untouched, while a run that set Fast or Overdrive still restores it.

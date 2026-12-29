@@ -11,7 +11,7 @@ vi.mock('./lib/downloads',async original=>({...await original<typeof import('./l
 vi.mock('./features/forge/PromptForge',()=>({PromptForge:()=> <div data-standalone-forge>Standalone writer</div>}));
 vi.mock('./features/studio/Workbench',()=>({Workbench:({onOpenPromptForge,onH3ForgeAvailable,forgeHost}:WorkbenchProps)=>{
  useEffect(()=>onH3ForgeAvailable?.(true),[onH3ForgeAvailable]);
- return <><button onClick={onOpenPromptForge}>Open H3 Forge</button>{forgeHost&&createPortal(<input aria-label="Retained H3 draft" defaultValue="draft"/>,forgeHost)}</>;
+ return <><button onClick={()=>onOpenPromptForge?.()}>Open H3 Forge</button>{forgeHost&&createPortal(<input aria-label="Retained H3 draft" defaultValue="draft"/>,forgeHost)}</>;
 }}));
 afterEach(()=>{cleanup();localStorage.clear();});
 
