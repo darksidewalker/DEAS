@@ -122,16 +122,16 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
   };
   const start = async (what: Job['what'], work: () => Promise<void>) => {
     if (job || !backend) return;
-    setError(''); setCancelled(false); setSaved(null); setJob({ what, state: 'sending' });
+    setError(''); setCancelled(false); setJob({ what, state: 'sending' });
     try { await work(); } catch (e) { if (alive.current) show(e); } finally { if (alive.current) setJob(null); }
   };
   const ended = (s: { state: string; error?: string } | null) => { if (!s) return; if (s.state === 'failed') show(s.error ?? ''); else setCancelled(true); };
   const draw = () => start('figures', async () => {
     if (!source) return;
-    setFigures(null);
+    // The figures already shown stay until the new ones are done: a failed or stopped redraw must not throw the unsaved one away.
     const { promptId, seconds } = await makeFigures(backend, { path: source.path, ...part, people, style, marks: markSelection(marks), detail });
     const s = await follow('figures', promptId, () => refModDecodeStatus(backend, promptId));
-    if (s?.state === 'done') { const index = s.files.findIndex(f => f.media === 'video'), file = s.files[index]; if (file) setFigures({ promptId, index, path: file.path, seconds, people, style }); else show('MIMIC_GONE'); }
+    if (s?.state === 'done') { const index = s.files.findIndex(f => f.media === 'video'), file = s.files[index]; if (file) { setFigures({ promptId, index, path: file.path, seconds, people, style }); setSaved(null); } else show('MIMIC_GONE'); }
     else ended(s);
   });
   const save = () => start('save', async () => {

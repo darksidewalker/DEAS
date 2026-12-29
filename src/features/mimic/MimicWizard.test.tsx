@@ -97,6 +97,20 @@ it('another part, count or style throws the shown figures away, so nothing is sa
   await waitFor(() => expect(calls('native_mimic_figures').at(-1)?.request).toMatchObject({ style: 'clay', detail: 'smooth' }));
 });
 
+it('a redraw keeps the unsaved figures until the new ones are done, so a failed redraw loses nothing', async () => {
+  mount(); await choose();
+  await waitFor(() => expect(get('draw').disabled).toBe(false));
+  fireEvent.click(get('draw'));
+  await waitFor(() => expect(get('figures')).toBeTruthy(), { timeout: 4000 });
+  figureStates = [{ state: 'running' }, { state: 'failed', error: 'Nobody was found in this part of the video. Choose …' }];
+  fireEvent.click(get('draw'));
+  // While the new figures work, the first ones are still there to see and to finish.
+  await waitFor(() => expect(get('stop').disabled).toBe(false));
+  expect(get('figures')).toBeTruthy(); expect(get('save')).toBeTruthy();
+  await waitFor(() => expect(get('error').textContent).toContain('people are clearly visible'));
+  expect(get('figures')).toBeTruthy(); expect(get('save').disabled).toBe(false);
+});
+
 it('says what is missing and offers only the models of the chosen style', async () => {
   ready = { ...all, models: { body: null, surface: null, people: 's.safetensors' } };
   mount(); await choose('body');
