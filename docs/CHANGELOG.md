@@ -3,7 +3,7 @@
 ## 0.4.38 (unreleased)
 
 - **Fixed: the prompt hammer no longer behaves differently per model family.** It opened its own small write window for images and the other families, and jumped to the Prompt Forge tab only for MiniMax H3 video. It now always opens the Prompt Forge tab — the H3 Director forge for video, the standalone writer otherwise — both from the prompt field and from the detached prompt window.
-- **Changed: the Prompt Forge tab sends its result back to the field the hammer was clicked on.** Positive and negative prompts, the music Style and Lyrics fields (with the ACE-Step Caption/Lyrics segments and their Metadata) and the continuity planner's steps each carry their own hammer link; the tab hosts that field's writer seeded with the field's text, and *Apply* puts the result back where it came from. The negative prompt gets a hammer for the first time.
+- **Changed: the Prompt Forge tab sends its result back to the field the hammer was clicked on.** Positive and negative prompts, the music Style and Lyrics fields (with the ACE-Step Caption/Lyrics segments and their Metadata) and the continuity planner's steps each carry their own hammer link; the tab hosts that field's writer seeded with the field's text, and *Apply* puts the result back where it came from. The negative prompt gets a hammer for the first time. The retained forge host stays visible for the other families too, so the tab never opens blank.
 
 - **Fixed: making the figures again no longer throws the unsaved Mimic away.** The figures already shown stay visible, with their name and movement, while the new ones work; they are only replaced when the new ones are done, so a failed or stopped redraw can still be finished and saved.
 
