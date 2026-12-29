@@ -2,6 +2,10 @@
 
 ## 0.4.38 (unreleased)
 
+- **Fixed: making the figures again no longer throws the unsaved Mimic away.** The figures already shown stay visible, with their name and movement, while the new ones work; they are only replaced when the new ones are done, so a failed or stopped redraw can still be finished and saved.
+
+- **Fixed: the Speed choice no longer flips from Fast to Normal when a past run is reused or the checkpoint or pipeline is changed.** A run that used the default Fast recorded no Speed in its history, and restoring that run forced Normal over the live choice. A record without a Speed now leaves the current choice and the family default untouched, while a run that set Fast or Overdrive still restores it.
+
 - **Added: DEAS as a server (experimental).** The same Rust services and the same interface run without a window as `deas-server`, with a login, in the browser — also as a container image, prepared for RunPod but not tried there yet. The independent security review (B-01f) is still open, so do not publish it to the open internet yet; an SSH tunnel is the safest way in. In the container, API keys can come from the environment or secret files instead of the browser. Slow commands no longer hold up the interface: with 300 new previews being made, a status answer took 0.02 s instead of 16 s. See [Server](SERVER.md).
 - **Fixed: the very first start now saves its log.** The data folder is created before the log is attached, so the first session is written to `deas-log.jsonl` like every later one.
 - **Changed: a seamless chain is made again only from its first changed scene (Movie Maker, MiniMax H3).** One changed, failed or *Remake* scene used to make the whole chain again. Now the finished scenes before it stay, and DEAS goes on from the last of them. *What this run will do* names them. The whole chain is still made when the saved checkpoint is gone, when the picture size or the kind of inputs changed, or with the aspect ratio *Auto*.

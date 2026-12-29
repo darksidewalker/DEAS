@@ -2689,7 +2689,7 @@ const promptTools=forgeContext&&<>
   // A source pipeline's canvas follows its (not yet chosen) source, so the size is pinned with aspect Auto as before.
   if(['i2i','i2v','v2v','ref2v'].includes(value.pipeline)){const size=intent.exactSize??intent;setWidth(size.width);setHeight(size.height);setResolution(intent.exactSize?'exact':'fixed');setAspect('auto');}
   else restoreCanvas(intent.width,intent.height,historyFamily,intent.exactSize);
-  setLoras((intent.loras??[]).map(l=>({...l,enabled:true})));setOptions({...value.options,outputNaming:outputNamingTemplate(optionsPref.outputNaming)});
+  setLoras((intent.loras??[]).map(l=>({...l,enabled:true})));setOptions(old=>({...old,...value.options,speed:value.options.speed??old.speed,outputNaming:outputNamingTemplate(optionsPref.outputNaming)}));
   setDialRows(fromDials(isVideoIntent(intent)&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?intent.dials:undefined));
   if(isImageIntent(intent)){
    const id=intent.family??intent.diffusion?.family;if(id&&id in imageDialFamilies)setImageDials(old=>({...old,[id]:fromDials(intent.dials)}));

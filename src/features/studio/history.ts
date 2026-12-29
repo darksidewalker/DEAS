@@ -114,8 +114,8 @@ function restorableAce(intent:AceStepMusicIntent):boolean {
  return true;
 }
 
-/** Options controls of a run's model patches; `none` of a patch is its own off value. */
-export const patchesOf=(o:RunOptions|undefined)=>({speed:o?.speed??'' as const,attention:o?.attention?`a:${o.attention}`:o?.sage?`s:${o.sage}`:'',cache:o?.cache?.node??'' as const,threshold:o?.cache?.threshold??defaultOptions.threshold,compile:o?.compile??'',vae:o?.vaeTile?'tiled' as const:'full' as const,tile:o?.vaeTile??defaultOptions.tile});
+/** Options controls of a run's model patches; `none` of a patch is its own off value. Speed is only carried when the run set one: an intent records `fast`/`overdrive` but never `''` (a Normal run and a Fast run on a backend without the node both leave it out), so a silent record must not overwrite the live choice or the family default with Normal. */
+export const patchesOf=(o:RunOptions|undefined)=>({...(o?.speed?{speed:o.speed}:{}),attention:o?.attention?`a:${o.attention}`:o?.sage?`s:${o.sage}`:'',cache:o?.cache?.node??'' as const,threshold:o?.cache?.threshold??defaultOptions.threshold,compile:o?.compile??'',vae:o?.vaeTile?'tiled' as const:'full' as const,tile:o?.vaeTile??defaultOptions.tile});
 /** YuE2 records name no components (all-in-one checkpoint) or exactly the encoder and VAE of its separate files. */
 const restorableYueFiles=(d:unknown):boolean=>d===undefined||!!d&&typeof d==='object'&&Object.keys(d).length===2&&['textEncoder','vae'].every(k=>{const v=(d as Record<string,unknown>)[k];return typeof v==='string'&&!!v.trim();});
 /** Pure authoring projection; deliberately performs no discovery, uploads or execution. */

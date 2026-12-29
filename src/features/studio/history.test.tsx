@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { historicalRows, historyInputSelectionContext, historyRestore, readHistory, readHistoryForMedia, type HistoryRecord, type RestoreContext } from './history';
 import { faceRefineStillNodes } from '../../lib/sam3';
-import { defaultVideoOutput } from '../../lib/videoIntent';
+import { defaultVideoOutput, type VideoIntentV1 } from '../../lib/videoIntent';
 import type { JobIntent } from '../../lib/jobs';
 import builtinFamilies from '../../families/builtin.json' with { type: 'json' };
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:vi.fn(()=>true)}));
@@ -91,6 +91,16 @@ test('history mapper preserves immutable exact seed, canvas, options, LoRAs and 
  expect(restore.options).toMatchObject({attention:'a:sdpa',cache:'EasyCache',threshold:0.03,compile:'inductor',vae:'tiled',tile:1536,outputNaming:'%type%/%date_yyyy-mm-dd%/%time%-%seed%-%model%',output:{imageFormat:'webp',imageCompression:83}});
  expect(restore.references).toEqual([{name:'second.png',strength:0.2},{name:'first.png',strength:0.9}]);
  restore.references.reverse();expect(JSON.stringify(original)).toBe(before);
+});
+
+test('a video record that carried no Speed restores none, so the family default survives instead of Normal',()=>{
+ const clip:VideoIntentV1={recipeId:'video-generation',version:1,positivePrompt:'a clip',negativePrompt:'blur',model:'exact.safetensors',textEncoder:'clip.safetensors',vae:'vae.safetensors',family:'minimax-h3',seed:7,width:1344,height:768,steps:8,cfg:1,sampler:'euler',scheduler:'normal',frames:226,frameRate:24,outputPrefix:'raw/video/clip',output:{...defaultVideoOutput},h3:{mode:'T2VA',audioVae:'vae.safetensors',shiftVideo:10,shiftAudio:3,references:[]}};
+ const ctx={...context,models:[{name:'exact.safetensors',family:'minimax-h3'}],allow:{...context.allow!,nodes:[...context.allow!.nodes,'BlockSparseAttention','DEAS_OverdriveGrow'],checkpoints:['exact.safetensors']}};
+ // An intent records fast/overdrive but never '' (a Normal run and a Fast run on a node-less backend both omit it),
+ // so a silent record must not invent a Normal that would overwrite the live Fast choice.
+ expect(historyRestore(record(clip),ctx).options.speed).toBeUndefined();
+ expect(historyRestore(record({...clip,options:{speed:'fast'}}),ctx).options.speed).toBe('fast');
+ expect(historyRestore(record({...clip,options:{speed:'overdrive'}}),ctx).options.speed).toBe('overdrive');
 });
 test.each(['qwen-image-2.1','krea-2','moss-image'] as const)('native reference mapper retains method/order without inventing strengths for %s',method=>{
  const restored=historyRestore(record({...image,nativeImageReference:{method,images:['second.png','first.png']}}),{...context,models:[{name:image.checkpoint,family:method}]});
