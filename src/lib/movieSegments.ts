@@ -3,6 +3,7 @@
  * REF2VA with the shot's cast pictures as references — and records the finished clip on the manifest. Only shots that start a new take
  * (a cut) are handled; continued shots need H3 Continuity and are reported as not supported yet. Nothing here runs anything.
  */
+import { movieFileStem } from './movieManifest.ts';
 import { completeItem, failItem, sceneDials, sceneFamily, sceneLoras, songMode, MOVIE_LIMITS, type MovieItem, type MovieManifest, type SceneRefMod } from './movieManifest.ts';
 import { actualSeconds } from './movieStory.ts';
 import { singsIn, sungLines } from './movieSong.ts';
@@ -208,9 +209,11 @@ export function shotHandoff(m: MovieManifest, segmentId: string, defaultModel: {
   const audio = track && (!songMode(m) || singsIn(m, shot)) ? shotAudio(m, shot, pictures, track, toSrc) : undefined;
   if (audio && 'blocked' in audio) return audio;
   const pipeline = audio && parts.pipeline !== 'ref2v' ? 'ref2v' : parts.pipeline;
+  const stem = movieFileStem(m, shot);
   return {
     skipped: 0,
     handoff: {
+      ...(stem ? { movieNames: [stem] } : {}),
       wizard: 'movie', strategy: shot.id, pipeline, source: 'movie', model,
       ...(parts.frames ? { frames: parts.frames } : {}), ...(parts.videoRefs ? { videoRefs: parts.videoRefs } : {}), ...(parts.source ? { sourceVideo: parts.source } : {}), ...(ltx ? { mixed: true as const } : {}), ...(parts.sourceStrength !== undefined ? { sourceStrength: parts.sourceStrength } : {}),
       positive: withTriggers(shotPrompt(m, shot), sceneLoras(m, shot)), ...movieCanvas(m), ...renderSampling(m, shot, ltx ?? SHOT_FAMILY, model.name, defaultModel.name), seconds: shot.seconds, ...(ltx ? { fps: 24 } : { dials: sceneDials(m, shot), refmods }), run, ...(loras.length ? { loras } : {}), ...(audio ? audio : {}),

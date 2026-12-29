@@ -81,6 +81,10 @@ The planned Promo/Trailer wizard is tracked in the [plan](PLAN.md#ux-22--dark-wi
 
 ## Movie Maker
 
+### Scene filenames
+
+Set the optional filename pattern on the movie or override it on one scene. For example, **scene_%scene%_%seed%** gives a scene titled **31A Road** the stem **scene_31A_123** when generated with seed 123. **%scene%** takes a leading scene number with an optional letter, falling back to the position. **%take%** always uses the current position, starting at 01. Continuous shots resolve separately. Use ASCII letters, numbers, underscores and hyphens, without paths or extensions. Clear the override to inherit the movie pattern. Clear both to use Studio naming. Changes affect future generation only. Studio retains the output folder, counter and format.
+
 **Movie Maker** (in the wizard list) makes a film or a music video. Since 0.4.36 it leads you through it:
 
 1. **What do you want to make?** *Film from an idea*, *Music video* or *Film from my pictures*. The choice only decides what you are asked for; *Make something else* changes it as long as there are no scenes.

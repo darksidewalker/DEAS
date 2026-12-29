@@ -1,4 +1,5 @@
 {
+  "studio.run.nameStage": "Ajouter le mode d’agrandissement au nom du fichier",
   "studio.run.streamDecode.label": "Décodage/export en flux",
   "studio.run.streamDecode.hint": "Limite la RAM des pixels décodés en diffusant la vidéo ; avec un agrandissement TVE par modèle ou RelayVSR (RIFE en option), c’est la sortie traitée qui est diffusée à partir des images décodées. Ne limite pas la mémoire du modèle, de l’agrandisseur ou de l’audio. VAE vidéo causal standard et lot de 1 uniquement.",
   "studio.run.streamDecode.requires": "Activez d’abord l’agrandissement latent H3 ou Regenerate, ou un agrandissement TVE par modèle ou RelayVSR.",

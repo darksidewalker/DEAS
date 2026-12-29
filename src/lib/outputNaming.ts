@@ -1,3 +1,22 @@
+export const namingStages = ['spatial','latent','regenerate','model','resize','relay','rtx'] as const;
+export type NamingStage = typeof namingStages[number];
+export type NamingPrefs = Partial<Record<NamingStage, boolean>>;
+export const isNamingPrefs = (v: unknown): v is NamingPrefs => !!v && typeof v === 'object' && !Array.isArray(v)
+  && Object.entries(v).every(([k,b]) => namingStages.some(x => x === k) && typeof b === 'boolean');
+
+export function namingOptions(prefs?: NamingPrefs) {
+  const nameStages = namingStages.filter(key => prefs?.[key]);
+  return nameStages.length ? { nameStages } : {};
+}
+
+/** Replace just the leaf. The scene cannot redirect Studio to another directory. */
+export function movieOutput(prefix: string | null, stem: string | undefined, seed: number) {
+  if (!prefix || !stem) return prefix;
+  const leaf = stem.replaceAll('%seed%', String(seed));
+  const result = prefix.slice(0, prefix.lastIndexOf('/') + 1) + leaf;
+  return /^[a-z0-9_-]+$/i.test(leaf) && safeOutputPrefix(result) ? result : null;
+}
+
 export const defaultOutputNaming='%type%/%date_yyyy-mm-dd%/%time%-%seed%-%model%';
 
 /** Names use only `-` separators: the retired underscore date token upgrades in place, the rest of a user template stays. */

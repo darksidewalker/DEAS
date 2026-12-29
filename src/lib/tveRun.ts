@@ -1,3 +1,4 @@
+import { namingOptions } from './outputNaming.ts';
 import type { TveBuiltPlan } from './tvePlan';
 import { UNKNOWN_READS, type JobStatus } from './jobs';
 import type { FinishQuality, FinishRequest, FinishStatus, FinishWatermark } from './tveFinish';
@@ -130,6 +131,7 @@ export async function runPlan(
         frameRate: Number((info.fpsNumerator / info.fpsDenominator).toFixed(3)),
         seed: deps.seed(),
         videoPost: vp,
+        ...namingOptions(step.item.enhance?.nameStages),
         output: ctx.output,
         // A cut is enhanced as just that range, so the GPU never processes discarded frames and no
         // extra encode happens before enhancement (P-09d).

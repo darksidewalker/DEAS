@@ -1,4 +1,8 @@
 {
+  "wizards.movie.filePattern": "Scene filename pattern",
+  "wizards.movie.fileStem": "Filename override",
+  "wizards.movie.fileHint": "%scene% = leading scene ID or position, %take% = position, %seed% = seed. Leave blank for the default.",
+  "wizards.movie.fileError": "Use letters A–Z, digits, underscores, hyphens and supported tokens only.",
   "wizards.title": "Dark Wizards",
   "wizards.tabTitle": "Dark Wizards: guided helpers that prepare Generate for you",
   "wizards.list": "Wizards",

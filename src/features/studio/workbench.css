@@ -250,6 +250,7 @@
 .wb-tiles { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px; }
 .wb-tiles li { display: flex; flex-direction: column; align-items: center; }
 .wb-loras input[type="number"] { width: 4.4rem; padding: 2px 5px; font-size: .72rem; }
+.wb-option-stack { display: grid; gap: inherit; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .wb-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 8px; align-content: start; align-items: start; }
 /* Faces found in a video: the pictures are windows onto one contact sheet. */
 .wb-face-tracks { grid-column: 1 / -1; display: grid; gap: 8px; min-width: 0; }

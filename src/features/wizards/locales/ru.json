@@ -1,4 +1,8 @@
 {
+  "wizards.movie.filePattern": "Шаблон имени файла сцены",
+  "wizards.movie.fileStem": "Имя файла сцены",
+  "wizards.movie.fileHint": "%scene% = номер сцены или позиция, %take% = позиция, %seed% = сид. По умолчанию пусто.",
+  "wizards.movie.fileError": "Допустимы A–Z, цифры, дефис, подчёркивание и поддерживаемые переменные.",
   "wizards.title": "Dark Wizards",
   "wizards.tabTitle": "Dark Wizards: пошаговые помощники, которые подготавливают Генерацию за вас",
   "wizards.list": "Мастера",

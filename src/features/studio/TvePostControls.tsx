@@ -1,3 +1,4 @@
+import { isNamingPrefs, type NamingPrefs, type NamingStage } from '../../lib/outputNaming';
 import { useI18n } from '../../i18n/I18nProvider';
 import { findInLibrary } from '../../lib/wizards';
 import type { RecipeAllowlist } from '../../lib/execution';
@@ -5,7 +6,7 @@ import { isBoolean, readPref, writePref } from '../../lib/preferences';
 import { frameGenModes, rtxQualities, rtxUpscaleModes, type DiskOutputMode, type LoopAudio, type RtxQuality, type VideoPost } from '../../lib/videoIntent';
 
 /** Remembered TVE post-processing controls; `toVideoPost` keeps only enabled stages so untouched intents stay byte-identical. */
-export interface TvePref { upscaleModel:string; denoise:boolean; denoiseQuality:RtxQuality; deblur:boolean; deblurQuality:RtxQuality; rtxUpscale:boolean; rtxMode:typeof rtxUpscaleModes[number]; rtxQuality:RtxQuality; rtxScale:number; useMmap:boolean; /** RTX output disk tier (Studio offers off/auto; `always` from 0.3.91 means auto); absent in a preference saved before it (then `useMmap` decides). */ diskOutput?:DiskOutputMode; chunkFrames:number; frameGen:boolean; engine:'rtx'|'rife'; multiplier:number; mode:typeof frameGenModes[number]; rifeModel:string; loop:boolean; loopBackend:'rife'|'rtx'; loopModel:string; loopAudio:LoopAudio; relayVsr:boolean; relayScale:number; relayModel:string; relayVae:string; relayDetail:number; /** Low-VRAM chunking for RelayVSR (node pack 0.5.73+); owner-ratified default ON — absent in a preference saved before it means ON. */ relayMemorySaver:boolean }
+export interface TvePref { nameStages?:NamingPrefs; upscaleModel:string; denoise:boolean; denoiseQuality:RtxQuality; deblur:boolean; deblurQuality:RtxQuality; rtxUpscale:boolean; rtxMode:typeof rtxUpscaleModes[number]; rtxQuality:RtxQuality; rtxScale:number; useMmap:boolean; /** RTX output disk tier (Studio offers off/auto; `always` from 0.3.91 means auto); absent in a preference saved before it (then `useMmap` decides). */ diskOutput?:DiskOutputMode; chunkFrames:number; frameGen:boolean; engine:'rtx'|'rife'; multiplier:number; mode:typeof frameGenModes[number]; rifeModel:string; loop:boolean; loopBackend:'rife'|'rtx'; loopModel:string; loopAudio:LoopAudio; relayVsr:boolean; relayScale:number; relayModel:string; relayVae:string; relayDetail:number; /** Low-VRAM chunking for RelayVSR (node pack 0.5.73+); owner-ratified default ON — absent in a preference saved before it means ON. */ relayMemorySaver:boolean }
 export const defaultTve:TvePref={upscaleModel:'',denoise:false,denoiseQuality:'Ultra',deblur:false,deblurQuality:'Ultra',rtxUpscale:false,rtxMode:'VSR',rtxQuality:'Ultra',rtxScale:2,useMmap:false,diskOutput:'off',chunkFrames:16,frameGen:false,engine:'rtx',multiplier:2,mode:'HIGH',rifeModel:'',loop:false,loopBackend:'rife',loopModel:'',loopAudio:'crossfade',relayVsr:false,relayScale:2,relayModel:'',relayVae:'',relayDetail:0.75,relayMemorySaver:true};
 /** An intent without `detail` runs at the node's own 1, so history keeps its meaning; only the controls start lower (owner, 2026-12-23: less flicker on every 15th frame). */
 const relayDetailOf=(p:TvePref)=>p.relayDetail??defaultTve.relayDetail;
@@ -18,7 +19,7 @@ export function migrateRelayDetailDefault(){
  writePref(relayDetailMigrated,true);
 }
 /** Absent fields (a preference saved before the RTX memory controls) keep their defaults. */
-export const isTvePref=(v:unknown):v is TvePref=>{const o=v as Record<string,unknown>;return !!o&&typeof o==='object'&&['rtx','rife'].includes(o.engine as string)&&Object.entries(defaultTve).every(([k,d])=>o[k]===undefined||typeof o[k]===typeof d);};
+export const isTvePref=(v:unknown):v is TvePref=>{const o=v as Record<string,unknown>;return !!o&&typeof o==='object'&&(o.nameStages===undefined||isNamingPrefs(o.nameStages))&&['rtx','rife'].includes(o.engine as string)&&Object.entries(defaultTve).every(([k,d])=>o[k]===undefined||typeof o[k]===typeof d);};
 /** Studio's two disk tier choices (#86). The node resolves `always` and the legacy `use_mmap` exactly like `auto`. */
 const diskChoices=['off','auto'] as const;
 /** Off or Automatic: `always` (0.3.91) and a preference that knew only the `useMmap` boolean both mean Automatic. */
@@ -83,6 +84,13 @@ export function relayIssue(p:TvePref,allow:RecipeAllowlist|null,tveStream=false)
 /** The TVE post stages (seamless loop → model upscale or RelayVSR → RTX refine → frame generation), each marked as pulled from TVE. */
 /** One TVE stage of the controls; the Post-Processing dock gives each its own card, the TVE tab renders all. */
 export type TveSection='rtx'|'loop'|'relayVsr'|'frameGen';
+export function NameStage({stage,value,onChange,disabled}:{stage:NamingStage;value:TvePref;onChange:(p:TvePref)=>void;disabled?:boolean}){
+ const {t}=useI18n();
+ return <div className="wb-option"><label className="wb-option-row"><input type="checkbox" data-name-stage={stage} disabled={disabled}
+   checked={!!value.nameStages?.[stage]} onChange={e=>onChange({...value,nameStages:{...value.nameStages,[stage]:e.target.checked}})}/>
+   {t('studio.run.nameStage')}</label></div>;
+}
+
 export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,modelCard=true,onRelayDownload,section,image=false}:{value:TvePref;onChange:(next:TvePref)=>void;allow:RecipeAllowlist|null;onRead?:()=>void;disabled?:boolean;fps?:number;/** false = the Post dock renders the upscale-model card in its own group. */modelCard?:boolean;/** Opens the host's embedded Library download for a missing RelayVSR file; absent = the Library tab's catalog search. */onRelayDownload?:(download:RelayDownload)=>void;/** Only this stage (no upscale-model card); absent = every stage. */section?:TveSection;/** The IMAGE dock card (RTX stage only): hides the memory-tier block, whose controls (`diskOutput`, `chunkFrames`) are `videoPost` consumers the image arm never sends (W6). Video pages are untouched. */image?:boolean}){
  const {t}=useI18n();
  // Defaults first: a preference saved before a stage existed lacks its fields.
@@ -143,7 +151,9 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
     <small>{t('studio.tve.post.relayVsrHint')}</small>
    </>}
   </div>}
+  {show('relayVsr')&&<NameStage stage="relay" {...{value,onChange,disabled}}/>}
   {modelCard&&!section&&<label className="wb-option"><span>{t('studio.tve.post.model')}{badge}</span><select data-tve-post="upscaleModel" disabled={disabled} value={value.upscaleModel} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({upscaleModel:e.target.value})}><option value="">{t('studio.tve.post.off')}</option>{(allow?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{value.upscaleModel&&!allow?.upscaleModels?.includes(value.upscaleModel)&&<option value={value.upscaleModel}>{value.upscaleModel}</option>}</select></label>}
+  {modelCard&&!section&&<NameStage stage="model" {...{value,onChange,disabled}}/>}
   {show('rtx')&&<div className="wb-option" data-tve-post="rtx"><span>{t('studio.tve.post.rtx')}{badge}</span>
    {!rtxNode&&<small data-tve-post="rtxUnavailable">{t(rtxCard?'studio.tve.post.rtxMissing':'studio.tve.post.rtxHardware')}</small>}
    {/* Not offered without an NVIDIA card; a remembered stage stays visible so it can be switched off. */}
@@ -156,6 +166,7 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
     <input type="number" data-tve-post="rtxScale" aria-label={t('studio.run.upscale')} disabled={disabled} min={1} max={4} step={0.05} value={value.rtxScale} onChange={e=>{const n=Number(e.target.value);if(Number.isFinite(n))set({rtxScale:Math.min(4,Math.max(1,n))});}}/>
    </div>}
   </div>}
+  {show('rtx')&&<NameStage stage="rtx" {...{value,onChange,disabled}}/>}
   {memory&&<div className="wb-option" data-tve-post="rtxMemory"><span>{t('studio.tve.post.rtxMemory')}{badge}</span>
    <label className="wb-option-row">{t('studio.tve.post.diskOutput')}
     <select data-tve-post="diskOutput" disabled={disabled} value={disk} onChange={e=>set({diskOutput:e.target.value as DiskOutputMode,useMmap:false})}>{diskChoices.map(m=><option key={m} value={m}>{t(`studio.tve.post.diskOutput.${m}`)}</option>)}</select>

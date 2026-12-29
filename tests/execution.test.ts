@@ -202,6 +202,9 @@ test('MOSS skip layers keep their own graph id beside the resize and refine chai
   assert.deepEqual(g['9'].inputs.pixels, ['S', 0]);
   // The refine bag keeps its own lane: the second pass samples through the same SLG model.
   const paired = compileRecipe({ ...input, refine: { width: 512, height: 768, denoise: 0.25 } }, a).graph;
+  const named = compileRecipe({ ...input, nameStages: ['resize'], refine: { width: 1024, height: 1536, denoise: 0.25 } }, a).graph;
+  assert.equal(named['7'].inputs.filename_prefix, input.outputPrefix + '_UPSCALE_Lanczos_Upscale');
+  assert.equal(named.B7.inputs.filename_prefix, input.outputPrefix + '_NATIVE');
   assert.deepEqual(paired.R5.inputs.model, ['SLG', 0]);
   assert.deepEqual(paired.R5.inputs.latent_image, ['RE', 0]);
   assert.equal(paired.S.class_type, 'ImageScale');

@@ -80,6 +80,7 @@ export interface WizardPicture { name: string; path: string; src: string }
  * `mask` (masked edits with `run` only) is the *Replace what* text: Generate first masks the picture with its own SAM 3.1 text path, one mask layer per target, and starts the run only when a mask was found.
  */
 export interface WizardHandoff {
+  movieNames?: (string | undefined)[];
   n: number; wizard: string; strategy: string; pipeline: 't2i' | 'i2i' | 'v2v' | 'i2v' | 't2v' | 'ref2v' | 't2m'; source: 'reference' | 'edit' | 'video' | 'movie' | 'grid'; edit?: 'inpaint' | 'resample';
   model: { name: string; path: string }; picture?: WizardPicture; references?: WizardPicture[]; positive: string; size?: Size; /** Movie Maker without a fixed size: Generate's aspect becomes this choice (`auto` = its own first-reference rule) and keeps or takes `resolution`. */ aspect?: string; /** Movie Maker: Generate's resolution choice (`model` or a Settings → resolution name) for an `aspect` hand-over. */ resolution?: string; run?: boolean; mask?: string; denoise?: number;
   /** Resample edits: the picture's own size, known before Generate's preview has loaded it, so a one-click run need not wait for it. */
