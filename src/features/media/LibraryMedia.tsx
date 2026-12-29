@@ -174,7 +174,7 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
   <aside className={`library-media-details${blur?' is-blurred':''}`} data-library-media-details aria-label={t('library.media.details')}>
    {!selected?<p className="media-help">{t('library.media.pick')}</p>:<>
     <h3 className="library-media-name" title={path??selected.name}>{selected.name}</h3>
-    {path?<MoviePlayer key={path} path={path} media={selected.media} toSrc={toSrc} label={selected.name}/>
+    {path?<MoviePlayer key={`player:${path}`} path={path} media={selected.media} toSrc={toSrc} label={selected.name}/>
      :selected.media==='image'?<img className="library-media-still" src={selected.src} alt={selected.name}/>:<p className="media-help">{t('studio.run.metadata.native')}</p>}
     {path&&isTauri()&&<div className="library-media-actions" role="group" aria-label={t('library.media.actions')}>
      {owned&&<StarMediaButton item={selected} onMoved={setSelected}/>}
@@ -183,7 +183,7 @@ export function LibraryMedia({roots}:{roots:MediaRoots}){
      <button type="button" className="wb-dock-action" data-library-media-export disabled={!owned||exporting} title={owned?t('studio.run.exportClean.hint'):t('library.media.exportOwned')} onClick={()=>void exportClean()}>{t('studio.run.exportClean.label')}</button>
     </div>}
     {status&&<p className={status.error?'media-error':'media-help'} role={status.error?'alert':'status'}>{status.text}</p>}
-    {path&&native&&<IndexDetails key={path} path={path} onOpen={openPath=>setSelected({name:openPath.split(/[\\/]/).at(-1)??openPath,path:openPath,src:toSrc(openPath),media:kindOf(openPath)})}/>}
+    {path&&native&&<IndexDetails key={`index:${path}`} path={path} onOpen={openPath=>setSelected({name:openPath.split(/[\\/]/).at(-1)??openPath,path:openPath,src:toSrc(openPath),media:kindOf(openPath)})}/>}
     <GenerationMetadata job={null} media={selected}/>
    </>}
   </aside>

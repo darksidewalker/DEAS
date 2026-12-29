@@ -53,6 +53,19 @@ it('opens the Media view in the Library with Output first and a details pane; br
  expect(mutations()).toEqual([]);
 });
 
+it('switches the details pane to the clicked file instead of stacking it below the previous one',async()=>{
+ await openMedia();
+ const pane=()=>screen.getByRole('complementary',{name:'Media details'});
+ fireEvent.click(screen.getByRole('button',{name:'shot.png'}));
+ await waitFor(()=>expect(within(pane()).getByRole('heading',{name:'shot.png'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'clip.mp4'}));
+ await waitFor(()=>expect(within(pane()).getByRole('heading',{name:'clip.mp4'})).toBeTruthy());
+ // The player and the index details were keyed by the same path as siblings; duplicate keys left the old player mounted.
+ expect(pane().querySelectorAll('.movie-player').length).toBe(1);
+ expect(pane().querySelectorAll('[data-media-index-details]').length).toBe(1);
+ expect(pane().querySelectorAll('img, video, audio').length).toBeLessThanOrEqual(1);
+});
+
 it('exports the selected Output file explicitly; Input files cannot be exported or starred there',async()=>{
  await openMedia();
  fireEvent.click(screen.getByRole('button',{name:'shot.png'}));
