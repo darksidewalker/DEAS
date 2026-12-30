@@ -110,6 +110,7 @@ fn main() {
             deas::native_discover_compute,
             deas::native_firewall_hint,
             deas::native_features_set,
+            deas::native_project_revisions,
             deas::native_models_civitai_ids,
             deas::native_models_reachable,
             deas::native_model_info,
