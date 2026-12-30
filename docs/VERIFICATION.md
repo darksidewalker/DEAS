@@ -8374,3 +8374,14 @@ Windows compute machine within the 16 GB card.
 Turbo-vs-distilled (581) on the compute machine, int8 ConvRot, scene t1, 8 steps:
 with the 50/50 turbo LoRA 223.8 s, distilled base (no LoRA) 214.7 s — the turbo LoRA
 costs ~9 s (+4 %) at 8 steps on this card.
+
+## Session close (2026-12-30) — stopped state
+
+GPU work stopped on request; the compute machine's DEAS/ComfyUI and the local
+holder/tunnel were stopped. Recorded this session on the compute machine:
+H3 image run (223.8 s, peak VRAM 15569 MiB), H3 video run (220.2 s), quant choice
+W6A8, turbo-vs-distilled (+4 % at 8 steps). Blocked there by missing models:
+ACE-Step, RefMods, face models. Remaining GPU items (LightX2V x2, TVE SDK, clay,
+strength, the segmenter, the image-dial family, release) need further runs. Code state: the self-hosted remote is ahead of GitHub
+(GitHub deliberately held); fmt/clippy clean; the 21 red lib tests are the
+pre-existing /tmp group-write environmental failures.
