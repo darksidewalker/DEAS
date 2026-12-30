@@ -518,5 +518,9 @@
  "find.close": "検索を閉じる",
  "find.none": "一致なし",
  "find.count": "{current} / {total}",
- "find.frames": "組み込みページ（Comfy エディタなど）は検索されません。"
+ "find.frames": "組み込みページ（Comfy エディタなど）は検索されません。",
+ "studio.tve.finish.sound": "サウンド",
+ "studio.tve.finish.soundHint": "クリップのサウンドのみを MP3/WAV として保存",
+ "studio.tve.finish.soundTitle": "サウンドを保存",
+ "studio.tve.finish.saveSound": "サウンドを保存"
 }

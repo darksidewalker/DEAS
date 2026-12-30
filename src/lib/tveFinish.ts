@@ -24,6 +24,7 @@ export const previewFinish=(request:FinishRequest,index:number,at:number)=>invok
 /** Native Save dialog, then the background job; null when the dialog was cancelled. */
 export const startFinish=(request:FinishRequest,title:string)=>invoke<FinishStatus|null>('native_tve_finish_start',{request,title});
 export const finishStatus=()=>invoke<FinishStatus|null>('native_tve_finish_status');
+export const saveSound=(clips:FinishClip[],title:string)=>invoke<string|null>('native_tve_save_sound',{clips,title});
 export const cancelFinish=(id:string)=>invoke<boolean>('native_tve_finish_cancel',{id});
 
 /** Media → TVE Finish hand-over: the shell opens Studio → TVE and the Finish list appends these local videos. */

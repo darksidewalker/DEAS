@@ -518,5 +518,9 @@
  "find.close": "Закрыть поиск",
  "find.none": "Нет совпадений",
  "find.count": "{current} из {total}",
- "find.frames": "Встроенные страницы, такие как редактор Comfy, не ищутся."
+ "find.frames": "Встроенные страницы, такие как редактор Comfy, не ищутся.",
+ "studio.tve.finish.sound": "Звук",
+ "studio.tve.finish.soundHint": "Сохранить только звук клипов как MP3 или WAV",
+ "studio.tve.finish.soundTitle": "Сохранить звук",
+ "studio.tve.finish.saveSound": "Сохранить звук"
 }

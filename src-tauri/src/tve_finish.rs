@@ -796,10 +796,25 @@ pub fn sound_export(
 #[tauri::command]
 pub async fn native_tve_save_sound(
     clips: Vec<FinishClip>,
-    target: String,
-) -> Result<PathBuf, String> {
-    let cancel = AtomicBool::new(false);
-    tauri::async_runtime::spawn_blocking(move || sound_export(&clips, Path::new(&target), &cancel))
+    title: String,
+) -> Result<Option<PathBuf>, String> {
+    if title.is_empty() || title.len() > 200 || title.chars().any(char::is_control) {
+        return Err(fail("TVE_FINISH_PLAN"));
+    }
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter("MP3", &["mp3"])
+        .add_filter("WAV", &["wav"])
+        .set_file_name("sound.mp3")
+        .save_file()
         .await
-        .map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let cancel = AtomicBool::new(false);
+    let path = file.path().to_path_buf();
+    let out = tauri::async_runtime::spawn_blocking(move || sound_export(&clips, &path, &cancel))
+        .await
+        .map_err(|e| e.to_string())?;
+    out.map(Some)
 }

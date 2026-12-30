@@ -6,7 +6,7 @@ import { WebFrameVideo } from './WebFrameVideo';
 import { cutAround, rateOf } from '../../lib/frameStep';
 import { NativeVideo, nativeVideo, type NativeVideoControl } from './NativeVideo';
 import { openRelease } from '../../lib/media';
-import { cancelFinish, finishPositions, finishQualities, finishStatus, pickWatermark, planFinish, previewFinish, startFinish,
+import { cancelFinish, saveSound, finishPositions, finishQualities, finishStatus, pickWatermark, planFinish, previewFinish, startFinish,
  type FinishClip, type FinishClipInfo, type FinishPosition, type FinishWatermark, type FinishQuality, type FinishRequest, type FinishStatus, type FinishVerdict } from '../../lib/tveFinish';
 import { isBoolean, oneOf, readPref, usePref } from '../../lib/preferences';
 
@@ -105,6 +105,11 @@ export function FinishOutput({clips,previewIndex=0,onRunning,onWatermark}:{clips
   try{const status=await startFinish(request(),t('studio.tve.finish.saveTitle'));if(status)setJob(status);}
   catch(e){setError(say(e));}
  };
+ const saveSoundOnly=async()=>{
+  setError('');
+  try{await saveSound(request().clips,t('studio.tve.finish.soundTitle'));}
+  catch(e){setError(say(e));}
+ };
  const preview=async()=>{
   if(!ready)return;setStillBusy(true);setError('');
   try{const path=await previewFinish(request(),Math.min(previewIndex,(clips?.length??1)-1),0);setStill(convertFileSrc(path));}
@@ -142,6 +147,7 @@ export function FinishOutput({clips,previewIndex=0,onRunning,onWatermark}:{clips
   {verdictError&&<p className="error-message" role="alert">{verdictError}</p>}
   <div className="tve-finish-row">
    <button type="button" className="action-button" data-tve-finish-run disabled={!native||!ready||running||!verdict} title={t('studio.tve.finish.runHint')} onClick={()=>void run()}>{t('studio.tve.finish.run')}</button>
+   <button type="button" className="action-button" data-tve-finish-sound disabled={!native||!ready||running} title={t('studio.tve.finish.soundHint')} onClick={()=>void saveSoundOnly()}>{t('studio.tve.finish.saveSound')}</button>
    {running&&<button type="button" className="wb-dock-action" data-tve-finish-stop onClick={()=>void cancelFinish(job!.id)}>{t('studio.tve.finish.stop')}</button>}
    {job&&<progress max={1} value={job.progress} aria-label={t('studio.tve.finish.progress')}/>}
   </div>

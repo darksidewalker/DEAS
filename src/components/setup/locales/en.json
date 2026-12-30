@@ -518,5 +518,9 @@
  "find.close": "Close find",
  "find.none": "No matches",
  "find.count": "{current} of {total}",
- "find.frames": "Embedded pages such as the Comfy editor are not searched."
+ "find.frames": "Embedded pages such as the Comfy editor are not searched.",
+ "studio.tve.finish.sound": "Sound",
+ "studio.tve.finish.soundHint": "Save only the sound of the clips as MP3 or WAV",
+ "studio.tve.finish.soundTitle": "Save sound",
+ "studio.tve.finish.saveSound": "Save sound"
 }

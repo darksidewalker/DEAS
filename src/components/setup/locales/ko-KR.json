@@ -518,5 +518,9 @@
  "find.close": "찾기 닫기",
  "find.none": "일치 없음",
  "find.count": "{current} / {total}",
- "find.frames": "삽입된 페이지(Comfy 에디터 등)는 검색되지 않습니다."
+ "find.frames": "삽입된 페이지(Comfy 에디터 등)는 검색되지 않습니다.",
+ "studio.tve.finish.sound": "사운드",
+ "studio.tve.finish.soundHint": "클립의 사운드만 MP3/WAV로 저장",
+ "studio.tve.finish.soundTitle": "사운드 저장",
+ "studio.tve.finish.saveSound": "사운드 저장"
 }

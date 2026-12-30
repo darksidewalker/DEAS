@@ -518,5 +518,9 @@
  "find.close": "Aramayı kapat",
  "find.none": "Eşleşme yok",
  "find.count": "{current} / {total}",
- "find.frames": "Comfy editörü gibi gömülü sayfalar taranmaz."
+ "find.frames": "Comfy editörü gibi gömülü sayfalar taranmaz.",
+ "studio.tve.finish.sound": "Ses",
+ "studio.tve.finish.soundHint": "Yalnızca kliplerin sesini MP3/WAV olarak kaydet",
+ "studio.tve.finish.soundTitle": "Sesi kaydet",
+ "studio.tve.finish.saveSound": "Sesi kaydet"
 }

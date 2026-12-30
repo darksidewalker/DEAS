@@ -518,5 +518,9 @@
  "find.close": "Suche schließen",
  "find.none": "Keine Treffer",
  "find.count": "{current} von {total}",
- "find.frames": "Eingebettete Seiten wie der Comfy-Editor werden nicht durchsucht."
+ "find.frames": "Eingebettete Seiten wie der Comfy-Editor werden nicht durchsucht.",
+ "studio.tve.finish.sound": "Ton",
+ "studio.tve.finish.soundHint": "Nur den Ton der Clips als MP3 oder WAV speichern",
+ "studio.tve.finish.soundTitle": "Ton speichern",
+ "studio.tve.finish.saveSound": "Ton speichern"
 }
