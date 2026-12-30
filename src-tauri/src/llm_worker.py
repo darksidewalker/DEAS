@@ -15,6 +15,39 @@ CONTEXT_BYTES = 215 * 1024
 MODEL_OVERHEAD = 512 * 1024 * 1024
 
 
+def _nvidia_bin_dirs(roots):
+    """NVIDIA CUDA runtime DLL directories under the given site-packages roots.
+
+    The cu12/cu13 wheels place them at nvidia/<cu>/bin and nvidia/<cu>/bin/<arch>;
+    glob both so the layout a wheel actually used is found without hardcoding it.
+    """
+    import glob
+    dirs = []
+    for root in roots:
+        for pat in (os.path.join(root, "nvidia", "*", "bin"),
+                    os.path.join(root, "nvidia", "*", "bin", "*")):
+            dirs.extend(d for d in glob.glob(pat) if os.path.isdir(d))
+    return dirs
+
+
+def _cuda_dll_dirs():
+    """This environment's NVIDIA CUDA DLL dirs, for the Windows GPU offload.
+
+    Windows only and only when the dirs exist: Linux/AMD/CPU keep their own DLL
+    resolution (rpath / LD_LIBRARY_PATH), and a missing dir is simply skipped.
+    """
+    if sys.platform != "win32" or not hasattr(os, "add_dll_directory"):
+        return []
+    roots = []
+    try:
+        import site
+        roots.extend(site.getsitepackages())
+    except Exception:
+        pass
+    roots.append(os.path.join(sys.prefix, "Lib", "site-packages"))
+    return _nvidia_bin_dirs(roots)
+
+
 def load_llama():
     if os.name == "nt":
         # The CUDA wheel cannot find its runtime DLLs until torch has loaded them.
@@ -22,6 +55,11 @@ def load_llama():
             import torch  # noqa: F401
         except ImportError:
             pass
+        for d in _cuda_dll_dirs():
+            try:
+                os.add_dll_directory(d)
+            except OSError:
+                pass
     import llama_cpp
     return llama_cpp
 
