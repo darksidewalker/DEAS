@@ -19,7 +19,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage", "nsis"],
+    "targets": ["deb", "nsis"],
     "resources": {
       "../theme-packs/EDIT-THEMES.html": "theme-packs/EDIT-THEMES.html",
       "../theme-packs/new-theme": "theme-packs/new-theme"
