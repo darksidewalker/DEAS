@@ -1937,7 +1937,7 @@ A PromptForge port keeps per-model dialects, structured video sections, referenc
 - [ ] Extend the smallest contract the first real new plugin needs: schema version, dependencies, capabilities/platforms, permissions, lifecycle, settings/locales, tests.
 - [ ] Durable project/asset/recipe/job identities and immutable revisions before claiming restartable multi-pipeline editing.
 - [ ] Shared job scheduling and scoped recovery across plugins (today: session-held jobs and serial H3 sequencing).
-- [ ] Post-setup feature add/remove/update without resetting projects.
+- [~] Post-setup feature add/remove/update without resetting projects: `native_features_set` rewrites the recorded feature list without touching projects/assets/jobs (ACL-wired); the UI toggle remains.
 - [ ] A trusted built-in versus untrusted extension boundary before loading downloaded executable/UI plugins.
 - [ ] A general editable planner (operation graph, revisions, downstream invalidation, review/pause/resume), only once real consumers need it.
 

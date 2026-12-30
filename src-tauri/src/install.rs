@@ -1875,6 +1875,41 @@ pub async fn native_environment_info(app: tauri::AppHandle) -> Result<Environmen
         .await
         .map_err(|e| e.to_string())
 }
+/// Post-setup feature add/remove without resetting projects (PLAN PL-03): rewrite the
+/// open environment's recorded feature list in `deas-plan.json`; projects, assets and
+/// jobs live in their own stores and are never touched.
+#[tauri::command]
+pub async fn native_features_set(
+    app: tauri::AppHandle,
+    features: Vec<String>,
+) -> Result<Vec<String>, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        let plan = engine.maintenance_plan(&lock(&engine.inner))?;
+        let root = PathBuf::from(&plan.request.storage_path);
+        let path = root.join("deas-plan.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        let known = ["installer", "director", "forge", "refmods", "continuity"];
+        for f in &features {
+            if !known.contains(&f.as_str()) {
+                return Err(format!("Unknown feature {f}"));
+            }
+        }
+        doc["request"]["features"] = serde_json::to_value(&features).map_err(|e| e.to_string())?;
+        std::fs::write(&path, serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!("INFO install.features set: {}", features.join(", ")),
+        );
+        Ok(features)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 /// Windows: put DEAS's pinned, checksum-verified Git or FFmpeg into the open environment.
 #[tauri::command]
 pub fn native_tool_install(

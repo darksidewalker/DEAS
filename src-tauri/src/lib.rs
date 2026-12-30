@@ -207,6 +207,7 @@ mod tls_cert;
 pub use folder_operations::{native_settings_move, FolderOperations};
 pub use presets::{native_presets_invalid, native_presets_read, native_presets_write};
 pub use settings::{native_files_present, native_settings_read, native_settings_write};
+pub use install::native_features_set;
 pub use split::{
     native_discover_compute, native_fetch_outputs, native_firewall_hint, native_remote_models,
     native_split_handshake,
