@@ -38,6 +38,10 @@ def refusal(method, path, headers):
         loopback = False
     if not loopback:
         return "host"
+    # The owned backend's own health poll is a loopback read; allow it whatever
+    # its origin, so a stray probe cannot turn into a warning storm.
+    if method in ("GET", "HEAD") and path in ("/api/system_stats", "/system_stats"):
+        return None
     origin = headers.get("Origin")
     if origin is not None:
         ok = origin in APP_ORIGINS or origin.lower() == f"http://{host}".lower() \
