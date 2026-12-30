@@ -6,7 +6,18 @@
 //! versions and installed revisions for a drift check (B-17e). Inputs need no change: they are
 //! already pushed per job over HTTP.
 use serde::Serialize;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+/// The pairing token the interface machine sends to its compute machine, cached so the jobs
+/// HTTP layer can attach it without threading it through every call site (PLAN B-17b).
+static PAIRED_TOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+pub fn set_paired_token(token: Option<String>) {
+    *PAIRED_TOKEN.get_or_init(|| Mutex::new(None)).lock().unwrap() = token;
+}
+pub fn paired_token() -> Option<String> {
+    PAIRED_TOKEN.get_or_init(|| Mutex::new(None)).lock().unwrap().clone()
+}
 
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()

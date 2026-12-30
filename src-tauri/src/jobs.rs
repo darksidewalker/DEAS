@@ -693,6 +693,11 @@ async fn request(
     } else {
         client.get(url)
     };
+    // Split deployment (PLAN B-17b): carry the pairing token when paired with a compute machine.
+    let mut request = request;
+    if let Some(token) = crate::split::paired_token() {
+        request = request.header("X-DEAS-Token", token);
+    }
     // Do not echo URLs/transport internals into the frontend.
     let mut response = request
         .header(reqwest::header::ACCEPT, "application/json")

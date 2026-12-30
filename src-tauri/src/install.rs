@@ -1373,6 +1373,7 @@ impl Engine {
                 return Err("Compute machine does not enforce the pairing token".into());
             }
         }
+        crate::split::set_paired_token(remote.token.clone());
         // Record the split: plan + install manifest in the interface machine's environment root.
         let root = Path::new(&plan.request.storage_path);
         std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
@@ -1526,7 +1527,7 @@ impl Engine {
                 reinstall: check(space::Work::Reinstall)?,
             })
         });
-        EnvironmentInfo {
+        let info = EnvironmentInfo {
             nodepack,
             comfy_pin: plan
                 .as_ref()
@@ -1540,7 +1541,11 @@ impl Engine {
                 .map(Into::into),
             space,
             remote: plan.as_ref().and_then(|plan| plan.request.remote.clone()),
+        };
+        if let Some(remote) = &info.remote {
+            crate::split::set_paired_token(remote.token.clone());
         }
+        info
     }
     /// Download DEAS's pinned copy of `git` or `ffmpeg` into the open environment (Windows).
     fn install_tool(&self, id: &str, confirmed: bool) -> Result<Status, String> {
