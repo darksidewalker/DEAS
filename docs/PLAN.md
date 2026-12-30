@@ -2116,3 +2116,17 @@ Another pull request may bring the fix, so a closed issue counts too. Then:
 - [ ] Perceptual Deep/Smule quality and A/V-sync acceptance on representative generated speech/music and real TVE clips. Current real model/codec tests establish execution, exact sample lengths, unchanged video packets and source/no-clobber/cancel behavior, not subjective enhancement quality. Smule CPU tests measured roughly 73 s for 1 s input and 115 s for 9 s input on a 7800X3D; GPU speed remains unmeasured until the acceptance above runs.
 - [ ] Actual Windows runtime/installer/playback acceptance; configured test host is currently unreachable (SSH timeout). Cross-target compilation is not execution evidence.
 - [ ] A separate ComfyUI graph node, only if separately authorized in its owning project; preserve standalone consumers.
+
+### Open-item triage (2026-12-30)
+
+Of the 243 open checkboxes, 184 are acceptance/GPU/owner/native/external and stay open until a
+real GPU session, an owner judgement, a native click-through or an upstream publish happens.
+59 are code. The code ones, in the order they are being worked:
+
+- done: B-17a–e + just-work onboarding (auto token, UDP discovery, TLS, firewall hint), dials
+  image families (moss-image/krea-2) verified wired and tested.
+- code, small: #68 refresh-roots naming, #119 version reply, Action::Step Rust tests.
+- code, large (open): Forge context trace + transport tests, LTX join/prompt-timeline passes,
+  bounded H3 decode-to-encoder + RAM admission, region editor, Movie Maker slices, Ctrl+K/Post
+  dock, voice direction, quant choice, Tela engine, F10 sound file, triton recording, WIN bats,
+  slice gates, durable identities, plugin boundary.
