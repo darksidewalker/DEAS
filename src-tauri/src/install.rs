@@ -255,6 +255,14 @@ pub struct Options {
     pub flash: bool,
     pub ffmpeg: bool,
 }
+/// Split deployment (PLAN B-17a): generation runs on another machine at this endpoint.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Remote {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
@@ -273,6 +281,10 @@ pub struct Request {
     /// as managed. Models, inputs, outputs and untracked files are never deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takeover: bool,
+    /// Split deployment (PLAN B-17a): the interface machine records this endpoint instead of
+    /// installing its own ComfyUI; pairing runs the required-node check against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Remote>,
 }
 impl Request {
     pub(crate) fn nodepack_ref(&self) -> &str {
@@ -368,6 +380,9 @@ pub struct EnvironmentInfo {
     pub tools: Vec<crate::managed_tools::Tool>,
     pub interrupted: Option<Interrupted>,
     pub space: Option<UpdateSpace>,
+    /// Split deployment (PLAN B-17a): the compute machine this interface pairs with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Remote>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct NodepackInfo {
@@ -1005,6 +1020,53 @@ impl Engine {
         mut request: Request,
         unfinished: Option<Unfinished>,
     ) -> Result<Plan, String> {
+        // Split deployment (PLAN B-17a): the interface machine records the remote endpoint and
+        // pairs with it; no local ComfyUI is installed here.
+        if let Some(remote) = &request.remote {
+            let url = remote.url.trim().trim_end_matches('/').to_owned();
+            if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains('@') {
+                return Err("Remote endpoint must be an http(s) URL without credentials".into());
+            }
+            validate_target(&request.storage_path)?;
+            let token = remote
+                .token
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
+            request.remote = Some(Remote { url: url.clone(), token });
+            let plan = Plan {
+                interrupted: None,
+                unfinished: None,
+                space: None,
+                gguf_ref: None,
+                preview_ref: None,
+                reopen_id: None,
+                repair: None,
+                id: uuid::Uuid::new_v4().to_string(),
+                request,
+                steps: vec![Step {
+                    id: "pairing".into(),
+                    label_key: "installer.chain.pairing".into(),
+                    detail: format!(
+                        "Check the compute machine at {url}: required nodes and pairing token"
+                    ),
+                }],
+                warnings: vec![format!(
+                    "Generation runs on the compute machine at {url}; this machine keeps the interface, settings, uploads and library only."
+                )],
+                can_execute: true,
+                unsupported_options: vec![],
+                hardware: None,
+                torch: None,
+            };
+            let mut g = lock(&self.inner);
+            if g.plans.len() >= 64 {
+                return Err("Plan limit reached; restart app to discard old plans".into());
+            }
+            g.plans.insert(plan.id.clone(), plan.clone());
+            return Ok(plan);
+        }
         if unfinished.is_some() {
             validate_unfinished(&request)?;
         } else if request.takeover {
@@ -1253,6 +1315,98 @@ impl Engine {
         g.plans.insert(plan.id.clone(), plan.clone());
         Ok(plan)
     }
+    /// Split deployment (PLAN B-17a/b): pairing check against the compute machine, then record.
+    fn start_remote(&self, plan: Plan, remote: Remote) -> Result<Status, String> {
+        let base = reqwest::Url::parse(&remote.url).map_err(|e| e.to_string())?;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let get = |path: &str, token: Option<&str>| {
+            let client = client.clone();
+            let base = base.clone();
+            let path = path.to_owned();
+            let token = token.map(str::to_owned);
+            runtime.block_on(async move {
+                let url = base.join(&path).map_err(|e| e.to_string())?;
+                let mut req = client.get(url);
+                if let Some(token) = token.as_deref() {
+                    req = req.header("X-DEAS-Token", token);
+                }
+                let reply = req.send().await.map_err(|e| e.without_url().to_string())?;
+                let status = reply.status();
+                let body = reply.json::<serde_json::Value>().await.ok();
+                Ok::<_, String>((status, body))
+            })
+        };
+        let (nodes_status, nodes) = get("object_info", remote.token.as_deref())?;
+        if !nodes_status.is_success() {
+            return Err(format!(
+                "Compute machine answered {nodes_status} for object_info"
+            ));
+        }
+        let nodes = nodes.ok_or("object_info returned no JSON")?;
+        let (stats_status, stats) = get("system_stats", remote.token.as_deref())?;
+        if !stats_status.is_success() {
+            return Err(format!(
+                "Compute machine answered {stats_status} for system_stats"
+            ));
+        }
+        let stats = stats.ok_or("system_stats returned no JSON")?;
+        let snapshot = crate::parse_snapshot(&base, &nodes, &stats, None)?;
+        if !snapshot.missing_required_nodes.is_empty() {
+            return Err(format!(
+                "Compute machine is missing required nodes: {}",
+                snapshot.missing_required_nodes.join(", ")
+            ));
+        }
+        // A configured token must be enforced by the compute machine.
+        if remote.token.is_some() {
+            let (bare, _) = get("system_stats", None)?;
+            if bare != reqwest::StatusCode::UNAUTHORIZED {
+                return Err("Compute machine does not enforce the pairing token".into());
+            }
+        }
+        // Record the split: plan + install manifest in the interface machine's environment root.
+        let root = Path::new(&plan.request.storage_path);
+        std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        std::fs::write(
+            root.join("deas-plan.json"),
+            serde_json::to_vec_pretty(&plan).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let manifest = serde_json::json!({
+            "remote": remote,
+            "pairedAt": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        });
+        std::fs::write(
+            root.join("deas-install.json"),
+            serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let mut g = lock(&self.inner);
+        g.approved = None;
+        g.status = Status {
+            state: "succeeded".into(),
+            step_id: Some("pairing".into()),
+            logs: vec![format!("Paired with compute machine at {}", remote.url)],
+            ..Status::default()
+        };
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!("INFO install.remote paired: {}", remote.url),
+        );
+        Ok(g.status.clone())
+    }
     fn start(&self, id: &str, confirmed: bool) -> Result<Status, String> {
         if !confirmed {
             return Err("Explicit confirmation is required".into());
@@ -1271,6 +1425,11 @@ impl Engine {
             .clone();
         if !plan.can_execute {
             return Err("Plan contains unsupported selections or prerequisites".into());
+        }
+        // Split deployment (PLAN B-17a/b): pairing check and record, no local provision.
+        if let Some(remote) = plan.request.remote.clone() {
+            g.plans.remove(id);
+            return self.start_remote(plan, remote);
         }
         // Preview-only facts are not part of the recorded plan.
         let unfinished = plan.unfinished.take();
@@ -1380,6 +1539,7 @@ impl Engine {
                 .and_then(progress::read)
                 .map(Into::into),
             space,
+            remote: plan.as_ref().and_then(|plan| plan.request.remote.clone()),
         }
     }
     /// Download DEAS's pinned copy of `git` or `ffmpeg` into the open environment (Windows).
@@ -4319,6 +4479,7 @@ mod tests {
         Request {
             storage_path: root.join("new").to_str().unwrap().into(),
             backend: Backend::Cpu,
+            remote: None,
             features: vec!["installer".into()],
             options: Options::default(),
             comfy_ref: "master".into(),

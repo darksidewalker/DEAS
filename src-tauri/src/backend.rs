@@ -1058,14 +1058,27 @@ impl Lifecycle {
                 None
             }
         };
+        // Split deployment (PLAN B-17b): the LAN listen address and pairing token live in the
+        // environment settings; absent keeps the private loopback default.
+        let split = crate::settings::read(root)?;
+        let listen = split
+            .listen
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| "127.0.0.1".to_owned());
+        let pair_token = split
+            .pair_token
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| t.trim().to_owned());
         let mut command = Command::new(root.join(VENV_PYTHON));
         command.arg("-u");
         #[cfg(windows)]
         command.args(["-c", WINDOWS_BOOTSTRAP]);
+        command.args(["main.py", "--listen"]);
+        command.arg(&listen);
         command.args([
-            "main.py",
-            "--listen",
-            "127.0.0.1",
             "--port",
             &port.to_string(),
             "--disable-auto-launch",
@@ -1153,6 +1166,9 @@ impl Lifecycle {
         );
         if let Some(proof) = &interrupt_source {
             command.env("DEAS_RUNNING_INTERRUPT_TOKEN", &proof.token);
+        }
+        if let Some(token) = &pair_token {
+            command.env("DEAS_PAIR_TOKEN", token);
         }
         for (name, folder) in [
             ("HOME", "home"),
@@ -1260,7 +1276,7 @@ impl Lifecycle {
             ..Status::default()
         };
         log(&format!(
-            "Starting owned backend on 127.0.0.1:{port}; API readiness only"
+            "Starting owned backend on {listen}:{port}; API readiness only"
         ));
         let stdout = child.stdout.take().ok_or("Missing owned stdout")?;
         let stderr = child.stderr.take().ok_or("Missing owned stderr")?;
@@ -1270,7 +1286,7 @@ impl Lifecycle {
         capture(stdout, self.inner.clone(), serial);
         capture(stderr, self.inner.clone(), serial);
         let state = self.inner.clone();
-        std::thread::spawn(move || supervise(state, serial, port, timeout));
+        std::thread::spawn(move || supervise(state, serial, port, timeout, pair_token));
         #[cfg(target_os = "linux")]
         {
             let state = self.inner.clone();
@@ -1579,9 +1595,33 @@ fn pressure_watchdog(inner: Arc<Mutex<Inner>>, serial: u64, port: u16) {
 }
 /// Whether the running backend refuses other websites: a foreign Origin (cross-site requests) and
 /// a foreign Host (DNS rebinding) must both answer 403. `Err` is a transport failure, worth a retry.
-async fn refuses_websites(client: &reqwest::Client, base: &reqwest::Url) -> Result<bool, String> {
+async fn refuses_websites(
+    client: &reqwest::Client,
+    base: &reqwest::Url,
+    token: Option<&str>,
+) -> Result<bool, String> {
     use reqwest::header::{HOST, ORIGIN};
     let url = base.join("system_stats").map_err(|e| e.to_string())?;
+    // With a pairing token the guard authenticates by token, not by origin or host: a request
+    // without the token must be refused with 401, and one with it must pass the guard.
+    if let Some(token) = token {
+        let bare = client
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
+        if bare.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(false);
+        }
+        let paired = client
+            .get(url.clone())
+            .header("X-DEAS-Token", token)
+            .header(ORIGIN, "https://website.invalid")
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
+        return Ok(paired.status().is_success());
+    }
     for (name, value) in [
         (ORIGIN, "https://website.invalid"),
         (HOST, "website.invalid"),
@@ -1599,7 +1639,7 @@ async fn refuses_websites(client: &reqwest::Client, base: &reqwest::Url) -> Resu
     Ok(true)
 }
 
-fn supervise(inner: Arc<Mutex<Inner>>, serial: u64, port: u16, timeout: Duration) {
+fn supervise(inner: Arc<Mutex<Inner>>, serial: u64, port: u16, timeout: Duration, token: Option<String>) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1696,7 +1736,7 @@ fn supervise(inner: Arc<Mutex<Inner>>, serial: u64, port: u16, timeout: Duration
                     crate::parse_snapshot(&base, &nodes, &stats, None)?;
                     stage = "origin_guard";
                     stage_started = Instant::now();
-                    refuses_websites(&client, &base).await
+                    refuses_websites(&client, &base, token.as_deref()).await
                 })
                 .await
             })

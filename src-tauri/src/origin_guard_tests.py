@@ -66,3 +66,23 @@ def ask(method, path, headers):
 refused = ask("POST", "/prompt", {"Host": HOST, "Origin": "https://evil.example"})
 assert (refused.status, calls) == (403, [])
 assert ask("POST", "/prompt", {"Host": HOST}).status == 200 and calls == ["/prompt"]
+
+# Split deployment (PLAN B-17b): with a pairing token the token is the authentication, the
+# origin and host checks stand down, and a missing or wrong token answers 401.
+import os
+os.environ["DEAS_PAIR_TOKEN"] = "s3cret"
+scope2 = {}
+exec(compile(sys.argv[1], "origin_guard.py", "exec"), scope2)
+refusal2, guard2 = scope2["refusal"], scope2["deas_origin_guard"]
+assert refusal2("POST", "/prompt", {"Host": "192.0.2.10:8188"}) == "token"
+assert refusal2("POST", "/prompt", {"Host": "192.0.2.10:8188", "X-DEAS-Token": "wrong"}) == "token"
+assert refusal2("POST", "/prompt", {"Host": "192.0.2.10:8188", "X-DEAS-Token": "s3cret"}) is None
+assert refusal2("POST", "/prompt", {"Host": "127.0.0.1:1", "X-DEAS-Token": "s3cret", "Origin": "https://evil.example"}) is None
+calls2 = []
+async def handler2(request):
+    calls2.append(request.path)
+    return Response()
+refused2 = asyncio.run(guard2(types.SimpleNamespace(method="POST", path="/prompt", headers={"Host": "192.0.2.10:8188"}), handler2))
+assert (refused2.status, calls2) == (401, [])
+ok2 = asyncio.run(guard2(types.SimpleNamespace(method="POST", path="/prompt", headers={"Host": "192.0.2.10:8188", "X-DEAS-Token": "s3cret"}), handler2))
+assert ok2.status == 200 and calls2 == ["/prompt"]

@@ -51,6 +51,7 @@ pub(crate) fn fixture(script: &str) -> (tempfile::TempDir, Approved) {
         request: Request {
             storage_path: root.to_str().unwrap().into(),
             backend: Backend::Cpu,
+            remote: None,
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),

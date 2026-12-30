@@ -1,10 +1,10 @@
 // Pure planning data. Text is resolved by the owning module's language resources.
 export type Motion = 'light' | 'paws' | 'off';
-export type StepId = 'route' | 'storage' | 'pack' | 'acceleration' | 'backend' | 'review';
+export type StepId = 'route' | 'storage' | 'placement' | 'pack' | 'acceleration' | 'backend' | 'review';
 export type FeatureId = 'director' | 'forge' | 'refmods' | 'continuity';
 export type Backend = 'cpu' | 'nvidia' | 'amd' | 'intel';
 export interface InstallOptions { sage: boolean; radial: boolean; flash: boolean; ffmpeg: boolean }
-export interface SetupState { mode?: 'automatic'; version: 2; opened: boolean; motion: Motion; values: Partial<Record<StepId,string>>; confirmed: Partial<Record<StepId,boolean>>; features: FeatureId[]; options: InstallOptions; comfyRef: string; /** DaSiWa node pack branch, tag or commit; absent or `main` = the default. */ nodepackRef?: string }
+export interface SetupState { mode?: 'automatic'; version: 2; opened: boolean; motion: Motion; values: Partial<Record<StepId,string>>; confirmed: Partial<Record<StepId,boolean>>; features: FeatureId[]; options: InstallOptions; comfyRef: string; /** DaSiWa node pack branch, tag or commit; absent or `main` = the default. */ nodepackRef?: string; /** Split deployment (PLAN B-17a): the compute machine's endpoint and pairing token. */ remote?: {url:string;token?:string} }
 export interface SetupChoice { included?: {id:string;label:string}[]; suggested?: boolean; detected?: boolean; id: string; label: string; description?: string; status?: string; selected?: boolean; disabled?: boolean; suggests?: string[] }
 export interface SetupNode { included?: {id:string;label:string}[]; suggested?: boolean; detected?: boolean; id: string; label: string; description?: string; status?: string; parentId: string|null; column: number; order: number; selected?: boolean; choices?: SetupChoice[]; selectionMode?: 'single'|'multi' }
 /** Join an existing native-selected parent with a new, single safe child name. */
@@ -29,14 +29,18 @@ export const optionalFeatures: FeatureId[] = ['director'];
 export function effectiveSetupFeatures(features: readonly FeatureId[]): FeatureId[] { return knownFeatures.filter(id=>features.includes(id)||features.includes('director')); }
 export function initialSetupState(): SetupState { return {version:2,opened:false,motion:'light',values:{},confirmed:{},features:[],options:{sage:false,radial:false,flash:false,ffmpeg:false},comfyRef:'master'}; }
 export function visibleSetupSteps(state: SetupState): StepId[] {
- return state.opened&&state.mode==='automatic'?['route','storage','pack','acceleration','review']:[];
+ if(!(state.opened&&state.mode==='automatic'))return [];
+ // Split deployment (PLAN B-17a): a remote compute machine skips pack/acceleration/backend.
+ return state.values.placement==='remote'?['route','storage','placement','review']:['route','storage','pack','acceleration','review'];
 }
 export function activeSetupStep(state: SetupState): StepId|null { return visibleSetupSteps(state).at(-1)??null; }
-export type SetupEvent = {type:'automatic'}|{type:'select';step:'storage'|'acceleration';value:string}|{type:'feature';id:FeatureId}|{type:'option';id:keyof InstallOptions;enabled:boolean}|{type:'ref';value:string}|{type:'nodepack';value:string};
+export type SetupEvent = {type:'automatic'}|{type:'select';step:'storage'|'placement'|'acceleration';value:string}|{type:'feature';id:FeatureId}|{type:'option';id:keyof InstallOptions;enabled:boolean}|{type:'ref';value:string}|{type:'nodepack';value:string}|{type:'remote';url:string;token?:string};
 export function transitionSetup(state: SetupState,event: SetupEvent): SetupState {
  if(event.type==='automatic') return {...state,mode:'automatic',opened:true,values:{...state.values,route:'managed',pack:'complete'},features:state.features.length?state.features:['director']}; // Director is the recommended package; untick to install core only
  if(state.mode!=='automatic') return state;
  if(event.type==='select'&&event.step==='storage') return {...state,values:{...state.values,storage:event.value}};
+ if(event.type==='select'&&event.step==='placement') return {...state,values:{...state.values,placement:event.value==='remote'?'remote':'local'},remote:event.value==='remote'?state.remote:undefined};
+ if(event.type==='remote') return {...state,remote:{url:event.url,token:event.token}};
  if(event.type==='select'&&event.step==='acceleration'&&['cpu','nvidia','amd','intel'].includes(event.value)) return {...state,values:{...state.values,acceleration:event.value}};
  if(event.type==='feature'&&optionalFeatures.includes(event.id)) return {...state,features:state.features.includes(event.id)?state.features.filter(id=>id!==event.id):[...state.features,event.id]};
  if(event.type==='option'&&event.id in state.options) return {...state,options:{...state.options,[event.id]:event.enabled}};
@@ -48,7 +52,7 @@ export interface NativeInstallDefaults {storagePath:string;backend:'cpu'|'nvidia
 export interface NativeHardwareDetection {backend: 'nvidia'|'amd'|null; hardware?:Record<string,unknown>|null; warnings?:string[]}
 export interface NativeHardware {vendor:string;name:string;uuid:string;driverVersion:string;computeCapability:string;memoryTotalMib?:number}
 export interface NativeBackendGpus {planned:NativeHardware|null;gpus:NativeHardware[]}
-export interface NativeInstallRequest {storagePath:string;backend:Backend;features:FeatureId[];options:InstallOptions;comfyRef:string;nodepackRef?:string;folders?:import('./settings').Folders;takeover?:boolean}
+export interface NativeInstallRequest {storagePath:string;backend:Backend;features:FeatureId[];options:InstallOptions;comfyRef:string;nodepackRef?:string;folders?:import('./settings').Folders;takeover?:boolean;/** Split deployment (PLAN B-17a): generation runs on another machine at this endpoint. */remote?:{url:string;token?:string}}
 /** A run in an environment that did not finish; an empty `step` = left by an older DEAS version. */
 export interface NativeInterrupted {run:'install'|'update'|'reinstall'|'torch'|'previous';state:'running'|'failed'|'cancelled'|'';step:string;error:string|null;at:number}
 /** `native_install_unfinished`: what stopped, and the choices it was started with. */
@@ -75,6 +79,11 @@ export function setupPlan(state: SetupState): SetupPlan|null {
  if(activeSetupStep(state)!=='review'||! /^[\w./-]{1,120}$/.test(state.comfyRef)||!validNodepackRef(state.nodepackRef??'')) return null;
  const nodepackRef=(state.nodepackRef??'').trim();
  const v=state.values;
+ if(v.placement==='remote'){
+  const r=state.remote;
+  if(r&&v.storage&&validateStorage(v.storage)&&validateBackend(r.url)) return {version:2,status:'NOT INSTALLED',route:'managed',storagePath:v.storage,backend:'cpu',features:effectiveSetupFeatures(state.features),options:{...state.options},comfyRef:state.comfyRef,...(nodepackRef&&nodepackRef!==defaultNodepackRef?{nodepackRef}:{}),provisioningAvailable:false,remote:{url:r.url,...(r.token?{token:r.token}:{})}};
+  return null;
+ }
  if(v.route==='managed'&&v.storage&&validateStorage(v.storage)&&v.pack==='complete'&&['cpu','nvidia','amd','intel'].includes(v.acceleration??'')) return {version:2,status:'NOT INSTALLED',route:'managed',storagePath:v.storage,backend:v.acceleration as Backend,features:effectiveSetupFeatures(state.features),options:{...state.options},comfyRef:state.comfyRef,...(nodepackRef&&nodepackRef!==defaultNodepackRef?{nodepackRef}:{}),provisioningAvailable:false};
  return null;
 }

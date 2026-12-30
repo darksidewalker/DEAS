@@ -116,6 +116,27 @@ pub struct Folders {
     /// folders: the folder mover never copies, deletes or relocates them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_models: Vec<String>,
+    /// Split deployment (PLAN B-17b): the address the owned backend listens on. Absent or a
+    /// loopback address keeps the private default; anything else exposes it on the LAN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen: Option<String>,
+    /// Split deployment (PLAN B-17b): pairing token. When set, every request to the owned
+    /// backend must carry it in `X-DEAS-Token`; the origin guard enforces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair_token: Option<String>,
+}
+
+/// The listen address must be a bare IP or `0.0.0.0`/`::`; a hostname would make the guard's
+/// Host check ambiguous. Empty or absent means the loopback default.
+pub fn validate_listen(value: &str) -> Result<String, String> {
+    let v = value.trim();
+    if v.is_empty() {
+        return Ok(String::new());
+    }
+    if v == "0.0.0.0" || v == "::" || v.parse::<std::net::IpAddr>().is_ok() {
+        return Ok(v.to_owned());
+    }
+    Err("Listen address must be an IP address or 0.0.0.0/::".into())
 }
 
 fn existing_dir(value: &Option<String>) -> Result<(), String> {
@@ -167,7 +188,26 @@ pub fn write(root: &Path, folders: Folders) -> Result<Folders, String> {
     read(root).map_err(|e| {
         format!("{e}. Nothing was changed: repair this file or delete it, then save again")
     })?;
-    relocation::save(root, folders)
+    relocation::save(root, validate_split(folders)?)
+}
+
+/// Normalises and validates the split-deployment fields before saving (PLAN B-17b).
+pub fn validate_split(mut folders: Folders) -> Result<Folders, String> {
+    if let Some(listen) = folders.listen.as_deref() {
+        let v = validate_listen(listen)?;
+        folders.listen = if v.is_empty() { None } else { Some(v) };
+    }
+    if let Some(token) = folders.pair_token.as_deref() {
+        let t = token.trim();
+        folders.pair_token = if t.is_empty() {
+            None
+        } else if t.chars().count() < 8 {
+            return Err("Pairing token must be at least 8 characters".into());
+        } else {
+            Some(t.to_owned())
+        };
+    }
+    Ok(folders)
 }
 
 /// Extra ComfyUI launch arguments honouring the saved folders; empty when nothing is set.
@@ -672,6 +712,8 @@ if os.name=='nt':
                 output: Some(root.as_path().to_str().unwrap().into()),
                 input: None,
                 extra_models: vec![],
+                listen: None,
+                pair_token: None,
             },
         )
         .unwrap();

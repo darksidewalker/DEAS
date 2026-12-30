@@ -83,6 +83,7 @@ fn windows_amd_keeps_every_non_nvidia_gate_closed() {
         request: Request {
             storage_path: "/nonexistent-deas-amd-plan".into(),
             backend: Backend::Amd,
+            remote: None,
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),
@@ -139,6 +140,7 @@ fn amd_torch_target_never_swaps_the_rocm_profile_for_cpu() {
         request: Request {
             storage_path: "/nonexistent-deas-amd-plan".into(),
             backend: Backend::Amd,
+            remote: None,
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),
@@ -179,6 +181,7 @@ fn starting_an_amd_environment_checks_the_radeon_never_nvidia_smi() {
         request: Request {
             storage_path: "/nonexistent-deas-amd-start".into(),
             backend: Backend::Amd,
+            remote: None,
             features: vec![],
             options: Options::default(),
             comfy_ref: "master".into(),

@@ -538,6 +538,17 @@ const [updateNotice,setUpdateNotice]=useState('');
     </div>
     {storageParent&&!takeoverOn&&<p className="aio-help">{t('setup.selectedParent')}: <code>{storageParent}</code></p>}
     {takeoverOn&&<><p className="aio-help">{t('setup.takeover.warning')}</p><label htmlFor="auto-takeover">{t('setup.takeover.directory')}</label><div className="aio-row"><input id="auto-takeover" value={takeoverPath} spellCheck={false} onChange={e=>{setTakeoverPath(e.target.value);setUnfinished(null);setStartOver(false);setNativePlan(null);setTechnicalError('');}}/><button type="button" disabled={!native} onClick={()=>void pickTakeover()}>{t('setup.takeover.pick')}</button></div><p className="aio-help">{t('setup.takeover.help')}</p></>}
+    {/* Split deployment (PLAN B-17a): where generation runs. Remote skips the local ComfyUI install. */}
+    <fieldset className="aio-row" data-setup-placement disabled={running||busy}>
+     <legend>{t('setup.placement.question')}</legend>
+     <label><input type="radio" name="setup-placement" checked={state.values.placement!=='remote'} onChange={()=>edit({type:'select',step:'placement',value:'local'},'placement')}/>{t('setup.placement.local')}</label>
+     <label><input type="radio" name="setup-placement" checked={state.values.placement==='remote'} onChange={()=>edit({type:'select',step:'placement',value:'remote'},'placement')}/>{t('setup.placement.remote')}</label>
+     {state.values.placement==='remote'&&<>
+      <label htmlFor="auto-remote-url">{t('setup.placement.url')}</label><input id="auto-remote-url" type="url" value={state.remote?.url??''} spellCheck={false} onChange={e=>edit({type:'remote',url:e.target.value,token:state.remote?.token},'placement')}/>
+      <label htmlFor="auto-remote-token">{t('setup.placement.token')}</label><input id="auto-remote-token" type="password" autoComplete="off" value={state.remote?.token??''} onChange={e=>edit({type:'remote',url:state.remote?.url??'',token:e.target.value},'placement')}/>
+      <p className="aio-help">{t('setup.placement.help')}</p>
+     </>}
+    </fieldset>
     {!reopening&&<><details><summary>{t('settings.optional')}</summary><p className="field-help">{t('settings.draftHelp')}</p><FolderFields folders={folderDraft} onChange={setFolderDraft} disabled={running||busy||pickerBusy||folderPickerBusy} onBusyChange={setFolderPickerBusy}/></details>
     <label title={t('setup.capabilityHelp')}><input type="checkbox" checked={state.features.includes('director')} onChange={()=>edit({type:'feature',id:'director'},'features')}/>{t('setup.feature.director.label')}</label><span className="aio-fact-sub">{t('setup.feature.director.short')}</span></>}
    </fieldset>

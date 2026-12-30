@@ -5,14 +5,22 @@ That flag replaces ComfyUI's own check against other websites, so any page open 
 could queue jobs, overwrite inputs or write workflows here. This middleware is that check for the
 owned backend: it is loopback-only, so the Host must be loopback too (DNS rebinding).
 ``backend.rs`` probes it after every start and stops the backend when it does not refuse.
+
+Split deployment (PLAN B-17b): when the environment settings carry a pairing token, the owned
+backend listens on the LAN and the token becomes the authentication. Every request must then
+carry it in ``X-DEAS-Token``; without it the guard answers 401. With it, the origin and host
+checks stand down — a rebinding page cannot know the token.
 """
 import logging
+import os
 from urllib.parse import urlsplit
 
 from aiohttp import web
 from server import PromptServer
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+# Set by backend.rs from deas-settings.json `pairToken`; empty = loopback-only mode.
+TOKEN = os.environ.get("DEAS_PAIR_TOKEN", "")
 APP_ORIGINS = {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"}
 # What the DEAS window itself loads across origins without an Origin header: the Comfy tab's page
 # and finished media. Both only read; a foreign page cannot read the answer.
@@ -21,6 +29,8 @@ APP_READS = {"/", "/view", "/api/view"}
 
 def refusal(method, path, headers):
     """Why the request is refused, or None. Programs (DEAS itself, curl) send no browser headers."""
+    if TOKEN:
+        return None if headers.get("X-DEAS-Token") == TOKEN else "token"
     host = headers.get("Host", "")
     try:
         if urlsplit("//" + host).hostname not in LOOPBACK:
@@ -39,8 +49,9 @@ def refusal(method, path, headers):
 async def deas_origin_guard(request, handler):
     reason = refusal(request.method, request.path, request.headers)
     if reason:
-        logging.warning("DEAS refused a request from another website (%s) to %s", reason, request.path)
-        return web.Response(status=403, headers={"X-DEAS-Origin-Guard": reason})
+        status = 401 if reason == "token" else 403
+        logging.warning("DEAS refused a request (%s) to %s", reason, request.path)
+        return web.Response(status=status, headers={"X-DEAS-Origin-Guard": reason})
     return await handler(request)
 
 

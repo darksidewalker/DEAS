@@ -16,6 +16,10 @@ export function FolderFields({folders,onChange,disabled=false,onBusyChange}:{fol
  {/* Extra model roots: external folders on other drives, registered beside the primary root; the mover never touches them. */}
  {extraModels.map((dir,index)=><div key={`extra-${index}`} className="settings-row" title={t('settings.modelsHelp')}><span className="settings-label">{t('settings.extraModel',{index:index+1})}</span><code className="download-identity">{dir||t('settings.default')}</code><button type="button" className="action-button" aria-label={t('settings.chooseExtraFor',{index:index+1})} disabled={!isTauri()||disabled||picking} onClick={()=>void pickExtra(index)}>{t('settings.choose')}</button><button type="button" className="action-button" aria-label={t('settings.removeExtraFor',{index:index+1})} disabled={disabled||picking} onClick={()=>onChange({...folders,extraModels:extraModels.filter((_,i)=>i!==index)})}>{t('settings.reset')}</button></div>)}
  <button type="button" className="action-button" disabled={!isTauri()||disabled||picking} onClick={()=>onChange({...folders,extraModels:[...extraModels,'']})}>{t('settings.addExtraModel')}</button>
+ {/* Split deployment (PLAN B-17b): a compute machine listens on the LAN and authenticates by pairing token. */}
+ <div className="settings-row" data-split-listen><span className="settings-label">{t('settings.listen')}</span><input type="text" spellCheck={false} aria-label={t('settings.listen')} value={folders.listen??''} placeholder="127.0.0.1" disabled={!isTauri()||disabled} onChange={e=>onChange({...folders,listen:e.target.value})}/></div>
+ <div className="settings-row" data-split-token><span className="settings-label">{t('settings.pairToken')}</span><input type="password" autoComplete="off" spellCheck={false} aria-label={t('settings.pairToken')} value={folders.pairToken??''} disabled={!isTauri()||disabled} onChange={e=>onChange({...folders,pairToken:e.target.value})}/></div>
+ <p className="field-help">{t('settings.splitHelp')}</p>
  {error&&<p role="alert">{error}</p>}</>;
 }
 /** Before install, draft paths join the immutable installation plan without writing files. */

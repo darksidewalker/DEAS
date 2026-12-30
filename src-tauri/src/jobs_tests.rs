@@ -9401,6 +9401,7 @@ fn approved_fixture(root: &std::path::Path) -> crate::backend::Approved {
         request: crate::install::Request {
             storage_path: root.to_str().unwrap().into(),
             backend: crate::install::Backend::Cpu,
+            remote: None,
             features: vec![],
             options: crate::install::Options::default(),
             comfy_ref: "master".into(),

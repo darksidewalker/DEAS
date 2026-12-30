@@ -51,7 +51,7 @@ pub(super) fn save(root: &Path, folders: Folders) -> Result<Folders, String> {
 }
 
 pub fn move_folders(root: &Path, folders: Folders) -> Result<MoveReport, String> {
-    relocate(root, folders, |_| Ok(()))
+    relocate(root, super::validate_split(folders)?, |_| Ok(()))
 }
 
 fn error(path: &Path, e: impl std::fmt::Display) -> String {
