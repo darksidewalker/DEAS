@@ -65,7 +65,7 @@ pub(crate) fn validate(value: &Value) -> Result<(), String> {
 pub async fn native_wildcard_build(base_url: String, rules: Value) -> Result<Value, String> {
     validate(&rules)?;
     let url = crate::validate_base_url(&base_url)?
-        .join("dasiwa/wildcard-preset-prompt-builder/build")
+        .join("api/dasiwa/wildcard-preset-prompt-builder/build")
         .map_err(|_| "Invalid backend URL")?;
     // Packs older than 0.5.39 reject the optional variable fields; empty ones carry no information.
     let mut payload = rules;
@@ -122,7 +122,7 @@ pub async fn native_wildcard_library(base_url: String) -> Result<String, String>
         .map_err(|_| "Cannot create wildcard client")?;
     let work = async {
         let url = base
-            .join("dasiwa/wildcard-preset-prompt-builder/library")
+            .join("api/dasiwa/wildcard-preset-prompt-builder/library")
             .map_err(|_| "Invalid backend URL")?;
         let mut response = client
             .get(url)

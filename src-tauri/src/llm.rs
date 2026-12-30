@@ -1360,12 +1360,12 @@ fn forge_settings(config: &LlmConfig) -> Value {
 }
 fn forge_route(route: &str) -> Result<&'static str, String> {
     Ok(match route {
-        "models" => "dasiwa/h3/forge/models",
-        "h3" => "dasiwa/h3/forge",
-        "cancel" => "dasiwa/h3/forge/cancel",
-        "cast" => "dasiwa/h3/forge/cast",
-        "people" => "dasiwa/h3/forge/people",
-        "write" => "dasiwa/llm/write",
+        "models" => "api/dasiwa/h3/forge/models",
+        "h3" => "api/dasiwa/h3/forge",
+        "cancel" => "api/dasiwa/h3/forge/cancel",
+        "cast" => "api/dasiwa/h3/forge/cast",
+        "people" => "api/dasiwa/h3/forge/people",
+        "write" => "api/dasiwa/llm/write",
         _ => return Err("Unknown Prompt Forge route".into()),
     })
 }
@@ -1969,7 +1969,7 @@ mod continuity_tests {
             );
             body["settings"] = forge_settings(&saved);
             let (line, sent) = task.await.unwrap();
-            assert_eq!(line, "POST /dasiwa/h3/forge HTTP/1.1");
+            assert_eq!(line, "POST /api/dasiwa/h3/forge HTTP/1.1");
             assert_eq!(sent, body);
         }
         for route in ["h3", "cast", "write", "models", "cancel"] {
@@ -2043,7 +2043,7 @@ mod continuity_tests {
                     );
                 }
                 let (line, sent) = task.await.unwrap();
-                assert_eq!(line, "POST /dasiwa/h3/forge HTTP/1.1");
+                assert_eq!(line, "POST /api/dasiwa/h3/forge HTTP/1.1");
                 body["settings"] = forge_settings(&saved);
                 assert_eq!(sent, body);
             }

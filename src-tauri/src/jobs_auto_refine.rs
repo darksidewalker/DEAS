@@ -621,7 +621,7 @@ fn native_png_input(name: &str) -> bool {
 
 async fn fetch_input_png(base: &str, image: &str) -> Result<Pixels, String> {
     let mut url = crate::validate_base_url(base)?
-        .join("view")
+        .join("api/view")
         .map_err(|_| "Invalid input endpoint")?;
     // A Studio scratch upload lives in the backend's temp folder (`jobs::native_mask_upload`).
     let (image, kind) = match image.strip_suffix(crate::jobs::TEMP_SUFFIX) {

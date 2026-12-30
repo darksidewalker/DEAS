@@ -4296,7 +4296,7 @@ where
             match reqwest::Url::parse(&endpoint) {
                 Ok(base) => {
                     if probe_queue(
-                        base.join("queue")
+                        base.join("api/queue")
                             .map(|queue| queue.into())
                             .unwrap_or(endpoint),
                     )
@@ -4350,7 +4350,7 @@ impl StockQueueLiveness {
     pub(crate) fn probe(&self, base: String) -> impl std::future::Future<Output = bool> + '_ {
         let attempt = match self.client.as_ref() {
             Ok(client) => reqwest::Url::parse(&base)
-                .and_then(|base| base.join("queue"))
+                .and_then(|base| base.join("api/queue"))
                 .ok()
                 .map(|route| (client, route)),
             Err(_) => None,
@@ -4743,7 +4743,7 @@ impl BackendDoor for StockBackendDoor {
             let client = Self::client()
                 .map_err(|problem| IdleProofFault::new(ProofFault::QueueLive, problem))?;
             let response = client
-                .get(base.join("queue").map_err(|_| {
+                .get(base.join("api/queue").map_err(|_| {
                     IdleProofFault::new(ProofFault::QueueLive, "invalid /queue route".to_owned())
                 })?)
                 .send()
@@ -4810,7 +4810,7 @@ impl BackendDoor for StockBackendDoor {
             let client = Self::client()?;
             let response = client
                 .post(
-                    base.join("free")
+                    base.join("api/free")
                         .map_err(|_| "invalid /free route".to_owned())?,
                 )
                 .json(&body)

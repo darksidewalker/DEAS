@@ -148,7 +148,7 @@ pub async fn result(
     RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    let Some(mut url) = backend(&server).and_then(|base| base.join("view").ok()) else {
+    let Some(mut url) = backend(&server).and_then(|base| base.join("api/view").ok()) else {
         return problem(StatusCode::SERVICE_UNAVAILABLE, "backend");
     };
     // Only these; `preview` and `channel` would make ComfyUI convert the picture.

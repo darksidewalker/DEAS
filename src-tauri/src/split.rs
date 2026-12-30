@@ -124,7 +124,7 @@ async fn get_json(
     token: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     let url = base
-        .join(path)
+        .join(&format!("api/{}", path.trim_start_matches('/')))
         .map_err(|_| "Invalid compute-machine endpoint")?;
     let mut req = client.get(url);
     if let Some(token) = token {

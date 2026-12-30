@@ -435,7 +435,7 @@ async fn get_json(
     optional: bool,
 ) -> Result<Option<serde_json::Value>, String> {
     let url = base
-        .join(endpoint)
+        .join(&format!("api/{}", endpoint.trim_start_matches('/')))
         .map_err(|_| "Invalid backend endpoint".to_string())?;
     let started = std::time::Instant::now();
     let transport_error =

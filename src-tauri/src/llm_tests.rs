@@ -1429,7 +1429,7 @@ async fn forge_output_images_upload_and_forward_without_changing_originals() {
                 let mut payload = vec![0; len];
                 stream.read_exact(&mut payload).unwrap();
                 let reply = if index == 0 {
-                    assert!(headers.starts_with("POST /prefix/upload/image HTTP/1.1"));
+                    assert!(headers.starts_with("POST /prefix/api/upload/image HTTP/1.1"));
                     assert!(payload.windows(png.len()).any(|p| p == png));
                     let text = String::from_utf8_lossy(&payload);
                     for field in [
@@ -1546,7 +1546,7 @@ async fn forge_output_upload_cancellation_closes_socket_and_removes_snapshot() {
             headers.push(byte[0]);
         }
         let headers = String::from_utf8(headers).unwrap();
-        assert!(headers.starts_with("POST /upload/image HTTP/1.1"));
+        assert!(headers.starts_with("POST /api/upload/image HTTP/1.1"));
         let len = headers
             .lines()
             .find_map(|l| {
@@ -1583,7 +1583,7 @@ async fn forge_output_upload_cancellation_closes_socket_and_removes_snapshot() {
                 assert!(n > 0);
                 wire.extend_from_slice(&buf[..n]);
             }
-            assert!(wire.starts_with(b"POST /dasiwa/h3/forge/cancel HTTP/1.1"));
+            assert!(wire.starts_with(b"POST /api/dasiwa/h3/forge/cancel HTTP/1.1"));
             cancellation.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"cancelled\":false}").await.unwrap();
             assert_eq!(cancel.await.unwrap().unwrap(), json!({"cancelled":false}));
             assert_eq!(
@@ -1719,11 +1719,11 @@ async fn forge_output_images_fail_closed_before_upload() {
 
 #[test]
 fn forge_forwards_only_node_pack_routes_with_the_saved_endpoint() {
-    assert_eq!(forge_route("write").unwrap(), "dasiwa/llm/write");
-    assert_eq!(forge_route("h3").unwrap(), "dasiwa/h3/forge");
-    assert_eq!(forge_route("cancel").unwrap(), "dasiwa/h3/forge/cancel");
-    assert_eq!(forge_route("cast").unwrap(), "dasiwa/h3/forge/cast");
-    assert_eq!(forge_route("people").unwrap(), "dasiwa/h3/forge/people");
+    assert_eq!(forge_route("write").unwrap(), "api/dasiwa/llm/write");
+    assert_eq!(forge_route("h3").unwrap(), "api/dasiwa/h3/forge");
+    assert_eq!(forge_route("cancel").unwrap(), "api/dasiwa/h3/forge/cancel");
+    assert_eq!(forge_route("cast").unwrap(), "api/dasiwa/h3/forge/cast");
+    assert_eq!(forge_route("people").unwrap(), "api/dasiwa/h3/forge/people");
     assert!(forge_route("../prompt").is_err() && forge_route("/people").is_err());
     let ollama = LlmConfig {
         provider: Provider::Ollama,

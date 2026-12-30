@@ -426,7 +426,7 @@ impl Jobs {
         let mut url = job
             .plan
             .base
-            .join("view")
+            .join("api/view")
             .map_err(|_| "Invalid output endpoint")?;
         url.query_pairs_mut()
             .append_pair("filename", image["filename"].as_str().unwrap())

@@ -828,7 +828,7 @@ fn maybe_free_after_render(base: &reqwest::Url) {
 pub(crate) async fn free_render_backend(base: reqwest::Url) -> Result<(), String> {
     let client = client()?;
     let url = base
-        .join("free")
+        .join("api/free")
         .map_err(|_| "Invalid native job endpoint".to_owned())?;
     let response = client
         .post(url)
@@ -5618,7 +5618,7 @@ async fn upload(
     body.extend(&bytes);
     body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
     let url = base
-        .join("upload/image")
+        .join("api/upload/image")
         .map_err(|_| "Invalid native job endpoint")?;
     let request_bytes = body.len() as u64;
     let mut response = client()?
@@ -5704,7 +5704,7 @@ pub(crate) async fn upload_scoped(
     body.extend(&bytes);
     body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
     let url = base
-        .join("upload/image")
+        .join("api/upload/image")
         .map_err(|_| "Invalid native job endpoint")?;
     let request_bytes = body.len() as u64;
     let mut response = client()?
@@ -5979,7 +5979,7 @@ async fn read_continuity_session(
 pub async fn native_h3_refmods(base_url: String) -> Result<Value, String> {
     let base = crate::validate_base_url(&base_url)?;
     Ok(refmod_entries(
-        &get(&client()?, &base, "dasiwa/refmods").await?,
+        &get(&client()?, &base, "api/dasiwa/refmods").await?,
     ))
 }
 

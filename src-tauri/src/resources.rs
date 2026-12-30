@@ -388,7 +388,7 @@ async fn idle(
     same_owner(base, owner, epoch)?;
     let response = client
         .get(
-            base.join("queue")
+            base.join("api/queue")
                 .map_err(|_| "RESOURCE_HTTP: Invalid route")?,
         )
         .send()
@@ -468,7 +468,7 @@ where
     same_owner(base, owner, epoch)?;
     let response = client
         .post(
-            base.join("free")
+            base.join("api/free")
                 .map_err(|_| "RESOURCE_HTTP: Invalid route")?,
         )
         .json(&json!({"unload_models": true, "free_memory": true}))

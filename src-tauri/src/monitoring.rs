@@ -506,7 +506,7 @@ async fn monitor_gpus() -> Vec<Gpu> {
         return vec![];
     }
     // No answer (no node pack, monitor switched off) is asked again.
-    let Some(list) = backend_json("dasiwa/system-monitor/gpus").await else {
+    let Some(list) = backend_json("api/dasiwa/system-monitor/gpus").await else {
         return vec![];
     };
     let found = parse_monitor_gpus(&list);

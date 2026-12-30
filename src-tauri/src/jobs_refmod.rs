@@ -678,7 +678,7 @@ pub async fn native_h3_refmod_cancel(
     let http = client()?;
     let request = if state == "queued" {
         engine.backend.cancellation_owner()(&base)?;
-        http.post(base.join("queue").map_err(|_| "Invalid backend endpoint")?)
+        http.post(base.join("api/queue").map_err(|_| "Invalid backend endpoint")?)
             .json(&json!({"delete":[prompt_id]}))
     } else {
         let (_, token) = engine.backend.interruption_owner()(&base)?;

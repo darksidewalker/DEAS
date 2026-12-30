@@ -378,7 +378,7 @@ const RELOAD_GRACE: Duration = Duration::from_secs(3);
 
 /// Does ComfyUI still have work? The reload would then compete with a render for the card.
 async fn render_queue_busy(client: &Client, backend: &reqwest::Url) -> bool {
-    let Ok(url) = backend.join("queue") else {
+    let Ok(url) = backend.join("api/queue") else {
         return false;
     };
     let Ok(answer) = client.get(url).send().await else {
@@ -577,7 +577,7 @@ mod tests {
                     .unwrap_or("")
                     .to_string();
                 let _ = tx.send(head.clone()).await;
-                let body = if head.starts_with("GET /running") || head.starts_with("GET /queue") {
+                let body = if head.starts_with("GET /running") || head.starts_with("GET /api/queue") {
                     running.to_string()
                 } else {
                     "{}".into()
