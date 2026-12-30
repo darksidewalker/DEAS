@@ -93,10 +93,7 @@ pub async fn native_remote_models(
             continue
         };
         // The first required entry is the model-name list for these loaders.
-        let Some(first) = input.as_array().and_then(|a| a.first()) else {
-            continue
-        };
-        let Some(values) = first.get(0).and_then(|v| v.as_array()) else {
+        let Some(values) = input.as_array().and_then(|a| a.first()).and_then(|v| v.as_array()) else {
             continue
         };
         for value in values {
@@ -209,4 +206,83 @@ pub async fn native_split_handshake(
         remote_nodes,
         drift,
     })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// A stub compute machine: enforces the token, serves object_info/system_stats/history/view.
+    fn stub(token: &str) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = token.to_owned();
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.lines().next().and_then(|l| l.split(' ').nth(1)).unwrap_or("/").to_string();
+                let authed = head.to_lowercase().contains(&format!("x-deas-token: {token}"));
+                let (status, body) = if !authed {
+                    ("401 Unauthorized".to_string(), "{}".to_string())
+                } else {
+                    match path.as_str() {
+                        "/object_info" => (
+                            "200 OK".to_string(),
+                            serde_json::json!({
+                                "CheckpointLoaderSimple": {"input": {"required": [["ckpt_a.safetensors","ckpt_b.safetensors"]]}},
+                                "LoraLoader": {"input": {"required": [["lora_x.safetensors"]]}},
+                            }).to_string(),
+                        ),
+                        "/system_stats" => (
+                            "200 OK".to_string(),
+                            serde_json::json!({"system": {"comfyui_version": "0.3.30"}, "devices": []}).to_string(),
+                        ),
+                        "/history/p1" => (
+                            "200 OK".to_string(),
+                            serde_json::json!({"p1": {"outputs": {"9": [{"filename": "out.mp4", "type": "output", "subfolder": ""}]}}}).to_string(),
+                        ),
+                        _ if path.starts_with("/view") => ("200 OK".to_string(), "bytes".to_string()),
+                        _ => ("404 Not Found".to_string(), "{}".to_string()),
+                    }
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), handle)
+    }
+
+    #[tokio::test]
+    async fn remote_models_lists_compute_loaders() {
+        let (url, _h) = stub("tok");
+        let models = native_remote_models(url.clone(), Some("tok".into())).await.unwrap();
+        assert!(models.iter().any(|m| m.name == "ckpt_a.safetensors" && m.category == "checkpoints"));
+        assert!(models.iter().any(|m| m.name == "lora_x.safetensors" && m.category == "loras"));
+    }
+
+    #[tokio::test]
+    async fn fetch_outputs_pulls_history_view_into_dest() {
+        let (url, _h) = stub("tok");
+        let dest = std::env::temp_dir().join("deas-split-outputs");
+        let saved = native_fetch_outputs(url, Some("tok".into()), "p1".into(), dest.to_string_lossy().into_owned()).await.unwrap();
+        assert_eq!(saved.len(), 1);
+        assert!(dest.join("out.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn handshake_reports_remote_version() {
+        let (url, _h) = stub("tok");
+        let hs = native_split_handshake(url, Some("tok".into())).await.unwrap();
+        assert_eq!(hs.remote_comfy.as_deref(), Some("0.3.30"));
+        assert!(hs.drift.is_empty());
+    }
+
+    #[tokio::test]
+    async fn wrong_token_is_refused() {
+        let (url, _h) = stub("tok");
+        assert!(native_remote_models(url, Some("nope".into())).await.is_err());
+    }
 }

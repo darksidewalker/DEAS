@@ -53,7 +53,7 @@ import { defaultMultiPass, fromMultiPass, multiPassBlock } from '../../lib/multi
 import { LyingSigmaControls } from './LyingSigmaControls';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels, writeModelFamily, type LocalModel } from '../../lib/models';
-import { remoteModels } from '../../lib/split';
+import { remoteModels, fetchOutputs } from '../../lib/split';
 import { ModelFolderTree } from '../../components/ModelFolderTree';
 import { NumberField } from '../../components/NumberField';
 import { ModelSortControl } from '../../components/ModelSortControl';
@@ -219,6 +219,16 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const queue=useRunQueue({native,scanning,setError});
  const {jobs,setJobs,working,busy,nativeRefining,stopping,stopAvailable,stopStatus,setStopStatus,recovered,setRecovered,preparing,frontendAdmitting,autoPlan,setAutoPlan,resolving,live,lock,stopLock,preparationGeneration,admissionEpoch,stopped,planRun,current,admissionBlocked,serialBlocked,
   reobserve,beginRun,activeRun,finishRun,addJob,endPlanRun,adoptSnapshot,beginStop,endStop}=queue;
+ // Split deployment (PLAN B-17d): finished jobs fetch their outputs into the interface library.
+ const fetchedOutputs=useRef<Set<string>>(new Set());
+ useEffect(()=>{
+  if(!native||!remote||!outputDir)return;
+  for(const job of jobs){
+   if(job.state!=='succeeded'||!job.promptId||fetchedOutputs.current.has(job.id))continue;
+   fetchedOutputs.current.add(job.id);
+   void fetchOutputs(remote.url,remote.token??null,job.promptId,outputDir).catch(()=>{});
+  }
+ },[native,remote,outputDir,jobs]);
  const [positive,setPositive]=usePref('studio.run.positive','',isString);
  const [negative,setNegative]=usePref('studio.run.negative','',isString);
  // YuE2 music authoring is separate state: never relabel image prompts, never serialize into image projects.
