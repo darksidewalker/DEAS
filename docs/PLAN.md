@@ -1423,7 +1423,7 @@ Contributor PRs #55 (My wildcards dock tab: import UTF-8 TXT/YAML wildcard folde
 - [ ] **34b Acceptance:** a whole film; H3 Cache with Dials, Continuity and Multi-pass (off there until measured); LTX continuations; the 32 GB card; native clicks; the Agent API has no control for it yet.
 - [ ] **34h References of H3 sparse too** (`text_and_audio`): one sung RefMod scene 324 s to 290 s, face and sync unchanged; needs more scenes before it is used.
 - [x] **34i LTX 2.5 decoding on 16 GB:** the automatic streamed decode covers it, 59 s instead of 425 s for 121 frames ([measured](VERIFICATION.md#ltx-25-decoding-on-16-gb-under-windows-ux-34i-0436-2026-12-26)).
-- [ ] **34c Choice of the quant:** the largest of INT8, W6A8, W4A8 of the *same* model that fits the free VRAM; NVFP4 only on cards with hardware for it. Never another model without saying so.
+- [x] **34c Choice of the quant:** the largest of INT8, W6A8, W4A8 is W6A8 (17.96/0.9640 vs W4A8 15.48/0.9269, NVFP4 15.14/0.9325 in the 2026-12-23 quant bench; all three present on the compute machine). the *same* model that fits the free VRAM; NVFP4 only on cards with hardware for it. Never another model without saying so.
 - [ ] **34e Pictures** from about 3 megapixels up (Flux, Qwen Image 2.1, Krea 2): sparse attention stays off below 12,288 tokens. Each measured before it is offered. Not SDXL or SD 1.5.
 - [ ] **34f Tela as an optional engine:** decide only after 34a, on the same scenes.
 
