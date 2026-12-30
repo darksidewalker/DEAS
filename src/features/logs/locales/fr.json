@@ -14,6 +14,8 @@
   "logs.copy": "Copier",
   "logs.copied": "{count} lignes copiées",
   "logs.export": "Exporter en .txt",
+  "logs.clear": "Vider",
+  "logs.cleared": "Vidé",
   "logs.exportTitle": "Enregistrer les journaux",
   "logs.exported": "Enregistré",
   "logs.file": "Fichier journal",

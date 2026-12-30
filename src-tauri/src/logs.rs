@@ -528,6 +528,19 @@ pub fn native_logs(after: u64) -> Vec<Entry> {
     self::after(after)
 }
 
+/// Drop the retained ring and truncate the on-disk mirror; the next push reopens it.
+#[tauri::command]
+pub fn native_logs_clear() {
+    let mut s = store();
+    s.entries.clear();
+    s.bytes = 0;
+    if let Some(path) = s.file_path.clone() {
+        let _ = std::fs::write(path, "");
+    }
+    s.file = None;
+    s.file_bytes = 0;
+}
+
 /// Save the given (already filtered) log text through an OS save dialog; cancel returns false.
 #[tauri::command]
 pub async fn native_logs_export(title: String, text: String) -> Result<bool, String> {

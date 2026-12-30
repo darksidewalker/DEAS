@@ -239,7 +239,7 @@ pub use install::{
     native_torch_update_check,
 };
 pub use logs::{
-    native_logs, native_logs_beginner_error, native_logs_comfy_drop_error,
+    native_logs, native_logs_beginner_error, native_logs_clear, native_logs_comfy_drop_error,
     native_logs_continuity_join_notice, native_logs_export, native_logs_file,
     native_logs_file_entries, native_logs_library_error, native_logs_media_playback_error,
     native_logs_movie_notice, native_logs_people_image_error, native_logs_prompt_notes_error,

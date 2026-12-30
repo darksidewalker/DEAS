@@ -14,6 +14,8 @@
   "logs.copy": "복사",
   "logs.copied": "{count} 라인을 복사했습니다.",
   "logs.export": ".txt 내보내기",
+  "logs.clear": "지우기",
+  "logs.cleared": "지웠습니다",
   "logs.exportTitle": "로그 저장",
   "logs.exported": "저장됨",
   "logs.file": "로그 파일",

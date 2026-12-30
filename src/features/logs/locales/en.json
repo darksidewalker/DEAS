@@ -14,6 +14,8 @@
   "logs.copy": "Copy",
   "logs.copied": "Copied {count} lines",
   "logs.export": "Export .txt",
+  "logs.clear": "Clear",
+  "logs.cleared": "Cleared",
   "logs.exportTitle": "Save logs",
   "logs.exported": "Saved",
   "logs.file": "Log file",

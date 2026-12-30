@@ -14,6 +14,8 @@
   "logs.copy": "Kopyala",
   "logs.copied": "{count} satır kopyalandı",
   "logs.export": ".txt olarak dışa aktar",
+  "logs.clear": "Temizle",
+  "logs.cleared": "Temizlendi",
   "logs.exportTitle": "Günlükleri kaydet",
   "logs.exported": "Kaydedildi",
   "logs.file": "Günlük dosyası",

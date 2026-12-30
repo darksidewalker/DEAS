@@ -14,6 +14,8 @@
   "logs.copy": "コピー",
   "logs.copied": "{count} 行をコピーしました",
   "logs.export": ".txt に書き出す",
+  "logs.clear": "クリア",
+  "logs.cleared": "クリアしました",
   "logs.exportTitle": "ログを保存",
   "logs.exported": "保存しました",
   "logs.file": "ログファイル",

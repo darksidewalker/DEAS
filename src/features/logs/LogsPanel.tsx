@@ -90,6 +90,10 @@ export function LogsPanel() {
       const a = document.createElement('a'); a.href = url; a.download = 'deas-logs.txt'; a.click(); URL.revokeObjectURL(url);
     } catch (e) { setNote(t('logs.error', { error: String(e) })); }
   };
+  const clear = async () => {
+    try { if (native) await invoke('native_logs_clear'); setEntries([]); setNote(t('logs.cleared')); }
+    catch (e) { setNote(t('logs.error', { error: String(e) })); }
+  };
   return <section className="aio-detail logs-panel" aria-label={t('logs.title')}>
     <div className="logs-toolbar">
       <div className="logs-chips" role="group" data-logs-group="source" aria-label={t('logs.sources')}>{(['all', ...sources] as const).map(s => <button key={s} type="button" className="logs-chip" aria-pressed={source === s} onClick={() => setSource(s)}>{t(s === 'all' ? 'logs.all' : `logs.source.${s}`)}</button>)}</div>
@@ -97,6 +101,7 @@ export function LogsPanel() {
       <input type="search" className="logs-search" aria-label={t('logs.search')} placeholder={t('logs.search')} value={search} onChange={e => setSearch(e.target.value)} />
       <button type="button" className="logs-chip logs-action" data-logs-action="copy" disabled={!matches.length} onClick={() => void copy()}>{t('logs.copy')}</button>
       <button type="button" className="logs-chip logs-action" data-logs-action="export" disabled={!matches.length} onClick={() => void exportText()}>{t('logs.export')}</button>
+      <button type="button" className="logs-chip logs-action" data-logs-action="clear" disabled={!entries.length} onClick={() => void clear()}>{t('logs.clear')}</button>
     </div>
     {file ? <p className="aio-help logs-file" data-logs-file title={t('logs.fileHelp')}>{t('logs.file')}<code>{file}</code></p> : null}
     <p className="aio-help logs-count" role="status">{!native ? t('logs.browser') : matches.length > SHOWN ? t('logs.limited', { shown: SHOWN, count: matches.length }) : t('logs.count', { shown: matches.length, total: entries.length })}{note && ` · ${note}`}</p>

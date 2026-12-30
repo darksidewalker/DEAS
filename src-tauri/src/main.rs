@@ -346,6 +346,7 @@ fn main() {
             deas::native_logs_media_playback_error,
             deas::native_logs_prompt_notes_error,
             deas::native_logs,
+            deas::native_logs_clear,
             deas::native_logs_file,
             deas::native_logs_file_entries,
             deas::native_logs_export,
