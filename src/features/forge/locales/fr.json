@@ -282,5 +282,6 @@
  "forge.layout.unreadable": "La mise en page est revenue illisible et n’a pas été appliquée. Relancez « Générer le JSON ».",
  "forge.layout.busyPrompt": "Rédaction du prompt global…",
  "forge.layout.busyJson": "Rédaction de la mise en page…",
- "forge.videoHint": "Les vidéos sont ajoutées comme une image que vous pouvez déplacer dans le clip avec le champ de secondes ; le modèle voit l'image, pas la vidéo entière ni son audio."
+ "forge.videoHint": "Les vidéos sont ajoutées comme une image que vous pouvez déplacer dans le clip avec le champ de secondes ; le modèle voit l'image, pas la vidéo entière ni son audio.",
+ "forge.seeUnavailable": "Le modèle sélectionné n'a pas de lecteur d'image, les images ne peuvent pas lui être montrées."
 }

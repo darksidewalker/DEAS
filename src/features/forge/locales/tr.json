@@ -282,5 +282,6 @@
  "forge.layout.unreadable": "Yerleşim okunamadı ve tuvale konmadı. JSON üret'i yeniden dene.",
  "forge.layout.busyPrompt": "Genel prompt yazılıyor…",
  "forge.layout.busyJson": "Yerleşim yazılıyor…",
- "forge.videoHint": "Videolar tek bir kare olarak eklenir ve saniye alanıyla klip içinde hareket ettirilebilir; model kareyi görür, tüm videoyu veya sesini değil."
+ "forge.videoHint": "Videolar tek bir kare olarak eklenir ve saniye alanıyla klip içinde hareket ettirilebilir; model kareyi görür, tüm videoyu veya sesini değil.",
+ "forge.seeUnavailable": "Seçili modelde görüntü okuyucu yok, bu yüzden görüntüler gösterilemez."
 }

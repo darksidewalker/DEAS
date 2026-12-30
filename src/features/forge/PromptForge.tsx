@@ -38,6 +38,8 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
   const [detail, setDetail] = usePref('forge.detail', 5, isNumber);
   const [creativity, setCreativity] = usePref('forge.creativity', 5, isNumber);
   const [see, setSee] = useState(false);
+  // The vision seat is unavailable while the selected model is disabled (PLAN 244).
+  const seeDisabled = !!forge.list?.models?.find(m => m.id === forge.model)?.disabled;
   const [aspect, setAspect] = usePref('forge.h3.aspect', 'N/A', isString);
   const [customWidth, setCustomWidth] = usePref('forge.h3.customWidth', 1, isNumber);
   const [customHeight, setCustomHeight] = usePref('forge.h3.customHeight', 1, isNumber);
@@ -200,7 +202,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
           <button type="button" aria-label={t('forge.remove')} onClick={() => setPictures(shown.filter((_, j) => j !== i))}>×</button>
         </li>)}</ul>
         {h3 && mode !== 'REF2VA' && shown.length > 0 && <p className="field-help" data-forge-auto-see>{t('forge.autoSee')}</p>}
-        {h3 && mode === 'REF2VA' && shown.length > 0 && <label className="forge-check"><input type="checkbox" data-forge-see checked={see} onChange={e => setSee(e.target.checked)}/>{t('forge.see')}</label>}
+        {h3 && mode === 'REF2VA' && shown.length > 0 && <label className="forge-check" title={seeDisabled ? t('forge.seeUnavailable') : undefined}><input type="checkbox" data-forge-see checked={see && !seeDisabled} disabled={seeDisabled} onChange={e => setSee(e.target.checked)}/>{t('forge.see')}{seeDisabled && <small className="forge-field-sub">{t('forge.seeUnavailable')}</small>}</label>}
         {frameError && <p className="error-message" role="alert" data-forge-frame-error>{t('forge.frameFailed', { reason: frameError })}</p>}
         {shown.length > 0 && (!h3 || mode !== 'REF2VA' || see) && <PictureHost root={root} model={forge.model}/>}
         {shown.some(p => p.pending) && <p className="field-help" data-forge-copy-in>{t('forge.copyInNote')}</p>}
