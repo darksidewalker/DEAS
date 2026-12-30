@@ -507,5 +507,7 @@
  "setup.placement.find": "計算マシンを検出",
  "settings.tls": "TLS で暗号化（自己署名）",
  "settings.tlsHelp": "同梱の自己署名証明書で HTTPS 配信します。ペアリングトークンが引き続き認証します。",
- "settings.firewall": "ファイアウォールで開く：TCP {tcp}（ComfyUI）と UDP {udp}（検出）。"
+ "settings.firewall": "ファイアウォールで開く：TCP {tcp}（ComfyUI）と UDP {udp}（検出）。",
+ "settings.reveal": "表示",
+ "settings.hide": "非表示"
 }

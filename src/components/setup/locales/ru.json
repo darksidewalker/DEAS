@@ -507,5 +507,7 @@
  "setup.placement.find": "Найти вычислительную машину",
  "settings.tls": "Шифровать TLS (самоподписанный)",
  "settings.tlsHelp": "Обслуживать вычислительную машину по HTTPS с встроенным самоподписанным сертификатом; токен по-прежнему аутентифицирует.",
- "settings.firewall": "Открыть в брандмауэре: TCP {tcp} (ComfyUI) и UDP {udp} (обнаружение)."
+ "settings.firewall": "Открыть в брандмауэре: TCP {tcp} (ComfyUI) и UDP {udp} (обнаружение).",
+ "settings.reveal": "Показать",
+ "settings.hide": "Скрыть"
 }

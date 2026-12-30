@@ -507,5 +507,7 @@
  "setup.placement.find": "Hesap makinesini bul",
  "settings.tls": "TLS ile şifrele (kendi imzalı)",
  "settings.tlsHelp": "Hesap makinesini kendi imzalı sertifika ile HTTPS üzerinden sun; eşleştirme jetonu yine de kimlik doğrular.",
- "settings.firewall": "Güvenlik duvarında aç: TCP {tcp} (ComfyUI) ve UDP {udp} (keşif)."
+ "settings.firewall": "Güvenlik duvarında aç: TCP {tcp} (ComfyUI) ve UDP {udp} (keşif).",
+ "settings.reveal": "Göster",
+ "settings.hide": "Gizle"
 }

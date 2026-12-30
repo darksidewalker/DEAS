@@ -507,5 +507,7 @@
  "setup.placement.find": "Find compute machine",
  "settings.tls": "Encrypt with TLS (self-signed)",
  "settings.tlsHelp": "Serve the compute machine over HTTPS with a bundled self-signed certificate; the pairing token still authenticates.",
- "settings.firewall": "Open in the firewall: TCP {tcp} (ComfyUI) and UDP {udp} (discovery)."
+ "settings.firewall": "Open in the firewall: TCP {tcp} (ComfyUI) and UDP {udp} (discovery).",
+ "settings.reveal": "Reveal",
+ "settings.hide": "Hide"
 }

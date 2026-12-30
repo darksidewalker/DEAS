@@ -507,5 +507,7 @@
  "setup.placement.find": "查找计算机关",
  "settings.tls": "使用 TLS 加密（自签名）",
  "settings.tlsHelp": "用内置自签名证书以 HTTPS 提供计算机关；配对令牌仍负责认证。",
- "settings.firewall": "在防火墙中打开：TCP {tcp}（ComfyUI）和 UDP {udp}（发现）。"
+ "settings.firewall": "在防火墙中打开：TCP {tcp}（ComfyUI）和 UDP {udp}（发现）。",
+ "settings.reveal": "显示",
+ "settings.hide": "隐藏"
 }

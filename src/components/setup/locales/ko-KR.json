@@ -507,5 +507,7 @@
  "setup.placement.find": "연산 컴퓨터 찾기",
  "settings.tls": "TLS로 암호화(자체 서명)",
  "settings.tlsHelp": "동봉된 자체 서명 인증서로 HTTPS 제공; 페어링 토큰이 계속 인증합니다.",
- "settings.firewall": "방화벽에서 열기: TCP {tcp}(ComfyUI) 및 UDP {udp}(발견)."
+ "settings.firewall": "방화벽에서 열기: TCP {tcp}(ComfyUI) 및 UDP {udp}(발견).",
+ "settings.reveal": "표시",
+ "settings.hide": "감추기"
 }

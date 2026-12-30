@@ -507,5 +507,7 @@
  "setup.placement.find": "Trouver la machine de calcul",
  "settings.tls": "Chiffrer avec TLS (auto-signé)",
  "settings.tlsHelp": "Servir la machine de calcul en HTTPS avec un certificat auto-signé fourni ; le jeton d'appairage authentifie toujours.",
- "settings.firewall": "Ouvrir dans le pare-feu : TCP {tcp} (ComfyUI) et UDP {udp} (découverte)."
+ "settings.firewall": "Ouvrir dans le pare-feu : TCP {tcp} (ComfyUI) et UDP {udp} (découverte).",
+ "settings.reveal": "Afficher",
+ "settings.hide": "Masquer"
 }

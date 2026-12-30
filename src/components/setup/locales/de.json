@@ -507,5 +507,7 @@
  "setup.placement.find": "Rechenmaschine finden",
  "settings.tls": "Mit TLS verschlüsseln (self-signed)",
  "settings.tlsHelp": "Die Rechenmaschine über HTTPS mit einem mitgelieferten self-signed Zertifikat bedienen; das Pairing-Token authentisiert weiterhin.",
- "settings.firewall": "Im Firewall öffnen: TCP {tcp} (ComfyUI) und UDP {udp} (Entdeckung)."
+ "settings.firewall": "Im Firewall öffnen: TCP {tcp} (ComfyUI) und UDP {udp} (Entdeckung).",
+ "settings.reveal": "Anzeigen",
+ "settings.hide": "Verbergen"
 }
