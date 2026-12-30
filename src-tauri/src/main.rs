@@ -112,6 +112,8 @@ fn main() {
             deas::native_features_set,
             deas::native_project_revisions,
             deas::native_plugin_trust,
+            deas::native_job_schedule,
+            deas::native_job_recover,
             deas::native_models_civitai_ids,
             deas::native_models_reachable,
             deas::native_model_info,

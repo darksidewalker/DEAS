@@ -203,6 +203,8 @@ pub mod folder_operations;
 pub mod presets;
 pub mod settings;
 pub mod plugin_trust;
+pub mod scheduler;
+pub use scheduler::{native_job_recover, native_job_schedule};
 pub use plugin_trust::native_plugin_trust;
 pub mod split;
 mod tls_cert;
