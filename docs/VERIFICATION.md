@@ -8358,3 +8358,11 @@ Same isolated backend, limits and job as [above](#streamed-post-processing-memor
 - vitest: forge 105/105, TveFinish 7/7, GlobalSearch 12/12, FoldersPanel 8/8,
   App/AiOSetup 105/105, MovieMaker+MoviePanel 108/108, RegionEditor+regions 14/14,
   FindBar 10/10, dials 10/10, split 4/4 (Rust), origin_guard (Rust + Windows venv).
+
+## GPU acceptance on the Windows compute machine (16 GB) — 2026-12-30
+
+Real H3 run through the DEAS agent API on the owned backend (int8 ConvRot V6 GXS3 +
+50/50 turbo blend, scene t1, 8 steps): cycle wall 223.8 s for one clip; peak VRAM
+15569 MiB sampled at 5 s cadence (the 16 GB card runs it headroom-tight, as the
+memory law expects). The owned backend was started fresh (open-env + restart-backend)
+before the run.
