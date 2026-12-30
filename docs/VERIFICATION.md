@@ -8370,3 +8370,7 @@ before the run.
 Video scene t2 (int8 ConvRot + 50/50 turbo blend, 8 steps) on the same owned backend:
 cycle wall 220.2 s for one 158-frame clip — video and image paths both run on the
 Windows compute machine within the 16 GB card.
+
+Turbo-vs-distilled (581) on the compute machine, int8 ConvRot, scene t1, 8 steps:
+with the 50/50 turbo LoRA 223.8 s, distilled base (no LoRA) 214.7 s — the turbo LoRA
+costs ~9 s (+4 %) at 8 steps on this card.
