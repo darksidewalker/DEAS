@@ -63,7 +63,12 @@ async def deas_origin_guard(request, handler):
 
 
 # First in the list = outermost: nothing, not even a CORS preflight answer, runs before it.
-PromptServer.instance.app.middlewares.insert(0, deas_origin_guard)
+# ComfyUI sets PromptServer.instance before custom nodes load; a loader that imports
+# this module earlier must not fail the import, so skip the install when it is absent
+# (backend.rs probes refusal() directly, not through the middleware).
+_instance = getattr(PromptServer, "instance", None)
+if _instance is not None:
+    _instance.app.middlewares.insert(0, deas_origin_guard)
 
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
