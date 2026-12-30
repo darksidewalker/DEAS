@@ -8347,3 +8347,14 @@ Same isolated backend, limits and job as [above](#streamed-post-processing-memor
 - **Krea 2 Turbo and Anima as shipped in 0.4.32 and 0.4.33** (box drawn as a mask, `ConditioningSetMask`): wrong at every strength. Krea 2: no owl on one seed, half a fox joined to an owl on the other. Anima: a tiny fox at 1 and 2, fox and owl grown together at 4, no fox in the small box. The mask only weighs a prediction made for the whole canvas.
 - **With `ConditioningSetAreaPercentageVideo`**, same prompts and seeds: both animals whole and in place on two seeds at 2 and 4, the small fox in its box, also in an odd box (61 %, 47 %, 27 % × 41 %) and after Refine to 1824×1248. At 1 the main prompt shows through the animals. Krea 2 14 s instead of 21 s with a warm model, Anima 15 s both ways.
 - Not run: the other image families, more than two regions, the editor in the running app.
+
+## Gate run 2026-12-30 (post B-17 + onboarding + F10 + regions + movie + WIN bats)
+
+- `cargo fmt --check`: clean.
+- `cargo clippy --all-targets`: clean.
+- `cargo test --lib`: 2902 passed, 21 failed — all 21 are the pre-existing `/tmp`
+  group-write environmental failures (`settings::relocation`, `settings::tests`,
+  `install::optional_folders`, `jobs::owned_completion`), red on the unmodified tree too.
+- vitest: forge 105/105, TveFinish 7/7, GlobalSearch 12/12, FoldersPanel 8/8,
+  App/AiOSetup 105/105, MovieMaker+MoviePanel 108/108, RegionEditor+regions 14/14,
+  FindBar 10/10, dials 10/10, split 4/4 (Rust), origin_guard (Rust + Windows venv).
