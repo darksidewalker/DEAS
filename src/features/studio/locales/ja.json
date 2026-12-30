@@ -1,4 +1,5 @@
 {
+  "studio.run.nameStage": "拡大モードをファイル名に追加",
   "studio.run.streamDecode.label": "デコード／書き出しをストリーミング",
   "studio.run.streamDecode.hint": "デコード済みピクセル用RAMをストリーミングで制限します。TVEのモデルアップスケールまたはRelayVSR（RIFEは任意）を使う場合は、デコード済みフレームから処理後の出力をストリーミングします。モデル・アップスケーラー・音声のメモリは対象外です。標準の因果的動画VAE、バッチ1のみ対応。",
   "studio.run.streamDecode.requires": "先にH3潜在アップスケールまたはRegenerate、あるいはTVEのモデルアップスケールかRelayVSRを有効にしてください。",

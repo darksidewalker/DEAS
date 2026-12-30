@@ -1,4 +1,5 @@
 import { revealLabel } from '../../lib/host';
+import { validMovieName, movieFileStem } from '../../lib/movieManifest';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -61,6 +62,8 @@ import { checkMovie, listMovies, movieHasContent, movieName, newMovieId, openMov
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** The movie being edited survives leaving the tab, switching wizards and restarting the app (saved movies stay explicit files). */
 const DRAFT_KEY = 'wizards.movie.draft';
+/** The pattern example shown inside the movie filename field. */
+const SCENE_PATTERN_EXAMPLE = 'scene_%scene%';
 /** A draft this version cannot read waits here until it is a file beside the saved movies. */
 const UNREADABLE_KEY = 'wizards.movie.draftUnreadable';
 const DRAFT_MAX_CHARS = 2_000_000;
@@ -151,6 +154,23 @@ export interface MovieMakerProps {
   /** Why no hand-over may be sent right now ('' = free): what Generate is running. Gates the buttons only, never the run's own steps. */
   busyReason?: string;
 }
+function MovieFileName({ value, placeholder, onChange, scene = false }: { value?: string; placeholder?: string; onChange: (v?: string) => void; scene?: boolean }) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState(value ?? '');
+  useEffect(() => setDraft(value ?? ''), [value]);
+  const invalid = !!draft && !validMovieName(draft);
+  return <label className="forge-field">
+    <span>{t(scene ? 'wizards.movie.fileStem' : 'wizards.movie.filePattern')}</span>
+    <input maxLength={80} data-movie-filename={scene ? 'scene' : 'movie'} placeholder={placeholder} value={draft}
+      aria-invalid={invalid} onChange={e => {
+        const name = e.target.value;
+        setDraft(name);
+        if (!name || validMovieName(name)) onChange(name || undefined);
+      }} onBlur={() => { if (invalid) setDraft(value ?? ''); }}/>
+    <small role={invalid ? 'alert' : undefined}>{t(invalid ? 'wizards.movie.fileError' : 'wizards.movie.fileHint')}</small>
+  </label>;
+}
+
 export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = null, onPrepare, outcome, handoff, onWorking, onRunning, busyReason = '' }: MovieMakerProps) {
   const { t, locale } = useI18n();
   const native = isTauri();
@@ -1497,6 +1517,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
           </div>
           {kind === 'song' && <p className="forge-note">{t('wizards.movie.guide.songLength')}</p>}
         </div>
+        <MovieFileName key={movie.id} value={movie.filePattern} placeholder={SCENE_PATTERN_EXAMPLE} onChange={filePattern => change(m => ({ ...m, filePattern }))}/>
         {step1.music}
         <details className="movie-more" data-movie-customise>
           <summary>{t('wizards.movie.guide.customise')}</summary>
@@ -1718,6 +1739,8 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
       {error && <p className="error-message" role="alert" data-movie-error>{error}</p>}
     {panelScene && (() => { const g = panelScene, n = segments.indexOf(g); return <MoviePanel kind="scene" title={g.title.trim() || t('wizards.movie.scene.untitled', { n: String(n + 1) })} onClose={() => setPanel(null)}>
       <div className="wizards-step movie-scene-editor" key={g.id} data-movie-segment={g.id}>
+          <MovieFileName key={g.id} scene value={g.fileStem} placeholder={movieFileStem(movie, { ...g, fileStem: undefined })}
+            onChange={fileStem => change(m => ({ ...m, items: m.items.map(s => s.id === g.id ? { ...s, fileStem } : s) }))}/>
           {/* First: a click on a made scene shows its clip without scrolling. */}
           {g.state === 'done' && (() => { const out = g.revisions.find(r => r.n === g.revision)?.result?.outputId; return out && /\.(mp4|webm|mkv|mov)$/i.test(out) ? <MoviePlayer path={out} media="video" toSrc={convertFileSrc} data-movie-shot-video/> : null; })()}
           <div className="wizards-row">

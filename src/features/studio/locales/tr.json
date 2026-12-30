@@ -1,4 +1,5 @@
 {
+  "studio.run.nameStage": "Büyütme modunu dosya adına ekle",
   "studio.run.streamDecode.label": "Çözme/dışa aktarmayı akışla yap",
   "studio.run.streamDecode.hint": "Videoyu akışla kaydederek çözülmüş piksel RAM’ini sınırlar; TVE model büyütme veya RelayVSR (isteğe bağlı RIFE) ile bunun yerine işlenmiş çıktı çözülmüş karelerden akışla kaydedilir. Model, büyütücü veya ses belleğini sınırlamaz. Yalnızca standart nedensel video VAE ve parti 1.",
   "studio.run.streamDecode.requires": "Önce H3 gizil büyütmeyi veya Regenerate’i ya da bir TVE model büyütme veya RelayVSR’ı etkinleştirin.",

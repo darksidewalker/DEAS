@@ -1,4 +1,8 @@
 {
+  "wizards.movie.filePattern": "Dateimuster für Szenen",
+  "wizards.movie.fileStem": "Eigener Dateiname",
+  "wizards.movie.fileHint": "%scene% = Szenenkennung oder Position, %take% = Position, %seed% = Seed. Leer für Standard.",
+  "wizards.movie.fileError": "Nur A–Z, Ziffern, Unterstriche, Bindestriche und gültige Platzhalter.",
   "wizards.title": "Dark Wizards",
   "wizards.tabTitle": "Dark Wizards: geführte Helfer, die Generieren für dich vorbereiten",
   "wizards.list": "Assistenten",

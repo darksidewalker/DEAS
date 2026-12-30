@@ -5,7 +5,7 @@ import families from '../families/builtin.json' with { type: 'json' };
 import {checkModel} from './modelCheck.ts';
 import type {LocalModel} from './models';
 import {isComponentOverrides,type ComponentSlot} from './modelComponents.ts';
-import { safeOutputPrefix } from './outputNaming.ts';
+import { namingStages, safeOutputPrefix } from './outputNaming.ts';
 import { isWildcardRules, wildcardNode, type WildcardRules } from './wildcard.ts';
 import type { H3LatentUpscale, H3RegenerateUpscale, VideoPost } from './videoIntent.ts';
 import type { H3FaceRefineBlock } from './sam3.ts';
@@ -25,6 +25,7 @@ export const animaLoraNode = 'DEAS_AnimaLoraLoader';
 export const safeComfyModel = (id: unknown): id is string => typeof id === 'string' && safeModel(id.replace(/\\/g, '/'));
 
 export interface DiagnosticImageIntentV1 {
+  readonly nameStages?: readonly import('./outputNaming').NamingStage[];
   readonly recipeId: 'checkpoint-text-to-image-diagnostic';
   readonly version: 1;
   readonly positivePrompt: string;
@@ -270,7 +271,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   // law invents no constraint, so neither does this one.
   const familyGrid = canvasGrid(input);
   for (const key of Object.keys(input)) {
-    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'multiPass', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions', 'dials', 'exactSize'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
+    if (!fields.includes(key) && !['nameStages', 'lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'multiPass', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers', 'regions', 'dials', 'exactSize'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
   }
   if (Object.hasOwn(input,'animaLoraRemap')&&typeof input.animaLoraRemap!=='boolean') invalid('animaLoraRemap','Expected a boolean.','Turn Anima LoRA compatibility on or off.');
   if (Object.hasOwn(input,'lyingSigma')&&!isLyingSigma(input.lyingSigma)) invalid('lyingSigma','Invalid Lying Sigma settings.','Use factor -0.999..1 and 0 <= startPercent < endPercent <= 1.');
@@ -547,6 +548,10 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       || (r.method === 'qwen-image-2.1' && (canvas.width % 32 !== 0 || canvas.height % 32 !== 0))) {
       invalid('nativeImageReference', 'Invalid native image reference.', 'Use 1..4 safe image names (1..16 for qwen-image-2.1, 1..8 for minimax-h3) and a method matching the diffusion encoder: qwen-image-2.1/qwen_image, krea-2/krea2, moss-image/moss_image or minimax-h3/minimax. Qwen dimensions must be aligned to 32. An optional integer resolution 0..4096 rides qwen-image-2.1 rows only.');
     }
+  }
+  const modes = input.nameStages;
+  if (modes !== undefined && (!Array.isArray(modes) || !modes.length || modes.length > namingStages.length || !modes.every(k => namingStages.includes(k)))) {
+    invalid('nameStages', 'Invalid upscale naming options.', 'Choose a supported upscale mode.');
   }
   const prefix = input.outputPrefix;
   if (!safeOutputPrefix(prefix) || ((input.refine !== undefined || input.multiPass !== undefined) && !safeOutputPrefix(`${prefix}_original`))) invalid('outputPrefix', 'Unsafe output prefix.', 'Use a relative output path of at most 512 ASCII characters, with safe segments of at most 180 characters, including the _original suffix when refining.');
@@ -1050,6 +1055,21 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
     const expected=slot&&!intent.componentOverrides?.[slot]?(family as {components?:Partial<Record<ComponentSlot,string[]>>}|undefined)?.components?.[slot]:undefined;
     const check=checkModel(local,{name,component:expected});
     if(check.compatibility==='blocked')throw new RecipeCompileError('INVALID_INPUT',slot??'model',check.reasons.map(r=>r.code).join(', '),'Repair model metadata or select an intact compatible file.');
+  }
+  // Match the native image savers for local recipe previews.
+  if (intent.nameStages) {
+    const r = intent.refine;
+    const model = r?.upscaleModel || intent.upscaleModel;
+    const resize = r ? r.width > intent.width || r.height > intent.height : !!intent.inputResize;
+    const label = model ? (intent.nameStages.includes('model') && 'Model_Upscale')
+      : resize && intent.nameStages.includes('resize') && 'Lanczos_Upscale';
+    if (label) {
+      const prefix = intent.outputPrefix + '_UPSCALE_' + label;
+      if (!safeOutputPrefix(prefix)) throw new RecipeCompileError('INVALID_INPUT', 'outputPrefix', 'Output name is too long with upscale labels.', 'Shorten the output name.');
+      const graph = result.graph as Record<string, ApiNode>;
+      graph['7'] = { ...graph['7'], inputs: { ...graph['7'].inputs, filename_prefix: prefix } };
+      if (graph.B7) graph.B7 = { ...graph.B7, inputs: { ...graph.B7.inputs, filename_prefix: intent.outputPrefix + '_NATIVE' } };
+    }
   }
   (result as { requiredNodes: readonly string[] }).requiredNodes = emitted;
   for (const node of Object.values(result.graph)) {

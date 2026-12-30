@@ -895,6 +895,21 @@ fn h3_latent_advanced_options_override_only_the_given_node_inputs() {
 }
 
 #[test]
+fn upscale_naming_changes_only_saver_prefixes() {
+    let mut i = h3();
+    i["outputPrefix"] = json!("raw/video/scene_31A");
+    i["latentUpscale"] = json!({"model":"h3/minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":1.5,"steps":3,"denoise":0.25});
+    let mut expected = crate::jobs::compile(&i).unwrap();
+    i["nameStages"] = json!(["rtx"]);
+    assert_eq!(crate::jobs::compile(&i).unwrap(), expected);
+    i["nameStages"] = json!(["latent", "rtx"]);
+    expected["7"]["inputs"]["filename_prefix"] =
+        json!("raw/video/scene_31A_UPSCALE_Latent_Upscale");
+    expected["B7"]["inputs"]["filename_prefix"] = json!("raw/video/scene_31A_NATIVE");
+    assert_eq!(crate::jobs::compile(&i).unwrap(), expected);
+}
+
+#[test]
 fn latent_post_upscale_h3_wires_prepared_context_and_processed_publish() {
     let mut i = h3();
     let before = compile(&i).unwrap();
@@ -4181,6 +4196,23 @@ fn regenerate_intent() -> Value {
     i["latentUpscale"] = json!({"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
         "regenerate":{"lora":"open_h3_regenerate_2k_native_svd_e0999_comfyui.safetensors","target":"2K"}});
     i
+}
+
+#[test]
+fn regenerate_naming_preserves_scene_and_stage_order() {
+    let mut i = regenerate_intent();
+    i["outputPrefix"] = json!("raw/video/scene_02");
+    i["videoPost"] = json!({"upscaleModel":"2x.safetensors"});
+    i["nameStages"] = json!(["model", "regenerate"]);
+    let graph = crate::jobs::compile(&i).unwrap();
+    assert_eq!(
+        graph["7"]["inputs"]["filename_prefix"],
+        "raw/video/scene_02_UPSCALE_Hi_Res_Regenerate_Model_Upscale"
+    );
+    assert_eq!(
+        graph["B7"]["inputs"]["filename_prefix"],
+        "raw/video/scene_02_NATIVE"
+    );
 }
 
 #[test]

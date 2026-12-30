@@ -1073,7 +1073,13 @@ pub(crate) const H3_REF2IMG_AUDIO_LAW: &str = "Invalid h3Edit.audioVae: a listed
 pub(crate) const H3_REF2IMG_AUDIO_ORPHAN_LAW: &str = "Invalid h3Edit.audioVae: it travels with h3Edit.ref2img, because it is the Director's component and the stock picture-edit arm has no audio VAE to load";
 pub(crate) const H3_REF2IMG_ROWS_SHAPE_LAW: &str = "Invalid h3Edit.refmods: is an array of {slot, name, strength, description?} rows, or absent entirely";
 
+#[path = "jobs_output_names.rs"]
+mod output_names;
+
 pub(crate) fn compile(i: &Value) -> Result<Value, String> {
+    if i.get("nameStages").is_some() {
+        return output_names::compile(i);
+    }
     if i.get("exactSize").is_some() {
         // The savers get it in `prepare`; every stage before them works on the whole canvas.
         crate::exact_size::validate(i)?;

@@ -1,4 +1,8 @@
 {
+  "wizards.movie.filePattern": "Sahne dosya adı kalıbı",
+  "wizards.movie.fileStem": "Özel dosya adı",
+  "wizards.movie.fileHint": "%scene% = sahne kodu veya sıra, %take% = sıra, %seed% = tohum. Varsayılan için boş bırakın.",
+  "wizards.movie.fileError": "Yalnızca A–Z, rakam, alt çizgi, kısa çizgi ve desteklenen değişkenleri kullanın.",
   "wizards.title": "Dark Wizards",
   "wizards.tabTitle": "Dark Wizards: Oluştur'u sizin için hazırlayan rehberli yardımcılar",
   "wizards.list": "Sihirbazlar",

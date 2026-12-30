@@ -1,4 +1,8 @@
 {
+  "wizards.movie.filePattern": "シーンのファイル名パターン",
+  "wizards.movie.fileStem": "ファイル名の指定",
+  "wizards.movie.fileHint": "%scene% = シーン番号または順番、%take% = 順番、%seed% = シード。空欄で既定値。",
+  "wizards.movie.fileError": "英数字、ハイフン、下線、対応する変数のみ使用できます。",
   "wizards.title": "Dark Wizards",
   "wizards.tabTitle": "Dark Wizards：生成の準備をしてくれるガイド付きヘルパー",
   "wizards.list": "ウィザード",

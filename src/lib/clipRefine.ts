@@ -7,6 +7,7 @@ import type { H3Clip } from './jobs';
  * without being sampled again. The checkpoint is only read, so each pass starts from the same draft.
  */
 export interface H3ClipRefineIntentV1 {
+  readonly nameStages?: readonly import('./outputNaming').NamingStage[];
   recipeId: 'h3-clip-refine';
   version: 1;
   family: 'minimax-h3';

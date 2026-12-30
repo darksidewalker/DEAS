@@ -3,6 +3,7 @@
  * user's own, runs it with its own Run all (first take, then each shot continues the clip before it) and reports each shot's clip back.
  * This builds the hand-over only; nothing runs here.
  */
+import { movieFileStem } from './movieManifest.ts';
 import { chainPlan, chains, chainSession, type Chain } from './movieChains.ts';
 import { withTriggers, SHOT_FAMILY, movieCanvas, sceneParts, shotPrompt, shotSettings, strayRefmodTag, takeRefmods, type ShotEnv } from './movieSegments.ts';
 import { renderSampling } from './movieRender.ts';
@@ -42,9 +43,11 @@ export function chainHandoff(m: MovieManifest, chain: Chain, index: number, defa
   const canvas = movieCanvas(m), own = sceneLoras(m, shots[0]);
   const plan = { ...planned.plan, ...(resume ? { session: resume.session } : {}), steps: planned.plan.steps.map((s, n) => ({ ...s, action: withTriggers(s.action, own), ...resume?.kept[n] })) };
   const first = shots[0];
+  const movieNames = shots.map(s => movieFileStem(m, s));
   return {
     skipped: 0, actualSeconds: planned.seconds,
     handoff: {
+      ...(movieNames.some(Boolean) ? { movieNames } : {}),
       wizard: 'movie', strategy: first.id, pipeline: parts.pipeline, source: 'movie', model,
       ...(parts.frames ? { frames: parts.frames } : {}), ...(parts.videoRefs ? { videoRefs: parts.videoRefs } : {}),
       positive: withTriggers(shotPrompt(m, first, shots), own), dials: sceneDials(m, first), refmods, ...canvas, ...renderSampling(m, first, SHOT_FAMILY, model.name, defaultModel.name), seconds: first.seconds, run, ...(loras.length ? { loras } : {}),

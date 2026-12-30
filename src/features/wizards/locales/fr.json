@@ -1,4 +1,8 @@
 {
+  "wizards.movie.filePattern": "Modèle de nom des scènes",
+  "wizards.movie.fileStem": "Nom de fichier personnalisé",
+  "wizards.movie.fileHint": "%scene% = identifiant ou position, %take% = position, %seed% = graine. Vide pour le nom par défaut.",
+  "wizards.movie.fileError": "Utilisez A–Z, chiffres, tirets, traits de soulignement et variables valides.",
   "wizards.title": "Dark Wizards",
   "wizards.tabTitle": "Dark Wizards : assistants guidés qui préparent Générer pour vous",
   "wizards.list": "Assistants",

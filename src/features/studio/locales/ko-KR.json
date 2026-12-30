@@ -1,4 +1,5 @@
 {
+  "studio.run.nameStage": "파일명에 업스케일 모드 추가",
   "studio.run.streamDecode.label": "스트림 디코드/내보내기",
   "studio.run.streamDecode.hint": "동영상을 스트리밍하여 디코딩된 픽셀 RAM을 제한합니다. TVE 모델 업스케일 또는 RelayVSR(RIFE 선택)을 사용하면 디코딩된 프레임에서 처리된 출력을 대신 스트리밍합니다. 모델, 업스케일러 또는 오디오 메모리는 제한하지 않습니다. 스톡 인과 동영상 VAE 및 배치 1만 해당됩니다.",
   "studio.run.streamDecode.requires": "먼저 H3 잠재 업스케일 또는 재생성, 또는 TVE 모델 업스케일이나 RelayVSR을 활성화하세요.",

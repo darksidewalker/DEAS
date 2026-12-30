@@ -1,4 +1,5 @@
 {
+  "studio.run.nameStage": "将放大模式添加到文件名",
   "studio.run.streamDecode.label": "流式解码/导出",
   "studio.run.streamDecode.hint": "流式导出视频，限制解码像素占用的 RAM；配合 TVE 模型放大或 RelayVSR（可选 RIFE）时，改为从解码帧流式输出处理结果。不限制模型、放大器或音频内存。仅支持标准因果视频 VAE 和批次 1。",
   "studio.run.streamDecode.requires": "请先启用 H3 潜空间放大或 Regenerate，或者 TVE 模型放大或 RelayVSR。",

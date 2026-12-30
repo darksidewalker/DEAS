@@ -1,4 +1,8 @@
 {
+  "wizards.movie.filePattern": "场景文件名模板",
+  "wizards.movie.fileStem": "指定文件名",
+  "wizards.movie.fileHint": "%scene% = 场景编号或顺序，%take% = 顺序，%seed% = 种子。留空使用默认值。",
+  "wizards.movie.fileError": "仅限英文字母、数字、下划线、连字符及支持的变量。",
   "wizards.title": "Dark Wizards",
   "wizards.tabTitle": "Dark Wizards：为你准备好生成的引导式助手",
   "wizards.list": "向导",

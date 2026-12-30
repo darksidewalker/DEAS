@@ -30,6 +30,7 @@ export const sceneFamily = (m: MovieManifest, scene: Pick<MovieItem, 'model' | '
 /** The same for the scene at position `n`, also for one a plan would add. */
 export const familyAt = (m: MovieManifest, n: number): SceneFamily | undefined => sceneFamily(m, m.items.filter(i => i.kind === 'segment')[n] ?? {});
 export interface MovieItem {
+  fileStem?: string;
   id: string;
   kind: MovieItemKind;
   title: string;
@@ -174,6 +175,7 @@ export function setWanted(m: MovieManifest, patch: MovieWanted): MovieManifest {
   return Object.keys(clean).length ? { ...rest, wanted: clean } : rest;
 }
 export interface MovieManifest {
+  filePattern?: string;
   version: typeof MOVIE_MANIFEST_VERSION;
   id: string;
   title: string;
@@ -199,6 +201,7 @@ const lorasOk = (v: unknown): v is MovieLora[] => Array.isArray(v) && v.length <
 function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
   if (!i || typeof i !== 'object') return 'item is not an object';
   const v = i as Partial<MovieItem>;
+  if (v.fileStem !== undefined && (v.kind !== 'segment' || !validMovieName(v.fileStem))) return 'invalid scene output name';
   if (!idOk(v.id)) return 'bad item id';
   const at = `item ${v.id}`;
   if (!MOVIE_ITEM_KINDS.includes(v.kind as MovieItemKind)) return `${at}: unknown kind`;
@@ -246,6 +249,7 @@ function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
 export function manifestProblem(m: unknown): string | undefined {
   if (!m || typeof m !== 'object') return 'manifest is not an object';
   const v = m as Partial<MovieManifest>;
+  if (v.filePattern !== undefined && !validMovieName(v.filePattern)) return 'invalid movie output pattern';
   if (v.version !== MOVIE_MANIFEST_VERSION) return 'unsupported manifest version';
   if (!idOk(v.id) || !textOk(v.title) || !textOk(v.aspect)) return 'bad manifest header';
   if (typeof v.targetSeconds !== 'number' || !(v.targetSeconds > 0) || !Number.isFinite(v.targetSeconds)) return 'bad target length';
@@ -316,6 +320,24 @@ export function setBrief(m: MovieManifest, b: { title?: string; story?: string; 
   next = { ...next, items: next.items.map(i => i.id === 'brief' ? { ...i, title: next.title } : i) };
   return b.story === undefined ? next : editItem(next, 'brief', b.story);
 }
+/** File names are relative stems only. The output directory stays under Studio's control. */
+export function validMovieName(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.length > 80) return false;
+  const stem = value.replaceAll('%scene%', '01').replaceAll('%take%', '01').replaceAll('%seed%', '9'.repeat(16));
+  if (stem.length > 110) return false;
+  return /^[a-z0-9_-]+$/i.test(stem) && !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(stem);
+}
+
+export function movieFileStem(m: MovieManifest, shot: MovieItem): string | undefined {
+  const pattern = shot.fileStem || m.filePattern;
+  if (!pattern) return undefined;
+  const index = m.items.filter(s => s.kind === 'segment').findIndex(s => s.id === shot.id);
+  const number = String(index + 1).padStart(2, '0');
+  // Keep author labels such as 31A and 42C when a sequence has split shots.
+  const label = shot.title.match(/^([0-9]{1,4}[a-z]?)(?=\s|[-_.]|$)/i)?.[1]?.padStart(2, '0');
+  return pattern.replaceAll('%scene%', label || number).replaceAll('%take%', number);
+}
+
 export function setItemTitle(m: MovieManifest, id: string, title: string): MovieManifest { return replaceItem(m, id, i => ({ ...i, title })); }
 const pathOk = (p: unknown): p is string => typeof p === 'string' && p.length >= 1 && p.length <= 1024 && !p.includes('\0');
 const KINDS: readonly SceneMediaKind[] = ['image', 'video', 'audio'];

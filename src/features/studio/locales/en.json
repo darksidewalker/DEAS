@@ -1,4 +1,5 @@
 {
+  "studio.run.nameStage": "Add upscale mode to filename",
   "studio.run.streamDecode.label": "Stream decode/export",
   "studio.run.streamDecode.hint": "Bounds decoded-pixel RAM by streaming the video; with a TVE model upscale or RelayVSR (optional RIFE) it streams the processed output from the decoded frames instead. Does not bound model, upscaler or audio memory. Stock causal video VAE and batch 1 only.",
   "studio.run.streamDecode.requires": "Enable H3 latent upscale or Regenerate first, or a TVE model upscale or RelayVSR.",

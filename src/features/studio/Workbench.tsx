@@ -68,7 +68,7 @@ import {ModelCompanionAdvice} from '../downloads/ModelCompanionAdvice';
 import { AudioEnhance, AudioEnhanceInstallFeedback } from './AudioEnhance';
 import { activeWildcards, changedOptions, isTveCategory, optionLabelKey, postCategoryFunctions, postCategoryOrder, wildcardLabelKeys, type PostCategoryId, type TveCategoryId } from './dockBadges';
 import { useAudioEnhance } from './useAudioEnhance';
-import { TvePostControls, defaultTve, type TveSection, fromVideoPost, isTvePref, relayIssue, rtxHardware, toVideoPost, usesRtx } from './TvePostControls';
+import { NameStage, TvePostControls, defaultTve, type TveSection, fromVideoPost, isTvePref, relayIssue, rtxHardware, toVideoPost, usesRtx } from './TvePostControls';
 import { DeropeControls, defaultDerope, deropeBlock, deropeNodes, fromDerope, isDeropePref, withDerope } from './DeropeControls';
 import { facePreviewNode, facePreviewOf, faceSkip, type FacePreview, type H3FaceTracksIntentV1 } from '../../lib/faceTracks';
 import { DialStrip } from './DialStrip';
@@ -98,7 +98,7 @@ import type { ForgeCanvasContext, ForgeSendCanvas } from '../../lib/forgeCanvas'
 import { generationDuration } from './generationDuration';
 import { formatEta, observeStep, stepRemaining, type StepEta } from './stepEta';
 import { generationSettings, readImageMetadata, type GenerationSettings } from '../../lib/imageMetadata';
-import { outputNamingTemplate, outputPrefix } from '../../lib/outputNaming';
+import { movieOutput, namingOptions, outputNamingTemplate, outputPrefix } from '../../lib/outputNaming';
 import { useVideoStart } from '../../lib/videoStart';
 import { OptionsPanel, defaultOptions, isOptionsPref, parseSigmas, runOptions } from './OptionsPanel';
 import { familyOfModel, type Family } from './workbenchFamilies';
@@ -336,6 +336,7 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [mossSkip,setMossSkip]=usePref('studio.run.moss.skipLayers','22',isString);
  const [pipelinePref,setPipeline]=usePref<Pipeline>('studio.run.pipeline','t2i',oneOf(...pipelines));
  const [video,setVideo]=usePref('studio.run.video',defaultVideo,isVideoPref);
+ const [movieFiles,setMovieFiles]=useState<{names:WizardHandoff['movieNames'];prompt:string;chain:boolean}>();
  const [tve,setTve]=usePref('studio.run.tve',defaultTve,isTvePref);
  const [deropePref,setDerope]=usePref('studio.run.derope',defaultDerope,isDeropePref);
  const [dialRows,setDialRows]=usePref<DialRow[]>('studio.run.dials',[],isDialRows);
@@ -1163,9 +1164,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const swatchRatio=Number.isFinite(ratio)&&ratio>0?ratio:1;
  const readMediaSize=(width:number,height:number)=>{if(inputPreview&&width>0&&height>0){const size={src:inputPreview.src,width,height};if(media)setMediaSize(size);if(inputPreview.src===videoSource?.src)setSourceVideoSize(size);}};
  function buildImageIntent(naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
-  return imageIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,positive,negative,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,wildcard,wildcardEnabled,variables:wildcardVars.lib,
+  const intent=imageIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,positive,negative,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,wildcard,wildcardEnabled,variables:wildcardVars.lib,
    split:!!split,dualClip,textEncoder2,audioVae,outputSize,exactSize,up,upscaleModel,sigmas,refineTail:tail(refineDenoise),refineDenoise,post,tiled,layers,inputImage,strength,scaled,media,comfyName,imageRefs,referenceMethod,refVision,imageRefmods,
    ...(only?{up:upWithin}:{}),h3Image,h3Director,h3Denoise,denoisePinned,video,multiPass:multiPassOn?multiPassSetting:undefined,latentUpscale:regenerateEnabled?regenerateUpscale():latentEnabled?learnedUpscale():undefined,faceRefine:imageFaceRefine?faceRefineBlock:undefined,rtxStill,lyingSigma,lyingSigmaActive,animaLoraRequested,mossSkip,dials:imageDialModel?dials:noDials,regions:regionRows,options,previewOnly:optionsPref.previewOnly},naming,out,only,includeFaceRefine);
+  return Object.freeze({...intent,...namingOptions({...tve.nameStages,resize:tve.nameStages?.resize && (!!intent.refine || !!only && (intent.width>only.size.width || intent.height>only.size.height))})});
  }
  /** The pixel size of a picture, read from the file itself. */
  async function pictureSize(src:string):Promise<Size>{
@@ -1196,7 +1198,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const refinePass=post&&!h3Image&&!isVideo;
   if((refinePass||only)&&!validCanvas(target)){setError(t('studio.run.resolution.invalid'));return;}
   const capturedSeed=seedMode==='random'?rollSeed():seed;
-  const naming=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic&&!only?'audio':isVideo&&!only?'video':'image',seed:capturedSeed,model:checkpoint});
+  const prefix=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic&&!only?'audio':isVideo&&!only?'video':'image',seed:capturedSeed,model:checkpoint});
+  const naming=movieOutput(prefix,isVideo&&!only?movieStem(step?.index):undefined,capturedSeed);
   if(naming===null){setError(t('studio.run.opt.outputNaming.invalid'));return;}
   const out=optionsPref.output??defaultVideoOutput;
   if(!isMusic&&!only&&!chat&&wildcardSeedMode==='random'&&wildcardPacks.preview)setWildcardPackSeed(randomSeed());
@@ -1360,9 +1363,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   finally{finishRun(ticket,admitted);}
  }
  function buildVideoIntent(vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
-  return videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,exactSize,fps,video,plan,
+  const intent=videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,exactSize,fps,video,plan,
    multiPass:multiPassOn?multiPassSetting:undefined,options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs:!choices||choices.nodes.includes('MiniMaxH3AddGuide')?refs:refs.map(({soundtrack:_s,...r})=>r) /* an older ComfyUI cannot anchor a song; it stays a reference */,refmods,
    latentUpscale:latentEnabled?learnedUpscale():regenerateEnabled?regenerateUpscale():undefined,ltxLatentModel:latentEnabled?latentModel:undefined,faceRefine:faceRefine.auto?faceRefineBlock:undefined,streamDecode,dials,dialSpan},vf,naming,out,nameOf,cont);
+  return {...intent,...namingOptions(tve.nameStages)};
  }
  const wizardRunning=useRef(false);
  const draftAvailable=isVideo&&videoFamily==='minimax-h3'&&!continuityOn;
@@ -1836,7 +1840,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     const faces=clipFaces?{faceRefine:{...faceRefineBlock,prompt:faceRefine.prompt.trim()||prompt}}:{};
     const draft:H3ClipRefineIntentV1=Object.freeze({recipeId:'h3-clip-refine',version:1,family:'minimax-h3',model:checkpoint,textEncoder,vae,audioVae,session,clipId:clip.clipId,
      width:clip.width,height:clip.height,...(clipExact(clip)?{exactSize:clipExact(clip)}:{}),frames:clip.frames,prompt,seed:seedMode==='random'?rollSeed():seed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,
-     ...(clipUpscales?{latentUpscale:clipUpscale()}:{}),...faces,...(videoPost?{videoPost}:{}),...((latentEnabled||clipFaces||videoPost?.derope)&&activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(output?{output}:{}),outputPrefix:'raw/video/DEAS_clip_refine'});
+     ...(clipUpscales?{latentUpscale:clipUpscale()}:{}),...faces,...(videoPost?{videoPost}:{}),...((latentEnabled||clipFaces||videoPost?.derope)&&activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(output?{output}:{}),...namingOptions(tve.nameStages),outputPrefix:'raw/video/DEAS_clip_refine'});
     const ticket=beginRun();let admitted=false;
     try{
      const references=await Promise.all(pictures.map(path=>uploadInput(capturedEndpoint,path)));
@@ -2132,6 +2136,7 @@ const promptTools=forgeContext&&<>
  useLayoutEffect(()=>{if(aceProfile&&model&&aceProfilePref!==JSON.stringify([model.path,model.family])){startingSettings(model);setCheckpoint(model.name);setModelIdentity(identity(model));}},[aceProfile?.version,model?.path,model?.family,aceProfilePref]);
  const seedPreferenceKeys=['studio.run.seed','studio.run.seedMode','studio.run.wildcardPackSeed','studio.run.wildcardSeedMode'];
  const switchDraft=(p:Pipeline,m:LocalModel,defaults=false,keepSource=false,keepPrompts=false)=>{
+  setMovieFiles(undefined);
   if(draftPipe(p)===draftPipe(pipeline)&&model&&identity(m)===identity(model)){if(p!==pipeline)setPipeline(p);setCheckpoint(m.name);setModelIdentity(identity(m));if(!checkpointPref&&defaults)startingSettings(m,true);return;}
   rememberDraft();draftEpoch.current++;setPipeline(p);setCheckpoint(m.name);setModelIdentity(identity(m));setBrowsed(null);setSelectedJob('');
   const saved=drafts.current.get(draftKey(p,m));
@@ -2292,6 +2297,7 @@ const promptTools=forgeContext&&<>
   // Movie Maker with the movie's own settings: the shot's Steps/CFG/sampler/scheduler (Beginner reapplies them below after its model reset).
   if(wizard.sampling)applySampling(wizard.sampling);
   if(wizard.wizard==='movie')setOptions(v=>({...v,speed:wizard.speed==='normal'?'':wizard.speed}));
+  setMovieFiles(wizard.source==='movie'&&wizard.movieNames?{names:wizard.movieNames,prompt:wizard.positive,chain:!!wizard.continuity}:undefined);
   setPositive(wizard.positive);setError('');
   // A hand-over that asked to run starts one commit later, so Run builds its intent from the draft that was just applied.
   const maskTargets=wizard.run&&wizard.source==='edit'&&wizard.edit==='inpaint'&&wizard.mask?samTargets(wizard.mask):[];
@@ -2736,7 +2742,12 @@ const promptTools=forgeContext&&<>
  const tile=(m:LocalModel,pressed:boolean,onClick:()=>void,extra?:React.ReactNode,reason='',warning='' )=>{const choosing=bulkSelecting&&familyEditable(m);const backendHint=modelsDir&&m.category==='loras'&&!m.path?t('studio.run.backendOnlyLora'):undefined;return <li key={identity(m)} data-family-selected={choosing&&bulkPaths.has(m.path)||undefined}>{choosing&&<input className="studio-family-choice" type="checkbox" aria-label={t('library.selectModel',{name:m.name})} checked={bulkPaths.has(m.path)} onChange={()=>toggleBulkPath(m.path)}/>}<ModelMetadataTarget model={m} actions={m.path&&(m.category==='loras'||modelCategories.includes(m.category))?[{label:t(isFavorite(m.path)?'library.unfavoriteAction':'library.favoriteAction'),onClick:()=>toggleFavorite(m.path)},...(modelCategories.includes(m.category)?[{label:t('recipeProfile.menu'),disabled:!native,onClick:()=>setProfilesOpen({model:m})}]:[])]:[]}><button type="button" aria-label={m.name} aria-description={backendHint} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-pressed={pressed} aria-disabled={!choosing&&!!reason} data-family-mismatch={!!warning||undefined} data-backend-only={!!backendHint||undefined} title={backendHint?[m.name,backendHint].join('\n'):reason?t(reason):warning?t(warning):m.name} onClick={()=>{if(choosing)toggleBulkPath(m.path);else if(!reason)onClick();}}><ModelPreview model={m} fallback={<span className="wb-thumb" aria-hidden="true">◆</span>}/><span className="wb-tile-name">{shortName(m.name)}</span>{familyOf(m)&&<small className="wb-family">{familyOf(m)!.name}</small>}<ModelDeclaredBadge model={m} compact/>{isFavorite(m.path)&&<span className="wb-lora-favorite" aria-label={t('library.favorites')}>★</span>}</button></ModelMetadataTarget>{!choosing&&extra}</li>;};
  const pick=(id:string,value:string,list:readonly string[],set:(v:string)=>void,onFocus?:()=>void)=><label key={id} className="wb-field"><span>{t(id)}</span><select data-pick={id} value={value} onFocus={onFocus} onPointerDown={onFocus} onChange={e=>set(e.target.value)}>{(list.includes(value)?list:[value,...list]).map(v=><option key={v} value={v}>{v}</option>)}</select></label>;
  const componentPick=(id:string,slot:ComponentSlot,value:string,list:readonly string[],set:(value:string)=>void)=><span key={slot} style={{display:'contents'}} data-run-component={slot}><ComponentPicker label={t(id)} value={value} automatic={recommended?.[slot][0]??''} files={list} all={componentOverrides[slot]} onAll={all=>setComponentOverrides({...componentOverrides,[slot]:all})} onChange={set} miss={family&&list.length===0&&!componentOverrides[slot]?componentMiss(models??[],family,slot):undefined}/>{companionChecks.find(c=>c.slot===slot&&c.name===(value||recommended?.[slot][0]||''))&&<ModelAdvice check={companionChecks.find(c=>c.slot===slot&&c.name===(value||recommended?.[slot][0]||''))!.check}/>}</span>;
- const naming=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic?'audio':isVideo?'video':'image',seed,model:checkpoint});
+ function movieStem(index?:number){
+  if(!movieFiles)return undefined;
+  if(movieFiles.chain)return moviePlan?movieFiles.names?.[index??nextStep(moviePlan.plan)?.index??0]:undefined;
+  return !continuityOn&&movieFiles.prompt===positive?movieFiles.names?.[0]:undefined;
+ }
+ const naming=movieOutput(outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic?'audio':isVideo?'video':'image',seed,model:checkpoint}),isVideo?movieStem():undefined,seed);
  // The plan shows the cover source by its dock name only; the upload handle exists after Run.
  const samControls=()=><Sam3Controls value={sam.value} onChange={sam.setValue} models={sam.files} margin={maskGrow} onMargin={setMaskGrow} unavailable={sam.unavailable} refineUnavailable={sam.targets.length?sam.unavailable:undefined} status={samStatus} busy={serialBlocked||admissionBlocked} onMask={inpaint?()=>void maskWithSam():undefined} maskDisabled={samBusy||!sam.targets.length} onRefine={()=>void refineObjects()} canRefine={!!media&&(masked||!!sam.targets.length)}/>;
  const preview=planVisible&&naming!==null?(isMusic?(aceProfile&&(pipeline!=='t2m'||musicSource)?null:buildMusicIntent(naming,seed,musicSource?.name??'')):isVideo?(videoFamily&&model&&split?buildVideoIntent(videoFamily,naming,optionsPref.output??defaultVideoOutput,(item,force=false)=>(!force&&comfyName(item))||item.path||item.name):null):buildImageIntent(naming,optionsPref.output??defaultVideoOutput)):null;
@@ -3038,7 +3049,7 @@ const promptTools=forgeContext&&<>
        <p className="wb-resolution-hint wb-wide">{t('studio.run.video.length',{frames:String(frames),seconds:((frames-1)/fps).toFixed(2)})}</p>
        {videoFamily==='ltx-2'&&<>
         <label className="wb-field"><span>{t('studio.run.video.passes')}</span><select value={video.passes} onChange={e=>setVideo({...video,passes:Number(e.target.value) as VideoPref['passes']})}>{[1,2,3].map(n=><option key={n} value={n} disabled={n>1&&!(choices?.latentUpscaleModels?.length||!choices)}>{n}</option>)}</select></label>
-        {video.passes>1&&pick('studio.run.video.upscaler',spatialUpscaler,choices?.latentUpscaleModels??[],v=>setVideo({...video,upscaler:v}),loadChoices)}</>}
+        {video.passes>1&&pick('studio.run.video.upscaler',spatialUpscaler,choices?.latentUpscaleModels??[],v=>setVideo({...video,upscaler:v}),loadChoices)}{video.passes>1&&<NameStage stage="spatial" value={tve} onChange={setTve}/>}</>}
        {videoFamily==='wan'&&<>{num('video.shiftHigh',video.shiftHigh,n=>setVideo({...video,shiftHigh:clamp(n,0.5,20)}),0.5,20,0.5)}{num('video.shiftLow',video.shiftLow,n=>setVideo({...video,shiftLow:clamp(n,0.5,20)}),0.5,20,0.5)}
         {/* One sigma schedule split between the two chains: the graph runs HIGH on steps 0..refinerStep
             and LOW on the rest, so the per-model step counts are the pair below (total Steps = high + low). */}
@@ -3223,7 +3234,11 @@ const promptTools=forgeContext&&<>
          <div className="wb-option"><label className="wb-option-row"><input data-latent-upscale-enabled type="checkbox" checked={latentPref.enabled} disabled={regenerateEnabled} onChange={e=>{setLatentPref({...latentPref,enabled:e.target.checked,model:latentPref.model||latentModel});if(e.target.checked&&choices&&!latentChoices.includes(latentModel))setLatentDownload(videoFamily!);}}/>{t('studio.run.latent.enabled')}</label><small>{t('studio.run.latent.hint',{width:String(latentSize.width),height:String(latentSize.height)})}</small>{regenerateEnabled&&<small data-latent-regenerate-on>{t('studio.run.latent.regenerateOn')}</small>}</div>
          <label className="wb-option"><span>{t('studio.run.latent.model')}</span><select data-latent-upscale-model value={latentModel} onChange={e=>setLatentPref({...latentPref,model:e.target.value})}>{!latentChoices.includes(latentModel)&&<option value={latentModel}>{latentModel||t('studio.run.latent.choose')}</option>}{latentChoices.map(m=><option key={m} value={m}>{m}</option>)}</select></label>
          <label className="wb-option"><span>{t('studio.run.upscale')}</span><input data-latent-upscale-scale type="number" min={1} max={8} step={0.25} disabled={videoFamily==='ltx-2'} value={videoFamily==='ltx-2'?2:latentPref.scale} onChange={e=>setLatentPref({...latentPref,scale:Number(e.target.value)})}/></label>
-         {videoFamily==='minimax-h3'&&<><label className="wb-option"><span>{t('studio.run.latent.steps')}</span><input data-latent-upscale-steps type="number" min={1} max={100} step={1} value={latentPref.steps} onChange={e=>setLatentPref({...latentPref,steps:Number(e.target.value)})}/><small>{t('studio.run.latent.stepsHint')}</small></label><label className="wb-option"><span>{t('studio.run.latent.denoise')}</span><input data-latent-upscale-denoise type="number" min={0} max={1} step={0.05} value={latentPref.denoise} title={t('studio.run.latent.denoiseHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setLatentPref({...latentPref,denoise:clamp(n,0,1)});}}/></label></>}
+         {videoFamily==='minimax-h3'&&<><div className="wb-option-stack">
+          <label className="wb-option"><span>{t('studio.run.latent.steps')}</span><input data-latent-upscale-steps type="number" min={1} max={100} step={1} value={latentPref.steps} onChange={e=>setLatentPref({...latentPref,steps:Number(e.target.value)})}/><small>{t('studio.run.latent.stepsHint')}</small></label>
+          <NameStage stage="latent" value={tve} onChange={setTve}/>
+         </div><label className="wb-option"><span>{t('studio.run.latent.denoise')}</span><input data-latent-upscale-denoise type="number" min={0} max={1} step={0.05} value={latentPref.denoise} title={t('studio.run.latent.denoiseHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setLatentPref({...latentPref,denoise:clamp(n,0,1)});}}/></label></>}
+         {videoFamily!=='minimax-h3'&&<NameStage stage="latent" value={tve} onChange={setTve}/>}
         </div>
          {videoFamily==='minimax-h3'&&(()=>{const a={...h3LatentDefaults,...latentPref.advanced};const set=(patch:H3LatentAdvanced)=>setLatentPref({...latentPref,advanced:{...latentPref.advanced,...patch}});
            const num=(k:'cfg'|'memoryBudgetMb'|'guardSensitivity'|'guardStrength'|'memoryReservePct'|'continuityMaskStrength',min:number,max:number,step:number,hint?:string)=><label className="wb-option" key={k}><span>{t(`studio.run.latent.${k}`)}</span><input data-latent-advanced={k} type="number" min={min} max={max} step={step} value={a[k]} onChange={e=>set({[k]:Number(e.target.value)})}/>{hint&&<small>{t(hint)}</small>}</label>;
@@ -3242,7 +3257,7 @@ const promptTools=forgeContext&&<>
             {flag('continuitySoftRefine','studio.run.latent.continuityHint')}{a.continuitySoftRefine&&num('continuityMaskStrength',0,1,0.05)}
             </div><button type="button" className="wb-dock-action" data-latent-advanced-reset disabled={!h3LatentChanged(latentPref.advanced)} onClick={()=>setLatentPref({...latentPref,advanced:undefined})}>{t('studio.run.latent.reset')}</button>
            </details>;})()}
-         {latentProblems.map(problem=><p role="status" key={problem}>{problem}</p>)}
+        {latentProblems.map(problem=><p role="status" key={problem}>{problem}</p>)}
          <button type="button" className="wb-dock-action" data-latent-upscale-offer onClick={()=>setLatentDownload(videoFamily!)}>{t('studio.run.latent.download')}</button>
         </fieldset>:<p className="field-help" data-post-unavailable="latent">{t(h3MaskedEdit?'studio.run.post.reason.latentMasked':'studio.run.post.reason.latentOnly')}</p>}
        </div>
@@ -3260,10 +3275,13 @@ const promptTools=forgeContext&&<>
          <label className="wb-option"><span>{t('studio.run.regenerate.sharpness')}</span><input data-regenerate-sharpness type="number" min={1} max={6} step={1} disabled={!regenerateSharpness} value={sharedSharpness} title={t('studio.run.regenerate.sharpnessHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setH3Latent({...h3Latent,advanced:{...h3Latent.advanced,sharpness:clamp(Math.round(n),1,6)}});}}/><small>{t('studio.run.regenerate.sharpnessHint')}</small></label>
          {!regenerateOriginal&&<label className="wb-option"><span>{t('studio.run.regenerate.model')}</span><select data-regenerate-model value={regenerateModel} onChange={e=>setRegenerate({...regeneratePref,model:e.target.value})}>{!latentChoices.includes(regenerateModel)&&<option value={regenerateModel}>{regenerateModel||t('studio.run.latent.choose')}</option>}{latentChoices.map(m=><option key={m} value={m}>{m}</option>)}</select></label>}
           <label className="wb-option"><span>{t('studio.run.regenerate.target')}</span><select data-regenerate-target value={regeneratePref.target} onChange={e=>setRegenerate({...regeneratePref,target:e.target.value as H3RegenerateTarget})}>{h3RegenerateTargets.map(o=><option key={o} value={o}>{o==='Original'?t('studio.run.regenerate.original'):o}</option>)}</select></label>
-         <div className="wb-option"><label className="wb-option-row"><input data-regenerate-tiling type="checkbox" checked={regeneratePref.spatialTiling} onChange={e=>setRegenerate({...regeneratePref,spatialTiling:e.target.checked})}/>{t('studio.run.latent.spatialTiling')}</label></div>
+         <div className="wb-option-stack">
+          <div className="wb-option"><label className="wb-option-row"><input data-regenerate-tiling type="checkbox" checked={regeneratePref.spatialTiling} onChange={e=>setRegenerate({...regeneratePref,spatialTiling:e.target.checked})}/>{t('studio.run.latent.spatialTiling')}</label></div>
+          <NameStage stage="regenerate" value={tve} onChange={setTve}/>
+         </div>
         <div className="wb-option"><label className="wb-option-row"><input data-regenerate-windows type="checkbox" checked={regeneratePref.temporalChunking===false} title={t('studio.run.regenerate.singleWindowHint')} onChange={e=>setRegenerate({...regeneratePref,temporalChunking:e.target.checked?false:true})}/>{t('studio.run.regenerate.singleWindow')}</label><small>{t('studio.run.regenerate.singleWindowHint')}</small></div>
         </div>
-         {regenerateProblems.map(problem=><p role="status" key={problem}>{problem}</p>)}
+        {regenerateProblems.map(problem=><p role="status" key={problem}>{problem}</p>)}
         </fieldset>:<p className="field-help" data-post-unavailable="regenerate">{t(h3MaskedEdit?'studio.run.post.reason.regenerateMasked':'studio.run.post.reason.h3VideoOnly')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="face-analysis" hidden={openPostCategory!=='face-analysis'}>
@@ -3279,13 +3297,16 @@ const promptTools=forgeContext&&<>
          <div className="wb-option"><span><label className="wb-option-row"><input type="checkbox" checked={postTiled&&!family?.temporalLatent} disabled={!!family?.temporalLatent||(!!choices&&!choices.nodes?.includes('DaSiWaTiledDiffusion'))} onChange={e=>setPostTiled(e.target.checked)}/>{t('studio.run.post.tiled')}</label></span><small>{t(family?.temporalLatent?'studio.run.post.tiledFamily':choices&&!choices.nodes?.includes('DaSiWaTiledDiffusion')?'studio.run.post.tiledMissing':'studio.run.post.tiledHint',{width:String(snap(modelSize.width)),height:String(snap(modelSize.height)),overlap:String(snap(Math.max(64,Math.min(modelSize.width,modelSize.height)/8)))})}</small></div>
          <label className="wb-option"><span>{t('studio.run.post.denoise')}</span><input type="number" value={refineDenoise} min={0.05} max={1} step={0.05} onChange={e=>{const n=Number(e.target.value);if(Number.isFinite(n))setRefineDenoise(clamp(n,0.05,1));}}/></label>
          <label className="wb-option"><span>{t('studio.run.upscale')}</span><input type="number" value={upscale} min={1} max={4} step={0.25} onChange={e=>{const n=Number(e.target.value);if(Number.isFinite(n))setUpscale(clamp(n,1,4));}}/></label>
+        <NameStage stage="resize" value={tve} onChange={setTve}/>
         </div></fieldset>:<p className="field-help" data-post-unavailable="refine">{t('studio.run.post.reason.imageOnly')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="model" hidden={openPostCategory!=='model'}>
         {isVideo?<fieldset className="wb-group" data-post-group="model"><legend>{t('studio.run.post.model')}</legend><div className="wb-options">
          <label className="wb-option"><select data-tve-post="upscaleModel" aria-label={t('studio.run.post.model')} value={tve.upscaleModel} onFocus={loadChoices} onPointerDown={loadChoices} onChange={e=>setTve({...tve,upscaleModel:e.target.value})}><option value="">{t('studio.tve.post.off')}</option>{(choices?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{tve.upscaleModel&&!choices?.upscaleModels?.includes(tve.upscaleModel)&&<option value={tve.upscaleModel}>{tve.upscaleModel}</option>}</select><small>{t('studio.run.post.group.modelHint')}</small></label>
+        <NameStage stage="model" value={tve} onChange={setTve}/>
         </div></fieldset>:<fieldset className="wb-group" data-post-group="model" disabled={isMusic||h3Image}><legend>{t('studio.run.post.model')}</legend><div className="wb-options">
          <label className="wb-option"><span>{t('studio.run.post.model')}</span><select data-image-post="upscaleModel" aria-label={t('studio.run.post.model')} value={upscaleModelPref} onFocus={loadChoices} onPointerDown={loadChoices} onChange={e=>{setUpscaleModel(e.target.value);if(e.target.value)setPost(true);}}><option value="">{t('studio.run.post.lanczos')}</option>{(choices?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{upscaleModelPref&&!choices?.upscaleModels?.includes(upscaleModelPref)&&<option value={upscaleModelPref}>{upscaleModelPref}</option>}</select><small>{t('studio.run.post.group.imageModelHint')}</small></label>
+        <NameStage stage="model" value={tve} onChange={setTve}/>
         </div></fieldset>}
        </div>
        <div className="wb-post-category" data-post-category="derope" hidden={openPostCategory!=='derope'}>

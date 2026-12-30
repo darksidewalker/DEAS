@@ -1,4 +1,5 @@
 {
+  "studio.run.nameStage": "Добавлять режим увеличения в имя файла",
   "studio.run.streamDecode.label": "Потоковое декодирование/экспорт",
   "studio.run.streamDecode.hint": "Ограничивает RAM под декодированные пиксели потоковой обработкой видео; с TVE-апскейлом моделью или RelayVSR (RIFE по желанию) вместо этого потоково кодируется обработанный результат из декодированных кадров. Память модели, апскейлера и аудио не ограничивает. Только стоковый causal video VAE и batch 1.",
   "studio.run.streamDecode.requires": "Сначала включите latent upscale H3 или Regenerate либо TVE-апскейл моделью или RelayVSR.",

@@ -1,4 +1,8 @@
 {
+  "wizards.movie.filePattern": "장면 파일명 패턴",
+  "wizards.movie.fileStem": "파일명 지정",
+  "wizards.movie.fileHint": "%scene% = 장면 번호 또는 순서, %take% = 순서, %seed% = 시드. 비우면 기본값 사용.",
+  "wizards.movie.fileError": "영문자, 숫자, 밑줄, 하이픈 및 지원되는 변수만 사용하세요.",
   "wizards.title": "다크 마법사",
   "wizards.tabTitle": "Dark Wizards: 생성을 준비하는 안내 도우미",
   "wizards.list": "마법사",

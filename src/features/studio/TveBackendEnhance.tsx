@@ -1,3 +1,4 @@
+import { namingOptions } from '../../lib/outputNaming';
 import { useEffect, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
@@ -73,7 +74,7 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
       const { imageFormat, imageCompression, ...out } = output; void imageFormat; void imageCompression;
       const epoch = (await readCurrentWorkbench()).admissionEpoch;
       const sourceVideo = await uploadVideoPostSource(endpoint, source.sourceId);
-      const intent: VideoEnhanceIntentV1 = { recipeId: 'video-enhance', version: 1, sourceVideo, frameRate: Number((source.fpsNumerator / source.fpsDenominator).toFixed(3)), seed: Math.floor(Math.random() * 2 ** 32), videoPost, output: out, ...(audio ? { audioEnhance: audio } : {}) };
+      const intent: VideoEnhanceIntentV1 = { recipeId: 'video-enhance', version: 1, sourceVideo, frameRate: Number((source.fpsNumerator / source.fpsDenominator).toFixed(3)), seed: Math.floor(Math.random() * 2 ** 32), videoPost, ...namingOptions(tve.nameStages), output: out, ...(audio ? { audioEnhance: audio } : {}) };
       const value = await runWorkbenchJob(endpoint, intent, epoch);
       announceWorkbenchAdmission();
       if (live.current) { setJob(value); setJobSource(source.sourceId); }
