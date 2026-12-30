@@ -503,5 +503,9 @@
  "installer.chain.pairing": "Eşleştirme kontrolü",
  "settings.listen": "Dinleme adresi",
  "settings.pairToken": "Eşleştirme jetonu",
- "settings.splitHelp": "Bölünmüş kurulum: hesap makinesi LAN dinleme adresi (ör. 0.0.0.0) ve eşleştirme jetonu belirler; arayap makinesi jetonu her istekle gönderir."
+ "settings.splitHelp": "Bölünmüş kurulum: hesap makinesi LAN dinleme adresi (ör. 0.0.0.0) ve eşleştirme jetonu belirler; arayap makinesi jetonu her istekle gönderir.",
+ "setup.placement.find": "Hesap makinesini bul",
+ "settings.tls": "TLS ile şifrele (kendi imzalı)",
+ "settings.tlsHelp": "Hesap makinesini kendi imzalı sertifika ile HTTPS üzerinden sun; eşleştirme jetonu yine de kimlik doğrular.",
+ "settings.firewall": "Güvenlik duvarında aç: TCP {tcp} (ComfyUI) ve UDP {udp} (keşif)."
 }

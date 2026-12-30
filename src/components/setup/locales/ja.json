@@ -503,5 +503,9 @@
  "installer.chain.pairing": "ペアリングチェック",
  "settings.listen": "リッスンアドレス",
  "settings.pairToken": "ペアリングトークン",
- "settings.splitHelp": "分割デプロイ：計算マシンは LAN リッスンアドレス（例 0.0.0.0）とペアリングトークンを設定します。インターフェースマシンはトークンをすべてのリクエストで送信します。"
+ "settings.splitHelp": "分割デプロイ：計算マシンは LAN リッスンアドレス（例 0.0.0.0）とペアリングトークンを設定します。インターフェースマシンはトークンをすべてのリクエストで送信します。",
+ "setup.placement.find": "計算マシンを検出",
+ "settings.tls": "TLS で暗号化（自己署名）",
+ "settings.tlsHelp": "同梱の自己署名証明書で HTTPS 配信します。ペアリングトークンが引き続き認証します。",
+ "settings.firewall": "ファイアウォールで開く：TCP {tcp}（ComfyUI）と UDP {udp}（検出）。"
 }

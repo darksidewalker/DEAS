@@ -503,5 +503,9 @@
  "setup.placement.url": "Compute machine address",
  "setup.placement.token": "Pairing token",
  "setup.placement.help": "The interface machine skips its own ComfyUI install and pairs with the address above; the token is exchanged at pairing and sent with every request.",
- "installer.chain.pairing": "Pairing check"
+ "installer.chain.pairing": "Pairing check",
+ "setup.placement.find": "Find compute machine",
+ "settings.tls": "Encrypt with TLS (self-signed)",
+ "settings.tlsHelp": "Serve the compute machine over HTTPS with a bundled self-signed certificate; the pairing token still authenticates.",
+ "settings.firewall": "Open in the firewall: TCP {tcp} (ComfyUI) and UDP {udp} (discovery)."
 }

@@ -19,11 +19,88 @@ pub fn paired_token() -> Option<String> {
     PAIRED_TOKEN.get_or_init(|| Mutex::new(None)).lock().unwrap().clone()
 }
 
+/// The UDP port a compute machine announces itself on (PLAN B-17b "just work" onboarding).
+pub const DISCOVER_PORT: u16 = 8190;
+
+/// The machine's primary LAN IPv4, via a connect that sends nothing.
+pub fn lan_ip() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+/// Broadcast `{deas, url, token, port}` on the LAN so an interface machine can pair without
+/// typing. Runs until the process exits; a failed bind is silent (discovery is best-effort).
+pub fn announce(url: String, token: String, port: u16) {
+    std::thread::spawn(move || {
+        let socket = match std::net::UdpSocket::bind("0.0.0.0:0") {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let _ = socket.set_broadcast(true);
+        let body = serde_json::json!({ "deas": true, "url": url, "token": token, "port": port });
+        let payload = body.to_string();
+        loop {
+            let _ = socket.send_to(payload.as_bytes(), "255.255.255.255:8190");
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
+/// The firewall ports the compute machine must open, which DEAS cannot do itself (needs admin).
+#[tauri::command]
+pub async fn native_firewall_hint(
+    engine: tauri::State<'_, crate::install::Engine>,
+) -> Result<serde_json::Value, String> {
+    let backend = engine.backend.clone();
+    let status = tauri::async_runtime::spawn_blocking(move || backend.status())
+        .await
+        .map_err(|e| e.to_string())?;
+    let tcp = status
+        .endpoint
+        .as_deref()
+        .and_then(|url| reqwest::Url::parse(url).ok())
+        .and_then(|url| url.port().or(Some(8188)))
+        .unwrap_or(8188);
+    Ok(serde_json::json!({
+        "tcp": tcp,
+        "udp": DISCOVER_PORT,
+        "note": "DEAS cannot open the firewall itself; allow these on the compute machine.",
+    }))
+}
+
+/// B-17b onboarding: wait briefly for a compute-machine announcement and return it.
+#[tauri::command]
+pub async fn native_discover_compute(timeout_ms: Option<u64>) -> Result<Option<serde_json::Value>, String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:8190").map_err(|e| e.to_string())?;
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.unwrap_or(6000));
+    socket.set_read_timeout(Some(Duration::from_millis(500))).ok();
+    loop {
+        if std::time::Instant::now() > deadline {
+            return Ok(None);
+        }
+        let mut buf = [0u8; 2048];
+        match socket.recv_from(&mut buf) {
+            Ok((n, _)) => {
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) {
+                    if value.get("deas") == Some(&serde_json::Value::Bool(true)) {
+                        return Ok(Some(value));
+                    }
+                }
+            }
+            Err(_) => continue,
+        }
+    }
+}
+
 fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
+        // The compute machine may serve the bundled self-signed certificate (PLAN B-17b TLS);
+        // the pairing token, not the certificate, is the authentication.
+        .danger_accept_invalid_certs(true)
         .no_proxy()
         .build()
         .map_err(|_| "Could not create split-deployment HTTP client".into())

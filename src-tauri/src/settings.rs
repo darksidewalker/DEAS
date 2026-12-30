@@ -124,6 +124,10 @@ pub struct Folders {
     /// backend must carry it in `X-DEAS-Token`; the origin guard enforces it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pair_token: Option<String>,
+    /// Split deployment (PLAN B-17b): serve the owned backend over TLS with the bundled
+    /// self-signed certificate. Off by default; the token still authenticates.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tls: bool,
 }
 
 /// The listen address must be a bare IP or `0.0.0.0`/`::`; a hostname would make the guard's
@@ -714,6 +718,7 @@ if os.name=='nt':
                 extra_models: vec![],
                 listen: None,
                 pair_token: None,
+                tls: false,
             },
         )
         .unwrap();

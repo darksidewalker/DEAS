@@ -1068,10 +1068,32 @@ impl Lifecycle {
             .filter(|v| !v.is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| "127.0.0.1".to_owned());
-        let pair_token = split
+        let mut pair_token = split
             .pair_token
+            .as_deref()
             .filter(|t| !t.trim().is_empty())
             .map(|t| t.trim().to_owned());
+        // "Just work" onboarding (PLAN B-17b): enabling the LAN without a token generates one and
+        // persists it, so the guard, the announcer and the interface agree without typing.
+        let lan = listen != "127.0.0.1" && listen != "localhost";
+        if lan && pair_token.is_none() {
+            let token = uuid::Uuid::new_v4().simple().to_string();
+            pair_token = Some(token.clone());
+            let mut updated = split.clone();
+            updated.pair_token = Some(token);
+            let _ = crate::settings::write(root, updated);
+        }
+        // Optional TLS (PLAN B-17b): the bundled self-signed certificate, written into the cache.
+        let tls = split.tls;
+        let tls_path = root.join("cache").join("deas-tls.pem");
+        if tls {
+            use base64::Engine;
+            let pem = base64::engine::general_purpose::STANDARD
+                .decode(crate::tls_cert::DEAS_TLS_PEM)
+                .map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(root.join("cache")).map_err(|e| e.to_string())?;
+            std::fs::write(&tls_path, pem).map_err(|e| e.to_string())?;
+        }
         let mut command = Command::new(root.join(VENV_PYTHON));
         command.arg("-u");
         #[cfg(windows)]
@@ -1092,6 +1114,14 @@ impl Lifecycle {
             "--max-upload-size",
             &crate::jobs::BACKEND_UPLOAD_CEILING_MIB.to_string(),
         ]);
+        if tls {
+            command.args([
+                "--tls-certfile",
+                &tls_path.to_string_lossy(),
+                "--tls-keyfile",
+                &tls_path.to_string_lossy(),
+            ]);
+        }
         match approved.plan.request.backend {
             Backend::Cpu => {
                 command.arg("--cpu");
@@ -1286,7 +1316,20 @@ impl Lifecycle {
         capture(stdout, self.inner.clone(), serial);
         capture(stderr, self.inner.clone(), serial);
         let state = self.inner.clone();
-        std::thread::spawn(move || supervise(state, serial, port, timeout, pair_token));
+        let supervise_token = pair_token.clone();
+        std::thread::spawn(move || supervise(state, serial, port, timeout, supervise_token));
+        if lan {
+            let host = if listen.contains(':') || listen.starts_with(|c: char| c.is_ascii_digit()) {
+                listen.clone()
+            } else {
+                crate::split::lan_ip().unwrap_or_else(|| listen.clone())
+            };
+            crate::split::announce(
+                format!("{}://{host}:{port}", if tls { "https" } else { "http" }),
+                pair_token.clone().unwrap_or_default(),
+                port,
+            );
+        }
         #[cfg(target_os = "linux")]
         {
             let state = self.inner.clone();

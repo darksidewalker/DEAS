@@ -503,5 +503,9 @@
  "setup.placement.url": "Adresse des Rechenrechners",
  "setup.placement.token": "Pairing-Token",
  "setup.placement.help": "Die Oberfläche überspringt ihre eigene ComfyUI-Installation und paart sich mit der Adresse oben; das Token wird bei der Pairing ausgetauscht und bei jeder Anfrage mitgesendet.",
- "installer.chain.pairing": "Pairing-Prüfung"
+ "installer.chain.pairing": "Pairing-Prüfung",
+ "setup.placement.find": "Rechenmaschine finden",
+ "settings.tls": "Mit TLS verschlüsseln (self-signed)",
+ "settings.tlsHelp": "Die Rechenmaschine über HTTPS mit einem mitgelieferten self-signed Zertifikat bedienen; das Pairing-Token authentisiert weiterhin.",
+ "settings.firewall": "Im Firewall öffnen: TCP {tcp} (ComfyUI) und UDP {udp} (Entdeckung)."
 }

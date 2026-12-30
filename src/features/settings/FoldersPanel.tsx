@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
 import { readFolders, writeFolders, moveFolders, type Folders } from '../../lib/settings';
+import { firewallHint } from '../../lib/split';
 import { generationActive } from '../../lib/jobs';
 import './settings.css';
 const keys=['models','input','output'] as const;
@@ -19,8 +20,17 @@ export function FolderFields({folders,onChange,disabled=false,onBusyChange}:{fol
  {/* Split deployment (PLAN B-17b): a compute machine listens on the LAN and authenticates by pairing token. */}
  <div className="settings-row" data-split-listen><span className="settings-label">{t('settings.listen')}</span><input type="text" spellCheck={false} aria-label={t('settings.listen')} value={folders.listen??''} placeholder="127.0.0.1" disabled={!isTauri()||disabled} onChange={e=>onChange({...folders,listen:e.target.value})}/></div>
  <div className="settings-row" data-split-token><span className="settings-label">{t('settings.pairToken')}</span><input type="password" autoComplete="off" spellCheck={false} aria-label={t('settings.pairToken')} value={folders.pairToken??''} disabled={!isTauri()||disabled} onChange={e=>onChange({...folders,pairToken:e.target.value})}/></div>
+ <label className="download-check" data-split-tls><input type="checkbox" checked={!!folders.tls} disabled={!isTauri()||disabled} onChange={e=>onChange({...folders,tls:e.target.checked})}/>{t('settings.tls')}</label>
+ {(folders.listen??'').trim()&&<FirewallHint/>}
  <p className="field-help">{t('settings.splitHelp')}</p>
  {error&&<p role="alert">{error}</p>}</>;
+}
+/** The firewall ports this machine must open while it listens on the LAN (DEAS cannot open them). */
+function FirewallHint(){
+ const {t}=useI18n();const [hint,setHint]=useState<{tcp:number;udp:number;note:string}|null>(null);
+ useEffect(()=>{let alive=true;firewallHint().then(h=>{if(alive)setHint(h);}).catch(()=>{});return()=>{alive=false;};},[]);
+ if(!hint)return null;
+ return <p className="aio-help" data-firewall-hint>{t('settings.firewall',{tcp:hint.tcp,udp:hint.udp})} {hint.note}</p>;
 }
 /** Before install, draft paths join the immutable installation plan without writing files. */
 /** `onRestart` restarts a running owned backend after a save (ComfyUI reads folders only at start); a stopped one stays stopped. */

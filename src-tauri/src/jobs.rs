@@ -676,6 +676,9 @@ fn client() -> Result<reqwest::Client, String> {
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
+        // A split compute machine may serve the bundled self-signed certificate (PLAN B-17b);
+        // the pairing token is the authentication, not the certificate.
+        .danger_accept_invalid_certs(true)
         .no_proxy()
         .build()
         .map_err(|_| "Could not create diagnostic HTTP client".into())

@@ -8,6 +8,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { comfyDropPoint, readComfyDropFiles, sendComfyDrop } from '../../lib/comfyDrop';
 import { useI18n } from '../../i18n/I18nProvider';
 import { showPartsEvent, initialSetupState, storageTarget, setupPlan, transitionSetup, validateBackend, validNodepackRef, defaultNodepackRef, type NativeEnvironmentInfo, type NativeSpace, type NativeUnfinishedInstall, type FeatureId, type InstallOptions, type NativeAppVersion, type NativeDocsUpdate, type NativeInstallPlan, type NativeInstallStatus, type NativeInstallDefaults, type NativeBackendStatus } from '../../lib/setup';
+import { discoverCompute } from '../../lib/split';
 import './setup.css';
 import { OpenComfyWorkflow, sendComfyWorkflow, type ComfyWorkflow } from '../../lib/comfyWorkflow';
 import { OwnedBackendPanel } from './OwnedBackendPanel';
@@ -546,6 +547,7 @@ const [updateNotice,setUpdateNotice]=useState('');
      {state.values.placement==='remote'&&<>
       <label htmlFor="auto-remote-url">{t('setup.placement.url')}</label><input id="auto-remote-url" type="url" value={state.remote?.url??''} spellCheck={false} onChange={e=>edit({type:'remote',url:e.target.value,token:state.remote?.token},'placement')}/>
       <label htmlFor="auto-remote-token">{t('setup.placement.token')}</label><input id="auto-remote-token" type="password" autoComplete="off" value={state.remote?.token??''} onChange={e=>edit({type:'remote',url:state.remote?.url??'',token:e.target.value},'placement')}/>
+      <button type="button" data-setup-action="find-compute" disabled={running||busy} onClick={()=>{void discoverCompute().then(d=>{if(d)edit({type:'remote',url:d.url,token:d.token},'placement');}).catch(()=>{});}}>{t('setup.placement.find')}</button>
       <p className="aio-help">{t('setup.placement.help')}</p>
      </>}
     </fieldset>

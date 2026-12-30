@@ -107,6 +107,8 @@ fn main() {
             deas::native_remote_models,
             deas::native_fetch_outputs,
             deas::native_split_handshake,
+            deas::native_discover_compute,
+            deas::native_firewall_hint,
             deas::native_models_civitai_ids,
             deas::native_models_reachable,
             deas::native_model_info,

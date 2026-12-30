@@ -503,5 +503,9 @@
  "setup.placement.url": "Adresse de la machine de calcul",
  "setup.placement.token": "Jeton d'appairage",
  "setup.placement.help": "L'interface saute sa propre installation ComfyUI et s'appaire avec l'adresse ci-dessus ; le jeton est échangé à l'appairage et envoyé avec chaque requête.",
- "installer.chain.pairing": "Vérification d'appairage"
+ "installer.chain.pairing": "Vérification d'appairage",
+ "setup.placement.find": "Trouver la machine de calcul",
+ "settings.tls": "Chiffrer avec TLS (auto-signé)",
+ "settings.tlsHelp": "Servir la machine de calcul en HTTPS avec un certificat auto-signé fourni ; le jeton d'appairage authentifie toujours.",
+ "settings.firewall": "Ouvrir dans le pare-feu : TCP {tcp} (ComfyUI) et UDP {udp} (découverte)."
 }
