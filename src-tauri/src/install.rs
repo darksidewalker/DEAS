@@ -1034,7 +1034,10 @@ impl Engine {
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .map(str::to_owned);
-            request.remote = Some(Remote { url: url.clone(), token });
+            request.remote = Some(Remote {
+                url: url.clone(),
+                token,
+            });
             let plan = Plan {
                 interrupted: None,
                 unfinished: None,

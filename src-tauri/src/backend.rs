@@ -1682,7 +1682,13 @@ async fn refuses_websites(
     Ok(true)
 }
 
-fn supervise(inner: Arc<Mutex<Inner>>, serial: u64, port: u16, timeout: Duration, token: Option<String>) {
+fn supervise(
+    inner: Arc<Mutex<Inner>>,
+    serial: u64,
+    port: u16,
+    timeout: Duration,
+    token: Option<String>,
+) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

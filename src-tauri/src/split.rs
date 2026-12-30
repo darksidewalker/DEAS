@@ -13,10 +13,17 @@ use std::time::Duration;
 /// HTTP layer can attach it without threading it through every call site (PLAN B-17b).
 static PAIRED_TOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 pub fn set_paired_token(token: Option<String>) {
-    *PAIRED_TOKEN.get_or_init(|| Mutex::new(None)).lock().unwrap() = token;
+    *PAIRED_TOKEN
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap() = token;
 }
 pub fn paired_token() -> Option<String> {
-    PAIRED_TOKEN.get_or_init(|| Mutex::new(None)).lock().unwrap().clone()
+    PAIRED_TOKEN
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap()
+        .clone()
 }
 
 /// The UDP port a compute machine announces itself on (PLAN B-17b "just work" onboarding).
@@ -71,10 +78,14 @@ pub async fn native_firewall_hint(
 
 /// B-17b onboarding: wait briefly for a compute-machine announcement and return it.
 #[tauri::command]
-pub async fn native_discover_compute(timeout_ms: Option<u64>) -> Result<Option<serde_json::Value>, String> {
+pub async fn native_discover_compute(
+    timeout_ms: Option<u64>,
+) -> Result<Option<serde_json::Value>, String> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:8190").map_err(|e| e.to_string())?;
     let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.unwrap_or(6000));
-    socket.set_read_timeout(Some(Duration::from_millis(500))).ok();
+    socket
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .ok();
     loop {
         if std::time::Instant::now() > deadline {
             return Ok(None);
@@ -112,17 +123,19 @@ async fn get_json(
     path: &str,
     token: Option<&str>,
 ) -> Result<serde_json::Value, String> {
-    let url = base.join(path).map_err(|_| "Invalid compute-machine endpoint")?;
+    let url = base
+        .join(path)
+        .map_err(|_| "Invalid compute-machine endpoint")?;
     let mut req = client.get(url);
     if let Some(token) = token {
         req = req.header("X-DEAS-Token", token);
     }
-    let reply = req
-        .send()
-        .await
-        .map_err(|e| e.without_url().to_string())?;
+    let reply = req.send().await.map_err(|e| e.without_url().to_string())?;
     if !reply.status().is_success() {
-        return Err(format!("Compute machine answered {} for {path}", reply.status()));
+        return Err(format!(
+            "Compute machine answered {} for {path}",
+            reply.status()
+        ));
     }
     reply
         .json::<serde_json::Value>()
@@ -165,13 +178,19 @@ pub async fn native_remote_models(
         .clone();
     let mut out = vec![];
     for (class, category) in LOADERS {
-        let Some(node) = nodes.get(class) else { continue };
+        let Some(node) = nodes.get(class) else {
+            continue;
+        };
         let Some(input) = node.get("input").and_then(|i| i.get("required")) else {
-            continue
+            continue;
         };
         // The first required entry is the model-name list for these loaders.
-        let Some(values) = input.as_array().and_then(|a| a.first()).and_then(|v| v.as_array()) else {
-            continue
+        let Some(values) = input
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_array())
+        else {
+            continue;
         };
         for value in values {
             if let Some(name) = value.as_str() {
@@ -197,8 +216,13 @@ pub async fn native_fetch_outputs(
 ) -> Result<Vec<String>, String> {
     let base = reqwest::Url::parse(base_url.trim()).map_err(|e| e.to_string())?;
     let client = client()?;
-    let history =
-        get_json(&client, &base, &format!("history/{prompt_id}"), token.as_deref()).await?;
+    let history = get_json(
+        &client,
+        &base,
+        &format!("history/{prompt_id}"),
+        token.as_deref(),
+    )
+    .await?;
     let entry = history
         .get(&prompt_id)
         .ok_or("Compute machine has no history entry for this job")?;
@@ -210,13 +234,18 @@ pub async fn native_fetch_outputs(
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     let mut saved = vec![];
     for files in outputs.values() {
-        let Some(files) = files.as_array() else { continue };
+        let Some(files) = files.as_array() else {
+            continue;
+        };
         for file in files {
             let Some(name) = file.get("filename").and_then(|v| v.as_str()) else {
-                continue
+                continue;
             };
             let subfolder = file.get("subfolder").and_then(|v| v.as_str()).unwrap_or("");
-            let kind = file.get("type").and_then(|v| v.as_str()).unwrap_or("output");
+            let kind = file
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("output");
             let mut path = format!("view?filename={name}&type={kind}");
             if !subfolder.is_empty() {
                 path.push_str(&format!("&subfolder={subfolder}"));
@@ -230,7 +259,10 @@ pub async fn native_fetch_outputs(
                 req.send().await.map_err(|e| e.without_url().to_string())?
             };
             if !reply.status().is_success() {
-                return Err(format!("Compute machine answered {} for {name}", reply.status()));
+                return Err(format!(
+                    "Compute machine answered {} for {name}",
+                    reply.status()
+                ));
             }
             let bytes = reply.bytes().await.map_err(|e| e.to_string())?;
             let target = std::path::Path::new(&dest).join(name);
@@ -262,14 +294,18 @@ pub async fn native_split_handshake(
     let client = client()?;
     let local_app = env!("CARGO_PKG_VERSION").to_owned();
     let mut drift = vec![];
-    let stats = get_json(&client, &base, "system_stats", token.as_deref()).await.ok();
+    let stats = get_json(&client, &base, "system_stats", token.as_deref())
+        .await
+        .ok();
     let remote_comfy = stats
         .as_ref()
         .and_then(|s| s.get("system"))
         .and_then(|s| s.get("comfyui_version"))
         .and_then(|v| v.as_str())
         .map(str::to_owned);
-    let nodes = get_json(&client, &base, "object_info", token.as_deref()).await.ok();
+    let nodes = get_json(&client, &base, "object_info", token.as_deref())
+        .await
+        .ok();
     let remote_nodes = nodes.as_ref().and_then(|n| n.as_object()).map(|o| o.len());
     if remote_comfy.is_none() {
         drift.push("Compute machine did not report a ComfyUI version".into());
@@ -301,8 +337,15 @@ mod tests {
                 let mut buf = [0u8; 4096];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).to_string();
-                let path = head.lines().next().and_then(|l| l.split(' ').nth(1)).unwrap_or("/").to_string();
-                let authed = head.to_lowercase().contains(&format!("x-deas-token: {token}"));
+                let path = head
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split(' ').nth(1))
+                    .unwrap_or("/")
+                    .to_string();
+                let authed = head
+                    .to_lowercase()
+                    .contains(&format!("x-deas-token: {token}"));
                 let (status, body) = if !authed {
                     ("401 Unauthorized".to_string(), "{}".to_string())
                 } else {
@@ -326,7 +369,11 @@ mod tests {
                         _ => ("404 Not Found".to_string(), "{}".to_string()),
                     }
                 };
-                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
             }
         });
         (format!("http://127.0.0.1:{port}"), handle)
@@ -335,16 +382,29 @@ mod tests {
     #[tokio::test]
     async fn remote_models_lists_compute_loaders() {
         let (url, _h) = stub("tok");
-        let models = native_remote_models(url.clone(), Some("tok".into())).await.unwrap();
-        assert!(models.iter().any(|m| m.name == "ckpt_a.safetensors" && m.category == "checkpoints"));
-        assert!(models.iter().any(|m| m.name == "lora_x.safetensors" && m.category == "loras"));
+        let models = native_remote_models(url.clone(), Some("tok".into()))
+            .await
+            .unwrap();
+        assert!(models
+            .iter()
+            .any(|m| m.name == "ckpt_a.safetensors" && m.category == "checkpoints"));
+        assert!(models
+            .iter()
+            .any(|m| m.name == "lora_x.safetensors" && m.category == "loras"));
     }
 
     #[tokio::test]
     async fn fetch_outputs_pulls_history_view_into_dest() {
         let (url, _h) = stub("tok");
         let dest = std::env::temp_dir().join("deas-split-outputs");
-        let saved = native_fetch_outputs(url, Some("tok".into()), "p1".into(), dest.to_string_lossy().into_owned()).await.unwrap();
+        let saved = native_fetch_outputs(
+            url,
+            Some("tok".into()),
+            "p1".into(),
+            dest.to_string_lossy().into_owned(),
+        )
+        .await
+        .unwrap();
         assert_eq!(saved.len(), 1);
         assert!(dest.join("out.mp4").exists());
     }
@@ -352,7 +412,9 @@ mod tests {
     #[tokio::test]
     async fn handshake_reports_remote_version() {
         let (url, _h) = stub("tok");
-        let hs = native_split_handshake(url, Some("tok".into())).await.unwrap();
+        let hs = native_split_handshake(url, Some("tok".into()))
+            .await
+            .unwrap();
         assert_eq!(hs.remote_comfy.as_deref(), Some("0.3.30"));
         assert!(hs.drift.is_empty());
     }
@@ -360,6 +422,8 @@ mod tests {
     #[tokio::test]
     async fn wrong_token_is_refused() {
         let (url, _h) = stub("tok");
-        assert!(native_remote_models(url, Some("nope".into())).await.is_err());
+        assert!(native_remote_models(url, Some("nope".into()))
+            .await
+            .is_err());
     }
 }
