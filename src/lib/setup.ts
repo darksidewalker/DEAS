@@ -62,7 +62,7 @@ export interface NativeSpace {free:number;needed:number;level:'ok'|'low'|'short'
 export interface NativeTool {id:'git'|'ffmpeg';source:'system'|'managed'|'missing';missing:string[];installable:boolean;hint:string|null}
 /** Opens the Backend tab at the installed parts, where a missing program can be installed. */
 export const showPartsEvent='deas:show-parts';
-export interface NativeEnvironmentInfo {nodepack:{reference:string;revision:string}|null;/** The fixed tag or commit an update keeps ComfyUI on; absent for a branch. */comfyPin?:string|null;tools:NativeTool[];interrupted:NativeInterrupted|null;space:{comfy:NativeSpace;torch:NativeSpace;reinstall:NativeSpace}|null}
+export interface NativeEnvironmentInfo {nodepack:{reference:string;revision:string}|null;/** The fixed tag or commit an update keeps ComfyUI on; absent for a branch. */comfyPin?:string|null;tools:NativeTool[];interrupted:NativeInterrupted|null;space:{comfy:NativeSpace;torch:NativeSpace;reinstall:NativeSpace}|null;/** Split deployment (PLAN B-17a): the compute machine this interface pairs with. */remote?:{url:string;token?:string}}
 export const defaultNodepackRef='main';
 /** Same letters as the native check; empty = the default. */
 export const validNodepackRef=(value:string)=>/^[\w./-]{0,120}$/.test(value.trim())&&!value.trim().startsWith('-')&&!value.includes('..');

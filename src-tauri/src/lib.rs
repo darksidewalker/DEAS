@@ -202,6 +202,8 @@ pub use environment_move::native_environment_move;
 pub mod folder_operations;
 pub mod presets;
 pub mod settings;
+pub mod split;
+pub use split::{native_fetch_outputs, native_remote_models, native_split_handshake};
 pub use folder_operations::{native_settings_move, FolderOperations};
 pub use presets::{native_presets_invalid, native_presets_read, native_presets_write};
 pub use settings::{native_files_present, native_settings_read, native_settings_write};
