@@ -2,6 +2,7 @@
 
 ## 0.4.38 (unreleased)
 
+- **Fixed: the Backend tab's right column no longer collapses to a sliver.** It was `minmax(0, 30rem)`, sized by min-content, so when its text wrapped `.aio-left` took the whole window and its scrollbar covered the left controls. The right column is now a fixed 30rem (single column below 900px).
 - **Fixed: the Backend tab's scrollbar no longer floats over the left controls.** WebKitGTK overlay scrollbars took no layout width, so the track covered the rail and pane edge; the left/right columns now reserve a stable thin gutter.
 - **Fixed: the Logs Clear button failed with “Command native_logs_clear not allowed by ACL”.** The new command was registered but never added to the `allow-native-logs` permission in `permissions/logs.toml`.
 - **Fixed: the request guard's two start checks no longer show as warnings.** A refusal is the guard working, and `backend.rs` probes it twice at every start, so the log line is now `INFO`, not `WARNING`.
