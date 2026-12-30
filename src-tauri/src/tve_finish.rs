@@ -753,3 +753,53 @@ pub fn native_tve_finish_cancel(id: String) -> bool {
 #[cfg(test)]
 #[path = "tve_finish_tests.rs"]
 mod tests;
+
+/// F10 (PLAN): save only the sound of the clips — trims and order as given — as MP3 or WAV.
+/// A clip without a sound track is refused by name. The caller picks the next free name.
+pub fn sound_export(
+    clips: &[FinishClip],
+    target: &Path,
+    cancel: &AtomicBool,
+) -> Result<PathBuf, String> {
+    if clips.is_empty() || clips.len() > MAX_CLIPS {
+        return Err(fail("TVE_FINISH_CLIPS"));
+    }
+    let mut inputs: Vec<std::ffi::OsString> = Vec::new();
+    let mut filter = String::new();
+    for (i, clip) in clips.iter().enumerate() {
+        let info = inspect(Path::new(&clip.path))?;
+        if !info.has_audio {
+            return Err(format!("TVE_FINISH_NO_SOUND:{}", info.name));
+        }
+        inputs.extend(part_args(clip));
+        filter.push_str(&format!("[{i}:a]"));
+    }
+    filter.push_str(&format!("concat=n={}:v=0:a=1[a]", clips.len()));
+    let wav = target
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+    let mut command = Command::new(crate::managed_tools::program("ffmpeg"));
+    command
+        .args(["-nostdin", "-v", "error"])
+        .args(inputs)
+        .args(["-filter_complex", &filter, "-map", "[a]"]);
+    if wav {
+        command.args(["-c:a", "pcm_s16le"]);
+    } else {
+        command.args(["-c:a", "libmp3lame", "-q:a", "2"]);
+    }
+    command.arg(target);
+    run_tool(command, Duration::from_secs(600), cancel, None)?;
+    Ok(target.to_path_buf())
+}
+
+#[tauri::command]
+pub async fn native_tve_save_sound(
+    clips: Vec<FinishClip>,
+    target: String,
+) -> Result<PathBuf, String> {
+    let cancel = AtomicBool::new(false);
+    tauri::async_runtime::spawn_blocking(move || sound_export(&clips, Path::new(&target), &cancel))
+        .await
+        .map_err(|e| e.to_string())?
+}

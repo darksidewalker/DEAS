@@ -147,6 +147,7 @@ fn main() {
             deas::movie_store::native_movie_keep_draft,
             deas::movie_mix::native_movie_mix,
             deas::movie_stitch::native_movie_stitch,
+            deas::native_tve_save_sound,
             deas::native_tve_finish_inspect,
             deas::native_tve_finish_plan,
             deas::native_tve_finish_pick_watermark,

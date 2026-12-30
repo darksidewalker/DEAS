@@ -111,7 +111,7 @@ pub mod video_assembly;
 pub use tve_finish::{
     native_tve_finish_cancel, native_tve_finish_inspect, native_tve_finish_pick_watermark,
     native_tve_finish_plan, native_tve_finish_preview, native_tve_finish_start,
-    native_tve_finish_status,
+    native_tve_finish_status, native_tve_save_sound,
 };
 pub mod movie_store;
 pub mod music_source;
