@@ -221,7 +221,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
       {association?.canvas && <p className="field-help" data-forge-result-canvas>{t('forge.canvas.consumed', { width: String(association.canvas.width), height: String(association.canvas.height) })}</p>}
       <button type="button" className="action-button" data-forge-send disabled={!result.trim() || !resultFits || busy || !!resolved.error || handoffBlocked} onClick={() => send()}>{t('forge.send')}</button>
       {result.trim() && (!resultFits || handoffBlocked) && <button type="button" className="action-button" data-forge-send-text-only onClick={() => send(true)}>{t('forge.canvas.sendTextOnly')}</button>}
-      {forge.model && limit > 0 && <div className="forge-media"><p className="field-help">{t('forge.pick')}</p><MediaPanel selected={null} onSelect={add} roots={{ input: inputDir, output: outputDir }} controls={{ query, onQuery: setQuery, sort, onSort: setSort, view, onView: setView, type, onType: setType }} marks={new Map(shown.map(p => [p.nativePath, t(`forge.role.${p.role.replace(/-\d$/, '')}`, { n: p.role.slice(-1) })]))}/></div>}
+      {forge.model && limit > 0 && <div className="forge-media"><p className="field-help">{t('forge.pick')}</p><p className="field-help" data-forge-video-hint>{t('forge.videoHint')}</p><MediaPanel selected={null} onSelect={add} roots={{ input: inputDir, output: outputDir }} controls={{ query, onQuery: setQuery, sort, onSort: setSort, view, onView: setView, type, onType: setType }} marks={new Map(shown.map(p => [p.nativePath, t(`forge.role.${p.role.replace(/-\d$/, '')}`, { n: p.role.slice(-1) })]))}/></div>}
     </div>
   </section>;
 }
