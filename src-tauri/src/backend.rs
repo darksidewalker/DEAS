@@ -1644,7 +1644,9 @@ async fn refuses_websites(
     token: Option<&str>,
 ) -> Result<bool, String> {
     use reqwest::header::{HOST, ORIGIN};
-    let url = base.join("api/system_stats").map_err(|e| e.to_string())?;
+    // Probe "/", not /api/system_stats: the guard exempts the health poll from the Origin
+    // check, so a foreign Origin there correctly answers 200 and the guard looks unloaded.
+    let url = base.join("").map_err(|e| e.to_string())?;
     // With a pairing token the guard authenticates by token, not by origin or host: a request
     // without the token must be refused with 401, and one with it must pass the guard.
     if let Some(token) = token {

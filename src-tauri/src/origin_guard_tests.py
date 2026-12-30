@@ -51,6 +51,13 @@ for host in ("evil.example:41234", "evil.example", "127.0.0.1.evil.example", "19
 for host in ("localhost:41234", "LOCALHOST", "[::1]:41234", "127.0.0.1"):
     assert refusal("GET", "/", {"Host": host}) is None, host
 
+# The health poll is exempt from the Origin check on loopback, so refuses_websites must
+# probe "/": a foreign Origin on system_stats correctly answers 200, not 403.
+assert why("GET", "/api/system_stats", Origin="https://evil.example") is None
+assert why("GET", "/system_stats", Origin="https://evil.example") is None
+assert why("GET", "/", Origin="https://evil.example") == "origin"
+assert refusal("GET", "/", {"Host": "website.invalid"}) == "host"
+
 calls = []
 
 
