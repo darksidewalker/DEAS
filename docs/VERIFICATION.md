@@ -8366,3 +8366,7 @@ Real H3 run through the DEAS agent API on the owned backend (int8 ConvRot V6 GXS
 15569 MiB sampled at 5 s cadence (the 16 GB card runs it headroom-tight, as the
 memory law expects). The owned backend was started fresh (open-env + restart-backend)
 before the run.
+
+Video scene t2 (int8 ConvRot + 50/50 turbo blend, 8 steps) on the same owned backend:
+cycle wall 220.2 s for one 158-frame clip — video and image paths both run on the
+Windows compute machine within the 16 GB card.
