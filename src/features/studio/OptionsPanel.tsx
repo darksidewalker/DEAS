@@ -54,9 +54,9 @@ export function runOptions(p:OptionsPref,allow:Allow|null,/** Model family id of
 
 /** `steps` = what a follow-up pass runs; `fixed` = the model's own schedule decides them; `unsupported` = this model takes none (why); `problem` = the reason it cannot run now. */
 export interface MultiPassView { steps:number; fixed:boolean; unsupported:string; problem:string }
-export interface OptionsPanelProps { value:OptionsPref; onChange:(next:OptionsPref)=>void; allow:Allow|null; /** Model family id: the Spectrum step cache belongs to MiniMax H3 only. */ family?:string; video?:boolean; imageInput:boolean; /** What the controls come to for this model; absent = shown without a model. */ multiPass?:MultiPassView; onRead:()=>void; canRead:boolean }
+export interface OptionsPanelProps { value:OptionsPref; onChange:(next:OptionsPref)=>void; allow:Allow|null; /** Model family id: the Spectrum step cache belongs to MiniMax H3 only. */ family?:string; video?:boolean; imageInput:boolean; /** What the controls come to for this model; absent = shown without a model. */ multiPass?:MultiPassView; /** LTX's own passes (1, or 2-3 through a spatial upscaler); absent = not an LTX video run. */ ltxPasses?:{value:number; onChange:(n:number)=>void; hasUpscalers:boolean}; onRead:()=>void; canRead:boolean }
 /** Options tab: per-job speed/memory patches compiled into the graph, so no backend restart is needed. */
-export function OptionsPanel({value:p,onChange,allow,family,video=false,imageInput,multiPass,onRead,canRead}:OptionsPanelProps){
+export function OptionsPanel({value:p,onChange,allow,family,video=false,imageInput,multiPass,ltxPasses,onRead,canRead}:OptionsPanelProps){
  const {t}=useI18n();
  const [help,setHelp]=useState('');
  const set=(patch:Partial<OptionsPref>)=>onChange({...p,...patch});
@@ -116,6 +116,7 @@ export function OptionsPanel({value:p,onChange,allow,family,video=false,imageInp
    </>}
    {noPasses&&<small data-multi-pass="unsupported">{multiPass!.unsupported}</small>}
   </div>,t('studio.run.opt.multiPass.hint'),!noPasses&&passes.enabled&&multiPass?.problem?multiPass.problem:undefined,()=>set({multiPass:defaultMultiPass}))}
+  {ltxPasses&&card('videoPasses',<select aria-label={t('studio.run.opt.videoPasses')} value={ltxPasses.value} onChange={e=>ltxPasses.onChange(Number(e.target.value))}>{[1,2,3].map(n=><option key={n} value={n} disabled={n>1&&!ltxPasses.hasUpscalers}>{n}</option>)}</select>,t('studio.run.opt.videoPasses.hint'))}
   {card('chunking',<select aria-label={t('studio.run.opt.chunking')} value={p.chunkHeadroom??0} onChange={e=>set({chunkHeadroom:Number(e.target.value)})}>{headrooms.map(h=><option key={h} value={h}>{h===0?t('studio.run.opt.off'):`${[24,16,12,8][h-1]} GB · ${h.toFixed(1)}`}</option>)}</select>,t('studio.run.opt.chunking.hint'))}
   {card('output',<div className="wb-option-grid">{([['codec',videoCodecs],['container',videoContainers],['bitDepth',bitDepths],['audioCodec',audioCodecs],['audioBitrate',audioBitrates]] as const).map(([k,list])=><label key={k}><span>{t(`studio.run.opt.output.${k}`)}</span><select value={out[k]} onChange={e=>setOut({[k]:e.target.value})}>{list.map(v=><option key={v} value={v}>{v==='Auto'?t('studio.run.opt.output.auto'):v}</option>)}</select></label>)}
    <label><span>{t('studio.run.opt.output.quality')}</span><input type="number" value={out.quality} min={0} max={51} step={1} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=0&&n<=51)setOut({quality:n});}}/></label>

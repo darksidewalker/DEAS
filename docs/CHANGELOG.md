@@ -2,6 +2,7 @@
 
 ## 0.4.38 (unreleased)
 
+- **Moved: LTX video Passes from the Settings column into the Options dock**, next to the Multi-pass card it replaces for LTX (Multi-pass stays greyed out there, as LTX samples in its own passes: half-canvas first, then a latent upsample). The upscaler choice and its TVE stage stay in Settings, where they only appear once Passes is above 1.
 - **Fixed: the Backend tab's right column no longer collapses to a sliver.** It was `minmax(0, 30rem)`, sized by min-content, so when its text wrapped `.aio-left` took the whole window and its scrollbar covered the left controls. The right column is now a fixed 30rem (single column below 900px).
 - **Fixed: the Backend tab's scrollbar no longer floats over the left controls.** WebKitGTK overlay scrollbars took no layout width, so the track covered the rail and pane edge; the left/right columns now reserve a stable thin gutter.
 - **Fixed: the Logs Clear button failed with “Command native_logs_clear not allowed by ACL”.** The new command was registered but never added to the `allow-native-logs` permission in `permissions/logs.toml`.

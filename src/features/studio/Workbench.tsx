@@ -3062,7 +3062,8 @@ const promptTools=forgeContext&&<>
        {num('video.seconds',video.seconds,n=>setVideo({...video,seconds:clamp(n,0.5,15)}),0.5,15,0.5)}{num('video.fps',fps,n=>setVideo({...video,fps:clamp(n,1,120)}),1,120,1,family.video.fixedFps?t('studio.run.video.fixedFps',{fps:String(family.video.fps)}):undefined)}
        <p className="wb-resolution-hint wb-wide">{t('studio.run.video.length',{frames:String(frames),seconds:((frames-1)/fps).toFixed(2)})}</p>
        {videoFamily==='ltx-2'&&<>
-        <label className="wb-field"><span>{t('studio.run.video.passes')}</span><select value={video.passes} onChange={e=>setVideo({...video,passes:Number(e.target.value) as VideoPref['passes']})}>{[1,2,3].map(n=><option key={n} value={n} disabled={n>1&&!(choices?.latentUpscaleModels?.length||!choices)}>{n}</option>)}</select></label>
+        {/* Passes live under Options (next to the greyed-out Multi-pass card); the upscaler and
+            its TVE stage stay here, as they only make sense once passes > 1. */}
         {video.passes>1&&pick('studio.run.video.upscaler',spatialUpscaler,choices?.latentUpscaleModels??[],v=>setVideo({...video,upscaler:v}),loadChoices)}{video.passes>1&&<NameStage stage="spatial" value={tve} onChange={setTve}/>}</>}
        {videoFamily==='wan'&&<>{num('video.shiftHigh',video.shiftHigh,n=>setVideo({...video,shiftHigh:clamp(n,0.5,20)}),0.5,20,0.5)}{num('video.shiftLow',video.shiftLow,n=>setVideo({...video,shiftLow:clamp(n,0.5,20)}),0.5,20,0.5)}
         {/* One sigma schedule split between the two chains: the graph runs HIGH on steps 0..refinerStep
@@ -3343,7 +3344,7 @@ const promptTools=forgeContext&&<>
    </section>}
 
 
-   {dockTab==='options'&&<section className="wb-dock-panel" aria-label={t('studio.run.dock.options')}><OptionsPanel value={optionsPref} onChange={setOptions} allow={choices} multiPass={{steps:multiPassSetting.steps,fixed:!!multiPassSetting.sigmas||isVideo&&!!family?.videoSigmaNode,unsupported:multiPassNone,problem:multiPassProblem}} family={family?.id} video={isVideo} imageInput={pipeline==='i2i'} onRead={loadChoices} canRead={native&&!!endpoint.trim()}/></section>}
+   {dockTab==='options'&&<section className="wb-dock-panel" aria-label={t('studio.run.dock.options')}><OptionsPanel value={optionsPref} onChange={setOptions} allow={choices} multiPass={{steps:multiPassSetting.steps,fixed:!!multiPassSetting.sigmas||isVideo&&!!family?.videoSigmaNode,unsupported:multiPassNone,problem:multiPassProblem}} ltxPasses={videoFamily==='ltx-2'?{value:video.passes,onChange:n=>setVideo({...video,passes:n as VideoPref['passes']}),hasUpscalers:!!(choices?.latentUpscaleModels?.length||!choices)}:undefined} family={family?.id} video={isVideo} imageInput={pipeline==='i2i'} onRead={loadChoices} canRead={native&&!!endpoint.trim()}/></section>}
    {(dockTab==='models'||dockTab==='loras')&&<section className="wb-dock-panel wb-model-browser-panel" aria-label={t(`studio.run.dock.${dockTab}`)}>
     {!models&&!(dockTab==='loras'&&backendOnlyCount>0)&&<p className="media-help">{t(modelsDir?'studio.run.scanHelp':'studio.run.loadHelp')}</p>}
     {models&&dockTab==='models'&&(browsedModels.length===0?<div className="media-browser">{folderTree(allModels)}<p className="media-help">{t(favoriteView?'library.noFavorites':'studio.run.noModels')}</p></div>:<div className="media-browser">{folderTree(favoriteView?allModels:browsedModels)}<div className="studio-model-results" data-model-scroll><ul className="wb-tiles" data-run-checkpoint>{visibleModelTiles(browsedModels).map(m=>tile(m,m===model,()=>pickModel(m),undefined,pipeBlocked(m)))}</ul>{moreModelTiles(browsedModels)}</div></div>)}

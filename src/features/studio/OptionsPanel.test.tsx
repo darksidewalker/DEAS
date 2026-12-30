@@ -113,6 +113,22 @@ describe('run options', () => {
   });
 });
 
+describe('LTX video passes', () => {
+  it('shows the passes card only for LTX, disables 2-3 without an upscaler, and reports changes', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<I18nProvider><OptionsPanel value={defaultOptions} onChange={() => {}} allow={allow} family="ltx-2" video imageInput={false} ltxPasses={{ value: 1, onChange, hasUpscalers: false }} onRead={() => {}} canRead /></I18nProvider>);
+    const select = screen.getByLabelText('Video passes') as HTMLSelectElement;
+    expect(select.value).toBe('1');
+    expect((select.querySelector('option[value="2"]') as HTMLOptionElement).disabled).toBe(true);
+    expect((select.querySelector('option[value="3"]') as HTMLOptionElement).disabled).toBe(true);
+    rerender(<I18nProvider><OptionsPanel value={defaultOptions} onChange={() => {}} allow={allow} family="ltx-2" video imageInput={false} ltxPasses={{ value: 1, onChange, hasUpscalers: true }} onRead={() => {}} canRead /></I18nProvider>);
+    fireEvent.change(screen.getByLabelText('Video passes'), { target: { value: '2' } });
+    expect(onChange).toHaveBeenCalledWith(2);
+    rerender(<I18nProvider><OptionsPanel value={defaultOptions} onChange={() => {}} allow={allow} family="wan" video imageInput={false} onRead={() => {}} canRead /></I18nProvider>);
+    expect(screen.queryByLabelText('Video passes')).toBeNull();
+  });
+});
+
 describe('enhanced preview preference', () => {
   it('names the missing preview producer and points to the explicit backend update', () => {
     const onChange=vi.fn();
