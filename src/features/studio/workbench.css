@@ -328,6 +328,9 @@
 .wb-help-list code { font-family: ui-monospace, monospace; }
 /* Output card: label/control pairs in two aligned columns; checkboxes keep their native width. */
 .wb-option-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 8px; align-items: center; font-size: .74rem; }
+/* A bare note (e.g. the LTX Multi-pass unsupported line) must span both columns and wrap;
+   otherwise max-content sizes the first column to the whole sentence and it overflows the card. */
+.wb-option-grid > small { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
 .wb-option-grid > label { display: contents; }
 .wb-option-grid > label.wb-option-row { display: flex; align-items: center; grid-column: 1 / -1; }
 .wb-option .wb-option-grid select, .wb-option .wb-option-grid input[type="number"] { width: 100%; min-width: 0; }

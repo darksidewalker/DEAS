@@ -2,6 +2,7 @@
 
 ## 0.4.38 (unreleased)
 
+- **Fixed: the Multi-pass note for LTX (“use Video passes under Options”) no longer overflows its card.** It was a bare grid child, so `max-content` sized the first column to the whole sentence; notes in `.wb-option-grid` now span both columns and wrap.
 - **Moved: LTX video Passes from the Settings column into the Options dock**, next to the Multi-pass card it replaces for LTX (Multi-pass stays greyed out there, as LTX samples in its own passes: half-canvas first, then a latent upsample). The upscaler choice and its TVE stage stay in Settings, where they only appear once Passes is above 1.
 - **Fixed: the Backend tab's right column no longer collapses to a sliver.** It was `minmax(0, 30rem)`, sized by min-content, so when its text wrapped `.aio-left` took the whole window and its scrollbar covered the left controls. The right column is now a fixed 30rem (single column below 900px).
 - **Fixed: the Backend tab's scrollbar no longer floats over the left controls.** WebKitGTK overlay scrollbars took no layout width, so the track covered the rail and pane edge; the left/right columns now reserve a stable thin gutter.
