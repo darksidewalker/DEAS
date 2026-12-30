@@ -27,7 +27,7 @@ interface Picture { path: string; nativePath: string; src: string; role: string;
 interface Association { scope: object; canvas?: Size; contextKey: string }
 
 /** Standalone Prompt Forge: every dialect the families name, H3 with labelled references; the result goes to Generate. */
-export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext, onSend, active = true }: { active?: boolean; endpoint: string; root?: string; inputDir?: string; outputDir?: string; canvasContext?: ForgeCanvasContext; onSend: (positive: string, negative: string, canvas?: ForgeSendCanvas) => void }) {
+export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext, onSend, active = true, seed }: { active?: boolean; endpoint: string; root?: string; inputDir?: string; outputDir?: string; canvasContext?: ForgeCanvasContext; onSend: (positive: string, negative: string, canvas?: ForgeSendCanvas) => void; /** A hammer click on a plain field: seed the brief with the field's text. */ seed?: { brief: string } }) {
   const { t } = useI18n();
   const [target, setTarget] = usePref('forge.target', dialects[0], oneOf(...dialects));
   const native = nativeTarget(target);
@@ -44,6 +44,8 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
   const [customWidth, setCustomWidth] = usePref('forge.h3.customWidth', 1, isNumber);
   const [customHeight, setCustomHeight] = usePref('forge.h3.customHeight', 1, isNumber);
   const [brief, setBrief] = usePref('forge.brief', '', isString);
+  // A hammer click seeds the brief with the field's text; the seed object is new per click.
+  useEffect(() => { if (seed) setBrief(seed.brief); }, [seed]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pictures, setPictures] = useState<Picture[]>([]);
   useLayoutEffect(() => { setPictures([]); }, [endpoint, root, inputDir, outputDir]);
   useEffect(() => {

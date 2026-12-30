@@ -10,8 +10,7 @@ vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:()=>false}));
 vi.mock('./lib/downloads',async original=>({...await original<typeof import('./lib/downloads')>(),readAuthStatus:async()=>[]}));
 vi.mock('./features/forge/PromptForge',()=>({PromptForge:()=> <div data-standalone-forge>Standalone writer</div>}));
 vi.mock('./features/studio/Workbench',()=>({Workbench:({onOpenPromptForge,onH3ForgeAvailable,forgeHost}:WorkbenchProps)=>{
- useEffect(()=>onH3ForgeAvailable?.(true),[onH3ForgeAvailable]);
- return <><button onClick={()=>onOpenPromptForge?.()}>Open H3 Forge</button><button onClick={()=>onOpenPromptForge?.({field:'negative',brief:'x'})}>Open field forge</button>{forgeHost&&createPortal(<input aria-label="Retained H3 draft" defaultValue="draft"/>,forgeHost)}</>;
+ return <><button onClick={()=>{onH3ForgeAvailable?.(true);onOpenPromptForge?.();}}>Open H3 Forge</button><button onClick={()=>onOpenPromptForge?.({field:'negative',brief:'x'})}>Open field forge</button>{forgeHost&&createPortal(<input aria-label="Retained H3 draft" defaultValue="draft"/>,forgeHost)}</>;
 }}));
 afterEach(()=>{cleanup();localStorage.clear();});
 
@@ -31,7 +30,7 @@ test('H3 settings navigate to the existing retained Prompt Forge tab, not a seco
  expect(screen.queryByRole('dialog',{name:'Prompt Forge'})).toBeNull();
 });
 
-test('a field request keeps the retained forge host visible instead of a blank tab',()=>{
+test('a plain field request shows the real PromptForge tab, seeded, instead of the inline panel',()=>{
  localStorage.setItem(LOCALE_STORAGE_KEY,'en');
  render(<I18nProvider><App/></I18nProvider>);
  fireEvent.click(screen.getByRole('tab',{name:'Studio'}));
@@ -39,6 +38,5 @@ test('a field request keeps the retained forge host visible instead of a blank t
  const host=document.querySelector<HTMLElement>('[data-forge-host]')!;
  expect(host).toBeTruthy();
  expect(host.hidden).toBe(false);
- expect(screen.getByRole('textbox',{name:'Retained H3 draft'})).toBeTruthy();
- expect(screen.getByText('Standalone writer').closest('[hidden]')).toBeTruthy();
+ expect(screen.getByText('Standalone writer').closest('[hidden]')).toBeFalsy();
 });

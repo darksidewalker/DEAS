@@ -2,6 +2,7 @@
 
 ## 0.4.38 (unreleased)
 
+- **Fixed: the prompt hammer on image pipelines now opens the real Prompt Forge tab.** It showed only the small ForgeButton panel (model select + brief), because a field request hid the full PromptForge tab behind it. Plain positive/negative clicks now show the full tab, seeded with the field's text; the inline writer stays for H3 Director, music and continuity requests.
 - **Fixed: the Multi-pass note for LTX (“use Video passes under Options”) no longer overflows its card.** It was a bare grid child, so `max-content` sized the first column to the whole sentence; notes in `.wb-option-grid` now span both columns and wrap.
 - **Moved: LTX video Passes from the Settings column into the Options dock**, next to the Multi-pass card it replaces for LTX (Multi-pass stays greyed out there, as LTX samples in its own passes: half-canvas first, then a latent upsample). The upscaler choice and its TVE stage stay in Settings, where they only appear once Passes is above 1.
 - **Fixed: the Backend tab's right column no longer collapses to a sliver.** It was `minmax(0, 30rem)`, sized by min-content, so when its text wrapped `.aio-left` took the whole window and its scrollbar covered the left controls. The right column is now a fixed 30rem (single column below 900px).
