@@ -202,6 +202,8 @@ pub use environment_move::native_environment_move;
 pub mod folder_operations;
 pub mod presets;
 pub mod settings;
+pub mod plugin_trust;
+pub use plugin_trust::native_plugin_trust;
 pub mod split;
 mod tls_cert;
 pub use folder_operations::{native_settings_move, FolderOperations};

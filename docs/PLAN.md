@@ -1938,7 +1938,7 @@ A PromptForge port keeps per-model dialects, structured video sections, referenc
 - [~] Durable project/asset/recipe/job identities and immutable revisions: projects now append an immutable `project.revisions.jsonl` history (`native_project_revisions`); asset/recipe/job identities remain.
 - [ ] Shared job scheduling and scoped recovery across plugins (today: session-held jobs and serial H3 sequencing).
 - [~] Post-setup feature add/remove/update without resetting projects: `native_features_set` rewrites the recorded feature list without touching projects/assets/jobs (ACL-wired); the UI toggle remains.
-- [ ] A trusted built-in versus untrusted extension boundary before loading downloaded executable/UI plugins.
+- [~] A trusted built-in versus untrusted extension boundary: `plugin_trust::trust` + `native_plugin_trust` (built-in root or matching `.trust` sidecar, tested); wiring the loader to gate on it remains.
 - [ ] A general editable planner (operation graph, revisions, downstream invalidation, review/pause/resume), only once real consumers need it.
 
 ### 4.11 Known defects and audits
