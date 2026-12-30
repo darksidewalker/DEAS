@@ -2,6 +2,7 @@
 
 ## 0.4.38 (unreleased)
 
+- **Fixed: the request guard's two start checks no longer show as warnings.** A refusal is the guard working, and `backend.rs` probes it twice at every start, so the log line is now `INFO`, not `WARNING`.
 - **Fixed: the backend no longer stops itself at every start, saying the request guard did not load.** The guard did load; the start check probed `/api/system_stats`, which the guard deliberately lets through for the health poll, so a foreign Origin correctly got 200 instead of the expected 403. The check now probes `/`.
 - **Fixed: the prompt hammer no longer behaves differently per model family.** It opened its own small write window for images and the other families, and jumped to the Prompt Forge tab only for MiniMax H3 video. It now always opens the Prompt Forge tab — the H3 Director forge for video, the standalone writer otherwise — both from the prompt field and from the detached prompt window.
 - **Changed: the Prompt Forge tab sends its result back to the field the hammer was clicked on.** Positive and negative prompts, the music Style and Lyrics fields (with the ACE-Step Caption/Lyrics segments and their Metadata) and the continuity planner's steps each carry their own hammer link; the tab hosts that field's writer seeded with the field's text, and *Apply* puts the result back where it came from. The negative prompt gets a hammer for the first time. The retained forge host stays visible for the other families too, so the tab never opens blank.

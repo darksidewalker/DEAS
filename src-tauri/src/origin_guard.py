@@ -57,7 +57,9 @@ async def deas_origin_guard(request, handler):
     reason = refusal(request.method, request.path, request.headers)
     if reason:
         status = 401 if reason == "token" else 403
-        logging.warning("DEAS refused a request (%s) to %s", reason, request.path)
+        # INFO, not WARNING: a refusal is the guard working, and backend.rs probes it
+        # twice at every start, so WARNING would cry wolf on a healthy backend.
+        logging.info("DEAS refused a request (%s) to %s", reason, request.path)
         return web.Response(status=status, headers={"X-DEAS-Origin-Guard": reason})
     return await handler(request)
 
