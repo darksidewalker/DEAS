@@ -77,7 +77,12 @@
 .aio-start .aio-confirm-button { width: auto; min-width: 208px; }
 /* One page: bubbles and their panels on the left, the installation review pinned on the right. */
 .aio-decision-area { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 30rem); gap: 1.5rem; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
-.aio-left, .aio-right { min-width: 0; min-height: 0; overflow: auto; }
+.aio-left, .aio-right { min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; scrollbar-width: thin; }
+/* WebKitGTK overlay scrollbars float over the controls otherwise; reserve a thin gutter so the
+   track never covers the left rail or the pane edge, and keep the thumb visible but slim. */
+.aio-left::-webkit-scrollbar, .aio-right::-webkit-scrollbar { width: 8px; }
+.aio-left::-webkit-scrollbar-thumb, .aio-right::-webkit-scrollbar-thumb { background: rgb(var(--ink-rgb) / 0.25); border-radius: 4px; }
+.aio-left::-webkit-scrollbar-track, .aio-right::-webkit-scrollbar-track { background: transparent; }
 .aio-left { display: flex; flex-direction: column; }
 .aio-left > :not(.aio-studio-host):not(.comfy-view):not(.logs-panel) { flex-shrink: 0; }
 .aio-studio-host { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }

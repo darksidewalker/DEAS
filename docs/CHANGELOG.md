@@ -2,6 +2,7 @@
 
 ## 0.4.38 (unreleased)
 
+- **Fixed: the Backend tab's scrollbar no longer floats over the left controls.** WebKitGTK overlay scrollbars took no layout width, so the track covered the rail and pane edge; the left/right columns now reserve a stable thin gutter.
 - **Fixed: the Logs Clear button failed with “Command native_logs_clear not allowed by ACL”.** The new command was registered but never added to the `allow-native-logs` permission in `permissions/logs.toml`.
 - **Fixed: the request guard's two start checks no longer show as warnings.** A refusal is the guard working, and `backend.rs` probes it twice at every start, so the log line is now `INFO`, not `WARNING`.
 - **Fixed: the backend no longer stops itself at every start, saying the request guard did not load.** The guard did load; the start check probed `/api/system_stats`, which the guard deliberately lets through for the health poll, so a foreign Origin correctly got 200 instead of the expected 403. The check now probes `/`.
