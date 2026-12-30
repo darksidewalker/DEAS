@@ -889,7 +889,12 @@ fn sound_export_refuses_silent_and_writes_audio_only() {
     let cancel = std::sync::atomic::AtomicBool::new(false);
     // A clip without a sound track is refused by name.
     let err = super::sound_export(
-        &[super::FinishClip { path: quiet.to_str().unwrap().into(), start: 0.0, end: 1.0, audio: true }],
+        &[super::FinishClip {
+            path: quiet.to_str().unwrap().into(),
+            start: 0.0,
+            end: 1.0,
+            audio: true,
+        }],
         &dir.path().join("out.wav"),
         &cancel,
     )
@@ -898,7 +903,12 @@ fn sound_export_refuses_silent_and_writes_audio_only() {
     // With sound it writes an audio-only file.
     let out = dir.path().join("out.wav");
     super::sound_export(
-        &[super::FinishClip { path: loud.to_str().unwrap().into(), start: 0.0, end: 1.0, audio: true }],
+        &[super::FinishClip {
+            path: loud.to_str().unwrap().into(),
+            start: 0.0,
+            end: 1.0,
+            audio: true,
+        }],
         &out,
         &cancel,
     )
