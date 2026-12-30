@@ -509,5 +509,14 @@
  "settings.tlsHelp": "Hesap makinesini kendi imzalı sertifika ile HTTPS üzerinden sun; eşleştirme jetonu yine de kimlik doğrular.",
  "settings.firewall": "Güvenlik duvarında aç: TCP {tcp} (ComfyUI) ve UDP {udp} (keşif).",
  "settings.reveal": "Göster",
- "settings.hide": "Gizle"
+ "settings.hide": "Gizle",
+ "find.title": "Bu görünümde bul",
+ "find.query": "Bu görünümde bul",
+ "find.placeholder": "Bu görünümde bul",
+ "find.previous": "Önceki eşleşme",
+ "find.next": "Sonraki eşleşme",
+ "find.close": "Aramayı kapat",
+ "find.none": "Eşleşme yok",
+ "find.count": "{current} / {total}",
+ "find.frames": "Comfy editörü gibi gömülü sayfalar taranmaz."
 }

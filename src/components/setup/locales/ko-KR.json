@@ -509,5 +509,14 @@
  "settings.tlsHelp": "동봉된 자체 서명 인증서로 HTTPS 제공; 페어링 토큰이 계속 인증합니다.",
  "settings.firewall": "방화벽에서 열기: TCP {tcp}(ComfyUI) 및 UDP {udp}(발견).",
  "settings.reveal": "표시",
- "settings.hide": "감추기"
+ "settings.hide": "감추기",
+ "find.title": "이 보기에서 찾기",
+ "find.query": "이 보기에서 찾기",
+ "find.placeholder": "이 보기에서 찾기",
+ "find.previous": "이전 일치",
+ "find.next": "다음 일치",
+ "find.close": "찾기 닫기",
+ "find.none": "일치 없음",
+ "find.count": "{current} / {total}",
+ "find.frames": "삽입된 페이지(Comfy 에디터 등)는 검색되지 않습니다."
 }

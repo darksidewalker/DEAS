@@ -509,5 +509,14 @@
  "settings.tlsHelp": "Servir la machine de calcul en HTTPS avec un certificat auto-signé fourni ; le jeton d'appairage authentifie toujours.",
  "settings.firewall": "Ouvrir dans le pare-feu : TCP {tcp} (ComfyUI) et UDP {udp} (découverte).",
  "settings.reveal": "Afficher",
- "settings.hide": "Masquer"
+ "settings.hide": "Masquer",
+ "find.title": "Rechercher dans cette vue",
+ "find.query": "Rechercher dans cette vue",
+ "find.placeholder": "Rechercher dans cette vue",
+ "find.previous": "Occurrence précédente",
+ "find.next": "Occurrence suivante",
+ "find.close": "Fermer la recherche",
+ "find.none": "Aucune occurrence",
+ "find.count": "{current} sur {total}",
+ "find.frames": "Les pages intégrées comme l'éditeur Comfy ne sont pas recherchées."
 }

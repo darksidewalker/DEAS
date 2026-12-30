@@ -509,5 +509,14 @@
  "settings.tlsHelp": "Обслуживать вычислительную машину по HTTPS с встроенным самоподписанным сертификатом; токен по-прежнему аутентифицирует.",
  "settings.firewall": "Открыть в брандмауэре: TCP {tcp} (ComfyUI) и UDP {udp} (обнаружение).",
  "settings.reveal": "Показать",
- "settings.hide": "Скрыть"
+ "settings.hide": "Скрыть",
+ "find.title": "Найти в этом виде",
+ "find.query": "Найти в этом виде",
+ "find.placeholder": "Найти в этом виде",
+ "find.previous": "Предыдущее совпадение",
+ "find.next": "Следующее совпадение",
+ "find.close": "Закрыть поиск",
+ "find.none": "Нет совпадений",
+ "find.count": "{current} из {total}",
+ "find.frames": "Встроенные страницы, такие как редактор Comfy, не ищутся."
 }

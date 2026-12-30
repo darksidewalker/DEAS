@@ -509,5 +509,14 @@
  "settings.tlsHelp": "Die Rechenmaschine über HTTPS mit einem mitgelieferten self-signed Zertifikat bedienen; das Pairing-Token authentisiert weiterhin.",
  "settings.firewall": "Im Firewall öffnen: TCP {tcp} (ComfyUI) und UDP {udp} (Entdeckung).",
  "settings.reveal": "Anzeigen",
- "settings.hide": "Verbergen"
+ "settings.hide": "Verbergen",
+ "find.title": "In dieser Ansicht suchen",
+ "find.query": "In dieser Ansicht suchen",
+ "find.placeholder": "In dieser Ansicht suchen",
+ "find.previous": "Vorheriger Treffer",
+ "find.next": "Nächster Treffer",
+ "find.close": "Suche schließen",
+ "find.none": "Keine Treffer",
+ "find.count": "{current} von {total}",
+ "find.frames": "Eingebettete Seiten wie der Comfy-Editor werden nicht durchsucht."
 }

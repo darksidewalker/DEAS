@@ -509,5 +509,14 @@
  "settings.tlsHelp": "同梱の自己署名証明書で HTTPS 配信します。ペアリングトークンが引き続き認証します。",
  "settings.firewall": "ファイアウォールで開く：TCP {tcp}（ComfyUI）と UDP {udp}（検出）。",
  "settings.reveal": "表示",
- "settings.hide": "非表示"
+ "settings.hide": "非表示",
+ "find.title": "このビュー内を検索",
+ "find.query": "このビュー内を検索",
+ "find.placeholder": "このビュー内を検索",
+ "find.previous": "前の一致",
+ "find.next": "次の一致",
+ "find.close": "検索を閉じる",
+ "find.none": "一致なし",
+ "find.count": "{current} / {total}",
+ "find.frames": "組み込みページ（Comfy エディタなど）は検索されません。"
 }
