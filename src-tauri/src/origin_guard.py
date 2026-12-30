@@ -33,13 +33,16 @@ def refusal(method, path, headers):
         return None if headers.get("X-DEAS-Token") == TOKEN else "token"
     host = headers.get("Host", "")
     try:
-        if urlsplit("//" + host).hostname not in LOOPBACK:
-            return "host"
+        loopback = urlsplit("//" + host).hostname in LOOPBACK
     except ValueError:
+        loopback = False
+    if not loopback:
         return "host"
     origin = headers.get("Origin")
     if origin is not None:
-        return None if origin in APP_ORIGINS or origin.lower() == f"http://{host}".lower() else "origin"
+        ok = origin in APP_ORIGINS or origin.lower() == f"http://{host}".lower() \
+            or (method in ("GET", "HEAD") and origin == "null")
+        return None if ok else "origin"
     if headers.get("Sec-Fetch-Site") in ("cross-site", "same-site") and not (method in ("GET", "HEAD") and path in APP_READS):
         return "site"
     return None
