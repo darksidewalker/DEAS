@@ -2130,3 +2130,13 @@ real GPU session, an owner judgement, a native click-through or an upstream publ
   bounded H3 decode-to-encoder + RAM admission, region editor, Movie Maker slices, Ctrl+K/Post
   dock, voice direction, quant choice, Tela engine, F10 sound file, triton recording, WIN bats,
   slice gates, durable identities, plugin boundary.
+
+### Session close (2026-12-30)
+
+Stopped on request. Done this session: B-17a–e + just-work onboarding; F10; regions;
+Movie Maker; WIN cycle bats; bounded H3 decode; ACL; Forge video hint + vision reason;
+#68/#1043/#1669/#747–750/#1295–1303/#524–526/#1725/#2081; PL-03 1938-project/1940/1941/1939-seam;
+GPU on the compute machine: H3 image (223.8 s, 15569 MiB peak), H3 video (220.2 s),
+quant choice W6A8, turbo-vs-distilled (+4 %). Blocked there by missing ACE-Step/RefMods/
+face models. Remaining GPU runs: LightX2V x2, TVE SDK, clay, strength, segmenter,
+image-dial family, release. The self-hosted remote is ahead of GitHub (held).
