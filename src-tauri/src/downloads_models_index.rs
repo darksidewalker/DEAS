@@ -657,9 +657,13 @@ pub fn load_scoped(
             return Ok(payload(index));
         }
     }
-    if scope.is_some() && previous.is_none() {
-        return Err("Refresh all models once before refreshing one folder".into());
-    }
+    // A folder refresh needs the existing records outside its scope. A missing
+    // or obsolete snapshot can only be rebuilt by walking the whole library.
+    let (scope, relative) = if previous.is_some() {
+        (scope, relative)
+    } else {
+        (None, None)
+    };
     // Files on a drive that is not connected stay listed, also right after an update of DEAS.
     let known = read_saved(&path).filter(|index| index.roots == roots);
     let old_records = previous.map(|index| index.records).unwrap_or_default();
@@ -957,6 +961,35 @@ mod tests {
         std::fs::remove_file(root.join("loras/a.pt")).unwrap();
         std::fs::remove_file(root.join("loras/b.pt")).unwrap();
         assert!(saved_civitai_ids(&cache, root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn scoped_refresh_rebuilds_a_missing_snapshot() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("models");
+        let cache = fixture.path().join("index");
+        let selected = root.join("loras/style/selected.pt");
+        let outside = root.join("checkpoints/outside.pt");
+        for file in [&selected, &outside] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"fixture").unwrap();
+        }
+        let models = load_scoped(
+            &cache,
+            vec![root.clone()],
+            true,
+            Some(RefreshScope {
+                category: "loras".into(),
+                folder: Some("style".into()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(models.len(), 2);
+        assert!(models
+            .iter()
+            .any(|model| Path::new(&model.path) == selected));
+        assert!(models.iter().any(|model| Path::new(&model.path) == outside));
+        assert!(read(&index_path(&cache, std::slice::from_ref(&root)).unwrap(), &[root]).is_some());
     }
 
     #[test]

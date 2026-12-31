@@ -931,7 +931,14 @@ impl Lifecycle {
         self.launch(approved, Duration::from_secs(120))
     }
     fn launch(&self, approved: Approved, timeout: Duration) -> Result<Status, String> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        // The local Windows setup forwards 127.0.0.1:58239 through a TCP proxy, so the owned
+        // backend must listen there; every other platform keeps an ephemeral port.
+        let address = if cfg!(windows) {
+            "127.0.0.1:58239"
+        } else {
+            "127.0.0.1:0"
+        };
+        let listener = std::net::TcpListener::bind(address).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         self.spawn_reserved(approved, timeout, port, Some(listener))
     }

@@ -132,6 +132,9 @@ Completed jobs with per-file errors still publish the available results. Studio
 does not start a second folder walk for that update. Local cover URLs are refreshed
 so replaced previews can be retried. Simply returning to the app still uses the
 saved browsing snapshot; external file changes require an explicit refresh.
+Refreshing one folder reuses the saved entries for other folders. If the
+snapshot is missing or obsolete, DEAS rebuilds the whole browsing index so
+the other folders remain visible.
 
 ### How files are matched on CivitAI
 

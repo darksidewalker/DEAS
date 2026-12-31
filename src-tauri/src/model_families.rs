@@ -1250,6 +1250,14 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
         }
         return None;
     }
+    // ConvRot W4A8 packs two weights per byte and stores per-channel quantization tensors.
+    let qwen_projection = |prefix: &str, rows: u64, width: u64| {
+        shape(&format!("{prefix}.weight"), &[rows, width])
+            && (width == 4096
+                || (shape(&format!("{prefix}.weight_codebook"), &[16])
+                    && shape(&format!("{prefix}.weight_s_channel"), &[rows])
+                    && shape(&format!("{prefix}.weight_s_rel"), &[rows, 256])))
+    };
     // Qwen3.5-9B hybrid linear/full attention, as selected by MOSS_IMAGE in comfy/sd.py.
     if shape("model.language_model.embed_tokens.weight", &[248320, 4096])
         && shape(
@@ -1257,18 +1265,17 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
             &[4096],
         )
         && shape("model.language_model.layers.0.linear_attn.A_log", &[32])
-        && shape(
-            "model.language_model.layers.0.linear_attn.in_proj_qkv.weight",
-            &[8192, 4096],
-        )
-        && shape(
-            "model.language_model.layers.31.self_attn.q_proj.weight",
-            &[8192, 4096],
-        )
-        && shape(
-            "model.language_model.layers.31.mlp.up_proj.weight",
-            &[12288, 4096],
-        )
+        && [4096, 2048].into_iter().any(|width| {
+            qwen_projection(
+                "model.language_model.layers.0.linear_attn.in_proj_qkv",
+                8192,
+                width,
+            ) && qwen_projection(
+                "model.language_model.layers.31.self_attn.q_proj",
+                8192,
+                width,
+            ) && qwen_projection("model.language_model.layers.31.mlp.up_proj", 12288, width)
+        })
     {
         return Some("qwen3.5-9b");
     }
@@ -2818,6 +2825,69 @@ pub(crate) mod tests {
         packed[5].1 = &[12288, 2048];
         let path = component_file(dir.path(), "qwen3.5_9b.safetensors", &packed);
         assert_eq!(detect_component("text_encoders", &path), None);
+    }
+
+    #[test]
+    fn packed_qwen_projection_with_codebook_is_recognized() {
+        let dir = tempfile::tempdir().unwrap();
+        let packed: Signature<'_> = &[
+            ("model.language_model.embed_tokens.weight", &[248320, 4096]),
+            (
+                "model.language_model.layers.0.input_layernorm.weight",
+                &[4096],
+            ),
+            ("model.language_model.layers.0.linear_attn.A_log", &[32]),
+            (
+                "model.language_model.layers.0.linear_attn.in_proj_qkv.weight",
+                &[8192, 2048],
+            ),
+            (
+                "model.language_model.layers.0.linear_attn.in_proj_qkv.weight_codebook",
+                &[16],
+            ),
+            (
+                "model.language_model.layers.0.linear_attn.in_proj_qkv.weight_s_channel",
+                &[8192],
+            ),
+            (
+                "model.language_model.layers.0.linear_attn.in_proj_qkv.weight_s_rel",
+                &[8192, 256],
+            ),
+            (
+                "model.language_model.layers.31.self_attn.q_proj.weight",
+                &[8192, 2048],
+            ),
+            (
+                "model.language_model.layers.31.self_attn.q_proj.weight_codebook",
+                &[16],
+            ),
+            (
+                "model.language_model.layers.31.self_attn.q_proj.weight_s_channel",
+                &[8192],
+            ),
+            (
+                "model.language_model.layers.31.self_attn.q_proj.weight_s_rel",
+                &[8192, 256],
+            ),
+            (
+                "model.language_model.layers.31.mlp.up_proj.weight",
+                &[12288, 2048],
+            ),
+            (
+                "model.language_model.layers.31.mlp.up_proj.weight_codebook",
+                &[16],
+            ),
+            (
+                "model.language_model.layers.31.mlp.up_proj.weight_s_channel",
+                &[12288],
+            ),
+            (
+                "model.language_model.layers.31.mlp.up_proj.weight_s_rel",
+                &[12288, 256],
+            ),
+        ];
+        let path = component_file(dir.path(), "qwen3.5_9b_packed.safetensors", packed);
+        assert_eq!(detect_component("text_encoders", &path), Some("qwen3.5-9b"));
     }
 
     const QWEN_06: &[(&str, &[u64])] = &[

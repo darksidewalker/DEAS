@@ -1096,6 +1096,7 @@ impl LocalWorker {
             Some("runtime") => Err("The local LLM runtime did not start. Use Backend → Re-run installation to repair it.".into()),
             Some("load") => Err("The local model did not load. It may be too large for the free memory, so stop the backend or pick a smaller GGUF.".into()),
             Some("no_vision") => Err("The local GGUF runner cannot read pictures: no matching *.mmproj*.gguf projector file sits next to this model. Place the projector beside the GGUF, or pick your server's copy of the model under Backend → LLM.".into()),
+            Some("vision_runtime") => Err("The local GGUF runtime cannot use the projector found for this model. Use a vision-capable local runtime or pick your server's copy under Backend → LLM.".into()),
             Some(_) => Err(LOCAL_FAILED.into()),
             None => Ok(value),
         }

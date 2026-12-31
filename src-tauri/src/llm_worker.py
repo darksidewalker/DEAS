@@ -1,7 +1,10 @@
 """One request per managed process, or one Prompt Forge write in `session` mode; exit releases the model and its GPU/CPU memory."""
+import ctypes
+import inspect
 import json
 import math
 import os
+from pathlib import Path
 import random
 import sys
 
@@ -60,7 +63,28 @@ def load_llama():
                 os.add_dll_directory(d)
             except OSError:
                 pass
+    # The owned worker's working directory is the approved environment root.
+    # Keep an optional local wheel separate from ComfyUI's managed packages.
+    runtime = Path.cwd() / "llm-runtime"
+    if runtime.exists():
+        if runtime.resolve() != runtime or not (runtime / "llama_cpp" / "__init__.py").is_file():
+            raise RuntimeError("Invalid local LLM runtime directory")
+        sys.path.insert(0, str(runtime))
     import llama_cpp
+    using_local_runtime = runtime.is_dir()
+    if using_local_runtime and not Path(llama_cpp.__file__).resolve().is_relative_to(runtime):
+        raise RuntimeError("The local LLM runtime was not loaded")
+    # Backends packaged as separate DLLs are normally registered by Llama's
+    # constructor. Register them before DEAS probes whether to request GPU layers.
+    if using_local_runtime and "mmproj_path" in inspect.signature(llama_cpp.Llama).parameters:
+        from llama_cpp.llama import ggml_backend_load_all_from_path
+
+        with llama_cpp.Llama._Llama__backend_lock:
+            if not llama_cpp.Llama._Llama__backend_initialized:
+                llama_cpp.llama_backend_init()
+                lib = Path(llama_cpp.__file__).resolve().parent / "lib"
+                ggml_backend_load_all_from_path(ctypes.c_char_p(str(lib).encode("utf-8")))
+                llama_cpp.Llama._Llama__backend_initialized = True
     return llama_cpp
 
 
@@ -78,7 +102,7 @@ def thinking_off(llama_cpp, model):
     ).to_chat_handler()
 
 
-def fitting_contexts(path):
+def fitting_contexts(path, mmproj=None):
     """Windows pages an oversized model to system memory instead of refusing it, so ask first."""
     try:
         import torch
@@ -86,6 +110,8 @@ def fitting_contexts(path):
             return SESSION_CONTEXTS
         free = torch.cuda.mem_get_info()[0]
         size = os.path.getsize(path) + MODEL_OVERHEAD
+        if mmproj:
+            size += os.path.getsize(mmproj)
     except Exception:
         return SESSION_CONTEXTS
     fits = tuple(n for n in SESSION_CONTEXTS if size + n * CONTEXT_BYTES <= free)
@@ -94,20 +120,27 @@ def fitting_contexts(path):
     return fits
 
 
+def projector_key(llama_cpp):
+    params = inspect.signature(llama_cpp.Llama).parameters
+    return next((name for name in ("mmproj_path", "mmproj") if name in params), None)
+
+
 def open_model(llama_cpp, path, mmproj=None):
     """The largest context that fits: a smaller card still gets a working, shorter one."""
+    key = projector_key(llama_cpp)
+    kwargs = {key: mmproj} if mmproj and key else {}
     layers = -1 if llama_cpp.llama_supports_gpu_offload() else 0
-    contexts = fitting_contexts(path) if layers else SESSION_CONTEXTS
+    contexts = fitting_contexts(path, mmproj if kwargs else None) if layers else SESSION_CONTEXTS
     for n_ctx in contexts:
         try:
-            kwargs = {"mmproj": mmproj} if mmproj else {}
             model = llama_cpp.Llama(model_path=path, n_ctx=n_ctx, n_gpu_layers=layers, verbose=False, **kwargs)
             break
         except Exception:
             if n_ctx == contexts[-1]:
                 raise
     try:
-        thinking_off(llama_cpp, model)
+        if not kwargs:
+            thinking_off(llama_cpp, model)
     except Exception:
         pass  # A model that keeps thinking is slower, not broken; the reply parser drops it.
     return model
@@ -165,17 +198,18 @@ def serve():
                     stage = "runtime"
                     llama_cpp = load_llama()
                     stage = "load"
+                    vision = bool(mmproj and projector_key(llama_cpp))
                     model = open_model(llama_cpp, path, mmproj)
-                    vision = mmproj is not None
                     reply = {"ready": True, "context": model.n_ctx()}
                 else:
                     stage = "failed"
                     if wants_pictures(request.get("messages")) and not vision:
-                        raise ValueError("no_vision")
-                    reply = session_round(model, request)
+                        reply = {"error": "vision_runtime" if mmproj else "no_vision"}
+                    else:
+                        reply = session_round(model, request)
             except Exception as error:
                 # Never expose exception text: tokenizer/model errors can contain the user's prompt.
-                reply = {"error": "memory" if isinstance(error, MemoryError) else "context" if "exceed context" in str(error) else "no_vision" if "no_vision" in str(error) else stage,
+                reply = {"error": "memory" if isinstance(error, MemoryError) else "context" if "exceed context" in str(error) else stage,
                          # The type name only (for DEAS Logs); the message stays private.
                          "kind": type(error).__name__}
             protocol.write(json.dumps(reply, ensure_ascii=True).encode("utf-8") + b"\n")

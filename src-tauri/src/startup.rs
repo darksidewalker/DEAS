@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "deas-startup.json";
 /// Mutually exclusive flag groups (ComfyUI argparse groups or one DEAS choice); nothing outside them is ever passed.
-const GROUPS: [&[&str]; 11] = [
+const GROUPS: [&[&str]; 12] = [
     // Split and sub-quadratic (quad) attention save memory at a speed cost (AMD ROCm blog,
     // docs/BACKEND.md): fallbacks for out-of-memory runs, never a preset.
     &[
@@ -35,14 +35,16 @@ const GROUPS: [&[&str]; 11] = [
     // opt-in (2026-12-16) for RAM-bound video runs; never a preset.
     &["--fp16-intermediates"],
     &["--cache-classic", "--cache-none"],
+    &["--enable-manager"],
 ];
 /// Explicit `--fast` features only: a bare `--fast` would enable every current and future one.
 /// `cublas_ops` is left out: no wheels exist (source build against the exact Torch/CUDA).
 const FAST: [&str; 3] = ["fp16_accumulation", "fp8_matrix_mult", "autotune"];
 /// Flag/feature → Python module it imports; ComfyUI fails or silently ignores it without the package.
-const PACKAGES: [(&str, &str); 2] = [
+const PACKAGES: [(&str, &str); 3] = [
     ("--use-sage-attention", "sageattention"),
     ("--use-flash-attention", "flash_attn"),
+    ("--enable-manager", "comfyui_manager"),
 ];
 
 /// Named presets, resolved against the installed hardware at every start (a new GPU re-resolves them).

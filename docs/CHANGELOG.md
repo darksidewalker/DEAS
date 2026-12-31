@@ -2,6 +2,8 @@
 
 ## 0.4.38 (unreleased)
 
+- **Added: fork additions adopted (HateTM, FREES0L).** Startup accepts `--enable-manager` when ComfyUI Manager is installed; a folder refresh rebuilds the whole Library index when its snapshot is missing instead of refusing; packed ConvRot W4A8 Qwen3.5-9B weights are recognised; the local GGUF runner loads an optional `llm-runtime` wheel (separate from ComfyUI's venv), accepts `mmproj_path` or `mmproj`, and reports when the runtime cannot use a found projector; StabilityMatrix folder names (`StableDiffusion`, `DiffusionModels`, `VAE`, `TextEncoders`, `ESRGAN`, …) now map to the right model categories. On Windows the owned backend reserves port 58239 for the TCP proxy; other platforms keep ephemeral ports.
+
 - **Fixed: the Prompt Forge tab no longer leaves a huge empty space above its controls.** The empty portal mount point took `flex: 1` in the generate host and pushed the tab to the bottom; it now sizes to its content.
 - **Fixed: the prompt hammer on image pipelines now opens the real Prompt Forge tab.** It showed only the small ForgeButton panel (model select + brief), because a field request hid the full PromptForge tab behind it. Plain positive/negative clicks now show the full tab, seeded with the field's text; the inline writer stays for H3 Director, music and continuity requests.
 - **Fixed: the Multi-pass note for LTX (“use Video passes under Options”) no longer overflows its card.** It was a bare grid child, so `max-content` sized the first column to the whole sentence; notes in `.wb-option-grid` now span both columns and wrap.
