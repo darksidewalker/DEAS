@@ -565,7 +565,7 @@ pub async fn limit(config: &LlmConfig, model: &str, load: bool) -> Option<u32> {
     let found = match config.provider {
         Provider::Local => None,
         Provider::Ollama => ollama_context(config, model).await,
-        Provider::Openai => server_context(config, model, load).await,
+        Provider::Openai | Provider::OpenaiApi => server_context(config, model, load).await,
     };
     if let Some(n) = found {
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());

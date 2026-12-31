@@ -40,6 +40,19 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
+it('adds official OpenAI separately, fixes its URL, requires a key and never infers on save', async () => {
+  render(ui()); await ready();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Provider' }), { target: { value: 'openaiapi' } });
+  expect(screen.getByRole('option', { name: 'OpenAI compatible' })).toBeTruthy();
+  const url = screen.getByRole('textbox', { name: 'Endpoint URL' }) as HTMLInputElement;
+  expect(url.value).toBe('https://api.openai.com/v1'); expect(url.readOnly).toBe(true);
+  expect(button('Save LLM settings').disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('OpenAI API key (required)'), { target: { value: 'fixture-key' } });
+  fireEvent.click(button('Save LLM settings')); await ready();
+  expect(invoke).toHaveBeenCalledWith('native_llm_write', { root: '/env', config: { provider: 'openaiapi', baseUrl: 'https://api.openai.com/v1', apiKey: 'fixture-key' } });
+  expect(commands()).not.toContain('native_llm_generate');
+});
+
 it('indexes every LLM option so global search finds each backend option', async () => {
   const { container } = render(ui());
   await ready();

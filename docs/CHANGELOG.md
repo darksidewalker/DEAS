@@ -2,6 +2,9 @@
 
 ## 0.4.38 (unreleased)
 
+- **Added: official OpenAI Responses provider (CerebralDev).** Backend → LLM backend gains an *OpenAI API (official)* provider on `https://api.openai.com/v1` with a bounded Responses adapter (`openai_api.rs`) for Chat/Forge/Describe; the compatible OpenAI option is unchanged.
+- **Added: startup `vramHeadroom` / `fastDisk` (FREES0L).** `deas-startup.json` now accepts `--vram-headroom <GB>` and `--fast-disk` so Dynamic VRAM keeps a reserve on desktop-shared cards; in-tree amdgpu without a version file reports `in-kernel` instead of claiming the module is missing.
+
 - **Added: deterministic H3 dialogue approval (benabar).** `movieApproval` intents are re-validated against the compiled graph at prepare and dispatch (prompt, media order, RefMod kinds/budgets, continuity), with an isolated test profile (`isolated_test.rs`) and RefMod thumbnail lookup for the media gallery.
 
 - **Added: bound Director prompt contract (benabar).** Cast-bound H3 scenes compile through one native contract — `directorTakes` in chain and single-shot hand-overs, `boundContext`/`approvedBoundPrompt` seals, planner `activeCast`/`characterId`/`voiceover`, and locked-dialogue protection in `reviseItem`.

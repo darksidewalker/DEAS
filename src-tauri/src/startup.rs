@@ -70,6 +70,13 @@ pub struct Startup {
     /// `--reserve-vram <GB>` for VRAM shared with other software.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserve_vram: Option<f64>,
+    /// `--vram-headroom <GB>`, the VRAM ComfyUI's Dynamic VRAM keeps free on the
+    /// card, other apps counted. Without it MiniMax H3 fills a 32 GB Radeon and the desktop dies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vram_headroom: Option<f64>,
+    /// `--fast-disk`, disk-backed dynamic loading instead of unpinned RAM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_disk: Option<bool>,
     /// `--cache-lru <N>` node results; exclusive with the cache flags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_lru: Option<u32>,
@@ -173,6 +180,11 @@ fn validate(s: &Startup, root: &Path) -> Result<(), String> {
         .is_some_and(|gb| !(gb.is_finite() && gb > 0.0 && gb <= 128.0))
     {
         return Err("Reserved VRAM must be in (0, 128] GB".into());
+    }
+    if s.vram_headroom
+        .is_some_and(|gb| !(gb.is_finite() && gb > 0.0 && gb <= 128.0))
+    {
+        return Err("VRAM headroom must be in (0, 128] GB".into());
     }
     if s.cache_lru.is_some_and(|n| !(1..=10_000).contains(&n))
         || (s.cache_lru.is_some() && s.flags.iter().any(|f| f.starts_with("--cache-")))
@@ -290,6 +302,12 @@ pub fn args(root: &Path, plan: Option<&crate::install::Plan>) -> Result<Vec<Stri
     }
     if let Some(n) = s.cache_lru {
         args.extend(["--cache-lru".into(), n.to_string()]);
+    }
+    if let Some(gb) = s.vram_headroom {
+        args.extend(["--vram-headroom".into(), gb.to_string()]);
+    }
+    if s.fast_disk == Some(true) {
+        args.push("--fast-disk".into());
     }
     if partner_nodes_disabled(&s) && partner_flag_supported(root) {
         args.push(PARTNER_FLAG.into());
@@ -502,6 +520,28 @@ mod tests {
                 "8"
             ]
         );
+    }
+
+    #[test]
+    fn local_vram_headroom_and_fast_disk_reach_the_launch_args() {
+        let root = tempfile::tempdir().unwrap();
+        let saved = Startup {
+            reserve_vram: Some(8.0),
+            vram_headroom: Some(5.0),
+            fast_disk: Some(true),
+            ..Default::default()
+        };
+        write(root.path(), saved.clone()).unwrap();
+        assert_eq!(read(root.path()).unwrap(), saved);
+        assert_eq!(
+            args(root.path(), None).unwrap(),
+            ["--reserve-vram", "8", "--vram-headroom", "5", "--fast-disk"]
+        );
+        let zero = Startup {
+            vram_headroom: Some(0.0),
+            ..Default::default()
+        };
+        assert!(write(root.path(), zero).is_err());
     }
 
     #[test]
