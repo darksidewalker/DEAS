@@ -2063,7 +2063,7 @@ Acceptance:
 
 **Type:** DEFECT · **Needs:** UPSTREAM, OWNER
 
-**Status: avoided in DEAS since 0.4.31; the fault itself is in ComfyUI and open there (checked 2026-12-27).** [#119](https://github.com/darksidewalker/DEAS/issues/119): damaged Qwen Image 2.1 pictures above about 1 MP, without an error, with ComfyUI 0.49 and 0.50.
+**Status: avoided in DEAS since 0.4.31; the fault itself is in ComfyUI and open there (checked 2026-12-31: PR #18686 and issue #18685 still open). Reporter confirmed clean pictures on his 16 GB card with ComfyUI 0.50 (DEAS #119 closed 2026-12-31).** [#119](https://github.com/darksidewalker/DEAS/issues/119): damaged Qwen Image 2.1 pictures above about 1 MP, without an error, with ComfyUI 0.49 and 0.50.
 
 Cause, measured upstream ([ComfyUI#18685](https://github.com/Comfy-Org/ComfyUI/issues/18685)): with the cache on *auto* and dynamic VRAM, `PrefixCache.layer` in `comfy/ldm/qwen_image21/model.py` drops the offload stream that `pin_modules()` returns, so a page can be overwritten while the card still reads it. Proposed fix: [ComfyUI#18686](https://github.com/Comfy-Org/ComfyUI/pull/18686). Earlier report: [ComfyUI#18469](https://github.com/Comfy-Org/ComfyUI/issues/18469).
 
@@ -2080,7 +2080,7 @@ Another pull request may bring the fix, so a closed issue counts too. Then:
 - [ ] UPSTREAM: the fix is merged; note the commit and the first ComfyUI version that has it.
 - [x] Tell the reporter on #119 which version that is (comment 8226049647).
 - [ ] OWNER: keep or remove the workaround. Remove it only when older ComfyUI versions no longer matter (**Back to previous ComfyUI** still leads to 0.49 and 0.50), or apply it to the affected versions only.
-- [ ] The reporter confirms clean pictures above 1024×1024 with DEAS 0.4.32 or newer. Open point: he saw no change with dynamic VRAM off, which did help upstream.
+- [x] The reporter confirms clean pictures above 1024×1024 with DEAS 0.4.32 or newer. Confirmed 2026-12-30 with ComfyUI 0.50 via Upgrade, native 1792×2336, regular and reference prompts, no artifacts. Open point: he saw no change with dynamic VRAM off, which did help upstream.
 
 ### 4.12 Audio enhance across audio pipelines
 
