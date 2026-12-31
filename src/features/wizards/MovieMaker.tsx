@@ -31,6 +31,7 @@ import { componentFiles, type ComponentFamily } from '../../lib/modelComponents'
 import { readH3Session, readRefMods, uploadInput } from '../../lib/jobs';
 import type { LocalModel } from '../../lib/models';
 import { MovieRefMods } from './MovieReferences';
+import { MovieDialogueEditor, MovieIdentities, MovieMediaIdentity } from './MovieDirectorEditor';
 import { MovieLoras } from './MovieLoras';
 import { SceneDials, dialSummary } from './SceneDials';
 import { modelFolders } from '../../lib/analysis';
@@ -1370,6 +1371,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
         <textarea data-movie-story rows={4} maxLength={20000} value={brief.text} placeholder={t('wizards.movie.storyPlaceholder')} onChange={e => change(m => editItem(m, 'brief', e.target.value))}/></label></div>,
     // Empty, its *Add* is the one in the checklist.
     pool: <div key="pool" className={movie.media?.length ? undefined : 'movie-pool-empty'}>
+      <MovieIdentities movie={movie} onChange={change}/>
       <MovieMediaPool media={movie.media ?? []} scenes={poolScenes} usedIn={path => scenesUsing(movie, path)} roleOf={path => roleOf(movie, path)} planPlaced={path => movie.media?.find(x => x.path === path)?.placedBy === 'plan'} roots={mediaRoots} toSrc={convertFileSrc} describing={describing}
         open={panel?.kind === 'media' ? panel.path : undefined} onOpen={path => { setRefused([]); setPanel({ kind: 'media', path }); }}
         onAdd={items => change(m => addMedia(m, items))} onRemove={path => { change(m => dropMedia(m, path)); if (panel?.kind === 'media' && panel.path === path) setPanel(null); }}
@@ -1756,6 +1758,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
             <label className="forge-note movie-check"><input type="checkbox" data-movie-scene-sings checked={singsIn(movie, g)} disabled={!!g.locked || words === ''} onChange={e => change(m => reviseItem(m, g.id, { sings: e.target.checked ? undefined : false }))}/> {t('wizards.movie.song.sings')}</label>
           </div>; })()}
           <textarea aria-label={t('wizards.movie.plan.segPrompt')} data-movie-seg-prompt rows={3} maxLength={promptLimit().maxChars} disabled={!!g.locked} value={g.text} placeholder={t('wizards.movie.scene.promptPlaceholder')} onChange={e => change(m => editItem(m, g.id, e.target.value))}/>
+          {!familyOf(g) && <MovieDialogueEditor key={g.id} movie={movie} scene={g} onChange={change}/>}
           {g.forged && <p className="forge-note" data-movie-scene-forged>{t('wizards.movie.forge.forged', { model: familyData(familyOf(g) ?? PLAN_FAMILY)?.name ?? '' })}</p>}
           <div className="wizards-row movie-button-group">
             <button type="button" className="action-button" data-movie-scene-forge disabled={!!g.locked || !!rewriting || !!forgeBlocked || !g.text.trim()} title={forgeBlocked || t(familyOf(g) ? 'wizards.movie.forge.oneHintLtx' : 'wizards.movie.forge.oneHint')} onClick={() => void forgeOne(g.id)}>{t(rewriting === g.id ? 'wizards.movie.plan.busy' : 'wizards.movie.forge.one')}</button>
@@ -1818,6 +1821,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
     </MoviePanel>; })()}
     {everywhereNote && <p className="error-message" role="alert" data-movie-everywhere-note>{t('wizards.movie.everywhereSkipped', { count: String(everywhereNote.scenes) })}</p>}
     {panelMedia && <MoviePanel kind="media" title={panelMedia.path.split(/[\\/]/).pop() ?? panelMedia.path} onClose={() => setPanel(null)}>
+      <MovieMediaIdentity movie={movie} path={panelMedia.path} onChange={change}/>
       <MovieMediaSettings family={allLtx ? 'ltx-2' : 'minimax-h3'} item={panelMedia} scenes={poolScenes} used={scenesUsing(movie, panelMedia.path)} current={roleOf(movie, panelMedia.path)} refused={refused} toSrc={convertFileSrc}
         onEverywhere={roleOf(movie, panelMedia.path) === 'reference' ? (on => { const { movie: next, skipped } = setEverywhere(movieRef.current, panelMedia.path, on); movieRef.current = next; setMovie(next); setDirty(true); setEverywhereNote(!on || !skipped.length ? undefined : { path: panelMedia.path, scenes: new Set(skipped.map(x => x.scene)).size }); }) : null}
         onDescribe={native && root && llmModel ? () => void describeAll(panelMedia.path) : null} describing={describing}

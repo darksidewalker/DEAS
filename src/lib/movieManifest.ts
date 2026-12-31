@@ -53,6 +53,10 @@ export interface MovieItem {
   inputs?: SceneInputs;
   /** Segments only: spoken lines by speaker name, and the scene state the shot starts from / leaves behind. */
   dialogue?: MovieDialogue[];
+  /** Opt-in structured H3 dialogue. Older scenes keep their legacy prompt path. */
+  scripted?: true;
+  /** Optional edited shots within this segment, in playback order. */
+  scriptShots?: MovieScriptShot[];
   entry?: string;
   exit?: string;
   /** Segments only: this shot's own diffusion model (its file name as the model list shows it) and LoRAs for that model; unset = the movie's default model, no LoRAs. A continued shot inherits both from the first shot of its chain. */
@@ -109,7 +113,10 @@ export interface MovieRender { source: 'movie' | 'generate'; model?: string; /**
 /** Generate's own bounds for Steps and CFG (Workbench `stepsField`/`cfgField`). */
 export const SAMPLING_LIMITS = { steps: [1, 150], cfg: [0, 30] } as const;
 export const MUSIC_TEXT_LIMITS = { lyrics: 4000, timed: 20000, language: 16, preset: 60, bpm: [10, 300], seconds: [1, 600] } as const;
-export interface MovieDialogue { speaker: string; line: string; delivery?: string }
+export interface MovieDialogue { speaker: string; line: string; delivery?: string; id?: string; characterId?: string; language?: string; locked?: true; shotId?: string }
+export interface MovieScriptShot { id: string; at: number; action: string; characters?: string[] }
+export const MOVIE_SCRIPT_SHOTS = 32;
+export const MOVIE_SCRIPT_END = 362 / 24;
 export type SceneMediaKind = 'image' | 'video' | 'audio';
 /** One file used as a frame or source: the path and what it is. */
 export interface SceneMedia { path: string; media: SceneMediaKind }
@@ -131,7 +138,7 @@ export interface SceneInputs { first?: SceneMedia; last?: SceneMedia; source?: S
 /** `placedBy: 'plan'`: the planner put it into its scenes, so a new suggested plan may place it again; without it, scenes holding it are the user's binding choice. */
 /** `everywhere`: a reference the user keeps in every scene (e.g. the main character), added to new and planned scenes too. */
 /** `instructions`/`who`/`whoAxis`/`boxes`: the Director options Prompt Forge gives a reference (what to take from it — required for *Custom* —, which characters and in which order); every scene reference of this medium gets them. */
-export interface MovieMedia { path: string; media: SceneMediaKind; note?: string; role?: MediaRole; label?: string; placedBy?: 'plan'; everywhere?: true; instructions?: string; who?: number[]; whoAxis?: 'y' | 'z' | 'none'; boxes?: { n: number; box: [number, number, number, number] }[] }
+export interface MovieMedia { path: string; sourceDuration?: number; characterId?: string; media: SceneMediaKind; note?: string; role?: MediaRole; label?: string; placedBy?: 'plan'; everywhere?: true; instructions?: string; who?: number[]; whoAxis?: 'y' | 'z' | 'none'; boxes?: { n: number; box: [number, number, number, number] }[] }
 /** The Director options a medium hands to its scene references. */
 export type MediaDirector = Pick<MovieMedia, 'label' | 'instructions' | 'who' | 'whoAxis' | 'boxes'>;
 const DIRECTOR_KEYS = ['label', 'instructions', 'who', 'whoAxis', 'boxes'] as const;
@@ -174,6 +181,8 @@ export function setWanted(m: MovieManifest, patch: MovieWanted): MovieManifest {
   const { wanted: _w, ...rest } = m;
   return Object.keys(clean).length ? { ...rest, wanted: clean } : rest;
 }
+/** A character of the movie (cast catalog); `refmods` names the identity-owned RefMod bundles it carries. */
+export interface MovieIdentity { id: string; name: string; refmods?: string[] }
 export interface MovieManifest {
   filePattern?: string;
   version: typeof MOVIE_MANIFEST_VERSION;
@@ -183,6 +192,12 @@ export interface MovieManifest {
   aspect: string;
   /** The movie's media pool (the story's pictures, clips and sound, not yet placed); scenes hold their own inputs. */
   media?: MovieMedia[];
+  /** The movie's cast: character identities with their identity-owned RefMods. */
+  cast?: MovieIdentity[];
+  /** Compatibility catalog in projects written before cast was canonical. */
+  characters?: MovieIdentity[];
+  /** Read-only library metadata for identity-owned bundles, never global placements. */
+  identityRefmods?: SceneRefMod[];
   /** RefMods every MiniMax H3 scene gets behind its own (a scene with a first or last frame cannot take one). */
   refmods?: SceneRefMod[];
   /** Canvas and sampling for every shot (absent = the movie's own settings at the model's starting values). */
@@ -191,6 +206,25 @@ export interface MovieManifest {
   wanted?: MovieWanted;
   items: MovieItem[];
 }
+
+/** Older projects may have both catalogs. Keep cast order and merge missing ownership only for matching identities. */
+export function movieCast(m: Pick<MovieManifest, 'cast' | 'characters'>): MovieIdentity[] {
+  if (!m.cast?.length) return m.characters ?? [];
+  if (!m.characters?.length) return m.cast;
+  if (m.cast.length !== m.characters.length) throw new Error('The saved cast and characters catalogs disagree. Review the character tiles.');
+  const merged = m.cast.map(person => {
+    const old = m.characters!.find(entry => entry.id === person.id);
+    if (!old || old.name.trim() !== person.name.trim() || (old.refmods?.length && person.refmods?.length &&
+      JSON.stringify([...old.refmods].sort()) !== JSON.stringify([...person.refmods].sort()))) {
+      throw new Error('The saved cast and characters catalogs disagree. Review the character tiles.');
+    }
+    return person.refmods?.length ? person : { ...person, refmods: old.refmods };
+  });
+  const assigned = merged.flatMap(person => person.refmods ?? []);
+  if (new Set(assigned).size !== assigned.length) throw new Error('An identity RefMod has several owners. Review the character tiles.');
+  return merged;
+}
+export const hasMovieCast = (m: Pick<MovieManifest, 'cast' | 'characters'>) => !!(m.cast?.length || m.characters?.length);
 
 const idOk = (s: unknown): s is string => typeof s === 'string' && new RegExp(`^[A-Za-z0-9_-]{1,${MOVIE_LIMITS.id}}$`).test(s);
 const textOk = (s: unknown): s is string => typeof s === 'string' && s.length <= MOVIE_LIMITS.text;
@@ -254,7 +288,7 @@ export function manifestProblem(m: unknown): string | undefined {
   if (!idOk(v.id) || !textOk(v.title) || !textOk(v.aspect)) return 'bad manifest header';
   if (typeof v.targetSeconds !== 'number' || !(v.targetSeconds > 0) || !Number.isFinite(v.targetSeconds)) return 'bad target length';
   if (v.media !== undefined && (!Array.isArray(v.media) || v.media.length > MOVIE_LIMITS.media || new Set(v.media.map(x => x?.path)).size !== v.media.length
-    || v.media.some(x => !mediaOk({ path: x?.path, media: x?.media }) || Object.keys(x).some(k => !['path', 'media', 'note', 'role', 'label', 'placedBy', 'everywhere', 'instructions', 'who', 'whoAxis', 'boxes'].includes(k)) || !!peopleProblem(x) || !optText(x.instructions, 4000) || (x.placedBy !== undefined && x.placedBy !== 'plan') || (x.everywhere !== undefined && x.everywhere !== true) || !optText(x.note, MOVIE_LIMITS.note)
+    || v.media.some(x => !mediaOk({ path: x?.path, media: x?.media }) || Object.keys(x).some(k => !['path', 'media', 'sourceDuration', 'characterId', 'note', 'role', 'label', 'placedBy', 'everywhere', 'instructions', 'who', 'whoAxis', 'boxes'].includes(k)) || !!peopleProblem(x) || !optText(x.instructions, 4000) || (x.placedBy !== undefined && x.placedBy !== 'plan') || (x.everywhere !== undefined && x.everywhere !== true) || !optText(x.note, MOVIE_LIMITS.note)
       || (x.role !== undefined && !MEDIA_ROLES.includes(x.role)) || !optText(x.label, 40)))) return 'bad media pool';
   if (v.refmods !== undefined && !refmodsOk(v.refmods)) return 'bad RefMods';
   if (v.render !== undefined && renderProblem(v.render)) return 'bad render settings';
@@ -1022,4 +1056,44 @@ export function deliveredSeconds(m: MovieManifest, overlap = 0): number {
   const q = (x: number) => Math.round(x * 1000);
   const total = segs.reduce((a, s, n) => a + q(s.seconds ?? 0) - (n > 0 && s.continuous ? q(overlap) : 0), 0);
   return total / 1000;
+}
+
+export function lockMovieLine(m: MovieManifest, sceneId: string, lineId: string, locked: boolean): MovieManifest {
+  const scene = m.items.find(item => item.id === sceneId);
+  if (!scene || scene.locked || !scene.dialogue?.some(line => line.id === lineId)) return m;
+  return reviseItem(m, sceneId, { dialogue: scene.dialogue.map(line => line.id !== lineId ? line : { ...line, locked: locked ? true : undefined }) }, true);
+}
+
+export function assignMovieIdentity(m: MovieManifest, path: string, characterId?: string): MovieManifest {
+  if (characterId && !movieCast(m).some(person => person.id === characterId)) throw new Error('Unknown movie identity.');
+  const used = scenesUsing(m, path);
+  if (m.items.some(scene => used.includes(scene.id) && scene.locked)) throw new Error('Unlock the scene before changing its reference identity.');
+  let next = { ...m, media: m.media?.map(file => file.path === path ? { ...file, characterId } : file) };
+  // The result and downstream film must become stale even when the file path stays the same.
+  if (m.media?.find(file => file.path === path)?.characterId !== characterId) {
+    const stale = new Set(used.flatMap(id => [id, ...downstream(m, id)]));
+    next = { ...next, items: next.items.map(item => stale.has(item.id) && item.state === 'done' ? { ...item, state: 'stale' } : item) };
+  }
+  return next;
+}
+
+/**
+ * Gives a RefMod bundle to a character identity (or takes it away). Adapted to this manifest: main has no `activeCast` on scenes and no
+ * `characterId` on pool media, so scenes are found through their RefMods and their dialogue (by `characterId` or speaker name).
+ */
+export function assignMovieRefmod(m: MovieManifest, name: string, characterId?: string): MovieManifest {
+  if (characterId && !movieCast(m).some(person => person.id === characterId)) throw new Error('Unknown movie identity.');
+  const cast = movieCast(m);
+  const old = cast.find(person => person.refmods?.includes(name))?.id;
+  if (old === characterId) return m;
+  const project = m.refmods?.some(mod => mod.name === name);
+  const uses = m.items.filter(scene => scene.kind === 'segment' && (project || scene.inputs?.refmods?.some(mod => mod.name === name) ||
+    [old, characterId].some(id => id && scene.dialogue?.some(line => line.characterId === id || line.speaker === cast.find(p => p.id === id)?.name))));
+  if (uses.some(scene => scene.locked)) throw new Error('Unlock the scene before changing its RefMod identity.');
+  const stale = new Set(uses.flatMap(scene => [scene.id, ...downstream(m, scene.id)]));
+  return { ...m, characters: undefined, cast: cast.map(person => {
+    const refmods = (person.refmods ?? []).filter(mod => mod !== name);
+    if (person.id === characterId) refmods.push(name);
+    return { ...person, refmods: refmods.length ? refmods : undefined };
+  }), items: m.items.map(item => stale.has(item.id) && item.state === 'done' ? { ...item, state: 'stale' } : item) };
 }
