@@ -2,6 +2,8 @@
 
 ## 0.4.38 (unreleased)
 
+- **Added: bound Director prompt contract (benabar).** Cast-bound H3 scenes compile through one native contract — `directorTakes` in chain and single-shot hand-overs, `boundContext`/`approvedBoundPrompt` seals, planner `activeCast`/`characterId`/`voiceover`, and locked-dialogue protection in `reviseItem`.
+
 - **Added: Movie Maker character identities and structured dialogue (benabar).** Cast catalog with identity-owned RefMods, per-media owner assignment, and an H3 dialogue editor (shots, timed actions, speakers, voice-over, line locking) wired into MovieMaker — the existing one-button MovieGuide flow is unchanged.
 
 - **Added: Agent API doors from gogood73.** `GET /v1/wizards` lists every Dark Wizard descriptor with its installed model seats; `GET /v1/llm` and `POST /v1/llm/generate` expose the studio's LLM backend; 11 `/v1/movies` doors (list, save, read, plan, music, assemble, mix, scene, media, render, check) cover the Movie Maker manifest surface; music jobs take a native `audioFormat` (MP3/Opus/FLAC with quality) on all three arms.

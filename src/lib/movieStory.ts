@@ -1,3 +1,5 @@
+import { hasAuthoredDialogue, hasMovieCast, movieCast } from './movieManifest.ts';
+const protectsScene = (scene: MovieItem) => !!scene.locked || hasAuthoredDialogue(scene);
 /**
  * Movie Maker story planning (UX-22d3, no endpoint call): the prompt that asks a Prompt Forge LLM for a structured plan, the strict
  * parser/validator of what comes back, a diff the user approves, and the application of an approved plan to the manifest. Locked and
@@ -13,7 +15,7 @@ import { songMode, staleMovedScenes, BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMI
 export interface PlannedInput { media: string; role: 'reference' | 'first' | 'last' }
 /** `blend`: crossfade seconds into this scene (a *Blend* transition; never with `continuous`). */
 /** `forged`: `prompt` was written by the scene model's Prompt Forge writer (a finished prompt, see `movieForge.ts`). */
-export interface PlannedSegment { title: string; prompt: string; seconds: number; continuous: boolean; blend?: number; entry?: string; exit?: string; dialogue: MovieDialogue[]; inputs?: PlannedInput[]; forged?: boolean; /** With `forged`: the planner's own text and what the prompt was written from (`MovieItem.draft`). */ draft?: string; forgedFrom?: string }
+export interface PlannedSegment { title: string; prompt: string; seconds: number; continuous: boolean; blend?: number; entry?: string; exit?: string; dialogue: MovieDialogue[]; inputs?: PlannedInput[]; forged?: boolean; /** With `forged`: the planner's own text and what the prompt was written from (`MovieItem.draft`). */ draft?: string; forgedFrom?: string; activeCast?: string[]; directorIssue?: string }
 /**
  * `music`: the style of the music bed fitting the film (suggest only); `musicLyrics` its sung words when the movie asks the planner for
  * lyrics, `musicBpm` its tempo. Length, model and mix stay DEAS' deterministic defaults.
@@ -55,6 +57,15 @@ export function inputsLine(i: MovieItem, ltx = !!i.family): string {
 /** A RefMod as the planner is told about it: what it holds and the user's words, never its file name. */
 export const refmodWord = (r: SceneRefMod): string => `saved reference${r.kinds?.length ? ` (${r.kinds.join(' and ')})` : ''}${r.description.trim() ? `: ${r.description.trim().slice(0, 400)}` : ''}`;
 
+export function plannerIdentities(m: MovieManifest) {
+  if (songMode(m) || !hasMovieCast(m)) return [];
+  try {
+    return movieCast(m).map(person => ({ id: person.id, name: person.name,
+      voice: !!m.media?.some(file => file.characterId === person.id && file.media === 'audio') }));
+  } catch { return []; }
+}
+export const plannerMediaOwner = (file: NonNullable<MovieManifest['media']>[number]) =>
+  file.characterId ? ` [identity ${file.characterId}; ${file.media === 'audio' ? 'voice' : 'visual'}]` : '';
 const musicItem = (m: MovieManifest) => m.items.find(i => i.kind === 'music');
 /** Seconds the music has to fill (the track is always as long as the film): the planned scenes, else the film length asked for, else the movie's target. */
 const filmSeconds = (m: MovieManifest) => Math.max(1, Math.ceil(segs(m).reduce((a, i) => a + (i.seconds ?? 0), 0) || m.wanted?.seconds || m.targetSeconds));
@@ -179,10 +190,21 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
         else if (d.delivery !== undefined && (typeof d.delivery !== 'string' || d.delivery.length > 200)) errors.push(`${at}: "delivery" must be text up to 200 characters.`);
         else {
           if (prompt && !prompt.toLowerCase().includes(clean(d.speaker).toLowerCase())) warnings.push(`${at}: ${clean(d.speaker)} speaks but the prompt does not name them.`);
-          dialogue.push({ speaker: clean(d.speaker), line: clean(d.line), ...(d.delivery ? { delivery: clean(d.delivery as string) } : {}) });
+          dialogue.push({ speaker: clean(d.speaker), line: clean(d.line),
+            ...(typeof d.characterId === 'string' ? { characterId: d.characterId } : {}),
+            ...(typeof d.language === 'string' && /^[A-Za-z][A-Za-z -]{0,39}$/.test(d.language) ? { language: d.language } : {}),
+            ...(d.voiceover === true ? { voiceover: true as const } : {}), ...(d.delivery ? { delivery: clean(d.delivery as string) } : {}) });
         }
       }
     }
+    const roster = m.cast?.length ? m.cast : m.characters ?? [];
+    const activeCast = s.activeCast;
+    if (activeCast !== undefined && (!Array.isArray(activeCast) || activeCast.length > 32 ||
+      new Set(activeCast).size !== activeCast.length || activeCast.some(id => !roster.some(person => person.id === id)))) {
+      errors.push(`${at}: activeCast contains an unknown or duplicate identity.`);
+    }
+    const badSpeaker = dialogue.some(line => line.characterId && !roster.some(person => person.id === line.characterId));
+    if (badSpeaker) errors.push(`${at}: dialogue names an unknown permanent speaker identity.`);
     // Placement of pool media (suggest only): known ids and roles; frames only from pictures; references win over frames (H3 cannot mix them).
     const inputs: PlannedInput[] = [];
     const fixed = new Set((m.media ?? []).filter(x => placedByUser(m, x.path).length).map(x => x.path));
@@ -203,13 +225,20 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
         inputs.splice(0, inputs.length, ...inputs.filter(i => i.role !== 'reference'));
       }
       if (!ltx && ((m.media ?? []).some(x => x.everywhere) || m.refmods?.length)) for (const i of inputs) i.role = 'reference';
+      const bound = !ltx && hasMovieCast(m) && !songMode(m);
+      if (bound && inputs.some(i => i.role !== 'reference')) {
+        errors.push(`${at}: use the reference role for cast-bound H3 media.`);
+      }
+      if (bound && new Set([...(scenes[n]?.inputs?.refs ?? []).map(ref => ref.path), ...inputs.map(ref => ref.media)]).size > MOVIE_LIMITS.sceneRefs) {
+        errors.push(`${at}: the proposed and existing reference tiles exceed the movie's storage limit. Review the placements.`);
+      }
       if (inputs.some(i => i.role === 'reference') && inputs.some(i => i.role !== 'reference')) {
         warnings.push(`${at}: references and frames cannot be combined on MiniMax H3; the frames are used as references.`);
         for (const i of inputs) i.role = 'reference';
       }
     }
     if (title && prompt && typeof seconds === 'number' && typeof continuous === 'boolean')
-      segments.push({ title, prompt, seconds, continuous, ...(blendIn && !continuous ? { blend: blendIn } : {}), ...(entry ? { entry } : {}), ...(exit ? { exit } : {}), dialogue, ...(inputs.length ? { inputs } : {}) });
+      segments.push({ title, prompt, seconds, continuous, ...(blendIn && !continuous ? { blend: blendIn } : {}), ...(entry ? { entry } : {}), ...(exit ? { exit } : {}), dialogue, ...(Array.isArray(activeCast) ? { activeCast } : {}), ...(inputs.length ? { inputs } : {}) });
   });
   if (errors.length) return { errors, warnings };
   if (mode === 'suggest') {
@@ -221,7 +250,7 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
     const unused = (m.media ?? []).map(x => x.path).filter(p => !placedByUser(m, p).length && !used.has(p));
     if (unused.length && segments.length) {
       const placedEverywhere: string[] = [];
-      for (const path of unused) {
+      for (const path of hasMovieCast(m) && !m.render?.family && !songMode(m) ? [] : unused) {
         let placed = false;
         for (const [k, seg] of segments.entries()) {
           if (familyAt(m, k)) continue; // a reference in an LTX scene would be shown, not followed
@@ -235,7 +264,7 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
       }
       if (placedEverywhere.length) warnings.push(`The plan did not say where ${placedEverywhere.map(fileName).join(', ')} belong${placedEverywhere.length > 1 ? '' : 's'}; DEAS put ${placedEverywhere.length > 1 ? 'them' : 'it'} into every scene as a reference.`);
       const left = unused.filter(p => !placedEverywhere.includes(p));
-      if (left.length) warnings.push(`Not placed in any scene: ${left.map(fileName).join(', ')} (${segments.some((_, k) => familyAt(m, k)) ? 'LTX scenes take pictures only where you or the plan put them as a frame or keyframe' : 'no scene had room for another reference'}).`);
+      if (left.length) warnings.push(`Not placed in any scene: ${left.map(fileName).join(', ')} (${segments.some((_, k) => familyAt(m, k)) ? 'LTX scenes take pictures only where you or the plan put them as a frame or keyframe' : hasMovieCast(m) ? 'assign these tiles to their intended scenes' : 'no scene had room for another reference'}).`);
     }
     const kept = scenes.filter(i => i.inputs).length;
     if (segments.length < kept) warnings.push(`The plan has ${segments.length} scenes but ${kept} of yours have inputs; those are kept after the plan's scenes.`);
@@ -336,7 +365,7 @@ export function plannedInputs(m: MovieManifest, list: readonly PlannedInput[] | 
   const out: SceneInputs = refs.length ? { refs } : { ...(frame('first') ? { first: frame('first') } : {}), ...(frame('last') ? { last: frame('last') } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
-function mergeInputs(own: SceneInputs | undefined, placed: SceneInputs | undefined): SceneInputs | undefined {
+function mergeInputs(own: SceneInputs | undefined, placed: SceneInputs | undefined, preserve = false): SceneInputs | undefined {
   if (!placed) return own;
   if (!own) return placed;
   if (own.first || own.last) return own;
@@ -344,12 +373,12 @@ function mergeInputs(own: SceneInputs | undefined, placed: SceneInputs | undefin
   const more: SceneRef[] = placed.refs ?? (own.refmods?.length ? [placed.first, placed.last].flatMap(f => f ? [{ path: f.path, media: f.media, mediaMode: 'video' as const, second: 0, strength: 1 }] : []) : []);
   if (!more.length) return own;
   const refs = [...(own.refs ?? [])];
-  for (const r of more) if (!refs.some(x => x.path === r.path) && withinH3References([...refs, r].map(x => x.media))) refs.push(r);
+  for (const r of more) if (!refs.some(x => x.path === r.path) && (preserve || withinH3References([...refs, r].map(x => x.media)))) refs.push(r);
   return { ...own, refs };
 }
 const segmentPatch = (s: PlannedSegment, storyId: string) => ({
   title: s.title, text: s.prompt, seconds: s.seconds, continuous: s.continuous, blend: s.continuous ? undefined : s.blend, deps: [storyId],
-  dialogue: s.dialogue, entry: s.entry ?? '', exit: s.exit ?? '', forged: s.forged ? true as const : undefined, draft: s.forged ? s.draft : undefined, forgedFrom: s.forged ? s.forgedFrom : undefined,
+  dialogue: s.dialogue, activeCast: s.activeCast, directorIssue: s.directorIssue, entry: s.entry ?? '', exit: s.exit ?? '', forged: s.forged ? true as const : undefined, draft: s.forged ? s.draft : undefined, forgedFrom: s.forged ? s.forgedFrom : undefined,
 });
 /** How a plan is applied: made scenes are left alone unless `rewriteMade` (the proposal's *Also rewrite made scenes*). */
 /**
@@ -370,12 +399,12 @@ function strippedInputs(m: MovieManifest, i: MovieItem, o: ApplyOptions): SceneI
 }
 /** The movie as a suggested plan sees it: its scenes in the plan's order, the placements it may redo taken out (what the planner reads and is checked against). */
 export function withoutPlanPlacements(given: MovieManifest, o: ApplyOptions): MovieManifest {
-  const m = o.order ? arrangeScenes(given, o.order) : given;
+  const m = o.order && !segs(given).some(hasAuthoredDialogue) ? arrangeScenes(given, o.order) : given;
   if (!o.replan) return m;
   return { ...m, items: m.items.map(i => i.kind !== 'segment' ? i : (({ inputs: _x, ...rest }) => { const inputs = strippedInputs(m, i, o); return inputs ? { ...rest, inputs } : rest; })(i)) };
 }
 /** A scene the plan does not change: locked, or made while made scenes are kept. */
-const untouched = (i: MovieItem, o: ApplyOptions) => !!i.locked || (!o.rewriteMade && i.state === 'done');
+const untouched = (i: MovieItem, o: ApplyOptions) => protectsScene(i) || (!o.rewriteMade && i.state === 'done');
 /** Scenes a suggestion may not drop: untouched ones and ones holding the user's media. */
 const keeps = (i: MovieItem, o: ApplyOptions = {}) => untouched(i, o) || !!i.inputs;
 /** The plan on the scenes it lands on (paired by position): next to a scene with an LTX model a seamless join is a cut, as applying it makes it. */
@@ -436,7 +465,10 @@ export function planRows(given: MovieManifest, raw: StoryPlan, o: ApplyOptions =
  * Changed items get a new revision; everything built from them is marked stale.
  */
 export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}): MovieManifest {
-  if (o.order) return applyPlan(arrangeScenes(m, o.order), raw, { ...o, order: undefined });
+  if (o.order) {
+    if (segs(m).some(hasAuthoredDialogue)) return m;
+    return applyPlan(arrangeScenes(m, o.order), raw, { ...o, order: undefined });
+  }
   const plan = fitPlan(m, raw);
   let next = m;
   let story = next.items.find(i => i.kind === 'story');
@@ -454,11 +486,11 @@ export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}
     const planned = plannedInputs(next, s.inputs);
     // An LTX reference is a keyframe, not a likeness: references planned for such a scene are left out.
     const placed = (cur ? sceneFamily(next, cur) : next.render?.family) && planned?.refs ? (({ refs: _r, ...frames }) => Object.keys(frames).length ? frames : undefined)(planned) : planned;
-    if (cur) { if (!untouched(cur, o)) { const merged = mergeInputs(strippedInputs(m, cur, o), placed); next = reviseItem(next, cur.id, { ...segmentPatch(s, storyId), ...(merged ? { inputs: merged } : {}) }); } return; }
+    if (cur) { if (!untouched(cur, o)) { const merged = mergeInputs(strippedInputs(m, cur, o), placed, hasMovieCast(m) && !sceneFamily(m, cur)); next = reviseItem(next, cur.id, { ...segmentPatch(s, storyId), ...(merged ? { inputs: merged } : {}) }); } return; }
     let k = n + 1; while (used.has(`seg-${k}`)) k++;
     const id = `seg-${k}`; used.add(id);
     const p = segmentPatch(s, storyId);
-    const scene = { ...newItem(id, 'segment', p.title, p.deps, p.text, { seconds: p.seconds, continuous: p.continuous }), dialogue: p.dialogue, entry: p.entry, exit: p.exit, ...(p.blend ? { blend: p.blend } : {}), ...(p.forged ? { forged: true as const, ...(p.draft !== undefined ? { draft: p.draft, forgedFrom: p.forgedFrom } : {}) } : {}), ...(placed ? { inputs: placed } : {}) };
+    const scene = { ...newItem(id, 'segment', p.title, p.deps, p.text, { seconds: p.seconds, continuous: p.continuous }), dialogue: p.dialogue, ...(p.activeCast ? { activeCast: p.activeCast } : {}), ...(p.directorIssue ? { directorIssue: p.directorIssue } : {}), entry: p.entry, exit: p.exit, ...(p.blend ? { blend: p.blend } : {}), ...(p.forged ? { forged: true as const, ...(p.draft !== undefined ? { draft: p.draft, forgedFrom: p.forgedFrom } : {}) } : {}), ...(placed ? { inputs: placed } : {}) };
     const f = next.items.findIndex(i => i.id === 'final');
     next = { ...next, items: f >= 0 ? [...next.items.slice(0, f), scene, ...next.items.slice(f)] : [...next.items, scene] };
   });
@@ -486,7 +518,7 @@ export function applyPlan(m: MovieManifest, raw: StoryPlan, o: ApplyOptions = {}
   }
   next = cutForeignSeams(next);
   // Media kept in every scene go into every scene the plan made or changed (made scenes stay as they are).
-  next = ensureEverywhere(next, i => i.state !== 'done').movie;
+  next = ensureEverywhere(next, i => i.state !== 'done' && !protectsScene(i)).movie;
   const total = Math.round(segs(next).reduce((a, i) => a + (i.seconds ?? 0), 0) * 1000) / 1000;
   return staleMovedScenes(m, total > 0 ? { ...next, targetSeconds: total } : next);
 }

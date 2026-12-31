@@ -1,0 +1,14 @@
+[
+  {"case":"native image","media":[1,0,1],"bundles":[["image"]],"accepted":true},
+  {"case":"one latent from a stack","media":[0,0,1],"bundles":[["video"]],"accepted":true},
+  {"case":"ordered mixed visual bundle","media":[0,0,1],"bundles":[["video","image"]],"accepted":true},
+  {"case":"three stack latents and three voices","media":[0,0,3],"bundles":[["video"],["video"],["video"]],"accepted":true},
+  {"case":"exactly twelve references","media":[8,1,1],"bundles":[["image","video"]],"accepted":true},
+  {"case":"three video references including an ordinary fifteen-second file","media":[0,1,1],"bundles":[["video","video"]],"accepted":true},
+  {"case":"too many video references","media":[0,1,1],"bundles":[["video","video","video"]],"accepted":false},
+  {"case":"too many image references","media":[9,0,1],"bundles":[["image"]],"accepted":false},
+  {"case":"too many total references inside lane limits","media":[8,1,2],"bundles":[["image","video"]],"accepted":false},
+  {"case":"embedded audio","media":[1,0,0],"bundles":[["image","audio"]],"accepted":false},
+  {"case":"unknown kind","media":[1,0,0],"bundles":[["stack"]],"accepted":false},
+  {"case":"empty kind list","media":[1,0,1],"bundles":[[]],"accepted":false}
+]

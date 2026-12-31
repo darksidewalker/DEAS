@@ -4,7 +4,12 @@
  * (a cut) are handled; continued shots need H3 Continuity and are reported as not supported yet. Nothing here runs anything.
  */
 import { movieFileStem } from './movieManifest.ts';
-import { completeItem, failItem, sceneDials, sceneFamily, sceneLoras, songMode, MOVIE_LIMITS, type MovieItem, type MovieManifest, type SceneRefMod } from './movieManifest.ts';
+import { completeItem, failItem, sceneDials, sceneFamily, sceneLoras, songMode, MOVIE_LIMITS, type MovieItem, type MovieManifest, type SceneInputs, type SceneRefMod } from './movieManifest.ts';
+import { movieCast } from './movieManifest.ts';
+import { chains, firstTakeFrames, extensionFrames } from './movieChains.ts';
+import { fingerprint } from './movieOutlineRewrite.ts';
+import { videoFrames } from './videoIntent.ts';
+import { boundDirector, directorInputs, validateBoundPrompt, movieDirectorTake, type MovieDirectorTake } from './movieDirector.ts';
 import { actualSeconds } from './movieStory.ts';
 import { singsIn, sungLines } from './movieSong.ts';
 import type { WizardHandoff, WizardPicture } from './wizards.ts';
@@ -18,19 +23,32 @@ export const H3_REFERENCE_LIMIT = 12;
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 /** How a scene's inputs go to Generate: its frames (I2VA/FL2VA) or its references (REF2VA) with every Director option, as Generate holds them. */
-export interface SceneHandoffParts { pipeline: 't2v' | 'i2v' | 'v2v' | 'ref2v'; frames?: NonNullable<WizardHandoff['frames']>; videoRefs?: NonNullable<WizardHandoff['videoRefs']>; source?: WizardPicture }
+export interface SceneHandoffParts { pipeline: 't2v' | 'i2v' | 'v2v' | 'ref2v'; frames?: NonNullable<WizardHandoff['frames']>; videoRefs?: NonNullable<WizardHandoff['videoRefs']>; source?: WizardPicture; sourceStrength?: number }
 /** The references of a take: those of all its scenes, each file once. */
-const takeRefs = (scenes: readonly MovieItem[]) => scenes.flatMap(s => s.inputs?.refs ?? []).filter((r, n, all) => all.findIndex(x => x.path === r.path && x.mediaMode === r.mediaMode) === n);
-/** Pipeline and inputs from the scenes' inputs (a chain passes all its scenes: frames come from the first, references from all, without repeats). */
-export function sceneParts(scenes: MovieItem[], toSrc: (path: string) => string, refmods: readonly SceneRefMod[] = []): SceneHandoffParts | { blocked: string } {
+/** Preserve first-use order and coalesce the same shared file only when its media and trim agree. */
+function takeRefs(scenes: readonly MovieItem[]) {
+  const refs = new Map<string, NonNullable<SceneInputs['refs']>[number]>();
+  let conflict = false;
+  for (const ref of scenes.flatMap(scene => scene.inputs?.refs ?? [])) {
+    const key = JSON.stringify([ref.path, ref.mediaMode]);
+    const previous = refs.get(key);
+    if (!previous) refs.set(key, ref);
+    else if (previous.media !== ref.media || (ref.media !== 'image' &&
+      ((previous.trimStart ?? 0) !== (ref.trimStart ?? 0) || (previous.trimEnd ?? previous.sourceDuration) !== (ref.trimEnd ?? ref.sourceDuration)))) conflict = true;
+  }
+  return { combined: [...refs.values()], conflict };
+}
+/** Pipeline and inputs from the scenes' inputs. The chain shares each identical reference once. */
+export function sceneParts(scenes: MovieItem[], toSrc: (path: string) => string, refmods: readonly SceneRefMod[] = []): SceneHandoffParts | { blocked: string; detail?: string } {
   const pic = (x: { path: string }): WizardPicture => ({ name: fileName(x.path), path: x.path, src: toSrc(x.path) });
   const first = scenes[0]?.inputs;
-  const refs = takeRefs(scenes);
+  const { combined, conflict } = takeRefs(scenes);
+  if (conflict) return { blocked: 'wizards.movie.shot.chainProblem', detail: 'Each shared reference needs one media kind and the same trim throughout a seamless chain.' };
   const frames = first?.first || first?.last ? { ...(first.first ? { first: pic(first.first) } : {}), ...(first.last ? { last: pic(first.last) } : {}) } : undefined;
   // MiniMax H3 does not mix frames with references (`family.video.mixReferences`); the scene editor keeps them apart, a chain could join them.
-  if ((refs.length || refmods.length) && frames) return { blocked: 'wizards.movie.shot.mixedInputs' };
-  if (refs.length > H3_REFERENCE_LIMIT) return { blocked: 'wizards.movie.shot.tooManyRefs' };
-  if (refs.length || refmods.length) return { pipeline: 'ref2v', ...(refs.length ? { videoRefs: refs.map(r => ({ ...r, name: fileName(r.path), src: toSrc(r.path) })) } : {}) };
+  if ((combined.length || refmods.length) && frames) return { blocked: 'wizards.movie.shot.mixedInputs' };
+  if (combined.length > H3_REFERENCE_LIMIT) return { blocked: 'wizards.movie.shot.tooManyRefs' };
+  if (combined.length || refmods.length) return { pipeline: 'ref2v', ...(combined.length ? { videoRefs: combined.map(r => ({ ...r, name: fileName(r.path), src: toSrc(r.path) })) } : {}) };
   if (first?.source) return { pipeline: 'v2v', source: pic(first.source), ...(frames ? { frames } : {}) };
   return frames ? { pipeline: 'i2v', frames } : { pipeline: 't2v' };
 }
@@ -41,7 +59,7 @@ export function sceneParts(scenes: MovieItem[], toSrc: (path: string) => string,
 export function takeRefmods(m: MovieManifest, scenes: readonly MovieItem[]): SceneRefMod[] {
   if (!scenes.length || scenes.some(s => sceneFamily(m, s))) return [];
   const v = scenes[0].inputs, all = [...scenes.flatMap(s => s.inputs?.refmods ?? []), ...(v?.first || v?.last || v?.source ? [] : m.refmods ?? [])];
-  return all.filter((r, n) => all.findIndex(x => x.name === r.name) === n).slice(0, MOVIE_LIMITS.refmods);
+  return all.filter((r, n) => all.findIndex(x => x.name === r.name) === n);
 }
 const REFMOD_TAG = /<\s*refmod\s*_?\s*(\d+)(?:\s*:[^>]+)?\s*>/gi;
 /** A `<RefMod n>` in a scene's text that has no RefMod behind it: the backend would refuse the take. */
@@ -159,7 +177,7 @@ const H3_SECTIONS = ['subject_definitions', 'summary', 'retention_analysis', 'de
 /** The six sections of a reference take for a text no Prompt Forge has written: labels, roles and retention as the Director's own prefill words them. */
 function sectioned(m: MovieManifest, shot: MovieItem, text: string, take: readonly MovieItem[]): string {
   // A chain's scenes share one list of references, and the numbers count that one.
-  const refs = takeRefs(take), rank = { image: 0, video: 1, audio: 2 } as const, slots = { image: 0, video: 0, audio: 0 };
+  const refs = takeRefs(take).combined, rank = { image: 0, video: 1, audio: 2 } as const, slots = { image: 0, video: 0, audio: 0 };
   const items: PrefillItem[] = [...refs].map(r => ({ type: r.media, slot: slots[r.media]++, mediaMode: r.mediaMode, description: [r.label?.replace('-', ' '), r.instructions, r.description].filter(Boolean).join('; ') })).sort((a, b) => rank[a.type] - rank[b.type]);
   const sung = singsIn(m, shot), mods = takeRefmods(m, [shot]);
   if (sung) items.push({ type: 'audio', slot: slots.audio, description: 'the song itself, copied whole as the soundtrack of the clip; the voice of the singer (S1)' });
@@ -189,6 +207,70 @@ export function shotPrompt(m: MovieManifest, shot: MovieItem, take: readonly Mov
  * The hand-over for one scene. `blocked` is an i18n key. The scene's frames, source clip and references go to Generate exactly as the
  * scene editor assigned them; with none the scene is plain text-to-video. `toSrc` makes a webview URL for a path.
  */
+export function structuredTakes(m: MovieManifest, shots: readonly MovieItem[], parts: SceneHandoffParts, hasTrack: boolean, durations: readonly number[]): (MovieDirectorTake | null)[] | undefined {
+  if (!shots.some(shot => shot.scripted)) return;
+  if (parts.pipeline !== 'ref2v' || shots.some(shot => sceneFamily(m, shot) || shot.inputs?.first || shot.inputs?.last || shot.inputs?.source) || hasTrack || songMode(m)) {
+    throw new Error('Structured dialogue requires H3 reference generation without a song or an endpoint frame.');
+  }
+  const takes = shots.map((shot, n) => movieDirectorTake(m, shot, shots, parts.videoRefs, takeRefmods(m, [shot]), durations[n]) ?? null);
+  const compiled = takes.find(take => take !== null)!;
+  // Make explicit trims part of the ordinary handover. Workbench checks the
+  // wire lanes against the prepared take before it uploads these files.
+  parts.videoRefs = parts.videoRefs?.map((ref, n) => {
+    const { trimStart, trimEnd } = compiled.media[n];
+    return { ...ref, trimStart, trimEnd };
+  });
+  return takes;
+}
+interface BoundTake { take: MovieDirectorTake; seconds: number; basis: string; refs: SceneHandoffParts['videoRefs'] }
+export const directorSeal = (basis: string, prompt: string) => `director-v1:${fingerprint(JSON.stringify([basis, prompt]))}`;
+
+/** One effective input resolution for the native Forge brief, approval and Studio handoff. */
+export function boundBatch(m: MovieManifest, shots: readonly MovieItem[], toSrc: (path: string) => string) {
+  const movie = { ...m, cast: movieCast(m) };
+  const effective = shots.map(shot => boundDirector(m, shot) ? directorInputs(movie, shot) : { scene: shot, mods: takeRefmods(m, [shot]) });
+  const sceneList = effective.map(row => row.scene);
+  const parts = sceneParts(sceneList, toSrc, effective.flatMap(row => row.mods));
+  if ('blocked' in parts) throw new Error(parts.detail ?? 'The Director take has incompatible roles or too many shared reference files.');
+  if (parts.pipeline !== 'ref2v') throw new Error('Add a visual reference to this H3 take.');
+  const lanes = ['image', 'video', 'audio'];
+  parts.videoRefs?.sort((a, b) => lanes.indexOf(a.media) - lanes.indexOf(b.media));
+  const drafts = effective.map(({ scene, mods }, n): BoundTake | null => {
+    const automatic = boundDirector(m, shots[n]);
+    const seconds = (n === 0 ? firstTakeFrames(scene.seconds ?? 0) : extensionFrames(scene.seconds ?? 0)) / 24;
+    const take = movieDirectorTake(movie, scene, sceneList, parts.videoRefs, mods, seconds, automatic);
+    if (!take) return null;
+    const previous = shots[n - 1]?.exit ?? '';
+    const basis = fingerprint(JSON.stringify([take, seconds, previous, scene.inputs, m.aspect]));
+    return { take, seconds, basis, refs: parts.videoRefs };
+  });
+  const sample = drafts.find(draft => draft !== null)!;
+  parts.videoRefs = parts.videoRefs?.map((ref, n) => ({
+    ...ref, trimStart: sample.take.media[n].trimStart, trimEnd: sample.take.media[n].trimEnd,
+  }));
+  return { parts, drafts, effective };
+}
+
+export function boundContext(m: MovieManifest, id: string): BoundTake | undefined {
+  const scene = m.items.find(item => item.id === id);
+  if (!scene || !boundDirector(m, scene)) return;
+  const chain = chains(m).find(group => group.ids.includes(id))!;
+  const shots = chain.ids.map(key => m.items.find(item => item.id === key)!);
+  return boundBatch(m, shots, path => path).drafts[chain.ids.indexOf(id)]!;
+}
+
+export function approvedBoundPrompt(scene: MovieItem, bound: BoundTake): MovieDirectorTake {
+  if (!scene.forged || scene.forgedFrom !== directorSeal(bound.basis, scene.text)) {
+    throw new Error(scene.directorIssue || 'Validate this scene with its current identity and media bindings before Studio can prepare it.');
+  }
+  validateBoundPrompt(scene.text, bound.take, bound.seconds);
+  return { ...bound.take, prompt: scene.text };
+}
+export function boundReady(m: MovieManifest, scene: MovieItem): boolean {
+  if (!boundDirector(m, scene)) return true;
+  try { return !!approvedBoundPrompt(scene, boundContext(m, scene.id)!); } catch { return false; }
+}
+
 export function shotHandoff(m: MovieManifest, segmentId: string, defaultModel: { name: string; path: string }, run: boolean, toSrc: (path: string) => string, env?: ShotEnv, track?: { path: string; seconds: number }): ShotHandoff {
   const shot = m.items.find(i => i.id === segmentId && i.kind === 'segment');
   if (!shot) return { blocked: 'wizards.movie.shot.unknown' };
@@ -201,13 +283,23 @@ export function shotHandoff(m: MovieManifest, segmentId: string, defaultModel: {
   const settings = shotSettings(shot, defaultModel, env, ltx, sceneLoras(m, shot));
   if ('blocked' in settings) return settings;
   const { model, loras } = settings;
-  const parts: ReturnType<typeof ltxParts> = ltx ? ltxParts(shot, toSrc) : sceneParts([shot], toSrc, takeRefmods(m, [shot]));
+  let batch: ReturnType<typeof boundBatch> | undefined;
+  try { if (track && boundDirector(m, shot)) throw new Error('Cast-bound dialogue cannot use a song as a scene reference.'); if (boundDirector(m, shot)) batch = boundBatch(m, [shot], toSrc); }
+  catch (error) { return { blocked: 'wizards.movie.shot.scriptError', detail: (error as Error).message }; }
+  const parts = batch?.parts ?? (ltx ? ltxParts(shot, toSrc) : sceneParts([shot], toSrc, takeRefmods(m, [shot])));
   if ('blocked' in parts) return parts;
-  const stray = strayRefmodTag(m, shot);
+  const stray = !batch && !shot.scripted && strayRefmodTag(m, shot);
   if (stray) return { blocked: 'wizards.movie.shot.refmodTag', detail: stray };
-  const refmods = takeRefmods(m, [shot]), pictures = hasVisual(parts, refmods);
+  const refmods = batch?.effective[0].mods ?? takeRefmods(m, [shot]);
+  if (!shot.scripted && refmods.length > MOVIE_LIMITS.refmods) return { blocked: 'wizards.movie.shot.refmodLimit' };
+  const pictures = hasVisual(parts, refmods);
   const audio = track && (!songMode(m) || singsIn(m, shot)) ? shotAudio(m, shot, pictures, track, toSrc) : undefined;
   if (audio && 'blocked' in audio) return audio;
+  let directorTakes: ReturnType<typeof structuredTakes>;
+  try { directorTakes = batch
+    ? [approvedBoundPrompt(shot, batch.drafts[0]!)]
+    : structuredTakes(m, [shot], parts, !!track, [videoFrames('minimax-h3', shot.seconds ?? 0, 24) / 24]); }
+  catch (error) { return { blocked: 'wizards.movie.shot.scriptError', detail: (error as Error).message }; }
   const pipeline = audio && parts.pipeline !== 'ref2v' ? 'ref2v' : parts.pipeline;
   const stem = movieFileStem(m, shot);
   return {
@@ -216,7 +308,7 @@ export function shotHandoff(m: MovieManifest, segmentId: string, defaultModel: {
       ...(stem ? { movieNames: [stem] } : {}),
       wizard: 'movie', strategy: shot.id, pipeline, source: 'movie', model,
       ...(parts.frames ? { frames: parts.frames } : {}), ...(parts.videoRefs ? { videoRefs: parts.videoRefs } : {}), ...(parts.source ? { sourceVideo: parts.source } : {}), ...(ltx ? { mixed: true as const } : {}), ...(parts.sourceStrength !== undefined ? { sourceStrength: parts.sourceStrength } : {}),
-      positive: withTriggers(shotPrompt(m, shot), sceneLoras(m, shot)), ...movieCanvas(m), ...renderSampling(m, shot, ltx ?? SHOT_FAMILY, model.name, defaultModel.name), seconds: shot.seconds, ...(ltx ? { fps: 24 } : { dials: sceneDials(m, shot), refmods }), run, ...(loras.length ? { loras } : {}), ...(audio ? audio : {}),
+      positive: directorTakes?.[0]?.prompt ?? withTriggers(shotPrompt(m, shot), sceneLoras(m, shot)), ...(directorTakes ? { directorTakes } : {}), ...movieCanvas(m), ...renderSampling(m, shot, ltx ?? SHOT_FAMILY, model.name, defaultModel.name), seconds: shot.seconds, ...(ltx ? { fps: 24 } : { dials: sceneDials(m, shot), refmods: directorTakes?.[0] ? refmods.filter(mod => directorTakes[0]!.refmods.some(row => row.name === mod.name)) : refmods }), run, ...(loras.length ? { loras } : {}), ...(audio ? audio : {}),
     },
   };
 }

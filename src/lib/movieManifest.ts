@@ -57,6 +57,10 @@ export interface MovieItem {
   scripted?: true;
   /** Optional edited shots within this segment, in playback order. */
   scriptShots?: MovieScriptShot[];
+  /** Authored scenes only: the permanent cast identities this scene may use; unset = every cast member. */
+  activeCast?: string[];
+  /** A scene-level approval problem shown instead of the generic validation message. */
+  directorIssue?: string;
   entry?: string;
   exit?: string;
   /** Segments only: this shot's own diffusion model (its file name as the model list shows it) and LoRAs for that model; unset = the movie's default model, no LoRAs. A continued shot inherits both from the first shot of its chain. */
@@ -113,7 +117,7 @@ export interface MovieRender { source: 'movie' | 'generate'; model?: string; /**
 /** Generate's own bounds for Steps and CFG (Workbench `stepsField`/`cfgField`). */
 export const SAMPLING_LIMITS = { steps: [1, 150], cfg: [0, 30] } as const;
 export const MUSIC_TEXT_LIMITS = { lyrics: 4000, timed: 20000, language: 16, preset: 60, bpm: [10, 300], seconds: [1, 600] } as const;
-export interface MovieDialogue { speaker: string; line: string; delivery?: string; id?: string; characterId?: string; language?: string; locked?: true; shotId?: string }
+export interface MovieDialogue { speaker: string; line: string; delivery?: string; id?: string; characterId?: string; language?: string; locked?: true; shotId?: string; voiceover?: boolean }
 export interface MovieScriptShot { id: string; at: number; action: string; characters?: string[] }
 export const MOVIE_SCRIPT_SHOTS = 32;
 export const MOVIE_SCRIPT_END = 362 / 24;
@@ -225,6 +229,11 @@ export function movieCast(m: Pick<MovieManifest, 'cast' | 'characters'>): MovieI
   return merged;
 }
 export const hasMovieCast = (m: Pick<MovieManifest, 'cast' | 'characters'>) => !!(m.cast?.length || m.characters?.length);
+/** Whether a scene has authored dialogue: scripted, or a locked line. */
+export const hasAuthoredDialogue = (scene: MovieItem) => !!(scene.scripted || scene.dialogue?.some(line => line.locked));
+/** Whether a scene protects a cast identity: it is authored and lists that identity as active. */
+export const protectsScene = (m: MovieManifest, scene: MovieItem, identityId: string) =>
+  scene.kind === 'segment' && scene.scripted === true && (scene.activeCast ?? m.cast?.map(person => person.id) ?? []).includes(identityId);
 
 const idOk = (s: unknown): s is string => typeof s === 'string' && new RegExp(`^[A-Za-z0-9_-]{1,${MOVIE_LIMITS.id}}$`).test(s);
 const textOk = (s: unknown): s is string => typeof s === 'string' && s.length <= MOVIE_LIMITS.text;
@@ -822,6 +831,10 @@ export function reviseItem(m: MovieManifest, id: string, patch: Partial<Omit<Mov
   const changed = (Object.keys(patch) as (keyof typeof patch)[]).filter(k => JSON.stringify(patch[k]) !== JSON.stringify(cur[k]));
   if (!changed.length) return m;
   if (cur.locked && !force) throw new Error(`${cur.title || id} is locked; unlock it or approve the change first.`);
+  if (changed.includes('dialogue') && cur.dialogue?.some(line => line.locked &&
+    !patch.dialogue?.some(candidate => candidate.id === line.id && JSON.stringify(candidate) === JSON.stringify(line))) && !force) {
+    throw new Error('Unlock the dialogue before changing or removing it.');
+  }
   const stale = new Set(downstream(m, id));
   const text = patch.text ?? cur.text, n = cur.revision + 1;
   return { ...m, items: m.items.map(i => i.id === id
@@ -893,14 +906,25 @@ export function cutForeignSeams(m: MovieManifest): MovieManifest {
 /** A list without what the manifest cannot hold (unknown keys, more than eight, a name twice). */
 const cleanRefmods = (list: readonly SceneRefMod[]): SceneRefMod[] => list.filter((r, n) => list.findIndex(x => x.name === r.name) === n).slice(0, MOVIE_LIMITS.refmods)
   .map(r => ({ name: r.name, strength: Math.min(1, Math.max(0.01, Number.isFinite(r.strength) ? r.strength : 1)), description: r.description.slice(0, MOVIE_LIMITS.refmodText), ...(r.kinds?.length ? { kinds: r.kinds } : {}) }));
+/** Validates a RefMod list and refuses anything the manifest cannot hold, mirroring `movie_store.rs`. */
+function checkedRefmods(list: readonly SceneRefMod[]): SceneRefMod[] {
+  if (new Set(list.map(r => r.name)).size > MOVIE_LIMITS.refmods) throw new Error('A movie or scene needs at most eight distinct, valid RefMods.');
+  for (const r of list) {
+    if (typeof r.name !== 'string' || r.name.length < 1 || r.name.length > 300 || r.name.includes('\0')) throw new Error('A movie or scene needs at most eight distinct, valid RefMods.');
+    if (typeof r.strength !== 'number' || !Number.isFinite(r.strength) || r.strength <= 0 || r.strength > 1) throw new Error('A movie or scene needs at most eight distinct, valid RefMods.');
+    if (typeof r.description !== 'string' || r.description.length > MOVIE_LIMITS.refmodText) throw new Error('A movie or scene needs at most eight distinct, valid RefMods.');
+    if (r.kinds && (r.kinds.length > 3 || r.kinds.some(k => k !== 'image' && k !== 'video' && k !== 'audio'))) throw new Error('A movie or scene needs at most eight distinct, valid RefMods.');
+  }
+  return list.map(r => ({ name: r.name, strength: r.strength, description: r.description, ...(r.kinds?.length ? { kinds: r.kinds } : {}) }));
+}
 /** The RefMods of every scene. Like the other movie-wide settings they count for scenes made from now on: made scenes stay made. */
 export function setMovieRefmods(m: MovieManifest, list: readonly SceneRefMod[]): MovieManifest {
-  const { refmods: _old, ...rest } = m, refmods = cleanRefmods(list);
+  const { refmods: _old, ...rest } = m, refmods = checkedRefmods(list);
   return refmods.length ? { ...rest, refmods } : rest;
 }
 /** A scene's own RefMods, beside its references. A scene with frames refuses them, as in Generate. */
 export const setSceneRefmods = (m: MovieManifest, id: string, list: readonly SceneRefMod[]): MovieManifest =>
-  setSceneInputs(m, id, { ...m.items.find(i => i.id === id)?.inputs, refmods: cleanRefmods(list) });
+  setSceneInputs(m, id, { ...m.items.find(i => i.id === id)?.inputs, refmods: checkedRefmods(list) });
 /** The dials of every MiniMax H3 scene without its own list. */
 export const setMovieDials = (m: MovieManifest, dials: readonly DialRow[]): MovieManifest => setRender(m, { dials: dials.length ? dials.slice(0, DIAL_ROWS) : undefined });
 /** A scene's own dials (`undefined` = the movie's again, an empty list = none); a revision, so a made scene goes outdated. */

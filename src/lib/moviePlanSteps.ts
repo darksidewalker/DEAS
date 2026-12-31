@@ -6,6 +6,7 @@
  * scenes with real breaks rewritten, then the music. Each request only carries what that step needs and is sized for the chosen
  * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
  */
+import { plannerIdentities, plannerMediaOwner } from './movieStory.ts';
 import { plainLines, singsIn, sungIn } from './movieSong.ts';
 import { addScene, familyAt, ownTrackSeconds, sceneFamily, setSceneSeconds, songMode, MOVIE_LIMITS, WANTED_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SceneFamily, type SegmentLimits } from './movieManifest.ts';
 import { fitPlan, checkPlan, extractJson, fileName, goneMedia, mediumAt, musicSchema, musicInstructions, promptLimit, refmodWord, sceneActualSeconds, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
@@ -38,7 +39,7 @@ export interface CastEntry { name: string; look: string }
 export interface Outline { plan: StoryPlan; cast: CastEntry[]; style?: string }
 export interface OutlineCheck { outline?: Outline; errors: string[]; warnings: string[] }
 /** What one scene step returns: the scene's full text. */
-export interface WrittenScene { prompt: string; entry?: string; exit?: string; dialogue: PlannedSegment['dialogue'] }
+export interface WrittenScene { activeCast?: string[]; prompt: string; entry?: string; exit?: string; dialogue: PlannedSegment['dialogue'] }
 export interface SceneCheck { scene?: WrittenScene; errors: string[] }
 /** How the film goes into a scene: the first scene has none. */
 export type Transition = 'first' | 'seamless' | 'cut' | 'blend';
@@ -200,6 +201,7 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
   const sceneSchema = mode === 'write'
     ? '{"title": string, "beat": string}'
     : '{"title": string, "beat": string, "seconds": number, "transition": "cut" | "seamless" | "blend", "inputs"?: [{"media": string, "role": "reference" | "first" | "last"}]}';
+  const identities = plannerIdentities(m);
   const system = [
     'You are a film planner. This is the first of several steps: plan the structure of the film only. Every scene is written out in full later, one at a time, so keep this answer short. Answer with one JSON object only, no prose and no code fence.',
     `Schema: {"lore": string, "style": string, "cast": [{"name": string, "look": string}], "segments": [${sceneSchema}]}.`,
@@ -207,21 +209,23 @@ export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
     'The segments are the shots of one ongoing cinematic story with a beginning, a middle and an end: every beat follows from the one before (cause and effect), the same people and places carry through, time moves forward plausibly, and the last scene resolves the story. Each segment is one scene/shot; "beat" says in one or two sentences (at most 40 words) what happens and who is in it, using the cast names.',
     ...(songMode(m) ? [`${SONG_RULES} A music video needs no plot; the scenes may move between places and images as the song does.${seesSomeone(m) ? ` ${SINGER_RULE}` : ''}`] : []),
     ...(seesSomeone(m) ? [LOOK_RULE] : []),
+    ...(identities.length ? ['For H3 scenes use the registered identities, select the reference role for both cast and scenery, and place scenery only where it appears. Audio tiles are voices, used only where their owner speaks. Leave unused tiles out.'] : []),
     mode === 'write'
       ? `Plan exactly ${scenes.length} segments, one per given scene, in the given order, keeping what each scene is about and fitting each scene to the transition it already has (seamless = the same take continues in the same place and moment; hard cut = a new camera setup; crossfade = a passage of time or a change of place).`
-      : `Choose each segment's "transition" deliberately: "seamless" when the camera keeps rolling in the same place and moment (one continuous take split into parts, good for an ongoing action or movement), "cut" for a new camera setup — another angle, framing or a short jump within the action, "blend" for a crossfade that shows a passage of time, a change of place or a memory. The first segment's transition is ignored. Each segment is ${limits.min}-${limits.max} seconds in steps of ${limits.step ?? 0.1}; the segments' seconds must add up to the film's length given below${`, in exactly ${wantedFor(m).scenes ?? autoScenes(m, wantedFor(m).seconds, limits)} segments`}. Keep the given scenes that have inputs, in order.${pool.length ? ' Every listed medium must appear in "inputs" of the scene(s) it belongs to (its id like "m1"; "reference" for people, places, objects, style, clips and sound; "first"/"last" only for a picture that is the exact opening/closing frame; a scene takes either references or frames, not both). The media are listed in the order the user wants them in the story: unless the story needs otherwise, earlier media belong to earlier scenes.' : ''}${pool.some(x => x.everywhere) ? ' A medium marked IN EVERY SCENE is in every scene as a reference, so no scene uses "first"/"last" frames.' : ''}`,
+      : `Choose each segment's "transition" deliberately: "seamless" when the camera keeps rolling in the same place and moment (one continuous take split into parts, good for an ongoing action or movement), "cut" for a new camera setup — another angle, framing or a short jump within the action, "blend" for a crossfade that shows a passage of time, a change of place or a memory. The first segment's transition is ignored. Each segment is ${limits.min}-${limits.max} seconds in steps of ${limits.step ?? 0.1}; the segments' seconds must add up to the film's length given below${`, in exactly ${wantedFor(m).scenes ?? autoScenes(m, wantedFor(m).seconds, limits)} segments`}. Keep the given scenes that have inputs, in order.${pool.length ? ' List the chosen media in "inputs" of the scene(s) they belong to (its id like "m1"; "reference" for people, places, objects, style, clips and sound; "first"/"last" only for a picture that is the exact opening/closing frame; a scene takes either references or frames, not both). The media are listed in the order the user wants them in the story: unless the story needs otherwise, earlier media belong to earlier scenes.' : ''}${pool.some(x => x.everywhere) ? ' A medium marked IN EVERY SCENE is in every scene as a reference, so no scene uses "first"/"last" frames.' : ''}`,
     ...(mode === 'suggest' && m.render?.family ? ['This film is made with the LTX video model: use only "cut" and "blend" transitions, never "seamless". A picture placed in a scene is shown in it, so place pictures only as "first" or "last" frame, never as "reference".'] : []),
   ].join('\n');
   const user = [
     `Title: ${m.title}`, `Aspect: ${m.aspect}`, ...(mode === 'suggest' ? (() => { const w = wantedFor(m); return [`Film length: ${w.seconds} s in total`, w.scenes ? `Scenes: exactly ${w.scenes}` : `Scenes: exactly ${autoScenes(m, w.seconds, limits)} (as few as possible, each up to ${limits.max} s)`]; })() : []), '', 'Story:', brief?.text ?? '',
+    ...(identities.length ? [`Permanent identities: ${JSON.stringify(identities)}`] : []),
     ...(mode === 'suggest' && pool.length ? ['', 'Media:', ...pool.map((x, n) => {
       const used = scenes.map((s, k) => (s.inputs && [s.inputs.first?.path, s.inputs.last?.path, s.inputs.source?.path, ...(s.inputs.refs ?? []).map(r => r.path)].includes(x.path) ? k + 1 : 0)).filter(Boolean);
-      return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)}${x.note?.trim() ? ` — ${clip(x.note.trim(), NOTE_CHARS)}` : ' (no description)'}${x.everywhere ? ' (IN EVERY SCENE: the user keeps it in every scene as the main reference; do not place it, and write every scene so it is in it)' : used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`;
+      return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)}${plannerMediaOwner(x)}${x.note?.trim() ? ` — ${clip(x.note.trim(), NOTE_CHARS)}` : ' (no description)'}${x.everywhere ? ' (IN EVERY SCENE: the user keeps it in every scene as the main reference; do not place it, and write every scene so it is in it)' : used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`;
     })] : []),
     // The user's own scenes: their media are placed already, but the planner has to know what they show.
     ...(mode === 'write' && pool.some(x => x.note?.trim()) ? ['', 'What the user\'s media show (already placed; do not place them):', ...pool.map((x, n) => ({ x, n })).filter(({ x }) => x.note?.trim()).map(({ x, n }) => {
       const used = scenes.map((s, k) => (s.inputs && [s.inputs.first?.path, s.inputs.last?.path, s.inputs.source?.path, ...(s.inputs.refs ?? []).map(r => r.path)].includes(x.path) ? k + 1 : 0)).filter(Boolean);
-      return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)} — ${clip(x.note!.trim(), NOTE_CHARS)}${x.everywhere || (used.length && used.length === scenes.length) ? ' (in every scene)' : used.length ? ` (in scene ${used.join(', ')})` : ''}`;
+      return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)}${plannerMediaOwner(x)} — ${clip(x.note!.trim(), NOTE_CHARS)}${x.everywhere || (used.length && used.length === scenes.length) ? ' (in every scene)' : used.length ? ` (in scene ${used.join(', ')})` : ''}`;
     })] : []),
     ...(m.refmods?.length ? ['', 'In every scene (saved references; write every scene so they are in it):', ...m.refmods.map(r => `- ${refmodWord(r)}`)] : []),
     ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''}${sceneFamily(m, i) ? ', LTX video model: never seamless with its neighbours, pictures only as first or last frame' : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${songMode(m) ? ` — ${songNote(m, i)}` : ''}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
@@ -301,7 +305,7 @@ export function parseBible(text: string): { lore: string; style?: string; cast: 
 
 /** What one scene step needs to know: the story so far, its neighbours and how it is joined to them. */
 export interface SceneContext {
-  title: string; aspect: string; lore: string; style?: string; cast: CastEntry[];
+  title: string; aspect: string; lore: string; style?: string; cast: CastEntry[]; identities?: ReturnType<typeof plannerIdentities>;
   index: number; total: number;
   scene: { title: string; beat: string; seconds: number; transition: Transition; inputs: string; /** Made with an LTX model instead of MiniMax H3. */ ltx?: true; /** Music video: what the song does in this scene. */ song?: string };
   /** Beats of the scenes before the previous one, oldest first (cut from the oldest when they do not fit). */
@@ -329,6 +333,7 @@ export function sceneRequest(c: SceneContext, context: number): { system: string
     'Schema: {"prompt": string, "entry"?: string, "exit"?: string, "dialogue"?: [{"speaker": string, "line": string, "delivery"?: string}]}.',
     '"prompt" describes in the present tense what happens in this scene, every visible person by name with their look from the cast sheet, the place, the light, the camera and the sound. Name every speaker in "dialogue.speaker" exactly as the prompt names that person. "entry"/"exit" say what the frame looks like when the scene starts/ends.',
     ...(c.scene.ltx ? ['"prompt" is one flowing paragraph of 60 to 120 words: one continuous action, with the sounds woven in beside what makes them.'] : []),
+    ...(c.identities?.length ? ['Also return activeCast as an array of permanent IDs for all on-screen characters, including silent ones, or [] for scenery only. Each dialogue row can include characterId and language (English language name), or voiceover: true for a narrator. Registered on-screen speakers need an owned voice. Put spoken words only in dialogue. Never give scenery a person ID. The supplied chronology, props and outcome must carry through the scene.'] : []),
     CONTINUITY_RULES,
     ...(c.scene.song ? [c.singerSeen ? `${SONG_RULES} ${SINGER_RULE}` : SONG_RULES] : []),
     `Prompt, entry, exit and dialogue together stay under ${promptMax} characters. Write only this scene.`,
@@ -336,6 +341,7 @@ export function sceneRequest(c: SceneContext, context: number): { system: string
   const t = c.scene.transition;
   const head = [
     `Film: ${c.title}`, `Aspect: ${c.aspect}`,
+    ...(c.identities?.length ? [`Permanent identities: ${JSON.stringify(c.identities)}`] : []),
     ...(c.style ? [`Visual style of the whole film: ${c.style}`] : []),
     ...(c.previous ? ['', `Previous scene ${c.index} "${c.previous.title}"${c.index > 1 ? ` (${TRANSITION_WORD[c.previous.transition]})` : ''}: ${c.previous.beat}`,
       ...(c.previous.text ? [`As it was written: ${clip(c.previous.text, 1500)}`] : []),
@@ -386,15 +392,22 @@ export function checkScene(raw: unknown, promptMax: number): SceneCheck {
     if (!Array.isArray(o.dialogue) || o.dialogue.length > MOVIE_LIMITS.dialogue) errors.push(`"dialogue" must be a list of at most ${MOVIE_LIMITS.dialogue} lines.`);
     else for (const d of o.dialogue as Record<string, unknown>[]) {
       if (typeof d?.speaker !== 'string' || !clean(d.speaker) || d.speaker.length > 80 || typeof d.line !== 'string' || !clean(d.line) || d.line.length > 1000 || (d.delivery !== undefined && (typeof d.delivery !== 'string' || d.delivery.length > 200))) { errors.push('A dialogue line needs a speaker (up to 80 characters) and a line (up to 1000).'); continue; }
-      dialogue.push({ speaker: clean(d.speaker), line: clean(d.line), ...(d.delivery ? { delivery: clean(d.delivery as string) } : {}) });
+      dialogue.push({ speaker: clean(d.speaker), line: clean(d.line),
+        ...(typeof d.characterId === 'string' ? { characterId: d.characterId } : {}),
+        ...(typeof d.language === 'string' ? { language: d.language } : {}),
+        ...(d.voiceover === true ? { voiceover: true as const } : {}), ...(d.delivery ? { delivery: clean(d.delivery as string) } : {}) });
     }
   }
+  const activeCast = o.activeCast;
+  if (activeCast !== undefined && (!Array.isArray(activeCast) || activeCast.length > 32 ||
+    activeCast.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) ||
+    new Set(activeCast).size !== activeCast.length)) errors.push('activeCast must contain distinct permanent character IDs.');
   if (errors.length || !prompt) return { errors };
   const total = shotLength({ prompt, entry, exit, dialogue });
   if (total > promptMax) return { errors: [`The scene is ${total} characters; it must stay under ${promptMax}.`] };
   if (entry && entry.length > 2000) return { errors: ['"entry" must be at most 2000 characters.'] };
   if (exit && exit.length > 2000) return { errors: ['"exit" must be at most 2000 characters.'] };
-  return { scene: { prompt, ...(entry ? { entry } : {}), ...(exit ? { exit } : {}), dialogue }, errors: [] };
+  return { scene: { prompt, ...(Array.isArray(activeCast) ? { activeCast } : {}), ...(entry ? { entry } : {}), ...(exit ? { exit } : {}), dialogue }, errors: [] };
 }
 /** Length of the shot text H3 receives (`shotPrompt`): prompt, entry, the spoken lines, exit. */
 const shotLength = (w: WrittenScene) => [w.prompt, w.entry ? `At the start: ${w.entry}` : '', ...w.dialogue.map(d => `${d.speaker} says: "${d.line}"${d.delivery ? ` (${d.delivery})` : ''}.`), w.exit ? `At the end: ${w.exit}` : ''].filter(Boolean).join(' ').length;
@@ -408,10 +421,10 @@ function plannedInputsLine(m: MovieManifest, list: readonly PlannedInput[] | und
     const x = mediumAt(m, i.media);
     if (!x) return [];
     const note = x.note?.trim() ? ` (${clip(x.note.trim(), NOTE_CHARS)})` : '';
-    return i.role === 'reference' ? `reference ${mediaWord(x.media)}${note}` : `${i.role} frame: a picture${note}`;
+    return i.role === 'reference' ? `reference ${mediaWord(x.media)}${plannerMediaOwner(x)}${note}` : `${i.role} frame: a picture${note}`;
   });
   if (own) parts.unshift(own);
-  if (m.refmods?.length) parts.push(...m.refmods.map(r => `in every scene: ${refmodWord(r)}`));
+  if (!plannerIdentities(m).length && m.refmods?.length) parts.push(...m.refmods.map(r => `in every scene: ${refmodWord(r)}`));
   return parts.join('; ') || 'none (text only)';
 }
 /**
@@ -422,7 +435,7 @@ export function outlineSceneContext(m: MovieManifest, o: Outline, n: number, wri
   const list = o.plan.segments, s = list[n], prev = list[n - 1], next = list[n + 1];
   const nextTransition = transitionOf(next, n + 1);
   return {
-    title: m.title, aspect: m.aspect, lore: o.plan.lore, ...(o.style ? { style: o.style } : {}), cast: o.cast, index: n, total: list.length,
+    identities: familyAt(m, n) ? [] : plannerIdentities(m), title: m.title, aspect: m.aspect, lore: o.plan.lore, ...(o.style ? { style: o.style } : {}), cast: o.cast, index: n, total: list.length,
     ...(songMode(m) && seesSomeone(m) ? { singerSeen: true as const } : {}),
     scene: { title: s.title, beat: s.prompt, seconds: s.seconds, transition: transitionOf(s, n), inputs: plannedInputsLine(m, s.inputs, ownInputs(n)), ...(familyAt(m, n) ? { ltx: true as const } : {}), ...(songMode(m) ? { song: songNote(m, segs(m)[n]) } : {}) },
     storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: x.title, beat: x.prompt, transition: transitionOf(x, k) })),
@@ -533,7 +546,7 @@ export function composePlan(m: MovieManifest, o: Outline, written: readonly (Wri
         title: s.title, prompt: withStyle(w.prompt, o.style), seconds: s.seconds,
         transition: transitionOf(s, n) === 'first' ? 'cut' : transitionOf(s, n), ...(s.blend ? { blend: s.blend } : {}),
         ...(entry ? { entry } : {}), ...(w.exit ? { exit: w.exit } : {}),
-        dialogue: w.dialogue,
+        dialogue: w.dialogue, ...(w.activeCast ? { activeCast: w.activeCast } : {}),
         ...(s.inputs?.length ? { inputs: s.inputs.filter(i => ids.has(i.media)).map(i => ({ media: ids.get(i.media), role: i.role })) } : {}),
       };
     }),
@@ -556,7 +569,7 @@ export function existingSceneContext(m: MovieManifest, id: string, inputs: strin
   const name = (i: MovieItem, k: number) => i.title.trim() || `Scene ${k + 1}`;
   const nextTransition = itemTransition(next, n + 1);
   return {
-    title: m.title, aspect: m.aspect, lore: bible.lore, ...(bible.style ? { style: bible.style } : {}), cast: bible.cast, index: n, total: list.length,
+    identities: sceneFamily(m, s) ? [] : plannerIdentities(m), title: m.title, aspect: m.aspect, lore: bible.lore, ...(bible.style ? { style: bible.style } : {}), cast: bible.cast, index: n, total: list.length,
     ...(songMode(m) && seesSomeone(m) ? { singerSeen: true as const } : {}),
     scene: { title: name(s, n), beat: s.text.trim() || s.title.trim() || 'Invent a scene that fits between its neighbours.', seconds: s.seconds ?? 5, transition: itemTransition(s, n), inputs, ...(sceneFamily(m, s) ? { ltx: true as const } : {}), ...(songMode(m) ? { song: songNote(m, s) } : {}) },
     storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: name(x, k), beat: beat(x), transition: itemTransition(x, k) })),
