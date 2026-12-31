@@ -833,8 +833,8 @@ word `t2m`; the intent's own `mode` field carries `t2m`. `cover` is NOT a door w
 the stock intent's second mode word, reached by SENDING AN AUDIO REFERENCE — a music row with
 an audio reference is a cover of it, one without is text-to-music.
 
-Music keys (the closed music set, beside the dials): `abc`, `sourceAudio`, `audioEncoder`, the
-per-model slots, the control keys `seed`/`style`/`lyrics`/`planning`/`maxDuration`/`generation`,
+Music keys (the closed music set, beside the dials): `abc`, `sourceAudio`, `audioEncoder`,
+`audioFormat`, the per-model slots, the control keys `seed`/`style`/`lyrics`/`planning`/`maxDuration`/`generation`,
 and the reference arrays `images`/`videos`/`audio` — that is the door's own sentence when you send
 a key it does not accept, and it is closed AND complete: the two sub-blocks refuse a key each
 (`'abc' carries an unknown key; the stock abc block is {maxTokens, temperature, topP, topK,
@@ -842,6 +842,13 @@ repetitionPenalty, penaltyWindow}`; `generation` is {temperature, topP, topK, re
 cfgScale}) and `topK`/`maxTokens`/`penaltyWindow` must be integers. The family's own defaults ride
 dial-free rows as ever. (Measured on the plane: yue2 `music` and `t2m` rows both rendered files,
 and every refusal above was provoked and quoted in `tools/deas_call.examples.md`.)
+
+`audioFormat` (all three arms — YuE2, ACE-Step, ACE Music Flash) selects the saver's output
+format: `{format, quality?}` where `format` is one of `flac` (the stock default, no quality),
+`mp3` (quality `V0`|`128k`|`320k`, node default `V0`) or `opus` (quality `64k`|`96k`|`128k`|
+`192k`|`320k`, node default `128k`). The block rides the intent verbatim into the saver node
+(`SaveAudioAdvanced`); a quality beside `flac`, an unknown format or an off-ladder quality is
+refused at the door by the same sentence the compiler gives.
 
 A `yue2` row also admits `diffusion` for separate files: exactly `{textEncoder, vae}` (no `clipType`;
 the compiler sets it), with `checkpoint` naming the diffusion model. A `model` reference to a YuE2 file
@@ -1255,6 +1262,84 @@ sent it.
 
 ---
 
+### 5.5 Wizards — the Dark Wizards surface exposed [WIZ]
+
+The Studio's Dark Wizards tab is data-driven off `src/wizards/builtin.json` (the same file
+`src/lib/wizards.ts` reads and validates). `GET /v1/wizards` exposes that surface to an agent:
+every wizard descriptor the plane accepts, validated by the UI's own descriptor law (word ids,
+known families, the t2i/reference or i2i/edit pipeline pair, bounded templates, the object /
+mask / cfg agreement rules), and — for every strategy and video method — the INSTALLED models
+that fit, in the same family-order-then-name order the UI's `wizardChoices` /
+`wizardVideoChoices` compute. A malformed descriptor is dropped, never half-served.
+
+| door | verb | what it answers |
+|---|---|---|
+| `/v1/wizards` | GET | `{ok, count, wizards:[{id, media, fields, library, strategies:[{id, families, pipeline, source, positive, needsMask, denoise?, maskGrow?, maskBlur?, cfg?, objectPositive?, objectFamilies?, objectVia?, models:[…]}], video:[{id, families, pipeline, sourceStrength?, maxSeconds, positive, models:[…]}]}]}` — read-only, control lane, no body |
+
+The model seats are path-free identity rows (`name`, `category`, `family`, `detectedFamily`,
+`sha256`, …) from the library index — the same rows `GET /v1/models` serves. The plane never
+runs a wizard: composing the prompt (the `{target}` / `{replacement}` / `{field|fallback}`
+placeholders) and queueing the row is the caller's job through the ordinary `POST /v1/queue`
+door. A wizard whose family set the family plugin does not declare, or whose strategy ids are
+not words, never reaches the answer.
+
+---
+
+### 5.6 LLM — the LLM backend exposed [LLM]
+
+The studio reaches its LLM through the native commands `native_llm_read`,
+`native_llm_models` and `native_llm_generate`, which read the saved `deas-llm.json` from
+the approved environment and call the configured provider (local GGUF, Ollama or
+OpenAI-compatible). These two doors expose the SAME seam to an agent: the plane never
+re-decides the provider — it reads the saved config and calls the studio's own
+`llm::read` / `llm::models` / `llm::generate`, so the API and the studio can never
+disagree. The LLM cycles with the box's engine automatically: the guard's VRAM handoff
+unloads the serving engine before a render and restores it after, exactly as it does for
+a queue row.
+
+| door | verb | what it answers |
+|---|---|---|
+| `/v1/llm` | GET | the saved provider (`local`|`ollama`|`openai`), `baseUrl`, `apiKeySet`, the available `models` (`{id,name,provider}`) and `warnings` — read from the approved environment's `deas-llm.json` through `llm::read`/`llm::models`; read-only |
+| `/v1/llm/generate` | POST | one completion through the configured backend: body `{model, provider?, system?, prompt, maxTokens?, temperature?, contextTokens?, json?}`; answers `{ok, text, backend}` |
+
+**The request law is the studio's own `llm::validate_request`:** `prompt` nonempty;
+`system`+`prompt` together ≤128 KiB and without NUL bytes; `maxTokens` 1–4095 (default
+1024); `temperature` finite in [0,2] (default 0.7); `contextTokens` one of
+4096/8192/16384/32768 (optional); `provider` one of `local|ollama|openai` (optional,
+default `openai`); `json` a boolean (optional, default false — ask the backend for JSON
+out). `model` is required — a model id from `GET /v1/llm`. The wire body is capped at
+256 KiB (`capExceeded`), and a missing approved environment is `maintenanceActive` 503
+("open an owned environment first").
+
+**Minimal — list the backend, then one completion:**
+
+```
+GET /v1/llm
+→ {"ok":true,"provider":"ollama","baseUrl":"http://127.0.0.1:11434","apiKeySet":false,
+   "models":[{"id":"qwen2.5:7b","name":"qwen2.5:7b","provider":"ollama"}],"warnings":[]}
+POST /v1/llm/generate
+{"model":"qwen2.5:7b","prompt":"Say ok."}
+→ {"ok":true,"text":"ok","backend":"ollama"}
+```
+
+**Full options — system, caps, context and JSON out:**
+
+```
+POST /v1/llm/generate
+{"model":"llama-3-8b","provider":"local","system":"You are a planner.",
+ "prompt":"Outline three scenes.","maxTokens":2048,"temperature":0.4,
+ "contextTokens":8192,"json":true}
+→ {"ok":true,"text":"{...}","backend":"local"}
+```
+
+**Refusals** ride the closed taxonomy: a bad body (missing `model`/`prompt`, an
+off-law `maxTokens`/`temperature`/`contextTokens`, a >128 KiB or NUL-bearing text) is
+`bodyInvalid` 400 naming its law; an over-256-KiB wire body is `capExceeded` 413; an
+unreadable `deas-llm.json`, an unreadable model list or a refused generation is
+`maintenanceActive` 503 with the reason.
+
+---
+
 ## 6. APPENDICES
 
 ### A. Door cheat table
@@ -1277,7 +1362,7 @@ route index") · `GET /v1/resume` (the ONLY resume door — restore-watch postur
 `GET /v1/outputs/{id}/{index}` (one output as a JSON preview, `bytesBase64`) · `GET /v1/history` (stock
 job records, NOT cycles) · `/v1/inputs`,`/v1/outputs` · `/v1/files/*` ·
 `POST /v1/uploads?kind=` · `/v1/masks` (POST `?lane=` slot write · GET the full 20-slot table · GET `/{lane}/{slot}` the bytes) · `/v1/masks/paint` (POST the server-side brush rasterizer — the closed JSON spec, WHITE=EDIT, the resolved spec in the answer) · `/v1/images/paint` (POST the server-side colour painter — composite agent colours over an existing input, no model/card/cycle, the painted placement is already an input at `deas-inputs/paints/<sha256>.png`, the resolved spec in the answer) · `POST /v1/inputs/promote` · `/v1/refmods*` · `/v1/dials` (POST create · GET `/{id}` status) ·
-`POST /v1/videos/prepare|story|join` · `GET /v1/sessions/{id}` (an UNKNOWN session id answers
+`POST /v1/videos/prepare|story|join` · `/v1/wizards` (GET the Dark Wizards surface — every wizard descriptor with its installed model seats — §5.5) · `/v1/llm` (GET the saved provider/endpoint/models+warnings · POST `/v1/llm/generate` one completion through the configured backend — §5.6) · `GET /v1/sessions/{id}` (an UNKNOWN session id answers
 200 with an EMPTY view `{ok, session:{clips:[],latestId:null}}` — not not-found; and NO
 undo/revert door exists anywhere on /v1: the only "undo" is the manual bench restore, moving
 the folder back — an owner action, §4 HAZARD) ·

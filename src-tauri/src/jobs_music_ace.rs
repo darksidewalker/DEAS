@@ -64,6 +64,7 @@ struct Intent {
     ace: Value,
     diffusion: Option<Diffusion>,
     loras: Option<Vec<Lora>>,
+    audio_format: Option<super::AudioFormat>,
 }
 fn settings(a: &Value) -> Result<(), String> {
     let o = a.as_object().ok_or("Invalid ace settings")?;
@@ -150,6 +151,9 @@ fn validate(i: &Value) -> Result<(Intent, &'static Value), String> {
         return Err("Invalid maxDuration: floating-point value truncates a latent frame".into());
     }
     settings(&m.ace)?;
+    if let Some(f) = &m.audio_format {
+        super::valid_audio_format(f)?;
+    }
     if i.get("loras").is_some_and(Value::is_null) {
         return Err("Invalid loras".into());
     }
@@ -193,7 +197,7 @@ pub(super) fn compile(i: &Value) -> Result<Value, String> {
         "L":{"class_type":p["latent"],"inputs":{"seconds":m.max_duration,"batch_size":1}},
         "S":{"class_type":"KSampler","inputs":{"model":["P",0],"positive":["M",0],"negative":["Z",0],"latent_image":["L",0],"seed":m.seed,"steps":m.steps,"cfg":m.cfg,"sampler_name":m.sampler,"scheduler":m.scheduler,"denoise":1.0}},
         "D":{"class_type":"VAEDecodeAudio","inputs":{"samples":["S",0],"vae":["1",2]}},
-        "7":{"class_type":"SaveAudioAdvanced","inputs":{"audio":["D",0],"filename_prefix":m.output_prefix,"format":"flac"}}
+        "7": {"class_type":"SaveAudioAdvanced","inputs":super::audio_saver_inputs(json!(["D",0]), &m.output_prefix, m.audio_format.as_ref())}
     });
     if p["version"] == "1.0" {
         g["M"]["inputs"]["lyrics_strength"] = a["lyricsStrength"].clone();

@@ -8,6 +8,7 @@
 
 #[cfg(test)]
 mod acceptance;
+mod movies;
 mod auth;
 mod boot;
 mod caps;
@@ -40,6 +41,7 @@ mod intent_truth;
 mod intent_truth_settings;
 mod lanes;
 mod library;
+mod llm;
 /// PR12: the mask slot ledger (design §2 slots -> content-addressed
 /// placements). Leg A landed the module; leg B wired it onto the wire — the
 /// three /v1/masks doors, the queue door's slot resolution and the plane-state
@@ -60,6 +62,7 @@ mod transport;
 mod uploads;
 mod wait;
 mod watchdog;
+mod wizards;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -201,6 +204,18 @@ impl PlaneState {
         app.state::<crate::install::Engine>()
             .approved_plan()
             .map(|p| p.request.backend)
+    }
+
+    /// The approved environment's root — the home the LLM settings file
+    /// (`deas-llm.json`) lives in, read by `crate::llm::read`. The same law as
+    /// [`Self::input_root`]: the approved plan's `storage_path`, resolved live
+    /// through `app`. `None` is the honest no-readable-environment posture.
+    pub(crate) fn environment_root(&self) -> Option<PathBuf> {
+        use tauri::Manager as _;
+        let app = self.app.as_ref()?;
+        app.state::<crate::install::Engine>()
+            .approved_plan()
+            .map(|p| std::path::PathBuf::from(&p.request.storage_path))
     }
 
     /// The output root the MEDIA-1 byte doors walk: the injected one when set,

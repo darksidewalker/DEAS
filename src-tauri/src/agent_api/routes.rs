@@ -45,6 +45,7 @@ use super::spool::{self, AppendError, DeleteOutcome, QueueRow, RowStatus};
 use super::uploads::{self, UploadKind};
 use super::wait::{self, Wait};
 use super::watchdog::{self, FAULT_SEVER};
+use super::wizards;
 use super::PlaneState;
 use crate::logs::{self, Source};
 use std::collections::BTreeMap;
@@ -95,7 +96,7 @@ pub(crate) struct RouteDef {
 /// `/v1/status`, `/v1/cycle` and `/v1/health` stay
 /// answerable while the generation side is busy. The pin test enumerates the Render set
 /// exactly; a new long holder has to be added there or the pin fails.
-pub(crate) const ROUTE_INDEX: [RouteDef; 54] = [
+pub(crate) const ROUTE_INDEX: [RouteDef; 68] = [
     RouteDef {
         method: "GET",
         path: "/v1",
@@ -167,6 +168,14 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 54] = [
         purpose: "the family plugin's families: id, loader, pipelines, stock defaults and the modes this build runs for each",
         operation: "families",
         handler: families_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/wizards",
+        lane: Lane::Control,
+        purpose: "the Dark Wizards surface: every wizard descriptor from src/wizards/builtin.json with its installed model seats per strategy and video method (path-free identity rows), the options the Studio wizard would offer",
+        operation: "wizards",
+        handler: wizards_route,
     },
     RouteDef {
         method: "GET",
@@ -528,6 +537,110 @@ pub(crate) const ROUTE_INDEX: [RouteDef; 54] = [
         operation: "masksRead",
         handler: masks_read_route,
     },
+    RouteDef {
+        method: "GET",
+        path: "/v1/llm",
+        lane: Lane::Control,
+        purpose: "the LLM backend the studio's planner and Prompt Forge reach: the saved provider (local|ollama|openai), endpoint and the available models with warnings, read from the approved environment's deas-llm.json through the studio's own llm::read/llm::models; read-only",
+        operation: "llmStatus",
+        handler: llm_status_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/llm/generate",
+        lane: Lane::Control,
+        purpose: "one completion through the configured LLM backend: body {model, provider?, system?, prompt, maxTokens?, temperature?, contextTokens?, json?} through the studio's own llm::generate (the same native_llm_generate the studio calls); answers {text, backend}; the request law is llm::validate_request (prompt nonempty, system+prompt <=128 KiB, maxTokens 1-4095, temperature [0,2], contextTokens 4096/8192/16384/32768)",
+        operation: "llmGenerate",
+        handler: llm_generate_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/movies",
+        lane: Lane::Control,
+        purpose: "the saved-movie listing (the movie store's own list): id, title, item count, target length, updated seconds; damaged files counted, never listed; read-only",
+        operation: "movieList",
+        handler: movies_list_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies",
+        lane: Lane::Control,
+        purpose: "create or update one movie manifest: the body IS the manifest, validated by the store's own schema (movie_store::problem — the same validator the studio's save runs) and written atomically under <app data>/movies/<id>.movie.json; the answer is the id",
+        operation: "movieSave",
+        handler: movies_save_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/movies/{id}",
+        lane: Lane::Control,
+        purpose: "one movie's manifest verbatim plus the derived facts the studio reads off it (scene sum, music switch, film and scored clip) and, when the library index reads, path-free identity rows for every model the manifest names",
+        operation: "movieGet",
+        handler: movies_get_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/plan",
+        lane: Lane::Control,
+        purpose: "the plan card: without \"plan\" the planner request facts (the minimax-h3 segment limits from family data, wanted, the media pool with m-ids, story, scenes) so the caller composes the LLM call itself; with \"plan\" the plan is validated (SEGMENT_MAX 60, family seconds bounds, withinH3References, dialogue and input bounds) and applied — the applyPlan port: lore to the story item, segments by position, inputs merged within H3's counts, surplus removed, final deps, music fill, ensureEverywhere, length re-summed",
+        operation: "moviePlan",
+        handler: movies_plan_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/music",
+        lane: Lane::Control,
+        purpose: "the music card's settings: on/off, song or instrumental, preset (the embedded musicPresets.json list), bpm 10–300, language, lyrics ≤4000, style, LoRAs (-4..4) and a chosen file; MUSIC_TEXT_LIMITS validated at the door; the music item is created when needed and a chosen file ensures the score item",
+        operation: "movieMusic",
+        handler: movies_music_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/assemble",
+        lane: Lane::Control,
+        purpose: "the film card's plan: the ordered clips to join (or which shots keep the film from being assembled, with why none|outdated|failed|not-a-clip), the expected length, and the exact h3-join files intent for POST /v1/videos/join; the plane never runs the join itself",
+        operation: "movieAssemble",
+        handler: movies_assemble_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/mix",
+        lane: Lane::Control,
+        purpose: "the score card's mix settings: mode mix|h3-reference, levelDb -40..6, duckDb 0..30, fadeSeconds 0..10 (MIX_LIMITS validated); the score item is created when the movie has a music file and a final film",
+        operation: "movieMix",
+        handler: movies_mix_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/scene",
+        lane: Lane::Control,
+        purpose: "the scene door: one scene's whole editing surface through the studio's own laws — patch fields seconds (>0, family min-max), text (≤4000), continuous, blend (0.25-3, never with continuous), dialogue (≤32 lines), entry/exit (≤20000), model (1-300 no NUL), loras (unique, -4..4), sampling (steps 1-150, cfg 0-30), remake (only true, only done+unlocked), forged (only true), locked (every revise refuses locked unless force), inputs (the full sceneInputsProblem law); ops add/remove/move/missing (addScene/removeScene/moveScene/markResultsMissing ports)",
+        operation: "movieScene",
+        handler: movies_scene_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/media",
+        lane: Lane::Control,
+        purpose: "the media pool door: ops add/remove/note/assign/everywhere/move/bulk through the studio's own laws — assignMedia role laws (first/last need a picture, source a clip; a scene that would mix frames with references is refused and named), setEverywhere (a reference kept in every scene; frames become references), bulkMedia (role/label/instructions/scene/auto/everywhere/remove with skipped/refused/full reports), moveMedia (the pool order; the planner's m-ids follow it)",
+        operation: "movieMedia",
+        handler: movies_media_route,
+    },
+    RouteDef {
+        method: "POST",
+        path: "/v1/movies/{id}/render",
+        lane: Lane::Control,
+        purpose: "the movie's render settings: source movie|generate, model (1-300 no NUL), resolution (1-20 chars), steps (1-150) and cfg (0-30) — renderProblem validated at the door, setRender clamps steps/cfg; not a revision, settings apply to shots made from now on",
+        operation: "movieRender",
+        handler: movies_render_route,
+    },
+    RouteDef {
+        method: "GET",
+        path: "/v1/movies/{id}/check",
+        lane: Lane::Control,
+        purpose: "the store's own file check (movie_store::check): which files the stored movie points at are gone (media pool paths, every scene's inputs and results, the music file), by metadata only, capped at 2000 checks; the answer is {missing, checked, truncated}",
+        operation: "movieCheck",
+        handler: movies_check_route,
+    },
 ];
 
 /// Finds the index row for a method + path pair. Template rows (one `{parameter}`
@@ -626,8 +739,112 @@ fn defaults_route(state: State<PlaneState>, request: Request) -> BoxFuture<'stat
     Box::pin(defaults_get(state, request).map(IntoResponse::into_response))
 }
 
+fn movie_id_from(request: &Request) -> String {
+    request
+        .uri()
+        .path()
+        .split('/')
+        .nth(3)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn movies_list_route(state: State<PlaneState>, _request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(super::movies::movie_list(state).map(IntoResponse::into_response))
+}
+
+fn movies_save_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(super::movies::movie_save(state, request).map(IntoResponse::into_response))
+}
+
+fn movies_get_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_get(state, axum::extract::Path(id)).map(IntoResponse::into_response),
+    )
+}
+
+fn movies_plan_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_plan(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_music_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_music(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_assemble_route(
+    state: State<PlaneState>,
+    request: Request,
+) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_assemble(state, axum::extract::Path(id))
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_mix_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_mix(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_scene_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_scene(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_media_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_media(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_render_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_render(state, axum::extract::Path(id), request)
+            .map(IntoResponse::into_response),
+    )
+}
+
+fn movies_check_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    let id = movie_id_from(&request);
+    Box::pin(
+        super::movies::movie_check(state, axum::extract::Path(id)).map(IntoResponse::into_response),
+    )
+}
+
+/// `GET /v1` — self-describing entry point: plane identity plus the route index.
 fn families_route(_state: State<PlaneState>, _request: Request) -> BoxFuture<'static, Response> {
     Box::pin(families_surface().map(IntoResponse::into_response))
+}
+
+fn wizards_route(state: State<PlaneState>, _request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(wizards::wizards_surface(state).map(IntoResponse::into_response))
+}
+
+fn llm_status_route(state: State<PlaneState>, _request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(super::llm::llm_status(state).map(IntoResponse::into_response))
+}
+
+fn llm_generate_route(state: State<PlaneState>, request: Request) -> BoxFuture<'static, Response> {
+    Box::pin(super::llm::llm_generate(state, request).map(IntoResponse::into_response))
 }
 
 fn defaults_write_route(
@@ -2960,7 +3177,7 @@ fn resolve_lora_bag(
 /// boot-wired index source, then the `refresh:false` snapshot reader. An absent source or
 /// an unreadable snapshot is the honest `libraryScanRequired` naming the scan remedy —
 /// never an empty-library claim over an unreadable index.
-fn library_entries(state: &PlaneState) -> Result<Vec<resolver::LibraryEntry>, ApiError> {
+pub(crate) fn library_entries(state: &PlaneState) -> Result<Vec<resolver::LibraryEntry>, ApiError> {
     let Some(source) = state.index_source() else {
         return Err(ApiError::new(ErrorKind::LibraryScanRequired).with_hint(
             "no library index source is wired: open the DEAS environment so its saved model folders are readable, then POST /v1/scan if the library index is cold",
@@ -5819,7 +6036,7 @@ mod tests {
         // The complement is the fast-handlers list: every Control row must appear here,
         // so a row that starts holding a permit (a new wait-door, a byte writer) fails
         // this pin until it is placed in a lane deliberately.
-        const CONTROL_ROWS: [(&str, &str); 49] = [
+        const CONTROL_ROWS: [(&str, &str); 63] = [
             ("GET", "/v1"),
             ("GET", "/v1/health"),
             ("GET", "/v1/status"),
@@ -5829,6 +6046,7 @@ mod tests {
             ("GET", "/v1/errors"),
             ("GET", "/v1/openapi.json"),
             ("GET", "/v1/families"),
+            ("GET", "/v1/wizards"),
             ("GET", "/v1/defaults"),
             ("POST", "/v1/defaults"),
             ("GET", "/v1/queue"),
@@ -5869,6 +6087,19 @@ mod tests {
             ("POST", "/v1/masks"),
             ("POST", "/v1/masks/paint"),
             ("GET", "/v1/masks"),
+            ("GET", "/v1/llm"),
+            ("POST", "/v1/llm/generate"),
+            ("GET", "/v1/movies"),
+            ("POST", "/v1/movies"),
+            ("GET", "/v1/movies/{id}"),
+            ("POST", "/v1/movies/{id}/plan"),
+            ("POST", "/v1/movies/{id}/music"),
+            ("POST", "/v1/movies/{id}/assemble"),
+            ("POST", "/v1/movies/{id}/mix"),
+            ("POST", "/v1/movies/{id}/scene"),
+            ("POST", "/v1/movies/{id}/media"),
+            ("POST", "/v1/movies/{id}/render"),
+            ("GET", "/v1/movies/{id}/check"),
         ];
         let control: Vec<(&str, &str)> = ROUTE_INDEX
             .iter()

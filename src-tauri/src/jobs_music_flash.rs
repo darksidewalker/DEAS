@@ -77,6 +77,7 @@ struct Intent {
     abc: bool,
     checkpoint: String,
     output_prefix: String,
+    audio_format: Option<super::AudioFormat>,
 }
 
 fn validate(i: &Value) -> Result<Intent, String> {
@@ -109,6 +110,9 @@ fn validate(i: &Value) -> Result<Intent, String> {
     if (scaled - scaled.round()).abs() > 1e-7 {
         return Err("Invalid maxDuration: multiple of 0.04 seconds".into());
     }
+    if let Some(f) = &m.audio_format {
+        super::valid_audio_format(f)?;
+    }
     Ok(m)
 }
 
@@ -125,7 +129,7 @@ pub(super) fn compile(i: &Value) -> Result<Value, String> {
             "model":["1",0],"positive":["M",0],"negative":["Z",0],"latent_image":["L",0],
             "seed":m.seed,"steps":STEPS,"cfg":CFG,"sampler_name":SAMPLER,"scheduler":SCHEDULER,"denoise":DENOISE}},
         "D":{"class_type":"VAEDecodeAudio","inputs":{"samples":["S",0],"vae":["1",2]}},
-        "7":{"class_type":"SaveAudioAdvanced","inputs":{"audio":["D",0],"filename_prefix":m.output_prefix,"format":"flac"}}
+        "7": {"class_type":"SaveAudioAdvanced","inputs":super::audio_saver_inputs(json!(["D",0]), &m.output_prefix, m.audio_format.as_ref())}
     });
     if m.abc {
         // The official template's default route: the score node writes ABC + plan and

@@ -2,6 +2,8 @@
 
 ## 0.4.38 (unreleased)
 
+- **Added: Agent API doors from gogood73.** `GET /v1/wizards` lists every Dark Wizard descriptor with its installed model seats; `GET /v1/llm` and `POST /v1/llm/generate` expose the studio's LLM backend; 11 `/v1/movies` doors (list, save, read, plan, music, assemble, mix, scene, media, render, check) cover the Movie Maker manifest surface; music jobs take a native `audioFormat` (MP3/Opus/FLAC with quality) on all three arms.
+
 - **Added: fork additions adopted (HateTM, FREES0L).** Startup accepts `--enable-manager` when ComfyUI Manager is installed; a folder refresh rebuilds the whole Library index when its snapshot is missing instead of refusing; packed ConvRot W4A8 Qwen3.5-9B weights are recognised; the local GGUF runner loads an optional `llm-runtime` wheel (separate from ComfyUI's venv), accepts `mmproj_path` or `mmproj`, and reports when the runtime cannot use a found projector; StabilityMatrix folder names (`StableDiffusion`, `DiffusionModels`, `VAE`, `TextEncoders`, `ESRGAN`, …) now map to the right model categories. On Windows the owned backend reserves port 58239 for the TCP proxy; other platforms keep ephemeral ports.
 
 - **Fixed: the Prompt Forge tab no longer leaves a huge empty space above its controls.** The empty portal mount point took `flex: 1` in the generate host and pushed the tab to the bottom; it now sizes to its content.
