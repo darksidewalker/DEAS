@@ -1922,7 +1922,7 @@ mod continuity_tests {
         let config = LlmConfig {
             provider: Provider::OpenaiApi,
             base_url: "https://api.openai.com/v1".into(),
-            api_key: "private-fixture-key".into(),
+            api_key: "fixture-key".into(),
         };
         write(root.path(), config.clone()).unwrap();
         assert_eq!(read(root.path()).unwrap(), config);
@@ -1936,7 +1936,7 @@ mod continuity_tests {
             .as_str()
             .unwrap()
             .starts_with("http://127.0.0.1:"));
-        assert!(!body.to_string().contains("private-fixture-key"));
+        assert!(!body.to_string().contains("fixture-key"));
         assert!(forge(
             "http://192.0.2.1:8188",
             root.path().to_str().unwrap(),
