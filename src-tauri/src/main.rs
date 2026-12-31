@@ -197,6 +197,7 @@ fn main() {
             deas::native_h3_video_prepare,
             deas::native_h3_video_upload,
             deas::native_h3_refmods,
+            deas::jobs::native_movie_refmod_thumbnails,
             deas::native_dial_catalog,
             deas::native_dial_presets,
             deas::native_dial_preset_load,

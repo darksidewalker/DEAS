@@ -1084,7 +1084,223 @@ pub(crate) const H3_REF2IMG_ROWS_SHAPE_LAW: &str = "Invalid h3Edit.refmods: is a
 #[path = "jobs_output_names.rs"]
 mod output_names;
 
+const MOVIE_APPROVAL_ERROR: &str = "The prepared Movie Maker Director prompt or reference order changed. Prepare the scene again.";
+
+fn validate_movie_graph(intent: &Value, graph: &Value) -> Result<(), String> {
+    let Some(approval) = intent.get("movieApproval") else {
+        return Ok(());
+    };
+    let expected = approval["prompt"].as_str().ok_or(MOVIE_APPROVAL_ERROR)?;
+    let inputs = &graph["D"]["inputs"];
+    if graph["D"]["class_type"] != "MiniMaxH3Director"
+        || inputs["mode"] != "REF2VA"
+        || inputs["builder_state"] != ""
+        || inputs["prompt"].as_str() != Some(expected)
+    {
+        return Err(MOVIE_APPROVAL_ERROR.into());
+    }
+    let timeline: Value = serde_json::from_str(inputs["timeline_data"].as_str().unwrap_or(""))
+        .map_err(|_| MOVIE_APPROVAL_ERROR)?;
+    let media = approval["media"].as_array().ok_or(MOVIE_APPROVAL_ERROR)?;
+    let rows = timeline["items"].as_array().ok_or(MOVIE_APPROVAL_ERROR)?;
+    let mods = approval["refmods"].as_array().ok_or(MOVIE_APPROVAL_ERROR)?;
+    let actual_mods = timeline["refmods"].as_array();
+    let expected_mods: Vec<_> = mods.iter().map(|row| {
+        json!({"slot":row["slot"], "name":crate::jobs_video::refmod_bundle_name(row["name"].as_str().unwrap_or_default()),
+            "enabled":true, "strength":row["strength"], "description":row.get("description").cloned().unwrap_or(json!(""))})
+    }).collect();
+    if rows.len() != media.len()
+        || timeline["prompt_blocks"] != json!([])
+        || (if expected_mods.is_empty() { actual_mods.is_some() } else { actual_mods != Some(&expected_mods) })
+        || rows.iter().zip(media).enumerate().any(|(order, (row, item))| {
+            row["type"] != item["type"]
+                || row["value"] != item["file"]
+                || row["slot"] != item["slot"]
+                || row["order"] != order
+                || row["enabled"] != true
+                || row["media_mode"] != item["mediaMode"]
+                || row["trim_start"] != item["trimStart"]
+                || row["trim_end"] != item["trimEnd"]
+        })
+        || (intent["h3"]["continuity"]["sourceId"].as_str().is_some_and(|id| !id.is_empty())
+            && timeline["continuity"]["continuation_prompt"].as_str() != Some(expected))
+    {
+        return Err(MOVIE_APPROVAL_ERROR.into());
+    }
+    Ok(())
+}
+
+const MOVIE_REFMOD_ERROR: &str = "The Movie Maker RefMod entries do not match the approved visual references. Refresh the RefMod library and prepare the scene again.";
+
+fn approved_refmod_entries(approval: &Value) -> Result<Option<Vec<(String, &Value)>>, String> {
+    let Some(kinds) = approval.get("refmodKinds") else {
+        if approval["refmods"].as_array().is_some_and(|rows| !rows.is_empty()) {
+            return Err(MOVIE_REFMOD_ERROR.into());
+        }
+        return Ok(None);
+    };
+    let kinds = kinds.as_array().ok_or(MOVIE_REFMOD_ERROR)?;
+    let rows = approval["refmods"].as_array().ok_or(MOVIE_REFMOD_ERROR)?;
+    if kinds.len() != rows.len() {
+        return Err(MOVIE_REFMOD_ERROR.into());
+    }
+    let (mut latent_images, mut latent_videos) = (0, 0);
+    let mut entries = Vec::with_capacity(rows.len());
+    for (row, kinds) in rows.iter().zip(kinds) {
+        let name = row["name"].as_str().ok_or(MOVIE_REFMOD_ERROR)?;
+        let members = kinds.as_array().ok_or(MOVIE_REFMOD_ERROR)?;
+        if members.is_empty() {
+            return Err(MOVIE_REFMOD_ERROR.into());
+        }
+        for kind in members {
+            match kind.as_str() {
+                Some("image") => latent_images += 1,
+                Some("video") => latent_videos += 1,
+                _ => return Err(MOVIE_REFMOD_ERROR.into()),
+            }
+        }
+        entries.push((crate::jobs_video::refmod_bundle_name(name), kinds));
+    }
+    let media = approval["media"].as_array().ok_or(MOVIE_REFMOD_ERROR)?;
+    let images = media.iter().filter(|row| row["type"] == "image").count();
+    let videos = media.iter().filter(|row| row["type"] == "video").count();
+    // Count each encoded member in its native lane. Raw-file trim limits stay in validate_h3_media.
+    if images + latent_images > 9
+        || videos + latent_videos > 3
+        || media.len() + latent_images + latent_videos > 12
+    {
+        return Err(MOVIE_REFMOD_ERROR.into());
+    }
+    Ok(Some(entries))
+}
+
+/// Compare the ordered member list with DaSiWa's read-only library before prepare and dispatch.
+async fn check_movie_refmod_library(
+    client: &reqwest::Client,
+    base: &reqwest::Url,
+    approval: &Value,
+) -> Result<(), String> {
+    let Some(entries) = approved_refmod_entries(approval)? else {
+        return Ok(());
+    };
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let library = get(client, base, "dasiwa/refmods").await.map_err(|_| MOVIE_REFMOD_ERROR)?;
+    let rows = library.as_array().ok_or(MOVIE_REFMOD_ERROR)?;
+    for (name, kinds) in entries {
+        let mut matches = rows.iter().filter(|row| row["name"].as_str() == Some(name.as_str()));
+        if !matches.next().is_some_and(|row| &row["kinds"] == kinds) || matches.next().is_some() {
+            return Err(MOVIE_REFMOD_ERROR.into());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn native_movie_refmod_thumbnails(
+    app: tauri::AppHandle,
+    engine: tauri::State<'_, crate::install::Engine>,
+    base_url: Option<String>,
+    names: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use tauri::Manager;
+    if names.len() > 128 {
+        return Err("Too many RefMod thumbnail names".into());
+    }
+    if base_url
+        .as_deref()
+        .is_some_and(|base| LocalModels::owned(&engine, base).is_empty())
+    {
+        return Ok(BTreeMap::new());
+    }
+    let Ok(root) = engine.environment_root() else {
+        return Ok(BTreeMap::new());
+    };
+    let mut roots = vec![root.join("ComfyUI/models")];
+    roots.extend(crate::settings::read(&root)?.models.map(PathBuf::from));
+    let thumbnails = tauri::async_runtime::spawn_blocking(move || {
+        let roots: Vec<_> = roots
+            .iter()
+            .filter_map(|root| {
+                let root = dunce::canonicalize(root).ok()?;
+                let refmods = dunce::canonicalize(root.join("refmods")).ok()?;
+                (refmods.starts_with(root) && refmods.is_dir()).then_some(refmods)
+            })
+            .collect();
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let path = refmod_sidecar(&roots, &name)?;
+                Some((name, path.to_str()?.to_owned()))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    })
+    .await
+    .map_err(|_| "RefMod thumbnail lookup stopped")?;
+    let scope = app.asset_protocol_scope();
+    Ok(thumbnails
+        .into_iter()
+        .filter(|(_, path)| scope.is_allowed(path))
+        .collect())
+}
+
+fn refmod_sidecar(roots: &[std::path::PathBuf], name: &str) -> Option<std::path::PathBuf> {
+    if !model_name(name) {
+        return None;
+    }
+    let stem = crate::jobs_video::refmod_bundle_name(name);
+    if stem.is_empty() {
+        return None;
+    }
+    for root in roots {
+        let bundle = root.join(format!("{stem}.safetensors"));
+        let Ok(bundle) = dunce::canonicalize(bundle) else {
+            continue;
+        };
+        if !bundle.starts_with(root) || !bundle.is_file() {
+            continue;
+        }
+        // The first local bundle by this name wins, even without an image.
+        for extension in ["png", "jpg", "jpeg", "webp", "PNG", "JPG", "JPEG", "WEBP"] {
+            let candidate = root.join(format!("{stem}.{extension}"));
+            let Ok(path) = dunce::canonicalize(candidate) else {
+                continue;
+            };
+            if path.parent() == bundle.parent() && path.starts_with(root) && path.is_file() {
+                return Some(path);
+            }
+        }
+        return None;
+    }
+    None
+}
+
 pub(crate) fn compile(i: &Value) -> Result<Value, String> {
+    if let Some(approval) = i.get("movieApproval") {
+        let prompt = approval["prompt"].as_str().ok_or(MOVIE_APPROVAL_ERROR)?;
+        if i["recipeId"] != "video-generation"
+            || i["family"] != "minimax-h3"
+            || i["h3"]["mode"] != "REF2VA"
+            || i["positivePrompt"] != prompt
+            || !prompt.starts_with("subject_definitions:\n")
+            || prompt.chars().count() > 7000
+            || !approval["media"].is_array()
+            || approval["media"] != i["h3"]["media"]
+            || !approval["refmods"].is_array()
+            || i["h3"].get("refmods").cloned().unwrap_or(json!([])) != approval["refmods"]
+        {
+            return Err(MOVIE_APPROVAL_ERROR.into());
+        }
+        approved_refmod_entries(approval)?;
+        let mut recipe = i.clone();
+        recipe.as_object_mut().unwrap().remove("movieApproval");
+        let graph = compile(&recipe)?;
+        validate_movie_graph(i, &graph)?;
+        return Ok(graph);
+    }
     if i.get("nameStages").is_some() {
         return output_names::compile(i);
     }
@@ -3694,6 +3910,12 @@ impl Jobs {
         // input off the card (the door mirrors this in `fill_plane::check_pairing_laws`).
         crate::jobs::check_input_canvas(input_root, &intent)?;
         let mut graph = compile(&intent)?;
+        if intent["movieApproval"]["refmods"].as_array().is_some_and(|rows| !rows.is_empty()) {
+            if let Err(error) = check_movie_refmod_library(&client()?, &base, &intent["movieApproval"]).await {
+                crate::logs::push(crate::logs::Source::Deas, "WARN: Movie Maker Director refused changed or unreadable RefMod entries during prepare");
+                return Err(error);
+            }
+        }
         // The full-path intent/graph an automatic activation replaced (restored below when the
         // backend lacks the streamed post saver, which a backend restart installs).
         let mut auto_full: Option<(Value, Value)> = None;
@@ -4311,6 +4533,10 @@ impl Jobs {
             }
             if plan.consumed {
                 return Err("This native plan was already submitted; retries are forbidden".into());
+            }
+            if let Err(error) = validate_movie_graph(&plan.intent, &plan.graph) {
+                crate::logs::push(crate::logs::Source::Deas, &format!("WARN: Movie Maker Director validation refused plan {plan_id}"));
+                return Err(error);
             }
             plan.local_models.validate()?;
             plan.consumed = true;

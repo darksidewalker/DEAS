@@ -306,6 +306,22 @@ pub fn problem(m: &Value) -> Option<&'static str> {
     if !positive(o.get("targetSeconds")) {
         return Some("bad target length");
     }
+    let mut cast = HashSet::new();
+    let mut owned_mods = HashSet::new();
+    if let Some(identities) = o.get("cast") {
+        if !identities.as_array().is_some_and(|rows| {
+            rows.len() <= 32 && rows.iter().all(|person| {
+                person["id"].as_str().is_some_and(|id| id_ok(id) && cast.insert(id))
+                    && person["name"].as_str().is_some_and(|name| !name.trim().is_empty() && name.chars().count() <= 80)
+                    && person.get("refmods").is_none_or(|mods| mods.as_array().is_some_and(|mods| {
+                        mods.len() <= 8 && mods.iter().all(|name| name.as_str().is_some_and(|name|
+                            !name.trim().is_empty() && name.chars().count() <= 300 && owned_mods.insert(name)))
+                    }))
+            })
+        }) {
+            return Some("bad movie identities");
+        }
+    }
     if let Some(pool) = o.get("media") {
         let ok = pool.as_array().is_some_and(|a| {
             let paths: HashSet<&str> = a.iter().filter_map(|x| x["path"].as_str()).collect();
@@ -625,7 +641,7 @@ pub fn problem(m: &Value) -> Option<&'static str> {
     (done != deps.len()).then_some("dependency cycle")
 }
 
-fn parse(text: &str) -> Result<Value, String> {
+pub(crate) fn parse(text: &str) -> Result<Value, String> {
     if text.len() > MAX_BYTES {
         return Err("MOVIE_TOO_LARGE".into());
     }

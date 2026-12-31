@@ -2,6 +2,8 @@
 
 ## 0.4.38 (unreleased)
 
+- **Added: deterministic H3 dialogue approval (benabar).** `movieApproval` intents are re-validated against the compiled graph at prepare and dispatch (prompt, media order, RefMod kinds/budgets, continuity), with an isolated test profile (`isolated_test.rs`) and RefMod thumbnail lookup for the media gallery.
+
 - **Added: bound Director prompt contract (benabar).** Cast-bound H3 scenes compile through one native contract — `directorTakes` in chain and single-shot hand-overs, `boundContext`/`approvedBoundPrompt` seals, planner `activeCast`/`characterId`/`voiceover`, and locked-dialogue protection in `reviseItem`.
 
 - **Added: Movie Maker character identities and structured dialogue (benabar).** Cast catalog with identity-owned RefMods, per-media owner assignment, and an H3 dialogue editor (shots, timed actions, speakers, voice-over, line locking) wired into MovieMaker — the existing one-button MovieGuide flow is unchanged.

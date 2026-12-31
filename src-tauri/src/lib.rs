@@ -114,6 +114,7 @@ pub use tve_finish::{
     native_tve_finish_status, native_tve_save_sound,
 };
 pub mod movie_store;
+pub mod isolated_test;
 pub mod music_source;
 pub(crate) mod ram_reserve;
 pub mod recipe_prerequisites;

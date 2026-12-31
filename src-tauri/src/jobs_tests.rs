@@ -2410,6 +2410,57 @@ fn h3_regenerate_prepare_nodes(intent: &Value) -> Value {
     all
 }
 
+pub(crate) async fn capture_h3_prompt_post(intent: Value) -> Value {
+    use tokio::sync::mpsc::{error::TryRecvError, unbounded_channel};
+
+    let _gate = crate::resources::fence_test_gate();
+    let info = h3_regenerate_prepare_nodes(&intent);
+    let refmods: Vec<_> = approved_refmod_entries(&intent["movieApproval"]).unwrap().into_iter()
+        .flatten().map(|(name, kinds)| json!({"name":name,"kinds":kinds})).collect();
+    let expects_library = !refmods.is_empty();
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let backend_reads = reads.clone();
+    let (sent, mut received) = unbounded_channel();
+    let (base, task) = server(move |path, body| match path.as_str() {
+        "GET /comfy/dasiwa/refmods HTTP/1.1" => {
+            backend_reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (200, json!(refmods).to_string())
+        }
+        "GET /comfy/api/object_info HTTP/1.1" | "GET /comfy/object_info HTTP/1.1" => (200, info.to_string()),
+        "POST /comfy/prompt HTTP/1.1" => {
+            sent.send(body).unwrap();
+            (
+                200,
+                json!({"prompt_id":PROMPT_ID,"number":0,"node_errors":{}}).to_string(),
+            )
+        }
+        _ => panic!("unexpected fixture request: {path}"),
+    })
+    .await;
+    let jobs = Jobs::default();
+    let plan = jobs.prepare(base, intent).await.expect("prepare H3 take");
+    let id = plan["id"].as_str().unwrap().to_owned();
+    assert!(matches!(received.try_recv(), Err(TryRecvError::Empty)));
+    assert!(jobs
+        .submit(id.clone(), false)
+        .await
+        .unwrap_err()
+        .contains("confirmation"));
+    assert!(matches!(received.try_recv(), Err(TryRecvError::Empty)));
+    let job = jobs.submit(id.clone(), true).await.expect("submit H3 take");
+    assert_eq!(job["promptId"], PROMPT_ID);
+    let captured = received.try_recv().expect("received the authorized POST");
+    assert_eq!(captured["prompt"], plan["graph"], "native prepared graph");
+    assert!(jobs.submit(id, true).await.is_err(), "a plan is single-use");
+    assert!(
+        matches!(received.try_recv(), Err(TryRecvError::Empty)),
+        "only one authorized POST"
+    );
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), if expects_library { 2 } else { 0 });
+    task.abort();
+    captured
+}
+
 #[tokio::test]
 async fn h3_stream_prepare_requires_its_actual_lazy_saver_not_the_rgb_gate() {
     let mut intent = crate::jobs_video::tests::h3();
@@ -10081,4 +10132,41 @@ async fn an_exact_size_reaches_the_savers_and_needs_the_updated_backend() {
     }
     i["exactSize"]["height"] = json!(1000);
     assert!(compile(&i).unwrap_err().contains("exactSize"));
+}
+
+#[tokio::test]
+async fn movie_director_accepts_unchanged_approved_intents_and_refuses_tampering() {
+    // When supplied, these are the exact intents captured by the Movie Maker
+    // and Workbench interface regression at the IPC boundary.
+    let intents = if let Some(path) = std::env::var_os("DEAS_MOVIE_DIRECTOR_UI_CAPTURE") {
+        serde_json::from_slice::<Vec<Value>>(&std::fs::read(path).unwrap()).unwrap()
+    } else {
+        let mut intent = crate::jobs_video::tests::h3();
+        let prompt = "subject_definitions:\n<Subject 1> is Mara.\n\nsummary:\nMara waits.\n\nretention_analysis:\nKeep the setting.\n\ndetailed_description:\n<Subject 1> (S1) says: <d>[French] On y va.</d>\n\noverall_soundscape:\nRain.\n\nnon_diegetic_music:\nN/A";
+        let media = json!([{"type":"image","file":"deas-inputs/mara.png","slot":0}]);
+        intent["positivePrompt"] = json!(prompt);
+        intent["h3"]["mode"] = json!("REF2VA");
+        intent["h3"]["references"] = json!([]);
+        intent["h3"]["media"] = media.clone();
+        intent["movieApproval"] = json!({"prompt":prompt,"media":media,"refmods":[]});
+        vec![intent]
+    };
+    assert!(!intents.is_empty());
+    for (index, intent) in intents.into_iter().enumerate() {
+        let approved = intent["movieApproval"]["prompt"].clone();
+        let mut altered = intent.clone();
+        altered["positivePrompt"] = json!("Rewritten without approval");
+        assert!(compile(&altered).unwrap_err().contains("again"));
+        let mut altered = intent.clone();
+        altered["h3"]["media"][0]["file"] = json!("deas-inputs/different.png");
+        assert!(compile(&altered).unwrap_err().contains("again"));
+        if intent["h3"]["continuity"]["sourceId"].as_str().is_some_and(|id| !id.is_empty()) {
+            let mut altered = intent.clone();
+            altered["h3"]["continuity"]["action"] = json!("Changed raccord");
+            assert!(compile(&altered).unwrap_err().contains("again"));
+        }
+        let post = capture_h3_prompt_post(intent).await;
+        assert_eq!(post["prompt"]["D"]["inputs"]["prompt"], approved);
+        println!("MOVIE_UI_DIRECTOR_CAPTURE {}", json!({"step":index,"director":post["prompt"]["D"]}));
+    }
 }

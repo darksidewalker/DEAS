@@ -577,7 +577,7 @@ fn resolve_local(root: &Path, id: &str) -> Result<std::path::PathBuf, String> {
     }
     Ok(actual)
 }
-async fn remote_models(config: &LlmConfig) -> Result<Vec<Model>, String> {
+pub(crate) async fn remote_models(config: &LlmConfig) -> Result<Vec<Model>, String> {
     if config.provider == Provider::Local {
         return Ok(vec![]);
     }
@@ -1303,7 +1303,7 @@ impl Drop for Cancellable {
 }
 /// Runs `work` until it ends or `native_llm_cancel` names its id. Dropping the work closes the
 /// connection to an LLM server and ends the local worker (`kill_on_drop`), which frees the model.
-async fn cancellable<T>(
+pub(crate) async fn cancellable<T>(
     id: Option<String>,
     work: impl std::future::Future<Output = Result<T, String>>,
 ) -> Result<T, String> {
@@ -1620,7 +1620,17 @@ pub(crate) async fn forge(
     base_url: &str,
     root: &str,
     route: &str,
+    body: Value,
+) -> Result<Value, String> {
+    forge_with_config(base_url, root, route, body, None).await
+}
+
+pub(crate) async fn forge_with_config(
+    base_url: &str,
+    root: &str,
+    route: &str,
     mut body: Value,
+    config: Option<&LlmConfig>,
 ) -> Result<Value, String> {
     let path = forge_route(route)?;
     if !body.is_object() {
@@ -1660,7 +1670,10 @@ pub(crate) async fn forge(
         }
         body = json!({"model":model,"path":path,"request_id":id});
     }
-    body["settings"] = forge_settings(&read(Path::new(root))?);
+    body["settings"] = match config {
+        Some(config) => forge_settings(config),
+        None => forge_settings(&read(Path::new(root))?),
+    };
     let url = crate::validate_base_url(base_url)?
         .join(path)
         .map_err(|_| "Invalid backend URL")?;

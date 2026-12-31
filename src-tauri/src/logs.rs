@@ -320,9 +320,11 @@ pub fn native_logs_movie_notice(operation: String) {
         "join-cancelled" => (7, "INFO: Movie Maker assembly: the join was stopped"),
         "submission-stale" => (8, "WARN: Movie Maker step preparation: the plan changed while this step was being prepared, so nothing was submitted"),
         "join-fallback" => (9, "WARN: Movie Maker assembly: the backend join did not make the film; the clips were stitched natively with FFmpeg instead"),
+        "director-validation-blocked" => (10, "WARN: Movie Maker Director validation: structured prompt or references refused during preparation"),
+        "director-run-blocked" => (11, "WARN: Movie Maker Director submission: the structured take could not be submitted"),
         _ => return,
     };
-    static LAST: Mutex<[Option<std::time::Instant>; 10]> = Mutex::new([None; 10]);
+    static LAST: Mutex<[Option<std::time::Instant>; 12]> = Mutex::new([None; 12]);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if last[slot].is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
         return;
