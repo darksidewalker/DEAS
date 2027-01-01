@@ -173,4 +173,4 @@ Binding for everything reachable over the network in server mode ([decisions Q27
 **Evidence**
 
 - Each rule needs a negative test: the forbidden request is sent and refused. Cover foreign Origin and Host, missing and expired sessions, path traversal and symlinks, unlisted commands, metadata addresses and unsafe start settings.
-- A separate security review of the finished slice comes before documentation calls public exposure supported. Until then it is experimental.
+- No separate security audit: DEAS is a personal app for AI, not a security product (owner, 2027-01-01). The tests above are the evidence.

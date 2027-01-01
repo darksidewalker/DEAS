@@ -82,8 +82,8 @@ MiniMax H3, Wan and LTX video, up to real 1080p and 4K, with a Fast setting that
 <img src="assets/readme/icons/wizards.svg" width="56" align="left" hspace="10" alt="">
 
 **[Dark Wizards](docs/DARK-WIZARDS.md)**<br>
-Replace a person or object, turn an idea or a song into a film, compare models and settings in a grid, or give a picture a new mood.<br>
-<sub>[Replace](docs/DARK-WIZARDS.md#replace) · [Movie Maker](docs/DARK-WIZARDS.md#movie-maker) · [Grid](docs/DARK-WIZARDS.md#grid) · [Mood](docs/DARK-WIZARDS.md#mood)</sub>
+Replace a person or object, turn an idea or a song into a film, copy a movement from a video to your own characters, compare models and settings in a grid, or give a picture a new mood.<br>
+<sub>[Replace](docs/DARK-WIZARDS.md#replace) · [Movie Maker](docs/DARK-WIZARDS.md#movie-maker) · [Grid](docs/DARK-WIZARDS.md#grid) · [Mimic](docs/DARK-WIZARDS.md#mimic) · [Mood](docs/DARK-WIZARDS.md#mood)</sub>
 
 </td>
 </tr>
@@ -145,8 +145,8 @@ Upscales, refines, joins and exports your videos on your own card, one after ano
 <img src="assets/readme/icons/backend.svg" width="56" align="left" hspace="10" alt="">
 
 **[Backend](docs/BACKEND.md)**<br>
-Installs, starts and updates the whole ComfyUI environment for CPU, NVIDIA or AMD, on Linux and Windows.<br>
-<sub>[Guide](docs/BACKEND.md) · [App updates](docs/APP-UPDATES.md)</sub>
+Installs, starts and updates the whole ComfyUI environment for CPU, NVIDIA or AMD, on Linux and Windows. Or uses the graphics card of another PC.<br>
+<sub>[Guide](docs/BACKEND.md) · [Another machine](docs/BACKEND.md#generate-on-another-machine) · [App updates](docs/APP-UPDATES.md)</sub>
 
 </td>
 </tr>
@@ -233,7 +233,7 @@ Eight languages, eight built-in themes and [theme packs](docs/THEME-PACKS.md) yo
 </table>
 
 > [!NOTE]
-> **0.4, feature phase.** See [current status, open acceptance gates and gaps](docs/PLAN.md) — most features ship as code, while real-GPU, native-Linux and Windows acceptance is still tracked per item, and a few features await prioritization.
+> **0.5, feature phase.** See [current status, open acceptance gates and gaps](docs/PLAN.md) — most features ship as code, while real-GPU, native-Linux and Windows acceptance is still tracked per item, and a few features await prioritization.
 
 ---
 
@@ -291,7 +291,8 @@ artifacts\deas-windows-x86_64.exe
 | Browse/download resources and authorize providers | [Library](docs/LIBRARY.md) |
 | Manage the owned backend, startup settings, folders and language | [Backend](docs/BACKEND.md) |
 | Update the DEAS application | [App updates](docs/APP-UPDATES.md) |
-| Run DEAS as a server and use it in the browser (experimental) | [Server](docs/SERVER.md) |
+| Generate on the graphics card of another PC | [Another machine](docs/BACKEND.md#generate-on-another-machine) |
+| Run DEAS as a server and use it in the browser | [Server](docs/SERVER.md) |
 | Use the original workflow editor or import embedded workflows | [Comfy](docs/COMFY.md) |
 | Inspect/export diagnostic logs | [Logs](docs/LOGS.md) |
 | Develop or extend DEAS | [Project rules](docs/PROJECT-RULES.md), [ComfyUI rules](docs/COMFYUI-RULES.md), [development](docs/DEVELOPMENT.md) |

@@ -1,12 +1,13 @@
 # DEAS documentation
 
-**Current version: 0.4.38 (unreleased) — Feature phase.** The basic beta milestone is complete; platform/model limitations and open acceptance gates still apply. See [the plan](PLAN.md).
+**Current version: 0.5.0 (unreleased) — Feature phase.** The basic beta milestone is complete; platform/model limitations and open acceptance gates still apply. See [the plan](PLAN.md).
 
 ## Current gaps (2026-12-28)
 
 What is *not* finished, summarized from [the plan](PLAN.md) — the plan stays the single source of truth:
 
-- **Server mode is experimental.** B-01a–e are implemented and merged locally (2026-12-28): `deas-server` runs the same services and interface in the browser, also as a container prepared for RunPod. The independent security review (B-01f) is open; RunPod itself, Windows and Docker Desktop are not tried yet. See [Server](SERVER.md) and [the plan](PLAN.md#b-01--host-owned-remote-browser-interface-and-deas-api).
+- **Server mode:** `deas-server` runs the same services and interface in the browser, also as a container. RunPod itself, Windows and Docker Desktop are not tried yet. See [Server](SERVER.md).
+- **Generate on another machine:** the interface here, the graphics card in another PC. Tried with Linux in front of Windows. See [the guide](BACKEND.md#generate-on-another-machine).
 - **Acceptance gates are the largest open block.** Most features ship as code, but formal acceptance — real GPU runs on an isolated backend, native Linux (WebKitGTK/libmpv) and Windows (WebView2) click-throughs — is still tracked per item. Measured evidence that exists lives in the [verification journal](VERIFICATION.md); everything else is fixture-verified only.
 - **Windows acceptance is partly blocked by hardware.** The Windows test PC (16 GB VRAM / 32 GB RAM) cannot hold the models several H3/image acceptance items need (Hi-Res Regenerate, paired-video, Stop-selected/all, model checks); those halves are deferred, not dropped. GGUF-on-Windows additionally has a known loader shape mismatch under investigation (pinned ComfyUI-GGUF interaction).
 - **Not implemented, waiting for owner priority:** user-defined recipe profiles (MD-06), split diffusion models (MD-07), Ctrl+F find (UX-14), deferred refine from saved drafts (V-20 — designed 2026-12-08; first slice requested in [issue #96](https://github.com/darksidewalker/DEAS/issues/96)), plugin platform (PL-03), and the ported-tool proposals R-03…R-05.

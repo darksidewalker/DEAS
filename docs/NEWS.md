@@ -1,9 +1,10 @@
 # News
 
-## 0.4.38 (unreleased)
+## 0.5.0 (unreleased)
 
-- **DEAS as a server, experimental.** The same interface in your browser, without a desktop window — also as a container, prepared for RunPod. One password, one person. The security review is still open, so keep it behind an SSH tunnel for now. See [Server](SERVER.md).
-- **Mimics.** Throw a video in, get its movement out: your own characters move the same way, without copying the person, clothes or room. Nothing is trained. Needs node pack 0.5.96 (**Backend → Upgrade**).
+- **Generate on another machine.** DEAS on your desk, the graphics card in another PC: pair once with a short code, then Studio shows the models of that PC and saves the results here. Needs 0.5.0 on both. See [the guide](BACKEND.md#generate-on-another-machine).
+- **DEAS as a server.** The same interface in your browser, without a desktop window — also as a container, prepared for RunPod. One password, one person. RunPod itself is not tried yet. See [Server](SERVER.md).
+- **Mimics.** Throw a video in, get its movement out: your own characters move the same way, without copying the person, clothes or room. Nothing is trained. People stay whole, also behind something bright or fast. Needs node pack 0.5.97 (**Backend → Upgrade**).
 - **Inpaint takes any picture size**, for example 1920×1080. The saved picture keeps exactly its size.
 - **Seamless chains go on from the first changed scene** instead of starting over, and *Make from here* makes a scene and the ones after it.
 - **Exact sizes in more places:** the Grid wizard, saved clips, projects and the Agent API.

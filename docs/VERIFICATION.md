@@ -9,13 +9,13 @@ Interface: Linux, debug build of `release/0.5.0` in an invisible session, driven
 - **Found on the way, all fixed:** pairing locked itself and froze DEAS; the setup sent the choice to nobody and installed a local ComfyUI; the address was never given to Studio; the code was attached to one kind of request only; the PC's own window was locked out; a backend open to the network was taken for a foreign one and stopped; its port changed with every start; with the HTTPS option it could not start at all (option removed); models were only names without a family; two lists at once lost files.
 - **Gates.** Rust desktop 2,996 passed, server tests of the touched areas 289, Clippy clean for Linux, server and Windows; core 451; interface 3,457; layout passed.
 
-## Mimic recognition and the pairing code (0.4.38, 2027-01-01)
+## Mimic recognition and the pairing code (0.5.0, 2027-01-01)
 
 - **Recognition.** The node itself (`complete_people`) run on the Windows test PC with the real models and `person:16`, seven clips: same numbers as the prototype below; the fighter's area jumps fall from 4.7 to 2.4 %, the other clips lose at most 0.01 %. Extra time 16 to 27 s for 124 or 158 frames, on top of 27 to 34 s. Pack tests `test_mimic.py` 13 passed. DEAS builds the graph with it only for a pack that lists the input (test in `jobs_mimic_tests.rs`). **Not run:** the wizard as a whole with this pack.
 - **Pairing.** The announcement holds only `deas`, `port`, `tls`; the address is taken from the sender. Tests: no code in it, a faked address or token is ignored, a code is found again however it is typed; the setup leaves the code field empty. **Not run:** two real machines.
 - **Gates.** Rust desktop 2,996 passed, Clippy clean for desktop and server, server tests of the touched areas 232 passed; core 451; interface 3,451 of 3,452, the one in `Forge.test.tsx` passes alone (twice) and is not touched here; layout passed. The first commit alone: 2,990 passed, two tests of stopping a process failed at the lowest CPU priority and passed at the normal one.
 
-## Mimic recognition prototype and the open gates (0.4.38, 2027-01-01)
+## Mimic recognition prototype and the open gates (0.5.0, 2027-01-01)
 
 Uncommitted working tree. Model runs on the Windows test PC (16 GB NVIDIA card), the rest on the CPU of the Linux host. Nothing was rendered with H3.
 
@@ -25,7 +25,7 @@ Uncommitted working tree. Model runs on the Windows test PC (16 GB NVIDIA card),
 - **Recognition (V-21a).** Seven clips of 124 or 158 frames. People at SAM 3.1 threshold 0.8: of all tracks those of the main figures lie 92 to 100 % inside what BiRefNet keeps, a giant behind the fighter 80 %, all others 3 % or less; the limit is 50 %. The fighter gets back head, torso, legs and hair in the frames around every fault (56 to 157; an earlier version looked at on every frame from 61 to 157, the final one on 32 of the worst); explosions of up to three frames go; her area jumps from frame to frame by 2.4 instead of 4.7 % of the picture. In the two dances missing arms come back. Elf, biker, cat and solo: at most 0.01 % of the picture is lost. Extra time for 158 frames: 16 to 24 s for the people, up to 2 s for the rest.
 - **What stays wrong.** An explosion of four frames (112 to 115) is kept, some blade tips and one toe are clipped for a frame, and where neither model sees the fighter (116) she is missing.
 
-## Server, container, split deployment and the stuck Mimic (0.4.38, 2026-12-31)
+## Server, container, split deployment and the stuck Mimic (0.5.0, 2026-12-31)
 
 Uncommitted working tree on top of `8f527b12`. One Linux host with a 32 GB NVIDIA card, rootless Podman. No video was rendered; existing clips were read.
 
@@ -37,7 +37,7 @@ Uncommitted working tree on top of `8f527b12`. One Linux host with a 32 GB NVIDI
 - **Interface.** Typecheck; Mimic, server modules and setup 171 passed. Core 450 of 451: the duplicate `find.*` texts were there before (fixed 2027-01-01, see above). **Not run:** the full interface suite, layout gate, a native click, Windows.
 - **Automatic recognition, baseline** (*Everything*, scenes elf, biker, fighter, cat; 158 frames, 63 s each): whole and steady for elf, biker and cat, also over hard cuts. The fighter loses head and torso while a glowing blade covers her, and later her legs. The fault is parts that drop out, not wrong things found. Looked at on every 20th frame only. SAM 3.1 *person* tracks of the same clips take 8 to 15 s; at threshold 0.5 they also report up to 8 people where there is one, so they cannot be added unfiltered.
 
-## Inpaint on pictures of any size (0.4.38, 2026-12-28)
+## Inpaint on pictures of any size (0.5.0, 2026-12-28)
 
 A picture off the model's grid is sent with an `inpaintCrop` of the whole picture and the next grid size as target. Beside a crop, both compilers and the Agent API door no longer hold the source's size to a grid; conditioning nodes get that size rounded up. No GPU run and no click in the real app.
 
@@ -47,7 +47,7 @@ A picture off the model's grid is sent with an `inpaintCrop` of the whole pictur
 - **Gates:** typecheck, core 422, interface 3,416, layout, Clippy, Rust serial 2,914.
 - **Open:** a real masked run at 1920×1080, native clicks on Linux and Windows.
 
-## A chain goes on from its first changed scene (UX-22d4b2, 0.4.38, 2026-12-27)
+## A chain goes on from its first changed scene (UX-22d4b2, 0.5.0, 2026-12-27)
 
 `src/lib/movieChainResume.ts` finds the checkpoints of the finished scenes, `chainHandoff` pins them in the chain's Continuity plan, and Generate starts at the first step without a clip. No GPU run and no click in the real app.
 
@@ -57,7 +57,7 @@ A picture off the model's grid is sent with an `inpaintCrop` of the whole pictur
 - **Gates:** typecheck, core and interface tests (3,402), layout gate, Clippy. Rust serial: 2,896 passed; two Python shutdown timing tests of `backend::tests` failed while the interface tests ran beside them and passed alone twice.
 - **Open:** a real run (is the join to a kept clip as good as in one run?), native Linux and Windows clicks.
 
-## Mimics (V-21, 0.4.38, 2026-12-28)
+## Mimics (V-21, 0.5.0, 2026-12-28)
 
 Node pack 0.5.96 (working tree, not published), owned Core `42fcf290e`, throwaway backend on a 32 GB graphics card. H3 runs: v6 GXS3 ref2v-blend turbo INT8, 8 steps, 1152×640, 124 frames, through the Director as DEAS compiles it.
 
@@ -75,7 +75,7 @@ Node pack 0.5.96 (working tree, not published), owned Core `42fcf290e`, throwawa
 - **Gates:** core 423; interface 3,411 of 3,413, one passed alone, one (`a stored mode i2i`) fails now and then without this change too; native 2,910; Clippy; layout; Chromium at 1400 and 560 pixels in English and German.
 - **Open:** native clicks on Linux and Windows, model download from the wizard, 14 s, character pictures beside a Mimic, other movements.
 
-## Exact sizes in Grid, saved clips, projects and the Agent API (P-10, 0.4.38, 2026-12-28)
+## Exact sizes in Grid, saved clips, projects and the Agent API (P-10, 0.5.0, 2026-12-28)
 
 - **Interface** (`Workbench.exactSize.test.tsx`, `Workbench.drafts.test.tsx`, `tests/grid.test.ts`): an off-grid size of a grid cell is sent with `exactSize`; the grid's signature differs for the same canvas saved at 1,080 lines and is unchanged for older grids; a saved 1920×1088 clip is finished at 1920×1080 and a 1152×672 one stays; a project brings 1920×1080 back, is not marked as changed by opening it, and saves it again.
 - **Native:** `exact_size::apply` reaches both files of a saved clip's finish (result and Original); a project with a size that does not fit its canvas is refused; the Agent API refuses 1,000, 1,081 and 1,090 lines on a 1,088 canvas by name.
@@ -93,7 +93,7 @@ Node pack 0.5.96 (working tree, not published), owned Core `42fcf290e`, throwawa
 - **Blender half:** a synthetic animated figure went through GLB import, floor, three cameras and FFmpeg (Blender's Python module, Cycles on the CPU): 22 frames in, 22 frames at 24 fps out.
 - **Arithmetic:** lengths follow 17k + 5; the chosen size stays under the RefMod export's 1 GiB for four shapes and lengths (5.2 s: 640×352).
 
-## DEAS as a server (B-01a–e, 0.4.38, 2026-12-28)
+## DEAS as a server (B-01a–e, 0.5.0, 2026-12-28)
 
 Merged locally into `main` (`52f50379`); not pushed, not released. `deas-server` runs the same Rust services without a window, GTK or WebView; the `desktop` and `server` features exclude each other, and `src-tauri/headless` stands in for the Tauri crate in the server build. The first start creates the data folder before the log is attached, so the first session is saved too.
 
@@ -7620,8 +7620,8 @@ remains open.
 - **Windows real runs** (`deas.exe` `6131cfcc…`, Qwen Image 2.1 Turbo, SAM 3.1, same street picture and seed as the 0.3.18 entry): SAM car mask 10.10 % of the frame → uploaded inpaint mask 14.71 %, the SAM mask fully inside it, ring distance max 33.9 px / mean 16.3 px, every pixel within 30 px covered (bottom clipped by the frame). Result `12-27-17…png` (`6525f4e5…`): the car is replaced by bicycles standing on the street, no car silhouette; mean absolute change inside the SAM mask 71.3, in the grown ring 24.2, beyond 40 px 0.000 (a dark smudge remains on the asphalt under the former car). Masked method + dog object → routed note shown, reference edit ran (15.9 s, `12-27-32…png` `78eefa84…`): the dog stands where the car was. Two-part *the red car, the shop sign* → both grown masks get the one prompt *a blue bicycle*, which put bicycle parts across the shop front (`12-27-57…png` `8dad12e7…`) — recorded as an open decision in PLAN.
 ### Dark Wizards: off-grid crop to the model grid (UX-22, 0.3.25)
 
-- **Implemented (CPU/fixture verified).** When the masked method's picture to change is off the inpaint grid (`editGrid`: family `multiple`, 32 for Qwen with references), `src/features/wizards/DarkWizards.tsx` offers `[data-wizard-grid-copy]` *Crop to W×H*. `src/lib/wizards.ts::gridCrop` floors each edge to the grid and centres the rectangle (`x = ⌊(w − W)/2⌋`, same for y); it returns nothing for an on-grid picture or when the trimmed size fails `validCanvas`, and the wizard then names the picture as too small. The crop is drawn from a `fetch(src)` blob through `createImageBitmap` (the asset protocol never taints the canvas — same pattern as `imageEditor.ts`) with `drawImage(bitmap, x, y, W, H, 0, 0, W, H)`, i.e. no scaling, encoded as PNG and saved by the then-new `native_media_save_derived(bytes, name)` (removed on purpose in 0.4.38; the any-size inpaint above no longer needs it) (`src-tauri/src/media_intake.rs::derived_into`: image-only sniff, 64 MiB bound, `clean_stem` name, no-clobber `publish` into the owned Input root, central-Logs `copy-in` line; allowed in `permissions/media.toml`). The saved file replaces the picture to change through the wizard's ordinary `describeMedia` path; the original file is never opened for writing. Generate's own `studio.editor.sourceSize` gate is unchanged — the crop only gives it an on-grid picture.
-- **Tests:** `src/features/wizards/DarkWizards.test.tsx` — SDXL (grid 64), 1000×600: note names 64 px, button reads *Crop to 960×576*, `drawImage` called once with `[bitmap, 20, 12, 960, 576, 0, 0, 960, 576]`, bitmap closed, the then-new `native_media_save_derived` (removed in 0.4.38) gets name `street-grid-960x576` and the PNG bytes, the new picture replaces B, the note disappears after its 960×576 load, and the hand-over carries `/in/street-grid-960x576.png`; 60×900 → *too small*, no button. Rust `media::intake::tests::derived_pictures_get_a_clean_name_and_never_overwrite` (path separators/dots cleaned, `-2` on a second save, stays in the root, non-picture bytes refused).
+- **Implemented (CPU/fixture verified).** When the masked method's picture to change is off the inpaint grid (`editGrid`: family `multiple`, 32 for Qwen with references), `src/features/wizards/DarkWizards.tsx` offers `[data-wizard-grid-copy]` *Crop to W×H*. `src/lib/wizards.ts::gridCrop` floors each edge to the grid and centres the rectangle (`x = ⌊(w − W)/2⌋`, same for y); it returns nothing for an on-grid picture or when the trimmed size fails `validCanvas`, and the wizard then names the picture as too small. The crop is drawn from a `fetch(src)` blob through `createImageBitmap` (the asset protocol never taints the canvas — same pattern as `imageEditor.ts`) with `drawImage(bitmap, x, y, W, H, 0, 0, W, H)`, i.e. no scaling, encoded as PNG and saved by the then-new `native_media_save_derived(bytes, name)` (removed on purpose in 0.5.0; the any-size inpaint above no longer needs it) (`src-tauri/src/media_intake.rs::derived_into`: image-only sniff, 64 MiB bound, `clean_stem` name, no-clobber `publish` into the owned Input root, central-Logs `copy-in` line; allowed in `permissions/media.toml`). The saved file replaces the picture to change through the wizard's ordinary `describeMedia` path; the original file is never opened for writing. Generate's own `studio.editor.sourceSize` gate is unchanged — the crop only gives it an on-grid picture.
+- **Tests:** `src/features/wizards/DarkWizards.test.tsx` — SDXL (grid 64), 1000×600: note names 64 px, button reads *Crop to 960×576*, `drawImage` called once with `[bitmap, 20, 12, 960, 576, 0, 0, 960, 576]`, bitmap closed, the then-new `native_media_save_derived` (removed in 0.5.0) gets name `street-grid-960x576` and the PNG bytes, the new picture replaces B, the note disappears after its 960×576 load, and the hand-over carries `/in/street-grid-960x576.png`; 60×900 → *too small*, no button. Rust `media::intake::tests::derived_pictures_get_a_clean_name_and_never_overwrite` (path separators/dots cleaned, `-2` on a second save, stays in the root, non-picture bytes refused).
 - **Gates:** `npm run typecheck`, `npm run test:core`, `npm run test:ui` (11 failures under full-suite load, all in the known load-sensitive Workbench H3/IPC fixtures and one Forge test; the 7 files pass alone, 411/411), `npm run build`, `npm run test:layout` (failed at first on the unchanged base as well: its strict IPC fixture did not answer `native_window_read` (0.3.22) and `native_backend_gpus` (0.3.21); `tools/verify_workspace_layout.py` now answers them with the default start mode and a single-GPU `null`, after which it passes), `cargo clippy --all-targets -- -D warnings`, Rust lib suite with a private `TMPDIR` (2035 passed; the two timing-sensitive `backend::tests` shutdown tests failed while the layout gate loaded the machine and pass alone), rustfmt on the touched files, `git diff --check`.
 - **Not covered:** native WebKitGTK/WebView2 click-through (the crop landing in the configured Input folder, then the masked one-click run on the cropped copy); no real model run was needed for this slice.
 

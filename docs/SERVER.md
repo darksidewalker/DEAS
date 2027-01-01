@@ -15,7 +15,7 @@ DEAS also runs without a desktop, on another PC in the house or on a rented GPU,
 
 The first steps are the same everywhere: open the address, log in, install an environment under **Backend** (about 2 minutes on a fast line) and choose your model folder there.
 
-**Experimental.** An independent security review is still open. Until then the safest way in from outside is an SSH tunnel. Whoever knows the password can install programs and use the GPU. One server belongs to one person.
+RunPod itself, Windows and Docker Desktop are not tried yet. The safest way in from outside is an SSH tunnel or a VPN. Whoever knows the password can install programs and use the GPU. One server belongs to one person.
 
 ## In a container
 
