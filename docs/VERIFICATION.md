@@ -1,5 +1,9 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.5.1 (2027-01-01)
+
+Source `45b1c55f`. Typecheck, core, interface (3,467) and Clippy (desktop, server) passed; Rust desktop 2,998 passed, the two start/stop timing tests passed alone. Both release files were started once with an empty profile and showed 0.5.1, on Linux and on the Windows test PC. [v0.5.1](https://github.com/darksidewalker/DEAS/releases/tag/v0.5.1).
+
 ## The server on Windows, and pictures of any size (0.5.1, 2027-01-01)
 
 Cross-built `deas-server.exe` on the Windows test PC (16 GB NVIDIA card) with the environment of the desktop app, operated from Chromium on another PC through an SSH tunnel.
