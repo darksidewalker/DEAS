@@ -68,7 +68,7 @@ fn input(command: &mut Command, source: &Path) {
 
 fn ffmpeg_error(e: String, what: &str) -> String {
     if e.starts_with("VIDEO_TOOL_MISSING") {
-        return "ANALYSIS_FRAMES: FFmpeg is not installed. Install FFmpeg (with ffprobe) and make it available on PATH, then restart DEAS.".into();
+        return "ANALYSIS_FRAMES: FFmpeg is not installed. Install it under Backend, then try again.".into();
     }
     if e.contains("TIMEOUT") {
         return format!(

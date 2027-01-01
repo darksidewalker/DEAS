@@ -6,7 +6,8 @@ import { clipFrame, openClip, pickMedia } from '../../lib/analysis';
 import { dropCssPoint } from '../../lib/media';
 import { cancelRefMod, keepRefModFile, readRefMods, refModDecodeStatus, refModStatus } from '../../lib/jobs';
 import { mimicTitle } from '../../lib/h3Prompt';
-import { checkMimic, makeFigures, mimicError, mimicHandoff, mimicModels, mimicPart, mimicTokens, mimicVideoModels, modelsFor, saveMimic, markSelection, showMarks, usedMarks, validMimicName, MIMIC_MAX, MIMIC_MIN, type MimicCheck, type MimicDetail, type MimicMark, type MimicSize, type MimicStyle } from '../../lib/mimic';
+import { showPartsEvent } from '../../lib/setup';
+import { checkMimic, makeFigures, mimicError, mimicHandoff, mimicModels, mimicPart, mimicPartFrom, mimicTokens, mimicVideoModels, modelsFor, saveMimic, markSelection, showMarks, usedMarks, validMimicName, MIMIC_MAX, MIMIC_MIN, type MimicCheck, type MimicDetail, type MimicMark, type MimicSize, type MimicStyle } from '../../lib/mimic';
 import type { WizardHandoff, WizardModel } from '../../lib/wizards';
 import { MoviePlayer } from '../wizards/MoviePlayer';
 import { TrimStrip } from '../studio/TrimStrip';
@@ -17,7 +18,7 @@ import './mimic.css';
 
 const VIDEO = /\.(mp4|mov|webm|mkv|m4v)$/i;
 const stem = (path: string) => (path.split(/[\\/]/).pop() ?? '').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} \-_()]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
-interface Source { path: string; name: string; duration: number; size: string; fps: number; count: number }
+interface Source { path: string; name: string; duration: number; width: number; height: number; fps: number; count: number }
 interface Figures { promptId: string; index: number; path: string; seconds: number; people: number; style: MimicStyle }
 type Job = { what: 'figures' | 'save'; state: 'sending' | 'queued' | 'running'; promptId?: string };
 /** One figures or save job from the click to its end. `stop`: Stop was pressed; `left`: another video took its place, nobody waits for it. */
@@ -61,13 +62,15 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
   const [saved, setSaved] = useState<{ name: string; seconds: number } | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [check, setCheck] = useState<MimicCheck | null>(null), [checking, setChecking] = useState(false);
+  /** The message is about FFmpeg, which Backend can install. */
+  const [needs, setNeeds] = useState(false);
   const [error, setError] = useState(''), [over, setOver] = useState(false), [cancelled, setCancelled] = useState(false);
   const zone = useRef<HTMLDivElement>(null), alive = useRef(true), asked = useRef(0);
   const run = useRef<Run | null>(null), drop = useRef<(mine: Run) => void>(() => {});
   // Ends a job on the backend that nobody waits for; the next one would queue behind it.
   drop.current = mine => { if (mine.promptId) void cancelRefMod(backend, mine.promptId).catch(() => {}); };
   useEffect(() => { alive.current = true; return () => { alive.current = false; const mine = run.current; if (mine?.what === 'figures') { mine.left = true; drop.current(mine); } }; }, []);
-  const show = (e: unknown) => { const { key, text, n } = mimicError(e); setError(key ? t(key, n ? { n } : undefined) : text); };
+  const show = (e: unknown) => { const { key, text, n } = mimicError(e); setError(key ? t(key, n ? { n } : undefined) : text); setNeeds(key === 'mimic.error.ffmpeg'); };
 
   const look = async () => {
     if (!native || !backend) { setCheck(null); return; }
@@ -92,7 +95,7 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
       const clip = await openClip(path);
       if (!alive.current || mine !== asked.current || saving()) return;
       if (run.current) { run.current.left = true; drop.current(run.current); run.current = null; setJob(null); }
-      change(() => { setSource({ path, name: clip.name, duration: clip.duration, size: `${clip.width} × ${clip.height}`, fps: clip.fps, count: clip.count }); setMarks([]); setMovement(''); setPart(mimicPart(clip.duration, 0, 5)); setName(stem(path)); });
+      change(() => { setSource({ path, name: clip.name, duration: clip.duration, width: clip.width, height: clip.height, fps: clip.fps, count: clip.count }); setMarks([]); setMovement(''); setPart(mimicPart(clip.duration, 0, 5)); setName(stem(path)); });
     } catch (e) { if (alive.current && mine === asked.current) show(e); }
   };
   // A new name changes nothing in the figures; other dots do.
@@ -177,7 +180,7 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
     try {
       // The instruction as the file holds it, so the prompt and the file say the same.
       const entry = (await readRefMods(backend)).find(e => e.name === saved.name);
-      onPrepare(mimicHandoff(saved.name, entry?.description ?? movement.trim(), saved.seconds, videoModel)); onOpenGenerate?.();
+      onPrepare(mimicHandoff(saved.name, entry?.description ?? movement.trim(), saved.seconds, videoModel, source ?? undefined)); onOpenGenerate?.();
     } catch (e) { show(e); }
   };
 
@@ -229,10 +232,10 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
         {source ? <MoviePlayer path={source.path} media="video" toSrc={convertFileSrc} label={source.name}/> : <div className="forge-empty"><strong>{t('mimic.source.empty')}</strong><span>{t('mimic.source.body')}</span></div>}
       </div>
       <div className="wizards-row"><button type="button" className="forge-ghost" data-mimic-choose disabled={!native || job?.what === 'save'} onClick={() => void pickMedia(t('mimic.source.choose')).then(p => { if (p) void open(p); }, show)}>{t('mimic.source.choose')}</button>
-        {source && <span className="forge-note">{`${source.size} · ${source.duration.toFixed(1)} s`}</span>}</div>
+        {source && <span className="forge-note">{`${source.width} × ${source.height} · ${source.duration.toFixed(1)} s`}</span>}</div>
       {source && <>
         <div className="mimic-fields">
-          <label className="forge-field"><span>{t('mimic.part.start')}</span><input type="number" data-mimic-start min={0} max={Math.max(0, source.duration - MIMIC_MIN)} step={0.1} value={part.start} disabled={!!job} onChange={e => setStart(Number(e.target.value))} onBlur={() => setPart(p => mimicPart(source.duration, p.start, p.seconds))}/></label>
+          <label className="forge-field"><span>{t('mimic.part.start')}</span><input type="number" data-mimic-start min={0} max={Math.max(0, source.duration - MIMIC_MIN)} step={0.1} value={part.start} disabled={!!job} onChange={e => setStart(Number(e.target.value))} onBlur={() => setPart(p => mimicPartFrom(source.duration, p.start, p.seconds))}/></label>
           <label className="forge-field"><span>{t('mimic.part.seconds')}</span><input type="number" data-mimic-seconds min={MIMIC_MIN} max={Math.min(MIMIC_MAX, source.duration)} step={0.1} value={part.seconds} disabled={!!job} onChange={e => change(() => setPart(p => ({ ...p, seconds: Number(e.target.value) })))} onBlur={() => setPart(p => mimicPart(source.duration, p.start, p.seconds))}/></label>
         </div>
         {!job && <TrimStrip path={source.path} name={source.name} duration={source.duration} start={part.start} end={part.start + part.seconds} onChange={p => setStart(mimicPart(source.duration, p.trimStart, part.seconds).start)}/>}
@@ -287,6 +290,6 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
       <div className="wizards-row"><button type="button" className="action-button" data-mimic-use disabled={!videoModel || !!busyReason} title={busyReason || (videoModel ? undefined : t('mimic.noVideoModel'))} onClick={() => void use()}>{t('mimic.use')}</button>
         <span className="forge-note">{busyReason || t(videoModel ? 'mimic.useHint' : 'mimic.noVideoModel')}</span></div>
     </section>}
-    {error && <p className="error-message" role="alert" data-mimic-error>{error}</p>}
+    {error && <p className="error-message" role="alert" data-mimic-error>{error}{needs && <> <button type="button" className="forge-ghost" data-mimic-ffmpeg onClick={() => window.dispatchEvent(new CustomEvent(showPartsEvent, { detail: 'ffmpeg' }))}>{t('mimic.error.ffmpegOpen')}</button></>}</p>}
   </div>;
 }

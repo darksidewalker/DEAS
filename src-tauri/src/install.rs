@@ -2570,7 +2570,15 @@ fn uv_download_error(error: reqwest::Error) -> String {
             UV_STALL.as_secs()
         )
     } else {
-        format!("uv download failed: {error}")
+        // The cause (name not found, connection refused, certificate) is only in the chain behind the message.
+        let mut cause = std::error::Error::source(&error);
+        while let Some(deeper) = cause.and_then(std::error::Error::source) {
+            cause = Some(deeper);
+        }
+        match cause {
+            Some(cause) => format!("download failed: {cause}; check the network connection, then retry ({error})"),
+            None => format!("download failed: {error}"),
+        }
     }
 }
 async fn wait_cancel(cancel: &AtomicBool) {
@@ -4916,7 +4924,7 @@ mod tests {
         assert!(download_with_retry(&client, &url, 1024, &inner, &cancel)
             .await
             .unwrap_err()
-            .starts_with("uv download failed"));
+            .starts_with("download failed"));
         assert_eq!(hits.load(Ordering::SeqCst), 3);
         // A missing asset is final at once.
         let missing: &'static [u8] =

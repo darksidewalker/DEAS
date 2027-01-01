@@ -54,6 +54,7 @@
   "mimic.error.nobody": "In diesem Teil wurde niemand gefunden. Wähle einen Teil, in dem die Personen gut zu sehen sind.",
   "mimic.error.exists": "Ein Mimic mit diesem Namen gibt es schon. Wähle einen anderen Namen.",
   "mimic.error.ffmpeg": "FFmpeg fehlt. Installiere es unter Backend.",
+  "mimic.error.ffmpegOpen": "Backend öffnen",
   "mimic.error.read": "Dieser Teil des Videos konnte nicht gelesen werden.",
   "mimic.error.short": "Dieser Teil des Videos ist zu kurz.",
   "mimic.error.nodes": "Dem Backend fehlen Nodes für Mimics. Nutze Backend → Upgrade.",

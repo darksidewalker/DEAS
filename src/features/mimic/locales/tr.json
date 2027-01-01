@@ -54,6 +54,7 @@
   "mimic.error.nobody": "Bu bölümde kimse bulunamadı. Kişilerin net göründüğü bir bölüm seçin.",
   "mimic.error.exists": "Bu adda bir Mimic zaten var. Başka bir ad seçin.",
   "mimic.error.ffmpeg": "FFmpeg eksik. Backend altında kurun.",
+  "mimic.error.ffmpegOpen": "Arka ucu aç",
   "mimic.error.read": "Videonun bu bölümü okunamadı.",
   "mimic.error.short": "Videonun bu bölümü çok kısa.",
   "mimic.error.nodes": "Arka uçta Mimic düğümleri eksik. Backend → Upgrade kullanın.",

@@ -54,6 +54,7 @@
   "mimic.error.nobody": "这一段中没有找到人物。请选择人物清晰可见的部分。",
   "mimic.error.exists": "已有同名的 Mimic。请换一个名称。",
   "mimic.error.ffmpeg": "缺少 FFmpeg。请在 Backend 中安装。",
+  "mimic.error.ffmpegOpen": "打开后端",
   "mimic.error.read": "无法读取视频的这一段。",
   "mimic.error.short": "视频的这一段太短。",
   "mimic.error.nodes": "后端缺少 Mimic 所需的节点。请使用 Backend → Upgrade。",

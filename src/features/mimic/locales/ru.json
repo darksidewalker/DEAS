@@ -54,6 +54,7 @@
   "mimic.error.nobody": "В этой части никто не найден. Выберите часть, где людей хорошо видно.",
   "mimic.error.exists": "Mimic с таким именем уже есть. Выберите другое имя.",
   "mimic.error.ffmpeg": "Нет FFmpeg. Установите его в разделе Backend.",
+  "mimic.error.ffmpegOpen": "Открыть Backend",
   "mimic.error.read": "Не удалось прочитать эту часть видео.",
   "mimic.error.short": "Эта часть видео слишком короткая.",
   "mimic.error.nodes": "В бэкенде нет узлов для Mimic. Откройте Backend → Upgrade.",

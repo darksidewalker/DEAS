@@ -54,6 +54,7 @@
   "mimic.error.nobody": "この部分に人物が見つかりません。人物がはっきり映っている部分を選んでください。",
   "mimic.error.exists": "同じ名前の Mimic があります。別の名前にしてください。",
   "mimic.error.ffmpeg": "FFmpeg がありません。Backend でインストールしてください。",
+  "mimic.error.ffmpegOpen": "バックエンドを開く",
   "mimic.error.read": "動画のこの部分を読み込めませんでした。",
   "mimic.error.short": "動画のこの部分は短すぎます。",
   "mimic.error.nodes": "バックエンドに Mimic 用のノードがありません。Backend → Upgrade を使ってください。",

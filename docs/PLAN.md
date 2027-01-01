@@ -216,7 +216,7 @@ Recorded owner priorities, newest first. Anything not listed needs an explicit p
 | Needed for 0.5.0 | State 2027-01-01 | Who |
 | --- | --- | --- |
 | Generate on another machine ([B-17f](#b-17--split-deployment-interface-machine-and-compute-machine)) | works Linux → Windows; left: pictures as input, queue and Stop, a PC that goes off during a job | agent, Windows PC |
-| Mimic ([V-21](#v-21--mimics-a-movement-without-its-look)) | built; left: one run of the whole wizard with node pack 0.5.97 | agent, Windows PC |
+| Mimic ([V-21](#v-21--mimics-a-movement-without-its-look)) | **done on Windows:** the whole wizard and an H3 video from it ([evidence](VERIFICATION.md#the-whole-mimic-wizard-on-windows-050-2027-01-01)); needs node pack 0.5.97 | owner: click test |
 | Audio only for H3 ([V-22](#v-22--audio-only-runs-with-minimax-h3)) | built by another session, not committed, never generated | that session |
 | H3 protection against drift (Anti-Drift) | being measured; goes in only with a good result | its own session, owner |
 | Server ([B-01](#b-01--host-owned-remote-browser-interface-and-deas-api)) | works on Linux and in the container; left: one picture and one video made in the browser with this version | agent |
@@ -476,8 +476,7 @@ Source: community article on the owner's civitai.red fork, "MiniMax H3 — Gener
 - [ ] GPU: objects marked in clay (ball, prop, cape, animal) and whether H3 follows them; a *Fluid* style for splashes and smoke that keeps only brightness and movement, tested before it is built; one person (walkover, a slow gesture), a drawn and a photographed character given as pictures, 14 s, more seeds; how much of hair and skirt outlines leaks from clay; whether the two people swap with 3D bodies.
 - [ ] GPU/OWNER: *Everything (no background)* through H3 against clay with marks: does it follow as closely with one grey, and do two people swap? It is the default since 2026-12-28 (owner decision), before this measurement. It cannot say which grey is who.
 - [ ] *Describe with LLM* with a local GGUF with its image reader and with Ollama; whether the described text makes H3 follow better than none.
-- [ ] Native check of the fixed hang: move many dots quickly, choose another video while figures are made, press Stop at once.
-- [ ] Native Linux and Windows: drop, Choose, playing the figures, Stop, download of the models, Use in Generate; Beginner.
+- [ ] Native: dropping a file and the file dialog itself, on both systems; Linux as a whole; download of the models; Beginner.
 - [ ] The strength makes no difference between 0.6 and 1.0: find out whether a weaker value is useful, or say so in the interface.
 - [ ] **Not built:** the other size from an existing Mimic (the file holds the Full clip for it); a finished figure clip, for example from Blender, as input without step 2; a Mimic per scene in Movie Maker (its RefMods can be added there, but without the role); a shelf with playing previews in Library.
 - [ ] **Other models.** LTX and Wan would take the stored clip through their own control paths ([V-10](#v-10--later-recipe-features-w6), [MD-09](#md-09--all-comfyui-core-architectures-f0f4-incl-ace-step-f3af3c)); each needs its own measurement first.

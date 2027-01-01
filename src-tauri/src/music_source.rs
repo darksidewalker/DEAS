@@ -89,7 +89,7 @@ fn probe(path: &Path) -> Result<Value, String> {
     )
     .map_err(|e| {
         if e.starts_with("VIDEO_TOOL_MISSING") {
-            "MUSIC_SOURCE: FFmpeg is not installed. Install FFmpeg (with ffprobe) and make it available on PATH, then restart DEAS.".to_string()
+            "MUSIC_SOURCE: FFmpeg is not installed. Install it under Backend, then try again.".to_string()
         } else if e.contains("TIMEOUT") {
             "MUSIC_SOURCE: Reading the cover source took too long and was stopped; try a shorter or repaired file.".to_string()
         } else {

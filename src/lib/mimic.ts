@@ -1,3 +1,4 @@
+import { aspects } from './resolution';
 import { invoke } from '@tauri-apps/api/core';
 import { applyRefPrefill, refPrefill } from './h3Prompt';
 import { modelsForFamilies, type WizardHandoff, type WizardModel } from './wizards';
@@ -60,6 +61,16 @@ export function mimicPart(duration: number, start: number, seconds: number): { s
   const length = Math.min(MIMIC_MAX, duration, Math.max(MIMIC_MIN, seconds || 0));
   return { start: Math.round(Math.max(0, Math.min(start || 0, duration - length)) * 100) / 100, seconds: Math.round(length * 100) / 100 };
 }
+/** A typed start stays where it is; a part that would reach past the end gets shorter instead. */
+export function mimicPartFrom(duration: number, start: number, seconds: number): { start: number; seconds: number } {
+  const from = Math.max(0, Math.min(start || 0, duration - MIMIC_MIN));
+  return mimicPart(duration, from, Math.min(seconds, duration - from));
+}
+/** Generate's aspect choice nearest to the clip: in another shape the movement would be cut off or reframed. */
+export function mimicAspect(width: number, height: number): string {
+  const wanted = Math.log(width / height), off = (a: string) => { const [w, h] = a.split(':').map(Number); return Math.abs(Math.log(w / h) - wanted); };
+  return aspects.filter(a => a.includes(':')).reduce((best, a) => off(a) < off(best) ? a : best);
+}
 /** Error codes of the native side as locale keys; other texts are shown as they are. */
 export const mimicError = (e: unknown): { key?: string; text: string; n?: string } => {
   const text = e instanceof Error ? e.message : String(e), code = /^MIMIC_([A-Z]+)\b/.exec(text)?.[1];
@@ -69,6 +80,8 @@ export const mimicError = (e: unknown): { key?: string; text: string; n?: string
   if (/cannot see pictures|cannot read pictures/i.test(text)) return { key: 'mimic.error.blind', text };
   if (/Nothing stands out/i.test(text)) return { key: 'mimic.error.nothing', text };
   if (/already exists/i.test(text)) return { key: 'mimic.error.exists', text };
+  if (/FFmpeg is not installed/i.test(text)) return { key: 'mimic.error.ffmpeg', text };
+  if (/own running backend/i.test(text)) return { key: 'mimic.backend', text };
   return code && ['FFMPEG', 'READ', 'SHORT', 'NODES', 'MODEL', 'NAME', 'VAE', 'GONE', 'ANSWER'].includes(code) ? { key: `mimic.error.${code.toLowerCase()}`, text } : { text };
 };
 
@@ -76,8 +89,9 @@ export const mimicError = (e: unknown): { key?: string; text: string; n?: string
 export const mimicVideoModels = (models: readonly WizardModel[]) =>
   modelsForFamilies(['minimax-h3'], models).filter(m => !/fl2va/i.test(m.name)).sort((a, b) => Number(/ref2v/i.test(b.name)) - Number(/ref2v/i.test(a.name)));
 /** A Generate draft with the Mimic as its only reference and the prompt structure that takes the movement and leaves the look. */
-export function mimicHandoff(name: string, description: string, seconds: number, model: WizardModel): Omit<WizardHandoff, 'n'> {
+export function mimicHandoff(name: string, description: string, seconds: number, model: WizardModel, clip?: { width: number; height: number }): Omit<WizardHandoff, 'n'> {
   return { wizard: 'mimic', strategy: 'mimic', pipeline: 'ref2v', source: 'movie', model: { name: model.name, path: model.path }, seconds: Math.max(2, Math.round(seconds * 10) / 10),
+    ...(clip ? { aspect: mimicAspect(clip.width, clip.height) } : {}),
     refmods: [{ name, strength: 1, description, kinds: ['video'], forgeRole: 'motion' }],
     positive: applyRefPrefill('', refPrefill([], [{ slot: 1, kinds: ['video'], description, motion: true }])!) };
 }

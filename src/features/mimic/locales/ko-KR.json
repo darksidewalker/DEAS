@@ -54,6 +54,7 @@
   "mimic.error.nobody": "이 부분에서 사람을 찾지 못했습니다. 사람이 뚜렷하게 보이는 부분을 고르세요.",
   "mimic.error.exists": "같은 이름의 Mimic이 있습니다. 다른 이름을 쓰세요.",
   "mimic.error.ffmpeg": "FFmpeg가 없습니다. Backend에서 설치하세요.",
+  "mimic.error.ffmpegOpen": "백엔드 열기",
   "mimic.error.read": "동영상의 이 부분을 읽을 수 없습니다.",
   "mimic.error.short": "동영상의 이 부분이 너무 짧습니다.",
   "mimic.error.nodes": "백엔드에 Mimic용 노드가 없습니다. Backend → Upgrade를 사용하세요.",

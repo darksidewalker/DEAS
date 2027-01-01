@@ -10,7 +10,7 @@ use std::path::PathBuf;
 const KEEP_FOLDER: [&str; 2] = ["raw", "refmods"];
 const KINDS: [&str; 3] = ["image", "video", "audio"];
 const OWNED: &str =
-    "RefMod previews need DEAS's own running backend; start it from the Backend tab";
+    "This needs DEAS's own running backend; start it from the Backend tab";
 
 fn identity(v: &str) -> bool {
     v.len() <= 64

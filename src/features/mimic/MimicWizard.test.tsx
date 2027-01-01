@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { I18nProvider } from '../../i18n/I18nProvider';
-import { mimicError, mimicPart, mimicVideoModels, validMimicName } from '../../lib/mimic';
+import { mimicAspect, mimicError, mimicPart, mimicPartFrom, mimicVideoModels, validMimicName } from '../../lib/mimic';
 import { isMotionRefMod } from '../../lib/h3Prompt';
 import { MimicWizard, type MimicWizardProps } from './MimicWizard';
 
@@ -56,8 +56,9 @@ it('a video becomes figures, the figures a Mimic, and the Mimic a draft that tak
   fireEvent.change(get<HTMLSelectElement>('people'), { target: { value: '2' } });
   expect(document.querySelector('[data-mimic-style="clay"]')?.getAttribute('aria-pressed')).toBe('true');
   fireEvent.change(get('start'), { target: { value: '18' } }); fireEvent.blur(get('start'));
-  // The part stays inside the clip.
-  expect(get<HTMLInputElement>('start').value).toBe('15');
+  // The part stays inside the clip: it gets shorter, the start stays as typed.
+  expect([get<HTMLInputElement>('start').value, get<HTMLInputElement>('seconds').value]).toEqual(['18', '2']);
+  fireEvent.change(get('start'), { target: { value: '15' } }); fireEvent.blur(get('start')); fireEvent.change(get('seconds'), { target: { value: '5' } }); fireEvent.blur(get('seconds'));
   await waitFor(() => expect(get('draw').disabled).toBe(false));
   fireEvent.click(get('draw'));
   await waitFor(() => expect(get('figures')).toBeTruthy(), { timeout: 4000 });
@@ -328,9 +329,20 @@ it('everything but the background counts and names nobody; marks only correct wh
 });
 
 it('small rules', () => {
+  // A typed start stays; the part gets shorter instead of beginning earlier.
+  expect(mimicPartFrom(6.6, 2.3, 5)).toEqual({ start: 2.3, seconds: 4.3 }); expect(mimicPartFrom(6.6, 99, 5)).toEqual({ start: 6.1, seconds: .5 });
+  expect([mimicAspect(1152, 640), mimicAspect(640, 1152), mimicAspect(800, 800), mimicAspect(1920, 800)]).toEqual(['16:9', '9:16', '1:1', '21:9']);
   expect(mimicPart(3, 2, 10)).toEqual({ start: 0, seconds: 3 }); expect(mimicPart(60, 50, 40)).toEqual({ start: 45, seconds: 15 }); expect(mimicPart(60, Number.NaN, 0)).toEqual({ start: 0, seconds: .5 });
   expect(['a', 'Größe 2.1 (x)', 'ダンス'].every(validMimicName)).toBe(true); expect(['', ' a', '.a', 'a.', 'a/b'].some(validMimicName)).toBe(false);
   expect(mimicVideoModels([frames, h3, { ...h3, family: 'ltx-2' }]).map(m => m.path)).toEqual(['/m/h3r']);
   expect(mimicError('MIMIC_SHORT: x').key).toBe('mimic.error.short'); expect(mimicError('boom')).toEqual({ text: 'boom' });
   expect([isMotionRefMod({ kinds: ['video'], concept: 'motion' }), isMotionRefMod({ kinds: ['video', 'image'], concept: 'motion' }), isMotionRefMod({ kinds: ['video'], concept: 'identity' }), isMotionRefMod()]).toEqual([true, false, false, false]);
+});
+it('a missing FFmpeg leads to the place that installs it', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!, opened = vi.fn(); window.addEventListener('deas:show-parts', opened);
+  vi.mocked(invoke).mockImplementation(async (command, args) => { if (command === 'native_analysis_frames_open') throw 'ANALYSIS_FRAMES: FFmpeg is not installed. Install it under Backend, then try again.'; return base(command, args); });
+  mount(); await waitFor(() => expect(get('choose').disabled).toBe(false)); fireEvent.click(get('choose'));
+  await waitFor(() => expect(get('ffmpeg')).not.toBeNull()); fireEvent.click(get('ffmpeg'));
+  expect((opened.mock.calls[0][0] as CustomEvent).detail).toBe('ffmpeg'); window.removeEventListener('deas:show-parts', opened);
+  expect(mimicError("This needs DEAS's own running backend; start it from the Backend tab").key).toBe('mimic.backend');
 });

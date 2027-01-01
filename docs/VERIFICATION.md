@@ -1,5 +1,15 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## The whole Mimic wizard on Windows (0.5.0, 2027-01-01)
+
+Cross-built `deas.exe` on the Windows test PC (16 GB NVIDIA card), operated in its real WebView2 window; only the answer of the file dialog was supplied by the test. Node pack: the working tree of 0.5.97.
+
+- **Fighter**, 2.3 s: figures 43 s, saved as Mimic 4 s. **Partner dance**, 4.5 s: figures 80 s, saved, *Use in Generate*, own text (two robots on a roof), H3 INT8 turbo, 960×544, 124 frames, 8 steps: 80 s. The robots hold hands, step and turn under the raised arm; they follow loosely, not exactly, and stand smaller in the picture than the dancers.
+- **The hang** is gone: 50 quick changes of dots, none refused, preview 3 s after the last one; another video while figures were made; Stop.
+- **Found and fixed:** a typed start was moved back silently; Generate opened with another shape than the video; the message about a missing FFmpeg told people to install it by hand, in English; a failed download hid its cause. DEAS's own FFmpeg install worked in 4 s, after a first try without network.
+- A node pack of mixed versions failed at saving (`unexpected keyword argument 'extra_tensors'`); the whole pack has to be updated.
+- **Not covered:** the file dialog and dropping a file, Linux, the strength of the Mimic.
+
 ## Generating on another machine (0.5.0, 2027-01-01)
 
 Interface: Linux, debug build of `release/0.5.0` in an invisible session, driven through the real web view, no GPU visible to it. Computing machine: a Windows PC with a 16 GB NVIDIA card, cross-built `deas.exe`, its own environment (ComfyUI 0.49.0). Connection through SSH to the PC's network address, so the backend saw a foreign machine.
