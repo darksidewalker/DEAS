@@ -265,10 +265,14 @@ async fn mutate_job(
         let mut header = reqwest::header::HeaderValue::from_str(&token)
             .map_err(|_| "Invalid native interruption authority")?;
         header.set_sensitive(true);
+        // The machine compares the job with the one it runs, so the names need its spelling here as well.
+        let mut body =
+            json!({"prompt_id":prompt_id,"client_id":job.client_id,"prompt":job.plan.graph});
+        crate::split_models::respell(&mut body);
         client
             .post(url)
             .header("X-DEAS-Interrupt-Token", header)
-            .json(&json!({"prompt_id":prompt_id,"client_id":job.client_id,"prompt":job.plan.graph}))
+            .json(&body)
     } else {
         client.post(url).json(&json!({"delete":[prompt_id]}))
     };
@@ -293,6 +297,11 @@ async fn mutate_job(
             return Err("Job cancellation response exceeded size bound; outcome unknown".into());
         }
         size += chunk.len();
+    }
+    if status == reqwest::StatusCode::FORBIDDEN
+        && crate::split_tunnel::epoch(&job.plan.base).is_some()
+    {
+        return Err("The other machine did not accept the Stop; it needs DEAS 0.5.1 or newer and a restarted backend".into());
     }
     if status != reqwest::StatusCode::OK {
         return Err(format!(
@@ -360,7 +369,7 @@ pub async fn native_workbench_cancel_pending(
         .cancel_pending(
             job_id,
             confirmed,
-            Arc::new(engine.backend.cancellation_owner()),
+            Arc::new(engine.backend.pending_owner()),
         )
         .await
 }

@@ -1420,12 +1420,27 @@ impl Lifecycle {
         })
     }
 
+    /// Who may take a waiting job back: the running owned backend, or the paired machine the job was sent to.
+    pub(crate) fn pending_owner(
+        &self,
+    ) -> impl Fn(&reqwest::Url) -> Result<u64, String> + Send + Sync + 'static {
+        let owned = self.cancellation_owner();
+        move |base| match crate::split_tunnel::epoch(base) {
+            Some(epoch) => Ok(epoch),
+            None => owned(base),
+        }
+    }
+
     pub(crate) fn interruption_owner(
         &self,
     ) -> impl Fn(&reqwest::Url) -> Result<(u64, String), String> + Send + Sync + 'static {
         let owner = self.cancellation_owner();
         let inner = self.inner.clone();
         move |base| {
+            // The tunnel adds the pairing code, which the other machine accepts in place of its launch secret.
+            if let Some(epoch) = crate::split_tunnel::epoch(base) {
+                return Ok((epoch, String::new()));
+            }
             let epoch = owner(base)?;
             let inner = locked(&inner);
             if inner.serial != epoch {

@@ -287,7 +287,7 @@ pub async fn native_workbench_stop(
     state
         .workbench_stop(
             confirmed,
-            Arc::new(engine.backend.cancellation_owner()),
+            Arc::new(engine.backend.pending_owner()),
             Arc::new(engine.backend.interruption_owner()),
         )
         .await

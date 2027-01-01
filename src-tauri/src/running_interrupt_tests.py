@@ -104,6 +104,7 @@ def signal(value=True):
 
 sys.modules["nodes"] = nodes_stub
 os.environ["DEAS_RUNNING_INTERRUPT_TOKEN"] = "native-launch-secret"
+os.environ["DEAS_PAIR_TOKEN"] = "pair-code"
 namespace = {}
 exec(compile(sys.argv[1], "running_interrupt.py", "exec"), namespace)
 assert "DEAS_RUNNING_INTERRUPT_TOKEN" not in os.environ
@@ -122,8 +123,10 @@ class Content:
             yield self.body[offset:offset + size]
 
 
-def request(body=None, token="native-launch-secret", origin=None):
+def request(body=None, token="native-launch-secret", origin=None, pair=None):
     headers = {"X-DEAS-Interrupt-Token": token}
+    if pair is not None:
+        headers["X-DEAS-Token"] = pair
     if origin:
         headers["Origin"] = origin
     return types.SimpleNamespace(headers=headers, content_type="application/json", content=Content(body if body is not None else json.dumps({"prompt_id": "owned", "client_id": "client", "prompt": graph}).encode()))
@@ -131,6 +134,9 @@ def request(body=None, token="native-launch-secret", origin=None):
 
 async def check():
     for req, status in [(request(token=""), 403), (request(token="foreign"), 403),
+                        # A paired machine: its code opens the route, a wrong, empty or a website's one does not.
+                        (request(b"{}", token="", pair="pair-code"), 400), (request(token="", pair="wrong"), 403),
+                        (request(token="", pair=""), 403), (request(token="", pair="pair-code", origin="http://localhost"), 403),
                         (request(origin="http://localhost"), 403), (request(b"not-json"), 400),
                         (request(b"x" * (1024 * 1024 + 1)), 413), (request(b"{}"), 400)]:
         assert (await handler(req)).status == status

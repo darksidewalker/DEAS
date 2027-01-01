@@ -1,5 +1,14 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Another machine: pictures, Stop and a lost connection (0.5.1, 2027-01-01)
+
+Linux interface (debug build, real web view in an invisible session, no GPU visible to it), Windows test PC with a 16 GB NVIDIA card, ComfyUI 0.49.0, connection through SSH to the PC's network address.
+
+- **Picture as input (0.5.0 on the PC):** a picture that existed only on the Linux side as first frame, 608×384, 56 frames: 18 s, the video starts from it and was saved on the Linux side.
+- **Stop was refused in 0.5.0** for running and waiting jobs (*requires the exact running owned loopback backend*); *Stop all* showed nothing. In 0.5.1 the tunnel's jobs may be stopped and the other machine accepts the pairing code for the one job whose id, client and graph match. Three jobs queued: *Stop current* ended the running one and the next started; *Stop all* emptied the queue.
+- **Lost connection:** cut for about 65 s while a job ran. DEAS named it and kept the job as unknown; the PC finished; the result was here 5 s after the connection came back.
+- **Gates.** Clippy desktop; Rust tests for jobs, tunnel, interrupt and backend: the two start/stop timing tests failed in the long run and passed alone.
+
 ## Release 0.5.0, gates (2027-01-01)
 
 Typecheck, core, Clippy (desktop and server) and the full interface run passed. Rust desktop, serial: 2,998 passed, 2 start/stop timing tests failed in the long run and passed alone. What was **not** tried is listed in the [plan](PLAN.md#2-owner-priorities) under *First after 0.5.0*.

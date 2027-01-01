@@ -21,8 +21,11 @@ struct Tunnel {
     url: String,
     token: Option<String>,
     endpoint: String,
+    /// Another number for every tunnel, so that a Stop never crosses over to a new one.
+    epoch: u64,
     task: tokio::task::JoinHandle<()>,
 }
+static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static OPEN: Mutex<Option<Tunnel>> = Mutex::new(None);
 
 struct Target {
@@ -79,11 +82,21 @@ pub fn open(url: &str, token: Option<&str>) -> Result<String, String> {
         url: url.to_owned(),
         token: token.map(str::to_owned),
         endpoint: endpoint.clone(),
+        epoch: EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         task,
     }) {
         old.task.abort();
     }
     Ok(endpoint)
+}
+
+/// The number of the open tunnel when `base` is its address: jobs sent there belong to this DEAS and may be stopped.
+pub fn epoch(base: &reqwest::Url) -> Option<u64> {
+    let open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    open.as_ref()
+        .filter(|tunnel| !tunnel.task.is_finished())
+        .filter(|tunnel| reqwest::Url::parse(&tunnel.endpoint).ok().as_ref() == Some(base))
+        .map(|tunnel| tunnel.epoch)
 }
 
 pub fn close() {
@@ -295,6 +308,10 @@ mod tests {
         });
         let endpoint = open(&url, Some("CODE")).unwrap();
         assert_eq!(open(&url, Some("CODE")).unwrap(), endpoint);
+        // Jobs sent through it may be stopped; no other address gets that right.
+        let base = reqwest::Url::parse(&endpoint).unwrap();
+        assert!(epoch(&base).is_some());
+        assert!(epoch(&reqwest::Url::parse("http://127.0.0.1:1/").unwrap()).is_none());
         let address = endpoint.trim_start_matches("http://").to_owned();
         let talk = |text: &str, more: Option<&[u8]>| {
             let mut s = std::net::TcpStream::connect(&address).unwrap();

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 (unreleased)
+
+- **Fixed: Stop works when another machine generates.** DEAS refused it there, for the running job and for waiting ones, and *Stop all* did not say so. Both machines need 0.5.1.
+- **Improved: a paired machine that cannot be reached is named as such**, instead of *invalid JSON (HTTP 502)*.
+
 ## 0.5.0
 
 - **Added: Options → Audio only for MiniMax H3.** Saves the sound of a run as FLAC and no video, for example to let a reference voice say a line. The unused picture is sampled at 256, 384, 512 or the size from Settings and never decoded. Off by default. On a 16 GB card 5 seconds took 12 s at 256 and 35 s at 512; how well a voice holds at small sizes is not judged yet. [Guide](STUDIO.md#audio-only-minimax-h3)

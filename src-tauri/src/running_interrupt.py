@@ -9,6 +9,13 @@ import nodes
 from server import PromptServer
 
 _TOKEN = os.environ.pop("DEAS_RUNNING_INTERRUPT_TOKEN", "")
+# The DEAS of a paired machine cannot know the secret of this launch; its pairing code stands for it.
+_PAIR = os.environ.get("DEAS_PAIR_TOKEN", "")
+
+
+def carries(request, header, secret):
+    return bool(secret) and secrets.compare_digest(
+        request.headers.get(header, "").encode("utf-8", "surrogateescape"), secret.encode("utf-8"))
 
 
 def same_json(left, right):
@@ -25,7 +32,7 @@ def same_json(left, right):
 @PromptServer.instance.routes.post("/deas/jobs/interrupt")
 async def interrupt_running(request):
     # Browser/editor calls are not native authority, even on this owned listener.
-    if (not _TOKEN or not secrets.compare_digest(request.headers.get("X-DEAS-Interrupt-Token", "").encode("utf-8"), _TOKEN.encode("utf-8"))
+    if (not (carries(request, "X-DEAS-Interrupt-Token", _TOKEN) or carries(request, "X-DEAS-Token", _PAIR))
             or request.headers.get("Origin") or request.content_type != "application/json"):
         return web.Response(status=403)
     body = bytearray()

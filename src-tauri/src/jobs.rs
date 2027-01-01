@@ -710,6 +710,10 @@ async fn request(
             "Native job endpoint returned HTTP {status}; redirects forbidden"
         ));
     }
+    // The tunnel answers for a paired machine that is off or out of reach.
+    if status == reqwest::StatusCode::BAD_GATEWAY && crate::split_tunnel::epoch(base).is_some() {
+        return Err("The other machine cannot be reached right now. A started job goes on there; DEAS fetches the result when it is back".into());
+    }
     let limit = if path == "queue" {
         QUEUE_RESPONSE_LIMIT
     } else {

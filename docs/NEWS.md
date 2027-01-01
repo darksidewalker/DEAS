@@ -1,5 +1,9 @@
 # News
 
+## 0.5.1 (unreleased)
+
+- **Stop works when another machine generates.** Update DEAS on both machines and restart the backend.
+
 ## 0.5.0
 
 - **Generate on another machine.** DEAS on your desk, the graphics card in another PC: pair once with a short code, then Studio shows the models of that PC and saves the results here. Needs 0.5.0 on both. See [the guide](BACKEND.md#generate-on-another-machine).

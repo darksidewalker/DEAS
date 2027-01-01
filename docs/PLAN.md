@@ -219,7 +219,6 @@ Recorded owner priorities, newest first. Anything not listed needs an explicit p
 
 | Open check | Item |
 | --- | --- |
-| Generate on another machine: pictures as input, queue and Stop, a PC that goes off during a job | [B-17f](#b-17--split-deployment-interface-machine-and-compute-machine) |
 | Server: one picture and one video made in the browser | [B-01](#b-01--host-owned-remote-browser-interface-and-deas-api) |
 | Movie Maker cast and dialogue: one short real film | [UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button) |
 | *Hold the first picture*: the jump at a change of pose (softer values avoid it but let some drift back in), a finish behind it | [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) |
@@ -1865,7 +1864,7 @@ Decided: host names stay allowed on the pack's routes (owner, 2026-12-27), so DN
 
 **Works since 0.5.0, run between a Linux interface and a real Windows PC on 2027-01-01** ([evidence](VERIFICATION.md#generating-on-another-machine-050-2027-01-01), [guide](BACKEND.md#generate-on-another-machine)). All of B-17a to B-17e had been ticked on 2026-12-30 although no step of it worked in the app.
 
-- [ ] **B-17f · Acceptance, the rest:** directly over the network (the test PC's firewall needs an administrator; an SSH tunnel to its network address was used), the search by UDP, a Windows interface in front of Linux, pictures as input, queue and Stop, Movie Maker, the Comfy tab, a machine that is switched off in the middle of a job.
+- [ ] **B-17f · Acceptance, the rest:** directly over the network (the test PC's firewall needs an administrator; an SSH tunnel to its network address was used), the search by UDP, a Windows interface in front of Linux, Movie Maker, the Comfy tab. Pictures as input, queue, Stop and a lost connection were run on 2027-01-01 ([evidence](VERIFICATION.md#another-machine-pictures-stop-and-a-lost-connection-051-2027-01-01)).
 - [ ] Tools that need the files of the backend (Mimic, Create RefMod, RefMod contents) are refused; previews and side files of models are not brought over.
 
 ### 4.9 Reference-project ports
