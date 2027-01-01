@@ -219,6 +219,22 @@ fn everything_but_the_background_needs_no_people_and_sam_only_for_marks() {
         ),
         None
     );
+    // Completing people needs a pack that knows it and SAM; marks may come on top.
+    let mut able = models();
+    able["complete"] = json!(true);
+    let whole = |models: &Value| {
+        let look = ((960, 540), (1, [].as_slice()), (Style::All, true));
+        compile_figures("a.mp4", look.0, look.1, look.2, models, "x").unwrap()
+    };
+    let completed = whole(&able);
+    assert_eq!(completed["cut"]["inputs"]["complete_people"], true);
+    assert_eq!(completed["cut"]["inputs"]["person"], json!(["whole", 0]));
+    assert!(auto["cut"]["inputs"].get("complete_people").is_none());
+    able["people"] = json!(null);
+    assert_eq!(whole(&able), auto);
+    let pack =
+        |v: Value| completes_people(&json!({"DaSiWaMimicForeground":{"input":{"optional":v}}}));
+    assert!(pack(json!({"complete_people":["BOOLEAN"]})) && !pack(json!({"sam_model":["MODEL"]})));
     // The preview works without a mark, and without SAM then.
     let shown = compile_marks("f.png", &json!([]), Style::All, &json!({"cutout":"b"})).unwrap();
     assert_eq!(shown[OUTPUT]["inputs"]["images"], json!(["cut", 1]));

@@ -46,6 +46,17 @@ describe('automatic-first installation — read-only mock IPC fixtures',()=>{
   fireEvent.click(screen.getByRole('tab',{name:'Backend'}));expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe('draft-only-not-a-credential');
   expect(vi.mocked(invoke).mock.calls.some(([c])=>['native_auth_set','native_auth_remove','native_auth_restore'].includes(c))).toBe(false);
  });
+ it('finds a compute machine but leaves its pairing code to the person',async()=>{
+  nativeFixture();const base=vi.mocked(invoke).getMockImplementation()!;let found:unknown=null;
+  vi.mocked(invoke).mockImplementation(async(c,a)=>c==='native_discover_compute'?found:base(c,a));
+  await ready();fireEvent.click(screen.getByLabelText('Another machine'));
+  const find=()=>fireEvent.click(screen.getByRole('button',{name:'Find compute machine'}));
+  find();await waitFor(()=>expect(document.querySelector('[data-compute-search="none"]')!.textContent).toContain('UDP 8190'));
+  found={url:'http://192.0.2.7:8188',token:'must-not-be-used'};
+  find();await waitFor(()=>expect((screen.getByLabelText('Compute machine address') as HTMLInputElement).value).toBe('http://192.0.2.7:8188'));
+  expect(document.querySelector<HTMLInputElement>('#auto-remote-token')!.value).toBe('');
+  expect(document.querySelector('[data-compute-search="found"]')!.textContent).toContain('pairing code');
+ });
  it('uses a left menu and one right pane for startup, LLM and authorization',()=>{
   mount();
   const menu=screen.getByRole('tablist',{name:'Backend panels'});

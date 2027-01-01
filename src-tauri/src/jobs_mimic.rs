@@ -131,6 +131,13 @@ fn readiness(info: &Value) -> Value {
     })
 }
 
+/// Packs before 0.5.97 do not know the input; they get the graph they had.
+fn completes_people(info: &Value) -> bool {
+    info["DaSiWaMimicForeground"]["input"]["optional"]
+        .get("complete_people")
+        .is_some()
+}
+
 /// Nodes and models the wizard needs, as the running backend lists them.
 #[tauri::command]
 pub async fn native_mimic_check(base_url: String) -> Result<Value, String> {
@@ -294,13 +301,18 @@ fn select(g: &mut Value, images: Value, marks: &[Value]) {
         "marks":json!(marks).to_string(),"person":["whole",0]}});
 }
 
-/// Everything but the background; marks correct what the model keeps, and only they need SAM.
+/// Everything but the background; marks correct what the model keeps. They need SAM, and so does completing people.
 fn cut_out(g: &mut Value, images: Value, marks: &[Value], models: &Value) -> Result<(), String> {
     g["cutter"] =
         json!({"class_type":CUTOUT.0,"inputs":{"bg_removal_name":installed(models, "cutout")?}});
     g["cut"] = json!({"class_type":"DaSiWaMimicForeground","inputs":{"background_model":["cutter",0],"images":images,
         "marks":json!(marks).to_string()}});
-    if !marks.is_empty() {
+    // Heads, arms and legs that drop out behind something bright come back when the pack can do it and SAM is there.
+    let complete = models["complete"] == true && models["people"].is_string();
+    if complete {
+        g["cut"]["inputs"]["complete_people"] = json!(true);
+    }
+    if complete || !marks.is_empty() {
         g["sam"] = json!({"class_type":PEOPLE_MODEL.0,"inputs":{"ckpt_name":installed(models, "people")?}});
         g["whole"] =
             json!({"class_type":"CLIPTextEncode","inputs":{"clip":["sam",1],"text":"person:16"}});
@@ -490,10 +502,13 @@ pub async fn native_mimic_figures(
 
 async fn figures(base: &reqwest::Url, request: &Value) -> Result<Value, String> {
     let p = part(request)?;
-    let ready = readiness(&offered(base).await?);
+    let info = offered(base).await?;
+    let ready = readiness(&info);
     if ready["nodes"].as_array().is_some_and(|n| !n.is_empty()) {
         return Err(format!("MIMIC_NODES: missing {}", ready["nodes"]));
     }
+    let mut models = ready["models"].clone();
+    models["complete"] = json!(completes_people(&info));
     let (people, style, marks, fine) = (p.people, p.style, p.marks.clone(), p.fine);
     let (file, width, height, frames) = {
         let folder = tempfile::tempdir().map_err(|_| "MIMIC_READ: no room for a temporary file")?;
@@ -509,7 +524,7 @@ async fn figures(base: &reqwest::Url, request: &Value) -> Result<Value, String> 
         (width, height),
         (people, &marks),
         (style, fine),
-        &ready["models"],
+        &models,
         &uuid::Uuid::new_v4().to_string(),
     )?;
     let mut queued = enqueue(base, graph, "Mimic figures").await?;

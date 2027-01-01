@@ -81,7 +81,7 @@ Takes a movement out of a video and stores it as a small file, a **Mimic**. Your
 
 **The file** is `models/refmods/<name>_mimic_<type>_refmod.safetensors` (type `clay`, `body` or `all`), an ordinary RefMod: it is listed under **References → RefMods** in its own group, and the MiniMaxH3 Director in ComfyUI reads it too. It also holds the grey clip and the instruction for other video models (node **Mimic • Load**). The same steps work in ComfyUI without DEAS; see the node pack's guide *Mimics*.
 
-**Needs:** a current node pack and ComfyUI (**Backend → Upgrade**), SAM 3.1, and MoGe 2 for clay or SAM 3D Body for 3D bodies. *Everything* needs BiRefNet (0.4 GB) and MoGe 2, and SAM 3.1 only for corrections. The wizard names what is missing and downloads it after you have checked size and licence.
+**Needs:** a current node pack and ComfyUI (**Backend → Upgrade**), SAM 3.1, and MoGe 2 for clay or SAM 3D Body for 3D bodies. *Everything* needs BiRefNet (0.4 GB) and MoGe 2, and SAM 3.1 for corrections. With SAM 3.1 and node pack 0.5.97 it also completes people: heads, arms and legs that drop out while something bright or fast covers them come back (about 0.15 s more per frame). The wizard names what is missing and downloads it after you have checked size and licence.
 
 **Limits:** 3D bodies are for people only; clay also takes objects you mark, but not water, smoke or other shapeless things. The filmed framing is copied too. One dance with two people has been measured so far. Use only videos you may use.
 

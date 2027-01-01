@@ -581,6 +581,8 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.models', target: '[data-folder="models"]', aliases: ['folder', 'directory'], reason: 'search.reason.installed' },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.input', target: '[data-folder="input"]', aliases: ['folder', 'directory'], reason: 'search.reason.installed' },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.output', target: '[data-folder="output"]', aliases: ['folder', 'directory'], reason: 'search.reason.installed' },
+  { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.listen', target: '[data-split-listen]', aliases: ['lan', 'network', 'another machine', 'split'], reason: 'search.reason.installed' },
+  { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.pairToken', target: '[data-split-token]', aliases: ['pairing', 'token', 'lan', 'another machine', 'split'], reason: 'search.reason.installed' },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'app.language', target: '#language-select', aliases: ['locale', 'translation'] },
   { view: 'backend', tab: 'settings.button', section: 'settings.title', label: 'settings.window.title', target: '[data-window-start-mode]', aliases: ['windowed', 'maximized', 'fullscreen', 'maximize', 'F11', 'start window'] },
   { view: 'backend', tab: 'settings.button', section: 'settings.button', label: 'setup.upgrade', target: '[data-upgrade]', aliases: ['update', 'release', 'download'] },

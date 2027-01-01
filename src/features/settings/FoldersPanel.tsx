@@ -25,12 +25,12 @@ export function FolderFields({folders,onChange,disabled=false,onBusyChange}:{fol
  <p className="field-help">{t('settings.splitHelp')}</p>
  {error&&<p role="alert">{error}</p>}</>;
 }
-/** The firewall ports this machine must open while it listens on the LAN (DEAS cannot open them). */
+/** The firewall ports to open while this machine listens on the LAN (DEAS cannot open them). */
 function FirewallHint(){
- const {t}=useI18n();const [hint,setHint]=useState<{tcp:number;udp:number;note:string}|null>(null);
+ const {t}=useI18n();const [hint,setHint]=useState<{tcp:number;udp:number}|null>(null);
  useEffect(()=>{let alive=true;firewallHint().then(h=>{if(alive)setHint(h);}).catch(()=>{});return()=>{alive=false;};},[]);
  if(!hint)return null;
- return <p className="aio-help" data-firewall-hint>{t('settings.firewall',{tcp:hint.tcp,udp:hint.udp})} {hint.note}</p>;
+ return <p className="aio-help" data-firewall-hint>{t('settings.firewall',{tcp:hint.tcp,udp:hint.udp})}</p>;
 }
 /** Before install, draft paths join the immutable installation plan without writing files. */
 /** `onRestart` restarts a running owned backend after a save (ComfyUI reads folders only at start); a stopped one stays stopped. */

@@ -226,8 +226,16 @@ pub fn validate_split(mut folders: Folders) -> Result<Folders, String> {
         } else if t.chars().count() < 8 {
             return Err("Pairing token must be at least 8 characters".into());
         } else {
-            Some(t.to_owned())
+            Some(crate::split::typed_code(t))
         };
+    }
+    // Whoever may listen for other machines needs a code; it is shown at once to be typed there.
+    let lan = folders
+        .listen
+        .as_deref()
+        .is_some_and(|v| v != "127.0.0.1" && v != "localhost");
+    if lan && folders.pair_token.is_none() {
+        folders.pair_token = Some(crate::split::new_code());
     }
     Ok(folders)
 }

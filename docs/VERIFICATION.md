@@ -1,5 +1,11 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Mimic recognition and the pairing code (0.4.38, 2027-01-01)
+
+- **Recognition.** The node itself (`complete_people`) run on the Windows test PC with the real models and `person:16`, seven clips: same numbers as the prototype below; the fighter's area jumps fall from 4.7 to 2.4 %, the other clips lose at most 0.01 %. Extra time 16 to 27 s for 124 or 158 frames, on top of 27 to 34 s. Pack tests `test_mimic.py` 13 passed. DEAS builds the graph with it only for a pack that lists the input (test in `jobs_mimic_tests.rs`). **Not run:** the wizard as a whole with this pack.
+- **Pairing.** The announcement holds only `deas`, `port`, `tls`; the address is taken from the sender. Tests: no code in it, a faked address or token is ignored, a code is found again however it is typed; the setup leaves the code field empty. **Not run:** two real machines.
+- **Gates.** Rust desktop 2,996 passed, Clippy clean for desktop and server, server tests of the touched areas 232 passed; core 451; interface 3,451 of 3,452, the one in `Forge.test.tsx` passes alone (twice) and is not touched here; layout passed. The first commit alone: 2,990 passed, two tests of stopping a process failed at the lowest CPU priority and passed at the normal one.
+
 ## Mimic recognition prototype and the open gates (0.4.38, 2027-01-01)
 
 Uncommitted working tree. Model runs on the Windows test PC (16 GB NVIDIA card), the rest on the CPU of the Linux host. Nothing was rendered with H3.

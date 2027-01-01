@@ -55,6 +55,7 @@ export function AiOSetup({ experience='advanced',onExperience,experienceLocked,b
  const {t}=useI18n();
  const native=isTauri();
  const beginner=experience==='beginner';
+ const [search,setSearch]=useState<''|'searching'|'found'|'none'>('');
  const [verified,setVerified]=useState<string[]>([]);
  const [configured,setConfigured]=useState<string[]>([]);const [authRevision,setAuthRevision]=useState(0);
  const [autoStart,setAutoStart]=usePref('backend.autostart',true,isBoolean);
@@ -547,8 +548,9 @@ const [updateNotice,setUpdateNotice]=useState('');
      <label><input type="radio" name="setup-placement" checked={state.values.placement==='remote'} onChange={()=>edit({type:'select',step:'placement',value:'remote'},'placement')}/>{t('setup.placement.remote')}</label>
      {state.values.placement==='remote'&&<>
       <label htmlFor="auto-remote-url">{t('setup.placement.url')}</label><input id="auto-remote-url" type="url" value={state.remote?.url??''} spellCheck={false} onChange={e=>edit({type:'remote',url:e.target.value,token:state.remote?.token},'placement')}/>
-      <label htmlFor="auto-remote-token">{t('setup.placement.token')}</label><input id="auto-remote-token" type="password" autoComplete="off" value={state.remote?.token??''} onChange={e=>edit({type:'remote',url:state.remote?.url??'',token:e.target.value},'placement')}/>
-      <button type="button" data-setup-action="find-compute" disabled={running||busy} onClick={()=>{void discoverCompute().then(d=>{if(d)edit({type:'remote',url:d.url,token:d.token},'placement');}).catch(()=>{});}}>{t('setup.placement.find')}</button>
+      <label htmlFor="auto-remote-token">{t('setup.placement.token')}</label><input id="auto-remote-token" type="text" autoComplete="off" spellCheck={false} value={state.remote?.token??''} onChange={e=>edit({type:'remote',url:state.remote?.url??'',token:e.target.value},'placement')}/>
+      <button type="button" data-setup-action="find-compute" disabled={running||busy||search==='searching'} onClick={()=>{setSearch('searching');void discoverCompute().then(d=>{setSearch(d?'found':'none');if(d)edit({type:'remote',url:d.url,token:state.remote?.token},'placement');},()=>setSearch('none'));}}>{t('setup.placement.find')}</button>
+      {search&&<p className="aio-help" role="status" data-compute-search={search}>{t(`setup.placement.${search}`)}</p>}
       <p className="aio-help">{t('setup.placement.help')}</p>
      </>}
     </fieldset>}

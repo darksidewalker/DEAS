@@ -1031,9 +1031,8 @@ impl Engine {
             let token = remote
                 .token
                 .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(str::to_owned);
+                .map(crate::split::typed_code)
+                .filter(|t| !t.is_empty());
             request.remote = Some(Remote {
                 url: url.clone(),
                 token,
@@ -1323,6 +1322,9 @@ impl Engine {
         let base = reqwest::Url::parse(&remote.url).map_err(|e| e.to_string())?;
         let client = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            // The compute machine brings its own certificate, as in `split::client`.
+            .danger_accept_invalid_certs(true)
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(20))
             .build()
@@ -1337,7 +1339,9 @@ impl Engine {
             let path = path.to_owned();
             let token = token.map(str::to_owned);
             runtime.block_on(async move {
-                let url = base.join(&path).map_err(|e| e.to_string())?;
+                let url = base
+                    .join(&crate::api_path(&path))
+                    .map_err(|e| e.to_string())?;
                 let mut req = client.get(url);
                 if let Some(token) = token.as_deref() {
                     req = req.header("X-DEAS-Token", token);

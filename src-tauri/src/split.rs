@@ -29,32 +29,76 @@ pub fn paired_token() -> Option<String> {
 /// The UDP port a compute machine announces itself on (PLAN B-17b "just work" onboarding).
 pub const DISCOVER_PORT: u16 = 8190;
 
-/// The machine's primary LAN IPv4, via a connect that sends nothing.
-pub fn lan_ip() -> Option<String> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("8.8.8.8:80").ok()?;
-    Some(socket.local_addr().ok()?.ip().to_string())
+/// Letters and digits that cannot be confused when read from one screen and typed at another.
+const CODE: &[u8; 31] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+/// A new pairing code, `XXXX-XXXX-XXXX`: about 59 random bits, typed once.
+pub fn new_code() -> String {
+    let (a, b) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    // The first six bytes of a version 4 UUID are random throughout.
+    let drawn: String = a.as_bytes()[..6]
+        .iter()
+        .chain(&b.as_bytes()[..6])
+        .map(|n| CODE[*n as usize % CODE.len()] as char)
+        .collect();
+    typed_code(&drawn)
 }
 
-/// Broadcast `{deas, url, token, port}` on the LAN so an interface machine can pair without
-/// typing. Runs until the process exits; a failed bind is silent (discovery is best-effort).
-pub fn announce(url: String, token: String, port: u16) {
+/// A pairing code as typed: small letters, spaces and dashes do not matter. Other tokens stay as they are.
+pub fn typed_code(text: &str) -> String {
+    let text = text.trim();
+    let plain: String = text
+        .chars()
+        .filter(|c| *c != '-' && !c.is_whitespace())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if plain.len() == 12 && plain.bytes().all(|c| CODE.contains(&c)) {
+        format!("{}-{}-{}", &plain[..4], &plain[4..8], &plain[8..])
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Tell the LAN every five seconds that a compute machine runs here, as long as `running` holds. Everybody in the
+/// network can read this, so it never carries the pairing code. A failed bind is silent: the address can be typed.
+pub fn announce(port: u16, tls: bool, running: impl Fn() -> bool + Send + 'static) {
     std::thread::spawn(move || {
-        let socket = match std::net::UdpSocket::bind("0.0.0.0:0") {
-            Ok(s) => s,
-            Err(_) => return,
+        let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else {
+            return;
         };
         let _ = socket.set_broadcast(true);
-        let body = serde_json::json!({ "deas": true, "url": url, "token": token, "port": port });
-        let payload = body.to_string();
-        loop {
-            let _ = socket.send_to(payload.as_bytes(), "255.255.255.255:8190");
+        let payload = announcement(port, tls).to_string();
+        while running() {
+            let _ = socket.send_to(payload.as_bytes(), ("255.255.255.255", DISCOVER_PORT));
             std::thread::sleep(Duration::from_secs(5));
         }
     });
 }
 
-/// The firewall ports the compute machine must open, which DEAS cannot do itself (needs admin).
+fn announcement(port: u16, tls: bool) -> serde_json::Value {
+    serde_json::json!({ "deas": true, "port": port, "tls": tls })
+}
+
+/// The address is the sender's own; an announcement cannot name another machine.
+fn announced(bytes: &[u8], sender: std::net::IpAddr) -> Option<serde_json::Value> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let port = value["port"]
+        .as_u64()
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|n| *n > 0)?;
+    if value["deas"] != true {
+        return None;
+    }
+    let scheme = if value["tls"] == true {
+        "https"
+    } else {
+        "http"
+    };
+    let host = std::net::SocketAddr::new(sender, port);
+    Some(serde_json::json!({ "url": format!("{scheme}://{host}") }))
+}
+
+/// The ports to open, which DEAS cannot do itself (needs admin): TCP on the compute machine, UDP where it is searched.
 #[tauri::command]
 pub async fn native_firewall_hint(
     engine: tauri::State<'_, crate::install::Engine>,
@@ -72,7 +116,6 @@ pub async fn native_firewall_hint(
     Ok(serde_json::json!({
         "tcp": tcp,
         "udp": DISCOVER_PORT,
-        "note": "DEAS cannot open the firewall itself; allow these on the compute machine.",
     }))
 }
 
@@ -92,11 +135,9 @@ pub async fn native_discover_compute(
         }
         let mut buf = [0u8; 2048];
         match socket.recv_from(&mut buf) {
-            Ok((n, _)) => {
-                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&buf[..n]) {
-                    if value.get("deas") == Some(&serde_json::Value::Bool(true)) {
-                        return Ok(Some(value));
-                    }
+            Ok((n, sender)) => {
+                if let Some(found) = announced(&buf[..n], sender.ip()) {
+                    return Ok(Some(found));
                 }
             }
             Err(_) => continue,
@@ -178,9 +219,7 @@ pub async fn native_remote_models(
     for (class, input, category) in LOADERS {
         // `[["a", "b"], {..}]`, or `["COMBO", {"options": ["a", "b"]}]` from newer nodes.
         let spec = &nodes[class]["input"]["required"][input];
-        let names = spec[0]
-            .as_array()
-            .or_else(|| spec[1]["options"].as_array());
+        let names = spec[0].as_array().or_else(|| spec[1]["options"].as_array());
         out.extend(
             names
                 .into_iter()
@@ -428,6 +467,48 @@ mod tests {
             }
         });
         (format!("http://127.0.0.1:{port}"), handle)
+    }
+
+    #[test]
+    fn an_announcement_carries_no_code_and_cannot_name_another_machine() {
+        let sent = announcement(8188, false);
+        assert_eq!(
+            sent,
+            serde_json::json!({"deas":true,"port":8188,"tls":false})
+        );
+        let from = "192.0.2.7".parse().unwrap();
+        let found = |text: &str| announced(text.as_bytes(), from);
+        assert_eq!(
+            found(&sent.to_string()).unwrap(),
+            serde_json::json!({"url":"http://192.0.2.7:8188"})
+        );
+        let claimed =
+            r#"{"deas":true,"port":443,"tls":true,"url":"http://192.0.2.99","token":"x"}"#;
+        assert_eq!(
+            found(claimed).unwrap(),
+            serde_json::json!({"url":"https://192.0.2.7:443"})
+        );
+        for bad in [
+            r#"{"deas":true}"#,
+            r#"{"port":8188}"#,
+            r#"{"deas":true,"port":70000}"#,
+            "x",
+        ] {
+            assert!(found(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_code_is_found_again_however_it_is_typed() {
+        let code = new_code();
+        assert_eq!(code.len(), 14);
+        assert_ne!(code, new_code());
+        assert_eq!(typed_code(&code), code);
+        assert_eq!(
+            typed_code(&format!(" {} ", code.to_lowercase().replace('-', " "))),
+            code
+        );
+        assert_eq!(typed_code(" my-own-Token "), "my-own-Token");
     }
 
     #[tokio::test]

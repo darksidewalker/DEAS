@@ -1079,12 +1079,11 @@ impl Lifecycle {
             .pair_token
             .as_deref()
             .filter(|t| !t.trim().is_empty())
-            .map(|t| t.trim().to_owned());
-        // "Just work" onboarding (PLAN B-17b): enabling the LAN without a token generates one and
-        // persists it, so the guard, the announcer and the interface agree without typing.
+            .map(crate::split::typed_code);
+        // Settings write a code when the LAN is allowed; a file edited by hand may lack it.
         let lan = listen != "127.0.0.1" && listen != "localhost";
         if lan && pair_token.is_none() {
-            let token = uuid::Uuid::new_v4().simple().to_string();
+            let token = crate::split::new_code();
             pair_token = Some(token.clone());
             let mut updated = split.clone();
             updated.pair_token = Some(token);
@@ -1326,16 +1325,11 @@ impl Lifecycle {
         let supervise_token = pair_token.clone();
         std::thread::spawn(move || supervise(state, serial, port, timeout, supervise_token));
         if lan {
-            let host = if listen.contains(':') || listen.starts_with(|c: char| c.is_ascii_digit()) {
-                listen.clone()
-            } else {
-                crate::split::lan_ip().unwrap_or_else(|| listen.clone())
-            };
-            crate::split::announce(
-                format!("{}://{host}:{port}", if tls { "https" } else { "http" }),
-                pair_token.clone().unwrap_or_default(),
-                port,
-            );
+            let state = self.inner.clone();
+            crate::split::announce(port, tls, move || {
+                let guard = locked(&state);
+                guard.serial == serial && guard.child.is_some()
+            });
         }
         #[cfg(target_os = "linux")]
         {

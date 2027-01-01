@@ -9,6 +9,9 @@
 - **Fixed: generation on another machine lists that machine's models and brings the results home.** Both read ComfyUI's answers in a form it does not send, so the list was empty and nothing was fetched. A file of the same name in your own folder is kept, and a name that points outside the folder is refused.
 - **Fixed: the Prompt Forge hammer at Style and Lyrics writes for the music again.** Since the change for image prompts it opened the general Prompt Forge, whose result went to the picture prompt.
 - **Fixed: *Save sound* explains why it is not available** outside the desktop app, instead of showing a technical key.
+- **Security: the pairing code for another machine is no longer sent openly.** The compute machine announced its token to the whole network every five seconds. Now it only says that it is there; DEAS shows a short code to type once on the other machine. [Guide](BACKEND.md#generate-on-another-machine)
+- **Fixed: finding the compute machine.** With the listen address `0.0.0.0` the announced address was unusable, every restart of the backend added another announcement, pairing failed with DEAS's own certificate, and a search without a result said nothing.
+- **Added: Mimic *Everything* completes people.** Heads, arms and legs that drop out behind something bright or fast come back, and flashes of up to three frames disappear. Needs the next node pack (0.5.97) and SAM 3.1; without them nothing changes.
 - **Changed: all calls to ComfyUI use its `/api` addresses**; it announced that the old ones will be removed.
 
 - **Added: official OpenAI Responses provider (CerebralDev).** Backend → LLM backend gains an *OpenAI API (official)* provider on `https://api.openai.com/v1` with a bounded Responses adapter (`openai_api.rs`) for Chat/Forge/Describe; the compatible OpenAI option is unchanged.
