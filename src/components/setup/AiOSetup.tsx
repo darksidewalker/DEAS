@@ -94,9 +94,11 @@ export function AiOSetup({ experience='advanced',onExperience,experienceLocked,b
  const [takeoverOn,setTakeoverOn]=useState(false);const [takeoverPath,setTakeoverPath]=useState('');const [confirmTakeover,setConfirmTakeover]=useState(false);
  // An install that stopped in the chosen folder: continue it, or start over in place.
  const [unfinished,setUnfinished]=useState<NativeUnfinishedInstall|null>(null);const [startOver,setStartOver]=useState(false);
- const plan=setupPlan(state);
+ const plan=setupPlan(state);const choosesRemote=state.values.placement==='remote';
  const signature=JSON.stringify([plan,folderDraft,takeoverOn,takeoverPath,unfinished?.request.storagePath,startOver]);
- const planMatches=(['models','input','output'] as const).every(key=>nativePlan?.request.folders?.[key]===folderDraft[key])&&!!nativePlan&&plan?.route==='managed'&&nativePlan.request.storagePath===(takeoverOn&&takeoverPath?takeoverPath:plan.storagePath)&&(nativePlan.request.takeover??false)===takeoverOn&&nativePlan.request.backend===plan.backend&&nativePlan.request.comfyRef===plan.comfyRef&&nativePlan.request.nodepackRef===plan.nodepackRef&&JSON.stringify(nativePlan.request.features)===JSON.stringify(plan.features)&& (Object.keys(plan.options) as (keyof InstallOptions)[]).every(id=>nativePlan.request.options?.[id]===plan.options[id]);
+ // The plan shown must be the one chosen: pairing with the other machine, never an install here instead.
+ const remoteMatches=(nativePlan?.request.remote?.url??'')===(plan?.remote?.url.trim().replace(/\/+$/,'')??'');
+ const planMatches=remoteMatches&&(['models','input','output'] as const).every(key=>nativePlan?.request.folders?.[key]===folderDraft[key])&&!!nativePlan&&plan?.route==='managed'&&nativePlan.request.storagePath===(takeoverOn&&takeoverPath?takeoverPath:plan.storagePath)&&(nativePlan.request.takeover??false)===takeoverOn&&nativePlan.request.backend===plan.backend&&nativePlan.request.comfyRef===plan.comfyRef&&nativePlan.request.nodepackRef===plan.nodepackRef&&JSON.stringify(nativePlan.request.features)===JSON.stringify(plan.features)&& (Object.keys(plan.options) as (keyof InstallOptions)[]).every(id=>nativePlan.request.options?.[id]===plan.options[id]);
  const [view,setView]=useState<'studio'|'downloads'|'comfy'|'backend'|'logs'>(beginner?'studio':'backend');
  // A "Send to TVE" from Library → Media lands in Studio; the shell switches its own studio tab (Advanced only).
  useEffect(()=>{const send=(event:Event)=>{const item=(event as CustomEvent<{media?:string;path?:string}>).detail;if(!beginner&&item?.media==='video'&&item.path)setView('studio');};window.addEventListener(SEND_TO_TVE,send);return()=>window.removeEventListener(SEND_TO_TVE,send);},[beginner]);
@@ -394,7 +396,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   // Keep a failed/cancelled run's logs and error visible while planning the retry.
   setBusy(true);setNativePlan(null);setTechnicalError('');setStatus(s=>s?.state==='failed'||s?.state==='cancelled'?s:null);
   const {storagePath,backend,features,options,comfyRef}=plan;
-  try{const result=await invoke<NativeInstallPlan>('native_install_plan',{request:{storagePath:takeoverOn&&takeoverPath?takeoverPath:storagePath,backend,features,options,comfyRef,...(takeoverOn?{takeover:true}:{}),...(plan.nodepackRef?{nodepackRef:plan.nodepackRef}:{}),...(Object.keys(folderDraft).length?{folders:folderDraft}:{})},...(unfinished?{unfinished:startOver?'clean':'resume'}:{})});if(version===generation.current)setNativePlan(result);}
+  try{const result=await invoke<NativeInstallPlan>('native_install_plan',{request:{storagePath:takeoverOn&&takeoverPath?takeoverPath:storagePath,backend,features,options,comfyRef,...(takeoverOn?{takeover:true}:{}),...(plan.nodepackRef?{nodepackRef:plan.nodepackRef}:{}),...(Object.keys(folderDraft).length?{folders:folderDraft}:{}),...(plan.remote?{remote:plan.remote}:{})},...(unfinished?{unfinished:startOver?'clean':'resume'}:{})});if(version===generation.current)setNativePlan(result);}
   catch(e){if(version!==generation.current)return;if(!unfinished&&String(e).includes(unfinishedInstall)&&await adoptUnfinished(takeoverOn&&takeoverPath?takeoverPath:storagePath))return;if(version!==generation.current)return;if(!takeoverOn&&!unfinished&&String(e).includes(unfinishedInstall)){operationLock.current=false;setStorageParent('');edit({type:'select',step:'storage',value:nextFolder(storagePath)},'storage');setStorageRenamed(true);}else setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);}
  };
@@ -409,7 +411,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   operationLock.current=true;
   setBusy(true);setTechnicalError('');
   startedPlan.current=nativePlan;
-  if(!reopening)writePref(unfinishedKey,nativePlan.request.storagePath);
+  if(!reopening&&!nativePlan.request.remote)writePref(unfinishedKey,nativePlan.request.storagePath);
   try{const savedFolders=reopening?await readFolders(nativePlan.request.storagePath):folderDraft;const next=await invoke<NativeInstallStatus>(reopening?'native_install_open':'native_install_start',{planId:nativePlan.id,confirmed:true});setFolders(savedFolders);setStatus(next);}
   catch(e){startedPlan.current=null;setTechnicalError(String(e));}
   finally{operationLock.current=false;setBusy(false);}
@@ -521,7 +523,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   {appReplaced&&<p role="status">{t(restartPrompt&&restartChoice!=='now'?(restartChoice==='later'?'setup.updateInstalledLater':'setup.updateInstalledPending'):'setup.updateRestart')}</p>}
   {appReplaced&&restartPrompt&&!restartChoice&&!busy&&!running&&!updateBlocked&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" onKeyDown={e=>{if(e.key==='Escape')setRestartChoice('later');}}><div className="download-dialog-card"><h3 id="restart-title">{t('setup.restartTitle')}</h3><p>{t('setup.restartText')}</p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setRestartChoice('later')}>{t('setup.restartLater')}</button><button type="button" data-restart-now onClick={()=>setRestartChoice('now')}>{t('setup.restartNow')}</button></div></div></div>}
   {manualAppTag&&!confirmUpgrade&&manualNotice(manualAppTag)}
-  {inBackend&&<>{!installed&&<section className="aio-detail"><button type="button" className="download-switch backend-autostart" role="switch" aria-label={t('setup.backendAutostart')} aria-checked={autoStart} onClick={()=>{setResumeAfterUpdate('');setAutoStart(v=>!v);}}><span>{t('setup.backendAutostart')}</span><span className="download-switch-knob" aria-hidden="true"/><span>{t(autoStart?'setup.autostartOn':'setup.autostartOff')}</span></button></section>}{installedRoot&&<FoldersPanel root={installedRoot} disabled={running||busy||folderPickerBusy} onChange={setFolders} onRestart={()=>setRestartSignal(n=>n+1)}/>}</>}
+  {inBackend&&<>{!installed&&<section className="aio-detail"><button type="button" className="download-switch backend-autostart" role="switch" aria-label={t('setup.backendAutostart')} aria-checked={autoStart} onClick={()=>{setResumeAfterUpdate('');setAutoStart(v=>!v);}}><span>{t('setup.backendAutostart')}</span><span className="download-switch-knob" aria-hidden="true"/><span>{t(autoStart?'setup.autostartOn':'setup.autostartOff')}</span></button></section>}{installedRoot&&<FoldersPanel paired={!!remoteUrl} root={installedRoot} disabled={running||busy||folderPickerBusy} onChange={setFolders} onRestart={()=>setRestartSignal(n=>n+1)}/>}</>}
   <div hidden={!inBackend}><BackendPanels llmSetupRequest={llmSetupRequest} panelRequest={searchPanel} root={installedRoot} modelsDir={folders.models} onRestart={()=>setRestartSignal(n=>n+1)} onAuthChange={()=>{setConfigured([]);setVerified([]);setAuthRevision(n=>n+1);}}/></div>
   {libraryVisited.current&&<DownloadWorkspace view={view==='downloads'?'downloads':null} media={installedRoot?{input:folders.input??`${installedRoot}/ComfyUI/input`,output:folders.output??`${installedRoot}/ComfyUI/output`}:{}} authRevision={authRevision} installTarget={installedRoot||(plan?.route==='managed'?plan.storagePath:undefined)} modelsDir={installed?folders.models:folderDraft.models} onStatus={setDownloadActivity} searchRequest={librarySearch}/>}
   {view!=='comfy'&&<>{error&&<p className="aio-error" role="alert">{t(error)}</p>}{technicalError&&!planError&&<p className="aio-error" role="alert">{t('setup.technicalError')}: {technicalError}</p>}</>}
@@ -557,16 +559,16 @@ const [updateNotice,setUpdateNotice]=useState('');
       <p className="aio-help">{t('setup.placement.help')}</p>
      </>}
     </fieldset>}
-    {!reopening&&<><details><summary>{t('settings.optional')}</summary><p className="field-help">{t('settings.draftHelp')}</p><FolderFields folders={folderDraft} onChange={setFolderDraft} disabled={running||busy||pickerBusy||folderPickerBusy} onBusyChange={setFolderPickerBusy}/></details>
+    {!reopening&&!choosesRemote&&<><details><summary>{t('settings.optional')}</summary><p className="field-help">{t('settings.draftHelp')}</p><FolderFields folders={folderDraft} onChange={setFolderDraft} disabled={running||busy||pickerBusy||folderPickerBusy} onBusyChange={setFolderPickerBusy}/></details>
     <label title={t('setup.capabilityHelp')}><input type="checkbox" checked={state.features.includes('director')} onChange={()=>edit({type:'feature',id:'director'},'features')}/>{t('setup.feature.director.label')}</label><span className="aio-fact-sub">{t('setup.feature.director.short')}</span></>}
    </fieldset>
    {nativePlan&&!nativePlan.repair&&<div className="aio-start">
-    <dl className="aio-facts">
+    {!nativePlan.request.remote&&<dl className="aio-facts">
      <div><dt>{t('setup.request.backend')}</dt><dd>{t(`setup.backend.${nativePlan.request.backend}.label`)}{typeof nativePlan.hardware?.name==='string'&&<span className="aio-fact-sub">{nativePlan.hardware.name}</span>}</dd></div>
      <div><dt>{t('setup.summary.selected')}</dt><dd>{nativePlan.request.features.includes('director')?t('setup.summary.director'):t('setup.summary.core')}</dd></div>
      {Array.isArray(nativePlan.torch?.packages)&&<div><dt>{t('setup.profile.packages')}</dt><dd>{String(nativePlan.torch.packages[0]).replace('==',' ')}{typeof nativePlan.torch.cuda==='string'&&<span className="aio-fact-sub">{t('setup.profile.cuda')} {nativePlan.torch.cuda}</span>}</dd></div>}
      {!reopening&&nativePlan.space&&<div data-install-space><dt>{t('setup.space.title')}</dt><dd>{t('setup.space.needed',{needed:gigabytes(nativePlan.space.needed)})}<span className="aio-fact-sub">{t('setup.space.free',{free:gigabytes(nativePlan.space.free)})}</span></dd></div>}
-    </dl>
+    </dl>}
     {!reopening&&<SpaceNote space={nativePlan.space}/>}
     <ol className="aio-chain" aria-label={t('setup.nativeSteps')}>{nativePlan.steps.map(s=><li key={s.id}><span title={s.detail}>{t(`installer.chain.${s.id}`)}</span></li>)}</ol>
     {nativePlan.warnings.length>0&&<details className="aio-notes"><summary>{t('setup.notes',{count:nativePlan.warnings.length})}</summary><ul className="aio-help">{nativePlan.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul></details>}
@@ -574,11 +576,11 @@ const [updateNotice,setUpdateNotice]=useState('');
     {nativePlan.unsupportedOptions.some(o=>o.startsWith('git:'))&&<p className="aio-help" data-git-missing>{t('setup.gitMissing',{command:/`([^`]+)`/.exec(nativePlan.unsupportedOptions.find(o=>o.startsWith('git:'))!)?.[1]??'git'})}</p>}
     {!nativePlan.canExecute&&(nativePlan.unsupportedOptions.length>0||!nativePlan.space)&&<p role="alert">{t('setup.blocked')}</p>}
     {!nativePlan.canExecute&&<button type="button" className="action-button" data-setup-action="check-again" disabled={running||busy} onClick={()=>setNativePlan(null)}>{t('setup.checkAgain')}</button>}
-    <button className="aio-confirm-button" title={t(reopening?'setup.reuseHelp':'setup.autoConsent')} disabled={(!planMatches&&!reopening)||running||busy||folderPickerBusy||!nativePlan.canExecute||nativePlan.unsupportedOptions.length>0} onClick={()=>{if(takeoverOn&&takeoverPath&&!unfinished&&planMatches&&nativePlan.canExecute)setConfirmTakeover(true);else void start();}}>{t(reopening?'setup.useExisting':unfinished?(startOver?'setup.unfinished.startClean':'setup.unfinished.start'):takeoverOn&&takeoverPath?'setup.takeover.start':'setup.autoStart')}</button>
+    <button className="aio-confirm-button" title={nativePlan.request.remote?undefined:t(reopening?'setup.reuseHelp':'setup.autoConsent')} disabled={(!planMatches&&!reopening)||running||busy||folderPickerBusy||!nativePlan.canExecute||nativePlan.unsupportedOptions.length>0} onClick={()=>{if(takeoverOn&&takeoverPath&&!unfinished&&planMatches&&nativePlan.canExecute)setConfirmTakeover(true);else void start();}}>{t(reopening?'setup.useExisting':nativePlan.request.remote?'setup.remote.pair':unfinished?(startOver?'setup.unfinished.startClean':'setup.unfinished.start'):takeoverOn&&takeoverPath?'setup.takeover.start':'setup.autoStart')}</button>
    </div>}
    {planError&&<p className="aio-error" role="alert">{t('setup.technicalError')}: {technicalError}</p>}
    <fieldset className="aio-auto-fields" disabled={running||busy||pickerBusy||folderPickerBusy}>
-    {!reopening&&<details className="aio-advanced"><summary>{t('setup.advanced')}</summary>
+    {!reopening&&!choosesRemote&&<details className="aio-advanced"><summary>{t('setup.advanced')}</summary>
      <label htmlFor="auto-backend">{t('setup.request.backend')}</label><select id="auto-backend" value={state.values.acceleration??''} onChange={e=>edit({type:'select',step:'acceleration',value:e.target.value},'acceleration')}><option value="">{t('setup.manualBackend')}</option>{['cpu','nvidia','amd','intel'].map(id=><option key={id} value={id}>{t(`setup.backend.${id}.label`)}</option>)}</select>
      {(Object.keys(state.options) as (keyof InstallOptions)[]).map(id=><label key={id}><input type="checkbox" checked={state.options[id]} onChange={e=>edit({type:'option',id,enabled:e.target.checked},'options')}/>{t(`setup.option.${id}`)}</label>)}
      <p className="aio-help">{t('setup.optionsHelp')}</p>

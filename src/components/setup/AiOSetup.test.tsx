@@ -30,7 +30,7 @@ function nativeFixture(){
  vi.mocked(isTauri).mockReturnValue(true);
  vi.mocked(invoke).mockImplementation(async(command,args)=>{if(command==='native_theme_packs')return {directory:'/fixture/env/themes',packs:[],warnings:[]};if(command==='native_llm_read')return defaultLlmConfig;if(command==='native_llm_models')return {models:[],warnings:[]};
   if(command==='native_install_defaults')return defaults;
-  if(command==='native_install_plan')return plan((args as {request:NativeInstallRequest}).request);
+  if(command==='native_install_plan'){const r=(args as {request:NativeInstallRequest}).request;return plan(r.remote?{...r,remote:{...r.remote,url:r.remote.url.replace(/\/+$/,'')}}:r);}
   if(command==='native_detect_hardware')return {backend:null};
   if(command==='native_backend_test')return DEPS;
   return {state:'running',stepId:'python',logs:['native fixture log'],error:null};
@@ -45,6 +45,20 @@ describe('automatic-first installation — read-only mock IPC fixtures',()=>{
   fireEvent.click(screen.getByRole('tab',{name:'Studio'}));expect(token.isConnected).toBe(true);expect(token.closest('[hidden]')).not.toBeNull();
   fireEvent.click(screen.getByRole('tab',{name:'Backend'}));expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe('draft-only-not-a-credential');
   expect(vi.mocked(invoke).mock.calls.some(([c])=>['native_auth_set','native_auth_remove','native_auth_restore'].includes(c))).toBe(false);
+ });
+ it('choosing another machine plans and starts the pairing, never an installation here',async()=>{
+  nativeFixture();await ready();fireEvent.click(screen.getByLabelText('Another machine'));
+  // An address is needed first; the local plan shown before can no longer be started.
+  expect((screen.queryByRole('button',{name:'Start install'}) as HTMLButtonElement|null)?.disabled??true).toBe(true);
+  change('Compute machine address','http://192.0.2.7:8191/');
+  fireEvent.change(document.querySelector('#auto-remote-token')!,{target:{value:'ABCD-EFGH-JKMN'}});
+  const button=await screen.findByRole('button',{name:'Pair'});
+  const sent=vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_install_plan').at(-1)![1] as {request:NativeInstallRequest};
+  expect(sent.request.remote).toEqual({url:'http://192.0.2.7:8191/',token:'ABCD-EFGH-JKMN'});
+  expect(document.querySelector('#auto-backend')).toBeNull();
+  await waitFor(()=>expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_install_start',{planId:'fixture-plan',confirmed:true}));
+  expect(localStorage.getItem('deas.pref.install.unfinished')).toBeNull();
  });
  it('a saved pairing reopens with its own panel and never starts a backend here',async()=>{
   nativeFixture();localStorage.setItem('deas.pref.install.root',JSON.stringify('/fixture/pair'));

@@ -190,11 +190,15 @@ The first-run download of the pinned uv release makes up to three attempts when 
 
 ## Generate on another machine
 
-DEAS runs on both machines: one generates (the compute machine), the other holds the interface, your settings and the library. Not yet tried between two real machines.
+DEAS 0.5.0 or newer runs on both machines: one generates (the computing machine), the other holds the interface, your settings and your results. It works between Windows and Linux in both directions; tried with Linux in front of a Windows PC.
 
-1. **On the compute machine** install as usual, then enter a listen address (for example `0.0.0.0`) in **Backend → Settings** and save. DEAS makes a **pairing code** (`XXXX-XXXX-XXXX`) and restarts the backend. **Reveal** shows the code. Your own code is possible from 8 characters.
-2. Open the TCP port shown there in the firewall of that machine. DEAS cannot do that itself.
-3. **On the other machine** choose **Another machine** under *Where does generation run?* during setup and press **Find compute machine**, or type the address. The search needs UDP 8190 open in the firewall of the searching machine.
-4. Check that the address is your machine, then type the pairing code once. Small letters, spaces and missing dashes do not matter.
+1. **On the computing machine** install as usual, then enter the listen address `0.0.0.0` in **Backend → Settings** and save. DEAS makes a **pairing code** (`XXXX-XXXX-XXXX`) and restarts the backend. **Reveal** shows the code. Your own code is possible from 8 characters.
+2. Open **TCP 8191** in the firewall of that machine. DEAS cannot do that itself. The port stays the same after every start.
+3. **On the other machine** choose **Another machine** under *Where does generation run?* during setup and press **Find compute machine**, or type the address, for example `http://192.0.2.7:8191`. The search needs UDP 8190 open in the firewall of the searching machine.
+4. Check that the address is your machine, type the pairing code once and press **Pair**. Small letters, spaces and missing dashes do not matter.
 
-The compute machine tells the network every five seconds that it is there, without the code. Every request from the interface machine carries the code, and the compute machine refuses requests without it. With plain HTTP somebody who can read the traffic can read the code, too. **HTTPS** encrypts it, but the certificate is the same in every DEAS and is not checked: it does not protect against somebody who poses as your machine. Use this only in your own network, or through a VPN or SSH tunnel. To change the code, clear it and save.
+**What works:** Studio shows the models of the other machine and recognises them as if they were here: DEAS reads only their file headers, a few MB for hundreds of GB. They appear in this machine's model folder as placeholders without content, which take no space; do not use them elsewhere. Your pictures and clips are sent along, the results are saved here, also those that finished while DEAS was closed. The Comfy tab shows the other machine. If it is off, DEAS says so and finds it again by itself.
+
+**What does not:** Start, stop, update and install models on the computing machine. Mimic, Create RefMod and other tools that work with files of the backend need a backend on this machine.
+
+**Security:** the computing machine tells the network every five seconds that it is there, without the code. It refuses every request from outside that does not carry the code; its own DEAS window keeps working without it. The code is stored on both machines, is never shown to the web pages in DEAS, and the connection here refuses other websites. The traffic is **not encrypted**: somebody who can read it can read the code. Use this only in your own network, or through a VPN or SSH tunnel. To change the code, clear it and save, then pair again.

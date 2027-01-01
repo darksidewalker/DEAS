@@ -10,6 +10,8 @@ use std::time::Duration;
 
 /// The UDP port a compute machine announces itself on (PLAN B-17b "just work" onboarding).
 pub const DISCOVER_PORT: u16 = 8190;
+/// The TCP port the backend uses when other machines may use it.
+pub const COMPUTE_PORT: u16 = 8191;
 
 /// Letters and digits that cannot be confused when read from one screen and typed at another.
 const CODE: &[u8; 31] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -84,23 +86,8 @@ fn announced(bytes: &[u8], sender: std::net::IpAddr) -> Option<serde_json::Value
 
 /// The ports to open, which DEAS cannot do itself (needs admin): TCP on the compute machine, UDP where it is searched.
 #[tauri::command]
-pub async fn native_firewall_hint(
-    engine: tauri::State<'_, crate::install::Engine>,
-) -> Result<serde_json::Value, String> {
-    let backend = engine.backend.clone();
-    let status = tauri::async_runtime::spawn_blocking(move || backend.status())
-        .await
-        .map_err(|e| e.to_string())?;
-    let tcp = status
-        .endpoint
-        .as_deref()
-        .and_then(|url| reqwest::Url::parse(url).ok())
-        .and_then(|url| url.port().or(Some(8188)))
-        .unwrap_or(8188);
-    Ok(serde_json::json!({
-        "tcp": tcp,
-        "udp": DISCOVER_PORT,
-    }))
+pub fn native_firewall_hint() -> serde_json::Value {
+    serde_json::json!({ "tcp": COMPUTE_PORT, "udp": DISCOVER_PORT })
 }
 
 /// B-17b onboarding: wait briefly for a compute-machine announcement and return it.
@@ -108,7 +95,7 @@ pub async fn native_firewall_hint(
 pub async fn native_discover_compute(
     timeout_ms: Option<u64>,
 ) -> Result<Option<serde_json::Value>, String> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:8190").map_err(|e| e.to_string())?;
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", DISCOVER_PORT)).map_err(|e| e.to_string())?;
     let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms.unwrap_or(6000));
     socket
         .set_read_timeout(Some(Duration::from_millis(500)))
@@ -165,56 +152,16 @@ async fn get_json(
         .map_err(|e| e.to_string())
 }
 
-/// A model name the compute machine exposes, with the folder category it belongs to.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteModel {
-    pub name: String,
-    pub category: String,
-}
-
-/// Loader node, its input that lists the files, and the models folder they lie in.
-const LOADERS: [(&str, &str, &str); 7] = [
-    ("CheckpointLoaderSimple", "ckpt_name", "checkpoints"),
-    ("UNETLoader", "unet_name", "diffusion_models"),
-    ("LoraLoader", "lora_name", "loras"),
-    ("LoraLoaderModelOnly", "lora_name", "loras"),
-    ("VAELoader", "vae_name", "vae"),
-    ("CLIPLoader", "clip_name", "text_encoders"),
-    ("UpscaleModelLoader", "model_name", "upscale_models"),
-];
-
-/// B-17c: enumerate model names from the compute machine's `object_info` loader nodes.
+/// B-17c: bring the model list of the paired machine here (see `split_models`). Returns their names as spelled there.
 #[tauri::command]
 pub async fn native_remote_models(
-    base_url: String,
-    token: Option<String>,
-) -> Result<Vec<RemoteModel>, String> {
-    let base = reqwest::Url::parse(base_url.trim()).map_err(|e| e.to_string())?;
-    let client = client()?;
-    let nodes = get_json(&client, &base, "object_info", token.as_deref()).await?;
-    if !nodes.is_object() {
-        return Err("object_info must be a JSON object".into());
-    }
-    let mut out = vec![];
-    for (class, input, category) in LOADERS {
-        // `[["a", "b"], {..}]`, or `["COMBO", {"options": ["a", "b"]}]` from newer nodes.
-        let spec = &nodes[class]["input"]["required"][input];
-        let names = spec[0].as_array().or_else(|| spec[1]["options"].as_array());
-        out.extend(
-            names
-                .into_iter()
-                .flatten()
-                .filter_map(|name| name.as_str())
-                .map(|name| RemoteModel {
-                    name: name.to_owned(),
-                    category: category.to_owned(),
-                }),
-        );
-    }
-    out.sort_by(|a, b| (&a.category, &a.name).cmp(&(&b.category, &b.name)));
-    out.dedup_by(|a, b| a.category == b.category && a.name == b.name);
-    Ok(out)
+    engine: tauri::State<'_, crate::install::Engine>,
+) -> Result<Vec<String>, String> {
+    let (endpoint, models) = engine
+        .remote_models()
+        .ok_or("No other machine is paired with this DEAS")?;
+    let base = reqwest::Url::parse(&endpoint).map_err(|e| e.to_string())?;
+    crate::split_models::sync(&base, &models).await
 }
 
 /// B-17d: fetch a finished job's outputs into the interface machine's library.
@@ -478,23 +425,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_models_lists_compute_loaders() {
-        let (url, _h) = stub("tok");
-        let models = native_remote_models(url.clone(), Some("tok".into()))
-            .await
-            .unwrap();
-        assert!(models
-            .iter()
-            .any(|m| m.name == "ckpt_a.safetensors" && m.category == "checkpoints"));
-        assert!(models
-            .iter()
-            .any(|m| m.name == "lora_x.safetensors" && m.category == "loras"));
-        assert!(models
-            .iter()
-            .any(|m| m.name == "h3.safetensors" && m.category == "diffusion_models"));
-    }
-
-    #[tokio::test]
     async fn fetch_outputs_pulls_history_view_into_dest() {
         let (url, _h) = stub("tok");
         let folder = tempfile::tempdir().unwrap();
@@ -537,7 +467,7 @@ mod tests {
     #[tokio::test]
     async fn wrong_token_is_refused() {
         let (url, _h) = stub("tok");
-        assert!(native_remote_models(url, Some("nope".into()))
+        assert!(native_split_handshake(url, Some("nope".into()))
             .await
             .is_err());
     }

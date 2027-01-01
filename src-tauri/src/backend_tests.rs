@@ -1264,3 +1264,37 @@ fn the_owned_backend_child_asks_python_for_a_fault_handler() {
         "every switch is an on/off flag, not a path an environment could smuggle"
     );
 }
+
+/// Opened for other machines: DEAS still recognises its own listener, and a backend that does not ask them for the
+/// code is stopped. Until 0.5.0 it never started ("foreign listener").
+#[cfg(target_os = "linux")]
+#[test]
+fn a_backend_open_to_the_network_runs_only_when_it_asks_for_the_code() {
+    let open = SERVER
+        .replace("=='127.0.0.1'", "=='0.0.0.0'")
+        .replace("(('127.0.0.1',port)", "(('0.0.0.0',port)")
+        .replace("print(", "socketserver.TCPServer.allow_reuse_address=True\nprint(");
+    let asking = open.replace(
+        " def do_GET(self):\n",
+        " def do_GET(self):\n  if self.client_address[0]!='127.0.0.1':\n   self.send_response(401); self.send_header('Content-Length','0'); self.end_headers(); return\n",
+    );
+    for (script, state) in [(asking, "running"), (open, "failed")] {
+        if state == "failed" && crate::split::lan_ip().is_none_or(|ip| ip.starts_with("127.")) {
+            continue; // No network: nobody outside could be asked.
+        }
+        let (tmp, approved) = fixture(&script);
+        let folders = crate::settings::Folders {
+            listen: Some("0.0.0.0".into()),
+            ..Default::default()
+        };
+        let saved = crate::settings::write(tmp.path(), folders).unwrap();
+        assert_eq!(saved.pair_token.unwrap().len(), 14);
+        let lifecycle = Lifecycle::default();
+        lifecycle.start(approved).unwrap();
+        let status = await_state(&lifecycle, state);
+        lifecycle.stop();
+        if state == "running" {
+            assert!(status.endpoint.unwrap().starts_with("http://127.0.0.1:"));
+        }
+    }
+}

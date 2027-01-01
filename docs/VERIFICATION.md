@@ -1,5 +1,14 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Generating on another machine (0.5.0, 2027-01-01)
+
+Interface: Linux, debug build of `release/0.5.0` in an invisible session, driven through the real web view, no GPU visible to it. Computing machine: a Windows PC with a 16 GB NVIDIA card, cross-built `deas.exe`, its own environment (ComfyUI 0.49.0). Connection through SSH to the PC's network address, so the backend saw a foreign machine.
+
+- **Result.** Paired in the interface, 1,096 nodes. 32 models of 279 GB listed in 5 MB of placeholders, all MiniMax H3 files recognised, text encoder and VAEs found by themselves. One H3 video (480×480, 56 frames, 8 steps, with sound) started here, rendered there, saved here in under 45 s; SHA-256 equal to the file on the PC. After a restart of the interface the pairing was open again.
+- **Guard.** From outside 401 without the code, 200 with it; the PC's own window needs none. Other websites get 403 from the tunnel (test).
+- **Found on the way, all fixed:** pairing locked itself and froze DEAS; the setup sent the choice to nobody and installed a local ComfyUI; the address was never given to Studio; the code was attached to one kind of request only; the PC's own window was locked out; a backend open to the network was taken for a foreign one and stopped; its port changed with every start; with the HTTPS option it could not start at all (option removed); models were only names without a family; two lists at once lost files.
+- **Gates.** Rust desktop 2,996 passed, server tests of the touched areas 289, Clippy clean for Linux, server and Windows; core 451; interface 3,457; layout passed.
+
 ## Mimic recognition and the pairing code (0.4.38, 2027-01-01)
 
 - **Recognition.** The node itself (`complete_people`) run on the Windows test PC with the real models and `person:16`, seven clips: same numbers as the prototype below; the fighter's area jumps fall from 4.7 to 2.4 %, the other clips lose at most 0.01 %. Extra time 16 to 27 s for 124 or 158 frames, on top of 27 to 34 s. Pack tests `test_mimic.py` 13 passed. DEAS builds the graph with it only for a pack that lists the input (test in `jobs_mimic_tests.rs`). **Not run:** the wizard as a whole with this pack.

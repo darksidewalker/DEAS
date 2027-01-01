@@ -258,3 +258,25 @@ pub fn listeners(port: u16) -> Result<Vec<(Option<u32>, u32)>, String> {
 }
 /// 127.0.0.1 as stored in MIB_TCPROW_OWNER_PID (network byte order).
 pub const LOOPBACK_V4: u32 = u32::from_ne_bytes([127, 0, 0, 1]);
+
+/// Lets `file` be extended without taking space; has to come before `set_len`.
+pub fn make_sparse(file: &File) -> std::io::Result<()> {
+    use windows_sys::Win32::System::{Ioctl::FSCTL_SET_SPARSE, IO::DeviceIoControl};
+    let mut returned = 0u32;
+    let ok = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle() as _,
+            FSCTL_SET_SPARSE,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}

@@ -77,7 +77,8 @@ export default function App(){
  const [environment,setEnvironment]=useState<{root:string;folders:Folders;remote?:true}|null>(null);
  const roots=environment?{input:environment.folders.input??`${environment.root}/ComfyUI/input`,output:environment.folders.output??`${environment.root}/ComfyUI/output`,models:environment.folders.models??`${environment.root}/ComfyUI/models`,extraModels:environment.folders.extraModels??[]}:undefined;
  // The saved model index opens at once; files changed while DEAS was closed are picked up behind it.
- const modelRoots=roots?JSON.stringify([roots.models,...roots.extraModels]):'';
+ // A paired machine's list is brought here by Studio; reading the folder meanwhile would show half of it.
+ const modelRoots=roots&&!environment?.remote?JSON.stringify([roots.models,...roots.extraModels]):'';
  useEffect(()=>{if(!modelRoots||!isTauri())return;const [models,...extra]=JSON.parse(modelRoots) as string[];refreshModelIndexAtStart(models,extra);return watchOfflineModels(models,extra);},[modelRoots]);
  // Prompt Forge mounts on first visit (it reads the backend's model list) and then keeps its draft.
  const forgeOpened=useRef(false);if(tab==='forge')forgeOpened.current=true;

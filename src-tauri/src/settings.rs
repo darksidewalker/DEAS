@@ -209,6 +209,16 @@ pub fn write(root: &Path, folders: Folders) -> Result<Folders, String> {
     relocation::save(root, validate_split(folders)?)
 }
 
+impl Folders {
+    /// Split deployment: other machines may use the backend of this one.
+    pub(crate) fn serves_others(&self) -> bool {
+        self.listen
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|ip| !["", "127.0.0.1", "::1", "localhost"].contains(&ip))
+    }
+}
+
 /// Normalises and validates the split-deployment fields before saving (PLAN B-17b).
 pub fn validate_split(mut folders: Folders) -> Result<Folders, String> {
     if let Some(listen) = folders.listen.as_deref() {
@@ -226,11 +236,7 @@ pub fn validate_split(mut folders: Folders) -> Result<Folders, String> {
         };
     }
     // Whoever may listen for other machines needs a code; it is shown at once to be typed there.
-    let lan = folders
-        .listen
-        .as_deref()
-        .is_some_and(|v| v != "127.0.0.1" && v != "localhost");
-    if lan && folders.pair_token.is_none() {
+    if folders.serves_others() && folders.pair_token.is_none() {
         folders.pair_token = Some(crate::split::new_code());
     }
     Ok(folders)

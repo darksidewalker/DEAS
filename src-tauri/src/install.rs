@@ -928,6 +928,7 @@ impl Engine {
         g.approved = Some(approved);
         g.remote = None;
         crate::split_tunnel::close();
+        crate::split_models::forget();
         g.status = Status { state: "succeeded".into(), step_id: None, logs: vec!["Existing DEAS environment opened. No installation, downloads or backend start performed.".into()], error: None };
         // The opened environment can expose a different node set than the one before it.
         crate::forget_object_info(None);
@@ -1069,7 +1070,7 @@ impl Engine {
     ) -> Result<Plan, String> {
         // Split deployment (PLAN B-17a): the interface machine records the remote endpoint and
         // pairs with it; no local ComfyUI is installed here.
-        if let Some(remote) = &request.remote {
+        if let Some(remote) = request.remote.clone() {
             let url = remote.url.trim().trim_end_matches('/').to_owned();
             if !url.starts_with("http://") || url.contains('@') {
                 return Err("The address of the other machine must start with http:// and hold no password".into());
@@ -1080,6 +1081,13 @@ impl Engine {
                 .as_deref()
                 .map(crate::split::typed_code)
                 .filter(|t| !t.is_empty());
+            // Models lie on the other machine; a folder of this one would only be mixed up with them.
+            if let Some(folders) = request.folders.as_mut() {
+                folders.models = None;
+                folders.extra_models.clear();
+                folders.listen = None;
+                folders.pair_token = None;
+            }
             request.remote = Some(Remote {
                 url: url.clone(),
                 token,
@@ -1430,7 +1438,7 @@ impl Engine {
         }
         // Record the pairing: plan and manifest in this machine's own folder, with the places for uploads and results.
         let root = Path::new(&plan.request.storage_path);
-        for folder in ["ComfyUI/input", "ComfyUI/output", "ComfyUI/models"] {
+        for folder in ["ComfyUI/input", "ComfyUI/output/raw", "ComfyUI/models"] {
             std::fs::create_dir_all(root.join(folder)).map_err(|e| e.to_string())?;
         }
         if let Some(folders) = &plan.request.folders {
@@ -1526,6 +1534,7 @@ impl Engine {
         g.approved = None;
         g.remote = None;
         crate::split_tunnel::close();
+        crate::split_models::forget();
         g.cancel = Arc::new(AtomicBool::new(false));
         g.status = Status {
             state: "running".into(),
@@ -1582,6 +1591,13 @@ impl Engine {
             url: remote.url,
             endpoint,
         })
+    }
+    /// The paired machine's tunnel and the folder here that mirrors its models.
+    pub(crate) fn remote_models(&self) -> Option<(String, PathBuf)> {
+        let endpoint = self.remote_endpoint()?.endpoint;
+        let g = lock(&self.inner);
+        let root = Path::new(&g.remote.as_ref()?.request.storage_path).join("ComfyUI/models");
+        Some((endpoint, root))
     }
     /// Read-only facts about the open environment; without one only the PC's tools.
     fn info(&self) -> EnvironmentInfo {

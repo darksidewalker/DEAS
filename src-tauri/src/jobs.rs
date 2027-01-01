@@ -690,7 +690,10 @@ async fn request(
     let url = base
         .join(&crate::api_path(path))
         .map_err(|_| "Invalid native job endpoint")?;
-    let request = if let Some(body) = body {
+    let request = if let Some(mut body) = body {
+        if path == "prompt" {
+            crate::split_models::respell(&mut body);
+        }
         client.post(url).json(&body)
     } else {
         client.get(url)

@@ -796,13 +796,14 @@ fn fail(inner: &mut Inner, error: String) {
 fn owns_listener(inner: &Inner, port: u16) -> Result<bool, String> {
     let child = inner.child.as_ref().ok_or("No owned child")?;
     let table = fs::read_to_string("/proc/net/tcp").map_err(|e| e.to_string())?;
-    let address = format!("0100007F:{port:04X}");
+    // On the loopback address, or on every address when other machines are allowed.
+    let addresses = ["0100007F", "00000000"].map(|host| format!("{host}:{port:04X}"));
     let inodes: Vec<&str> = table
         .lines()
         .skip(1)
         .filter_map(|line| {
             let fields: Vec<_> = line.split_whitespace().collect();
-            if fields.len() > 9 && fields[1] == address && fields[3] == "0A" {
+            if fields.len() > 9 && addresses.iter().any(|a| a == fields[1]) && fields[3] == "0A" {
                 Some(fields[9])
             } else {
                 None
@@ -832,7 +833,7 @@ fn owns_listener(inner: &Inner, port: u16) -> Result<bool, String> {
     let child = inner.child.as_ref().ok_or("No owned child")?;
     let loopback: Vec<u32> = crate::win::listeners(port)?
         .into_iter()
-        .filter(|(addr, _)| *addr == Some(crate::win::LOOPBACK_V4))
+        .filter(|(addr, _)| [Some(crate::win::LOOPBACK_V4), Some(0)].contains(addr))
         .map(|(_, pid)| pid)
         .collect();
     Ok(match loopback[..] {
@@ -931,14 +932,19 @@ impl Lifecycle {
         self.launch(approved, Duration::from_secs(120))
     }
     fn launch(&self, approved: Approved, timeout: Duration) -> Result<Status, String> {
-        // The local Windows setup forwards 127.0.0.1:58239 through a TCP proxy, so the owned
-        // backend must listen there; every other platform keeps an ephemeral port.
-        let address = if cfg!(windows) {
-            "127.0.0.1:58239"
+        // A paired machine and a firewall rule need the same port after every start.
+        let lan = crate::settings::read(Path::new(&approved.plan.request.storage_path))?
+            .serves_others();
+        let listener = if lan {
+            std::net::TcpListener::bind(("0.0.0.0", crate::split::COMPUTE_PORT)).map_err(|e| {
+                format!(
+                    "Port {} for other machines is in use: {e}",
+                    crate::split::COMPUTE_PORT
+                )
+            })?
         } else {
-            "127.0.0.1:0"
+            std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?
         };
-        let listener = std::net::TcpListener::bind(address).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         self.spawn_reserved(approved, timeout, port, Some(listener))
     }
@@ -991,6 +997,13 @@ impl Lifecycle {
             include_bytes!("ram_reserve.py"),
         ) {
             log(&format!("WARN backend.ram-reserve install: {error}"));
+        }
+        // For paired machines only: the list of the models here. Without it they cannot recognise a model.
+        let lan = crate::settings::read(root)?.serves_others();
+        if lan {
+            install_adapter(root, "deas_remote_models.py", include_bytes!("remote_models.py"))?;
+        } else {
+            let _ = std::fs::remove_file(root.join("ComfyUI/custom_nodes/deas_remote_models.py"));
         }
         install_lying_sigma(root);
         // Optional: without it Overdrive keeps to the sparse attention.
@@ -1081,7 +1094,6 @@ impl Lifecycle {
             .filter(|t| !t.trim().is_empty())
             .map(crate::split::typed_code);
         // Settings write a code when the LAN is allowed; a file edited by hand may lack it.
-        let lan = listen != "127.0.0.1" && listen != "localhost";
         if lan && pair_token.is_none() {
             let token = crate::split::new_code();
             pair_token = Some(token.clone());

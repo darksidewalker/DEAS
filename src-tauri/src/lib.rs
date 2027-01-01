@@ -205,6 +205,7 @@ pub mod folder_operations;
 pub mod presets;
 pub mod settings;
 pub mod split;
+mod split_models;
 mod split_tunnel;
 pub use folder_operations::{native_settings_move, FolderOperations};
 pub use presets::{native_presets_invalid, native_presets_read, native_presets_write};

@@ -53,7 +53,7 @@ import { defaultMultiPass, fromMultiPass, multiPassBlock } from '../../lib/multi
 import { LyingSigmaControls } from './LyingSigmaControls';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels, writeModelFamily, type LocalModel } from '../../lib/models';
-import { remoteModels, fetchOutputs } from '../../lib/split';
+import { syncRemoteModels, respelled, fetchOutputs } from '../../lib/split';
 import { saveSound } from '../../lib/tveFinish';
 import { ModelFolderTree } from '../../components/ModelFolderTree';
 import { NumberField } from '../../components/NumberField';
@@ -478,10 +478,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   if(!native||(!automatic&&(lock.current||scanning))||(!modelsDir&&!endpoint.trim()))return;
   setScanning(true);modelLoading.current=true;setError('');libraryChanges.current=[];const version=++epoch.current;
   try{
-   const next=remote?await remoteModels(endpoint).then(list=>list.map(m=>({category:m.category,name:m.name,path:'',size:0,info:null})))
+   // The other machine may be off: its last known models stay, and the message says why nothing is new.
+   let away:unknown;const names=remote?await syncRemoteModels().catch(e=>{away=e;return [] as string[];}):[];
+   const next=remote&&modelsDir?respelled(await scanModels(modelsDir,[],true),names)
     :modelsDir?await (automatic?scanModels(modelsDir,extraModelsKey?extraModelsKey.split('\n'):[]):scanModels(modelsDir,extraModelsKey?extraModelsKey.split('\n'):[],true))
     :await checkRecipePrerequisites(endpoint).then(e=>{if(live.current&&version===epoch.current)setChoices(e.allowlist);return [...e.allowlist.checkpoints.map(name=>({category:'checkpoints',name})),...(e.allowlist.loras??[]).map(name=>({category:'loras',name}))].map(m=>({...m,path:'',size:0,info:null}));});
    if(live.current&&version===epoch.current){setModels(libraryChanges.current.reduce(applyLibraryUpdate,next));libraryChanges.current=[];}
+   if(away)throw away;
   }catch(e){if(live.current&&version===epoch.current)setError(e instanceof Error?e.message:String(e));}
   finally{
    if(live.current&&version===epoch.current&&modelsDir&&!automatic&&endpoint.trim())await refreshChoices();
