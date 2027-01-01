@@ -4348,9 +4348,10 @@ impl StockQueueLiveness {
     /// future owns it (the client stays borrowed via `&self`), so the probe is a
     /// re-entrant `FnMut` seam tick.
     pub(crate) fn probe(&self, base: String) -> impl std::future::Future<Output = bool> + '_ {
+        // `base` arrives already joined to `api/queue` by `ready_backend`:
+        // joining again would probe `/api/queue/api/queue` (404 forever).
         let attempt = match self.client.as_ref() {
             Ok(client) => reqwest::Url::parse(&base)
-                .and_then(|base| base.join("api/queue"))
                 .ok()
                 .map(|route| (client, route)),
             Err(_) => None,
@@ -8903,6 +8904,38 @@ mod tests {
         )
         .await;
         assert!(matches!(poll, RowPoll::Expired), "{poll:?}");
+    }
+
+    /// The gate hands the probe the finished queue address; joined twice it never answered (0.5.0).
+    #[tokio::test]
+    async fn the_gate_and_the_real_probe_ask_the_queue_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).await.unwrap();
+                let found = buf[..n].starts_with(b"GET /api/queue HTTP");
+                let status = if found { "200 OK" } else { "404 Not Found" };
+                let text = format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+                let _ = stream.write_all(text.as_bytes()).await;
+            }
+        });
+        let liveness = StockQueueLiveness::new();
+        let asked = endpoint.clone();
+        let ready = ready_backend(
+            move || {
+                let endpoint = asked.clone();
+                async move { ("running".to_owned(), Some(endpoint)) }
+            },
+            &mut |base| liveness.probe(base),
+            10,
+            500,
+        )
+        .await;
+        assert_eq!(ready.ok().unwrap().as_str(), endpoint);
     }
 
     #[tokio::test]

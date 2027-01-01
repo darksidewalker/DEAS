@@ -547,7 +547,7 @@ const [updateNotice,setUpdateNotice]=useState('');
     {takeoverOn&&<><p className="aio-help">{t('setup.takeover.warning')}</p><label htmlFor="auto-takeover">{t('setup.takeover.directory')}</label><div className="aio-row"><input id="auto-takeover" value={takeoverPath} spellCheck={false} onChange={e=>{setTakeoverPath(e.target.value);setUnfinished(null);setStartOver(false);setNativePlan(null);setTechnicalError('');}}/><button type="button" disabled={!native} onClick={()=>void pickTakeover()}>{t('setup.takeover.pick')}</button></div><p className="aio-help">{t('setup.takeover.help')}</p></>}
     {/* Split deployment (PLAN B-17a): where generation runs. Remote skips the local ComfyUI install. A server
         never contacts machines named in the browser, so it always generates itself. */}
-    {!webHost&&<fieldset className="aio-row" data-setup-placement disabled={running||busy}>
+    {!webHost&&<fieldset data-setup-placement disabled={running||busy}>
      <legend>{t('setup.placement.question')}</legend>
      <label><input type="radio" name="setup-placement" checked={state.values.placement!=='remote'} onChange={()=>edit({type:'select',step:'placement',value:'local'},'placement')}/>{t('setup.placement.local')}</label>
      <label><input type="radio" name="setup-placement" checked={state.values.placement==='remote'} onChange={()=>edit({type:'select',step:'placement',value:'remote'},'placement')}/>{t('setup.placement.remote')}</label>

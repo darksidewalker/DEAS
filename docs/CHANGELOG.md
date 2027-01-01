@@ -10,6 +10,7 @@
 - **Fixed: the Prompt Forge hammer at Style and Lyrics writes for the music again.** Since the change for image prompts it opened the general Prompt Forge, whose result went to the picture prompt.
 - **Fixed: *Save sound* explains why it is not available** outside the desktop app, instead of showing a technical key.
 - **Added: Mimic *Everything* completes people.** Heads, arms and legs that drop out behind something bright or fast come back, and flashes of up to three frames disappear. Needs the next node pack (0.5.97) and SAM 3.1; without them nothing changes.
+- **Fixed: the Agent API no longer reports a running backend as not answering.** It asked for the queue at a doubled address.
 - **Changed: all calls to ComfyUI use its `/api` addresses**; it announced that the old ones will be removed.
 
 - **Added: official OpenAI Responses provider (CerebralDev).** Backend → LLM backend gains an *OpenAI API (official)* provider on `https://api.openai.com/v1` with a bounded Responses adapter (`openai_api.rs`) for Chat/Forge/Describe; the compatible OpenAI option is unchanged.
