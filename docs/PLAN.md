@@ -228,7 +228,7 @@ Recorded owner priorities, newest first. Anything not listed needs an explicit p
 | Generate on another machine: pictures as input, queue and Stop, a PC that goes off during a job | [B-17f](#b-17--split-deployment-interface-machine-and-compute-machine) |
 | Server: one picture and one video made in the browser | [B-01](#b-01--host-owned-remote-browser-interface-and-deas-api) |
 | Movie Maker cast and dialogue: one short real film | [UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button) |
-| *Hold the first picture*: the jump at a change of pose (new values: context noise 0.5, keystone from step 5; long run of 2027-01-01 to be judged), a finish behind it | [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) |
+| *Hold the first picture*: the jump at a change of pose (softer values avoid it but let some drift back in), a finish behind it | [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) |
 | Audio only: how close the voice stays per size | [V-22](#v-22--audio-only-runs-with-minimax-h3) |
 
 1. **Dark Wizards: Replace wizard first, then Movie Maker** ([UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator)). The Mood wizard landed in 0.4.31 (GPU and native acceptance open); the Grid wizard's releases 1 and 2 landed in 0.3.70/0.3.71. Replace for images: the prepare-in-Generate slice (UX-22a) shipped in 0.3.11, one-click Run (UX-22b1) in 0.3.12 and the SAM 3.1 mask for the masked one-click run (UX-22b2) in 0.3.15; UX-22b3 (wizards in Beginner) in 0.3.16; the off-grid crop, the multi-target hint and the native Linux/real-model session in 0.3.25; UX-22c2 (both video methods) in 0.3.27; next are the remaining UX-22b/UX-22c3 checks and the native click-through, then videos only after the recorded H3-vs-LTX comparison.
@@ -503,7 +503,7 @@ Owner request 2027-01-01, from a user who finds H3's voice reproduction better t
 
 Landed in 0.5.0, off by default, needs node pack 0.5.97. [Evidence](VERIFICATION.md#hold-the-first-picture-of-a-long-h3-chain-050-2027-01-01), [guide](STUDIO.md).
 
-- [ ] GPU: the hard cut when somebody changes the pose. Context noise 0.5 with the keystone from step 5 on had no cut on two seeds (6 clips); judge its 40-clip run of 2027-01-01 (`dasiwa-bench`, arm `half`), then change the values in DEAS and drop the warning, or keep both.
+- [ ] The hard cut when somebody changes the pose. Result of 2027-01-01 from the node-pack session: context noise 0.5 with `keystone_late` 2 avoids it, but some of the drift comes back. DEAS keeps the values for long shots in one pose, and the warning. Open: values that do both, or a second choice at the switch.
 - [ ] GPU: together with Hi-Res Regenerate, latent upscale, De-rope, face refinement and Dials.
 - [ ] NATIVE/WIN: a chain started from the interface.
 
