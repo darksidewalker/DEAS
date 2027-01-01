@@ -1,5 +1,13 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## The server on Windows, and pictures of any size (0.5.1, 2027-01-01)
+
+Cross-built `deas-server.exe` on the Windows test PC (16 GB NVIDIA card) with the environment of the desktop app, operated from Chromium on another PC through an SSH tunnel.
+
+- **Login, environment, backend, Studio, media dock and queue** worked. One H3 video (480 wide, 2 s, 8 steps) in 16.5 s, loaded in the browser's player; one H3 picture edit in 40.5 s, shown in the queue.
+- **Found:** Image to Image refused a 600×378 picture (*aligned to 8*), with *Input scaling* off, on the desktop too, since 2026-11-22. After the fix the same picture ran in 11 s. The Agent API keeps its stricter rule.
+- **Open:** the sign-in page for provider keys says they go into the system's credential store; the server keeps them in its data folder.
+
 ## Another machine: pictures, Stop and a lost connection (0.5.1, 2027-01-01)
 
 Linux interface (debug build, real web view in an invisible session, no GPU visible to it), Windows test PC with a 16 GB NVIDIA card, ComfyUI 0.49.0, connection through SSH to the PC's network address.

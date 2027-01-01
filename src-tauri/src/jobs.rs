@@ -5637,9 +5637,11 @@ pub(crate) fn check_input_canvas(
         return Ok(());
     };
     for (field, edge) in [("width", width), ("height", height)] {
-        if !canvas_edge_ok(edge) {
+        // ComfyUI crops a picture to the grid of the VAE before it encodes it, and the intent already names that
+        // size. So only the rounded edge has to fit: most photos are not divisible by 8.
+        if !canvas_edge_ok(edge - edge % 8) {
             return Err(format!(
-                "Invalid inputImage canvas {field}: the placed input reads {width}x{height} and the canvas law is 8..=8192 aligned to 8 (i2i renders at the input's own dims)"
+                "Invalid inputImage canvas {field}: the placed input reads {width}x{height} and both sides must be 8 to 8192 pixels (i2i renders at the input's own dims)"
             ));
         }
     }

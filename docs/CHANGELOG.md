@@ -3,6 +3,7 @@
 ## 0.5.1 (unreleased)
 
 - **Fixed: Stop works when another machine generates.** DEAS refused it there, for the running job and for waiting ones, and *Stop all* did not say so. Both machines need 0.5.1.
+- **Fixed: Image to Image takes pictures of any size.** With *Input scaling* off, which is the default, a picture whose sides are not divisible by 8 was refused, for example 1080×1350. What does not fit the model's grid is now cropped at the edges, less than 32 pixels per side with MiniMax H3.
 - **Improved: a paired machine that cannot be reached is named as such**, instead of *invalid JSON (HTTP 502)*.
 
 ## 0.5.0

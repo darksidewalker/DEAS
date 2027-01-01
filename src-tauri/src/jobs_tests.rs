@@ -9147,6 +9147,13 @@ fn the_canvas_floor_eight_and_the_header_dims_and_the_input_canvas_wall() {
     assert!(problem.contains("Invalid inputImage canvas"), "{problem}");
     i2i["inputImage"] = json!("deas-inputs/ok.png");
     check_input_canvas(Some(root.path()), &i2i).expect("a legal placed input passes");
+    // ComfyUI crops the pixels over the grid, so a photo of any size runs.
+    std::fs::write(root.path().join("deas-inputs/photo.png"), png(1083, 1350)).unwrap();
+    i2i["inputImage"] = json!("deas-inputs/photo.png");
+    check_input_canvas(Some(root.path()), &i2i).expect("sides not divisible by 8 are cropped");
+    std::fs::write(root.path().join("deas-inputs/tiny.png"), png(7, 64)).unwrap();
+    i2i["inputImage"] = json!("deas-inputs/tiny.png");
+    check_input_canvas(Some(root.path()), &i2i).expect_err("nothing is left of a 7 pixel side");
     i2i["inputImage"] = json!("deas-inputs/absent.png");
     check_input_canvas(Some(root.path()), &i2i).expect("the existence law owns an absent file");
     i2i["inputImage"] = json!("out.png [output]");

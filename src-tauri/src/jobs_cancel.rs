@@ -366,10 +366,6 @@ pub async fn native_workbench_cancel_pending(
     confirmed: bool,
 ) -> Result<Value, String> {
     state
-        .cancel_pending(
-            job_id,
-            confirmed,
-            Arc::new(engine.backend.pending_owner()),
-        )
+        .cancel_pending(job_id, confirmed, Arc::new(engine.backend.pending_owner()))
         .await
 }

@@ -219,7 +219,7 @@ Recorded owner priorities, newest first. Anything not listed needs an explicit p
 
 | Open check | Item |
 | --- | --- |
-| Server: one picture and one video made in the browser | [B-01](#b-01--host-owned-remote-browser-interface-and-deas-api) |
+| Server: the text at the provider keys is wrong there (it names the system's credential store) | [B-01](#b-01--host-owned-remote-browser-interface-and-deas-api) |
 | Movie Maker cast and dialogue: one short real film | [UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button) |
 | *Hold the first picture*: the jump at a change of pose (softer values avoid it but let some drift back in), a finish behind it | [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) |
 | Audio only: how close the voice stays per size | [V-22](#v-22--audio-only-runs-with-minimax-h3) |
