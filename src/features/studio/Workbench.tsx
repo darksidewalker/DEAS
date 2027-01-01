@@ -47,7 +47,7 @@ import { continuityRoleBlock, videoRoles, videoRoleBlock, videoRolePipeline, typ
 import { isMaskBlur, isMaskGrow, isNumber, isUnit, clamp } from './studioGuards';
 import { wizardDraft } from './wizardDraft';
 import { h3PlanKey, ltxPlanKey, splitContinuityPlans } from '../../lib/continuityPlans';
-import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
+import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, protectNodes, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
 import { defaultMultiPass, fromMultiPass, multiPassBlock } from '../../lib/multiPass';
 import { LyingSigmaControls } from './LyingSigmaControls';
@@ -1085,6 +1085,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const exactWanted=exactTarget(aspect,resolution,{width:aspectWidth,height:aspectHeight},{width,height},(mediaPipeline?autoSource:undefined)??modelSize);
  const exactSize=exactWanted&&!isMusic&&outputSize.width===canvas.width&&outputSize.height===canvas.height&&(exactWanted.width!==canvas.width||exactWanted.height!==canvas.height)?exactWanted:undefined;
  const latentSize=latentEnabled&&videoFamily?latentUpscaleSize(videoFamily,outputSize,latentPref.scale):outputSize;
+ const protectProblem=choices&&protectNodes.some(n=>!choices.nodes.includes(n))?t('studio.run.cont.protectNodes'):undefined;
+ if(continuityH3&&continuityOn&&plan.protect&&protectProblem)unavailable.push(protectProblem);
  if(latentEnabled&&!validCanvas(latentSize))unavailable.push(t('studio.run.resolution.invalid'));
  const regenerateCanvas=regenerateSize(outputSize.width,outputSize.height,regeneratePref.target);
  // The nodes the card must see: the regenerate node always, and the video post gate only where a gate is
@@ -3392,6 +3394,6 @@ const promptTools=forgeContext&&<>
       const names=new Map(await Promise.all([...uploads].map(async path=>[path,await uploadInput(capturedEndpoint,path)] as const)));
       return JSON.parse(JSON.stringify(intent),(key,value:unknown)=>['image','file','sourceVideo','firstFrame','lastFrame'].includes(key)&&typeof value==='string'&&names.has(value)?names.get(value):value) as VideoIntentV1;
     }};
-  }:undefined} clipRefine={continuityH3&&refinableHere?clipRefine(plan.session):undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} outputRoot={outputDir} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runner.runPlan} sourceRebound={sourceRebound} onOpenPromptForge={onOpenPromptForge} applyAction={continuityApply} onApplied={()=>setContinuityApply(null)} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
+  }:undefined} protectProblem={continuityH3?protectProblem:undefined} clipRefine={continuityH3&&refinableHere?clipRefine(plan.session):undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} outputRoot={outputDir} mainPrompt={positive} onMainPrompt={setPositive} refs={refs} onRefs={changeRefs} onOpenReferences={refsTab?()=>{storyReferences.current=true;setReferencesOpen(true);}:undefined} frames={{first:firstFrame?.name,last:frameVideo&&lastFrame?lastFrame.name:undefined}} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runner.runPlan} sourceRebound={sourceRebound} onOpenPromptForge={onOpenPromptForge} applyAction={continuityApply} onApplied={()=>setContinuityApply(null)} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
  </div></>;
 }

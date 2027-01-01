@@ -218,7 +218,7 @@ Recorded owner priorities, newest first. Anything not listed needs an explicit p
 | Generate on another machine ([B-17f](#b-17--split-deployment-interface-machine-and-compute-machine)) | works Linux → Windows; left: pictures as input, queue and Stop, a PC that goes off during a job | agent, Windows PC |
 | Mimic ([V-21](#v-21--mimics-a-movement-without-its-look)) | **done on Windows:** the whole wizard and an H3 video from it ([evidence](VERIFICATION.md#the-whole-mimic-wizard-on-windows-050-2027-01-01)); needs node pack 0.5.97 | owner: click test |
 | Audio only for H3 ([V-22](#v-22--audio-only-runs-with-minimax-h3)) | built by another session, not committed, never generated | that session |
-| H3 protection against drift (Anti-Drift) | being measured; goes in only with a good result | its own session, owner |
+| H3 protection against drift (*Hold the first picture*) | built in DEAS, off by default ([evidence](VERIFICATION.md#hold-the-first-picture-of-a-long-h3-chain-050-2027-01-01)); left: one run from the interface with Fast and with a finish, and the jump at a change of pose (session with the node pack) | agent, Windows PC |
 | Server ([B-01](#b-01--host-owned-remote-browser-interface-and-deas-api)) | works on Linux and in the container; left: one picture and one video made in the browser with this version | agent |
 | Movie Maker cast and dialogue ([UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button)) | fixture-verified; left: one short real film | agent, Windows PC |
 | Node pack 0.5.97 | not committed; holds the work of several sessions | owner publishes, before DEAS |

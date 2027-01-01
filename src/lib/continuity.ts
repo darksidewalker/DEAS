@@ -15,7 +15,7 @@ export interface ContinuityStep { id:string; seconds:number; action:string; /** 
  * pinned clip's count again when it prepares the job and refuses a curve when it differs from the one the lanes were laid out with
  * (`jobs_video.rs::confirm_source_frames`).
  */
-export interface ContinuityPlan { enabled?:boolean; session:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; /** LTX 2.x tail overlap (8k+1); kept apart from the H3 grid so switching family never invalidates the plan. */ ltxOverlapFrames?:LtxOverlapFrames; /** LTX storyboard Prompt Relay transition softness (default 0.001). */ ltxEpsilon?:number; useReferences?:boolean; source?:{clipId:string;endpoint:string;kind?:'video';frames?:number;modeFamily?:ModeFamily}; steps:ContinuityStep[] }
+export interface ContinuityPlan { enabled?:boolean; session:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; /** MiniMax H3: hold the chain's first picture, so that a long chain does not fall apart. */ protect?:boolean; /** LTX 2.x tail overlap (8k+1); kept apart from the H3 grid so switching family never invalidates the plan. */ ltxOverlapFrames?:LtxOverlapFrames; /** LTX storyboard Prompt Relay transition softness (default 0.001). */ ltxEpsilon?:number; useReferences?:boolean; source?:{clipId:string;endpoint:string;kind?:'video';frames?:number;modeFamily?:ModeFamily}; steps:ContinuityStep[] }
 /** A session clip's cumulative frame count as native accepts `h3.continuity.sourceFrames`: 17k + 5. */
 /** LTX clip lengths are 8k+1 pixel frames (a continuation needs at least the 9-frame minimum overlap). */
 export const isLtxClipFrames=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=9&&(n-1)%8===0;
@@ -32,6 +32,7 @@ export const isContinuityPlan=(v:unknown):v is ContinuityPlan=>{
   &&(p.ltxOverlapFrames===undefined||isLtxOverlapFrames(p.ltxOverlapFrames))
   &&(p.ltxEpsilon===undefined||typeof p.ltxEpsilon==='number'&&p.ltxEpsilon>=0.0001&&p.ltxEpsilon<=0.99)
   &&(p.enabled===undefined||typeof p.enabled==='boolean')
+  &&(p.protect===undefined||typeof p.protect==='boolean')
   &&(p.useReferences===undefined||typeof p.useReferences==='boolean')
   &&(p.source===undefined||!!p.source&&typeof p.source==='object'&&idOk(p.source.clipId)&&(p.source.kind===undefined||p.source.kind==='video'&&/^[a-f0-9]{64}$/.test(p.source.clipId))&&typeof p.source.endpoint==='string'&&p.source.endpoint.length>0&&p.source.endpoint.length<=2048&&(p.source.modeFamily===undefined||isModeFamily(p.source.modeFamily))&&(p.source.frames===undefined||p.source.kind===undefined&&(isClipFrames(p.source.frames)||isLtxClipFrames(p.source.frames))))
   &&p.steps.every(s=>!!s&&typeof s.id==='string'&&typeof s.seconds==='number'&&s.seconds>0&&s.seconds<=(s.segments?60:15)&&typeof s.action==='string'&&(s.segments===undefined||isSegments(s.segments))&&(s.clipId===undefined||idOk(s.clipId))&&(s.modeFamily===undefined||isModeFamily(s.modeFamily))&&(s.jobId===undefined||typeof s.jobId==='string'));
@@ -43,8 +44,12 @@ export function nextStep(plan:ContinuityPlan):{index:number;continuity:H3Continu
  if(index<0)return null;
  const sourceId=continuitySource(plan,index);
  if(index>0&&!sourceId)return null;
- return {index,continuity:{session:plan.session,sourceId:sourceId??'',...(index===0&&plan.source?.kind==='video'?{sourceKind:'video' as const}:{}),capture:true,action:plan.steps[index].action,outputMode:plan.outputMode,...(sourceId&&plan.overlapFrames!==undefined?{overlapFrames:plan.overlapFrames}:{}),...(sourceId&&plan.useReferences!==undefined?{useReferences:plan.useReferences}:{})}};
+ return {index,continuity:{session:plan.session,sourceId:sourceId??'',...(index===0&&plan.source?.kind==='video'?{sourceKind:'video' as const}:{}),capture:true,action:plan.steps[index].action,outputMode:plan.outputMode,...(sourceId&&plan.overlapFrames!==undefined?{overlapFrames:plan.overlapFrames}:{}),...(sourceId&&plan.useReferences!==undefined?{useReferences:plan.useReferences}:{}),...(sourceId&&plan.protect&&!(index===0&&plan.source?.kind==='video')?{degradationProtection:{enabled:true as const}}:{})}};
 }
+/** Context the protection was measured with; less is raised to it when it is switched on, more stays. */
+export const PROTECT_OVERLAP=39;
+export const withProtection=(plan:ContinuityPlan,on:boolean):ContinuityPlan=>{const next={...plan};if(on){next.protect=true;if((plan.overlapFrames??22)<PROTECT_OVERLAP)next.overlapFrames=PROTECT_OVERLAP;}else delete next.protect;return next;};
+export const protectNodes=['DaSiWaH3AnchorProtection','DaSiWaH3KeystoneAttention'] as const;
 /** The LTX counterpart of `nextStep`: the same step order, but the intent's `ltx.continuity` block (no action, output mode or references). A picked imported video cannot seed LTX. */
 export function nextLtxStep(plan:ContinuityPlan):{index:number;continuity:LtxContinuity}|null{
  if(plan.source?.kind==='video')return null;

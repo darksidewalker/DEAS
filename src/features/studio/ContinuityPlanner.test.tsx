@@ -215,3 +215,17 @@ test('picking a source keeps its frame count in the plan; reading the sources ag
  await load();
  expect(onChange).not.toHaveBeenCalled();
 });
+test('holding the first picture is off by default, raises the context to the measured 39 frames and keeps a larger one',()=>{
+ const onChange=mount();const box=()=>screen.getByRole('checkbox',{name:'Hold the first picture (long chains)'}) as HTMLInputElement;
+ expect(box().checked).toBe(false);fireEvent.click(box());
+ expect(onChange).toHaveBeenLastCalledWith({...plan,protect:true,overlapFrames:39});
+ cleanup();const more=mount({...plan,overlapFrames:56});fireEvent.click(box());expect(more).toHaveBeenLastCalledWith({...plan,overlapFrames:56,protect:true});
+ cleanup();const off=mount({...plan,overlapFrames:39,protect:true});expect(box().checked).toBe(true);fireEvent.click(box());expect(off).toHaveBeenLastCalledWith({...plan,overlapFrames:39});
+ cleanup();mount({...plan,protect:true},true);expect(box().disabled).toBe(true);
+});
+test('an older node pack names itself instead of the switch',()=>{
+ localStorage.setItem('deas.locale.v1','en');
+ render(<I18nProvider><ContinuityPlanner protectProblem="needs node pack 0.5.97" plan={plan} running={false} disabled={false} onChange={vi.fn()} onRun={vi.fn()}/></I18nProvider>);
+ expect((screen.getByRole('checkbox',{name:'Hold the first picture (long chains)'}) as HTMLInputElement).disabled).toBe(true);
+ expect(screen.getByText('needs node pack 0.5.97')).toBeTruthy();
+});

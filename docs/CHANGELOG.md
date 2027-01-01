@@ -13,6 +13,7 @@
 - **Fixed: the Agent API no longer reports a running backend as not answering.** It asked for the queue at a doubled address.
 - **Improved: Mimic.** The start you type stays; a part that would reach past the end of the video gets shorter instead. *Use in Generate* takes the shape of the video, so that the movement is not cut off. A missing FFmpeg is named in your language, with a button to where DEAS installs it.
 - **Fixed: a failed download names its cause**, for example that the address was not found.
+- **Added: Hold the first picture (long chains)** in Continuity, MiniMax H3. Keeps a chain of many clips from falling apart: clean over 40 clips in two test runs, where the normal way broke down after about 15. When somebody changes the pose, the framing can jump at a join. Off by default; needs node pack 0.5.97. Agent API: `h3.continuity.degradationProtection`. After Geiru Context Suite by roycho87 (GPL-3.0).
 - **Changed: all calls to ComfyUI use its `/api` addresses**; it announced that the old ones will be removed.
 
 - **Added: official OpenAI Responses provider (CerebralDev).** Backend → LLM backend gains an *OpenAI API (official)* provider on `https://api.openai.com/v1` with a bounded Responses adapter (`openai_api.rs`) for Chat/Forge/Describe; the compatible OpenAI option is unchanged.

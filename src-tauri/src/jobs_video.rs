@@ -166,13 +166,15 @@ pub(crate) const LTX_CONTINUITY_NODES: [&str; 3] = [
 ];
 /// Prompt Relay timeline: the DaSiWa LTX Director node (renamed fork, `nodes/ltx_director`) supplies the relay-patched model and conditioning.
 pub(crate) const LTX_DIRECTOR_NODES: [&str; 1] = ["DaSiWaLTXDirector"];
-pub(crate) const H3_CONTINUITY_NODES: [&str; 6] = [
+pub(crate) const H3_CONTINUITY_NODES: [&str; 8] = [
     "DaSiWaH3ContinuitySegmentPrepare",
     "DaSiWaH3ContinuitySegmentDecode",
     "DaSiWaH3ContinuityPublish",
     "DaSiWaH3ClipAssemble",
     "DaSiWaH3TransitionGuide",
     "DaSiWaH3TransitionRender",
+    "DaSiWaH3AnchorProtection",
+    "DaSiWaH3KeystoneAttention",
 ];
 /// Experimental Dial Rack (`dials/nodes.py` of the optional ComfyUI-Dials or ComfyUI-MAINodes pack;
 /// the same node ids in both): steering rows on the generation model, and the De-rope pass's hold map.
@@ -720,7 +722,7 @@ fn continuation_extension(i: &Value) -> Option<u64> {
 /// Piece frame at which a checkpoint continuation's sampled window starts: the pinned clip's
 /// cumulative frame count minus the hidden overlap the pack resolves
 /// (`h3_continuity/core.py::continuation_timing`: the largest of 73/56/39/22/5 that fits the
-/// requested context (22 when omitted), `362 - extension` and the source). `None` when the intent
+/// requested context (22 when omitted, 39 with degradation protection), `362 - extension` and the source). `None` when the intent
 /// does not carry what that needs (no `sourceFrames`, an imported-video source, no legal overlap).
 fn continuation_window_start(i: &Value) -> Option<u64> {
     let c = &i["h3"]["continuity"];
@@ -730,6 +732,7 @@ fn continuation_window_start(i: &Value) -> Option<u64> {
     let source = c["sourceFrames"].as_u64()?;
     let requested = match c.get("overlapFrames") {
         Some(v) => v.as_u64()?,
+        None if protects_degradation(c) => 39,
         None => 22,
     };
     let available = requested
@@ -1355,9 +1358,10 @@ pub(crate) fn validate_continuity(h: &Value) -> Result<(), String> {
             "useReferences",
             "durationSeconds",
             "sourceFrames",
+            "degradationProtection",
         ],
     ) {
-        return Err("Invalid h3.continuity: unknown key (closed set: session, sourceId, sourceKind, capture, action, outputMode, overlapFrames, useReferences, durationSeconds, sourceFrames)".into());
+        return Err("Invalid h3.continuity: unknown key (closed set: session, sourceId, sourceKind, capture, action, outputMode, overlapFrames, useReferences, durationSeconds, sourceFrames, degradationProtection)".into());
     }
     if !c["session"]
         .as_str()
@@ -1416,7 +1420,71 @@ pub(crate) fn validate_continuity(h: &Value) -> Result<(), String> {
     {
         return Err("Invalid h3.continuity.overlapFrames: one of 73, 56, 39, 22, 5".into());
     }
+    if let Some(dp) = c.get("degradationProtection") {
+        if !dp.is_object()
+            || !keys_in(
+                dp,
+                &[
+                    "enabled",
+                    "anchorId",
+                    "tailGuide",
+                    "dropLast",
+                    "contextNoise",
+                    "contextNoiseFade",
+                    "placement",
+                    "balance",
+                    "takeFrom",
+                ],
+            )
+            || !dp.get("enabled").is_none_or(Value::is_boolean)
+            || !dp.get("tailGuide").is_none_or(Value::is_boolean)
+            || !dp
+                .get("anchorId")
+                .is_none_or(|v| v.as_str().is_some_and(|s| s.is_empty() || continuity_id(s)))
+            || !dp
+                .get("dropLast")
+                .is_none_or(|v| v.as_u64().is_some_and(|n| [0, 17, 34, 51, 68].contains(&n)))
+            || !dp.get("contextNoise").is_none_or(|v| {
+                v.as_f64()
+                    .is_some_and(|n| n.is_finite() && (0.0..=1.0).contains(&n))
+            })
+            || !dp
+                .get("contextNoiseFade")
+                .is_none_or(|v| *v == json!("linear") || *v == json!("ease"))
+            || !dp.get("placement").is_none_or(|v| {
+                *v == json!("keystone front") || *v == json!("keystone front + capstone back")
+            })
+            || !dp
+                .get("balance")
+                .is_none_or(|v| v.as_f64().is_some_and(|n| n.is_finite() && n > 0.0))
+            || !dp
+                .get("takeFrom")
+                .is_none_or(|v| *v == json!("context slice") || *v == json!("whole pie"))
+        {
+            return Err("Invalid h3.continuity.degradationProtection: {enabled?, anchorId?, tailGuide?, dropLast? 0|17|34|51|68, contextNoise? 0..=1, contextNoiseFade? linear|ease, placement? keystone front|keystone front + capstone back, balance? > 0, takeFrom? context slice|whole pie}".into());
+        }
+        if dp["enabled"] == true && c["sourceKind"] == "video" {
+            return Err("Invalid h3.continuity.degradationProtection.enabled: an imported video has no first clip to hold".into());
+        }
+        if dp["enabled"] == true && c["sourceId"].as_str().is_none_or(str::is_empty) {
+            return Err(
+                "Invalid h3.continuity.degradationProtection.enabled: needs a continuity sourceId"
+                    .into(),
+            );
+        }
+    }
     Ok(())
+}
+
+/// `h3.continuity.degradationProtection` is on: the first picture of the chain is held in front of every later clip, so a
+/// long chain does not fall apart. Measured over 40 clips (docs/VERIFICATION.md): it helps only without the usual guide from
+/// the end of the clip before, so that is left out unless `tailGuide` asks for it.
+fn protects_degradation(c: &Value) -> bool {
+    c["degradationProtection"]["enabled"] == true
+}
+
+fn keeps_tail_guide(c: &Value) -> bool {
+    c["degradationProtection"]["tailGuide"] == true
 }
 
 fn c_source(h: &Value) -> bool {
@@ -3192,6 +3260,9 @@ fn h3(i: &Value) -> Value {
         }
         if let Some(frames) = c.get("overlapFrames") {
             continuity["overlap_frames"] = frames.clone();
+        } else if protects_degradation(c) {
+            // The measured context; the pack's usual 22 is too short when `dropLast` frees 17 of them.
+            continuity["overlap_frames"] = json!(39);
         }
         // The rack's curves run in this window's own seconds. Its start in the piece is kept beside
         // the source, so a saved file can give the curves back as authored (`imageMetadata.ts`);
@@ -3207,6 +3278,19 @@ fn h3(i: &Value) -> Value {
     };
     if let Some(use_references) = c.get("useReferences") {
         continuity["use_references"] = use_references.clone();
+    }
+    // Degradation protection (node pack 0.5.97+): the pack resolves the anchor
+    // from the parent chain; only an explicit anchorId is carried through.
+    if protects_degradation(c) {
+        continuity["degradation_protection"] = json!(true);
+        if !keeps_tail_guide(c) {
+            continuity["tail_guide"] = json!(false);
+        }
+        if let Some(anchor) = c["degradationProtection"]["anchorId"].as_str() {
+            if !anchor.is_empty() {
+                continuity["anchor_id"] = json!(anchor);
+            }
+        }
     }
     // DEAS already chose the canvas; by default the Director fills/crops the references to it.
     let scaling = h
@@ -3258,8 +3342,31 @@ fn h3(i: &Value) -> Value {
         &h["shiftVideo"],
         &h["shiftAudio"],
     );
-    g["B"] = json!({"class_type":"BasicGuider","inputs":{"model":sampling.clone(),"conditioning":["G",0]}});
-    g["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":["G",1]}});
+    // Degradation protection: hold + keystone between G and the sampler,
+    // keystone attention between the schedule and the guider. Off = unchanged.
+    let mut latent_image = json!(["G", 1]);
+    let mut guider_model = sampling.clone();
+    if protects_degradation(c) && c_source(h) {
+        let dp = &c["degradationProtection"];
+        g["AP"] = json!({"class_type":"DaSiWaH3AnchorProtection","inputs":{
+            "latent":["G",1],"context":["G",2],
+            "drop_last":dp.get("dropLast").cloned().unwrap_or(json!(if keeps_tail_guide(c) {17} else {0})),
+            "context_noise":dp.get("contextNoise").cloned().unwrap_or(json!(1.0)),
+            "context_noise_fade":dp.get("contextNoiseFade").cloned().unwrap_or(json!("linear")),
+            "placement":dp.get("placement").cloned().unwrap_or(json!("keystone front"))}});
+        g["KA"] = json!({"class_type":"DaSiWaH3KeystoneAttention","inputs":{
+            "model":sampling.clone(),"latent":["AP",0],
+            "balance":dp.get("balance").cloned().unwrap_or(json!(10.0)),
+            "block_mode":json!("lighting blocks"),
+            "blocks":json!("31-33, 36-44, 47"),
+            "head_chunks":json!(0),"enabled":json!(true),
+            "take_from":dp.get("takeFrom").cloned().unwrap_or(json!("context slice"))}});
+        latent_image = json!(["AP", 0]);
+        guider_model = json!(["KA", 0]);
+    }
+    g["B"] =
+        json!({"class_type":"BasicGuider","inputs":{"model":guider_model,"conditioning":["G",0]}});
+    g["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":latent_image}});
     // The follow-up passes come first, so every later stage works on their result. Capture is refused
     // with them: the Original is decoded without a Segment Prepare of its own.
     let multi_pass = i.get("multiPass");

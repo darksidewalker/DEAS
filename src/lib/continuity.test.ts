@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveClip, type ModeFamily } from './continuity';
+import { isContinuityPlan, nextStep, resolveClip, withProtection, type ContinuityPlan, type ModeFamily } from './continuity';
 import type { H3Clip, H3ImportedVideo } from './jobs';
 
 /** A session clip made from the plan's pinned imported video, and the first clip continued from it. */
@@ -28,5 +28,20 @@ describe('resolveClip and the latent family of a continued chain', () => {
     expect(resolveClip([chainClip, parentClip()], undefined, imported('ref2va'))).toBe('c1');
     expect(resolveClip([chainClip, parentClip('ref2va')], undefined, imported())).toBe('c1');
     expect(resolveClip([chainClip, parentClip()], undefined, imported())).toBe('c1');
+  });
+});
+
+describe('holding the first picture of a chain', () => {
+  const plan: ContinuityPlan = { enabled: true, session: 's', outputMode: 'segment', protect: true, overlapFrames: 39, steps: [{ id: 'a', seconds: 5, action: '', clipId: 'c1' }, { id: 'b', seconds: 5, action: 'x' }] };
+  it('goes with every continued clip, never with the first take or an imported video', () => {
+    expect(nextStep(plan)!.continuity).toMatchObject({ sourceId: 'c1', overlapFrames: 39, degradationProtection: { enabled: true } });
+    expect(nextStep({ ...plan, steps: [{ id: 'a', seconds: 5, action: '' }] })!.continuity).not.toHaveProperty('degradationProtection');
+    const video = { clipId: 'a'.repeat(64), endpoint: 'http://b', kind: 'video' as const };
+    expect(nextStep({ ...plan, source: video, steps: [{ id: 'a', seconds: 5, action: 'x' }] })!.continuity).not.toHaveProperty('degradationProtection');
+    expect(nextStep({ ...plan, source: video })!.continuity).toHaveProperty('degradationProtection');
+    expect(nextStep(withProtection(plan, false))!.continuity).not.toHaveProperty('degradationProtection');
+  });
+  it('is part of a saved plan', () => {
+    expect([isContinuityPlan(plan), isContinuityPlan({ ...plan, protect: 'yes' })]).toEqual([true, false]);
   });
 });

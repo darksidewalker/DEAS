@@ -2968,6 +2968,104 @@ fn h3_continuity_overlap_frames_rejects_malformed_values_and_unknown_keys() {
 }
 
 #[test]
+fn h3_degradation_protection_inserts_p_and_ka_only_when_enabled() {
+    let mut i = h3();
+    i["h3"]["continuity"] = json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true,"action":"she turns around","outputMode":"segment","overlapFrames":39});
+    let plain = compile(&i).unwrap();
+    assert!(plain.get("AP").is_none() && plain.get("KA").is_none());
+    assert_eq!(plain["5"]["inputs"]["latent_image"], json!(["G", 1]));
+    i["h3"]["continuity"]["degradationProtection"] =
+        json!({"enabled": true, "dropLast": 17, "balance": 10.0});
+    let g = compile(&i).unwrap();
+    assert_eq!(g["AP"]["class_type"], json!("DaSiWaH3AnchorProtection"));
+    assert_eq!(g["AP"]["inputs"]["latent"], json!(["G", 1]));
+    assert_eq!(g["AP"]["inputs"]["context"], json!(["G", 2]));
+    assert_eq!(g["AP"]["inputs"]["drop_last"], json!(17));
+    assert_eq!(g["KA"]["class_type"], json!("DaSiWaH3KeystoneAttention"));
+    assert_eq!(g["KA"]["inputs"]["latent"], json!(["AP", 0]));
+    assert_eq!(g["KA"]["inputs"]["balance"], json!(10.0));
+    assert_eq!(g["B"]["inputs"]["model"], json!(["KA", 0]));
+    assert_eq!(g["5"]["inputs"]["latent_image"], json!(["AP", 0]));
+    let timeline: Value =
+        serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        timeline["continuity"]["degradation_protection"],
+        json!(true)
+    );
+    assert!(timeline["continuity"].get("anchor_id").is_none());
+    i["h3"]["continuity"]["degradationProtection"]["anchorId"] = json!("clip_0");
+    let g = compile(&i).unwrap();
+    let timeline: Value =
+        serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap()).unwrap();
+    assert_eq!(timeline["continuity"]["anchor_id"], json!("clip_0"));
+    // Without an overlap the protected window gets 39 frames, also where DEAS computes its start.
+    let continuity = i["h3"]["continuity"].as_object_mut().unwrap();
+    continuity.remove("overlapFrames");
+    continuity.insert("sourceFrames".into(), json!(124));
+    continuity.insert(
+        "degradationProtection".into(),
+        json!({"enabled": true}),
+    );
+    // The measured variant is the default: no guide from the clip before, every held frame kept.
+    let g = compile(&i).unwrap();
+    assert_eq!(g["AP"]["inputs"]["drop_last"], json!(0));
+    let timeline: Value =
+        serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap()).unwrap();
+    assert_eq!(timeline["continuity"]["overlap_frames"], json!(39));
+    assert_eq!(timeline["continuity"]["tail_guide"], json!(false));
+    assert_eq!(continuation_window_start(&i), Some(85));
+    i["h3"]["continuity"]["degradationProtection"]["tailGuide"] = json!(true);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["AP"]["inputs"]["drop_last"], json!(17));
+    let timeline: Value =
+        serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap()).unwrap();
+    assert!(timeline["continuity"].get("tail_guide").is_none());
+    // The sparse attention of Fast stays in front: the protection wraps what it finds.
+    i["h3"]["continuity"]["degradationProtection"] = json!({"enabled": true});
+    // Disabled stays byte-identical to the plain graph.
+    let continuity = i["h3"]["continuity"].as_object_mut().unwrap();
+    continuity.remove("sourceFrames");
+    continuity.insert("overlapFrames".into(), json!(39));
+    i["h3"]["continuity"]["degradationProtection"] = json!({"enabled": false});
+    assert_eq!(compile(&i).unwrap(), plain);
+}
+
+#[test]
+fn h3_degradation_protection_rejects_bad_values() {
+    let mut i = h3();
+    i["h3"]["continuity"] = json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true,"action":"","outputMode":"segment"});
+    for bad in [
+        json!({"enabled": true, "dropLast": 20}),
+        json!({"enabled": true, "contextNoise": 1.5}),
+        json!({"enabled": true, "contextNoiseFade": "ethanfel"}),
+        json!({"enabled": true, "placement": "capstone front"}),
+        json!({"enabled": true, "balance": 0.0}),
+        json!({"enabled": true, "takeFrom": "all"}),
+        json!({"enabled": true, "mystery": 1}),
+        json!({"enabled": "yes"}),
+        json!({"enabled": true, "tailGuide": "no"}),
+        json!("on"),
+    ] {
+        i["h3"]["continuity"]["degradationProtection"] = bad.clone();
+        assert!(compile(&i).is_err(), "accepted degradationProtection={bad}");
+    }
+    i["h3"]["continuity"]["degradationProtection"] = json!({"enabled": true});
+    i["h3"]["continuity"]["sourceKind"] = json!("video");
+    i["h3"]["continuity"]["sourceId"] = json!("a".repeat(64));
+    i["h3"]["continuity"]["action"] = json!("x");
+    let error = validate_continuity(&i["h3"]).unwrap_err();
+    assert!(error.contains("imported video"), "{error}");
+    i["h3"]["continuity"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sourceKind");
+    // Enabled without a source is refused (protection only runs on continuations).
+    i["h3"]["continuity"]["sourceId"] = json!("");
+    i["h3"]["continuity"]["degradationProtection"] = json!({"enabled": true});
+    assert!(compile(&i).is_err());
+}
+
+#[test]
 fn ltx_video_to_video_guides_the_trimmed_source_and_keyframes_at_their_frames() {
     let mut i = ltx();
     i["sourceVideo"] = json!("deas-input-1.mp4");
