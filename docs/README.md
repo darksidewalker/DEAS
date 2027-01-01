@@ -21,6 +21,7 @@ Top-level tabs: Studio · Library · Prompt Forge · Chat · TVE · Comfy on the
 
 | Feature, tab or action | Guide |
 | --- | --- |
+| Every tab and what it offers, in one table | [Features by tab](FEATURES.md) |
 | Sample a finished result again, default Off | [Multi-pass](MULTI-PASS.md) |
 | Optional image sampling detail control, default 0 = Off | [Lying Sigma](LYING-SIGMA.md) |
 | Clean/Deep/Smule audio enhancement, automatic post-processing and TVE audio-only | [Audio enhancement](AUDIO-ENHANCEMENT.md) |

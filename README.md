@@ -1,34 +1,250 @@
-# DEAS — Dark Engine AI Studio
+<div align="center">
 
-A Rust/Tauri desktop workstation for ComfyUI and DaSiWa tools: generation, model-aware prompting, model/resource browsing and image editing in one interface. Studio, Library, Prompt Forge, Chat, TVE, Run Plan and the original Comfy editor share the same owned backend; installation, provider authorization and settings live in the Backend tab, diagnostics in Logs.
+<img src="assets/readme/hero.webp" alt="DEAS, Infinite Creation: a rune-covered dragon around a portal, between four dream worlds" width="880">
 
-**0.4 — Feature phase.** DEAS puts the whole ComfyUI workflow in one desktop app — no JSON, no browser tabs:
+# DEAS: Dark Engine AI Studio
 
-| Tab | What you get |
-| --- | --- |
-| **Studio** | Images with the checkpoint you choose (Illustrious, Anima, Krea 2, MOSS, SDXL) at model-exact sizes, with ordered LoRA sets, personal prompt notes, imported wildcard folders and a Beginner mode; SAM 3.1 masking that understands words, points and boxes, plus opt-in Auto Refine against the original |
-| **Video & Music** | MiniMax H3 with fast-motion de-rope, face refinement and adjustable Hi-Res Regenerate, also on clips you already saved; Wan and LTX pipelines; a **Fast** setting that saves 20 to 50 % of the time, real 1080p and 4K output; songs with YuE2 and ACE-Step |
-| **Dark Wizards** | Guided helpers that prepare Generate for you: **Replace** swaps a person or object in a picture or video; **Movie Maker** turns an idea and your media into a planned film — scenes, transitions, per-scene models, music and mix — or a song into a music video with a singer in sync, step by step or with one button, made through Generate's own queue; **Grid** renders every combination of models, LoRAs, settings, prompts and wildcards from your Generate draft and saves a labelled grid, an HTML viewer and the cells for comparison; **Mood** gives a picture another light, world or art style |
-| **Prompt Forge** | Prompts written in your exact model's own style — presets, wildcards and spellcheck included |
-| **Chat** | Talks ideas through, searches the web, and on request *draws the picture* with your selected settings; on one GPU the chat model and ComfyUI step aside for each other |
-| **Media Analysis** | Reads a picture's tags with local ONNX taggers, shows how it was made, describes it with your vision LLM, and picks exact frames from videos |
-| **Library** | Finds and downloads models and LoRAs from Hugging Face and Civitai, with shared Studio Favorites, bulk family organization, model move/delete and editable LoRA trigger words, covers and Civitai prompt examples; [contextual checks](docs/STUDIO.md#contextual-model-checks) explain compatibility, missing components and backend availability |
-| **TVE** | Upscales and remasters your videos on your own card — upscale model, NVIDIA RTX refine, frame generation; a **processing queue** trims, enhances, joins, watermarks and exports clips without generation metadata |
-| **Backend** | Installs and runs the entire ComfyUI environment for you — CPU, NVIDIA, or AMD (Linux, Windows), with startup options, the start-window choice you can reach through `Ctrl+K` and a Memory pane that frees RAM/VRAM on demand |
-| **Media & Monitoring** | Every result kept with its full generation metadata for one-click reuse — Library → Media adds ratings, tags, notes, index search, a review player, privacy blur, frame-exact stepping, posted tracking and clip provenance; live CPU/RAM/GPU telemetry |
-| **Comfy** | The original workflow editor, one tab away when you need it |
+**Images, video and music in one desktop app. ComfyUI does the work, DEAS does the wiring.<br>No JSON, no browser tabs.**
 
-Eight languages, themed throughout. See [current status, open acceptance gates and gaps](docs/PLAN.md) — most features ship as code, while real-GPU, native-Linux and Windows acceptance is still tracked per item, and a few features await prioritization.
+[![Release](https://img.shields.io/github/v/release/darksidewalker/DEAS?color=a31d25)](https://github.com/darksidewalker/DEAS/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/darksidewalker/DEAS/total?color=7a1a21)](https://github.com/darksidewalker/DEAS/releases)
+[![Stars](https://img.shields.io/github/stars/darksidewalker/DEAS?style=flat&color=7a1a21)](https://github.com/darksidewalker/DEAS/stargazers)
+![Platforms](https://img.shields.io/badge/platform-Linux%20%C2%B7%20Windows-7a1a21)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-7a1a21)](LICENSE)
 
-[Documentation](docs/README.md) · [Getting started](docs/GETTING-STARTED.md) · [News](docs/NEWS.md) · [Changelog](docs/CHANGELOG.md) · [Credits](docs/CREDITS.md)
+**[Download](https://github.com/darksidewalker/DEAS/releases/latest)** · **[What's inside](#whats-inside)** · **[Install](#install-and-start)** · **[Getting started](docs/GETTING-STARTED.md)** · **[Documentation](docs/README.md)** · **[News](docs/NEWS.md)** · **[Changelog](docs/CHANGELOG.md)**
+
+</div>
+
+---
+
+<table>
+<tr>
+<td colspan="3"><a href="docs/STUDIO.md"><img src="assets/readme/studio.jpg" alt="Studio: settings on the left, the finished picture in the middle, the prompt below"></a></td>
+</tr>
+<tr>
+<td width="33%"><a href="docs/LIBRARY.md"><img src="assets/readme/library.jpg" alt="Library: LoRA cards with covers and base models"></a></td>
+<td width="33%"><a href="docs/DARK-WIZARDS.md"><img src="assets/readme/wizards.jpg" alt="Dark Wizards: Replace, Mood, Movie Maker and Grid"></a></td>
+<td width="33%"><a href="docs/PROMPTING.md"><img src="assets/readme/forge.jpg" alt="Prompt Forge: an idea and the model it is written for"></a></td>
+</tr>
+<tr>
+<td width="33%"><a href="docs/STUDIO.md#monitoring-tab"><img src="assets/readme/monitoring.jpg" alt="Monitoring: live graphs for CPU, RAM, GPU, VRAM and disk"></a></td>
+<td width="33%"><a href="docs/BACKEND.md"><img src="assets/readme/backend.jpg" alt="Backend: the environment folder and its components"></a></td>
+<td width="33%" valign="middle" align="center">
+
+**[Watch the tour](https://youtu.be/HiVhQfamCAI)**<br>
+44 seconds, with sound<br><br>
+**[All features](docs/FEATURES.md)**<br>
+every tab in detail
+
+</td>
+</tr>
+<tr>
+<td colspan="3"><a href="docs/THEME-PACKS.md"><img src="assets/readme/themes.jpg" alt="Themes: Studio in Default, VOID, Alluring Abyss, Slimy Teal, Dragon's Hoard, Clawy Grey, Liiti Pink and Android White"></a></td>
+</tr>
+</table>
+
+<div align="center"><sub>The real interface with sample data. Each picture shows another built-in theme.</sub></div>
+
+---
+
+<div align="center">
+
+## What's inside
+
+</div>
+
+<table>
+<tr>
+<td colspan="2" valign="top">
+
+<img src="assets/readme/icons/studio.svg" width="56" align="left" hspace="10" alt="">
+
+**[Studio](docs/STUDIO.md)**<br>
+Images with Illustrious, Anima, Krea 2, MOSS or SDXL at sizes that are exact for the model. Ordered LoRA sets, wildcards, masks that understand words, points and boxes, and opt-in Auto Refine. A Beginner mode shows only what you need.<br>
+<sub>[Guide](docs/STUDIO.md) · [Beginner mode](docs/BEGINNER-MODE.md) · [Image references](docs/STUDIO.md#image-references) · [Masks](docs/MASKS-AND-REGIONS.md)</sub>
+
+</td>
+</tr>
+<tr></tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/video.svg" width="56" align="left" hspace="10" alt="">
+
+**[Video and music](docs/STUDIO.md)**<br>
+MiniMax H3, Wan and LTX video, up to real 1080p and 4K, with a Fast setting that saves 20 to 50 % of the time. Songs with YuE2 and ACE-Step.<br>
+<sub>[Video](docs/STUDIO.md) · [Music](docs/MUSIC.md)</sub>
+
+</td>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/wizards.svg" width="56" align="left" hspace="10" alt="">
+
+**[Dark Wizards](docs/DARK-WIZARDS.md)**<br>
+Replace a person or object, turn an idea or a song into a film, compare models and settings in a grid, or give a picture a new mood.<br>
+<sub>[Replace](docs/DARK-WIZARDS.md#replace) · [Movie Maker](docs/DARK-WIZARDS.md#movie-maker) · [Grid](docs/DARK-WIZARDS.md#grid) · [Mood](docs/DARK-WIZARDS.md#mood)</sub>
+
+</td>
+</tr>
+<tr></tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/forge.svg" width="56" align="left" hspace="10" alt="">
+
+**[Prompt Forge](docs/PROMPTING.md)**<br>
+Writes prompts in the style of your exact model, with presets, wildcards and spellcheck.<br>
+<sub>[Guide](docs/PROMPTING.md)</sub>
+
+</td>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/chat.svg" width="56" align="left" hspace="10" alt="">
+
+**[Chat](docs/CHAT.md)**<br>
+Talks ideas through, searches the web and draws the picture with your settings when you ask.<br>
+<sub>[Guide](docs/CHAT.md)</sub>
+
+</td>
+</tr>
+<tr></tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/library.svg" width="56" align="left" hspace="10" alt="">
+
+**[Library](docs/LIBRARY.md)**<br>
+Finds, downloads and sorts models and LoRAs from Hugging Face and Civitai, with trigger words, covers and prompt examples.<br>
+<sub>[Guide](docs/LIBRARY.md) · [Model checks](docs/STUDIO.md#contextual-model-checks)</sub>
+
+</td>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/analysis.svg" width="56" align="left" hspace="10" alt="">
+
+**[Media Analysis](docs/MEDIA-ANALYSIS.md)**<br>
+Reads tags from a picture, shows how it was made, describes it, and picks exact frames from videos.<br>
+<sub>[Guide](docs/MEDIA-ANALYSIS.md)</sub>
+
+</td>
+</tr>
+<tr></tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/tve.svg" width="56" align="left" hspace="10" alt="">
+
+**[TVE video enhancer](docs/STUDIO.md#tve-workspace)**<br>
+Upscales, refines, joins and exports your videos on your own card, one after another in a queue.<br>
+<sub>[Guide](docs/STUDIO.md#tve-workspace) · [Audio](docs/AUDIO-ENHANCEMENT.md)</sub>
+
+</td>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/backend.svg" width="56" align="left" hspace="10" alt="">
+
+**[Backend](docs/BACKEND.md)**<br>
+Installs, starts and updates the whole ComfyUI environment for CPU, NVIDIA or AMD, on Linux and Windows.<br>
+<sub>[Guide](docs/BACKEND.md) · [App updates](docs/APP-UPDATES.md)</sub>
+
+</td>
+</tr>
+<tr></tr>
+<tr>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/monitoring.svg" width="56" align="left" hspace="10" alt="">
+
+**[Media and Monitoring](docs/MEDIA.md)**<br>
+Keeps every result with its settings for one-click reuse, and shows CPU, RAM and GPU live.<br>
+<sub>[Media](docs/MEDIA.md) · [Monitoring](docs/STUDIO.md#monitoring-tab)</sub>
+
+</td>
+<td width="50%" valign="top">
+
+<img src="assets/readme/icons/comfy.svg" width="56" align="left" hspace="10" alt="">
+
+**[Comfy](docs/COMFY.md)**<br>
+The original workflow editor is one tab away when you need it.<br>
+<sub>[Guide](docs/COMFY.md)</sub>
+
+</td>
+</tr>
+</table>
+
+Every tab in detail: **[docs/FEATURES.md](docs/FEATURES.md)**.
+
+---
+
+## See it in motion
 
 <a href="https://youtu.be/HiVhQfamCAI"><picture><source srcset="assets/deas-ad-readme.avif" type="image/avif"><img src="assets/deas-ad-readme.webp" alt="DEAS — Infinite Creation: a 44-second tour of Beginner and Advanced mode, Dark Wizards, every image, video and music pipeline, the one-click Backend and TVE remastering (click to watch on YouTube with sound)" width="1280"></picture></a>
 
 *Silent preview — click it to [watch on YouTube with sound](https://youtu.be/HiVhQfamCAI), or [download the MP4](https://github.com/darksidewalker/DEAS/raw/main/assets/deas-ad-readme.mp4) (4.6 MB).*
 
+---
+
+## Why DEAS
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🧩 No wiring
+Pick a model, write a prompt, press Run. DEAS builds the ComfyUI workflow for you.
+
+</td>
+<td width="50%" valign="top">
+
+### 🎯 Exact for your model
+Sizes, frame counts, steps and samplers follow the values each model supports.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🔒 On your own machine
+Your own backend makes your pictures and videos. Online services are only used for what you set up, such as downloads or a hosted language model.
+
+</td>
+<td valign="top">
+
+### 🔁 Nothing gets lost
+Results keep their full settings. Drop one back in and carry on from there.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🧭 Beginner and Advanced
+Start with a handful of controls and switch to the full console whenever you like.
+
+</td>
+<td valign="top">
+
+### 🎨 Yours to style
+Eight languages, eight built-in themes and [theme packs](docs/THEME-PACKS.md) you can make yourself.
+
+</td>
+</tr>
+</table>
+
+> [!NOTE]
+> **0.4, feature phase.** See [current status, open acceptance gates and gaps](docs/PLAN.md) — most features ship as code, while real-GPU, native-Linux and Windows acceptance is still tracked per item, and a few features await prioritization.
+
+---
+
 ## Install and start
 
 Check [official releases](https://github.com/darksidewalker/DEAS/releases) for platform-specific downloads and instructions. GitHub's **Download ZIP** is source, not an installed application. Platform downloads are not a signed universal portable release.
+
+In the app, open **Backend**, review the installation, choose a **new writable environment folder**, and authorize **Start install**. DEAS manages Python, PyTorch and ComfyUI; Git and a compatible graphics driver remain prerequisites. Model weights are installed separately through Library or configured model folders. Adopting an existing ComfyUI folder is a separate, explicit option that rebuilds its venv ([Backend](docs/BACKEND.md#adopting-a-foreign-installation)). Follow [first setup and troubleshooting](docs/GETTING-STARTED.md#first-setup-inside-deas).
+
+<details>
+<summary><b>Build from source (Linux and Windows)</b></summary>
 
 To build from source, first install Git, Node.js 22/npm, Rust and the [Windows/Linux prerequisites](docs/GETTING-STARTED.md#before-you-start).
 
@@ -54,7 +270,9 @@ artifacts\deas-windows-x86_64.exe
 
 `build-windows.cmd` auto-detects the host architecture: on Windows 11 ARM64 it builds `artifacts\deas-windows-arm64.exe` (Rust target `aarch64-pc-windows-msvc`), on x86_64 it builds `artifacts\deas-windows-x86_64.exe`. Pass `--arch x64` or `--arch arm64` to override, and `--bundle` / `--release` as before. Official releases ship the Linux `deas-linux-amd64`, the Windows x86_64 `deas.exe` and the Windows ARM64 `deas-windows-arm64.exe` raw executables with their NSIS installers.
 
-In the app, open **Backend**, review the installation, choose a **new writable environment folder**, and authorize **Start install**. DEAS manages Python, PyTorch and ComfyUI; Git and a compatible graphics driver remain prerequisites. Model weights are installed separately through Library or configured model folders. Adopting an existing ComfyUI folder is a separate, explicit option that rebuilds its venv ([Backend](docs/BACKEND.md#adopting-a-foreign-installation)). Follow [first setup and troubleshooting](docs/GETTING-STARTED.md#first-setup-inside-deas).
+</details>
+
+---
 
 ## Documentation
 
@@ -87,3 +305,5 @@ DEAS is free software under [GNU GPL version 3 or later](LICENSE), without warra
 ## AI-assisted development
 
 DEAS is vibe-coded with help from various local and cloud AI models, guided by human direction and planning.
+
+Page icons: [Phosphor Icons](https://phosphoricons.com) (MIT).
