@@ -6,11 +6,12 @@ could queue jobs, overwrite inputs or write workflows here. This middleware is t
 owned backend: it is loopback-only, so the Host must be loopback too (DNS rebinding).
 ``backend.rs`` probes it after every start and stops the backend when it does not refuse.
 
-Split deployment (PLAN B-17b): when the environment settings carry a pairing token, the owned
-backend listens on the LAN and the token becomes the authentication. Every request must then
-carry it in ``X-DEAS-Token``; without it the guard answers 401. With it, the origin and host
-checks stand down — a rebinding page cannot know the token.
+Split deployment (PLAN B-17b): when the environment settings carry a pairing code, the owned
+backend listens on the LAN and requests from other machines must carry it in ``X-DEAS-Token``;
+without it the guard answers 401. What comes from this machine follows the rules above, so the
+DEAS window here keeps working without the code.
 """
+import hmac
 import logging
 import os
 from urllib.parse import urlsplit
@@ -19,6 +20,7 @@ from aiohttp import web
 from server import PromptServer
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+PEERS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 # Set by backend.rs from deas-settings.json `pairToken`; empty = loopback-only mode.
 TOKEN = os.environ.get("DEAS_PAIR_TOKEN", "")
 APP_ORIGINS = {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"}
@@ -27,10 +29,12 @@ APP_ORIGINS = {"tauri://localhost", "http://tauri.localhost", "https://tauri.loc
 APP_READS = {"/", "/view", "/api/view"}
 
 
-def refusal(method, path, headers):
+def refusal(method, path, headers, peer="127.0.0.1"):
     """Why the request is refused, or None. Programs (DEAS itself, curl) send no browser headers."""
-    if TOKEN:
-        return None if headers.get("X-DEAS-Token") == TOKEN else "token"
+    if peer not in PEERS:
+        given = headers.get("X-DEAS-Token") or ""
+        # A page that rebinds its name cannot know the code, so it replaces the checks below.
+        return None if TOKEN and hmac.compare_digest(given.encode(), TOKEN.encode()) else "token"
     host = headers.get("Host", "")
     try:
         loopback = urlsplit("//" + host).hostname in LOOPBACK
@@ -54,7 +58,7 @@ def refusal(method, path, headers):
 
 @web.middleware
 async def deas_origin_guard(request, handler):
-    reason = refusal(request.method, request.path, request.headers)
+    reason = refusal(request.method, request.path, request.headers, request.remote)
     if reason:
         status = 401 if reason == "token" else 403
         # INFO, not WARNING: a refusal is the guard working, and backend.rs probes it

@@ -1089,23 +1089,17 @@ impl Lifecycle {
             updated.pair_token = Some(token);
             let _ = crate::settings::write(root, updated);
         }
-        // Optional TLS (PLAN B-17b): the bundled self-signed certificate, written into the cache.
-        let tls = split.tls;
-        let tls_path = root.join("cache").join("deas-tls.pem");
-        if tls {
-            use base64::Engine;
-            let pem = base64::engine::general_purpose::STANDARD
-                .decode(crate::tls_cert::DEAS_TLS_PEM)
-                .map_err(|e| e.to_string())?;
-            std::fs::create_dir_all(root.join("cache")).map_err(|e| e.to_string())?;
-            std::fs::write(&tls_path, pem).map_err(|e| e.to_string())?;
-        }
         let mut command = Command::new(root.join(VENV_PYTHON));
         command.arg("-u");
         #[cfg(windows)]
         command.args(["-c", WINDOWS_BOOTSTRAP]);
         command.args(["main.py", "--listen"]);
-        command.arg(&listen);
+        // DEAS itself always talks to its backend on the loopback address.
+        command.arg(match listen.as_str() {
+            "127.0.0.1" | "0.0.0.0" => listen.clone(),
+            "::" => "0.0.0.0,::".to_owned(),
+            _ => format!("127.0.0.1,{listen}"),
+        });
         command.args([
             "--port",
             &port.to_string(),
@@ -1120,14 +1114,6 @@ impl Lifecycle {
             "--max-upload-size",
             &crate::jobs::BACKEND_UPLOAD_CEILING_MIB.to_string(),
         ]);
-        if tls {
-            command.args([
-                "--tls-certfile",
-                &tls_path.to_string_lossy(),
-                "--tls-keyfile",
-                &tls_path.to_string_lossy(),
-            ]);
-        }
         match approved.plan.request.backend {
             Backend::Cpu => {
                 command.arg("--cpu");
@@ -1322,11 +1308,20 @@ impl Lifecycle {
         capture(stdout, self.inner.clone(), serial);
         capture(stderr, self.inner.clone(), serial);
         let state = self.inner.clone();
-        let supervise_token = pair_token.clone();
-        std::thread::spawn(move || supervise(state, serial, port, timeout, supervise_token));
+        // How this machine looks from the network, to prove that the code is asked for there.
+        let outside = lan
+            .then(|| match listen.as_str() {
+                "0.0.0.0" | "::" => crate::split::lan_ip(),
+                own => Some(own.to_owned()),
+            })
+            .flatten()
+            .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
+            .filter(|ip| !ip.is_loopback())
+            .map(|ip| format!("http://{}/", std::net::SocketAddr::new(ip, port)));
+        std::thread::spawn(move || supervise(state, serial, port, timeout, outside));
         if lan {
             let state = self.inner.clone();
-            crate::split::announce(port, tls, move || {
+            crate::split::announce(port, move || {
                 let guard = locked(&state);
                 guard.serial == serial && guard.child.is_some()
             });
@@ -1642,32 +1637,12 @@ fn pressure_watchdog(inner: Arc<Mutex<Inner>>, serial: u64, port: u16) {
 async fn refuses_websites(
     client: &reqwest::Client,
     base: &reqwest::Url,
-    token: Option<&str>,
+    outside: Option<&str>,
 ) -> Result<bool, String> {
     use reqwest::header::{HOST, ORIGIN};
     // Probe "/", not /api/system_stats: the guard exempts the health poll from the Origin
     // check, so a foreign Origin there correctly answers 200 and the guard looks unloaded.
     let url = base.join("").map_err(|e| e.to_string())?;
-    // With a pairing token the guard authenticates by token, not by origin or host: a request
-    // without the token must be refused with 401, and one with it must pass the guard.
-    if let Some(token) = token {
-        let bare = client
-            .get(url.clone())
-            .send()
-            .await
-            .map_err(|e| e.without_url().to_string())?;
-        if bare.status() != reqwest::StatusCode::UNAUTHORIZED {
-            return Ok(false);
-        }
-        let paired = client
-            .get(url.clone())
-            .header("X-DEAS-Token", token)
-            .header(ORIGIN, "https://website.invalid")
-            .send()
-            .await
-            .map_err(|e| e.without_url().to_string())?;
-        return Ok(paired.status().is_success());
-    }
     for (name, value) in [
         (ORIGIN, "https://website.invalid"),
         (HOST, "website.invalid"),
@@ -1682,7 +1657,16 @@ async fn refuses_websites(
             return Ok(false);
         }
     }
-    Ok(true)
+    // Open to the network: a request that does not come from this machine's loopback address needs the code.
+    let Some(outside) = outside else {
+        return Ok(true);
+    };
+    let bare = client
+        .get(outside)
+        .send()
+        .await
+        .map_err(|e| e.without_url().to_string())?;
+    Ok(bare.status() == reqwest::StatusCode::UNAUTHORIZED)
 }
 
 fn supervise(
@@ -1690,7 +1674,7 @@ fn supervise(
     serial: u64,
     port: u16,
     timeout: Duration,
-    token: Option<String>,
+    outside: Option<String>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1788,7 +1772,7 @@ fn supervise(
                     crate::parse_snapshot(&base, &nodes, &stats, None)?;
                     stage = "origin_guard";
                     stage_started = Instant::now();
-                    refuses_websites(&client, &base, token.as_deref()).await
+                    refuses_websites(&client, &base, outside.as_deref()).await
                 })
                 .await
             })

@@ -676,9 +676,6 @@ fn client() -> Result<reqwest::Client, String> {
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
-        // A split compute machine may serve the bundled self-signed certificate (PLAN B-17b);
-        // the pairing token is the authentication, not the certificate.
-        .danger_accept_invalid_certs(true)
         .no_proxy()
         .build()
         .map_err(|_| "Could not create diagnostic HTTP client".into())
@@ -698,11 +695,6 @@ async fn request(
     } else {
         client.get(url)
     };
-    // Split deployment (PLAN B-17b): carry the pairing token when paired with a compute machine.
-    let mut request = request;
-    if let Some(token) = crate::split::paired_token() {
-        request = request.header("X-DEAS-Token", token);
-    }
     // Do not echo URLs/transport internals into the frontend.
     let mut response = request
         .header(reqwest::header::ACCEPT, "application/json")

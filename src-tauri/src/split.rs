@@ -6,25 +6,7 @@
 //! versions and installed revisions for a drift check (B-17e). Inputs need no change: they are
 //! already pushed per job over HTTP.
 use serde::Serialize;
-use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-
-/// The pairing token the interface machine sends to its compute machine, cached so the jobs
-/// HTTP layer can attach it without threading it through every call site (PLAN B-17b).
-static PAIRED_TOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
-pub fn set_paired_token(token: Option<String>) {
-    *PAIRED_TOKEN
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap() = token;
-}
-pub fn paired_token() -> Option<String> {
-    PAIRED_TOKEN
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap()
-        .clone()
-}
 
 /// The UDP port a compute machine announces itself on (PLAN B-17b "just work" onboarding).
 pub const DISCOVER_PORT: u16 = 8190;
@@ -59,15 +41,22 @@ pub fn typed_code(text: &str) -> String {
     }
 }
 
+/// This machine's address in the network, by a connect that sends nothing.
+pub fn lan_ip() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
 /// Tell the LAN every five seconds that a compute machine runs here, as long as `running` holds. Everybody in the
 /// network can read this, so it never carries the pairing code. A failed bind is silent: the address can be typed.
-pub fn announce(port: u16, tls: bool, running: impl Fn() -> bool + Send + 'static) {
+pub fn announce(port: u16, running: impl Fn() -> bool + Send + 'static) {
     std::thread::spawn(move || {
         let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else {
             return;
         };
         let _ = socket.set_broadcast(true);
-        let payload = announcement(port, tls).to_string();
+        let payload = announcement(port).to_string();
         while running() {
             let _ = socket.send_to(payload.as_bytes(), ("255.255.255.255", DISCOVER_PORT));
             std::thread::sleep(Duration::from_secs(5));
@@ -75,8 +64,8 @@ pub fn announce(port: u16, tls: bool, running: impl Fn() -> bool + Send + 'stati
     });
 }
 
-fn announcement(port: u16, tls: bool) -> serde_json::Value {
-    serde_json::json!({ "deas": true, "port": port, "tls": tls })
+fn announcement(port: u16) -> serde_json::Value {
+    serde_json::json!({ "deas": true, "port": port })
 }
 
 /// The address is the sender's own; an announcement cannot name another machine.
@@ -89,13 +78,8 @@ fn announced(bytes: &[u8], sender: std::net::IpAddr) -> Option<serde_json::Value
     if value["deas"] != true {
         return None;
     }
-    let scheme = if value["tls"] == true {
-        "https"
-    } else {
-        "http"
-    };
     let host = std::net::SocketAddr::new(sender, port);
-    Some(serde_json::json!({ "url": format!("{scheme}://{host}") }))
+    Some(serde_json::json!({ "url": format!("http://{host}") }))
 }
 
 /// The ports to open, which DEAS cannot do itself (needs admin): TCP on the compute machine, UDP where it is searched.
@@ -150,9 +134,6 @@ fn client() -> Result<reqwest::Client, String> {
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
-        // The compute machine may serve the bundled self-signed certificate (PLAN B-17b TLS);
-        // the pairing token, not the certificate, is the authentication.
-        .danger_accept_invalid_certs(true)
         .no_proxy()
         .build()
         .map_err(|_| "Could not create split-deployment HTTP client".into())
@@ -357,18 +338,17 @@ fn keep_output(
     Err("Too many outputs of the same name".into())
 }
 
-/// Both sides' app version and installed revisions, for the drift check (B-17e).
+/// What the compute machine offers right now.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitHandshake {
-    pub local_app: String,
-    pub remote_comfy: Option<String>,
-    pub remote_nodes: Option<usize>,
-    pub drift: Vec<String>,
+    pub comfy: String,
+    pub nodes: usize,
+    /// Nodes DEAS needs that this machine does not have: its DEAS environment is too old or incomplete.
+    pub missing: Vec<String>,
 }
 
-/// B-17e: connect-time handshake. Reports the local app version and, against the compute
-/// machine, its ComfyUI version and node count; names the gap when they disagree.
+/// B-17e: is the compute machine there, and has it what DEAS needs? `Err` = not reachable or refused.
 #[tauri::command]
 pub async fn native_split_handshake(
     base_url: String,
@@ -376,34 +356,23 @@ pub async fn native_split_handshake(
 ) -> Result<SplitHandshake, String> {
     let base = reqwest::Url::parse(base_url.trim()).map_err(|e| e.to_string())?;
     let client = client()?;
-    let local_app = env!("CARGO_PKG_VERSION").to_owned();
-    let mut drift = vec![];
-    let stats = get_json(&client, &base, "system_stats", token.as_deref())
-        .await
-        .ok();
-    let remote_comfy = stats
-        .as_ref()
-        .and_then(|s| s.get("system"))
-        .and_then(|s| s.get("comfyui_version"))
-        .and_then(|v| v.as_str())
-        .map(str::to_owned);
-    let nodes = get_json(&client, &base, "object_info", token.as_deref())
-        .await
-        .ok();
-    let remote_nodes = nodes.as_ref().and_then(|n| n.as_object()).map(|o| o.len());
-    if remote_comfy.is_none() {
-        drift.push("Compute machine did not report a ComfyUI version".into());
-    }
-    if remote_nodes.is_none() {
-        drift.push("Compute machine did not report object_info".into());
-    }
+    let stats = get_json(&client, &base, "system_stats", token.as_deref()).await?;
+    let nodes = get_json(&client, &base, "object_info", token.as_deref()).await?;
+    let snapshot = crate::parse_snapshot(&base, &nodes, &stats, None)?;
     Ok(SplitHandshake {
-        local_app,
-        remote_comfy,
-        remote_nodes,
-        drift,
+        comfy: stats["system"]["comfyui_version"]
+            .as_str()
+            .unwrap_or("?")
+            .to_owned(),
+        nodes: nodes.as_object().map_or(0, |o| o.len()),
+        missing: snapshot
+            .missing_required_nodes
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
     })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,11 +440,8 @@ mod tests {
 
     #[test]
     fn an_announcement_carries_no_code_and_cannot_name_another_machine() {
-        let sent = announcement(8188, false);
-        assert_eq!(
-            sent,
-            serde_json::json!({"deas":true,"port":8188,"tls":false})
-        );
+        let sent = announcement(8188);
+        assert_eq!(sent, serde_json::json!({"deas":true,"port":8188}));
         let from = "192.0.2.7".parse().unwrap();
         let found = |text: &str| announced(text.as_bytes(), from);
         assert_eq!(
@@ -486,7 +452,7 @@ mod tests {
             r#"{"deas":true,"port":443,"tls":true,"url":"http://192.0.2.99","token":"x"}"#;
         assert_eq!(
             found(claimed).unwrap(),
-            serde_json::json!({"url":"https://192.0.2.7:443"})
+            serde_json::json!({"url":"http://192.0.2.7:443"})
         );
         for bad in [
             r#"{"deas":true}"#,
@@ -562,8 +528,10 @@ mod tests {
         let hs = native_split_handshake(url, Some("tok".into()))
             .await
             .unwrap();
-        assert_eq!(hs.remote_comfy.as_deref(), Some("0.3.30"));
-        assert!(hs.drift.is_empty());
+        assert_eq!((hs.comfy.as_str(), hs.nodes), ("0.3.30", 3));
+        assert_eq!(hs.missing, ["MiniMaxH3Director", "MiniMaxH3DirectorGuide"]);
+        let (url, _h) = stub("tok");
+        assert!(native_split_handshake(url, None).await.is_err());
     }
 
     #[tokio::test]

@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "Конец (с)",
   "studio.tve.finish.noSound": "У этого клипа нет звука",
   "studio.tve.finish.sound": "Звук",
+  "studio.run.remoteFetch": "Не удалось получить результат с другого компьютера: {error}",
   "studio.tve.finish.native": "Для сохранения звука нужен локальный файл в настольном приложении.",
   "studio.tve.finish.up": "Переместить {name} вверх",
   "studio.tve.finish.down": "Переместить {name} вниз",

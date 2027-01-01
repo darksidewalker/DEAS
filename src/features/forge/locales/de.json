@@ -283,5 +283,5 @@
  "forge.layout.busyPrompt": "Globaler Prompt wird geschrieben…",
  "forge.layout.busyJson": "Layout wird geschrieben…",
  "forge.videoHint": "Videos werden als ein einzelnes Frame ergänzt, das du mit dem Sekunden-Feld durch den Clip bewegen kannst; das Modell sieht das Frame, nicht das ganze Video oder seinen Ton.",
- "forge.seeUnavailable": "Das gewählte Modell hat keinen Bildleser, daher können Bilder ihm nicht gezeigt werden."
+ "forge.seeUnavailable": "Dieses Modell kann nicht laufen: llama-cpp-python ist nicht installiert (Backend → Aktualisieren)."
 }

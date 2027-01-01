@@ -67,29 +67,40 @@ async def handler(request):
 
 
 def ask(method, path, headers):
-    return asyncio.run(guard(types.SimpleNamespace(method=method, path=path, headers=headers), handler))
+    return asyncio.run(guard(types.SimpleNamespace(method=method, path=path, headers=headers, remote="127.0.0.1"), handler))
 
 
 refused = ask("POST", "/prompt", {"Host": HOST, "Origin": "https://evil.example"})
 assert (refused.status, calls) == (403, [])
 assert ask("POST", "/prompt", {"Host": HOST}).status == 200 and calls == ["/prompt"]
 
-# Split deployment (PLAN B-17b): with a pairing token the token is the authentication, the
-# origin and host checks stand down, and a missing or wrong token answers 401.
+# Split deployment (PLAN B-17b): other machines need the pairing code, this one keeps the rules above.
 import os
 os.environ["DEAS_PAIR_TOKEN"] = "s3cret"
 scope2 = {}
 exec(compile(sys.argv[1], "origin_guard.py", "exec"), scope2)
 refusal2, guard2 = scope2["refusal"], scope2["deas_origin_guard"]
-assert refusal2("POST", "/prompt", {"Host": "192.0.2.10:8188"}) == "token"
-assert refusal2("POST", "/prompt", {"Host": "192.0.2.10:8188", "X-DEAS-Token": "wrong"}) == "token"
-assert refusal2("POST", "/prompt", {"Host": "192.0.2.10:8188", "X-DEAS-Token": "s3cret"}) is None
-assert refusal2("POST", "/prompt", {"Host": "127.0.0.1:1", "X-DEAS-Token": "s3cret", "Origin": "https://evil.example"}) is None
+LAN = {"Host": "192.0.2.10:8188"}
+for given in ({}, {"X-DEAS-Token": "wrong"}, {"X-DEAS-Token": ""}, {"X-DEAS-Token": "s3cr\u00e9t"}):
+    assert refusal2("POST", "/prompt", {**LAN, **given}, "192.0.2.3") == "token"
+assert refusal2("GET", "/api/system_stats", LAN, "192.0.2.3") == "token"
+assert refusal2("POST", "/prompt", {**LAN, "X-DEAS-Token": "s3cret"}, "192.0.2.3") is None
+assert refusal2("POST", "/prompt", {"Host": HOST}) is None
+assert refusal2("POST", "/prompt", {"Host": HOST, "X-DEAS-Token": "s3cret", "Origin": "https://evil.example"}) == "origin"
+# Without a code nobody outside gets in, not even with an empty one.
+assert refusal("GET", "/", {**LAN, "X-DEAS-Token": ""}, "192.0.2.3") == "token"
+assert refusal("GET", "/", {"Host": HOST}, None) == "token"
 calls2 = []
+
+
 async def handler2(request):
     calls2.append(request.path)
     return Response()
-refused2 = asyncio.run(guard2(types.SimpleNamespace(method="POST", path="/prompt", headers={"Host": "192.0.2.10:8188"}), handler2))
-assert (refused2.status, calls2) == (401, [])
-ok2 = asyncio.run(guard2(types.SimpleNamespace(method="POST", path="/prompt", headers={"Host": "192.0.2.10:8188", "X-DEAS-Token": "s3cret"}), handler2))
-assert ok2.status == 200 and calls2 == ["/prompt"]
+
+
+def ask2(headers):
+    return asyncio.run(guard2(types.SimpleNamespace(method="POST", path="/prompt", headers=headers, remote="192.0.2.3"), handler2))
+
+
+assert (ask2(LAN).status, calls2) == (401, [])
+assert ask2({**LAN, "X-DEAS-Token": "s3cret"}).status == 200 and calls2 == ["/prompt"]

@@ -204,17 +204,11 @@ pub use environment_move::native_environment_move;
 pub mod folder_operations;
 pub mod presets;
 pub mod settings;
-pub mod plugin_trust;
-pub mod scheduler;
-pub use scheduler::{native_job_recover, native_job_schedule};
-pub use plugin_trust::native_plugin_trust;
 pub mod split;
-mod tls_cert;
+mod split_tunnel;
 pub use folder_operations::{native_settings_move, FolderOperations};
 pub use presets::{native_presets_invalid, native_presets_read, native_presets_write};
 pub use settings::{native_files_present, native_settings_read, native_settings_write};
-pub use install::native_features_set;
-pub use projects::native_project_revisions;
 pub use split::{
     native_discover_compute, native_fetch_outputs, native_firewall_hint, native_remote_models,
     native_split_handshake,

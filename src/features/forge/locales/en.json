@@ -283,5 +283,5 @@
  "forge.layout.busyPrompt": "Writing the global prompt…",
  "forge.layout.busyJson": "Writing the layout…",
  "forge.videoHint": "Videos are added as a single frame you can move through the clip with the seconds field; the frame is what the model sees, not the whole video or its audio.",
- "forge.seeUnavailable": "The selected model has no image reader, so pictures cannot be shown to it."
+ "forge.seeUnavailable": "This model cannot run: llama-cpp-python is not installed (Backend → Upgrade)."
 }

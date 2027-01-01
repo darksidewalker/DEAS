@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "끝(초)",
   "studio.tve.finish.noSound": "이 클립에는 소리가 없습니다",
   "studio.tve.finish.sound": "소리",
+  "studio.run.remoteFetch": "다른 컴퓨터에서 결과를 가져오지 못했습니다: {error}",
   "studio.tve.finish.native": "소리를 저장하려면 데스크톱 앱의 로컬 파일이 필요합니다.",
   "studio.tve.finish.up": "{name}을 위로 이동",
   "studio.tve.finish.down": "{name}을 아래로 이동",

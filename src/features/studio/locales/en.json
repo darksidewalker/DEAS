@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "End (s)",
   "studio.tve.finish.noSound": "This clip has no sound",
   "studio.tve.finish.sound": "Sound",
+  "studio.run.remoteFetch": "The result could not be fetched from the other machine: {error}",
   "studio.tve.finish.native": "Saving the sound needs a local file in the desktop app.",
   "studio.tve.finish.up": "Move {name} up",
   "studio.tve.finish.down": "Move {name} down",

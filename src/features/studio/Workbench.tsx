@@ -152,7 +152,7 @@ import { StepVideo } from './StepVideo';
 import { NativeVideo, nativeVideo } from './NativeVideo';
 import { TemporalPreview } from './TemporalPreview';
 import { type VideoPref,type LatentPref,defaultLatent,isLatentPref,type RegeneratePref,defaultRegenerate,currentRegenerate,isRegeneratePref,latentModels,defaultLayout,defaultVideo,isVideoPref,modelCategories,supportedModelFormat,supportedLoraFormat,type Lora,LORA_STRENGTH_MEMORY,isLoraStrengths,isLoras,isFaceRefineSettings,h3ScalingKey,videoPipelines,outputKind,isImagePipe,draftPipe,randomSeed,isSeed,isWildcardSeed,isSeeds,dockTabs,pipelines,type Pipeline,inBounds,isAbc,isMusicGeneration,isMusicDuration,editModes } from './workbenchPrefs';
-export interface WorkbenchProps { beginner?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(page:BeginnerPage)=>void; endpoint:string; ownedBackend?:boolean; /** Split deployment (PLAN B-17c): the compute machine; its object_info lists the models. */ remote?:{url:string;token?:string}; planVisible?:boolean; forgeHost?:HTMLElement|null; forgeActive?:boolean; onOpenPromptForge?: (request?: ForgeFieldRequest) => void; forgeRequest?: ForgeFieldRequest | null; onH3ForgeAvailable?:(available:boolean)=>void; onOpenVideoPost?:()=>void; /** Environment folders: models are listed directly from disk (without it the running backend is asked), output enables direct previews of finished files. `extraModels` are additional model roots on other drives. */ roots?:MediaRoots&{models?:string;extraModels?:string[]}; /** Environment root for Prompt Forge (its saved LLM endpoint). */ root?:string; /** Prompts sent from the Prompt Forge tab; `n` changes per send. */ incoming?:{positive:string;negative:string;n:number;canvas?:ForgeSendCanvas}; onCanvasContext?:(context:ForgeCanvasContext|undefined)=>void; /** A picture Chat asks Generate to draw with its current settings; `id` changes per ask. */ chatRender?:ChatRenderRequest; onChatRender?:(id:string,outcome:ChatRenderOutcome)=>void; /** What Chat can draw with right now. */ onChatStudio?:(studio:ChatStudio)=>void; /** Media's right-click "Open in Media Analysis". */ onAnalyze?:(item:MediaItem)=>void; /** Hands Media Analysis' frame picker the input actions a picture would get here. */ onFrameActions?:(actions:(item:MediaItem)=>MediaAction[])=>void; /** A Dark Wizards draft to prepare here, and with `run` started through Generate's own Run path; `n` changes per hand-over. `run` reports that hand-over's progress and result. */ wizard?:WizardHandoff; onWizardApplied?:(n:number,error?:string,run?:WizardRun)=>void; /** Why SAM 3.1 text→mask cannot run here (empty when it can), so the wizard can disable its masked one-click run. */ /** What Generate is running that a wizard hand-over would disturb. */ onWizardBusy?:(busy:WizardBusy)=>void; onSamAvailability?:(reason:string)=>void; /** The Grid wizard's starting point: the current draft, reported while it changes. */ onGridBase?:(base:GridBase)=>void }
+export interface WorkbenchProps { beginner?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(page:BeginnerPage)=>void; endpoint:string; ownedBackend?:boolean; /** Split deployment (PLAN B-17): the backend runs on a paired machine, which has the models; its results are fetched. */ remote?:true; planVisible?:boolean; forgeHost?:HTMLElement|null; forgeActive?:boolean; onOpenPromptForge?: (request?: ForgeFieldRequest) => void; forgeRequest?: ForgeFieldRequest | null; onH3ForgeAvailable?:(available:boolean)=>void; onOpenVideoPost?:()=>void; /** Environment folders: models are listed directly from disk (without it the running backend is asked), output enables direct previews of finished files. `extraModels` are additional model roots on other drives. */ roots?:MediaRoots&{models?:string;extraModels?:string[]}; /** Environment root for Prompt Forge (its saved LLM endpoint). */ root?:string; /** Prompts sent from the Prompt Forge tab; `n` changes per send. */ incoming?:{positive:string;negative:string;n:number;canvas?:ForgeSendCanvas}; onCanvasContext?:(context:ForgeCanvasContext|undefined)=>void; /** A picture Chat asks Generate to draw with its current settings; `id` changes per ask. */ chatRender?:ChatRenderRequest; onChatRender?:(id:string,outcome:ChatRenderOutcome)=>void; /** What Chat can draw with right now. */ onChatStudio?:(studio:ChatStudio)=>void; /** Media's right-click "Open in Media Analysis". */ onAnalyze?:(item:MediaItem)=>void; /** Hands Media Analysis' frame picker the input actions a picture would get here. */ onFrameActions?:(actions:(item:MediaItem)=>MediaAction[])=>void; /** A Dark Wizards draft to prepare here, and with `run` started through Generate's own Run path; `n` changes per hand-over. `run` reports that hand-over's progress and result. */ wizard?:WizardHandoff; onWizardApplied?:(n:number,error?:string,run?:WizardRun)=>void; /** Why SAM 3.1 text→mask cannot run here (empty when it can), so the wizard can disable its masked one-click run. */ /** What Generate is running that a wizard hand-over would disturb. */ onWizardBusy?:(busy:WizardBusy)=>void; onSamAvailability?:(reason:string)=>void; /** The Grid wizard's starting point: the current draft, reported while it changes. */ onGridBase?:(base:GridBase)=>void }
 /** Text-to-image workbench: settings left, preview over the prompts, queue right, bottom dock with Media · Models · LoRAs tabs. */
 export function Workbench(props:WorkbenchProps){
  const [project,setProject]=useState<ProjectSnapshot|null>(null);
@@ -220,16 +220,15 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const queue=useRunQueue({native,scanning,setError});
  const {jobs,setJobs,working,busy,nativeRefining,stopping,stopAvailable,stopStatus,setStopStatus,recovered,setRecovered,preparing,frontendAdmitting,autoPlan,setAutoPlan,resolving,live,lock,stopLock,preparationGeneration,admissionEpoch,stopped,planRun,current,admissionBlocked,serialBlocked,
   reobserve,beginRun,activeRun,finishRun,addJob,endPlanRun,adoptSnapshot,beginStop,endStop}=queue;
- // Split deployment (PLAN B-17d): finished jobs fetch their outputs into the interface library.
- const fetchedOutputs=useRef<Set<string>>(new Set());
+ // Split deployment (PLAN B-17d): results of the paired machine are fetched once, also those finished while DEAS was closed.
  useEffect(()=>{
   if(!native||!remote||!outputDir)return;
-  for(const job of jobs){
-   if(job.state!=='succeeded'||!job.promptId||fetchedOutputs.current.has(job.id))continue;
-   fetchedOutputs.current.add(job.id);
-   void fetchOutputs(remote.url,remote.token??null,job.promptId,outputDir).catch(()=>{});
-  }
- },[native,remote,outputDir,jobs]);
+  const done=readPref<string[]>('studio.remote.fetched',[],v=>Array.isArray(v)&&v.every(isString));
+  const ready=jobs.filter(job=>job.state==='succeeded'&&job.promptId&&!done.includes(job.promptId));
+  if(!ready.length)return;
+  writePref('studio.remote.fetched',[...done,...ready.map(job=>job.promptId!)].slice(-300));
+  for(const job of ready)void fetchOutputs(endpoint,null,job.promptId!,outputDir).catch(e=>setError(t('studio.run.remoteFetch',{error:String(e)})));
+ },[native,remote,outputDir,jobs,endpoint]); // eslint-disable-line react-hooks/exhaustive-deps
  const [positive,setPositive]=usePref('studio.run.positive','',isString);
  const [negative,setNegative]=usePref('studio.run.negative','',isString);
  // YuE2 music authoring is separate state: never relabel image prompts, never serialize into image projects.
@@ -479,7 +478,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   if(!native||(!automatic&&(lock.current||scanning))||(!modelsDir&&!endpoint.trim()))return;
   setScanning(true);modelLoading.current=true;setError('');libraryChanges.current=[];const version=++epoch.current;
   try{
-   const next=remote?await remoteModels(remote.url,remote.token).then(list=>list.map(m=>({category:m.category,name:m.name,path:'',size:0,info:null})))
+   const next=remote?await remoteModels(endpoint).then(list=>list.map(m=>({category:m.category,name:m.name,path:'',size:0,info:null})))
     :modelsDir?await (automatic?scanModels(modelsDir,extraModelsKey?extraModelsKey.split('\n'):[]):scanModels(modelsDir,extraModelsKey?extraModelsKey.split('\n'):[],true))
     :await checkRecipePrerequisites(endpoint).then(e=>{if(live.current&&version===epoch.current)setChoices(e.allowlist);return [...e.allowlist.checkpoints.map(name=>({category:'checkpoints',name})),...(e.allowlist.loras??[]).map(name=>({category:'loras',name}))].map(m=>({...m,path:'',size:0,info:null}));});
    if(live.current&&version===epoch.current){setModels(libraryChanges.current.reduce(applyLibraryUpdate,next));libraryChanges.current=[];}
@@ -490,7 +489,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   }
  }
  // A new root supersedes a pending scan; old replies must not restore the previous folder.
- useEffect(()=>{setModels(null);if(modelsDir)void load(true);else setScanning(false);return()=>{epoch.current++;};},[modelsDir,extraModelsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{setModels(null);if(modelsDir)void load(true);else setScanning(false);return()=>{epoch.current++;};},[modelsDir,extraModelsKey,remote&&endpoint]); // eslint-disable-line react-hooks/exhaustive-deps
  // Files placed by hand reach the backend lists before the saved index knows them. Say so next to Reload;
  // scanning stays an explicit action (no implicit rescans, see the refocus fix).
  const indexGap=dockTab==='models'&&native&&modelsDir&&choices&&models&&!scanning

@@ -46,6 +46,23 @@ describe('automatic-first installation — read-only mock IPC fixtures',()=>{
   fireEvent.click(screen.getByRole('tab',{name:'Backend'}));expect((screen.getByLabelText('Token') as HTMLInputElement).value).toBe('draft-only-not-a-credential');
   expect(vi.mocked(invoke).mock.calls.some(([c])=>['native_auth_set','native_auth_remove','native_auth_restore'].includes(c))).toBe(false);
  });
+ it('a saved pairing reopens with its own panel and never starts a backend here',async()=>{
+  nativeFixture();localStorage.setItem('deas.pref.install.root',JSON.stringify('/fixture/pair'));
+  const base=vi.mocked(invoke).getMockImplementation()!,calls:string[]=[];
+  vi.mocked(invoke).mockImplementation(async(c,a)=>{calls.push(c);
+   if(c==='native_files_present')return [true];
+   if(c==='native_settings_read')return {};
+   if(c==='native_install_plan')return {...plan({...request,storagePath:'/fixture/pair',remote:{url:'http://192.0.2.7:8188'}} as NativeInstallRequest),reopenId:'r'};
+   if(c==='native_install_open')return {state:'succeeded',stepId:null,logs:[],error:null};
+   if(c==='native_environment_info')return {nodepack:null,tools:[],interrupted:null,space:null,remote:{url:'http://192.0.2.7:8188',endpoint:'http://127.0.0.1:40001'}};
+   if(c==='native_split_handshake')return {comfy:'0.50.0',nodes:9,missing:[]};
+   return base(c,a);});
+  const connect=vi.fn();mount(connect);
+  await waitFor(()=>expect(document.querySelector('[data-remote-backend="connected"]')).not.toBeNull());
+  expect(connect).toHaveBeenCalledWith('http://127.0.0.1:40001');
+  expect(calls.filter(c=>c==='native_backend_start'||c==='native_backend_status')).toEqual([]);
+  expect(document.querySelector('[data-setup-action="reinstall"]')).toBeNull();
+ });
  it('finds a compute machine but leaves its pairing code to the person',async()=>{
   nativeFixture();const base=vi.mocked(invoke).getMockImplementation()!;let found:unknown=null;
   vi.mocked(invoke).mockImplementation(async(c,a)=>c==='native_discover_compute'?found:base(c,a));

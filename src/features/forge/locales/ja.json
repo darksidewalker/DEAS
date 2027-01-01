@@ -283,5 +283,5 @@
  "forge.layout.busyPrompt": "全体プロンプトを書いています…",
  "forge.layout.busyJson": "レイアウトを書いています…",
  "forge.videoHint": "動画は単一のフレームとして追加され、秒数フィールドでクリップ内を移動できます。モデルが見るのはそのフレームであり、動画全体や音声ではありません。",
- "forge.seeUnavailable": "選択したモデルに画像リーダーがないため、画像を示せません。"
+ "forge.seeUnavailable": "このモデルは実行できません：llama-cpp-python がインストールされていません（バックエンド → アップグレード）。"
 }

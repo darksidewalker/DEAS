@@ -38,7 +38,7 @@ export function PromptForge({ endpoint, root, inputDir, outputDir, canvasContext
   const [detail, setDetail] = usePref('forge.detail', 5, isNumber);
   const [creativity, setCreativity] = usePref('forge.creativity', 5, isNumber);
   const [see, setSee] = useState(false);
-  // The vision seat is unavailable while the selected model is disabled (PLAN 244).
+  // The node pack lists a model it cannot run as disabled: llama-cpp-python is missing. Whether a model reads pictures shows only when it runs.
   const seeDisabled = !!forge.list?.models?.find(m => m.id === forge.model)?.disabled;
   const [aspect, setAspect] = usePref('forge.h3.aspect', 'N/A', isString);
   const [customWidth, setCustomWidth] = usePref('forge.h3.customWidth', 1, isNumber);

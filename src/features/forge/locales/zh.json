@@ -283,5 +283,5 @@
  "forge.layout.busyPrompt": "正在撰写全局提示词…",
  "forge.layout.busyJson": "正在撰写布局…",
  "forge.videoHint": "视频会以单个帧加入，可用秒数字段在片段中移动；模型看到的是该帧，而非整个视频或其音频。",
- "forge.seeUnavailable": "所选模型没有图像读取器，因此无法向它显示图片。"
+ "forge.seeUnavailable": "此模型无法运行：未安装 llama-cpp-python（后端 → 升级）。"
 }

@@ -20,7 +20,6 @@ export function FolderFields({folders,onChange,disabled=false,onBusyChange}:{fol
  {/* Split deployment (PLAN B-17b): a compute machine listens on the LAN and authenticates by pairing token. */}
  <div className="settings-row" data-split-listen><span className="settings-label">{t('settings.listen')}</span><input type="text" spellCheck={false} aria-label={t('settings.listen')} value={folders.listen??''} placeholder="127.0.0.1" disabled={!isTauri()||disabled} onChange={e=>onChange({...folders,listen:e.target.value})}/></div>
  <div className="settings-row" data-split-token><span className="settings-label">{t('settings.pairToken')}</span><input type={revealToken?'text':'password'} autoComplete="off" spellCheck={false} aria-label={t('settings.pairToken')} value={folders.pairToken??''} disabled={!isTauri()||disabled} onChange={e=>onChange({...folders,pairToken:e.target.value})}/><button type="button" className="action-button" aria-pressed={revealToken} disabled={!isTauri()||disabled} onClick={()=>setRevealToken(v=>!v)}>{t(revealToken?'settings.hide':'settings.reveal')}</button></div>
- <label className="download-check" data-split-tls><input type="checkbox" checked={!!folders.tls} disabled={!isTauri()||disabled} onChange={e=>onChange({...folders,tls:e.target.checked})}/>{t('settings.tls')}</label>
  {(folders.listen??'').trim()&&<FirewallHint/>}
  <p className="field-help">{t('settings.splitHelp')}</p>
  {error&&<p role="alert">{error}</p>}</>;

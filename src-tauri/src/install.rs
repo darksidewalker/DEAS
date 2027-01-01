@@ -382,7 +382,12 @@ pub struct EnvironmentInfo {
     pub space: Option<UpdateSpace>,
     /// Split deployment (PLAN B-17a): the compute machine this interface pairs with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote: Option<Remote>,
+    pub remote: Option<RemoteEndpoint>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct RemoteEndpoint {
+    pub url: String,
+    pub endpoint: String,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct NodepackInfo {
@@ -412,6 +417,9 @@ pub(crate) struct Inner {
     plans: HashMap<String, Plan>,
     pub(crate) approved: Option<crate::backend::Approved>,
     reopen: Option<(String, crate::backend::Approved)>,
+    /// Split deployment: the open pairing with a compute machine, and a saved one waiting to be opened.
+    remote: Option<Plan>,
+    reopen_remote: Option<(String, Plan)>,
     // Outdated-pin preview of an existing environment: token and its unmodified saved plan.
     pin_repair: Option<(String, Plan)>,
     // Environment of the last upgrade/reinstall, so a failed or cancelled run can be repaired.
@@ -423,6 +431,9 @@ pub(crate) struct Inner {
 }
 pub(crate) fn lock(engine: &Arc<Mutex<Inner>>) -> std::sync::MutexGuard<'_, Inner> {
     engine.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn log_remote(text: &str) {
+    crate::logs::push(crate::logs::Source::Deas, text);
 }
 fn log(engine: &Arc<Mutex<Inner>>, text: String) {
     crate::logs::push(crate::logs::Source::Deas, &text);
@@ -888,6 +899,20 @@ impl Engine {
         if g.status.state == "running" || self.backend.active() {
             return Err("Wait for installation and stop only the owned backend before changing environments; no service was stopped".into());
         }
+        if let Some((_, plan)) = g.reopen_remote.take_if(|(token, _)| token == id) {
+            let remote = plan.request.remote.clone().ok_or("The pairing is incomplete")?;
+            // Opening asks nothing of the other machine: it may be off now.
+            crate::split_tunnel::open(&remote.url, remote.token.as_deref())?;
+            g.approved = None;
+            g.remote = Some(plan);
+            g.status = Status {
+                state: "succeeded".into(),
+                logs: vec![format!("Generation runs on the compute machine at {}", remote.url)],
+                ..Status::default()
+            };
+            crate::forget_object_info(None);
+            return Ok(g.status.clone());
+        }
         if !g.reopen.as_ref().is_some_and(|(token, _)| token == id) {
             return Err(
                 "Existing environment preview is missing or stale; choose the folder again".into(),
@@ -901,6 +926,8 @@ impl Engine {
         )?;
         crate::managed_tools::use_environment(Path::new(&approved.plan().request.storage_path));
         g.approved = Some(approved);
+        g.remote = None;
+        crate::split_tunnel::close();
         g.status = Status { state: "succeeded".into(), step_id: None, logs: vec!["Existing DEAS environment opened. No installation, downloads or backend start performed.".into()], error: None };
         // The opened environment can expose a different node set than the one before it.
         crate::forget_object_info(None);
@@ -964,6 +991,26 @@ impl Engine {
                 "Existing DEAS environment is incompatible or its recorded location changed".into(),
             );
         }
+        if plan.request.remote.is_some() {
+            let id = uuid::Uuid::new_v4().to_string();
+            let mut g = lock(&self.inner);
+            if g.status.state == "running" || self.backend.active() {
+                return Err(
+                    "An owned installation/backend is active; no environment was changed".into(),
+                );
+            }
+            g.reopen = None;
+            let mut shown = plan.clone();
+            g.reopen_remote = Some((id.clone(), plan));
+            // The interface does not need the code again.
+            if let Some(remote) = shown.request.remote.as_mut() {
+                remote.token = None;
+            }
+            shown.id = id.clone();
+            shown.reopen_id = Some(id);
+            shown.steps.clear();
+            return Ok(shown);
+        }
         validate_ref(&plan.request.comfy_ref)?;
         nodepack_choice(plan.request.nodepack_ref.as_deref())?;
         let checked = validate_gguf_install(&plan, &root)
@@ -1024,8 +1071,8 @@ impl Engine {
         // pairs with it; no local ComfyUI is installed here.
         if let Some(remote) = &request.remote {
             let url = remote.url.trim().trim_end_matches('/').to_owned();
-            if !(url.starts_with("http://") || url.starts_with("https://")) || url.contains('@') {
-                return Err("Remote endpoint must be an http(s) URL without credentials".into());
+            if !url.starts_with("http://") || url.contains('@') {
+                return Err("The address of the other machine must start with http:// and hold no password".into());
             }
             validate_target(&request.storage_path)?;
             let token = remote
@@ -1318,13 +1365,11 @@ impl Engine {
         Ok(plan)
     }
     /// Split deployment (PLAN B-17a/b): pairing check against the compute machine, then record.
-    fn start_remote(&self, plan: Plan, remote: Remote) -> Result<Status, String> {
+    fn pair_checked(plan: &Plan, remote: &Remote) -> Result<(), String> {
         let base = reqwest::Url::parse(&remote.url).map_err(|e| e.to_string())?;
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            // The compute machine brings its own certificate, as in `split::client`.
-            .danger_accept_invalid_certs(true)
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(20))
             .build()
@@ -1373,47 +1418,55 @@ impl Engine {
                 snapshot.missing_required_nodes.join(", ")
             ));
         }
-        // A configured token must be enforced by the compute machine.
-        if remote.token.is_some() {
+        // A code must be enforced by the compute machine. Through an SSH tunnel it looks local there and needs none.
+        let tunnelled = base
+            .host_str()
+            .is_some_and(|h| ["127.0.0.1", "localhost", "[::1]"].contains(&h));
+        if remote.token.is_some() && !tunnelled {
             let (bare, _) = get("system_stats", None)?;
             if bare != reqwest::StatusCode::UNAUTHORIZED {
                 return Err("Compute machine does not enforce the pairing token".into());
             }
         }
-        crate::split::set_paired_token(remote.token.clone());
-        // Record the split: plan + install manifest in the interface machine's environment root.
+        // Record the pairing: plan and manifest in this machine's own folder, with the places for uploads and results.
         let root = Path::new(&plan.request.storage_path);
-        std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-        std::fs::write(
-            root.join("deas-plan.json"),
-            serde_json::to_vec_pretty(&plan).map_err(|e| e.to_string())?,
+        for folder in ["ComfyUI/input", "ComfyUI/output", "ComfyUI/models"] {
+            std::fs::create_dir_all(root.join(folder)).map_err(|e| e.to_string())?;
+        }
+        if let Some(folders) = &plan.request.folders {
+            crate::settings::write(root, folders.clone())?;
+        }
+        // Both hold the pairing code.
+        write_owned_file(
+            &root.join("deas-plan.json"),
+            &serde_json::to_vec_pretty(&plan).map_err(|e| e.to_string())?,
+        )?;
+        write_owned_file(
+            &root.join("deas-install.json"),
+            &serde_json::to_vec_pretty(&serde_json::json!({"planId":plan.id,"remote":remote}))
+                .map_err(|e| e.to_string())?,
         )
-        .map_err(|e| e.to_string())?;
-        let manifest = serde_json::json!({
-            "remote": remote,
-            "pairedAt": std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0),
-        });
-        std::fs::write(
-            root.join("deas-install.json"),
-            serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+    }
+    /// Checks and records the pairing, then opens it; the status tells the result.
+    fn pair(&self, plan: Plan, remote: Remote) {
+        let result = Self::pair_checked(&plan, &remote)
+            .and_then(|()| crate::split_tunnel::open(&remote.url, remote.token.as_deref()));
         let mut g = lock(&self.inner);
-        g.approved = None;
-        g.status = Status {
-            state: "succeeded".into(),
-            step_id: Some("pairing".into()),
-            logs: vec![format!("Paired with compute machine at {}", remote.url)],
-            ..Status::default()
-        };
-        crate::logs::push(
-            crate::logs::Source::Deas,
-            &format!("INFO install.remote paired: {}", remote.url),
-        );
-        Ok(g.status.clone())
+        g.status.step_id = Some("pairing".into());
+        match result {
+            Ok(_) => {
+                g.approved = None;
+                g.remote = Some(plan);
+                g.status.state = "succeeded".into();
+                g.status.logs = vec![format!("Paired with compute machine at {}", remote.url)];
+                log_remote(&format!("INFO install.remote paired: {}", remote.url));
+            }
+            Err(error) => {
+                log_remote(&format!("ERROR install.remote pairing failed: {error}"));
+                g.status.state = "failed".into();
+                g.status.error = Some(error);
+            }
+        }
     }
     fn start(&self, id: &str, confirmed: bool) -> Result<Status, String> {
         if !confirmed {
@@ -1436,8 +1489,18 @@ impl Engine {
         }
         // Split deployment (PLAN B-17a/b): pairing check and record, no local provision.
         if let Some(remote) = plan.request.remote.clone() {
+            // The folder must still be free; the plan may be old.
+            validate_target(&plan.request.storage_path)?;
             g.plans.remove(id);
-            return self.start_remote(plan, remote);
+            g.status = Status {
+                state: "running".into(),
+                step_id: Some("pairing".into()),
+                ..Status::default()
+            };
+            let (engine, status) = (self.clone(), g.status.clone());
+            // Two requests over the network: never on the thread of the window.
+            std::thread::spawn(move || engine.pair(plan, remote));
+            return Ok(status);
         }
         // Preview-only facts are not part of the recorded plan.
         let unfinished = plan.unfinished.take();
@@ -1461,6 +1524,8 @@ impl Engine {
         }
         g.plans.remove(id);
         g.approved = None;
+        g.remote = None;
+        crate::split_tunnel::close();
         g.cancel = Arc::new(AtomicBool::new(false));
         g.status = Status {
             state: "running".into(),
@@ -1509,6 +1574,15 @@ impl Engine {
         let git = git_path(Some(root)).ok_or_else(git_missing)?;
         Ok(previous::find(&git, root))
     }
+    /// The open pairing: the compute machine's address, and where this machine reaches it. Never the code.
+    fn remote_endpoint(&self) -> Option<RemoteEndpoint> {
+        let remote = lock(&self.inner).remote.as_ref()?.request.remote.clone()?;
+        let endpoint = crate::split_tunnel::open(&remote.url, remote.token.as_deref()).ok()?;
+        Some(RemoteEndpoint {
+            url: remote.url,
+            endpoint,
+        })
+    }
     /// Read-only facts about the open environment; without one only the PC's tools.
     fn info(&self) -> EnvironmentInfo {
         // Status and manifests only; never waits for a run.
@@ -1547,11 +1621,8 @@ impl Engine {
                 .and_then(progress::read)
                 .map(Into::into),
             space,
-            remote: plan.as_ref().and_then(|plan| plan.request.remote.clone()),
+            remote: self.remote_endpoint(),
         };
-        if let Some(remote) = &info.remote {
-            crate::split::set_paired_token(remote.token.clone());
-        }
         info
     }
     /// Download DEAS's pinned copy of `git` or `ffmpeg` into the open environment (Windows).
@@ -1878,41 +1949,6 @@ pub async fn native_environment_info(app: tauri::AppHandle) -> Result<Environmen
     tauri::async_runtime::spawn_blocking(move || app.state::<Engine>().info())
         .await
         .map_err(|e| e.to_string())
-}
-/// Post-setup feature add/remove without resetting projects (PLAN PL-03): rewrite the
-/// open environment's recorded feature list in `deas-plan.json`; projects, assets and
-/// jobs live in their own stores and are never touched.
-#[tauri::command]
-pub async fn native_features_set(
-    app: tauri::AppHandle,
-    features: Vec<String>,
-) -> Result<Vec<String>, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || {
-        let engine = app.state::<Engine>();
-        let plan = engine.maintenance_plan(&lock(&engine.inner))?;
-        let root = PathBuf::from(&plan.request.storage_path);
-        let path = root.join("deas-plan.json");
-        let mut doc: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-        let known = ["installer", "director", "forge", "refmods", "continuity"];
-        for f in &features {
-            if !known.contains(&f.as_str()) {
-                return Err(format!("Unknown feature {f}"));
-            }
-        }
-        doc["request"]["features"] = serde_json::to_value(&features).map_err(|e| e.to_string())?;
-        std::fs::write(&path, serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-        crate::logs::push(
-            crate::logs::Source::Deas,
-            &format!("INFO install.features set: {}", features.join(", ")),
-        );
-        Ok(features)
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 /// Windows: put DEAS's pinned, checksum-verified Git or FFmpeg into the open environment.
 #[tauri::command]
@@ -4517,6 +4553,83 @@ mod tests {
             crate::managed_tools::in_path("git", &paths),
             Some(dunce::canonicalize(git).unwrap())
         );
+    }
+
+    /// Pairing froze DEAS for good and was not found again after a restart (until 0.5.0).
+    #[test]
+    fn a_paired_machine_is_connected_now_and_after_a_restart_without_showing_the_code() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let node = serde_json::json!({"input":{"required":{}},"output":[],"category":"x"});
+                let body = if head.contains("/api/object_info") {
+                    serde_json::json!({"MiniMaxH3Director":node,"MiniMaxH3DirectorGuide":node})
+                } else {
+                    serde_json::json!({"system":{"comfyui_version":"0.50.0"},"devices":[]})
+                }
+                .to_string();
+                let status = if head.contains("x-deas-token: my-own-code") { "200 OK" } else { "401 No" };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        let pair = |root: &Path, code: &str| {
+            let engine = Engine::default();
+            let mut wanted = request(root);
+            wanted.remote = Some(Remote {
+                url: url.clone(),
+                token: Some(code.into()),
+            });
+            let plan = engine.plan(wanted).unwrap();
+            assert_eq!(engine.start(&plan.id, true).unwrap().state, "running");
+            for _ in 0..200 {
+                if engine.installation_idle() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let status = lock(&engine.inner).status.clone();
+            (engine, status)
+        };
+        let wrong = scratch();
+        let (engine, status) = pair(wrong.path(), "wrong-code");
+        assert_eq!(status.state, "failed");
+        assert!(status.error.unwrap().contains("401"));
+        assert!(engine.info().remote.is_none() && !wrong.path().join("new").exists());
+
+        let tmp = scratch();
+        let (engine, status) = pair(tmp.path(), "my-own-code");
+        assert_eq!((status.state.as_str(), status.error), ("succeeded", None));
+        let reach = |engine: &Engine| {
+            let remote = engine.info().remote.expect("connected");
+            assert_eq!(remote.url, url);
+            let info = serde_json::to_string(&engine.info()).unwrap();
+            assert!(!info.contains("my-own-code"));
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let url = format!("{}/api/object_info", remote.endpoint);
+                reqwest::get(url).await.unwrap().status().as_u16()
+            })
+        };
+        assert_eq!(reach(&engine), 200);
+
+        let again = Engine::default();
+        let mut open = request(tmp.path());
+        open.storage_path = tmp.path().join("new").to_str().unwrap().into();
+        let plan = again.plan(open).unwrap();
+        assert!(!serde_json::to_string(&plan).unwrap().contains("my-own-code"));
+        assert!(plan.reopen_id.is_some() && plan.request.remote.is_some());
+        assert_eq!(again.open_existing(&plan.id, true).unwrap().state, "succeeded");
+        assert_eq!(reach(&again), 200);
+        assert!(again.backend_start().is_err());
     }
 
     fn scratch() -> tempfile::TempDir {

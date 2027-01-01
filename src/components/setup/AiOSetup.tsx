@@ -9,6 +9,7 @@ import { comfyDropPoint, readComfyDropFiles, sendComfyDrop } from '../../lib/com
 import { useI18n } from '../../i18n/I18nProvider';
 import { showPartsEvent, initialSetupState, storageTarget, setupPlan, transitionSetup, validateBackend, validNodepackRef, defaultNodepackRef, type NativeEnvironmentInfo, type NativeSpace, type NativeUnfinishedInstall, type FeatureId, type InstallOptions, type NativeAppVersion, type NativeDocsUpdate, type NativeInstallPlan, type NativeInstallStatus, type NativeInstallDefaults, type NativeBackendStatus } from '../../lib/setup';
 import { discoverCompute } from '../../lib/split';
+import { RemoteBackendPanel } from './RemoteBackendPanel';
 import './setup.css';
 import { OpenComfyWorkflow, sendComfyWorkflow, type ComfyWorkflow } from '../../lib/comfyWorkflow';
 import { OwnedBackendPanel } from './OwnedBackendPanel';
@@ -49,7 +50,7 @@ const coreName=(core:ComfyCore)=>`${core.version?`${core.version} · `:''}${core
 type TorchUpdate={from:string[];to:string[]|null;blocked:string|null};
 type SavedEnvironment={plan:NativeInstallPlan;status:NativeInstallStatus;folders:Folders}|{repair:NativeInstallPlan};
 /** Keeps the studio/backend alive while top-level views change. */
-export interface AiOSetupProps { experience?:Experience; onExperience?:(value:Experience)=>void; /** A movie is being made: the switch waits for it. */ experienceLocked?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(value:BeginnerPage)=>void; /** `inspect` is true for the explicit Connect button, false for the owned backend's automatic handoff. */ onConnectExisting: (baseUrl: string, inspect?: boolean) => void; onInstalled?: (features: readonly FeatureId[]) => void; /** Installed environment root plus its saved folder settings, for the Studio media roots. */ onEnvironment?: (environment: { root: string; folders: Folders } | null) => void; studio?: ReactNode; footer?: ReactNode; studioTab?: 'generate'|'forge'|'chat'|'analysis'|'wizards'|'tve'|'monitor'|'map'; onStudioTab?: (tab:'generate'|'forge'|'chat'|'analysis'|'wizards'|'tve'|'monitor'|'map')=>void; onStudioActiveChange?: (active:boolean)=>void }
+export interface AiOSetupProps { experience?:Experience; onExperience?:(value:Experience)=>void; /** A movie is being made: the switch waits for it. */ experienceLocked?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(value:BeginnerPage)=>void; /** `inspect` is true for the explicit Connect button, false for the owned backend's automatic handoff. */ onConnectExisting: (baseUrl: string, inspect?: boolean) => void; onInstalled?: (features: readonly FeatureId[]) => void; /** Installed environment root plus its saved folder settings, for the Studio media roots. */ onEnvironment?: (environment: { root: string; folders: Folders; /** Its ComfyUI runs on a paired machine. */ remote?: true } | null) => void; studio?: ReactNode; footer?: ReactNode; studioTab?: 'generate'|'forge'|'chat'|'analysis'|'wizards'|'tve'|'monitor'|'map'; onStudioTab?: (tab:'generate'|'forge'|'chat'|'analysis'|'wizards'|'tve'|'monitor'|'map')=>void; onStudioActiveChange?: (active:boolean)=>void }
 /** Automatic-only setup: folder + Director, the rest recommended; Start install is the single authorization. */
 export function AiOSetup({ experience='advanced',onExperience,experienceLocked,beginnerPage='generate',onBeginnerPage, onConnectExisting, onInstalled, onEnvironment, studio, footer, studioTab='generate', onStudioTab, onStudioActiveChange }: AiOSetupProps) {
  const {t}=useI18n();
@@ -209,6 +210,8 @@ const [updateNotice,setUpdateNotice]=useState('');
   return()=>{alive=false;};},[native,inBackend,authRevision]);
  const [restartSignal,setRestartSignal]=useState(0);
  const [installedRoot,setInstalledRoot]=useState('');const installed=succeeded||!!installedRoot;
+ // Split deployment (PLAN B-17): the open environment is a pairing with this machine, not a ComfyUI of its own.
+ const [remoteUrl,setRemoteUrl]=useState('');
  const infoWanted=native&&!!installedRoot&&!running&&(view==='backend'||confirmUpgrade||confirmReinstall);
  useEffect(()=>{if(!infoWanted)return;let alive=true;invoke<unknown>('native_environment_info').then(v=>{if(alive)setInfo(isEnvironmentInfo(v)?v:null);},()=>{if(alive)setInfo(null);});return()=>{alive=false;};},[infoWanted,installedRoot,updates,status?.state]);
  useEffect(()=>{if(!confirmUpgrade)setNodepackDraft(null);},[confirmUpgrade]);
@@ -224,7 +227,7 @@ const [updateNotice,setUpdateNotice]=useState('');
  const [moveTarget,setMoveTarget]=useState('');const [moving,setMoving]=useState(false);const [moveNotice,setMoveNotice]=useState('');
  // A moved environment keeps its backend panel mounted: a remount would autostart a backend the user stopped to move it.
  const panelRoots=useRef<Record<string,string>>({});
- useEffect(()=>{onEnvironment?.(installedRoot?{root:installedRoot,folders}:null);},[installedRoot,folders,onEnvironment]);
+ useEffect(()=>{onEnvironment?.(installedRoot?{root:installedRoot,folders,...(remoteUrl?{remote:true}:{})}:null);},[installedRoot,folders,remoteUrl,onEnvironment]);
  const review=state.opened&&!installed;const side=inBackend&&(review||installed);
  // A plan that could not be made replaces Start in the review panel; at the column end it sat below the fold.
  const planError=inBackend&&review&&!nativePlan&&!running&&!!technicalError;
@@ -258,7 +261,7 @@ const [updateNotice,setUpdateNotice]=useState('');
  useEffect(()=>{
   if(!native||status?.state!=='succeeded'||(!planMatches&&!reopening)||!nativePlan||startedPlan.current!==nativePlan||notifiedPlans.current.has(nativePlan.id))return;
   notifiedPlans.current.add(nativePlan.id);
-  setView('studio');setInstalledRoot(nativePlan.request.storagePath);writePref(installedKey,nativePlan.request.storagePath);forgetPref(unfinishedKey);setUnfinished(null);setStartOver(false);
+  setView('studio');setRemoteUrl(nativePlan.request.remote?.url??'');setInstalledRoot(nativePlan.request.storagePath);writePref(installedKey,nativePlan.request.storagePath);forgetPref(unfinishedKey);setUnfinished(null);setStartOver(false);
   onInstalled?.(nativePlan.request.features);
  },[native,onInstalled,status,planMatches,nativePlan]);
  useEffect(()=>()=>{generation.current++;},[]);
@@ -306,14 +309,14 @@ const [updateNotice,setUpdateNotice]=useState('');
   if(status.state==='succeeded'){
    setSavedRepair(null);setNativePlan(null);
    void readFolders(root).then(setFolders,()=>{});
-   setInstalledRoot(root);writePref(installedKey,root);
+   setRemoteUrl('');setInstalledRoot(root);writePref(installedKey,root);
    onInstalled?.(target.request.features);
    return;
   }
   // The preview was consumed: offer a fresh one (or open it if the failed run already fixed the pins).
   void openSaved(root).then(result=>{
    if('repair' in result){setSavedRepair(result.repair);return;}
-   setSavedRepair(null);setInstalledRoot(result.plan.request.storagePath);writePref(installedKey,result.plan.request.storagePath);setFolders(result.folders);
+   setSavedRepair(null);setRemoteUrl(result.plan.request.remote?.url??'');setInstalledRoot(result.plan.request.storagePath);writePref(installedKey,result.plan.request.storagePath);setFolders(result.folders);
   },e=>setTechnicalError(String(e)));
  },[native,status]); // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
@@ -328,7 +331,7 @@ const [updateNotice,setUpdateNotice]=useState('');
    if('repair' in result){setSavedRepair(result.repair);return;}
    touched.current.add('storage');touched.current.add('acceleration');
    setState(s=>{const next=transitionSetup(s,{type:'automatic'});return {...next,opened:s.opened,values:{...next.values,storage:result.plan.request.storagePath,acceleration:result.plan.request.backend},features:result.plan.request.features,options:result.plan.request.options,comfyRef:result.plan.request.comfyRef};});
-   setInstalledRoot(result.plan.request.storagePath);setStatus(result.status);setFolders(result.folders);setView(v=>v==='backend'?'studio':v);
+   setRemoteUrl(result.plan.request.remote?.url??'');setInstalledRoot(result.plan.request.storagePath);setStatus(result.status);setFolders(result.folders);setView(v=>v==='backend'?'studio':v);
    if(!notifiedPlans.current.has(result.plan.id)){notifiedPlans.current.add(result.plan.id);onInstalled?.(result.plan.request.features);}
   },e=>{if(alive)setTechnicalError(String(e));}).finally(()=>{operationLock.current=false;if(alive)setBusy(false);startupReady();});
   return()=>{alive=false;};
@@ -507,8 +510,8 @@ const [updateNotice,setUpdateNotice]=useState('');
   {status&&(status.state!=='succeeded'||status.error)&&view!=='comfy'&&(running||inBackend)&&<section className="aio-detail aio-status" aria-label={t('setup.installStatus')}><h3>{t('setup.installStatus')}</h3><p role="status">{running&&<span className="aio-spinner" aria-hidden="true"/>}{t(`setup.execution.${status.state}`)}{status.stepId&&` · ${status.stepId}`}</p>{status.logs.length>0&&<p className="aio-help aio-last-log">{status.logs[status.logs.length-1]}</p>}{status.error&&<p role="alert">{t('setup.technicalError')}: {status.error}</p>}{running&&<button disabled={busy} onClick={()=>void cancel()}>{t('setup.cancel')}</button>}</section>}
   {/* Once opened, the Studio stays mounted (hidden) so its panels keep their state across tab switches. */}
   {studioVisited.current&&<div className="aio-studio-host" hidden={view!=='studio'}><OpenComfyWorkflow.Provider value={comfyEndpoint?openWorkflow:null}>{studio}</OpenComfyWorkflow.Provider></div>}
-  {inBackend&&installedRoot&&<section className="aio-detail" aria-label={t('setup.environmentFolder')}><h3>{t('setup.environmentFolder')}</h3><p style={{overflowWrap:'anywhere'}}><code>{installedRoot}</code></p>{!webHost&&<button type="button" disabled={!native||running||busy} onClick={()=>{setTechnicalError('');void invoke('native_media_reveal',{path:installedRoot}).catch(e=>setTechnicalError(String(e)));}}>{t('setup.openEnvironmentFolder')}</button>} <button type="button" disabled={!native||running||busy||pickerBusy} title={t('setup.moveEnvironmentHelp')} onClick={()=>void pickMoveTarget()}>{t('setup.moveEnvironment')}</button>{moving&&<p role="status"><span className="aio-spinner" aria-hidden="true"/>{t('setup.moveEnvironmentBusy')}</p>}{moveNotice&&<p role="status">{moveNotice}</p>}</section>}
-  {inBackend&&installedRoot&&info&&<EnvironmentParts info={info} disabled={!native||running||busy} onNodepack={()=>{setConfirmUpgrade(true);setPreferComfy(true);}} onInstall={tool=>void installTool(tool)} onUpdate={()=>{setConfirmUpgrade(true);setPreferComfy(true);}}/>}
+  {inBackend&&installedRoot&&<section className="aio-detail" aria-label={t('setup.environmentFolder')}><h3>{t('setup.environmentFolder')}</h3><p style={{overflowWrap:'anywhere'}}><code>{installedRoot}</code></p>{!webHost&&<button type="button" disabled={!native||running||busy} onClick={()=>{setTechnicalError('');void invoke('native_media_reveal',{path:installedRoot}).catch(e=>setTechnicalError(String(e)));}}>{t('setup.openEnvironmentFolder')}</button>} {!remoteUrl&&<button type="button" disabled={!native||running||busy||pickerBusy} title={t('setup.moveEnvironmentHelp')} onClick={()=>void pickMoveTarget()}>{t('setup.moveEnvironment')}</button>}{moving&&<p role="status"><span className="aio-spinner" aria-hidden="true"/>{t('setup.moveEnvironmentBusy')}</p>}{moveNotice&&<p role="status">{moveNotice}</p>}</section>}
+  {inBackend&&installedRoot&&!remoteUrl&&info&&<EnvironmentParts info={info} disabled={!native||running||busy} onNodepack={()=>{setConfirmUpgrade(true);setPreferComfy(true);}} onInstall={tool=>void installTool(tool)} onUpdate={()=>{setConfirmUpgrade(true);setPreferComfy(true);}}/>}
   {inBackend&&review&&defaults&&!status&&<div className="aio-help aio-detection" role="status"><p>{t(defaults.backend==='nvidia'?'setup.detectedNvidia':defaults.backend==='amd'?'setup.detectedAmd':'setup.cpuRecommendation')}</p><p>{t('setup.autoFindings')}</p>{typeof defaults.hardware?.name==='string'&&<p>{String(defaults.hardware.name)}</p>}{defaults.warnings.length>0&&<ul>{defaults.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}</div>}
   {view==='logs'&&<LogsPanel/>}
   {inBackend&&<LanguageSetting/>}
@@ -586,7 +589,8 @@ const [updateNotice,setUpdateNotice]=useState('');
     </details>}
    </fieldset>{busy&&<p className="aio-help" role="status">{t('setup.busy')}</p>}
   </section>}
-  {installed&&<OwnedBackendPanel key={`${panelRoots.current[installedRoot]??(installedRoot||startedPlan.current?.request.storagePath)}`} installSucceeded autoStart={resumeAfterUpdate?resumeAfterUpdate==='running':autoStart} refreshSignal={updates} onConnectExisting={onConnectExisting} onStatusChange={setBackendStatus} locked={running||busy} restartSignal={restartSignal} appVersion={appVersion} actions={<>
+  {installed&&remoteUrl&&<RemoteBackendPanel key={remoteUrl} url={remoteUrl} onConnect={onConnectExisting} onStatusChange={setBackendStatus}/>}
+  {installed&&!remoteUrl&&<OwnedBackendPanel key={`${panelRoots.current[installedRoot]??(installedRoot||startedPlan.current?.request.storagePath)}`} installSucceeded autoStart={resumeAfterUpdate?resumeAfterUpdate==='running':autoStart} refreshSignal={updates} onConnectExisting={onConnectExisting} onStatusChange={setBackendStatus} locked={running||busy} restartSignal={restartSignal} appVersion={appVersion} actions={<>
    <button type="button" data-upgrade title={t('setup.upgradeHint')} disabled={running||busy} onClick={()=>setConfirmUpgrade(true)}>{t('setup.upgrade')}</button>
    <button type="button" className="aio-danger" data-setup-action="reinstall" disabled={running||busy} onClick={()=>setConfirmReinstall(true)}>{t('setup.reinstall')}</button>
    <button type="button" data-setup-action="update-docs" disabled={running||busy} onClick={()=>setConfirmDocs(true)}>{t('setup.updateDocs')}</button>

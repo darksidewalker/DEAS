@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "Fin (s)",
   "studio.tve.finish.noSound": "Ce clip n’a pas de son",
   "studio.tve.finish.sound": "Son",
+  "studio.run.remoteFetch": "Le résultat n'a pas pu être récupéré depuis l'autre machine : {error}",
   "studio.tve.finish.native": "L'enregistrement du son nécessite un fichier local dans l'application de bureau.",
   "studio.tve.finish.up": "Déplacer {name} vers le haut",
   "studio.tve.finish.down": "Déplacer {name} vers le bas",

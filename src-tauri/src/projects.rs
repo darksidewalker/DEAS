@@ -79,8 +79,6 @@ impl ImageDraft {
     }
 }
 pub const MANIFEST: &str = "project.json";
-/// Append-only immutable revision history beside the manifest (PLAN PL-03 1938).
-pub const REVISIONS: &str = "project.revisions.jsonl";
 const LOCK: &str = ".deas-project.lock";
 const MAX_MANIFEST: u64 = 256 * 1024;
 use crate::downloads::fs::Anchor;
@@ -252,29 +250,7 @@ impl Root {
         if bytes.len() as u64 > MAX_MANIFEST {
             return Err("Project manifest exceeds size limit".into());
         }
-        self.write_json_bytes(MANIFEST, &bytes, new)?;
-        // Immutable revision history (PLAN PL-03 1938): appended, never rewritten, so a
-        // restartable multi-pipeline edit can replay every past revision.
-        self.append_revision(data.revision, &bytes)
-    }
-    fn append_revision(&self, revision: u64, bytes: &[u8]) -> Result<(), String> {
-        use sha2::{Digest, Sha256};
-        let rec = serde_json::json!({
-            "revision": revision,
-            "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
-            "sha256": format!("{:x}", Sha256::digest(bytes)),
-        });
-        let mut line = serde_json::to_vec(&rec).map_err(|_| "Cannot encode revision")?;
-        line.push(b'\n');
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(self.path.join(REVISIONS))
-            .map_err(|_| "Cannot open revision history")?;
-        file.write_all(&line).map_err(|_| "Cannot append revision")?;
-        file.sync_all().map_err(|_| "Cannot sync revision history")?;
-        Ok(())
+        self.write_json_bytes(MANIFEST, &bytes, new)
     }
     /// Shared anchored atomic JSON publication. The caller owns schema/byte bounds and writer lock.
     pub(crate) fn write_json_bytes(
@@ -558,21 +534,6 @@ fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
     Ok((width, height))
 }
 impl Projects {
-    /// The append-only immutable revision history of the open project (PLAN PL-03 1938).
-    pub fn revisions(&self) -> Result<Vec<serde_json::Value>, String> {
-        let g = self.0.lock().map_err(|_| "Project state poisoned")?;
-        let Some(active) = g.as_ref() else {
-            return Ok(vec![]);
-        };
-        let text = std::fs::read_to_string(active.root.path.join(REVISIONS)).unwrap_or_default();
-        let mut out = vec![];
-        for line in text.lines() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line) {
-                out.push(v);
-            }
-        }
-        Ok(out)
-    }
     pub fn import_image(
         &self,
         id: &str,
@@ -772,10 +733,6 @@ pub async fn native_project_open(
         .pick_folder()
         .await;
     state.open(selected.as_ref().map(|f| f.path()))
-}
-#[tauri::command]
-pub fn native_project_revisions(state: tauri::State<'_, Projects>) -> Result<Vec<serde_json::Value>, String> {
-    state.revisions()
 }
 #[tauri::command]
 pub fn native_project_save(

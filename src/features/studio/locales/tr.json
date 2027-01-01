@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "Bitiş (s)",
   "studio.tve.finish.noSound": "Bu klibin sesi yok",
   "studio.tve.finish.sound": "Ses",
+  "studio.run.remoteFetch": "Sonuç diğer bilgisayardan alınamadı: {error}",
   "studio.tve.finish.native": "Sesi kaydetmek için masaüstü uygulamasında yerel bir dosya gerekir.",
   "studio.tve.finish.up": "{name} öğesini yukarı taşı",
   "studio.tve.finish.down": "{name} öğesini aşağı taşı",
