@@ -10,7 +10,7 @@ vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn(),isTauri:()=>false}));
 vi.mock('./lib/downloads',async original=>({...await original<typeof import('./lib/downloads')>(),readAuthStatus:async()=>[]}));
 vi.mock('./features/forge/PromptForge',()=>({PromptForge:()=> <div data-standalone-forge>Standalone writer</div>}));
 vi.mock('./features/studio/Workbench',()=>({Workbench:({onOpenPromptForge,onH3ForgeAvailable,forgeHost}:WorkbenchProps)=>{
- return <><button onClick={()=>{onH3ForgeAvailable?.(true);onOpenPromptForge?.();}}>Open H3 Forge</button><button onClick={()=>onOpenPromptForge?.({field:'negative',brief:'x'})}>Open field forge</button>{forgeHost&&createPortal(<input aria-label="Retained H3 draft" defaultValue="draft"/>,forgeHost)}</>;
+ return <><button onClick={()=>{onH3ForgeAvailable?.(true);onOpenPromptForge?.();}}>Open H3 Forge</button><button onClick={()=>onOpenPromptForge?.({field:'negative',brief:'x'})}>Open field forge</button><button onClick={()=>onOpenPromptForge?.({field:'style',brief:'x'})}>Open music forge</button>{forgeHost&&createPortal(<input aria-label="Retained H3 draft" defaultValue="draft"/>,forgeHost)}</>;
 }}));
 afterEach(()=>{cleanup();localStorage.clear();});
 
@@ -39,4 +39,13 @@ test('a plain field request shows the real PromptForge tab, seeded, instead of t
  expect(host).toBeTruthy();
  expect(host.hidden).toBe(false);
  expect(screen.getByText('Standalone writer').closest('[hidden]')).toBeFalsy();
+});
+
+test('a music field request keeps its inline writer, because its result returns to Style or Lyrics',()=>{
+ localStorage.setItem(LOCALE_STORAGE_KEY,'en');
+ render(<I18nProvider><App/></I18nProvider>);
+ fireEvent.click(screen.getByRole('tab',{name:'Studio'}));
+ fireEvent.click(screen.getByRole('button',{name:'Open music forge'}));
+ expect(document.querySelector<HTMLElement>('[data-forge-host]')!.hidden).toBe(false);
+ expect(screen.getByText('Standalone writer').closest('[hidden]')).toBeTruthy();
 });

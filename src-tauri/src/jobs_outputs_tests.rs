@@ -1737,7 +1737,7 @@ async fn original_png_is_fetched_from_stored_metadata_and_cached() {
     let request = server.await.unwrap();
     assert_eq!(
         request.lines().next().unwrap(),
-        "GET /prefix/comfy/view?filename=image.png&subfolder=DEAS%2Frun-1&type=output HTTP/1.1"
+        "GET /prefix/comfy/api/view?filename=image.png&subfolder=DEAS%2Frun-1&type=output HTTP/1.1"
     );
     assert_eq!(jobs.output("job-a".into(), 0).await.unwrap().bytes, bytes);
     assert!(jobs.current().unwrap().get("bytes").is_none());

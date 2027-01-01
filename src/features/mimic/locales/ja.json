@@ -17,6 +17,7 @@
   "mimic.source.body": "人物が大きくはっきり映っているものが向いています。",
   "mimic.source.choose": "動画を選ぶ…",
   "mimic.source.videoOnly": "動画（MP4、MOV、WebM、MKV）を選んでください。",
+  "mimic.source.saving": "Mimic を保存しています。完了してから別の動画を選んでください。",
   "mimic.part.start": "開始（秒）",
   "mimic.part.seconds": "長さ（秒）",
   "mimic.part.hint": "最長 15 秒。はっきりした動き一つを 2〜5 秒で使うのが最適です。使用してよい動画だけを使ってください。",

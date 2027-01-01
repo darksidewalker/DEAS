@@ -1581,7 +1581,7 @@ fn pressure_watchdog(inner: Arc<Mutex<Inner>>, serial: u64, port: u16) {
     else {
         return;
     };
-    let url = format!("http://127.0.0.1:{port}/deas/ram/release");
+    let url = format!("http://127.0.0.1:{port}/api/deas/ram/release");
     let mut last: Option<Instant> = None;
     let mut route_missing = false;
     loop {

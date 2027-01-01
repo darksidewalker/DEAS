@@ -124,7 +124,7 @@ async fn get_json(
     token: Option<&str>,
 ) -> Result<serde_json::Value, String> {
     let url = base
-        .join(&format!("api/{}", path.trim_start_matches('/')))
+        .join(&crate::api_path(path))
         .map_err(|_| "Invalid compute-machine endpoint")?;
     let mut req = client.get(url);
     if let Some(token) = token {
@@ -151,16 +151,15 @@ pub struct RemoteModel {
     pub category: String,
 }
 
-/// Loader node class -> the models folder category its first input list enumerates.
-const LOADERS: [(&str, &str); 8] = [
-    ("CheckpointLoaderSimple", "checkpoints"),
-    ("CheckpointLoader", "checkpoints"),
-    ("LoraLoader", "loras"),
-    ("LoraLoaderModelOnly", "loras"),
-    ("VAELoader", "vae"),
-    ("CLIPLoader", "clip"),
-    ("DualClipLoader", "clip"),
-    ("UpscaleModelLoader", "upscale_models"),
+/// Loader node, its input that lists the files, and the models folder they lie in.
+const LOADERS: [(&str, &str, &str); 7] = [
+    ("CheckpointLoaderSimple", "ckpt_name", "checkpoints"),
+    ("UNETLoader", "unet_name", "diffusion_models"),
+    ("LoraLoader", "lora_name", "loras"),
+    ("LoraLoaderModelOnly", "lora_name", "loras"),
+    ("VAELoader", "vae_name", "vae"),
+    ("CLIPLoader", "clip_name", "text_encoders"),
+    ("UpscaleModelLoader", "model_name", "upscale_models"),
 ];
 
 /// B-17c: enumerate model names from the compute machine's `object_info` loader nodes.
@@ -172,37 +171,29 @@ pub async fn native_remote_models(
     let base = reqwest::Url::parse(base_url.trim()).map_err(|e| e.to_string())?;
     let client = client()?;
     let nodes = get_json(&client, &base, "object_info", token.as_deref()).await?;
-    let nodes = nodes
-        .as_object()
-        .ok_or("object_info must be a JSON object")?
-        .clone();
+    if !nodes.is_object() {
+        return Err("object_info must be a JSON object".into());
+    }
     let mut out = vec![];
-    for (class, category) in LOADERS {
-        let Some(node) = nodes.get(class) else {
-            continue;
-        };
-        let Some(input) = node.get("input").and_then(|i| i.get("required")) else {
-            continue;
-        };
-        // The first required entry is the model-name list for these loaders.
-        let Some(values) = input
+    for (class, input, category) in LOADERS {
+        // `[["a", "b"], {..}]`, or `["COMBO", {"options": ["a", "b"]}]` from newer nodes.
+        let spec = &nodes[class]["input"]["required"][input];
+        let names = spec[0]
             .as_array()
-            .and_then(|a| a.first())
-            .and_then(|v| v.as_array())
-        else {
-            continue;
-        };
-        for value in values {
-            if let Some(name) = value.as_str() {
-                out.push(RemoteModel {
+            .or_else(|| spec[1]["options"].as_array());
+        out.extend(
+            names
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str())
+                .map(|name| RemoteModel {
                     name: name.to_owned(),
-                    category: (*category).to_owned(),
-                });
-            }
-        }
+                    category: category.to_owned(),
+                }),
+        );
     }
     out.sort_by(|a, b| (&a.category, &a.name).cmp(&(&b.category, &b.name)));
-    out.dedup_by(|a, b| a.name == b.name);
+    out.dedup_by(|a, b| a.category == b.category && a.name == b.name);
     Ok(out)
 }
 
@@ -231,46 +222,100 @@ pub async fn native_fetch_outputs(
         .and_then(|o| o.as_object())
         .ok_or("History entry has no outputs")?
         .clone();
-    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    let dest = std::path::PathBuf::from(dest);
     let mut saved = vec![];
-    for files in outputs.values() {
-        let Some(files) = files.as_array() else {
+    // `{"node": {"images": [{filename, subfolder, type}], ..}}`; previews in `temp` stay there.
+    let files: Vec<serde_json::Value> = outputs
+        .values()
+        .filter_map(|node| node.as_object())
+        .flat_map(|node| node.values())
+        .filter_map(|list| list.as_array())
+        .flatten()
+        .filter(|file| file["type"] == "output")
+        .cloned()
+        .collect();
+    for file in &files {
+        let Some(name) = file["filename"].as_str() else {
             continue;
         };
-        for file in files {
-            let Some(name) = file.get("filename").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let subfolder = file.get("subfolder").and_then(|v| v.as_str()).unwrap_or("");
-            let kind = file
-                .get("type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("output");
-            let mut path = format!("view?filename={name}&type={kind}");
-            if !subfolder.is_empty() {
-                path.push_str(&format!("&subfolder={subfolder}"));
-            }
-            let reply = {
-                let url = base.join(&path).map_err(|_| "Invalid view endpoint")?;
-                let mut req = client.get(url);
-                if let Some(token) = token.as_deref() {
-                    req = req.header("X-DEAS-Token", token);
-                }
-                req.send().await.map_err(|e| e.without_url().to_string())?
-            };
-            if !reply.status().is_success() {
-                return Err(format!(
-                    "Compute machine answered {} for {name}",
-                    reply.status()
-                ));
-            }
-            let bytes = reply.bytes().await.map_err(|e| e.to_string())?;
-            let target = std::path::Path::new(&dest).join(name);
-            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
-            saved.push(target.to_string_lossy().into_owned());
+        let subfolder = file["subfolder"].as_str().unwrap_or("").replace('\\', "/");
+        // The names come from another machine and must stay inside the folder.
+        if !own_segment(name) || !(subfolder.is_empty() || subfolder.split('/').all(own_segment)) {
+            return Err("Compute machine named an output outside its folder".into());
         }
+        let mut url = base
+            .join(&crate::api_path("view"))
+            .map_err(|_| "Invalid view endpoint")?;
+        url.query_pairs_mut()
+            .append_pair("filename", name)
+            .append_pair("subfolder", &subfolder)
+            .append_pair("type", "output");
+        let mut request = client.get(url);
+        if let Some(token) = token.as_deref() {
+            request = request.header("X-DEAS-Token", token);
+        }
+        let reply = request
+            .send()
+            .await
+            .map_err(|e| e.without_url().to_string())?;
+        if !reply.status().is_success() {
+            return Err(format!(
+                "Compute machine answered {} for {name}",
+                reply.status()
+            ));
+        }
+        let bytes = reply.bytes().await.map_err(|e| e.to_string())?;
+        saved.push(
+            keep_output(&dest.join(&subfolder), name, &bytes)?
+                .to_string_lossy()
+                .into_owned(),
+        );
     }
     Ok(saved)
+}
+
+fn own_segment(name: &str) -> bool {
+    crate::jobs::model_name(name) && !name.contains('/')
+}
+
+/// Both machines number their files alike, so an equal name is often another picture: that one stays, and the
+/// new file gets a number. The same file fetched twice is kept once.
+fn keep_output(
+    folder: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+        _ => (name, String::new()),
+    };
+    for n in 1..1000 {
+        let target = match n {
+            1 => folder.join(name),
+            n => folder.join(format!("{stem} ({n}){ext}")),
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+        {
+            Ok(mut file) => {
+                return file
+                    .write_all(bytes)
+                    .map(|()| target)
+                    .map_err(|e| e.to_string())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&target).is_ok_and(|old| old == bytes) {
+                    return Ok(target);
+                }
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Too many outputs of the same name".into())
 }
 
 /// Both sides' app version and installed revisions, for the drift check (B-17e).
@@ -350,22 +395,28 @@ mod tests {
                     ("401 Unauthorized".to_string(), "{}".to_string())
                 } else {
                     match path.as_str() {
-                        "/object_info" => (
+                        "/api/object_info" => (
                             "200 OK".to_string(),
                             serde_json::json!({
-                                "CheckpointLoaderSimple": {"input": {"required": [["ckpt_a.safetensors","ckpt_b.safetensors"]]}},
-                                "LoraLoader": {"input": {"required": [["lora_x.safetensors"]]}},
+                                "CheckpointLoaderSimple": {"input": {"required": {"ckpt_name": [["ckpt_a.safetensors","ckpt_b.safetensors"], {"tooltip": "x"}]}}},
+                                "UNETLoader": {"input": {"required": {"unet_name": ["COMBO", {"options": ["h3.safetensors"]}], "weight_dtype": [["default"]]}}},
+                                "LoraLoader": {"input": {"required": {"model": ["MODEL"], "lora_name": [["lora_x.safetensors"]]}}},
                             }).to_string(),
                         ),
-                        "/system_stats" => (
+                        "/api/system_stats" => (
                             "200 OK".to_string(),
                             serde_json::json!({"system": {"comfyui_version": "0.3.30"}, "devices": []}).to_string(),
                         ),
-                        "/history/p1" => (
+                        "/api/history/p1" => (
                             "200 OK".to_string(),
-                            serde_json::json!({"p1": {"outputs": {"9": [{"filename": "out.mp4", "type": "output", "subfolder": ""}]}}}).to_string(),
+                            serde_json::json!({"p1": {"outputs": {"9": {"gifs": [{"filename": "out.mp4", "type": "output", "subfolder": "DEAS"}], "animated": [true]},
+                                "3": {"images": [{"filename": "live.png", "type": "temp", "subfolder": ""}]}}}}).to_string(),
                         ),
-                        _ if path.starts_with("/view") => ("200 OK".to_string(), "bytes".to_string()),
+                        "/api/history/evil" => (
+                            "200 OK".to_string(),
+                            serde_json::json!({"evil": {"outputs": {"9": {"images": [{"filename": "../../x.png", "type": "output", "subfolder": ""}]}}}}).to_string(),
+                        ),
+                        _ if path.starts_with("/api/view") => ("200 OK".to_string(), "bytes".to_string()),
                         _ => ("404 Not Found".to_string(), "{}".to_string()),
                     }
                 };
@@ -391,22 +442,37 @@ mod tests {
         assert!(models
             .iter()
             .any(|m| m.name == "lora_x.safetensors" && m.category == "loras"));
+        assert!(models
+            .iter()
+            .any(|m| m.name == "h3.safetensors" && m.category == "diffusion_models"));
     }
 
     #[tokio::test]
     async fn fetch_outputs_pulls_history_view_into_dest() {
         let (url, _h) = stub("tok");
-        let dest = std::env::temp_dir().join("deas-split-outputs");
-        let saved = native_fetch_outputs(
-            url,
-            Some("tok".into()),
-            "p1".into(),
-            dest.to_string_lossy().into_owned(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(saved.len(), 1);
-        assert!(dest.join("out.mp4").exists());
+        let folder = tempfile::tempdir().unwrap();
+        let dest = folder.path().join("output");
+        let fetch = |id: &str| {
+            native_fetch_outputs(
+                url.clone(),
+                Some("tok".into()),
+                id.into(),
+                dest.to_string_lossy().into_owned(),
+            )
+        };
+        let own = dest.join("DEAS/out.mp4");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "mine").unwrap();
+        // The own file of that name stays; a second fetch finds the first copy again.
+        for _ in 0..2 {
+            let saved = fetch("p1").await.unwrap();
+            assert_eq!(saved.len(), 1);
+            assert!(saved[0].ends_with("out (2).mp4"), "{saved:?}");
+        }
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "mine");
+        assert_eq!(std::fs::read_dir(dest.join("DEAS")).unwrap().count(), 2);
+        assert!(fetch("evil").await.is_err());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[tokio::test]

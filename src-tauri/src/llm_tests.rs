@@ -1263,7 +1263,7 @@ async fn people_detection_validates_native_requests_responses_and_redacts_failur
     .unwrap();
     assert_eq!(out, json!({"people":[{"box":[0.1,0.2,0.4,0.8]}]}));
     let calls = server.join().unwrap();
-    assert_eq!(calls[0].0, "POST /prefix/dasiwa/h3/forge/people HTTP/1.1");
+    assert_eq!(calls[0].0, "POST /prefix/api/dasiwa/h3/forge/people HTTP/1.1");
     assert_eq!(calls[0].1["path"], "nested/pair.png");
     for path in [
         "../private.png",

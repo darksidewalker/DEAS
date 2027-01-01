@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "结束（秒）",
   "studio.tve.finish.noSound": "此片段没有声音",
   "studio.tve.finish.sound": "声音",
+  "studio.tve.finish.native": "保存声音需要桌面应用中的本地文件。",
   "studio.tve.finish.up": "将 {name} 上移",
   "studio.tve.finish.down": "将 {name} 下移",
   "studio.tve.finish.remove": "移除 {name}",

@@ -17,6 +17,7 @@
   "mimic.source.body": "Die Personen sollten groß und gut zu sehen sein.",
   "mimic.source.choose": "Video wählen…",
   "mimic.source.videoOnly": "Bitte ein Video wählen (MP4, MOV, WebM oder MKV).",
+  "mimic.source.saving": "Das Mimic wird gerade gespeichert. Wähle danach ein anderes Video.",
   "mimic.part.start": "Start (Sekunden)",
   "mimic.part.seconds": "Länge (Sekunden)",
   "mimic.part.hint": "Bis zu 15 Sekunden. Am besten zwei bis fünf Sekunden mit einer klaren Bewegung. Nutze nur Videos, die du verwenden darfst.",

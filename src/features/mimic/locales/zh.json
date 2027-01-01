@@ -17,6 +17,7 @@
   "mimic.source.body": "人物应当足够大且清晰可见。",
   "mimic.source.choose": "选择视频…",
   "mimic.source.videoOnly": "请选择视频（MP4、MOV、WebM 或 MKV）。",
+  "mimic.source.saving": "正在保存 Mimic。完成后再选择其他视频。",
   "mimic.part.start": "开始（秒）",
   "mimic.part.seconds": "长度（秒）",
   "mimic.part.hint": "最长 15 秒。两到五秒、一个清晰的动作效果最好。只使用你有权使用的视频。",

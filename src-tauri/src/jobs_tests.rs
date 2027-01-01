@@ -1233,6 +1233,12 @@ where
             } else {
                 serde_json::from_slice(&bytes[head_end..head_end + length]).unwrap()
             };
+            // Only the websocket still has its bare address; the tests below name the routes without the prefix.
+            assert!(
+                path.contains("/api/") || path.contains("/ws?"),
+                "called without /api: {path}"
+            );
+            let path = path.replacen("/api/", "/", 1);
             // The live-preview websocket is best effort: refusing it must not affect the job.
             let (code, body) = if path.starts_with("GET /comfy/ws?clientId=") {
                 (404, "{}".to_owned())
@@ -1531,7 +1537,7 @@ async fn workbench_poll_coalesces_concurrent_reads_and_survives_cancelled_waiter
                 let head = String::from_utf8(bytes).unwrap();
                 assert_eq!(
                     head.lines().next().unwrap(),
-                    format!("GET /history/{PROMPT_ID} HTTP/1.1")
+                    format!("GET /api/history/{PROMPT_ID} HTTP/1.1")
                 );
                 arrived.send(()).await.unwrap();
                 gate.acquire().await.unwrap().forget();
@@ -5150,7 +5156,7 @@ async fn local_video_upload_posts_video_only_and_preserves_source() {
                 bytes.extend_from_slice(&buf[..n]);
             }
             let text = String::from_utf8(bytes).unwrap();
-            assert!(text.starts_with("POST /comfy/upload/image HTTP/1.1"));
+            assert!(text.starts_with("POST /comfy/api/upload/image HTTP/1.1"));
             assert!(text.contains("name=\"subfolder\"\r\n\r\n\r\n"));
             assert!(text.contains("name=\"overwrite\"\r\n\r\nfalse\r\n"));
             assert!(text.contains("name=\"type\"\r\n\r\ninput\r\n"));
@@ -5366,7 +5372,7 @@ async fn mask_upload_posts_a_fresh_png_name_into_the_mask_folder() {
         }
         let text = String::from_utf8_lossy(&bytes).into_owned();
         assert!(
-            text.starts_with("POST /comfy/upload/image HTTP/1.1"),
+            text.starts_with("POST /comfy/api/upload/image HTTP/1.1"),
             "{text}"
         );
         let name = text

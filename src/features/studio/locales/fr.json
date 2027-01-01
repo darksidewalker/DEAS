@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "Fin (s)",
   "studio.tve.finish.noSound": "Ce clip n’a pas de son",
   "studio.tve.finish.sound": "Son",
+  "studio.tve.finish.native": "L'enregistrement du son nécessite un fichier local dans l'application de bureau.",
   "studio.tve.finish.up": "Déplacer {name} vers le haut",
   "studio.tve.finish.down": "Déplacer {name} vers le bas",
   "studio.tve.finish.remove": "Supprimer {name}",

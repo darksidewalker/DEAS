@@ -539,8 +539,9 @@ const [updateNotice,setUpdateNotice]=useState('');
     </div>
     {storageParent&&!takeoverOn&&<p className="aio-help">{t('setup.selectedParent')}: <code>{storageParent}</code></p>}
     {takeoverOn&&<><p className="aio-help">{t('setup.takeover.warning')}</p><label htmlFor="auto-takeover">{t('setup.takeover.directory')}</label><div className="aio-row"><input id="auto-takeover" value={takeoverPath} spellCheck={false} onChange={e=>{setTakeoverPath(e.target.value);setUnfinished(null);setStartOver(false);setNativePlan(null);setTechnicalError('');}}/><button type="button" disabled={!native} onClick={()=>void pickTakeover()}>{t('setup.takeover.pick')}</button></div><p className="aio-help">{t('setup.takeover.help')}</p></>}
-    {/* Split deployment (PLAN B-17a): where generation runs. Remote skips the local ComfyUI install. */}
-    <fieldset className="aio-row" data-setup-placement disabled={running||busy}>
+    {/* Split deployment (PLAN B-17a): where generation runs. Remote skips the local ComfyUI install. A server
+        never contacts machines named in the browser, so it always generates itself. */}
+    {!webHost&&<fieldset className="aio-row" data-setup-placement disabled={running||busy}>
      <legend>{t('setup.placement.question')}</legend>
      <label><input type="radio" name="setup-placement" checked={state.values.placement!=='remote'} onChange={()=>edit({type:'select',step:'placement',value:'local'},'placement')}/>{t('setup.placement.local')}</label>
      <label><input type="radio" name="setup-placement" checked={state.values.placement==='remote'} onChange={()=>edit({type:'select',step:'placement',value:'remote'},'placement')}/>{t('setup.placement.remote')}</label>
@@ -550,7 +551,7 @@ const [updateNotice,setUpdateNotice]=useState('');
       <button type="button" data-setup-action="find-compute" disabled={running||busy} onClick={()=>{void discoverCompute().then(d=>{if(d)edit({type:'remote',url:d.url,token:d.token},'placement');}).catch(()=>{});}}>{t('setup.placement.find')}</button>
       <p className="aio-help">{t('setup.placement.help')}</p>
      </>}
-    </fieldset>
+    </fieldset>}
     {!reopening&&<><details><summary>{t('settings.optional')}</summary><p className="field-help">{t('settings.draftHelp')}</p><FolderFields folders={folderDraft} onChange={setFolderDraft} disabled={running||busy||pickerBusy||folderPickerBusy} onBusyChange={setFolderPickerBusy}/></details>
     <label title={t('setup.capabilityHelp')}><input type="checkbox" checked={state.features.includes('director')} onChange={()=>edit({type:'feature',id:'director'},'features')}/>{t('setup.feature.director.label')}</label><span className="aio-fact-sub">{t('setup.feature.director.short')}</span></>}
    </fieldset>

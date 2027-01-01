@@ -2228,6 +2228,6 @@ mod tests {
         assert!(request
             .await
             .unwrap()
-            .starts_with("GET /comfy/object_info HTTP/1.1\r\n"));
+            .starts_with("GET /comfy/api/object_info HTTP/1.1\r\n"));
     }
 }

@@ -430,6 +430,16 @@ fn backend_request_error(endpoint: &str, error: reqwest::Error, elapsed_ms: u128
     format!("{code}: {message}")
 }
 
+/// ComfyUI mirrors every route under `/api` and will remove the bare ones. A finished address stays as it is.
+pub(crate) fn api_path(path: &str) -> String {
+    let path = path.trim_start_matches('/');
+    if path.starts_with("api/") || path.contains("://") {
+        path.to_owned()
+    } else {
+        format!("api/{path}")
+    }
+}
+
 async fn get_json(
     client: &reqwest::Client,
     base: &Url,
@@ -437,7 +447,7 @@ async fn get_json(
     optional: bool,
 ) -> Result<Option<serde_json::Value>, String> {
     let url = base
-        .join(&format!("api/{}", endpoint.trim_start_matches('/')))
+        .join(&api_path(endpoint))
         .map_err(|_| "Invalid backend endpoint".to_string())?;
     let started = std::time::Instant::now();
     let transport_error =
@@ -695,9 +705,9 @@ mod tests {
         assert_eq!(
             server.await.unwrap(),
             [
-                "GET /object_info HTTP/1.1",
-                "GET /system_stats HTTP/1.1",
-                "GET /features HTTP/1.1"
+                "GET /api/object_info HTTP/1.1",
+                "GET /api/system_stats HTTP/1.1",
+                "GET /api/features HTTP/1.1"
             ]
         );
     }
@@ -750,7 +760,7 @@ mod tests {
         );
         assert_eq!(
             server.await.unwrap(),
-            ["GET /object_info HTTP/1.1", "GET /object_info HTTP/1.1"]
+            ["GET /api/object_info HTTP/1.1", "GET /api/object_info HTTP/1.1"]
         );
     }
 
@@ -1103,9 +1113,9 @@ mod tests {
         assert_eq!(
             server.await.unwrap(),
             [
-                "GET /comfy/object_info HTTP/1.1",
-                "GET /comfy/system_stats HTTP/1.1",
-                "GET /comfy/features HTTP/1.1"
+                "GET /comfy/api/object_info HTTP/1.1",
+                "GET /comfy/api/system_stats HTTP/1.1",
+                "GET /comfy/api/features HTTP/1.1"
             ]
         );
     }

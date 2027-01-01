@@ -9,7 +9,7 @@ import { AiOSetup } from './components/setup/AiOSetup';
 import { ApiNegotiationPanel } from './features/studio/ApiNegotiationPanel';
 import { RecipePrerequisitesPanel } from './features/studio/RecipePrerequisitesPanel';
 import { Workbench } from './features/studio/Workbench';
-import type { ForgeFieldRequest } from './features/forge/ForgeButton';
+import { needsInlineForge, type ForgeFieldRequest } from './features/forge/ForgeButton';
 import { TrueVideoEnhancer } from './features/studio/TrueVideoEnhancer';
 import { Monitoring } from './features/monitoring/Monitoring';
 import { PromptForge } from './features/forge/PromptForge';
@@ -131,6 +131,7 @@ export default function App(){
  const [h3ForgeAvailable,setH3ForgeAvailable]=useState(false);
  const [forgeCanvasContext,setForgeCanvasContext]=useState<ForgeCanvasContext>();
  const [forgeRequest,setForgeRequest]=useState<ForgeFieldRequest|null>(null);
+ const inlineForge=h3ForgeAvailable||needsInlineForge(forgeRequest);
  const [canvasSendError,setCanvasSendError]=useState('');
  const sendToGenerate=(positive:string,negative:string,canvas?:ForgeSendCanvas)=>{
   if(canvas&&(!forgeCanvasContext||canvas.contextKey!==forgeCanvasContext.key||!forgeCanvasContext.acceptsCanvas?.(canvas.canvas))){setCanvasSendError('forge.canvas.handoffBlocked');return false;}
@@ -182,7 +183,7 @@ export default function App(){
     {wizardsOpened.current&&<div className="studio-generate-host" hidden={!wizardsVisible}><DarkWizards active={studioActive&&wizardsVisible} roots={roots} root={environment?.root} onPrepare={prepareWizard} outcome={wizardOutcome} onOpenGenerate={openGenerate} handoff={wizardHandoff?.n} sam={wizardSam} busy={wizardBusy} onMovieRunning={setMovieRunning} endpoint={endpoint} gridBase={gridBase}/></div>}
     {tveOpened.current&&<div className="studio-generate-host" hidden={tab!=='tve'}><TrueVideoEnhancer endpoint={endpoint} roots={roots} incoming={toTve} incomingFinish={toFinish}/></div>}
     {monitorOpened.current&&<div className="studio-generate-host" hidden={tab!=='monitor'}><Monitoring active={studioActive&&tab==='monitor'} root={environment?.root}/></div>}
-    {forgeOpened.current&&<div className="studio-generate-host" hidden={tab!=='forge'}>{canvasSendError&&<p className="error-message" role="alert">{t(canvasSendError)}</p>}<div ref={setForgeHost} data-forge-host hidden={!h3ForgeAvailable&&!forgeRequest}/><div hidden={h3ForgeAvailable}><PromptForge active={studioActive&&tab==='forge'&&!h3ForgeAvailable} endpoint={endpoint} root={environment?.root} inputDir={roots?.input} outputDir={roots?.output} onSend={sendToGenerate} canvasContext={forgeCanvasContext} seed={forgeRequest&&!forgeRequest.h3&&!forgeRequest.segment&&!forgeRequest.stepId?forgeRequest:undefined}/></div></div>}
+    {forgeOpened.current&&<div className="studio-generate-host" hidden={tab!=='forge'}>{canvasSendError&&<p className="error-message" role="alert">{t(canvasSendError)}</p>}<div ref={setForgeHost} data-forge-host hidden={!h3ForgeAvailable&&!forgeRequest}/><div hidden={inlineForge}><PromptForge active={studioActive&&tab==='forge'&&!inlineForge} endpoint={endpoint} root={environment?.root} inputDir={roots?.input} outputDir={roots?.output} onSend={sendToGenerate} canvasContext={forgeCanvasContext} seed={forgeRequest&&!needsInlineForge(forgeRequest)?forgeRequest:undefined}/></div></div>}
     {chatOpened.current&&<div className="studio-generate-host" hidden={tab!=='chat'}><Chat active={studioActive&&tab==='chat'} endpoint={endpoint} root={environment?.root} onSend={sendToGenerate} studio={chatStudio} onRender={renderForChat}/></div>}
     {tab==='map'&&<details className="run-plan-diagnostics" open={active!==null}><summary>{t('studio.plan.diagnostics')}</summary>
     <section className="neural-field" aria-label={t('studio.features')}><div className="field-caption"><span className="crosshair" aria-hidden="true">+</span>{t('studio.map')} <span>{t('studio.select')}</span></div>

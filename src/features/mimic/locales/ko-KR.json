@@ -17,6 +17,7 @@
   "mimic.source.body": "사람이 크고 뚜렷하게 보여야 합니다.",
   "mimic.source.choose": "동영상 선택…",
   "mimic.source.videoOnly": "동영상(MP4, MOV, WebM, MKV)을 선택하세요.",
+  "mimic.source.saving": "Mimic을 저장하는 중입니다. 끝난 뒤 다른 동영상을 선택하세요.",
   "mimic.part.start": "시작(초)",
   "mimic.part.seconds": "길이(초)",
   "mimic.part.hint": "최대 15초. 분명한 동작 하나가 담긴 2~5초가 가장 좋습니다. 사용할 권리가 있는 동영상만 쓰세요.",

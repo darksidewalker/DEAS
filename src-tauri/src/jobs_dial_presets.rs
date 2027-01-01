@@ -118,7 +118,9 @@ pub(super) async fn fetch(
     path: &str,
     body: Option<&Value>,
 ) -> Result<(u16, Option<Value>), NoAnswer> {
-    let url = base.join(path).map_err(|_| NoAnswer::Transport)?;
+    let url = base
+        .join(&crate::api_path(path))
+        .map_err(|_| NoAnswer::Transport)?;
     let client = client().map_err(|_| NoAnswer::Transport)?;
     let request = match body {
         Some(body) => client.post(url).json(body),

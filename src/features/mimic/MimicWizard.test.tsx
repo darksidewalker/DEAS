@@ -141,6 +141,52 @@ it('a failure is told in words, Stop cancels only this job, and without a backen
   expect(get('blocked').textContent).toContain('Start the backend first');
 });
 
+it('another video takes the place of figures that are still being made, and their late result is ignored', async () => {
+  figureStates = [{ state: 'running' }];
+  mount(); await choose();
+  await waitFor(() => expect(get('draw').disabled).toBe(false));
+  fireEvent.click(get('draw'));
+  await waitFor(() => expect(document.querySelector('[data-mimic-status="running"]')).toBeTruthy());
+  fireEvent.click(get('choose'));
+  // The old job is ended, or the next one would wait behind it.
+  await waitFor(() => expect(calls('native_h3_refmod_cancel')).toEqual([{ baseUrl: 'http://b', promptId: 'p1' }]));
+  await waitFor(() => expect(get('draw').disabled).toBe(false));
+  figureStates = [{ state: 'done', files: [{ path: '/tmp/old.mp4', name: 'old.mp4', media: 'video' }] }];
+  await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+  expect(get('figures')).toBeNull(); expect(document.querySelector('[data-mimic-status]')).toBeNull();
+  fireEvent.click(get('draw'));
+  await waitFor(() => expect(get('figures')).toBeTruthy());
+  // A Mimic that is being written is not given up.
+  saveStates = [{ state: 'running' }];
+  fireEvent.click(get('save'));
+  await waitFor(() => expect(document.querySelector('[data-mimic-status="running"]')).toBeTruthy());
+  expect(get('choose').disabled).toBe(true);
+});
+
+it('one lost answer does not give a running job up, and Stop works before the job has a number', async () => {
+  const usual = vi.mocked(invoke).getMockImplementation()!;
+  let lost = 0, sent: (v: unknown) => void = () => {};
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'native_h3_refmod_decode_status' && lost++ < 1) throw new Error('Native job request failed; execution may be unknown');
+    return usual(command, args);
+  });
+  mount(); await choose();
+  await waitFor(() => expect(get('draw').disabled).toBe(false));
+  fireEvent.click(get('draw'));
+  await waitFor(() => expect(get('figures')).toBeTruthy(), { timeout: 5000 });
+  expect(get('error')).toBeNull(); expect(calls('native_h3_refmod_cancel')).toEqual([]);
+  // The part is still being cut and sent.
+  vi.mocked(invoke).mockImplementation(async (command, args) => command === 'native_mimic_figures' ? new Promise(done => { sent = done; }) : usual(command, args));
+  figureStates = [{ state: 'cancelled' }];
+  fireEvent.click(get('draw'));
+  await waitFor(() => expect(get('stop')).toBeTruthy());
+  fireEvent.click(get('stop'));
+  expect(get('stop').disabled).toBe(true); expect(calls('native_h3_refmod_cancel')).toEqual([]);
+  await act(async () => { sent({ promptId: 'p9', frames: 107, seconds: 4.458 }); });
+  await waitFor(() => expect(document.querySelector('[data-mimic-status="cancelled"]')).toBeTruthy());
+  expect(calls('native_h3_refmod_cancel')).toEqual([{ baseUrl: 'http://b', promptId: 'p9' }]);
+});
+
 it('dots mark people and objects, the preview shows what was understood, and exactly that is followed and named', async () => {
   mount(); await choose();
   fireEvent.change(get('start'), { target: { value: '2' } });
@@ -178,6 +224,13 @@ it('dots mark people and objects, the preview shows what was understood, and exa
   await waitFor(() => expect(get('saved')).toBeTruthy());
   fireEvent.change(get('start'), { target: { value: '3' } });
   expect(document.querySelectorAll('[data-mimic-dot]')).toHaveLength(0);
+});
+
+it('a preview that waits behind other work says so', async () => {
+  seen = { state: 'queued' };
+  mount(); await choose('');
+  fireEvent.click(get('mark'));
+  await waitFor(() => expect(get('understood')?.textContent).toBe('Waiting in the queue.'), { timeout: 3000 });
 });
 
 it('a mark that hits nothing says so at the picture', async () => {

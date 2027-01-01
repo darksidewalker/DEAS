@@ -204,7 +204,7 @@ pub async fn result(
 /// Asks the node pack whether clips fit together; changes nothing.
 pub async fn join_check(State(server): State<Server>, body: Bytes) -> Response {
     let Some(url) =
-        backend(&server).and_then(|base| base.join("df_h3_continuity/assembly/preflight").ok())
+        backend(&server).and_then(|base| base.join("api/df_h3_continuity/assembly/preflight").ok())
     else {
         return problem(StatusCode::SERVICE_UNAVAILABLE, "backend");
     };

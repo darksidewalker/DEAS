@@ -71,7 +71,7 @@ test('LTX says it has passes of its own and sends none on top',async()=>{
  expect(screen.getByText(/LTX samples in passes of its own/)).toBeTruthy();
  show();
  expect([field('enabled')!.checked,field('enabled')!.disabled]).toEqual([false,true]);
- expect(document.querySelector('[data-multi-pass="unsupported"]')!.textContent).toContain('use Passes in the video settings');
+ expect(document.querySelector('[data-multi-pass="unsupported"]')!.textContent).toContain('use Video passes under Options');
 });
 test('MiniMax H3 sends it, unless a kept draft needs the first sampler alone',async()=>{
  pick({passes:2});

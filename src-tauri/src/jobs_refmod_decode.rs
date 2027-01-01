@@ -68,7 +68,7 @@ async fn contents(base: &reqwest::Url, name: &str) -> Result<Value, String> {
         return Err("Invalid RefMod name".into());
     }
     let mut url = base
-        .join("deas/refmods/contents")
+        .join("api/deas/refmods/contents")
         .map_err(|_| "Invalid backend endpoint")?;
     url.query_pairs_mut().append_pair("name", name);
     let reply = match request_json(base, url.as_str(), None).await {

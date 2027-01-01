@@ -189,8 +189,7 @@ impl Approved {
         }
         roots.extend([self.uploads(), self.data.join("cache")]);
         // What the picture analysis hands out for display; its programs lie beside these.
-        let analysis = crate::analysis::runtime_root();
-        roots.extend(["inbox", "frames", "frame-strips"].map(|name| analysis.join(name)));
+        roots.extend(shown_by_analysis(&crate::analysis::runtime_root()));
         roots.iter().filter_map(|root| real(root)).collect()
     }
 
@@ -206,7 +205,11 @@ impl Approved {
         let private = path.starts_with(&self.data)
             && !["uploads", "cache", "environments", "projects"]
                 .iter()
-                .any(|open| path.starts_with(self.data.join(open)));
+                .any(|open| path.starts_with(self.data.join(open)))
+            // The server keeps this one in the data folder, too.
+            && !shown_by_analysis(&self.data.join("analysis-runtime"))
+                .iter()
+                .any(|open| path.starts_with(open));
         (approved && !private).then_some(path)
     }
 
@@ -377,6 +380,11 @@ impl Approved {
         }
         Ok(())
     }
+}
+
+/// The pictures the analysis hands out; the rest of its folder are programs and models.
+fn shown_by_analysis(root: &Path) -> [PathBuf; 3] {
+    ["inbox", "frames", "frame-strips"].map(|name| root.join(name))
 }
 
 fn looks_absolute(text: &str) -> bool {
@@ -631,6 +639,30 @@ mod tests {
         p.approved
             .trim_answer(&engine, "native_media_list", &mut answer);
         assert_eq!(answer["parent"], p.text("media"));
+    }
+
+    /// Without this no still of a video could be shown or marked in the browser.
+    #[test]
+    fn stills_of_the_analysis_are_open_although_they_lie_in_the_data_folder() {
+        let p = place();
+        let runtime = p.base.join("data/analysis-runtime");
+        let mut roots = shown_by_analysis(&runtime).to_vec();
+        // Even if a wider folder were approved by mistake, the rest stays closed.
+        roots.push(p.base.join("data"));
+        for (path, open) in [
+            ("frames/a/clip-f0001.png", true),
+            ("inbox/a.png", true),
+            ("venv/bin/python", false),
+            ("../server-login.json", false),
+        ] {
+            let path = runtime.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            if !path.exists() {
+                std::fs::write(&path, "x").unwrap();
+            }
+            let found = p.approved.check_in(&roots, &path);
+            assert_eq!(found.is_some(), open, "{}", path.display());
+        }
     }
 
     #[test]

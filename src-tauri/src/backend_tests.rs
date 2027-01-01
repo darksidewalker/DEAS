@@ -14,7 +14,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if self.headers.get('Origin') or not self.headers.get('Host','').startswith('127.0.0.1'):
    self.send_response(403); self.send_header('Content-Length','0'); self.end_headers(); return
   with open('requests.log','a') as f: f.write(self.path+'\n')
-  body=json.dumps({'FixtureNode':{}} if self.path=='/object_info' else {'devices':[{'name':'CPU fixture'}]}).encode()
+  body=json.dumps({'FixtureNode':{}} if self.path=='/api/object_info' else {'devices':[{'name':'CPU fixture'}]}).encode()
   self.send_response(200); self.send_header('Content-Length',str(len(body))); self.end_headers(); self.wfile.write(body)
 print('fixture starting',flush=True)
 with socketserver.TCPServer(('127.0.0.1',port),Handler) as server: server.serve_forever()
@@ -590,7 +590,7 @@ fn real_owned_child_requires_api_before_running_and_stop_is_exact() {
     .is_err());
     assert_eq!(
         fs::read_to_string(tmp.path().join("ComfyUI/requests.log")).unwrap(),
-        "/object_info\n/system_stats\n"
+        "/api/object_info\n/api/system_stats\n"
     );
     let pid = locked(&lifecycle.inner).child.as_ref().unwrap().id();
     assert_eq!(lifecycle.stop().state, "stopped");
@@ -614,7 +614,7 @@ fn owned_api_readiness_accepts_slow_responses_without_retries() {
     let port = endpoint.port().unwrap();
     assert_eq!(
         fs::read_to_string(tmp.path().join("ComfyUI/requests.log")).unwrap(),
-        "/object_info\n/system_stats\n"
+        "/api/object_info\n/api/system_stats\n"
     );
     let logs = crate::native_logs(start);
     for marker in [
@@ -773,7 +773,7 @@ fn running_child_losing_owned_listener_is_failed_not_adopted() {
 fn invalid_owned_api_never_marks_running() {
     let script = SERVER.replace("{'FixtureNode':{}}", "[]").replace(
         "  with open('requests.log','a')",
-        "  if self.path == '/object_info' and os.path.exists('requests.log'): time.sleep(60)\n  with open('requests.log','a')",
+        "  if self.path == '/api/object_info' and os.path.exists('requests.log'): time.sleep(60)\n  with open('requests.log','a')",
     );
     let (_tmp, approved) = fixture(&script);
     let lifecycle = Lifecycle::default();

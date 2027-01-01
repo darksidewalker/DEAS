@@ -690,7 +690,9 @@ async fn request(
     path: &str,
     body: Option<Value>,
 ) -> Result<(reqwest::StatusCode, Value), String> {
-    let url = base.join(path).map_err(|_| "Invalid native job endpoint")?;
+    let url = base
+        .join(&crate::api_path(path))
+        .map_err(|_| "Invalid native job endpoint")?;
     let request = if let Some(body) = body {
         client.post(url).json(&body)
     } else {
@@ -1206,7 +1208,6 @@ pub async fn native_movie_refmod_thumbnails(
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-    use tauri::Manager;
     if names.len() > 128 {
         return Err("Too many RefMod thumbnail names".into());
     }
@@ -1240,11 +1241,27 @@ pub async fn native_movie_refmod_thumbnails(
     })
     .await
     .map_err(|_| "RefMod thumbnail lookup stopped")?;
+    Ok(only_shown(&app, thumbnails))
+}
+
+/// Drops pictures the window may not load, so the page gets no broken ones.
+#[cfg(feature = "desktop")]
+fn only_shown(
+    app: &tauri::AppHandle,
+    mut found: std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    use tauri::Manager;
     let scope = app.asset_protocol_scope();
-    Ok(thumbnails
-        .into_iter()
-        .filter(|(_, path)| scope.is_allowed(path))
-        .collect())
+    found.retain(|_, path| scope.is_allowed(path));
+    found
+}
+/// The server checks the folder when the browser asks for the picture (`server/files.rs`).
+#[cfg(not(feature = "desktop"))]
+fn only_shown(
+    _: &tauri::AppHandle,
+    found: std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    found
 }
 
 fn refmod_sidecar(roots: &[std::path::PathBuf], name: &str) -> Option<std::path::PathBuf> {

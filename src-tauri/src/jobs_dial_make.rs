@@ -419,7 +419,9 @@ async fn send_json(
     path: &str,
     body: Option<Value>,
 ) -> Result<(reqwest::StatusCode, Value), String> {
-    let url = base.join(path).map_err(|e| e.to_string())?;
+    let url = base
+        .join(&crate::api_path(path))
+        .map_err(|e| e.to_string())?;
     let res = match body {
         Some(b) => c.post(url).json(&b).send().await,
         None => c.get(url).send().await,

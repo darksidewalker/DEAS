@@ -17,6 +17,7 @@
   "mimic.source.body": "Kişiler büyük ve net görünmelidir.",
   "mimic.source.choose": "Video seç…",
   "mimic.source.videoOnly": "Lütfen bir video seçin (MP4, MOV, WebM veya MKV).",
+  "mimic.source.saving": "Mimic kaydediliyor. Bittiğinde başka bir video seçin.",
   "mimic.part.start": "Başlangıç (saniye)",
   "mimic.part.seconds": "Uzunluk (saniye)",
   "mimic.part.hint": "En fazla 15 saniye. Tek ve net bir hareket içeren iki ila beş saniye en iyi sonucu verir. Yalnızca kullanma hakkınız olan videoları kullanın.",

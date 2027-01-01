@@ -135,11 +135,12 @@ test('all eight bundled component-owned languages have strict key and placeholde
       if (ts.isJsxText(node)) assert.ok(!/[\p{L}\p{N}]/u.test(node.text.replaceAll('&nbsp;', ' ')), `Unreferenced JSX text in ${path}: ${node.text}`);
       if (ts.isJsxAttribute(node) && ['aria-label', 'title', 'placeholder'].includes(node.name.getText(source)) && node.initializer && ts.isStringLiteral(node.initializer)) {
         const attribute = node.name.getText(source);
-        // URLs, shortcut notation and literal model-input examples are not UI prose.
+        // URLs, addresses, shortcut notation and literal model-input examples are not UI prose.
         const urlExample = attribute === 'placeholder' && /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?\/?$/.test(node.initializer.text);
+        const addressExample = attribute === 'placeholder' && node.initializer.text === '127.0.0.1';
         const shortcut = attribute === 'title' && /^Ctrl\+[ZY]$/.test(node.initializer.text);
         const modelExample = attribute === 'placeholder' && path.replaceAll('\\', '/').endsWith('/features/forge/LayoutStudio.tsx') && node.initializer.text === 'comic, 3d render';
-        assert.ok(urlExample || shortcut || modelExample, `Unreferenced ${attribute} in ${path}`);
+        assert.ok(urlExample || addressExample || shortcut || modelExample, `Unreferenced ${attribute} in ${path}`);
       }
       ts.forEachChild(node, check);
     }

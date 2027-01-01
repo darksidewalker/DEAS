@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "終了（秒）",
   "studio.tve.finish.noSound": "このクリップには音声がありません",
   "studio.tve.finish.sound": "音声",
+  "studio.tve.finish.native": "音声の保存には、デスクトップアプリ内のローカルファイルが必要です。",
   "studio.tve.finish.up": "{name} を上へ移動",
   "studio.tve.finish.down": "{name} を下へ移動",
   "studio.tve.finish.remove": "{name} を削除",

@@ -50,7 +50,9 @@ done
 IFS=$old; set +f
 
 # API keys go into files only this user can read, outside the volume, and out of the environment.
-keys=$(mktemp -d)
+# A fixed place: a restart must not leave the keys of the run before behind.
+keys=/tmp/deas-keys
+rm -rf "$keys"; mkdir -m 700 "$keys"
 key() {
   if [ -r "/run/secrets/$1" ]; then (umask 077; cat "/run/secrets/$1" > "$keys/$1")
   elif [ -n "$2" ]; then (umask 077; printf %s "$2" > "$keys/$1"); fi

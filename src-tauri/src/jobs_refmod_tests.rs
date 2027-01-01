@@ -80,6 +80,66 @@ async fn lost_refmod_submit_reply_keeps_a_bounded_active_reservation() {
     task.abort();
 }
 
+/// Every moved dot of the Mimic wizard cancels a preview nobody asks about again.
+#[tokio::test]
+async fn abandoned_prompts_that_left_the_queue_never_refuse_new_work() {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let (count, open) = (sent.clone(), Arc::new(AtomicUsize::new(0)));
+    let busy = open.clone();
+    let id = |n: usize| format!("5f1c3c39-3a37-4c39-9d0d-{n:012}");
+    let (base, task) = crate::jobs::tests::server(move |path, _| {
+        let body = if path.starts_with("POST /comfy/prompt ") {
+            json!({"prompt_id":id(count.fetch_add(1, Ordering::SeqCst))})
+        } else if path.contains("/queue ") {
+            // The newest `busy` prompts are still there.
+            let (all, busy) = (count.load(Ordering::SeqCst), busy.load(Ordering::SeqCst));
+            let left: Vec<Value> = (all.saturating_sub(busy)..all)
+                .map(|n| json!([n, id(n), {}, {}, []]))
+                .collect();
+            json!({"queue_running":[],"queue_pending":left})
+        } else {
+            json!({})
+        };
+        (200, body.to_string())
+    })
+    .await;
+    let url = crate::validate_base_url(&base).unwrap();
+    let held = || {
+        let list = SUBMITTED.lock().unwrap();
+        list.iter().filter(|e| e.base == url && e.active).count()
+    };
+    let graph = || json!({"x":{"class_type":"PreviewImage","inputs":{}}});
+    for _ in 0..LEDGER * 2 + 3 {
+        enqueue(&url, graph(), "Mimic marks").await.unwrap();
+    }
+    assert!(held() <= LEDGER);
+    // What still waits in the queue keeps its place, and a ledger full of those refuses.
+    open.store(usize::MAX, Ordering::SeqCst);
+    settle().await;
+    while held() < LEDGER {
+        enqueue(&url, graph(), "Mimic marks").await.unwrap();
+    }
+    assert!(enqueue(&url, graph(), "Mimic marks").await.is_err());
+    // The same after a cancel, without anybody polling.
+    open.store(0, Ordering::SeqCst);
+    let one = SUBMITTED.lock().unwrap().last().unwrap().prompt_id.clone();
+    settle_cancelled(url.clone(), one);
+    for _ in 0..100 {
+        if held() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(held(), 0);
+    enqueue(&url, graph(), "Mimic marks").await.unwrap();
+    // A backend that ended takes its queue with it; the next one gets another port.
+    task.abort();
+    let _ = task.await;
+    settle().await;
+    assert_eq!(held(), 0);
+    SUBMITTED.lock().unwrap().retain(|entry| entry.base != url);
+}
+
 fn request() -> Value {
     json!({"name":"hero","description":"main cast","conceptType":"identity",
         "media":[{"type":"image","file":"deas-inputs/a.png","slot":0,"description":"face"},

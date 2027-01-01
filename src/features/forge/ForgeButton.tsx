@@ -114,6 +114,8 @@ export function SawPictures({ count }: { count: number | null }) {
 export interface H3Context { continuity?: H3Continuity; mode: string; duration: number; canvas: { width: number; height: number }; references: H3Reference[]; /** Every reference is a labelled picture: the Director's picture-label writer applies. */ easy: boolean }
 /** A Generate field a Prompt Forge write is for: the hammer navigates to the retained Forge tab with it, and the tab's writer sends its result back to that field. */
 export interface ForgeFieldRequest { field: 'positive' | 'negative' | 'style' | 'lyrics' | 'continuity'; /** The field's current text seeds the writer's brief. */ brief: string; /** Context that belongs to the field (song length/language, the other music field). */ context?: string; /** Director context of a continuity step. */ h3?: H3Context; /** ACE segment the result takes (Caption/Lyrics). */ segment?: string; /** The continuity plan step the action returns to. */ stepId?: string }
+/** These results return to their own field, so they keep the inline writer; plain prompts open the full Prompt Forge. */
+export const needsInlineForge=(request?:ForgeFieldRequest|null)=>!!request&&(['style','lyrics','continuity'].includes(request.field)||!!(request.h3||request.segment||request.stepId));
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isShots = (v: unknown): v is string | number => v === 'Auto' || isNumber(v);
 

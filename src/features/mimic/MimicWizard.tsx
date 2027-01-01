@@ -20,6 +20,11 @@ const stem = (path: string) => (path.split(/[\\/]/).pop() ?? '').replace(/\.[^.]
 interface Source { path: string; name: string; duration: number; size: string; fps: number; count: number }
 interface Figures { promptId: string; index: number; path: string; seconds: number; people: number; style: MimicStyle }
 type Job = { what: 'figures' | 'save'; state: 'sending' | 'queued' | 'running'; promptId?: string };
+/** One figures or save job from the click to its end. `stop`: Stop was pressed; `left`: another video took its place, nobody waits for it. */
+interface Run { what: Job['what']; promptId?: string; stop?: boolean; left?: boolean }
+/** Status questions in a row that may fail before a job counts as lost: a busy backend answers late. */
+const MISSES = 5;
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 
 export interface MimicWizardProps {
   active: boolean;
@@ -58,7 +63,10 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
   const [check, setCheck] = useState<MimicCheck | null>(null), [checking, setChecking] = useState(false);
   const [error, setError] = useState(''), [over, setOver] = useState(false), [cancelled, setCancelled] = useState(false);
   const zone = useRef<HTMLDivElement>(null), alive = useRef(true), asked = useRef(0);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const run = useRef<Run | null>(null), drop = useRef<(mine: Run) => void>(() => {});
+  // Ends a job on the backend that nobody waits for; the next one would queue behind it.
+  drop.current = mine => { if (mine.promptId) void cancelRefMod(backend, mine.promptId).catch(() => {}); };
+  useEffect(() => { alive.current = true; return () => { alive.current = false; const mine = run.current; if (mine?.what === 'figures') { mine.left = true; drop.current(mine); } }; }, []);
   const show = (e: unknown) => { const { key, text, n } = mimicError(e); setError(key ? t(key, n ? { n } : undefined) : text); };
 
   const look = async () => {
@@ -75,12 +83,15 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
   // Another part, count or style needs other figures; what is shown is always what would be saved.
   const change = (apply: () => void) => { apply(); setFigures(null); setSaved(null); setError(''); setCancelled(false); };
   const open = async (path: string) => {
-    if (job) return;
+    // A file that is being written must not be lost; figures of a video nobody wants any more may.
+    const saving = () => { const busy = run.current?.what === 'save'; if (busy) setError(t('mimic.source.saving')); return busy; };
+    if (saving()) return;
     if (!VIDEO.test(path)) { setError(t('mimic.source.videoOnly')); return; }
     const mine = ++asked.current;
     try {
       const clip = await openClip(path);
-      if (!alive.current || mine !== asked.current) return;
+      if (!alive.current || mine !== asked.current || saving()) return;
+      if (run.current) { run.current.left = true; drop.current(run.current); run.current = null; setJob(null); }
       change(() => { setSource({ path, name: clip.name, duration: clip.duration, size: `${clip.width} × ${clip.height}`, fps: clip.fps, count: clip.count }); setMarks([]); setMovement(''); setPart(mimicPart(clip.duration, 0, 5)); setName(stem(path)); });
     } catch (e) { if (alive.current && mine === asked.current) show(e); }
   };
@@ -111,38 +122,47 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
     return () => clearTimeout(wait);
   }, [marking, frameKey, frame?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Follows one prompt until it ends; `poll` answers its state. */
-  const follow = async <T extends { state: string }>(what: Job['what'], promptId: string, poll: () => Promise<T>): Promise<T | null> => {
-    for (;;) {
-      const s = await poll();
-      if (!alive.current) return null;
-      if (s.state === 'queued' || s.state === 'running') { setJob({ what, state: s.state, promptId }); await new Promise(done => setTimeout(done, 1000)); if (!alive.current) return null; continue; }
+  /** Follows one prompt until it ends; `poll` answers its state. Null when nobody waits for it any more. */
+  const follow = async <T extends { state: string }>(mine: Run, promptId: string, poll: () => Promise<T>): Promise<T | null> => {
+    mine.promptId = promptId;
+    const gone = () => !alive.current || !!mine.left;
+    if (gone() || mine.stop) drop.current(mine);
+    for (let misses = 0; ;) {
+      if (gone()) return null;
+      let s: T;
+      try { s = await poll(); misses = 0; } catch (e) { if (++misses >= MISSES) throw e; await pause(1000); continue; }
+      if (gone()) return null;
+      if (s.state === 'queued' || s.state === 'running') { setJob({ what: mine.what, state: s.state, promptId }); await pause(1000); continue; }
+      mine.promptId = undefined;
       return s;
     }
   };
-  const start = async (what: Job['what'], work: () => Promise<void>) => {
+  const start = async (what: Job['what'], work: (mine: Run) => Promise<void>) => {
     if (job || !backend) return;
+    const mine: Run = { what }; run.current = mine;
     setError(''); setCancelled(false); setJob({ what, state: 'sending' });
-    try { await work(); } catch (e) { if (alive.current) show(e); } finally { if (alive.current) setJob(null); }
+    try { await work(mine); } catch (e) { drop.current(mine); if (alive.current && !mine.left) { if (mine.stop && !mine.promptId) setCancelled(true); else show(e); } }
+    finally { if (run.current === mine) { run.current = null; if (alive.current) setJob(null); } }
   };
   const ended = (s: { state: string; error?: string } | null) => { if (!s) return; if (s.state === 'failed') show(s.error ?? ''); else setCancelled(true); };
-  const draw = () => start('figures', async () => {
+  const draw = () => start('figures', async mine => {
     if (!source) return;
     // The figures already shown stay until the new ones are done: a failed or stopped redraw must not throw the unsaved one away.
     const { promptId, seconds } = await makeFigures(backend, { path: source.path, ...part, people, style, marks: markSelection(marks), detail });
-    const s = await follow('figures', promptId, () => refModDecodeStatus(backend, promptId));
+    const s = await follow(mine, promptId, () => refModDecodeStatus(backend, promptId));
     if (s?.state === 'done') { const index = s.files.findIndex(f => f.media === 'video'), file = s.files[index]; if (file) { setFigures({ promptId, index, path: file.path, seconds, people, style }); setSaved(null); } else show('MIMIC_GONE'); }
     else ended(s);
   });
-  const save = () => start('save', async () => {
+  const save = () => start('save', async mine => {
     if (!figures) return;
     // The marks cannot change while the figures are shown, only their names.
     const who = all ? [] : used.map(m => m.name.trim());
     const { promptId } = await saveMimic(backend, { figures: figures.promptId, name: name.trim(), movement: movement.trim(), size, people: figures.people, style: figures.style, ...(who.some(Boolean) ? { who } : {}) }, roots?.models);
-    const s = await follow('save', promptId, () => refModStatus(backend, promptId));
+    const s = await follow(mine, promptId, () => refModStatus(backend, promptId));
     if (s?.state === 'done') setSaved({ name: s.result.name, seconds: figures.seconds }); else ended(s);
   });
-  const stop = () => { if (job?.promptId) void cancelRefMod(backend, job.promptId).catch(show); };
+  // While the part is still cut and sent there is nothing to cancel yet; it is as soon as it has a number.
+  const stop = () => { const mine = run.current; if (!mine) return; mine.stop = true; setJob(j => j && { ...j }); if (mine.promptId) void cancelRefMod(backend, mine.promptId).catch(show); };
   const nameOk = validMimicName(name.trim());
   // The grey clip as an ordinary video, independent of the Mimic file; the preview itself is temporary.
   const [kept, setKept] = useState<{ of: string; path: string } | null>(null);
@@ -166,18 +186,21 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
   const blocked = !native ? t('mimic.native') : !backend ? t('mimic.backend') : !check ? t(checking ? 'mimic.checking' : 'mimic.backend') : check.nodes.length ? t(packMissing ? 'mimic.packMissing' : 'mimic.coreMissing') : missing.length ? t('mimic.modelMissing', { names: missing.map(m => mimicModels[m].name).join(', ') }) : '';
   // What the dots select is shown on the picture as soon as they rest; only the newest question counts.
   const selection = frame?.key === frameKey && (all || used.length) ? JSON.stringify([frame.path, markSelection(marks), all ? 'all' : 'clay']) : '';
+  const [behind, setBehind] = useState(false);
   useEffect(() => {
+    setBehind(false);
     if (!selection || blocked || job || understood?.of === selection) return;
-    let on = true, prompt = '';
+    let on = true, prompt = '', misses = 0;
     const wait = setTimeout(() => void (async () => {
       const [path, dots, how] = JSON.parse(selection);
       try {
         prompt = (await showMarks(backend, path, dots, how)).promptId;
         if (!on) { void cancelRefMod(backend, prompt).catch(() => {}); return; }
         for (;;) {
-          const s = await refModDecodeStatus(backend, prompt);
+          let s: Awaited<ReturnType<typeof refModDecodeStatus>>;
+          try { s = await refModDecodeStatus(backend, prompt); misses = 0; } catch (e) { if (!on) return; if (++misses >= MISSES) throw e; await pause(1000); if (!on) return; continue; }
           if (!on) return;
-          if (s.state === 'queued' || s.state === 'running') { await new Promise(done => setTimeout(done, 250)); if (!on) return; continue; }
+          if (s.state === 'queued' || s.state === 'running') { setBehind(s.state === 'queued'); await pause(250); if (!on) return; continue; }
           prompt = '';
           if (s.state === 'done' && s.files[0]) setUnderstood({ of: selection, path: s.files[0].path, src: convertFileSrc(s.files[0].path) });
           else { const { key, text, n } = mimicError(s.state === 'failed' ? s.error : ''); setUnderstood({ of: selection, error: key ? t(key, n ? { n } : undefined) : text || t('mimic.cancelled') }); }
@@ -205,7 +228,7 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
       <div ref={zone} className={`wizards-drop mimic-drop${over ? ' over' : ''}${source ? ' filled' : ''}`} data-mimic-drop>
         {source ? <MoviePlayer path={source.path} media="video" toSrc={convertFileSrc} label={source.name}/> : <div className="forge-empty"><strong>{t('mimic.source.empty')}</strong><span>{t('mimic.source.body')}</span></div>}
       </div>
-      <div className="wizards-row"><button type="button" className="forge-ghost" data-mimic-choose disabled={!native || !!job} onClick={() => void pickMedia(t('mimic.source.choose')).then(p => { if (p) void open(p); }, show)}>{t('mimic.source.choose')}</button>
+      <div className="wizards-row"><button type="button" className="forge-ghost" data-mimic-choose disabled={!native || job?.what === 'save'} onClick={() => void pickMedia(t('mimic.source.choose')).then(p => { if (p) void open(p); }, show)}>{t('mimic.source.choose')}</button>
         {source && <span className="forge-note">{`${source.size} · ${source.duration.toFixed(1)} s`}</span>}</div>
       {source && <>
         <div className="mimic-fields">
@@ -229,13 +252,13 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
           {!!marks.length && <button type="button" className="forge-ghost" data-mimic-mark-clear disabled={!!job} onClick={() => change(() => setMarks([]))}>{t('mimic.mark.clear')}</button>}</div>
         {marking && (frame?.key === frameKey ? <>
           <MimicMarks key={frame.src} src={frame.src} preview={understood?.of === selection ? understood.src : undefined} marks={marks} style={style} disabled={!!job} onChange={mark}/>
-          {!!selection && <p className={understood?.of === selection && understood.error ? 'error-message' : 'forge-note'} role="status" data-mimic-understood>{understood?.of !== selection ? t(blocked ? 'mimic.mark.later' : 'mimic.mark.looking') : understood.error || t(all ? 'mimic.all.check' : 'mimic.mark.check')}</p>}
+          {!!selection && <p className={understood?.of === selection && understood.error ? 'error-message' : 'forge-note'} role="status" data-mimic-understood>{understood?.of !== selection ? t(blocked ? 'mimic.mark.later' : behind ? 'mimic.state.queued' : 'mimic.mark.looking') : understood.error || t(all ? 'mimic.all.check' : 'mimic.mark.check')}</p>}
         </> : <p className="forge-note" role="status">{t('mimic.mark.loading')}</p>)}
       </div>}
       {style !== 'body' && <div className="mimic-fields"><label className="forge-field"><span>{t('mimic.detail')}</span><select data-mimic-detail value={detail} disabled={!!job} onChange={e => change(() => setDetail(e.target.value as MimicDetail))}>{(['fine', 'smooth'] as const).map(d => <option key={d} value={d}>{t(`mimic.detail.${d}`)}</option>)}</select></label></div>}
       <div className="wizards-row">
         <button type="button" className="action-button" data-mimic-draw disabled={!!blocked || !source || !!job} title={blocked || undefined} onClick={() => void draw()}>{t(figures ? 'mimic.figures.again' : 'mimic.figures.make')}</button>
-        {job?.what === 'figures' && <button type="button" className="forge-ghost" data-mimic-stop disabled={!job.promptId} onClick={stop}>{t('mimic.stop')}</button>}
+        {job?.what === 'figures' && <button type="button" className="forge-ghost" data-mimic-stop disabled={!!run.current?.stop} onClick={stop}>{t('mimic.stop')}</button>}
       </div>
     </section>
     {figures && <section className="wizards-step" data-mimic-step="save">
@@ -254,7 +277,7 @@ export function MimicWizard({ active, endpoint, roots, root, models, onPrepare, 
       {!nameOk && <p className="forge-note" role="status">{t('mimic.error.name')}</p>}
       <div className="wizards-row">
         <button type="button" className="action-button" data-mimic-save disabled={!!blocked || !nameOk || !!job || !!saved} title={blocked || undefined} onClick={() => void save()}>{t('mimic.save.run')}</button>
-        {job?.what === 'save' && <button type="button" className="forge-ghost" data-mimic-stop disabled={!job.promptId} onClick={stop}>{t('mimic.stop')}</button>}
+        {job?.what === 'save' && <button type="button" className="forge-ghost" data-mimic-stop disabled={!!run.current?.stop} onClick={stop}>{t('mimic.stop')}</button>}
       </div>
     </section>}
     {job && <p role="status" data-mimic-status={job.state}>{working} {t(`mimic.state.${job.state}`)}</p>}

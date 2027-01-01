@@ -2,6 +2,15 @@
 
 ## 0.4.38 (unreleased)
 
+- **Fixed: Mimic no longer gets stuck.** Every moved dot ends the running preview, but DEAS kept each ended one as active. After 16 it refused previews, figures and Create RefMod (*Check pending RefMod exports before submitting another*) until it was restarted. Ended work is now released by itself.
+- **Fixed: starting something new in Mimic while the old is not done.** Another video can be chosen or dropped while figures are made: the old job is ended. Stop also works while the clip is still cut and sent, one lost status answer no longer gives a running job up, and a preview that waits behind other work says so. Only while a Mimic is being saved must you wait.
+- **Fixed: the server and the container could not be built** since the RefMod thumbnails came in, and 13 newer commands were unknown to the browser. Stills of a video (Mimic, analysis) were refused there because they lie in the data folder. The container no longer leaves the key files of its previous start behind.
+- **Fixed: Movie Maker shows the pictures of RefMods** in the desktop app; the command was not allowed for the window.
+- **Fixed: generation on another machine lists that machine's models and brings the results home.** Both read ComfyUI's answers in a form it does not send, so the list was empty and nothing was fetched. A file of the same name in your own folder is kept, and a name that points outside the folder is refused.
+- **Fixed: the Prompt Forge hammer at Style and Lyrics writes for the music again.** Since the change for image prompts it opened the general Prompt Forge, whose result went to the picture prompt.
+- **Fixed: *Save sound* explains why it is not available** outside the desktop app, instead of showing a technical key.
+- **Changed: all calls to ComfyUI use its `/api` addresses**; it announced that the old ones will be removed.
+
 - **Added: official OpenAI Responses provider (CerebralDev).** Backend → LLM backend gains an *OpenAI API (official)* provider on `https://api.openai.com/v1` with a bounded Responses adapter (`openai_api.rs`) for Chat/Forge/Describe; the compatible OpenAI option is unchanged.
 - **Added: startup `vramHeadroom` / `fastDisk` (FREES0L).** `deas-startup.json` now accepts `--vram-headroom <GB>` and `--fast-disk` so Dynamic VRAM keeps a reserve on desktop-shared cards; in-tree amdgpu without a version file reports `in-kernel` instead of claiming the module is missing.
 

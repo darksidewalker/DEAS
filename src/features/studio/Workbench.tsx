@@ -130,7 +130,7 @@ import { openVideoTool } from '../../lib/videoTools';
 import { PromptOverlay } from './PromptOverlay';
 import { PromptTextarea } from './PromptTextarea';
 import { createPortal } from 'react-dom';
-import { ForgeButton, HammerIcon, type ForgeFieldRequest } from '../forge/ForgeButton';
+import { ForgeButton, HammerIcon, needsInlineForge, type ForgeFieldRequest } from '../forge/ForgeButton';
 import { applyRefPrefill, nextShot, promptStructure, refPrefill } from '../../lib/h3Prompt';
 import { dialectOf, labelCharacters, nativeTarget, H3, type NativeSegment } from '../../lib/forge';
 import { chatRenderSize, type ChatRenderOutcome, type ChatRenderRequest, type ChatStudio } from '../../lib/chat';
@@ -3363,7 +3363,7 @@ const promptTools=forgeContext&&<>
  {/* Keep H3 editors with their Workbench state; only their DOM lives in the retained Forge tab. */}
  {/* Plain positive/negative hammer clicks get the full PromptForge tab (seeded, see App);
    only H3 Director, music and continuity requests keep their inline writer here. */}
- {forgeHost&&(forgeContext||(forgeRequest&&(forgeRequest.h3||forgeRequest.segment||forgeRequest.stepId)))&&createPortal(<section className="forge-tab" aria-label={t('studio.tab.forge')} data-h3-forge-tab>
+ {forgeHost&&(forgeContext||needsInlineForge(forgeRequest))&&createPortal(<section className="forge-tab" aria-label={t('studio.tab.forge')} data-h3-forge-tab>
   <ForgeButton inline active={forgeActive} endpoint={endpoint} root={root} dialect={forgeRequest?forgeRequestDialect:dialectOf(model?.family)} value={forgeRequest?forgeRequest.brief:positive} onApply={forgeRequest?text=>applyForgeField(forgeRequest,text):setPositive} h3={forgeRequest?.h3??forgeContext} segment={forgeRequest?.segment} context={forgeRequest?.context} tools={!forgeRequest||forgeRequest.field==='positive'?promptTools:undefined} onSegments={forgeRequest?.field==='style'?aceMetadata:undefined}/>
   {forgeContext&&<div className="forge-output">
    {frameVideo&&[firstFrame,lastFrame].map((item,i)=>item&&<div className="wb-wide" key={`${i}:${item.src}`} data-frame-people={i===0?'first':'last'}>

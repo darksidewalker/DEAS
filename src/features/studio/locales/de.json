@@ -1834,6 +1834,7 @@
   "studio.tve.finish.end": "Ende (s)",
   "studio.tve.finish.noSound": "Dieser Clip hat keinen Ton",
   "studio.tve.finish.sound": "Ton",
+  "studio.tve.finish.native": "Den Ton zu speichern benötigt eine lokale Datei in der Desktop-App.",
   "studio.tve.finish.up": "{name} nach oben verschieben",
   "studio.tve.finish.down": "{name} nach unten verschieben",
   "studio.tve.finish.remove": "{name} entfernen",

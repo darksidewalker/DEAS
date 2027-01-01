@@ -174,6 +174,8 @@ struct Submitted {
     active: bool,
 }
 static SUBMITTED: Mutex<Vec<Submitted>> = Mutex::new(Vec::new());
+/// Prompts held at once.
+const LEDGER: usize = 16;
 
 /// The exports this process currently holds (LEG AF2-M24b, owner law E28 — a
 /// visibility-only read of the ledger for the drain's correlation law; nothing
@@ -230,6 +232,81 @@ fn submitted(base: &reqwest::Url, prompt_id: &str) -> Result<(String, Value), St
         .find(|s| s.prompt_id == prompt_id && &s.base == base)
         .map(|s| (s.client_id.clone(), s.graph.clone()))
         .ok_or_else(|| "Unknown RefMod export".into())
+}
+
+/// Nobody listens there any more: a backend that ended took its queue, which lives in memory, with it.
+/// Only told of this machine; another one may just be unreachable for a moment.
+async fn backend_ended(base: &reqwest::Url) -> bool {
+    let host = base.host_str().unwrap_or_default();
+    if !["127.0.0.1", "localhost", "[::1]"].contains(&host) {
+        return false;
+    }
+    let Some(port) = base.port_or_known_default() else {
+        return false;
+    };
+    tokio::net::TcpStream::connect((host.trim_matches(['[', ']']), port))
+        .await
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
+}
+
+/// Releases every prompt that left its backend's queue. Only a poll did that before, and a cancelled preview is not
+/// polled again: its entry stayed active until DEAS was restarted, and sixteen of them refused all further work.
+async fn settle() {
+    let held: Vec<(reqwest::Url, String)> = SUBMITTED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|entry| entry.active)
+        .map(|entry| (entry.base.clone(), entry.prompt_id.clone()))
+        .collect();
+    let bases: std::collections::HashSet<_> = held.iter().map(|(base, _)| base.clone()).collect();
+    for base in bases {
+        // The ids were read before the queue is: whatever is missing there has ended.
+        let queue = match client() {
+            Ok(http) => get(&http, &base, "queue").await,
+            Err(_) => return,
+        };
+        match queue {
+            Ok(queue) if queue_readable(&queue) => {
+                for (_, id) in held.iter().filter(|(b, id)| *b == base && !id.is_empty()) {
+                    if queued_state(&queue, id).is_none() {
+                        release_media(&base, id);
+                    }
+                }
+            }
+            Err(_) if backend_ended(&base).await => {
+                for entry in SUBMITTED
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter_mut()
+                    .filter(|entry| entry.base == base)
+                {
+                    entry.active = false;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Follows a cancelled prompt until it is gone: a running node ends only at its next step.
+fn settle_cancelled(base: reqwest::Url, id: String) {
+    tauri::async_runtime::spawn(async move {
+        let mut wait = Duration::from_millis(250);
+        for _ in 0..120 {
+            settle().await;
+            let active = SUBMITTED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|entry| entry.active && entry.base == base && entry.prompt_id == id);
+            if !active {
+                return;
+            }
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(Duration::from_secs(5));
+        }
+    });
 }
 
 /// The VAE names the backend advertises in its `VAELoader` combo.
@@ -459,12 +536,19 @@ pub async fn refmod_submit_inner(
 /// Queues one isolated RefMod prompt (`what`: export or decode) and keeps its ownership record.
 async fn enqueue(base: &reqwest::Url, graph: Value, what: &str) -> Result<Value, String> {
     let client_id = format!("deas-refmod-{}", uuid::Uuid::new_v4());
+    let full = {
+        let list = SUBMITTED.lock().unwrap_or_else(|e| e.into_inner());
+        list.len() >= LEDGER && list.iter().all(|entry| entry.active)
+    };
+    if full {
+        settle().await;
+    }
     // Reserve before POST: a lost reply is not evidence the backend rejected the job.
     {
         let mut list = SUBMITTED
             .lock()
             .map_err(|_| "RefMod ownership lock failed")?;
-        if list.len() >= 16 {
+        if list.len() >= LEDGER {
             let index = list
                 .iter()
                 .position(|entry| !entry.active)
@@ -564,6 +648,14 @@ fn queued_state(queue: &Value, id: &str) -> Option<&'static str> {
     }
 }
 
+fn queue_readable(queue: &Value) -> bool {
+    ["queue_running", "queue_pending"].iter().all(|key| {
+        queue[*key]
+            .as_array()
+            .is_some_and(|entries| entries.iter().all(|entry| entry[1].as_str().is_some()))
+    })
+}
+
 /// How a prompt ended without a result: `failed` or `cancelled`.
 fn failure_state(entry: &Value, fallback: &str) -> Option<Value> {
     let failure = entry["status"]["messages"]
@@ -623,11 +715,7 @@ async fn observe(
         return Ok(state);
     }
     let queue = get(&client()?, base, "queue").await?;
-    if !["queue_running", "queue_pending"].iter().all(|key| {
-        queue[*key]
-            .as_array()
-            .is_some_and(|entries| entries.iter().all(|entry| entry[1].as_str().is_some()))
-    }) {
+    if !queue_readable(&queue) {
         return Err("Invalid RefMod queue reply; media ownership remains active".into());
     }
     let Some(state) = queued_state(&queue, prompt_id) else {
@@ -673,6 +761,7 @@ pub async fn native_h3_refmod_cancel(
     let (client_id, graph) = submitted(&base, &prompt_id)?;
     let queue = get(&client()?, &base, "queue").await?;
     let Some(state) = queued_state(&queue, &prompt_id) else {
+        settle_cancelled(base, prompt_id);
         return Ok(json!({"cancelled":"none"}));
     };
     let http = client()?;
@@ -686,7 +775,7 @@ pub async fn native_h3_refmod_cancel(
             .map_err(|_| "Invalid native interruption authority")?;
         header.set_sensitive(true);
         http.post(
-            base.join("deas/jobs/interrupt")
+            base.join("api/deas/jobs/interrupt")
                 .map_err(|_| "Invalid backend endpoint")?,
         )
         .header("X-DEAS-Interrupt-Token", header)
@@ -703,6 +792,7 @@ pub async fn native_h3_refmod_cancel(
     log(&format!(
         "INFO: RefMod cancel requested: prompt={prompt_id}; {state}"
     ));
+    settle_cancelled(base, prompt_id);
     Ok(json!({"cancelled":state}))
 }
 

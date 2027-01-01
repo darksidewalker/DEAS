@@ -609,7 +609,9 @@ async fn fixture() -> Fixture {
                     assert!(count > 0);
                     bytes.extend_from_slice(&buffer[..count]);
                 }
-                let path = first.lines().next().unwrap();
+                let line = first.lines().next().unwrap();
+                assert!(line.contains("/api/"), "called without /api: {line}");
+                let path = &line.replacen("/api/", "/", 1);
                 let body = if length == 0 {
                     Value::Null
                 } else {

@@ -86,14 +86,14 @@ async fn server(queue: Value, ack: u16, ack_body: &'static str) -> Server {
                 assert_ne!(n, 0);
                 bytes.extend_from_slice(&buffer[..n]);
             }
-            let (status, body) = if headers.starts_with("POST /free ") {
+            let (status, body) = if headers.starts_with("POST /api/free ") {
                 let payload: Value = serde_json::from_slice(&bytes[header_end..]).unwrap();
                 assert_eq!(payload, json!({"unload_models":true,"free_memory":true}));
                 count.fetch_add(1, Ordering::SeqCst);
                 (ack, ack_body.to_string())
             } else {
                 assert!(
-                    headers.starts_with("GET /queue "),
+                    headers.starts_with("GET /api/queue "),
                     "Unexpected route: {headers}"
                 );
                 (200, queue.to_string())

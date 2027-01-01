@@ -17,6 +17,7 @@
   "mimic.source.body": "The people should be large and clearly visible.",
   "mimic.source.choose": "Choose a video…",
   "mimic.source.videoOnly": "Please choose a video (MP4, MOV, WebM or MKV).",
+  "mimic.source.saving": "The Mimic is being saved. Choose another video when it is done.",
   "mimic.part.start": "Start (seconds)",
   "mimic.part.seconds": "Length (seconds)",
   "mimic.part.hint": "Up to 15 seconds. Two to five seconds with one clear movement work best. Use only videos you may use.",

@@ -255,9 +255,9 @@ async fn mutate_job(
         .plan
         .base
         .join(if token.is_some() {
-            "deas/jobs/interrupt"
+            "api/deas/jobs/interrupt"
         } else {
-            "queue"
+            "api/queue"
         })
         .map_err(|_| "Invalid held backend endpoint")?;
     let prompt_id = job.prompt_id.as_deref().ok_or("Missing held prompt ID")?;

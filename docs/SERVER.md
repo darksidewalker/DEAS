@@ -4,6 +4,17 @@
 
 DEAS also runs without a desktop, on another PC in the house or on a rented GPU, and shows the same interface in your browser. Models, ComfyUI and all results stay on the server.
 
+**Which way is yours?**
+
+| You have | Use |
+| --- | --- |
+| A Linux PC with an NVIDIA card, in the house | [Container on your own machine](#on-your-own-linux-machine), from other PCs through an SSH tunnel |
+| A rented GPU at RunPod | [Container on RunPod](#on-runpod) |
+| A server with its own domain name | [Container behind an HTTPS proxy](#on-a-server-with-a-name-of-its-own) |
+| No container wanted, or an existing DEAS environment | [The program itself](#without-a-container) |
+
+The first steps are the same everywhere: open the address, log in, install an environment under **Backend** (about 2 minutes on a fast line) and choose your model folder there.
+
 **Experimental.** An independent security review is still open. Until then the safest way in from outside is an SSH tunnel. Whoever knows the password can install programs and use the GPU. One server belongs to one person.
 
 ## In a container
@@ -24,6 +35,15 @@ docker logs deas          # shows the password, only at the first start
 ```
 
 Open `http://localhost:8791`. It can be reached from this machine only. With Podman write `--device nvidia.com/gpu=all` instead of `--gpus all`.
+
+**Models you already have:** mount the folder and allow it, then choose `/models` under **Backend** when you install.
+
+```bash
+docker run -d --name deas --gpus all --network host -v deas-data:/data \
+  -v /path/to/models:/models -e DEAS_FOLDERS=/models deas-server
+```
+
+The folder must belong to user 1000 inside the container and must not be writable for others; DEAS says *requires a safe owned directory* otherwise. With Docker that is the usual first user of a Linux PC. Podman without root maps users differently and needs `--userns=keep-id:uid=1000,gid=1000` in addition.
 
 From another machine, open a tunnel and use the same address there: `ssh -L 8791:127.0.0.1:8791 you@server`.
 
@@ -87,6 +107,8 @@ podman run -d --name deas --device nvidia.com/gpu=all --network host -v deas-dat
 
 API keys can be given as files (`--secret huggingface`, `civitai`, `github`, found in `/run/secrets`) or as the variables above (`--secret NAME,type=env,target=HF_TOKEN`); files win. On RunPod use variables such as `HF_TOKEN` = `{{ RUNPOD_SECRET_hf }}`. Keys given this way are not saved on the volume and cannot be changed in the browser. After changing a secret, create the container again.
 
+With Podman, build with `--format docker`, or the health check in the image is left out. `podman exec deas deas-start health` asks by hand.
+
 To update, build the new image, remove the container and start it again with the same volume. The container starts as root only to hand the volume to the user `deas` (1000); DEAS and ComfyUI never run as root.
 
 ## Without a container
@@ -137,6 +159,9 @@ Language model and web search may use your own network, but not link-local addre
 
 - File dialogs show the folders of the server and offer upload and download. "Show in folder" downloads the file.
 - Settings and drafts are kept on the server, so every browser of yours shows the same. If two open windows change the same entry, the slower one asks.
+- The server generates on its own machine only; pairing with another compute machine is a function of the desktop app.
+- Clearing the logs asks for the password again.
+- Mimic needs a DaSiWa node pack that contains its nodes; the wizard says so when the installed one is too old.
 - Not available: the Comfy tab, the theme editor, app updates, the commands of the VRAM guard and own download catalogs.
 
 ## If something does not work
@@ -147,4 +172,5 @@ Language model and web search may use your own network, but not link-local addre
 | `{"error":"host"}` | The address in the browser is not the one in `DEAS_PUBLIC_ORIGIN` |
 | `{"error":"origin"}` at login | The same, or the page was opened with `http://` instead of `https://` |
 | "… can be written by other users" at the start | The data folder belongs to someone else; use a folder or volume of your own |
+| *requires a safe owned directory* | The mounted folder belongs to another user; see *Models you already have* |
 | Very slow previews | A debug build; use `--profile local` or the container |

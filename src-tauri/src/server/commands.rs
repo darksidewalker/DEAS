@@ -123,6 +123,7 @@ commands! {
         native_environment_info,
         native_expand_wildcard_packs,
         native_files_present,
+        native_firewall_hint,
         forge::picker::native_forge_character_traits,
         forge::randomizer::native_forge_randomizer_list,
         forge::randomizer::native_forge_randomizer_roll,
@@ -144,6 +145,7 @@ commands! {
         native_installed_app_version,
         native_job_current,
         native_job_output,
+        native_job_recover,
         native_job_status,
         native_jobs_history,
         native_jobs_history_outputs,
@@ -181,13 +183,16 @@ commands! {
         movie_mix::native_movie_music_info,
         movie_store::native_movie_open,
         movie_mix::native_movie_pick_music,
+        jobs::native_movie_refmod_thumbnails,
         movie_song_words::native_movie_song_lyrics,
         movie_song::native_movie_song_map,
         movie_song_words::native_movie_words_status,
         native_music_source_check,
         native_negotiate_api,
         native_pick_directory,
+        native_plugin_trust,
         native_presets_read,
+        native_project_revisions,
         tag_completion::native_prompt_tag_search,
         tag_completion::native_prompt_tag_sources,
         native_recipe_prerequisites,
@@ -271,6 +276,7 @@ commands! {
         native_input_upload,
         native_job_export,
         native_job_prepare,
+        native_job_schedule,
         native_job_submit,
         native_llm_cancel,
         native_llm_generate,
@@ -339,6 +345,7 @@ commands! {
         native_tve_finish_cancel,
         native_tve_finish_preview,
         native_tve_finish_start,
+        native_tve_save_sound,
         native_update_docs,
         video_assembly::native_video_assembly_cancel,
         video_assembly::native_video_assembly_preview,
@@ -366,12 +373,15 @@ commands! {
         native_backend_start,
         native_backend_stop,
         native_environment_move,
+        native_features_set,
         native_install_cancel,
         native_install_open,
         native_install_repair,
         native_install_start,
         native_install_update,
         native_llm_write,
+        // The log also names refused logins.
+        native_logs_clear,
         movie_song_words::native_movie_words_setup,
         native_settings_move,
         native_settings_write,
@@ -379,9 +389,14 @@ commands! {
         native_startup_write,
         native_tool_install,
     }
-    // Registers new download servers, each trusted with a key: too much for a browser.
+    // Registers new download servers, each trusted with a key: too much for a browser. The others
+    // contact any machine named to them (split deployment, B-17), or return its pairing token.
     address {
+        native_discover_compute,
         native_download_import_catalog,
+        native_fetch_outputs,
+        native_remote_models,
+        native_split_handshake,
     }
     // Holds commands the host runs; whoever sets them owns the machine.
     code {

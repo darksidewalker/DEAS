@@ -519,7 +519,7 @@ async fn history_consumed_diagnostic_submission_survives_waiter_loss_without_ret
                 assert!(n > 0);
                 bytes.extend_from_slice(&chunk[..n]);
             }
-            let post = bytes.starts_with(b"POST /prompt ");
+            let post = bytes.starts_with(b"POST /api/prompt ");
             if post {
                 observed.fetch_add(1, Ordering::SeqCst);
                 received.send(()).await.unwrap();
