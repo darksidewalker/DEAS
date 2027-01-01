@@ -4,12 +4,15 @@
 
 Typecheck, core, Clippy (desktop and server) and the full interface run passed. Rust desktop, serial: 2,998 passed, 2 start/stop timing tests failed in the long run and passed alone. What was **not** tried is listed in the [plan](PLAN.md#2-owner-priorities) under *First after 0.5.0*.
 
+Both release files of `c842b9c7` were started once with an empty profile and showed the interface as 0.5.0: Linux, and Windows on the test PC (WebView2).
+
 ## Hold the first picture of a long H3 chain (0.5.0, 2027-01-01)
 
 - **Measured** by the node-pack session (Linux, 32 GB NVIDIA card, graphs as DEAS compiles them, 544×672, 8 steps, Speed normal): 40 clips, two seeds, one scene. Likeness to clip 1 (correlation) in clips 31 to 40: normal 0.49 and 0.60; protected together with the guide from the clip before 0.33 and 0.70; **protected without that guide 0.86 and 0.85**. Time per clip 41 s instead of 48 to 50 s. Report: the owner's bench folder, `results/h3-anchor-ab/2027-01-01-motion`.
 - **Against it:** in a 6-clip test where she kneels down, both protected ways jumped to a closer framing at a join, the normal one did not. One seed. In one of the long runs the sky changed its colour in clip 39.
 - **DEAS** uses the variant without the guide, 39 context frames and no freed frames; the switch is off by default, an unprotected job stays the same byte for byte (test). An older node pack is named. Tests in `jobs_video_tests.rs`, `continuity.test.ts`, `ContinuityPlanner.test.tsx`.
-- **Not run yet:** a chain from the interface; together with Speed *Fast* (the node keeps its own blocks exact there, untested); with Hi-Res Regenerate, latent upscale, De-rope, face refinement or Dials.
+- **With Speed *Fast*:** four clips at 736×928 on the 16 GB Windows test PC (graph of DEAS with its sparse attention, sent to ComfyUI directly), no error, picture clean by eye, 143 s per continued clip.
+- **Not run yet:** a chain from the interface; a long one with *Fast*; with Hi-Res Regenerate, latent upscale, De-rope, face refinement or Dials.
 
 ## Audio-only runs with MiniMax H3 (V-22, 0.5.0, 2027-01-01)
 
