@@ -1,6 +1,6 @@
 # News
 
-## 0.5.1 (unreleased)
+## 0.5.1
 
 - **Image to Image takes pictures of any size**, for example 1080×1350, without changing *Input scaling*.
 - **Stop works when another machine generates.** Update DEAS on both machines and restart the backend.
