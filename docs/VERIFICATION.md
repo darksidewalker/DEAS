@@ -1,11 +1,24 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.5.0, gates (2027-01-01)
+
+Typecheck, core, Clippy (desktop and server) and the full interface run passed. Rust desktop, serial: 2,998 passed, 2 start/stop timing tests failed in the long run and passed alone. What was **not** tried is listed in the [plan](PLAN.md#2-owner-priorities) under *First after 0.5.0*.
+
 ## Hold the first picture of a long H3 chain (0.5.0, 2027-01-01)
 
 - **Measured** by the node-pack session (Linux, 32 GB NVIDIA card, graphs as DEAS compiles them, 544×672, 8 steps, Speed normal): 40 clips, two seeds, one scene. Likeness to clip 1 (correlation) in clips 31 to 40: normal 0.49 and 0.60; protected together with the guide from the clip before 0.33 and 0.70; **protected without that guide 0.86 and 0.85**. Time per clip 41 s instead of 48 to 50 s. Report: the owner's bench folder, `results/h3-anchor-ab/2027-01-01-motion`.
 - **Against it:** in a 6-clip test where she kneels down, both protected ways jumped to a closer framing at a join, the normal one did not. One seed. In one of the long runs the sky changed its colour in clip 39.
 - **DEAS** uses the variant without the guide, 39 context frames and no freed frames; the switch is off by default, an unprotected job stays the same byte for byte (test). An older node pack is named. Tests in `jobs_video_tests.rs`, `continuity.test.ts`, `ContinuityPlanner.test.tsx`.
 - **Not run yet:** a chain from the interface; together with Speed *Fast* (the node keeps its own blocks exact there, untested); with Hi-Res Regenerate, latent upscale, De-rope, face refinement or Dials.
+
+## Audio-only runs with MiniMax H3 (V-22, 0.5.0, 2027-01-01)
+
+Fixtures, and two real H3 runs on the Windows test PC (16 GB NVIDIA card, INT8 turbo, 8 steps, 5 s, text only, graph as DEAS compiles it, sent to ComfyUI directly): **11.5 s at 256 and 34.7 s at 512**, each a 5.2 s stereo FLAC with sound and pauses. Nobody has judged the voice yet, and no reference voice was used.
+
+- **Graph.** `h3_audio_only_saves_the_sound_and_never_decodes_the_picture`: up to the sampler the graph equals the video run's, then `VAEDecodeAudio` and `SaveAudioAdvanced` (FLAC) as node `7`; a song as soundtrack keeps its anchor; picture stages and Continuity are refused. Checked offline against the real ComfyUI nodes (`dump_h3_audio_only_graph`, `tools/validate_video_graphs.py`): `valid=True outputs=['7']`.
+- **Interface.** `Workbench.audioOnly.test.tsx`: off by default, the submitted intent, skipped stages, missing nodes, Continuity, other models, search, badge, history.
+- **Gates.** Typecheck; core 451 passed; layout passed in Chromium. Full interface run: 3,460 of 3,461, the one was the new Continuity test itself (wrong fixture), corrected and passed afterwards. Rust desktop, serial: 2,994 passed, five process tests failed while the interface suite ran beside it and passed alone. Clippy passes for the desktop and the server build.
+- **Not run:** a reference voice, memory use, native Linux and Windows clicks, playing such a FLAC in the app.
 
 ## The whole Mimic wizard on Windows (0.5.0, 2027-01-01)
 

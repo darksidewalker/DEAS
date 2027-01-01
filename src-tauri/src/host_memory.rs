@@ -194,7 +194,7 @@ pub(crate) fn footprint(graph: &Value, intent: &Value, roots: &[PathBuf]) -> Foo
 /// RelayVSR's output batch when `processed` (the whole-clip chain) is counted.
 /// Matches the incident case exactly: 362 f at 736x928 = 2.763 GiB, at 1440x1824 = 10.626 GiB.
 fn pixel_batches(intent: &Value, processed: bool) -> u64 {
-    if !crate::jobs_video::is_video(intent) {
+    if !crate::jobs_video::is_video(intent) || crate::jobs_video::audio_only(intent) {
         return 0;
     }
     let frames = intent["frames"].as_u64().unwrap_or(0);

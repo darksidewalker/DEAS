@@ -291,6 +291,7 @@ artifacts\deas-windows-x86_64.exe
 | Browse/download resources and authorize providers | [Library](docs/LIBRARY.md) |
 | Manage the owned backend, startup settings, folders and language | [Backend](docs/BACKEND.md) |
 | Update the DEAS application | [App updates](docs/APP-UPDATES.md) |
+| Save only the sound of a MiniMax H3 run, for example a spoken line | [Audio only](docs/STUDIO.md#audio-only-minimax-h3) |
 | Generate on the graphics card of another PC | [Another machine](docs/BACKEND.md#generate-on-another-machine) |
 | Run DEAS as a server and use it in the browser | [Server](docs/SERVER.md) |
 | Use the original workflow editor or import embedded workflows | [Comfy](docs/COMFY.md) |

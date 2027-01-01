@@ -660,6 +660,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // Overrides the installed pack cannot take are left out (sharpness: 2D only; join/references: pack 0.5.62); the defaults always go out.
  const latentAdvanced=h3LatentChanged(Object.fromEntries(Object.entries(latentPref.advanced??{}).filter(([k])=>(k!=='sharpness'||latentSharpness)&&(!['temporalJoin','tileReferences','weightResidency','maxResidentGb'].includes(k)||latentLowVram))) as H3LatentAdvanced);
  const latentEnabled=latent&&latentPref.enabled;
+ // Options → Audio only: these runs save no picture, so a picture stage that is switched on neither runs nor blocks them.
+ const audioOnly=isVideo&&isH3Video(videoFamily)&&!beginner /* its control is an Advanced one */?optionsPref.audioOnly??'':'';
  // Regenerate replaces the H3 video latent upscale; a stale pair of enabled prefs resolves to the classic upscale.
  // A picture edit runs the same node on the same latent (the compiler composes it after the sampler), so it is
  // offered there too; the node refuses a masked source latent, so Inpaint has neither — as with the latent upscale.
@@ -890,12 +892,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const multiPassOn=multiPref.enabled&&!multiPassNone&&!beginner;
  const wanShare=Math.floor((1-video.refinerStep/steps)*100+1e-6)/100;
  const multiPassGate=isVideo?'DEAS_VideoPostprocessGate':'DEAS_ImagePostprocessGate';
- const multiPassProblem=!multiPassOn?''
+ const multiPassProblem=!multiPassOn||audioOnly?''
   :isVideo&&isH3Video(videoFamily)&&continuityOn?t('studio.run.multiPass.continuity')
   :videoFamily==='minimax-h3'&&isVideo&&keepDraft&&!(optionsPref.output?.container??'').startsWith('Animated')?t('studio.run.multiPass.draft')
   :videoFamily==='wan'&&isVideo&&multiPref.denoise>wanShare?t('studio.run.multiPass.wanDenoise',{max:String(wanShare)})
   :videoFamily==='wan'&&isVideo&&streamRequested&&!videoPost?t('studio.run.multiPass.wanStream')
   :choices&&!choices.nodes.includes(multiPassGate)?t('studio.run.multiPass.gateMissing'):'';
+ const audioOnlyProblem=audioOnly&&continuityOn?t('studio.run.opt.audioOnly.continuity'):'';
  const moss=family?.id==='moss-image';
  const mossIssues:{name:string;reset:()=>void}[]=!moss?[]:[
   ...(['attention','cache','compile','vae','sigmas'] as const).filter(k=>k==='vae'?optionsPref.vae==='tiled':!!optionsPref[k]?.trim()).map(k=>({name:t(`studio.run.opt.${k}`),reset:()=>setOptions({...optionsPref,[k]:defaultOptions[k]})})),
@@ -942,7 +945,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    ...(pipeline==='cover'&&!musicEncoders.includes(musicEncoder)?[musicEncoder||t('studio.music.needsEncoder')]:[])]),
  ]:[
   ...(activeLoras.length>maxRunLoras?[t('studio.run.loras.limit',{count:String(activeLoras.length),max:String(maxRunLoras)})]:[]),
-  ...latentProblems,
+  ...(audioOnly?[]:latentProblems),
   ...imageRefs.filter(r=>!r.item.path).map(r=>t('studio.history.missingInput',{name:r.item.name})),
   ...refs.filter(r=>!r.item.path).map(r=>t('studio.history.missingInput',{name:r.item.name})),
   ...mossIssues.map(i=>t('studio.run.moss.plain',{name:i.name})),
@@ -959,7 +962,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   ...(split&&!split.vaes.includes(vae)?[vae||t('studio.run.vae')]:[]),
   ...(split&&isVideo&&family?.audioVaes&&!split.audioVaes.includes(audioVae)?[audioVae||t('studio.run.video.audioVae')]:[]),
   ...(split&&isVideo&&family?.textProjections&&!split.projections.includes(textProjection)?[textProjection||t('studio.run.video.textProjection')]:[]),
-  ...postSetupGaps,
+  ...(audioOnly?[]:postSetupGaps),
   // Active dial rows that cannot run block Run with the reason instead of being dropped.
   ...(activeDials(dials).length?[...(dialBlock==='nodeMissing'?[t('studio.dials.nodeMissingRun')]:[]),
    ...(dialListed?activeDials(dials).filter(r=>!dialListed.includes(r.dial)).map(r=>t('studio.dials.unavailable',{name:r.dial})):[]),
@@ -968,7 +971,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    ...dialConflicts.map(c=>t(`studio.dials.conflict.${c}`))]:[]),
   // A region that cannot run blocks Run with the reason instead of being left out of the picture.
   ...(activeRegions(regionRows).length?[...(regionBlock==='nodeMissing'?[t('studio.regions.reason.nodeMissing')]:[]),...regionsWithoutPrompt(regionRows).map(n=>t('studio.regions.needsPrompt',{index:String(n)}))]:[]),
-  ...postMissing,
+  ...(audioOnly?choices?['VAEDecodeAudio','SaveAudioAdvanced'].filter(n=>!choices.nodes.includes(n)):[]:postMissing),
   ...(choices?[...(!isVideo&&wildcardEnabled&&!choices.nodes.includes(wildcardNode)?[wildcardNode]:[]),...(!choices.samplers.includes(sampler)?[sampler]:[]),...(!choices.schedulers.includes(scheduler)?[scheduler]:[]),
   ...(imageRefs.length>0&&revisionOk&&(!refVision||!choices.visionModels?.includes(refVision))?[refVision||t('studio.run.reference.vision')]:[]),
    ...(imagePost&&upscaleModelPref&&!choices.upscaleModels?.includes(upscaleModelPref)?[upscaleModelPref]:[]),
@@ -980,12 +983,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  ];
  if(lyingSigmaUnavailable)unavailable.push(lyingSigmaUnavailable);
  if(multiPassProblem)unavailable.push(multiPassProblem);
+ if(audioOnlyProblem)unavailable.push(audioOnlyProblem);
  if(!isMusic&&wildcardPacks.error)unavailable.push(wildcardPacks.error);
  if(animaLoraRequested&&choices&&!animaLoraAvailable)unavailable.push(t('loraSets.animaRemapUnavailable'));
  if((isMusic||isVideo&&videoFamily!=='wan')&&!audioEnhance.ready)unavailable.push(t('studio.audioEnhance.notReady'));
  // A chained refinement that cannot run blocks Run instead of being silently dropped.
- if(streamRequested&&streamReason)unavailable.push(streamReason);
- if((h3Image||isVideo&&isH3Video(videoFamily))&&faceRefineAutoEnabled&&faceRefineAutoUnavailable)unavailable.push(faceRefineAutoUnavailable);
+ if(streamRequested&&streamReason&&!audioOnly)unavailable.push(streamReason);
+ if((h3Image||isVideo&&isH3Video(videoFamily))&&faceRefineAutoEnabled&&faceRefineAutoUnavailable&&!audioOnly)unavailable.push(faceRefineAutoUnavailable);
  const lowSlots=isVideo&&model?extraSlots(family).map(s=>({id:s.id,name:slotFile(model,s.id,family)})):[];
  const lowModel=lowSlots.find(s=>s.id==='low')?.name??lowSlots[0]?.name??'';
  const slotCandidates=(m:LocalModel)=>(models??[]).filter(x=>x.category===m.category&&x.name!==m.name&&(!x.family||x.family===family?.id)).map(x=>x.name).sort();
@@ -1087,7 +1091,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const latentSize=latentEnabled&&videoFamily?latentUpscaleSize(videoFamily,outputSize,latentPref.scale):outputSize;
  const protectProblem=choices&&protectNodes.some(n=>!choices.nodes.includes(n))?t('studio.run.cont.protectNodes'):undefined;
  if(continuityH3&&continuityOn&&plan.protect&&protectProblem)unavailable.push(protectProblem);
- if(latentEnabled&&!validCanvas(latentSize))unavailable.push(t('studio.run.resolution.invalid'));
+ if(latentEnabled&&!audioOnly&&!validCanvas(latentSize))unavailable.push(t('studio.run.resolution.invalid'));
  const regenerateCanvas=regenerateSize(outputSize.width,outputSize.height,regeneratePref.target);
  // The nodes the card must see: the regenerate node always, and the video post gate only where a gate is
  // composed at all (a picture edit's arm has none — the same split `latentNodes` draws).
@@ -1103,7 +1107,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    ...(!regenerateOriginal&&!latentChoices.includes(regenerateModel)?[t('studio.run.latent.missing',{name:regenerateModel||t('studio.run.latent.model')})]:[])]),
   ...(!validCanvas(size)?[t('studio.run.resolution.invalid')]:[])];
  const regenerateProblems=!regenerateEnabled?[]:regenerateGaps(regenerateNodes,regenerateCanvas);
- unavailable.push(...regenerateProblems);
+ if(!audioOnly)unavailable.push(...regenerateProblems);
  const recipeProfiles=useRecipeProfiles({native,endpoint,models:models??[],jobs,ready:!!choices&&!!model&&!scanning&&!unavailable.length,
   selection:{family:family?.id,model,files:{textEncoders:textEncoder,textEncoders2:textEncoder2,vaes:vae,audioVaes:audioVae,textProjections:textProjection,low:lowModel}}});
  const sizeErrorFor=(continuing=false)=>isMusic?needsInput:inpaint&&source&&!validSource(source)?'studio.editor.sourceSize'
@@ -1215,7 +1219,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const refinePass=post&&!h3Image&&!isVideo;
   if((refinePass||only)&&!validCanvas(target)){setError(t('studio.run.resolution.invalid'));return;}
   const capturedSeed=seedMode==='random'?rollSeed():seed;
-  const prefix=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic&&!only?'audio':isVideo&&!only?'video':'image',seed:capturedSeed,model:checkpoint});
+  const prefix=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:(isMusic||audioOnly)&&!only?'audio':isVideo&&!only?'video':'image',seed:capturedSeed,model:checkpoint});
   const naming=movieOutput(prefix,isVideo&&!only?movieStem(step?.index):undefined,capturedSeed);
   if(naming===null){setError(t('studio.run.opt.outputNaming.invalid'));return;}
   const out=optionsPref.output??defaultVideoOutput;
@@ -1382,11 +1386,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  function buildVideoIntent(vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
   const intent=videoIntent({activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,family,pipeline,textEncoder,vae,submittedPrompts,wildcardSeed:wildcardPacks.preview?wildcardPackSeed:undefined,audioVae,textProjection,spatialUpscaler,lowModel,outputSize,exactSize,fps,video,plan,
    multiPass:multiPassOn?multiPassSetting:undefined,options,chunkHeadroom:optionsPref.chunkHeadroom,enhancedPreview:family&&optionsPref.enhancedPreview!==false?choices?.videoPreviews?.[family.id]:undefined,videoPost,audioEnhance:audioEnhance.intent,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio:keepSourceAudio&&!beginner /* its switch is an Advanced control */,refs:!choices||choices.nodes.includes('MiniMaxH3AddGuide')?refs:refs.map(({soundtrack:_s,...r})=>r) /* an older ComfyUI cannot anchor a song; it stays a reference */,refmods,
-   latentUpscale:latentEnabled?learnedUpscale():regenerateEnabled?regenerateUpscale():undefined,ltxLatentModel:latentEnabled?latentModel:undefined,faceRefine:faceRefine.auto?faceRefineBlock:undefined,streamDecode,dials,dialSpan},vf,naming,out,nameOf,cont);
+   latentUpscale:latentEnabled?learnedUpscale():regenerateEnabled?regenerateUpscale():undefined,ltxLatentModel:latentEnabled?latentModel:undefined,faceRefine:faceRefine.auto?faceRefineBlock:undefined,streamDecode,dials,dialSpan,audioOnly},vf,naming,out,nameOf,cont);
   return {...intent,...namingOptions(tve.nameStages)};
  }
  const wizardRunning=useRef(false);
- const draftAvailable=isVideo&&videoFamily==='minimax-h3'&&!continuityOn;
+ const draftAvailable=isVideo&&videoFamily==='minimax-h3'&&!continuityOn&&!audioOnly;
  const draftProblem=draftAvailable&&keepDraft&&(optionsPref.output?.container??'').startsWith('Animated')?t('studio.drafts.container'):'';
  const draftKept=draftAvailable&&keepDraft&&!draftProblem&&!beginner /* its switch is an Advanced control */;
  async function runVideo(naming:string,out:VideoOutput,capturedSeed:number,step?:{index:number;all:boolean}):Promise<{job:JobStatus;intent:VideoIntentV1}|undefined>{
@@ -2216,6 +2220,7 @@ const promptTools=forgeContext&&<>
   // A chain that was only prepared would turn the cells into its steps; like any other hand-over, a cell releases it.
   if(moviePlan){setAutoPlan(false);movie.release();}
   setHistoryDraft(null);setBrowsed(null);setSelectedJob('');
+  setOptions(v=>v.audioOnly?{...v,audioOnly:''}:v); // Every cell shows a picture.
   setCheckpoint(m.name);setModelIdentity(identity(m));
   if(familyOf(m)!==familyOf(held.model))startingSettings(m);
   setLoras(cell.loras.map(l=>({name:l.name,strength:l.strength,enabled:true})));
@@ -2269,6 +2274,7 @@ const promptTools=forgeContext&&<>
   }
   switchDraft(wizard.pipeline,m,true);
   setHistoryDraft(null);setLoras([]);setRegions([]);
+  setOptions(v=>v.audioOnly?{...v,audioOnly:''}:v); // A wizard's video step needs its picture.
   sourceEpoch.current++;setEditorSnapshot(undefined);setLayers([]);setMasked(false);setMediaSize(null);setBrowsed(null);setSelectedJob('');
   const draft=wizardDraft(wizard,comfyName);
   if(!draft){fail('wizards.handoff.model');return;}
@@ -2716,8 +2722,10 @@ const promptTools=forgeContext&&<>
   setMossSkip(isImageIntent(intent)?intent.skipLayers??'':'');
   const historyFamily=matching.length===1?familyOf(matching[0]):family;
   // A source pipeline's canvas follows its (not yet chosen) source, so the size is pinned with aspect Auto as before.
-  if(['i2i','i2v','v2v','ref2v'].includes(value.pipeline)){const size=intent.exactSize??intent;setWidth(size.width);setHeight(size.height);setResolution(intent.exactSize?'exact':'fixed');setAspect('auto');}
-  else restoreCanvas(intent.width,intent.height,historyFamily,intent.exactSize);
+  // An audio-only run was sampled on its own small canvas: the size in Settings stays the user's.
+  const ownCanvas=!!value.options.audioOnly&&value.options.audioOnly!=='canvas';
+  if(!ownCanvas&&['i2i','i2v','v2v','ref2v'].includes(value.pipeline)){const size=intent.exactSize??intent;setWidth(size.width);setHeight(size.height);setResolution(intent.exactSize?'exact':'fixed');setAspect('auto');}
+  else if(!ownCanvas)restoreCanvas(intent.width,intent.height,historyFamily,intent.exactSize);
   setLoras((intent.loras??[]).map(l=>({...l,enabled:true})));setOptions(old=>({...old,...value.options,speed:value.options.speed??old.speed,outputNaming:outputNamingTemplate(optionsPref.outputNaming)}));
   setDialRows(fromDials(isVideoIntent(intent)&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?intent.dials:undefined));
   if(isImageIntent(intent)){
@@ -2765,7 +2773,7 @@ const promptTools=forgeContext&&<>
   if(movieFiles.chain)return moviePlan?movieFiles.names?.[index??nextStep(moviePlan.plan)?.index??0]:undefined;
   return !continuityOn&&movieFiles.prompt===positive?movieFiles.names?.[0]:undefined;
  }
- const naming=movieOutput(outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic?'audio':isVideo?'video':'image',seed,model:checkpoint}),isVideo?movieStem():undefined,seed);
+ const naming=movieOutput(outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic||audioOnly?'audio':isVideo?'video':'image',seed,model:checkpoint}),isVideo?movieStem():undefined,seed);
  // The plan shows the cover source by its dock name only; the upload handle exists after Run.
  const samControls=()=><Sam3Controls value={sam.value} onChange={sam.setValue} models={sam.files} margin={maskGrow} onMargin={setMaskGrow} unavailable={sam.unavailable} refineUnavailable={sam.targets.length?sam.unavailable:undefined} status={samStatus} busy={serialBlocked||admissionBlocked} onMask={inpaint?()=>void maskWithSam():undefined} maskDisabled={samBusy||!sam.targets.length} onRefine={()=>void refineObjects()} canRefine={!!media&&(masked||!!sam.targets.length)}/>;
  const preview=planVisible&&naming!==null?(isMusic?(aceProfile&&(pipeline!=='t2m'||musicSource)?null:buildMusicIntent(naming,seed,musicSource?.name??'')):isVideo?(videoFamily&&model&&split?buildVideoIntent(videoFamily,naming,optionsPref.output??defaultVideoOutput,(item,force=false)=>(!force&&comfyName(item))||item.path||item.name):null):buildImageIntent(naming,optionsPref.output??defaultVideoOutput)):null;
@@ -3348,7 +3356,7 @@ const promptTools=forgeContext&&<>
    </section>}
 
 
-   {dockTab==='options'&&<section className="wb-dock-panel" aria-label={t('studio.run.dock.options')}><OptionsPanel value={optionsPref} onChange={setOptions} allow={choices} multiPass={{steps:multiPassSetting.steps,fixed:!!multiPassSetting.sigmas||isVideo&&!!family?.videoSigmaNode,unsupported:multiPassNone,problem:multiPassProblem}} ltxPasses={videoFamily==='ltx-2'?{value:video.passes,onChange:n=>setVideo({...video,passes:n as VideoPref['passes']}),hasUpscalers:!!(choices?.latentUpscaleModels?.length||!choices)}:undefined} family={family?.id} video={isVideo} imageInput={pipeline==='i2i'} onRead={loadChoices} canRead={native&&!!endpoint.trim()}/></section>}
+   {dockTab==='options'&&<section className="wb-dock-panel" aria-label={t('studio.run.dock.options')}><OptionsPanel value={optionsPref} onChange={setOptions} allow={choices} multiPass={{steps:multiPassSetting.steps,fixed:!!multiPassSetting.sigmas||isVideo&&!!family?.videoSigmaNode,unsupported:multiPassNone,problem:multiPassProblem}} audioOnlyProblem={audioOnlyProblem} ltxPasses={videoFamily==='ltx-2'?{value:video.passes,onChange:n=>setVideo({...video,passes:n as VideoPref['passes']}),hasUpscalers:!!(choices?.latentUpscaleModels?.length||!choices)}:undefined} family={family?.id} video={isVideo} imageInput={pipeline==='i2i'} onRead={loadChoices} canRead={native&&!!endpoint.trim()}/></section>}
    {(dockTab==='models'||dockTab==='loras')&&<section className="wb-dock-panel wb-model-browser-panel" aria-label={t(`studio.run.dock.${dockTab}`)}>
     {!models&&!(dockTab==='loras'&&backendOnlyCount>0)&&<p className="media-help">{t(modelsDir?'studio.run.scanHelp':'studio.run.loadHelp')}</p>}
     {models&&dockTab==='models'&&(browsedModels.length===0?<div className="media-browser">{folderTree(allModels)}<p className="media-help">{t(favoriteView?'library.noFavorites':'studio.run.noModels')}</p></div>:<div className="media-browser">{folderTree(favoriteView?allModels:browsedModels)}<div className="studio-model-results" data-model-scroll><ul className="wb-tiles" data-run-checkpoint>{visibleModelTiles(browsedModels).map(m=>tile(m,m===model,()=>pickModel(m),undefined,pipeBlocked(m)))}</ul>{moreModelTiles(browsedModels)}</div></div>)}

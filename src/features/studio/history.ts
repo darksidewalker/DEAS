@@ -6,7 +6,7 @@ import type { RunOptions, RecipeAllowlist } from '../../lib/execution';
 import { defaultMultiPass, fromMultiPass, isMultiPassBlock, multiPassBlock } from '../../lib/multiPass';
 import { DRAFT_SESSION } from '../../lib/clipRefine';
 import { faceRefineStillNodes, isFaceRefineBlock } from '../../lib/sam3';
-import { defaultVideoOutput, isVideoEnhanceIntent, isVideoIntent, videoFrames } from '../../lib/videoIntent';
+import { audioOnlyOf, defaultVideoOutput, isVideoEnhanceIntent, isVideoIntent, videoFrames } from '../../lib/videoIntent';
 import { aceDurationStep, aceMusicFlashDuration, aceMusicProfile, isAceMusicFlashIntent, isAceMusicIntent, isAceSettings, isMusicIntent, type AceMusicFlashIntent, type AceStepMusicIntent } from '../../lib/musicIntent';
 import { defaultOptions, type OptionsPref } from './OptionsPanel';
 import { relativeMediaPath } from '../../lib/media';
@@ -150,6 +150,7 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
  for(const [field,value,list] of [['sampler',intent.sampler,context.allow?.samplers],['scheduler',intent.scheduler,context.allow?.schedulers]] as const)if(!list?.includes(value))unavailable.push(`${field}: ${value}`);
  const o=intent.options;
  const options:OptionsPref={...structuredClone(defaultOptions),...patchesOf(o),multiPass:image||video?fromMultiPass(intent.multiPass):defaultMultiPass,
+  audioOnly:video&&'h3' in intent&&intent.h3.audioOnly?audioOnlyOf(intent):'',
   // The intent's prefix is already resolved; feeding it back as a template would freeze date/seed.
   // The Options keep the user's live template instead (Workbench merges it on restore).
   sigmas:image?intent.sigmas?.join(', ')??'':'',
@@ -243,6 +244,7 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
   }
  }else{
   if(modelFamily!==intent.family)unavailable.push(`video family: ${intent.family}`);
+  if('h3' in intent&&intent.h3.audioOnly)for(const node of ['VAEDecodeAudio','SaveAudioAdvanced'])if(!context.allow?.nodes.includes(node))unavailable.push(node);
   if(intent.latentUpscale){
    const models=intent.family==='minimax-h3'?context.allow?.h3LatentUpscaleModels:context.allow?.latentUpscaleModels;
    if(intent.latentUpscale.regenerate?.target!=='Original'&&!models?.includes(intent.latentUpscale.model))unavailable.push(`latentUpscale: ${intent.latentUpscale.model}`);

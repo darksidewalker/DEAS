@@ -68,7 +68,7 @@ pub(crate) const BIT_DEPTHS: [&str; 3] = ["Auto", "8-bit", "10-bit"];
 pub(crate) const AUDIO_CODECS: [&str; 4] = ["Auto", "AAC", "Opus", "MP3"];
 pub(crate) const AUDIO_BITRATES: [&str; 7] = ["64k", "96k", "128k", "160k", "192k", "256k", "320k"];
 const H3_MODES: [&str; 5] = ["T2VA", "I2VA", "L2VA", "FL2VA", "REF2VA"];
-/// The closed top-level key set of an `h3` row (AF2-M30): the same ten words
+/// The closed top-level key set of an `h3` row (AF2-M30): the same words
 /// `validate_h3`'s `keys_in` arm gates on, extracted to module level so the set
 /// has ONE home. Bump a word here and the agent door mirror
 /// (`fill_plane.rs::build_h3_block`, the unknown-keys wall) follows the same
@@ -89,6 +89,7 @@ pub(crate) const H3_KEYS: &[&str] = &[
     "inputScaling",
     "refmods",
     "transition",
+    "audioOnly",
 ];
 /// DaSiWa Director REF2VA lanes (slots per lane) and media modes of a video item.
 const H3_LANES: [(&str, u64); 3] = [("image", 9), ("video", 3), ("audio", 3)];
@@ -1256,6 +1257,41 @@ fn validate_wan(w: &Value, steps: u64) -> Result<(), String> {
     }
 }
 
+/// `h3.audioOnly`: the run saves its sound and no picture. H3 samples both in one latent, so the picture
+/// stays in the run (on a small canvas) and is never decoded.
+pub(crate) fn audio_only(i: &Value) -> bool {
+    is_video(i) && i["h3"]["audioOnly"] == true
+}
+
+/// Everything that needs the decoded picture, or keeps the clip for a later one, has nothing to work on.
+fn validate_audio_only(i: &Value) -> Result<(), String> {
+    let Some(v) = i["h3"].get("audioOnly") else {
+        return Ok(());
+    };
+    if v != &json!(true) {
+        return Err("h3.audioOnly must be true or omitted".into());
+    }
+    if let Some(key) = [
+        "latentUpscale",
+        "videoPost",
+        "faceRefine",
+        "streamDecode",
+        "multiPass",
+        "exactSize",
+        "enhancedPreview",
+    ]
+    .into_iter()
+    .find(|k| i.get(*k).is_some())
+    {
+        return Err(format!("h3.audioOnly saves no picture: remove {key}"));
+    }
+    let h = &i["h3"];
+    if h.get("transition").is_some() || h["continuity"]["capture"] == true || c_source(h) {
+        return Err("h3.audioOnly runs without Continuity and transitions".into());
+    }
+    Ok(())
+}
+
 fn validate_h3(h: &Value) -> Result<(), String> {
     let mode = h["mode"]
         .as_str()
@@ -2157,7 +2193,10 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
             validate_ltx_timeline(i)?;
         }
         "wan" => validate_wan(&i["wan"], steps)?,
-        _ => validate_h3(&i["h3"])?,
+        _ => {
+            validate_h3(&i["h3"])?;
+            validate_audio_only(i)?;
+        }
     }
     crate::jobs_multi_pass::validate_video(i, family)?;
     validate_dials(i, family)?;
@@ -3367,6 +3406,18 @@ fn h3(i: &Value) -> Value {
     g["B"] =
         json!({"class_type":"BasicGuider","inputs":{"model":guider_model,"conditioning":["G",0]}});
     g["5"] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":["B",0],"sampler":["Q",0],"sigmas":["Z",0],"latent_image":latent_image}});
+    if audio_only(i) {
+        // The core decoder takes the sound out of the packed latent itself; the video VAE only encodes references.
+        g["SD"] =
+            json!({"class_type":"VAEDecodeAudio","inputs":{"samples":["5",0],"vae":["AV",0]}});
+        let prefix = effective_output_prefix(i);
+        g["7"] = json!({"class_type":"SaveAudioAdvanced","inputs":crate::jobs_music::audio_saver_inputs(
+            json!(["SD", 0]), prefix.as_str().unwrap_or_default(), None)});
+        if let Some(track) = soundtrack(h) {
+            anchor_soundtrack(&mut g, track, i["frames"].as_f64().unwrap_or(0.0) / 24.0);
+        }
+        return g;
+    }
     // The follow-up passes come first, so every later stage works on their result. Capture is refused
     // with them: the Original is decoded without a Segment Prepare of its own.
     let multi_pass = i.get("multiPass");

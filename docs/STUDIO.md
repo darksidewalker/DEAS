@@ -169,6 +169,29 @@ delete. The result shows, compares and exports as usual; **Save PNG as…** keep
 is cleared when the backend restarts, so old previews in Recent history can show as missing. Video runs are
 always saved. With Refine the DaSiWa image saver (Output package) is required.
 
+## Audio only (MiniMax H3)
+
+**Options → Audio only** (off by default) saves the sound of a MiniMax H3 run as a FLAC file and no video,
+for example to let a reference voice say a line. H3 samples picture and sound together, so the picture
+cannot be left out. It gets the small size chosen here and is never decoded:
+
+| Choice | Meaning |
+| --- | --- |
+| Off | A normal video run |
+| 256 × 256, 384 × 384, 512 × 512 | Square canvas for the unused picture; the size in Settings stays as it is |
+| Size from Settings | The normal canvas; only the decoding and the video file are left out |
+
+For a voice: choose **Reference**, add a 2 to 15 second voice sample **and** a picture (H3 takes a sound
+reference only beside a picture, a clip or a RefMod), put the spoken line in quotes and name the voice by its
+label, for example `<Audio 1>`. 5 to 15 seconds is the range H3 was trained on.
+
+Upscaling, TVE, face refinement, multi-pass, Speed, the animated preview and kept drafts are skipped for these
+runs, even when they are switched on. **Audio enhancement** still works. Continuity needs the picture, so
+Run is blocked while both are on. Beginner always makes a video, and a Dark Wizard or a grid switches the option off.
+
+Small pictures are outside the sizes H3 was made for, and it has not been measured yet how much the voice suffers.
+If it does, choose a larger size. The same seed gives another take at another size.
+
 ## Selected LoRAs and named sets
 
 There is no limit on active LoRAs. Click **LoRAs · count** below the model picker to edit selected weights (-10 to 10)
@@ -1041,7 +1064,7 @@ On Linux the native video surface is temporarily hidden during internal drags an
 | --- | --- |
 | Media | [Browse input/output files](MEDIA.md) |
 | Models / LoRAs | Load/reload trees, filter/search subfolders, select compatible models or toggle LoRAs/strengths; missing encoders/VAEs block affected operations |
-| Options | Naming, attention, VAE, cache, sigmas, [Multi-pass](MULTI-PASS.md), chunking/output and torch.compile; unavailable capabilities remain diagnosed |
+| Options | Naming, attention, VAE, cache, sigmas, [Multi-pass](MULTI-PASS.md), [Audio only](#audio-only-minimax-h3), chunking/output and torch.compile; unavailable capabilities remain diagnosed |
 | Post-Processing | Opt-in image refine/upscale above; not the TrueVideoEnhancer video port |
 | Notes | [Manually organize prompt notes](#prompt-notes) |
 | Presets | [Save and resume Studio settings](PROMPTING.md#presets) |

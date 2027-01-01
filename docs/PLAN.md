@@ -90,6 +90,8 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [V-18](#v-18--videoaudio-playback-acceptance) | Video/audio playback acceptance | ACCEPT | NATIVE, WIN | §4.1 |
 | [V-20](#v-20--h3-int8-video-vae-decode-option-and-deferred-refine-from-saved-drafts) | H3 INT8 video-VAE decode option and deferred refine | SLICE + FEATURE | CPU, GPU, NATIVE | §4.1 |
 | [V-21](#v-21--mimics-a-movement-without-its-look) | Mimics: a movement without its look | ACCEPT + SLICE | CPU, GPU, NATIVE, WIN, OWNER, UPSTREAM | §4.1 |
+| [V-22](#v-22--audio-only-runs-with-minimax-h3) | Audio-only runs with MiniMax H3 | ACCEPT | GPU, NATIVE, WIN, OWNER | §4.1 |
+| [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) | Hold the first picture of a long H3 chain | ACCEPT + SLICE | GPU, NATIVE, WIN, OWNER | §4.1 |
 | [P-01](#p-01--tve-stages-on-the-owned-backend) | TVE stages on the owned backend | ACCEPT + SLICE | GPU, CPU | §4.2 |
 | [P-02](#p-02--memory-bounded-video-decodingexport-and-optional-ssd-staging) | Memory-bounded video decoding/export and optional SSD staging | SLICE | GPU, CPU | §4.2 |
 | [P-03](#p-03--h3-automatic-whole-video-face-refinement) | H3 automatic whole-video face refinement | SLICE + ACCEPT | GPU, NATIVE, WIN, OWNER | §4.2 |
@@ -205,28 +207,29 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [A-02](#a-02--audio-modelengine-install-freeze) | Audio model/engine Install freeze | DEFECT | NATIVE, WIN, OWNER | §4.12 |
 | [A-03](#a-03--audio-enhancement-for-studio-post-processing-and-tve) | Audio enhancement for Studio post-processing and TVE | ACCEPT | GPU, OWNER, WIN | §4.12 |
 
-Totals: ACCEPT 95, DEFECT 7, DEFERRED 1, FEATURE 27, RESEARCH 3, SLICE 17 (items with mixed types counted per type; 133 items).
+Totals: ACCEPT 96, DEFECT 7, DEFERRED 1, FEATURE 28, RESEARCH 3, SLICE 18 (items with mixed types counted per type; 136 items).
 
 ## 2. Owner priorities
 
 Recorded owner priorities, newest first. Anything not listed needs an explicit priority before work starts. Standing scope (see [product decisions](PRODUCT-DECISIONS.md)): the lightweight global recent-job history is delivered; managed generated-PNG adoption, immutable i2i revisions and full persistent-project recovery are **deferred** ([UX-23](#ux-23--project-persistence)). Integrations delivered since then (MOSS, image references, TVE, learned latent upscale, GGUF, YuE2, ACE-Step) were each explicitly prioritized by the owner.
 
-**0. The release 0.5.0 (owner, 2027-01-01): one big New Year release, emphasis on the new features, everything in it has to work.** It waits until the first list is done; nothing is published before. No security audit.
+**0. The release 0.5.0 (owner, 2027-01-01): feature freeze.** One New Year release with everything built so far. The owner cut the remaining acceptance runs the same day: they move into the list below and do not hold the release. No security audit.
 
-| Needed for 0.5.0 | State 2027-01-01 | Who |
+| Order | Before publishing | Who |
 | --- | --- | --- |
-| Generate on another machine ([B-17f](#b-17--split-deployment-interface-machine-and-compute-machine)) | works Linux → Windows; left: pictures as input, queue and Stop, a PC that goes off during a job | agent, Windows PC |
-| Mimic ([V-21](#v-21--mimics-a-movement-without-its-look)) | **done on Windows:** the whole wizard and an H3 video from it ([evidence](VERIFICATION.md#the-whole-mimic-wizard-on-windows-050-2027-01-01)); needs node pack 0.5.97 | owner: click test |
-| Audio only for H3 ([V-22](#v-22--audio-only-runs-with-minimax-h3)) | built by another session, not committed, never generated | that session |
-| H3 protection against drift (*Hold the first picture*) | built in DEAS, off by default ([evidence](VERIFICATION.md#hold-the-first-picture-of-a-long-h3-chain-050-2027-01-01)); left: one run from the interface with Fast and with a finish, and the jump at a change of pose (session with the node pack) | agent, Windows PC |
-| Server ([B-01](#b-01--host-owned-remote-browser-interface-and-deas-api)) | works on Linux and in the container; left: one picture and one video made in the browser with this version | agent |
-| Movie Maker cast and dialogue ([UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button)) | fixture-verified; left: one short real film | agent, Windows PC |
-| Node pack 0.5.97 | not committed; holds the work of several sessions | owner publishes, before DEAS |
-| Texts and pictures | README, features, news updated; left: wizard picture with Mimic, page on Civitai | agent, owner |
-| Gates, both builds, one start of each file | after the last change | agent |
-| Click test | pairing code, Mimic, music hammer, Audio only | owner |
+| 1 | Click test of the release build: pairing code, Mimic, the music hammer, Audio only | owner |
+| 2 | Push node pack 0.5.97 (committed; the push publishes it). Mimic and *Hold the first picture* need it | owner's go |
+| 3 | Tag and publish DEAS 0.5.0 | owner's go |
 
-Not needed for 0.5.0: everything else in section 1. Real GPU checks of older features follow in batches on the Windows PC.
+**First after 0.5.0**, in this order; the release notes name them as not yet tested:
+
+| Open check | Item |
+| --- | --- |
+| Generate on another machine: pictures as input, queue and Stop, a PC that goes off during a job | [B-17f](#b-17--split-deployment-interface-machine-and-compute-machine) |
+| Server: one picture and one video made in the browser | [B-01](#b-01--host-owned-remote-browser-interface-and-deas-api) |
+| Movie Maker cast and dialogue: one short real film | [UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button) |
+| *Hold the first picture*: the jump at a change of pose (new values: context noise 0.5, keystone from step 5; long run of 2027-01-01 to be judged), a finish behind it | [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) |
+| Audio only: how close the voice stays per size | [V-22](#v-22--audio-only-runs-with-minimax-h3) |
 
 1. **Dark Wizards: Replace wizard first, then Movie Maker** ([UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator)). The Mood wizard landed in 0.4.31 (GPU and native acceptance open); the Grid wizard's releases 1 and 2 landed in 0.3.70/0.3.71. Replace for images: the prepare-in-Generate slice (UX-22a) shipped in 0.3.11, one-click Run (UX-22b1) in 0.3.12 and the SAM 3.1 mask for the masked one-click run (UX-22b2) in 0.3.15; UX-22b3 (wizards in Beginner) in 0.3.16; the off-grid crop, the multi-target hint and the native Linux/real-model session in 0.3.25; UX-22c2 (both video methods) in 0.3.27; next are the remaining UX-22b/UX-22c3 checks and the native click-through, then videos only after the recorded H3-vs-LTX comparison.
 2. **Memory-bounded video export** ([P-02](#p-02--memory-bounded-video-decodingexport-and-optional-ssd-staging)) is owner-approved scope: the H3, LTX and Wan bounded paths (0.4.8) and the streamed TVE post output (P-02d, 0.4.29) are shipped on CPU evidence, with automatic activation under memory pressure (owner decision 2026-12-15); open is the GPU session (the 362-frame H3 case and LTX/Wan runs).
@@ -466,11 +469,11 @@ Source: community article on the owner's civitai.red fork, "MiniMax H3 — Gener
 
 **Type:** ACCEPT + SLICE · **Needs:** CPU, GPU, NATIVE, WIN, OWNER, UPSTREAM
 
-**Landed in 0.5.0 with node pack 0.5.96** ([evidence](VERIFICATION.md#mimics-v-21-050-2026-12-28), [guide](DARK-WIZARDS.md#mimic)): the wizard (`MimicWizard.tsx`, `jobs_mimic.rs`), the file (`nodes_mimic.py`: a RefMod with a half-precision H3 latent, the grey clip and the instruction), three nodes and an example workflow for ComfyUI, the group and role of saved movements in References, Prefill and Prompt Forge.
+**Landed in 0.5.0 with node pack 0.5.97** ([evidence](VERIFICATION.md#mimics-v-21-050-2026-12-28), [guide](DARK-WIZARDS.md#mimic)): the wizard (`MimicWizard.tsx`, `jobs_mimic.rs`), the file (`nodes_mimic.py`: a RefMod with a half-precision H3 latent, the grey clip and the instruction), three nodes and an example workflow for ComfyUI, the group and role of saved movements in References, Prefill and Prompt Forge.
 
 **Owner decisions 2026-12-28:** name *Mimic*; training-free; Full and Light; usable in ComfyUI with own nodes; made by a wizard. A LoRA or LoKr is out: it needs training per movement *and* per model, and one clip teaches it the look along with the movement. Measured and not pursued: leaving out empty tokens (no better than a smaller clip) and dropping frames (the movement is lost).
 
-- [ ] **V-21a · Better automatic recognition: built 2027-01-01, not released.** [Evidence](VERIFICATION.md#mimic-recognition-and-the-pairing-code-050-2027-01-01). Input `complete_people` of `DaSiWaMimicForeground` (node pack 0.5.97, uncommitted there); DEAS sends it only when the backend lists it and SAM 3.1 is installed. *Open:* publishing the node pack (OWNER); one run through the wizard itself; a large passer-by who mostly stands out; films that were not generated. The number of people for *Touching* and *Free* is still entered by hand; the tracks that pass could propose it.
+- [ ] **V-21a · Better automatic recognition: built 2027-01-01.** [Evidence](VERIFICATION.md#mimic-recognition-and-the-pairing-code-050-2027-01-01). Input `complete_people` of `DaSiWaMimicForeground` (node pack 0.5.97); DEAS sends it only when the backend lists it and SAM 3.1 is installed. *Open:* publishing the node pack (OWNER); one run through the wizard itself; a large passer-by who mostly stands out; films that were not generated. The number of people for *Touching* and *Free* is still entered by hand; the tracks that pass could propose it.
 - [ ] UPSTREAM: the node pack with the Mimic nodes is published. A fresh environment of 2026-12-31 got 0.5.95 without them, so Mimic does not work in new containers; until then the wizard says that the pack is too old.
 - [ ] GPU/OWNER: *Fine* clay through H3: do front and back stay right, does more of the clothes come through, does it flicker?
 - [ ] GPU: objects marked in clay (ball, prop, cape, animal) and whether H3 follows them; a *Fluid* style for splashes and smoke that keeps only brightness and movement, tested before it is built; one person (walkover, a slow gesture), a drawn and a photographed character given as pictures, 14 s, more seeds; how much of hair and skirt outlines leaks from clay; whether the two people swap with 3D bodies.
@@ -482,6 +485,27 @@ Source: community article on the owner's civitai.red fork, "MiniMax H3 — Gener
 - [ ] **Other models.** LTX and Wan would take the stored clip through their own control paths ([V-10](#v-10--later-recipe-features-w6), [MD-09](#md-09--all-comfyui-core-architectures-f0f4-incl-ace-step-f3af3c)); each needs its own measurement first.
 
 `motion-reference` (own folder, not part of DEAS) stays for other camera angles through Blender, GLB and BVH.
+
+#### V-22 · Audio-only runs with MiniMax H3
+
+**Type:** ACCEPT · **Needs:** GPU, NATIVE, WIN, OWNER
+
+Owner request 2027-01-01, from a user who finds H3's voice reproduction better than the TTS models he tried. H3 samples picture and sound in one latent, so the picture stays in the run on a small canvas and is not decoded. [Guide](STUDIO.md#audio-only-minimax-h3), [evidence](VERIFICATION.md#audio-only-runs-with-minimax-h3-v-22-050-2027-01-01). The finished box stays here ticked at the owner's wish.
+
+- [x] **Options → Audio only** (0.5.0, fixture-verified): off, 256, 384, 512 or the size from Settings; `h3.audioOnly` in the intent, `VAEDecodeAudio` → `SaveAudioAdvanced` (FLAC) as node `7`, no video decode; picture stages skipped, Continuity refused; Run Plan, history, search, eight languages, Agent API field.
+- [ ] GPU/OWNER: one voice sample and one line at 256, 384, 512 and 768 with several seeds each: does the voice stay as close as in a video run, where does it drop, and how much time and memory is saved? Then choose the recommended size and say it in the help text.
+- [ ] Native Linux and Windows: run, play the FLAC in the preview and the queue, Audio enhancement behind it, restore from Recent history.
+- [ ] **Not built:** restoring the option from the metadata of a saved FLAC (Recent history does it).
+
+#### V-23 · Hold the first picture of a long H3 chain
+
+**Type:** ACCEPT + SLICE · **Needs:** GPU, NATIVE, WIN, OWNER
+
+Landed in 0.5.0, off by default, needs node pack 0.5.97. [Evidence](VERIFICATION.md#hold-the-first-picture-of-a-long-h3-chain-050-2027-01-01), [guide](STUDIO.md).
+
+- [ ] GPU: the hard cut when somebody changes the pose. Context noise 0.5 with the keystone from step 5 on had no cut on two seeds (6 clips); judge its 40-clip run of 2027-01-01 (`dasiwa-bench`, arm `half`), then change the values in DEAS and drop the warning, or keep both.
+- [ ] GPU: together with Hi-Res Regenerate, latent upscale, De-rope, face refinement and Dials.
+- [ ] NATIVE/WIN: a chain started from the interface.
 
 ### 4.2 Video post-processing (TVE) and paired products
 

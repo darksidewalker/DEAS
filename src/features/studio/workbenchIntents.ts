@@ -1,4 +1,4 @@
-import { chunkCount, type H3Scaling, isH3Video, rtxPostRefusedLeg, videoFrames, type H3LatentUpscale, type H3RegenerateUpscale, type VideoFamily, type VideoIntentV1, type VideoOutput, type VideoPost } from '../../lib/videoIntent';
+import { audioOnlyCanvas, chunkCount, type AudioOnly, type H3Scaling, isH3Video, rtxPostRefusedLeg, videoFrames, type H3LatentUpscale, type H3RegenerateUpscale, type VideoFamily, type VideoIntentV1, type VideoOutput, type VideoPost } from '../../lib/videoIntent';
 import type { AbcSettings, AceStepFamily, MusicIntentV1, MusicPlanning } from '../../lib/musicIntent';
 import type { AudioEnhanceIntent } from '../../lib/audioEnhance';
 import { guidePlacements, joinedPrompt, storyTimelineBlock } from '../../lib/ltxTimeline';
@@ -75,6 +75,8 @@ export interface VideoSettings extends SharedSettings {
  ltxLatentModel?:string;
  /** Set only while automatic face refine is on. */
  faceRefine?:H3FaceRefineBlock; streamDecode:boolean; dials:readonly DialRow[]; dialSpan:DialTimeline;
+ /** MiniMax H3: save the sound alone; '' or absent = a video. */
+ audioOnly?:AudioOnly;
 }
 /** `only` = the refine/upscale pass alone on that image, without a first generation. */
 export function imageIntent(s:ImageSettings,naming:string,out:VideoOutput,only?:{image:string;size:Size;upscaleOnly?:boolean},includeFaceRefine=true):DiagnosticImageIntentV1{
@@ -110,7 +112,14 @@ export function musicIntent(s:MusicSettingsSnapshot,naming:string,capturedSeed:n
  return planning==='off'?{...base,mode:'t2m',planning:'off',maxDuration:duration.t2m}:{...base,mode:'t2m',planning,maxDuration:duration.t2m,abc:structuredClone(abc)};
 }
 /** `cont` = the continuity planner step to build; `nameOf` turns a dock file into the name the backend will read. */
+/** Without a picture there is nothing to preview, upscale, fix or sample again, and a small canvas gains nothing from Speed. */
+function soundOnly(s:VideoSettings,audioOnly:AudioOnly):VideoSettings{
+ const {speed:_speed,...rest}=s.options??{};
+ return {...s,outputSize:audioOnlyCanvas(audioOnly,s.outputSize),exactSize:undefined,multiPass:undefined,enhancedPreview:undefined,videoPost:undefined,latentUpscale:undefined,faceRefine:undefined,streamDecode:false,options:Object.keys(rest).length?rest:undefined};
+}
 export function videoIntent(s:VideoSettings,vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
+ const audioOnly=isH3Video(vf)?s.audioOnly:undefined;
+ if(audioOnly)s=soundOnly(s,audioOnly);
  const {activeLoras,componentOverrides,checkpoint,seed,steps,cfg,sampler,scheduler,submittedPrompts,wildcardSeed,family,textEncoder,vae,audioVae,textProjection,spatialUpscaler,lowModel,pipeline,outputSize,fps,video,plan,options,chunkHeadroom,enhancedPreview,videoPost,audioEnhance,h3Scaling,frameVideo,firstFrame,lastFrame,media,videoSource,sourceAudio,sourceStrength,keepSourceAudio,refs,refmods,latentUpscale,ltxLatentModel,faceRefine,streamDecode,dials,dialSpan,multiPass}=s;
  const seconds=cont&&plan.steps[cont.index]?plan.steps[cont.index].seconds:video.seconds;
  const count=videoFrames(vf,seconds,fps);
@@ -162,6 +171,7 @@ export function videoIntent(s:VideoSettings,vf:VideoFamily,naming:string,out:Vid
   if(isH3Video(vf)&&faceRefine)intent={...intent,faceRefine};
   if((vf==='minimax-h3'||vf==='ltx-2'||vf==='wan')&&streamDecode)intent={...intent,streamDecode:true};
   if(vf!=='ltx-2'&&multiPass)intent={...intent,multiPass};
+  if(audioOnly&&'h3' in intent)intent={...intent,h3:{...intent.h3,audioOnly:true}};
   intent=withDials(intent,dials);
   // A step that pins a clip whose frame count the rack's lanes were laid out with: on a plan that continues a clip whose count the plan
   // holds, the picked clip's plus every finished step's extension; on a plan that starts the piece, the take's frames plus every finished

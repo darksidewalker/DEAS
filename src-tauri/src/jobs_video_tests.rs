@@ -7,8 +7,8 @@ use serde_json::json;
 // edit here moves the stock law AND the door together; an edit anywhere else
 // is drift this test exists to catch.
 #[test]
-fn h3_keys_pins_the_closed_ten_words() {
-    const TEN: [&str; 10] = [
+fn h3_keys_pins_the_closed_eleven_words() {
+    const WORDS: [&str; 11] = [
         "mode",
         "audioVae",
         "shiftVideo",
@@ -19,11 +19,12 @@ fn h3_keys_pins_the_closed_ten_words() {
         "inputScaling",
         "refmods",
         "transition",
+        "audioOnly",
     ];
     let closed: std::collections::BTreeSet<&str> = H3_KEYS.iter().copied().collect();
-    let expected: std::collections::BTreeSet<&str> = TEN.into_iter().collect();
+    let expected: std::collections::BTreeSet<&str> = WORDS.into_iter().collect();
     assert_eq!(closed, expected, "the h3 closed key set drifted");
-    assert_eq!(H3_KEYS.len(), 10, "no duplicates: ten words, one set");
+    assert_eq!(H3_KEYS.len(), 11, "no duplicates: eleven words, one set");
 }
 
 #[test]
@@ -3196,6 +3197,91 @@ fn h3_ref2va_puts_images_videos_and_audio_on_the_director_timeline() {
     let mut stray = h3();
     stray["h3"]["media"] = json!([{"type":"image","file":"deas-inputs/a.png","slot":0}]);
     assert!(compile(&stray).is_err(), "media outside REF2VA");
+}
+
+#[test]
+fn h3_audio_only_saves_the_sound_and_never_decodes_the_picture() {
+    let mut i = h3();
+    for key in [
+        "latentUpscale",
+        "videoPost",
+        "enhancedPreview",
+        "options",
+        "chunks",
+    ] {
+        i.as_object_mut().unwrap().remove(key);
+    }
+    i["width"] = json!(256);
+    i["height"] = json!(256);
+    i["h3"]["mode"] = json!("REF2VA");
+    i["h3"]["references"] = json!([]);
+    i["h3"].as_object_mut().unwrap().remove("continuity");
+    i["h3"]["media"] = json!([
+        {"type":"image","file":"deas-inputs/a.png","slot":0},
+        {"type":"audio","file":"deas-inputs/s.wav","slot":0}
+    ]);
+    let video = compile(&i).unwrap();
+    i["h3"]["audioOnly"] = json!(true);
+    let g = compile(&i).unwrap();
+    assert_eq!(
+        g["SD"],
+        json!({"class_type":"VAEDecodeAudio","inputs":{"samples":["5",0],"vae":["AV",0]}})
+    );
+    assert_eq!(g["7"]["class_type"], "SaveAudioAdvanced");
+    assert_eq!(g["7"]["inputs"]["audio"], json!(["SD", 0]));
+    assert_eq!(g["7"]["inputs"]["format"], "flac");
+    // The sampling itself is the video run's; only what follows it is gone.
+    for (id, node) in g.as_object().unwrap() {
+        if !["SD", "7"].contains(&id.as_str()) {
+            assert_eq!(node, &video[id], "{id}");
+        }
+    }
+    for id in ["SP", "P", "B7"] {
+        assert!(g.get(id).is_none(), "{id}");
+    }
+    // A song as the clip's own soundtrack still gets its place in time.
+    i["h3"]["media"][1]["soundtrack"] = json!(true);
+    assert_eq!(
+        compile(&i).unwrap()["B"]["inputs"]["conditioning"],
+        json!(["TRG", 0])
+    );
+    i["h3"]["media"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("soundtrack");
+
+    let refused = |change: &dyn Fn(&mut Value), word: &str| {
+        let mut bad = i.clone();
+        change(&mut bad);
+        let error = compile(&bad).unwrap_err();
+        assert!(error.contains(word), "{error}");
+    };
+    refused(&|b| b["h3"]["audioOnly"] = json!(false), "true or omitted");
+    refused(
+        &|b| b["multiPass"] = json!({"passes":2,"steps":2,"denoise":0.2}),
+        "multiPass",
+    );
+    refused(
+        &|b| b["videoPost"] = json!({"upscaleModel":"x2.safetensors"}),
+        "videoPost",
+    );
+    refused(
+        &|b| b["h3"]["continuity"] = json!({"session":"deas-ab12cd34","sourceId":"","capture":true,"action":"","outputMode":"full"}),
+        "Continuity",
+    );
+}
+
+#[test]
+#[ignore]
+fn dump_h3_audio_only_graph() {
+    let mut i = h3();
+    i["width"] = json!(256);
+    i["height"] = json!(256);
+    i["h3"] = json!({"mode":"T2VA","audioVae":i["h3"]["audioVae"],"shiftVideo":10,"shiftAudio":3,"references":[],"audioOnly":true});
+    for key in ["latentUpscale", "videoPost", "enhancedPreview", "options"] {
+        i.as_object_mut().unwrap().remove(key);
+    }
+    println!("{}", json!({"h3-audio-only":compile(&i).unwrap()}));
 }
 
 #[test]

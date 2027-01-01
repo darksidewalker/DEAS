@@ -2280,7 +2280,7 @@ fn block_shape_hint(family: &str) -> &'static str {
     match family {
         "ltx-2" => "ltx: {textProjection, audioVae, passes 1-3, spatialUpscaler exactly when passes > 1, keyframes?, sourceStrength?, keepSourceAudio?}",
         "wan" => "wan: {lowModel, shiftHigh, shiftLow, refinerStep below steps}",
-        _ => "h3: {mode, audioVae, shiftVideo, shiftAudio, inputScaling?, continuity?, transition?}",
+        _ => "h3: {mode, audioVae, shiftVideo, shiftAudio, inputScaling?, continuity?, transition?, audioOnly?}",
     }
 }
 
@@ -2798,7 +2798,7 @@ fn check_video_passthrough_shape(key: &str, family: &str, value: &Value) -> Resu
 /// Builds the `h3` block: the door writes `mode`, `media` (ref2va) or
 /// `references` (video modes), and `refmods`; the request carries the rest
 /// (`audioVae`, `shiftVideo`, `shiftAudio`, `inputScaling?`, `continuity?`,
-/// `transition?`). The stock `validate_h3` law is the model, mirrored exactly for
+/// `transition?`, `audioOnly?`). The stock `validate_h3` law is the model, mirrored exactly for
 /// the parts the door builds.
 fn build_h3_block(
     family: &str,
@@ -2811,7 +2811,7 @@ fn build_h3_block(
     let mut h3 = request_block.unwrap_or_default();
     // AF2-M30: the stock closed h3 key set at the door — the M25a/M15 single-home
     // pattern, not a restatement. The law has ONE home,
-    // `crate::jobs_video::H3_KEYS` (the ten words `validate_h3`'s `keys_in` arm
+    // `crate::jobs_video::H3_KEYS` (the words `validate_h3`'s `keys_in` arm
     // gates on); this wall only widens stock visibility. The live gap: row
     // `cb46b38f-cf7e-471d-ad05-2f90e3646706` carried `durationSeconds` at h3 top
     // level (it belongs inside `h3.continuity`, and only when continuity is
@@ -2915,6 +2915,9 @@ fn build_h3_block(
     // intent, only this request block - and `mode` is already resolved into
     // `h3` at this point, so the door's verdict is exactly what stock prepare
     // would reach for the same row. Stock's own answer words never change.
+    if h3.get("audioOnly").is_some_and(|v| v != &json!(true)) {
+        return Err(invalid("h3.audioOnly must be true or omitted".to_owned()));
+    }
     if h3.contains_key("continuity") {
         crate::jobs_video::validate_continuity(&Value::Object(h3.clone())).map_err(invalid)?;
     }
@@ -10579,7 +10582,7 @@ mod tests {
     }
 
     // AF2-M30: the stock closed h3 key set (`crate::jobs_video::H3_KEYS`, the
-    // ten words `validate_h3` gates on) mirrored at the door's unknown-keys
+    // words `validate_h3` gates on) mirrored at the door's unknown-keys
     // wall. The live gap: row `cb46b38f-cf7e-471d-ad05-2f90e3646706` carried
     // `durationSeconds` at h3 top level (it belongs only inside
     // `h3.continuity`), passed the door (200 queue), died at stock prepare as

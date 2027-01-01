@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0
 
+- **Added: Options → Audio only for MiniMax H3.** Saves the sound of a run as FLAC and no video, for example to let a reference voice say a line. The unused picture is sampled at 256, 384, 512 or the size from Settings and never decoded. Off by default. On a 16 GB card 5 seconds took 12 s at 256 and 35 s at 512; how well a voice holds at small sizes is not judged yet. [Guide](STUDIO.md#audio-only-minimax-h3)
 - **Fixed: Mimic no longer gets stuck.** Every moved dot ends the running preview, but DEAS kept each ended one as active. After 16 it refused previews, figures and Create RefMod (*Check pending RefMod exports before submitting another*) until it was restarted. Ended work is now released by itself.
 - **Fixed: starting something new in Mimic while the old is not done.** Another video can be chosen or dropped while figures are made: the old job is ended. Stop also works while the clip is still cut and sent, one lost status answer no longer gives a running job up, and a preview that waits behind other work says so. Only while a Mimic is being saved must you wait.
 - **Fixed: the server and the container could not be built** since the RefMod thumbnails came in, and 13 newer commands were unknown to the browser. Stills of a video (Mimic, analysis) were refused there because they lie in the data folder. The container no longer leaves the key files of its previous start behind.

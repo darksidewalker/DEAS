@@ -157,12 +157,19 @@ export const latentOutputSize=(family:VideoFamily,size:{width:number;height:numb
 export interface H3DialCurve { type:'keys'; points:readonly (readonly [seconds:number,level:number])[]; unit:'seconds'; interp?:'linear'|'step'; smooth?:number; steps?:number; audio?:'follow'|'protect' }
 export interface H3DialRow { dial:string; strength:number; on?:boolean; time?:H3DialCurve }
 /** What both MiniMax H3 video families share (the HyperFlow Flash GGUF variant uses the same Director block). */
-interface H3VideoFields { readonly latentUpscale?:H3LatentUpscale|H3RegenerateUpscale; readonly h3:{transition?:H3Transition;mode:'T2VA'|'I2VA'|'L2VA'|'FL2VA'|'REF2VA';audioVae:string;shiftVideo:number;shiftAudio:number;references:{slot:0|1;image:string}[];media?:H3Media[];continuity?:H3Continuity;inputScaling?:H3Scaling;refmods?:{slot:number;name:string;strength:number;description?:string}[]} }
+interface H3VideoFields { readonly latentUpscale?:H3LatentUpscale|H3RegenerateUpscale; readonly h3:{transition?:H3Transition;mode:'T2VA'|'I2VA'|'L2VA'|'FL2VA'|'REF2VA';audioVae:string;shiftVideo:number;shiftAudio:number;references:{slot:0|1;image:string}[];media?:H3Media[];continuity?:H3Continuity;inputScaling?:H3Scaling;refmods?:{slot:number;name:string;strength:number;description?:string}[];/** Saves the sound alone (FLAC); the picture is sampled on the run's canvas and never decoded. */audioOnly?:true} }
 export type VideoIntentV1=VideoBase&(
  |{readonly family:'ltx-2';readonly latentUpscale?:LtxLatentUpscale;readonly ltx:{/** LTX 2.3 only: LTX 2.5 loads one Gemma 4 file with the projection baked in. */textProjection?:string;audioVae:string;passes:1|2|3;spatialUpscaler?:string;keyframes?:{image:string;frame:number;strength:number}[];sourceStrength?:number;/** The source clip's own sound: frozen while sampling, kept as it is in the file. */keepSourceAudio?:true;continuity?:LtxContinuity;timeline?:LtxTimelineBlock}}
  |{readonly family:'wan';readonly latentUpscale?:never;readonly wan:{lowModel:string;shiftHigh:number;shiftLow:number;refinerStep:number}}
  // Dials are on the MiniMax H3 families only (HyperFlow Flash included): native `validate_dials` refuses them for every other family.
  |(H3VideoFields&{readonly family:'minimax-h3'|'minimax-h3-hyperflow';readonly dials?:readonly H3DialRow[]}));
+/** Options → Audio only: the square canvas H3 samples its unused picture on, or the run's own canvas. */
+export const audioOnlySizes=['256','384','512','canvas'] as const;
+export type AudioOnly=''|typeof audioOnlySizes[number];
+export const isAudioOnly=(v:unknown):v is AudioOnly=>v===''||audioOnlySizes.some(s=>s===v);
+export const audioOnlyCanvas=(v:AudioOnly,canvas:Size2):Size2=>v&&v!=='canvas'?{width:Number(v),height:Number(v)}:canvas;
+/** The Options choice a saved audio-only run came from. */
+export const audioOnlyOf=(size:Size2):AudioOnly=>size.width===size.height?audioOnlySizes.find(s=>s===String(size.width))??'canvas':'canvas';
 export const isVideoIntent=(i:{recipeId:string}):i is VideoIntentV1=>i.recipeId==='video-generation';
 /** Director parity Join clips: model-free DaSiWaH3ClipAssemble prompt (native `jobs_video::join`); trims are seconds. */
 export interface H3Transition { files:readonly {filename:string;trimStart?:number|null;trimEnd?:number|null}[];contextFrames:number;transitionFrames:number;prompt?:string }
