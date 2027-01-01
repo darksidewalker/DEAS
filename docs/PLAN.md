@@ -4,7 +4,7 @@
 
 The **single list of open work** for DEAS. Everything here is either not built yet or built but not yet accepted. Delivered work lives in the [changelog](CHANGELOG.md) and the user guides, evidence in the [verification journal](VERIFICATION.md), binding scope in [PRODUCT-DECISIONS.md](PRODUCT-DECISIONS.md), working rules in [PROJECT-RULES.md](PROJECT-RULES.md), [COMFYUI-RULES.md](COMFYUI-RULES.md) and [EXECUTION-CONTRACT.md](EXECUTION-CONTRACT.md). Earlier planning files (`IMPLEMENTATION-STATUS.md`, `VIDEO-PLAN.md`, `YUE2-MUSIC-PLAN.md`, `PLUGIN-ROADMAP.md`, `NEXT-SESSION.md`, …) remain in Git history only.
 
-Working tree **0.5.0** (latest tag `v0.4.37`); 0.3.x was the feature phase after the 0.2.40 beta. Restructured 2026-11-19: every open item now has an ID, a type and its blockers; delivered narratives moved to [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-19) and the H3 Director reference facts to [COMFYUI-RULES.md](COMFYUI-RULES.md#9-h3-director-and-video-reference-facts).
+Released **0.5.0** (tag `v0.5.0`, 2027-01-01); the next change starts 0.5.1; 0.3.x was the feature phase after the 0.2.40 beta. Restructured 2026-11-19: every open item now has an ID, a type and its blockers; delivered narratives moved to [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-19) and the H3 Director reference facts to [COMFYUI-RULES.md](COMFYUI-RULES.md#9-h3-director-and-video-reference-facts).
 
 ## 0. How to work on this plan (read first)
 
@@ -213,13 +213,7 @@ Totals: ACCEPT 96, DEFECT 7, DEFERRED 1, FEATURE 28, RESEARCH 3, SLICE 18 (items
 
 Recorded owner priorities, newest first. Anything not listed needs an explicit priority before work starts. Standing scope (see [product decisions](PRODUCT-DECISIONS.md)): the lightweight global recent-job history is delivered; managed generated-PNG adoption, immutable i2i revisions and full persistent-project recovery are **deferred** ([UX-23](#ux-23--project-persistence)). Integrations delivered since then (MOSS, image references, TVE, learned latent upscale, GGUF, YuE2, ACE-Step) were each explicitly prioritized by the owner.
 
-**0. The release 0.5.0 (owner, 2027-01-01): feature freeze.** One New Year release with everything built so far. The owner cut the remaining acceptance runs the same day: they move into the list below and do not hold the release. No security audit.
-
-| Order | Before publishing | Who |
-| --- | --- | --- |
-| 1 | Click test of the release build: pairing code, Mimic, the music hammer, Audio only | owner |
-| 2 | Push node pack 0.5.97 (committed; the push publishes it). Mimic and *Hold the first picture* need it | owner's go |
-| 3 | Tag and publish DEAS 0.5.0 | owner's go |
+**0. After the release 0.5.0** (published 2027-01-01 with node pack 0.5.97). The owner cut the remaining acceptance runs to get it out; they come first now.
 
 **First after 0.5.0**, in this order; the release notes name them as not yet tested:
 
@@ -473,8 +467,7 @@ Source: community article on the owner's civitai.red fork, "MiniMax H3 — Gener
 
 **Owner decisions 2026-12-28:** name *Mimic*; training-free; Full and Light; usable in ComfyUI with own nodes; made by a wizard. A LoRA or LoKr is out: it needs training per movement *and* per model, and one clip teaches it the look along with the movement. Measured and not pursued: leaving out empty tokens (no better than a smaller clip) and dropping frames (the movement is lost).
 
-- [ ] **V-21a · Better automatic recognition: built 2027-01-01.** [Evidence](VERIFICATION.md#mimic-recognition-and-the-pairing-code-050-2027-01-01). Input `complete_people` of `DaSiWaMimicForeground` (node pack 0.5.97); DEAS sends it only when the backend lists it and SAM 3.1 is installed. *Open:* publishing the node pack (OWNER); one run through the wizard itself; a large passer-by who mostly stands out; films that were not generated. The number of people for *Touching* and *Free* is still entered by hand; the tracks that pass could propose it.
-- [ ] UPSTREAM: the node pack with the Mimic nodes is published. A fresh environment of 2026-12-31 got 0.5.95 without them, so Mimic does not work in new containers; until then the wizard says that the pack is too old.
+- [ ] **V-21a · Better automatic recognition: built 2027-01-01.** [Evidence](VERIFICATION.md#mimic-recognition-and-the-pairing-code-050-2027-01-01). Input `complete_people` of `DaSiWaMimicForeground` (node pack 0.5.97); DEAS sends it only when the backend lists it and SAM 3.1 is installed. *Open:* one run through the wizard itself; a large passer-by who mostly stands out; films that were not generated. The number of people for *Touching* and *Free* is still entered by hand; the tracks that pass could propose it.
 - [ ] GPU/OWNER: *Fine* clay through H3: do front and back stay right, does more of the clothes come through, does it flicker?
 - [ ] GPU: objects marked in clay (ball, prop, cape, animal) and whether H3 follows them; a *Fluid* style for splashes and smoke that keeps only brightness and movement, tested before it is built; one person (walkover, a slow gesture), a drawn and a photographed character given as pictures, 14 s, more seeds; how much of hair and skirt outlines leaks from clay; whether the two people swap with 3D bodies.
 - [ ] GPU/OWNER: *Everything (no background)* through H3 against clay with marks: does it follow as closely with one grey, and do two people swap? It is the default since 2026-12-28 (owner decision), before this measurement. It cannot say which grey is who.

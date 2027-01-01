@@ -4,7 +4,7 @@
 
 Typecheck, core, Clippy (desktop and server) and the full interface run passed. Rust desktop, serial: 2,998 passed, 2 start/stop timing tests failed in the long run and passed alone. What was **not** tried is listed in the [plan](PLAN.md#2-owner-priorities) under *First after 0.5.0*.
 
-Both release files of `c842b9c7` were started once with an empty profile and showed the interface as 0.5.0: Linux, and Windows on the test PC (WebView2).
+Both release files of `c842b9c7` were started once with an empty profile and showed the interface as 0.5.0: Linux, and Windows on the test PC (WebView2). Published 2027-01-01 as [v0.5.0](https://github.com/darksidewalker/DEAS/releases/tag/v0.5.0); the downloaded files match their checksums.
 
 ## Hold the first picture of a long H3 chain (0.5.0, 2027-01-01)
 
