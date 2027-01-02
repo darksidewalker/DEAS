@@ -2,7 +2,7 @@
 
 ## 0.5.4 (unreleased)
 
-- **Smoother long chains:** *Hold the first picture* no longer cuts to another framing when Speed is *Fast*.
+- **Smoother long chains:** *Hold the first picture* cuts to another framing far less often when Speed is *Fast*.
 
 ## 0.5.3
 

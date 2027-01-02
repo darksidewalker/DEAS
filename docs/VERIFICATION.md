@@ -1,5 +1,18 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Forty clips with Hold the first picture and Speed Fast (0.5.4, 2027-01-02)
+
+Windows test PC, cross-built `deas.exe` of `74f9117f`, node pack 0.6.2, H3 v6 *ref2va* INT8 turbo, 544×672, 8 steps, *simple*, 4.5 s and another seed per clip. Both chains start from the same first clip, made with a reference picture, and use the same seeds and instructions; sent as the app's own jobs.
+
+| Way | Hard cuts at 39 joins | Picture at clip 40 | Per clip |
+| --- | --- | --- | --- |
+| with the guide from the clip before (new rule) | **4** | woman, coat, forest and light as at the start, face slightly more stylised | 67 s |
+| without it (0.5.3) | 21 | the same, two clips with a blend effect | 54 s |
+
+- **Rule:** `jobs_video.rs::keeps_tail_guide` follows `overdrive::plan`, so it applies only where the sparse attention does; a typed `tailGuide` wins. Tests for *Fast*, *Overdrive*, a run too small for it, and the typed choice.
+- **A third chain, from the interface** in a fresh profile, came out as text only (T2VA) with the scheduler *normal* and one fixed seed on the same *ref2va* model: 19 cuts of 39, the coat changed between red and blue, and close-ups turned into noise from about clip 17, with the guide on. Which of these differences caused it was not separated.
+- **Gates:** core 452, Rust tests of video and speed, Clippy for the desktop. The interface did not change.
+
 ## A film written by the planner, and long held chains with Speed Fast (after 0.5.3, 2027-01-02)
 
 Windows test PC (16 GB NVIDIA card), the released `deas.exe` 0.5.3 in its real WebView2 window, H3 v6 INT8 turbo, 8 steps, Speed *Fast*.
