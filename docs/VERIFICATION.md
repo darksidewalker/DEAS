@@ -1,5 +1,20 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Why a text chain fell apart: the fixed seed (0.5.4, 2027-01-02)
+
+Windows test PC, H3 v6 *ref2va* INT8 turbo in text mode (T2VA), 544×672, 8 steps, Speed *Fast*, *Hold the first picture* with the guide. Three chains of 24 clips from the same first clip, the same instructions, one difference each:
+
+| Chain | Hard cuts at 23 joins | Picture |
+| --- | --- | --- |
+| *simple*, another seed per clip | 5 | holds to the end, one clip with a brown coat |
+| *normal*, another seed per clip | 6 | holds to the end, two clips with a brown coat |
+| *simple*, one **fixed** seed | 10 | coat changes between red and black, edges and detail grow from clip 17 on |
+
+- So neither the missing reference nor the scheduler broke the 40-clip chain of the section below, but the same noise in every clip. With a reference picture there were fewer cuts still (4 of 39). One chain each.
+- **Remedy:** `continuity.ts::chainSeed`. Run in the app from a fresh profile with seed 4711 fixed: the clips used 4711, 4712 and 4713. No long chain with the counted seed was run; it differs from the first row only in the numbers.
+- **Starting values:** `Workbench.tsx::startingSampling` for a model that was preselected, not picked. In a fresh profile on Windows it showed 30 steps, CFG 3, *simple* for the base H3 model, before 20, 5, *normal*. Nine tests that relied on the neutral values now pick a model or expect the model's own.
+- **Gates:** typecheck, core 452, interface 3,481.
+
 ## Forty clips with Hold the first picture and Speed Fast (0.5.4, 2027-01-02)
 
 Windows test PC, cross-built `deas.exe` of `74f9117f`, node pack 0.6.2, H3 v6 *ref2va* INT8 turbo, 544×672, 8 steps, *simple*, 4.5 s and another seed per clip. Both chains start from the same first clip, made with a reference picture, and use the same seeds and instructions; sent as the app's own jobs.

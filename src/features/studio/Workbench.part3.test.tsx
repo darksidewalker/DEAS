@@ -593,7 +593,7 @@ test('checkpoint dropdown and Models tiles share selection/defaults and missing 
  expect(within(select).queryByRole('option',{name:'unsupported.safetensors'})).toBeNull();
  fireEvent.change(select,{target:{value:'second.safetensors'}});
  dock('Models');expect(screen.getByRole('button',{name:'second.safetensors'}).getAttribute('aria-pressed')).toBe('true');
- expect((screen.getByLabelText('Steps') as HTMLInputElement).value).toBe('20'); // same-family switch keeps the settings on screen instead of reapplying family defaults
+ expect((screen.getByLabelText('Steps') as HTMLInputElement).value).toBe('28'); // the preselected model's own value; a same-family switch keeps the settings on screen instead of reapplying family defaults
  fireEvent.click(screen.getByRole('button',{name:'first.safetensors'}));expect((select as HTMLSelectElement).value).toBe('first.safetensors');
  expect(localStorage.getItem('deas.pref.studio.run.checkpoint')).toBe('"first.safetensors"');
  expect(runWorkbenchJob).not.toHaveBeenCalled();

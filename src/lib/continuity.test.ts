@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isContinuityPlan, nextStep, resolveClip, withProtection, type ContinuityPlan, type ModeFamily } from './continuity';
+import { chainSeed, isContinuityPlan, nextStep, resolveClip, withProtection, type ContinuityPlan, type ModeFamily } from './continuity';
 import type { H3Clip, H3ImportedVideo } from './jobs';
 
 /** A session clip made from the plan's pinned imported video, and the first clip continued from it. */
@@ -31,6 +31,10 @@ describe('resolveClip and the latent family of a continued chain', () => {
   });
 });
 
+it('counts a fixed seed on from clip to clip', () => {
+  expect([0, 1, 5].map(i => chainSeed(4711, i))).toEqual([4711, 4712, 4716]);
+  expect(Number.isSafeInteger(chainSeed(Number.MAX_SAFE_INTEGER, 3))).toBe(true);
+});
 describe('holding the first picture of a chain', () => {
   const plan: ContinuityPlan = { enabled: true, session: 's', outputMode: 'segment', protect: true, overlapFrames: 39, steps: [{ id: 'a', seconds: 5, action: '', clipId: 'c1' }, { id: 'b', seconds: 5, action: 'x' }] };
   it('goes with every continued clip, never with the first take or an imported video', () => {

@@ -33,7 +33,7 @@ const image=withNodes(evidence,'DEAS_ImagePostprocessGate');
 const run=()=>screen.getByRole('button',{name:'Run'}) as HTMLButtonElement;
 
 test('off by default: no intent field, then the switch sends the values shown',async()=>{
- const {show}=await mount([sdxl],image,{steps:20});
+ const {show}=await mount([sdxl],image,{steps:20,checkpoint:sdxl.name});
  expect(planned()).not.toHaveProperty('multiPass');
  show();
  expect(field('enabled')!.checked).toBe(false);
@@ -56,7 +56,7 @@ test('off by default: no intent field, then the switch sends the values shown',a
 });
 test('the plan names the passes, and a backend without the gate blocks Run with the reason',async()=>{
  pick({});
- const {show}=await mount([sdxl],evidence,{steps:20});
+ const {show}=await mount([sdxl],evidence,{steps:20,checkpoint:sdxl.name});
  expect(planned().multiPass).toEqual({passes:3,steps:4,denoise:0.2});
  expect(document.querySelector('[data-plan-stage="multiPass"]')!.textContent).toContain('saved as Original');
  show();

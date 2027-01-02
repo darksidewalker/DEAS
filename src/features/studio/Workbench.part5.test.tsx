@@ -1832,7 +1832,7 @@ test('Chat cannot render while Generate is not on text-to-image, and says what t
  vi.mocked(scanModels).mockResolvedValue([{category:'checkpoints',name:'a.safetensors',path:'/m/a',family:'sdxl',size:1,info:null}]);
  const onChatStudio=vi.fn();
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}} onChatStudio={onChatStudio}/></I18nProvider>);
- await waitFor(()=>expect(onChatStudio).toHaveBeenLastCalledWith(expect.objectContaining({checkpoint:'a.safetensors',blocked:expect.stringContaining('Switch its pipeline to text-to-image')})));
+ await waitFor(()=>expect(onChatStudio).toHaveBeenCalledWith(/* an Image run without a picture goes back to text by itself */expect.objectContaining({checkpoint:'a.safetensors',blocked:expect.stringContaining('Switch its pipeline to text-to-image')})));
 });
 
 test('running jobs show a step-time estimate after two step updates and drop it on completion',async()=>{

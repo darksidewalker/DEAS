@@ -58,6 +58,8 @@ export function nextStep(plan:ContinuityPlan):{index:number;continuity:H3Continu
  const hold=sourceId&&plan.protect&&!(index===0&&plan.source?.kind==='video')?held(plan,index):undefined;
  return {index,continuity:{session:plan.session,sourceId:sourceId??'',...(index===0&&plan.source?.kind==='video'?{sourceKind:'video' as const}:{}),capture:true,action:plan.steps[index].action,outputMode:plan.outputMode,...(sourceId&&plan.overlapFrames!==undefined?{overlapFrames:plan.overlapFrames}:{}),...(sourceId&&plan.useReferences!==undefined?{useReferences:plan.useReferences}:{}),...(hold?{degradationProtection:hold}:{})}};
 }
+/** The seed of clip `index` of a chain whose seed is fixed: repeatable, but never the same noise twice. */
+export const chainSeed=(seed:number,index:number):number=>seed+index<=Number.MAX_SAFE_INTEGER?seed+index:seed+index-Number.MAX_SAFE_INTEGER;
 /** Context the protection was measured with; less is raised to it when it is switched on, more stays. */
 export const PROTECT_OVERLAP=39;
 export const withProtection=(plan:ContinuityPlan,on:boolean):ContinuityPlan=>{const next={...plan};if(on){next.protect=true;if((plan.overlapFrames??22)<PROTECT_OVERLAP)next.overlapFrames=PROTECT_OVERLAP;}else delete next.protect;return next;};

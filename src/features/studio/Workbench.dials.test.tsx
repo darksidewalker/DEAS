@@ -209,7 +209,7 @@ test('the rack dialog opens from the strip, edits the saved rows that Run sends,
  // First lane: a preset gives the constant row a curve; then an authored blend-step count.
  fireEvent.click(dialog.querySelector('[data-dial-tool="preset.rampIn"]')!);
  const steps=dialog.querySelector<HTMLInputElement>('[data-dial-steps]')!;
- expect([steps.placeholder,steps.max]).toEqual(['7','20']);
+ expect([steps.placeholder,steps.max]).toEqual(['10','30']);
  fireEvent.change(steps,{target:{value:'5'}});
  await waitFor(()=>expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.dials')!)[0]).toEqual({dial:motion,strength:1.5,on:true,time:{type:'keys',points:[[0,0],[1.5,1]],unit:'seconds',interp:'linear',steps:5}}));
  expect(captureStudioSettings()['studio.run.dials']).toHaveLength(2);
@@ -222,7 +222,7 @@ test('the rack dialog opens from the strip, edits the saved rows that Run sends,
  fireEvent.click(screen.getByRole('button',{name:'Run'}));
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
  const sent=vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as {steps:number;dials:DialRow[]};
- expect(sent.steps).toBe(20);
+ expect(sent.steps).toBe(30);
  expect(JSON.stringify(sent.dials)).toBe('[{"dial":"dials/h3_motion.safetensors","strength":1.5,"time":{"type":"keys","points":[[0,0],[1.5,1]],"unit":"seconds","interp":"linear","steps":5}},{"dial":"dials/sub/h3_calm.safetensors","strength":-0.5,"time":{"type":"keys","points":[[0,0.5],[1.5,1],[4,-2]],"unit":"seconds"}}]');
 });
 
@@ -358,8 +358,8 @@ test('without a time curve the continued step carries no frame count, as before'
 });
 
 test('a time-curve refusal blocks Run with its reason in the strip and the dialog until the curve is off; rows without a curve are not held',async()=>{
- // More blend steps than the job samples (20): native "time.steps (blend steps) cannot exceed the job's 20 sampler steps".
- const view=await mount([{dial:motion,strength:1.5,on:true},{dial:calm,strength:1,on:true,time:{...curve,steps:21}}]);
+ // More blend steps than the job samples (30): native "time.steps (blend steps) cannot exceed the job's 30 sampler steps".
+ const view=await mount([{dial:motion,strength:1.5,on:true},{dial:calm,strength:1,on:true,time:{...curve,steps:31}}]);
  view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);
  const run=()=>screen.getByRole('button',{name:'Run'}) as HTMLButtonElement;
  const reason='A time curve asks for more blend steps than the job has sampler steps.';
@@ -470,7 +470,7 @@ test('opening the Dials tab reads the dial catalog once; side labels, marks, a n
  fireEvent.click(screen.getByRole('button',{name:'Run'}));
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
  const sent=vi.mocked(runWorkbenchJob).mock.calls[0][1] as unknown as {steps:number;dials:DialRow[]};
- expect(sent.steps).toBe(20);
+ expect(sent.steps).toBe(30);
  expect(JSON.stringify(sent.dials)).toBe('[{"dial":"dials/h3_motion.safetensors","strength":1.5,"time":{"type":"keys","points":[[0,1],[5.1666,1]],"unit":"seconds","steps":6,"audio":"protect"}},{"dial":"dials/h3_look.safetensors","strength":4.5}]');
  expect(isDialRows(sent.dials)).toBe(true);
  // Reload reads again; leaving and reopening the tab does too.

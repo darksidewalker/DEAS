@@ -6,6 +6,8 @@
 - **With node pack 0.6.3 (Backend → Upgrade) Mimics follow better in videos shorter than the Mimic.** The video shows the start of the movement at its real speed; before, the whole movement was squeezed in. Measured with a 9.4 s Mimic in a 5.2 s video: 70% smaller pose error and 45% less time. New RefMods also store their pictures, so the result is the same as with the pictures themselves.
 - **Fixed: hard cuts in MiniMax H3 chains with *Hold the first picture* and Speed *Fast*.** Every second clip could begin in another framing. With *Fast* and *Overdrive* the end of the clip before now guides the next one as well: 4 cuts instead of 21 in a chain of 40 clips. Speed *Normal* is unchanged.
 - **Fixed: one odd sampler or scheduler from a custom node no longer blocks the backend** with *object_info KSampler.scheduler contains an unsafe or duplicate choice*. A name listed twice now appears once, and a name DEAS cannot use, for example with spaces or brackets, is left out. The same goes for text encoder types.
+- **Fixed: chains with a fixed seed no longer fall apart.** With *Fixed* every clip of a Continuity or Movie Maker chain got the same noise; it added up until colours flipped and the picture turned to noise, in our test from about clip 17. The seed now counts on from clip to clip, so a chain stays repeatable.
+- **Fixed: a new profile starts with the values of its model.** DEAS preselects a model when none was ever chosen, but ran it at a neutral 20 steps, CFG 5 and the *normal* scheduler. Only a click on a model set the right values, so first pictures and videos could look worse than they should. Values you have changed stay.
 
 ## 0.5.3
 

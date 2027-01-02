@@ -47,7 +47,7 @@ import { continuityRoleBlock, videoRoles, videoRoleBlock, videoRolePipeline, typ
 import { isMaskBlur, isMaskGrow, isNumber, isUnit, clamp } from './studioGuards';
 import { wizardDraft } from './wizardDraft';
 import { h3PlanKey, ltxPlanKey, splitContinuityPlans } from '../../lib/continuityPlans';
-import { chainModeFamily, defaultPlan, isContinuityPlan, nextStep, protectNodes, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
+import { chainModeFamily, chainSeed, defaultPlan, isContinuityPlan, nextStep, protectNodes, type ContinuityPlan, type ModeFamily } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
 import { defaultMultiPass, fromMultiPass, multiPassBlock } from '../../lib/multiPass';
 import { LyingSigmaControls } from './LyingSigmaControls';
@@ -1221,7 +1221,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const target=only?upWithin(only.size):up(outputSize);
   const refinePass=post&&!h3Image&&!isVideo;
   if((refinePass||only)&&!validCanvas(target)){setError(t('studio.run.resolution.invalid'));return;}
-  const capturedSeed=seedMode==='random'?rollSeed():seed;
+  // The same noise in every clip of a chain adds up until the picture breaks (docs/VERIFICATION.md): a fixed seed counts on from clip to clip.
+  const capturedSeed=seedMode==='random'?rollSeed():step&&isVideo&&!only?chainSeed(seed,step.index+(plan.source?1:0)):seed;
   const prefix=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:(isMusic||audioOnly)&&!only?'audio':isVideo&&!only?'video':'image',seed:capturedSeed,model:checkpoint});
   const naming=movieOutput(prefix,isVideo&&!only?movieStem(step?.index):undefined,capturedSeed);
   if(naming===null){setError(t('studio.run.opt.outputNaming.invalid'));return;}
@@ -2156,9 +2157,23 @@ const promptTools=forgeContext&&<>
    firstPeople:media?framePeople[media.src]:undefined,lastPeople:lastFrame?framePeople[lastFrame.src]:undefined,
   });
  },[referenceDraftKey,loadedReferenceDraft,referenceDraftKind,historyDraft,pipeline,media,imageRefs,lastFrame,sourceVideo,lastOnlySrc,refs,refmods,framePeople]);
- const startingSettings=(m:LocalModel,seedNegative=false)=>{setLyingSigma({...defaultLyingSigma});setResolution('model');const profile=aceMusicProfile(m.family);if(profile){setAceProfilePref(JSON.stringify([m.path,m.family]));setMusicAce({...defaultAceSettings,shift:profile.shift});setAceDuration(normalizeAceDuration(120,m.family));}const d=profile??familyOf(m)?.defaults;if(d){if('width' in d){setWidth(d.width);setHeight(d.height);}setSteps(d.steps);setCfg(d.cfg);setSampler(d.sampler);setScheduler(d.scheduler);const variant=m.family?modelVariant(m.family,m.name):undefined;const vd=variant?familyOf(m)?.variants?.find(x=>x.id===variant.id)?.defaults:undefined;if(vd){if(vd.steps)setSteps(vd.steps);if(vd.cfg!==undefined)setCfg(vd.cfg);if(vd.sampler)setSampler(vd.sampler);if(vd.scheduler)setScheduler(vd.scheduler);}if(variant?.id==='rapid')setMossSkip('');if(seedNegative&&variant?.id!=='rapid'&&'negative' in d&&typeof d.negative==='string'&&!negative.trim())setNegative(d.negative);}};
+ /** Steps, CFG, sampler and scheduler of the family, or of the variant the file name tells (a turbo merge). */
+ const startingSampling=(m:LocalModel,d:{steps:number;cfg:number;sampler:string;scheduler:string})=>{
+  const variant=m.family?modelVariant(m.family,m.name):undefined,v={...d,...(variant?familyOf(m)?.variants?.find(x=>x.id===variant.id)?.defaults:undefined)};
+  setSteps(v.steps||d.steps);setCfg(v.cfg??d.cfg);setSampler(v.sampler||d.sampler);setScheduler(v.scheduler||d.scheduler);return variant;
+ };
+ const startingSettings=(m:LocalModel,seedNegative=false)=>{setLyingSigma({...defaultLyingSigma});setResolution('model');const profile=aceMusicProfile(m.family);if(profile){setAceProfilePref(JSON.stringify([m.path,m.family]));setMusicAce({...defaultAceSettings,shift:profile.shift});setAceDuration(normalizeAceDuration(120,m.family));}const d=profile??familyOf(m)?.defaults;if(d){if('width' in d){setWidth(d.width);setHeight(d.height);}const variant=startingSampling(m,d);if(variant?.id==='rapid')setMossSkip('');if(seedNegative&&variant?.id!=='rapid'&&'negative' in d&&typeof d.negative==='string'&&!negative.trim())setNegative(d.negative);}};
  // A new or corrected variant gets its own profile; persisted overrides keep their binding.
  useLayoutEffect(()=>{if(aceProfile&&model&&aceProfilePref!==JSON.stringify([model.path,model.family])){startingSettings(model);setCheckpoint(model.name);setModelIdentity(identity(model));}},[aceProfile?.version,model?.path,model?.family,aceProfilePref]);
+ /**
+  * Without a saved choice the first usable model is preselected. Nobody picked it, so it never got its starting values: a new profile
+  * ran every model at the neutral 20 steps on *normal*. They are given once, unless somebody
+  * has changed one of the four; nothing else is touched.
+  */
+ useLayoutEffect(()=>{
+  if(beginner||checkpointPref||!model||project||historyDraft||isMusic||!familyOf(model)?.defaults||steps!==20||cfg!==5||sampler!=='euler'||scheduler!=='normal')return;
+  startingSampling(model,familyOf(model)!.defaults!);
+ },[beginner,checkpointPref,model?.path,project?.id,historyDraft]);
  const seedPreferenceKeys=['studio.run.seed','studio.run.seedMode','studio.run.wildcardPackSeed','studio.run.wildcardSeedMode'];
  const switchDraft=(p:Pipeline,m:LocalModel,defaults=false,keepSource=false,keepPrompts=false)=>{
   setMovieFiles(undefined);

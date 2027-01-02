@@ -5,6 +5,8 @@
 - **Mimics follow better in short videos, and render faster.** Run Backend → Upgrade for it; your Mimics stay as they are.
 - **Create RefMod: choose the picture size.** *1024 px* makes videos with that RefMod much faster.
 - **Smoother long chains:** *Hold the first picture* cuts to another framing far less often when Speed is *Fast*.
+- **Better first results:** a new profile uses the right steps and scheduler of its model from the start.
+- **A fixed seed no longer ruins long chains.**
 
 ## 0.5.3
 

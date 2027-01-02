@@ -95,6 +95,7 @@ test('issue #80: with Continuity active a plain Run captures its checkpoint as a
 test('issue #84: a Continuity step whose job is briefly unknown keeps waiting and still pins its clip',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'s84',outputMode:'segment',source:{clipId:'take1',endpoint:evidence.baseUrl,frames:124},steps:[{id:'one',seconds:5,action:'walks'},{id:'two',seconds:5,action:'stops'}]}));
+ localStorage.setItem('deas.pref.studio.run.seed','42');localStorage.setItem('deas.pref.studio.run.seedMode','"fixed"');
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
  vi.mocked(scanModels).mockResolvedValue([{category:'diffusion_models',name:'h3.safetensors',family:'minimax-h3'},{category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors'},{category:'vae',name:'minimax_h3_video_vae_fp16.safetensors'},{category:'vae',name:'minimax_h3_audio_vae_fp32.safetensors'}].map(m=>({...m,path:'/m/'+m.name,size:1,info:null})));
  const job=heldJob('j84','queued',evidence.baseUrl);
@@ -109,13 +110,17 @@ test('issue #84: a Continuity step whose job is briefly unknown keeps waiting an
  const dialog=screen.getByRole('dialog',{name:'Continuity'});
  fireEvent.click(dialog.querySelector('[data-cont-run]')!);
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ // A fixed seed counts on: the clip after the picked one never gets the same noise again.
+ expect(vi.mocked(runWorkbenchJob).mock.calls[0][1].seed).toBe(43);
  await waitFor(()=>expect(dialog.querySelector('.wb-cont-state')!.textContent).toContain('take2'),{timeout:8000});
  // Preferences are stored in an effect after the visible update.
  await waitFor(()=>expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps[0]).toMatchObject({clipId:'take2',jobId:'j84'}));
  await waitFor(()=>expect(dialog.querySelector<HTMLButtonElement>('[data-cont-run]')!.disabled).toBe(false));
  expect(dialog.querySelectorAll('.wb-cont-state')[1].textContent).not.toContain('Running');
+ fireEvent.click(dialog.querySelector('[data-cont-run]')!);
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(2));
+ expect(vi.mocked(runWorkbenchJob).mock.calls[1][1].seed).toBe(44);expect(localStorage.getItem('deas.pref.studio.run.seed')).toBe('42');
 });
-
 test('LTX Continuity: a plain Run captures a new take, a planner step pins the checkpoint tail and sends overlap + new frames',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,steps:[]}));
@@ -2551,6 +2556,7 @@ test('IPC fixture: Load models → pick LoRA → Run prepares and submits one in
 
 test('an Upscale-alone output restores the generation from its source upload, its own aspect and components, and the Upscale pass',async()=>{
  const krea=[{category:'diffusion_models',name:'Krea2/k.safetensors',family:'krea-2'},{category:'loras',name:'Krea2/style.safetensors',family:'krea-2'},{category:'text_encoders',name:'qwen3vl_4b_bf16.safetensors'},{category:'vae',name:'QwenImage/qwen_image_vae.safetensors'}].map(m=>({...m,path:'/m/'+m.name,size:1,info:null}));
+ localStorage.setItem('deas.pref.studio.run.checkpoint','"Krea2/k.safetensors"');
  vi.mocked(scanModels).mockResolvedValue(krea);
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
  const shared=(prompt:string,seed:number,latent:unknown)=>({'1':{class_type:'UNETLoader',inputs:{unet_name:'Krea2/k.safetensors',weight_dtype:'default'}},C:{class_type:'CLIPLoader',inputs:{clip_name:'qwen3vl_4b_bf16.safetensors',type:'krea2'}},
@@ -2581,6 +2587,7 @@ test('an Upscale-alone output restores the generation from its source upload, it
 test('Use these settings changes only what must change: the current resolution mode stays when it yields the size, a non-Auto component is set and opens All files only for its own slot',async()=>{
  const krea=[{category:'diffusion_models',name:'Krea2/k.safetensors',family:'krea-2'},{category:'text_encoders',name:'qwen3vl_4b_bf16.safetensors'},{category:'text_encoders',name:'custom_te.safetensors'},
   {category:'vae',name:'QwenImage/qwen_image_vae.safetensors'},{category:'vae',name:'wan_2.1_vae.safetensors'}].map(m=>({...m,path:'/m/'+m.name,size:1,info:null}));
+ localStorage.setItem('deas.pref.studio.run.checkpoint','"Krea2/k.safetensors"');
  vi.mocked(scanModels).mockResolvedValue(krea);
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
  localStorage.setItem('deas.pref.studio.run.resolution','"model"');localStorage.setItem('deas.pref.studio.run.aspect','"1:1"');localStorage.setItem('deas.pref.studio.run.width','640');localStorage.setItem('deas.pref.studio.run.height','480');
