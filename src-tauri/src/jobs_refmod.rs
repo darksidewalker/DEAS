@@ -17,6 +17,11 @@ pub use mimic::{native_mimic_check, native_mimic_figures, native_mimic_marks, na
 
 pub(super) const CONCEPTS: [&str; 5] = ["generic", "identity", "style", "motion", "audio"];
 const OUTPUT: &str = "refmod";
+/// Short edge pictures are scaled down to; without it the node keeps up to 2048 px (node pack 0.6.3).
+const PICTURE_SIZES: [&str; 2] = ["1536", "1024"];
+/// Shown translated by the form.
+const NEEDS_PICTURE_SIZE: &str =
+    "REFMOD_PICTURE_SIZE: the DaSiWa node pack is older than 0.6.3; use Backend → Upgrade";
 
 /// Empty = the node picks a unique `director-<uuid>` name. Stricter than the node's own check on purpose.
 fn bundle_name(n: &str) -> bool {
@@ -58,13 +63,14 @@ fn lane_flags(media: &[Value]) -> (bool, bool) {
     )
 }
 
-/// `request`: `{name?, description?, conceptType?, media:[H3 media item + description?], refmods:[name], vae?, audioVae?}`.
+/// `request`: `{name?, description?, conceptType?, pictureSize?, media:[H3 media item + description?], refmods:[name], vae?, audioVae?}`.
 pub(crate) fn compile(r: &Value, request_id: &str) -> Result<Value, String> {
     let o = r.as_object().ok_or("Invalid RefMod request")?;
     let known = [
         "name",
         "description",
         "conceptType",
+        "pictureSize",
         "media",
         "refmods",
         "vae",
@@ -87,6 +93,10 @@ pub(crate) fn compile(r: &Value, request_id: &str) -> Result<Value, String> {
         .unwrap_or_default();
     if !CONCEPTS.contains(&concept) {
         return Err("Invalid RefMod concept type".into());
+    }
+    let size = o.get("pictureSize");
+    if size.is_some_and(|s| !s.as_str().is_some_and(|s| PICTURE_SIZES.contains(&s))) {
+        return Err("Invalid RefMod picture size".into());
     }
     let media = o
         .get("media")
@@ -124,6 +134,9 @@ pub(crate) fn compile(r: &Value, request_id: &str) -> Result<Value, String> {
             .filter(|v| comfy_model_name(v))
     };
     let mut inputs = json!({"request_id":request_id,"name":name,"description":description,"concept_type":concept});
+    if let Some(size) = size {
+        inputs["picture_size"] = size.clone();
+    }
     let mut graph = json!({});
     for (needed, key, input, node) in [
         (visual, "vae", "vae", "V"),
@@ -506,6 +519,10 @@ async fn fill_h3_vaes(base: &reqwest::Url, mut request: Value, models: Option<&P
     request
 }
 
+fn offers_picture_size(node: &Value) -> bool {
+    node["input"]["optional"].get("picture_size").is_some()
+}
+
 /// Queue the export; the prompt runs in the backend's normal queue.
 #[tauri::command]
 pub async fn native_h3_refmod_submit(
@@ -530,6 +547,14 @@ pub async fn refmod_submit_inner(
     let base = crate::validate_base_url(&base_url)?;
     let request = fill_h3_vaes(&base, request, models_dir.as_deref().map(Path::new)).await;
     let graph = compile(&request, &uuid::Uuid::new_v4().to_string())?;
+    if graph[OUTPUT]["inputs"].get("picture_size").is_some() {
+        // ComfyUI ignores an input a node does not know: an older pack would save the full size unnoticed.
+        let node = "DaSiWaH3RefModExport";
+        let (_, info) = request_json(&base, &format!("object_info/{node}"), None).await?;
+        if !offers_picture_size(&info[node]) {
+            return Err(NEEDS_PICTURE_SIZE.into());
+        }
+    }
     enqueue(&base, graph, "export").await
 }
 

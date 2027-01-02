@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18nProvider';
-import { cancelRefMod, refModStatus, submitRefMod, type RefModConcept, type RefModCreated } from '../../lib/jobs';
+import { cancelRefMod, refModStatus, submitRefMod, type RefModConcept, type RefModCreated, type RefModPictureSize } from '../../lib/jobs';
 import { slotsOf, referenceKey, type VideoRef } from './ReferencesPanel';
 
 const concepts:RefModConcept[]=['generic','identity','style','motion','audio'];
@@ -15,7 +15,7 @@ export type RefModBackend=Pick<RefModCreateProps,'vae'|'audioVae'|'vaes'|'audioV
 /** Director *Create RefMod*: encodes the checked references into one new file in `models/refmods`. References and prompt stay unchanged. */
 export function RefModCreate({endpoint,refs,tags,saved,vae,audioVae,vaes=[],audioVaes=[],modelsDir,upload,onSaved}:RefModCreateProps){
  const {t}=useI18n();
- const [name,setName]=useState(''),[concept,setConcept]=useState<RefModConcept>('generic'),[description,setDescription]=useState('');
+ const [name,setName]=useState(''),[concept,setConcept]=useState<RefModConcept>('generic'),[description,setDescription]=useState(''),[size,setSize]=useState<RefModPictureSize|''>('');
  // Like the Director, every row starts checked; descriptions default to the reference's own description.
  const [picked,setPicked]=useState(()=>refs.map(()=>true)),[pickedSaved,setPickedSaved]=useState(()=>saved.map(()=>true));
  const [notes,setNotes]=useState(()=>refs.map(r=>r.description||r.instructions||''));
@@ -23,6 +23,7 @@ export function RefModCreate({endpoint,refs,tags,saved,vae,audioVae,vaes=[],audi
  const prompt=useRef(''),alive=useRef(true);
  useEffect(()=>()=>{alive.current=false;},[]);
  const chosen=refs.filter((_,i)=>picked[i]);
+ const pictures=chosen.some(r=>r.item.media==='image');
  const visual=chosen.some(r=>r.item.media==='image'||(r.item.media==='video'&&r.mediaMode!=='audio'));
  const sound=chosen.some(r=>r.item.media==='audio'||(r.item.media==='video'&&r.mediaMode!=='video'));
  // An explicit choice always wins; an unchosen lane takes the pipeline's own matching file — the same
@@ -40,7 +41,7 @@ export function RefModCreate({endpoint,refs,tags,saved,vae,audioVae,vaes=[],audi
    const media=chosen.map((r,i)=>({type:r.item.media as 'image'|'video'|'audio',file:files[i],slot:slots[i],...(r.item.media==='video'?{mediaMode:r.mediaMode??'video'}:{}),
     ...(r.item.media!=='image'&&r.trimStart!==undefined?{trimStart:r.trimStart}:{}),...(r.item.media!=='image'&&r.trimEnd!==undefined?{trimEnd:r.trimEnd}:{}),
     ...(notes[indices[i]].trim()?{description:notes[indices[i]].trim()}:{})}));
-   const {promptId}=await submitRefMod(endpoint,{name:name.trim(),description:description.trim(),conceptType:concept,media,refmods:saved.filter((_,i)=>pickedSaved[i]),...(visual?{vae:useVae}:{}),...(sound?{audioVae:useAudioVae}:{})},modelsDir);
+   const {promptId}=await submitRefMod(endpoint,{name:name.trim(),description:description.trim(),conceptType:concept,...(pictures&&size?{pictureSize:size}:{}),media,refmods:saved.filter((_,i)=>pickedSaved[i]),...(visual?{vae:useVae}:{}),...(sound?{audioVae:useAudioVae}:{})},modelsDir);
    prompt.current=promptId;
    for(;;){
     if(!alive.current)return;
@@ -52,13 +53,14 @@ export function RefModCreate({endpoint,refs,tags,saved,vae,audioVae,vaes=[],audi
     setPhase(s.state);
     await new Promise(resolve=>setTimeout(resolve,1000));
    }
-  }catch(e){if(alive.current){setError(e instanceof Error?e.message:String(e));setPhase('failed');}}
+  }catch(e){if(alive.current){const text=e instanceof Error?e.message:String(e);setError(text.startsWith('REFMOD_PICTURE_SIZE')?t('studio.run.video.refmodPictureSizeUpgrade'):text);setPhase('failed');}}
  }
  const cancel=()=>{if(prompt.current)cancelRefMod(endpoint,prompt.current).catch(e=>{if(alive.current)setError(e instanceof Error?e.message:String(e));});};
  return <div className="refmod-create" data-refmod-create-form>
   <p className="media-help">{t('studio.run.video.refmodCreateHint')}</p>
   <label><span>{t('studio.run.video.refmodName')}</span><input type="text" data-refmod-name maxLength={120} placeholder={t('studio.run.video.refmodNameAuto')} value={name} disabled={locked} onChange={e=>setName(e.target.value)}/></label>
   <label><span>{t('studio.run.video.refmodConcept')}</span><select data-refmod-concept value={concept} disabled={locked} onChange={e=>setConcept(e.target.value as RefModConcept)}>{concepts.map(c=><option key={c} value={c}>{t(`studio.run.video.refmodConcept.${c}`)}</option>)}</select></label>
+  {pictures&&<label title={t('studio.run.video.refmodPictureSizeHint')}><span>{t('studio.run.video.refmodPictureSize')}</span><select data-refmod-picture-size value={size} disabled={locked} onChange={e=>setSize(e.target.value as RefModPictureSize|'')}><option value="">{t('studio.run.video.refmodPictureSize.full')}</option><option value="1536">{'1536 px'}</option><option value="1024">{t('studio.run.video.refmodPictureSize.small')}</option></select></label>}
   <label><span>{t('studio.run.video.refmodBundleDescription')}</span><textarea data-refmod-description maxLength={4000} value={description} disabled={locked} onChange={e=>setDescription(e.target.value)}/></label>
   <ul className="refmod-create-members">
    {refs.map((r,i)=><li key={referenceKey(r,i)}>

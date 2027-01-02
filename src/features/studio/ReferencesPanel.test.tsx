@@ -329,6 +329,17 @@ test('Create RefMod uploads the checked references, submits one export with Dire
  await waitFor(()=>expect(screen.getByRole('combobox',{name:'RefMods'})).toHaveProperty('value','hero'));
  expect(screen.getByRole('button',{name:'Create'}).hasAttribute('disabled')).toBe(true);
 });
+test('Create RefMod sends a chosen picture size and asks for the upgrade when the node pack is too old',async()=>{
+ vi.mocked(invoke).mockImplementation(async c=>{if(c==='native_h3_refmod_submit')throw new Error('REFMOD_PICTURE_SIZE: the DaSiWa node pack is older than 0.6.3; use Backend → Upgrade');});
+ createPanel();
+ fireEvent.change(screen.getByRole('combobox',{name:'Picture size'}),{target:{value:'1024'}});
+ fireEvent.click(screen.getByRole('button',{name:'Create'}));
+ expect((await screen.findByRole('alert')).textContent).toBe('A smaller picture size needs a newer node pack: Backend → Upgrade. Or choose Full.');
+ expect(vi.mocked(invoke).mock.calls.find(c=>c[0]==='native_h3_refmod_submit')![1]).toMatchObject({request:{pictureSize:'1024'}});
+ // Only pictures are scaled: without one the choice disappears and is not sent.
+ fireEvent.click(screen.getByRole('checkbox',{name:/a\.png$/}));
+ expect(screen.queryByRole('combobox',{name:'Picture size'})).toBeNull();
+});
 test('Create RefMod names a missing H3 VAE instead of submitting',()=>{
  createPanel({vae:''});
  const create=screen.getByRole('button',{name:'Create'});

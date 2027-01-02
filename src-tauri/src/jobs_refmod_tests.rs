@@ -178,6 +178,48 @@ fn compiles_one_export_node_with_the_director_item_contract() {
 }
 
 #[test]
+fn a_picture_size_reaches_the_node_only_when_chosen() {
+    let mut r = request();
+    assert!(compile(&r, "x").unwrap()[OUTPUT]["inputs"]
+        .get("picture_size")
+        .is_none());
+    r["pictureSize"] = json!("1024");
+    assert_eq!(
+        compile(&r, "x").unwrap()[OUTPUT]["inputs"]["picture_size"],
+        "1024"
+    );
+    for bad in [json!("64"), json!(1024), json!(null)] {
+        r["pictureSize"] = bad;
+        assert_eq!(compile(&r, "x").unwrap_err(), "Invalid RefMod picture size");
+    }
+}
+
+/// An older pack would ignore the size and save the full one; the form asks for the upgrade instead.
+#[tokio::test]
+async fn an_older_node_pack_refuses_a_picture_size_before_anything_is_queued() {
+    let node = |optional: Value| json!({"input":{"optional":optional}});
+    assert!(offers_picture_size(&node(
+        json!({"picture_size":[["Full", "1536", "1024"]]})
+    )));
+    let old = json!({"DaSiWaH3RefModExport":node(json!({"vae":["VAE"]}))}).to_string();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let count = queued.clone();
+    let (base, task) = crate::jobs::tests::server(move |path, _| {
+        if path.starts_with("POST ") {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        (200, old.clone())
+    })
+    .await;
+    let mut r = request();
+    r["pictureSize"] = json!("1024");
+    let error = refmod_submit_inner(base, r, None).await.unwrap_err();
+    assert_eq!(error, NEEDS_PICTURE_SIZE);
+    assert_eq!(queued.load(Ordering::SeqCst), 0);
+    task.abort();
+}
+
+#[test]
 fn loads_only_the_vaes_the_selection_needs() {
     let mut r = request();
     r["media"] = json!([{"type":"image","file":"deas-inputs/a.png","slot":0}]);

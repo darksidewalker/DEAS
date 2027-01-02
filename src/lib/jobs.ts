@@ -168,7 +168,9 @@ export interface RefModEntry { name: string; kinds: ('image' | 'video' | 'audio'
 export const readRefMods = (baseUrl: string): Promise<RefModEntry[]> => native('native_h3_refmods', { baseUrl });
 /** Director *Create RefMod*: an isolated `DaSiWaH3RefModExport` prompt, not a Workbench job. Files are this app's uploads (`deas-inputs/…`). */
 export type RefModConcept = 'generic' | 'identity' | 'style' | 'motion' | 'audio';
-export interface RefModCreateRequest { name: string; description: string; conceptType: RefModConcept; media: (H3Media & { description?: string })[]; refmods: string[]; vae?: string; audioVae?: string }
+/** Short edge pictures are scaled down to; absent = up to 2048 px. */
+export type RefModPictureSize = '1536' | '1024';
+export interface RefModCreateRequest { name: string; description: string; conceptType: RefModConcept; pictureSize?: RefModPictureSize; media: (H3Media & { description?: string })[]; refmods: string[]; vae?: string; audioVae?: string }
 export interface RefModCreated { name: string; members: number; counts: { image: number; video: number; audio: number }; warnings: string[] }
 export type RefModExportState = { state: 'queued' | 'running' | 'cancelled' | 'missing' } | { state: 'done'; result: RefModCreated } | { state: 'failed'; error: string };
 export const submitRefMod = (baseUrl: string, request: RefModCreateRequest, modelsDir?: string): Promise<{ promptId: string }> => native('native_h3_refmod_submit', { baseUrl, request, modelsDir });
