@@ -17,7 +17,18 @@ export interface VideoStages {
  faceRefine?:H3FaceRefineBlock|null;
  /** `null` = a DEAS graph without a post stage. */
  videoPost?:VideoPost|null;
+ /** RelayVSR of `videoPost` without its ×2/×4: that is a property of the files, so whoever has their inventory completes it (`withRelayScale`). */
+ relayVsr?:RelayFiles;
 }
+export type RelayFiles=Omit<NonNullable<VideoPost['relayVsr']>,'scale'>;
+type RelayInventory={readonly models:readonly {readonly name:string;readonly scale:number}[];readonly vaes:readonly {readonly name:string;readonly scale:number}[]};
+/** The stage, when both files are here and their headers agree on the scale. */
+export function withRelayScale(files:RelayFiles,inventory:RelayInventory|undefined):VideoPost['relayVsr'] {
+ const scaleOf=(list:RelayInventory['models']|undefined,name:string)=>list?.find(f=>normalized(f.name)===normalized(name))?.scale;
+ const scale=scaleOf(inventory?.models,files.model);
+ return (scale===2||scale===4)&&scaleOf(inventory?.vaes,files.vae)===scale?{scale,...files}:undefined;
+}
+const normalized=(name:string)=>name.replaceAll('\\','/');
 type Node={class_type?:unknown;inputs?:unknown};
 type Inputs=Record<string,unknown>;
 const num=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:undefined;
@@ -116,8 +127,10 @@ export function videoStages(graph:Record<string,unknown>,samplerKey:string,model
   const scaler=stream?.upscale_model??stage('videoPost.upscaleModel','ImageUpscaleWithModel')?.inputs.upscale_model;
   if(scaler!==undefined)post.upscaleModel=linked(scaler,'UpscaleModelLoader')?.model_name??null;
   const relay=stage('videoPost.relayVsr','VSRDecode')?.inputs;
-  // Its ×2/×4 is a property of the files, not of the graph.
-  if(relay||stream?.relay_model!==undefined)skipped.push('videoPost.relayVsr');
+  if(relay||stream?.relay_model!==undefined){
+   skipped.push('videoPost.relayVsr');
+   stages.relayVsr=relay?relayOf(relay):relayFiles(stream?.relay_model,stream?.relay_vae,stream?.relay_detail,stream?.relay_memory_saver!==false);
+  }
   const rtx=stage('videoPost.rtx','DaSiWa_RTX_UpscalerRefiner')?.inputs;
   if(rtx){
    post.rtx={...(rtx.denoise===true?{denoise:rtx.denoise_quality}:{}),...(rtx.deblur===true?{deblur:rtx.deblur_quality}:{}),...(rtx.upscale!=='Off'?{upscale:{mode:rtx.upscale,quality:rtx.upscale_quality,scale:rtx.scale}}:{}),...(rtx.chunking===true?{chunkFrames:rtx.chunk_frames}:{})};
@@ -129,6 +142,15 @@ export function videoStages(graph:Record<string,unknown>,samplerKey:string,model
   if(!Object.keys(post).length)return ours&&skipped.length===before?null:undefined;
   if(isVideoPost(post))return post;
   skipped.push('videoPost');return undefined;
+ }
+ function relayOf(decode:Inputs):RelayFiles|undefined {
+  // Loader → [memory saver] → one-step sampler → decoder, as `jobs_video_post.rs::relay_vsr` emits it.
+  const sampled=linked(decode.samples,'KSampler')?.model,saver=linked(sampled,'DaSiWa_RelayVSRMemorySaver');
+  return relayFiles(saver?.model??sampled,decode.vae,decode.detail,!!saver);
+ }
+ function relayFiles(loader:unknown,decoder:unknown,detail:unknown,memorySaver:boolean):RelayFiles|undefined {
+  const files={model:linked(loader,'UNETLoader')?.unet_name,vae:linked(decoder,'VAELoader')?.vae_name,...(detail===1?{}:{detail}),...(memorySaver?{}:{memorySaver})};
+  return isVideoPost({relayVsr:{scale:2,...files}})?files as RelayFiles:undefined;
  }
  function derope(key:string,p:Inputs):DeropeBlock|undefined {
   // Prepare (preset) → a second sampler on its latent (strength, LoRA) → Recover (background).

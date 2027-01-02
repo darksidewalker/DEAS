@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generationSettings, imageMetadataRows, parseMetadataJson } from '../src/lib/imageMetadata.ts';
+import { withRelayScale } from '../src/lib/videoMetadata.ts';
 import { readFileSync } from 'node:fs';
 import { compileRecipe, type DiagnosticImageIntentV1 } from '../src/lib/execution.ts';
 
@@ -153,9 +154,17 @@ test('compiled H3 video graphs give back the shifts, files, options and every st
   assert.deepEqual(found.skipped,['video.intent'],name);
  }
 });
-test('compiled Wan and streamed LTX graphs give back their second model and post stages; RelayVSR is named, not guessed',()=>{
- const {intent:{wan},graph}=stages.wan,w=videoOf(graph);
- assert.deepEqual(w.video,{shiftHigh:wan.shiftHigh,shiftLow:wan.shiftLow,refinerStep:wan.refinerStep,lowModel:wan.lowModel});
+test('compiled Wan and streamed LTX graphs give back their second model and post stages; RelayVSR lacks only the scale of its files',()=>{
+ const {intent:{wan,videoPost},graph}=stages.wan,w=videoOf(graph),{scale,...files}=videoPost.relayVsr;
+ assert.deepEqual(w.video,{shiftHigh:wan.shiftHigh,shiftLow:wan.shiftLow,refinerStep:wan.refinerStep,lowModel:wan.lowModel,relayVsr:files});
+ const inventory=(model:number,vae=model)=>({models:[{name:files.model,scale:model}],vaes:[{name:files.vae,scale:vae}]});
+ assert.deepEqual(withRelayScale(files,inventory(scale)),videoPost.relayVsr);
+ for(const unknown of [undefined,inventory(3),inventory(2,4),{...inventory(scale),vaes:[]}])assert.equal(withRelayScale(files,unknown),undefined);
+ // The streamed saver holds the same loaders itself; a file the wiring does not name stays open.
+ const streamed=structuredClone(graph);for(const key of ['RVC','RVD','RVK','RVS'])delete streamed[key];
+ streamed['7']={class_type:'DEAS_VideoPostStreamSave',inputs:{images:['6',0],relay_model:['RVM',0],relay_vae:['RVV',0],relay_detail:0.75,relay_memory_saver:false}};
+ assert.deepEqual(videoOf(streamed).video?.relayVsr,{...files,detail:0.75,memorySaver:false});
+ streamed['7'].inputs.relay_vae='loose';assert.equal(videoOf(streamed).video?.relayVsr,undefined);
  assert.deepEqual(w.skipped,['video.intent','videoPost.relayVsr']);
  assert.deepEqual(videoOf(stages.ltx.graph).video,{videoPost:stages.ltx.intent.videoPost});
 });

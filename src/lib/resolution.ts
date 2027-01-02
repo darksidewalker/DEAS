@@ -78,6 +78,15 @@ export function inpaintCanvas(source:Size,grid:number):Size{
  const above=to(Math.ceil);
  return validCanvas(above)?above:to(Math.floor);
 }
+/**
+ * An unscaled edit of a picture that is not on the model's grid: the canvas it is padded to, when the picture can be saved at its own size
+ * (`exact_size.rs` pads the same rim the savers cut off). Undefined = on the grid already, an odd edge, or beyond the limits.
+ */
+export function paddedCanvas(source:Size,grid:number):Size|undefined{
+ const to=(n:number)=>Math.ceil(n/grid)*grid,canvas={width:to(source.width),height:to(source.height)};
+ const even=[source.width,source.height].every(n=>n>=16&&n%2===0);
+ return even&&validCanvas(canvas)&&(canvas.width!==source.width||canvas.height!==source.height)?canvas:undefined;
+}
 /** Fit can produce a smaller canvas; crop/pad fill it. Auto only downsizes inputs over the 2048px short-edge cap. Sizes snap down to the model grid. */
 export function scaleInput(mode:ScalingMode,source:Size,target:Size,grid=16):{size:Size;resize?:InputResize}{
  const down=(n:number)=>Math.max(grid,Math.floor(n/grid)*grid);

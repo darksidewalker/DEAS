@@ -4142,7 +4142,9 @@ impl Jobs {
             }
             if intent.get("exactSize").is_some() {
                 crate::exact_size::apply(&mut graph, &intent);
-                if !allow["nodes"].as_array().is_some_and(|n| n.contains(&json!(crate::exact_size::NODE))) {
+                let listed = |node: &str| allow["nodes"].as_array().is_some_and(|n| n.contains(&json!(node)));
+                let pads = graph.get("XS9").is_some();
+                if !listed(crate::exact_size::NODE) || pads && !listed(crate::exact_size::SOURCE_NODE) {
                     return Err("Exact output size needs the updated DEAS savers. Restart the backend once to install them, or turn Exact size off".into());
                 }
             }
@@ -5645,6 +5647,7 @@ pub(crate) fn check_input_canvas(
             ));
         }
     }
+    crate::exact_size::source_fits(intent, (width, height))?;
     if !canvas_pixels_ok(width, height) {
         return Err(format!(
             "Input pixel limit exceeded: the placed input reads {width}x{height} against the 16.7M canvas law (the stock pixel limit)"

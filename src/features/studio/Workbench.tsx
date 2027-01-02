@@ -100,6 +100,7 @@ import type { ForgeCanvasContext, ForgeSendCanvas } from '../../lib/forgeCanvas'
 import { generationDuration } from './generationDuration';
 import { formatEta, observeStep, stepRemaining, type StepEta } from './stepEta';
 import { generationSettings, readImageMetadata, type GenerationSettings } from '../../lib/imageMetadata';
+import { withRelayScale } from '../../lib/videoMetadata';
 import { movieOutput, namingOptions, outputNamingTemplate, outputPrefix } from '../../lib/outputNaming';
 import { useVideoStart } from '../../lib/videoStart';
 import { OptionsPanel, defaultOptions, isOptionsPref, parseSigmas, runOptions } from './OptionsPanel';
@@ -118,7 +119,7 @@ import { useContinuityRunner } from './useContinuityRunner';
 import { imageIntent, musicIntent, videoIntent } from './workbenchIntents';
 import { isSpeed, speedFamilies, speedNodes, speedOf, speedPlan, speedText, speeds } from '../../lib/overdrive';
 import { AspectPicker, resolutionLabel } from './AspectPicker';
-import { aspects, aspectOf, exactResolutions, exactTarget, namedResolutions, savedSize, scalingModes, canvasSize, scaleInput, inpaintCanvas, validCanvas, validSource, type Size, type ScalingMode } from '../../lib/resolution';
+import { aspects, aspectOf, exactResolutions, exactTarget, namedResolutions, savedSize, scalingModes, canvasSize, scaleInput, inpaintCanvas, paddedCanvas, validCanvas, validSource, type Size, type ScalingMode } from '../../lib/resolution';
 import { Sam3Controls, samTargets } from './Sam3Controls';
 import { FaceRefineControls, Sam3VideoControls, type FaceRefineSettings } from './Sam3VideoControls';
 import { isSam3VideoIntent, sam3VideoNodes, type Sam3VideoMaskIntentV1, isSam3Intent, type Sam3MaskIntentV1, faceRefineNodes, faceRefineStillNodes, faceRefineStreamNodes, isFaceRefineBlock, type H3FaceRefineBlock, type H3FaceRefineIntentV1 } from '../../lib/sam3';
@@ -1084,10 +1085,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  }
  // Video snaps the canvas to the family multiple like images; a video source only drives Auto aspect.
  const editableSource=media?.media==='image'&&source&&(inpaint?validSource:validCanvas)(source)?source:null;
- const outputSize=(inpaint||(moss&&pipeline==='i2i'&&!scaled?.resize))&&source?source:(scaled?.size??canvas);
+ /** A picture off the model's grid keeps all its pixels: it is padded to this canvas and the savers cut the rim off again. */
+ const paddedEdit=pipeline==='i2i'&&source&&!inpaint&&!moss&&!h3Image&&!scaled?.resize&&choices?.nodes?.includes('DEAS_ExactSource')?paddedCanvas(source,grid):undefined;
+ const outputSize=paddedEdit??((inpaint||(moss&&pipeline==='i2i'&&!scaled?.resize))&&source?source:(scaled?.size??canvas));
  /** The size the savers write when it is not the rendered canvas. An edit that keeps its source's size has none. */
  const exactWanted=exactTarget(aspect,resolution,{width:aspectWidth,height:aspectHeight},{width,height},(mediaPipeline?autoSource:undefined)??modelSize);
- const exactSize=exactWanted&&!isMusic&&outputSize.width===canvas.width&&outputSize.height===canvas.height&&(exactWanted.width!==canvas.width||exactWanted.height!==canvas.height)?exactWanted:undefined;
+ const exactSize=paddedEdit&&source?{width:source.width,height:source.height}:exactWanted&&!isMusic&&outputSize.width===canvas.width&&outputSize.height===canvas.height&&(exactWanted.width!==canvas.width||exactWanted.height!==canvas.height)?exactWanted:undefined;
  const latentSize=latentEnabled&&videoFamily?latentUpscaleSize(videoFamily,outputSize,latentPref.scale):outputSize;
  const protectProblem=choices&&protectNodes.some(n=>!choices.nodes.includes(n))?t('studio.run.cont.protectNodes'):undefined;
  if(continuityH3&&continuityOn&&plan.protect&&protectProblem)unavailable.push(protectProblem);
@@ -2558,7 +2561,9 @@ const promptTools=forgeContext&&<>
   restoreFaces(s.video?.faceRefine??undefined,!!s.video?.faceRefine);setImageFaceRefine(false);
   setLyingSigma(s.lyingSigma&&isLyingSigma(s.lyingSigma)?{...s.lyingSigma}:{...lyingSigma,factor:0});
   setMossSkip(s.skipLayers??'');
-  const skipped=(s.skipped??[]).map(item=>item==='video.intent'?t('studio.run.metadata.videoPartial'):item);
+  // The file names RelayVSR's models; only their headers here know the ×2/×4.
+  const relay=s.video?.relayVsr&&withRelayScale(s.video.relayVsr,choices?.relayVsr);
+  const skipped=(s.skipped??[]).filter(item=>!(relay&&item==='videoPost.relayVsr')).map(item=>item==='video.intent'?t('studio.run.metadata.videoPartial'):item);
   const restoredModel=s.checkpoint?resolveMetadataModel(allModels,s.checkpoint):undefined;
   const restoredFamily=familyOf(restoredModel);
   if(s.checkpoint){
@@ -2607,7 +2612,7 @@ const promptTools=forgeContext&&<>
    const scaling=h3Scalings.find(x=>x===v.inputScaling);if(scaling)setH3Scaling(scaling);
    if(v.options)setOptions(old=>({...old,...patchesOf(v.options)}));
    if(v.latentUpscale!==undefined)restoreH3Upscale(v.latentUpscale??undefined);
-   if(v.videoPost!==undefined){setTve(fromVideoPost(v.videoPost??undefined));setDerope(fromDerope(v.videoPost?.derope));}
+   if(v.videoPost!==undefined||relay){setTve(fromVideoPost(relay?{...v.videoPost,relayVsr:relay}:v.videoPost??undefined));setDerope(fromDerope(v.videoPost?.derope));}
    openAll(open);
   }
   if(s.loras){const candidates=(models??[]).filter(m=>m.category==='loras');setLoras(s.loras.flatMap(l=>{const m=resolveMetadataModel(candidates,l.name);if(!m)skipped.push(`LoRA: ${l.name}`);return m?[{name:m.name,strength:l.strength,enabled:true}]:[];}));}

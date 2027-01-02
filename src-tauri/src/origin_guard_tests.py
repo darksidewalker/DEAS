@@ -4,9 +4,15 @@ import sys
 import types
 
 
+class Headers(dict):
+    """aiohttp's multi dict as far as the guard uses it."""
+    def add(self, name, value):
+        self.setdefault(name, []).append(value)
+
+
 class Response:
-    def __init__(self, status=200, headers=None):
-        self.status, self.headers = status, headers or {}
+    def __init__(self, status=200, headers=None, prepared=False):
+        self.status, self.headers, self.prepared = status, Headers(headers or {}), prepared
 
 
 existing = object()
@@ -73,6 +79,19 @@ def ask(method, path, headers):
 refused = ask("POST", "/prompt", {"Host": HOST, "Origin": "https://evil.example"})
 assert (refused.status, calls) == (403, [])
 assert ask("POST", "/prompt", {"Host": HOST}).status == 200 and calls == ["/prompt"]
+
+# Only the DEAS window and the backend's own pages may frame it; a policy of ComfyUI stays.
+FRAMES = "frame-ancestors 'self' http://tauri.localhost https://tauri.localhost tauri://localhost"
+assert ask("GET", "/", {"Host": HOST}).headers == {"Content-Security-Policy": [FRAMES]}
+
+
+async def own_policy(request):
+    return Response(headers={"Content-Security-Policy": ["default-src 'self'"]}, prepared=request.path == "/ws")
+
+
+for path, policies in (("/", ["default-src 'self'", FRAMES]), ("/ws", ["default-src 'self'"])):
+    page = types.SimpleNamespace(method="GET", path=path, headers={"Host": HOST}, remote="127.0.0.1")
+    assert asyncio.run(guard(page, own_policy)).headers["Content-Security-Policy"] == policies
 
 # Split deployment (PLAN B-17b): other machines need the pairing code, this one keeps the rules above.
 import os

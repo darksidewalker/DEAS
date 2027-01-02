@@ -1,5 +1,11 @@
 # News
 
+## 0.5.2
+
+- **Installing on AMD works again**, also on older NVIDIA cards (GTX 10). If your installation stopped at *llama-cpp-python*, update DEAS and install again.
+- **Image to Image saves your picture at exactly its own size**, for example 1080×1350, without losing rows at the edges.
+- **Server:** the login page speaks your language.
+
 ## 0.5.1
 
 - **Image to Image takes pictures of any size**, for example 1080×1350, without changing *Input scaling*.

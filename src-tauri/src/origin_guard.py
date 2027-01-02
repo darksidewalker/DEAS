@@ -28,6 +28,10 @@ APP_ORIGINS = {"tauri://localhost", "http://tauri.localhost", "https://tauri.loc
 # and finished media. Both only read; a foreign page cannot read the answer.
 APP_READS = {"/", "/view", "/api/view"}
 
+# Who may show a page of this backend in a frame: itself and the DEAS window. Another website
+# could otherwise lay the real Comfy page under its own buttons and have the user click in it.
+FRAMES = "frame-ancestors 'self' " + " ".join(sorted(APP_ORIGINS))
+
 
 def refusal(method, path, headers, peer="127.0.0.1"):
     """Why the request is refused, or None. Programs (DEAS itself, curl) send no browser headers."""
@@ -65,7 +69,12 @@ async def deas_origin_guard(request, handler):
         # twice at every start, so WARNING would cry wolf on a healthy backend.
         logging.info("DEAS refused a request (%s) to %s", reason, request.path)
         return web.Response(status=status, headers={"X-DEAS-Origin-Guard": reason})
-    return await handler(request)
+    response = await handler(request)
+    # Added, not set: ComfyUI may send a policy of its own, and a browser obeys all of them.
+    # A finished download or WebSocket has sent its headers already.
+    if not response.prepared:
+        response.headers.add("Content-Security-Policy", FRAMES)
+    return response
 
 
 # First in the list = outermost: nothing, not even a CORS preflight answer, runs before it.

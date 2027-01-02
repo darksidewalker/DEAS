@@ -1,5 +1,5 @@
-import { evidence, h3VideoFiles, heldJob, historicalImage, openHistoryRecord, recentHistoryRecord, videoEvidence } from './Workbench.testHarness';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { adopt, evidence, h3VideoFiles, heldJob, historicalImage, openHistoryRecord, recentHistoryRecord, videoEvidence } from './Workbench.testHarness';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { Workbench } from './Workbench';
@@ -105,4 +105,22 @@ test('a project keeps the exact size', async () => {
   expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'native_project_save')).toBe(false);
   fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'a wood' } });
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('native_project_save', expect.objectContaining({ draft: expect.objectContaining({ positivePrompt: 'a wood', width: 1920, height: 1088, exactSize: { width: 1920, height: 1080 } }) })), { timeout: 5000 });
+});
+
+test.each([['1080 × 1350 is padded and saved as it was', true, 1350, { width: 1088, height: 1408, exactSize: { width: 1080, height: 1350 } }], ['an older backend crops to the grid as before', false, 1350, { width: 1024, height: 1344 }],
+  ['a picture on the grid is left alone', true, 1344, { width: 1088, height: 1344 }]] as const)('editing a picture at its own size: %s', async (_name, node, height, wanted) => {
+  pref('inputScaling', 'off'); pref('pipeline', 'i2i');
+  vi.mocked(invoke).mockImplementation(async command => command === 'native_media_star_status' ? { starred: false, unavailable: null } : { path: '/env/ComfyUI/input', parent: '/', entries: [{ name: 'source.png', path: '/env/ComfyUI/input/source.png', kind: 'file', symlink: false, media: 'image', size: 1, modified: 1 }], truncated: false });
+  vi.mocked(scanModels).mockResolvedValue([{ category: 'checkpoints', name: 'a.safetensors', family: 'sdxl', path: '/m/a', size: 1, info: null }]);
+  vi.mocked(checkRecipePrerequisites).mockResolvedValue({ ...evidence, allowlist: { ...evidence.allowlist, nodes: [...evidence.allowlist.nodes, ...(node ? ['DEAS_ExactSource'] : [])] } });
+  pref('positive', 'a forest');
+  const view = render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+  fireEvent.click(within(screen.getByRole('group', { name: 'Environment folders' })).getByRole('button', { name: 'Input' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'source.png' })); adopt();
+  const source = (await screen.findAllByRole('img', { name: 'source.png' })).find(e => e.classList.contains('wb-zoomable'))!;
+  Object.defineProperties(source, { naturalWidth: { value: height === 1344 ? 1088 : 1080 }, naturalHeight: { value: height } }); fireEvent.load(source);
+  view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
+  await waitFor(() => expect(planned()).toMatchObject(wanted));
+  expect(planned()).not.toHaveProperty('inputResize');
+  if (!('exactSize' in wanted)) expect(planned()).not.toHaveProperty('exactSize');
 });

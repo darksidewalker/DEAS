@@ -1,5 +1,18 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Installation on AMD, pictures at their own size, server texts (0.5.2, 2027-01-02)
+
+Linux, no GPU used.
+
+- **#132, llama-cpp-python:** node pack commit `df630e1` (2026-12-30) caps the version at `<0.3.37`. `uv pip compile` with the pack's file and the DEAS pin: unsatisfiable for Vulkan 0.3.38 (Windows and Linux) and cu121 0.3.37 (Linux); without the pack's line it resolves to exactly these. Both pins are free of AVX-512 by the check of 2026-12-14. On a Windows 11 PC with an AMD graphics chip beside an NVIDIA card, uv refuses the pack's file in the same way; without its line the AMD package set resolves, and the real 0.3.38 wheel installs, passes the CPU self-test and finds both graphics chips through Vulkan. **Not run:** a complete DEAS installation with the AMD backend.
+- **Real CPU installation** through the changed step (`real_comfy_update_goes_one_step_back`, 148 s): Python, CPU Torch, ComfyUI, node pack, start, update from 0.48.0 to 0.50.0 and back. Closes the rest of B-13b.
+- **Frame protection (B-15):** WebKitGTK 2.54.6 in a virtual display, page on a `tauri://localhost` scheme as in the app. A frame with `frame-ancestors … tauri://localhost` runs, one with `'self'` only does not. Real ComfyUI on the CPU with the guard: its page opens seven connections inside that origin and none inside `http://localhost:8377`. **Not run:** the DEAS app itself, WebView2.
+- **Pictures at their own size (P-10):** padding and cut return the picture bit for bit (Python, 1080×1350, 32×1080, 1000×608); graph in `exact_size.rs`; interface in `Workbench.exactSize.test.tsx`, also that an older backend crops as before. **Not run:** a real model; whether the repeated edge shows in the outermost rows.
+- **RelayVSR from a file (D-09):** compiled Wan graph and the streamed saver; files with disagreeing or unknown scale stay named as not restored.
+- **Server:** login languages, the limit per address and the key panel by tests only.
+- **Node pack (not released):** the LTX Director Guide reads motion videos only from the input folder. The interface stores upload names there, never absolute paths; no workflow with one was found on this PC. Test fails on the old code.
+- **Gates:** typecheck, core, interface (3,471), both builds, layout and Clippy (desktop, server) passed. Rust desktop 3,000 and server 3,062 passed; two start/stop timing tests (both) and one detection-timeout test (server) failed under load and passed alone in both builds.
+
 ## Release 0.5.1 (2027-01-01)
 
 Source `45b1c55f`. Typecheck, core, interface (3,467) and Clippy (desktop, server) passed; Rust desktop 2,998 passed, the two start/stop timing tests passed alone. Both release files were started once with an empty profile and showed 0.5.1, on Linux and on the Windows test PC. [v0.5.1](https://github.com/darksidewalker/DEAS/releases/tag/v0.5.1).

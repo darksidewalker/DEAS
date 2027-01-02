@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.2
+
+- **Fixed: a new installation failed on AMD, and on older NVIDIA cards, with *llama-cpp-python … requirements are unsatisfiable*** ([#132](https://github.com/darksidewalker/DEAS/issues/132)). The node pack limits that package to versions before 0.3.37, because some newer builds crash on processors without AVX-512; DEAS installs its own checked builds (0.3.38 for AMD and Windows GTX 10 cards, 0.3.37 for GTX 10 on Linux) and passed both demands on. Now only its own counts. It also stopped **Backend → Upgrade** on these machines.
+- **Improved: Image to Image saves a picture at its own size.** With *Input scaling* off, a picture that does not fit the model's grid, for example 1080×1350, lost a few rows at the edges. Now the edge is extended for the run and cut off again, so the result lies exactly on the original. Not for MiniMax H3, MOSS-Image and pictures with an odd side. Restart the backend once.
+- **Improved: *Use these settings* brings RelayVSR back from a video file** without history, when both of its model files are installed.
+- **Security: another website can no longer show the Comfy page of your backend in a frame** and have you click in it unnoticed. Restart the backend once.
+- **Server: the text at the provider keys is right.** It named the system's credential store; the server keeps keys in its data folder, unencrypted.
+- **Server: the login page speaks the language of the browser**, and one address can hold at most 64 connections when DEAS does HTTPS itself.
+
 ## 0.5.1
 
 - **Fixed: Stop works when another machine generates.** DEAS refused it there, for the running job and for waiting ones, and *Stop all* did not say so. Both machines need 0.5.1.

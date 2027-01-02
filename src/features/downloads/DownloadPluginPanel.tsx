@@ -5,6 +5,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { NeuralBlob } from '../../components/neural/NeuralBlob';
 import { useI18n } from '../../i18n/I18nProvider';
 import { filesPresent } from '../../lib/settings';
+import { webHost } from '../../lib/host';
 import { verifyAuthToken, importDownloadCatalog, restoreAuthToken, browseDownloads, cancelDownloads, clearDownloadQueue, formatBytes, percentOf, pickDownloadParent, planDownloads, localCivitaiModels, readAuthStatus, readDownloadCatalog, readDownloadStatus, removeAuthToken, resumeDownloads, setAuthToken, startDownloadsQueue, comfyFolder, openTokenPage } from '../../lib/downloads';
 import type { AuthVerification, AuthMetadata, CatalogEntry, DownloadCatalog, DownloadJob, DownloadListing, DownloadPlan, DownloadResource, DownloadScope, DownloadStatus, PlanRequest } from '../../lib/downloads';
 import { isString, oneOf, readPref, usePref, writePref } from '../../lib/preferences';
@@ -76,7 +77,7 @@ export function AuthPanel({onChange,embedded=false}:AuthPanelProps={}) {
  return <section className="feature-panel download-module" aria-label={t('downloads.auth')}>
   {!embedded&&<NeuralBlob id="provider-auth" label={t('downloads.auth')} description={t('downloads.authBubble')} selected={open} onSelect={()=>{clear();io.invalidate();setOpened(v=>!v);}}/>}
   {open&&<div className="download-controls">
-   <p className="field-help">{t(io.native?'downloads.tokenHelp':'downloads.browser')}</p>
+   <p className="field-help">{t(!io.native?'downloads.browser':webHost?'downloads.tokenHelpServer':'downloads.tokenHelp')}</p>
    {/* Overview: one button per provider with its saved-token state; the pressed one shows its settings below. */}
    <div className="auth-providers" role="group" aria-label={t('downloads.provider')}>{authProviders.map(p=>{const m=metadata.find(x=>x.providerId===p.id);return <button key={p.id} type="button" data-provider={p.id} className={`auth-provider${m?.configured?' is-set':''}`} aria-pressed={providerId===p.id} disabled={io.busy} onClick={()=>{if(p.id===providerId)return;clear();io.invalidate();setProviderId(p.id);}}><strong>{m?.configured&&<span className="auth-set-mark" aria-hidden="true">✓ </span>}{p.label}</strong><small>{t(m?.configured?'downloads.auth.set':'downloads.auth.none')}</small></button>;})}</div>
    <div className="auth-settings" aria-label={authProviders.find(p=>p.id===providerId)?.label} role="region">
@@ -84,7 +85,7 @@ export function AuthPanel({onChange,embedded=false}:AuthPanelProps={}) {
    <p className="field-help">{t('downloads.tokenPageHelp')}</p>
    <p role="status"><span className={current?.configured&&checkStatus==='verified'?'auth-verified':undefined}>{current?.configured&&checkStatus==='verified'&&<span aria-hidden="true">✓ </span>}{t(current?.configured?(checkStatus?`downloads.authCheck.${checkStatus}`:'downloads.supplied'):'downloads.anonymous')}</span>{current?.persisted&&<> · {t('downloads.persisted')}</>}</p>
    <label>{t('downloads.token')}<input aria-label={t('downloads.token')} ref={token} type="password" autoComplete="off" spellCheck={false} disabled={!io.native||io.busy} onChange={e=>setHasToken(!!e.target.value.trim())}/></label>
-   <label className="download-check"><input type="checkbox" checked={persist} disabled={io.busy} onChange={e=>setPersist(e.target.checked)}/>{t('downloads.persist')}</label>
+   <label className="download-check"><input type="checkbox" checked={persist} disabled={io.busy} onChange={e=>setPersist(e.target.checked)}/>{t(webHost?'downloads.persistServer':'downloads.persist')}</label>
    <div className="aio-actions">
     <button className="action-button" disabled={!io.native||io.busy||!hasToken} onClick={()=>{const secret=token.current?.value;if(secret)void io.request(()=>setAuthToken(providerId,secret,persist),changed);}}>{t('downloads.applyToken')}</button>
     <button className="action-button" disabled={!io.native||io.busy} onClick={()=>void io.request(()=>removeAuthToken(providerId),changed)}>{t('downloads.clearToken')}</button>
@@ -92,7 +93,7 @@ export function AuthPanel({onChange,embedded=false}:AuthPanelProps={}) {
     <button className="action-button" disabled={!io.native||io.busy} onClick={()=>void io.request(readAuthStatus,value=>{setCheckRevision(v=>v+1);metadataEpoch.current++;setStatusError(false);setMetadata(value);onChange?.();})}>{t('downloads.authStatus')}</button>
    </div>
    </div>
-   {(io.error||statusError)&&<p role="alert">{t('downloads.authError')}</p>}
+   {(io.error||statusError)&&<p role="alert">{t(webHost?'downloads.authErrorServer':'downloads.authError')}</p>}
   </div>}
  </section>;
 }

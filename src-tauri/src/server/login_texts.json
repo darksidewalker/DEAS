@@ -1,0 +1,74 @@
+{
+  "en": {
+    "password": "Password",
+    "logIn": "Log in",
+    "missing": "Enter the password.",
+    "wrong": "Wrong password.",
+    "wait": "Too many attempts. Try again in {seconds} seconds.",
+    "failed": "The login failed. Try again.",
+    "noInterface": "The server is running and you are logged in. The files of the browser interface are missing: they belong in the folder web beside the program."
+  },
+  "de": {
+    "password": "Passwort",
+    "logIn": "Anmelden",
+    "missing": "Bitte das Passwort eingeben.",
+    "wrong": "Falsches Passwort.",
+    "wait": "Zu viele Versuche. In {seconds} Sekunden erneut versuchen.",
+    "failed": "Die Anmeldung ist fehlgeschlagen. Bitte erneut versuchen.",
+    "noInterface": "Der Server läuft und du bist angemeldet. Die Dateien der Browser-Oberfläche fehlen: Sie gehören in den Ordner web neben dem Programm."
+  },
+  "fr": {
+    "password": "Mot de passe",
+    "logIn": "Se connecter",
+    "missing": "Saisissez le mot de passe.",
+    "wrong": "Mot de passe incorrect.",
+    "wait": "Tentatives trop nombreuses. Réessayez dans {seconds} secondes.",
+    "failed": "La connexion a échoué. Réessayez.",
+    "noInterface": "Le serveur fonctionne et vous êtes connecté. Les fichiers de l’interface web manquent : ils doivent se trouver dans le dossier web, à côté du programme."
+  },
+  "ja": {
+    "password": "パスワード",
+    "logIn": "ログイン",
+    "missing": "パスワードを入力してください。",
+    "wrong": "パスワードが違います。",
+    "wait": "試行回数が多すぎます。{seconds} 秒後にもう一度お試しください。",
+    "failed": "ログインに失敗しました。もう一度お試しください。",
+    "noInterface": "サーバーは動作しており、ログイン済みです。ブラウザー画面のファイルがありません。プログラムと同じ場所の web フォルダーに置いてください。"
+  },
+  "ko-KR": {
+    "password": "비밀번호",
+    "logIn": "로그인",
+    "missing": "비밀번호를 입력하세요.",
+    "wrong": "비밀번호가 잘못되었습니다.",
+    "wait": "시도 횟수가 너무 많습니다. {seconds}초 후에 다시 시도하세요.",
+    "failed": "로그인하지 못했습니다. 다시 시도하세요.",
+    "noInterface": "서버가 실행 중이며 로그인되었습니다. 브라우저 화면 파일이 없습니다. 프로그램 옆의 web 폴더에 있어야 합니다."
+  },
+  "ru": {
+    "password": "Пароль",
+    "logIn": "Войти",
+    "missing": "Введите пароль.",
+    "wrong": "Неверный пароль.",
+    "wait": "Слишком много попыток. Повторите через {seconds} с.",
+    "failed": "Не удалось войти. Попробуйте ещё раз.",
+    "noInterface": "Сервер работает, вход выполнен. Нет файлов интерфейса для браузера: они должны лежать в папке web рядом с программой."
+  },
+  "tr": {
+    "password": "Parola",
+    "logIn": "Giriş yap",
+    "missing": "Parolayı girin.",
+    "wrong": "Yanlış parola.",
+    "wait": "Çok fazla deneme. {seconds} saniye sonra yeniden deneyin.",
+    "failed": "Giriş başarısız oldu. Yeniden deneyin.",
+    "noInterface": "Sunucu çalışıyor ve giriş yaptınız. Tarayıcı arayüzünün dosyaları eksik: programın yanındaki web klasöründe olmaları gerekir."
+  },
+  "zh": {
+    "password": "密码",
+    "logIn": "登录",
+    "missing": "请输入密码。",
+    "wrong": "密码错误。",
+    "wait": "尝试次数过多。请在 {seconds} 秒后重试。",
+    "failed": "登录失败，请重试。",
+    "noInterface": "服务器正在运行，您已登录。缺少浏览器界面的文件：它们应位于程序旁边的 web 文件夹中。"
+  }
+}

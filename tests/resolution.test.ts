@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aspects, resolutions, canvasSize, exactResolutions, exactTarget, namedResolutions, savedSize, scaleInput, validCanvas } from '../src/lib/resolution.ts';
+import { aspects, resolutions, canvasSize, exactResolutions, exactTarget, namedResolutions, paddedCanvas, savedSize, scaleInput, validCanvas } from '../src/lib/resolution.ts';
 const square={width:1024,height:1024},wide={width:1920,height:1080};
 test('Director ratios, added ultrawide/portrait ratios and every resolution snap to a bounded canvas',()=>{
  for(const aspect of aspects.filter(a=>a!=='custom'))for(const resolution of ['model',...namedResolutions]){
@@ -58,6 +58,9 @@ test('the generic canvas wall floors at one latent cell; the family grid is a se
  // Input scaling floors at the model grid, not a hardcoded 64: an 8-grid family keeps a
  // small input's own size instead of having it inflated to another family's grid.
  assert.deepEqual(scaleInput('off',{width:60,height:24},{width:1024,height:1024},8),{size:{width:56,height:24}});
+ // An edit that keeps its pixels: padded up instead, unless nothing is missing or the saved size could not be cut.
+ assert.deepEqual(paddedCanvas({width:1080,height:1350},16),{width:1088,height:1360});
+ for(const [size,grid] of [[{width:1088,height:1360},16],[{width:1081,height:1350},16],[{width:8190,height:8190},16],[{width:8,height:1350},8]] as const)assert.equal(paddedCanvas(size,grid),undefined);
  assert.deepEqual(scaleInput('off',{width:60,height:24},{width:1024,height:1024},16),{size:{width:48,height:16}});
 });
 test('The aspect menu runs Auto, square, then wider pairs with landscape first, and Custom last',()=>{

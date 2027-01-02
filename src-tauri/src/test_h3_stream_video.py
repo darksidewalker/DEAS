@@ -860,6 +860,21 @@ class ExactSizeTests(unittest.TestCase):
         self.assertTrue(torch.equal(cut, picture[:, 4:1084]))
         self.assertEqual(cut.untyped_storage().data_ptr(), picture.untyped_storage().data_ptr())
 
+    @unittest.skipUnless(HAS_TORCH, 'optional torch absent')
+    def test_a_padded_source_comes_back_unchanged_from_the_cut(self):
+        import torch
+        for text, width, height in (('1080x1350@1088x1360', 1080, 1350), ('32x1080@32x1088', 32, 1080), ('1000x608@1024x608', 1000, 608)):
+            with self.subTest(text=text):
+                picture = torch.rand(1, height, width, 3)
+                padded, = owned().ExactSource().pad(picture, text)
+                canvas = tuple(int(n) for n in text.split('@')[1].split('x'))
+                self.assertEqual((padded.shape[2], padded.shape[1]), canvas)
+                self.assertTrue(torch.equal(owned().ExactSize().cut(padded, text)[0], picture))
+                self.assertTrue(torch.equal(padded[0, 0, 0], picture[0, 0, 0]))
+                self.assertIs(owned().ExactSource().pad(padded, text)[0], padded)
+        with self.assertRaisesRegex(ValueError, '64x64, not 1080x1350'):
+            owned().ExactSource().pad(torch.zeros(1, 64, 64, 3), '1080x1350@1088x1360')
+
 
 if __name__ == '__main__':
     unittest.main()

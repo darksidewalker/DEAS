@@ -3473,6 +3473,14 @@ fn llama_family(profile: &torch_profile::Torch, windows: bool) -> String {
     allow(dead_code)
 )]
 fn filter_win_arm64_node_requirements(requirements: &str) -> (String, Vec<&'static str>) {
+    drop_requirements(requirements, &["amd-adlx", "llama-cpp-python"])
+}
+
+/// The requirements without the named packages, and which of them were there.
+fn drop_requirements(
+    requirements: &str,
+    names: &[&'static str],
+) -> (String, Vec<&'static str>) {
     let mut kept = Vec::new();
     let mut skipped = Vec::new();
     for line in requirements.lines() {
@@ -3480,21 +3488,13 @@ fn filter_win_arm64_node_requirements(requirements: &str) -> (String, Vec<&'stat
         let name = trimmed
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
             .next()
-            .unwrap_or("");
-        let normalized = name.replace('_', "-");
-        if normalized.eq_ignore_ascii_case("amd-adlx") {
-            if !skipped.contains(&"amd-adlx") {
-                skipped.push("amd-adlx");
-            }
-            continue;
+            .unwrap_or("")
+            .replace('_', "-");
+        match names.iter().find(|n| name.eq_ignore_ascii_case(n)) {
+            Some(n) if skipped.contains(n) => {}
+            Some(n) => skipped.push(*n),
+            None => kept.push(line),
         }
-        if normalized.eq_ignore_ascii_case("llama-cpp-python") {
-            if !skipped.contains(&"llama-cpp-python") {
-                skipped.push("llama-cpp-python");
-            }
-            continue;
-        }
-        kept.push(line);
     }
     let mut out = kept.join("\n");
     if !out.is_empty() {
@@ -3548,6 +3548,15 @@ fn llama_wheel_args_for(
         args.push((*pin).into());
     }
     args
+}
+
+/// DEAS's own checked release is installed, so the range in the node pack must not be given beside
+/// it: the pack caps the version for plain ComfyUI (`<0.3.37`), which contradicts the Vulkan and
+/// cu121 pins and made every such install unsatisfiable (#132).
+fn own_llama_pin(wheel_args: &[String]) -> bool {
+    wheel_args
+        .last()
+        .is_some_and(|arg| arg.starts_with("llama-cpp-python=="))
 }
 
 fn cpu_has_avx512() -> bool {
@@ -4367,6 +4376,14 @@ async fn packages(
                         );
                     }
                 }
+            } else if own_llama_pin(&wheel_args) {
+                let (rest, _) = drop_requirements(&requirements, &["llama-cpp-python"]);
+                let file = root.join("runtime/nodepack-requirements.txt");
+                write_owned_file(&file, rest.as_bytes())?;
+                req_path = file
+                    .to_str()
+                    .ok_or("Filtered requirements path must be UTF-8")?
+                    .to_owned();
             }
             let mut args = vec![
                 "pip",
@@ -6249,6 +6266,21 @@ mod tests {
                 "{profile:?}: {args:?}"
             );
         }
+    }
+
+    /// The node pack caps llama-cpp-python for plain ComfyUI; DEAS's pin replaces that range (#132).
+    #[test]
+    fn the_node_packs_llama_range_is_not_given_beside_the_own_pin() {
+        let pack = "numpy\nllama_cpp_python >=0.3.26,<0.3.37  # cap\nav>=18.0\n";
+        for profile in [torch_profile::cpu(), torch_profile::amd("gfx1151")] {
+            assert!(own_llama_pin(&llama_wheel_args_for(pack, &profile, true, false)));
+        }
+        let (rest, dropped) = drop_requirements(pack, &["llama-cpp-python"]);
+        assert_eq!(rest, "numpy\nav>=18.0\n");
+        assert_eq!(dropped, ["llama-cpp-python"]);
+        // Without a pin of its own (Windows ARM64, no llama in the pack) nothing is replaced.
+        assert!(!own_llama_pin(&llama_wheel_args_for(pack, &torch_profile::cpu(), true, true)));
+        assert!(!own_llama_pin(&llama_wheel_args_for("numpy\n", &torch_profile::cpu(), true, false)));
     }
 
     /// Full upstream baseline acceptance; only an owned temporary CPU environment.

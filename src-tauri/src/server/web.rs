@@ -82,7 +82,7 @@ fn takes_gzip(headers: &HeaderMap) -> bool {
 pub async fn page(State(server): State<Server>, headers: HeaderMap, uri: Uri) -> Response {
     let Some(web) = &server.web else {
         return match uri.path() {
-            "/" => super::http::without_interface(),
+            "/" => super::login_page::without_interface(&headers),
             _ => problem(StatusCode::NOT_FOUND, "notFound"),
         };
     };

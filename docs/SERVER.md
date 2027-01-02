@@ -133,6 +133,8 @@ deas-server --web dist-web --listen 0.0.0.0:443 --public-origin https://deas.exa
 
 - A session ends after 12 hours without use, after 7 days, or when the server restarts. Installing, backend control and changing keys need the password again after 10 minutes.
 - After five wrong passwords each further attempt waits, up to a minute. A browser that logged in before has its own count, so strangers cannot lock it out. Behind a proxy all unknown browsers share one count.
+- The login page follows the language of the browser.
+- With HTTPS by DEAS itself one address can hold 64 connections; a browser opens six. Behind a proxy all come from the proxy, so limit them there.
 - To change the password, start the server once with a new `DEAS_PASSWORD` or `--password-file`. That also ends all sessions.
 
 ## Folders

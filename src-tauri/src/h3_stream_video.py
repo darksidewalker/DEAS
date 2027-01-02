@@ -261,6 +261,32 @@ class ExactSize:
         return (image[:, top:top + height, left:left + width, :],)
 
 
+class ExactSource:
+    """Puts a picture of the exact size back into the middle of the canvas it is rendered on, so that the cut in
+    front of the saver lies exactly on it. The added rim repeats the edge pixels; it never reaches the file."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"image": ("IMAGE",), "exact_size": ("STRING", {"default": ""})}}
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "pad"
+    CATEGORY = "DEAS/internal"
+
+    def pad(self, image, exact_size):
+        import torch
+
+        saved, canvas = (tuple(int(n) for n in part.split("x")) for part in exact_size.split("@"))
+        size = (image.shape[2], image.shape[1])
+        if size == canvas:
+            return (image,)
+        if size != saved:
+            raise ValueError(f"The picture is {size[0]}x{size[1]}, not {saved[0]}x{saved[1]} as the job says")
+        top, left, height, width = exact_window(exact_size, *canvas)
+        rim = (left, canvas[0] - width - left, top, canvas[1] - height - top)
+        return (torch.nn.functional.pad(image.movedim(-1, 1), rim, mode="replicate").movedim(1, -1),)
+
+
 def encode_stream(decode, shape, output_path, helper, *, container_name, encoder,
                   frame_rate, bit_depth, quality, audio=None, audio_encoder=None,
                   audio_bitrate='192k', metadata=None, interrupt=lambda: None,
@@ -1398,8 +1424,8 @@ class DEAS_WanStreamVideoSave:
         return float('nan')
 
 
-NODE_CLASS_MAPPINGS = {'DEAS_ExactSize': ExactSize, 'DEAS_LTXSourceVideo': DEAS_LTXSourceVideo, 'DEAS_LTXSourceSound': DEAS_LTXSourceSound, 'DEAS_LTXRelayWindow': DEAS_LTXRelayWindow, 'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_LTX25StreamVideoSave': DEAS_LTX25StreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
-NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_ExactSize': 'DEAS Exact Output Size', 'DEAS_LTXSourceVideo': 'DEAS LTX Source Clip', 'DEAS_LTXSourceSound': 'DEAS LTX Keep Source Sound', 'DEAS_LTXRelayWindow': 'DEAS LTX Relay Window', 'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_LTX25StreamVideoSave': 'DEAS LTX 2.5 Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
+NODE_CLASS_MAPPINGS = {'DEAS_ExactSize': ExactSize, 'DEAS_ExactSource': ExactSource, 'DEAS_LTXSourceVideo': DEAS_LTXSourceVideo, 'DEAS_LTXSourceSound': DEAS_LTXSourceSound, 'DEAS_LTXRelayWindow': DEAS_LTXRelayWindow, 'DEAS_H3ClipLoad': DEAS_H3ClipLoad, 'DEAS_H3StreamVideoSave': DEAS_H3StreamVideoSave, 'DEAS_LTXStreamVideoSave': DEAS_LTXStreamVideoSave, 'DEAS_LTX25StreamVideoSave': DEAS_LTX25StreamVideoSave, 'DEAS_WanStreamVideoSave': DEAS_WanStreamVideoSave}
+NODE_DISPLAY_NAME_MAPPINGS = {'DEAS_ExactSize': 'DEAS Exact Output Size', 'DEAS_ExactSource': 'DEAS Exact Source Size', 'DEAS_LTXSourceVideo': 'DEAS LTX Source Clip', 'DEAS_LTXSourceSound': 'DEAS LTX Keep Source Sound', 'DEAS_LTXRelayWindow': 'DEAS LTX Relay Window', 'DEAS_H3ClipLoad': 'DEAS H3 Saved Clip', 'DEAS_H3StreamVideoSave': 'DEAS H3 Streaming Video Save', 'DEAS_LTXStreamVideoSave': 'DEAS LTX Streaming Video Save', 'DEAS_LTX25StreamVideoSave': 'DEAS LTX 2.5 Streaming Video Save', 'DEAS_WanStreamVideoSave': 'DEAS Wan Streaming Video Save'}
 
 
 class FrameSink:

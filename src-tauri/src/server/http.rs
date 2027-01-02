@@ -5,6 +5,7 @@ use super::{
     events::Events,
     files,
     login::{Key, Login, Refusal},
+    login_page::{self, Message},
     paths::{root_is_environment, Approved},
     secrets,
     setup::Site,
@@ -131,7 +132,7 @@ impl Server {
     pub fn router(self) -> Router {
         Router::new()
             .route("/health", get(|| async { "ok" }))
-            .route("/login", get(login_page).post(log_in))
+            .route("/login", get(show_login).post(log_in))
             .route("/login.css", get(login_style))
             .route("/", get(web::page))
             .route("/api/session", get(session_state))
@@ -310,26 +311,8 @@ async fn read_body(body: Body, limit: usize) -> Result<axum::body::Bytes, Respon
     }
 }
 
-fn page(status: StatusCode, content: &str) -> Response {
-    (
-        status,
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        format!(
-            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>DEAS</title><link rel=\"stylesheet\" href=\"/login.css\"><main><h1>DEAS</h1>{content}</main></html>"
-        ),
-    )
-        .into_response()
-}
-fn login_form(status: StatusCode, message: &str) -> Response {
-    page(
-        status,
-        &format!(
-            "<p role=\"status\">{message}</p><form method=\"post\" action=\"/login\"><label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required autofocus><button>Log in</button></form>"
-        ),
-    )
-}
-async fn login_page() -> Response {
-    login_form(StatusCode::OK, "")
+async fn show_login(headers: HeaderMap) -> Response {
+    login_page::form(StatusCode::OK, &headers, Message::None)
 }
 async fn login_style() -> Response {
     (
@@ -338,13 +321,6 @@ async fn login_style() -> Response {
     )
         .into_response()
 }
-pub(super) fn without_interface() -> Response {
-    page(
-        StatusCode::OK,
-        "<p>The server is running and you are logged in. The files of the browser interface are missing: they belong in the folder web beside the program.</p>",
-    )
-}
-
 fn seconds(wait: Duration) -> u64 {
     wait.as_secs() + 1
 }
@@ -370,7 +346,7 @@ async fn log_in(
             .map(|(_, value)| value.into_owned())
     });
     let Some(password) = password else {
-        return login_form(StatusCode::BAD_REQUEST, "Enter the password.");
+        return login_page::form(StatusCode::BAD_REQUEST, &headers, Message::Missing);
     };
     let browser = cookie(&headers, server.browser_cookie());
     match server.login.log_in(password, browser, peer).await {
@@ -388,23 +364,20 @@ async fn log_in(
         }
         Err(Refusal::Wrong) => {
             log("WARN server login refused: wrong password");
-            login_form(StatusCode::UNAUTHORIZED, "Wrong password.")
+            login_page::form(StatusCode::UNAUTHORIZED, &headers, Message::Wrong)
         }
         Err(Refusal::Wait(wait)) => {
             let wait = seconds(wait);
-            let mut response = login_form(
-                StatusCode::TOO_MANY_REQUESTS,
-                &format!("Too many attempts. Try again in {wait} seconds."),
-            );
+            let mut response =
+                login_page::form(StatusCode::TOO_MANY_REQUESTS, &headers, Message::Wait(wait));
             response
                 .headers_mut()
                 .insert(header::RETRY_AFTER, wait.into());
             response
         }
-        Err(Refusal::Failed) => login_form(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "The login failed. Try again.",
-        ),
+        Err(Refusal::Failed) => {
+            login_page::form(StatusCode::INTERNAL_SERVER_ERROR, &headers, Message::Failed)
+        }
     }
 }
 
