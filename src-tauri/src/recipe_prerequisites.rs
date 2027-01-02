@@ -108,7 +108,7 @@ pub(crate) const OPTION_NODES: [&str; 9] = [
     "VAEEncodeTiled",
     "SpectrumApplyMiniMaxH3",
 ];
-/// File-name combos; names outside the compiler's grammar (traversal, URLs, control characters) are dropped, not fatal.
+/// File-name combos, checked with the compiler's model-name grammar (no traversal, URLs, control characters).
 const FILE_FIELDS: [&str; 8] = [
     "ckpt_name",
     "lora_name",
@@ -120,6 +120,8 @@ const FILE_FIELDS: [&str; 8] = [
     "vae_name",
 ];
 
+/// Names outside the grammar and repeats are dropped, not fatal: custom nodes add samplers and
+/// schedulers to the core lists, and one odd entry must not block the whole backend.
 fn combo(nodes: &Value, node: &str, field: &str) -> Result<Vec<String>, String> {
     if nodes.get(node).is_none() {
         return Ok(Vec::new());
@@ -141,30 +143,14 @@ fn combo(nodes: &Value, node: &str, field: &str) -> Result<Vec<String>, String> 
                 format!("object_info {node}.{field} contains a non-string choice")
             })?;
             // Files use the compiler's model-name grammar; enum choices stay short safe ASCII.
-            let file = FILE_FIELDS.contains(&field);
-            let safe = if file {
-                if field == "image" {
-                    crate::jobs::model_name(identifier)
-                } else {
-                    crate::jobs::comfy_model_name(identifier)
-                }
+            let safe = if field == "image" {
+                crate::jobs::model_name(identifier)
+            } else if FILE_FIELDS.contains(&field) {
+                crate::jobs::comfy_model_name(identifier)
             } else {
-                !identifier.is_empty()
-                    && identifier.len() <= 255
-                    && identifier
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                crate::jobs::safe_choice(identifier)
             };
-
-            if file && (!safe || seen.contains(identifier)) {
-                return Ok(None);
-            }
-            if !safe || !seen.insert(identifier) {
-                return Err(format!(
-                    "object_info {node}.{field} contains an unsafe or duplicate choice"
-                ));
-            }
-            Ok(Some(identifier.to_owned()))
+            Ok((safe && seen.insert(identifier)).then(|| identifier.to_owned()))
         })
         .filter_map(Result::transpose)
         .collect()
@@ -1816,16 +1802,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_unsafe_or_duplicate_enum_choices_without_normalizing() {
-        for (field, choices) in [
-            ("sampler_name", json!(["euler", "euler"])),
-            ("scheduler", json!(["normal", "normal"])),
-            ("sampler_name", json!([""])),
-            ("scheduler", json!([" normal"])),
-            ("scheduler", json!(["normal\u{0000}"])),
-            ("scheduler", json!([null])),
-            ("sampler_name", json!([42])),
+    async fn drops_unsafe_or_duplicate_enum_choices_without_normalizing() {
+        // A custom node may register `beta57` twice or use a name with spaces or brackets.
+        for (field, key, good) in [
+            ("sampler_name", "samplers", "euler"),
+            ("scheduler", "schedulers", "beta57"),
         ] {
+            let mut info = nodes();
+            info["KSampler"]["input"]["required"][field][0] = json!([
+                "",
+                " normal",
+                "normal\u{0000}",
+                "AYS (30+)",
+                "../normal",
+                "n".repeat(65),
+                good,
+                "simple",
+                good
+            ]);
+            let (base, request) = fixture(info.to_string()).await;
+            let result = recipe_prerequisites(base, None).await.unwrap();
+            assert_eq!(result["allowlist"][key], json!([good, "simple"]));
+            request.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_non_string_enum_choices() {
+        for (field, choices) in [("scheduler", json!([null])), ("sampler_name", json!([42]))] {
             let mut info = nodes();
             info["KSampler"]["input"]["required"][field][0] = choices.clone();
             let (base, request) = fixture(info.to_string()).await;
@@ -1900,7 +1904,7 @@ mod tests {
     async fn rejected_object_info_is_logged_for_the_user() {
         crate::reset_backend_probe_diagnostics();
         let mut info = nodes();
-        info["KSampler"]["input"]["required"]["scheduler"][0] = json!([" normal"]);
+        info["KSampler"]["input"]["required"]["scheduler"][0] = json!([null]);
         let (base, request) = fixture(info.to_string()).await;
         assert!(recipe_prerequisites(base, None).await.is_err());
         request.await.unwrap();

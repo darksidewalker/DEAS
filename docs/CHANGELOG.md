@@ -3,6 +3,7 @@
 ## 0.5.4 (unreleased)
 
 - **Fixed: hard cuts in MiniMax H3 chains with *Hold the first picture* and Speed *Fast*.** Every second clip could begin in another framing. With *Fast* and *Overdrive* the end of the clip before now guides the next one as well; in our test the cuts were gone. Speed *Normal* is unchanged.
+- **Fixed: one odd sampler or scheduler from a custom node no longer blocks the backend** with *object_info KSampler.scheduler contains an unsafe or duplicate choice*. A name listed twice now appears once, and a name DEAS cannot use, for example with spaces or brackets, is left out. The same goes for text encoder types.
 
 ## 0.5.3
 
