@@ -1513,14 +1513,17 @@ pub(crate) fn validate_continuity(h: &Value) -> Result<(), String> {
 }
 
 /// `h3.continuity.degradationProtection` is on: the first picture of the chain is held in front of every later clip, so a
-/// long chain does not fall apart. Measured over 40 clips (docs/VERIFICATION.md): it helps only without the usual guide from
-/// the end of the clip before, so that is left out unless `tailGuide` asks for it.
+/// long chain does not fall apart (docs/VERIFICATION.md).
 fn protects_degradation(c: &Value) -> bool {
     c["degradationProtection"]["enabled"] == true
 }
 
-fn keeps_tail_guide(c: &Value) -> bool {
-    c["degradationProtection"]["tailGuide"] == true
+/// The usual guide from the end of the clip before, beside the held picture. At normal speed the picture holds better
+/// without it (40 clips). With sparse attention every second clip then began with a hard cut, and none with the guide.
+fn keeps_tail_guide(i: &Value) -> bool {
+    i["h3"]["continuity"]["degradationProtection"]["tailGuide"]
+        .as_bool()
+        .unwrap_or_else(|| crate::overdrive::plan(i).sparse)
 }
 
 fn c_source(h: &Value) -> bool {
@@ -3322,7 +3325,7 @@ fn h3(i: &Value) -> Value {
     // from the parent chain; only an explicit anchorId is carried through.
     if protects_degradation(c) {
         continuity["degradation_protection"] = json!(true);
-        if !keeps_tail_guide(c) {
+        if !keeps_tail_guide(i) {
             continuity["tail_guide"] = json!(false);
         }
         if let Some(anchor) = c["degradationProtection"]["anchorId"].as_str() {
@@ -3389,7 +3392,7 @@ fn h3(i: &Value) -> Value {
         let dp = &c["degradationProtection"];
         g["AP"] = json!({"class_type":"DaSiWaH3AnchorProtection","inputs":{
             "latent":["G",1],"context":["G",2],
-            "drop_last":dp.get("dropLast").cloned().unwrap_or(json!(if keeps_tail_guide(c) {17} else {0})),
+            "drop_last":dp.get("dropLast").cloned().unwrap_or(json!(if keeps_tail_guide(i) {17} else {0})),
             "context_noise":dp.get("contextNoise").cloned().unwrap_or(json!(1.0)),
             "context_noise_fade":dp.get("contextNoiseFade").cloned().unwrap_or(json!("linear")),
             "placement":dp.get("placement").cloned().unwrap_or(json!("keystone front"))}});

@@ -1,5 +1,9 @@
 # News
 
+## 0.5.4 (unreleased)
+
+- **Smoother long chains:** *Hold the first picture* no longer cuts to another framing when Speed is *Fast*.
+
 ## 0.5.3
 
 - **Movie Maker: films with a cast are saved again.** As soon as a picture or voice belonged to a character, the film could not be saved.

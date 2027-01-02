@@ -3023,6 +3023,30 @@ fn h3_degradation_protection_inserts_p_and_ka_only_when_enabled() {
     assert!(timeline["continuity"].get("tail_guide").is_none());
     // The sparse attention of Fast stays in front: the protection wraps what it finds.
     i["h3"]["continuity"]["degradationProtection"] = json!({"enabled": true});
+    // With it the guide from the clip before stays by itself; a run too small for it, and a typed choice, keep the rule above.
+    let guided = |i: &Value| {
+        let g = compile(i).unwrap();
+        let timeline: Value =
+            serde_json::from_str(g["D"]["inputs"]["timeline_data"].as_str().unwrap()).unwrap();
+        let kept = timeline["continuity"].get("tail_guide").is_none();
+        assert_eq!(g["AP"]["inputs"]["drop_last"], json!(if kept { 17 } else { 0 }));
+        kept
+    };
+    for speed in ["fast", "overdrive"] {
+        let mut fast = i.clone();
+        fast["options"] = json!({"speed": speed});
+        fast["width"] = json!(960);
+        fast["height"] = json!(544);
+        assert!(crate::overdrive::plan(&fast).sparse);
+        assert!(guided(&fast), "{speed}");
+        fast["h3"]["continuity"]["degradationProtection"]["tailGuide"] = json!(false);
+        assert!(!guided(&fast), "{speed}");
+    }
+    let mut tiny = i.clone();
+    tiny["options"] = json!({"speed": "fast"});
+    tiny["width"] = json!(64);
+    tiny["height"] = json!(64);
+    assert!(!guided(&tiny));
     // Disabled stays byte-identical to the plain graph.
     let continuity = i["h3"]["continuity"].as_object_mut().unwrap();
     continuity.remove("sourceFrames");

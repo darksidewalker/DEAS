@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4 (unreleased)
+
+- **Fixed: hard cuts in MiniMax H3 chains with *Hold the first picture* and Speed *Fast*.** Every second clip could begin in another framing. With *Fast* and *Overdrive* the end of the clip before now guides the next one as well; in our test the cuts were gone. Speed *Normal* is unchanged.
+
 ## 0.5.3
 
 - **Fixed: a Movie Maker film with a cast can be saved.** As soon as a picture or voice belonged to a character, the film was refused by the store on disk and existed only in the open window. A new line of dialogue without words also kept the film from being saved.

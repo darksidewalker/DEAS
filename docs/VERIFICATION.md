@@ -1,5 +1,26 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## A film written by the planner, and long held chains with Speed Fast (after 0.5.3, 2027-01-02)
+
+Windows test PC (16 GB NVIDIA card), the released `deas.exe` 0.5.3 in its real WebView2 window, H3 v6 INT8 turbo, 8 steps, Speed *Fast*.
+
+- **Upgrade:** Backend → Upgrade → *ComfyUI and node packs* brought the node pack from a hand-changed 0.5.97 to 0.6.2 in under a minute; everything below ran with it.
+- **Planner film:** idea of three sentences, two characters with one picture and one voice sample each, 12 s and 2 scenes wanted. Language model Qwen4 35B (IQ3) on another PC, reached as an OpenAI-compatible server. One press for the plan (69 s, with the prompts of Prompt Forge), one for the film (129 s, 832×480, 12.25 s). The planner chose a seamless second scene. Every line exactly as written, no invented words, speakers right; faces, clothes and place hold.
+- **24 clips from the interface** (544×672, 4.5 s each, fixed seed, *Run all*), kneeling in clip 9, standing up in 17, both marked with the checkbox. Clips 9, 10, 17 and 18 ran free and the later ones held clip 10 and 18, as designed. Without *Hold* the picture falls apart: the forest is gone and the face painted by clip 24. With it woman, coat, light and forest stay through both changes.
+- **Hard cuts at joins:** with *Hold* many clips begin in another framing. One continued clip from two start clips, three seeds each, one change at a time; a join counts as cut when the picture changes by more than 20 grey values:
+
+| Way | Cuts at the join |
+| --- | --- |
+| no *Hold* | 0 of 6 |
+| *Hold*, Speed *Normal* | 1 of 6 |
+| *Hold*, *Fast* (as released) | 3 of 6 |
+| the same, context noise 0.5 or 0 | 3 of 6 each |
+| the same, balance 1 | 1 of 6 |
+| the same, attention from the whole window | 2 of 6 |
+| **the same, with the guide from the clip before (`tailGuide`)** | **0 of 6** |
+
+Naming the framing in every instruction did not help (12 clips, 7 cuts). The long chain again with `tailGuide`: held to the end like the one without it, cuts at held joins 2 instead of 4, and the last seven clips keep their framing. **Against it:** in the 40-clip test for 0.5.0 (Speed *Normal*) the guide made the protection weaker. One seed per long chain here.
+
 ## Release 0.5.3 (2027-01-02)
 
 Source `1aa4035e`; gates in the next section. Both release files were started once with an empty profile and showed 0.5.3, on Linux and on the Windows test PC; an existing profile was not tried. A real CPU installation with the node pack at `beb2a3e5` (0.6.x, renamed Director node) passed on Linux, with update and rollback of ComfyUI. Built locally and unsigned, glibc 2.39. SHA-256: `deas-linux-amd64` `68921393b1d3203ca129b1de23ce0991e208a987e4fff7099959254a68d7b8c0`, `deas.exe` `98b34b4427df8d9f632736836db6363feb67af1e201a395e033ccf1994a4ebe0`; the published files were downloaded and match. [v0.5.3](https://github.com/darksidewalker/DEAS/releases/tag/v0.5.3).
