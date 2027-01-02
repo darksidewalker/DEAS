@@ -4,7 +4,7 @@
 
 The **single list of open work** for DEAS. Everything here is either not built yet or built but not yet accepted. Delivered work lives in the [changelog](CHANGELOG.md) and the user guides, evidence in the [verification journal](VERIFICATION.md), binding scope in [PRODUCT-DECISIONS.md](PRODUCT-DECISIONS.md), working rules in [PROJECT-RULES.md](PROJECT-RULES.md), [COMFYUI-RULES.md](COMFYUI-RULES.md) and [EXECUTION-CONTRACT.md](EXECUTION-CONTRACT.md). Earlier planning files (`IMPLEMENTATION-STATUS.md`, `VIDEO-PLAN.md`, `YUE2-MUSIC-PLAN.md`, `PLUGIN-ROADMAP.md`, `NEXT-SESSION.md`, …) remain in Git history only.
 
-Released **0.5.3** (tag `v0.5.3`, 2027-01-02); 0.5.4 is in work; 0.3.x was the feature phase after the 0.2.40 beta. Restructured 2026-11-19: every open item now has an ID, a type and its blockers; delivered narratives moved to [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-19) and the H3 Director reference facts to [COMFYUI-RULES.md](COMFYUI-RULES.md#9-h3-director-and-video-reference-facts).
+Released **0.5.4** (tag `v0.5.4`, 2027-01-02); the next change starts 0.5.5; 0.3.x was the feature phase after the 0.2.40 beta. Restructured 2026-11-19: every open item now has an ID, a type and its blockers; delivered narratives moved to [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-19) and the H3 Director reference facts to [COMFYUI-RULES.md](COMFYUI-RULES.md#9-h3-director-and-video-reference-facts).
 
 ## 0. How to work on this plan (read first)
 
@@ -2146,6 +2146,6 @@ Another pull request may bring the fix, so a closed issue counts too. Then:
 
 ### Continue here (2027-01-02)
 
-0.5.3 is released. Next: the table *First after 0.5.0* in [section 2](#2-owner-priorities), which needs the GPU or the owner, and the CPU rows in [section 3](#3-cross-cutting-gates-and-batches).
+0.5.4 is released. Next: the table *First after 0.5.0* in [section 2](#2-owner-priorities), which needs the GPU or the owner, and the CPU rows in [section 3](#3-cross-cutting-gates-and-batches).
 
 **Plan review 2027-01-01:** the boxes ticked on 2026-12-30 and the open ones that looked finished were compared with the code; false ones were corrected, finished ones removed. Older ticks rest on their own evidence, and the other open boxes were only read. The lists of 2026-12-30 that stood here are gone: several of their "done" entries were wrong.

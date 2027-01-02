@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.4 (unreleased)
+## 0.5.4
 
 - **Added: *Picture size* in Create RefMod.** *1024 px* makes videos with that RefMod faster: 42 s instead of 88 s with three 1536×2688 pictures on a 32 GB graphics card. Close-ups keep their likeness; a small face in a full-body picture loses a little. The default stays *Full*. Needs node pack 0.6.3 (Backend → Upgrade); with an older one DEAS says so instead of saving the full size. [Guide](STUDIO.md)
 - **With node pack 0.6.3 (Backend → Upgrade) Mimics follow better in videos shorter than the Mimic.** The video shows the start of the movement at its real speed; before, the whole movement was squeezed in. Measured with a 9.4 s Mimic in a 5.2 s video: 70% smaller pose error and 45% less time. New RefMods also store their pictures, so the result is the same as with the pictures themselves.

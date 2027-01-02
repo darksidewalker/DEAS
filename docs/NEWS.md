@@ -1,6 +1,6 @@
 # News
 
-## 0.5.4 (unreleased)
+## 0.5.4
 
 - **Mimics follow better in short videos, and render faster.** Run Backend → Upgrade for it; your Mimics stay as they are.
 - **Create RefMod: choose the picture size.** *1024 px* makes videos with that RefMod much faster.
