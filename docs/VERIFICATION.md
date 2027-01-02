@@ -1,5 +1,9 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.5.3 (2027-01-02)
+
+Source `1aa4035e`; gates in the next section. Both release files were started once with an empty profile and showed 0.5.3, on Linux and on the Windows test PC; an existing profile was not tried. A real CPU installation with the node pack at `beb2a3e5` (0.6.x, renamed Director node) passed on Linux, with update and rollback of ComfyUI. Built locally and unsigned, glibc 2.39. SHA-256: `deas-linux-amd64` `68921393b1d3203ca129b1de23ce0991e208a987e4fff7099959254a68d7b8c0`, `deas.exe` `98b34b4427df8d9f632736836db6363feb67af1e201a395e033ccf1994a4ebe0`; the published files were downloaded and match. [v0.5.3](https://github.com/darksidewalker/DEAS/releases/tag/v0.5.3).
+
 ## A film with cast and dialogue, and a change of pose in a held chain (0.5.3, 2027-01-02)
 
 Windows test PC (16 GB NVIDIA card), cross-built `deas.exe` in its real WebView2 window, ComfyUI 0.49.0, node pack 0.5.97, H3 v6 INT8 turbo, 8 steps, Speed *Fast*.
