@@ -353,7 +353,10 @@ pub(crate) mod tests {
             .unwrap();
         }
         drop(db);
-        TagStore::open(&path).unwrap()
+        let store = TagStore::open(&path).unwrap();
+        // The open database keeps working; Windows refuses and leaves the folder.
+        let _ = std::fs::remove_dir_all(&dir);
+        store
     }
 
     #[test]

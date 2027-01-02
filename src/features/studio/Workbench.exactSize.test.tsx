@@ -119,6 +119,7 @@ test.each([['1080 × 1350 is padded and saved as it was', true, 1350, { width: 1
   fireEvent.click(await screen.findByRole('button', { name: 'source.png' })); adopt();
   const source = (await screen.findAllByRole('img', { name: 'source.png' })).find(e => e.classList.contains('wb-zoomable'))!;
   Object.defineProperties(source, { naturalWidth: { value: height === 1344 ? 1088 : 1080 }, naturalHeight: { value: height } }); fireEvent.load(source);
+  if (node && height === 1350) await waitFor(() => expect(document.querySelector('[data-exact-size]')?.textContent).toContain('Renders 1088 × 1408, saves exactly 1080 × 1350'));
   view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
   await waitFor(() => expect(planned()).toMatchObject(wanted));
   expect(planned()).not.toHaveProperty('inputResize');

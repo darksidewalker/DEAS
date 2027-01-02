@@ -1,5 +1,9 @@
 # News
 
+## 0.5.3 (unreleased)
+
+- **Image to Image:** the hint below the size names the right render size.
+
 ## 0.5.2
 
 - **Installing on AMD works again**, also on older NVIDIA cards (GTX 10). If your installation stopped at *llama-cpp-python*, update DEAS and install again.

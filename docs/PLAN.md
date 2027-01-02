@@ -2144,6 +2144,6 @@ Another pull request may bring the fix, so a closed issue counts too. Then:
 
 ### Continue here (2027-01-02)
 
-0.5.2 is the current version; its [changelog section](CHANGELOG.md#052) lists what landed. Next: the table *First after 0.5.0* in [section 2](#2-owner-priorities), which needs the GPU or the owner, and the CPU rows in [section 3](#3-cross-cutting-gates-and-batches).
+0.5.2 is released; 0.5.3 is in work, its [changelog section](CHANGELOG.md#053-unreleased) lists what landed. Next: the table *First after 0.5.0* in [section 2](#2-owner-priorities), which needs the GPU or the owner, and the CPU rows in [section 3](#3-cross-cutting-gates-and-batches).
 
 **Plan review 2027-01-01:** the boxes ticked on 2026-12-30 and the open ones that looked finished were compared with the code; false ones were corrected, finished ones removed. Older ticks rest on their own evidence, and the other open boxes were only read. The lists of 2026-12-30 that stood here are gone: several of their "done" entries were wrong.

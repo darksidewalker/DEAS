@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 (unreleased)
+
+- **Fixed: the hint for pictures saved at their own size names the right render size.** *Renders … × …* in Image to Image showed the size from Settings instead of the one that runs. The saved picture was always right.
+
 ## 0.5.2
 
 - **Fixed: a new installation failed on AMD, and on older NVIDIA cards, with *llama-cpp-python … requirements are unsatisfiable*** ([#132](https://github.com/darksidewalker/DEAS/issues/132)). The node pack limits that package to versions before 0.3.37, because some newer builds crash on processors without AVX-512; DEAS installs its own checked builds (0.3.38 for AMD and Windows GTX 10 cards, 0.3.37 for GTX 10 on Linux) and passed both demands on. Now only its own counts. It also stopped **Backend → Upgrade** on these machines.
