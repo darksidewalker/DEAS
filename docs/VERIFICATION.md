@@ -1,5 +1,9 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.5.4 (2027-01-02)
+
+Source `3a742afc`. Typecheck, core (452), interface (3,481) and Clippy (desktop, server) passed; Rust desktop 3,005 passed, one tunnel test failed in the long run and passed alone. Server tests and the layout gate were not run again since 0.5.3. Both release files were started once with an empty profile and showed 0.5.4, on Linux and on the Windows test PC. A real CPU installation with node pack 0.6.3 (`50a74649`) passed on Linux. Built locally and unsigned, glibc 2.39. SHA-256: `deas-linux-amd64` `a00800845ffceec012c1ac4dbef12afbdb646b6a0ca8e8d69c16d743da69751f`, `deas.exe` `97eadf6912eca957ee34504d4c3f68d6f058c87fcd21192912556d18233a0acc`; the published files were downloaded and match. [v0.5.4](https://github.com/darksidewalker/DEAS/releases/tag/v0.5.4).
+
 ## Why a text chain fell apart: the fixed seed (0.5.4, 2027-01-02)
 
 Windows test PC, H3 v6 *ref2va* INT8 turbo in text mode (T2VA), 544×672, 8 steps, Speed *Fast*, *Hold the first picture* with the guide. Three chains of 24 clips from the same first clip, the same instructions, one difference each:
