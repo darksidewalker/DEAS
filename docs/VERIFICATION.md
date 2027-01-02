@@ -1,5 +1,9 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.5.2 (2027-01-02)
+
+Source `92a4967a`; gates in the next section. Both release files were started once with an empty profile and showed 0.5.2, on Linux and on the Windows test PC; an existing profile was not tried. Built locally and unsigned, glibc 2.39. SHA-256: `deas-linux-amd64` `e329f34d0744107ee2abd29889cff998179a5567f3dc0b933ac366a91f6f03ab`, `deas.exe` `8b3b27f937032fca713f4ec5df66320f5bb7e5874a5f8ed0810e3acda5ea9d91`. **Known:** the exact-size hint can name a wrong render size; the saved picture is right. [v0.5.2](https://github.com/darksidewalker/DEAS/releases/tag/v0.5.2).
+
 ## Installation on AMD, pictures at their own size, server texts (0.5.2, 2027-01-02)
 
 Linux, no GPU used.
