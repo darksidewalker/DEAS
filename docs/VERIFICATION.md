@@ -1,5 +1,22 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Real runs on Windows: frame protection, picture at its own size, voice by size (0.5.3, 2027-01-02)
+
+Windows test PC (16 GB NVIDIA card), cross-built `deas.exe` of the 0.5.2 code in its real WebView2 window, ComfyUI 0.49.0, node pack 0.5.97.
+
+- **Frame protection (B-15):** the Comfy tab shows its page, canvas included, with the `frame-ancestors` rule active.
+- **Picture at its own size (P-10):** a 1080×1350 screenshot, Anima INT8, 30 steps, strength 0.35, through the interface, 17.8 s: rendered at 1088×1360, file 1080×1350, best match with the source at shift 0/0, no rim visible. The hint under the size named the wrong canvas; corrected in 0.5.3. **Not run:** other models, a photo.
+- **Audio only, how close the voice stays (V-22):** two public speech samples (a man, 145 Hz, 3.4 s; a woman, 197 Hz, 7.1 s), a grey picture, one English line, H3 v6 INT8 turbo, 8 steps, 124 frames, seeds 11, 22 and 33: 24 clips, sent through the app's own job commands. Likeness by Resemblyzer (cosine), words by Whisper base.en:
+
+| Size | Man | Woman | Words right | Seconds per clip |
+| --- | --- | --- | --- | --- |
+| 256 | 0.85 | 0.88 | all | 6 |
+| 384 | 0.87 | 0.88 | all | 12 |
+| 512 | 0.84 | 0.88 | all | 22 |
+| 768 | 0.85 | 0.86 | all | 42 |
+
+  For comparison: two halves of the same sample 0.76 and 0.84; the other voice 0.63 to 0.68. An earlier set of 24 had the sexes swapped in the text: the man's likeness fell to 0.59 to 0.69, the woman's stayed at 0.87 to 0.89. The owner listened to the clips: 256 is as good as the larger sizes. **Not run:** a video run beside it, memory.
+
 ## Release 0.5.2 (2027-01-02)
 
 Source `92a4967a`; gates in the next section. Both release files were started once with an empty profile and showed 0.5.2, on Linux and on the Windows test PC; an existing profile was not tried. Built locally and unsigned, glibc 2.39. SHA-256: `deas-linux-amd64` `e329f34d0744107ee2abd29889cff998179a5567f3dc0b933ac366a91f6f03ab`, `deas.exe` `8b3b27f937032fca713f4ec5df66320f5bb7e5874a5f8ed0810e3acda5ea9d91`. **Known:** the exact-size hint can name a wrong render size; the saved picture is right. [v0.5.2](https://github.com/darksidewalker/DEAS/releases/tag/v0.5.2).

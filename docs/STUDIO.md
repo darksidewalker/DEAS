@@ -189,8 +189,10 @@ Upscaling, TVE, face refinement, multi-pass, Speed, the animated preview and kep
 runs, even when they are switched on. **Audio enhancement** still works. Continuity needs the picture, so
 Run is blocked while both are on. Beginner always makes a video, and a Dark Wizard or a grid switches the option off.
 
-Small pictures are outside the sizes H3 was made for, and it has not been measured yet how much the voice suffers.
-If it does, choose a larger size. The same seed gives another take at another size.
+**256 × 256 is enough for a voice.** Measured with two voices, three takes each: the likeness to the sample was the
+same from 256 to 768 and every word was right, but 256 took 6 seconds instead of 42 (16 GB card, 5 seconds of sound).
+More important is the text: describe the speaker as the sample sounds. With "woman" beside a man's sample the voice was
+lost. The same seed gives another take at another size.
 
 ## Selected LoRAs and named sets
 

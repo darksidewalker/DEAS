@@ -222,7 +222,6 @@ Recorded owner priorities, newest first. Anything not listed needs an explicit p
 | Installing on AMD works again in 0.5.2 (#132): confirmation by somebody with such a card | [B-10](#b-10--amd-on-windows) |
 | Movie Maker cast and dialogue: one short real film | [UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button) |
 | *Hold the first picture*: the jump at a change of pose (softer values avoid it but let some drift back in), a finish behind it | [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) |
-| Audio only: how close the voice stays per size | [V-22](#v-22--audio-only-runs-with-minimax-h3) |
 
 1. **Dark Wizards: Replace wizard first, then Movie Maker** ([UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator)). The Mood wizard landed in 0.4.31 (GPU and native acceptance open); the Grid wizard's releases 1 and 2 landed in 0.3.70/0.3.71. Replace for images: the prepare-in-Generate slice (UX-22a) shipped in 0.3.11, one-click Run (UX-22b1) in 0.3.12 and the SAM 3.1 mask for the masked one-click run (UX-22b2) in 0.3.15; UX-22b3 (wizards in Beginner) in 0.3.16; the off-grid crop, the multi-target hint and the native Linux/real-model session in 0.3.25; UX-22c2 (both video methods) in 0.3.27; next are the remaining UX-22b/UX-22c3 checks and the native click-through, then videos only after the recorded H3-vs-LTX comparison.
 2. **Memory-bounded video export** ([P-02](#p-02--memory-bounded-video-decodingexport-and-optional-ssd-staging)) is owner-approved scope: the H3, LTX and Wan bounded paths (0.4.8) and the streamed TVE post output (P-02d, 0.4.29) are shipped on CPU evidence, with automatic activation under memory pressure (owner decision 2026-12-15); open is the GPU session (the 362-frame H3 case and LTX/Wan runs).
@@ -485,7 +484,7 @@ Source: community article on the owner's civitai.red fork, "MiniMax H3 — Gener
 Owner request 2027-01-01, from a user who finds H3's voice reproduction better than the TTS models he tried. H3 samples picture and sound in one latent, so the picture stays in the run on a small canvas and is not decoded. [Guide](STUDIO.md#audio-only-minimax-h3), [evidence](VERIFICATION.md#audio-only-runs-with-minimax-h3-v-22-050-2027-01-01). The finished box stays here ticked at the owner's wish.
 
 - [x] **Options → Audio only** (0.5.0, fixture-verified): off, 256, 384, 512 or the size from Settings; `h3.audioOnly` in the intent, `VAEDecodeAudio` → `SaveAudioAdvanced` (FLAC) as node `7`, no video decode; picture stages skipped, Continuity refused; Run Plan, history, search, eight languages, Agent API field.
-- [ ] GPU/OWNER: one voice sample and one line at 256, 384, 512 and 768 with several seeds each: does the voice stay as close as in a video run, where does it drop, and how much time and memory is saved? Then choose the recommended size and say it in the help text.
+- [x] Which size: 256. Measured and confirmed by the owner's ears on 2027-01-02 ([numbers](VERIFICATION.md#real-runs-on-windows-frame-protection-picture-at-its-own-size-voice-by-size-053-2027-01-02)); guide and help text say it.
 - [ ] Native Linux and Windows: run, play the FLAC in the preview and the queue, Audio enhancement behind it, restore from Recent history.
 - [ ] **Not built:** restoring the option from the metadata of a saved FLAC (Recent history does it).
 
@@ -689,7 +688,7 @@ Acceptance (bigger than one turn — split into slices at implementation; sugges
 
 - [ ] **Acceptance (GPU, postponed by the owner 2026-12-26; ask before running):** real runs of H3 (with Regenerate and with memory-saving export), LTX and one picture family at *1080p exact*, a two-scene film; exact size of every file by FFprobe, also with NVENC; no visible edge.
 - [ ] **Working on a saved exact video** (Refine faces, De-rope, video to video): 1080 lines are off the grid, so the source is scaled or loses rows. Pad to the grid and cut the same rows afterwards, so that the result lies exactly on the source. Pictures do this since 0.5.2 (`DEAS_ExactSource`, [evidence](VERIFICATION.md#installation-on-amd-pictures-at-their-own-size-server-texts-052-2027-01-02)).
-- [ ] **GPU:** one picture edit at 1080×1350: does the repeated edge show in the outermost rows? Still cropped to the grid: MiniMax H3 and MOSS-Image edits, pictures with an odd side.
+- [ ] **Pictures still cropped to the grid:** MiniMax H3 and MOSS-Image edits, and pictures with an odd side. One real edit at 1080×1350 was exact ([evidence](VERIFICATION.md#real-runs-on-windows-frame-protection-picture-at-its-own-size-voice-by-size-053-2027-01-02)).
 - [ ] **Grid, saved clips, projects, Agent API** landed in 0.5.0 (fixture-verified; [verification](VERIFICATION.md#exact-sizes-in-grid-saved-clips-projects-and-the-agent-api-p-10-050-2026-12-28)). Open: one real grid cell and one finished clip in the GPU acceptance above, native clicks.
 
 ### 4.3 Music (YuE2, ACE-Step and ACE Music Flash)
@@ -1845,7 +1844,7 @@ Acceptance:
 
 - [ ] NATIVE: file drop into the Comfy tab (WebKitGTK). The owner confirmed on 2026-12-27 that the tab loads and runs a workflow and that Studio videos play.
 - [ ] WIN: the same on WebView2 (`http://tauri.localhost`).
-- [ ] NATIVE, WIN: the Comfy tab still shows its page with the frame protection of 0.5.2 (`frame-ancestors`). WebKitGTK accepts the app's address there, [measured outside the app](VERIFICATION.md#installation-on-amd-pictures-at-their-own-size-server-texts-052-2027-01-02).
+- [ ] NATIVE: the Comfy tab of the Linux app shows its page with the frame protection of 0.5.2 (`frame-ancestors`). On Windows it does ([evidence](VERIFICATION.md#real-runs-on-windows-frame-protection-picture-at-its-own-size-voice-by-size-053-2027-01-02)), and WebKitGTK accepts the app's address outside the app.
 
 #### B-16 · Node pack routes: foreign requests, unchecked paths and server addresses
 
