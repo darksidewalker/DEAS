@@ -334,6 +334,8 @@ pub fn problem(m: &Value) -> Option<&'static str> {
                                 [
                                     "path",
                                     "media",
+                                    "sourceDuration",
+                                    "characterId",
                                     "note",
                                     "role",
                                     "label",
@@ -347,6 +349,9 @@ pub fn problem(m: &Value) -> Option<&'static str> {
                                 .contains(&k.as_str())
                             }) && people_ok(o)
                         })
+                        // Whose picture or voice it is. Only the form: a removed identity must not make the movie unsavable.
+                        && x.get("characterId").is_none_or(|c| c.as_str().is_some_and(id_ok))
+                        && x.get("sourceDuration").is_none_or(|t| in_range(t, 0.0, 36000.0))
                         // The Director options every scene reference of this medium gets (as in Prompt Forge).
                         && opt_text(x.get("instructions"), 4000)
                         // `placedBy: "plan"`: the planner put it into scenes (a new plan may move it).
@@ -596,6 +601,8 @@ pub fn problem(m: &Value) -> Option<&'static str> {
                 return Some("bad shot family");
             }
             if let Some(d) = i.get("dialogue") {
+                // The dialogue editor adds a line before its words are typed.
+                let least = usize::from(i.get("scripted").and_then(Value::as_bool) != Some(true));
                 let ok = d.as_array().is_some_and(|a| {
                     a.len() <= MAX_DIALOGUE
                         && a.iter().all(|x| {
@@ -604,7 +611,7 @@ pub fn problem(m: &Value) -> Option<&'static str> {
                                 .is_some_and(|c| (1..=80).contains(&c.chars().count()))
                                 && x.get("line")
                                     .and_then(Value::as_str)
-                                    .is_some_and(|l| (1..=1000).contains(&l.chars().count()))
+                                    .is_some_and(|l| (least..=1000).contains(&l.chars().count()))
                                 && x.get("delivery").is_none_or(|v| {
                                     v.as_str().is_some_and(|s| s.chars().count() <= 200)
                                 })

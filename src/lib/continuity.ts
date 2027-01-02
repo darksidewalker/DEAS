@@ -6,7 +6,7 @@ import { isH3OverlapFrames, isLtxOverlapFrames, type H3Continuity, type H3Overla
 /** MiniMax H3 latent continuity keeps two conditioning families; a checkpoint can only continue inside its own (node pack `mode_family`). */
 export type ModeFamily='fl2va'|'ref2va';
 export const isModeFamily=(v:unknown):v is ModeFamily=>v==='fl2va'||v==='ref2va';
-export interface ContinuityStep { id:string; seconds:number; action:string; /** The model family this step's checkpoint was captured in (`mode_family` from the node pack), when known. */ modeFamily?:ModeFamily; segments?:{id:string;seconds:number;prompt:string;/** A Reference image (by path) pinned at this segment's first or last frame. */guide?:{path:string;at:'start'|'end'}}[]; clipId?:string; jobId?:string }
+export interface ContinuityStep { id:string; seconds:number; action:string; /** The model family this step's checkpoint was captured in (`mode_family` from the node pack), when known. */ modeFamily?:ModeFamily; segments?:{id:string;seconds:number;prompt:string;/** A Reference image (by path) pinned at this segment's first or last frame. */guide?:{path:string;at:'start'|'end'}}[]; clipId?:string; jobId?:string; /** With `protect`: somebody changes the pose in this clip, so the picture held until now no longer fits. */ pose?:true }
 /** Continuity is off unless `enabled:true`; switching it never touches session, source, steps or clips. */
 /**
  * `source.frames` is the picked checkpoint clip's cumulative frame count as the session list gave it when the clip was picked (or when the
@@ -35,16 +35,28 @@ export const isContinuityPlan=(v:unknown):v is ContinuityPlan=>{
   &&(p.protect===undefined||typeof p.protect==='boolean')
   &&(p.useReferences===undefined||typeof p.useReferences==='boolean')
   &&(p.source===undefined||!!p.source&&typeof p.source==='object'&&idOk(p.source.clipId)&&(p.source.kind===undefined||p.source.kind==='video'&&/^[a-f0-9]{64}$/.test(p.source.clipId))&&typeof p.source.endpoint==='string'&&p.source.endpoint.length>0&&p.source.endpoint.length<=2048&&(p.source.modeFamily===undefined||isModeFamily(p.source.modeFamily))&&(p.source.frames===undefined||p.source.kind===undefined&&(isClipFrames(p.source.frames)||isLtxClipFrames(p.source.frames))))
-  &&p.steps.every(s=>!!s&&typeof s.id==='string'&&typeof s.seconds==='number'&&s.seconds>0&&s.seconds<=(s.segments?60:15)&&typeof s.action==='string'&&(s.segments===undefined||isSegments(s.segments))&&(s.clipId===undefined||idOk(s.clipId))&&(s.modeFamily===undefined||isModeFamily(s.modeFamily))&&(s.jobId===undefined||typeof s.jobId==='string'));
+  &&p.steps.every(s=>!!s&&typeof s.id==='string'&&typeof s.seconds==='number'&&s.seconds>0&&s.seconds<=(s.segments?60:15)&&typeof s.action==='string'&&(s.segments===undefined||isSegments(s.segments))&&(s.clipId===undefined||idOk(s.clipId))&&(s.modeFamily===undefined||isModeFamily(s.modeFamily))&&(s.jobId===undefined||typeof s.jobId==='string')&&(s.pose===undefined||s.pose===true));
 };
 export const continuitySource=(plan:ContinuityPlan,index:number):string|undefined=>index>0?plan.steps[index-1]?.clipId:plan.source?.clipId;
+/**
+ * What step `index` holds when the plan holds a picture. The clip with a new pose and the one after it run free: pulled back to the old
+ * picture, the person stood up again in a real chain (docs/VERIFICATION.md, V-23). That second clip shows the new pose from its start
+ * and is held from then on.
+ */
+function held(plan:ContinuityPlan,index:number):H3Continuity['degradationProtection']{
+ const moves=(i:number)=>!!plan.steps[i]?.pose;
+ if(moves(index)||moves(index-1))return undefined;
+ for(let i=index-1;i>0;i--)if(!moves(i)&&moves(i-1)){const anchorId=plan.steps[i].clipId;return anchorId?{enabled:true,anchorId}:undefined;}
+ return {enabled:true};
+}
 /** The first step without a clip, with the intent's continuity block: step 0 captures a new take; later steps pin the previous clip and send their action. Null when done or when the previous step has no clip yet. */
 export function nextStep(plan:ContinuityPlan):{index:number;continuity:H3Continuity}|null{
  const index=plan.steps.findIndex(s=>!s.clipId);
  if(index<0)return null;
  const sourceId=continuitySource(plan,index);
  if(index>0&&!sourceId)return null;
- return {index,continuity:{session:plan.session,sourceId:sourceId??'',...(index===0&&plan.source?.kind==='video'?{sourceKind:'video' as const}:{}),capture:true,action:plan.steps[index].action,outputMode:plan.outputMode,...(sourceId&&plan.overlapFrames!==undefined?{overlapFrames:plan.overlapFrames}:{}),...(sourceId&&plan.useReferences!==undefined?{useReferences:plan.useReferences}:{}),...(sourceId&&plan.protect&&!(index===0&&plan.source?.kind==='video')?{degradationProtection:{enabled:true as const}}:{})}};
+ const hold=sourceId&&plan.protect&&!(index===0&&plan.source?.kind==='video')?held(plan,index):undefined;
+ return {index,continuity:{session:plan.session,sourceId:sourceId??'',...(index===0&&plan.source?.kind==='video'?{sourceKind:'video' as const}:{}),capture:true,action:plan.steps[index].action,outputMode:plan.outputMode,...(sourceId&&plan.overlapFrames!==undefined?{overlapFrames:plan.overlapFrames}:{}),...(sourceId&&plan.useReferences!==undefined?{useReferences:plan.useReferences}:{}),...(hold?{degradationProtection:hold}:{})}};
 }
 /** Context the protection was measured with; less is raised to it when it is switched on, more stays. */
 export const PROTECT_OVERLAP=39;

@@ -4,7 +4,7 @@
 
 The **single list of open work** for DEAS. Everything here is either not built yet or built but not yet accepted. Delivered work lives in the [changelog](CHANGELOG.md) and the user guides, evidence in the [verification journal](VERIFICATION.md), binding scope in [PRODUCT-DECISIONS.md](PRODUCT-DECISIONS.md), working rules in [PROJECT-RULES.md](PROJECT-RULES.md), [COMFYUI-RULES.md](COMFYUI-RULES.md) and [EXECUTION-CONTRACT.md](EXECUTION-CONTRACT.md). Earlier planning files (`IMPLEMENTATION-STATUS.md`, `VIDEO-PLAN.md`, `YUE2-MUSIC-PLAN.md`, `PLUGIN-ROADMAP.md`, `NEXT-SESSION.md`, …) remain in Git history only.
 
-Released **0.5.1** (tag `v0.5.1`, 2027-01-01); 0.5.2 is in work; 0.3.x was the feature phase after the 0.2.40 beta. Restructured 2026-11-19: every open item now has an ID, a type and its blockers; delivered narratives moved to [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-19) and the H3 Director reference facts to [COMFYUI-RULES.md](COMFYUI-RULES.md#9-h3-director-and-video-reference-facts).
+Released **0.5.3** (tag `v0.5.3`, 2027-01-02); the next change starts 0.5.4; 0.3.x was the feature phase after the 0.2.40 beta. Restructured 2026-11-19: every open item now has an ID, a type and its blockers; delivered narratives moved to [VERIFICATION.md](VERIFICATION.md#closed-plan-items-moved-from-planmd-2026-11-19) and the H3 Director reference facts to [COMFYUI-RULES.md](COMFYUI-RULES.md#9-h3-director-and-video-reference-facts).
 
 ## 0. How to work on this plan (read first)
 
@@ -220,8 +220,8 @@ Recorded owner priorities, newest first. Anything not listed needs an explicit p
 | Open check | Item |
 | --- | --- |
 | Installing on AMD works again in 0.5.2 (#132): confirmation by somebody with such a card | [B-10](#b-10--amd-on-windows) |
-| Movie Maker cast and dialogue: one short real film | [UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button) |
-| *Hold the first picture*: the jump at a change of pose (softer values avoid it but let some drift back in), a finish behind it | [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) |
+| Movie Maker: a film with cast written by the planner | [UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator), [UX-35](#ux-35--movie-maker-guided-with-one-button) |
+| *Hold the first picture*: a long chain after a marked change of pose, a finish behind it | [V-23](#v-23--hold-the-first-picture-of-a-long-h3-chain) |
 
 1. **Dark Wizards: Replace wizard first, then Movie Maker** ([UX-22](#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator)). The Mood wizard landed in 0.4.31 (GPU and native acceptance open); the Grid wizard's releases 1 and 2 landed in 0.3.70/0.3.71. Replace for images: the prepare-in-Generate slice (UX-22a) shipped in 0.3.11, one-click Run (UX-22b1) in 0.3.12 and the SAM 3.1 mask for the masked one-click run (UX-22b2) in 0.3.15; UX-22b3 (wizards in Beginner) in 0.3.16; the off-grid crop, the multi-target hint and the native Linux/real-model session in 0.3.25; UX-22c2 (both video methods) in 0.3.27; next are the remaining UX-22b/UX-22c3 checks and the native click-through, then videos only after the recorded H3-vs-LTX comparison.
 2. **Memory-bounded video export** ([P-02](#p-02--memory-bounded-video-decodingexport-and-optional-ssd-staging)) is owner-approved scope: the H3, LTX and Wan bounded paths (0.4.8) and the streamed TVE post output (P-02d, 0.4.29) are shipped on CPU evidence, with automatic activation under memory pressure (owner decision 2026-12-15); open is the GPU session (the 362-frame H3 case and LTX/Wan runs).
@@ -494,7 +494,8 @@ Owner request 2027-01-01, from a user who finds H3's voice reproduction better t
 
 Landed in 0.5.0, off by default, needs node pack 0.5.97. [Evidence](VERIFICATION.md#hold-the-first-picture-of-a-long-h3-chain-050-2027-01-01), [guide](STUDIO.md).
 
-- [ ] The hard cut when somebody changes the pose. Result of 2027-01-01 from the node-pack session: context noise 0.5 with `keystone_late` 2 avoids it, but some of the drift comes back. DEAS keeps the values for long shots in one pose, and the warning. Open: values that do both, or a second choice at the switch.
+- [x] The hard cut when somebody changes the pose: the clip can be marked, the new pose is held afterwards (0.5.3; one of two seeds showed the fault and it was gone, [evidence](VERIFICATION.md#a-film-with-cast-and-dialogue-and-a-change-of-pose-in-a-held-chain-053-2027-01-02)).
+- [ ] GPU: a long chain (20 clips or more) after a marked change, and other movements. H3's own change of framing at a join (seed 1) is not solved.
 - [ ] GPU: together with Hi-Res Regenerate, latent upscale, De-rope, face refinement and Dials.
 - [ ] NATIVE/WIN: a chain started from the interface.
 
@@ -1463,7 +1464,7 @@ Contributor PRs #55 (My wildcards dock tab: import UTF-8 TXT/YAML wildcard folde
 **Type:** ACCEPT · **Needs:** GPU, NATIVE, WIN · Owner request 2026-12-26 ("select what is wanted and it just works, still everything editable"), mockup approved the same day. Landed in 0.4.36 ([evidence](VERIFICATION.md#movie-maker-the-guided-way-ux-35-0436-2026-12-27)); logic in `lib/movieGuide.ts`, layout in `MovieGuide.tsx`.
 
 - [x] **35a Real run:** a film from an idea and a music video from a song.
-- [ ] **35b Native clicks**, and one press on Windows including the planner.
+- [ ] **35b Native clicks**, and one press on Windows including the planner. A film with cast and dialogue ran on Windows with one press, without the planner ([evidence](VERIFICATION.md#a-film-with-cast-and-dialogue-and-a-change-of-pose-in-a-held-chain-053-2027-01-02)).
 - [x] **35c Saving:** films save themselves; removal from the list keeps the files.
 
 ### 4.7 Library and downloads backlog
@@ -2143,6 +2144,6 @@ Another pull request may bring the fix, so a closed issue counts too. Then:
 
 ### Continue here (2027-01-02)
 
-0.5.2 is released; 0.5.3 is in work, its [changelog section](CHANGELOG.md#053-unreleased) lists what landed. Next: the table *First after 0.5.0* in [section 2](#2-owner-priorities), which needs the GPU or the owner, and the CPU rows in [section 3](#3-cross-cutting-gates-and-batches).
+0.5.3 is released. Next: the table *First after 0.5.0* in [section 2](#2-owner-priorities), which needs the GPU or the owner, and the CPU rows in [section 3](#3-cross-cutting-gates-and-batches).
 
 **Plan review 2027-01-01:** the boxes ticked on 2026-12-30 and the open ones that looked finished were compared with the code; false ones were corrected, finished ones removed. Older ticks rest on their own evidence, and the other open boxes were only read. The lists of 2026-12-30 that stood here are gone: several of their "done" entries were wrong.

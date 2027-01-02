@@ -241,6 +241,7 @@
   "wizards.movie.plan.segSeconds": "초",
   "wizards.movie.plan.segContinuous": "이전 촬영을 이어갑니다",
   "wizards.movie.plan.actual": "{seconds}로 만들어질 예정",
+  "wizards.movie.plan.room": "대사는 약 {spoken}초입니다. 빈 시간이 이렇게 길면 MiniMax H3가 없는 말을 지어낼 수 있습니다. 약 {fits}초가 적당합니다.",
   "wizards.movie.plan.line": "{name}: {line}",
   "wizards.movie.plan.total": "계획된 {planned} · {actual} 생산 · 목표 {target}",
   "wizards.movie.shot.unknown": "이 장면은 계획에 없습니다.",

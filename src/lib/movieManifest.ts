@@ -284,7 +284,7 @@ function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
     if (v.model !== undefined && (typeof v.model !== 'string' || v.model.length < 1 || v.model.length > 300 || v.model.includes('\0'))) return `${at}: bad shot model`;
     if (v.family !== undefined && (!isSceneFamily(v.family) || v.model === undefined)) return `${at}: bad shot family`;
     if (v.dialogue !== undefined && (!Array.isArray(v.dialogue) || v.dialogue.length > MOVIE_LIMITS.dialogue
-      || v.dialogue.some(d => !d || typeof d.speaker !== 'string' || d.speaker.length < 1 || d.speaker.length > 80 || typeof d.line !== 'string' || d.line.length < 1 || d.line.length > 1000 || (d.delivery !== undefined && (typeof d.delivery !== 'string' || d.delivery.length > 200))))) return `${at}: bad dialogue`;
+      || v.dialogue.some(d => !d || typeof d.speaker !== 'string' || d.speaker.length < 1 || d.speaker.length > 80 || typeof d.line !== 'string' || d.line.length < (v.scripted ? 0 : 1) /* the dialogue editor adds a line before its words are typed */ || d.line.length > 1000 || (d.delivery !== undefined && (typeof d.delivery !== 'string' || d.delivery.length > 200))))) return `${at}: bad dialogue`;
   } else if (v.seconds !== undefined || v.continuous !== undefined || v.dialogue !== undefined || v.entry !== undefined || v.exit !== undefined || v.model !== undefined || v.family !== undefined || v.blend !== undefined) return `${at}: seconds/continuity are segment-only`;
   return undefined;
 }
@@ -297,7 +297,7 @@ export function manifestProblem(m: unknown): string | undefined {
   if (!idOk(v.id) || !textOk(v.title) || !textOk(v.aspect)) return 'bad manifest header';
   if (typeof v.targetSeconds !== 'number' || !(v.targetSeconds > 0) || !Number.isFinite(v.targetSeconds)) return 'bad target length';
   if (v.media !== undefined && (!Array.isArray(v.media) || v.media.length > MOVIE_LIMITS.media || new Set(v.media.map(x => x?.path)).size !== v.media.length
-    || v.media.some(x => !mediaOk({ path: x?.path, media: x?.media }) || Object.keys(x).some(k => !['path', 'media', 'sourceDuration', 'characterId', 'note', 'role', 'label', 'placedBy', 'everywhere', 'instructions', 'who', 'whoAxis', 'boxes'].includes(k)) || !!peopleProblem(x) || !optText(x.instructions, 4000) || (x.placedBy !== undefined && x.placedBy !== 'plan') || (x.everywhere !== undefined && x.everywhere !== true) || !optText(x.note, MOVIE_LIMITS.note)
+    || v.media.some(x => !mediaOk({ path: x?.path, media: x?.media }) || Object.keys(x).some(k => !['path', 'media', 'sourceDuration', 'characterId', 'note', 'role', 'label', 'placedBy', 'everywhere', 'instructions', 'who', 'whoAxis', 'boxes'].includes(k)) || !!peopleProblem(x) || (x.characterId !== undefined && !idOk(x.characterId)) || (x.sourceDuration !== undefined && !num(x.sourceDuration, 0, 36000)) || !optText(x.instructions, 4000) || (x.placedBy !== undefined && x.placedBy !== 'plan') || (x.everywhere !== undefined && x.everywhere !== true) || !optText(x.note, MOVIE_LIMITS.note)
       || (x.role !== undefined && !MEDIA_ROLES.includes(x.role)) || !optText(x.label, 40)))) return 'bad media pool';
   if (v.refmods !== undefined && !refmodsOk(v.refmods)) return 'bad RefMods';
   if (v.render !== undefined && renderProblem(v.render)) return 'bad render settings';

@@ -241,6 +241,7 @@
   "wizards.movie.plan.segSeconds": "Seconds",
   "wizards.movie.plan.segContinuous": "Continues the previous shot",
   "wizards.movie.plan.actual": "Will be made as {seconds} s",
+  "wizards.movie.plan.room": "The lines take about {spoken} s. In so much free time MiniMax H3 may invent speech; about {fits} s would fit.",
   "wizards.movie.plan.line": "{name}: {line}",
   "wizards.movie.plan.total": "Planned {planned} s · produced {actual} s · target {target} s",
   "wizards.movie.shot.unknown": "This shot is not in the plan.",

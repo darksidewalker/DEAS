@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.5.3 (unreleased)
+## 0.5.3
 
+- **Fixed: a Movie Maker film with a cast can be saved.** As soon as a picture or voice belonged to a character, the film was refused by the store on disk and existed only in the open window. A new line of dialogue without words also kept the film from being saved.
+- **Added: Movie Maker says when a scene is too long for its lines.** MiniMax H3 fills much free time with invented speech. The scene panel now names a length that fits.
+- **Added: *The pose changes in this clip* for *Hold the first picture*.** In long MiniMax H3 chains the held picture pulled people back into their old pose, for example standing up again after kneeling. Mark the clip with the movement, and the new pose is held from then on.
 - **Fixed: the hint for pictures saved at their own size names the right render size.** *Renders … × …* in Image to Image showed the size from Settings instead of the one that runs. The saved picture was always right.
 - **Measured: *Audio only* at 256 × 256 keeps a voice as well as larger sizes** and is about seven times as fast as 768. The help text says so now. [Guide](STUDIO.md#audio-only-minimax-h3)
 

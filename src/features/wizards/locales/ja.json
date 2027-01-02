@@ -241,6 +241,7 @@
   "wizards.movie.plan.segSeconds": "秒",
   "wizards.movie.plan.segContinuous": "前のショットの続き",
   "wizards.movie.plan.actual": "{seconds} 秒で作成されます",
+  "wizards.movie.plan.room": "セリフは約 {spoken} 秒です。空き時間が長いと、MiniMax H3 が存在しないセリフを話すことがあります。約 {fits} 秒が適しています。",
   "wizards.movie.plan.line": "{name}：{line}",
   "wizards.movie.plan.total": "計画 {planned} 秒 · 生成 {actual} 秒 · 目標 {target} 秒",
   "wizards.movie.shot.unknown": "このショットは計画にありません。",

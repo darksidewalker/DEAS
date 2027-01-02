@@ -41,7 +41,16 @@ describe('holding the first picture of a chain', () => {
     expect(nextStep({ ...plan, source: video })!.continuity).toHaveProperty('degradationProtection');
     expect(nextStep(withProtection(plan, false))!.continuity).not.toHaveProperty('degradationProtection');
   });
+  it('runs free through a change of pose and holds the new pose after it', () => {
+    const chain = (moves: number[], made: number) => nextStep({ ...plan, steps: Array.from({ length: 8 }, (_, i) => ({ id: `s${i}`, seconds: 5, action: 'x', ...(i < made ? { clipId: `c${i}` } : {}), ...(moves.includes(i) ? { pose: true as const } : {}) })) })!.continuity.degradationProtection;
+    // She kneels in clip 2: that one and the next are free, the next is held from then on.
+    expect([1, 2, 3, 4, 7].map(n => chain([2], n))).toEqual([{ enabled: true }, undefined, undefined, { enabled: true, anchorId: 'c3' }, { enabled: true, anchorId: 'c3' }]);
+    // A movement over two clips, and a second one later.
+    expect([3, 4, 5].map(n => chain([2, 3], n))).toEqual([undefined, undefined, { enabled: true, anchorId: 'c4' }]);
+    expect([5, 6, 7].map(n => chain([2, 5], n))).toEqual([undefined, undefined, { enabled: true, anchorId: 'c6' }]);
+  });
   it('is part of a saved plan', () => {
+    expect([isContinuityPlan({ ...plan, steps: [{ ...plan.steps[0], pose: true }] }), isContinuityPlan({ ...plan, steps: [{ ...plan.steps[0], pose: 'x' }] })]).toEqual([true, false]);
     expect([isContinuityPlan(plan), isContinuityPlan({ ...plan, protect: 'yes' })]).toEqual([true, false]);
   });
 });

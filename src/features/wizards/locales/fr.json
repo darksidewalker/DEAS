@@ -241,6 +241,7 @@
   "wizards.movie.plan.segSeconds": "Secondes",
   "wizards.movie.plan.segContinuous": "Poursuit le plan précédent",
   "wizards.movie.plan.actual": "Sera produit en {seconds} s",
+  "wizards.movie.plan.room": "Les répliques durent environ {spoken} s. Dans autant de temps libre, MiniMax H3 peut inventer des paroles ; environ {fits} s conviendraient.",
   "wizards.movie.plan.line": "{name} : {line}",
   "wizards.movie.plan.total": "Prévu {planned} s · produit {actual} s · cible {target} s",
   "wizards.movie.shot.unknown": "Ce plan ne figure pas dans le plan.",

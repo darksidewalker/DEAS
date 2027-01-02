@@ -5,7 +5,7 @@ import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { useI18n } from '../../i18n/I18nProvider';
 import { LORA_STRENGTH, SCENE_FAMILIES, sceneDials, setFileSeconds, setMovieDials, setMovieLoras, movieLorasFor, setMovieRefmods, setSceneDials, followMusic, type MixMode, type MusicMade, musicPerScene, songMode, sceneFamily, setMovieModel, isSceneFamily, MIX_LIMITS, SAMPLING_LIMITS, manifestProblem, setRender, setShotSampling, roleOf, assignMedia, dropMedia, scenesUsing, setTransition, type MediaRole, addMedia, addScene, removeMedia, setMediaNote, markResultsMissing, removeScene, setWanted, setRemake, musicOn, bulkMedia, type MediaBulk, WANTED_LIMITS, moveScene, moveMedia, setEverywhere, sceneGroup, scenesSeconds, setMix, setMusicFile, setSceneInputs, setSceneSeconds, setShotLoras, setShotModel, reviseItem, newMovie, setBrief, setItemTitle, setLocked, editItem, type MovieItem, type MovieManifest, type SceneOrder } from '../../lib/movieManifest';
 import { cancelLlm, llmCancelled, llmSetupEvent, type LlmModel } from '../../lib/llm';
-import { applyMusic, applyPlan, inputsLine, actualSeconds, withoutPlanPlacements, planWithPaths, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
+import { applyMusic, applyPlan, inputsLine, actualSeconds, dialogueRoom, withoutPlanPlacements, planWithPaths, type ApplyOptions, musicDiff, planDiff, promptLimit, segmentLimits, type MusicCheck, type PlanCheck, type PlanMode, type StoryPlan } from '../../lib/movieStory';
 import { listPlannerModels, logMovieNotice, musicBudget, musicPayload, outlineBudget, plannerDestination, plannerPayload, requestMusic, requestOutline, requestOutlineMusic, requestReview, requestRevision, requestScene } from '../../lib/movieStoryRun';
 import { REWRITE_REASONS, fingerprint, placedBasis, sceneBasis, staleScenes, type SceneBasis } from '../../lib/movieOutlineRewrite';
 import { CONTEXT_CHOICES, DEFAULT_CONTEXT, WANTED_FIT_KEYS, wantedFit, wantedFor, autoScenes, fitMovieToTrack, fitsTrack, trackGap, composePlan, existingSceneContext, outlineMusicRequest, outlineRequest, outlineSceneContext, reviewWindows, type ContinuityIssue, type Outline, type WrittenScene } from '../../lib/moviePlanSteps';
@@ -928,6 +928,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
   // The style as it is actually sent (the vocals cue is matched to the lyrics) and whether the lyrics fit the track length.
   const musicStyleSent = styleText(movie, musicModel?.family);
   const musicFit = lyricsFit(movie);
+  const room = (g: MovieItem) => dialogueRoom(movie, g, !!g.continuous);
   const presetValue = (() => { const p = musicPreset(music?.preset); return p && [p.ace, p.yue2].includes((music?.text ?? '').trim()) ? p.id : ''; })();
   const makeMusic = (run: boolean): boolean => {
     if (isGenBusy() || !onPrepare || !musicModel) return false;
@@ -1816,6 +1817,7 @@ export function MovieMaker({ root, mediaRoots, folders = {}, endpoint, models = 
           {g.state === 'done' && !continued(g.id) && <p className="forge-note" data-movie-shot-again-note>{t('wizards.movie.shot.againHint')}</p>}
           {currentShotState?.id === g.id && currentShotState.error && <p className="error-message" role="alert" data-movie-shot-error>{currentShotState.error}</p>}
           <p className="forge-note" data-movie-seg-actual>{t('wizards.movie.plan.actual', { seconds: (Math.round(actualSeconds(movie, g, !!g.continuous) * 100) / 100).toString() })}</p>
+          {room(g) && <p className="forge-note" data-movie-seg-room>{t('wizards.movie.plan.room', { spoken: String(room(g)!.spoken), fits: String(room(g)!.fits) })}</p>}
           {(g.dialogue ?? []).map((d, k) => <p key={k} className="forge-note" data-movie-seg-line>{t('wizards.movie.plan.line', { name: d.speaker, line: d.line })}</p>)}
       </div>
     </MoviePanel>; })()}

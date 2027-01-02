@@ -223,6 +223,12 @@ test('holding the first picture is off by default, raises the context to the mea
  cleanup();const off=mount({...plan,overlapFrames:39,protect:true});expect(box().checked).toBe(true);fireEvent.click(box());expect(off).toHaveBeenLastCalledWith({...plan,overlapFrames:39});
  cleanup();mount({...plan,protect:true},true);expect(box().disabled).toBe(true);
 });
+test('a change of pose is marked per clip, only while a picture is held',()=>{
+ const steps=[{id:'a',seconds:5,action:'',clipId:'c'},{id:'b',seconds:5,action:'kneels'}];
+ const onChange=mount({...plan,source:undefined,steps,protect:true});const boxes=screen.getAllByRole('checkbox',{name:'The pose changes in this clip'});
+ expect(boxes).toHaveLength(1);fireEvent.click(boxes[0]);expect(onChange.mock.lastCall![0].steps[1]).toMatchObject({id:'b',pose:true});
+ cleanup();mount({...plan,source:undefined,steps});expect(screen.queryByRole('checkbox',{name:'The pose changes in this clip'})).toBeNull();
+});
 test('an older node pack names itself instead of the switch',()=>{
  localStorage.setItem('deas.locale.v1','en');
  render(<I18nProvider><ContinuityPlanner protectProblem="needs node pack 0.5.97" plan={plan} running={false} disabled={false} onChange={vi.fn()} onRun={vi.fn()}/></I18nProvider>);

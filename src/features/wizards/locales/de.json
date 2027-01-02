@@ -241,6 +241,7 @@
   "wizards.movie.plan.segSeconds": "Sekunden",
   "wizards.movie.plan.segContinuous": "Setzt die vorige Einstellung fort",
   "wizards.movie.plan.actual": "Wird als {seconds} s erzeugt",
+  "wizards.movie.plan.room": "Der Text dauert etwa {spoken} s. In so viel freier Zeit erfindet MiniMax H3 manchmal Gesprochenes; etwa {fits} s würden passen.",
   "wizards.movie.plan.line": "{name}: {line}",
   "wizards.movie.plan.total": "Geplant {planned} s · erzeugt {actual} s · Ziel {target} s",
   "wizards.movie.shot.unknown": "Diese Einstellung gehört nicht zum Plan.",

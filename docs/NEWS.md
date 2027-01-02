@@ -1,7 +1,11 @@
 # News
 
-## 0.5.3 (unreleased)
+## 0.5.3
 
+- **Movie Maker: films with a cast are saved again.** As soon as a picture or voice belonged to a character, the film could not be saved.
+- **Movie Maker tells you when a scene is too long for its lines.** In long pauses MiniMax H3 likes to invent speech.
+- **Hold the first picture:** mark the clip in which somebody changes the pose, and the new pose is held from then on.
+- **Audio only:** 256 × 256 is enough for a voice, and much faster.
 - **Image to Image:** the hint below the size names the right render size.
 
 ## 0.5.2

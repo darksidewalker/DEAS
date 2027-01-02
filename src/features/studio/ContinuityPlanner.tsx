@@ -29,7 +29,7 @@ export function ContinuityPlanner({clipRefine,endpoint,root,forgeContext,capture
  const runButtons=<>
    <button type="button" className="wb-dock-action" data-cont-run disabled={!enabled||disabled||locked||!next} onClick={()=>onRun(false)}>{t('studio.run.cont.runNext')}</button>
    <button type="button" className="wb-dock-action" data-cont-run-all disabled={!enabled||disabled||locked||!next} onClick={()=>onRun(true)}>{t('studio.run.cont.runAll')}</button>
-   <button type="button" className="wb-dock-action" disabled={locked||!plan.steps.some(s=>s.clipId)} onClick={()=>onChange({...plan,steps:plan.steps.map(s=>({id:s.id,seconds:s.seconds,action:s.action,...(s.segments?{segments:s.segments}:{})}))})}>{t('studio.run.cont.reset')}</button>
+   <button type="button" className="wb-dock-action" disabled={locked||!plan.steps.some(s=>s.clipId)} onClick={()=>onChange({...plan,steps:plan.steps.map(s=>({id:s.id,seconds:s.seconds,action:s.action,...(s.segments?{segments:s.segments}:{}),...(s.pose?{pose:s.pose}:{})}))})}>{t('studio.run.cont.reset')}</button>
   </>;
  if(ltx){
   const overlap=<label className="story-field"><span>{t('studio.run.cont.overlap')}</span><select data-cont-overlap aria-label={t('studio.run.cont.overlap')} title={t('studio.run.cont.overlapHintLtx')} disabled={locked} value={plan.ltxOverlapFrames??25} onChange={e=>{const value=Number(e.target.value);if(isLtxOverlapFrames(value))onChange({...plan,ltxOverlapFrames:value});}}>{ltxOverlapFrames.map(n=><option key={n} value={n}>{n}</option>)}</select><small>{t('studio.run.story.overlapHint')}</small></label>;
@@ -87,6 +87,7 @@ export function ContinuityPlanner({clipRefine,endpoint,root,forgeContext,capture
    <label><span>{t('studio.run.cont.seconds')}</span><input type="number" value={s.seconds} min={0.5} max={15} step={0.5} disabled={locked||!!s.clipId} onChange={e=>{const n=Number(e.target.value);if(Number.isFinite(n)&&n>0&&n<=15)step(s.id,{seconds:n});}}/></label>
    <div className="wb-cont-action"><label><span>{t(i===0&&!plan.source?'studio.run.cont.firstTake':'studio.run.cont.action')}</span><textarea value={s.action} maxLength={16384} disabled={locked||!!s.clipId||(i===0&&!plan.source)} placeholder={t(i===0&&!plan.source?'studio.run.cont.firstTakeHint':'studio.run.cont.actionHint')} onChange={e=>step(s.id,{action:e.target.value})}/></label>
     {!running&&!sourceChanged&&i===next?.index&&continuitySource(plan,i)&&endpoint&&root&&forgeContext&&<ForgeButton endpoint={endpoint} root={root} dialect={H3} value={s.action} onApply={action=>step(s.id,{action})} onBusyChange={setForging} link={onOpenPromptForge?{field:'continuity',stepId:s.id,navigate:onOpenPromptForge}:undefined} h3={{...forgeContext,duration:s.seconds,references:useReferences?forgeContext.references:[],easy:false,continuity:{source_kind:i===0&&plan.source?.kind==='video'?'video':'checkpoint',session:plan.session,clip_id:continuitySource(plan,i)!,current_prompt:s.action,use_references:useReferences,...(plan.overlapFrames===undefined?{}:{overlap_frames:plan.overlapFrames})}}}/>}
+    {plan.protect&&family==='h3'&&(i>0||!!plan.source)&&<label className="wb-option-row" title={t('studio.run.cont.poseHint')}><input type="checkbox" data-cont-pose checked={!!s.pose} disabled={locked||!!s.clipId} onChange={e=>step(s.id,{pose:e.target.checked||undefined})}/>{t('studio.run.cont.pose')}</label>}
    </div>
    <span className="wb-cont-state">{s.clipId?<>✓ <code>{s.clipId.slice(0,12)}</code></>:running&&next?.index===i?t('studio.run.running'):t('studio.run.cont.planned')}</span>
    <button type="button" aria-label={t('studio.run.cont.remove')} disabled={locked} onClick={()=>onChange({...plan,steps:plan.steps.filter(x=>x.id!==s.id)})}>✕</button>
@@ -102,5 +103,5 @@ export function ContinuityPlanner({clipRefine,endpoint,root,forgeContext,capture
 }
 /** A new session keeps the authored steps but forgets their clips (they belong to the old session). */
 const defaultPlanKeep=(plan:ContinuityPlan):ContinuityPlan=>{
- const next={...plan,steps:plan.steps.map(s=>({id:s.id,seconds:s.seconds,action:s.action,...(s.segments?{segments:s.segments}:{})}))};delete next.source;return next;
+ const next={...plan,steps:plan.steps.map(s=>({id:s.id,seconds:s.seconds,action:s.action,...(s.segments?{segments:s.segments}:{}),...(s.pose?{pose:s.pose}:{})}))};delete next.source;return next;
 };

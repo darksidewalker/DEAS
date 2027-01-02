@@ -1,5 +1,26 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## A film with cast and dialogue, and a change of pose in a held chain (0.5.3, 2027-01-02)
+
+Windows test PC (16 GB NVIDIA card), cross-built `deas.exe` in its real WebView2 window, ComfyUI 0.49.0, node pack 0.5.97, H3 v6 INT8 turbo, 8 steps, Speed *Fast*.
+
+- **Cast film could not be saved:** the store refused `characterId` and `sourceDuration` of the media (`MOVIE_INVALID`), since 0.5.0. Corrected; `tests/fixtures/movie-cast.json` is now read by the tests of the interface and of the store.
+- **Film:** two characters, each with one picture and one voice sample (3.4 and 7.1 s), two scenes of 6 s with two lines each, 832×480, no planner. The film was written by a script and saved through the app; *Make the movie* was pressed once: 110 s to the joined film of 13.2 s. Faces, clothes and place hold in both scenes. Each line is spoken by the right person; likeness of the voices (Resemblyzer) 0.77 to 0.85 for the man and 0.61 to 0.71 for the woman, the other voice 0.48 to 0.65.
+- **Invented speech:** both 6 s scenes had extra words. Sound-only runs of the same prompts at 256: the scene with 10 words had invented words in 4 of 8 takes at 158 frames and in none at 124 and 90 frames (8 each); the scene with 13 words in none of 24. Three other wordings (without the language tag, with the voice named in the line, with a ban on other speech; 4 takes each) did not help. Two more films with scenes of 5 and 4 s had exactly the written words. One script, English only.
+- **Change of pose (V-23):** 6 clips at 544×672, 107 frames, kneeling in clip 3, two seeds. Difference of the pictures at the joins (mean over grey values; about 1 to 3 is smooth):
+
+| Seed | Way | 1→2 | 2→3 | 3→4 | 4→5 | 5→6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | normal | 1.6 | 1.0 | 76.6 | 2.2 | 1.0 |
+| 1 | held | 1.9 | 1.2 | 71.1 | 2.1 | 1.1 |
+| 1 | held, clips 3 and 4 free, clip 4 held after | 1.9 | 1.0 | 69.9 | 2.4 | 1.2 |
+| 2 | normal | 1.6 | 1.0 | 1.3 | 3.1 | 1.1 |
+| 2 | held | 2.0 | 41.5 | 58.2 | 3.1 | 1.7 |
+| 2 | held, clips 3 and 4 free, clip 4 held after | 2.0 | 1.1 | 1.6 | 2.9 | 1.2 |
+
+With seed 2 the held chain let her stand up again in clip 4; the new way did not. With seed 1 H3 chose a closer framing for clip 4 in all three ways, so that jump does not come from the switch. The chains were sent as the app's own jobs; the checkbox is covered by tests. **Not run:** the checkbox in a real chain, a long chain after the change, other movements.
+- **Gates:** typecheck, core 452, interface, layout, both web builds and Clippy (desktop, server) passed. Rust desktop 3,001 and server 3,064 passed; the two start/stop timing tests failed in the long runs and passed alone.
+
 ## Real runs on Windows: frame protection, picture at its own size, voice by size (0.5.3, 2027-01-02)
 
 Windows test PC (16 GB NVIDIA card), cross-built `deas.exe` of the 0.5.2 code in its real WebView2 window, ComfyUI 0.49.0, node pack 0.5.97.

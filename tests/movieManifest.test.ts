@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { arrangeScenes, followMusic, setTransition, type MusicMade, setMix, setMusicFile, MOVIE_MANIFEST_VERSION, addScene, newMovie, removeScene, reviseItem, sceneFiles, scenesSeconds, setBrief, setSceneInputs, setSceneSeconds, completeItem, deliveredSeconds, downstream, editItem, manifestProblem, newItem, parseManifest, planSegments, readyItems, rerunPlan, restoreRevision, serializeManifest, setLocked, type MovieManifest } from '../src/lib/movieManifest.ts';
 
 const film = (): MovieManifest => ({
@@ -370,4 +371,13 @@ test('removing the first scene of a seamless chain makes the next one a cut, als
   assert.deepEqual(seamless(removeScene(m, 'seg-3')), ['seg-2', 'seg-5']);
   // Inside a chain the scenes stay one take.
   assert.deepEqual(seamless(removeScene(m, 'seg-4')), ['seg-2', 'seg-5']);
+});
+
+test('a film with a cast and scripted dialogue is valid here and in the store on disk (movie_store_tests.rs reads the same file)', () => {
+  const m = JSON.parse(readFileSync(new URL('./fixtures/movie-cast.json', import.meta.url), 'utf8')) as MovieManifest;
+  assert.equal(manifestProblem(m), undefined);
+  const media = (patch: object) => manifestProblem({ ...m, media: [{ ...m.media![0], ...patch }] });
+  assert.equal(media({ characterId: '' }), 'bad media pool'); assert.equal(media({ sourceDuration: -1 }), 'bad media pool');
+  // A line without words yet is fine only where the dialogue editor puts it.
+  assert.match(manifestProblem({ ...m, items: m.items.map(({ scripted: _, ...i }) => i) })!, /bad dialogue/);
 });

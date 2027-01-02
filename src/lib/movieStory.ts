@@ -548,3 +548,18 @@ export const sceneActualSeconds = (scene: Pick<MovieItem, 'seconds' | 'family'>,
   scene.family ? Math.max(9, Math.round((scene.seconds ?? 0) * 24 / 8) * 8 + 1) / 24 : h3ActualSeconds(scene.seconds ?? 0, continued);
 /** The same for a scene of a movie, whose default model may be LTX. A music video cuts each clip to its exact place in the song. */
 export const actualSeconds = (m: MovieManifest, scene: MovieItem, continued: boolean): number => songMode(m) && !sceneFamily(m, scene) ? scene.seconds ?? 0 : sceneActualSeconds({ seconds: scene.seconds, family: sceneFamily(m, scene) }, continued);
+/** Seconds without a line from which MiniMax H3 began to invent speech (measured 2027-01-02: 2.9 s in half of the takes, 1.8 s in one of nine, 1.5 s in none). */
+const SILENT_SECONDS = 1.6;
+/**
+ * A MiniMax H3 scene that is clearly longer than its spoken lines: about how long they take (2.7 words a second, Chinese, Japanese and
+ * Korean by the character) and a length that fits them. Undefined = fine, nothing is said, or not such a scene.
+ */
+export function dialogueRoom(m: MovieManifest, scene: MovieItem, continued: boolean): { spoken: number; fits: number } | undefined {
+  const text = (scene.dialogue ?? []).map(d => d.line).join(' ');
+  if (!text.trim() || songMode(m) || sceneFamily(m, scene)) return undefined;
+  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+  const words = text.replace(cjk, ' ').split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).length;
+  const spoken = words / 2.7 + (text.match(cjk)?.length ?? 0) / 5;
+  if (actualSeconds(m, scene, continued) - spoken <= SILENT_SECONDS) return undefined;
+  return { spoken: Math.round(spoken), fits: Math.max(2, Math.floor((spoken + 1) * 2) / 2) };
+}

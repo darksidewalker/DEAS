@@ -1,0 +1,274 @@
+{
+ "version": 1,
+ "id": "cast-film",
+ "title": "Pier test",
+ "targetSeconds": 12,
+ "aspect": "16:9",
+ "items": [
+  {
+   "id": "brief",
+   "kind": "brief",
+   "title": "Pier test",
+   "deps": [],
+   "state": "planned",
+   "text": "",
+   "revision": 1,
+   "revisions": [
+    {
+     "n": 1,
+     "text": ""
+    }
+   ]
+  },
+  {
+   "id": "seg-1",
+   "kind": "segment",
+   "title": "",
+   "deps": [
+    "brief"
+   ],
+   "state": "planned",
+   "text": "Daniel and Clara stand side by side on a harbour pier at dusk. He turns to her and speaks, she looks at him and answers. Static medium two-shot.",
+   "revision": 3,
+   "revisions": [
+    {
+     "n": 1,
+     "text": ""
+    },
+    {
+     "n": 2,
+     "text": "Daniel and Clara stand side by side on a harbour pier at dusk. He turns to her and speaks, she looks at him and answers. Static medium two-shot."
+    },
+    {
+     "n": 3,
+     "text": "Daniel and Clara stand side by side on a harbour pier at dusk. He turns to her and speaks, she looks at him and answers. Static medium two-shot."
+    }
+   ],
+   "seconds": 6,
+   "continuous": false,
+   "scripted": true,
+   "dialogue": [
+    {
+     "id": "l00",
+     "characterId": "daniel",
+     "speaker": "Daniel",
+     "line": "The last ferry left an hour ago.",
+     "language": "English"
+    },
+    {
+     "id": "l01",
+     "characterId": "clara",
+     "speaker": "Clara",
+     "line": "Then we wait for the morning.",
+     "language": "English"
+    },
+    {
+     "id": "new",
+     "speaker": "Daniel",
+     "characterId": "daniel",
+     "line": "",
+     "language": "English"
+    }
+   ],
+   "inputs": {
+    "refs": [
+     {
+      "path": "/media/daniel.png",
+      "media": "image",
+      "mediaMode": "video",
+      "second": 0,
+      "strength": 1
+     },
+     {
+      "path": "/media/clara.png",
+      "media": "image",
+      "mediaMode": "video",
+      "second": 0,
+      "strength": 1
+     },
+     {
+      "path": "/media/daniel.wav",
+      "media": "audio",
+      "mediaMode": "video",
+      "second": 0,
+      "strength": 1,
+      "trimStart": 0,
+      "trimEnd": 3.4,
+      "sourceDuration": 3.4
+     },
+     {
+      "path": "/media/clara.wav",
+      "media": "audio",
+      "mediaMode": "video",
+      "second": 0,
+      "strength": 1,
+      "trimStart": 0,
+      "trimEnd": 7.06,
+      "sourceDuration": 7.06
+     }
+    ]
+   },
+   "scriptShots": [
+    {
+     "id": "opening",
+     "at": 0,
+     "action": "They talk.",
+     "characters": [
+      "daniel",
+      "clara"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "seg-2",
+   "kind": "segment",
+   "title": "",
+   "deps": [
+    "brief"
+   ],
+   "state": "planned",
+   "text": "Close shot of both on a wooden bench at the end of the pier, harbour lights behind them. Clara speaks first, Daniel smiles and answers.",
+   "revision": 3,
+   "revisions": [
+    {
+     "n": 1,
+     "text": ""
+    },
+    {
+     "n": 2,
+     "text": "Close shot of both on a wooden bench at the end of the pier, harbour lights behind them. Clara speaks first, Daniel smiles and answers."
+    },
+    {
+     "n": 3,
+     "text": "Close shot of both on a wooden bench at the end of the pier, harbour lights behind them. Clara speaks first, Daniel smiles and answers."
+    }
+   ],
+   "seconds": 6,
+   "continuous": false,
+   "scripted": true,
+   "dialogue": [
+    {
+     "id": "l10",
+     "characterId": "clara",
+     "speaker": "Clara",
+     "line": "Are you cold?",
+     "language": "English"
+    },
+    {
+     "id": "l11",
+     "characterId": "daniel",
+     "speaker": "Daniel",
+     "line": "Not as long as you keep talking.",
+     "language": "English"
+    }
+   ],
+   "inputs": {
+    "refs": [
+     {
+      "path": "/media/daniel.png",
+      "media": "image",
+      "mediaMode": "video",
+      "second": 0,
+      "strength": 1
+     },
+     {
+      "path": "/media/clara.png",
+      "media": "image",
+      "mediaMode": "video",
+      "second": 0,
+      "strength": 1
+     },
+     {
+      "path": "/media/daniel.wav",
+      "media": "audio",
+      "mediaMode": "video",
+      "second": 0,
+      "strength": 1,
+      "trimStart": 0,
+      "trimEnd": 3.4,
+      "sourceDuration": 3.4
+     },
+     {
+      "path": "/media/clara.wav",
+      "media": "audio",
+      "mediaMode": "video",
+      "second": 0,
+      "strength": 1,
+      "trimStart": 0,
+      "trimEnd": 7.06,
+      "sourceDuration": 7.06
+     }
+    ]
+   },
+   "activeCast": [
+    "daniel",
+    "clara"
+   ]
+  },
+  {
+   "id": "final",
+   "kind": "assemble",
+   "title": "Film",
+   "deps": [
+    "seg-1",
+    "seg-2"
+   ],
+   "state": "planned",
+   "text": "",
+   "revision": 2,
+   "revisions": [
+    {
+     "n": 1,
+     "text": ""
+    },
+    {
+     "n": 2,
+     "text": ""
+    }
+   ]
+  }
+ ],
+ "cast": [
+  {
+   "id": "daniel",
+   "name": "Daniel"
+  },
+  {
+   "id": "clara",
+   "name": "Clara"
+  }
+ ],
+ "media": [
+  {
+   "path": "/media/daniel.png",
+   "media": "image",
+   "characterId": "daniel"
+  },
+  {
+   "path": "/media/clara.png",
+   "media": "image",
+   "characterId": "clara"
+  },
+  {
+   "path": "/media/daniel.wav",
+   "media": "audio",
+   "characterId": "daniel",
+   "sourceDuration": 3.4
+  },
+  {
+   "path": "/media/clara.wav",
+   "media": "audio",
+   "characterId": "clara",
+   "sourceDuration": 7.06
+  }
+ ],
+ "render": {
+  "source": "movie",
+  "model": "h3.safetensors",
+  "resolution": "480p",
+  "steps": 8,
+  "cfg": 1,
+  "speed": "fast"
+ }
+}

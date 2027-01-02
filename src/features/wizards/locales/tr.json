@@ -241,6 +241,7 @@
   "wizards.movie.plan.segSeconds": "Saniye",
   "wizards.movie.plan.segContinuous": "Önceki çekimin devamı",
   "wizards.movie.plan.actual": "{seconds} sn olarak üretilecek",
+  "wizards.movie.plan.room": "Replikler yaklaşık {spoken} sn sürer. Bu kadar boş sürede MiniMax H3 konuşma uydurabilir; yaklaşık {fits} sn uygun olur.",
   "wizards.movie.plan.line": "{name}: {line}",
   "wizards.movie.plan.total": "Planlanan {planned} sn · üretilen {actual} sn · hedef {target} sn",
   "wizards.movie.shot.unknown": "Bu çekim planda yok.",

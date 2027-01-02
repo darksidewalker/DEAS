@@ -241,6 +241,7 @@
   "wizards.movie.plan.segSeconds": "Секунды",
   "wizards.movie.plan.segContinuous": "Продолжает предыдущий кадр",
   "wizards.movie.plan.actual": "Будет создан как {seconds} с",
+  "wizards.movie.plan.room": "Реплики занимают около {spoken} с. За такое свободное время MiniMax H3 может выдумать речь; подойдёт около {fits} с.",
   "wizards.movie.plan.line": "{name}: {line}",
   "wizards.movie.plan.total": "Запланировано {planned} с · получится {actual} с · цель {target} с",
   "wizards.movie.shot.unknown": "Этого кадра нет в плане.",

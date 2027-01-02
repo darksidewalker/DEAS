@@ -615,3 +615,29 @@ fn a_result_names_its_continuity_session_only_by_a_plain_id() {
         assert_eq!(problem(&m), Some("bad revision entry"));
     }
 }
+
+/// `tests/movieManifest.test.ts` reads the same file: what the interface accepts must be storable. Until 0.5.2 a
+/// film whose media belonged to cast members could not be saved.
+#[test]
+fn a_film_with_a_cast_and_scripted_dialogue_is_stored_as_the_interface_writes_it() {
+    let text = include_str!("../../tests/fixtures/movie-cast.json");
+    let film: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(problem(&film), None);
+    let d = private();
+    assert_eq!(save(d.path(), text).unwrap(), "cast-film");
+    assert_eq!(open(d.path(), "cast-film").unwrap(), text);
+    // The store drops nothing it does not know and still refuses nonsense.
+    for (pointer, value) in [
+        ("/media/0/characterId", json!("")),
+        ("/media/2/sourceDuration", json!(-1)),
+        ("/media/0/other", json!(1)),
+    ] {
+        let mut bad = film.clone();
+        let (parent, key) = pointer.rsplit_once('/').unwrap();
+        bad.pointer_mut(parent).unwrap()[key] = value;
+        assert_eq!(problem(&bad), Some("bad media pool"), "{pointer}");
+    }
+    let mut plain = film.clone();
+    plain["items"][1].as_object_mut().unwrap().remove("scripted");
+    assert_eq!(problem(&plain), Some("bad dialogue"));
+}
